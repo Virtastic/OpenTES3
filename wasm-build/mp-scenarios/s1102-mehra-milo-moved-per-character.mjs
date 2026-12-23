@@ -37,6 +37,9 @@
 //      intervention scrolls" (scroll >= 1, A2_4 >= 1) = 1345913876324724030 (Choice "Continue"
 //      1), choice 1 = 133612291843529903: A2_4 20, the scroll taken, StartScript MoveMehra.
 //      B, placed in the Holding Cells too, does not see her standing there.
+//      VERDICT 1990 (OT3-3143): A stands beside her and speaks to her the moment she is on the screen, while B is still beside her
+//      in the library: nothing A says about her is refused as "streamed in another cell". Old build: refused until the next sample
+//      from the cells, about a second. That is a matter of luck: a pass on one run is weaker than a fail. NOT JUDGED when A came later than 2.5 s.
 //   4. THE SERVER'S RECORDS: A has A1_10 50 and A2_4 20, B has A1_10 50 and no A2_4; A's stored
 //      Blades rank is B's + 1.
 //   5. FRESH LOGINS: A comes back with A2_4 20, B with no A2_4; B, placed back in the library,
@@ -52,11 +55,12 @@
 // RETAIL DATA + managed peer + TEST_HOOKS (bot:, mwscript:, mvar:, quest:, faction:, topic:,
 // give:). Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL } from './_phase.mjs';
+import { BOOT, RETAIL, srvEvents } from './_phase.mjs';
 import { STEP, countOf, hasExpr, relogFresh } from './_journey.mjs';
-import { stageExpr, stageOf } from './_dialogue.mjs';
+import { bot, goodbye, stageExpr, stageOf } from './_dialogue.mjs';
+import { verdicts } from './_verdicts.mjs';
 import { MARK, converse, handOver } from './_contract.mjs';
-import { CAIUS, CAIUS_HOUSE, greet, goTo, rankGap, room, besideNpc, sees, seam, stageByHook, storedOf, storedStage } from './_mq.mjs';
+import { CAIUS, CAIUS_HOUSE, greet, goTo, rankGap, room, besideNpc, sees, seesExpr, seam, stageByHook, storedOf, storedStage } from './_mq.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -69,6 +73,8 @@ const LIBRARY = besideNpc('Vivec, Library of Vivec', [-3, 489, -95]); // Mehra's
 // The Prison Keep door's landing in the Holding Cells, near where Caius's line stands her (-680,-363,88).
 const HOLDING = room('Ministry of Truth, Holding Cells', { x: -1157, y: -606, z: 182 });
 const HOLDING_DOOR = 'ex_velothicave_door_03'; // the Holding Cells' own door: a ref to run a line on there
+/** Beside the spot where Caius's line stands her. */
+export const BESIDE = { x: -740, y: -363, z: 98 };
 const MARKS = [1120, 1121];
 
 /** Every INFO the run clicks or accepts (server/test/mqplans.test.ts checks each on the masters). */
@@ -101,6 +107,33 @@ async function notStanding(ctx, c, rec, ms = 15_000) {
     await ctx.sleep(1_000);
   }
   return seen === null ? await viewOf(c, rec) : 'standing';
+}
+
+/** Finding 1990: A comes to stand beside Mehra in the cells and speaks at once; B is beside her in the library. */
+async function atOnce(ctx, a, b) {
+  const v = verdicts(ctx, { 1990: 'an NPC a quest has moved for you talks at once, though a stranger stands beside them at home' });
+  await v.play(async () => {
+    if (await viewOf(b, MEHRA) !== 'standing') return v.skip(1990, 'B does not see her in the library');
+    const via = Object.entries(JSON.parse(String(await a.eval('window.omw.state.actorProbe||"{}"')))).find(([k, p]) => !k.includes(':') && p?.dead !== true)?.[0];
+    if (!via) return v.skip(1990, 'nobody stands in the library to run the PositionCell on');
+    seam(ctx, a, `beside Mehra in the Holding Cells by PositionCell on ${via} (the Ministry of Truth and its guards are not played)`);
+    const t0 = Date.now();
+    await a.cmd(`mwscript:${via}:Player->PositionCell ${BESIDE.x} ${BESIDE.y} ${BESIDE.z} 90 "${HOLDING.cell}"`);
+    let seen = 0;
+    for (const until = t0 + 90_000; !seen && Date.now() < until; await ctx.sleep(50)) {
+      if (await a.eval(`${HOLDING.re}.test(String(window.omw.state.cell||"")) && ${seesExpr(MEHRA)}`)) seen = Date.now();
+    }
+    if (!seen) return v.skip(1990, 'A never saw her in the Holding Cells');
+    const asked = Date.now() - seen;
+    const r = await bot(a, `talk:${MEHRA}`, { timeoutMs: 45_000, allowFail: true });
+    const no = srvEvents(ctx, 'quest.ref_not_in_cell').filter((e) => Date.parse(e.ts) >= t0 && e.from === a.name && /streamed in another cell/.test(e.why));
+    ctx.log(`A spoke to her ${asked} ms after she was on the screen: ${r.result}; refused by the server: ${no.map((e) => e.name).join(', ') || 'nothing'}`);
+    if (no.length) v.fail(1990, `${no.length} of A's messages about her were refused, she is "streamed in another cell": ${[...new Set(no.map((e) => e.name))].join(', ')}`);
+    else if (!r.ok) v.skip(1990, `the talk did not open for another reason: ${r.result}`);
+    else if (asked > 2_500) v.skip(1990, `A came ${asked} ms after she was there`);
+    else v.ok(1990, `asked after ${asked} ms`);
+    await goodbye(a).catch(() => {});
+  });
 }
 
 /** A1_10 by Mehra's greetings and topics, to 50. Returns the INFO of the first greeting. */
@@ -187,6 +220,7 @@ export default async function run(ctx) {
   else ctx.log(`ok 2c: in A's library Mehra is ${aView}: Caius's line moved her for A`);
 
   // --- 3. the Holding Cells: A meets her there, B does not.
+  await atOnce(ctx, a, b).catch((e) => finding(e.message.split('\n').slice(0, 2).join(' ')));
   await goTo(ctx, a, HOLDING, 'the Ministry of Truth and its guards are not played');
   await sees(a, MEHRA, 'in the Holding Cells, where Caius\'s line put her for A', 90_000);
   await handOver(ctx, a, SCROLL, 1, 'a Divine Intervention scroll; buying one is not played');
