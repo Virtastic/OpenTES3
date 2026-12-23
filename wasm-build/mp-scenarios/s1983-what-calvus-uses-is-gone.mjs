@@ -7,7 +7,7 @@
 // The play (retail Tribunal, the Royal Palace; one player, nobody else is needed):
 //   1. A hires him in the courtyard (s1981's lines), walks with him through the reception area into the basement, where
 //      nobody stands (a guard goes for any creature that fights: there is one in the courtyard), and gives him a steel longbow, 12 iron arrows and 3 potions of fire shield.
-//   2. A goes to the far end; an alit appears beside them (it attacks on sight) and A strikes nothing. He drinks and shoots until it is dead.
+//   2. A goes to the far end; a kwama forager appears beside them (it attacks on sight) and A strikes nothing. He drinks and shoots until it is dead.
 //   3. Every arrow and potion the sim peer said he used is off his pack: the share shows what is left, no more, no less.
 //   4. A logs in again. He is stood up anew from the pack: still what was left.
 //   5. A takes it all back: A holds what they had, less what he used.
@@ -21,10 +21,11 @@
 // and 2105 (the enemy is A's private one, and he stood by). Both need the peer image that has them.
 // NOT A SCAMP: a scamp is immune to normal weapons, and bow, arrows and broadsword are all normal. The combat AI rates them 0 and he fights with
 // his fists, which only tire it: 46 blows, 10 hits, and it stood after 120 s (65b8c54f, 2026-12-23). The plan test asks for an enemy without that.
-// SEAMS: the 400 gold is a script's AddItem, his things are given by hook and moved by the share: hooks, the alit is
+// A kwama forager is as small as a scamp (27 x 62 against 45 x 67; an alit is 112 x 169 and appears 120 from A).
+// SEAMS: the 400 gold is a script's AddItem, his things are given by hook and moved by the share: hooks, the forager is
 // placed as a script's PlaceAtPC is (scriptspawn:), A's health.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Peer (server and Lua) with finding 751. About 9
-// minutes. Unrun at commit time. s1983plan.test.ts holds the things, the alit, the doors and the empty basement to the
+// minutes. Unrun at commit time. s1983plan.test.ts holds the things, the forager, the doors and the empty basement to the
 // retail data.
 import assert from 'node:assert/strict';
 import { BOOT, realTables, rowOf, srvEvents, standingExpr } from './_phase.mjs';
@@ -42,7 +43,7 @@ export const HALL = 'Mournhold, Royal Palace: Reception Area', CELLAR = 'Mournho
 /** Beside the courtyard's door to the hall, beside the hall's door to the basement (each where the way back puts a
  *  player down), and the far end of the basement. */
 export const AT = { court: { x: 907, y: 217, z: 3780 }, hall: { x: -254, y: -220, z: -298 }, far: { x: 740, y: 330, z: -126 } };
-export const BOW = 'steel longbow', FOE = 'alit';
+export const BOW = 'steel longbow', FOE = 'kwama forager';
 export const GIVEN = { 'iron arrow': 12, p_fire_shield_s: 3 };
 const FIGHT_MS = 120_000, QUIET_MS = 8_000; // the peer looks every 2 s
 
