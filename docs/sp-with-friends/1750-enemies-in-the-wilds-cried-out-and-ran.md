@@ -35,4 +35,9 @@
 - **Cost:** up to twice the tiles, about 7 MB for each body size when the pool is full (computed from the average tile, not measured).
 - **Proof:** `server/test/simtileshare.test.ts`: the sharing itself is compiled and run, the callers are pinned. Syntax gate. Not run in an engine:
   s166 (a far creature gives chase) covers the first step only.
+  **s2203** (unrun) is the run for it: three players in three far places by the edge of cells without a path grid, before placed enemies that
+  attack on sight, and twelve protocol bots in twelve more places; each enemy must land a blow within 90 s, nobody may flee for want of a way, all must
+  plan by the navmesh, and a companion must follow. `server/test/s2203plan.test.ts` computes the old rule there: no tile at any player, enemy or
+  stop of the companion with fifteen places, tiles at every player with the three alone.
+  The simulator says the ways in "[mp] combat way:" (navmesh, pathgrid, straight, flees), at most 6 lines a fight, at debug on a real server.
 - **Needs:** peer and server rebuild; the engine takes the pathfinding change too. **Ticket:** OT3-2814.
