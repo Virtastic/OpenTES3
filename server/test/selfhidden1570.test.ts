@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { startServer } from '../src/server';
 import { peerOnlyScriptClasses } from '../src/core/content-table';
 import { MW, ROOT } from './esmfacts';
-import { TestClient, tmpDataDir } from './helpers';
+import { MANIFEST, TestClient, tmpDataDir } from './helpers';
 import { frame, newWorld, parse } from './scriptplay';
 
 const PEER_PASS = 'peer-pass', CELL = '-20,25', X = -161000, Y = 206000, FAR = '-19,25';
@@ -39,7 +39,7 @@ function tables(): string {
   }));
   return dir;
 }
-async function start(t: test.TestContext, tab: string, dir: string, scriptClasses: boolean) {
+async function start(t: test.TestContext, tab: string, dir: string, scriptClasses: boolean, files = MANIFEST) {
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = tab;
   const server = await startServer({ requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
@@ -52,7 +52,7 @@ async function start(t: test.TestContext, tab: string, dir: string, scriptClasse
     const p = await TestClient.connect(server.port);
     t.after(() => p.close());
     p.system = true;
-    p.hello();
+    p.hello(files);
     await p.waitJson('SessionHelloOk');
     p.sendJson({ t: again ? 'SessionLoginRequest' : 'SessionRegister', account: 'simpeer-world', password: PEER_PASS, serverPassword: PEER_PASS });
     await p.waitJson('SessionWelcome');
@@ -65,7 +65,7 @@ async function start(t: test.TestContext, tab: string, dir: string, scriptClasse
   const human = async (name: string, again = false) => {
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
-    if (again) await c.joinExisting(name); else await c.joinAsNew(name);
+    if (again) await c.joinExisting(name, 'hunter22', files); else await c.joinAsNew(name, 'hunter22', files);
     c.sendCellChange(CELL, X, Y, 0);
     await c.waitUntil(() => evs(c, 'WorldCellState').some((v) => v['cellKey'] === CELL), 'the cell');
     await settle();
@@ -177,13 +177,56 @@ test('finding 1570: the world\'s new game (BMStartUpScript) runs on the simulato
 const HIDDEN_BY_EVERY_PAGE = new Set(['skeleton champ_sandas00', 'skeleton champ_sandas10', 'ring of azura', 'misc_dwrv_weather2', 'act_bm_steam_01', 'act_bm_steam_02',
   'act_bm_steam_03', 'act_bm_steam_04', 'act_bm_steam_05', 'act_bm_steam_06']);
 const skip = MW && existsSync(join(MW, 'Bloodmoon.esm')) ? false : 'no retail Data Files';
-test('finding 1570: retail, record by record: what the simulator hides in a new game with the switch off is hidden with it on, and nothing more', { skip }, async (t) => {
-  type Scan = { scriptClasses: Record<string, { run: string; attachedTo?: string[] }>; refs: Record<string, Record<string, { id: string }>>; refEffects: object; quests: object };
-  const sq = await import(join(ROOT, 'server', 'tools', 'scan-quests.mjs')) as { scan(f: string[]): Scan; load(f: string[]): { scripts: Map<string, string>; globals: Map<string, number> } };
+type Scan = { scriptClasses: Record<string, { run: string; attachedTo?: string[] }>; refs: Record<string, Record<string, { id: string }>>; refEffects: object; quests: object };
+type Masters = { s: Scan; db: { scripts: Map<string, string>; globals: Map<string, number> } };
+const RETAIL = ['builtin.omwscripts', 'Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((name, idx) => ({ name, size: 1, idx }));
+let read: Promise<Masters> | undefined;
+const retail = (): Promise<Masters> => read ??= (async () => {
+  const sq = await import(join(ROOT, 'server', 'tools', 'scan-quests.mjs')) as { scan(f: string[]): Scan; load(f: string[]): Masters['db'] };
   const { defaultContentList } = await import(join(ROOT, 'server', 'tools', 'content-args.mjs')) as { defaultContentList(d: string): string[] };
+  const list = defaultContentList(MW!);
+  return { s: sq.scan(list), db: sq.load(list) };
+})();
+async function retailTables(): Promise<string> {
+  const { s } = await retail(), tab = tmpDataDir();
+  mkdirSync(tab, { recursive: true });
+  for (const [f, v] of [['content-table.json', {}], ['phase-refs.json', s.refs], ['phase-ref-effects.json', s.refEffects], ['phase-quests.json', s.quests], ['script-classes.json', s.scriptClasses]] as const) writeFileSync(join(tab, f), JSON.stringify(v));
+  return tab;
+}
+
+test('finding 1570: retail, s723: the seven wolves of the siege are hidden before anybody has begun, and for a stranger after a friend has', { skip }, async (t) => {
+  const w = await start(t, await retailTables(), tmpDataDir(), true, RETAIL); // the simulator names all four files, as in the game
+  const wolves = Object.entries((await retail()).s.refs[CELL]!).filter(([, r]) => /^bm_werewolf_skaal1[a-g]3$/i.test(r.id)).map(([k]) => k.replace(/:2$/, ':3'));
+  assert.equal(wolves.length, 7);
+  const peer = await w.peer(), b = await w.human('Bea');
+  const inCell = (keys: string[]) => wolves.filter((k) => keys.includes(k)).length;
+  assert.deepEqual([inCell(seen(peer).off), inCell(seen(b).off)], [7, 7], 'nobody has begun: hidden on the simulator and for the stranger');
+  const a = await TestClient.connect(w.server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Ann', 'hunter22', RETAIL);
+  a.sendCellChange('40,40', 40 * 8192 + 4096, 40 * 8192 + 4096, 0);
+  a.sendEvent('JournalEntry', { questId: 'bm_skaalattack', index: 10 }); // in the hall, before coming out
+  await settle(2500);
+  const told = async () => { peer.sendEvent('ResyncRequest', { cellKey: CELL }); b.sendEvent('ResyncRequest', { cellKey: CELL }); await settle(500); };
+  await told();
+  assert.equal(inCell(seen(b).off), 7, 'the friend is at stage 10 elsewhere: still hidden for the stranger');
+  assert.ok(wolves.every((k) => !(seen(peer).phaseRefs[k] ?? []).includes('base')), 'and in no world the stranger is in');
+  a.sendCellChange(CELL, X, Y, 0);
+  await a.waitUntil(() => evs(a, 'WorldCellState').some((v) => v['cellKey'] === CELL), 'the village');
+  await settle(2500);
+  await told();
+  assert.equal(inCell(seen(a).off), 0, 'the friend meets all seven');
+  assert.equal(inCell(seen(b).off), 7, 'the stranger beside them none');
+  const mine = evs(peer, 'AvatarPhase');
+  const phaseOf = (name: string) => mine.filter((e) => e['id'] === w.server.roster.inWorld().find((p) => p.name === name)!.id).at(-1)?.['phase'];
+  for (const k of wolves) assert.deepEqual(seen(peer).phaseRefs[k], [phaseOf('Ann')], `${k}: on the simulator in the friend's world alone`);
+  assert.notEqual(phaseOf('Bea'), phaseOf('Ann'));
+});
+
+test('finding 1570: retail, record by record: what the simulator hides in a new game with the switch off is hidden with it on, and nothing more', { skip }, async (t) => {
   const { buildEffectTables } = await import('../src/phase/effectcheck');
   const { DEFAULT_PEER_CLIENT_SCRIPTS } = await import('../src/config');
-  const list = defaultContentList(MW!), s = sq.scan(list), db = sq.load(list);
+  const { s, db } = await retail();
   const eff = buildEffectTables(s.refEffects as never, s.quests as never);
   const by = (run: string) => Object.entries(s.scriptClasses).filter(([, c]) => c.run === run).map(([id]) => id);
   // The peer's own table with the switch off, and each script it runs whose hide it does not skip, played in a new game.
@@ -198,11 +241,9 @@ test('finding 1570: retail, record by record: what the simulator hides in a new 
     for (let i = 0; i < 40; i++) frame(script, own, w);
     if (w.shown.get('self') === false) for (const o of c.attachedTo) hiddenOff.add(o.toLowerCase());
   }
-  const tab = tmpDataDir();
-  mkdirSync(tab, { recursive: true });
-  for (const [f, v] of [['content-table.json', {}], ['phase-refs.json', s.refs], ['phase-ref-effects.json', s.refEffects], ['phase-quests.json', s.quests], ['script-classes.json', s.scriptClasses]] as const) writeFileSync(join(tab, f), JSON.stringify(v));
+  const tab = await retailTables();
   const w = await start(t, tab, tmpDataDir(), true);
-  w.server.world.adoptContentList(['builtin.omwscripts', 'Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((name, idx) => ({ name, idx })));
+  w.server.world.adoptContentList(RETAIL);
   const wrong: string[] = [], met = new Set<string>();
   let refs = 0;
   for (const [cell, rows] of Object.entries(s.refs)) for (const [key, row] of Object.entries(rows) as [string, { id: string; home?: string }][]) {

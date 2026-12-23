@@ -1346,7 +1346,7 @@ export class Quests {
     // OT3-607: and selfGates (the peer's table only); OT3-665: and refGates ("script|target").
     for (const k of ['world', 'client', 'both', 'worldOnActivate', 'selfGates', 'refGates'] as const) for (const id of table[k] ?? [])
       // Finding 1570: the world's new game runs on the peer whatever its class (BMStartUpScript reads the journal: client
-      // class), or the peer skips the ScriptStart of sendWorldStartup and Solstheim keeps every ref it should hide.
+      // class). Its engine starts that one itself before this table is there; a guard for when the table is first.
       all.push([player.system === true && k === 'client' && isWorldSetupScript(id) ? 'world' : k, id]);
     if (all.length > MAX_SCRIPT_CLASS_IDS) {
       log('error', 'quest.script_classes_capped', { ids: all.length, cap: MAX_SCRIPT_CLASS_IDS });
