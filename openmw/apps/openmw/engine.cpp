@@ -53,6 +53,8 @@
 #include <components/stereo/stereomanager.hpp>
 
 #include <components/sceneutil/glextensions.hpp>
+#include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/webclamps.hpp>
 #include <components/sceneutil/workqueue.hpp>
 
 #include <components/files/configurationmanager.hpp>
@@ -238,6 +240,13 @@ namespace
             // where one reports 32 (Linux) they were 28 to 31, past those WebGPU's kept draws follow
             // (wg_keep.hpp kUnits), and no draw of the scene was ever kept.
             mMaxTextureImageUnits = std::min(mMaxTextureImageUnits, 16);
+            // Finding 1679: 0x8DFB and 0x8DFD are GL_MAX_VERTEX_UNIFORM_VECTORS and GL_MAX_FRAGMENT_UNIFORM_VECTORS.
+            GLint vertexVectors = 0;
+            GLint fragmentVectors = 0;
+            glGetIntegerv(0x8DFB, &vertexVectors);
+            glGetIntegerv(0x8DFD, &fragmentVectors);
+            SceneUtil::LightManager::setLightsThatFit(
+                SceneUtil::WebClamps::lightsThatFit(vertexVectors, fragmentVectors));
             // WebGL/GLES has no fixed-function pipeline. Let OSG rewrite gl_Vertex,
             // gl_*Matrix etc. in shader sources to bound attributes/uniforms.
             if (osg::State* state = graphicsContext->getState())

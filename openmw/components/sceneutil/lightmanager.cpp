@@ -544,7 +544,7 @@ namespace SceneUtil
 
     void LightManager::setMaxLights(int value)
     {
-        mMaxLights = value;
+        mMaxLights = std::min(value, sLightsThatFit);
     }
 
     Shader::ShaderManager::DefineMap LightManager::getLightDefines() const

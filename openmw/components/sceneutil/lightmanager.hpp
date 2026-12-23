@@ -253,6 +253,9 @@ namespace SceneUtil
 
         int getMaxLights() const;
 
+        /// The most lights a shader of this machine can hold (finding 1679); a higher setting works as this many.
+        static void setLightsThatFit(int value) { sLightsThatFit = value; }
+
         bool isClusteredSupported() { return mSupportsClustered; }
 
         std::map<std::string, std::string> getLightDefines() const;
@@ -333,6 +336,7 @@ namespace SceneUtil
         float mPointLightFadeStart;
 
         int mMaxLights;
+        static inline int sLightsThatFit = 64;
 
         bool mSupportsClustered;
 

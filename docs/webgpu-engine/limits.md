@@ -41,3 +41,30 @@ third of it empty, and each camera pass writes at least one. What to do with a n
 
 To measure again: bake, then `node wasm-build/webgpu/tintcheck.mjs [bake dir]`, and the same with `--firefox`: every program as
 a pipeline on a device with the default limits.
+
+## WebGL2: the least a card may offer
+
+WebGPU gives every card the same device, so the table above is what every player has and what `tintcheck` tests. WebGL2 gives
+each card its own limits. Counted on 23 December over the same 1,428 shaders, as Chromium's compiler leaves them (unused
+values and functions gone), with the page's 32 lights and two shadow maps, high tier included:
+
+| limit | most used | least allowed | most used by |
+|---|---|---|---|
+| textures, fragment | 14 declared, 11 read | 16 | `terrain_layers`, four layers; objects 11 / 8, water 10 / 8, effects 7 / 3 |
+| textures, vertex | 0 | 16 | |
+| textures, both stages | 14 | 32 | |
+| uniform vectors, fragment | 185 (128 of them the lights) | 224 | `objects.frag`; water 184, terrain 183, SSAO 183 |
+| uniform vectors, vertex | 179 | 256 | `objects.vert` |
+| varying vectors | 14 packed, 16 unpacked | 15 | `objects.vert`; terrain 10, water 5 |
+| varying components | 46 | 60 | `objects.vert` |
+| vertex attributes | 8 | 16 | |
+| uniform blocks | 0 | 12 | |
+
+- **Nothing is dropped on such a card, because nothing has to be.** On the web the engine works with 16 texture units
+  everywhere (`engine.cpp`, OT3-2234), so the unit layout of the least card is the one every harness run has.
+- **Uniform vectors are not tested at the minimum:** our card and most desktops have 1,024. The only thing that went over is the
+  Options menu's "max lights" from 48 up (finding 1679); the engine now keeps the lights to what fits, 40 on the least card.
+- **Varyings:** 14 of 15 holds with packing, which GLSL ES 3.00 requires. One more vec3 or vec4 in the fullest `objects.vert`
+  and it is 15; two more and those meshes are gone on the least card.
+- The uniform counts are without packing. Chromium refuses at link by the values left in use ("uniforms count exceeds
+  MAX_FRAGMENT_UNIFORM_VECTORS"); measured at its own limit of 1,024 that is 45 to 48 besides the lights where the table has 57.

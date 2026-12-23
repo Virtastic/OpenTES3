@@ -166,6 +166,19 @@ namespace SceneUtil::WebClamps
     {
         return std::min(0.8f, key + emission);
     }
+
+    // Finding 1679: how many lights fit in the uniforms of a shader. A light is a mat4, four vectors. The Options menu
+    // goes to 64 of them, 256 vectors, and WebGL2 promises 224 for a fragment shader and 256 for a vertex shader: past
+    // that nothing that is lit links, and the world is gone. What the largest shaders hold besides the lights was
+    // counted at 57 (objects.frag) and 51 (objects.vert), docs/webgpu-engine/limits.md. Whole steps of the menu.
+    constexpr int sUniformVectorsBesideLights = 60;
+    inline int lightsThatFit(int vertexVectors, int fragmentVectors)
+    {
+        const int vectors = std::min(vertexVectors, fragmentVectors);
+        if (vectors <= 0) // not known
+            return 64;
+        return std::clamp((vectors - sUniformVectorsBesideLights) / 4 / 8 * 8, 8, 64);
+    }
 }
 
 #endif
