@@ -41,6 +41,9 @@ export const SCRIPT_SPEAKER: Readonly<Record<string, string>> = {
   scrollsales: 'ten-tongues_weerhat', moveahnassi: 'ahnassi', movesarandas: 'ienas sarandas', teleporttanusea: 'tanusea veloth',
 };
 
+/** Finding 1477: whom KarrodMovement sends to the walls before the duel. */
+export const COURT = ['tienius delitian', 'king hlaalu helseth', 'ivulen irano', 'evo othreloth', 'drusus gratus', 'diradeni farano'] as const;
+
 /** Finding 640: slave -> the local on Savile Imayn that the same line sets to 1 with the sale. */
 export const SLAVE_SALES: Readonly<Record<string, string>> = {
   'manilian scerius': 'manilianbought', 'jadier mannick': 'jadierbought', ciralinde: 'ciralindebought', menelras: 'menelrasbought',
@@ -221,6 +224,15 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     if (!npc || ci(doc.scriptTargets, s.toLowerCase()) !== undefined) continue;
     (doc.scriptTargets ??= {})[s] = npc;
     out.push({ finding: 469, what: `${s} runs on ${npc}` });
+  }
+
+  // Finding 1477: KarrodMovement has sent six of the court to the walls (`moveOnce` 1) and waits for them, and no walk of theirs is on
+  // record (1476): a restart took it. At 0 it sends them again; who had arrived is not counted twice.
+  const court = ci(doc.scriptVars, 'karrodmovement'), six = COURT.map((id) => t.phaseRefsOf(id)); // somebody the tables do not know: no repair
+  if (court && stage('tr_champion') >= 20 && stage('tr_champion') < 80 && ci(doc.globals, 'karrodfightstart') === 3
+    && ci(court, 'moveonce') === 1 && (ci(court, 'movecounter') ?? 0) < 6 && six.every((r) => r.length > 0) && !six.flat().some((r) => doc.walkOrders?.[r.refKey])) {
+    court[Object.keys(court).find((k) => k.toLowerCase() === 'moveonce')!] = 0;
+    out.push({ finding: 1477, what: 'the court takes its places again' });
   }
 
   // At 6 a stone writes BM_Stones 80 and sets -1: a count below the rituals done never gets there.

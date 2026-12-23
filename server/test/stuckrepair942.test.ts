@@ -10,7 +10,7 @@ import { startServer } from '../src/server';
 import { recentLogs } from '../src/log';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { PlayerStore } from '../src/persist/playerstore';
-import { CORPRUS_IMMUNITIES, NAVIL, RITUALS, SCRIPT_SPEAKER, SLAVE_SALES, UNDERGROUND, VAMPIRE_CLANS, VAMPIRE_COMMON, VAMPIRE_POINTS, repairStuck, stuckRepairAtLogin, type StuckRepairTables } from '../src/core/stuckrepair';
+import { COURT, CORPRUS_IMMUNITIES, NAVIL, RITUALS, SCRIPT_SPEAKER, SLAVE_SALES, UNDERGROUND, VAMPIRE_CLANS, VAMPIRE_COMMON, VAMPIRE_POINTS, repairStuck, stuckRepairAtLogin, type StuckRepairTables } from '../src/core/stuckrepair';
 // @ts-expect-error plain JS tool, no types
 import { newState, collect, finish } from '../tools/quest-items.mjs';
 // @ts-expect-error plain JS tool, no types
@@ -18,12 +18,12 @@ import * as esm from '../tools/esm-reader.mjs';
 import { TestClient, tmpDataDir } from './helpers';
 
 const { readRecords, sub, zstr } = esm as { readRecords(f: string): Iterable<{ type: string; subs: [string, Buffer][] }>; sub(r: unknown, n: string): Buffer | undefined; zstr(b?: Buffer): string };
-const SAVILE = 'c:175647:1', CIRALINDE = 'c:177000:1', DREMORA = 'c:5000:1';
+const SAVILE = 'c:175647:1', CIRALINDE = 'c:177000:1', DREMORA = 'c:5000:1', HELSETH = 'c:5002:2';
 const T: StuckRepairTables = {
   stageAsked: (q, i) => (({ 'ms_x:20': ['the errand'], 'ms_x:30': ['the errand', 'the delivery'] }) as Record<string, string[]>)[`${q}:${i}`],
   stageTopics: (q, i) => (({ 'ms_x:20': ['the delivery', 'the errand'], 'ms_x:30': ['the delivery', 'the errand'], 'ms_x:40': ['a greeting'] }) as Record<string, string[]>)[`${q}:${i}`],
   phaseRefId: (_c, r) => (r === DREMORA ? 'dremora_ttmg' : r === 'c:5001:1' ? 'fjol' : undefined),
-  phaseRefsOf: (id) => (({ 'savile imayn': [{ cellKey: '15,5', refKey: SAVILE }], ciralinde: [{ cellKey: UNDERGROUND, refKey: CIRALINDE }] }) as Record<string, { cellKey: string; refKey: string }[]>)[id] ?? [],
+  phaseRefsOf: (id) => (({ ...Object.fromEntries(COURT.map((who, i) => [who, [{ cellKey: 'throne', refKey: `c:${5001 + i}:2` }]])), 'savile imayn': [{ cellKey: '15,5', refKey: SAVILE }], ciralinde: [{ cellKey: UNDERGROUND, refKey: CIRALINDE }] }) as Record<string, { cellKey: string; refKey: string }[]>)[id] ?? [],
   killedOnce: new Set(['fjol']), respawnQuestActors: new Set(['dremora_ttmg']),
 };
 const NOW = 1000;
@@ -40,6 +40,23 @@ test('finding 469: a script that runs without the NPC it was started on gets tha
   once(d);
   healthy('its NPC is known', { scripts: ['helsmovescript'], scriptTargets: { helsmovescript: 'king hlaalu helseth' } });
   healthy('a script that needs none', { scripts: ['colonytimer'] });
+});
+
+test('finding 1477: the court was on its way to the walls when a restart took the walk: Karrod\'s script sends them again', () => {
+  const vars = { initialized: 1, moveOnce: 1, moveCounter: 2, tienMove: -1, helsMove: -1, evoMove: 0 };
+  const at = (more: PlayerDoc): PlayerDoc => ({ journal: { TR_Champion: 70 }, globals: { KarrodFightStart: 3 }, scripts: ['KarrodMovement'],
+    scriptTargets: { KarrodMovement: 'king hlaalu helseth' }, scriptVars: { KarrodMovement: { ...vars } }, ...more });
+  const [f, d] = run(at({}));
+  assert.deepEqual([f, d.scriptVars], [[1477], { KarrodMovement: { ...vars, moveOnce: 0 } }], 'who had arrived is not counted again');
+  once(d);
+  const walk = { cell: 'throne', args: { package: 'travel', x: 1, y: 2, z: 3 } };
+  healthy('their walk is on record (finding 1476)', at({ walkOrders: { [HELSETH]: walk } }));
+  assert.deepEqual(run(at({ walkOrders: { 'c:1:1': walk } }))[0], [1477], 'somebody else\'s walk');
+  healthy('not sent yet', at({ scriptVars: { KarrodMovement: { ...vars, moveOnce: 0 } } }));
+  healthy('all six are there: it goes on by itself', at({ scriptVars: { KarrodMovement: { ...vars, moveCounter: 6 } } }));
+  healthy('the duel is over', at({ journal: { TR_Champion: 80 } }));
+  const sick = at({}), less: StuckRepairTables = { ...T, phaseRefsOf: (id) => (id === 'evo othreloth' ? [] : T.phaseRefsOf(id)) };
+  assert.deepEqual(repairStuck(less, sick, NOW), [], 'the tables do not know them all: nobody can tell whether a walk is on record');
 });
 
 test('finding 466: a timer the stage always starts, and that is not running, is started', () => {
@@ -251,6 +268,10 @@ test('the names and places the repairs rely on are the game\'s own', { skip: !MW
     const by = [...scripts].filter(([, text]) => new RegExp(`startscript[\\s,]+"?${s}\\b`).test(text)).map(([id]) => id);
     assert.deepEqual(by, s === 'karrodmovement' ? ['karrodscript'] : [], `${s}: and by no script`);
   }
+  // Finding 1477: these six are sent at `moveonce` 0, and that sets the 1.
+  const court = scripts.get('karrodmovement')!;
+  assert.deepEqual([...court.matchAll(/"([^"\r\n]+)"->aitravel/g)].map((m) => m[1]), [...COURT]);
+  assert.match(court, /if \( moveonce == 0 \)\s+if \( karrodfightstart == 3 \)[^]*?set moveonce to 1/);
   assert.deepEqual(Object.fromEntries(sales), SLAVE_SALES);
   for (const q of RITUALS) {
     const by = [...scripts].filter(([, text]) => new RegExp(`journal[\\s,]+"?${q}"?[\\s,]+100`).test(text));
