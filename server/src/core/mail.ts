@@ -30,6 +30,10 @@ export interface MailConfig {
   maxBodyChars: number;
 }
 
+/** Finding 1792: how many letters of one stranger (all their characters) lie in a mailbox at a time. One person could fill
+ *  somebody's in three hours, and then nobody else's letter arrived. */
+const STRANGER_LETTERS = 5;
+
 export interface MailDeps {
   store: MailStore;
   trades: Pick<Trades, 'escrowOut' | 'escrowIn'>;
@@ -41,6 +45,10 @@ export interface MailDeps {
   onlineChar(charId: string): Player | undefined;
   /** Blocked either way, or the recipient muted the sender. */
   refuses(fromAcct: string, toAcct: string): boolean;
+  /** Finding 1792: friends, or in one party or fellowship. Absent = nobody is counted as a stranger. */
+  friends?(a: string, b: string): boolean;
+  /** Finding 1792: the ids of an account's characters. */
+  charsOf?(account: string): string[];
   send(p: Player, event: string, body: Record<string, unknown>): void;
   now(): number;
   downed?(id: number): boolean;
@@ -150,6 +158,8 @@ export class Mail {
       return this.result(p, 'Send', false, 'rate');
     }
     if (this.d.store.count(to.charId) >= this.cfg.mailboxCap) return this.result(p, 'Send', false, 'mailbox_full');
+    if (this.d.friends && !this.d.friends(p.accountKey, to.key)
+      && this.d.store.countFrom(to.charId, this.d.charsOf?.(p.accountKey) ?? [p.charId]) >= STRANGER_LETTERS) return this.result(p, 'Send', false, 'mailbox_full');
     const letter = {
       toChar: to.charId, toName: to.name, fromChar: p.charId, fromName: p.name,
       sentAt: now, expiresAt: now + this.cfg.expiryMs, subject: draft.subject, body: draft.body,

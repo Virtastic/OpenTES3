@@ -79,6 +79,12 @@ export class MailStore {
     return (this.db.prepare('SELECT count(*) AS n FROM mail WHERE to_char = ?').get(toChar) as { n: number }).n;
   }
 
+  /** Letters these characters wrote that still lie there (what came back to its sender is not one). */
+  countFrom(toChar: string, fromChars: string[]): number {
+    return (this.db.prepare('SELECT count(*) AS n FROM mail WHERE to_char = ? AND returned = 0 AND from_char IN (SELECT value FROM json_each(?))')
+      .get(toChar, JSON.stringify(fromChars)) as { n: number }).n;
+  }
+
   unseen(toChar: string): number {
     return (this.db.prepare('SELECT count(*) AS n FROM mail WHERE to_char = ? AND seen = 0').get(toChar) as { n: number }).n;
   }

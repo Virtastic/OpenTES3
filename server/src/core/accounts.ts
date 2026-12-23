@@ -165,6 +165,15 @@ function handleReadsAsStaff(handle: string): boolean {
   if (whole(plain) || readsAsStaff(read(plain)) || readsAsStaff(read(plain.replace(/\d+$/, '')))) return true;
   return handle.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).some((w) => STAFF_PEOPLE.test(w.toLowerCase()));
 }
+/** Finding 1793: a fellowship's name, which stands on the invitation a stranger reads. Narrower than for a person: a
+ *  "Staff of Magnus" or a "Mod Squad" is only a name. A word of Latin and Cyrillic or Greek letters mixed is made to deceive. */
+export function groupReadsAsStaff(name: string): boolean {
+  const words = name.split(/[ '-]+/).flatMap((w) => w.split(/(?<=[a-z0-9])(?=[A-Z])/)).map((w) => w.replace(/[013457]/g, (d) => LOOKED_LIKE[d]!).toLowerCase());
+  const people = /^(?:admin|administrator|moderator|gm|gamemaster|virtastic|opentese?)s?$/;
+  return words.some((w, i) => people.test(w) || people.test((words[i - 1] ?? '') + w)
+      || (/^(?:official|server|game)$/.test(words[i - 1] ?? '') && /^(?:staff|team|support|mods?|help)$/.test(w)))
+    || name.split(/[ '-]+/).some((w) => /\p{Script=Latin}/u.test(w) && /[\p{Script=Cyrillic}\p{Script=Greek}]/u.test(w));
+}
 // Character names (OT3-32): what other players read over a head on the one public world. Words
 // of letters joined by single spaces, apostrophes or hyphens ("M'aiq", "Jo-Ann Telvanni"),
 // ASCII only so nobody can wear a look-alike of someone else's name.
@@ -727,6 +736,12 @@ export class AccountStore {
         WHERE accounts.key <> ?`,
     ).all(exceptAccountKey.toLowerCase()) as { name: unknown }[])
       .some((r) => typeof r.name === 'string' && (characterNameKey(r.name) === want || nameLook(r.name) === look));
+  }
+
+  /** The ids of an account's characters, from the table. */
+  characterIds(accountKey: string): string[] {
+    return (this.db.prepare("SELECT json_extract(c.value, '$.id') AS id FROM accounts, json_each(accounts.doc, '$.characters') c WHERE accounts.key = ?")
+      .all(accountKey.toLowerCase()) as { id: unknown }[]).flatMap((r) => typeof r.id === 'string' ? [r.id] : []);
   }
 
   /** The refusal for a character name, rules then uniqueness; null when it may be used. */

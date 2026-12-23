@@ -9,6 +9,7 @@
 // is carried alongside, and only when the friend is actually online.
 
 import { msg, type Msg } from '../l10n';
+import { groupReadsAsStaff } from './accounts';
 import type { Player, Roster } from './players';
 import { SocialStore, type AccountKey, type PresenceRow } from './socialstore';
 import type { LValue, LTable, JsLike } from '../proto/lser';
@@ -137,7 +138,7 @@ export const FELLOWSHIP_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export function fellowshipName(raw: string): string | undefined {
   const n = raw.normalize('NFC').replace(/\s+/g, ' ').trim();
   if (n.length < 3 || n.length > 24) return undefined;
-  return /^[\p{L}\p{N}][\p{L}\p{N} '\-]*$/u.test(n) ? n : undefined;
+  return /^[\p{L}\p{N}][\p{L}\p{N} '\-]*$/u.test(n) && !groupReadsAsStaff(n) ? n : undefined;
 }
 
 /** Finding 302: a guard's arrest window holds this long at most (quests.ts FORCED_DIALOGUE_MS). */

@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AccountStore, characterNameProblemMsg, nameHeldInCreation, validUsername } from '../src/core/accounts';
+import { fellowshipName } from '../src/core/social';
 import { tmpDataDir } from './helpers';
 
 async function account(store: AccountStore, name: string) {
@@ -50,4 +51,10 @@ test('finding 1791: a character name that looks like somebody else\'s, or a ques
   assert.equal(characterNameProblemMsg('Sotha SiI')?.code, 'srv.name.npc');
   assert.equal(characterNameProblemMsg('Ilia'), null);
   assert.equal(characterNameProblemMsg('IVO'), null);
+});
+
+// Finding 1793: the name of a fellowship stands on the invitation a stranger reads.
+test('finding 1793: a fellowship cannot be called what reads as staff', () => {
+  for (const n of ['OpenTES3 Staff', 'Moderators', 'The Admins', 'Game Masters', 'adm1n team', 'Server Support', 'Official Team', 'GM Help', 'TheAdmins', '\u0410dmins', 'M\u043Ed Team']) assert.equal(fellowshipName(n), undefined, n);
+  for (const n of ['Tea Drinkers', 'Staff of Magnus', 'The Broken Staff', 'Mod Squad', 'Support Group', 'The Server Room', '\u0427\u0430\u0439\u043D\u0438\u043A\u0438', 'Caf\u00E9 Vivec', 'Badminton Club', 'House 42', 'Team Rocket']) assert.equal(fellowshipName(n), n, n);
 });

@@ -21,7 +21,7 @@ function player(n: number): Player {
 }
 
 /** One server process over `dir`: the store, trades and mail wired as server.ts wires them. */
-function boot(dir: string, opts: { cfg?: Partial<MailConfig>; online?: Player[]; bound?: Set<string>; clock?: { t: number } } = {}) {
+function boot(dir: string, opts: { cfg?: Partial<MailConfig>; online?: Player[]; bound?: Set<string>; clock?: { t: number }; friends?: (a: string, b: string) => boolean; charsOf?: (a: string) => string[] } = {}) {
   const store = new PlayerStore(dir, 'w1');
   const online = opts.online ?? [];
   const sent: Sent[] = [];
@@ -53,6 +53,7 @@ function boot(dir: string, opts: { cfg?: Partial<MailConfig>; online?: Player[];
     refuses: (from, to) => from === 'a9' || to === 'a9',
     send: (p, event, body) => sent.push({ to: p.charId, event, body }),
     now: () => clock.t,
+    ...(opts.friends ? { friends: opts.friends } : {}), ...(opts.charsOf ? { charsOf: opts.charsOf } : {}),
   });
   const ev = (p: Player, name: string, body: Record<string, string> = {}) => mail.handleEvent(p, name, new Map(Object.entries(body)));
   const result = () => sent.filter((s) => s.event === 'MailResult').at(-1)?.body;
@@ -372,4 +373,21 @@ test('finding 391: a letter already erased before the fix (from "(deleted)") is 
   assert.equal(box.length, 1, 'kept by the recipient');
   assert.equal(box[0]!.expiresAt, undefined);
   assert.equal(w.mailStore.inbox('gone').length, 0);
+});
+
+// OT3-1063 finding 1792: ONE STRANGER FILLS NOBODY'S MAILBOX. Fifty letters, twenty an hour: after three hours nobody else
+// could write to that character, until each letter had been thrown away by hand.
+test('finding 1792: a stranger may have five letters in a mailbox, a friend as many as fit', () => {
+  const one = player(1), two = player(2), three = player(3), four = player(4);
+  const w = boot(tmpDataDir(), { cfg: { mailboxCap: 20 }, friends: (a, b) => [a, b].sort().join() === 'a1,a3',
+    charsOf: (a) => a === 'a2' ? ['c2', 'c4'] : [`c${a.slice(1)}`] }); // P2 and P4 are two characters of one account
+  four.accountKey = 'a2';
+  const write = (from: Player, n: number) => { let ok = 0; for (let i = 0; i < n; i++) { w.ev(from, 'MailSend', { name: 'P1', payload: payload({ subject: `no. ${i}`, body: 'x' }) }); if (w.result()?.ok) ok++; } return ok; };
+  assert.equal(write(two, 8), 5, 'a stranger');
+  assert.equal(w.result()?.detail, 'mailbox_full');
+  assert.equal(write(four, 2), 0, 'nor with a second character');
+  assert.equal(write(three, 8), 8, 'a friend');
+  const id = w.mailStore.inbox('c1', 50).find((m) => m.fromChar === 'c2')!.id;
+  w.ev(one, 'MailDelete', { id: String(id) });
+  assert.equal(write(four, 2), 1, 'thrown away: there is room for one again');
 });

@@ -2572,6 +2572,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     characterByName: (name) => accounts.characterByName(name),
     onlineChar: (charId) => { const p = roster.activeForChar(charId); return p?.inWorld ? p : undefined; },
     refuses: (from, to) => socialStore.blockedEitherWay(from, to) || socialStore.isMuted(to, from),
+    friends: (a, b) => socialStore.areFriends(a, b) || (socialStore.partyOf(a)?.members.includes(b) ?? false) || (socialStore.fellowshipOf(a)?.members.includes(b) ?? false), // finding 1792
+    charsOf: (account) => accounts.characterIds(account),
     send: (p, event, body) => p.peer.sendEvent(event, body as JsLike),
     now: () => Date.now(),
     downed: (id) => (downed?.isDowned(id) ?? false) || deathWait.isWaiting(id), // finding 1707: a corpse is down
