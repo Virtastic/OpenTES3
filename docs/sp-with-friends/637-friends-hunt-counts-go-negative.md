@@ -21,3 +21,4 @@
 - **Existing characters:** a count that already went negative is not repaired. No live case was looked for.
 - **Proof:** `server/test/bloodmoon-hunttogether.test.ts` (wired; both halves seen failing on their own).
   Needs a peer rebuild (server). Not played. Plane OT3-2091.
+- **With script classes off** none of this ran until finding [1552](1552-trolls-shared-out-never-eight.md) (2026-12-23).

@@ -1569,6 +1569,10 @@ export class WorldState {
    *  engines only. Undefined (unset, observe, off) = nobody is muted. */
   deathBystanders?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] },
     viewers: Player[]) => Set<number> | undefined;
+  /** Finding 1552, script classes off: asked before a death is sent. Whoever it belongs to is freed from OT3-718's hold;
+   *  returned are the viewers for whom the dead one's own script must not read it, in every killEffectCheck mode. */
+  deathPages?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[]; took?: ReadonlySet<number> },
+    viewers: Player[]) => Set<number> | undefined;
   /** OT3-812: the player ids among `viewers` that own this death (killeffects.deathOwners: a
    *  fighter, a party member sharing it, or everyone when no human fought it), in every
    *  killEffectCheck mode. A storied death's `dead` fact and quest loot go to these only. */
@@ -3306,7 +3310,8 @@ export class WorldState {
     if (v && owners) v.owners = new Set(present.filter((p) => owners.has(p.id)).map((p) => p.charId)); // finding 567
     const looksOn = (p: Player): boolean => guest(p) || (owners !== undefined && !owners.has(p.id));
     const out = lToJs(body) as Record<string, JsLike>;
-    this.relayActor(cellKey, player.id, 'ActorDeath', out, ref.key, cellKey, { body: { ...out, mute: true }, to: looksOn });
+    const muted = recordId ? this.deathPages?.(vkill, present.filter((p) => !looksOn(p))) : undefined; // finding 1552
+    this.relayActor(cellKey, player.id, 'ActorDeath', out, ref.key, cellKey, { body: { ...out, mute: true }, to: (p) => looksOn(p) || muted?.has(p.id) === true });
     // OT3-549: the holder's engine bumped its own death counter for the copy's record, and the
     // peer's GetDeadCount is the WORLD's tally (its scripts read it). The world lost nobody: the
     // unchanged tally goes back, and actors.lua (authKills) holds the peer to it.
@@ -5750,7 +5755,7 @@ export class WorldState {
         // hide waits DEATH_SHOW_MS (sendDeadHide): a disabled ref's local script does not run. They are
         // this death's witnesses in the tally below (kill count, OnDeath credit), as a variant's phase is.
         const out = lToJs(body) as Record<string, JsLike>;
-        const alt = this.deathMuteAlt(cellKey, ref.key, body, out, this.combatOf.get(ref.key), hitters);
+        const alt = this.deathMuteAlt(cellKey, ref.key, body, out, this.combatOf.get(ref.key), hitters, copyTook);
         for (const p of took.concat(shownOnly)) {
           copyDeathSeen.add(p.id);
           p.peer.sendEvent('ActorDeath', alt && alt.to(p) ? alt.body : out);
@@ -5912,7 +5917,7 @@ export class WorldState {
    *  "enforce": the same ActorDeath with `mute` (actors.lua MP_ActorDeath mutes OnDeath instead of
    *  lifting it). Undefined when nobody is muted. */
   private deathMuteAlt(cellKey: string, refKey: string, body: LTable, out: Record<string, JsLike>, foe: number | undefined,
-    hitters: number[] | undefined): { body: JsLike; to: (p: Player) => boolean } | undefined {
+    hitters: number[] | undefined, took?: ReadonlySet<number>): { body: JsLike; to: (p: Player) => boolean } | undefined {
     if (!this.deathBystanders) return undefined;
     const recordId = str(body.get('killedRecordId'), MAX_RECORD_ID)?.toLowerCase();
     if (!recordId) return undefined;
@@ -5920,9 +5925,10 @@ export class WorldState {
     const viewers: Player[] = [];
     for (const p of this.roster.inWorld()) if (p.system !== true && this.hears(p, cellKey)) viewers.push(p);
     if (viewers.length === 0) return undefined;
-    const mute = this.deathBystanders({ recordId, cellKey, refKey, ...(killer !== undefined ? { killerId: killer } : {}),
-      ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) }, viewers);
-    if (!mute || mute.size === 0) return undefined;
+    const kill = { recordId, cellKey, refKey, ...(killer !== undefined ? { killerId: killer } : {}),
+      ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}), ...(took ? { took } : {}) };
+    const mute = new Set([...(this.deathPages?.(kill, viewers) ?? []), ...(this.deathBystanders(kill, viewers) ?? [])]);
+    if (mute.size === 0) return undefined;
     log('info', 'world.death_muted', { cellKey, refKey, refId: recordId, muted: mute.size });
     return { body: { ...out, mute: true }, to: (p) => mute.has(p.id) };
   }

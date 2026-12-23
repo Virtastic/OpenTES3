@@ -2155,8 +2155,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     showMs: () => WorldState.DEATH_SHOW_MS,
   });
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
-  world.onDeathCredit = (ck, ref, witnesses, kill) => {
-    const seen = witnesses.map((id) => roster.get(id)).filter((p): p is NonNullable<typeof p> => p !== undefined);
+  const deathTakers = (ck: string, kill: Parameters<typeof killEffects.deathOwners>[0] & { took?: ReadonlySet<number> }, seen: Player[]) => {
     const { owners, bystanders } = killEffects.deathOwners(kill, seen);
     // Finding 066: a party member who fought an actor that stands only in the ANCHOR's world
     // (Hircine's aspect, enabled by the anchor's own hunt) does not run its OnDeath: their own
@@ -2167,6 +2166,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // Finding 890: whoever killed it, and also when they are no longer in one party. Not here: it is owed.
     const own = asker !== undefined ? seen.filter((p) => p.charId === asker)
       : kill.refKey === undefined ? owners : owners.filter((p) => kill.took?.has(p.id) === true || world.ownWorldAgrees(p, ck, kill.refKey!));
+    return { owners, bystanders, asker, own };
+  };
+  world.onDeathCredit = (ck, ref, witnesses, kill) => {
+    const seen = witnesses.map((id) => roster.get(id)).filter((p): p is NonNullable<typeof p> => p !== undefined);
+    const { owners, bystanders, asker, own } = deathTakers(ck, kill, seen);
     if (asker !== undefined && own.length === 0) world.oweCountedKill(ck, kill.refKey!);
     const borrowed = owners.filter((p) => !own.includes(p));
     if (borrowed.length) log('info', 'quest.ondeath_not_own_world', { cellKey: ck, refKey: kill.refKey, recordId: kill.recordId, members: borrowed.map((p) => p.name) });
@@ -2176,6 +2180,18 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       else if (!placed) deathScenes.onDeath(p, world.refHome(p, ck, kill.refKey) ?? ck, kill.refKey, kill.recordId, ck);
     }
     quests.sendOnDeath(ck, ref, own.map((p) => p.id), bystanders.concat(borrowed).filter((p) => !own.includes(p)).map((p) => p.name));
+  };
+  // Finding 1552: with script classes off nothing grants an OnDeath: every page that sees the fall reads it, but one that OT3-718
+  // holds (no blow of theirs) never does. So the grant's rule is told before the death: whoever's it is, is let go (two friends
+  // shared Karstaag's eight trolls out, and neither ever had eight), and it is muted for who only helped in the anchor's story
+  // (066) or with a friend's hunter (637). A stranger's page is [sharing] killEffectCheck's, but it never counts: no `dead`
+  // fact goes with it, the same troll would be counted again.
+  world.deathPages = (kill, viewers) => {
+    const { cellKey, refKey } = kill;
+    if (config.sharing.scriptClasses || config.sharing.killEffectCheck === 'off' || refKey === undefined) return undefined;
+    const { own, owners } = deathTakers(cellKey, kill, viewers), counted = contentTable.countsForCharacter(kill.recordId);
+    for (const p of own) quests.deathIsTheirs(p, cellKey, refKey);
+    return new Set((counted ? viewers : owners).filter((p) => !own.includes(p)).map((p) => p.id));
   };
   // OT3-672: under enforce a bystander's engine never reads the death's OnDeath (ActorDeath `mute`).
   world.deathBystanders = (kill, viewers) => {

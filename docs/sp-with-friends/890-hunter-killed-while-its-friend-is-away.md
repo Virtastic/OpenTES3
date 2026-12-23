@@ -16,3 +16,4 @@
   written by the game's own script on their engine, on a body it can see.
 - **Proof:** `server/test/hunterwithoutowner890.test.ts` (both cases seen failing first: no hunter asked for, no
   OnDeath sent). Scenario s2032 judges the first on a real engine, not run yet. Server rebuild only. Plane OT3-2418.
+- **With script classes off** the rule had no effect until finding [1552](1552-trolls-shared-out-never-eight.md) (2026-12-23).

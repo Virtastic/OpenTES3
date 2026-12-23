@@ -957,6 +957,13 @@ export class Quests {
     // Without the copy's key: a player's game has the one NPC, and looked for a copy and did nothing (finding 775).
     p.peer.sendEvent('ForcedGreeting', { ...objRefToJs(at.ref), cellKey: at.cellKey, mine });
   }
+  /** Finding 1552: the actor dies now, and the death counts for `p`, who struck no blow: its script runs for them too. */
+  deathIsTheirs(p: Player, cellKey: string, refKey: string): void {
+    for (const row of this.greetOwners.rowsOf(cellKey, refKey)) {
+      if (!this.greetsNot(p, row)) continue;
+      this.tellGreeting(p, this.greetOwners.note(cellKey, row.ref, row.vphase, p.charId).row, true);
+    }
+  }
   private greetsNot(p: Player, row: FoughtRow): boolean {
     return !GreetOwners.mine(row, p.charId) && (this.ctx.variantRoute?.(p, row.cellKey, row.ref.key) ?? undefined) === row.vphase && this.seesFight(p, row);
   }
