@@ -27393,6 +27393,29 @@ do
   end
 end
 
+print('finding 1890: a chest is looked into before what came out of it is reported')
+do
+  local OB = './openmw/files/data/scripts/mp/objects.lua'
+  local looked, valid = {}, function(v) return { isValid = function() return v end } end
+  local watches = { a = { obj = valid(true), last = {}, nextPoll = 9 }, gone = { obj = valid(false), last = {} },
+    refilled = { obj = valid(true), last = {}, rebase = true }, unread = { obj = valid(true) } }
+  local names = { frameNo = 1, containerWatch = watches, CONTAINER_POLL = 0.25, objects = {}, core = { getRealTime = function() return 5 end },
+    guard = { entry = function(_, f, ...) f(...) return true end }, diffContainer = function(_, w) looked[#looked + 1] = w end }
+  local fn, err = excerpt(OB, 'function objects.takesFirst()', 'function objects.tick(now)', nil, 'return objects.takesFirst', names)
+  check('finding 1890: takesFirst is where this test expects it', fn ~= nil, tostring(err))
+  if fn then
+    local first = fn()
+    first() first()
+    check('finding 1890: once a frame, and not one just being refilled, gone or never read', #looked == 1 and looked[1] == watches.a)
+    check('finding 1890: its next poll is a full one away', watches.a.nextPoll == 5.25)
+  end
+  local gl = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local a, b = gl:match('mpItemAcquiredOut = function%(data%)(.-)\n    end,'), gl:match('mpInventoryOut = function%(data%)(.-)\n    end,')
+  local function before(body, what) local x, y = (body or ''):find('objects.takesFirst()', 1, true), (body or ''):find(what, 1, true) return x ~= nil and y ~= nil and x < y end
+  check('finding 1890: before the credit', before(a, 'outbox.send('))
+  check('finding 1890: and before the pack', before(b, "mp.sendEvent('PlayerInventory'"))
+end
+
 print('OT3-784 a take from a store that goes unreadable is still reported (s712: contents-unreadable)')
 do
   local OB = './openmw/files/data/scripts/mp/objects.lua'

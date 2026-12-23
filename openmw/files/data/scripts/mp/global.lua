@@ -4675,6 +4675,7 @@ local eventHandlers = {
     -- its ack lands (world.lua creditOnRegister), before the first declaration naming it.
     mpItemAcquiredOut = function(data)
         if type(data.id) ~= 'string' then return end
+        objects.takesFirst() -- finding 1890
         local netId = worldmp.toNet(data.id)
         if netId == data.id and worldmp.isDynamicId and worldmp.isDynamicId(data.id) then
             if worldmp.creditOnRegister then worldmp.creditOnRegister(data.id, data.n) end
@@ -4692,6 +4693,7 @@ local eventHandlers = {
         if type(data) == 'table' and type(data.name) == 'string' then net.outbox.send(data.name, data.body or {}) end
     end,
     mpInventoryOut = function(data)
+        objects.takesFirst() -- finding 1890
         worldmp.tellRest(core.getRealTime()) -- finding 720: hours rested go out before what they recharged
         if worldmp.holdPack(data.items, core.getRealTime()) then return end -- finding 913: MP_DeclareNow asks again
         worldmp.sendReadyCredits()

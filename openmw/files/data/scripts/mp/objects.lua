@@ -3899,6 +3899,21 @@ end
 
 -- ---------------------------------------------------------------- tick
 
+-- Finding 1890: THE TAKE BEFORE ITS REPORT. The player script sees a gain on a 0.25 s beat of its own, a chest is looked into on
+-- another, so about every second report went out before the take it tells of. A line that died between the two left the server with
+-- a gain from nowhere, and the take said again after it brought the same thing a second time. global.lua asks for this first. Not a
+-- chest whose contents the server is just replacing: that reading has to wait for its frame (watch.rebase).
+function objects.takesFirst()
+    if objects.takesFirstAt == frameNo then return end
+    objects.takesFirstAt = frameNo
+    for _, watch in pairs(containerWatch) do
+        if watch.last and not watch.rebase and watch.obj:isValid() then
+            watch.nextPoll = core.getRealTime() + CONTAINER_POLL
+            guard.entry('containerWatch.first', diffContainer, watch.obj, watch)
+        end
+    end
+end
+
 function objects.tick(now)
     frameNo = frameNo + 1
     -- OT3-278: each section runs isolated (guard.step, '[mp] onUpdate tick objects.<section>
