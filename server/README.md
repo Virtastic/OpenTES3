@@ -803,15 +803,17 @@ self-hosting `docker-compose.yml`:
 
 ```sh
 # /etc/cron.d/openmw-web-backup (as root)
-7 * * * * root docker exec openmw-web node tools/backup-sqlite.mjs --data /data \
-  --ship 'rclone copy {} offsite:openmw-backups/'
+7 * * * * root docker exec openmw-web node tools/backup-sqlite.mjs --data /data --ship 'rclone copy {} offsite:openmw-backups/' 2>&1 | logger -t openmw-web-backup
 ```
+
+One line, because cron knows no continuation. Without `logger` the result goes to cron's mail, which most hosts throw away; read it with
+`journalctl -t openmw-web-backup`. As root, not `-u`: root's own files in the data dir are part of the backup.
 
 Off-box retention is the bucket's lifecycle rule (OT3-396: set it to at most 30 days; that is
 the erasure window in PRIVACY.md). `--ship` also ships `erasures.jsonl` (kept out of the
 archives); after a restore run `node dist/tools/replay-erasures.mjs --data <dir>`. The ops
 runbook is `docs/OPS-RECOVERY.md`. The server exports
-`omwmp_backup_age_seconds` (seconds since the last good backup, `-1` = none yet); alert
+`opentes3_backup_age_seconds` (seconds since the last good backup, `-1` = none yet); alert
 when it passes 7200.
 
 Restore: stop the container, then
