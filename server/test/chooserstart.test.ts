@@ -149,6 +149,12 @@ test('1949: a server that is away, restarting, full or closed is asked again by 
   }
 });
 
+test('1949: pages opened in the same second do not ask in the same second', opts, async () => {
+  const beats = new Set<number>();
+  for (let i = 0; i < 20; i++) { const p = chooser(() => 'down', signal); await settle(1); for (const ms of p.every()) beats.add(Math.floor(ms / 1000)); }
+  assert.ok(beats.size >= 5, `the asks fall in ${beats.size} different seconds of ten`);
+});
+
 test('1949: a tab nobody looks at does not ask; coming back to it does, at once', opts, async () => {
   let now: Answer = { status: 502 };
   const p = chooser(() => now, signal);

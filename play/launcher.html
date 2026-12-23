@@ -1336,7 +1336,7 @@
    // Finding 1949: "back in a moment" was the last word until the player reloaded the page. While Online is anything but
    // open the page asks again, and once more when the player comes back to its tab.
    const askAgain = () => { if (document.visibilityState === 'visible' && / bad/.test($('online-st').className)) askStatus(); };
-   setInterval(askAgain, 20000);
+   setInterval(askAgain, 15000 + Math.random() * 10000); // each page its own beat: many come back at one moment
    document.addEventListener('visibilitychange', askAgain);
    // A verified owner gets the hosted copy offered automatically. HEAD: no bytes, and the
    // gateway answers 200 only to a session whose ESMs verified (mwdata-routes mayServe).
