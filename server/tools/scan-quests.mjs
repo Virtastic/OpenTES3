@@ -2124,6 +2124,30 @@ export function stageNeeds(sources, quests, ok) {
   return out;
 }
 
+/** Finding 1601: what a stage takes out of the world with its carrier while a later line of the quest still asks for it
+ *  (phase-quests.json `found`: { "<index>": [item] }). Every line that writes MS_WhiteGuar 70 asks for the amulet from the dead
+ *  healer's body, leaves it with the player and takes the body away; 80 asks for the amulet. `carried`: actor -> [count, item]. */
+export function stageFound(sources, quests, carried) {
+  const holds = new Map([...carried].map(([who, es]) => [who.toLowerCase(), new Set(es.map(([, id]) => id.toLowerCase()))]));
+  const rows = new Map();
+  for (const s of sources) {
+    const asks = new Set((s.conds ?? []).filter((c) => c.type === '5' && c.name && ((c.cmp === '2' && c.value >= 0) || ((c.cmp === '0' || c.cmp === '3') && c.value > 0))).map((c) => c.name.toLowerCase()));
+    const ops = s.parsed.effects ?? [];
+    const gone = new Set(ops.filter((e) => e.op === 'disable' && e.ref).flatMap((e) => [...(holds.get(e.ref.toLowerCase()) ?? [])]));
+    const taken = new Set(ops.filter((e) => e.op === 'removeitem' && e.ref === 'player').map((e) => String(e.args?.[0]).toLowerCase()));
+    for (const x of new Set(s.parsed.stagesSet.map((y) => `${y.quest}:${y.index}`))) (rows.get(x) ?? rows.set(x, []).get(x)).push({ asks, gone, taken });
+  }
+  const out = [];
+  for (const [key, all] of rows) {
+    const at = key.lastIndexOf(':'), quest = key.slice(0, at), index = key.slice(at + 1);
+    if (!quests[quest]) continue;
+    const later = [...rows].filter(([k]) => k.slice(0, k.lastIndexOf(':')) === quest && Number(k.slice(k.lastIndexOf(':') + 1)) > Number(index)).flatMap(([, r]) => r);
+    const items = [...all[0].asks].filter((i) => all.every((r) => r.asks.has(i) && r.gone.has(i) && !r.taken.has(i)) && later.some((r) => r.asks.has(i))).sort();
+    if (items.length > 0) out.push({ quest, index, items });
+  }
+  return out;
+}
+
 /** Finding 1272: the SIDE a stage belongs to (phase-quests.json `globals`: { "<index>": { side: { g: [values] } } }). A side
  *  is a global two endings of one quest set differently (093's rule: CO_Choice's ColonySide, 1 for Falco, 2 for Carnius).
  *  A stage is a side's when every line that writes it asks for a value of it, itself or in the question it answers:
@@ -3683,6 +3707,7 @@ export function scan(files, opts = {}) {
   for (const { quest, index, need } of stageNeeds(liveSources, quests, (g) => db.globals.has(g) && !TIME_GLOBALS.has(g) && !WORLD_GLOBALS.has(g) && !NOT_CREDITED_GLOBALS.has(g) && !ASKER_GLOBALS.has(g))) {
     ((quests[quest].globals ??= {})[index] ??= {}).need = need;
   }
+  for (const { quest, index, items } of stageFound(liveSources, quests, db.actorItems)) (quests[quest].found ??= {})[index] = items;
   for (const { quest, index, side } of stageSides(liveSources, quests)) ((quests[quest].globals ??= {})[index] ??= {}).side = side;
   // OT3-1063 (finding 504): can the line a stage is written by be said to a party member who is on the quest and
   // behind the stage? Not when its own test of the quest fails at every stage below (TT_GalomDeus 100's

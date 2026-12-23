@@ -320,6 +320,8 @@ export interface QuestCtx {
   /** Finding 1000: the sky the stage's writer gives a region with it (C3_DestroyDagoth 20 ends the blight storms over
    *  Red Mountain), and the hook that makes it a member's own. */
   stageSky?(questId: string, idx: number): readonly SkyRow[] | undefined;
+  /** Finding 1601: items whose carrier is gone from the world with this stage, while a later line still asks for them. */
+  stageFound?(questId: string, idx: number): readonly string[] | undefined;
   creditSky?(m: Player, sky: readonly SkyRow[]): void;
   /** OT3-1063 (finding 095): put a credited stage's item on a party member (ledgered, AdminGive). */
   creditItem?(m: Player, item: string, count: number, questId: string, idx: number): void;
@@ -1968,6 +1970,13 @@ export class Quests {
       for (const [item, count] of this.lineItems(m, questId, idx)) {
         this.ctx.creditItem?.(m, item, count, questId, idx);
         log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });
+      }
+      // Finding 1601: the leader had searched the healer's body, the line took the body away (MS_WhiteGuar 70), and the last
+      // line asks for the amulet that was on it. A friend who had not searched it could never finish.
+      for (const item of this.ctx.stageFound?.(ql, idx) ?? []) {
+        if (this.packHolds(m.charId, item) > 0) continue;
+        this.ctx.creditItem?.(m, item, 1, questId, idx);
+        log('info', 'quest.party_credit_found', { questId, index: idx, to: m.name, item });
       }
       // OT3-1063 (finding 109): the spells the line gives or takes with the stage. Divayth Fyr's potion
       // (A2_3_CorprusCure 50) is the only cure for Corprus: a member moved past it by a friend's drink
