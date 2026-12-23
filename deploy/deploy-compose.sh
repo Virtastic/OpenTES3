@@ -476,6 +476,11 @@ if [ -n "$CONFIG_PATH" ]; then
   fi
 fi
 
+# OT3-2127: step 4 disconnects whoever is on, without a word. Not done from here: an announcement is an owner's.
+say "0/8 the players are not told by this script: step 4 stops the game about a minute from here"
+echo "    If anybody is on, an owner tells them first: dashboard, Broadcasts & maintenance, Send to everyone."
+echo "    Not /restart: it restarts the old server by itself at the end of its countdown."
+
 # ---------------------------------------------------------------- 1. remember what runs now
 say "1/8 tag the running images :prev on $HOST"
 # The dry run stands in a placeholder id that passes the same check as a real one.

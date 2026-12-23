@@ -183,6 +183,12 @@ test('dry run: a project with only compose.yaml/docker-compose.yml uses compose\
   srcMatch(r.stdout, /engine dir +\S+opentes3 \(default\) runs: opentes3:prod/);
 });
 
+test('OT3-2127: the dry run says, before anything stops, that the script tells the players nothing', skip, () => {
+  const r = deployRun(fakeHost(), [...TAGS, '--skip-smoke']);
+  const told = r.stdout.indexOf('the players are not told by this script'), stop = r.stdout.indexOf('4/8 stop both projects');
+  assert.ok(told > 0 && stop > told, `told at ${told}, stop at ${stop}: ${(r.stdout + r.stderr).slice(-300)}`);
+});
+
 test('dry run: neither --url nor --public-host is refused', skip, () => {
   const r = spawnSync('bash', [deploy, '--dry-run', '--host', 'vps', '--engine-dir', '/opt/e', '--peer-dir', '/opt/p', ...TAGS],
     { encoding: 'utf8', env: { ...process.env, GATE_URL: '', PUBLIC_HOST: '' } });
