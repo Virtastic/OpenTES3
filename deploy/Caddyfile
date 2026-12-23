@@ -24,8 +24,11 @@
 	# Cross-origin isolation — MANDATORY. Without both of these, index.html:251 hard-fails with a
 	# "Browser not supported" overlay (crossOriginIsolated is false, SharedArrayBuffer unavailable).
 	# CORP lets the isolated context load its own same-origin subresources/workers.
+	# Finding 1773: one page goes without the opener policy, the way round for a Firefox tab that lost its WebGPU
+	# device (play/gpu-back.html). It holds nothing and only leads back to the game.
+	@isolated not path /gpu-back.html
+	header @isolated Cross-Origin-Opener-Policy "same-origin"
 	header {
-		Cross-Origin-Opener-Policy   "same-origin"
 		Cross-Origin-Embedder-Policy "require-corp"
 		Cross-Origin-Resource-Policy "cross-origin"
 		# Defense-in-depth: a standalone game page, never meant to be framed or MIME-sniffed.

@@ -467,7 +467,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         return super().send_head()
 
     def end_headers(self):
-        self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
+        if self.path.split('?', 1)[0] != '/gpu-back.html':  # finding 1773, as in deploy/Caddyfile
+            self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
         self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')
         self.send_header('Cross-Origin-Resource-Policy', 'cross-origin')
         self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate')

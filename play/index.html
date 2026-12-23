@@ -2662,7 +2662,23 @@ function omwStateDump(s){
  // Finding 1313: OMW_GPU_RELOADS of them in OMW_GPU_RELOADS_MS and the next one waits for the player: a card that
  // is lost again after every load had the page reload itself for ever. Once per page (one crash of the GPU
  // process loses the WebGPU device and the hidden WebGL context).
- var OMW_GPU_RELOADS = 4, OMW_GPU_RELOADS_MS = 10 * 60 * 1000, omwGpuLeaving = false;
+ // Finding 1773: FIREFOX DRAWS NOTHING MORE IN A TAB THAT LOST ITS WEBGPU DEVICE IN PLAY. The frame that came after the loss is
+ // never finished and everything the tab shows waits for it: this page's panel, and the game too after a reload, which then
+ // runs in the world unseen. Only a page that Firefox gives a new place in the tab is seen again, and it does that for
+ // one with another opener policy: gpu-back.html, which comes straight back here (a reload and another address stay frozen).
+ var OMW_GPU_RELOADS = 4, OMW_GPU_RELOADS_MS = 10 * 60 * 1000, omwGpuLeaving = false, OMW_GPU_BACK = 'gpu-back.html';
+ var omwGpuFrozen = function(){ try { return !!sessionStorage.getItem('opentes3.gpuFrozen'); } catch (e) { return false; } };
+ var omwGpuAround = function(){
+   try {
+     sessionStorage.removeItem('opentes3.gpuFrozen'); // once: never round and round
+     sessionStorage.setItem('opentes3.gpuBackTo', location.pathname + location.search + location.hash);
+   } catch (e) { location.reload(); return; }
+   location.replace(OMW_GPU_BACK);
+ };
+ // The player's own F5 on the frozen picture, before the reload below.
+ if (omwGpuFrozen()) fetch(OMW_GPU_BACK, { method: 'HEAD', cache: 'no-store' }).then(function(r){
+   if (r.status === 200) omwGpuAround(); else sessionStorage.removeItem('opentes3.gpuFrozen');
+ }).catch(function(){});
  window.__omwGpuReload = function(){
    // Finding 1541: not over the panel of a session that has ended (played in another tab, kicked): this reload signs in again
    // and would take the character from the tab it is played in. That panel has its own buttons.
@@ -2681,12 +2697,13 @@ function omwStateDump(s){
    try { sessionStorage.setItem('opentes3.gpuReloads', JSON.stringify(times.concat(now))); } catch (e) {}
    window.__omwAllowLeave = true; window.__omwLeaveWhy = 'gpu'; // finding 1211
    try { sessionStorage.setItem('opentes3.gpuReloadAt', String(Date.now())); } catch (e) {} // omwGlRefused
-   var errors = 0;
+   var errors = 0, around = false;
    var go = function(){
+     var frozen = omwGpuFrozen();
      var ctl = new AbortController(), late = setTimeout(function(){ ctl.abort(); }, 5000);
-     fetch(location.pathname, { method: 'HEAD', cache: 'no-store', signal: ctl.signal })
-       .then(function(r){ return r.status < 500 || ++errors > 15; }, function(){ return false; })
-       .then(function(ok){ clearTimeout(late); if (ok) location.reload(); else setTimeout(go, 2000); });
+     fetch(frozen ? OMW_GPU_BACK : location.pathname, { method: 'HEAD', cache: 'no-store', signal: ctl.signal })
+       .then(function(r){ around = frozen && r.status === 200; return r.status < 500 || ++errors > 15; }, function(){ return false; })
+       .then(function(ok){ clearTimeout(late); if (!ok) setTimeout(go, 2000); else if (around) omwGpuAround(); else location.reload(); });
    };
    try { if (window.__omwSyncIdle) { window.__omwSyncIdle(5000).then(go, go); return; } } catch (e) {}
    go();
@@ -2701,6 +2718,8 @@ function omwStateDump(s){
    var M = window.Module, playing = !window.__omwMPEnabled && !!(M && M.__omwRunning); // fatalOverlay stops the engine
    fatalOverlay(title, detail);
    window.__omwGpuGone = true; // the frame pump stops: no engine frame against a WebGL context that is gone
+   // Finding 1773 (GPURELOAD).
+   try { if (/Firefox\//.test(navigator.userAgent) && window.__omwRenderer.chosen === 'webgpu') sessionStorage.setItem('opentes3.gpuFrozen', '1'); } catch (e) {}
    if (window.__omwHangUp) window.__omwHangUp('graphics card lost');
    if (!playing) return;
    setTimeout(function(){

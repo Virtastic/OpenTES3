@@ -4,6 +4,8 @@
 // code of play/index.html (panels, WebGL 2 check, waiting, reload, renderer choice) in a browser and a clock of the test's own.
 // The browser does what Chromium was measured to do (159, its GPU process crashed on purpose): the WebGPU device and the hidden
 // WebGL context go together, and after a second loss within two minutes the page gets neither until the two minutes are over.
+// Firefox (finding 1773, measured in 161): the tab shows nothing more after a lost WebGPU device, reloaded or not, until the page
+// has gone round by gpu-back.html.
 import vm from 'node:vm';
 import { adapter, html, rendererBlock } from './rendererboot';
 
@@ -16,7 +18,7 @@ export interface Shown { title: string; detail: string; button: string }
 
 export function walk(o: { webgl?: boolean; webgpu?: boolean; chromium?: boolean; online?: boolean; policy?: Any; ls?: Map<string, string> } = {}) {
   const has = { webgl: o.webgl !== false, webgpu: o.webgpu !== false }, chromium = o.chromium !== false;
-  let now = 1_800_000_000_000, awayUntil = 0, network = true, page: Any = null, loads = 0;
+  let now = 1_800_000_000_000, awayUntil = 0, network = true, page: Any = null, loads = 0, frozen = false;
   const lost: number[] = [], ss = new Map<string, string>(), ls = o.ls ?? new Map<string, string>(), logs: string[] = [], closed: string[] = [];
   ls.set('opentes3.rendererPolicy', JSON.stringify(o.policy ?? { webgpu: 'default', webgpuFor: ['chrome-desktop', 'firefox'] }));
   const held = () => now < awayUntil || (chromium && lost.filter((t) => now - t < HOLD).length >= 2);
@@ -37,7 +39,7 @@ export function walk(o: { webgl?: boolean; webgpu?: boolean; chromium?: boolean;
       navigator: { userAgent: chromium ? 'Mozilla/5.0 (X11; Linux x86_64) Chrome/159.0 Safari/537.36' : 'Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0', maxTouchPoints: 0,
         ...(chromium ? { userAgentData: { brands: [{ brand: 'Chromium' }] } } : {}),
         ...(has.webgpu ? { gpu: { requestAdapter: async () => (held() ? null : adapter(['texture-compression-bc'])) } } : {}) },
-      location: { pathname: '/index.html', search: '', hash: '#mp=1', reload: () => { if (!me.gone) { me.gone = true; timers.length = 0; } }, replace() {} },
+      location: { pathname: '/index.html', search: '', hash: '#mp=1', reload: () => { if (!me.gone) { me.gone = true; timers.length = 0; } }, replace(to: string) { if (to === 'gpu-back.html') { frozen = false; this.reload(); } } },
       document: { body: node('body'), visibilityState: 'visible', hidden: false, addEventListener() {}, createElement: node,
         getElementById: (id: string) => (id === 'canvas' ? canvas : nodes.find((n) => n.id === id) ?? null) },
       WebAssembly: { Memory: class {} }, SharedArrayBuffer: class {}, isSecureContext: true, crossOriginIsolated: true, stop() {},
@@ -89,13 +91,13 @@ export function walk(o: { webgl?: boolean; webgpu?: boolean; chromium?: boolean;
     lose: (message = 'A valid external Instance reference no longer exists.', back = 1) => {
       lost.push(now); awayUntil = now + back * 1000;
       const wg = page.playing === 'webgpu';
-      if (wg) page.g.omwWebGpuDeviceLost(1, message);
+      if (wg) { frozen = !chromium; page.g.omwWebGpuDeviceLost(1, message); }
       if (has.webgl) page.g.document.getElementById('canvas').dispatchEvent({ type: 'webglcontextlost' });
     },
     /** Seconds until the game draws again with `what`, or -1 after `most`. */
     until: async (what: string, most: number): Promise<number> => {
       const t0 = now;
-      for (let s = 0; s < most; s++) { await pass(1); if (page.playing === what && !page.g.document.getElementById('omw-fatal')) return Math.round((now - t0) / 1000); }
+      for (let s = 0; s < most; s++) { await pass(1); if (!frozen && page.playing === what && !page.g.document.getElementById('omw-fatal')) return Math.round((now - t0) / 1000); }
       return -1;
     },
   };

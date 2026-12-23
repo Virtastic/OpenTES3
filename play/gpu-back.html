@@ -1,0 +1,18 @@
+<!doctype html>
+<!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+     SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3 -->
+<html lang="en"><meta charset="utf-8"><meta name="robots" content="noindex"><title>OpenTES3</title>
+<body style="background:#000">
+<script>
+ // Finding 1773: the way round for Firefox after a lost WebGPU device (index.html GPURELOAD). This page is the only one served
+ // WITHOUT Cross-Origin-Opener-Policy (deploy/Caddyfile @isolated, play/server.py): that is what makes the browser give the tab a
+ // new place to draw in, on the way here and again on the way back. Only ever to an address on this site.
+ (function(){
+   var to = '';
+   try {
+     to = sessionStorage.getItem('opentes3.gpuBackTo') || '';
+     sessionStorage.removeItem('opentes3.gpuBackTo');
+   } catch (e) {}
+   location.replace(/^\/(?![\/\\])/.test(to) ? to : '/');
+ })();
+</script>
