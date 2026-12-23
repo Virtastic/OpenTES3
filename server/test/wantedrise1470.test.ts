@@ -222,3 +222,32 @@ test('findings 1470, 1720, 1721: half looted, something of a bystander on it, an
   await settle();
   assert.deepEqual([await take(idle, 'silver spear'), await take(idle, 'silver spear'), await take(idle, 'iron dagger')], [true, false, true]);
 });
+
+// His death is no stage of any quest; the thing on him is (Sul-Senipul's bow, Dahrk Mezalf's ring). He lay there for three days of the
+// world's clock (2.4 hours of ours), without the thing, for everybody who came after the first.
+test('finding 1849: one who carries what a quest asks for rises for whoever has yet to get it, and for everybody else after two hours', async (t) => {
+  const s = await scene(t, { 'content-table.json': { questItems: ['old_bow'], questCarriers: { wraith: ['old_bow'] }, itemAsks: { old_bow: [['rite', 45, 40]] } } }), { w } = s;
+  const at = (f: Friend) => w.server.playerStore.getCached(f.charId)?.facts?.[CELL]?.['c:52:1']?.t;
+  const first = await w.join('First'), early = await w.join('Early'), has = await w.join('Has');
+  await s.quest(early, 30, 'rite'); await s.quest(has, 40, 'rite');
+  w.server.playerStore.update(has.charId, (d) => { d.inventory = [...(d.inventory ?? []), { id: 'old_bow', n: 1 }]; });
+  const seed = (): void => { w.peer.sendEvent('ContainerOpen', { ref: contentRef(52), cellKey: CELL, contents: [{ id: 'old_bow', n: 1 }, { id: 'gold_001', n: 3 }] }); };
+  await s.kill([first], {}, 52, 'wraith'); seed();
+  await settle(5000);
+  assert.equal(s.revives(52), 0, 'one is not asked for it yet, the other has it');
+  assert.equal(at(first), 'dead', 'he stays dead for who killed him, as in the original');
+  const holder = await w.join('Holder');
+  await s.quest(holder, 40, 'rite');
+  await until(() => s.revives(52) > 0, 'he stands up for the one who needs the bow', 8000);
+  await until(() => s.row()?.actorDeaths?.['c:52:1'] === undefined, 'nobody lies there');
+  await s.kill([holder], {}, 52, 'wraith'); seed();
+  await until(() => kills(w, holder, 'wraith') === 1, 'their kill');
+  const had = s.revives(52);
+  await settle(5000);
+  assert.equal(s.revives(52), had, 'their turn is over');
+  // Nobody else needs him: the four minutes of any quest's enemy, not three days.
+  w.server.api.world.advanceTime(2.1);
+  const next = await w.join('Next');
+  await until(() => s.revives(52) > had, 'two hours are over', 8000);
+  assert.deepEqual([at(first), at(holder), at(next)], ['dead', 'dead', undefined]);
+});

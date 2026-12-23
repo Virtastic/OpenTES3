@@ -4343,9 +4343,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.lentRoom = (p) => { const to = partyPhaseRef?.lentTo(p); return to !== undefined && to !== p.accountKey; }; // finding 1802
   world.stillToKill = (charId, recordId) => { // finding 1470
-    if (!contentTable.hasKillStage(recordId)) return false;
-    const doc = playerStore.getCached(charId);
-    return contentTable.killAhead(recordId, lowerJournal(doc?.journal), doc?.kills?.[recordId.toLowerCase()] ?? 0);
+    const carries = contentTable.questItemsCarriedBy(recordId).length > 0; // finding 1849: his death is no stage, what he carries is
+    if (!carries && !contentTable.hasKillStage(recordId)) return false;
+    const doc = playerStore.getCached(charId), journal = lowerJournal(doc?.journal), have = doc?.kills?.[recordId.toLowerCase()] ?? 0;
+    return contentTable.killAhead(recordId, journal, have)
+      || (carries && have === 0 && contentTable.thingAhead(recordId, journal, (item) => doc?.inventory?.some((i) => i.id.toLowerCase() === item && i.n > 0) === true));
   };
   world.lendDeath = (cellKey, refKey, others, wanters) => {
     const mates = new Set(wanters.flatMap((w) => (w.accountKey ? social.partyMembers(w.accountKey) : [])));

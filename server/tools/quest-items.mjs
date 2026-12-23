@@ -28,6 +28,8 @@
 //                     else a quest asks for that is on no levelled list and has FEW_COPIES at most (the four Darts of
 //                     Judgement, a letter a line puts into a chest)
 //   questCarriers   - actor record id -> the quest items it carries (corpse loot);
+//   itemAsks        - item a carrier has -> [quest, stage, from]: the stages its possession leads to, by a line that asks for it
+//                     (`from`: the least stage at which the line is there) or by its own script when it is taken (finding 1849);
 //   respawnQuestActors - peaceful Respawn-flagged quest speakers placed once (finding 497);
 //   questContainers - container record id -> the quest items it holds (container seeding);
 //   killedOnce     - actors a line or script asks ONE death of, that can die once only (finding 942): placed once,
@@ -58,6 +60,7 @@ const ITEM_CALL = /(?:getitemcount|removeitem)\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/g
 const REWARD_CALL = /\bplayer\s*->\s*additem\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
 const ARTIFACT_TYPES = new Set(['WEAP', 'ARMO', 'CLOT']);
 const ITEM_TYPES = new Set(['WEAP', 'ARMO', 'CLOT', 'MISC', 'BOOK', 'ALCH', 'INGR', 'APPA', 'LOCK', 'PROB', 'REPA', 'LIGH']);
+const JOURNAL_CALL = /\bjournal\s*,?\s*(?:"([^"]+)"|([^\s,"]+))\s*,?\s*(\d+)/gi;
 const DEAD_CALL = /\bgetdeadcount\s*,?\s*(?:"([^"]+)"|([^\s,"()=<>!]+))\s*\)?\s*(==|>=|>)\s*(\d+)/gi;
 const PLACE_CALL = /\bplaceat(?:pc|me)\s*,?\s*(?:"([^"]+)"|([^\s,"]+))/gi;
 const RAISE_CALL = /(?:"([^"\r\n]+)"|([^\s,"]+))\s*->\s*resurrect\b/gi;
@@ -82,6 +85,7 @@ export function newState() {
     deadAsked: new Map(), // finding 942: actor -> the most deaths of it anything asks for
     exactlyOne: new Set(), // finding 942: actors something asks exactly one death of
     raising: new Set(), scriptOf: new Map(), // finding 942: scripts that raise their own body, actor -> script
+    askLines: new Map(), scriptStages: new Map(), // finding 1849: item -> Map('quest\0stage' -> from), script -> [quest, stage]
     diesAgain: new Set(), // finding 942: Respawn-flagged, levelled, or placed or raised by a script
     respawnsAny: new Set(), // finding 942: every Respawn-flagged actor, whatever its AI Fight
   };
@@ -103,6 +107,23 @@ function noteDeadAsked(state, id, n, exact) {
 function handsIn(text, who, state) {
   const code = text.replace(/;[^\r\n]*/g, '');
   for (const [re, into] of [[REWARD_CALL, state.giving], [ITEM_CALL, state.asking]]) for (const m of code.matchAll(re)) note(into, m[1] ?? m[2], who);
+}
+/** Finding 1849: the journal stages a text writes, comments left out. */
+const stagesIn = (text) => [...text.replace(/;[^\r\n]*/g, '').matchAll(JOURNAL_CALL)].map((m) => [(m[1] ?? m[2]).trim().toLowerCase(), Number(m[3])]);
+/** Finding 1849: the items a line asks for, and the stages it writes when they are there. */
+function asksIn(rec, result, state) {
+  const stages = stagesIn(result), conds = [];
+  if (stages.length === 0) return;
+  for (const [k, v] of rec.subs) {
+    if (k === 'SCVR') { const s = zs(v); conds.push({ type: s[1], cmp: s[4], name: s.slice(5).toLowerCase(), n: undefined }); }
+    else if (k === 'INTV' && conds.length && v.length >= 4) conds[conds.length - 1].n = v.readInt32LE(0);
+  }
+  const least = (c) => (c.n === undefined ? undefined : c.cmp === '2' ? c.n + 1 : c.cmp === '0' || c.cmp === '3' ? c.n : undefined);
+  for (const c of conds) if (c.type === '5' && c.name && least(c) >= 1) for (const [quest, index] of stages) {
+    const from = Math.max(0, ...conds.filter((j) => j.type === '4' && j.name === quest).map((j) => least(j) ?? 0));
+    const row = state.askLines.get(c.name) ?? new Map(), key = `${quest}\0${index}`;
+    state.askLines.set(c.name, row.set(key, Math.min(from, row.get(key) ?? Infinity)));
+  }
 }
 function note(into, item, who) {
   const id = String(item ?? '').trim().toLowerCase();
@@ -134,6 +155,7 @@ export function collect(state, rec) {
     itemsCalledIn(result, state.checked, state.rewarded);
     handsIn(result, 'line', state);
     deathsIn(result, state);
+    asksIn(rec, result, state);
     const speaker = zs(subOf(rec, 'ONAM')).toLowerCase();
     if (speaker && /\bjournal\b/i.test(result)) state.speakers.add(speaker);
     // Any Item filter: a line that depends on carrying it (Dren's note, a Hortator Choice that
@@ -161,6 +183,7 @@ export function collect(state, rec) {
   if (t === 'SCPT') { const text = zs(subOf(rec, 'SCTX')); itemsCalledIn(text, state.checked, state.rewarded); deathsIn(text, state);
     const own = zs(subOf(rec, 'SCHD')?.subarray(0, 32)).toLowerCase();
     handsIn(text, own, state);
+    state.scriptStages.set(own, stagesIn(text));
     if (/^\s*resurrect\b/im.test(text)) state.raising.add(own);
     return;
   }
@@ -244,6 +267,12 @@ export function finish(state, keep = []) {
     if (held.length === 0) continue;
     (state.actorTypes.has(owner) ? questCarriers : questContainers)[owner] = held;
   }
+  const itemAsks = {};
+  for (const item of new Set(Object.values(questCarriers).flat())) {
+    const rows = new Map(state.askLines.get(item) ?? []);
+    for (const [quest, index] of state.scriptStages.get(state.itemScript.get(item)) ?? []) rows.set(`${quest}\0${index}`, 0);
+    if (rows.size) itemAsks[item] = [...rows].map(([k, from]) => [k.split('\0')[0], Number(k.split('\0')[1]), from]).sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]);
+  }
   // Finding 497 (OT3-1063): peaceful Respawn-flagged actors that speak a journal stage and stand once in the
   // world. The peer lets a blow on a Respawn-flagged actor land in the shared world (forkrule.lua); these
   // fork instead (content-table.ts storyActors), or one player's kill takes them from every other.
@@ -257,5 +286,5 @@ export function finish(state, keep = []) {
   }
   const keyItems = [...state.keys].filter((id) => carried.has(id) && !set.has(id)).sort();
   const loneItems = [...carried].filter((id) => copies.get(id) === 1 && !state.levelled.has(id)).sort();
-  return { loneItems, questItems, handedOut, soldKept, questCarriers, questContainers, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
+  return { loneItems, questItems, handedOut, soldKept, questCarriers, questContainers, itemAsks, respawnQuestActors, killedOnce, rewardArtifacts, keyItems, derived: derived.length };
 }

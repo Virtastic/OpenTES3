@@ -405,7 +405,7 @@ const handsOver = {};
 }
 Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, factionSteps, effects, objectEffects, dialogueEffects,
   dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCasts: [...dialogueCasts].sort().map((k) => k.split('\0')), questAttacks: [...questAttacks].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, magickaRaises: raises, itemMax, itemValues, ownKinds,
-  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, handsOver, npcNames,
+  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, itemAsks: quest.itemAsks, handsOver, npcNames,
   rewardArtifacts: quest.rewardArtifacts, respawnQuestActors: quest.respawnQuestActors, killedOnce: quest.killedOnce, keyItems: quest.keyItems, loneItems: quest.loneItems, soldKept: quest.soldKept, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);

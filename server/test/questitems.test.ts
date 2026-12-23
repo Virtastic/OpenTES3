@@ -134,3 +134,21 @@ test('finding 1840: loneItems: what an actor carries and there is one of', () =>
   ]) collect(st, r);
   assert.deepEqual(finish(st).loneItems, ['ring_one']);
 });
+
+// OT3-1063 finding 1849: which stages having a carried thing leads to: the line that asks for it, or the thing's own script.
+test('finding 1849: the stages a carried thing is wanted for, and from where', () => {
+  const st = newState();
+  const num = (n: number): [string, Buffer] => { const b = Buffer.alloc(4); b.writeInt32LE(n, 0); return ['INTV', b]; };
+  const head = Buffer.alloc(52); head.write('notescript', 0, 'latin1');
+  for (const r of [
+    rec('DIAL', [['NAME', z('rite')], ['DATA', Buffer.from([0])]]),
+    rec('INFO', [['SCVR', z('04JX3Rite')], num(40), ['SCVR', z('15IX2Old_Bow')], num(0), ['BNAM', z('Journal "Rite" 45\r\n; Journal "Rite" 99')]]),
+    rec('INFO', [['SCVR', z('04JX0Rite')], num(42), ['SCVR', z('15IX3old_bow')], num(1), ['BNAM', z('Journal Rite, 45')]]),
+    rec('INFO', [['SCVR', z('04JX3Rite')], num(40), ['SCVR', z('15IX0old_bow')], num(0), ['BNAM', z('Journal Rite 41')]]), // not there
+    rec('SCPT', [['SCHD', head], ['SCTX', z('if ( OnPCAdd == 1 )\nJournal Hunt 110\nendif\nif ( player->GetItemCount "note" > 0 )\nendif')]]),
+    rec('BOOK', [['NAME', z('note')], ['SCRI', z('NoteScript')]]),
+    rec('CREA', [['NAME', z('wraith')], ['NPCO', npco(1, 'old_bow')]]), rec('NPC_', [['NAME', z('killer')], ['NPCO', npco(1, 'note')]]),
+    cell('wraith', 'killer'),
+  ]) collect(st, r);
+  assert.deepEqual(finish(st).itemAsks, { old_bow: [['rite', 45, 40]], note: [['hunt', 110, 0]] });
+});

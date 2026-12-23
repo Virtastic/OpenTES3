@@ -71,7 +71,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
 const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'questAttacks', 'dialogueCalms', 'constantCures', 'magickaRaises', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
-  'questCarriers', 'questContainers', 'handsOver', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'loneItems', 'soldKept', 'magic']);
+  'questCarriers', 'questContainers', 'itemAsks', 'handsOver', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'loneItems', 'soldKept', 'magic']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -79,6 +79,8 @@ interface ContentTableDoc {
   // quest items it holds (lowercase). Carriers drive the per-character corpse loot.
   questCarriers?: Record<string, string[]>;
   questContainers?: Record<string, string[]>;
+  /** Finding 1849: item of a carrier -> [quest, stage, from]: the stages that having it leads to. */
+  itemAsks?: Record<string, [string, number, number][]>;
   /** Finding 1389: carrier -> quest item it hands over in talk -> the stages ("quest:index") those lines write. */
   handsOver?: Record<string, Record<string, string[]>>;
   uniqueActors?: string[];
@@ -1538,11 +1540,12 @@ export class ContentTable {
    *  atronachs: `set deaddaedra to deaddaedra + 1`, and the tenth writes the journal), or whose own
    *  death script pays or moves its killer (finding 691: Lord Dregas Volar), or whom a line sets others on
    *  (finding 626: Athyn Sarethi, set upon in HR_GuardSarethi), or a quest's script (finding 638: the
-   *  Skaal guards in BM_SkaalAttack, the plaza guards the fabricants attack in TR_MHAttack). */
+   *  Skaal guards in BM_SkaalAttack, the plaza guards the fabricants attack in TR_MHAttack).
+   *  Finding 1849: or one who carries a thing a quest asks for (Dahrk Mezalf's ring, Sul-Senipul's bow). */
   storyRelevant(cellKey: string, refKey: string, recordId: string | undefined): boolean {
     return this.isPhaseRef(cellKey, refKey)
       || (recordId !== undefined && (this.storyActors.has(recordId) || this.hasKillStage(recordId) || this.hasDeathStory(recordId) || this.countsForCharacter(recordId)
-        || this.inDialogueFight(recordId) || this.scriptFighters.has(recordId.toLowerCase())));
+        || this.inDialogueFight(recordId) || this.scriptFighters.has(recordId.toLowerCase()) || this.questItemsCarriedBy(recordId).length > 0));
   }
 
   countsForCharacter(actor: string): boolean {
@@ -1815,6 +1818,14 @@ export class ContentTable {
   questItemsCarriedBy(recordId: string): string[] {
     const list = this.doc.questCarriers?.[recordId.toLowerCase()];
     return Array.isArray(list) ? list.filter((i) => typeof i === 'string').map((i) => i.toLowerCase()) : [];
+  }
+
+  /** Finding 1849: does a quest this character has begun still ask for a thing this actor carries, and they have none? */
+  thingAhead(actor: string, journal: Readonly<Record<string, number>>, has: (item: string) => boolean): boolean {
+    return this.questItemsCarriedBy(actor).some((item) => {
+      const rows = this.doc.itemAsks?.[item];
+      return Array.isArray(rows) && rows.some(([q, index, from]) => journal[q] !== undefined && journal[q]! >= from && journal[q]! < index) && !has(item);
+    });
   }
 
   isQuestItem(recordId: string): boolean {
