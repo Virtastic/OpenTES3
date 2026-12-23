@@ -34,3 +34,30 @@ for (const walks of [false, true]) {
     assert.deepEqual(told(b), ['hidden']);
   });
 }
+
+// Tadera Andules (SadriThief, MS_THIEF): the same script lays her down in the sewers and kills her there. The page lets the dead rise whom
+// a later record of the cell leaves out (OT3-839, finding 1493), so the friend who stays is told of her every time.
+test('finding 1492: killed where a script had put her: a friend who stays there is told in every later record that she lies there', async (t) => {
+  const HOME_OF = 'mournhold, sadri manor', SEWER = 'old mournhold: residential sewers', TADERA = 22867;
+  const at = { x: -3203.457, y: 11987.781, z: 340.149, rotZ: 1.2 };
+  const row = { id: 'tadera andules', ops: ['kill', 'move'], stages: ['ms_thief:30'] };
+  const w = await questWorld(t, {}, { cell: SEWER, tables: { 'phase-refs.json': { [HOME_OF]: { [`c:${TADERA}:0`]: row }, [SEWER]: { [`c:${TADERA}:0`]: { ...row, home: HOME_OF } } } } });
+  const a = await w.join('t-a'), b = await w.join('t-b');
+  await w.party(a, b);
+  await settle(400);
+  a.c.sendEvent('ScriptEffect', { ref: R(TADERA), cellKey: HOME_OF, kind: 'move', args: { ...at, destCellKey: SEWER }, script: 'sadrithief' } as never);
+  await settle(300);
+  a.c.sendEvent('ScriptEffect', { ref: R(TADERA), cellKey: SEWER, kind: 'kill', args: {}, script: 'sadrithief' } as never);
+  await settle(300);
+  assert.deepEqual(evs(b.c, 'ActorDeath').map((e) => [e['cellKey'], e['mute']]), [[SEWER, true]]);
+  const me = w.server.roster.inWorld().find((p) => p.name === 't-b')!;
+  for (const again of [1, 2]) {
+    b.c.inbox.events.length = 0;
+    await w.server.world.sendCellState(me, SEWER);
+    await settle(200);
+    const s = evs(b.c, 'WorldCellState').filter((e) => e['cellKey'] === SEWER).at(-1)!;
+    assert.deepEqual([(s['deaths'] as string[]).includes(K(TADERA)), (s['disabled'] as string[]).includes(K(TADERA))], [true, false], `record ${again}`);
+    await settle(2200); // past the fact sweep
+  }
+  assert.deepEqual(evs(b.c, 'ObjectEnabled').concat(evs(b.c, 'ActorRevive')), []);
+});
