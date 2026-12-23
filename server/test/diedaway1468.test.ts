@@ -141,3 +141,47 @@ test('a shared quest target in a crowd: who gets the stage, the count and the de
   assert.deepEqual(await dies(84, [a, b]), ['- 0 0', 'dead 1 1'], 'Ana struck and left, Bo finishes: Bo, and hers stands again');
   assert.deepEqual(await dies(85, [a]), ['- 0 0', '- 0 0'], 'Ana struck and left, her poison kills: nobody, and it stands again for both');
 });
+
+// Finding 1471: the page has ONE object for him. Its home hides it from its killer, and hid the body lying elsewhere with it; and the cell
+// where it lies did not say that somebody from another cell lies there, so who came back or logged in there found no body.
+const frame = (p: Who, cell: string): Body => {
+  const f = evs(p.c, 'WorldCellState').filter((v) => v['cellKey'] === cell).at(-1);
+  assert.ok(f, `${p.name} is sent ${cell}`);
+  return f;
+};
+const names = (v: unknown): boolean => ((v as string[] | undefined) ?? []).includes(K(N));
+for (const cell of ['1,0', '30,30', 'some cave']) test(`finding 1471: killed in ${cell}: its killer finds the body after a visit to its home`, async (t) => {
+  const w = await lured(t, cell);
+  const visit = async (p: Who, to: string): Promise<Body> => { await w.go(p, '60,60'); p.c.inbox.events.length = 0; await w.go(p, to); return frame(p, to); };
+  const lies = async (p: Who, when: string): Promise<void> => {
+    const home = await visit(p, CELL);
+    assert.ok(names(home['disabled']), `${when}: not at home`);
+    assert.equal((home['elsewhere'] as Record<string, string> | undefined)?.[K(N)], cell, `${when}: its home says where it is, and hides no body lying there`);
+    const there = await visit(p, cell), f = (there['foreign'] as Record<string, Body> | undefined)?.[K(N)];
+    assert.ok(names(there['deaths']) && !names(there['disabled']), `${when}: dead there, and shown`);
+    assert.deepEqual([f?.['from'], f?.['x'], f?.['y']], [CELL, 8310, 120], `${when}: the page is told whom to lay there, and where`);
+  };
+  w.east.sendEvent('ActorHitBy', { ...w.at, by: w.a.id });
+  w.east.sendEvent('ActorDeath', { ...w.at, deathNo: 1, killedRecordId: ID, killerPlayerId: w.east.playerId, hitters: [w.a.id], x: 8310, y: 120, z: 0, rotZ: 0 });
+  await w.a.c.waitEvent('WorldKillCount', (v) => (v as Body)['refId'] === ID);
+  await settle(300);
+  w.east.sendEvent('ContainerOpen', { ref: R(N), cellKey: cell, contents: [{ id: 'iron dagger', n: 2 }] });
+  await lies(w.a, 'before the reset');
+  // It stands up for the others and walks home; the killer is beside the body. (The simulator of a region is sent its cell anew by itself.)
+  w.east.sendEvent('ResyncRequest', { cellKey: cell });
+  await settle(200);
+  w.a.c.inbox.events.length = 0;
+  (w.server.world as unknown as { cells: { worldM7(): { time: { day: number } } } }).cells.worldM7().time.day += 1;
+  await w.go(w.b, '60,60'); await w.go(w.b, cell);
+  await w.east.waitEvent('ActorRevive');
+  w.east.sendEvent('ActorRevive', w.at);
+  w.east.sendEvent('ActorCellChange', { ...w.at, toCellKey: CELL, x: 100, y: 100, z: 0, rotZ: 0 });
+  await settle(300);
+  assert.deepEqual(['ActorRevive', 'ActorCellChange'].filter((n) => evs(w.a.c, n).length > 0), [], 'the body before the killer does not stand up and walk off');
+  await lies(w.a, 'after the reset');
+  w.a.c.sendEvent('ContainerOpRequest', { ref: R(N), cellKey: cell, opId: 9, op: 'take', itemId: 'iron dagger', n: 1 });
+  assert.equal(((await w.a.c.waitEvent('ContainerOpResult', (v) => (v as Body)['opId'] === 9)).value as Body)['ok'], true, 'and it can be searched');
+  const other = await visit(w.b, cell);
+  assert.equal((other['foreign'] as Body | undefined)?.[K(N)], undefined, 'nobody lies there for who only looked on');
+  assert.ok(!names(other['deaths']));
+});

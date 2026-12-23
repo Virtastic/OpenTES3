@@ -1686,6 +1686,13 @@ export class WorldState {
       if (!home || home === cellKey || viewer === undefined || laid.some((b) => b.refKey === refKey) || !this.bodyRow(p, doc, cellKey, refKey)) continue;
       if (this.viewerFacts?.(viewer, cellKey)?.[refKey]?.t === 'dead') laid.push({ refKey, home, fell: { ...fc.fell! } });
     }
+    // Finding 1471: and before that, in the two hours the death is everybody's: a page whose home cell hid them has them nowhere.
+    for (const [refKey, d] of Object.entries(doc.actorDeaths ?? {})) {
+      const home = d.by?.includes(p.charId) ? this.contentActorCell?.(refKey) : undefined, spot = this.deathSpots.get(`${cellKey}|${refKey}`)?.at[0];
+      const fell = d.fell ?? (spot && { x: spot.x, y: spot.y, z: spot.z, rotZ: 0 });
+      if (!home || home === cellKey || !fell || viewer === undefined || laid.some((b) => b.refKey === refKey)) continue;
+      if ([cellKey, home].every((c) => this.viewerFacts?.(viewer, c)?.[refKey]?.t === 'dead')) laid.push({ refKey, home, fell: { x: fell.x, y: fell.y, z: fell.z, rotZ: fell.rotZ } });
+    }
     if (!doc.farBodies) return laid;
     return [...laid, ...Object.entries(doc.farBodies).flatMap(([refKey, by]) => {
       const b = by[p.charId];

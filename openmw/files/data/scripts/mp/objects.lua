@@ -492,6 +492,8 @@ function objects.homeUnlessFiled(data)
     for refKey in pairs(type(data.visitors) == 'table' and data.visitors or {}) do note(refKey) end
     for refKey in pairs(type(data.away) == 'table' and data.away or {}) do note(refKey) end
     for refKey in pairs(relocated) do note(refKey) end
+    -- Finding 1471: a body we made, in the cell where it fell: its home says where it is. Not taken home with those who stand again.
+    for refKey in pairs(type(data.elsewhere) == 'table' and data.elsewhere or {}) do note(refKey) end
     return deps.homeUnlessFiledFn(data.cellKey, filed)
 end
 

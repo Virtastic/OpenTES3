@@ -35665,6 +35665,28 @@ do
   home(87, 'balmora')
   check('finding 1460: one that is somewhere else than our body is hidden: ours is an old one', other.enabled == false)
 
+  -- Finding 1471: killed away from home, dead for its killer in both cells. Two hours later it stands at home for the others: no cell
+  -- names it as away any more, and the killer's home state says where the body lies. The body stays there, shown.
+  local slain = add('slain1471', 88)
+  slain.enabled = true
+  actors.handlers.MP_ActorCellChange({ ref = slain, toCellKey = HOUSE, x = 1, y = 2, z = 3 })
+  objects.handlers.MP_WorldCellState({ cellKey = '0,0', disabled = { 'c:88:0' }, elsewhere = { ['c:88:0'] = HOUSE }, away = { ['c:88:0'] = ROW } })
+  check('finding 1471: before that, its home does not hide the body in the house', slain.enabled == true and slain.cell == house and #slain.moves == 1)
+  home(88, HOUSE)
+  check('finding 1471: nor after, and the body is not carried home', slain.enabled == true and slain.cell == house and #slain.moves == 1, #slain.moves)
+  objects.handlers.MP_WorldCellState({ cellKey = HOUSE, deaths = { 'c:88:0' }, foreign = { ['c:88:0'] = { from = '0,0', x = 1, y = 2, z = 3, rotZ = 0 } } })
+  home(88, HOUSE)
+  check('finding 1471: it lies there at every visit', slain.enabled == true and slain.cell == house)
+  -- A page that hid it at home (a login there, or a build before this one): the house shows it.
+  local hid = add('hid1471', 89)
+  hid.enabled = true
+  home(89, HOUSE)
+  check('finding 1471: one never seen leave is hidden at home', hid.enabled == false)
+  objects.handlers.MP_WorldCellState({ cellKey = HOUSE, deaths = { 'c:89:0' }, foreign = { ['c:89:0'] = { from = '0,0', x = 1, y = 2, z = 3, rotZ = 0 } } })
+  check('finding 1471: and lies in the house on arriving there', hid.enabled == true and hid.cell == house)
+  objects.handlers.MP_WorldCellState({ cellKey = HOUSE })
+  check('finding 1471: until the body is gone', hid.enabled == false)
+
   -- This character's quest relocation (OT3-271) is its own.
   local moved = add('moved', 81)
   actors.handlers.MP_ActorCellChange({ ref = moved, toCellKey = HOUSE, x = 1, y = 2, z = 3 })
