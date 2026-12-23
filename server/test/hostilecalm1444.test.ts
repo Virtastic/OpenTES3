@@ -96,6 +96,30 @@ test('1444: no table names the one who is calmed (Mandas\' guards): it goes by w
   assert.deepEqual(orders(w, 'aisetting'), []);
 });
 
+test('1444: struck by the one he is calm toward, he fights, and nobody ends that fight; the calm goes with the party as it is now', async (t) => {
+  const { w, a, b, s } = await cave(t);
+  setFight(a, SPURIUS, 'spuriousScript');
+  await until(() => calms(w)[b.id]?.['gualtierus spurius'] === 30, 'calm toward both');
+  w.peer.sendEvent('ActorAI', { ref: contentRef(SPURIUS), cellKey: CELL, epoch: w.epoch, combat: a.id }); // the simulator: A struck him
+  await until(() => w.server.world.combatTargetOf(`c:${SPURIUS}:1`) === a.id, 'he fights back');
+  b.c.sendEvent('PartyLeave', {});
+  await until(() => calms(w)[b.id] === undefined, 'the friend who left is a stranger to him');
+  w.party(a, s);
+  await until(() => calms(w)[s.id]?.['gualtierus spurius'] === 30, 'and the one who joined is not');
+  await settle(2_500);
+  assert.deepEqual(orders(w, 'combat'), [], 'no order ends the fight');
+  assert.equal(w.server.world.combatTargetOf(`c:${SPURIUS}:1`), a.id);
+});
+
+test('1444: a blow is answered whatever the Fight says, calm or not (engine)', (t) => {
+  const file = join(import.meta.dirname, '../../openmw/apps/openmw/mwmechanics/mechanicsmanagerimp.cpp');
+  if (!existsSync(file)) return t.skip('engine sources absent');
+  const src = readFileSync(file, 'utf8');
+  const fn = src.slice(src.indexOf('bool MechanicsManager::actorAttacked('), src.indexOf('bool MechanicsManager::canCommitCrimeAgainst('));
+  assert.match(fn, /startCombat\(target, attacker, &attackerAllies\)/);
+  assert.doesNotMatch(fn, /avatarCalm|getFightTerm|isAggressive/);
+});
+
 test('1444: the simulator reads the calm for whoever goes with that character too', (t) => {
   const file = join(import.meta.dirname, '../../openmw/apps/openmw/mwmechanics/combat.cpp');
   if (!existsSync(file)) return t.skip('engine sources absent');
