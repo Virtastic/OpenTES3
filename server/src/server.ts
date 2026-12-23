@@ -4022,6 +4022,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     tables: () => contentTable.effectTables,
     refId: (cellKey, refKey) => contentTable.phaseRefId(cellKey, refKey),
     journal: (charId) => playerStore.getCached(charId)?.journal,
+    runs: (charId, script) => (playerStore.getCached(charId)?.scripts ?? []).includes(script), // finding 2460
   });
   // OT3-278: the world-class script ids, for the unattributed-peer rule below.
   let worldScriptIds: { from: unknown; set: Set<string> } | undefined;

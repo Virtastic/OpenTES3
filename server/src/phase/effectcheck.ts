@@ -793,6 +793,8 @@ export interface EffectCheckDeps {
   tables: () => EffectTables | undefined;
   refId: (cellKey: string, refKey: string) => string | undefined;
   journal: (charId: string) => Record<string, number> | undefined;
+  /** Finding 2460: does this global script run for the character (their doc's `scripts`)? */
+  runs?: (charId: string, script: string) => boolean;
 }
 
 export class EffectCheck {
@@ -812,6 +814,12 @@ export class EffectCheck {
     const t = this.deps.tables();
     const target = this.deps.refId(ev.cellKey, ev.refKey)?.toLowerCase();
     if (!t || target === undefined || !KIND_OPS[ev.kind]) return false;
+    // Finding 2460: a death that a day timer brings (clockStages) is each one's own while their character runs that timer: the friend
+    // beside them rested, they did not, and the one who dies has errands for them until their own day is over. By the script, not by
+    // the stage: the tables file the death under the line that starts the timer as well (MS_Warlords_a 30), which both have. Who a
+    // timer only moves is shared: a friend who follows them sees their world, and would look for those in vain.
+    const timer = ev.kind === 'kill' ? ev.script?.toLowerCase() : undefined;
+    if (timer !== undefined && [...(t.clockStages?.values() ?? [])].includes(timer) && this.deps.runs?.(charId, timer) === true) return false;
     return sharedEffect(t, ev.kind, target, this.deps.journal(charId), this.deps.journal(causer), ev.kind === 'move' ? ev.args : undefined);
   }
 

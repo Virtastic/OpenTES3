@@ -36,6 +36,10 @@ stands at another hour.
 | Strongholds, Raven Rock's timers, Eddie's amulet and ring, Gaenor, the matchmaker, the warlords, the estate | each character's own timer (finding 468; `clock` in the phase tables) |
 | CO_Estate 50 | the timer's last step waits behind its own counter, which the scanner does not follow: a friend is credited "should be complete" before their own days are over; their timer still finishes the building. Looks only |
 | "Come back tomorrow": Caius, Nibani, Kaye, Iulus, Synnolian, Yagrum, Bols Indalen, Brynjolfr, Aenar, Hidar, Svenja, Narisa, Frald | each their own day (`[sharing] personalDayCounters`, OT3-777) |
+| Dovor Oren's last day (`Warlord_aScript`, MS_Warlords_a 35) | each their own day. **Was wrong: a friend's rest killed him for both, finding 2460** |
+| Boethiah's statue, 21 days (`ShrineBoethiah`, DA_Boethiah 60); Eraldil and Glathel, 10 days (EB_Unrequited) | own timer; when it is over beside a friend who stands at the same stage, it is over for both. Nobody loses by it |
+| Calvus' month, the blade at Yagrum's (`bladefixScript`), the tree on Solstheim (`plant2Script`) | each their own days |
+| The attack on Mournhold, the day after TR_MazedBand 100 (`TribFabAttackCheck`) | each their own day; a friend whose day has not come fights beside the first one, and their count of the dead goes on to their own TR_MHAttack 30 |
 | Karrod's duel (`karrodMovement`) | each their own day; never credited (finding 467) |
 | Rented beds | the room is the one character's; over on their next day. **Was wrong for a friend beside a leader: finding 1567**; the second one to rent: 1568 |
 
@@ -67,4 +71,7 @@ stands at another hour.
   (`server/test/companyrest1294.test.ts`, real server, model pages). Read only: no line of dialogue files a day that a friend could be
   given (Helseth's duel is not handed on, 396); every counted day of a stage goes with the stage (`clock`); a creature that wakes a sleeper is
   seen by whoever shares their world, who can help (774); used powers, recharging, Corprus and vampirism run on the page of the one who has them.
+- **Counted again on 2026-12-23** (finding 2460): 93 scripts of the three files read the hour or the calendar: 78 run for one character on their own clock; 7 run in the world (the day counters
+  among them, which count for each character all the same, and the two that ask for the world's night on purpose); 8 are never started by anything. The scripts that only count
+  seconds (`GetSecondsPassed`) do not know the hour. In dialogue the days are always a counter of the person who is spoken to, kept for each character, and the hour is asked in greetings only.
 - **Ticket:** OT3-1063.
