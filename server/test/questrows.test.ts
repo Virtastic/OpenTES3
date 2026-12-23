@@ -16,7 +16,7 @@ import { menuOf, talkStep } from './plantalk';
 import { rig, storySkip } from './storyreplay';
 
 interface Seam { k: string; npc?: string; id?: string; n?: number; name?: string; value?: number; quest?: string; what?: string }
-interface Step { act: string; stage: number; again?: boolean; sameInfo?: string[]; npc?: string; cell?: string; topic?: string | null; expectInfo?: string; choices?: { n: number; expectInfo: string }[]; seams?: Seam[]; script?: string; why?: string }
+interface Step { act: string; stage: number; also?: { npc?: string; name: string; value: number }[]; again?: boolean; sameInfo?: string[]; npc?: string; cell?: string; topic?: string | null; expectInfo?: string; choices?: { n: number; expectInfo: string }[]; seams?: Seam[]; script?: string; why?: string }
 interface Plan { id: string; steps: Step[]; stages: number[]; finished: number[] }
 type R = Awaited<ReturnType<typeof rig>>;
 
@@ -61,6 +61,7 @@ function play(r: R, q: string, n: string, s: Step): string | null {
     const g = r.tables.stageGlobals.get(`${q}:${s.stage}`);
     for (const [k, v] of Object.entries(g?.set ?? {})) r.apply(n, `set ${k} to ${v}`, undefined, true);
     for (const [k, v] of Object.entries(g?.add ?? {})) r.apply(n, `set ${k} to ${Number(r.doc(n).globals?.[k] ?? 0) + Number(v)}`, undefined, true);
+    for (const x of s.also ?? []) if (x.npc) r.setLocal(n, x.npc, x.name, x.value, true); else r.apply(n, `set ${x.name} to ${x.value}`, undefined, true); // what the script sets with it (Droth_var, for Geon Auline)
     for (const [npc, k, v] of SCRIPT_LOCALS[`${q}:${s.stage}`] ?? []) for (const x of ['a', 'b']) r.setLocal(x, npc, k, v, true);
     r.write(n, q, s.stage);
     return null;
@@ -84,9 +85,8 @@ function play(r: R, q: string, n: string, s: Step): string | null {
   return (r.stage(n, q) ?? -1) >= s.stage ? null : bye + (why ?? 'the line writes nothing');
 }
 
-/** Steps that are another way through the quest: with the dagger in the pack (30) nobody sells it to you any more (50); one man
- *  is sent to Marena, and the others then say no (90 and 100, or 110). */
-const OTHER_WAY: Record<string, number[]> = { ms_estatesale: [30], ms_matchmaker: [90, 100] };
+/** Steps that are another way through the quest: one man is sent to Marena, and the others then say no (90 and 100, or 110). */
+const OTHER_WAY: Record<string, number[]> = { ms_matchmaker: [90, 100] };
 /** What the way left out would have brought. */
 const BRINGS: Record<string, Seam[]> = { 'ms_matchmaker:110': [{ k: 'global', name: 'matchmakegoval', value: 3 }] };
 const stepsOf = (p: Plan): Step[] => p.steps.filter((s) => s.act !== 'hook' && !OTHER_WAY[p.id]?.includes(s.stage))
