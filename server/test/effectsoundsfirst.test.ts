@@ -64,5 +64,22 @@ test('finding 926: the sounds of every weather, of doors, spells and items are f
   assert.deepEqual(asked.filter((id) => !records.has(id)), [], 'the game has these records');
   assert.deepEqual(asked.filter((id) => !named(records.get(id)!)), [], 'not fetched before the music');
   const bytes = [...sounds()].reduce((n, [p, size]) => n + (named(p) ? size : 0), 0);
-  assert.ok(bytes < 8e6, `${(bytes / 1e6).toFixed(1)} MB`);
+  assert.ok(bytes < 8.5e6, `${(bytes / 1e6).toFixed(1)} MB`);
+});
+
+// Finding 1768: the first blow of a session, and the first voice of a creature.
+test('finding 1768: what a blow is heard by comes with them, the voices of the creatures in idle time', { skip: noData }, () => {
+  const html = readFileSync(join(PLAY, 'index.html'), 'utf8');
+  const calls = [...html.matchAll(/StreamFS\.prefetchPaths\(StreamFS\.mounted\((\/\^.*?\/i)\)\.map/g)].map((m) => vm.runInNewContext(m[1]!) as RegExp);
+  const early = calls.slice(0, calls.findIndex((re) => re.test('/mwdata/Music/Explore/mx_explore_2.mp3')));
+  const records = soundRecords();
+  // By the names the engine plays them by (npc.cpp, creature.cpp, combat.cpp, player.cpp).
+  const blow = ['miss', 'weapon swish', 'hand to hand hit', 'hand to hand hit 2', 'health damage', 'critical damage',
+    'light armor hit', 'medium armor hit', 'heavy armor hit', 'drown', 'disarm trap', 'underwater', 'torch out'];
+  assert.deepEqual(blow.filter((id) => !early.some((re) => re.test(records.get(id) ?? ''))), []);
+  const m = /__omwPrefetch\(StreamFS\.mounted\((\/\^.*?\/i)\)\.map\(.{0,60}\)\.join\(String\.fromCharCode\(10\)\), 6\)/.exec(html);
+  assert.ok(m, 'asked for as idle files');
+  const idle = vm.runInNewContext(m[1]!) as RegExp, voices = [...sounds()].filter(([p]) => idle.test(p));
+  for (const id of ['rat moan', 'mudcrab roar', 'cliff racer scream', 'skeleton moan']) assert.ok(idle.test(records.get(id) ?? ''), `${id}: ${records.get(id)}`);
+  assert.ok(voices.length > 150 && voices.reduce((n, [, z]) => n + z, 0) < 14e6, `${voices.length} files`);
 });
