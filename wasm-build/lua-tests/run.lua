@@ -18289,7 +18289,9 @@ do
   check('global.lua sends an avatar\'s rolled blow to its owner as AvatarBlow',
     gl:find("mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true })", 1, true) ~= nil)
   local cp = io.open('./openmw/files/data/scripts/mp/companion.lua'):read('*a')
-  local at = cp:find("core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true })", 1, true)
+  local at = cp:find("core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true,", 1, true)
+  check('finding 1896: ...whom it struck and with what', cp:find("victim = self.object, with = { attack.ammo or false, okW and arm or false } })", 1, true) ~= nil
+    and gl:find('combat.noteStrike(data.victim, id, p.obj, data.with)', 1, true) ~= nil)
   local veto = cp:find("local verdict = fr.decide(info)", 1, true)
   check('companion.lua says every avatar blow it is hit by, before any story or fork veto', at ~= nil and veto ~= nil and at < veto)
   local cc = io.open('./openmw/apps/openmw/mwmechanics/combat.cpp'):read('*a')
@@ -23487,6 +23489,18 @@ do
   running, clock = {}, 210
   local off = combat.absorbReport(3, 210)
   check('...and its end', off and off.lv == true and #off.levels == 0 and combat.absorbReport(3, 211) == nil)
+  -- Finding 1896: a blade's own Absorb lands in the engine, and nobody named its target.
+  local wasEffects, note = combat.recordEffectsOf, combat.noteStrike or function() end
+  env.core.magic.enchantments.records.mace_en = { effects = { { id = 'absorbattribute', affectedAttribute = 'strength' } } }
+  env.core.magic.enchantments.records.fire_en = { effects = { { id = 'firedamage' } } }
+  running, clock = { { caster = { id = 'av3' }, effects = { { id = 'absorbattribute', affectedAttribute = 'strength', magnitudeThisFrame = 15 } } } }, 220
+  note(victim, 3, { id = 'av3' }, { 'fire_en' })
+  check('finding 1896: a blade that only burns watches nobody', combat.absorbReport(3, 220) == nil)
+  note(victim, 3, { id = 'av3' }, { false, "mace_en" })
+  local blade = combat.absorbReport(3, 221)
+  check('finding 1896: what a blade absorbs reaches the player who swung it', blade and blade.levels[1] and blade.levels[1].mag == 15)
+  running, clock = {}, 230
+  combat.absorbReport(3, 230)
   if combat.forgetAbsorb then combat.forgetAbsorb(3) end
   check('a player who left the world is forgotten', combat.forgetAbsorb ~= nil and combat.absorbReport(3, 212) ~= nil)
   package.loaded['scripts.mp.world'] = nil

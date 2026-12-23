@@ -4612,6 +4612,7 @@ local eventHandlers = {
         for id, p in pairs(puppets) do
             if p.obj and p.obj:isValid() and p.obj.id == data.obj.id then
                 mp.sendEvent('AvatarBlow', { id = id, ok = data.ok == true })
+                if data.ok == true then combat.noteStrike(data.victim, id, p.obj, data.with) end -- finding 1896
                 return
             end
         end

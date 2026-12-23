@@ -1372,6 +1372,19 @@ function combat.noteAbsorbTarget(victim, attackerId, casterObj)
     t[victim.id] = { obj = victim, casterId = casterObj.id, at = core.getRealTime() }
     absorbTargets[aid] = t
 end
+-- Finding 1896: WHAT A BLADE ABSORBS. A strike enchantment lands in the engine, not through MP_CombatSpellHit, so its target
+-- was never watched: the avatar held the Strength the mace took, the player who swung it got none. `with`: the record ids of
+-- the ammunition and the weapon (companion.lua, on the body that was struck).
+function combat.noteStrike(victim, attackerId, casterObj, with)
+    for _, id in ipairs(with or {}) do
+        for _, e in ipairs(type(id) == 'string' and sourceEffects(id) or {}) do
+            local eid = string.lower(tostring(e.id))
+            if reconcile.ABSORB_LEVEL[eid] or reconcile.ABSORB_DYN[eid] then
+                return combat.noteAbsorbTarget(victim, attackerId, casterObj)
+            end
+        end
+    end
+end
 local function absorbInstances(obj)
     local out = {}
     for _, sp in pairs(types.Actor.activeSpells(obj)) do

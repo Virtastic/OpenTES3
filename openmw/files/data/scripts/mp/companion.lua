@@ -392,7 +392,9 @@ return guard.script({
                     -- filter keeps every NPC-on-NPC blow from costing a global event.)
                     if attack.attacker and okn and tostring(who):lower():sub(1, 10) == 'generated:'
                         and (attack.sourceType == 'melee' or attack.sourceType == 'ranged') then
-                        core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true })
+                        local okW, arm = pcall(function() return attack.weapon and attack.weapon.recordId end)
+                        core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true, -- and (finding 1896):
+                            victim = self.object, with = { attack.ammo or false, okW and arm or false } })
                     end
                     -- OT3-164: a story actor takes no damage from a player's avatar without a
                     -- licence for it (the server's StoryLicense, mapped by combat.lua). Returning
