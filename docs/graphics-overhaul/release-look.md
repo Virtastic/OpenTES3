@@ -5,7 +5,7 @@ OT3-1065, notes only, 2026-12-23, 08:50 UTC. Every visible change between the li
 **In short**
 
 - **Nearly the whole look is new.** On the live build the tables for haze, water, light and materials are all switched off. Nothing of the list below has reached a player yet.
-- **Nobody knows what it costs.** Not one new look has a trustworthy frame time. The guesses add up to more than the maintainer's own limit (section 4).
+- **What it costs together has not been measured, but the bound is known** (section 4): a whole frame on high takes 4.2 to 7.6 ms of the test card's time, and the effects after the scene alone nearly fill the maintainer's limit of 2 ms. A run of 16 minutes that settles it is ready.
 - **Some players will see less far than today:** those with graphics built into the processor (section 2, row 1).
 - **Low changes little**, and only for the better, as far as I can see.
 
@@ -36,7 +36,7 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 
 | # | what | who | how sure | the way out |
 |---|---|---|---|---|
-| 1 | **The land ends sooner.** High drew 16,384 units on every machine; now built-in graphics get 12,288, and shadows of half the resolution. With four processor threads or fewer they start on **low**: 8,192 units, no shadows of houses, townsfolk only within 43 m | built-in graphics: Intel UHD and Iris, AMD without a card, Snapdragon | read, and the page's functions run | wanted, for speed (OT3-1499, OT3-1837). `?tier=high` or `?igpucap=0` brings the old view back |
+| 1 | **The land ends sooner.** High drew 16,384 units on every machine; now built-in graphics get 12,288, and shadows of half the resolution. With four processor threads or fewer they start on **low**: 8,192 units, no shadows of houses, townsfolk only within 43 m | built-in graphics: Intel UHD and Iris, AMD without a card, Snapdragon | read, and the page's functions run | wanted, for speed (OT3-1499, OT3-1837), but section 6 proposes to give the 16,384 back. For one player `?vd=16384` does it; `?tier=high` and `?igpucap=0` also switch on every new look and the large shadows |
 | 2 | **Grey over the middle distance.** The haze begins a few houses away, so hills behind the village lose colour. Still clearer than the original | mid, high | seen, measured above | `?volfog=0`, server: `[fx] off volfog` |
 | 3 | **Noon slightly dimmer** (the sky at about 0.9). Colours paler than the original's are not new: every tier has them today | mid and high with a separate card | worked out from the code in pass 325 and in OT3-2529 | `?daycolour=1` is built; the maintainer is asked today |
 | 4 | **Darker walls close by** in the shade | mid and high with a separate card | measured above | `?ssao=0` |
@@ -68,7 +68,7 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 | Clouds sharper at the horizon | yes | yes | yes | yes | none | about 0 | no |
 | Snow clouds grey, not magenta | yes | yes | yes | yes | none | 0 | no |
 | Wide range of light, film curve, eyes that adapt | - | yes | yes | - | `hdr` | 0.2 to 0.5 ms | as part of mid, high |
-| Glow of bright things | - | yes | yes | - | `bloom` | 0.3 to 0.6 ms | yes |
+| Glow of bright things | - | yes | yes | - | `bloom` | about half of all effects after the scene, by count of texture reads; OT3-3167 (merged) should take most of it away | yes |
 | Soft shade in corners | - | yes | yes | - | `ssao` | 0.6 to 1.5 ms | as part of mid, high |
 | Short shadows where things touch | - | yes | yes | - | `contact` | 0.3 to 0.5 ms | not judged: only on wet ground |
 | Sun rays | - | - | yes | - | `godrays` | 0.3 to 0.6 ms | no judged picture found |
@@ -94,20 +94,54 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 
 **Never tell players that these were mended.** They were faults of looks that no player has had yet: the white small map, surf on the creek, the grey veil before the sky, stripes on walls, shade counted twice, grey boxes round raindrops, pink lamps, the turquoise creek, leather that shone like steel.
 
-## 4. What it costs, and the measurement that is missing
+## 4. What it costs (pass 348)
 
-The maintainer's limit for **all new looks together** ([`perf-budget.md`](perf-budget.md)): mid 1.0 ms, high 2.0 ms, low nothing. The estimates above add up to about **2.8 to 4.8 ms on mid** and **6 to 10 ms on high**, on a fast desktop card. Such guesses can be far off, some of the time is processor and not graphics, and the savings for the processor that came with the same release (4.5 to 6.9 ms, also an estimate) are not counted. Still: **nothing shows that the limit is kept, and no run is booked that would.** The looks were each ordered by the maintainer, so this is not a reason to stop, but it should be known.
+**The limit** for all new looks together ([`perf-budget.md`](perf-budget.md)), in frame time on the test card, an Arc A750: high 2.0 ms, mid 1.0 ms, low nothing.
 
-**One run would answer it** (scenario s989, the way the limit is defined; read, not tried). Twice on an idle machine, the second time with everything off:
+**The earlier sum here, 2.8 to 4.8 ms on mid and 6 to 10 ms on high, was wrong.** It added estimates that were made for different cards; several were for built-in graphics, which do not even get these looks. And a whole frame, the old parts included, takes less than that sum:
+
+| Arc A750, 1920x1080, WebGPU | graphics time a frame | how known |
+|---|---|---|
+| high, whole frame, four outdoor views at night | **4.2 to 7.6 ms** | measured on `e737b718`, 22 December, busy machine |
+| of it, effects after the scene (soft shade, contact shadows, sun rays, glow, film curve, edges) | **1.9 to 2.1 ms** in quiet windows | measured, same run |
+| the same on low | 0.12 ms | measured, two rooms |
+| mid | not measured | - |
+
+That build had neither the new edge smoothing nor the fine grain. So on high **the effects after the scene alone use up nearly the whole limit**, before materials, relief and the longer view are counted. Mid runs the same effects without sun rays, so it is probably **over** its 1.0 ms (my estimate: 1.3 to 1.6). With a card like this one no player loses a frame by it: at 60 frames a second there are 16.7 ms. Slower separate cards and Apple computers are where it would be felt.
+
+**What the processor savings give back: not to be set against this.** The 4.5 to 6.9 ms are estimates from profiles of 1 December, never measured, and they are time of the browser's main thread. They help whoever waits for the processor; they do not help a graphics card that is too slow.
+
+**One mend costs no look at all: the glow (OT3-3167, merged as `268a5f0ec` and `0058f774d`, so the figures above are from before it).** Its blur read the texture four times as often as its picture has detail, by count of reads about half of the effects after the scene; now less than a third of that. Largest change in the picture 0.4 of 255 steps (computed, not seen). Expected gain 0.4 to 0.7 ms on mid and high (estimate).
+
+### If it is too dear: what goes first
+
+Least seen for most cost. `[fx] off = ["contact"]` in the server's config takes a look from everybody at a restart, without a build; `?contact=0` for one page load. The milliseconds are **computed**: the measured 1.95 ms shared out by texture reads (`smaa` was not in that build and is scaled the same way).
+
+| order | switch | what the player loses | saves, high | mid |
+|---|---|---|---|---|
+| done | none: OT3-3167 | nothing | 0.4 to 0.7 | same |
+| 1 | `contact` | thin shadows at feet and posts, outdoors; nobody has judged them yet | 0.2 | 0.2 |
+| 2 | `godrays` | rays when the sun is in view; no judged picture | 0.2 | not there |
+| 3 | `smaa` | back to the plainer edge smoothing | 0.1 | not there |
+| 4 | `ssao` | soft shade in corners; walls close by get lighter, as they are live | 0.3 | 0.3 |
+| 5 | `pbr` | metal and stone that catch the light, wet ground in rain | not known, the run tells | same |
+| 6 | `vd24k` | the view goes back to today's 16,384 units; mostly processor time | not known, the run tells | not there |
+
+**Keep to the end:** `hdr` (the glow and the eyes that adapt go with it), `volfog`, `moonlight`, `stars`: seen by everybody, nearly free. **Low** has nothing dear to switch off.
+
+### The run that measures it
+
+s989 does not fit: it starts a browser for every place, about 7 minutes each. **s2005 does**, with `~/opentes3-work/gfx-diffs-combined/ot3-1065-s2005-what-all-looks-cost.diff` (scenario and test only, no bake; unit tests pass, never run in the game):
 
 ```
-MEASURE_ON=1 MEASURE_RENDERERS=webgpu MEASURE_TIER=mid MEASURE_SCENES="Seyda Neen;Balmora" SCENARIOS="s989"
-MEASURE_AB_QUERY="ssao=0&hdr=0&bloom=0&pbr=0&gennormals=0&volfog=0&caustics=0&foam=0&uwcolor=0&contact=0&grain=0&moonlight=0&stars=0&shadowpcf=0"
+MEASURE_ON=1 HARNESS_RENDERER=webgpu HARNESS_LANES=1 HARNESS_RETRY=0 S2005_LOOKS=all-high,all-mid SCENARIOS=s2005
 ```
 
-For high add `&godrays=0&smaa=0&distland=0&vd24k=0`. About 30 minutes a tier (from one timed run of 6.8 minutes a boot). It says nothing about small laptops, which get few of these looks, nor about Apple computers, which get all of them.
-
-**If something must go in a hurry:** `[fx] off = ["ssao"]` takes the dearest single one off everywhere, at a server restart and without a build; then `pbr`, then `vd24k`.
+- **Against what:** the release's defaults against the live build's looks, both on the new engine, so the savings are on both sides and only the looks differ. Rain on the ground is off on both sides.
+- **Where:** the hill over Seyda Neen with the coast and the sea, Balmora's street, the Mages Guild; noon, fixed camera, no frame limit, 1920x1080.
+- **What it prints:** a `COST` line a place and tier: frame p50 and p95, and the graphics time by part (shadows, before the scene, scene, effects, screen), as the median of three windows of five seconds.
+- **How long:** about 4 minutes a start, two starts a tier (an estimate): 16 minutes for high and mid, 8 more with `all-low`.
+- **What it does not say:** nothing about small laptops, which get few of these looks, or Apple computers, which get all. No time for a single effect; the build reports five parts only.
 
 ## 5. Where the release notes and the code differ
 
@@ -120,3 +154,20 @@ For high add `&godrays=0&smaa=0&distland=0&vd24k=0`. About 30 minutes a tier (fr
 | leather and fur "no longer shine like steel" | nobody ever saw that: materials are off on the live build |
 | missing | leaves no longer black (the first thing everybody sees), moonlight, stars, the moons |
 | missing | built-in graphics see less far than today |
+
+## 6. Shorter view on built-in graphics (pass 348)
+
+**OT3-3170. On high, built-in graphics get 12,288 units; live they have 16,384. Proposal: give the 16,384 back and keep the smaller shadows.** Mid (12,288) and low stay. It is one number on the page (`omwTierGpuCap`), to be in by 24 December, 08:00, and the maintainer's or the coordinator's call.
+
+- **Would haze hide it? No.** Fog in percent, computed from the engine's formulas for an eye and land near the shore:
+
+| clear weather, distance | 8,192 | 10,240 | 11,264 | 12,288 | 14,000 | 16,384 |
+|---|---|---|---|---|---|---|
+| live, 16,384 | 0 | 0 | 0 | 0 | 42 | 100 |
+| release, 12,288 | 35 | 62 | 82 | **100** | gone | gone |
+| release, if 16,384 | 35 | 42 | 46 | 49 | 73 | 100 |
+
+  Clouds and overcast are nearly the same. In rain the land ends at 11,059 units either way, in fog, ash and blizzard sooner: no difference there. The coast across the bay of Seyda Neen lies 13,000 to 16,000 units away (note in `viewdistctl.lua`, OT3-978), so **these players lose it, on the first screen of the game**.
+- **Does it buy speed? Not shown.** Live, on high with 16,384 units (hotfix 13, [`low-tier-looks.md`](low-tier-looks.md)): Iris Xe 16.6 ms and Xe-LPG 16.7 ms a frame in the median, so they hold 60. A Radeon of the RDNA 2 kind had 27.6 ms and had **already shortened its view by itself**: the game lowers it, down to half, wherever that helps. The fourth, a UHD 605, starts on low if it reports four cores or fewer. Four machines are few.
+- **Why there was a limit:** one Intel UHD hung at the start (OT3-1499). It drew shadows of 4,096 then; those stay at 2,048, a quarter of the pixels. So 16,384 with small shadows is still lighter than live in that respect. Against it: these chips now also draw haze, water and moonlight, and nobody has measured that on one.
+- **Tell players?** If 12,288 stays, yes, one line: "Built-in graphics: the view ends a little sooner than before, to keep the game smooth." If 16,384 comes back, there is nothing to tell. For machines that now start on low it is worth a line in any case: "Some small laptops now start on the low setting."

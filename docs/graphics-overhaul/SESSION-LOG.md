@@ -3498,3 +3498,12 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Found on the way, not graphics: a damaged page of the laptop's memory made git misread old versions of the page. Reported at 08:36, dealt with by the coordinator.
 - Next: the pictures of the noon build (from 13:45) into section 1 of `first-hour-look.md` and the column "seen" of `release-look.md`.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 348 (what all looks cost, the view on built-in graphics)
+
+- `release-look.md` sections 4 and 6 rewritten. Measured (from files of the run on `e737b718`, 22 December): whole frame on high 4.2 to 7.6 ms on the graphics card, effects after the scene 1.9 to 2.1 ms. The earlier sum of 6 to 10 ms mixed estimates for different cards.
+- Found: the blur of the glow reads four times as often as needed (OT3-3167, merged as `268a5f0ec` and `0058f774d`; no picture yet).
+- For the coordinator: `ot3-1065-s2005-what-all-looks-cost.diff` (one run for all looks, 16 minutes for high and mid; its unit tests pass, never run in the game) and `ot3-1065-s2009-cloudyday.diff`, corrected: it switched wind as well as colour, so a difference could not have been put down to either.
+- Computed: fog by distance for built-in graphics (`release-look.md` section 6).
+- Next: the pictures of the noon build (from 13:45) into section 1 of `first-hour-look.md` and the column "seen" of `release-look.md`; then the `COST` lines into section 4.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
