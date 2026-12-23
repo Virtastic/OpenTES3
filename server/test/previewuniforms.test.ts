@@ -28,3 +28,16 @@ test('the inventory figure gives every value the scene root gives, and is lit as
   assert.equal(figure.get('osg_Fog_scale'), '0.f');
   for (const n of ['osg_Fog_start', 'osg_Fog_end']) assert.equal(figure.get(n), '10000000.f', n);
 });
+
+// OT3-3074: the window shows only the part of the figure's texture that is as large as the window, and the figure is drawn with a
+// viewport of that size, which stands in its camera's state set and not on the camera. The WebGPU bridge read the camera only: the
+// figure was drawn over the whole texture, and the box in the inventory showed an empty corner of it.
+test('the WebGPU bridge draws with the viewport a camera carries in its state set, as GL does', skip, () => {
+  const setViewport = /void InventoryPreview::setViewport[^]*?\n    }/.exec(readFileSync(join(dir, 'characterpreview.cpp'), 'utf8'))?.[0] ?? '';
+  assert.match(setViewport, /stateset->setAttributeAndModes\(mViewport\);\s*mRTTNode->setCameraStateset\(stateset\);/, 'the figure still sets it there');
+  const bridge = readFileSync(join(dir, '..', '..', '..', '..', 'wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  const target = /PassTarget targetFor\([^]*?\n    }/.exec(bridge)?.[0] ?? '';
+  const own = target.indexOf('getAttribute(osg::StateAttribute::VIEWPORT)'), first = target.indexOf('t.viewport[0] =');
+  assert.ok(own > 0 && first > own, 'read before the viewport is taken');
+  assert.match(target, /own \? static_cast<const osg::Viewport\*>\(own\) : cam->getViewport\(\)/);
+});

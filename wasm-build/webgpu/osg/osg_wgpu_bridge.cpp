@@ -852,7 +852,12 @@ namespace
             t.clipPlane = cam->getStateSet() && cam->getStateSet()->getUniform("clipPlane");
             // OT3-2084: globalmap.cpp draws an overlay camera once (and reads it back for the save).
             t.syncPipelines = cam->getName() == "GlobalMap";
-            if (const osg::Viewport* vp = cam->getViewport())
+            // OT3-3074: a viewport in the camera's state set is what GL draws with. The inventory's figure
+            // sets its size there and not on the camera (characterpreview.cpp setViewport), so it was drawn
+            // over the whole texture and the window showed an empty corner of it.
+            const osg::StateSet* const set = cam->getStateSet();
+            const osg::StateAttribute* const own = set ? set->getAttribute(osg::StateAttribute::VIEWPORT) : nullptr;
+            if (const osg::Viewport* vp = own ? static_cast<const osg::Viewport*>(own) : cam->getViewport())
             {
                 t.viewport[0] = static_cast<std::int32_t>(vp->x());
                 t.viewport[1] = static_cast<std::int32_t>(vp->y());
