@@ -2515,7 +2515,9 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // a weapon picked up mid-session has to be IN the avatar's hands for 4C to compute the
     // right damage. Same AvatarState the join sends; applyAvatarDoc reconciles shortfall,
     // surplus and states without duplicating what the body already holds.
-    sendAvatarRefresh(ctx, player, doc);
+    // Finding 2030: NOT WHEN IT ONLY REPEATS THE SIMULATOR. The wear and the charge its own body reported come back with the
+    // page's next declaration, every two seconds of a fight; the pack is the one it was last sent and nothing in it is the page's.
+    if (player.sheetStatesDue !== false || packLine(out) !== player.sheetPack || Date.now() - (player.sheetSentAt ?? 0) >= SHEET_AGAIN_MS) sendAvatarRefresh(ctx, player, doc);
   });
   noteLeft(player, before, out, Date.now(), held); // OT3-591; OT3-666: credits that never reached a declaration too
   // The snapshot now accounts for everything credited since the last one, so the credit is
@@ -2615,6 +2617,7 @@ const RESTORE_BUDGET_MULT = 4; // x the player's max health per window: a level-
 // sword picked up since was not in its hands). It is also the body that becomes canonical when
 // the player steps across. Bases and counts only (MID_SESSION), so no body's own bars move.
 export const SHEET_AGAIN_MS = 60_000; // finding 1879
+const packLine = (inv: PlayerDoc['inventory']): string => (inv ?? []).map((i) => `${i.id}\t${i.n}`).join('\n');
 export function sendAvatarRefresh(ctx: StateCtx, player: Player, doc: PlayerDoc | undefined = ctx.store.getCached(player.charId)): void {
   if (!doc) return;
   const owner = ctx.peerFor(player.cellKey);
@@ -3197,6 +3200,7 @@ export function stampItemStates(p: Player, before: Record<string, ItemStateDoc[]
       if (!statefulOf(st) && old[i] === undefined) return;
       if (stamps.size >= MAX_STAMPS && old[i] === undefined) stamps.clear(); // bounded; a cleared stamp is "as before"
       const seq = (p.itemStateSeq = (p.itemStateSeq ?? 0) + 1);
+      if (who === 'v') p.sheetStatesDue = true; // finding 2030
       next[i] = { ...old[i], [who]: seq };
     });
     for (let i = 0; i < old.length; i++) stamps.delete(stampKey(rid, i));
@@ -3286,6 +3290,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     }
     if (mismatched.size > 0) {
       metrics.avatarItemLayoutSkipped.inc({}, mismatched.size);
+      p.sheetStatesDue = true; // finding 2030: the body is out of step with the pack; the next declaration tells it again
       log('debug', 'state.avatar_layout_mismatch', { player: p.name, records: [...mismatched].slice(0, 8) });
     }
     if (unheld.length > 0) log('debug', 'state.avatar_unheld_states', { player: p.name, records: unheld.slice(0, 8) });
@@ -3313,7 +3318,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
         // (the owner's), never the body's: see alignToRecord.
         const units = bucket.reduce((sum, st) => sum + Math.max(1, st.n ?? 1), 0);
         merged[rid] = alignToRecord(bucket, have[rid] ?? [], held.get(rid) ?? units, (theirs, mine, i) => {
-          if (i >= 0 && staleClientChange(p, rid, i, vSeen)) return { ...mine };
+          if (i >= 0 && staleClientChange(p, rid, i, vSeen)) { p.sheetStatesDue = true; return { ...mine }; } // finding 2030: it has not taken the page's change yet
           const out: ItemStateDoc = { ...theirs };
           // OT3-1475: the peer fills gems (a trap resolves in the avatar's gem) but never empties
           // one the pack keeps (soulStaysInPack): a body that reads a filled gem empty has lost
@@ -4247,8 +4252,8 @@ function deathWaitPending(doc: PlayerDoc): boolean {
 }
 
 export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number, opts: { bars: boolean } = { bars: true }, player?: Player): JsLike {
-  // Finding 1879: every sheet that goes out is built here, a login's as well as a refresh.
-  if (player) player.sheetSentAt = Date.now();
+  // Findings 1879 and 2030: every sheet that goes out is built here, a login's as well as a refresh.
+  if (player) { player.sheetSentAt = Date.now(); player.sheetPack = packLine(doc.inventory); player.sheetStatesDue = false; }
   const bounty = liveBounty ?? doc.bounty;
   // NEVER BUILD A CORPSE. Death is a flush point, so a character who died and left has hp 0
   // on record; an avatar built from that is dead on arrival and its first bar report kills

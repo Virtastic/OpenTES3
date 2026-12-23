@@ -459,12 +459,14 @@ test('OT3-1024: an empty gem dropped and picked up goes to the back of the owner
   const { peer, a, charId } = await enter(server, t, 'Gemorder', true);
   // The owner's pack: the empty gem first, the filled one behind it; the body agrees.
   await holding(server, peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1, soul: 'scamp' }] });
+  server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
   await declared(peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1, soul: 'scamp' }] });
   // The empty gem (the first stack) is dropped and picked up: on the owner's engine it rejoins at
   // the END. The drop's declaration and the pickup's come before the body sheds anything.
   const net = await dropOne(a, GEM);
   await pickUp(a, net);
   let owner: St[] = [{ n: 1, soul: 'scamp' }, { n: 1 }];
+  server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
   await declared(peer, a, [{ id: GEM, n: 2 }], { [GEM]: owner });
   assert.deepEqual(soulsOf(recordOf(server, charId, GEM).states), ['scamp']);
   // The body still holds them in the old order and reports so.

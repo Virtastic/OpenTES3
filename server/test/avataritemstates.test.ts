@@ -487,6 +487,7 @@ test("s428: a stack that ARRIVES worn keeps the client's figure under a fresh pe
   // the peer's alone (Phase 4D): ignored, and the peer's figure is what goes back. This is why
   // s428's setcond: on a sword the record already held at 800 read 800 again a moment later.
   peer.inbox.events.length = 0;
+  server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
   a.sendEvent('PlayerInventory', {
     items: [{ id: 'iron dagger', n: 1 }, { id: 'iron longsword', n: 1 }],
     itemStates: { 'iron dagger': [{ n: 1, condition: 50 }], 'iron longsword': [{ n: 1, condition: 150 }] },
@@ -534,6 +535,7 @@ test('a filled gem picked up from the world keeps its soul in the record while t
   // A claims a DIFFERENT soul for the gem first: not the one it was handed, so not taken.
   const avatarGem = async (claim: { n: number; soul?: string }[], extra: { id: string; n: number }[] = []) => {
     peer.inbox.events.length = 0;
+    server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
     a.sendEvent('PlayerInventory', {
       items: [{ id: 'iron_longsword', n: 1 }, { id: 'misc_soulgem_common', n: claim.reduce((s, c) => s + c.n, 0) }, ...extra],
       itemStates: { iron_longsword: [{ n: 1, condition: 37 }], misc_soulgem_common: claim },
@@ -574,6 +576,7 @@ test("a peer report that does not list a record the doc still holds keeps that r
   });
   await a.waitEvent('SelfItemStates');
   peer.inbox.events.length = 0;
+  server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
   a.sendEvent('PlayerInventory', {
     items: [{ id: 'iron_longsword', n: 1 }, { id: 'misc_soulgem_common', n: 1 }],
     itemStates: { iron_longsword: [{ n: 1, condition: 30 }], misc_soulgem_common: [{ n: 1, soul: 'scamp' }] },

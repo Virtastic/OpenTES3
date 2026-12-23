@@ -159,6 +159,7 @@ async function freshAfterReport(server: RunningServer, peer: TestClient, a: Test
 /** A declares; the record's states once it has landed. The peer's report is kept fresh. */
 async function declare(server: RunningServer, peer: TestClient, a: TestClient, charId: string, items: { id: string; n: number }[], itemStates: States, statesSeen?: number): Promise<States> {
   server.roster.get(a.playerId)!.peerItemStatesAt = Date.now();
+  server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
   peer.inbox.events.length = 0;
   a.sendEvent('PlayerInventory', { items, itemStates, ...(statesSeen !== undefined ? { statesSeen } : {}) });
   await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);

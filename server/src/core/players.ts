@@ -394,6 +394,9 @@ export interface Player {
   sheetsWithLogin?: boolean;
   /** Finding 1879: when the simulator was last sent this character mid-session. */
   sheetSentAt?: number;
+  /** Finding 2030: the pack it was sent then, and whether the page has changed a wear or charge since. */
+  sheetPack?: string;
+  sheetStatesDue?: boolean;
   statsDropLogged?: boolean; // one simpeer.avatar_stats_gated log per streak // simpeer.avatar_first_pose emitted for this session
   peerPoseAt?: number;
   poseVersion: number;
