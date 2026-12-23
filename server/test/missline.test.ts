@@ -74,15 +74,48 @@ test('the line: when all is well too, at most six a session', opts, () => {
   const m = make(), said: string[] = [];
   const run = (from: number, to: number): void => { for (let s = from; s <= to; s += 5) { m.sample('webgl2'); const l = m.due(s, 'webgl2'); if (l) said.push(l); } };
   run(5, 700);
-  assert.deepEqual(said, ['[miss] tex=0 mesh=0 gpu=0/12 webgl2 60s', '[miss] tex=0 mesh=0 gpu=0/120 webgl2 600s']);
+  assert.deepEqual(said, ['[miss] tex=0 mesh=0 gpu=0/12 webgl2 60s land=0 run=0 wait=0 now=0', '[miss] tex=0 mesh=0 gpu=0/120 webgl2 600s land=0 run=0 wait=0 now=0']);
   m.line(E('Failed to open image: x')); run(705, 720);
   m.line(E('Failed to open image: y')); m.line(E("Failed to load 'meshes/a.nif': x")); run(725, 900);
-  assert.deepEqual(said.slice(2), ['[miss] tex=1 mesh=0 gpu=0/141 webgl2 705s', '[miss] tex=2 mesh=1 gpu=0/145 webgl2 725s']);
+  assert.deepEqual(said.slice(2).map((l) => l.replace(/ land=.*/, '')), ['[miss] tex=1 mesh=0 gpu=0/141 webgl2 705s', '[miss] tex=2 mesh=1 gpu=0/145 webgl2 725s']);
   const ctx: Any = { getProgramParameter: () => false };
   m.watch(ctx); ctx.getProgramParameter('p', 0x8b82);
   for (let i = 0; i < 50; i++) m.line(E('Failed to open image: x'));
   run(905, 9000);
   assert.equal(said.length, 6);
+});
+
+// Finding 1680: what left no line, or no count.
+const rest = (l: string): string => l.replace(/^.*?(?= land=)/, '');
+test('1680: a thing or a piece of land that could not be made is counted', opts, () => {
+  const m = make();
+  m.line(E("failed to render 'ex_hlaalu_b_01': read failed"));
+  m.line('[12:35:20.072 W] Failed to collect references from cell "Balmora": read failed');
+  assert.equal(m.field(), ' miss=0/2/0');
+  for (const t of [E('[terrain] land -3,-2 from "Morrowind.esm"@123 not read: short read'), E('[terrain] chunk (-2.5,-1.5) size 1 built with 9/20 black vertex colours and 0/20 flat normals'),
+    E('[terrain] composite map for (1,2) drew black: 900/1024'), E('[terrain] composite map for (1,2) read fine on its second render: the first one was a transient fault')]) m.line(t);
+  assert.equal(m.due(5, 'webgl2'), '[miss] tex=0 mesh=2 gpu=0/0 webgl2 5s land=3 run=0 wait=0 now=0', 'said at once');
+});
+
+test('1680: how long something was lacking, whether it was made good, and how long a thing waited for its shader', opts, () => {
+  const ok = { missModules: 0, missTextures: 0, asyncFail: 0, texSkipped: 0, deferredDraws: 0 };
+  const m = make(), feed = (n: number, o = {}): void => { for (let i = 0; i < n; i++) m.sample('webgpu', { ...ok, ...o }); };
+  feed(2); feed(3, { missModules: 1 }); feed(1); feed(2, { missTextures: 7 });
+  assert.equal(rest(m.due(40, 'webgpu')), ' land=0 run=15 wait=0 now=1');
+  feed(4, { deferredDraws: 60 }); feed(1); feed(1, { deferredDraws: 1 });
+  assert.equal(m.end(70, 'webgpu'), '[miss] tex=0 mesh=0 gpu=5/14 webgpu 70s land=0 run=15 wait=20 now=0 end=1', 'waiting is no loss, it is told apart');
+});
+
+test('1680: a session says how it ended, once for each time it is left', opts, () => {
+  const m = make();
+  for (let i = 0; i < 3; i++) m.sample('webgl2');
+  assert.match(m.end(15, 'webgl2'), /^\[miss\] tex=0 mesh=0 gpu=0\/3 webgl2 15s .* end=1$/);
+  assert.equal(m.end(15, 'webgl2'), '');
+  m.sample('webgl2');
+  assert.match(m.end(20, 'webgl2'), /gpu=0\/4 .* end=1$/);
+  const at = html.indexOf('omwMissing.end('), block = html.slice(html.lastIndexOf('window.addEventListener(', at), html.indexOf('setInterval', at));
+  assert.match(block, /^window\.addEventListener\('pagehide'/);
+  assert.match(block, /__omwShipLog\(l\);\s*\}, true\);/, 'before the listener that sends the last batch');
 });
 
 test('the page feeds it and sends it', opts, () => {

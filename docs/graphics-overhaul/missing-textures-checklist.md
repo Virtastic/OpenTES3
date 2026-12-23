@@ -15,18 +15,26 @@ last = {}
 for l in sys.stdin:
     try: o = json.loads(l[l.index("{"):])
     except Exception: continue
-    m = re.search(r"\[miss\] tex=(\d+) mesh=(\d+) gpu=(\d+)/(\d+) (\S+) ", o.get("text") or "")
+    m = re.search(r"\[miss\] tex=(\d+) mesh=(\d+) gpu=(\d+)/(\d+) (\S+) \d+s land=(\d+) run=(\d+) wait=(\d+) now=(\d)", o.get("text") or "")
     if m: last[o.get("session")] = m.groups()
 c = collections.Counter()
-for t, me, g, n, r in last.values():
+for t, me, g, n, r, land, run, wait, now in last.values():
     c[r, "sessions"] += 1
     c[r, "texture files"] += t != "0"
-    c[r, "model files"] += me != "0"
+    c[r, "models and things"] += me != "0"
+    c[r, "ground"] += land != "0"
     c[r, "drawn without"] += g != "0"
+    c[r, "drawn without, over 10 s on end"] += int(run) > 10
+    c[r, "drawn without, still so at the last line"] += now != "0"
+    c[r, "waited over 10 s for a shader"] += int(wait) > 10
 for k, v in sorted(c.items()): print(*k, v)'
 ```
 
-- **Over:** the last three are 0 on both renderers, or a few sessions that rows of section 2 explain.
+- **Over:** everything but `sessions` is 0 on both renderers, or a few sessions that rows of section 2 explain.
+- The fields from `land=` on, and a last line on leaving the page (`end=1`), are finding 1680. `run`, `wait`: seconds, in steps of 5.
+- `waited over 10 s for a shader` is no proof of a loss: a player who runs through new places meets new shaders all the time. Many
+  such sessions on one renderer mean that things appear late.
+- **WebGL2:** look for `[gl] refused:` too. A draw the browser refuses is in that line and not in `drawn without`.
 - **No `[miss]` line at all** from new sessions means that the page is the old one or the count is broken, not that all is well.
 - `drawn without` above 0 on WebGPU: look in the same sessions for `[gpu] wgsl miss` (a shader) and
   `[gpu] texture missing: sampler` (a texture); both name what it was.
@@ -41,6 +49,7 @@ for k, v in sorted(c.items()): print(*k, v)'
 | almost the whole world missing | on browsers without `EXT_clip_control` | the same, 8 at once | 4 (3) | OT3-1835 | 6 of the 8 are our shaders with reversed depth off; renderer-select.test.ts |
 | the world undrawn after a change under Options | after that change | the same, 6 to 22 at once, `sky.vert` among them | 3 (1) | OT3-1794 | 10 shaders match per-pixel lighting off; `sky.vert` changes only with clustered lighting; webgpupins.test.ts |
 | every texture black | on GPUs without S3TC | only `missing-feature:texture-compression-bc` | 45 (19) | OT3-1151 (663) | nos3tc.test.ts |
+| no ground, houses or people outdoors in rain, storm, overcast or a moonless night | on WebGL2 | none | not countable: 98 sessions had a picture on WebGL2 | OT3-2909 (1678) | shadowsamplerdepth1678.test.ts; s2205 unrun |
 | book pages and some mod textures missing on WebGL2 | yes | `Compressed osg::Image not a power of two` | 16 (16) | OT3-1983 (664) | nos3tc.test.ts |
 | things arriving late, freezes | yes | `[sfs] slow read` | 53 (22) | OT3-1921, 1922, 1677, 2020, 2021 (660, 661, 666, 667, 668) | host tests |
 | the inventory figure on the wrong skeleton | returning players | `Can't find attachment node Tail` | 6 (3) | OT3-2042 (669) | restoredfigure.test.ts; s1911 unrun |
@@ -54,6 +63,19 @@ for k, v in sorted(c.items()): print(*k, v)'
 New with the release, because since OT3-1789 a draw waits for its shader instead of stopping the game: OT3-2114 (825),
 2249 (827), 2273 (829), 2084. Lines: `asyncFail=` and `pendingPipelines=` on `[telemetry]`.
 
+**How long, and was it made good** (counted again on 23 December, 225,686 lines, 13 days; 429 sessions sent the line of
+their start: 319 on WebGPU, 110 on WebGL2, 98 of those with a first picture). Browser and card from the card's name, which Firefox writes in its own way.
+
+| loss | sessions | renderer, browser, card | how long | made good |
+|---|---|---|---|---|
+| world map cells | 272 | WebGPU | 217 of them in one single count | the log does not say |
+| one enchanted thing | 15 | WebGPU: 12 Chrome-like, 3 Firefox; NVIDIA 6, Intel 3, AMD 3, Apple 1, 2 not named | one draw of about 600 to 2,200, in 0.2 to 3 % of the counts; one session 19 % | no: the shader never came; the count ends when the thing is out of view |
+| almost the whole world | 4 | WebGPU: 2 Firefox (AMD, Apple), 2 Chrome-like (Intel gen 8) | 43 of 133 draws, from the first windows to the end | no: the page was left within a minute or so |
+| after a change in Options | 3 | WebGPU, Chrome-like, AMD gcn 4 | two about a minute, nearly all draws; one 56 minutes, one draw in 6 of 10 counts | no |
+| late: a read over 0.3 s | 53 | WebGPU 36, WebGL2 11, not named 6; every make of card but the phones | half over 0.6 s, 5 % over 2.2 s, the longest 7.9 s; 8 sessions over 3 s | yes, all: the game stood still meanwhile |
+| a file that could not be used (`Failed to open image`, `Error loading`, `Failed to load`) | 0 | | | |
+| the game's package not downloaded | 8 (2 players) | Firefox, short of memory | the whole start | no: finding 422 |
+
 ## 3. Counted, and no fault a player sees
 
 - `maskMap` missing: 183 sessions; OT3-1788. `sky` missing: 36 sessions; the map and the inventory figure, finding 1352.
@@ -62,5 +84,7 @@ New with the release, because since OT3-1789 a draw waits for its shader instead
 ## 4. Left open
 
 - One bare `Validation Error` in Firefox, one session. The log says no more about it.
-- Refused shaders on WebGL2, a wrong picture that did load, and OT3-2367 left no line on this build, so the numbers above
+- Refused shaders and draws on WebGL2, a wrong picture that did load, and OT3-2367 left no line on this build, so the numbers above
   are what the log could show, not all that players may have seen.
+- **Still without a line after the release:** a texture WebGL2 draws black because a part of it was never sent (the browser reports no
+  error); a wrong picture; a person or thing the server did not send. For these a player's report is the only sign.

@@ -930,15 +930,32 @@ function omwStateDump(s){
  // without its texture or its shader: WebGPU's own counts, on WebGL2 an upload or a program the browser refused.
  // ' miss=tex/mesh/gpu' is on [telemetry]; [miss] lines, at most six a session and also when all is well, reach the
  // server from everyone. Counts only, no names.
+ // Finding 1680: a thing that waits for its shader is not drawn and left no line; a thing or a piece of land that could not
+ // be made was not counted; and a session that ended between two lines never said how it ended. land: the ground's files and
+ // pictures. run: the longest stretch, in seconds, in which every window lacked something. wait: the same for a thing that
+ // waited for its shader (WebGPU). now=1: the last window still lacked something, so 0 after a gpu count is made good.
+ // end=1: said on leaving the page.
  function omwMissingNew(){
-   var tex = 0, mesh = 0, gpu = 0, windows = 0, refused = 0, seen = null, said = 0, next = 0, told = [false, false, false], AT = [60, 600, 3600];
+   var tex = 0, mesh = 0, land = 0, gpu = 0, windows = 0, refused = 0, seen = null, said = 0, next = 0, told = [], AT = [60, 600, 3600];
+   var bad = 0, run = 0, late = 0, wait = 0, left = -1; // windows in a row, and the most of them
    var cap = function(n){ return Math.min(n, 999); };
+   function window5(lacks, waits){
+     windows++;
+     if (lacks) gpu++;
+     run = Math.max(run, bad = lacks ? bad + 1 : 0);
+     wait = Math.max(wait, late = waits ? late + 1 : 0);
+   }
+   function text(secs, renderer){
+     return '[miss] tex=' + cap(tex) + ' mesh=' + cap(mesh) + ' gpu=' + cap(gpu) + '/' + windows + ' ' + (renderer || '-') + ' ' + Math.round(secs) + 's'
+       + ' land=' + cap(land) + ' run=' + run * 5 + ' wait=' + wait * 5 + ' now=' + (bad ? 1 : 0);
+   }
    return {
      // Every line the engine writes: its own begin with the time and the level.
      line: function(t){
        if (!t || t.charCodeAt(0) !== 91 || !/^\[[\d:.]+ [EW]\] /.test(t)) return;
        if (/\] (Failed to open image: |Error loading [^:]*\.(dds|tga|bmp|png|jpe?g)\b|Warning:: Compressed osg::Image not a power)/i.test(t)) tex++;
-       else if (/\] (Failed to load '|Error adding NPC part: )/.test(t)) mesh++;
+       else if (/\] (Failed to load '|Error adding NPC part: |failed to render '|Failed to collect references from cell )/.test(t)) mesh++;
+       else if (/\] \[terrain\] (land .* not read: |chunk .* black vertex colours|composite map .* drew black)/.test(t)) land++;
      },
      watch: function(ctx){
        var known = {};
@@ -964,21 +981,27 @@ function omwStateDump(s){
      sample: function(renderer, w){
        if (renderer === 'webgpu') {
          if (!w || w === seen || typeof w.missTextures !== 'number') return;
-         seen = w; windows++;
-         if (w.missTextures > 0 || w.missModules > 0 || w.asyncFail > 0 || w.texSkipped > 0) gpu++;
-       } else { windows++; if (refused) gpu++; }
+         seen = w;
+         window5(w.missTextures > 0 || w.missModules > 0 || w.asyncFail > 0 || w.texSkipped > 0, w.deferredDraws > 0);
+       } else window5(refused > 0, false);
        refused = 0;
      },
      windows: function(){ return windows; },
      field: function(){ return ' miss=' + cap(tex) + '/' + cap(mesh) + '/' + cap(gpu); },
-     // The line to send now, or '': after 1, 10 and 60 minutes, and when one of the three is no longer 0.
+     // The line to send now, or '': after 1, 10 and 60 minutes, and when one of the counts is no longer 0.
      due: function(secs, renderer){
        var now = false;
-       [tex, mesh, gpu].forEach(function(n, i){ if (n && !told[i]) now = told[i] = true; });
+       [tex, mesh, gpu, land].forEach(function(n, i){ if (n && !told[i]) now = told[i] = true; });
        while (next < AT.length && secs >= AT[next]) { next++; now = true; }
        if (!now || said >= 6) return '';
        said++;
-       return '[miss] tex=' + cap(tex) + ' mesh=' + cap(mesh) + ' gpu=' + cap(gpu) + '/' + windows + ' ' + (renderer || '-') + ' ' + Math.round(secs) + 's';
+       return text(secs, renderer);
+     },
+     // On leaving, one more; none again if nothing was drawn since (a page the browser keeps can be left twice).
+     end: function(secs, renderer){
+       if (left === windows) return '';
+       left = windows;
+       return text(secs, renderer) + ' end=1';
      }
    };
  }
@@ -986,6 +1009,11 @@ function omwStateDump(s){
  var omwMissing = omwMissingNew();
  (function(){
    var from = 0;
+   // Capture: before the log's own pagehide listener, which sends the last batch.
+   window.addEventListener('pagehide', function(){
+     var l = from && omwMissing.end((Date.now() - from) / 1000, window.__omwRenderer && window.__omwRenderer.chosen);
+     if (l && window.__omwShipLog) window.__omwShipLog(l);
+   }, true);
    setInterval(function(){
      if (document.hidden || !(window.__omwBoot && window.__omwBoot.firstFrame !== undefined)) return;
      from = from || Date.now();
