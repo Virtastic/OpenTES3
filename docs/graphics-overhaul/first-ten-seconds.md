@@ -9,7 +9,7 @@ It starts where two others end: [`first-thirty-seconds-and-doors.md`](first-thir
 |---|---|---|---|---|---|
 | 1 | **After a click on the strider, boat or guide the picture stands still with the travel list on it.** No loading screen, no black | everybody, every trip | raise the page's screen, travel two frames later | 0 a frame; the trip 33 ms longer | OT3-3175, engine |
 | 2 | **The picture stands still at the door of a new house** | first visit | finding 2074: the house's own bytes first | 0 | in work, page |
-| 3 | **High keeps its full view although it is slow** | high with a slow processor | a larger step | 0, frames get faster | OT3-3177, client Lua |
+| 3 | **High keeps its full view although it is slow** | high with a slow processor | a larger step | 0, frames get faster | OT3-3177, merged `87e143453` |
 | 4 | **The land draws in after every shop:** for 5 to 14 s behind the door the fog comes closer, step by step | slow machines, mid and low most | remember the street's distance | 0 | idea, section 3 |
 | 5 | **The same wall is flat on the first visit and has relief on the second** | mid and high with a separate card | maps kept between visits, made on a thread of their own | 0 a frame | OT3-2513, 2514, written, after Christmas |
 | 6 | **Going in from the sun it is a little too dark** for 2 to 3 s | the same | begin half way | 0 | a choice, section 5 |
@@ -59,7 +59,7 @@ The fog glides, so it is no jump, but the land comes closer while one looks at i
 | +22% | 45 ms | gives up: 24,576 units, 45 ms | 12,288 units, 33 ms |
 | +30% | 33 ms | 12,288 units, 21.6 ms | the same |
 
-**Mend:** the step follows the tier's distance, 2,048 on high, 1,024 elsewhere. If it misses the bake: `[fx] off = ["vd24k"]`.
+**Mended the same morning** (`87e143453`, OT3-3177): the step is a twelfth of the tier's distance, 2,048 on high, 1,024 elsewhere. Not seen in the game. The way back without a build: `[fx] off = ["vd24k"]`.
 
 ## 4. Relief that comes with the second visit (row 5)
 
@@ -95,8 +95,8 @@ Computed from the shader's rates (light 2 a second, dark 0.5 a second), worst ca
 
 ## Order
 
-1. OT3-3177 and OT3-3175, if an engine bake is still open; both also work after Christmas.
-2. Row 4, with OT3-3177 (the same file).
+1. OT3-3175, if an engine bake is still open; it also works after Christmas. (OT3-3177 is merged.)
+2. Row 4, in the same file as OT3-3177.
 3. Rows 5 and 7 after Christmas; row 6 after s2198.
 
 Scripts: `~/opentes3-work/tmp-p348/door.lua`, `step.lua`, `fire.py`.
