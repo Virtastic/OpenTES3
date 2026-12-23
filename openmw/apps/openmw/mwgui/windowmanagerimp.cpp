@@ -150,6 +150,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_skip_video()
 #include "travelwindow.hpp"
 #include "videowidget.hpp"
 #include "waitdialog.hpp"
+#include "webguiscale.hpp"
 
 #include "../mwmp/puppets.hpp"
 
@@ -247,9 +248,9 @@ namespace MWGui
         // on retina). SDL's dw/w is unreliable here (emscripten reports both as the canvas backing
         // size -> ratio 1 -> GUI would shrink on retina), so read the explicit JS ratio instead.
         (void)dw;
-        (void)w;
         const double guiScale = EM_ASM_DOUBLE({ return globalThis.__guiScale || 1.0; });
-        mScalingFactor = Settings::gui().mScalingFactor * static_cast<float>(guiScale > 0 ? guiScale : 1.0);
+        mScalingFactor
+            = webGuiScale(Settings::gui().mScalingFactor * static_cast<float>(guiScale > 0 ? guiScale : 1.0), w, h);
 #else
         mScalingFactor = Settings::gui().mScalingFactor * (w > 0 ? static_cast<float>(dw) / static_cast<float>(w) : 1.f);
 #endif
@@ -1421,7 +1422,7 @@ namespace MWGui
         {
             const double cssW = EM_ASM_DOUBLE({ return globalThis.innerWidth || 1; });
             const float ratio = cssW > 0.0 ? static_cast<float>(x / cssW) : 1.f;
-            mScalingFactor = Settings::gui().mScalingFactor * ratio;
+            mScalingFactor = webGuiScale(Settings::gui().mScalingFactor * ratio, x, y);
             mGuiPlatform->getRenderManagerPtr()->setScalingFactor(mScalingFactor);
         }
 #endif
