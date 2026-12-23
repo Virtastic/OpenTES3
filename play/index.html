@@ -10137,7 +10137,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (b && document.contains(b)) try { b.focus(); } catch(e){}
   }
   /*END A11YDIALOG*/
-  function openSocial(){ if (socialOpen) return; socialOpen = true; escPush('social'); sEl.classList.add('show'); uiHold(true); renderSocial(true); premintTicket(); focusDialog(sEl); }
+  function openSocial(){ if (socialOpen) return; socialOpen = true; rosterHeld = []; escPush('social'); sEl.classList.add('show'); uiHold(true); renderSocial(true); premintTicket(); focusDialog(sEl); }
   // Every world switch starts here, so the ticket it will need is fetched now, off the click's
   // critical path. One spare at a time; a failure costs nothing (rebootIntoWorld mints as before).
   function premintTicket(){
@@ -10159,6 +10159,19 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   function closeSocial(){ if (!socialOpen) return; socialOpen = false; escDrop('social'); sEl.classList.remove('show'); uiHold(false); releaseDialogFocus(); }
   document.getElementById('omw-social-close').addEventListener('click', closeSocial);
   sEl.addEventListener('mousedown', function(e){ if (e.target === sEl) closeSocial(); });
+  // Finding 1710: see omwPanelHand. The click follows the release, on a touch screen a moment later.
+  var hand = omwPanelHand(), pointer = null;
+  sBody.addEventListener('pointerdown', function(){ hand.down(Date.now()); }, true);
+  ['pointerup', 'pointercancel'].forEach(function(t){ window.addEventListener(t, function(e){
+    setTimeout(hand.up, e.pointerType === 'touch' ? 350 : 0); }, true); });
+  sBody.addEventListener('pointermove', function(e){ pointer = e.pointerType === 'touch' ? null : [e.clientX, e.clientY]; }, { passive: true });
+  sBody.addEventListener('pointerleave', function(){ pointer = null; });
+  sBody.addEventListener('click', function(e){
+    if (e.detail > 0 && hand.refuses(e.clientX, e.clientY, Date.now())){ e.stopPropagation(); e.preventDefault(); } }, true);
+  function underPointer(){
+    var t = pointer && document.elementFromPoint(pointer[0], pointer[1]), b = t && t.closest && t.closest('button');
+    return b && sBody.contains(b) ? omwBtnKey(b) : '';
+  }
   function seg(opts, cur, fn){ var s = el('span','seg'); opts.forEach(function(o){
     var b = el('button', o[0]===cur?'on':null, o[1]); b.onclick = function(){ fn(o[0]); }; s.appendChild(b); }); return s; }
   function personRow(name, st, online, actions){
@@ -10228,7 +10241,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     c.appendChild(el('div','who','<div class="nm">'+esc(ins.name)+'</div><div class="st">'+(rc ? pageT('page.social.level_rc', { level: esc(String(ins.level)), rc: esc(rc) }) : pageT('page.social.level', { level: esc(String(ins.level)) }))+'</div>'));
     var gear = Array.isArray(ins.gear) ? ins.gear : [];
     c.appendChild(el('div','empty', gear.length ? pageT('page.social.wearing', { gear: gear.map(function(g){ return esc(String(g)); }).join(', ') }) : pageT('page.social.wearing_none')));
-    var x = el('button','btn',pageT('page.social.close')); x.onclick = function(){ closedInspectSeq = ins.seq; renderSocial(); };
+    var x = el('button','btn',pageT('page.social.close')); x.onclick = function(){ closedInspectSeq = ins.seq; renderSocial(true); };
     c.appendChild(x); sec.appendChild(c);
   }
   /*PLAYERREL*/
@@ -10243,11 +10256,54 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // Finding 1709: this list is the only way to trade with, challenge, mute, block or report somebody, and it
   // stopped at the first 100 who had joined: in a world of 256 the one beside you could be missing from it.
   // Everybody is in it now, and by name, so that one of 255 can be found.
-  var OMW_PLAYER_ROWS = 300; // above the largest world; only a bound on what a broken roster can draw
-  function omwPlayerRows(list){
-    return list.map(function(p){ return [String(p.name || '').toLowerCase(), p]; })
-      .sort(function(a, b){ return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; })
-      .slice(0, OMW_PLAYER_ROWS).map(function(x){ return x[1]; });
+  var OMW_PLAYER_ROWS = 600; // rows, those who left while the list was open included; a full world is 256
+  // Finding 1710: and it stands still while it is open. Somebody coming or going moved every row below them, and
+  // Block, Duel and Trade act at once: the click was the next person's. Who comes is added at the end, who goes
+  // keeps the row (they can still be blocked or reported); in order again when the list is opened anew.
+  // held: [{ key, p, here }], this function's own last answer, or [] for a fresh list.
+  function omwPlayerRows(held, list){
+    var byKey = {}, now = {}, out, fresh = [];
+    list.forEach(function(p){ now['=' + String(p.name || '').toLowerCase()] = p; });
+    held.forEach(function(e){ byKey[e.key] = true; });
+    for (var k in now) if (!byKey[k]) fresh.push({ key: k, p: now[k], here: true });
+    fresh.sort(function(a, b){ return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
+    out = held.map(function(e){ return { key: e.key, p: now[e.key] || e.p, here: !!now[e.key] }; }).concat(fresh);
+    return held.length && out.length > OMW_PLAYER_ROWS ? omwPlayerRows([], list) : out.slice(0, OMW_PLAYER_ROWS);
+  }
+  // The rows of `box` made to match `rows` ({ sig, build() } each): one that did not change is not touched, so the
+  // button under the pointer or with the focus stays the same button. Returns how many were built.
+  function omwRowsSync(box, rows){
+    var built = 0;
+    rows.forEach(function(r, i){
+      var had = box.children[i];
+      if (had && had.getAttribute('data-sig') === r.sig) return;
+      var n = r.build(); n.setAttribute('data-sig', r.sig); built++;
+      if (had) box.replaceChild(n, had); else box.appendChild(n);
+    });
+    while (box.children.length > rows.length) box.removeChild(box.children[box.children.length - 1]);
+    return built;
+  }
+  // Which button is this: whose row or card, and what it says. The same one in a panel built anew has the same key.
+  function omwBtnKey(b){
+    var c = b.closest('.row,.card'), n = c && c.querySelector('.nm');
+    return (n ? n.textContent : '') + '|' + b.textContent;
+  }
+  function omwRefocus(root, was){
+    if (!was || was.isConnected || was.tagName !== 'BUTTON') return;
+    var key = omwBtnKey(was), all = root.querySelectorAll('button');
+    for (var i = 0; i < all.length; i++) if (all[i].textContent === was.textContent && omwBtnKey(all[i]) === key){ all[i].focus({ preventScroll: true }); return; }
+  }
+  // The player's hand on the panel. Nothing is built anew while a button is held down (the click would be lost),
+  // and a click made within half a second of another button sliding under a resting pointer is not taken.
+  function omwPanelHand(){
+    var downAt = 0, until = 0, at = null;
+    return {
+      down: function(now){ downAt = now; },
+      up: function(){ downAt = 0; },
+      held: function(now){ return downAt > 0 && now - downAt < 5000; }, // 5 s: a release that never came
+      slid: function(before, after, x, y, now){ if (after && before !== after){ until = now + 500; at = [x, y]; } },
+      refuses: function(x, y, now){ return now < until && !!at && Math.abs(x - at[0]) < 8 && Math.abs(y - at[1]) < 8; }
+    };
   }
   /*END PLAYERROWS*/
   /*PANELFIELDS*/
@@ -10278,9 +10334,9 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     });
   }
   /*END PANELFIELDS*/
-  var lastSocialSig = null;
+  var lastSocialSig = null, lastRosterTop = null, rosterHeld = [], rosterBox = null; // finding 1710
   function renderSocial(force){
-    if (!socialOpen) return;
+    if (!socialOpen || (!force && hand.held(Date.now()))) return; // held: the next look, 150 ms on, draws it
     var m = mpState();
     // Re-render ONLY when something actually changed. The mirror poll called this every 150ms
     // unconditionally, and the render rebuilds the panel's DOM — so the friend field was
@@ -10302,6 +10358,41 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     function partyInviteAct(name){
       return [pageT('page.social.party_invite'), function(){ cmd('social:PartyInvite:'+name); setStatus(pageT('page.social.inviting_party', { name: name })); }];
     }
+    // One row of the Players tab: what it shows as one string, and how to build it.
+    function playerRow(p, here){
+      // WHERE YOU STAND, so a friend is not offered "add friend" and a waiting request can be
+      // accepted here (finding 1104). A request already sent is not known: asking again is answered.
+      var acts = [], rel = omwPlayerRel(p, friends, reqs);
+      if (rel.friend) { /* already friends: nothing to ask for */ }
+      else if (rel.reqIn) acts.push([pageT('page.social.accept_friend'), function(){
+        cmd('social:FriendAccept:'+p.name); setStatus(pageT('page.social.friend_accepted')); }, true]);
+      else acts.push([pageT('page.social.add_friend'), function(){
+        cmd('social:FriendRequest:'+p.name); setStatus(pageT('page.social.friend_sent')); }, true]);
+      if (canInvite && !inParty[String(p.name).toLowerCase()]) acts.push(partyInviteAct(p.name));
+      if (m.inspectMode === 'all' || (m.inspectMode && m.inspectMode !== 'off' && inParty[String(p.name).toLowerCase()])
+        || (m.inspectMode === 'friends' && rel.friend)) acts.push([pageT('page.social.inspect'), function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
+      acts.push([pageT('page.social.trade'), function(){ cmd('social:TradeRequest:'+p.name); setStatus(pageT('page.social.asked_trade', { name: p.name })); }]);
+      // OT3-163: one button both challenges and accepts (a challenge back starts the duel).
+      acts.push([pageT('page.social.duel'), function(){ cmd('social:DuelRequest:'+p.name); setStatus(pageT('page.social.asked_duel', { name: p.name })); }]);
+      // Everything that targets a PERSON goes by name for the same reason.
+      acts.push([pageT('page.social.mute'), function(){ cmd('social:MuteAdd:'+p.name); }]);
+      acts.push([pageT('page.social.block'), function(){ cmd('social:BlockAdd:'+p.name); }]);
+      // REPORT, one click from the row. The typed /report is gone; this is the only way,
+      // and it files the same report with the same chat context attached.
+      acts.push([pageT('page.social.report'), function(){
+        askConfirm(pageT('page.social.report_q', { name: p.name }), pageT('page.social.report_body'),
+          null, pageT('page.social.report_ok'), pageT('page.social.report_ask')).then(function(why){
+          var w = why == null ? '' : String(why).trim();
+          if (!w) return;
+          cmd('social:ReportPlayer:' + p.name + ':' + w);
+          setStatus(pageT('page.social.report_sent'));
+        });
+      }]);
+      // A row with no add-friend button reads as broken unless it says why.
+      var note = rel.friend ? pageT('page.social.st_friend') : rel.reqIn ? pageT('page.social.st_req_in') : null;
+      if (!here) note = pageT('page.social.st_offline');
+      return { sig: [p.name, note].concat(acts.map(function(a){ return a[0]; })).join('\n'), build: function(){ return personRow(p.name, note, false, acts); } };
+    }
     var avail = m.availability || 'online', presence = m.presenceMode || 'friends';
     // header availability segmented
     // NO Online/Offline toggle. It was redundant and, worse, compound: `where:offline` set
@@ -10311,6 +10402,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // "offline mode" — the server is always the authority.
     sAvail.replaceWith(sAvail = (function(){ var s = el('span',''); s.id = 'omw-avail'; return s; })());
     // sidebar
+    var navOn = sNav.contains(document.activeElement) ? document.activeElement.getAttribute('data-t') : null;
     sNav.innerHTML = '';
     // Count and list are derived from the SAME filtered set. They used to disagree: the count
     // did players.length-1 (assuming we are in the list) while the list filtered on a selfName
@@ -10351,9 +10443,21 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
         var d = el('button','nv'+(sTab===t[0]?' on':''), esc(t[1]) + (t[2]!=null ? ' <span class="n">'+t[2]+'</span>' : ''));
         d.type = 'button'; d.setAttribute('role','tab'); d.setAttribute('aria-selected', sTab===t[0] ? 'true' : 'false');
         d.setAttribute('data-t', t[0]); // stable hook for the click regression test
-        d.onclick = function(){ if (t[0] === 'mail' && sTab !== 'mail') cmd('social:MailList:'); sTab = t[0]; renderSocial(); var nb = sNav.querySelector('[data-t="'+t[0]+'"]'); if (nb) nb.focus(); };
+        d.onclick = function(){ if (t[0] === 'mail' && sTab !== 'mail') cmd('social:MailList:'); if (t[0] === 'players') rosterHeld = []; sTab = t[0]; renderSocial(true); var nb = sNav.querySelector('[data-t="'+t[0]+'"]'); if (nb) nb.focus(); };
         sNav.appendChild(d);
+        if (navOn === t[0]) d.focus({ preventScroll: true });
       });
+    // Finding 1710: the Players tab with nothing changed but who is here, or where you stand with them: the rows
+    // that changed are built, and nothing else is touched.
+    var roster = function(){
+      omwRowsSync(rosterBox, (rosterHeld = omwPlayerRows(rosterHeld, otherPlayers)).map(function(e){ return playerRow(e.p, e.here); }));
+    };
+    var rosterTop = [selfDisplay, !otherPlayers.length, m.inspect, closedInspectSeq].join(' '), wasOn = document.activeElement;
+    if (!force && sTab === 'players' && rosterBox && rosterBox.isConnected && rosterTop === lastRosterTop){
+      roster(); omwRefocus(rosterBox, wasOn); return;
+    }
+    lastRosterTop = sTab === 'players' ? rosterTop : null;
+    var under = underPointer();
     // content
     var keptFields = omwFieldsTake(sBody, document.activeElement); // finding 1106
     sBody.innerHTML = '';
@@ -10532,42 +10636,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (!others.length) {
         sec.appendChild(el('div','empty', pageT(me ? 'page.social.alone_me' : 'page.social.alone')));
       }
-      if (others.length > OMW_PLAYER_ROWS) {
-        sec.appendChild(el('div','note',pageT('page.social.capped', { n: OMW_PLAYER_ROWS, total: others.length })));
-      }
-      omwPlayerRows(others).forEach(function(p){
-        // WHERE YOU STAND, so a friend is not offered "add friend" and a waiting request can be
-        // accepted here (finding 1104). A request already sent is not known: asking again is answered.
-        var acts = [], rel = omwPlayerRel(p, friends, reqs);
-        if (rel.friend) { /* already friends: nothing to ask for */ }
-        else if (rel.reqIn) acts.push([pageT('page.social.accept_friend'), function(){
-          cmd('social:FriendAccept:'+p.name); setStatus(pageT('page.social.friend_accepted')); }, true]);
-        else acts.push([pageT('page.social.add_friend'), function(){
-          cmd('social:FriendRequest:'+p.name); setStatus(pageT('page.social.friend_sent')); }, true]);
-        if (canInvite && !inParty[String(p.name).toLowerCase()]) acts.push(partyInviteAct(p.name));
-        if (m.inspectMode === 'all' || (m.inspectMode && m.inspectMode !== 'off' && inParty[String(p.name).toLowerCase()])
-          || (m.inspectMode === 'friends' && rel.friend)) acts.push([pageT('page.social.inspect'), function(){ cmd('social:InspectName:'+p.name); }]); // OT3-450
-        acts.push([pageT('page.social.trade'), function(){ cmd('social:TradeRequest:'+p.name); setStatus(pageT('page.social.asked_trade', { name: p.name })); }]);
-        // OT3-163: one button both challenges and accepts (a challenge back starts the duel).
-        acts.push([pageT('page.social.duel'), function(){ cmd('social:DuelRequest:'+p.name); setStatus(pageT('page.social.asked_duel', { name: p.name })); }]);
-        // Everything that targets a PERSON goes by name for the same reason.
-        acts.push([pageT('page.social.mute'), function(){ cmd('social:MuteAdd:'+p.name); }]);
-        acts.push([pageT('page.social.block'), function(){ cmd('social:BlockAdd:'+p.name); }]);
-        // REPORT, one click from the row. The typed /report is gone; this is the only way,
-        // and it files the same report with the same chat context attached.
-        acts.push([pageT('page.social.report'), function(){
-          askConfirm(pageT('page.social.report_q', { name: p.name }), pageT('page.social.report_body'),
-            null, pageT('page.social.report_ok'), pageT('page.social.report_ask')).then(function(why){
-            var w = why == null ? '' : String(why).trim();
-            if (!w) return;
-            cmd('social:ReportPlayer:' + p.name + ':' + w);
-            setStatus(pageT('page.social.report_sent'));
-          });
-        }]);
-        // A row with no add-friend button reads as broken unless it says why.
-        var note = rel.friend ? pageT('page.social.st_friend') : rel.reqIn ? pageT('page.social.st_req_in') : null;
-        sec.appendChild(personRow(p.name, note, false, acts));
-      });
+      if (others.length > OMW_PLAYER_ROWS) sec.appendChild(el('div','note',pageT('page.social.capped', { n: OMW_PLAYER_ROWS, total: others.length })));
+      rosterBox = el('div'); roster(); sec.appendChild(rosterBox);
     } else if (sTab === 'mail'){
       // OT3-650: letters between characters, with items and gold attached. The server takes the
       // attachments off your pack into the letter as you send it, and gives them to the
@@ -10736,6 +10806,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     }
     sBody.appendChild(sec);
     omwFieldsPut(sBody, keptFields);
+    omwRefocus(sBody, wasOn);
+    if (!force && pointer) hand.slid(under, underPointer(), pointer[0], pointer[1], Date.now());
   }
 
   // ================================ FEATURE TOUR ================================

@@ -9,8 +9,8 @@
 - **Severity:** high: no way to block or report somebody.
 - **Root cause:** a bound on the rows drawn, from when the panel was drawn anew several times a second. It has been
   drawn only on a change for a long time.
-- **Fix (OT3-2798):** everybody is listed, and by name, so that one of 255 can be found. A bound of 300 stays against a broken list.
-- **Left:** the panel is still drawn anew each time somebody joins or leaves, now with up to 255 rows. How long that takes in a full
-  world is not measured. A search field would be a product decision.
+- **Fix (OT3-2798):** everybody is listed, and by name, so that one of 255 can be found. A bound (600 rows since 1710) stays against a broken list.
+- **Left:** the list was drawn anew and moved at each coming and going: mended in [1710](1710-the-click-hit-the-next-person.md), where it is measured.
+  A search field would be a product decision.
 - **Proof:** `playerrows1709.test.ts` (failing before: the function and the full list did not exist). Not seen with 200 people.
 - **Ships with:** the page (engine image, no rebake of the engine). The live build 8093645c has the fault, hidden by its limit of 30.

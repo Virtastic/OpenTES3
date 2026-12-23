@@ -29,7 +29,7 @@ test('1104: a row knows a friend and a waiting request from the lists the panel 
 });
 
 test('1104: the Players tab asks for it, and reads no flag the roster does not carry', opts, () => {
-  const at = html.indexOf("} else if (sTab === 'players'){"), tab = html.slice(at, html.indexOf("} else if (sTab === 'mail'){", at));
+  const at = html.indexOf('function playerRow(p, here){'), tab = html.slice(at, html.indexOf('function(){ return personRow(', at)); // 1710: a row of its own
   assert.ok(at > 0 && tab.includes('omwPlayerRel(p, friends, reqs)'));
   assert.equal(/\bp\.(friend|reqIn|reqOut)\b/.exec(tab)?.[0], undefined);
 });
