@@ -28,6 +28,7 @@
 //   --pages N (0)           what a real page sends for the scripts it runs: N script variables that change every second. The
 //                           retail census says 1 in Balmora, 0 to 2 in the other towns, 17 to 32 in the worst dungeons
 //                           (orders to NPCs are not in it: no recording says how many a page gives)
+//   --talk S (45)           seconds between two talks of a player; each moves a quest on. 10 = everybody questing hard
 //   --classes 0|1           script classes off or on; absent = as the example config has it. The row says which
 //   --spacing U (260)       how thick the crowd stands: 260 = 80 players in a circle of 33 m, 700 = of 88 m
 //   --slow K (1)            run the clock of the whole world K times slower than the wall (slowclock.ts):
@@ -409,7 +410,7 @@ export class Player {
 const SPACING = num('spacing', 260);
 
 /** The mix: what a player does, and how often. Seconds between, per player (see docs/CAPACITY). */
-export const MIX = { walkFlip: 8, chat: 40, spells: 20, inventory: 15, progress: 4, talk: 45, hop: 60, fight: 60, trade: 150, item: 25, actives: 10 } as const;
+export const MIX = { walkFlip: 8, chat: 40, spells: 20, inventory: 15, progress: 4, talk: num('talk', 45), hop: 60, fight: 60, trade: 150, item: 25, actives: 10 } as const;
 
 async function runBots(): Promise<void> {
   const totals = newTotals();
