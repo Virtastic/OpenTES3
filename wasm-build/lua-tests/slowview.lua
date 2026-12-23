@@ -111,6 +111,7 @@ function M.sim(o)
   -- the stream: made every ~50 ms on the peer, stamped with its clock; a socket delivers in order
   local inbox, routed, madeAt, lastArr, newest = {}, {}, 0, 0, nil
   local function stream(untilT)
+    if o.feed then return o.feed(untilT, function(e) inbox[#inbox + 1] = e end) end -- a stream of the caller's own (slowfriends.lua)
     while madeAt <= untilT do
       local x, y, h, run = path(madeAt)
       local arr = math.max(lastArr, madeAt + (o.lag or 0.04) + (o.netJitter or 0.02) * rnd())

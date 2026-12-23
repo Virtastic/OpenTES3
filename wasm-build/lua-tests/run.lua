@@ -2233,7 +2233,7 @@ do
   -- 2026-10-19 two-browser capture: a friend's copy ran in place at a shoreline 130-250 u off for
   -- 20 s (swimming bob reset the 1-unit stuck clock; players are exempt from the far-gap snap).
   check('puppet.lua snaps a friend body that steers but does not arrive (wedged)',
-    pp:find("if moved < WEDGE_MIN_MOVE or (tgtV < 20 and closed < WEDGE_MIN_CLOSE) then", 1, true) ~= nil
+    pp:find("if moved < WEDGE_MIN_MOVE or (tgtV < 20 and stood and closed < WEDGE_MIN_CLOSE) then", 1, true) ~= nil
     and pp:find("requestSnap(target, 'wedged')", 1, true) ~= nil
     and pp:find("if wedgeSeen and now - wedgeSeen > 0.25 then wedgeAt = nil end", 1, true) ~= nil
     and pp:find("if actorKey == nil and steering and dist2d > WEDGE_GAP then", 1, true) ~= nil)
@@ -32254,6 +32254,7 @@ dofile('./wasm-build/lua-tests/quietbrowser.lua')(check, stubs, fresh)
 print('OT3-2038 what a copy costs the browser per frame')
 dofile('./wasm-build/lua-tests/framecost.lua').checks(check)
 dofile('./wasm-build/lua-tests/slowview.lua').checks(check)
+dofile('./wasm-build/lua-tests/slowfriends.lua').checks(check)
 dofile('./wasm-build/lua-tests/otherplayers.lua').checks(check)
 dofile('./wasm-build/lua-tests/framecost.lua').musicChecks(check)
 do

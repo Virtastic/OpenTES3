@@ -213,6 +213,16 @@ function friend.arms(flags, stance)
     end
     pcall(types.Actor.setStance, self, want)
 end
+-- OT3-1063 finding 1915: A HELD LINE IS NOT A TELEPORT. A lost packet holds every pose behind it for half a second and
+-- more, and then they all come at once: a friend at 450 u/s was then more than the 256 u of the distance snap ahead and
+-- their copy was teleported after them, up to 25 times a minute, while it could simply run on. As far as they run in
+-- LINE_S it runs (a quarter faster than they do); a step in the stream itself (a door, a respawn: MP_Pose) is a teleport.
+friend.LINE_S = 0.9
+function friend.catchesUp(gap, tier, flying)
+    if tier ~= TIER_NEAR or friend.leapt then return false end
+    local ok, top = pcall(flying and types.Actor.getMaxSpeed or types.Actor.getRunSpeed, self)
+    return ok and type(top) == 'number' and gap <= top * friend.LINE_S
+end
 local IDLE_TIMEOUT = 1.0 -- no snapshots this long -> stand still
 local SNAP_COOLDOWN = 1.0 -- let a requested teleport land before asking again
 
@@ -397,6 +407,15 @@ local function playFresh(anim, group, opts)
     pcall(anim.cancel, self, group)
     anim.playBlended(self, group, opts)
 end
+-- OT3-1063 finding 1916: THE ARM THAT STAYED RAISED. A wind-up is held until its blow is played, and three things came
+-- between: magic readied with the sword up (the release then belongs to MP_CastFx), another weapon in the hand (the blow
+-- is of its group, the bow stayed drawn), death (nothing is played on the dead). Every end of it goes through here.
+-- `but`: the group about to play, which playFresh ends itself.
+function friend.letGo(but)
+    local g = friend.windup
+    friend.windup = nil
+    if g and g ~= but then pcall(function() require('openmw.animation').cancel(self, g) end) end
+end
 local function showSwing(release, full)
     pcall(function()
         local anim = require('openmw.animation')
@@ -408,6 +427,7 @@ local function showSwing(release, full)
         if types.Actor.getStance(self) == types.Actor.STANCE.Spell then
             -- Findings 534, 538: a cast is played by MP_CastFx, which knows the spell. The use bit
             -- does not: every fireball and every healing touch looked like a spell cast on oneself.
+            friend.letGo()
             return
         end
         -- A creature has no weapon group: it bites with attack1..3 (keys 'start' / 'max
@@ -438,6 +458,7 @@ local function showSwing(release, full)
         local ranged = group == 'bowandarrow' or group == 'crossbow' or group == 'throwweapon'
         local kind = ranged and 'shoot' or SWING_KINDS[pressKind] or 'chop'
         swingGroup, swingKind = group, kind
+        friend.letGo(group)
         if release then
             local startKey = kind .. (full and ' start' or ' max attack')
             -- OT3-2705: a shot has a follow section too: the crossbow's reload with the next bolt, the arm that
@@ -452,6 +473,7 @@ local function showSwing(release, full)
             core.sound.playSound3d('Weapon Swish', self)
         else
             followAt = nil -- a new wind-up: the last blow's recovery is not played over it
+            friend.windup = group
             playFresh(anim, group, {
                 priority = pri,
                 startKey = kind .. ' start',
@@ -779,6 +801,7 @@ end
 local CORPSE_OFF = 128
 local function placeCorpse(px, py, pz)
     pressLatch, releaseLatch = false, false
+    friend.letGo()
     if followAt then -- OT3-2705: killed in the middle of a blow: none of it is finished when they get up again
         followAt = nil
         pcall(function() require('openmw.animation').cancel(self, followGroup.name) end)
@@ -977,8 +1000,8 @@ local function onUpdate(dt)
     end
 
     -- (After a pause of the page a body left behind is put where it belongs, not sent running after it: 1407.)
-    if dist3d > (SNAP_BY_TIER[tier] or SNAP_BY_TIER[0]) or (thawed and gap2d > STEER_START) then
-        requestSnap(target, thawed and 'pause' or 'distance')
+    if (dist3d > (SNAP_BY_TIER[tier] or SNAP_BY_TIER[0]) and not (actorKey == nil and friend.catchesUp(dist3d, tier, flying))) or (thawed and gap2d > STEER_START) then
+        if requestSnap(target, thawed and 'pause' or 'distance') then friend.leapt = nil end
         zeroControls()
         return
     end
@@ -1105,15 +1128,20 @@ local function onUpdate(dt)
     if actorKey == nil and steering and dist2d > WEDGE_GAP then
         if not wedgeAt then
             wedgeAt, wedgePos, wedgeGap = now, rest.at(wedgePos, px, py, pz), dist2d
+            wedgePos.tx, wedgePos.ty = target.x, target.y
         elseif now - wedgeAt >= WEDGE_S then
             local moved = rest.off(wedgePos, px, py, pz)
             local closed = wedgeGap - dist2d
-            if moved < WEDGE_MIN_MOVE or (tgtV < 20 and closed < WEDGE_MIN_CLOSE) then
+            -- (Finding 1915: standing for the whole of it. A line that held and then gave everything at once put the friend
+            -- further off in the middle of the window, and the copy running after them was called wedged.)
+            local stood = (target.x - wedgePos.tx) ^ 2 + (target.y - wedgePos.ty) ^ 2 < WEDGE_MIN_CLOSE ^ 2
+            if moved < WEDGE_MIN_MOVE or (tgtV < 20 and stood and closed < WEDGE_MIN_CLOSE) then
                 print(string.format('[mp] puppet wedged: %.0f u off, moved %.0f u, closed %.0f u in %.1f s (%s)',
                     dist2d, moved, closed, now - wedgeAt, tostring(actorKey or playerId)))
                 requestSnap(target, 'wedged')
             end
             wedgeAt, wedgePos, wedgeGap = now, rest.at(wedgePos, px, py, pz), dist2d
+            wedgePos.tx, wedgePos.ty = target.x, target.y
         end
     else
         wedgeAt, wedgePos, wedgeGap = nil, nil, nil
@@ -1327,6 +1355,7 @@ return guard.script(waking({
             local far = SNAP_BY_TIER[tier] or SNAP_BY_TIER[0]
             if last and e.x and ((e.x - last.x) ^ 2 + (e.y - last.y) ^ 2 + (e.z - last.z) ^ 2) > far * far then
                 interp:clear()
+                friend.leapt = true
                 if drift then Drift.noteReset(drift) end
             end
             interp:push(e)
@@ -1483,6 +1512,7 @@ return guard.script(waking({
         end,
         MP_Revive = function()
             dead = false
+            friend.letGo() -- a friend falls by their bar alone: nothing above ran when they died with the weapon raised
             -- OT3-2718: global.lua stood this friend up in the frame before. When their death reached us in that same
             -- frame, there was no dead body to stand up yet. Nothing on one that lives.
             if playerId then pcall(mp.resurrect, self.object) end
