@@ -14,7 +14,7 @@ for (let seed = 1; seed <= SEEDS; seed++) test(`2133, 2137: random mix ${seed}`,
   const tex = Array.from({ length: 60 }, (_, i) => (200 + i * 2) * CHUNK + 300_000 + i * 9000), texSize = 60_000 + rnd(90_000);
   const mod = Array.from({ length: 40 }, (_, i) => i * 3 * CHUNK + 50_000 + i * 20_000), modSize = 30_000, piece = (p: number) => Math.floor(p / CHUNK) * CHUNK;
   const names = mod.map(() => [0, 1, 2, 3].map(() => rnd(60))); // places share files
-  const mbit = [2, 5, 25, 100][rnd(4)]!, cap = [700_000, 1_500_000, 4_000_000][rnd(3)]!;
+  const mbit = [2, 5, 25, 100][rnd(4)]!, few = [700_000, 1_500_000, 4_000_000][rnd(3)]!, cap = +(process.env.CAP ?? few); // CAP=50331648: as much as the high tier may hold
   const l = line(mbit, rnd(2) ? tex.slice(0, 5).map(piece) : [], undefined, undefined, mod.map((m, i) => [m + 4, '\0' + names[i]!.map((k) => `textures/t${k}.dds\0`).join('')]));
   if (rnd(3)) await l.read(399 * CHUNK); // the line's speed is known
   l.post({ texDir: { srcs: [l.file], names: tex.map((_, i) => `textures/t${i}.dds`).join('|'), where: new Float64Array(tex.flatMap((t) => [0, t, texSize])) } });
