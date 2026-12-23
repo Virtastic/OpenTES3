@@ -351,6 +351,10 @@ namespace MWLua
                 MWRender::RenderingManager* renderingManager
                     = MWBase::Environment::get().getWorld()->getRenderingManager();
                 osg::BoundingBox bb = renderingManager->getCullSafeBoundingBox(o.ptr());
+                // Finding 1511: nothing to see of it (an actor out of range is hidden, or it has no model): such a box
+                // is FLT_MAX to -FLT_MAX, and what a script places by it is not in the world. Its own place, no size.
+                if (!bb.valid())
+                    return LuaUtil::Box{ o.ptr().getRefData().getPosition().asVec3(), osg::Vec3f() };
                 return LuaUtil::Box{ bb.center(), bb._max - bb.center() };
             };
 

@@ -2,6 +2,8 @@
 
 #include <osg/PositionAttitudeTransform>
 
+#include <components/debug/debuglog.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 
@@ -31,6 +33,18 @@ namespace MWRender
         const osg::Vec3f& worldPosition, float scale, bool isMagicVFX, bool useAmbientLight, std::string_view effectId,
         bool loop)
     {
+        // Finding 1511: one effect at 1.4e38 made the size of the whole scene infinite and the shadow view not a number
+        // (finding 1398). No effect is seen there, whoever asked for it.
+        if (!Misc::usable3(worldPosition) || !Misc::usable(scale))
+        {
+            static Misc::SayRarely say;
+            if (say.due(Misc::steadySeconds()))
+                Log(Debug::Error) << "Refused, not a number: the effect " << model.value() << " at (" << worldPosition.x()
+                                  << " " << worldPosition.y() << " " << worldPosition.z() << "), scale " << scale
+                                  << "; seen " << say.count() << " times. It is not shown.";
+            return;
+        }
+
         osg::ref_ptr<osg::Node> node = mResourceSystem->getSceneManager()->getInstance(model);
 
         node->setNodeMask(Mask_Effect);

@@ -224,6 +224,9 @@ local statsSeen, magicFxAt = false, 0
 local OTHERS_BLOOD_MAGIC_WINDOW_S = 1.0
 local function othersBloodPos()
     local box = self.object:getBoundingBox()
+    -- Finding 1511: a body that is not drawn (a friend past the actors' range, no model yet) has no box, and blood at
+    -- "above its middle" lay 1.4e38 units down: the page froze for good. Nobody sees such a body bleed.
+    if not (box.halfSize.z > 0) then return nil end
     local util = require('openmw.util')
     return box.center + util.vector3(0, 0, box.halfSize.z * 0.4)
 end
@@ -1408,10 +1411,13 @@ return guard.script(waking({
                     elseif not recent and not resync and I.Combat and I.Combat.spawnBloodEffect
                         and core.getRealTime() - magicFxAt > OTHERS_BLOOD_MAGIC_WINDOW_S
                         and next(EffectFx.bookWanted(glowBook, core.getRealTime())) == nil then
-                        I.Combat.spawnBloodEffect(othersBloodPos()) -- OT3-1220
-                        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
-                        local at = othersBloodPos(); print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', at.x, at.y, at.z)) -- s1580
-                        -- @testhook end
+                        local at = othersBloodPos()
+                        if at then
+                            I.Combat.spawnBloodEffect(at) -- OT3-1220
+                            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                            print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', at.x, at.y, at.z)) -- s1580
+                            -- @testhook end
+                        end
                     end
                 elseif ftDrop and recent then
                     if core.getRealTime() - lastPunchSoundAt > SWING_FEEL_WINDOW_S then

@@ -5909,7 +5909,7 @@ do
     for _ in stripHooks(psrc):gmatch("print%(string%.format%('%[mp%] OT3%-1220 spray ") do ns = ns + 1 end
     check('puppet.lua logs "[mp] OT3-1220 spray x,y,z" at both of the watcher\'s spray points, test builds only', n == 2 and ns == 0)
     local hitSpray = psrc:find('vector3(data.hit.x, data.hit.y, data.hit.z))', 1, true)
-    local bodySpray = psrc:find('I.Combat.spawnBloodEffect(othersBloodPos())', 1, true)
+    local bodySpray = psrc:find('I.Combat.spawnBloodEffect(at)', 1, true)
     local p1 = hitSpray and psrc:find("OT3-1220 spray", hitSpray, true)
     local p2 = bodySpray and psrc:find("OT3-1220 spray", bodySpray, true)
     check('...each right after its spawnBloodEffect', p1 and bodySpray and p1 < bodySpray and p2 and p2 - bodySpray < 400)
@@ -5919,7 +5919,7 @@ do
   local e = s and src:find('MP_EffectFx = function(data)', s, true)
   local body = s and e and src:sub(s, e) or ''
   local hitAt = body:find("type(data.hit) == 'table'", 1, true)
-  local bodyAt = body:find('I.Combat.spawnBloodEffect(othersBloodPos())', 1, true)
+  local bodyAt = body:find('I.Combat.spawnBloodEffect(at)', 1, true)
   check('MP_Stats with hit sprays at the relayed point',
     hitAt ~= nil and body:find('I.Combat.spawnBloodEffect(require(\'openmw.util\').vector3(data.hit.x, data.hit.y, data.hit.z))', 1, true) ~= nil)
   check('...and without hit falls back to the body point (after the hit branch)', hitAt ~= nil and bodyAt ~= nil and bodyAt > hitAt)
@@ -6642,7 +6642,7 @@ do
   local body = s and e and src:sub(s, e) or ''
   check('a health drop not from our own swing spawns blood at the body (OT3-1220)',
     body:find('elseif not recent and not resync', 1, true) ~= nil
-    and body:find('I.Combat.spawnBloodEffect(othersBloodPos())', 1, true) ~= nil)
+    and body:find('I.Combat.spawnBloodEffect(at)', 1, true) ~= nil)
   check('the first MP_Stats after a spawn (a resync, not a blow) never bleeds',
     body:find('local resync = not statsSeen', 1, true) ~= nil
     and body:find('statsSeen = true', 1, true) ~= nil)
@@ -17317,6 +17317,36 @@ do
   hp.current = 100
   late.eventHandlers.MP_Stats({ hp = { c = 60, b = 100 }, ft = { c = 90, b = 100 }, was = 'solvistapp' })
   check('finding 639: the first health this body hears of names what wounded it', #notes == 1 and notes[1].id == 'solvistapp' and notes[1].hpAt == 100, #notes)
+  -- Finding 1511: a friend past the distance at which bodies are drawn loses health (drowning). A hidden body has no box: it
+  -- came back as min = FLT_MAX, max = -FLT_MAX, and the blood 1.4e38 units down froze the page for good (finding 1398).
+  do
+    local FLT_MAX = 3.4028234663852886e38
+    local V = {}
+    V.__add = function(a, b) return setmetatable({ x = a.x + b.x, y = a.y + b.y, z = a.z + b.z }, V) end
+    local savedUtil = package.loaded['openmw.util']
+    package.loaded['openmw.util'] = { vector3 = function(x, y, z) return setmetatable({ x = x, y = y, z = z }, V) end }
+    local v3 = package.loaded['openmw.util'].vector3
+    local box
+    me.object.getBoundingBox = function() return box end
+    local hidden = load({ actorKey = 'hidden' })
+    hp.current = 100
+    hidden.eventHandlers.MP_Stats({ hp = { c = 100, b = 100 }, ft = { c = 100, b = 100 } })
+    local function drop(to) reset(); now = now + 5
+      hidden.eventHandlers.MP_Stats({ hp = { c = to, b = 100 }, ft = { c = 100, b = 100 } }) end
+    box = { center = v3(0, 0, 0), halfSize = v3(-FLT_MAX, -FLT_MAX, -FLT_MAX) }
+    drop(90)
+    check('finding 1511: a body without a box does not bleed', #bloods == 0, bloods[1] and tostring(bloods[1].z))
+    check('finding 1511: ...its health still falls', hp.current == 90)
+    box = { center = v3(-19264, -72128, -1135), halfSize = v3(0, 0, 0) }
+    drop(80)
+    check('finding 1511: ...nor one whose box is only its place', #bloods == 0)
+    box = { center = v3(10, 20, 100), halfSize = v3(30, 30, 60) }
+    drop(70)
+    check('finding 1511: a body in view bleeds above its middle, as before',
+      #bloods == 1 and bloods[1].x == 10 and bloods[1].y == 20 and bloods[1].z == 124, #bloods)
+    me.object.getBoundingBox = nil
+    package.loaded['openmw.util'] = savedUtil
+  end
   -- The peer's miss, routed here by combat.lua: vanilla's miss cue on this body.
   reset()
   pup.eventHandlers.mpBlowMissed({})

@@ -13,7 +13,8 @@
   - A terrain tile is at distance 0 from an eye that is not a number, and no earlier view is ever near enough to it to be used
     again: every tile of the island at full detail, anew in every frame (64 tiles became 65,536 of 65,536 in the host test).
   - The size of the sun's shadow map only grows: one frame without a real size would have kept it infinite for good.
-- **Where the first bad number comes from: not found.** The first lines of both floods are lost to the log ring, and the message
+- **Where the first bad number comes from: found on 2026-12-23, [1511](1511-blood-of-a-hidden-friend-froze-the-page.md)**, the blood of a
+  friend whose body is hidden. What follows was written before. The first lines of both floods are lost to the log ring, and the message
   does not say which camera it was. The objects named are parts of tall trees and no terrain, which fits a shadow camera as well as
   the main one.
   - *Shown to be possible:* one object more than about 1e19 units away makes the scene's bounding sphere infinite, and the
