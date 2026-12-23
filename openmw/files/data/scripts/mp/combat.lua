@@ -79,7 +79,8 @@ end
 -- party's. Returns the reason, or nil.
 local HIDES = idSet({ 'invisibility', 'chameleon', 'levitate' })
 local SHIELDS = idSet({ 'shield', 'fireshield', 'frostshield', 'lightningshield', 'reflect', 'spellabsorption', 'sanctuary' })
-local WAITS_TO_BE_HIDDEN = { ['edras oril'] = true } -- the one person whose own script waits for such a spell
+-- The one person whose own script waits for such a spell (finding 2147).
+local WAITS_TO_BE_HIDDEN = require('scripts.mp.effectfx').WAITS_TO_BE_HIDDEN
 function combat.kindRefusal(victim, attackerId, effectId)
     local id = string.lower(tostring(effectId))
     local heals = id:sub(1, 7) == 'restore'

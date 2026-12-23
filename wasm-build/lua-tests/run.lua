@@ -6660,6 +6660,19 @@ do
     check('finding 1374: an opponent gone invisible in a private fight is said, with its phase', b and evs[1][1] == 'ActorEffects' and b.ref == npc and b.vphase == 'K' and #b.add == 2, #evs .. '')
     if actors.effectsBeat then actors.effectsBeat(t, copy, 1.1, '0,0', 5) end
     check('finding 1374: control: not on every frame', #evs == 1, #evs .. '')
+    -- Finding 2147: Edras Oril's script waits to be hidden and runs on every page in the cell: who hid him goes with it.
+    actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, toNet = function(x) return x end, toLocal = function(x) return x end,
+      playerIdOf = function(o) return o == fx[1].caster and not fx[1].caster.gone and 3 or nil end })
+    fx[2], fx[1].caster = nil, { id = 'avatar3' }
+    copy.recordId, t, evs = 'Edras Oril', {}, {}
+    actors.effectsBeat(t, copy, 1, '0,0', 5)
+    fx[1].caster.gone = true -- the caster has left the game, their spell runs on
+    actors.effectsBeat(t, copy, 10, '0,0', 5)
+    check('finding 2147: the simulator says who hid Edras Oril, also once they are gone',
+      #evs == 2 and evs[1][2].add[1].by == 3 and evs[2][2].add[1].by == 3, #evs .. '')
+    fx[1].caster.gone, copy.recordId, t, evs = nil, 'caius cosades', {}, {}
+    actors.effectsBeat(t, copy, 1, '0,0', 5)
+    check('finding 2147: control: of nobody else', #evs == 1 and evs[1][2].add[1].by == nil)
     if sendWas then package.loaded['openmw.mp'].sendEvent = sendWas end
     V.originalOf, V.phaseOf = was[1], was[2]
   end
@@ -37936,6 +37949,30 @@ do
     check('finding 1374: Falco under the poisoned arrow is poisoned and blind on the copy his script asks (CO_12a 40)',
       a and #a.effects == 2 and a.magnitudes[0] == 0 and a.magnitudes[1] == nil, a and #a.effects or 'none')
     env.types.Clothing = clothing
+  end
+  -- Finding 2147: a stranger's Invisibility on Edras Oril moved the quest of whoever had met his friend (GetEffect in his script).
+  do
+    local G = require('scripts.mp.ghosts')
+    local was, friends, me = G.inParty, {}, 1
+    G.inParty = function(id) return friends[id] == true end
+    actors.init({ ownIdFn = function() return me end, toLocal = function(x) return x end, toNet = function(x) return x end, netIdOf = function() return nil end, ownCellKeyFn = function() return nil end })
+    local function hidden(by, rec)
+      npc.recordId = rec or 'Edras Oril'
+      actors.handlers.MP_ActorEffects({ ref = npc, cellKey = 'cave', full = true, remove = {}, add = { { id = 'unseen', effects = { 0 }, by = by } } })
+      return count('unseen') == 1
+    end
+    check('finding 2147: a stranger hid Edras Oril: on our page he is not hidden, and his script asks nothing of us', hidden(3) == false)
+    me = 3
+    check('finding 2147: on the page of the one who cast it he is', hidden(3) == true)
+    me = 1
+    check('finding 2147: and off again where it was a stranger\'s', hidden(3) == false)
+    friends[3] = true
+    check('finding 2147: a party friend\'s spell counts for us', hidden(3) == true)
+    friends[3] = nil
+    hidden(3)
+    check('finding 2147: control: whoever else is hidden is so for everybody', hidden(3, 'caius cosades') == true)
+    check('finding 2147: control: nobody knows who cast it: as before', hidden(nil) == true)
+    G.inParty = was
   end
   package.loaded['scripts.mp.actors'] = nil
 end

@@ -254,6 +254,16 @@ function M.diff(shown, wanted)
     return add, remove
 end
 
+-- Finding 2147: THE ONE PERSON WHOSE SCRIPT WAITS TO BE HIDDEN (combat.kindRefusal lets such a spell land on him alone).
+-- edras_oril asks on every page in the cell whether HE is unseen and writes MV_StrayedPilgrim there: a stranger's
+-- Invisibility on him moved the quest of everybody who had met his friend. So he is hidden on the pages of whoever cast it
+-- and of their party. `by` = the player who cast it (nil: nobody knows), `me` = the one at this page.
+M.WAITS_TO_BE_HIDDEN = { ['edras oril'] = true }
+function M.concernsUs(recordId, by, me, inParty)
+    if by == nil or not M.WAITS_TO_BE_HIDDEN[string.lower(tostring(recordId))] then return true end
+    return by == me or (inParty ~= nil and inParty(by) == true)
+end
+
 -- OT3-1453: how long a holder's active spell has already run (seconds), the largest over its
 -- timed effects: the copy is added with `elapsed`, so it expires with the holder's and not a full
 -- duration later. 0 when nothing is timed (or unreadable): exactly the old add.

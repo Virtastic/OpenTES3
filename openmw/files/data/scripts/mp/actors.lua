@@ -205,7 +205,11 @@ local function visibleActives(obj)
                 if #idx > 0 or #glow > 0 then
                     local own = false
                     pcall(function() own = sp.caster ~= nil and sp.caster.id == obj.id end)
-                    out[sp.activeSpellId] = { id = sp.id, effects = idx, glow = glow, self = own,
+                    local by -- finding 2147: who cast it, where it matters (effectfx.concernsUs)
+                    if not own and sp.caster ~= nil and actors.effectfx.WAITS_TO_BE_HIDDEN[string.lower(tostring(obj.recordId))] then
+                        pcall(function() by = deps.playerIdOf and deps.playerIdOf(sp.caster) or nil end)
+                    end
+                    out[sp.activeSpellId] = { id = sp.id, effects = idx, glow = glow, self = own, by = by,
                         elapsed = actors.effectfx.elapsedOf(sp) } -- OT3-1453: the copy expires with this one
                 end
             end
@@ -384,7 +388,10 @@ function actors.effectsBeat(tracked, obj, now, cellKey, epoch)
         tracked.nextFx = actors.nextBeat(tracked, now, 0.3)
         local present = visibleActives(obj)
         local changed = tracked.fx == nil
-        for aid in pairs(present) do if not (tracked.fx and tracked.fx[aid]) then changed = true end end
+        for aid, v in pairs(present) do
+            local was = tracked.fx and tracked.fx[aid]
+            if not was then changed = true else v.by = v.by or was.by end -- by: the caster may have gone (2147)
+        end
         local remove = {}
         for aid, v in pairs(tracked.fx or {}) do
             if not present[aid] then remove[#remove + 1] = { id = deps.toNet(v.id) }; changed = true end
@@ -403,7 +410,7 @@ function actors.effectsBeat(tracked, obj, now, cellKey, epoch)
             for _, v in pairs(present) do
                 -- OT3-1063: `glow` and `self` ride beside `effects`, which stays the applied list.
                 add[#add + 1] = { id = deps.toNet(v.id), effects = v.effects,
-                    glow = #v.glow > 0 and v.glow or nil, self = v.self or nil,
+                    glow = #v.glow > 0 and v.glow or nil, self = v.self or nil, by = v.by,
                     elapsed = (v.elapsed or 0) > 0 and v.elapsed or nil }
             end
             local msg = withAddrOrFork({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj)
@@ -2021,7 +2028,8 @@ actors.handlers.MP_ActorEffects = function(data)
     for _, sp in ipairs(data.add or {}) do
         local localId = sp.id and deps.toLocal(sp.id)
         -- Finding 1374: one that is only a glow (`effects` empty) was left out: nobody saw a body burn.
-        if localId and type(sp.effects) == 'table' and (#sp.effects > 0 or (type(sp.glow) == 'table' and #sp.glow > 0)) then
+        if localId and type(sp.effects) == 'table' and (#sp.effects > 0 or (type(sp.glow) == 'table' and #sp.glow > 0))
+            and Fx.concernsUs(obj.recordId, sp.by, deps.ownIdFn and deps.ownIdFn() or nil, ghosts.inParty) then -- finding 2147
             named[#named + 1] = localId
             byId[localId] = byId[localId] or sp
         end
