@@ -23,6 +23,7 @@ tested in the harness. Somebody with a mouse has to try that once: click into th
 with the focus: a key that captures the mouse killed the browser 3 times of 3, each time at `libgdk-3.so.0+0x73a39`; with the
 page's own mouse capture it lived 3 times of 3 and the page was told that it has the mouse. The same key without mouse capture:
 lived 3 of 3 (in a tab without the focus). `server/test/firefoxcdp.test.ts` holds the page's side and that it is there in every
-tab. Not yet played in the game.
+tab. In the whole game on 65b8c54f, same display, WebGPU on the CPU (2026-12-23, 20:03 to 20:56 UTC): six starts with the walk key, all
+lived and went on drawing for about 35 s after it; a seventh was killed for memory while it loaded and says nothing.
 
 **Open.** GTK and Firefox could both check for the empty list. Reporting that to them is the maintainer's choice.
