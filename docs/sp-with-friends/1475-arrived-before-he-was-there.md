@@ -12,7 +12,15 @@
   - A new order of a character to an actor clears every older arrival of that actor for them.
   - An arrival is told once to a page, and again only after a new login. Told with every cell message it could also meet the next order on its way.
   - A script that gives the same order again (a reload put it back a step) is told at once when that walk is over; the order itself is dropped as a repeat, as before.
-  - **A friend who shares the copy** gives the same order a moment later, and it is dropped as a repeat. They were not noted as waiting; a reload left their script waiting for good. Now they are.
-- **Proof:** `server/test/strangerwalk1360.test.ts`, three cases "finding 1475". Not played. Server only.
+  - **A friend who shares the copy** gives the same order a moment later, and it is dropped as a repeat. They were not noted as waiting; a reload left their script waiting
+    for good. Now they are.
+- **From the review (the first fix, 4ca7a01b3, had two faults):**
+  - It asked only whether the friend had an arrival of that body, not of which order. From the second leg on, the friend was told "arrived" the moment they gave the order, and
+    their script sent him on. A wait now carries its order, and the server remembers the last orders each body was given (`walks`). A repeat of the order he is on waits. A
+    repeat of an earlier one (the friend runs behind) is over. One not sent off yet, because somebody talks to him, waits.
+  - An arrival told while the page was already behind a door's loading screen was lost, once the player stayed inside for over a minute (the page keeps the word for 60 s). Whoever
+    leaves within a minute of being told is told again when they are back.
+- **Proof:** `server/test/strangerwalk1360.test.ts`, six cases "finding 1475"; `server/test/twofriendswalk1475.test.ts`, two friends over ten legs, taking turns, and with a door
+  in between. The cases of the review failed on 4ca7a01b3. Not played. Server only.
 - **Still open** (named in finding 703): a restart of the server during a walk. Nobody remembers that walk, and the script waits.
 - **Ticket:** OT3-3047.

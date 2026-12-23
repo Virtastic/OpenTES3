@@ -271,9 +271,9 @@ export interface ScriptOrderDeps {
   /** Finding 1453: is the script a person's own, not a clan's (43 vampires say it of themselves)? */
   onePerson?(script: string | undefined): boolean;
   /** Finding 703: `p`'s script gave the actor (or its phase copy) an AI package (core/aiwaits.ts). */
-  aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, home: boolean): void;
+  aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, home: boolean, sig: string): void;
   /** Finding 1475: an `ai` order of theirs was dropped as a repeat: their script waits for that walk all the same. */
-  aiRepeated?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string): void;
+  aiRepeated?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, sig: string): void;
 }
 
 /** The exterior cell a world position falls in. */
@@ -536,7 +536,7 @@ export class ScriptOrders {
     const appliedKey = slot === undefined ? undefined : `${holder.id}|${vphase ?? ''}|${ref.key}|${slot}`;
     const anyKey = playerRelative ? undefined : `w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`;
     const repeat = (why: 'duplicate' | 'idempotent'): OrderResult => {
-      if (kind === 'ai') this.deps.aiRepeated?.(player, ref, vphase, cellKey);
+      if (kind === 'ai') this.deps.aiRepeated?.(player, ref, vphase, cellKey, sig);
       return drop(why);
     };
     if (!settledReturn) {
@@ -683,7 +683,7 @@ export class ScriptOrders {
       ...objRefToJs(ref), cellKey, kind, args, by: player.id, ...(script !== undefined ? { script } : {}),
       ...(vphase !== undefined ? { vphase } : {}),
     });
-    if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase, cellKey, args.package === 'wander' && Number(args.range) > 0); // findings 703 and 1400
+    if (kind === 'ai') this.deps.aiOrdered?.(player, ref, vphase, cellKey, args.package === 'wander' && Number(args.range) > 0, argSig(args)); // findings 703 and 1400
     const slot = stateSlot(kind, args);
     if (slot !== undefined) {
       if (this.applied.size >= ScriptOrders.MAX_REMEMBERED) this.applied.clear();

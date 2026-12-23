@@ -10,19 +10,37 @@
 // Finding 1475: AN ARRIVAL BELONGS TO ONE ORDER, and is told once to a page (a login). Told again with every
 // cell message it met the script's next order on its way here, and the next leg was over before it began.
 // A script's locals are filed every few seconds, so a reload can put it back before an answer it already had:
-// a new login is told again, and so is one whose order is dropped here as a repeat (`repeated`).
+// a new login is told again, and so is one whose order is dropped here as a repeat (`repeated`): judged by what the
+// body itself was last told (`walks`), never by an answer to another order. And so is whoever left the cell soon after
+// (`left`): the word may have met a page that was already through the door, which keeps it for a minute only.
 import type { ObjRef } from '../proto/ref';
 
-interface Wait { ref: ObjRef; vphase: string | undefined; doneIn?: string; told?: number }
+/** `sig`: the order they wait for; none: a walk that waits for a copy (walkqueue.ts), or a page's own claim. */
+interface Wait { ref: ObjRef; vphase: string | undefined; sig?: string; doneIn?: string; told?: number; toldAt?: number }
 
 export class AiWaits {
   static MAX_PER_CHAR = 64;
   static MAX_CHARS = 4096;
+  static MAX_WALKS = 4096;
+  /** As long as a page keeps the word for an actor it does not have yet (actors.lua DONE_WAIT_S). */
+  static TOLD_SURE_MS = 60_000;
   /** charId -> `${refKey}|${vphase}` -> the last order they gave that actor. */
   private readonly byChar = new Map<string, Map<string, Wait>>();
+  /** `${refKey}|${vphase}` -> the last order that body was given, by whomever, where it carried it out, and the orders before. */
+  private readonly walks = new Map<string, { sig: string; doneIn?: string; before: string[] }>();
 
   /** `charId`'s script gave the actor an AI package: whatever it finished before is not this one. */
-  ordered(charId: string, ref: ObjRef, vphase: string | undefined): void {
+  ordered(charId: string, ref: ObjRef, vphase: string | undefined, sig?: string): void {
+    this.wait(charId, { ref, vphase, ...(sig !== undefined ? { sig } : {}) });
+    if (sig === undefined) return;
+    const k = `${ref.key}|${vphase ?? ''}`;
+    const last = this.walks.get(k);
+    this.walks.delete(k);
+    if (this.walks.size >= AiWaits.MAX_WALKS) this.walks.delete(this.walks.keys().next().value!);
+    this.walks.set(k, { sig, before: last ? [last.sig, ...last.before].filter((x) => x !== sig).slice(0, 8) : [] });
+  }
+  private wait(charId: string, w: Wait): void {
+    const { ref, vphase } = w;
     let m = this.byChar.get(charId);
     if (m) this.byChar.delete(charId); // re-inserted: the longest silent character goes first
     else if (this.byChar.size >= AiWaits.MAX_CHARS) this.byChar.delete(this.byChar.keys().next().value!);
@@ -32,39 +50,46 @@ export class AiWaits {
     // itself (`lost`) and went on saying "arrived" while the new copy was on its way.
     for (const old of m.keys()) if (old.startsWith(`${ref.key}|`)) m.delete(old);
     if (m.size >= AiWaits.MAX_PER_CHAR) m.delete(m.keys().next().value!);
-    m.set(k, { ref, vphase });
+    m.set(k, w);
   }
 
   /** The holder says the actor's package is done, in this cell. */
   finished(refKey: string, vphase: string | undefined, cellKey: string): void {
     const k = `${refKey}|${vphase ?? ''}`;
     for (const m of this.byChar.values()) { const w = m.get(k); if (w) w.doneIn = cellKey; }
+    const walk = this.walks.get(k);
+    if (walk) walk.doneIn = cellKey;
   }
 
   /** `charId`'s order was dropped as a repeat (their own after a reload, or a friend's to the copy they share): they wait for
    *  that walk as well. True = it is over already: say so, for the order has cleared what their page had heard. */
-  repeated(charId: string, ref: ObjRef, vphase: string | undefined): boolean {
-    const k = `${ref.key}|${vphase ?? ''}`, mine = this.byChar.get(charId)?.get(k);
-    if (mine) return mine.doneIn !== undefined;
-    for (const [other, m] of this.byChar) {
-      const w = other === charId ? undefined : m.get(k);
-      if (!w) continue;
-      this.ordered(charId, ref, vphase);
-      const now = this.byChar.get(charId)!.get(k)!;
-      if (w.doneIn !== undefined) now.doneIn = w.doneIn;
-      return w.doneIn !== undefined;
-    }
-    return false;
+  repeated(charId: string, ref: ObjRef, vphase: string | undefined, sig: string, cellKey: string): boolean {
+    const k = `${ref.key}|${vphase ?? ''}`, mine = this.byChar.get(charId)?.get(k), walk = this.walks.get(k);
+    if (mine && (mine.sig === undefined || mine.sig === sig)) return mine.doneIn !== undefined;
+    // On its way with this order, or not sent off yet (deferred: somebody talks to it): they wait. Sent on since (they run
+    // behind): that walk is over for them as well.
+    const doneIn = walk?.sig === sig ? walk.doneIn : walk?.before.includes(sig) ? cellKey : undefined;
+    this.wait(charId, { ref, vphase, sig, ...(doneIn !== undefined ? { doneIn } : {}) });
+    return doneIn !== undefined;
   }
 
   /** `playerId` (this login of `charId`) has just been told that the actor arrived. */
   toldNow(charId: string, playerId: number, refKey: string, vphase: string | undefined): void {
     const w = this.byChar.get(charId)?.get(`${refKey}|${vphase ?? ''}`);
-    if (w?.doneIn !== undefined) w.told = playerId;
+    if (w?.doneIn !== undefined) { w.told = playerId; w.toldAt = Date.now(); }
+  }
+
+  /** `charId` is somewhere else now and `sees` these cells: what they were told a moment ago of a cell they have left is told again at their return. */
+  left(charId: string, sees: (cellKey: string) => boolean, now = Date.now()): void {
+    for (const w of this.byChar.get(charId)?.values() ?? []) {
+      if (w.told !== undefined && w.doneIn !== undefined && now - (w.toldAt ?? 0) <= AiWaits.TOLD_SURE_MS && !sees(w.doneIn)) delete w.told;
+    }
   }
 
   /** Finding 1360: the copy of the actor in `phase` is filed under `to` now: whoever waits for it waits for that one. */
   rekeyed(refKey: string, phase: string, to: string): void {
+    const walk = this.walks.get(`${refKey}|${phase}`);
+    if (walk) { this.walks.delete(`${refKey}|${phase}`); this.walks.set(`${refKey}|${to}`, walk); }
     for (const m of this.byChar.values()) {
       const w = m.get(`${refKey}|${phase}`);
       if (!w) continue;
@@ -78,6 +103,7 @@ export class AiWaits {
    *  with its next order; it waited for good. Returns the characters who were waiting. */
   lost(refKey: string, phase: string, cellKey: string): string[] {
     const out: string[] = [];
+    this.walks.delete(`${refKey}|${phase}`);
     for (const [charId, m] of this.byChar) {
       const w = m.get(`${refKey}|${phase}`);
       if (!w) continue;
@@ -100,7 +126,7 @@ export class AiWaits {
   *arrived(charId: string, cellKey: string, phase: string, playerId: number): Generator<ObjRef> {
     for (const w of this.byChar.get(charId)?.values() ?? []) {
       if (w.doneIn !== cellKey || w.told === playerId || (w.vphase !== undefined && w.vphase !== phase)) continue;
-      w.told = playerId;
+      w.told = playerId; w.toldAt = Date.now();
       yield w.ref;
     }
   }
@@ -108,5 +134,6 @@ export class AiWaits {
   /** The actor died: nobody waits for it any more. */
   forgetActor(refKey: string): void {
     for (const m of this.byChar.values()) for (const k of m.keys()) if (k.startsWith(`${refKey}|`)) m.delete(k);
+    for (const k of this.walks.keys()) if (k.startsWith(`${refKey}|`)) this.walks.delete(k);
   }
 }

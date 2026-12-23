@@ -9,6 +9,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TestClient } from './helpers';
+import { AiWaits } from '../src/core/aiwaits';
 import { questWorld, CELL, R, K, evs, settle, type Body } from './questmpworld';
 
 const FARGOTH = 200, HUNTER = 201;
@@ -123,6 +124,9 @@ test('finding 1475: an arrival is told once to a page, again after a reload, and
   const o = await h.walk(a, 0);
   h.arrive(o);
   await a.c.waitUntil(() => h.told(a) === 1, 'there', 4000);
+  const sure = AiWaits.TOLD_SURE_MS;
+  AiWaits.TOLD_SURE_MS = -1; // they stay beside him for more than a minute: the page has it for certain
+  t.after(() => { AiWaits.TOLD_SURE_MS = sure; });
   await again(a);
   assert.equal(h.told(a), 0, 'this page has heard it: said now, it would meet the next order on its way');
   // Their script gives the same order once more (a reload put it back a step): the page has forgotten the answer.
@@ -148,6 +152,56 @@ test('finding 1475: two friends share his copy: the one whose order was the repe
   await a.c.waitUntil(() => h.told(a) === 1, 'Ana hears it', 4000);
   const back = await h.join('Bo', true);
   await back.c.waitUntil(() => h.told(back) > 0, 'and Bo when he is back', 4000);
+});
+
+test('finding 1475: two friends share his copy: the next order of the second is a repeat too, and he is not there before he has walked', async (t) => {
+  const h = await town(t);
+  const a = await h.join('Ana'), b = await h.join('Bo');
+  await h.party(a, b);
+  for (const leg of [0, 1, 2]) {
+    const o = await h.walk(a, leg), n = h.told(b);
+    h.order(b, { package: 'travel', ...LEGS[leg]! });
+    await settle(250);
+    assert.equal(h.orders().length, leg + 1, 'one body, one order');
+    assert.equal(h.told(b), n, `leg ${leg}: Bo is not told of the leg before`);
+    h.arrive(o);
+    await b.c.waitUntil(() => h.told(b) === n + 1, `leg ${leg}: he is there for Bo`, 4000);
+  }
+});
+
+test('finding 1475: the walk of a stranger on another day is not this one', () => {
+  const w = new AiWaits(), ref = { kind: 'refnum', index: 200, contentFile: 1, key: 'c:200:1' } as never, key = 'c:200:1';
+  w.ordered('long ago', ref, undefined, 'leg 1');
+  w.finished(key, undefined, CELL);
+  w.ordered('yesterday', ref, undefined, 'leg 2');
+  w.finished(key, undefined, CELL);
+  w.ordered('first', ref, undefined, 'leg 2');
+  assert.equal(w.repeated('second', ref, undefined, 'leg 2', CELL), false, 'he is on his way');
+  w.finished(key, undefined, CELL);
+  assert.deepEqual([...w.arrived('second', CELL, '', 7)].length, 1);
+  assert.equal(w.repeated('third', ref, undefined, 'leg 2', CELL), true, 'and there for whoever asks for the same later');
+  // Somebody behind the others gives an order he has carried out long since: he is not left waiting for it.
+  w.ordered('first', ref, undefined, 'leg 3');
+  assert.equal(w.repeated('late', ref, undefined, 'leg 2', CELL), true, 'he has gone on from there');
+  assert.equal(w.repeated('late', ref, undefined, 'leg 3', CELL), false, 'and is on his way with the next');
+  w.finished(key, undefined, CELL);
+  assert.equal(w.repeated('late', ref, undefined, 'leg 4', CELL), false, 'an order that waits until somebody has done talking to him is not carried out');
+});
+
+test('finding 1475: he arrives as the player goes out by the door: told again when they are back, for the page may have dropped it', async (t) => {
+  const h = await town(t);
+  await h.join('Bystander');
+  const a = await h.join('Watcher');
+  const o = await h.walk(a, 0);
+  h.arrive(o); // the page is behind its loading screen already, the server has not heard of the door yet
+  await a.c.waitUntil(() => h.told(a) === 1, 'told', 4000);
+  a.c.sendCellChange('30,30', 246_000, 246_000, 0);
+  await settle(100);
+  a.c.sendCellChange(CELL, 100, 100, 0);
+  await a.c.waitUntil(() => h.told(a) === 2, 'and again at the return', 4000);
+  a.c.sendEvent('CellStateRequest', { cellKey: CELL });
+  await settle(200);
+  assert.equal(h.told(a), 2, 'not with every message about the cell');
 });
 
 test('finding 1360: a quest fact written in the middle of the walk moves the copy to another phase: the arrival still reaches who waits', async (t) => {

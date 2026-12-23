@@ -2749,13 +2749,13 @@ export class WorldState {
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
     sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
-    aiOrdered: (p, ref, vphase, cellKey, home) => { // finding 703
+    aiOrdered: (p, ref, vphase, cellKey, home, sig) => { // finding 703
       if (p.system || !p.charId) return;
-      this.aiWaits.ordered(p.charId, ref, vphase);
+      this.aiWaits.ordered(p.charId, ref, vphase, sig);
       if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase, home); // finding 1360
     },
-    aiRepeated: (p, ref, vphase, cellKey) => { // finding 1475
-      if (p.system || !p.charId || !this.aiWaits.repeated(p.charId, ref, vphase)) return;
+    aiRepeated: (p, ref, vphase, cellKey, sig) => { // finding 1475
+      if (p.system || !p.charId || !this.aiWaits.repeated(p.charId, ref, vphase, sig, cellKey)) return;
       p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
       this.aiWaits.toldNow(p.charId, p.id, ref.key, vphase);
     },
@@ -9692,6 +9692,7 @@ export class WorldState {
     if (!player.system && player.charId) {
       this.traffic.note(cellKey, player.charId, absGameHours(this.cells.worldM7().time));
       this.killerMoved(player.charId, cellKey);
+      this.aiWaits.left(player.charId, (seen) => cellsVisible(cellKey, seen)); // finding 1475
     }
     // The entered cell first: it is the one the client waits on. Each cell now has its own lane
     // (OT3-98), so the burst is chained explicitly to keep its order on the wire.
