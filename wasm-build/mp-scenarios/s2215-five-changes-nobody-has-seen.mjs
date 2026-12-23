@@ -41,6 +41,8 @@ const CUIRASS = ['steel_cuirass', 1], TORCH = ['torch', 17], SWORD = 'iron claym
 const SEA = { x: -14432, y: -76824, z: 400, yaw: 210, pitch: -12 }, BANK = { x: -9568, y: -76312, z: 400, yaw: 210, pitch: 16 };
 // Balmora, 41 units from the wall of a house (OT3-1185): the rim reached 72.
 const WALL = poseOf('fp-wall-claymore'), START = SPOTS.spawn;
+// OT3-3301: dive-floor lies in nearly clear water and shows only how light it is. Here the water is all swamp (share 1.00), the floor 208 units down, 1,435 from the dock.
+const CREEK = { x: -8848, y: -72480, z: 0, yaw: 180, pitch: 10 };
 // Plaza Brindisi Dorom: its water stands at 0 between the ring walk (46 up) and the middle. At 08:00 the sun is 21 degrees up in the east-south-east.
 const POOL = { x: -1727, y: 621, z: 60, yaw: 105, pitch: 12 };
 
@@ -57,6 +59,8 @@ const SHOTS = {
   'bank-rain': { pose: BANK, wet: true },
   'dive-rain': { pose: poseOf('dive-floor'), dive: true, wet: true },
   'dive-nine': { pose: poseOf('dive-floor'), dive: true },
+  'creek-clear': { pose: CREEK, dive: true },
+  'creek-rain': { pose: CREEK, dive: true, wet: true },
   'pool-sun': { pose: POOL },
   'pool-away': { pose: { ...POOL, x: 1731, y: 684, yaw: 285 } },
 };
@@ -79,8 +83,8 @@ export const BOOTS = [
   // OT3-3301: is the water of Seyda Neen rust-brown from below, and too dark at 9:00 and in rain? Only when asked for by name.
   { name: 'dive', asked: true, query: '&tier=high&wind=0', lines: [], rec: 'fargoth', regions: [BC], groups: [
     { hour: 9, weather: 'clear', shots: ['dive-nine'] },
-    { hour: 12, weather: 'clear', shots: ['dive-clear'] },
-    { hour: 12, weather: 'rain', shots: ['dive-rain'] },
+    { hour: 12, weather: 'clear', shots: ['creek-clear', 'dive-clear'] },
+    { hour: 12, weather: 'rain', shots: ['creek-rain', 'dive-rain'] },
   ] },
 ];
 export { SHOTS };
@@ -96,7 +100,8 @@ export const ROWS = [
   { change: 'seabed', ticket: 'OT3-2556', good: 'the floor is as light and as dull in rain as in clear weather, allowing for the darker day', bad: 'a floor that shines like wet stone, or is much darker',
     pictures: [['now', 'dive-clear', 'diving, clear'], ['now', 'dive-rain', 'diving, rain'], ['now', 'bank-clear', 'from the bank, clear'], ['now', 'bank-rain', 'from the bank, rain']] },
   { change: 'under water', ticket: 'OT3-3301', good: 'blue-green or olive water, and at 9:00 nearly as light as at noon', bad: 'rust-brown water; or 9:00 and rain so dark that the floor is lost',
-    pictures: [['dive', 'dive-clear', 'noon, clear'], ['dive', 'dive-nine', '9:00, clear'], ['dive', 'dive-rain', 'noon, rain']] },
+    pictures: [['dive', 'creek-clear', 'swamp water by the docks, noon, clear: the colour'], ['dive', 'creek-rain', 'the same in rain'],
+      ['dive', 'dive-clear', 'nearly clear water off the harbour, noon: the light'], ['dive', 'dive-nine', '9:00, clear'], ['dive', 'dive-rain', 'noon, rain']] },
   { change: 'figure', ticket: 'OT3-2527, OT3-1519', good: 'the breastplate is the same at midnight and at noon, and the outline is smooth', bad: 'brighter or bluer armour at noon; stairs along the shoulders',
     pictures: [['now', 'figure-midnight', 'midnight'], ['now', 'figure-noon', 'noon']] },
   { change: 'figure with a torch', ticket: 'OT3-2871 (off until the maintainer says yes)', good: 'with the switch the skin and the steel still show their texture', bad: 'white skin with it on as well; or the whole figure dark',
