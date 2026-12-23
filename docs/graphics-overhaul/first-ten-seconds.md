@@ -28,7 +28,7 @@ Rows 1 and 3 are new. Row 3 comes with the release (24,576 units); row 1 is as o
 
 **How long:** of the 87 live stops whose cause is known (13 to 22 December, counted by the agent of finding 2074), 37 were doors, the longest 8.5 s, and 7 trips or teleports outdoors, the longest 14.9 s. All 87 were file reads. The next build fetches the landing while the travel list is open (OT3-1697), so trips get shorter; how much is not measured (s1612, `[cell] load to=` lines).
 
-**The mend for trips (OT3-3175, written, not yet seen in a game):** the click raises the signal; two frames later the trip is paid and made (`mwgui/tripdelay.hpp`, `TravelWindow::updateWaitingTrip`). The window stays open for those two frames: the party's offer to follow counts 3 s from its close, and a load can take longer. Escape in between calls the trip off, nothing is paid. Tested with the page's own watcher at 7 to 120 ms a frame, engine before or after the page (`tripscreen.test.ts`): with one frame less the screen is not always drawn. Below about 4 frames a second the page takes the screen away too early (its rule for a door that stays shut, 250 ms) and it is as before. s1612 now says whether the screen stood before the freeze. Recall, the Interventions and Follow need the same delay in the spell and in the script: a second step.
+**The mend for trips (OT3-3175, written, not yet seen in a game):** the click raises the signal; two frames later the trip is paid and made (`mwgui/tripdelay.hpp`, `TravelWindow::updateWaitingTrip`). The window stays open for those two frames: the party's offer to follow counts 3 s from its close, and a load can take longer. Escape in between calls the trip off, nothing is paid. Tested with the page's own watcher at 7 to 120 ms a frame, engine before or after the page (`tripscreen.test.ts`): with one frame less the screen is not always drawn. Below about 4 frames a second the page takes the screen away too early (its rule for a door that stays shut, 250 ms) and it is as before. s1612 now says whether the screen stood before the freeze. Recall, the Interventions and Follow need the same delay in the spell and in the script: a second step, section 8.
 
 ## 2. After finding 2074
 
@@ -93,9 +93,24 @@ Computed from the shader's rates (light 2 a second, dark 0.5 a second), worst ca
 - **Ground:** blended pictures of far ground are made in the frame that first shows them, not later. It costs time, not calm.
 - **Weather, fog, wet ground:** right at arrival (mended: OT3-2850).
 
+## 8. Recall, the Interventions and Follow: why not with the strider's few lines
+
+Read on 23 December at `ef63f75fd`, nothing run. **The page needs nothing new**: its watcher takes any changed `cellLoad` value. What is
+missing is somebody who raises it two frames before the move, and there the trip's code does not fit: it hangs on the Travel window.
+
+| | who makes the move | what it needs | what can go wrong |
+|---|---|---|---|
+| **Recall, both Interventions** | the spell, in the frame it takes effect (`spelleffects.cpp`, `applyMagicEffect`) | the effect waits two frames. There is a place for it: with a menu open the same function returns before anything is done and tries again next frame. The same return, for the player only, until the wait is over | two such effects in one spell must not count one frame twice; death, Dispel, a loaded game or "teleporting is off" in between; no mark set, or the spell absorbed: no screen; the simulator's copy of the player must not wait |
+| **Follow** | `MP_PartyFollowGo` in `global.lua`: teleport in the event itself | raise the signal, move two updates later | **the fare is paid before**: a move that gets lost costs gold. Scripts do not update while the game is paused. The login's hold and the "ordered move" (findings 800, 1241) expect the teleport at once |
+
+An accepted invite and a staff move go the same way as Follow and raise no screen either.
+
+**Size:** two files, about 40 lines, and tests for each case in the last column. Not for the last evening before a release: a Recall that
+does not come, or a fare without a journey, is worse than a picture that stands still.
+
 ## Order
 
-1. OT3-3175 is written (next engine bake); then the same for Recall, the Interventions and Follow. (OT3-3177 is merged.)
+1. OT3-3175 is in the Christmas build; the same for Recall, the Interventions and Follow after Christmas (section 8, OT3-3272). (OT3-3177 is merged.)
 2. Row 4: mended, OT3-3220.
 3. Rows 5 and 7 after Christmas; row 6 after s2198.
 

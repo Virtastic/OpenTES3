@@ -8,6 +8,9 @@
 
 **Nobody has measured a border crossed on foot yet**, on any tier. The one crossing with parts in a log is a jump.
 
+"The border" is where the engine changes its nine cells: 1,024 units *past* the line on the map (`Scene::getNewGridCenter`), so that
+walking along the line does not load again and again.
+
 ## In short
 
 1. **On foot there are two stops, not one.** The ground and the merged statics of the next grid are made about a second
@@ -59,12 +62,13 @@ the map (`mapMs`), and the engine's loading screen switched on and off (in none 
 1. **The part without a name**, once the log says which. If it is `nameMs`: on foot the page has been told most of these files on
    the way (finding 1662), so the list at the border can leave out the cells already told.
 2. **One new cell a frame** (OT3-3253) instead of three (five): parts 4 to 6 and 8, about 150 ms in the jump, would fall into three frames.
-   The new cells begin a whole cell away from the player. The simulator does it already for its players (OT3-123, `mSimAnchorQueue`).
+   The new cells begin 7,168 units from the player. The simulator does it already for its players (OT3-123, `mSimAnchorQueue`).
    Risk: whatever expects all nine cells at once: Lua, the map, fast movers, a jump. A jump must stay in one piece.
 3. **Models and shapes parsed ahead**, one a frame (X4, OT3-1679): the same two parts, in the seconds before. More memory.
 4. One reading of a cell's references for all its chunks: about 1 ms on the host. Only together with something else there.
 
 ## Proof still owed
 
-A walk across a border on the low tier with a slowed processor, with and without `?terrainsteps=0`: the longest frame in the
-two seconds before the border and at it, and the log line's thirteen parts.
+**s2227** (at most 10 minutes, command in `docs/MEASUREMENTS.md`): the same border on foot, low tier, processor slowed 4 times, as
+shipped and with `?terrainsteps=0`: the longest frame in the six seconds before the border and at it, and the log line's thirteen
+parts. s1549 cannot show it: it takes the line on the map for the border and starts its clock after it.
