@@ -36,6 +36,25 @@ LOG="${LOG:-$OUT/jenkins-${BUILD_NUMBER:-local}.log}"
 
 cd "$SRC"
 [ -d play/mwdata ] || { echo "FATAL: play/mwdata (game data for the peer) is missing"; exit 1; }
+# THE ASSET PACK (finding 2134), play/moddata/openmw-web-assets.bsa: 3199 of its files are meshes, and a page that does not find it goes
+# on without a word. Runs from pinned worktrees, where only play/mwdata was linked, showed other models than the players see.
+# HARNESS_PACK=on (the default: what the live site has) needs it; off hides it from the clients, for a build that ships without it.
+# A symlink will not do: the containers mount only this tree.
+PACK=play/moddata/openmw-web-assets.bsa PACK_ARGS=""
+case "${HARNESS_PACK:-on}" in
+  on)
+    if [ -s "$PACK" ] && [ ! -L "$PACK" ] && [ ! -L play/moddata ]; then
+      echo "==> asset pack: ON ($(stat -c %s "$PACK") bytes)"
+    elif [ -z "${HARNESS_PACK:-}" ] && [ ! -f play/mwdata/Morrowind.esm ]; then
+      echo "==> asset pack: OFF (no retail data here either)"
+    else
+      echo "FATAL: no asset pack: $PACK is missing or a symlink, and the live site has it. cp -al <main checkout>/play/moddata $SRC/play/moddata, or say HARNESS_PACK=off to run without it"; exit 1
+    fi;;
+  off)
+    if [ -d play/moddata ]; then PACK_ARGS="--tmpfs /repo/play/moddata"; fi
+    echo "==> asset pack: OFF (HARNESS_PACK=off): other models than with it";;
+  *) echo "FATAL: HARNESS_PACK must be on or off (got $HARNESS_PACK)"; exit 1;;
+esac
 
 # OT3-256: HARNESS_RENDERER=webgpu adds the Vulkan loader + Mesa ICDs to the image (WEBGPU=1) and
 # runs the clients on WebGPU (SMOKE_GL=webgpu-gpu with any GPU, nvidia or the DRI node such as the
@@ -371,7 +390,7 @@ run_lane() { # the scenario names; output on stdout
   # becomes a zombie under the container's `sh`, and a full sweep ended with 2422 of them and a
   # load average of 39 on a 32-core box (#107) -- every timing assertion in the back half of the
   # run failed for reasons that had nothing to do with the code under test.
-  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw -e HARNESS_LANES="$HARNESS_LANES" -e HARNESS_CPUS="$HARNESS_CPUS" ${GPU_ARGS} ${BOOT_LOCK_MOUNT} ${OUT_MOUNT} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
+  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw -e HARNESS_LANES="$HARNESS_LANES" -e HARNESS_CPUS="$HARNESS_CPUS" ${GPU_ARGS} ${BOOT_LOCK_MOUNT} ${OUT_MOUNT} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${PACK_ARGS} ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
     -- "$@" 2>&1
 }
 
