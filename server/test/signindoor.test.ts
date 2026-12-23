@@ -30,6 +30,7 @@ class El {
   querySelectorAll(s: string): El[] { return this.all().filter((e) => s === 'a.prov' ? e.className.split(' ').includes('prov') : s === '#' + e.id); }
   closest(s: string): El | null { return s === 'a.prov' && this.className.split(' ').includes('prov') ? this : null; }
   focus() { this.focused = true; }
+  setAttribute() {}
 }
 
 interface Opts { hash?: string; search?: string; session?: Record<string, string>; local?: Record<string, string>; cookies?: boolean; device?: { fine: boolean; coarse: boolean; points: number; w: number; h: number }; auth?: Record<string, unknown>; answer?: (u: string) => 'hang' | { ok: boolean; status: number; json: () => Promise<unknown> } | undefined }
