@@ -4847,7 +4847,8 @@ export class WorldState {
         }
         // Finding 1360: a line that sends the speaker across the room (Mehra Milo to the back of the library), and with
         // script classes off a script's walk, are this character's: their own copy walks, the others keep theirs.
-        const leaves = parseExterior(cellKey) !== undefined && (Math.floor(x / 8192) !== home.x || Math.floor(y / 8192) !== home.y);
+        // Finding 1461: a room has no neighbours, whatever the sign of its coordinates.
+        const leaves = parseExterior(cellKey) !== null && (Math.floor(x / 8192) !== home.x || Math.floor(y / 8192) !== home.y);
         const walk = (p: Player, own = true): void => {
           const phase = own && !body.has(VARIANT_FIELD) ? this.variantRouteFor(p, cellKey, ref.key) : undefined;
           if (phase !== undefined) body.set(VARIANT_FIELD, phase);
