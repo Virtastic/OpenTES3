@@ -268,6 +268,26 @@ simulator restart and a server restart. It sends what a client reports; the dial
 | Guild guides | anybody is served, each pays their own fare | read; s1243, s1336 written, never run |
 | Guild beds (124, owned by 11 factions) | the player's own engine asks the player's own rank; the server has no part in it | read |
 
+## Ten strangers on every career, script classes on (2026-12-23)
+
+`server/test/strangercareers.test.ts` puts ten strangers at 49 places of the guild, House, Legion, Cult, Temple, Morag Tong, Hortator and clan
+lines, each at another step, after an eleventh player on no quest has killed the steward, everybody else the errands speak to and every target. It needs the
+retail files and is a model of the client (`server/bots/questmodel.ts`): no fight, no walk, no picture. **Nobody's step was blocked.** The
+longest wait for somebody to stand again was 2 game hours. Parts of nine quests do not play alone in the
+model either and were not judged: TG_SS_GreedySlaver, TG_SS_ChurchPolice, TG_SS_Generosity1 and 2, HH_DisguisedArmor, HH_Retaliation 15,
+HR_Archmaster, HT_TheranaClothes 70 and B7_GothrenHort 50.
+
+| Among strangers | Verdict | Evidence |
+|---|---|---|
+| Ten of different ranks speak to one steward at once | all ten are answered; a rank, an expulsion, the way back and a new head are each player's own | `stewardcrowd.test.ts` |
+| One of them steals under the steward's eyes | the steward fights the thief and still serves the other nine | the same |
+| One strikes back at a steward who attacked them | it was an assault, a murder, and out of the guild: fixed 1615, not played | the same, Lua runner |
+| The summon or hireling of one strikes back | the steward lay dead for everybody: fixed 1616, not played | Lua runner, `friendlymatrix.test.ts` |
+| One kills the steward for the place | dead for that player only | `stewardcrowd.test.ts` |
+| Fighters Guild against Thieves Guild in one room; writs on Baladas, Dram Bero and Therana beside players who need them | nobody's target or talk is lost | `strangercareers.test.ts` ("Rivals") |
+| Prices, training, fares, fines, purse | worked out on the player's own page from their own standing; purse and bounty are kept per character | read; `merchant-gold`, `personaldisposition564`, `finepaidtwice560`, `deadfine1440` tests |
+| Somebody no quest names is killed by the world (a creature led into town, a fall) | dead for everybody up to 72 game hours | read; a question for the maintainer |
+
 ## The three clans and the cure, played by two (2026-12-22)
 
 `server/test/careerdrops.test.ts` plays every quest plan of these lines in wired tests for two players: together, with one gone over each

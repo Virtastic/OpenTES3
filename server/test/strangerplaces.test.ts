@@ -29,7 +29,9 @@ type Ref = { index: number; file: number; key: string; cell: string };
 const lc = (s: string | undefined): string => (s ?? '').toLowerCase();
 
 /** The places, and the quests that lead a new player there. */
-const PLACES: [string, string][] = [
+/** strangercareers.test.ts plays its own list here: then only that, without the shrines and Raven Rock's Carnius. */
+const OTHER = (globalThis as { strangerPlaces?: [string, string][] }).strangerPlaces;
+const PLACES: [string, string][] = OTHER ?? [
   ['Seyda Neen: Fargoth and his ring', 'ms_fargothring ms_lookout'], ['Seyda Neen: the dead tax man', 'mv_deadtaxman'],
   ['Arrille\'s tradehouse', 'ms_lookout a1_1_findspymaster'], ['Balmora: Caius Cosades', 'a1_1_findspymaster a1_2_antabolisinformant a1_4_muzgobinformant a1_v_vivecinformants'],
   ['Balmora: South Wall, the Thieves Guild', 'tg_diamonds tg_manorkey tg_overduepayments tg_balmoradefenses tg_vintagebrandy'], ['Balmora: Drarayne\'s rats', 'fg_rathunt'],
@@ -94,6 +96,7 @@ const HAND: Record<string, (steps: Step[]) => Step[]> = {
 const forked = new Set<string>(); // the peaceful ones with the Respawn flag a quest speaks to
 let world: HostileWorld, tools: Tools, plans: HPlan[] = [], fights = new Map<string, number>(), respawns = new Set<string>();
 const placed = new Map<string, Ref[]>();
+const carried = new Map<string, string[]>(); // who has a quest's things on them: whoever kills them gets those
 const ahead = (b: Body, seams: readonly Seam[] | undefined): Seam[] => (seams ?? []).filter((m) => m.k !== 'journal' || (b.journal.get(lc(m.quest)) ?? -1) < m.value!);
 /** The undisturbed character: how they stand before each step, and at the end. A step that does not play after the ones
  *  before it (the other answer to one question, a stage passed already) is left out and named in `out`. */
@@ -168,7 +171,9 @@ before(async () => {
     // A step that is a kill is one here too.
     .map((p) => ({ ...p, steps: p.steps.map((s, i) => (s.act === 'kill' && s.npc && !(s as Step).loot && !s.seams?.some((m) => m.k === 'dead')
       && !p.steps.slice(0, i).some((q) => q.act === 'kill' && q.npc === s.npc) ? { ...s, seams: [...s.seams ?? [], { k: 'dead', npc: s.npc, n: 1 }] } : s)) }));
-  for (const id of (JSON.parse(readFileSync(join(tables, 'content-table.json'), 'utf8')) as { respawnQuestActors?: string[] }).respawnQuestActors ?? []) forked.add(lc(id));
+  const content = JSON.parse(readFileSync(join(tables, 'content-table.json'), 'utf8')) as { respawnQuestActors?: string[]; questCarriers?: Record<string, string[]> };
+  for (const id of content.respawnQuestActors ?? []) forked.add(lc(id));
+  for (const [id, items] of Object.entries(content.questCarriers ?? {})) carried.set(lc(id), items.map(lc));
   world = new HostileWorld(tools, tables, { sharing: { scriptClasses: true } });
   await world.start();
 });
@@ -191,6 +196,18 @@ const factOf = (u: Soul, r: Ref): string | undefined => (world.server.world.view
 /** Is this one dead in the world everybody shares? */
 const lies = (r: Ref): boolean => (world.server.world as unknown as { cells: { getCached(c: string): { actorDeaths?: J } | undefined } }).cells.getCached(r.cell)?.actorDeaths?.[r.key] !== undefined;
 
+/** `u` waits beside the body that somebody else's kill left lying there, until it stands again: how many game hours. */
+const standsAgain = async (u: Soul, r: Ref): Promise<number> => {
+  let waited = 0;
+  while (lies(r) && waited < 80) {
+    world.server.api.world.advanceTime(1); waited++;
+    u.c.sendEvent('ResyncRequest', { cellKey: r.cell });
+    await fence(u.c);
+    if (waited >= 2) await until(() => !lies(r), 10_000); // two game hours are over: the server's next pass stands it up
+  }
+  return waited;
+};
+
 /** `u` strikes `id` down as the engine has it: an own fight for the peaceful, the shared one for who attacks on sight.
  *  Returns the game hours `u` had to wait for a body that somebody else's kill had left lying there. */
 const strike = (u: Soul, id: string, r: Ref): Promise<{ waited: number; counted: boolean; how: string }> => alone(async () => {
@@ -206,12 +223,7 @@ const strike = (u: Soul, id: string, r: Ref): Promise<{ waited: number; counted:
     if (await until(() => factOf(u, r) === 'forked', factOf(u, r) === 'enabled' ? 300 : 5000)) vphase = world.server.phases.keyOf(u.charId, r.cell);
     else how = factOf(u, r) === 'enabled' ? 'shared by the quest' : `refused (${factOf(u, r) ?? 'no fact'})`;
   }
-  if (how.startsWith('shared')) while (lies(r) && waited < 80) {
-    world.server.api.world.advanceTime(1); waited++;
-    u.c.sendEvent('ResyncRequest', { cellKey: r.cell });
-    await fence(u.c);
-    if (waited >= 2) await until(() => !lies(r), 10_000); // two game hours are over: the server's next pass stands it up
-  }
+  if (how.startsWith('shared')) waited = await standsAgain(u, r);
   world.peer.sendEvent('ActorDeath', { ref: wire(r), cellKey: r.cell, epoch, deathNo: ++deaths, killedRecordId: id, killerPlayerId: u.id, hitters: [u.id],
     ...(vphase !== undefined ? { vphase } : {}), ...(respawns.has(id) && !own ? { respawns: true } : {}) });
   const counted = await until(() => evs(u, 'WorldKillCount').filter((e) => lc(String(e['refId'])) === id).length > before, 5000);
@@ -255,7 +267,7 @@ for (const [place, ids] of PLACES) test(`${place}: ten strangers at once, each a
   const butcher = new Soul(world, `Butcher${letter}`);
   const us = Array.from({ length: N }, (_, i) => {
     const x = on[i % on.length]!, k = Math.floor(i / on.length) % x.p.steps.length;
-    return { u: new Soul(world, `Guest${letter}${String.fromCharCode(65 + i)}`), ...x, k, v: x.at[k]!.clone() };
+    return { u: new Soul(world, `Guest${letter}${String.fromCharCode(65 + i)}`), ...x, k, v: x.at[k]!.clone(), took: new Set<string>(), robbed: new Set<string>() };
   });
   await butcher.create(HOME);
   for (const x of us) {
@@ -290,11 +302,13 @@ for (const [place, ids] of PLACES) test(`${place}: ten strangers at once, each a
           for (const r of (placed.get(id) ?? []).slice(0, m.n ?? 1)) {
             const k = await strike(x.u, id, r);
             v.kills++; v.wait = Math.max(v.wait, k.waited);
+            for (const i of carried.get(id) ?? []) x.robbed.add(i);
             if (!k.counted) say(`the kill of ${id} did not count (${k.how}${lies(r) ? ', a body lay there' : ''})`);
           }
         } else if (m.k === 'item') {
           const r = id === 'gold_001' ? undefined : placed.get(id)?.[0]; // money is the player's own
-          if (!r) continue;
+          if (!r || x.took.has(r.key)) continue; // (a plan that plays both endings asks for the one thing twice)
+          x.took.add(r.key);
           x.u.go(r.cell); await fence(x.u.c);
           const opId = 9000 + v.takes++;
           x.u.c.sendEvent('ObjectTakeRequest', { opId, ref: wire(r), cellKey: r.cell });
@@ -313,6 +327,8 @@ for (const [place, ids] of PLACES) test(`${place}: ten strangers at once, each a
       if (s.act === 'talk') {
         const r = there(lc(s.npc), s.cell), at = Date.now();
         if (r) {
+          // Who attacks on sight dies in the world everybody shares, a quest's speaker too (Volrina Quarra).
+          if ((fights.get(lc(s.npc)) ?? 30) >= 80 && factOf(x.u, r) === undefined) v.wait = Math.max(v.wait, await alone(async () => { if (!lies(r)) return 0; await epochAt(r.cell); return standsAgain(x.u, r); }));
           const a = await speak(x.u, r);
           v.talks++; v.slowest = Math.max(v.slowest, Date.now() - at);
           if (a?.['granted'] !== true) say(`${s.npc} does not talk: ${String(a?.['reason'] ?? 'no answer')}`);
@@ -348,7 +364,7 @@ for (const [place, ids] of PLACES) test(`${place}: ten strangers at once, each a
       if ((us.indexOf(x) + round) % 2 === 0) { await fence(x.u.c); await x.u.gone(); await x.u.back(true); x.u.resend(); } // in the middle of the talk
       else if (r) x.u.c.sendEvent('DialogueLock', { ref: wire(r), cellKey: r.cell, want: false });
       await x.u.settle();
-      for (const d of differ(x.v, x.u.body, tools)) if (!d.startsWith('dead') && !/^spell .*: only second$/.test(d)) v.wrong.push(`after ${x.p.id} ${s.stage}, ${x.u.name}: ${d}`);
+      for (const d of differ(x.v, x.u.body, tools)) if (!d.startsWith('dead') && !/^spell .*: only second$/.test(d) && !x.robbed.has(/^item (.*): - \/ 1$/.exec(d)?.[1] ?? '')) v.wrong.push(`after ${x.p.id} ${s.stage}, ${x.u.name}: ${d}`);
     }));
   }
   await butcher.settle();
@@ -364,7 +380,7 @@ for (const [place, ids] of PLACES) test(`${place}: ten strangers at once, each a
 
 /** Two of each at one shrine at once: 0 loses the link with the question open, 1 gives and prays, 2 has prayed before and
  *  prays again, 3 has nothing to give, 4 says No. Then 0 prays a second time, 3 has got the gift and 4 changes their mind. */
-for (const [name, sh] of Object.entries(SHRINES)) test(`${sh.name}: ten strangers at one shrine, each at another step of the prayer`, { skip }, async () => {
+for (const [name, sh] of OTHER ? [] : Object.entries(SHRINES)) test(`${sh.name}: ten strangers at one shrine, each at another step of the prayer`, { skip }, async () => {
   const no = Object.keys(SHRINES).indexOf(name), wrong: string[] = [];
   const plan = plans.find((p) => p.id === 'tt_puzzlecanal')!, keeper = sh.gift ? undefined : KEEPER, keeps = keeper && placedAt('dremora_ttpc', sh.cell);
   const us = await Promise.all(Array.from({ length: N }, async (_, i) => {
@@ -449,7 +465,7 @@ for (const [name, sh] of Object.entries(SHRINES)) test(`${sh.name}: ten stranger
 
 /** CO_9: the page's ColonyReportTimer rolls one of three places and sets Carnius Magius down there, and home again at 60. */
 const ROLLS: [string, number, number, number][] = [['-23,20', -182810.047, 170592.203, 999.986], ['-27,21', -215704.859, 178240.875, 455.276], ['-19,20', -151707.906, 164880.609, 205.601]];
-test('Raven Rock: Carnius Magius is away for some and at the fort for the others: strangers on CO_9, each with a roll of their own, beside strangers who need him at his desk', { skip }, async () => {
+test('Raven Rock: Carnius Magius is away for some and at the fort for the others: strangers on CO_9, each with a roll of their own, beside strangers who need him at his desk', { skip: skip || !!OTHER }, async () => {
   const id = 'carnius magius', fort = 'fort frostmoth, imperial cult shrine', home = placedAt(id, fort), wrong: string[] = [];
   const us = await Promise.all(Array.from({ length: N }, async (_, i) => {
     const u = new Soul(world, `Colonist${String.fromCharCode(65 + i)}`), b = fresh(), roll = i < 6 ? ROLLS[i % 3] : undefined; // 6 to 8 are on other jobs, 9 on none

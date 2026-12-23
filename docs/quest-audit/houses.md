@@ -169,6 +169,8 @@ behind "test" (private and shared kills, quest items, escorts) are explained in 
 | The queen of the Hlaalu mine | fixed 480 | test | read |
 | Telvanni soul gems and centurion book | read | test | read |
 | Visiting a friend's stronghold | test | fixed 624; a later stage is written in s1703, never run | read |
+| Three strangers of one House build at once in one place | - | test: `threebuilders.test.ts`, all three Houses, script classes on and off: each sees what they built, the visitor a bare hill, a friend the house of the leader | - |
+| Each House sent against another's manor while its owner builds | - | test: `strangercareers.test.ts` ("Rivals: three Houses") | - |
 | Your own stronghold while a friend leads the party | - | fixed 1285: it was gone, indoors and on the site. s2127 written, never run | - |
 
 ## The house side of the Hortator votes
