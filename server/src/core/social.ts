@@ -1346,7 +1346,11 @@ export class Social {
     if (!this.d.store.hasPartyInvite(fromAcct, me, now)) return 'no_request';
     // OT3-583: an inviter who blocked you since is an invite that is gone, not an announced block.
     if (this.d.store.blockedEitherWay(me, fromAcct)) return 'no_request';
-    if (this.d.store.partyOf(me)) return 'in_party';
+    const mine = this.d.store.partyOf(me);
+    // Finding 1798: they invited each other and both pressed Join. The second was told "Leave your current party first",
+    // which was the party with that friend.
+    if (mine?.members.includes(fromAcct)) { this.d.store.removePartyInvite(fromAcct, me); return 'ok'; }
+    if (mine) return 'in_party';
     const party = this.d.store.partyOf(fromAcct);
     // OT3-1063 finding 300: only the leader admits members. An invite sent while the inviter was
     // unpartied (or led) is void once they joined someone else's party or passed the lead.
