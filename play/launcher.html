@@ -1000,7 +1000,8 @@
  // Finding 1931 (OT3-3037): THE LINE WAS IDLE WHILE THE PLAYER TYPED A NAME. The engine (15 MB) and the content files (35 MB) are
  // what every start waits for first, and nothing of them was asked for before Play. Now they come into the browser's own cache
  // meanwhile, at the lowest priority, the small ones first and one at a time; the game page finds them there by their address.
- // The content files only for a browser that has never played: one that has keeps them in its own store. o: what the page can do.
+ // The content files only for a browser that has never played: one that has keeps them in its own store. Firefox (o.cuts) throws a
+ // download away when the page changes (measured in 162) and Morrowind.esm, 32 MB, would come twice: there it is left to the game. o: what the page can do.
  async function omwGameAhead(o){
    const urls = [];
    const ver = String(await o.text('/engine-version.txt').catch(() => '')).trim();
@@ -1008,7 +1009,7 @@
    if (!(await o.played().catch(() => true))) {
      // The address must be the game page's, letter for letter: index.html's mount and streamfs.js wholeFetch (z=1).
      const list = await o.text('/mwdata-manifest.json').then(JSON.parse).catch(() => []);
-     for (const f of (Array.isArray(list) ? list : []).filter((f) => /^[^/]+\.esm$/i.test(f.p)).sort((a, b) => a.s - b.s))
+     for (const f of (Array.isArray(list) ? list : []).filter((f) => /^[^/]+\.esm$/i.test(f.p) && !(o.cuts && f.s > 4e7)).sort((a, b) => a.s - b.s))
        urls.push('/mwdata/' + encodeURI(f.p) + '?v=' + f.s.toString(36) + '.' + (f.m || 0).toString(36) + '&z=1');
    }
    for (const u of urls) await o.fetch(u);
@@ -1018,6 +1019,7 @@
    if (gameAhead.done || (c && c.saveData)) return;
    gameAhead.done = true;
    omwGameAhead({
+     cuts: /firefox/i.test(navigator.userAgent),
      // Another host has the big files ([content] dataOrigin): their address is not known here, so they are left to the game page.
      text: (u) => ask(u, { cache: 'no-cache' }, 20000).then((r) => { if (!r.ok || r.headers.get('x-mwdata-origin')) throw new Error('none'); return r.text(); }),
      played: async () => { try { await (await navigator.storage.getDirectory()).getDirectoryHandle('sfs-chunks-v1'); return true; } catch (e) { return !(e && e.name === 'NotFoundError'); } },

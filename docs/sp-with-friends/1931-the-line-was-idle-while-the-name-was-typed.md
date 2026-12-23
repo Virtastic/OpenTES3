@@ -13,4 +13,12 @@
 - **Proof:** `server/test/gameahead1931.test.ts` (4 of 5 fail on the old page; the fifth pins the addresses of the two pages to each other).
   Measured in Chromium with this code on a small page of its own, a line of 25 Mbit/s and 12 s before Play: the engine started 19 s after
   Play instead of 31 to 36. `Morrowind.esm` was half here at Play; the download went on over the change of page and was not asked for twice.
-- **Not measured:** Firefox. If it drops a download at the change of page, what had come of that one file is lost (at most 32 MB).
+- **Firefox** (162, the same line and 12.7 s before Play, run once): it keeps what is finished. The game page got the engine and the two small content
+  files from its cache, without a request. It throws away what is still on its way: 13.9 MB of `Morrowind.esm` had come, and all 31.6 MB
+  were asked for again. So in Firefox that one file is left to the game page (gameahead1931.test.ts).
+- **What it costs our server:** nothing more for a player who enters: the same 50 MB, earlier. For one who signs in on a new browser and never presses
+  Play, 50 MB. All of it leaves our own server: the CDN keeps neither `/mwdata` (`private`) nor `openmw.wasm` and `openmw.data`.
+  - Per newcomer the first 2.5 minutes take about 330 MB (two runs, 318 and 339; before finding 1930 about 255), as much as a 25 Mbit/s line and the page's pauses allow.
+  - 256 people on this page in the same minute would ask for 12.8 GB: 68 s of a line of 1.5 Gbit/s. That speed is the lower of two figures
+    the provider names; the line was never measured. Such a line is full with 60 people downloading at 25 Mbit/s, with or without this finding.
+  - What somebody who is playing notices while the line is full was never measured.

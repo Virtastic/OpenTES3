@@ -15,7 +15,7 @@ const read = (f: string) => readFileSync((f === 'launcher.html' && process.env.L
 const LIST = JSON.stringify([{ p: 'Morrowind.esm', s: 79837557, m: 1700000000 }, { p: 'Morrowind.bsa', s: 310420368, m: 1 }, { p: 'Sound/x.esm', s: 5, m: 1 }, { p: 'Blood moon.esm', s: 9631798, m: 0 }]);
 
 /** The page's own code from the marker to enterWorld's first request, in a browser of our own. */
-async function door(o: { version?: string; manifest?: string | null; origin?: string; store?: 'none' | 'there' | 'refused'; saveData?: boolean; hold?: boolean } = {}) {
+async function door(o: { version?: string; manifest?: string | null; origin?: string; store?: 'none' | 'there' | 'refused'; saveData?: boolean; hold?: boolean; agent?: string } = {}) {
   const h = read('launcher.html'), from = h.indexOf('/*GAME AHEAD*/') < 0 ? h.indexOf(' async function enterWorld(') : h.indexOf('/*GAME AHEAD*/');
   const code = h.slice(from, h.indexOf(' // Exit from the game lands on', from));
   const links: { href: string; rel: string; onload?: () => void }[] = [], steps: string[] = [];
@@ -24,7 +24,7 @@ async function door(o: { version?: string; manifest?: string | null; origin?: st
     window: {}, NO_ANSWER: '', $: () => ({ classList: { add() {} } }), launcherError: async () => {}, backToSignIn: () => steps.push('back'), JSON, Promise, encodeURI,
     ensureProfile: async () => { steps.push('name'); await new Promise((r) => setTimeout(r, 30)); return true; }, runCharacterSelect: async () => { steps.push('character'); return { id: 1 }; }, bootGame: async () => { steps.push('play'); },
     ask: async (u: string) => (u === '/engine-version.txt' ? answer(o.version ?? '0123456789ab') : u === '/mwdata-manifest.json' ? answer(o.manifest === undefined ? LIST : o.manifest, o.origin) : answer(null)),
-    navigator: { connection: { saveData: !!o.saveData }, storage: { getDirectory: async () => ({ getDirectoryHandle: async (n: string) => {
+    navigator: { userAgent: o.agent ?? 'Chrome/140', connection: { saveData: !!o.saveData }, storage: { getDirectory: async () => ({ getDirectoryHandle: async (n: string) => {
       assert.ok(read('streamfs.js').includes(`getDirectoryHandle('${n}'`), 'the store\'s own name');
       if (o.store === 'there') return {};
       throw Object.assign(new Error('x'), { name: o.store === 'refused' ? 'SecurityError' : 'NotFoundError' });
@@ -49,6 +49,9 @@ test('finding 1931: one at a time, and one that never ends holds nobody up', { s
 test('finding 1931: a browser that has played has the content files in its own store: only the engine, which may be new', { skip }, async () => {
   assert.deepEqual(await door({ store: 'there' }), ENGINE);
   assert.deepEqual(await door({ store: 'refused' }), ENGINE, 'a browser that does not say');
+});
+test('finding 1931: Firefox drops a download when the page changes: not the 32 MB one there', { skip }, async () => {
+  assert.deepEqual(await door({ agent: 'Mozilla/5.0 (Windows NT 10.0; rv:162.0) Gecko/20100101 Firefox/162.0' }), [...ENGINE, ESM[0]]);
 });
 test('finding 1931: no files from this server, files on another host, no version, a line that saves data', { skip }, async () => {
   assert.deepEqual(await door({ manifest: null }), ENGINE);
