@@ -96,6 +96,17 @@ test('finding 628: a map note of up to 1024 characters is kept whole, a longer o
   assert.equal(doc?.mapNotes?.[0]?.note === long, true, `kept ${doc?.mapNotes?.[0]?.note.length} of ${long.length}`);
 });
 
+test('finding 1959: a map with 700 notes on it is kept', async (t) => {
+  const { server, dataDir } = await boot(t);
+  const { c, charId } = await player(t, server.port, 'Atlas');
+  const at = (n: number) => Array.from({ length: n }, (_, i) => ({ cell: 'Balmora', x: i, y: 0, note: `cave ${i}, not yet searched` }));
+  c.sendEvent('PlayerMapNotes', { list: at(700) });
+  c.sendEvent('PlayerMapNotes', { list: at(769) });
+  await c.waitEvent('StateRefused', (v) => (v as { kind?: string }).kind === 'PlayerMapNotes');
+  await server.flush();
+  assert.equal((readPlayerDoc(dataDir, charId) as { mapNotes?: unknown[] } | undefined)?.mapNotes?.length, 700);
+});
+
 test('BlockRemove lifts a block: a friend request refused as blocked goes through after it', async (t) => {
   const { server } = await boot(t);
   const { c: a } = await player(t, server.port, 'Alice');

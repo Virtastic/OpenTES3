@@ -39376,6 +39376,15 @@ do
   for _, e in ipairs(all) do total = total + #e.note; least = math.min(least, #e.note) end
   check('finding 628: a full list of long notes stays far under the 256 KB message limit, and none gets less than the old 256',
     #all == 256 and total <= 256 * 256 + 32768 and least == 256 and #all[1].note == 1024, #all .. ' notes, ' .. total .. ' bytes, least ' .. least)
+  -- Finding 1959: the note after the 256th was on the map until the page was loaded anew, and then on none.
+  local atlas = {}
+  for i = 1, 700 do atlas[i] = { cell = 'c', x = i, y = 0, note = 'cave ' .. i .. ', not yet searched' } end
+  local got = identity.mapNoteList(atlas)
+  check('finding 1959: all 700 short notes are kept', #got == 700 and got[700].note == atlas[700].note, '#' .. #got)
+  for i = 1, 5000 do atlas[i] = { cell = string.rep('n', 128), x = i, y = 0, note = string.rep('b', 1000) } end
+  got, total = identity.mapNoteList(atlas), 0
+  for _, e in ipairs(got) do total = total + #e.note + #e.cell + 64 end
+  check('finding 1959: and the longest list still goes out in one message of under 256 KB', #got <= 768 and total < 250000, #got .. ' notes, ' .. total)
 end
 
 print('finding 313: a warm resume keeps the live position instead of snapping back to the last-heard spot')

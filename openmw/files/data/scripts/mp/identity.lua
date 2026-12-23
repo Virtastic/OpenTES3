@@ -2070,12 +2070,14 @@ end
 -- id like the selection), restored with the selection (mp.setQuickKeys / mp.setMapNotes) once
 -- the inventory has landed. Nothing is read before that restore, so an empty engine never
 -- overwrites the stored set. Nothing happens on an engine without the bindings.
-local QUICK_KEYS, MAP_NOTES_MAX, CELL_LEN = 9, 256, 128
+local QUICK_KEYS, MAP_NOTES_MAX, CELL_LEN = 9, 768, 128
 -- Finding 628: the engine's note box takes any length, and 256 bytes of each were kept. A note keeps
 -- 1024 now, while all notes together are at most LONG bytes over that old 256 each: the whole list goes
 -- out in one message on every change, and one over [limits] maxMsgBytes (256 KB) drops the socket.
 -- playerstate.ts refuses a list over the same limits.
-local NOTE = { MAX = 1024, SHORT = 256, LONG = 32768 }
+-- Finding 1959: 256 notes were kept, the 257th was gone at the next login. FREE of them have the old 256 bytes each; the rest
+-- share what is LONG, and MAP_NOTES_MAX of them with the longest cell names still fit into one message.
+local NOTE = { MAX = 1024, SHORT = 256, LONG = 32768, FREE = 256 }
 local pendingUi = nil -- { keys=, notes= } from the record, applied with the selection
 function identity.quickKeyList(raw)
     local out = {}
@@ -2112,8 +2114,9 @@ function identity.mapNoteList(raw)
         if type(e) == 'table' and type(e.cell) == 'string' and e.cell ~= '' and #e.cell <= CELL_LEN
             and type(e.x) == 'number' and type(e.y) == 'number' and e.x == e.x and e.y == e.y then
             local note = identity.utf8Cut(tostring(e.note or ''), NOTE.MAX)
-            if #note - NOTE.SHORT > room then note = identity.utf8Cut(note, NOTE.SHORT) end
-            room = room - math.max(0, #note - NOTE.SHORT)
+            local free = #out < NOTE.FREE and NOTE.SHORT or 0
+            if #note - free > room then note = identity.utf8Cut(note, free > 0 and free or room) end
+            room = room - math.max(0, #note - free)
             out[#out + 1] = { cell = e.cell, x = e.x, y = e.y, note = note }
         end
     end

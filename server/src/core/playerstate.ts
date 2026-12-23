@@ -1606,11 +1606,11 @@ function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
 // OT3-469: the quick keys (nine, mp.getQuickKeys) and the custom map notes (mp.getMapNotes), whole
 // snapshots on change. A save game carried both and MP uses none. Stored for the owner alone and
 // handed back in the join record; nothing else reads them, so the checks are bounds only.
-export const MAX_MAP_NOTES = 256;
+export const MAX_MAP_NOTES = 768; // finding 1959: it was 256
 // Finding 628: 1024 a note, and all of them together what 256 notes of the old 256 were plus 32 KB: the
 // list is one message (maxMsgBytes 256 KB). identity.lua (NOTE) cuts to the same limits, in bytes.
 const MAX_NOTE_LEN = 1024;
-const MAX_NOTES_TEXT = MAX_MAP_NOTES * 256 + 32_768;
+const MAX_NOTES_TEXT = 256 * 256 + 32_768;
 const MAX_NOTE_CELL = 128;
 function handleQuickKeys(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = body.get('list');
