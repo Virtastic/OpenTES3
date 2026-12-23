@@ -11628,9 +11628,11 @@ do
   check('our own bars rule: applied locally, dropped when dead', id:find("if wasDead then identity.dropScriptLoss() else identity.applyScriptLossLocally() end", 1, true) ~= nil)
   local se = io.open('./openmw/apps/openmw/mwscript/statsextensions.cpp'):read('*a')
   check('ModCurrent* withholds a loss on the peer-ruled player', se:find('if (withholdSelfLoss(ptr, mIndex, current, current + diff)) // OT3-622', 1, true) ~= nil)
-  check('withholdSelfLoss records it for Lua', se:find('MWMP::recordSelfScriptLoss(index, loss);', 1, true) ~= nil)
-  check('OT3-1031: a non-lethal health loss is shown locally too', se:find('if (index == 0 && after > 0.f)', 1, true) ~= nil
-    and se:find('MWMP::recordSelfScriptLossShown(index, loss);', 1, true) ~= nil)
+  local pup = io.open('./openmw/apps/openmw/mwmp/puppets.cpp'):read('*a')
+  check('withholdSelfLoss records it for Lua', se:find('const float shown = MWMP::claimOwnLoss(index, current, after);', 1, true) ~= nil
+    and pup:find('        recordSelfScriptLoss(index, loss);\n        const float shown = ownLossShown(index, current, after);', 1, true) ~= nil)
+  check('OT3-1031: a non-lethal health loss is shown locally too', se:find('stat.setCurrent(shown);', 1, true) ~= nil
+    and pup:find('if (shown != current)\n            recordSelfScriptLossShown(index, loss);', 1, true) ~= nil)
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('OT3-1031: MP_SelfStats writes the held health bar', pl:find("identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime())", 1, true) ~= nil)
   local lb = io.open('./openmw/apps/openmw/mwmp/luabindings.cpp'):read('*a')
@@ -11815,6 +11817,16 @@ do
     check('finding 1125: ...and its end is not claimed as a spend of 50', tr.mp.delta == 33, tostring(tr.mp.delta))
     st.fatigue.current = 60; tick()
     check('fatigue regen out of rest is not claimed', tr.ft.delta == 0, tostring(tr.ft.delta))
+  end
+  -- Finding 1786: the simulator's bar has an enemy's Drain Health already and the page's copy of it comes on top. The
+  -- engine leaves the last point (mwmp/ownbar.hpp); what it left out was read as a heal of the player's.
+  tr, tick, st, clock = mk({})
+  if tick then
+    st.health.current = 20; tick()
+    st.health.current = 1; st.fx.drainhealth = 50; tick()
+    check('finding 1786: the last point of health the engine leaves is no heal', tr.hp.delta == 0, tostring(tr.hp.delta))
+    st.health.current = 26; tick()
+    check('...what comes after it still is', tr.hp.delta == 25, tostring(tr.hp.delta))
   end
   tr, tick, st, clock = mk({ mode = 'Rest' })
   if tick then
@@ -17540,6 +17552,32 @@ do
   look({ inst('4', 'other', { { 0, 'nighteye' }, { 1, 'light' } }) })
   got = look({ inst('4', 'other', { { 1, 'light' } }) })
   check('finding 1860: control: another effect of a spell that ran out needs no word', got == '', got)
+end
+
+do
+  -- Finding 1787: harm without a duration is over in one frame. The engine claims it (spelleffects.cpp, hp.script); the
+  -- diff, which looks twice a second, met it now and then and told it as well.
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  id.markBaselineReady()
+  id.tick(0)
+  local function look(t, list)
+    e.setActive(list); e.calls.events = {}; id.tick(t)
+    local o = {}
+    for _, ev in ipairs(e.calls.events) do
+      if ev.name == 'mpActiveSpellsOut' then for _, x in ipairs(ev.body.add or {}) do o[#o + 1] = x.id .. ':' .. table.concat(x.effects, ',') end end
+    end
+    return table.concat(o, ' ')
+  end
+  local function fx(i, name, dur) return { index = i, id = name, duration = dur, durationLeft = dur, magnitudeThisFrame = 20, minMagnitude = 20 } end
+  local function inst(aid, rec, list) return { id = rec, activeSpellId = aid, temporary = true, effects = list } end
+  local got = look(1, { inst('1', 'prox_mine_fire', { fx(0, 'firedamage', 0) }) })
+  check('finding 1787: a mine met in its one frame is not told beside its claim', got == '', got)
+  got = look(2, { inst('2', 'proj_trap_spell', { fx(0, 'damagehealth', 0), fx(1, 'firedamage', 5) }) })
+  check('...of a trap with two halves the one that lasts is', got == 'proj_trap_spell:1', got)
+  got = look(3, { inst('3', 'odd_potion', { fx(0, 'strange', 0) }) })
+  check('...and what the engine does not claim', got == 'odd_potion:0', got)
 end
 
 do

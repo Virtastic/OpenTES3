@@ -612,7 +612,10 @@ trackLocalChange = function()
             -- Finding 1129: nor is the scaling of magicka (or fatigue) to a new maximum, which the avatar's
             -- engine does as well.
             local was = t.stat == 'health' and t.prev or shared.barScaled(t.prev, t.base or base, base)
-            local d = cur - shared.barAfterEffects(was, base, t.fort or fort, t.drain or drain, fort, drain)
+            local due = shared.barAfterEffects(was, base, t.fort or fort, t.drain or drain, fort, drain)
+            -- Finding 1786: magic leaves the last point of health here (mwmp/ownbar.hpp), and that is no heal.
+            if t == tracked.hp then due = math.max(due, math.min(was, 1)) end
+            local d = cur - due
             if t.restoreId and t.at then
                 local r = equipRestoreRate(simNow)[t.restoreId]
                 if r and r > 0 then d = d - r * math.max(0, simNow - t.at) end
@@ -944,6 +947,10 @@ end
 -- the spell's end. `veils`: the instances that hide us now; `unveiled`: those that did, still run,
 -- and were not told. Told once nothing hides us any more: the others take Invisibility off whole.
 identity.veils, identity.unveiled = {}, {}
+-- Finding 1787: harm without a duration (a proximity mine) is over in a frame, which the diff meets once in thirty times.
+-- The engine claims it as a script's loss (hp.script, ft.script); told here as well it would hurt twice.
+identity.CLAIMED_AT_ONCE = { firedamage = true, frostdamage = true, shockdamage = true, poison = true, damagehealth = true,
+    damagefatigue = true }
 local function snapActive()
     claimInstances(Actor.activeSpells(self)) -- OT3-820
     local set = {}
@@ -968,7 +975,7 @@ local function snapActive()
                     -- the instance waits for the next tick rather than go out unrolled.
                     local idx, mags, rolled = {}, {}, true
                     for _, e in ipairs(sp.effects or {}) do
-                        if e.index ~= nil then
+                        if e.index ~= nil and not (e.duration == 0 and identity.CLAIMED_AT_ONCE[e.id]) then
                             local m = e.magnitudeThisFrame
                             if m == 0 and (e.minMagnitude or 0) > 0 then rolled = false end
                             idx[#idx + 1] = e.index

@@ -553,6 +553,10 @@ namespace MWMP
      *  held from undoing it while the claim is in flight. */
     void recordSelfScriptLossShown(int index, float shown);
     float takeSelfScriptLossShown(int index);
+    /** The two together, for a bar that would go from `current` to `after`: claims the loss and says what the
+     *  bar here shows meanwhile. Health that lasts is shown at once; a lethal loss and fatigue wait for the
+     *  simulator. Scripts (statsextensions.cpp) and harm without a duration (finding 1787, spelleffects.cpp). */
+    float claimOwnLoss(int index, float current, float after);
 
     /** OT3-517, CLIENT ONLY: the local player's projectile launches (arrow, bolt, thrown weapon,
      *  spell bolt) since the last take, for the other players' screens. projectilemanager.cpp

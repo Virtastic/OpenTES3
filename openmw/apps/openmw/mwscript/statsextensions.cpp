@@ -150,10 +150,6 @@ namespace
             return false;
         if (ptr != MWMechanics::getPlayer())
             return false;
-        // Health stops at zero; fatigue may go below it (a knockdown), but the claim is a loss
-        // off the avatar's bar, which the server clamps at 0 too.
-        const float loss = index == 0 ? current - std::max(after, 0.f) : current - after;
-        MWMP::recordSelfScriptLoss(index, loss);
         // OT3-1031: A NON-LETHAL HEALTH LOSS IS ALSO SHOWN HERE, at once, as vanilla applies it.
         // Withheld only, the script's next GetHealth read the bar from before it until the peer's
         // report came back (a claim's round trip, 4 Hz). werehungerScript takes 23% of
@@ -162,13 +158,13 @@ namespace
         // vanilla leaves it 7%. The claim still goes to the avatar (the body that fights), and
         // identity.lua holds the peer's reports from undoing the shown part while it is in flight
         // (heldBar). A lethal loss stays withheld: the avatar kills, never this engine.
-        if (index == 0 && after > 0.f)
+        const float shown = MWMP::claimOwnLoss(index, current, after);
+        if (shown != current)
         {
             MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
-            MWMechanics::DynamicStat<float> stat = stats.getDynamic(0);
-            stat.setCurrent(after);
-            stats.setDynamic(0, stat);
-            MWMP::recordSelfScriptLossShown(index, loss);
+            MWMechanics::DynamicStat<float> stat = stats.getDynamic(index);
+            stat.setCurrent(shown);
+            stats.setDynamic(index, stat);
         }
         return true;
     }

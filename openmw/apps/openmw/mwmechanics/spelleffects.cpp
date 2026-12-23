@@ -4,6 +4,7 @@
 
 // Unconditional: the native sim peer needs MWMP::isAvatarUnharmed (OT3-294); the other MWMP
 // uses below stay inside their __EMSCRIPTEN__ blocks.
+#include "../mwmp/ownbar.hpp"
 #include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/steadyroll.hpp"
@@ -116,12 +117,56 @@ namespace
         return headless;
     }
 
+    // Findings 1786, 1787 (mwmp/ownbar.hpp): our own player, on a page, while the simulator rules the body.
+    bool simulatorsBars(const MWWorld::Ptr& target)
+    {
+        return MWMP::isClient() && MWMP::peerRulesBody() && target == MWMechanics::getPlayer();
+    }
+
+    MWMP::OwnBar ownBar(const MWWorld::Ptr& target,
+        const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams, const ESM::ActiveEffect& effect)
+    {
+        return MWMP::ownBar(
+            simulatorsBars(target), spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua), effect.mDuration);
+    }
+
     void adjustDynamicStat(const MWWorld::Ptr& target, int index, float magnitude, bool allowDecreaseBelowZero = false,
         bool allowIncreaseAboveModified = false)
     {
         auto& creatureStats = target.getClass().getCreatureStats(target);
         auto stat = creatureStats.getDynamic(index);
-        stat.setCurrent(stat.getCurrent() + magnitude, allowDecreaseBelowZero, allowIncreaseAboveModified);
+        float after = stat.getCurrent() + magnitude;
+        if (simulatorsBars(target))
+            after = MWMP::ownBarLeft(index, stat.getCurrent(), after);
+        stat.setCurrent(after, allowDecreaseBelowZero, allowIncreaseAboveModified);
+        creatureStats.setDynamic(index, stat);
+    }
+
+    // A blast that a script on both engines set off (Bloodmoon's rings, ExplodeSpell) meets the player's body on the
+    // simulator as well.
+    bool blastOfBoth(const MWWorld::Ptr& caster, const ESM::ActiveEffect& effect)
+    {
+        if (caster.isEmpty() || !(effect.mFlags & ESM::ActiveEffect::Flag_Ignore_Reflect)) // CastSpell::mScriptedSpell
+            return false;
+        const ESM::RefId& script = caster.getClass().getScript(caster);
+        if (script.empty())
+            return false;
+        const MWMP::ScriptClass runs = MWMP::scriptClassOf(script.getRefIdString());
+        return runs == MWMP::ScriptClass::Both || runs == MWMP::ScriptClass::World;
+    }
+
+    // Finding 1787: harm that is over in this frame, claimed as a script's loss is (statsextensions.cpp).
+    void claimHarm(const MWWorld::Ptr& target, int index, float magnitude)
+    {
+        auto& creatureStats = target.getClass().getCreatureStats(target);
+        auto stat = creatureStats.getDynamic(index);
+        const float current = stat.getCurrent();
+        if (current <= 0.f)
+            return;
+        const float shown = MWMP::claimOwnLoss(index, current, std::max(0.f, current - magnitude));
+        if (shown == current)
+            return;
+        stat.setCurrent(shown);
         creatureStats.setDynamic(index, stat);
     }
 
@@ -131,7 +176,8 @@ namespace
         auto stat = creatureStats.getDynamic(index);
         float current = stat.getCurrent();
         stat.setBase(std::max(0.f, stat.getBase() + magnitude));
-        stat.setCurrent(current + magnitude);
+        const float after = current + magnitude;
+        stat.setCurrent(simulatorsBars(target) ? MWMP::ownBarLeft(index, current, after) : after);
         creatureStats.setDynamic(index, stat);
     }
 
@@ -843,8 +889,15 @@ namespace MWMechanics
                         modDynamicStat(target, targetStat, -effect.mMagnitude);
                     else
                     {
-                        adjustDynamicStat(target, targetStat, -effect.mMagnitude,
-                            targetStat == Stats::Fatigue && Settings::game().mUncappedDamageFatigue);
+                        MWMP::OwnBar own = ownBar(target, spellParams, effect);
+                        if (own == MWMP::OwnBar::Claim && blastOfBoth(caster, effect))
+                            own = MWMP::OwnBar::Reported;
+                        // Magicka: what goes here is claimed as a spend already (identity.lua).
+                        if (own == MWMP::OwnBar::Claim && targetStat != Stats::Magicka)
+                            claimHarm(target, targetStat, effect.mMagnitude);
+                        else if (own != MWMP::OwnBar::Reported)
+                            adjustDynamicStat(target, targetStat, -effect.mMagnitude,
+                                targetStat == Stats::Fatigue && Settings::game().mUncappedDamageFatigue);
                         if (targetStat == Stats::Health)
                             receivedMagicDamage = affectedHealth = true;
                     }
@@ -1033,7 +1086,8 @@ namespace MWMechanics
                     return ESM::ActiveEffect::Flag_Remove;
                 else
                 {
-                    adjustDynamicStat(target, Stats::Health, -effect.mMagnitude);
+                    if (ownBar(target, spellParams, effect) != MWMP::OwnBar::Reported) // finding 1786
+                        adjustDynamicStat(target, Stats::Health, -effect.mMagnitude);
                     if (!caster.isEmpty())
                     {
                         adjustDynamicStat(caster, Stats::Health, effect.mMagnitude);
@@ -1047,7 +1101,8 @@ namespace MWMechanics
                     return ESM::ActiveEffect::Flag_Remove;
                 else
                 {
-                    adjustDynamicStat(target, Stats::Magicka, -effect.mMagnitude);
+                    if (ownBar(target, spellParams, effect) != MWMP::OwnBar::Reported) // finding 1786
+                        adjustDynamicStat(target, Stats::Magicka, -effect.mMagnitude);
                     if (!caster.isEmpty())
                         adjustDynamicStat(caster, Stats::Magicka, effect.mMagnitude);
                 }
@@ -1058,7 +1113,8 @@ namespace MWMechanics
                     return ESM::ActiveEffect::Flag_Remove;
                 else
                 {
-                    adjustDynamicStat(target, Stats::Fatigue, -effect.mMagnitude);
+                    if (ownBar(target, spellParams, effect) != MWMP::OwnBar::Reported) // finding 1786
+                        adjustDynamicStat(target, Stats::Fatigue, -effect.mMagnitude);
                     if (!caster.isEmpty())
                         adjustDynamicStat(caster, Stats::Fatigue, effect.mMagnitude);
                 }

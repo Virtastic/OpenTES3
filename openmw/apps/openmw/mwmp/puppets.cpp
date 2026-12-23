@@ -7,6 +7,7 @@
 #include "playersides.hpp"
 #include "itemscript.hpp"
 #include "openeddoors.hpp" // finding 524
+#include "ownbar.hpp" // findings 1786, 1787
 #include "pagefight.hpp" // finding 1433
 #include "personaldisposition.hpp"
 #include "roomexit.hpp"
@@ -1671,6 +1672,18 @@ namespace MWMP
             return 0.f;
         const float shown = sSelfScriptLossShown[index];
         sSelfScriptLossShown[index] = 0.f;
+        return shown;
+    }
+
+    float claimOwnLoss(int index, float current, float after)
+    {
+        // Health stops at zero; fatigue may go below it (a knockdown), but the claim is a loss
+        // off the avatar's bar, which the server clamps at 0 too.
+        const float loss = index == 0 ? current - std::max(after, 0.f) : current - after;
+        recordSelfScriptLoss(index, loss);
+        const float shown = ownLossShown(index, current, after);
+        if (shown != current)
+            recordSelfScriptLossShown(index, loss);
         return shown;
     }
 
