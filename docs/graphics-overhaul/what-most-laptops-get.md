@@ -1,6 +1,6 @@
 # What most laptops get: high with the limits for built-in graphics (pass 359)
 
-OT3-1065, notes only, 2026-12-23, read on `89d202649` and `470b760da`. The order was "the medium tier as one picture"; medium turned out to be rare, so this is about the settings most laptops really run. **No picture of them exists yet**; the first are booked for this evening (s2005, step `midnote`).
+OT3-1065, notes only, 2026-12-23, read on `89d202649` and `470b760da`. The order was "the medium tier as one picture"; medium turned out to be rare, so this is about the settings most laptops really run. The first pictures of them are from this evening (s2005, step `midnote`, `65b8c54f`): section 6 of `claims-sheet.md`.
 
 *Run* = the page's own code run on this desk. *Counted* = from the retail files. *Computed* = from the engine's formulas. *Estimate* = a guess from similar work. *Read* = in the code.
 
@@ -131,6 +131,6 @@ The limit in [`perf-budget.md`](perf-budget.md) is defined on the test card (Arc
 
 ## 7. Not done
 
-- No picture and no time of these settings. The first pictures come with `midnote`; it has no pair with haze and moonlight switched off for this set, so it shows that both are there, not how much they do.
+- No time of these settings on a real built-in chip. The pictures of `midnote` were made with them on the Arc card, under load; there is no pair without the haze for this set.
 - `medium` was not gone through place by place; hardly anybody has it.
 - The step of the view control was worked out from its rules and the counts, not played.

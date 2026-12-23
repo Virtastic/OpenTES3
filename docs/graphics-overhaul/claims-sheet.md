@@ -119,3 +119,13 @@ The step `rainlite` is marked FAIL by its own checks only: the camera stood 15 u
 It works as built. A grassy hill looks a little like frost, because grass and earth mirror like paving. For January: a rougher wet value for the class `terrain`. WebGPU uses the same shader source, so it should look the same (read; no picture of rain on high there yet).
 
 **Four refused draws at the start on high** (`Mismatch between texture format and sampler type`): finding 1682, the first frames of ambient occlusion and contact shadows. Mended in `8eea80528` (OT3-3276), which `65b8c54f` does not have; not yet run in the game. While each weather was judged, no draw was refused.
+
+**Laptop settings and medium** (step `midnote`, s2005, `65b8c54f`, WebGPU on the Arc card, 18:32 UTC):
+
+| what | seen | advice |
+|---|---|---|
+| laptop settings: Balmora at noon, 16:00 and 1:00, the hill over Seyda Neen, a tomb | in order, nothing missing | - |
+| moonlight that casts shadows | clear on both: a house throws its shadow over the street, a person has one on medium. The shade is very dark (8 of 255 on medium, 21 without the shadow) | yes |
+| haze, medium (hill at 8:00, with and without) | faint: the trees get a little paler and softer; one sees it side by side, hardly alone | yes, but do not promise much |
+| haze, laptop settings | the far hills of Balmora fade into it; no pair without it | as medium |
+| shadow reach 3,072 instead of 4,096 (OT3-3353), laptop settings, three views | near edges about 30% steeper (16 against 12 levels over 3 pixels at one wall), just visible enlarged. Further off the shade of a house on the street is weaker (112 against 99 of 255). No line where shadows end, none plainly missing | yes, a small gain |
