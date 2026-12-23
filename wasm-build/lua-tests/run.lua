@@ -9162,6 +9162,36 @@ do
     print = was
     return lines
   end
+  -- Finding 2060: a line or a page that stands still for more than a second stood a sneaking player's body up on the sim
+  -- peer, in front of the guard they were hiding from, while their own screen still showed them crouched.
+  local function silent(flags, move)
+    me.position = v3(0, 0, 0); me.controls = {}
+    local av = dofile('./openmw/files/data/scripts/mp/avatar.lua')
+    now = 90
+    for seq = 1, 2 do -- an input's time runs under the controls of the one before it
+      av.eventHandlers.mpAvatarInput({ id = 1, seq = seq, move = move, side = 0, yaw = 0, pitch = 0, flags = flags, simMs = 50 })
+      av.engineHandlers.onUpdate(0.05)
+    end
+    local before = me.controls.sneak
+    now = 92.5
+    av.engineHandlers.onUpdate(0.05)
+    local during, moving = me.controls.sneak, me.controls.movement
+    now = 93
+    for seq = 3, 4 do
+      av.eventHandlers.mpAvatarInput({ id = 1, seq = seq, move = 0, side = 0, yaw = 0, pitch = 0, flags = 0, simMs = 50 })
+      av.engineHandlers.onUpdate(0.05)
+    end
+    return before, during, moving, me.controls.sneak
+  end
+  do
+    local before, during, moving, after = silent(2, 1)
+    check('control: the body sneaks as its owner does', before == true, tostring(before))
+    check('finding 2060: two seconds without a word leave a sneaking body crouched', during == true, tostring(during))
+    check('finding 2060: it stops walking all the same', moving == 0, tostring(moving))
+    check('finding 2060: and stands up when its owner does', after == false, tostring(after))
+    local _, upright = silent(1, 1)
+    check('finding 2060: who ran does not crouch for it', upright == false, tostring(upright))
+  end
   local walks, stands = motionLines(false), motionLines(true)
   check('control: a body that walks by its owner\'s inputs says how, once a second', walks >= 4 and walks <= 6, walks)
   check('a body placed on its owner\'s poses says nothing', stands == 0, stands)

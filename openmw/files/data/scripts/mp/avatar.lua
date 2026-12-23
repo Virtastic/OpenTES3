@@ -428,17 +428,18 @@ end
 
 local bit, shortestArc = shared.bit, shared.shortestArc
 
-local function stop()
+local function stop(crouched)
     self.controls.movement = 0
     self.controls.sideMovement = 0
     self.controls.yawChange = 0
     self.controls.pitchChange = 0
     self.controls.jump = false
     self.controls.use = 0
-    -- Drop the modifiers too, or a coasting avatar keeps its sneak posture (and stealth)
-    -- after the owner's input stops, and a stale jump edge swallows the first jump on resume.
+    -- Drop the modifiers too: a stale jump edge swallows the first jump on resume.
     self.controls.run = false
-    self.controls.sneak = false
+    -- Finding 2060: BUT WHO CROUCHED STAYS CROUCHED. A line or a page that stood still for a second stood the
+    -- body up in front of the guard its owner was hiding from: with no Sneak in the sum everybody notices.
+    self.controls.sneak = crouched == true
     prevJump = false
 end
 
@@ -625,7 +626,7 @@ return guard.script({
                 -- a moment longer harms nothing; keep it for a bounded while.
                 local keepUse = input and strike.pressed(input) and not strike.spent and now - inputAt <= USE_HOLD_S
                 segs, spendPrev, doneInPrev, owed, jumpDue = {}, 0, false, 0, nil
-                stop()
+                stop(input ~= nil and bit(input.flags, 1))
                 if keepUse and not dn.protectedNow() then self.controls.use = strike.use(true) end
                 return
             end
