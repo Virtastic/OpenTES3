@@ -183,6 +183,7 @@ The game chooses the quality. Low is for 6 GB of memory or less, and for small l
   <!-- UNIT: 906, 1374, OT3-2680, OT3-2681, OT3-2684 -->
 - **Your own figure** stands in the inventory window again, complete and in its own race. <!-- PARTLY s1911; 669, OT3-2056, OT3-3074; s1011: figure right, red for something else, mended -->
 - **The world map** remembers where you were. <!-- PARTLY s2003; 558, 723, OT3-2081, OT3-2084 -->
+- **On Solstheim** snow clouds are grey, no longer bright pink. <!-- seen on 65b8c54f, high; OT3-2652 -->
 - **Bad weather on the older graphics system** no longer hides the whole land. <!-- seen on 65b8c54f; 1678 -->
 
 ## Controls
