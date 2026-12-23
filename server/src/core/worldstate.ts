@@ -3171,7 +3171,8 @@ export class WorldState {
     // Finding 567: a copy at rest that fell to somebody else is theirs to search; for `p` it rises in a moment.
     const v = p.system === true || !this.variants.hasAny(cellKey) ? undefined : this.variants.get(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
     const theirs = v?.state !== 'dead' || !v.owners || v.owners.has(p.charId);
-    if (theirs && this.refPresentFor(p, cellKey, refKey)) return false;
+    // Finding 1991: moved here in their own world, it is here, whichever cell the simulator was last sent its tag with (judgeCell: next door).
+    if (theirs && (this.refPresentFor(p, cellKey, refKey) || this.refHome(p, cellKey, refKey) !== undefined)) return false;
     metrics.phaseRefused.inc({ event: name });
     log('warn', 'phase.refused', { from: p.name, name, cellKey, refKey, reason: theirs ? PHASE_REFUSED : 'not_their_kill' });
     return true;
