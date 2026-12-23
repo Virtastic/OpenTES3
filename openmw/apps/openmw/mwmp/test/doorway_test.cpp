@@ -1,9 +1,11 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// Host simulation of findings 1232 and 1233, run by server/test/doorway1232.test.ts: the engine's own avoidance and
+// Host simulation of findings 1232, 1233 and 1755, run by server/test/doorway1232.test.ts: the engine's own avoidance and
 // ObstacleCheck (crowd_stub.hpp) and the rule the physics asks (mwmp/bodypass.hpp). A doorway one body wide, people
 // standing in it, an NPC that has to get through and a player who wants out.
 #include "crowd_stub.hpp"
+
+#include <string>
 
 #include "mwmp/bodypass.hpp"
 
@@ -132,6 +134,66 @@ static float walk(bool rule, int people, bool companions, unsigned seed, MWMecha
     return 0;
 }
 
+// Finding 1755: seconds until a guard stands within an arrest's reach (AiPursue: 100 units) of a wanted player with
+// `friends` pressed round them in the open (0: not in two minutes).
+static float arrest(bool rule, int friends, unsigned seed)
+{
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<float> u(0, 1);
+    auto& env = MWBase::Environment::get();
+    env.mWorld.mRays.mBoxes = { { -4000, 4000, -4000, 4000, -40, 0, "" } };
+    sAvatars.clear(), sCompanions.clear(), sHeldUp.clear();
+    Room room;
+    room.rule = rule;
+    room.door = 8000; // no wall
+    Body& guard = room.add((u(rng) - 0.5f) * 200, -500 - 100 * u(rng), {});
+    guard.ref.mMaxSpeed = guard.ref.mSpeed = 150 + 100 * u(rng);
+    auto package = std::make_unique<MWMechanics::AiPackage>();
+    package->mType = MWMechanics::AiPackageTypeId::Pursue;
+    const osg::Vec3f to = package->mTo = { 0, 0, 0 };
+    guard.stats.mAi.mPackages.push_back(std::move(package));
+    for (int i = -1; i < friends; ++i) // -1: the wanted player; then 6 in the first ring, 12 in the next, 18
+    {
+        const int ring = i < 0 ? 0 : i < 6 ? 1 : i < 18 ? 2 : 3;
+        const int of = ring == 3 ? friends - 18 : 6 * ring, nth = ring == 1 ? i : ring == 2 ? i - 6 : i - 18;
+        const float turn = ring ? static_cast<float>(2 * osg::PI) * (nth + 0.3f * u(rng)) / of : 0, away = 2 * R * ring;
+        Body& b = room.add(std::cos(turn) * away, std::sin(turn) * away, { true, false, false });
+        sAvatars.push_back(&b.ref.mRef);
+    }
+    MWMechanics::ObstacleCheck check;
+    const MWWorld::Ptr actor = room.actors.mActors.front().mPtr;
+    float held = 0, replan = 0;
+    for (float t = 0; t < 120;)
+    {
+        const float dt = env.mFrame = 1.f / 15 - u(rng) * 0.04f;
+        t += dt;
+        const osg::Vec3f at = guard.at().asVec3();
+        if ((to - at).length() <= 100)
+            return t;
+        for (auto& b : room.all)
+            b->move = {};
+        replan -= dt;
+        guard.at().rot[2] = std::atan2(to.x() - at.x(), to.y() - at.y());
+        if (replan <= 0)
+        {
+            guard.move.mPosition[1] = 1;
+            check.update(actor, to, dt, 15, {});
+            held = rule && check.isHeldUp() ? 1.f : held - dt;
+            if (check.takeSteppedAside())
+                guard.move = {}, replan = 0.25f;
+            else if (check.isEvading())
+                check.takeEvasiveAction(actor, guard.move);
+        }
+        room.side[0].mHeldUp = held > 0;
+        sHeldUp.clear();
+        if (held > 0)
+            sHeldUp.push_back(&guard.ref.mRef);
+        room.actors.predictAndAvoidCollisions(dt);
+        room.move(0, dt);
+    }
+    return 0;
+}
+
 // A player walks at a stranger's companion who stands in the doorway, turning a little left and right.
 static bool getsOut(bool rule, unsigned seed)
 {
@@ -182,6 +244,23 @@ int main()
         std::printf("%s: the NPC gets through before %d, now %d of 300\n", name, through[0], through[1]);
         std::fprintf(stderr, "%s: longest %.0f s\n", name, longest);
     }
+    std::string arrests;
+    for (const int friends : { 0, 3, 6, 18, 30 })
+    {
+        int reached[2]{};
+        float longest = 0;
+        for (unsigned seed = 0; seed < 300; ++seed)
+            for (const bool rule : { false, true })
+            {
+                const float t = arrest(rule, friends, seed);
+                reached[rule] += t > 0;
+                if (rule)
+                    longest = std::max(longest, t);
+            }
+        arrests += std::to_string(friends) + " friends round a wanted player: the guard reaches them before "
+            + std::to_string(reached[0]) + ", now " + std::to_string(reached[1]) + " of 300\n";
+        std::fprintf(stderr, "%d friends: longest %.0f s\n", friends, longest);
+    }
     int fights = 0, out[2]{}, differ = 0;
     for (unsigned seed = 0; seed < 300; ++seed)
     {
@@ -196,4 +275,5 @@ int main()
     std::printf("an enemy in a fight walks through a player in the doorway: %d of 300\n", fights);
     std::printf("a player gets past a stranger's companion in the doorway before %d, now %d of 300\n", out[0], out[1]);
     std::printf("a gate with room beside the player: walks that differ: %d of 300\n", differ);
+    std::printf("%s", arrests.c_str());
 }

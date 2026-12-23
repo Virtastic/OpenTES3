@@ -12,6 +12,7 @@
 //     it, and nobody else can send it away.
 //   * Finding 1232: an NPC goes round people as long as there is room. One that has tried and got nowhere
 //     (held up, ObstacleCheck::isHeldUp) walks past them: an escort that never arrives ends a quest.
+//     Finding 1755: so does a guard on the way to an arrest, whom the friends of the wanted player kept off for good.
 //   * Finding 1146: a player and whoever serves ANOTHER player (a summon, a pack animal, a hireling in the middle of
 //     a fight) walk past each other. It keeps behind its master, so in a tunnel it stood between the master and
 //     everybody after them. A creature of your own stands in your way, as in the original.

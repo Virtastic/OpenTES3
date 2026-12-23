@@ -54,6 +54,13 @@ test('findings 1232, 1233: people in a doorway keep nobody in or out, an enemy a
     "a player gets past a stranger's companion in the doorway before 0, now 300 of 300",
   ]);
   assert.ok(Number(/differ: (\d+)/.exec(lines[5]!)![1]) < 30, `with room to go round, people are gone round: ${lines[5]}`);
+  // Finding 1755: an arrest needs the guard within 100 units. `before` = the rule left him out.
+  const arrests = lines.slice(6).map((l) => /^(\d+) friends .* before (\d+), now (\d+) of 300$/.exec(l)!.slice(1).map(Number));
+  assert.deepEqual(arrests.map((a) => a[0]), [0, 3, 6, 18, 30]);
+  for (const [n, before, now] of arrests) {
+    assert.equal(now, 300, `${n} friends round a wanted player: the guard came in ${now} of 300`);
+    if (n! >= 18) assert.equal(before, 0, `${n} friends: the fault this is about`);
+  }
 });
 
 test('findings 1232, 1233: the engine asks the rule for movement only, and both engines know who walks with a player', src, () => {
@@ -63,7 +70,7 @@ test('findings 1232, 1233: the engine asks the rule for movement only, and both 
   const physics = read('mwphysics/physicssystem.cpp');
   srcMatch(physics, /if \(MWMP::isSimPeer\(\)\)\s*\{\s*actor\.setCompanionBody\(MWMechanics::walksWithPlayer\(ptr\)\);\s*actor\.setHeldUp\(MWMP::isHeldUp\(ref\)\);\s*\}\s*else if \(MWMP::isClient\(\)\)\s*actor\.setCompanionBody\(MWMP::isPuppetCompanion\(ref\)\);/);
   srcMatch(physics, /updateSide\(ptr, \*physicActor\);/);
-  srcMatch(read('mwmechanics/aipackage.cpp'), /MWMP::isSimPeer\(\) && mObstacleCheck\.isHeldUp\(\) && getTypeId\(\) != AiPackageTypeId::Combat\s*&& getTypeId\(\) != AiPackageTypeId::Pursue\)\s*MWMP::noteHeldUp\(/);
+  srcMatch(read('mwmechanics/aipackage.cpp'), /MWMP::isSimPeer\(\) && mObstacleCheck\.isHeldUp\(\) && getTypeId\(\) != AiPackageTypeId::Combat\)\s*MWMP::noteHeldUp\(/);
   srcMatch(read('mwmp/luabindings.cpp'), /addInt\(running\.mWithPlayer \? 1 : 0\);/); // or the change is never sent (finding 610)
 });
 
