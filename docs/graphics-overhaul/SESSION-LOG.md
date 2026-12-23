@@ -3508,5 +3508,7 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `first-ten-seconds.md` (new). Computed with the real `viewdistctl.lua`: high may never shorten its view (OT3-3177); the land draws in again after each shop. Read: trips have no loading screen (OT3-3175). Counted: fires already burn when a place is loaded. Two older notes corrected (people fade in; going out into the sun is hidden).
 - `shimmer-far-away.md` (new). Modelled outside the game: flicker of distant leaves and ropes on low and mid, OT3-3219.
 - `claims-sheet.md` (new), from the pictures of 22 and 23 December. New, measured: candle flames are pinkish white on mid and high (OT3-2898 came later and probably mends it, computed).
-- Next: the pictures of the noon build (from 13:45) into section 1 of `first-hour-look.md` and the column "seen" of `release-look.md`; then the `COST` lines into section 4.
+- `faces-in-a-talk.md` (new). Measured on pictures of `fa9f1157`: Arrille's and Ranis Athrys' faces, original to high; Dark Elves stay grey. Computed: night, noon and overcast with the new shades. Read: no relief on skin and hair.
+- My drawing program for these faces read a room file wrongly and took 40 GB; very probably that ended the session at 09:31. Cause: the room's first line had 6 numbers where the program reads 10, so a count was garbage. It checks its counts now and runs only through `room.sh`.
+- Next: the first pictures of the release build (about 18:00 UTC) into section 1 of `first-hour-look.md`, the column "seen" of `release-look.md` and `claims-sheet.md`; then the `COST` lines into section 4.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
