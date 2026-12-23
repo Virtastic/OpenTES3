@@ -54,7 +54,7 @@ async function hall(t: TestContext) {
   };
   await shows(a);
   b.c.sendEvent('UiBusy', { busy: true, kind: 'loading' }); await settle();
-  return { w, a, b, at, fact, shows, says, falls, takes };
+  return { w, a, b, at, fact, toggles, shows, says, falls, takes };
 }
 
 for (const [what, strikes] of [['strikes her', true], ['only watches', false]] as const) {
@@ -117,6 +117,18 @@ test('2205: who stands at 70 without her from an older build has her at the next
   await settle(2_500);
   await falls(back); await says(back, 100);
   assert.deepEqual([at(back), fact(back), await takes(back)], [100, 'dead', 'ok']);
+});
+
+test('2205: the friend\'s page says "hidden" once more just after 70 (it drew her as they came in, below 70): she stays, and their page shows her again', async (t) => {
+  const { w, a, b, at, fact, toggles, says, falls, takes } = await hall(t);
+  await w.walk(b, CELL); await settle(2_500);
+  await says(a, 70); await until(() => at(b) === 70, 'beside the leader'); await settle(300);
+  const seen = b.c.inbox.events.length;
+  await toggles(b, false);
+  assert.notEqual(fact(b), 'disabled');
+  assert.equal(b.c.inbox.events.slice(seen).filter((e) => e.name === 'ObjectEnabled').map((e) => (e.value as Body)['enabled']).at(-1), true);
+  await falls(a, b); await says(a, 100); await until(() => at(b) === 100, 'the end');
+  assert.deepEqual([fact(b), await takes(b)], ['dead', 'ok']);
 });
 
 const D = process.env.OMW_MWDATA ?? join(import.meta.dirname, '..', '..', 'play', 'mwdata'), FILES = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(D, f));

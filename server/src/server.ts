@@ -4021,10 +4021,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     if (worldScriptIds?.from !== t) worldScriptIds = { from: t, set: new Set(t.world) };
     return worldScriptIds.set.has(id.toLowerCase());
   };
+  // Finding 2205, from its reading: their page can say "hidden" once more just after 70 (it drew her as they came in, below 70).
+  const stillThere = (ev: { cellKey: string; refKey: string; script?: string }, charId: string): boolean => {
+    if (ev.script?.toLowerCase() !== 'sotha_alma') return false;
+    const doc = playerStore.getCached(charId);
+    return gatedEnableRefs(contentTable.effectTables, (id) => contentTable.phaseRefsOf(id), () => true, 'tr_sothasil', lowerJournal(doc?.journal))
+      .some((r) => r.staleOff === true && r.cellKey === ev.cellKey && r.refKey === ev.refKey);
+  };
   const phaseCapture = new PhaseCapture({
     peerUnattributed: (ev) => (config.sharing.peerUnattributedPhase === 'drop' && !isWorldScript(ev.script) ? 'drop' : 'hold'),
     check: (ev, charId) => effectCheck.check(ev, charId),
-    opened: (ev, charId) => ev.script !== undefined && contentTable.openedWay(ev.cellKey, playerStore.getCached(charId)?.facts?.[ev.cellKey], ev.script).has(ev.refKey), // finding 886
+    opened: (ev, charId) => ev.script !== undefined && (stillThere(ev, charId) || contentTable.openedWay(ev.cellKey, playerStore.getCached(charId)?.facts?.[ev.cellKey], ev.script).has(ev.refKey)), // finding 886
     // Enforce: the client already shows what it claimed; the fact-delta path takes it from that
     // claim back to the view it really has (base + its facts).
     refused: (ev, charId, claimed) => void world.pushFactDelta(charId, ev.cellKey, ev.refKey, claimed,
