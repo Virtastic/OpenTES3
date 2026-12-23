@@ -4479,10 +4479,10 @@ export class WorldState {
   // The four non-holder claims below accept a content ref OR the net id of a runtime actor
   // the holder named: a quest NPC placed by a script is a net actor, and it can be talked
   // to, recruited, taunted and sent walking like any other.
-  /** Finding 745: where the escorts' copies in this batch stand (escort.ts, WHERE IT STANDS). */
+  /** Finding 745: where the escorts' copies in this batch stand (escort.ts, WHERE IT STANDS); finding 1491: and the walkers'. */
   private noteEscortPoses(cellKey: string, tagKeys: readonly string[], payload: Buffer): void {
     for (const v of this.variants.inCell(cellKey)) {
-      if (v.follow === undefined || v.state !== 'live' || !tagKeys.includes(v.phase)) continue;
+      if ((v.follow === undefined && v.walks !== true) || v.state !== 'live' || !tagKeys.includes(v.phase)) continue;
       const m = /^c:(\d+):(\d+)$/.exec(v.refKey)!;
       for (let i = 0, off = 5, n = payload.readUInt8(4); i < n; i++, off += 28) {
         if (payload.readUInt32LE(off) !== Number(m[1]) || payload.readInt32LE(off + 4) !== Number(m[2])) continue;

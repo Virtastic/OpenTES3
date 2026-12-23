@@ -3768,6 +3768,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // claim back to the view it really has (base + its facts).
     refused: (ev, charId, claimed) => void world.pushFactDelta(charId, ev.cellKey, ev.refKey, claimed,
       playerStore.getCached(charId)?.facts?.[ev.cellKey]?.[ev.refKey]),
+    copyAt: (ev, id) => forks.seenAt(id, ev.refKey), // finding 1491
     isPhaseRef: (cellKey, refKey) => contentTable.isPhaseRef(cellKey, refKey),
     tabled: () => contentTable.phaseRefCount > 0, // finding 651
     facts: (charId, cellKey) => playerStore.getCached(charId)?.facts?.[cellKey],

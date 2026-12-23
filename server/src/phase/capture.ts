@@ -113,6 +113,8 @@ export interface CaptureDeps {
   settle?(ev: CaptureEvent, charIds: string[], fact: Fact | undefined): void;
   /** The characters a capture by `charId` is written for (P11: the party). Default: just them. */
   sharers?(charId: string, ev?: CaptureEvent): string[];
+  /** Finding 1491: where the character's own copy of this ref (in a fight or on a walk) was last seen, in the ref's own cell. */
+  copyAt?(ev: CaptureEvent, forkId: string): { x: number; y: number; z: number; rotZ: number } | undefined;
   /** Finding 1140: a script cleared the body of this dead ref away for these characters. */
   clearBody?(charIds: string[], cellKey: string, refKey: string): void;
   /** The peer applied an enable/disable we did not take into the world: put its copy back. */
@@ -393,12 +395,17 @@ export class PhaseCapture {
       }
       case 'kill': case 'death': {
         // Finding 1490: a script's kill leaves a body, where the character's quest had the actor. Not of one who is hidden
-        // from them, nor of one in a fight or on a walk: that one's body is the copy's (findings 1140, 1142).
+        // from them, nor of a companion: that one's body is the copy's (finding 1142).
         if (cur?.t === 'dead') return cur;
-        const at = layer(cur, 'moved'), items = itemsOf(cur);
-        const lies = ev.kind === 'kill' && ev.origin === 'effect' && !layer(cur, 'disabled') && !layer(cur, 'forked') && at?.id === undefined
+        const at = layer(cur, 'moved'), items = itemsOf(cur), copy = layer(cur, 'forked');
+        const lies = ev.kind === 'kill' && ev.origin === 'effect' && !layer(cur, 'disabled') && at?.id === undefined
           && !(ev.baseOn === false && !layer(cur, 'enabled'));
-        return lies ? { t: 'dead', lies: { ...(at ? { cell: at.cell, pos: at.pos, rot: at.rot } : {}), ...(items ? { items } : {}) } } : { t: 'dead' };
+        if (!lies) return { t: 'dead' };
+        // Finding 1491: one whom the same script had sent off first (Sattir, BM_BearHunt1) lies where the walk had got to.
+        const seen = copy && this.deps.copyAt?.(ev, copy.id);
+        const place = seen ? { cell: ev.cellKey, pos: [seen.x, seen.y, seen.z] as [number, number, number], rot: [0, 0, seen.rotZ] as [number, number, number] }
+          : at ? { cell: at.cell, pos: at.pos, rot: at.rot } : {};
+        return { t: 'dead', lies: { ...place, ...(items ? { items } : {}) } };
       }
       // Finding 630: a script stands its actor up again (Bloodmoon's spriggans die three times, the
       // Rite's innocent twice). Only a `dead` fact is taken back: to the world's state of the ref, or

@@ -75,6 +75,8 @@ export interface Variant {
   pose?: { x: number; y: number; z: number; rotZ: number };
   /** Finding 745: where the holder last streamed an escort's copy in this cell: stood up there again. */
   seenAt?: { x: number; y: number; z: number; rotZ: number };
+  /** Finding 1491: a quest's walk made it, so its place is kept (`seenAt`) as an escort's is. */
+  walks?: boolean;
   /** OT3-271: an escort in progress (escort.ts): the player id it follows, and AiEscort's
    *  destination when the order was an escort. The sweep leaves escort variants to escort.ts. */
   follow?: number;
@@ -300,6 +302,7 @@ export interface ForeignOpts {
   follow?: number;
   escortTo?: { x: number; y: number; z: number; duration: number };
   kind?: 'rest' | 'escort';
+  walks?: boolean; // finding 1491
   stats?: VariantStats; // finding 745: the bars it had
 }
 
@@ -310,6 +313,7 @@ function applyForeign(v: Variant, o: ForeignOpts): void {
   if (o.follow !== undefined) v.follow = o.follow;
   if (o.escortTo) v.escortTo = o.escortTo;
   if (o.kind) v.kind = o.kind;
+  if (o.walks) v.walks = true;
 }
 
 /** Finding 864: what the last holder said about a copy, for the one that stands it up next. */

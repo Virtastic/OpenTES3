@@ -424,7 +424,7 @@ export class PhaseForks {
       }
       if (!req.walk) this.deps.beforeFight?.(p, actorId);
       const weaken = this.deps.weaken?.(actorId, running.members); // OT3-900
-      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { ...foe, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...running.members], req), ...(weaken ? { weaken } : {}) });
+      const v = this.deps.requestVariant(req.cellKey, req.refKey, running.phase, { ...foe, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...running.members], req), ...(weaken ? { weaken } : {}), ...(req.walk ? { walks: true } : {}) });
       if (!v.ok) { this.rollback(join, req.cellKey, req.refKey, running.id); return this.capped(p, req, v.reason ?? 'variant_refused'); }
       running.actors.set(req.refKey, { refKey: req.refKey, ...(actorId ? { recordId: actorId } : {}), state: 'live', ...(req.walk ? {} : { begunBy: p.charId }) });
       count(req.allyOf !== undefined ? 'ally_joined' : 'joined');
@@ -459,7 +459,7 @@ export class PhaseForks {
     if (phase === undefined) { this.rollback(uniq, req.cellKey, req.refKey, id); return this.capped(p, req, 'not_admitted'); }
     if (!req.walk) this.deps.beforeFight?.(p, actorId);
     const weaken = this.deps.weaken?.(actorId, uniq); // OT3-900
-    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { ...foe, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...uniq], req), ...(weaken ? { weaken } : {}) });
+    const v = this.deps.requestVariant(req.cellKey, req.refKey, phase, { ...foe, ...blow, ...this.poseOf(cur), ...this.seeded([p.charId, ...uniq], req), ...(weaken ? { weaken } : {}), ...(req.walk ? { walks: true } : {}) });
     if (!v.ok) {
       this.rollback(uniq, req.cellKey, req.refKey, id);
       // A cell with MAX_VARIANTS_PER_CELL forks already is as full as a capped budget.
@@ -535,6 +535,12 @@ export class PhaseForks {
     if ([...f.actors.values()].some((x) => x.state === 'live')) this.release(f, a);
     else this.finish(f, why);
     return pose ? { pose } : {};
+  }
+
+  /** Finding 1491: where the living copy of this ref in fork `id` was last seen; undefined = none, or it has not been reported yet. */
+  seenAt(id: string, refKey: string): { x: number; y: number; z: number; rotZ: number } | undefined {
+    const f = this.forks.get(id);
+    return f?.actors.get(refKey)?.state === 'live' ? this.deps.variantPose?.(f.cellKey, refKey, f.phase) : undefined;
   }
 
   /** Clears the fork fact `id` wherever it is still held among `charIds`. */
