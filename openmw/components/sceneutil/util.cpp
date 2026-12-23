@@ -10,6 +10,7 @@
 #include <osg/FrameBufferObject>
 #include <osg/Node>
 #include <osg/NodeVisitor>
+#include <osg/observer_ptr>
 #include <osgUtil/CullVisitor>
 #include <osgUtil/RenderStage>
 
@@ -217,11 +218,21 @@ namespace SceneUtil
     osg::ref_ptr<GlowUpdater> addEnchantedGlow(osg::ref_ptr<osg::Node> node, Resource::ResourceSystem* resourceSystem,
         const osg::Vec4f& glowColor, float glowDuration)
     {
+        // OT3-2750: one set for all glows, or each glowing item uploads the same 32 pictures again. Nobody writes to them
+        // after this. They go when the last glow does, so the next one takes the filter settings of its time.
+        static std::array<osg::observer_ptr<osg::Texture2D>, glowTextureNames.size()> shared;
         std::vector<osg::ref_ptr<osg::Texture2D>> textures;
-        for (const VFS::Path::Normalized& name : glowTextureNames)
+        for (std::size_t i = 0; i < glowTextureNames.size(); ++i)
         {
-            osg::ref_ptr<osg::Image> image = resourceSystem->getImageManager()->getImage(name);
-            osg::ref_ptr<osg::Texture2D> tex(new osg::Texture2D(image));
+            osg::ref_ptr<osg::Texture2D> tex;
+            if (shared[i].lock(tex))
+            {
+                textures.push_back(tex);
+                continue;
+            }
+            osg::ref_ptr<osg::Image> image = resourceSystem->getImageManager()->getImage(glowTextureNames[i]);
+            tex = new osg::Texture2D(image);
+            shared[i] = tex;
             tex->setWrap(osg::Texture::WRAP_S, osg::Texture2D::REPEAT);
             tex->setWrap(osg::Texture::WRAP_T, osg::Texture2D::REPEAT);
             resourceSystem->getSceneManager()->applyFilterSettings(tex);
