@@ -329,11 +329,17 @@ export default async function run(ctx) {
       const held = Number(await b.eval('window.__streamfsStats.cached'));
       for (let i = 0; i < 4 && await state(b, 'uiMode') !== 'MainMenu'; i++) { await b.key(ESC); await ctx.sleep(2_500); }
       await ctx.sleep(1_500);
-      await b.clickCanvas(...EXIT_BUTTON);
+      // 65b8c54f, 12-23: Escape opened the menu and nothing left the game, and no picture said why.
+      const shot = (n) => b.screenshot(`/repo/wasm-build/harness-out/s2147-exit-${n}.png`).catch(() => {});
+      ctx.log(`the menu: uiMode ${await state(b, 'uiMode').catch(() => '?')}`);
+      await shot('menu');
+      ctx.log(`Exit at ${JSON.stringify(await b.clickCanvas(...EXIT_BUTTON))}`);
       await ctx.sleep(1_500);
+      await shot('asked');
       const gone = () => b.eval("!/index\\.html/.test(location.pathname)").catch(() => false);
       for (let i = 0; i < 4 && !await gone(); i++) { await b.clickCanvas(...CONFIRM_YES).catch(() => {}); await ctx.sleep(4_000); }
       await b.waitFor("!/index\\.html/.test(location.pathname) && document.readyState === 'complete'", 30_000, 'the character screen').catch(() => {});
+      if (!await gone()) await shot('stayed');
       const h = await b.cdp('Page.getNavigationHistory'), kept = await b.eval("localStorage.getItem('s2147.kept')");
       JUDGE[1210]({ left: await gone(), history: h.entries.map((e) => e.url), held, kept: kept === null ? held : Number(kept) });
     }, { ms: 120_000 });
