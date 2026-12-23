@@ -7,15 +7,15 @@ Range: 8093645c (live since 2026-12-09) to the integration branch at 26a83a1e5. 
 The mark at the end of a line says what stands behind it; bare numbers are findings:
 - PROVEN by sNNNN: that scenario passed in a browser on a build of this range (up to 60271e3a). It must pass again on the
   release images. "in part": the scenario plays some of the line's findings, the rest has unit tests.
-- NOT PROVEN YET: unit tests only so far. "run sNNNN" names scenarios that play some of it. A line whose proof fails is
+- NOT PROVEN YET: unit tests only so far; without "run sNNNN" no scenario plays it. A line whose proof fails is
   deleted, whole line.
 - CLASSES: true only with [sharing] scriptClasses on (decided: on, if the release build passes with it). Off: delete it.
 - sNNNN* turns script classes on by itself.
-- Failed at their last run before 23 December 07:40 UTC, so their lines hang on the final run: s1886, s1935, s2017, s2033,
-  s2065, s2077, s2133, s2156, s2187, s2188, s2189, s2200, s2201, s2205, s2571. Some have had a fix or a mended scenario since.
+- Failed at their last run before 23 December 07:40 UTC: s1886, s1935, s2017, s2033,
+  s2065, s2077, s2133, s2156, s2187, s2188, s2189, s2200, s2201, s2205, s2571. Some are mended since.
 
 Left out, because they are off in this release: grass, distant hills in their true shape, lamp shadows, easing between
-movements, lighter shallows, several simulators, the memory saver, the newcomers' line in a slow world. Left out as open:
+movements, lighter shallows, wind in plants, several simulators, the memory saver, the newcomers' line in a slow world. Left out as open:
 1214 (first step off the ship), 1740 (Ctrl + W), 684 (friends who go on without the leader).
 -->
 
@@ -25,27 +25,28 @@ This is the biggest update since the playtest began. It is mostly about one thin
 finish, alone or with friends, without the online part getting in your way.
 
 **If you have the game open when the update arrives,** the page reloads itself once and you are back in. If a box says
-that you cannot join, press **F5**. Your character and what you carry are kept. <!-- NOT PROVEN YET: 584, 1497; unit tests -->
+that you cannot join, press **F5**. Your character and what you carry are kept. <!-- NOT PROVEN YET: 584, 1497 -->
 
 ## The ten things you will notice first
 
 1. **A friend's quest no longer breaks yours.** Whom they kill, send away or fail stays their story; what you do together
    counts for both. <!-- NOT PROVEN YET: 1180-1187, 1273, 1284-1290, 1851; run s1604, s1749, s1886 -->
-2. **A lost connection or a closed page** no longer costs you quest steps, rewards or loot. <!-- PROVEN in part by s1706, s1801; 312, 404, 554-557, 915, 987, 1156, 1159, 1381, 1440, 1443, 1446, 1501, 1502, 1505, 1535, 1556, 1890; run s2033; stays only if s1801 and s2033 pass; s2085 lost the last blow and the magicka before a logout on 23 December -->
+2. **A lost connection or a closed page** no longer costs you quest steps, rewards or loot. <!-- PROVEN in part by s1706, s1801; 312, 404, 554-557, 915, 987, 1156, 1159, 1381, 1440, 1443, 1446, 1501, 1502, 1505, 1535, 1556, 1890; run s2033; stays only if both pass; s2085 lost the last blow and the magicka before a logout -->
 3. **Stuck quests move again.** If an old fault left your character stuck, the game mends it at your next login wherever
-   your journal shows what is missing. <!-- NOT PROVEN YET: 942, 1260, 1464, 1494, 1550, 1551, 1553; unit tests -->
+   your journal shows what is missing. <!-- NOT PROVEN YET: 942, 1260, 1464, 1494, 1550, 1551, 1553 -->
 4. Things you lay on the ground now stay there, and your friends can pick them up: arrows, gold, things you found, and
    things dropped from a height. <!-- 1527 to 1529 PROVEN by s2193 on 60271e3a in part; 1530 fixed later, NOT PROVEN YET: run s2193 -->
 5. **Far fewer stops.** Many doors, new places, new armour, first spells and first sounds held the picture while files were
    read; most of those files now come ahead of you. Some short stops remain. <!-- NOT PROVEN YET: 826, 827, 922, 924-929, 1662-1664, 1668, 1766-1768; run s2027, s2028, s2093 -->
 6. **The game starts sooner:** the download begins as soon as you have signed in, and if you come back, the game no longer
-   loads a place first that you never see. <!-- NOT PROVEN YET: 1931 (unit tests, a small page in Chromium), 924 (run s2026, plays this half only) -->
+   loads a place first that you never see. <!-- NOT PROVEN YET: 1931 (no scenario), 924 (run s2026, this half only) -->
 7. **People walk like people.** Townsfolk, companions and other players slide past their place and back, get stuck behind a
    crate or fall out of the world far less often. <!-- PROVEN in part by s2166; 519-523, 1231, 1405-1407, 1754, 1917; run s2115, s2118 -->
-8. **Weapons do their full damage,** and the sound of a miss belongs to the right enemy. <!-- NOT PROVEN YET: 429, 1918; unit tests -->
-9. **A better picture:** new water, softer light, sharper walls and floors, and people who stretch and look around. <!-- NOT PROVEN YET: see "Looks" -->
+8. **Weapons do their full damage,** and the sound of a miss belongs to the right enemy. <!-- NOT PROVEN YET: 429, 1918 -->
+9. **A better picture:** green leaves in the shade, new water, starry nights, and people who stretch and look around.
+   <!-- see "Looks" -->
 10. **Room for more:** the world can hold 256 players instead of 30, and the server does much less work for each of them.
-    <!-- NOT PROVEN YET: OT3-535, 1020-1024, 1027, 1028, 1030-1036, 1040, 1951; wording hangs on tonight's crowd run and on the opening cap the maintainer chooses (perhaps 100 at first) -->
+    <!-- NOT PROVEN YET: OT3-535, 1020-1024, 1027, 1028, 1030-1036, 1040, 1951; wording hangs on the crowd run and the maintainer's opening cap (perhaps 100) -->
 
 ## Quests and parties
 
@@ -63,8 +64,8 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - **Companions, escorts and pack animals** stay with you through doors, hatches, trips, reloads and new party leaders, wait
   where you told them to, wear what you give them and keep what they carry. <!-- PROVEN in part by s2169; 210, 296, 524, 709, 740-747, 903, 905, 1431, 1442, 1460, 1462, 1600, 1756, 1880-1882 -->
 - **Follow** on your leader's strider, boat or guide works while they talk or fight, when their line drops, and never drops
-  you in mid-air. <!-- NOT PROVEN YET: 461, 803, 806, 1884, 1885, 2000; unit tests -->
-- **Invitations wait** for a friend who is making a character, talking or trading, and can be sent again. <!-- NOT PROVEN YET: 589, 1100, 1108, 1109; unit tests -->
+  you in mid-air. <!-- NOT PROVEN YET: 461, 803, 806, 1884, 1885, 2000 -->
+- **Invitations wait** for a friend who is making a character, talking or trading, and can be sent again. <!-- NOT PROVEN YET: 589, 1100, 1108, 1109 -->
 - **A question you did not answer is asked again,** also after you closed the page on it. <!-- PROVEN in part by s1726; 436, 884, 1850; run s1725 -->
 - **Bodies wait for you.** What a quest's enemy carried can be taken by everybody who won the fight, also the next evening.
   <!-- NOT PROVEN YET: 482, 645, 735, 780, 790, 1140, 1142, 1143, 1483, 1720-1723, 1840; run s2177 -->
@@ -82,26 +83,26 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - **Vampires and werewolves:** a change or a cure is no longer left half done, the dreams go on, the hunger comes every night,
   and a cure taken in time works. <!-- NOT PROVEN YET: 590, 594, 596, 986, 987, 989, 1261, 1781, 1783; run s1841, s1844, s1845 -->
 - **Arena duels** can be fought again after a loss. <!-- NOT PROVEN YET: 697; run s1942 -->
-- **Your stronghold** is yours also while you follow a friend who has none. <!-- NOT PROVEN YET: 812, 1285; unit tests -->
-- **Very long games** keep changing the world. <!-- NOT PROVEN YET: 1415, 1456; unit tests -->
+- **Your stronghold** is yours also while you follow a friend who has none. <!-- NOT PROVEN YET: 812, 1285 -->
+- **Very long games** keep changing the world. <!-- NOT PROVEN YET: 1415, 1456 -->
 
 ## Combat and magic
 
-- **No swings you did not make** after a spell, a menu or a respawn, and a blow no longer glues you to the floor. <!-- NOT PROVEN YET: 425, 427, 431, 433, 606; unit tests -->
+- **No swings you did not make** after a spell, a menu or a respawn, and a blow no longer glues you to the floor. <!-- NOT PROVEN YET: 425, 427, 431, 433, 606 -->
 - **You see what is coming:** enemy arrows and spells fly and glow, hits flash, shields block. <!-- PROVEN in part by s1782; 430, 536-538, 575, 1893 -->
 - **Enemies stay in the fight.** They no longer run off or stand helpless when players are in many places, and strike whoever
   is in reach. <!-- NOT PROVEN YET: 1144, 1325, 1472, 1750; run s1933 -->
-- **The first blow** at somebody who has just come into view reaches them. <!-- NOT PROVEN YET: 1466, 1467, 1499; unit tests -->
-- **Quiet arrivals:** no shouts and battle music at a door when nobody attacks. <!-- NOT PROVEN YET: 1901; unit tests -->
+- **The first blow** at somebody who has just come into view reaches them. <!-- NOT PROVEN YET: 1466, 1467, 1499 -->
+- **Quiet arrivals:** no shouts and battle music at a door when nobody attacks. <!-- NOT PROVEN YET: 1901 -->
 - **Friends are not in the way** of your blow, arrow or fireball, and area magic spares them, their companions and
-  peaceful people. <!-- NOT PROVEN YET: 961, 962, 966, 971, 972, 977; unit tests -->
+  peaceful people. <!-- NOT PROVEN YET: 961, 962, 966, 971, 972, 977 -->
 - **Your companions and summons** forgive a stray blow, and strangers can neither kill nor command them. <!-- PROVEN in part by s1334; 525, 963, 964, 968 -->
 - **Healing, blessings and potions** do what they say, for as long as they say, also from a friend and also two of a kind.
   <!-- PROVEN in part by s2157; 260, 261, 960, 1370, 1371, 1375, 1521, 1522, 1872 -->
-- **Strong potions, spells and enchantments you made** are kept, whatever others have made. <!-- NOT PROVEN YET: 609, 627, 907, 913, 916, 1120, 1690, 1691; unit tests -->
-- **Health and magicka** stay right when a Fortify, a Drain or a ring begins or ends, or when you log in. <!-- NOT PROVEN YET: 1121-1129, 1131, 1520, 1870; unit tests -->
+- **Strong potions, spells and enchantments you made** are kept, whatever others have made. <!-- NOT PROVEN YET: 609, 627, 907, 913, 916, 1120, 1690, 1691 -->
+- **Health and magicka** stay right when a Fortify, a Drain or a ring begins or ends, or when you log in. <!-- NOT PROVEN YET: 1121-1129, 1131, 1520, 1870 -->
 - **Absorb and curses** take from the right person; diseases no longer spread to everyone you punch. <!-- NOT PROVEN YET: 262-265, 434, 988, 1894, 1895; run s1608 -->
-- **Story characters** can be hit by magic like by a sword. <!-- NOT PROVEN YET: 530, 967; unit tests -->
+- **Story characters** can be hit by magic like by a sword. <!-- NOT PROVEN YET: 530, 967 -->
 - **Two swords, shields or rings of one kind:** you fight with the one in your hand, and a repair or recharge stays on it.
   <!-- NOT PROVEN YET: 1523, 1524, 1700; run s2206 -->
 - **Guards:** a paid fine is paid, two guards no longer quarrel over you, and they stop when you have left town. <!-- PROVEN in part by s1811, s1812, s1995; 560, 561, 805, 1305, 1440, 1534, 1702; run s2133 -->
@@ -120,27 +121,27 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - **Busy places fill up again,** and whoever comes back stands at their own place. <!-- NOT PROVEN YET: 529, 880, 882; run s2017, s2116 -->
 - **Doors, gates and walls** stay as you left them, for you and your friends. <!-- NOT PROVEN YET: 452, 526, 819, 886, 1185, 1414; run s2043, s2187 -->
 - **Hazards** hurt you only where you see them. <!-- PROVEN by s1951* with script classes on; 701 -->
-- **People remember you:** those you have won over still like you after a login. <!-- NOT PROVEN YET: 730, 909, 1503, 1504, 1533; unit tests -->
+- **People remember you:** those you have won over still like you after a login. <!-- NOT PROVEN YET: 730, 909, 1503, 1504, 1533 -->
 - **Chests, plants and strongholds** give what they show, and your things are safe from passers-by. <!-- PROVEN in part by s1709; 330, 417, 451, 653, 1558, 1843; run s1703, s1740 -->
 - **Trade:** the window keeps what you type, nobody loses a payment, and what you sold by mistake stays with the merchant
-  longer. <!-- NOT PROVEN YET: 392, 652, 917, 1102, 1106, 1116, 1163, 1693; unit tests -->
+  longer. <!-- NOT PROVEN YET: 392, 652, 917, 1102, 1106, 1116, 1163, 1693 -->
 - **You come back where you were,** and sold clothes stay sold. <!-- PROVEN in part by s1705, s1713; 402, 540, 801, 811, 1241, 1441 -->
 - **Making a character** survives a reload, with every answer you gave, and nobody leaves the census office into a wall.
   <!-- NOT PROVEN YET: 552, 553, 588, 1213, 1585; run s630, s2110 -->
 - **When the server starts again,** wounded, moved and angry people are as you left them. <!-- PROVEN in part by s2013; 521, 862, 863, 865, 1412 -->
 - **Chat and players list:** every line once, your chat is not shown to the next person at your computer, the list shows
-  everybody and no longer jumps under your mouse. <!-- NOT PROVEN YET: 1105, 1709, 1710, 1831, 1832; unit tests -->
+  everybody and no longer jumps under your mouse. <!-- NOT PROVEN YET: 1105, 1709, 1710, 1831, 1832 -->
 - **Unwanted attention:** whispers, letters, trade and duel requests from strangers have a limit, and names that imitate
-  staff or your friends are refused. <!-- NOT PROVEN YET: 1791-1793, 1835, 1836; unit tests -->
+  staff or your friends are refused. <!-- NOT PROVEN YET: 1791-1793, 1835, 1836 -->
 
 ## Getting in, speed and loading
 
 - **Signing in:** an invite code works however you paste it, "Back to sign-in" really signs you out, and a slow server is
-  no longer taken for a "no". <!-- NOT PROVEN YET: 1250, 1251, 1253, 1254, 1711-1715, 1717-1719, 1832; unit tests -->
+  no longer taken for a "no". <!-- NOT PROVEN YET: 1250, 1251, 1253, 1254, 1711-1715, 1717-1719, 1832 -->
 - **A full world** gives you a place in line that you keep, and lets you back in first after a lost connection. <!-- NOT PROVEN YET: 551, 658, 659, 1025, 1257, 1258; run s2120 -->
 - **The first visit no longer freezes** on the loading screen, and the loading screen is quiet. <!-- PROVEN by s1719, s1831; 400, 455, 580 -->
 - **The download** keeps what it has, does not hang at "100%", and copes with a slow line, where
-  "New Game" in single player loads faster too. <!-- NOT PROVEN YET: 660, 661, 666-668, 883, 1343, 1393, 1539, 1543; 1347, 1348 (no numbers: one run each); unit tests -->
+  "New Game" in single player loads faster too. <!-- NOT PROVEN YET: 660, 661, 666-668, 883, 1343, 1393, 1539, 1543; 1347, 1348 (one run each) -->
 - **Fewer small stops in towns,** when somebody speaks, a fight begins or a crowd comes into view. <!-- NOT PROVEN YET: 710-712, 920, 921, 1518, 1519, 1660; run s2025 -->
 - **Small and older computers:** the game picks a quality that fits, lowers it by itself, and needs less memory. <!-- NOT PROVEN YET: OT3-1820, OT3-1837, 1210, 1349, 1661, 1665, 1666; run s1999, s2148 -->
 - Firefox: if your graphics card or its driver restarts while you play, the game now comes back by itself within seconds
@@ -149,7 +150,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - **Firefox** gives you the mouse at the first click. <!-- NOT PROVEN YET: 1341; tried by hand -->
 - **Single player:** a lost graphics card, a full disk or a failed save no longer costs you your progress, and the game
   waits while its tab is hidden. <!-- NOT PROVEN YET: 1081, 1086-1090, 1093, 1677; run s2077 -->
-- **Messages you can read:** the page says what happened and what to do next. <!-- NOT PROVEN YET: 585, 587, 1080, 1084, 1085, 1713; unit tests -->
+- **Messages you can read:** the page says what happened and what to do next. <!-- NOT PROVEN YET: 585, 587, 1080, 1084, 1085, 1713 -->
 
 ## Looks
 
@@ -157,14 +158,20 @@ The game chooses low, medium or high quality for your computer. What is only for
 
 - **People and creatures are alive when they stand still:** they stretch, dancers dance, creatures growl. <!-- NOT PROVEN YET: OT3-2663; run s2571 -->
 - **Torches where it is dark,** and rain puts out only those it falls on. <!-- NOT PROVEN YET: OT3-2669; run s2170 -->
-- **New water** (medium and high): light on the bottom, foam at the shore. On every level the sea follows the wind. <!-- NOT PROVEN YET: OT3-1306, OT3-2066; pictures -->
-- **Light:** faces and corners in dim rooms are warmer, smoke no longer shines at night, and hills behind you throw their
+- **Shade is no longer black.** Trees have green leaves again, and you can see faces and clothes in the shade. <!-- NOT PROVEN YET: OT3-1542; seen in pictures -->
+- **Nights:** both moons have their size from Morrowind; on medium and high, shadows fall away from the moon and the sky is
+  full of stars. <!-- NOT PROVEN YET: OT3-1142, OT3-2068, OT3-2660; pictures, the moons not seen yet -->
+- **New water** (medium and high): the colour of its place, light on the bottom, foam in storms. On every level the sea
+  follows the wind. <!-- NOT PROVEN YET: OT3-1306, OT3-2066; pictures -->
+- **Light:** dim rooms are warmer, smoke no longer shines at night, and on medium and high hills behind you throw their
   shadow. <!-- NOT PROVEN YET: OT3-1296, OT3-1736, OT3-2059, OT3-2128; run s2004 -->
-- **Medium and high:** haze in the distance, softer shadows, and wood, plaster and stone that stay sharp up close. <!-- NOT PROVEN YET: OT3-1186, OT3-1065, OT3-2213; pictures -->
-- **Separate graphics cards:** soft shading where things touch, stone and metal that catch the light, eyes that get used to
-  the dark; on high also sun rays, smooth edges and twice the view. <!-- NOT PROVEN YET: OT3-1110, OT3-1115, OT3-1192, OT3-1199, OT3-2065, OT3-2069; run s990 -->
-- **Materials:** grass, leather, fur and plaster no longer shine like steel or look like rough stone. <!-- NOT PROVEN YET: OT3-2510; pictures -->
-- **Magic is seen:** glowing hands, summoning flashes, shields and enchanted armour, on you and on others. <!-- NOT PROVEN YET: 906, 1374, OT3-2680, OT3-2681, OT3-2684; run s2021, s2197 -->
+- **Medium and high:** distant haze, softer shadows. <!-- NOT PROVEN YET: OT3-1186, OT3-1065; pictures -->
+- **Medium and high with a separate graphics card:** soft shade in corners, stone and metal that catch the light, walls
+  that stay sharp up close, eyes that get used to the dark; on high also sun rays, smooth edges and a view half as far
+  again. <!-- NOT PROVEN YET: OT3-1110, OT3-1115, OT3-1192, OT3-1199, OT3-1768, OT3-2069, OT3-2213; run s990 -->
+- **Built-in graphics** see less far than before: up to a quarter less, small laptops up to half. That is the
+  price for smoother play. <!-- NOT PROVEN YET: OT3-1499, OT3-1837; read in the page's code -->
+- **Magic is seen:** glowing hands, summoning flashes, shields and enchanted armour, on everybody. <!-- NOT PROVEN YET: 906, 1374, OT3-2680, OT3-2681, OT3-2684; run s2021, s2197 -->
 - **Archers** aim up and down, and friends at another point of the story are clean, see-through figures. <!-- NOT PROVEN YET: OT3-2475, OT3-2705, OT3-2733; run s2187 -->
 - **Your own figure** stands in the inventory window again, complete and in its own race. <!-- PROVEN in part by s1911; 669, OT3-2056, OT3-3074; run s1011 -->
 - **The world map** shows and remembers where you were. <!-- PROVEN in part by s2003; 558, 723, OT3-2081, OT3-2084 -->
@@ -176,9 +183,9 @@ The game chooses low, medium or high quality for your computer. What is only for
   the click that brings you back is no blow. <!-- PROVEN in part by s1851; 242, 603, 604, 1739 -->
 - **Keys** no longer stick when you open the chat or switch windows, also on a Mac, and the page's keys fit German and
   Dvorak keyboards. <!-- PROVEN in part by s1851; 600, 1735, 1736, 1738 -->
-- **Keyboard and controller** work in the page's own windows. <!-- NOT PROVEN YET: 1942, 1943, 1946; unit tests -->
-- **Small and scaled screens:** menus keep their size, and long windows keep their buttons. <!-- NOT PROVEN YET: 1517, 1940, 1941; unit tests -->
+- **Keyboard and controller** work in the page's own windows. <!-- NOT PROVEN YET: 1942, 1943, 1946 -->
+- **Small and scaled screens:** menus keep their size, and long windows keep their buttons. <!-- NOT PROVEN YET: 1517, 1940, 1941 -->
 - **Copy and paste** work in the game's own fields, and the mouse's side buttons no longer leave the page. <!-- PROVEN in part by s1851; 601, 602 -->
-- **Quick clicks count** on a trackpad, "How many?" is about the stack you clicked, and the free camera works again. <!-- NOT PROVEN YET: 420, 428, 605; unit tests -->
+- **Quick clicks count** on a trackpad, "How many?" is about the stack you clicked, and the free camera works again. <!-- NOT PROVEN YET: 420, 428, 605 -->
 
 Thank you for playing, for every report, and for your patience. A good Christmas from Vvardenfell!
