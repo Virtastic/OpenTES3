@@ -1876,7 +1876,7 @@ end
 quests.tailVars = {} -- script id -> true: its pending locals include the stored tail's (applyStoredTail)
 quests.varsLook = nil -- when restoreScriptVars last ran
 local function restoreScriptVars(now)
-    -- Finding 1533: the wait is of the time we play. The frame that loads the place we were in comes right after the sync, and on a slow
+    -- Finding 1535: the wait is of the time we play. The frame that loads the place we were in comes right after the sync, and on a slow
     -- line it alone is longer than 30 s: the locals were given up before the first look, and the script's zeros filed over them.
     local late = now - (quests.varsLook or now) - 1
     quests.varsLook = now

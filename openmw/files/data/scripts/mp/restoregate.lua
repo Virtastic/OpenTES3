@@ -72,7 +72,7 @@ end
 -- `runs` = identity.phase2Runs(): the record pass has run once more since the gate closed.
 function gate.tick(now, runs)
     if not state.closed then return end
-    -- Finding 1533: a frame that loads a place on a slow line can be longer than the whole wait. It counts as one second.
+    -- Finding 1535: a frame that loads a place on a slow line can be longer than the whole wait. It counts as one second.
     state.late = state.late + math.max(0, now - state.seen - 1)
     state.seen = now
     if state.runs == nil then state.runs = runs end
