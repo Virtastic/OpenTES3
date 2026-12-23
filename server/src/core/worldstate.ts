@@ -987,6 +987,13 @@ function parseIdList(v: LValue | undefined): Set<string> | undefined {
   return out;
 }
 
+/** The same things in the same numbers, whatever the order, the spelling or the split into entries. */
+export function sameContents(a: ContainerItems, b: ContainerItems): boolean {
+  const n = new Map<string, number>();
+  for (const i of a) n.set(i.id.toLowerCase(), (n.get(i.id.toLowerCase()) ?? 0) + i.n);
+  for (const i of b) n.set(i.id.toLowerCase(), (n.get(i.id.toLowerCase()) ?? 0) - i.n);
+  return [...n.values()].every((v) => v === 0);
+}
 function parseItems(v: LValue | undefined): ContainerItems | undefined {
   if (!(v instanceof Map) || v.size > MAX_CONTAINER_ENTRIES) return undefined;
   const out: ContainerItems = [];
@@ -9020,12 +9027,18 @@ export class WorldState {
     if (this.chestWithoutTaken(player, cont, cellKey, ref.key)) this.cells.markDirty(cellKey); // finding 1722
     const view = containerView(cont, player.system ? player.charId : (this.viewAs?.(player, cellKey)?.charId ?? player.charId), player.system === true, false);
     const purse = cont.gold === undefined ? undefined : this.purseOf(player, cont, cellKey);
+    const given = player.system ? view.items : withInvDelta(view.items, itemsOf(this.factAt(player, cellKey, ref.key).fact));
+    // Said, not judged: the page rolls a crate itself and shows that until this answer is there. On a slow line that is seconds,
+    // and a crate closed before it is emptied again by the engine ("not ours, not reported" in the page's log, live 2026-12-22).
+    const shown = player.system || cont.gold !== undefined ? undefined : parseItems(body.get('contents'));
+    if (shown && !sameContents(shown, given)) log('info', 'container.page_differed', { player: player.name, cellKey, refKey: ref.key,
+      page: shown.reduce((a, i) => a + i.n, 0), given: given.reduce((a, i) => a + i.n, 0), seeded: mode === 'answered' });
     player.peer.sendEvent('ContainerState', {
       ...objRefToJs(ref),
       // OT3-272: plus what their world's quests gave to / took from it (phase/inventory.ts).
       // OT3-972: each entry carries its stateful stacks (st): the client writes them onto the
       // objects it rebuilds, so a stored filled gem shows filled (an older client reads id and count).
-      items: wireItems(player.system ? view.items : withInvDelta(view.items, itemsOf(this.factAt(player, cellKey, ref.key).fact))),
+      items: wireItems(given),
       stateSeq: view.stateSeq,
       ...(purse !== undefined ? { gold: purse.gold } : {}),
       // OT3-179: the client clears the chest's owner, so taking back what you stored is no theft.
