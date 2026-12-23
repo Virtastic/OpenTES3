@@ -77,6 +77,7 @@ interface Lib {
   retryReach?: (reach: number | undefined, tooFar?: number) => number;
   aimAt?: (row: (P & Record<string, unknown>) | null, at: Partial<P> | null | undefined) => (P & Record<string, unknown>) | null;
   matrixTotals?: (rows: { verdict?: string; b?: { verdict?: string } }[], side?: string) => Record<string, number>;
+  moodMissing?: (step: { mood?: number } | null, disposition?: number) => number;
   teachBeforeTrip?: (step: { topic?: string; firstTalk?: boolean; helloGreets?: string } | null) => boolean;
   HOSTILE_FIGHT?: number;
   CLEAR_MAX?: number;
@@ -1524,7 +1525,7 @@ test('OT3-1030: run-quest-matrix.sh --presets fullgame plays every slice solo th
 });
 
 const MW1030 = [process.env.OMW_MWDATA, join(process.cwd(), '..', 'play', 'mwdata')].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
-test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estimate is 2523 steps, about 11 h solo and 23 h pair, one plan to a character', { skip: skip || (MW1030 ? false : 'no play/mwdata') }, async () => {
+test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estimate is 2518 steps, about 11 h solo and 23 h pair, one plan to a character', { skip: skip || (MW1030 ? false : 'no play/mwdata') }, async () => {
   const { presetFilter, estimatePresets, PRESET_NAMES } = await load();
   // @ts-expect-error plain ESM tool, no types
   const { buildPlans } = await import('../tools/quest-plans.mjs');
@@ -1536,7 +1537,7 @@ test('OT3-1030: on the retail masters fullgame selects all 772 plans; the estima
   assert.equal(plans.length, 772);
   const e = estimatePresets!(plans, ['fullgame']);
   assert.deepEqual(e.slices.map((r) => [r.preset, r.plans]), PRESET_NAMES!.map((n) => [n, { main: 104, guilds: 160, houses: 133, imperial: 144, tribunal: 59, bloodmoon: 67, misc: 105 }[n]]));
-  assert.deepEqual([e.total.plans, e.total.withSteps, e.total.steps], [772, 757, 2523]);
+  assert.deepEqual([e.total.plans, e.total.withSteps, e.total.steps], [772, 757, 2518]);
   assert.ok(e.total.soloH > 10.5 && e.total.soloH < 12, `solo ${e.total.soloH.toFixed(2)} h`);
   assert.ok(e.total.pairH > 21 && e.total.pairH < 24, `pair ${e.total.pairH.toFixed(2)} h`);
   for (const r of e.slices) assert.ok(r.pairH < 12, `${r.preset}: ${r.pairH.toFixed(2)} h pair fits one 720-minute s710 budget`);
@@ -1556,4 +1557,10 @@ test('OT3-2483: a speaker near a cell border is met inside their own cell (co_7:
 test('OT3-2599: a line behind a roll of Random100 is asked for often enough (hospitality_papers comes on 61 to 69 only: 25 askings missed it one time in ten)', { skip }, async () => {
   const { ROLLS } = await import(join(DIR, 's710-quest-matrix.mjs')) as { ROLLS?: number };
   assert.ok((1 - 9 / 100) ** (ROLLS ?? 0) < 0.002, `${ROLLS} askings miss it with a chance of ${((1 - 9 / 100) ** (ROLLS ?? 0)).toFixed(4)}`);
+});
+
+test('OT3-2599: a character with a past is liked less than a new one: what the line asks for is made up, no more, and nothing when the window does not say (b8_meetvivec 25: 45 where 70 is asked)', { skip }, async () => {
+  const { moodMissing } = await load();
+  assert.equal(typeof moodMissing, 'function', '_qmrun.mjs exports moodMissing');
+  assert.deepEqual([moodMissing!({ mood: 70 }, 45), moodMissing!({ mood: 70 }, 70), moodMissing!({ mood: 70 }, 100), moodMissing!({ mood: 70 }, undefined), moodMissing!({}, 0), moodMissing!(null, 0)], [25, 0, 0, 0, 0, 0]);
 });

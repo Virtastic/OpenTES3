@@ -919,6 +919,21 @@ test('OT3-2308: --branches also plays the answer nobody had to give (ic8_bedrafl
   const one = run(recs).byId, all = run(recs, ['--branches']).byId;
   assert.match(one.q_alms.skipped.find((x: { stage: number }) => x.stage === 10).why, /^another branch/);
   assert.deepEqual([one['q_alms+10'], stepsOf(all['q_alms+10']), stepsOf(all.q_alms)], [undefined, [['talk', 10]], [['talk', 20]]]);
+  // Past its stage such a plan ends where the game answers otherwise from there on (tr09_journalist 50, then 60 on a menu that is gone).
+  const gone = run([...quest('q_eye', [50, 60, 70], 70), dial('eye', 0), info({ id: 'shut', actor: 'varis', conds: [['04JX0q_eye', 50]], result: 'Goodbye' }),
+    info({ id: 'e50', actor: 'varis', conds: [['01500', 3]], result: 'Journal q_eye 50' }), info({ id: 'e60', actor: 'varis', conds: [['01500', 1]], result: 'Journal q_eye 60' }), info({ id: 'menu', actor: 'varis', result: 'Choice "Stop" 1 "The Eye" 3' }),
+    dial('after', 0), info({ id: 'e70', actor: 'varis', conds: [['04JX0q_eye', 60]], result: 'Journal q_eye 70' }), npc('varis'), ...hall('varis')], ['--branches']).byId;
+  assert.deepEqual([stepsOf(gone.q_eye), stepsOf(gone['q_eye+50'])], [[['talk', 60], ['talk', 70]], [['talk', 50]]], JSON.stringify(gone, null, 0).slice(0, 1500));
+});
+
+test('OT3-2599: somebody who attacks once the talk is over is asked everything in one talk (a2_2_6thhouse 40 to 49: Dagoth Gares, Fight 90, on 1152f3dc "busy_combat" at 42); whoever a script calms is asked as before', () => {
+  const recs = (calm = '') => [...quest('q_base', [40, 42, 44], 44), scpt('greets', `begin greets\nshort once\nif ( once == 0 )\nforcegreeting\nset once to 1\n${calm}\nendif\nend`),
+    dial('ur', 0), info({ id: 'a', actor: 'gares', result: 'Journal q_base 40' }), dial('sixth', 0), info({ id: 'b', actor: 'gares', result: 'Journal q_base 42' }),
+    dial('foe', 0), info({ id: 'c', actor: 'gares', result: 'Journal q_base 44' }), npc('gares', { script: 'greets', fight: 90 }), ...hall('gares')];
+  const p = run(recs()).byId.q_base;
+  assert.deepEqual(stepsOf(p), [['talk', 44]]);
+  assert.deepEqual(p.steps[0].before.map((x: { stage: number; topic: string }) => [x.stage, x.topic]), [[40, 'ur'], [42, 'sixth']]);
+  assert.deepEqual(stepsOf(run(recs('setfight 30')).byId.q_base), [['talk', 40], ['talk', 42], ['talk', 44]]);
 });
 
 test('a topic asked in the talk that begins the quest is not reached by another quest\'s stage set by hook (ic18_silver_staff 2: Kaye asks for the staff at every later talk)', () => {
@@ -1185,6 +1200,14 @@ test('a line with the very same result is the same step (mg_paydues 100, tr09_jo
   const p = run([...quest('q_dues', [100], 100), dial('dues', 0), info({ id: 'other', actor: 'bob', result: 'Journal q_dues 100' }), info({ id: 'plain', actor: 'ranis', conds: [['01500', 1], ['04JX3q_x', 5]], result: 'Journal "q_dues" 100 ; paid\nGoodbye' }), info({ id: 'warm', actor: 'ranis', conds: [['01500', 1]], result: 'journal q_dues, 100' }),
     info({ id: 'ask', actor: 'ranis', result: 'Choice "Pay" 1' }), npc('ranis'), npc('bob'), ...hall('ranis')]).byId;
   assert.deepEqual([p.q_dues.steps[0].choices[0].expectInfo, p.q_dues.steps[0].choices[0].sameInfo], ['warm', ['plain']]);
+});
+
+test('OT3-2599: the same menu with one answer more is the same step (ic9_argonian_not 1 and b6_curiohort 60, for whoever carries gold); one that writes a stage, or has the answer under another number, is not; and a step says how much its lines want the speaker to like the character (b8_meetvivec 25)', () => {
+  const p = run([...quest('q_alms', [1], 1), dial('alms', 0),
+    info({ id: 'rich', actor: 'iulus', conds: [['05IX2gold_001', 100]], result: 'Choice "Here is 100." 1 "I have none." 2' }), info({ id: 'other', actor: 'iulus', conds: [['05IX2gold_001', 500]], result: 'Choice "I have none." 3 "Bye." 2' }),
+    info({ id: 'writes', actor: 'iulus', conds: [['05IX2gold_001', 900]], result: 'Journal q_alms 90\nChoice "I have none." 2' }), info({ id: 'poor', actor: 'iulus', result: 'Choice "I have none." 2' }), info({ id: 'no', actor: 'iulus', disposition: 70, conds: [['01500', 2]], result: 'Journal q_alms 1' }), npc('iulus'), ...hall('iulus')]).byId;
+  const s = p.q_alms.steps[0];
+  assert.deepEqual([s.expectInfo, s.sameInfo, s.choices.map((x: { n: number }) => x.n), s.mood], ['poor', ['rich'], [2], 70], JSON.stringify(s));
 });
 
 test('whoever a line sends along follows; whoever its script lays dead is found; whoever its own script takes away ends the plan (mv_recoverwidowmaker, ms_thief 60, romance_ahnassi 33)', () => {

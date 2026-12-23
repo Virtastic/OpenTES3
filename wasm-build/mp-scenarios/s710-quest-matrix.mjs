@@ -72,9 +72,9 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf, hasExpr } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, seamWhen, viasFor, leaveAhead, matrixPath, offSpot, questFilter, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, questOf } from './_qmrun.mjs';
+import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, seamWhen, viasFor, leaveAhead, matrixPath, moodMissing, offSpot, questFilter, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, questOf } from './_qmrun.mjs';
 import { localsOf } from './_mwread.mjs';
-import { bot, changeCellAndBack, choose, clearWindows, closeAll, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
+import { bot, changeCellAndBack, choose, clearWindows, closeAll, dispositionOf, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { toughen } from './_journey.mjs';
 import { toughenSteps } from './_qmrun.mjs'; // OT3-909
 import { RESET_REAL_MS, resetNote, SHARED_RESET_HOURS, sharedReset } from './_qmrun.mjs'; // OT3-933
@@ -1218,6 +1218,20 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
   // OT3-891: the greeting is the first response that is not a voice bark (2771453d named an Attack
   // voice line, said after the greeting, as the Grand Inquisitor's greeting).
   const greetSaid = () => ` (greeting INFO ${greetingInfo(greet) || '?'}${greet?.adopted ? ', a conversation it opened itself' : ''}${greet?.goodbye ? ', Goodbye only' : ''}${taughtBefore ? '; topic taught before the talk' : ''}${lateTeach ? ', after its window had opened: its list was built without it' : ''})`;
+  // A character with a past may be liked less than the line asks: the plan was worked out for a new one, and its own
+  // disposition seams were set before. A player would win them over.
+  for (let tries = 0, was = r.disposition; tries < 3; tries++) {
+    // (a greeting that has answered may have cooled the speaker itself: Divayth Fyr, a2_3_corpruskiller 30, -40)
+    const up = !step.topic && heard(r, step) ? 0 : moodMissing(step, r.disposition);
+    if (!up) { if (tries) seams.push(`LIKING: ${step.npc} at ${was}, the line asks for ${step.mood}: raised by ModDisposition`); break; }
+    await c.cmd(`mwscript:${step.npc}:ModDisposition ${up}`);
+    await ctx.sleep(300);
+    if (step.topic) { const d = await dispositionOf(c, step.npc).catch(() => undefined); r = { ...r, disposition: d }; } // the topics are asked in this very talk
+    else { // the greeting itself hangs on it
+      await goodbye(c).catch(() => closeAll(c));
+      try { r = await talkTo(ctx, c, step.npc, { side }); } catch (e) { fail(`talk to ${step.npc} again: ${e.message.slice(0, 200)}`); }
+    }
+  }
   // Finding 436: a menu this character left without an answer opens again in place of the greeting. When
   // it is one of this step's own, the talk goes on from there: a topic cannot be asked over it.
   const asks = [...(step.before ?? []), step];

@@ -510,6 +510,9 @@ export function adoptOpenTalk({ mode, lock, npc, firstTalk, helloGreets }) {
 // step whose first conversation can open on its own (`firstTalk`, `helloGreets`) is now taught
 // before the trip to the speaker, so any window that opens on arrival lists it.
 /** Whether a talk step's topic is taught before the trip to its speaker (OT3-935). */
+/** What a talk step still needs of its speaker's liking (`mood`, the disposition its lines ask for) at the disposition the
+ *  window shows; 0 = nothing, or the window does not say. */
+export const moodMissing = (step, disposition) => (step?.mood > 0 && Number.isFinite(disposition) ? Math.max(0, Math.ceil(step.mood - disposition)) : 0);
 export const teachBeforeTrip = (step) => !!(step?.topic && (step.firstTalk || step.helloGreets));
 
 // ---- THE TWO BLOCKS 358f964e LEFT, ONE PER MODE (OT3-898). Both were the runner's, not the game's:

@@ -1560,6 +1560,19 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     const ok = all.find(({ x, near }) => state.follow.has(near[1]) && x.asked.every(([k, c, v]) => compare(standing(state, k), c, v)));
     return ok ? { beside: ok.near[1], within: Number(ok.near[2]) } : { no: `${npc.id} attacks on sight and is calmed only beside ${all[0].near[1]}` };
   }
+  /** Fight 80 or more and nothing in the files ever calms them (Dagoth Gares greets, talks, and strikes when the window
+   *  closes): there is one talk. */
+  let calms = null;
+  function oneTalkOnly(id) {
+    if ((ex.npcs.get(id)?.fight ?? 30) < 80) return false;
+    if (!calms) {
+      calms = new Set();
+      const note = (text, self) => { for (const x of statements(text, db.globals)) if (x.op === 'setfight' && !(Number(x.args[0]) >= 80)) for (const who of x.ref ? [x.ref] : self) calms.add(who); };
+      for (const [sid, text] of db.scripts) note(text, db.attached.get(sid) ?? []);
+      for (const d of db.dials.values()) for (const i of d.infos.values()) if (/setfight/i.test(i.result ?? '')) note(i.result, i.actor ? [i.actor] : []);
+    }
+    return !calms.has(id);
+  }
   /** The people whose lines alone write this value of a global; empty when a script or anybody's line does. */
   let writers = null;
   function onlyFrom(name, value) {
@@ -1809,6 +1822,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       expectInfo: chain[0].info.id, choices: chain.slice(1).map((l) => ({ n: l.n, expectInfo: l.info.id })), seams: seams.filter((x) => x.k !== 'requires'),
     };
     if (requires.length) step.requires = requires;
+    // The disposition its lines ask for: whoever has joined a house the speaker cares less for stands lower than somebody
+    // new does (b8_meetvivec 25: Tholer Saryoni wants 70, and 45 is what a colonist of the Company has). The runner lifts it.
+    const mood = npc.creature ? 0 : Math.max(0, inTalk?.mood ?? 0, ...chain.map((l) => ex.infos.get(l.info.id)?.disposition ?? 0));
+    if (mood > 0) step.mood = mood;
     // A line for somebody nobody looks for (town_balmora 35: five dead in the Council Club, and no bounty): it is paid first.
     if (seams.some((x) => x.k === 'dead') && chain.some((l) => l.info.conds.map(decodeCond).some((c) => c.kind === 'func' && c.fn === 43 && compare(0, c.cmp, c.value) && !compare(1000, c.cmp, c.value)))) step.noBounty = true;
     if (first.length) step.mayAnswerFirst = first.slice(0, 5);
@@ -1816,7 +1833,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     // Another line of the same topic with the very same result is the same step in other words (MG_PayDues 100:
     // Ranis Athrys says it one way to whom she has taken in herself, another way to everybody else).
     for (const [at, id] of [[step, step.expectInfo], ...step.choices.map((x) => [x, x.expectInfo])]) {
-      const all = [...new Set([...(at === step ? same : []), ...(at === step.choices.at(-1) ? twins : []), ...sameResult(id, dial, npc), ...(at === step && !step.choices.length ? eitherWay(id, dial, npc, state, questId, stage) : [])])];
+      const all = [...new Set([...(at === step ? same : []), ...(at === step.choices.at(-1) ? twins : []), ...sameResult(id, dial, npc), ...sameMenu(id, [step, ...step.choices].indexOf(at), step.choices, dial, npc), ...(at === step && !step.choices.length ? eitherWay(id, dial, npc, state, questId, stage) : [])])];
       if (all.length) at.sameInfo = all;
     }
     const ends = step.choices.length ? [] : eitherWay(step.expectInfo, dial, npc, state, questId, stage).flatMap((id) => parseScript(String(infoById.get(id).result ?? '')).stagesSet.filter((w) => w.quest === questId).map((w) => w.index));
@@ -1862,6 +1879,20 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     if (!want) return [];
     const dials = dial.type === 2 ? [...db.dials.values()].filter((d) => d.type === 2) : [dial];
     return dials.flatMap((d) => [...d.infos.values()]).filter((i) => i.id !== id && (!i.actor || i.actor === npc.id) && outcome(i.result) === want && speakerFits(npc, i, ex.infos.get(i.id))).map((i) => i.id);
+  }
+  /** The lines of the topic that open the menu of line `id` with the answer the plan gives next on it, and do nothing else that
+   *  `id` does not: Iulus Truptor offers one answer more to whoever has 100 gold, Crassius Curio to whoever has 500. */
+  function sameMenu(id, k, choices, dial, npc) {
+    const next = choices[k];
+    if (!next) return [];
+    const labels = (text) => [...String(text ?? '').replace(/;.*$/gm, '').matchAll(/^\s*choice\b(.*)$/gim)].flatMap((m) => [...m[1].matchAll(/"([^"]*)"\s*,?\s*(\d+)/g)].map((x) => `${x[2]} ${x[1].toLowerCase().trim()}`));
+    const rest = (text) => outcome(text).split('\n').filter((l) => l && !/^choice\b/.test(l)).join('\n');
+    const own = infoById.get(id)?.result, label = labels(own).find((l) => l.startsWith(`${next.n} `));
+    if (!label) return [];
+    const at = k > 0 ? choices[k - 1].n : 0; // the answer this menu comes after
+    const dials = dial.type === 2 ? [...db.dials.values()].filter((d) => d.type === 2) : [dial];
+    return dials.flatMap((d) => [...d.infos.values()]).filter((i) => i.id !== id && (!i.actor || i.actor === npc.id) && labels(i.result).includes(label) && rest(i.result) === rest(own)
+      && i.conds.map(decodeCond).every((c) => !(c.kind === 'func' && c.fn === 50) || compare(at, c.cmp, c.value)) && speakerFits(npc, i, ex.infos.get(i.id))).map((i) => i.id);
   }
   /** What a script reads out of a container into a person's local, 1 while the things lie there: Galbedir's desk
    *  ("ajira".gemInDesk) and the chests like it, or the person's own script (Stacey: the dagger and the note).
@@ -2278,7 +2309,8 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       // So it is when a new talk opens on a menu and only another quest's stage, set by hook, would keep that menu away (Kaye
       // asks about the staff at once: IC18_Silver_Staff 2 with IC18_Silver_not 1, and that is the way of whoever gave up).
       const detour = best?.step?.npc === last?.npc && best?.step?.topic && best.step.seams.some((x) => x.k === 'journal');
-      if ((detour || (!best?.step && /^the greeting INFO/.test(best?.why ?? ''))) && last?.act === 'talk' && !endsTalk(infoById.get(last.choices.at(-1)?.expectInfo ?? last.expectInfo)?.result)) {
+      const strikes = best?.step?.npc === last?.npc && best?.step?.topic && oneTalkOnly(last.npc);
+      if ((detour || strikes || (!best?.step && /^the greeting INFO/.test(best?.why ?? ''))) && last?.act === 'talk' && !endsTalk(infoById.get(last.choices.at(-1)?.expectInfo ?? last.expectInfo)?.result)) {
         for (const s of cands.filter((x) => x.src === 'info')) {
           const t = talkStep(s, state, st.index, nearCell, q.id, last);
           if (t.step && t.step.npc === last.npc && !(detour && t.cost >= best.cost)) { best = t; break; }
