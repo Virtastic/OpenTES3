@@ -63,7 +63,9 @@ export class Mover {
   floor = new Map<number, [string, number, string]>();
   asks = new Map<number, [string, number, number | undefined]>();
   grabs = new Map<number, [string, number]>();
-  pendingOps = new Map<number, { op: string; id: string; n: number }>();
+  pendingOps = new Map<number, { op: string; id: string; n: number; chest?: number }>();
+  /** A refusal that comes after two looks at the pack (a quarter of a second apart): what goes back in is reported like every gain (identity.lua). */
+  slowNo = false;
   chests = new Map<number, Map<string, number>>();
   loose = new Set(LOOSE.map(([i]) => i));
   /** A refused take's things that were not in the pack any more: the move that took them out is refused next (objects.lua undoOwes). */
@@ -93,14 +95,14 @@ export class Mover {
   async take(chest: number, id: string, n: number, order = 0): Promise<void> {
     const cell = CHESTS.find(([i]) => i === chest)![1], opId = ++this.op;
     this.add(id, n); this.box(chest, id, -n);
-    this.pendingOps.set(opId, { op: 'take', id, n });
+    this.pendingOps.set(opId, { op: 'take', id, n, chest });
     this.gained(id, n, () => this.one('ContainerOpRequest', { ref: contentRef(chest), cellKey: cell, opId, op: 'take', itemId: id, n }), order);
     await this.answers();
   }
   async put(chest: number, id: string, n: number): Promise<void> {
     const cell = CHESTS.find(([i]) => i === chest)![1], opId = ++this.op;
     this.add(id, -n); this.box(chest, id, n);
-    this.pendingOps.set(opId, { op: 'put', id, n });
+    this.pendingOps.set(opId, { op: 'put', id, n, chest });
     this.one('ContainerOpRequest', { ref: contentRef(chest), cellKey: cell, opId, op: 'put', itemId: id, n });
     this.declare();
     await this.answers();
@@ -137,6 +139,13 @@ export class Mover {
     this.one('PlayerItemAcquired', { id: RING, n: 1, script: true });
     this.one('PlayerItemAcquired', { id: GOLD, n: 20, script: true });
     this.declare();
+    await this.answers();
+  }
+  /** The server refuses what is done in `f`. */
+  async refused(f: () => Promise<void>): Promise<void> {
+    const world = this.w.server.world as unknown as { cellCopy?: unknown }, was = world.cellCopy;
+    world.cellCopy = () => true;
+    try { await f(); await settle(20); await this.w.server.world.drain(); } finally { world.cellCopy = was; }
     await this.answers();
   }
   async go(cell: string): Promise<void> {
@@ -176,6 +185,8 @@ export class Mover {
     this.hear();
   }
   private paid(id: string, n: number): number { const use = Math.min(n, this.owes.get(id) ?? 0); this.owes.set(id, (this.owes.get(id) ?? 0) - use); return use; }
+  /** What the server refused to take goes back into the pack. */
+  private returned(id: string, n: number): void { const k = n - this.paid(id, n); this.add(id, k); if (this.slowNo && k > 0) this.one('PlayerItemAcquired', { id, n: k }); }
   hear(): void {
     const ev = this.c.inbox.events;
     let changed = false;
@@ -184,12 +195,12 @@ export class Mover {
       if (name === 'ContainerOpResult') {
         const o = this.pendingOps.get(v['opId'] as number);
         this.pendingOps.delete(v['opId'] as number);
-        if (o && v['ok'] !== true) { this.log.push(`refused ${o.op} ${o.id}: ${String(v['reason'])}`); if (o.op === 'take') { const out = Math.min(o.n, this.have(o.id)); this.add(o.id, -out); this.owes.set(o.id, o.n - out); } else this.add(o.id, o.n - this.paid(o.id, o.n)); changed = true; }
+        if (o && v['ok'] !== true) { this.log.push(`refused ${o.op} ${o.id}: ${String(v['reason'])}`); if (o.op === 'take') { const out = Math.min(o.n, this.have(o.id)); this.add(o.id, -out); this.owes.set(o.id, o.n - out); } else this.returned(o.id, o.n); if (o.chest !== undefined) this.box(o.chest, o.id, o.op === 'take' ? o.n : -o.n); changed = true; }
       } else if (name === 'ObjectSpawnAck' || name === 'ObjectSpawnRefused') {
         const t = this.temp.get(v['tempId'] as number);
         this.temp.delete(v['tempId'] as number);
         if (t && name === 'ObjectSpawnAck') this.floor.set(v['netId'] as number, t);
-        else if (t) { this.log.push(`refused drop ${t[0]}: ${String(v['reason'])}`); this.add(t[0], t[1] - this.paid(t[0], t[1])); changed = true; }
+        else if (t) { this.log.push(`refused drop ${t[0]}: ${String(v['reason'])}`); this.returned(t[0], t[1]); changed = true; }
       } else if (name === 'ObjectTakeResult') {
         const g = this.grabs.get(v['opId'] as number);
         this.grabs.delete(v['opId'] as number);
