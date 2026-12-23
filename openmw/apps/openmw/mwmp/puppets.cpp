@@ -99,8 +99,8 @@ namespace
     }
 
     // A cell full of puppets standing in a fire field generates one of these per effect tick per
-    // actor. Lua drains every frame, so this only ever fills if the script side has stopped —
-    // in which case dropping is right and unbounded growth is not.
+    // actor. Lua drains every frame, so this only ever fills if the script side has stopped, or
+    // with hits on bodies that never get puppet.lua (finding 1327): then the oldest one goes.
     constexpr std::size_t sMaxPending = 256;
 }
 
@@ -1159,9 +1159,7 @@ namespace MWMP
 
     void recordMagicHit(const MagicHit& hit)
     {
-        if (pending().size() >= sMaxPending)
-            return;
-        pending().push_back(hit);
+        keepNewest(pending(), hit, sMaxPending); // finding 1327
     }
 
     namespace

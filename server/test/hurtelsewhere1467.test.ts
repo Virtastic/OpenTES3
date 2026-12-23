@@ -37,6 +37,11 @@ int main()
     CHECK(!hurtElsewhere(false, false, false, true, false, false)); // the simulator's own actors
     CHECK(MWMP::isChargenCell("Seyda Neen, Census and Excise Office"));
     CHECK(!MWMP::isChargenCell("Ebonheart, Imperial Chapels"));
+    // Finding 1327: hits nobody comes for never shut out the next one.
+    std::vector<int> waiting;
+    for (int hit = 0; hit < 300; ++hit)
+        MWMP::keepNewest(waiting, hit, 256);
+    CHECK(waiting.size() == 256 && waiting.front() == 44 && waiting.back() == 299);
     return failed == 0 ? 0 : 1;
 }
 `;
@@ -56,6 +61,7 @@ test('finding 1467: weapons and our own spells ask it; what an NPC wears works o
   srcMatch(read('mwmechanics/spelleffects.cpp'), /caster == getPlayer\(\) \? MWMP::isHurtElsewhere\(target\) : MWMP::isPuppet\(target\.getCellRef\(\)\.getRefNum\(\)\)/);
   srcMatch(read('mwmp/puppets.cpp'), /if \(!isClient\(\) \|\| !peerRulesBody\(\)\)[^\n]*\n\s*return false;/);
   srcMatch(read('mwmp/luabindings.cpp'), /api\["isHurtElsewhere"\]/);
+  srcMatch(read('mwmp/puppets.cpp'), /void recordMagicHit\(const MagicHit& hit\)\s*\{\s*keepNewest\(pending\(\), hit, sMaxPending\);/); // finding 1327
   const lua = readFileSync(join(ENG, '..', '..', 'files', 'data-mw', 'scripts', 'omw', 'combat', 'local.lua'), 'utf8');
   srcMatch(lua, /local function onHit\(data\)\n(?:\s*--[^\n]*\n)*\s*if mp\.isHurtElsewhere\(self\.object\) then return end/);
 });

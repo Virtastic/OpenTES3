@@ -10,8 +10,10 @@
 //
 // Pure: compiled with the host c++ by server/test/pagefight1433.test.ts.
 
+#include <cstddef>
 #include <functional>
 #include <unordered_set>
+#include <vector>
 
 namespace MWMP
 {
@@ -30,6 +32,17 @@ namespace MWMP
     inline bool hurtElsewhere(bool client, bool puppet, bool self, bool simulated, bool creating, bool openingRoom)
     {
         return puppet || (client && !self && simulated && !creating && !openingRoom);
+    }
+
+    /** Finding 1327: what our spells do to a body the simulator rules waits here for the body's puppet.lua, which since finding
+     *  1467 may never come (the mark was not asked for). Such a hit stayed, and `most` of them shut out every later one, so
+     *  that our magic hurt nobody until the next login. The oldest one goes: a hit that is taken is taken within a frame. */
+    template <class Hit>
+    void keepNewest(std::vector<Hit>& waiting, const Hit& hit, std::size_t most)
+    {
+        if (waiting.size() >= most)
+            waiting.erase(waiting.begin(), waiting.begin() + static_cast<std::ptrdiff_t>(waiting.size() - most + 1));
+        waiting.push_back(hit);
     }
 
     /** The actors for which this page itself began a fight while they were not copies yet (the first
