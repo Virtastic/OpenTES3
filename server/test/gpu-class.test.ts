@@ -115,7 +115,7 @@ test('omwTierGpuCap: igpu capped to shadow 2048 / vd 12288; dgpu, unknown and ov
 });
 
 test('the boot applies the cap before the settings are written; ?shadowres=/?vd= are read after it', opts, () => {
-  const capAt = html.indexOf('omwTierGpuCap(TIER, __gpuClass, location.search)');
+  const capAt = html.indexOf('omwTierGpuCap(TIER, __gpuClass, location.search, ');
   assert.ok(capAt > 0, 'cap applied in the tier block');
   assert.ok(capAt < html.indexOf("var __vd = Number((/[?&]vd=(\\d+)/.exec(location.search)||[])[1] || TIER.vd);"), 'before __vd');
   assert.ok(capAt < html.indexOf("'shadow map resolution = ' + ((/[?&]shadowres=(\\d+)/"), 'before the shadow setting');
@@ -136,12 +136,12 @@ const RENDERERS: Record<string, string> = {
   igpu: 'ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)',
   apu: 'ANGLE (AMD, AMD Radeon(TM) Graphics (0x00001638) Direct3D11 vs_5_0 ps_5_0, D3D11)',
 };
-function bootCfg(gpu: string, mem: number, search = '', fxOff: string[] = [], cores = 8, seen: Record<string, any> = {}): Map<string, string> {
+function bootCfg(gpu: string, mem: number, search = '', fxOff: string[] = [], cores = 8, seen: Record<string, any> = {}, renderer3d?: object): Map<string, string> {
   const at = html.indexOf('var rW = (typeof window!==');
   const end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
   assert.ok(at > 0 && end > at, 'index.html has the settings block');
   const ctx: Record<string, unknown> = {
-    window: { __omwGlRenderer: RENDERERS[gpu], __omwFxOff: fxOff }, omwGl: { renderer: RENDERERS[gpu] }, OMW_HDR_TIER_DEFAULTS: true,
+    window: { __omwGlRenderer: RENDERERS[gpu], __omwFxOff: fxOff, ...(renderer3d ? { __omwRenderer: renderer3d } : {}) }, omwGl: { renderer: RENDERERS[gpu] }, OMW_HDR_TIER_DEFAULTS: true,
     navigator: { deviceMemory: mem, hardwareConcurrency: cores }, location: { search },
     ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (c: string) => c },
   };
@@ -157,6 +157,26 @@ function bootCfg(gpu: string, mem: number, search = '', fxOff: string[] = [], co
   }
   return out;
 }
+// Finding 1666.
+test('finding 1666: a hidden name without a WebGPU adapter keeps the picture it had; a Snapdragon is an integrated GPU', opts, () => {
+  const { omwGpuClass, omwTierGpuCap } = lib();
+  assert.equal(omwGpuClass(null, 'ANGLE (Qualcomm, Qualcomm(R) Adreno(TM) X1-45 GPU (0x37314430) Direct3D11 vs_5_0 ps_5_0, D3D11)'), 'igpu');
+  assert.equal(omwGpuClass({ vendor: 'qualcomm', architecture: 'adreno-7xx' }, ''), 'igpu');
+  assert.equal(omwGpuClass(null, 'Brave'), '');
+  const looks = (r?: object, q = '') => {
+    RENDERERS.hidden = 'Brave';
+    const c = bootCfg('hidden', 8, q, [], 8, {}, r);
+    return [c.get('Camera/viewing distance'), c.get('Shaders/pbr lite'), c.get('Shaders/web generated normal maps') ?? '0',
+      /ssao|godrays|bloom/.test(c.get('Post Processing/chain') ?? ''), c.get('Shadows/shadow map resolution')];
+  };
+  const none = { chosen: 'webgl2', fellBack: true, reason: 'no-adapter', adapterInfo: null };
+  const held = looks(none), full = looks({ chosen: 'webgpu', fellBack: false, reason: '', adapterInfo: { vendor: '', architecture: '' } });
+  assert.equal(held[0], '16384.0'); assert.notEqual(held[1], 'true'); assert.equal(held[2], '0'); assert.equal(held[3], false);
+  assert.equal(held[4], full[4], 'the shadows stay as they were');
+  assert.deepEqual([full[0], full[1], full[3]], ['24576.0', 'true', true], 'the same browser with WebGPU: everything');
+  assert.deepEqual(looks(none, '?igpucap=0'), full, 'the switch lifts it');
+  for (const g of ['dgpu', 'apple', 'sw']) assert.equal(omwTierGpuCap(HIGH, g, '', true).tier, HIGH, g + ': a name speaks for it');
+});
 const look = (c: Map<string, string>) => ({
   pbr: c.get('Shaders/pbr lite') === 'true', gen: c.get('Shaders/web generated normal maps') ?? '0',
   bloom: (c.get('Post Processing/chain') ?? '').split(',').includes('bloomlinear'), vd: c.get('Camera/viewing distance') ?? c.get('Terrain/viewing distance'),

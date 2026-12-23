@@ -3168,6 +3168,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      return 'dgpu';
    }
    if (v === 'nvidia' || /NVIDIA|GeForce|Quadro|RTX|Radeon/i.test(gl)) return 'dgpu';
+   // Finding 1666: a Snapdragon laptop ('Qualcomm(R) Adreno(TM) X1-45 GPU'): there is no such chip on a card.
+   if (v === 'qualcomm' || v === 'arm' || /Adreno|Mali-/i.test(gl)) return 'igpu';
    return '';
  }
  // The quality tier this machine boots on, and the tier its memory alone would give (mem: the streaming
@@ -3191,8 +3193,17 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // whose GL string is masked). A forced ?tier= or ?igpucap=0 leaves the tier alone; ?shadowres=,
  // ?vd=, ?godrays=1, ?ssao=1 and ?hdr=1 are read after and still win. Returns { tier, cap } (cap
  // lists what changed: '' when shadows, view distance and god rays were already within it).
- function omwTierGpuCap(tier, gpuClass, search){
+ // Finding 1666: noAdapter, the browser had no WebGPU adapter to give, which is how it treats old and weak GPUs. With a name
+ // that is hidden as well nothing speaks for the machine: it keeps the view and the shadows it had, without the heavy looks
+ // that were added to mid and high since (live, one such machine: 47 ms a frame, 9 of them the main thread's).
+ function omwTierGpuCap(tier, gpuClass, search, noAdapter){
    search = String(search || '');
+   if (gpuClass === '' && noAdapter === true && !/[?&]tier=(low|mid|high)/.test(search) && !/[?&]igpucap=0(?:&|#|$)/.test(search)) {
+     var u = {}; for (var n in tier) u[n] = tier[n];
+     u.vd = String(Math.min(+tier.vd, 16384)); u.godrays = false; u.volfog = false; u.pbr = 0; u.genNormals = 0; u.bloom = false;
+     u.ssao = false; u.hdr = false;
+     return { tier: u, cap: 'unknown-gpu' };
+   }
    if (gpuClass !== 'igpu' || /[?&]tier=(low|mid|high)/.test(search) || /[?&]igpucap=0(?:&|#|$)/.test(search)) return { tier: tier, cap: '' };
    var sr = Math.min(+tier.shadowRes, 2048), vd = Math.min(+tier.vd, 12288), cap = [];
    var t = {}; for (var k in tier) t[k] = tier[k];
@@ -5688,7 +5699,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          var __fxQ = omwFxSearch(location.search, __fxOff);
          try { window.__omwFx = { off: __fxOff }; omwGpuSwitches(__fxQ, window); } catch(e){}
          try {
-           var __capped = omwTierGpuCap(TIER, __gpuClass, location.search);
+           var __rr = window.__omwRenderer;
+           var __capped = omwTierGpuCap(TIER, __gpuClass, location.search, !!__rr && __rr.fellBack === true && __rr.reason === 'no-adapter');
            // omwTierGpuCap hands back the same object when it leaves the tier alone.
            if (__capped.tier !== TIER) window.__omwFx.igpucap = true;
            TIER = __capped.tier; __gpuCap = __capped.cap;
