@@ -38,7 +38,7 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
   const clearT = (e?: Timer) => { if (e) e.off = true; };
   const setI = (f: () => void, ms: number) => { const h = setT(() => {}, 0); const tick = () => { if (h.off) return; f(); setT(tick, ms); }; setT(tick, ms); return h; };
 
-  const perMs = mbit * 1e6 / 8 / 1000, flows = new Set<Flow>(), requests: Req[] = [], faults: number[] = [], broken = new Map<number, number>();
+  const perMs = mbit * 1e6 / 8 / 1000, flows = new Set<Flow>(), requests: Req[] = [], faults: number[] = [], broken = new Map<number, number>(), version = { n: 1 };
   let last = now, due: Timer | undefined;
   const pump = (f: Flow, r: Req) => {
     for (let p; f.left && f.credit >= (p = Math.min(PIECE, f.left)) - 1e-6;) { f.credit -= p; f.ready.push([r.end - f.left, p]); f.left -= p; r.got += p; }
@@ -65,7 +65,7 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
       const say = broken.get(Math.floor(start / CHUNK) * CHUNK) ?? (start % CHUNK ? faults.shift() : 0);
       if (say) return ok({ ok: false, status: say, headers: { get: () => null } });
       share(); flows.add(f); share();
-      const h: Record<string, string> = { etag: '"1"', 'content-range': `bytes ${start}-${to}/${400 * CHUNK}` };
+      const h: Record<string, string> = { etag: `"${version.n}"`, 'content-range': `bytes ${start}-${to}/${400 * CHUNK}` };
       ok({ ok: true, status: 206, headers: { get: (k: string) => h[k] ?? null }, body: { getReader: () => ({
         cancel: async () => {},
         read: () => new Promise((k, x) => {
@@ -124,6 +124,8 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     faults,
     /** Pieces that are answered with an HTTP status, for as long as they stand here. */
     broken,
+    /** Which version of the file the server has: its etag, from the next answer on. */
+    version,
     now: () => now,
     file: FILE, run,
     /** Any message of the page's. */

@@ -19,3 +19,18 @@ for (const [mbit, every] of [[2, 2000], [5, 1000]] as const) test(`2166: somebod
   assert.ok(got < N * SIZE * 1.2, `${(got / 1e6).toFixed(1)} MB for ${N * SIZE / 1e6}`); // 16.8 and 19.7
   for (let i = 0; i < N; i++) assert.ok((await l.ask(at(i))).n > 0, `file ${i}: the right bytes, put together from its parts`);
 });
+
+test('2166: the file on the server is another one when a run goes on: nothing of the old one is put together with the new', { skip, timeout: 60_000 }, async () => {
+  const l = line(2, []), SIZE = 250_000, of = () => l.requests.filter((r) => r.start >= at(0) && r.start < at(0) + SIZE);
+  await l.read(399 * CHUNK);
+  list(l, 60, 0, 0, 1, SIZE);
+  await l.wait(500);
+  assert.ok(of()[0]!.got > 0, 'a part of it is here');
+  l.version.n = 2;
+  list(l, 61, 1, 100, 1, 20_000); // somebody comes into view
+  await l.run(() => l.said.some((m) => m.nearIn === 60));
+  assert.ok(of()[0]!.cut && of()[1]!.start > at(0), 'it goes on where it stopped');
+  assert.equal(of().at(-1)!.start, at(0), 'and begins again when the answer is of another version');
+  assert.equal(of().at(-1)!.got, SIZE);
+  assert.ok((await l.ask(at(0))).n > 0);
+});
