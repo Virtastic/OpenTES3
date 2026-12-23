@@ -2641,7 +2641,9 @@ end
 actors.crimeWitnesses = {}
 -- That player's crimes are paid: each witness stops fighting THAT body (a fight with anyone
 -- else goes on: companion.lua MP_ScriptOrderSelf stopcombat). Returns how many were told.
+actors.finesPaid = {} -- finding 1868: playerId -> how many of their fines this simulator has heard of
 function actors.calmCrimeWitnesses(playerId, body)
+    actors.finesPaid[playerId] = (actors.finesPaid[playerId] or 0) + 1
     local list = actors.crimeWitnesses[playerId]
     actors.crimeWitnesses[playerId] = nil
     actors.crimePursuers[playerId] = nil -- OT3-1063 (015): no longer alarmed about them
@@ -2662,7 +2664,9 @@ end
 -- that never executes it, so a Fight-70 NPC that would attack a thief just barked. Claimed to
 -- the holder like a taunt's combat result; the server admits it because it names ourselves.
 -- `pursue`: a guard that would ARREST (AiPursue) rather than fight -- a small crime's chase.
-function actors.noteCrimeCombat(n, pursue)
+-- `seen` (finding 1868): this one saw a crime of ours. False: a quest's script or line sent them at us, and no fine is about
+-- that. Said either way: a page that says nothing is an older one.
+function actors.noteCrimeCombat(n, pursue, seen)
     local obj = n.ref
     local cellKey = type(n.cellKey) == 'string' and n.cellKey ~= '' and n.cellKey or nil
     local me = deps and deps.ownIdFn and deps.ownIdFn()
@@ -2671,11 +2675,11 @@ function actors.noteCrimeCombat(n, pursue)
     -- the server takes five claims a minute (finding 561: the engine's copy no longer remembers it).
     local claimed = actors.crimeClaimedAt or {}
     actors.crimeClaimedAt = claimed
-    local now, key = core.getRealTime(), refKeyOf(obj) .. (pursue and '|pursue' or '|combat')
+    local now, key = core.getRealTime(), refKeyOf(obj) .. (pursue and '|pursue' or seen and '|combat' or '|script')
     if claimed[key] and now - claimed[key] < 10 then return end
     claimed[key] = now
     local body = withAddr({ cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = me, crime = true,
-        pursue = pursue == true or nil }, obj)
+        pursue = pursue == true or nil, seen = seen == true }, obj)
     if body then mp.sendEvent('ActorAI', body) end
 end
 
@@ -3328,6 +3332,7 @@ end
 
 function actors.forgetFollowers(playerId)
     followersOf[playerId] = nil
+    actors.finesPaid[playerId] = nil
     if actors.crimeWitnesses[playerId] or actors.crimePursuers[playerId] then -- finding 2021: nobody is alarmed about them now
         actors.crimeWitnesses[playerId], actors.crimePursuers[playerId] = nil, nil
         actors.mindGen = actors.mindGen + 1
@@ -3381,15 +3386,17 @@ end
 -- MP_CrimeCleared (quests.lua) ends exactly this fight (calmCrimeWitnesses). OT3-1063 (015): a guard
 -- chasing to arrest is alarmed about that player (alp).
 function actors.noteCrimeFoe(obj, data)
-    if data.crime ~= true or not mp.isSystem() then return end
+    if data.crime ~= true or data.seen == false or not mp.isSystem() then return end
     local lists = data.pursue == true and actors.crimePursuers or actors.crimeWitnesses
     lists[data.combat] = lists[data.combat] or {}
     lists[data.combat][refKeyOf(obj)] = data.pursue == true or obj
     actors.mindGen = actors.mindGen + 1
     -- Finding 1866: filed in the engine too: their paid fine ends the fight for their companions and summons as well. The
-    -- guard's walk to an arrest also: it is a fight when they resist, and that one says nothing of a crime.
+    -- guard's walk to an arrest also: it is a fight when they resist, and that one says nothing of a crime. Finding 1868:
+    -- as a crime seen (killing them is murder) only when the page said so. An older page, and a fight told again after a
+    -- restart, do not say why it began: the fine ends it, no more.
     local body = mp.noteCrimeFight and deps.playerObjOf and deps.playerObjOf(data.combat) or nil
-    if body then pcall(mp.noteCrimeFight, obj, body) end
+    if body then pcall(mp.noteCrimeFight, obj, body, data.seen == true) end
 end
 actors.handlers.MP_ActorAI = function(data)
     if data.late ~= nil then -- finding 1442: the order it is about comes next
@@ -3397,6 +3404,12 @@ actors.handlers.MP_ActorAI = function(data)
             actors.lateFollows[refKeyOf(data.ref)] = { id = data.late, till = core.getRealTime() + actors.LATE_FOLLOW_S }
         end
         return
+    end
+    if mp.isSystem() and data.crime == true and data.seen ~= false and type(data.combat) == 'number' then
+        -- Finding 1868: a word about a crime can wait here for the actor or for the player's body (862), up to a minute. If the
+        -- fine was paid meanwhile it is over: begun now, no payment would ever end that fight.
+        local paid = actors.finesPaid[data.combat] or 0
+        if data.paidBefore == nil then data.paidBefore = paid elseif data.paidBefore ~= paid then return end
     end
     if mp.isSystem() and data.vphase ~= nil and type(data.travel) == 'table' and actors.holdWalk and actors.holdWalk(data) then return end -- finding 1474
     local obj = actorOf(data)

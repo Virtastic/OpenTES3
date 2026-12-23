@@ -1623,8 +1623,8 @@ function M.dispatchNote(n)
         elseif n.kind == 'aidone' then
             actors.noteAiDone(n)
         elseif n.kind == 'crimecombat' or n.kind == 'scriptcombat' then
-            -- scriptcombat: a world script's StartCombat Player on a puppet (same claim)
-            actors.noteCrimeCombat(n)
+            -- scriptcombat: a world script's or a dialogue line's StartCombat Player on a puppet (same claim, no crime: 1868)
+            actors.noteCrimeCombat(n, nil, n.kind == 'crimecombat')
         elseif n.kind == 'scriptactivate' then
             quests.noteScriptActivate(n) -- OT3-95
         elseif n.kind == 'startscript' then
@@ -1640,7 +1640,7 @@ function M.dispatchNote(n)
         elseif n.kind == 'disposition' then
             actors.noteScriptDisposition(n) -- OT3-451
         elseif n.kind == 'crimepursue' then
-            actors.noteCrimeCombat(n, true) -- a guard's arrest chase, same claim
+            actors.noteCrimeCombat(n, true, true) -- a guard's arrest chase, same claim
         elseif objects.scriptfx and objects.scriptfx.KINDS[n.kind] then
             objects.scriptfx.onNote(n) -- OT3-307
         elseif objects.EFFECT_KINDS and objects.EFFECT_KINDS[n.kind] then

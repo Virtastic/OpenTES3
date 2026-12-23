@@ -1387,9 +1387,17 @@ namespace MWMP
         };
         // Finding 1866: a fight over a crime the thief's own page judged (theft, trespass, a pickpocket) is filed with
         // that player like one judged here, so their paid fine ends it on both sides (Actors::endFightWithSide).
-        api["noteCrimeFight"] = [](const MWLua::Object& witness, const MWLua::Object& avatar) {
-            if (isAvatar(avatar.id()))
-                addAvatarGrudge(witness.id(), avatar.id(), 0);
+        api["noteCrimeFight"] = [](const MWLua::Object& witness, const MWLua::Object& avatar, sol::optional<bool> seen) {
+            if (!isAvatar(avatar.id()))
+                return;
+            addAvatarGrudge(witness.id(), avatar.id(), 0);
+            // Finding 1868: and as a crime this one saw, like every crime judged here: killing them is murder (actorKilled),
+            // and a private copy of them takes it over (forkFirstBlow). Only when the page said that this one saw it.
+            if (!seen.value_or(false))
+                return;
+            const int id = MWBase::Environment::get().getWorld()->getPlayer().getNewCrimeId();
+            noteCrimeOffender(id, avatar.id());
+            noteWitnessCrime(witness.id(), avatar.id(), id, 0, 0);
         };
         // The player's Mark (backlog 155). NpcStats keeps just the cell id and the position,
         // which is what the doc carries: {cell=<serialized cell id, '' when none>, x, y, z}.

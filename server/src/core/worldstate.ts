@@ -5438,7 +5438,8 @@ export class WorldState {
             log('info', 'actor.talker_fight_shared', { from: player.name, cellKey, key: ref.key, fight: fight ?? null, waitedMs });
           }
           if (!player.inWorld) return; // left while the holder's report was awaited
-          this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['combat', 'crime', 'pursue']), ref.key); // OT3-577
+          // `seen` (finding 1868): whether this one saw a crime, or a quest's script sent them at the player. The simulator files the former.
+          this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['combat', 'crime', 'pursue', ...(typeof body.get('seen') === 'boolean' ? ['seen'] : [])]), ref.key); // OT3-577
         };
         decide(0);
         return;

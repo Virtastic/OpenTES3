@@ -11998,12 +11998,13 @@ do
   local ax = src(ENG .. 'mwscript/aiextensions.cpp')
   check('scripted StartCombat Player on a puppet is noted (scriptcombat)',
     ax:find('"scriptcombat"', 1, true) ~= nil and ax:find('MWMP::isPuppet(actor.getCellRef().getRefNum())', 1, true) ~= nil)
+  check('finding 1868: only a crimecombat is one who saw a crime', g:find("actors.noteCrimeCombat(n, nil, n.kind == 'crimecombat')", 1, true) ~= nil)
   check('scriptcombat is claimed like crimecombat', g:find("n.kind == 'crimecombat' or n.kind == 'scriptcombat'", 1, true) ~= nil)
 
   -- 2. a guard's pursuit for a small crime
   local mm = src(ENG .. 'mwmechanics/mechanicsmanagerimp.cpp')
   check('a stacked AiPursue on a client is noted (crimepursue)', mm:find('"crimepursue"', 1, true) ~= nil)
-  check('crimepursue is claimed with pursue = true', g:find('actors.noteCrimeCombat(n, true)', 1, true) ~= nil)
+  check('crimepursue is claimed with pursue = true', g:find('actors.noteCrimeCombat(n, true, true)', 1, true) ~= nil)
   local al = src('./openmw/files/data/scripts/mp/actors.lua')
   check('MP_ActorAI starts Pursue for a pursue claim', al:find("type = pursue and 'Pursue' or 'Combat'", 1, true) ~= nil)
   check('omw/ai.lua lets Pursue target an avatar (an NPC)',
@@ -12012,7 +12013,7 @@ do
   check('the peer waits for the avatar\'s CrimeUpdate before dropping the chase',
     ap:find('if (targetIsAvatar && mAvatarBountyGrace > 0.f)', 1, true) ~= nil and ap:find('mAvatarBountyGrace = 0.f;', 1, true) ~= nil)
   do -- behaviour: noteCrimeCombat's body
-    local a = al:find('\nfunction actors.noteCrimeCombat(n, pursue)', 1, true)
+    local a = al:find('\nfunction actors.noteCrimeCombat(n, pursue, seen)', 1, true)
     local b = a and select(2, al:find('\nend\n', a, true))
     local sent = {}
     local env = setmetatable({
@@ -12047,6 +12048,13 @@ do
       env.core.getRealTime = function() return 120 end
       env.actors.noteCrimeCombat({ ref = N, cellKey = 'balmora' }, true)
       check('...and a later theft calls the guard again', #sent == 5)
+      -- Finding 1868: a quest's line sent them at us, and then they see a theft: two claims, told apart.
+      env.core.getRealTime = function() return 240 end
+      env.actors.noteCrimeCombat({ ref = N, cellKey = 'balmora' }, nil, false)
+      env.actors.noteCrimeCombat({ ref = N, cellKey = 'balmora' }, nil, true)
+      env.actors.noteCrimeCombat({ ref = N, cellKey = 'balmora' }, true, true)
+      check('finding 1868: the claim says whether they saw a crime', #sent == 8 and sent[6][2].seen == false
+        and sent[7][2].seen == true and sent[8][2].seen == true and sent[8][2].pursue == true, tostring(#sent))
     end
   end
   do -- finding 561: A GUARD CHASING ONE PLAYER REFUSED TO TALK TO EVERYBODY ELSE. Npc::activate reads
@@ -12187,7 +12195,7 @@ do
     -- Finding 1866: the thief's companion and summons were in it too. The engine files the fight with the thief, and the
     -- paid fine ends it for everybody on their side (vanilla's stopCombat). A guard's walk to an arrest too: they may resist.
     local filed = {}
-    env.mp.noteCrimeFight = function(w, b) filed[#filed + 1] = { w, b } end
+    env.mp.noteCrimeFight = function(w, b, seen) filed[#filed + 1] = { w, b, seen } end
     actors.handlers.MP_ActorAI({ ref = shop, cellKey = '-2,-7', combat = 7, crime = true, pursue = true })
     check('finding 1866: a guard on the way to an arrest is filed with the thief', #filed == 1 and filed[1][1] == shop and filed[1][2] == thief)
     filed = {}
@@ -12195,6 +12203,36 @@ do
     check('finding 1866: a fight that is about no crime is not', #filed == 0)
     actors.handlers.MP_ActorAI({ ref = shop, cellKey = '-2,-7', combat = 7, crime = true })
     check('finding 1866: a witness who fights the thief is filed in the engine with the thief', #filed == 1 and filed[1][1] == shop and filed[1][2] == thief)
+    -- Finding 1868: a crime seen only when the page says so. An older page: filed as before, as no crime seen.
+    check('finding 1868: a page that does not say: no crime seen', filed[1] and filed[1][3] == false)
+    for _, pursue in ipairs({ false, true }) do
+      filed = {}
+      actors.handlers.MP_ActorAI({ ref = shop, cellKey = '-2,-7', combat = 7, crime = true, seen = true, pursue = pursue or nil })
+      check('finding 1868: a witness or a guard who saw the theft is filed so', #filed == 1 and filed[1][3] == true)
+    end
+    filed = {}
+    actors.handlers.MP_ActorAI({ ref = shop, cellKey = '-2,-7', combat = 7, crime = true, again = true })
+    check('finding 1868: a fight told again after a restart: no crime seen', #filed == 1 and filed[1][3] == false)
+    actors.calmCrimeWitnesses(7, thief)
+    sent, filed = {}, {}
+    actors.handlers.MP_ActorAI({ ref = shop, cellKey = '-2,-7', combat = 7, crime = true, seen = false })
+    local fights = sent[1] and sent[1][1] == 'StartAIPackage' and sent[1][2].type == 'Combat'
+    check('finding 1868: sent by a quest\'s line: they fight, nothing is filed, and a paid fine does not end it',
+      fights and #filed == 0 and actors.calmCrimeWitnesses(7, thief) == 0)
+    -- The word waits for the thief's body (862), and the fine is paid before it comes: over. A quest's fight is not.
+    local late, there = { id = 'late' }, false
+    actors.init({ ownIdFn = function() return nil end, netIdOf = function() return 42 end,
+      playerObjOf = function(id) return id == 9 and there and late or nil end })
+    for i, c in ipairs({ { seen = true, pays = false, starts = true }, { seen = true, pays = true, starts = false },
+      { pays = true, starts = false }, { seen = false, pays = true, starts = true } }) do
+      sent, there = {}, false
+      actors.handlers.MP_ActorAI({ ref = shop, cellKey = '-2,-7', combat = 9, crime = true, seen = c.seen })
+      check('finding 1868: the word waits for the body', #sent == 0 and next(actors.fightsWaiting) ~= nil)
+      if c.pays then actors.calmCrimeWitnesses(9, nil) end
+      there = true
+      actors.fightsWaitTick(require('openmw.core').getRealTime() + 4 * i)
+      check('finding 1868: the late word, case ' .. i, (#sent > 0) == c.starts and next(actors.fightsWaiting) == nil, tostring(#sent))
+    end
     local ac = src('openmw/apps/openmw/mwmechanics/actors.cpp')
     local p1 = ac:find('takePaidWitnessCrimes(witnessRef', 1, true) or 0
     local p2 = ac:find('takeSettledGrudges(', p1, true) or 0

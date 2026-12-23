@@ -220,6 +220,9 @@ test('finding 1615: a blow at somebody who was fighting already is no assault, a
   srcMatch(fn, /if \(sawCrime != -1\)\s*\{[^}]*noteWitnessCrime\(vRef, aRef, sawCrime, 0, 0\);\s*addAvatarGrudge\(vRef, aRef, avatarGrudge\(original\.as<MWLua::Object>\(\)\.id\(\), aRef\)\);\s*\}/, 'finding 1867: the copy');
   srcMatch(fn, /bool setOnPcHitMe = !\(byCreature\.is<bool>\(\) && byCreature\.as<bool>\(\)\);/, 'a creature of the player is not the player (1616)');
   srcMatch(fn, /const bool peaceful = !fought && /, 'they fight on');
+  // Finding 1868: a theft is judged on the thief's page: the simulator files it as a crime seen, but only when that page says it was one.
+  const told = src.slice(src.indexOf('api["noteCrimeFight"]'), src.indexOf('api["noteCrimeFight"]') + 1100);
+  srcMatch(told, /if \(!seen\.value_or\(false\)\)\s*return;[^}]*noteCrimeOffender\(id, avatar\.id\(\)\);\s*noteWitnessCrime\(witness\.id\(\), avatar\.id\(\), id, 0, 0\);/, 'finding 1868: a theft seen');
   // What the request says is the engine's own rule, the package half of canCommitCrimeAgainst: a guard on the way to arrest them too.
   const at = src.indexOf('api["foughtAlready"]'), ask = src.slice(at, at + 2200);
   srcMatch(ask, /if \(seq\.isPursuing\(by\)\)\s*return true;/, 'on the way to arrest them');
