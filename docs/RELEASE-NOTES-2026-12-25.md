@@ -62,8 +62,9 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - **Quest people and enemies are there for you,** also if a stranger or a friend was first. <!-- UNPROVEN: 497, 500, 626, 632, 765, 890, 1005-1008, 1470, 1485, 1619, 1763, 1990; TONIGHT s1102; run s1764 -->
 - **Every kill counts, once:** when you leave quickly, when friends share the enemies out, and when several of one kind
   fall together. <!-- GOES UNLESS s2201 PASSES; UNPROVEN: 631, 1430, 1432, 1465, 1469, 1482, 1552, 1554, 1645; run s2185, s2195, s2201 -->
-- **Private story fights** stay whole when a friend walks in, leaves or joins in the middle, and after a reload. If you
-  fall and your friends win, you can fight again. <!-- OLD s1604; 680, 682, 685, 687, 689, 691, 693, 771, 774-778, 864, 904, 1378, 1480 -->
+- **Private story fights** keep their wounded and their dead when your leader walks in or leaves, and whom you have beaten
+  stays beaten when you leave or reload. If you fall, wake up elsewhere and your friends win, you can still fight that
+  opponent. <!-- UNIT; fuller if s1604 passes: 682, 689, 693, 771, 1480 -->
 - **People your quest has calmed** are calm for you and your party, and your game no longer says that they are in combat.
   <!-- UNIT: 676, 1433, 1434, 1444 -->
 - **People who walk for a quest** go their whole way, for everybody who watches, also when the server starts
@@ -103,7 +104,8 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - **The first blow** at somebody who has just come into view reaches them. <!-- UNPROVEN: 1466, 1467, 1499 -->
 - **Friends are not in the way** of your blow, arrow or fireball, and area magic spares them, their companions and
   peaceful people. <!-- UNPROVEN: 961, 962, 966, 971, 972, 977 -->
-- **Your companions and summons** forgive a stray blow, and strangers can neither kill nor command them. <!-- OLD s1334; 525, 963, 964, 968 -->
+- **Your companions and summons:** a friend's stray blow no longer turns them against your friend. Strangers cannot hurt
+  your hired guards and pack animals, or take your summons by a spell. <!-- UNIT; fuller if s1334 passes: 525, 963, 964, 968 -->
 - **Healing, blessings and potions** do what they say, for as long as they say, also from a friend and also two of a kind.
   <!-- PROVEN in part by s2157; 260, 261, 960, 1370, 1371, 1375, 1521, 1522, 1872 -->
 - **Strong potions, spells and enchantments you made** are kept, whatever others have made. <!-- UNPROVEN: 609, 627, 907, 913, 916, 1120, 1690, 1691 -->
