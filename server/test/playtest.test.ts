@@ -237,7 +237,7 @@ test('playtest: the restated rule is the server\'s for every quest and every sta
     for (const [q, row] of Object.entries(quests) as Array<[string, Any]>) {
       for (const idx of row.stages) for (const have of row.stages.filter((s: number) => s < idx)) for (const was of [undefined, ...row.stages.filter((s: number) => s < idx)]) {
         const w = creditServer(['A', 'B'], tables);
-        const want = creditRule({ ...row, stages: tables.questStages.get(q) }, have, idx, was), { kind, seen } = kindOf(w, q, was, have, idx);
+        const want = creditRule({ ...row, stages: tables.questStages.get(q) }, have, idx, was, {}, q), { kind, seen } = kindOf(w, q, was, have, idx);
         const gives = want.kind === 'credit' ? creditGives(row, idx, []) : { items: {}, join: [], rep: {} };
         n++; kinds[want.kind] = (kinds[want.kind] ?? 0) + 1;
         if (kind !== want.kind) bad.push(`${q} B ${have}, A ${was ?? '-'} -> ${idx}: the server ${kind}, the model ${want.kind}`);

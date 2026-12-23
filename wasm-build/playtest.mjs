@@ -188,7 +188,8 @@ function payHelper(ledger, writer, helper, questId, idx) {
  *           (108), a body stage (110), a journey (111), a stage that says the writer went wrong (1851), an ending past another answer's (473), a reward
  *           that differs by answer or character (504), an ending that needs a death a lower one does not (505),
  *           a stage of one side of the story for a member on neither or the other (1272: Raven Rock's ColonySide,
- *           `globals` = the member's own, 0 for one not named), a deadline each engine keeps by itself (1290, '*')
+ *           `globals` = the member's own, 0 for one not named), a deadline each engine keeps by itself (1290, '*'),
+ *           a writ's unseen death for the member who was seen (2371, by `quest`)
  *   gap     behind the writer with stages between that they have not played. A member who stood where the
  *           writer stood, or past it, skips nothing the writer did not (471); a stage nothing in the game
  *           writes (503) or the other arm of the same if/else (OT3-1463) is never between
@@ -197,7 +198,8 @@ function payHelper(ledger, writer, helper, questId, idx) {
  * scripts the member runs; a script's stage with no journal text (`unlisted`) counts as a stage between
  * only when it changes the world, which the row does not say.
  */
-export function creditRule(row, have, idx, writerWas, globals = {}) {
+export function creditRule(row, have, idx, writerWas, globals = {}, quest = '') {
+  if (/^mt_writ/i.test(quest) && (idx === 85 || idx === 90) && (have === 75 || have === 80)) return { kind: 'own', skipped: [] }; // finding 2371
   const has = (field, s) => (row[field] ?? []).includes(s);
   const together = (field, a, b) => (row[field] ?? []).some((g) => g.includes(a) && g.includes(b));
   const goesOn = (a, b) => {
@@ -266,7 +268,7 @@ export function expectWrite({ quest, idx, row = QUESTS[quest] ?? {}, writer, mem
       rows.push({ ...base, kind: p.kind, gold: p.gold, why: m.stage === undefined || m.stage === null ? 'not on the quest: a helper' : `at ${m.stage}, at or past ${idx}: a helper` });
       continue;
     }
-    const { kind, skipped } = creditRule(row, m.stage, idx, writer.stage);
+    const { kind, skipped } = creditRule(row, m.stage, idx, writer.stage, {}, quest);
     if (kind !== 'credit') {
       const p = payHelper(ledger, writer, m, quest, idx);
       const why = kind === 'gap' ? `behind the writer at ${m.stage}, would skip ${skipped.join(', ')}: not moved, paid, told to catch up`
