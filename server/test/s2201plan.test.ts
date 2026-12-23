@@ -19,8 +19,11 @@ test('s2201: the judge', opts, async () => {
   assert.equal(p.stepOf(1, [1, 1, 3, 3]), 'one');
   assert.equal(p.stepOf(1, [1, 2, 3]), 'two');
   assert.equal(p.stepOf(1, [1, 2]), '1 -> 2');
-  const used = [p.ALONE, ...p.PAIRS.flat()];
-  assert.equal(new Set(used).size, used.length, 'no troll twice');
+  const pairs = p.PAIRS.flat() as number[];
+  assert.equal(new Set(pairs).size, pairs.length, 'no troll twice');
+  assert.equal(new Set(p.ALONE).size, 4, 'four tries, each with its own troll');
+  assert.ok(p.PAIRS.filter((x: number[]) => !x.some((i) => p.ALONE.slice(0, 2).includes(i))).length === 3, 'one race lost costs no pair');
+  assert.ok(p.PAIRS.filter((x: number[]) => !x.some((i) => p.ALONE.includes(i))).length >= 2, 'and four leave two');
   assert.ok(p.STAY_MS >= 20_000 + 8_000 + 10_000, 'the wait outlasts the 20 s before anything owed is played, and the 8 s of a death');
   assert.deepEqual(readdirSync(SCEN_DIR).filter((f) => f.startsWith('s2201-')), [NAME]);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2201 | ${NAME} |`), 'a row in JOURNEY.md');

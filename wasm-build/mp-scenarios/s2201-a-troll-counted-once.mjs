@@ -9,7 +9,7 @@
 // Written against what the player has, not against the server's lines: the count on the page, then in the stored record. The server's own words
 // (quest.death_scene_left, _played) are logged beside it. After each reload the player is put back where the kill was: a death is played again
 // only near there, and 20 s after the return at the earliest.
-// NOT JUDGED (red): the count had moved before the reload, or it came right without the death being played again: the page's own late report, and
+// NOT JUDGED (red): in four tries the count had moved before the reload, or it came right without the death being played again: the page's own late report, and
 // nothing was tested (15541); three pairs of trolls and never one step of two (15542).
 // SEAMS (logged): the quests before, the trips (PositionCell), toughen, health kept up, hitn: blows of 900.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: a blow of 900 fells a troll; two that fall within a quarter of a second are read within the same second
@@ -33,8 +33,8 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 18 * 60_000;
 export const COUNT = 'trollsdead';
 const BEFORE = [['bm_cariusgone', 100], ['bm_ceremony1', 100], ['bm_bearhunt1', 100], [HUMAN, 70]];
-/** Which trolls (TROLLS, from 0): one by itself, then up to three pairs, each pair near each other. */
-export const ALONE = 0, PAIRS = [[4, 7], [1, 6], [2, 3]];
+/** Which trolls (TROLLS, from 0): one by itself (the others for a race that was lost), then the pairs still alive, each pair near each other. */
+export const ALONE = [0, 5, 2, 3], PAIRS = [[4, 7], [1, 6], [2, 3]];
 export const COME_MS = 90_000, STAY_MS = 60_000; // what is owed waits up to 20 s after the return, and a death is shown for 8 s
 
 /** The changes of the count, as the page saw them, from `base`: 'one' step of two, 'two' steps of one, else what was seen. */
@@ -81,32 +81,40 @@ export default async function run(ctx) {
       const kept = Number(storedGlobal(await stored(ctx, MARKS.a), COUNT) ?? 0);
       assert.equal(kept, want, `the record says ${kept}, the page ${want}`);
     };
+    const used = new Set();
     let stop = keepFull(ctx, a);
     const reload = async (i) => { await stop(); await reloadPage(a); stop = keepFull(ctx, a); await goTo(i, 'back to where the kill was'); };
     try {
-      // --- 1. one troll, and gone.
-      await v.need('to the first troll', () => goTo(ALONE, 'to the first troll'));
-      const base = await count();
-      let fell = false;
-      for (const until = Date.now() + 60_000; !fell && Date.now() < until;) {
-        await a.cmd(`hitn:${TROLL}:900`);
-        for (const next = Date.now() + 1_500; !fell && Date.now() < next; await ctx.sleep(100)) fell = (await a.eval('window.omw.state.killCountOf||""')).toLowerCase().startsWith(`${TROLL}=`);
+      // --- 1. one troll, and gone. The page is cut off as soon as the SERVER has the kill: the page's own tally (killCountOf) comes
+      // about a second later, and on 60271e3a the count had moved by then. A race lost is run again with another troll.
+      const kills = () => srvEvents(ctx, 'world.kill', 1e9).filter((e) => e.refId === TROLL).length;
+      const played = () => srvEvents(ctx, 'quest.death_scene_played', 1e9).length;
+      let judged = false;
+      for (const [n, i] of ALONE.entries()) {
+        await v.need(`to troll ${i + 1}`, () => goTo(i, `to troll ${i + 1}`));
+        const base = await count(), dead = kills(), played0 = played();
+        used.add(i);
+        for (const until = Date.now() + 60_000; kills() === dead && Date.now() < until;) {
+          await a.cmd(`hitn:${TROLL}:900`);
+          for (const next = Date.now() + 1_500; kills() === dead && Date.now() < next;) await ctx.sleep(50);
+        }
+        const lost = kills() === dead ? 'no troll fell in 60 s' : await count() !== base ? 'the count had moved before the page was gone' : '';
+        if (!lost) {
+          const t0 = Date.now(), fell = kills() - dead;
+          await reload(i);
+          ctx.log(`the page was reloaded right after the kill (${fell}) and back ${Math.round((Date.now() - t0) / 1000)} s later`);
+          const why = await afterReload(base + fell).then(() => '', (e) => String(e.message).split('\n')[0]);
+          if (why) { v.fail(15541, why); judged = true; break; }
+          if (played() > played0) { v.ok(15541, 'played again and counted once'); judged = true; break; }
+        }
+        ctx.log(`  try ${n + 1} of ${ALONE.length} with troll ${i + 1}: ${lost || 'counted, but the death was never played again: the page had reported it itself'}`);
+        await ctx.sleep(6_000); // the count of a lost race comes in
       }
-      if (!fell) v.skip(15541, 'no troll fell in 60 s');
-      else if (await count() !== base) v.skip(15541, 'the count had moved before the page was gone');
-      else {
-        const t0 = Date.now(), played = () => srvEvents(ctx, 'quest.death_scene_played').length, played0 = played();
-        await reload(ALONE);
-        ctx.log(`the page was reloaded right after the kill and back ${Math.round((Date.now() - t0) / 1000)} s later`);
-        const why = await afterReload(base + 1).then(() => '', (e) => String(e.message).split('\n')[0]);
-        if (why) v.fail(15541, why);
-        else if (played() === played0) v.skip(15541, 'counted, but the death was never played again: the page had reported it itself');
-        else v.ok(15541, 'played again and counted once');
-      }
+      if (!judged) v.skip(15541, `never cut off in time in ${ALONE.length} tries`);
 
       // --- 2. two in one second.
       let joint = false;
-      for (const [i, j] of PAIRS) {
+      for (const [i, j] of PAIRS.filter((p) => !p.some((k) => used.has(k)))) {
         await goTo(i, `to troll ${i + 1}`);
         const from = await count(), dead = await tally();
         await a.eval(`(function(){ window.__s2201 = []; clearInterval(window.__s2201t); window.__s2201t = setInterval(function(){
