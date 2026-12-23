@@ -2,7 +2,7 @@
 FOR THE COORDINATOR, NOT FOR PLAYERS. Plane OT3-2127. The published text must not hold this block or the marks:
     sed -E '/^<!--$/,/^-->$/d; s/ *<!--.*-->//' docs/RELEASE-NOTES-2026-12-25.md
 
-Range: 8093645c (live since 2026-12-09) to the integration branch at 26a83a1e5. Fixes merged later are not in it.
+Range: 8093645c (live since 2026-12-09) to the integration branch at 26a83a1e5. Later fixes are not in it.
 
 The mark at the end of a line says what stands behind it; bare numbers are findings:
 - PROVEN by sNNNN: that scenario passed in a browser on a build of this range (up to 60271e3a). It must pass again on the
@@ -170,7 +170,7 @@ The game chooses low, medium or high quality for your computer. What is only for
   that stay sharp up close, eyes that get used to the dark; on high also sun rays, smooth edges and a view half as far
   again. <!-- NOT PROVEN YET: OT3-1110, OT3-1115, OT3-1192, OT3-1199, OT3-1768, OT3-2069, OT3-2213; run s990 -->
 - **Built-in graphics** see less far than before: up to a quarter less, small laptops up to half. That is the
-  price for smoother play. <!-- NOT PROVEN YET: OT3-1499, OT3-1837; read in the page's code -->
+  price for smoother play. <!-- NOT PROVEN YET: OT3-1499, OT3-1837 -->
 - **Magic is seen:** glowing hands, summoning flashes, shields and enchanted armour, on everybody. <!-- NOT PROVEN YET: 906, 1374, OT3-2680, OT3-2681, OT3-2684; run s2021, s2197 -->
 - **Archers** aim up and down, and friends at another point of the story are clean, see-through figures. <!-- NOT PROVEN YET: OT3-2475, OT3-2705, OT3-2733; run s2187 -->
 - **Your own figure** stands in the inventory window again, complete and in its own race. <!-- PROVEN in part by s1911; 669, OT3-2056, OT3-3074; run s1011 -->
