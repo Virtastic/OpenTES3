@@ -19,7 +19,7 @@ The mark at the end of a line says what stands behind it; bare numbers are findi
 sun rays; smooth edges; bigger moons and more stars; soft shade in corners; walls sharp up close; clear ghosts and
 archers aiming (s2187); no shining smoke at night; people who stretch and dance (s2571); torches only where it is dark
 (s2170).
-Repaired meshes stay out while the asset pack is in the release (OT3-2480): most repairs do nothing on its models.
+Repaired meshes stay out until the maintainer has decided about OT3-2480.
 
 Left out as off: release-look.md section 3, several simulators, the memory saver, the newcomers' line in a slow world.
 Left out as open: 1214, 1740, 684.
@@ -173,8 +173,8 @@ The game chooses low, medium or high quality for your computer.
 - **Shade is no longer black.** Trees have green leaves again, and you can see faces and clothes in the shade. <!-- seen on 60271e3a, low and high; OT3-1542; TONIGHT s2205 -->
 - **The sea follows the wind.** On high it gets rough in an ash storm. <!-- seen on high only; OT3-2066; TONIGHT s2009 -->
 - **Medium and high:** the land fades into haze, bit by bit, and by night shadows fall away from the moon. <!-- seen; OT3-1186, OT3-1142; TONIGHT s2145, s2005 -->
-- **Medium and high with a separate graphics card:** cups and jugs catch the candlelight, candles have a soft glow, and in
-  dark halls your eyes get used to the dark. <!-- seen, measured; glow and halls only on WebGPU, and out if [fx] hdr goes off; TONIGHT s2145 -->
+- **Medium and high with a separate graphics card:** metal cups and jugs catch the candlelight, candles have a soft glow, and
+  in dark halls your eyes get used to the dark. <!-- seen, measured; glow and halls only on WebGPU, and out if [fx] hdr goes off; TONIGHT s2145 -->
 - **High with a separate graphics card:** you see half as far again, to the hills behind Balmora and the trees
   across the bay of Seyda Neen. <!-- seen; OT3-1768; TONIGHT s2145 -->
 - **Built-in graphics** see less far than before: up to a quarter less, small laptops up to half. A precaution: on a
