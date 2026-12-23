@@ -4,7 +4,7 @@
 - **Who is affected:** whoever bribes Ra'tesh before the duel with Karrod (`TR_Champion`), always; after a restart also the other people a script has
   weakened or strengthened for good (Mastrius under his curse, Falco, the masters of the vampire clans).
 - **Severity:** low. The duel can be won all the same, it is only harder than what was paid for.
-- **State:** open, for after Christmas. Nothing was changed.
+- **State:** the same fault as finding 2260 (OT3-3316), whose mend covers it; nothing was changed here.
 
 ## What
 
@@ -23,8 +23,9 @@ On the real server with a model of the simulator: one player, and two friends. T
 comes: the copy is there again, and no order goes out for it in nine seconds. After an orderly stop and start of the server, with both friends back, the attack is
 ordered again for each, the lower strength and the spell are not. That the copy does not take over the attributes is read in `copyState`, not played in the game.
 
-## How it could be mended
+Part of the bribe does arrive: 100 points of health and fatigue, because the copy takes the bars over. The quest ends without the bribe: he gives up at 100 health in either case.
 
-Finding 900 has the pattern: the dead ash vampires' toll on Dagoth Ur goes along with the row of the copy (`weaken`) and is laid on each new body once. The same row
-could carry what scripts have asked for on this person, for this character. The danger is to lay it on twice, so that Karrod ends with no strength at all. That is why it is not for
-the week of the release.
+## What is left once 2260 is in
+
+As told by its author, not read here: the record of what a script changed is kept for each character and laid on a new copy once. Two cases stay open: a simulator that starts again
+alone in the middle of a duel, until the player leaves and comes back, and people who are nobody's private copy (the residual of finding 147).
