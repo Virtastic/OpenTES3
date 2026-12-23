@@ -16,10 +16,11 @@ const cut = (a: string, b: string) => {
 };
 
 async function ask(want: string, answers: { status: number; ticket?: string }[]) {
+  const said: string[] = [];
   const rebooted: string[] = [], asked: string[] = [], ticks: (() => void)[] = [], store = new Map<string, string>();
-  const window: Record<string, unknown> = { omw: { state: { needFreshTicket: want } }, __omwLockerToken: 'LOCK' };
+  const window: Record<string, unknown> = { omw: { state: { needFreshTicket: want } }, __omwLockerToken: 'LOCK', __omwLoading: { show: (t: string) => said.push(t) } };
   vm.runInNewContext(cut('(function watchTicketRescue(){', '})();'), {
-    window, URL, JSON, Date, String, Promise, AbortSignal, mpLog() {},
+    window, URL, JSON, Date, String, Promise, Math, AbortSignal, mpLog() {}, fatalOverlay: (t: string, _d: string, _r: boolean, o: { actionHref?: string }) => said.push(t + (o.actionHref ?? '')),
     sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
     setInterval: (f: () => void) => void ticks.push(f), setTimeout: (f: () => void) => setImmediate(f),
     fetch: async (u: string, o: { headers: { authorization: string } }) => {
@@ -29,8 +30,8 @@ async function ask(want: string, answers: { status: number; ticket?: string }[])
     rebootIntoWorld: (u: string) => { rebooted.push(u); return Promise.resolve(); },
   });
   ticks[0]!(); ticks[0]!();
-  for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
-  return { rebooted, asked, ticket: window['__omwLoginTicket'] };
+  for (let i = 0; i < 120; i++) await new Promise((r) => setImmediate(r));
+  return { rebooted, asked, said, rescuing: window['__omwRescuing'], ticket: window['__omwLoginTicket'], spare: (window['__omwSpareTicket'] as { ticket: string } | undefined)?.ticket };
 }
 
 test('1259: before the first join the running game gets a new ticket and the page stays', opts, async () => {
@@ -40,7 +41,7 @@ test('1259: before the first join the running game gets a new ticket and the pag
   assert.deepEqual(r.asked, Array(2).fill('https://play.example/auth/ticket Bearer LOCK'));
   const out = await ask(W + '|here', [{ status: 401 }]);
   assert.deepEqual([out.ticket, out.asked.length, out.rebooted.length], [undefined, 1, 0], 'a sign-in that ran out is not tried again');
-  assert.equal((await ask(W, [])).rebooted.length, 1, 'after a join it is still a new page');
+  assert.equal((await ask(W, [{ status: 200, ticket: 'N' }])).rebooted.length, 1, 'after a join it is still a new page');
 });
 
 test('1258: a player in line reads the words of the server, not "The server is restarting"', opts, () => {
@@ -58,4 +59,27 @@ test('1258: a player in line reads the words of the server, not "The server is r
   tick('Joined'); assert.equal(up, false); assert.equal(state['worldQueue'], '');
   state['serverRestarting'] = '1'; tick('Reconnecting');
   assert.match(shown.at(-1)!, /server is restarting/, 'a restart still says so');
+});
+
+test('1718: back after ten minutes: only a refusal is a refusal, and nobody is told they change world', opts, async () => {
+  const W = '1|wss://play.example/w/vvardenfell|resume refused, no ticket in hand';
+  const late = await ask(W, [{ status: 502 }, { status: 429 }, { status: 503 }, { status: 502 }, { status: 200, ticket: 'NEW' }]);
+  assert.deepEqual([late.rebooted.length, late.spare, late.rescuing], [1, 'NEW', true], 'asked until it answered; the new page uses that ticket');
+  assert.deepEqual(late.said, []);
+  const over = await ask(W, [{ status: 401 }]);
+  assert.deepEqual([over.rebooted.length, over.asked.length, over.rescuing], [0, 1, false]);
+  assert.deepEqual(over.said, ['Your session has ended/play#mperror=not_signed_in']);
+  const silent = await ask(W, []);
+  assert.equal(silent.rebooted.length, 0); assert.ok(silent.asked.length <= 20); assert.deepEqual(silent.said, ['The server did not answer']);
+  assert.match(cut('async function rebootIntoWorld(', "'Getting you a seat…');"), /if \(!window\.__omwRescuing\) window\.__omwLoading\.show\('Changing world'/);
+});
+
+test('1718: while the page still asks, the game\'s own 10 s limit neither ends the session nor gives the controls back', opts, () => {
+  const watch = cut("                 if (s === 'Failed' && window.__omwRescuing) return;", "handled = true;");
+  const win: Record<string, unknown> = { __omwRescuing: true };
+  const ends = () => new Function('s', 'window', `var handled = false; (function(){ ${watch} } })(); return handled;`)('Failed', win) as boolean;
+  assert.equal(ends(), false); win['__omwRescuing'] = false; assert.equal(ends(), true);
+  const held: boolean[] = [], ctx = vm.createContext({ window: { omw: { state: {} }, __omwRescuing: true, __omwLoading: { show() {}, up: () => true, hide: () => held.push(false) } }, uiHold: (h: boolean) => held.push(h), setStatus() {}, everJoinedOnce: true, netHold: true, m: { state: 'Failed' }, lineShown: '', String });
+  vm.runInContext(cut("    var mpSt = (m.state || '');", "state.worldQueue = ''; } catch (e) {} }\n      }\n    }"), ctx);
+  assert.deepEqual(held, []);
 });

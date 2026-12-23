@@ -5583,6 +5583,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  if (s === 'Joined') { if (wasJoined && dropped) omwEngineWatch(); wasJoined = true; dropped = false; }
                  else if (wasJoined) dropped = true;
                  if (s === 'Joined') { try { sessionStorage.removeItem(BAD_CONTENT_RELOADED); } catch(e){} }
+                 if (s === 'Failed' && window.__omwRescuing) return; // finding 1718: the page is still asking
                  if (s === 'Failed' && !handled){
                    handled = true;
                    // A session that ENDED (kicked, logged in elsewhere, banned mid-game, a connection lost
@@ -9463,7 +9464,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     // Nothing names a destination any more (no world switching, OT3-298): the callers are the
     // character switch and the SSO rescue, both into the one world.
     try { sessionStorage.setItem('opentes3:switchAt', String(Date.now())); } catch (e) {}
-    window.__omwLoading.show('Changing world', 'Getting you a seat…');
+    if (!window.__omwRescuing) window.__omwLoading.show('Changing world', 'Getting you a seat…'); // finding 1718
     // A SEAT MINTED AHEAD. Opening the social panel asks for a ticket in the background
     // (__omwPremintTicket below), so the click that follows does not wait a round trip for it.
     // Single use, 15 minutes server-side; taken only while comfortably inside that.
@@ -9695,19 +9696,38 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   // slow line was a second start of minutes, and for a player in line the loss of the place they had waited for.
   (function watchTicketRescue(){
     var seen = '';
-    async function ticketHere(target, why){
-      mpLog('[mp] ' + why + ' — minting a fresh ticket for the running game');
-      for (var i = 0; i < 3; i++) {
-        if (i) await new Promise(function(res){ setTimeout(res, 1500); });
+    // Finding 1718: a computer closed for longer than the server keeps the way back open (5 minutes) comes through
+    // here, often before its network is up. Only a refusal is a refusal: without an answer it is asked again, and
+    // net.lua's own deadline (10 s after a join, 40 s before one) does not get to say "your sign-in was not
+    // accepted" meanwhile (__omwRescuing, read by the watcher of the Failed state).
+    async function freshTicket(target, forMs){
+      var u = new URL(target), t0 = Date.now(), url = (u.protocol === 'wss:' ? 'https:' : 'http:') + '//' + u.host + '/auth/ticket';
+      for (var i = 0; i < 20 && Date.now() - t0 < forMs; i++) {
+        if (i) await new Promise(function(res){ setTimeout(res, 1500 + Math.random() * 2000); });
         try {
-          var u = new URL(target);
-          var r = await fetch((u.protocol === 'wss:' ? 'https:' : 'http:') + '//' + u.host + '/auth/ticket', { method: 'POST',
-            headers: { authorization: 'Bearer ' + window.__omwLockerToken }, signal: AbortSignal.timeout(10000) });
-          if (r.ok) { window.__omwLoginTicket = (await r.json()).ticket || ''; return; }
-          if (r.status < 500) break; // a session that ran out: net.lua's deadline says "sign in again"
+          var r = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + window.__omwLockerToken }, signal: AbortSignal.timeout(10000) });
+          if (r.ok) return (await r.json()).ticket || '';
+          if (r.status < 500 && r.status !== 429) {
+            fatalOverlay('Your session has ended', 'Sign in again to keep playing. Your character is saved on the server.', false,
+              { kicker: 'Morrowind Online', actionLabel: 'Sign in', actionHref: '/play#mperror=not_signed_in' });
+            return '';
+          }
         } catch (e) { /* timed out or unreachable: once more */ }
       }
-      mpLog('[mp] no fresh ticket for the running game', 'err');
+      fatalOverlay('The server did not answer', 'Check your internet connection. The server may also be restarting: wait a minute, then reload to try again.', true, { kicker: 'Morrowind Online' });
+      return '';
+    }
+    async function rescue(target, why, here){
+      mpLog('[mp] ' + why + ' — minting a fresh ticket ' + (here ? 'for the running game' : 'and rejoining'));
+      window.__omwRescuing = true; // its screen is netLostWatch's
+      var t = '';
+      try {
+        t = await freshTicket(target, here ? 30000 : 60000);
+        if (t && here) window.__omwLoginTicket = t;
+        else if (t) { window.__omwSpareTicket = { ticket: t, at: Date.now() }; await rebootIntoWorld(target); return; } // leaving: the flag stays
+        else mpLog('[mp] no fresh ticket', 'err');
+      } catch (e) { mpLog('[mp] auth rescue failed: ' + e, 'err'); } // net.lua's deadline shows the modal
+      window.__omwRescuing = false;
     }
     setInterval(function(){
       var want = String(window.omw.state.needFreshTicket || '');
@@ -9715,7 +9735,8 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       seen = want;
       var target = want.split('|')[1] || '';
       var why = want.split('|')[2] || 'auth dead-end';
-      if (want.split('|')[3] === 'here') { ticketHere(target, why); return; }
+      if (!window.__omwLockerToken) { mpLog('[mp] ' + why + ' — no sign-in on this page to ask with', 'err'); return; } // the deadline says it
+      if (want.split('|')[3] === 'here') { rescue(target, why, true); return; }
       if (!target) { mpLog('[mp] auth rescue asked with no target — ignoring', 'err'); return; }
       var RKEY = 'opentes3-sso-rescues';
       var now = Date.now(), hist = [];
@@ -9726,10 +9747,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       }
       hist.push(now);
       try { sessionStorage.setItem(RKEY, JSON.stringify(hist)); } catch (e) {}
-      mpLog('[mp] ' + why + ' — minting a fresh ticket and rejoining');
-      Promise.resolve(rebootIntoWorld(target)).catch(function(e){
-        mpLog('[mp] auth rescue failed: ' + e, 'err'); // Lua's deadline shows the modal
-      });
+      rescue(target, why, false);
     }, 250);
   })();
 
@@ -12442,7 +12460,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     var inLine = mpSt === 'Joined' ? '' : String(window.omw.state.worldQueue || '');
     if (inLine && netHold && (inLine !== lineShown || !window.__omwLoading.up())) { lineShown = inLine; showInLine(inLine); }
     if (!inLine) lineShown = '';
-    var wantHold = mpSt === 'Reconnecting' || (restartFlagged && mpSt !== 'Joined' && mpSt !== '');
+    var wantHold = mpSt === 'Reconnecting' || (mpSt === 'Failed' && !!window.__omwRescuing) || (restartFlagged && mpSt !== 'Joined' && mpSt !== '');
     if (wantHold !== netHold) {
       netHold = wantHold;
       uiHold(wantHold);
