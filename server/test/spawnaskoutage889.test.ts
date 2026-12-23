@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { onLog, type LogEntry } from '../src/log';
 
 const CELL = 'solstheim, tombs of skaalara', PEER_PASS = 'peer-pass-889';
 const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
@@ -75,4 +76,39 @@ test('finding 889: and so is one the dying peer had been asked for and had not n
   w.server.world.sweepPrivateSpawns();
   await settle();
   assert.deepEqual(w.asksOf(next).map((q) => [q.recordId, q.count]), [['skaal_hunter', 1]]);
+});
+
+test('finding 889: two friends in one party, both asking in the last moment of the outage: a hunter each, asked once', async (t) => {
+  const w = await world(t);
+  const b = await TestClient.connect(w.server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Brannoc');
+  b.sendCellChange(CELL, 0, 0, 0);
+  await b.waitUntil(() => w.server.roster.inWorld().some((p) => p.name === 'Brannoc' && p.cellKey === CELL), 'arrived');
+  const friend = w.server.roster.inWorld().find((p) => p.name === 'Brannoc')!;
+  friend.inChargen = false;
+  assert.equal(w.server.social.partyInvite(w.me, friend.accountKey), 'ok');
+  assert.equal(w.server.social.partyAccept(friend, w.me.accountKey), 'ok');
+  await settle(400);
+  w.server.world.countsForCharacter = (rec) => rec === 'skaal_hunter'; // each friend's own count (finding 637)
+  w.server.world.simExpected = () => true;
+  w.peer.close();
+  await settle(400);
+  const next = await TestClient.simPeer(w.server.port, PEER_PASS, 'simpeer-two'); // in the world, holding nothing yet
+  t.after(() => next.close());
+  const said: LogEntry[] = [], stop = onLog((e) => { said.push(e); });
+  t.after(stop);
+  w.ask('skaal_hunter');
+  b.sendEvent('ObjectSpawnRequest', { tempId: 0, recordId: 'skaal_hunter', cellKey: CELL, x: 11, y: 21, z: 31, rotZ: 0, count: 1, actor: true });
+  await settle();
+  assert.equal(said.filter((e) => e.event === 'world.actor_spawn_unsimulated').length, 2, 'the log says that both asks came, and were kept');
+  for (const c of [w.a, b]) {
+    assert.equal(c.inbox.events.filter((e) => e.name === 'ObjectSpawnRefused').length, 1);
+    assert.equal(w.asksOf(c).length, 0, 'never the page\'s own engine');
+  }
+  w.server.world.sweepPrivateSpawns(); // a pass before the cell has its holder
+  next.sendCellChange(CELL, 0, 0, 0);
+  await next.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL);
+  for (let i = 0; i < 3; i++) { w.server.world.sweepPrivateSpawns(); await settle(100); }
+  assert.deepEqual(w.asksOf(next).map((q) => [q.recordId, q.count, q.forId]), [['skaal_hunter', 1, w.me.id], ['skaal_hunter', 1, friend.id]]);
 });

@@ -6888,6 +6888,7 @@ export class WorldState {
       if (holder === undefined && (this.outageHolds(cellKey, player) || (isPrivate && this.simExpected()))) { // OT3-278: the peer spawns it once it is back
         // Finding 889: the script asks once, and may have counted it (hunterScript: `huntercount`).
         if (isPrivate) this.notePrivateAsk(player, cellKey, recordId, count, { x, y, z }, undefined, first.ask);
+        log('info', 'world.actor_spawn_unsimulated', { recordId, cellKey, by: player.name, count, kept: isPrivate });
         player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'unsimulated' });
         return;
       }
