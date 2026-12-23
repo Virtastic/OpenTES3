@@ -18,7 +18,7 @@ The mark at the end of a line says what stands behind it; bare numbers are findi
 "Looks" follows graphics-overhaul/claims-sheet.md. Out until a picture or run shows it: light on the bottom and foam;
 sun rays; smooth edges; bigger moons; clear ghosts and
 archers aiming (s2187); no shining smoke at night; people who stretch and dance (s2571); torches only where it is dark
-(s2170). Judged and out: soft shade in corners, sharp walls, more stars.
+(s2170). Judged and out: soft shade in corners, sharp walls, more stars. No picture: eyes that get used to dark halls.
 Repaired meshes stay out until the maintainer has decided about OT3-2480.
 
 Out as off: release-look.md section 3, several simulators, the memory saver, the line in a slow world. Open: 1214, 1740, 684.
@@ -173,8 +173,8 @@ The game chooses the quality. Low is for 6 GB of memory or less, and for small l
 - **The sea follows the wind.** Except on low, the waves are stronger in an ash storm. <!-- seen on 65b8c54f, high and medium; OT3-2066 -->
 - **Except on low:** by night shadows fall away from the moon, and distant land looks a little softer in the haze.
   <!-- seen on 65b8c54f: high, medium, laptop settings; OT3-1186, OT3-1142 -->
-- **With a separate graphics card, except on low:** metal cups and jugs catch the candlelight, candles have a soft glow, and
-  in dark halls your eyes get used to the dark. <!-- cups, glow: seen on 65b8c54f, high; halls: measured, TONIGHT s2145; glow and halls WebGPU only, need [fx] hdr -->
+- **With a separate graphics card, except on low:** metal cups and jugs catch the candlelight, and candles have a
+  soft glow. <!-- seen on 65b8c54f, high and medium; glow WebGPU only, needs [fx] hdr -->
 - **High with a separate graphics card:** you see up to half as far again, to the hills behind Balmora and
   the trees across the bay of Seyda Neen. <!-- seen on 65b8c54f, view pinned; OT3-1768 -->
 - **Built-in graphics** see less far than before: up to a quarter less, small laptops up to half. A precaution: on a
