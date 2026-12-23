@@ -3507,5 +3507,6 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Computed: fog by distance for built-in graphics (`release-look.md` section 6). Advice there turned round on the same day: 12,288 stays, four hangs are known on these chips.
 - `first-ten-seconds.md` (new). Computed with the real `viewdistctl.lua`: high may never shorten its view (OT3-3177); the land draws in again after each shop. Read: trips have no loading screen (OT3-3175). Counted: fires already burn when a place is loaded. Two older notes corrected (people fade in; going out into the sun is hidden).
 - `shimmer-far-away.md` (new). Modelled outside the game: flicker of distant leaves and ropes on low and mid, OT3-3219.
+- `claims-sheet.md` (new), from the pictures of 22 and 23 December. New, measured: candle flames are pinkish white on mid and high (OT3-2898 came later and probably mends it, computed).
 - Next: the pictures of the noon build (from 13:45) into section 1 of `first-hour-look.md` and the column "seen" of `release-look.md`; then the `COST` lines into section 4.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
