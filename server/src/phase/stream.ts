@@ -153,6 +153,9 @@ export class PhaseStreamState {
     return viewerKey === BASE_PHASE || !this.cells.get(cellKey)?.refTags.has(refKey) || this.sentKeys.get(cellKey)?.has(viewerKey) !== false;
   }
 
+  /** Finding 1035: does this cell tag `refKey` at all? An untagged ref is in every phase: no viewer need be asked theirs. */
+  tagged(cellKey: string, refKey: string): boolean { return this.cells.get(cellKey)?.refTags.has(refKey) === true; }
+
   /** Is `refKey` in the phase `viewerKey` (undefined = base) of this cell? An unphased cell, or
    *  an untagged ref, is in every phase. */
   present(cellKey: string, refKey: string, viewerKey: string | undefined): boolean {

@@ -601,6 +601,8 @@ export const DEFAULT_SOON_MS = 1_500;
 // One sweep transaction stops staging docs after this long and yields to the event loop
 // before the next one (measured: 100 dirty 1 MB docs held the loop 740 ms in one go).
 const FLUSH_SLICE_MS = 15;
+/** Finding 1036: at most so many characters in one go of the 1.5 s write (about 1 ms each on a busy machine). */
+const FLUSH_SLICE_DOCS = 16;
 // A doc this large is logged (rate-limited) and counted: it is rewritten whole.
 const DOC_WARN_BYTES = 2 * 1024 * 1024;
 const SNAPSHOT_EVERY_MS = 10 * 60_000; // OT3-184: restore granularity
@@ -1231,7 +1233,7 @@ export class PlayerStore {
           this.soonTimer = undefined;
           const keys = [...this.soonKeys];
           this.soonKeys.clear();
-          return timeFlush('players', async () => this.commitEach(keys));
+          return timeFlush('players', () => this.commitSliced(keys));
         }, this.soonMs);
         this.soonTimer.unref();
       }
@@ -1341,6 +1343,22 @@ export class PlayerStore {
   private commitEach(keys: readonly string[]): void {
     const staged = keys.flatMap((k) => this.stageOr(k) ?? []);
     if (staged.length) this.applyStaged(staged);
+  }
+
+  /** Finding 1036: commitEach() with a turn of the loop after every FLUSH_SLICE_MS of encoding, like the sweep (flushAll): 200
+   *  players on quests are over a hundred characters each 1.5 s, and nobody moved while all of them were written. */
+  private async commitSliced(keys: readonly string[]): Promise<void> {
+    let i = 0;
+    while (i < keys.length) {
+      const from = i, t0 = performance.now();
+      const staged: StagedDoc[] = [];
+      while (i < keys.length && i - from < FLUSH_SLICE_DOCS && (i === from || performance.now() - t0 < FLUSH_SLICE_MS)) {
+        const st = this.stageOr(keys[i++]!);
+        if (st) staged.push(st);
+      }
+      if (staged.length) this.applyStaged(staged);
+      if (i < keys.length) await new Promise<void>((r) => setImmediate(r));
+    }
   }
 
   /** stage(), or nothing for a doc that cannot be encoded: it stays marked for the next flush. */

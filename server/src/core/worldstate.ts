@@ -2550,6 +2550,8 @@ export class WorldState {
     present: (v, cellKey, refKey, vphase) => vphase !== undefined
       ? (this.viewerPhaseKey(v, cellKey) ?? BASE_PHASE) === vphase
       : this.refPresentFor(v, cellKey, refKey),
+    // A content ref no phase changes is there for all; a runtime one may be somebody's own (refPresentFor).
+    forAll: (cellKey, refKey) => refKey.charCodeAt(0) === 99 /* c */ && !this.phaseStream.tagged(this.phaseStream.judgeCell(cellKey, refKey), refKey),
     setIdOf: (cellKey, refKey, vphase) => this.phaseStream.setIdOf(cellKey, refKey, vphase),
     dead: (cellKey, refKey, vphase) => vphase !== undefined && this.variants.get(cellKey, refKey, vphase)?.state === 'dead',
     refBody: (refKey) => { const r = parseRefKey(refKey); return r ? objRefToJs(r) as Record<string, JsLike> : undefined; },
@@ -2829,7 +2831,7 @@ export class WorldState {
     // home) is judged there, with the viewer's key FOR THAT CELL: the cell it stands in has no tag
     // for it, and read as untagged it reached every viewer (duma gro-lag2 in -9,5).
     const judge = this.phaseStream.judgeCell(cellKey, refKey);
-    if (!this.phaseStream.phased(judge)) return true;
+    if (!this.phaseStream.tagged(judge, refKey)) return true; // unphased cell, or a ref no phase changes (finding 1035: said before the viewer's key is worked out)
     const key = this.viewerPhaseKey(p, judge) ?? BASE_PHASE;
     // Finding 1060: the character's phase changed a moment ago (a stage just written) and the peer,
     // whose tags these are, has not been sent it: the key is in no tag, and every actor somebody
