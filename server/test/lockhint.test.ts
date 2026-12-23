@@ -38,8 +38,9 @@ test('lock hint: announced, says what to do, and Esc is left to the engine', opt
   srcMatch(html, /Click the game to continue, or press Esc for the menu\./);
   srcMatch(html, /kb\.lock\(\['Escape'\]\)/, 'keyboard lock in fullscreen, progressive');
   // The world key handler acts on Esc only for a page overlay, and returns otherwise.
-  const m = /if \(e\.key === 'Escape'\)\{\n([\s\S]*?)\n\s*return;\n\s*\}/.exec(html);
-  assert.ok(m, 'Esc branch found');
+  srcMatch(html, /if \(e\.key === 'Escape'\)\{\n\s*if \(closeTop\(\)\)\{ e\.preventDefault\(\); e\.stopPropagation\(\); \}\n\s*return;\n\s*\}/, 'Esc branch found');
+  const m = /function closeTop\(\)\{\n([\s\S]*?)\n\s*return escTop;\n\s*\}/.exec(html);
+  assert.ok(m, 'what it closes');
   // OT3-775: the overlay is picked by omwEscTop (the one opened last); each branch names one.
   for (const line of m[1]!.split('\n')) srcMatch(line, /tourEl|chatOpen|socialOpen|escTop === '(tour|chat|social)'/, 'only for a page overlay: ' + line.trim());
   srcMatch(html, /function omwEscTop\(stack, open\)\{[\s\S]*?return null;\n\s*\}/, 'no overlay open: Esc is not handled');

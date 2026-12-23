@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1063 findings 1940 to 1945: the page's own windows over the game on small and scaled screens (1366x768 at 125 and
-// 150 %, 1280x720) and by keyboard. The sizes were measured in Chromium; here the rules and the key blocks are held.
+// OT3-1063 findings 1940 to 1946: the page's own windows over the game on small and scaled screens (1366x768 at 125 and
+// 150 %, 1280x720) and by keyboard and controller. The sizes were measured in Chromium; here the rules and the key blocks are held.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -116,4 +116,22 @@ test('1942, 1943: a key held in the game when a box takes the keyboard comes up 
   mark(own, { code: 'KeyW', repeat: true }); assert.deepEqual(own, {});
   mark(own, { code: 'Space', repeat: false }); assert.deepEqual(own, { Space: 1 });
   assert.ok(!html.includes('ownKeys[e.code] = 1'), 'nothing takes a key any other way');
+});
+
+test('1946: B on a controller closes the window on top, A answers a message box', opts, () => {
+  const { omwPadStep, omwPadButton } = new Function(`${block('PADBOX')}; return { omwPadStep, omwPadButton };`)();
+  const pads = (...down: number[]) => [null, { buttons: [0, 1, 2, 3].map((i) => ({ pressed: down.includes(i) })) }];
+  let s = omwPadStep({ a: true, b: true }, pads(1)); assert.equal(s.act, null, 'held since before');
+  s = omwPadStep(s, pads()); s = omwPadStep(s, pads(1)); assert.equal(s.act, 'close');
+  s = omwPadStep(s, pads(1)); assert.equal(s.act, null, 'once for each press');
+  s = omwPadStep(omwPadStep(s, pads()), pads(0)); assert.equal(s.act, 'press');
+  assert.equal(omwPadStep(s, []).act, null, 'no controller');
+  const b = { tagName: 'BUTTON' }, first = {}, dlg = (id: string, omwAt = 0) => ({ id, omwAt, contains: (x: unknown) => x === b, querySelector: () => first });
+  assert.equal(omwPadButton(dlg('omw-ask'), b, 5000), b, 'what has the ring');
+  assert.equal(omwPadButton(dlg('omw-ask'), {}, 5000), null);
+  assert.equal(omwPadButton(dlg('omw-tour'), b, 5000), first, 'Next');
+  assert.equal(omwPadButton(dlg('mp-error-modal'), {}, 5000), first);
+  assert.equal(omwPadButton(dlg('mp-error-modal', 4500), b, 5000), null, 'not before it can be read');
+  assert.equal(omwPadButton(dlg('omw-social'), b, 5000), null);
+  assert.equal(omwPadButton(null, b, 5000), null);
 });

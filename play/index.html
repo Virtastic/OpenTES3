@@ -4653,6 +4653,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    }
    /*END BOXKEYS*/
    var boxKeys = {};
+   window.__omwBox = function(){ return omwBox(document); };
    ['keydown', 'keypress', 'keyup'].forEach(function(type){
      window.addEventListener(type, function(e){
        var box = e.isTrusted && omwBox(document);
@@ -12951,6 +12952,41 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     return null;
   }
   /*END KEYROUTE*/
+  function closeTop(){
+    var escTop = omwEscTop(escStack, { tour: tourEl.classList.contains('show'),
+      chat: chatOpen, social: socialOpen }); // OT3-775: the one opened last
+    if (escTop === 'tour') closeTour();
+    else if (escTop === 'chat'){ suppressSignals(); closeChat(); }
+    else if (escTop === 'social'){ suppressSignals(); closeSocial(); }
+    return escTop;
+  }
+  /*PADBOX*/
+  // Finding 1946: B closes the page's window that is on top, as it closes the game's own; A presses the button of a
+  // message box (the first steps go on). Only a press that begins while the window is up counts.
+  function omwPadStep(was, pads){
+    var a = false, b = false;
+    for (var i = 0; pads && i < pads.length; i++){ var p = pads[i]; if (p && p.buttons){ a = a || !!(p.buttons[0] && p.buttons[0].pressed); b = b || !!(p.buttons[1] && p.buttons[1].pressed); } }
+    return { a: a, b: b, act: b && !was.b ? 'close' : a && !was.a ? 'press' : null };
+  }
+  // The button A presses in `d` (null: none; Social's rows want the mouse), `on` = what has the focus.
+  function omwPadButton(d, on, now){
+    if (!d || !/^(omw-ask|omw-tour|omw-fatal|mp-error-modal)$/.test(d.id) || now - (d.omwAt || 0) < 1000) return null;
+    if (d.id === 'omw-tour') return d.querySelector('#omw-tour-next');
+    return on && on.tagName === 'BUTTON' && d.contains(on) ? on : d.id === 'omw-ask' ? null : d.querySelector('button');
+  }
+  /*END PADBOX*/
+  var pad = { a: true, b: true };
+  setInterval(function(){
+    pad = omwPadStep(pad, navigator.getGamepads ? navigator.getGamepads() : []);
+    if (!pad.act || !document.hasFocus()) return;
+    var box = window.__omwBox && window.__omwBox();
+    if (pad.act === 'press'){ var b = omwPadButton(box || visibleDialog(), document.activeElement, Date.now()); if (b) b.click(); return; }
+    if (box) return;
+    if (window.__omwAsk) window.__omwAsk({ key: 'Escape', preventDefault: function(){} });
+    else if (!closeTop()) return;
+    // The game's own B ended the hold (exitCurrentGuiMode); a window still up below takes it again.
+    setTimeout(function(){ if (uiRefs > 0) cmd('uimode:on'); }, 250);
+  }, 50);
   // Space presses a button when it comes up, and the engine prevents every key it gets: a key we kept is ours to its end.
   // One that went down in the game comes up there, or the character would walk on; a held key's repeats do not make it ours.
   /*OWNKEYS*/
@@ -12983,11 +13019,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       if (dlg){ trapTab(e, dlg); e.stopImmediatePropagation(); return; } // OT3-145
     }
     if (e.key === 'Escape'){
-      var escTop = omwEscTop(escStack, { tour: tourEl.classList.contains('show'),
-        chat: chatOpen, social: socialOpen }); // OT3-775: the one opened last
-      if (escTop === 'tour'){ e.preventDefault(); e.stopPropagation(); closeTour(); }
-      else if (escTop === 'chat'){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeChat(); }
-      else if (escTop === 'social'){ e.preventDefault(); e.stopPropagation(); suppressSignals(); closeSocial(); }
+      if (closeTop()){ e.preventDefault(); e.stopPropagation(); }
       return;
     }
     if (omwOwnButton(e)){ if (e.repeat) e.preventDefault(); omwOwnKey(ownKeys, e); e.stopImmediatePropagation(); return; }
