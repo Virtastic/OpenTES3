@@ -3570,3 +3570,9 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - New: [`a-fight-as-one-picture.md`](a-fight-as-one-picture.md). Code read; the times of the blows read out of `xbase_anim.kf`.
 - Filed OT3-3323: a copy winds up to `min attack`, the engine to `max attack`. The coordinator is making the change for the build of 23 December; not mended here, not proven yet.
 - Not done: how far the hand jumps in that frame; the time from a blow to its flinch.
+
+## Pass 356, 2026-12-23: a party as its members see it, and the dives
+
+- New: [`a-party-seen-by-its-members.md`](a-party-seen-by-its-members.md). Code read; slow turning run in a model with the real scripts; poses compared from `xbase_anim.kf`. Filed OT3-3330 and OT3-3331, both Backlog, after 25 December.
+- Looked at the five dive pictures of `65b8c54f` (s2215): the brown creek and the dark dives of OT3-3301 are real. `under-water.md` says so now.
+- To do: judge the same five pictures on the final build.

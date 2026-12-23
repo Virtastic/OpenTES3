@@ -82,8 +82,8 @@ In first person the race's weight is left out of the arms, as upstream does. So 
 | Torch | the copy carries the light too | the same; also the burnt face of row 1 |
 | Weapon out or away, sneaking, looking up and down | bits and angle in the pose | the same; the first sight no longer draws the weapon again (finding 1902) |
 | Pace of walking and running | the copy follows the owner's place at the owner's speed | findings 456, 571, 576, 579, 1971, 1972 are in the Christmas build |
-| Turning on the spot | by the owner's angle, under 0.02 rad ignored | in order |
-| Swings and hits | not the same length: see the note on a fight, to come | |
+| Turning on the spot | by the owner's angle, under 0.02 rad held back | **corrected in pass 356:** trembles when the turn is slow, OT3-3330 |
+| Swings and hits | see [`a-fight-as-one-picture.md`](a-fight-as-one-picture.md) | OT3-3323 |
 | Drawn up to | the land's end; fades there on low, appears whole on mid and high | OT3-3299 |
 
 ## 5. Pictures that are missing
