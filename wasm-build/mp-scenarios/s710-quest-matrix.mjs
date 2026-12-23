@@ -106,6 +106,20 @@ const LIMIT = Number(process.env.QUEST_LIMIT ?? 0) || Infinity;
 const FRESH = freshPerPlan(process.env);
 const KEEPALIVE = keepAliveOn(process.env); // OT3-892: QUEST_KEEPALIVE=0 lets the character die
 const STAGE_MS = 15_000;
+// After a death a script of the story counts may still be on its way: colonyAssassin runs its own timers, 10 s and 3 s and 2 s,
+// before it asks who is dead (co_12 100 on 1152f3dc: it came there in the second the wait ended).
+const DEATH_MS = 40_000;
+/** Wait for the stage a death writes. A window that opens meanwhile stops the scripts (MenuMode) and is closed after 3 s.
+ *  Resolves '' once it is written, else what stood on the page. */
+async function afterDeath(ctx, c, plan, step, seams) {
+  const said = [];
+  for (const until = Date.now() + DEATH_MS; Date.now() < until;) {
+    if (await c.waitFor(doneExpr(plan, step), 3_000, 'stage').then(() => true, () => false)) { if (said.length) seams.push(`CLOSED ${said.join(', ')} while ${step.script} was at work`); return ''; }
+    const mode = String(await c.eval('window.omw.state.uiMode||"none"'));
+    if (mode !== 'none' && await clearWindows(ctx, c, `after the death of ${step.npc}`)) said.push(mode);
+  }
+  return `; windows closed meanwhile: ${said.join(', ') || 'none'}; now ${String(await c.eval('window.omw.state.uiMode||"none"'))}`;
+}
 const ATTR_CMD = { strength: 'SetStrength', intelligence: 'SetIntelligence', willpower: 'SetWillpower', agility: 'SetAgility', speed: 'SetSpeed', endurance: 'SetEndurance', personality: 'SetPersonality', luck: 'SetLuck' };
 const OUTDOOR = /^-?\d+,-?\d+$/;
 /** The waits no state answers. s2073 (the fast matrix, which plays these same steps) turns `states`
@@ -287,6 +301,17 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       await runLine(`Player->AddSpell ${JSON.stringify(s.id)}`);
       await ctx.sleep(PACE.global);
       break;
+    case 'led': { // their own script looks how near they stand to a placed thing (Aldam Berendus and the third torch)
+      await goTo(ctx, c, cells, s.cell, s.pos);
+      if (!(await c.waitFor(standing(s.npc), 5_000, `${s.npc} along`).then(() => true, () => false))) {
+        await runVia(ctx, c, cells, fetchLine(s.npc, cells[s.cell] ?? { name: s.cell, interior: !OUTDOOR.test(s.cell) }, s.pos));
+        extra += '; FETCHED: a follower stays behind our trip';
+      }
+      let got = null;
+      for (const until = Date.now() + 2 * PACE.wait; Date.now() < until && got !== s.value; await ctx.sleep(PACE.poll)) got = Number((await localsOf(c, s.npc, 10_000).catch(() => null))?.vars?.[s.name]);
+      if (got !== s.value) throw new Blocked(`${s.npc} was led to ${s.pos} in ${s.cell}, and their script says ${s.name} ${got}, not ${s.value}`);
+      break;
+    }
     case 'put': { // planted there by hand: the container opened, the things moved in, closed; its own script sees them
       for (const id of s.items) extra += await haveOne(ctx, c, id);
       await goTo(ctx, c, cells, s.cell, s.pos);
@@ -355,6 +380,15 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       break;
     }
     case 'level': await c.cmd(`setlevel:${s.value}`); break;
+    case 'health': { // the line counts the character's health in points: raised by legal steps, then set to just that
+      await toughen(ctx, c, toughenSteps(await c.eval('String(window.omw.state.selfStats||"")'), { target: s.value }));
+      await c.cmd(`sethpbase:${s.value}`);
+      await c.cmd(`sethp:${s.value}`);
+      const bars = async () => String(await c.eval('String(window.omw.state.selfStats||"")'));
+      for (const until = Date.now() + 20_000; Date.now() < until && Number((await bars()).split('/')[0]) !== s.value;) await ctx.sleep(PACE.poll);
+      extra += `; health ${await bars()}`;
+      break;
+    }
     case 'soul': { // Llunela Hleran's greeting counts the strong souls carried: the gems, not her local
       const gem = 'misc_soulgem_grand', had = await countOf(c, gem);
       for (let i = 0; i < s.n; i++) await runLine(`Player->AddSoulGem ${JSON.stringify(s.id)} ${JSON.stringify(gem)}`);
@@ -362,6 +396,7 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       break;
     }
     case 'talk': { // the line that brings a victim out (Athyn Sarethi's greeting: Arsyn Salas and Gragus Lleran)
+      if (s.stands) await applySeam(ctx, c, cells, s.stands, step); // the line's own quest, just before it
       await goTo(ctx, c, cells, s.cell, s.pos);
       for (const x of await bringNpc(ctx, c, cells, s)) extra += `; ${x}`;
       if (s.topic) await teachTopic(c, s.topic);
@@ -675,6 +710,7 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
   }
   if (step.act === 'script') {
     const done = () => c.eval(stageExpr(questOf(plan), step.stage));
+    for (const s of step.seams ?? []) seams.push(await applySeam(ctx, c, cells, s, step)); // whom the thing works for (the scroll: a werewolf)
     // An item's own script writes it: the item is carried, and used or put on when the script asks for that.
     if (step.item) {
       const how = await haveOne(ctx, c, step.item);
@@ -714,7 +750,7 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
   // Somebody who follows the character is with them, or where they were last together: not at home (Botrir at
   // 50, whose place there this character's story has emptied).
   const planned = step;
-  if (step.follows) step = { ...step, ...await whereWith(c, step) };
+  if (step.follows && !step.seams?.some((s) => s.k === 'led' && s.npc === step.npc)) step = { ...step, ...await whereWith(c, step) };
   if (step.act === 'kill') {
     // OT3-892: the victim or its cell's hostiles can kill the character on the way in or before the
     // first blow (the dead seam's Rels Tenim and Zallay, 2771453d pair A): deaths are counted before
@@ -747,7 +783,8 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     // The stage or a later one (OT3-884): ulyneFollow's ForceGreeting plays Ulyne's greeting at once
     // and its line writes FG_Vas 80 over the 70 before we look (the 8f7a1778+2d2a7e16 runs read 80).
     // OT3-910: a block says what the follower's script saw (followNow), not only the journal.
-    await c.waitFor(doneExpr(plan, step), STAGE_MS, 'stage').catch(async () => fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, questOf(plan))}${step.follower ? `; follower ${step.follower}: ${followerNote(await followerLocals(c, step.follower))}` : ''})`));
+    const seen = await afterDeath(ctx, c, plan, step, seams);
+    if (seen) fail(`the death of ${step.npc} did not set ${step.stage} (${step.script}; journal ${await stageOf(c, questOf(plan))}${seen}${step.follower ? `; follower ${step.follower}: ${followerNote(await followerLocals(c, step.follower))}` : ''})`);
     return { seams };
   }
   return playTalk(ctx, c, cells, plan, step, side, seams);
@@ -841,6 +878,18 @@ async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set(
   }
   // OT3-881: through the peer that owns the body (killnpc killed only our puppet: the peer never
   // saw the death, so bolvynScript's OnDeath and ulyneFollow's GetDeadCount never ran there).
+  // A greeting that opened by itself on the way (Falco's, whenever the character is far) stops every script that asks for MenuMode.
+  await clearWindows(ctx, c, `before the blow at ${step.npc}`);
+  // Their script asks for the means, not for a blow (Carnius' arrows: poisoned and blind), and lets them die itself.
+  if (step.means) {
+    const had = await deadCount(c, step.npc), gone = async () => (await deadCount(c, step.npc)) > had || (await probeRow(c, step.npc))?.dead === true;
+    for (let again = 0; again < 2 && !(await gone()); again++) {
+      for (const spell of step.means) { await c.cmd(`castspellat:${spell}:${step.npc}`); await ctx.sleep(PACE.global); }
+      for (const until = Date.now() + 15_000; Date.now() < until && !(await gone());) await ctx.sleep(PACE.poll);
+    }
+    seams.push(`CAST ${step.means.join(' and ')} at ${step.npc} by castspellat: (${step.script} asks for both), ${await gone() ? 'who fell' : 'who STANDS'}`);
+    return;
+  }
   if (!seams.includes(`KILL ${step.npc} by hitn: through the holder`)) seams.push(`KILL ${step.npc} by hitn: through the holder`);
   await killThroughHolder(ctx, c, step.npc, (await deadCount(c, step.npc)) + 1, `kill ${step.npc}`, died0);
   // Whom the victim's own script calls in (Navil Ienith, once hit: Ranes, a copy of this character's own):
@@ -888,6 +937,10 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
   const held = {}; // the step's items before its kills
   if (trips.length) for (const s of ordered) if (s.k === 'item' && s.id !== 'gold_001') held[s.id] = await countOf(c, s.id);
   for (const s of trips) seams.push(await applySeam(ctx, c, cells, s, step));
+  if (step.noBounty) { // the line is for somebody with no price on their head
+    await c.cmd('bounty:0');
+    seams.push('BOUNTY of these deaths taken off by bounty: as if paid');
+  }
   // What can decide who stands where comes before anybody is looked for (_qmrun.mjs seamWhen).
   const after = ordered.slice(trips.length);
   for (const s of after) if (seamWhen(s) === 'before') seams.push(await applySeam(ctx, c, cells, s, step, held));
@@ -908,6 +961,8 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
   for (let tries = 0; ; tries++) {
     let brought = null, err = null;
     try {
+      // They walk in together: whoever comes in alone is struck down in two seconds (Gualtierus Spurius and a level 1 character).
+      if (step.beside && await cellNow(c) !== step.cell) await runVia(ctx, c, cells, fetchLine(step.beside, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos)).catch(() => {});
       await goTo(ctx, c, cells, step.cell, step.pos, side);
       if (step.beside) seams.push(...await companion(ctx, c, cells, step));
       for (; inCell.length; inCell = inCell.slice(1)) seams.push(await applySeam(ctx, c, cells, inCell[0], step, held));
@@ -1079,7 +1134,7 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
   // player's client tore it down, "closed-again") travels again, twice at most; a speaker drawn on
   // another floor than its placed spot (the peer's Blatta Hateria in the harbour under her deck:
   // the warp beside her fell to the seabed) is fetched back to that spot, once.
-  for (let again = 0, fetched = false; ; again++) {
+  for (let again = 0, fetched = false, asked = false; ; again++) {
     const d0 = deathCount(ctx, c);
     try { r = await talkTo(ctx, c, step.npc, { side, firstTalk: !!step.firstTalk, helloGreets: step.helloGreets, stop: enough }); break; } catch (e) {
       if (enough()) throw new Blocked(notTalkableNote(step.npc, 'several', (await probeRow(c, step.npc).catch(() => null))?.fight)); // playTalk says how many
@@ -1088,6 +1143,16 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
         seams.push(`DIED (player.death at the talk to ${step.npc}: respawned in "${await cellNow(c)}"; travelled to ${step.cell} again)`);
         await goTo(ctx, c, cells, step.cell, step.pos, side);
         seams.push(...await bringNpc(ctx, c, cells, step));
+        continue;
+      }
+      // Refused because the server did not have them out yet for this character (Dralora Favelnim, switched on a
+      // second and a half before the click, co_7 30): a player clicks again.
+      const lock = await lockNow(c);
+      if (!asked && lock?.granted === false && lock.reason === 'absent_in_phase') {
+        asked = true;
+        await ctx.sleep(3_000);
+        await clearWindows(ctx, c, `before the second click on ${step.npc}`);
+        seams.push(`CLICKED ${step.npc} A SECOND TIME after 3 s: the first click was refused (${lock.reason})`);
         continue;
       }
       const row = await probeRow(c, step.npc);

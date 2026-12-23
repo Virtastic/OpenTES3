@@ -294,6 +294,45 @@ test('OT3-2599: an item the felled one of an earlier step carried is not given a
   assert.equal((await run(0))[0], 1);
 });
 
+test('OT3-2599: a first click the server refuses is made again after 3 s, once, and the row says so (co_7 30: Dralora)', { skip }, async () => {
+  const run = async (refusals: number) => {
+    let clicks = 0;
+    const p = page({ cell: 'here', probe: { dral: body() }, on: (x, w) => { if (x !== 'bot:talk:dral') return; if (++clicks <= refusals) { w.state['dialogueLock'] = '{"ref":"dral","granted":false,"reason":"absent_in_phase"}'; w.say(x, { ok: false, result: 'timeout:the Dialogue window' }); } else { w.say(x, { info: 'd' }); w.set('q', 30); } } });
+    const said = await play(p, { act: 'talk', stage: 30, npc: 'dral', ...HERE, topic: null, expectInfo: 'd', choices: [], seams: [] }).then((r) => r.join(' | '), (e: Error) => `BLOCKED ${e.message}`);
+    return [clicks, said] as const;
+  };
+  const [n, said] = await run(1);
+  assert.equal(n, 2); assert.match(said, /CLICKED dral A SECOND TIME after 3 s: the first click was refused \(absent_in_phase\)/);
+  const twice = await run(9);
+  assert.match(twice[1], /^BLOCKED/); assert.equal(twice[0], 2);
+});
+
+test('OT3-2599: who must be poisoned and blind gets both spells, no blow; a window that opens after the death is closed while the script works (co_12a 40, co_12 100)', { skip }, async () => {
+  const on = new Set<string>();
+  const p = page({ cell: 'here', probe: { falco: body() }, on: (x, w) => {
+    const m = /^castspellat:(.+):falco$/.exec(x);
+    if (m) on.add(m[1]!);
+    if (m && on.size === 2) { w.probe['falco']!['dead'] = true; w.state['uiMode'] = 'Dialogue'; }
+    if (x === 'bot:close') { w.state['uiMode'] = 'none'; if (on.size === 2) w.set('q', 40); }
+  } });
+  const said = (await play(p, { act: 'kill', stage: 40, npc: 'falco', ...HERE, script: 'colonyfalco', means: ['kwama_poison', "alad's caliginy"], seams: [] })).join(' | ');
+  assert.match(said, /CAST kwama_poison and alad's caliginy at falco .* who fell/);
+  assert.match(said, /CLOSED Dialogue while colonyfalco was at work/);
+  assert.ok(!p.sent.some((x) => x.startsWith('hitn:')));
+});
+
+test('OT3-2599: a line that counts health in points gets just that many, by legal steps (cx_backpath 50 wants 230)', { skip }, async () => {
+  const p = page({ cell: 'here', probe: { yagrum: body() }, on: (x, w) => {
+    const m = /^sethpbase:(\d+)$/.exec(x);
+    if (m) w.state['selfStats'] = `${m[1]}/${m[1]}`;
+    if (x === 'bot:talk:yagrum') { w.say(x, { info: 'd' }); if (String(w.state['selfStats']).startsWith('230/')) w.set('q', 50); }
+  } });
+  await p.c.eval("window.omw.state.selfStats = '180/180'");
+  const said = (await play(p, { act: 'talk', stage: 50, npc: 'yagrum', ...HERE, topic: null, expectInfo: 'd', choices: [], seams: [{ k: 'health', value: 230 }] })).join(' | ');
+  assert.match(said, /health 230\/230/);
+  assert.deepEqual(p.sent.filter((x) => x.startsWith('sethpbase:')), ['sethpbase:240', 'sethpbase:230']);
+});
+
 test('OT3-2599: a script that counts days gets them by rest; when a hook must stand in, what the script sets with the stage is set too (hr_stronghold 70)', { skip }, async () => {
   let day = 1;
   const step = { act: 'script', stage: 55, script: 'house', days: 3, also: [{ name: 'stronghold', value: 1 }], seams: [] };
@@ -594,12 +633,12 @@ test('OT3-872: a speaker not at its spot is enabled, fetched, or reported disabl
   assert.equal(unseenAction({ seen: false, disabled: true, enableable: true, tried: ['enable'] }), 'disabled');
 });
 
-test('OT3-872: the fetch line: PositionCell into an interior, Position outdoors', { skip }, async () => {
+test('OT3-872: the fetch line: PositionCell, outdoors too, by the name of any outdoor cell (Position leaves whoever is indoors where they are: Pemenie, mv_traderabandoned 100)', { skip }, async () => {
   const { fetchLine } = await load();
   assert.equal(fetchLine('mehra milo', { name: 'Vivec, Library of Vivec', interior: true }, [-1.4, 2.6, -300]),
     '"mehra milo"->PositionCell -1 3 -290 0 "Vivec, Library of Vivec"');
   assert.equal(fetchLine('alvela saram', { name: '3,-13', interior: false }, [30000, -105000, 600]),
-    '"alvela saram"->Position 30000 -105000 610 0');
+    '"alvela saram"->PositionCell 30000 -105000 610 0 "Seyda Neen"');
 });
 
 test('OT3-872: s710 closes leftover windows, brings an unseen NPC, and says which greeting gave no topics', { skip }, async () => {
@@ -670,7 +709,7 @@ test('OT3-884: a greeting the last kill step\'s script forced is passed once the
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   srcMatch(src, /if \(stepPassed\(at, step\)\)/);
   const kill = src.slice(src.indexOf("if (step.act === 'kill') {"), src.indexOf('// talk. The seams that travel'));
-  srcMatch(kill, /await c\.waitFor\(doneExpr\(plan, step\), STAGE_MS, 'stage'\)/);
+  srcMatch(kill, /await afterDeath\(ctx, c, plan, step, seams\)/);
   srcNoMatch(kill, /waitFor\(stageExpr\(plan\.id, step\.stage\), STAGE_MS/);
 });
 
@@ -742,7 +781,7 @@ test('OT3-889: a death since the last step is a seam, a death in a step heads it
   assert.ok(enough > 0 && enough > dead.indexOf('await goTo(') && enough < dead.indexOf('await c.waitFor(standing('), 'the count is asked again before the wait');
   srcMatch(dead, /DIED during the kill/);
   // The talk travels again after a death at it, twice at most.
-  const talk = src.slice(src.indexOf('for (let again = 0, fetched = false; ; again++)'));
+  const talk = src.slice(src.indexOf('for (let again = 0, fetched = false, asked = false; ; again++)'));
   srcMatch(talk, /if \(again < 2 && deathCount\(ctx, c\) > d0\)/);
   srcMatch(talk, /await goTo\(ctx, c, cells, step\.cell, step\.pos, side\);/);
   // bringNpc: a dead body is "dead", not seen (OT3-933: after the shared reset wait, when it is not ours).
@@ -761,7 +800,7 @@ test('OT3-889: a speaker drawn on another floor than its placed spot is fetched 
   assert.equal(offSpot({ z: 0 }, [1, 2]), false);
   assert.equal(offSpot({ z: Number.NaN }, [0, 0, 0]), false);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  const talk = src.slice(src.indexOf('for (let again = 0, fetched = false; ; again++)'));
+  const talk = src.slice(src.indexOf('for (let again = 0, fetched = false, asked = false; ; again++)'));
   srcMatch(talk, /if \(!fetched && \/could not get within\/\.test\(e\.message\) && offSpot\(row, step\.pos\)\)/);
   srcMatch(talk, /fetchLine\(step\.npc, target, step\.pos\)/);
   srcMatch(talk, /FETCH \$\{step\.npc\} back to its spot/);
