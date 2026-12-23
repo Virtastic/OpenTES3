@@ -15,7 +15,7 @@ const cpp = join(process.cwd(), '..', 'openmw', 'apps', 'openmw', 'mwinput', 'mo
 
 test('the pointer-lock re-grab click is not a game click (finding 242)', { skip: !existsSync(page) || !existsSync(cpp) }, () => {
   const html = readFileSync(page, 'utf8');
-  const i = html.indexOf("window.addEventListener('mousedown', function(e){");
+  const i = html.indexOf("window.addEventListener('mousedown', function(e){", html.indexOf('// OT3-1704 (finding 242)'));
   assert.ok(i > 0, 'the page counts unlocked canvas mousedowns');
   const block = html.slice(i, html.indexOf('}, true);', i) + 9);
   // Run the listener: capture phase, counts only canvas downs without the lock.

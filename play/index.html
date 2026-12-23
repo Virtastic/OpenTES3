@@ -4311,6 +4311,31 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        } catch (e) {}
      });
    })();
+   /*CTRLCLICK*/
+   // Finding 1735: CTRL + CLICK IS A CLICK. Ctrl is sneak. Firefox on a Mac reports the left button with Ctrl held as
+   // the right one (button 2, while `buttons` still says left; nsCocoaWindow.mm mouseDown), so a blow from hiding
+   // opened the inventory, and Ctrl pressed or let go during a blow left the weapon drawn back: the press came as one
+   // button, the release as the other. Such an event is withheld and sent again as what it was. First of all mouse
+   // listeners. No other browser sends a right press whose `buttons` says only left.
+   (function(){
+     var left = false, right = false;
+     function again(e){
+       e.stopImmediatePropagation();
+       e.target.dispatchEvent(new MouseEvent(e.type, { bubbles: true, cancelable: true, composed: true, view: window, detail: e.detail,
+         button: 0, buttons: e.buttons, clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY,
+         ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey }));
+     }
+     window.addEventListener('mousedown', function(e){
+       if (e.target === canvas && e.button === 2 && e.buttons === 1 && e.ctrlKey) return again(e);
+       if (e.button === 0) left = true; else if (e.button === 2) right = true;
+     }, true);
+     window.addEventListener('mouseup', function(e){
+       if (e.button === 2 && left && !right && e.ctrlKey) return again(e);
+       if (e.button === 0) left = false; else if (e.button === 2) right = false;
+     }, true);
+     window.addEventListener('blur', function(){ left = right = false; });
+   })();
+   /*END CTRLCLICK*/
    // OT3-1704 (finding 242): count the canvas mousedowns that come with no pointer lock held, in
    // the capture phase so it runs before SDL's own canvas handler. The engine takes one per press
    // and, in gameplay, treats that click as the lock re-grab only (no swing, no activate).
