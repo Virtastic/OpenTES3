@@ -39,8 +39,8 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 2. **A lost connection or a closed page** no longer costs you quest steps, rewards or loot. <!-- OLD s1706, s1801; 312, 404, 554-557, 915, 987, 1156, 1159, 1381, 1440, 1443, 1446, 1501, 1502, 1505, 1535, 1556, 1890; TONIGHT s2033, s2085; delete unless both pass -->
 3. **Stuck quests move again.** If an old fault left your character stuck, the game mends it at your next login wherever
    your journal shows what is missing. <!-- UNPROVEN: 942, 1260, 1464, 1494, 1550, 1551, 1553 -->
-4. Things you lay on the ground now stay there, and your friends can pick them up: arrows, gold, things you found, and
-   things dropped from a height. <!-- PARTLY s2193; 1527-1530; run s2193 -->
+4. Things you lay on the ground now stay there, and your friends, or anybody else, can pick them up: arrows, gold,
+   things you found, and things dropped from a height. <!-- PARTLY s2193; 1527-1530; run s2193 -->
 5. **Far fewer stops.** Doors, new places, new armour, first spells and sounds held the picture while files were
    read; most now come ahead of you. Some short stops remain. <!-- UNPROVEN: 826, 827, 922, 924-929, 1662-1664, 1668, 1766-1768; run s2027, s2028, s2093 -->
 6. **The game starts sooner:** a first visit waits for far less before it begins, the download starts as soon as you have
