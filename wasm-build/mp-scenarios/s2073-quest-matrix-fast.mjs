@@ -8,16 +8,19 @@
 //     has played others is played again by a new one, and only that verdict counts
 //   - six browsers are in the world at once (three pairs with QUEST_MODE=pair), and no two of them
 //     need the same shared victim at the same time
-//   - what never ran and what changed most since 2026-12-04 comes first (docs/quest-audit)
+//   - what never ran and what changed most since 2026-12-04 comes first (docs/quest-audit); a pair
+//     begins with what only two can break (_qmfast.mjs PAIR_BLOCKS)
 //   - every plan writes its own file as it ends, so a run stops at its time and the next goes on
-// In pair mode the second character plays every step after the first, as in s710, and each leads
+// QUEST_MODE=party: two friends in one party, who go to every step together (never run in a browser yet).
+// In pair mode (two strangers, NOT a party: no invitation is sent, so party credit is not played here)
+// the second character plays every step after the first, as in s710, and each leads
 // one plan while it follows the other's. Checked on every step: the other's journal for that quest
 // does not move, the same step moves both purses alike, and no quest of another character arrives.
 //
 // A MEASUREMENT, like s710: it SKIPs unless QUEST_MATRIX=1. It fails when nothing could be played
 // or when one character moved another's state; the defects are in the report.
 //   ci/jenkins/run-quest-matrix.sh --fast [--minutes 110] [--modes "solo pair"]    (the way to run it)
-//   QUEST_MATRIX=1 QUEST_MODE=solo|pair [QUEST_PRESET=] [QUEST_FILTER=] [QUEST_KINDS=] SCENARIOS=s2073
+//   QUEST_MATRIX=1 QUEST_MODE=solo|pair|party [QUEST_PRESET=] [QUEST_FILTER=] [QUEST_KINDS=] SCENARIOS=s2073
 //     [S2073_DIR=quest-matrix/fast-<head>] results, plans.json, foot.json, report-<mode>.md|.json
 //     [S2073_MINUTES=110] stop taking new work then    [S2073_SEATS=6] browsers in the world
 //     [S2073_SIZE=10] plans to a character             [S2073_TIERS=1,2] only these tiers (_qmfast.mjs priorityOf)
@@ -34,9 +37,9 @@ import * as fs from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../gpu-modes.mjs';
 import { lowGfx, offBake } from './_bakeswitch.mjs';
-import { BOOT, RETAIL, ROOT } from './_phase.mjs';
+import { BOOT, RETAIL, ROOT, partyUp } from './_phase.mjs';
 import { runCrew } from './_qmcrew.mjs';
-import { estimateFast, pack, parseAudit, priorityOf, readResults, report } from './_qmfast.mjs';
+import { classOf, estimateFast, pack, pairBlock, parseAudit, priorityOf, readResults, report } from './_qmfast.mjs';
 import { NAMED_FILTERS, expandPresets, presetFilter, questFilter } from './_qmrun.mjs';
 import { PACE, loadPlans, serverRules as rules } from './s710-quest-matrix.mjs';
 
@@ -47,7 +50,7 @@ export const windowSize = '480,270';
 const MINUTES = Number(process.env.S2073_MINUTES ?? 110);
 export const timeoutMs = (MINUTES + 40) * 60_000; // the plans under way, the last starts, the report
 const ON = /^(1|true|on|yes)$/i.test(process.env.QUEST_MATRIX ?? '');
-const MODE = process.env.QUEST_MODE === 'pair' ? 'pair' : 'solo';
+const MODE = ['pair', 'party'].includes(process.env.QUEST_MODE) ? process.env.QUEST_MODE : 'solo';
 
 /** The plans a run of these settings plays, with their tier (the driver's estimate uses it too). */
 export function choose(plans, env, audit) {
@@ -60,6 +63,15 @@ export function choose(plans, env, audit) {
   const mine = plans.filter((p) => kinds.has(p.kind) && (!preset || preset(p)) && (!filter || filter.test(p.id)) && (!tiers.length || tiers.includes(tier.get(p.id)))).slice(0, limit);
   return { plans: mine, tierOf: (p) => tier.get(p.id) };
 }
+/** The order a mode plays its plans in. A pair begins with what only two can break (pairBlock), and plain talk (6, 7)
+ *  fills up the bundles before it; what `solo` (readResults of the same folder) says stopped alone comes last. */
+export function orderFor(mode, foot, tierOf, solo = new Map()) {
+  if (mode === 'solo') return { orderOf: tierOf, fill: [] };
+  const stopped = (p) => ['defect', 'plan'].includes(classOf(p, solo.get(p.id)?.attempts).cls);
+  return { orderOf: (p) => pairBlock(p, foot, stopped(p)), fill: [6, 7] };
+}
+/** 'on' or 'off': what the server of this run is started with (mp-harness.mjs reads the same variable). */
+export const classesOf = (env) => (/^(1|true|on|yes)$/i.test(env.HARNESS_SCRIPT_CLASSES ?? '') ? 'on' : 'off');
 export const auditOf = (root) => {
   const d = join(root, 'docs', 'quest-audit');
   return parseAudit(fs.existsSync(d) ? fs.readdirSync(d).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(join(d, f), 'utf8')) : []);
@@ -87,7 +99,8 @@ export default async function run(ctx) {
   const foot = JSON.parse(fs.readFileSync(footFile, 'utf8'));
   const { plans, tierOf } = choose(all, env, auditOf(ROOT));
   const seats = Number(env.S2073_SEATS ?? 6), size = Number(env.S2073_SIZE ?? 10);
-  const est = estimateFast(pack(plans.filter((p) => p.steps.length), foot, { size, tierOf }), { seats, pair: MODE === 'pair' });
+  const { orderOf, fill } = orderFor(MODE, foot, tierOf, MODE !== 'solo' ? readResults(dir, 'solo', { ...fs, join }) : undefined);
+  const est = estimateFast(pack(plans.filter((p) => p.steps.length), foot, { size, tierOf: orderOf, fill }), { seats, pair: MODE !== 'solo' });
   ctx.log(`${plans.length} plans (${MODE}): about ${est.hours.toFixed(1)} h from nothing with ${seats} browsers, ${est.boots} browser starts`);
   Object.assign(PACE, { states: true, seam: 100, global: 500, poll: 150 });
   // The renderer players have, on the box's GPU: 772 plans on a software one would take days and prove
@@ -110,7 +123,7 @@ export default async function run(ctx) {
     await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name}: the peer holds the start cell`);
     return c;
   };
-  const got = await runCrew(ctx, { plans, cells, foot, mode: MODE, seats, size, minutes: MINUTES, dir, launch, tierOf, head: env.S2073_HEAD ?? '', freeGB: Number(env.S2073_FREE_GB ?? 8), clientGB: Number(env.S2073_CLIENT_GB ?? (gpu ? 2.5 : 1.5)), minFps: Number(env.S2073_MIN_FPS ?? 8), check });
+  const got = await runCrew(ctx, { plans, cells, foot, mode: MODE, seats, size, minutes: MINUTES, dir, launch, tierOf, orderOf, fill, classes: classesOf(env), together: ([a, b]) => partyUp(ctx, a, [[b, b.name.replace(`-${ctx.runId}`, '')]]), head: env.S2073_HEAD ?? '', freeGB: Number(env.S2073_FREE_GB ?? 8), clientGB: Number(env.S2073_CLIENT_GB ?? (gpu ? 2.5 : 1.5)), minFps: Number(env.S2073_MIN_FPS ?? 8), check });
   const rep = report(plans, readResults(dir, MODE, { ...fs, join }), { mode: MODE, models: modelRows(env.S2073_MODEL ? inTree(env.S2073_MODEL) : null, MODE) });
   fs.writeFileSync(join(dir, `report-${MODE}.md`), rep.text);
   fs.writeFileSync(join(dir, `report-${MODE}.json`), JSON.stringify({ mode: MODE, totals: rep.totals, leaks: rep.leaks, rows: rep.rows.map(({ attempts, ...r }) => ({ ...r, tries: attempts.length })) }, null, 1) + '\n');

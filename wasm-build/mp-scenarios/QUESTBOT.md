@@ -663,7 +663,7 @@ bash ci/jenkins/run-quest-matrix.sh --fast --modes pair                     # th
 ```
 
 The same command goes on where it stopped; `--slices n` stops after n slices of `--minutes` (110).
-Output: `quest-matrix/fast-<head>-<renderer>/`, `report-<mode>.md` and `summary.txt` there. A new head is a new
+Output: `quest-matrix/fast-<head>-<renderer>[-classoff]/`, `report-<mode>.md` and `summary.txt` there. A new head is a new
 folder, and so is the other renderer.
 
 **Renderer and frame rate.** WebGPU unless `HARNESS_RENDERER=webgl2` says otherwise (also without `--fast`); the
@@ -686,6 +686,18 @@ all ten (`FIRST 10 PLANS: ...`): a void run is seen in minutes.
 **Order.** Tier 1: never played by a kept matrix run, and its code changed since 2026-12-04 (the audits in
 `docs/quest-audit/` that name a fix, and plans with deaths, escorts or quest scripts). Tier 2: never
 played. Tier 3: played, changed since. Tier 4: the rest. Inside a tier, plans sorted by place.
+
+**A pair (OT3-2809)** is two strangers side by side, not a party: nobody is invited, so party credit and a party's
+shared view of the world are not played here, and the other's journal must stay still. Its order is its own, what
+only two can break first (`_qmfast.mjs` `PAIR_BLOCKS`): one body for two, people who come along, deaths of one's own,
+things that happen once, scripts, things to carry, talk; last what the same folder's solo run says stopped alone.
+Plain talk fills up the bundles before it, because a browser start costs more than five such plans. It can be cut at
+any minute; `--tiers` still says which plans. While one plays a step the other waits: at its next speaker, or in
+Seyda Neen when that step begins with a fight, a stage or a greeting said once, and it is kept alive there. A body
+that is everybody's is waited for (245 s) unless the server's log says it died as the character's own. A leak has the
+server's lines in its file. `Journal entries to look at` in the report are entries nobody is known to have written.
+
+**Script classes** are on, as players have them, unless `HARNESS_SCRIPT_CLASSES=0`; a folder holds one setting.
 
 **The other endings (`--endings`, OT3-2308).** One character plays one way through a quest. A stage only another
 way reaches gets a plan and a character of its own (`hh_bankfraud+100`), played from the quest's start with no
@@ -725,11 +737,9 @@ character, on the next one after 10 s, and goes out by a load door when nothing 
 played starts its next plan without a bounty. A death must still be counted 2.5 s later (`FELL BACK` if not).
 
 **Time.** `--estimate` uses assumed step times until ten plans were played in that folder, then their own
-pace. Assumed: 1.8 h solo (141 browser starts), 3.6 h pair (282). The starts set the pace: one at a time, about
-45 s each in the trial of 2026-12-22 (12 plans, WebGL2, at most four browsers). By tier, solo: 1.1, 0.5, 0.3 and
-0.2 h; pair: 2.1, 1.0, 0.5 and 0.3 h. The first whole solo run on WebGPU (fa9f1157, 2026-12-23, 755 plans)
-took 2 h 8 min from start to end. Not in it: plans played again alone, the wait for a shared victim to stand
-up again (2 game hours, about 4 minutes), and what six browsers on one GPU cost.
+pace. A pair takes 2.7 h at the solo pace of fa9f1157 (242 browser starts), and no pair has been measured. The starts set
+the pace: one at a time, about 35 s each. The first whole solo run on WebGPU (fa9f1157, 2026-12-23, 755 plans)
+took 2 h 8 min from start to end. Not in the estimate: plans played again alone.
 
 **The report** sorts every plan:
 

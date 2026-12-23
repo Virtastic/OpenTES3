@@ -52,6 +52,75 @@ export function priorityOf(plan, audit, ran) {
   return { tier: changed && !ran ? 1 : !ran ? 2 : changed ? 3 : 4, why };
 }
 
+// ---- TWO CHARACTERS: WHAT TO PLAY FIRST, AND WHERE ONE WAITS FOR THE OTHER ---------------------
+
+/** What can go wrong only when a second character plays the same step, the riskiest first: a pair run
+ *  plays the plans in this order and can be cut at any plan. A plan belongs to the first block it fits. */
+export const PAIR_BLOCKS = [
+  [1, 'one body for two: the victim is everybody\'s and stands again after 2 game hours'],
+  [2, 'somebody comes along: escorts, followers, a speaker who waits for them'],
+  [3, 'a death of one\'s own: private fights, copies a quest set down, counted deaths'],
+  [4, 'once only: greetings that open by themselves, chests, bodies, places that change'],
+  [5, 'scripts that ask who is there, and people a quest switches on and off'],
+  [6, 'things to carry or wear: keys, books, unique items'],
+  [7, 'talk only'],
+  [8, 'stopped alone in this folder already: the pair would stop there too'],
+];
+export function pairBlock(plan, foot, stoppedAlone = false) {
+  if (stoppedAlone) return 8;
+  const steps = plan.steps ?? [], seams = steps.flatMap((s) => s.seams ?? []), any = (f) => steps.some(f), has = (...k) => seams.some((m) => k.includes(m.k));
+  if ((foot[plan.id]?.kills ?? []).some((k) => k.shared)) return 1;
+  if (any((s) => s.escort || s.follows || s.follower || s.beside || s.led)) return 2;
+  if (any((s) => s.act === 'kill' || s.falls) || has('dead')) return 3;
+  if (any((s) => s.forced || s.firstTalk || s.helloGreets || s.forceGreets || s.spots || s.laid || s.oneOf) || has('put', 'talk')) return 4;
+  if (any((s) => s.act === 'script' || s.enableable) || has('local', 'global', 'hour')) return 5;
+  return has('item', 'worn', 'clothes', 'soul') ? 6 : 7;
+}
+
+const lower = (x) => String(x ?? '').toLowerCase();
+/** Does a talk open, a fight begin or somebody's place change just because a character arrives there? */
+const stirs = (s) => s.act !== 'talk' || !!(s.forced || s.firstTalk || s.helloGreets || s.forceGreets || s.spots || s.pcCell)
+  || (s.seams ?? []).some((m) => ['journal', 'faction', 'vampire', 'dead', 'talk', 'put', 'global', 'hour'].includes(m.k));
+/** Where a character waits while the other plays the step it has just done (OT3-898: not in that room):
+ *    'next'  the place of its next step, where it goes anyway
+ *    'home'  the start town: its next step begins with something that must come before the arrival (a stage, a
+ *            taught topic, a rank), or with a fight, and a greeting that is said once would be spent
+ *    null    where it stands: the last step, the same place, a script that wants it here, or people who came along
+ *  `parked`: nobody plays, the body has to stand again first; nobody waits minutes in a lair. */
+export function waitAt(step, next, { parked = false } = {}) {
+  const withUs = [step, next].some((s) => s && (s.escort || s.follows || s.follower || s.beside || s.led));
+  if (!next) return parked && !withUs ? 'home' : null;
+  if (next.act !== 'talk' && next.act !== 'kill') return parked && !withUs && next.act === 'hook' ? 'home' : null;
+  if (!next.cell || !Array.isArray(next.pos)) return null;
+  const same = !!step?.cell && lower(step.cell) === lower(next.cell);
+  if (withUs) return same || next.forced || next.firstTalk || next.helloGreets || next.forceGreets ? null : 'next';
+  if (parked && (same || stirs(next))) return 'home';
+  if (same) return null;
+  return stirs(next) ? 'home' : 'next';
+}
+
+/** A friend in the party goes along to the step the other plays, and is credited there or plays it after: not
+ *  where arriving would begin the friend's own greeting before what the plan sets first. */
+export const comesAlong = (step) => !!step?.cell && Array.isArray(step.pos) && (step.act === 'kill' || !stirs(step));
+
+/** Was this victim's death the character's own? The server says so for a copy in its phase
+ *  (phase.phase_copy_death) and for a private fight (phase.fork_killed): nobody waits for that body. */
+export function diedPrivately(text, npc) {
+  const id = lower(npc);
+  return String(text ?? '').split('\n').some((l) => (l.includes('"phase.phase_copy_death"') && lower(/"recordId":"([^"]*)"/.exec(l)?.[1]) === id)
+    || (l.includes('"phase.fork_killed"') && lower(/"refId":"([^"]*)"/.exec(l)?.[1]) === id));
+}
+/** Did the server count this record's death at all? A step that stopped before the blow killed nobody. */
+export const fell = (text, npc) => String(text ?? '').split('\n').some((l) => l.includes('"world.kill"') && lower(/"refId":"([^"]*)"/.exec(l)?.[1]) === lower(npc));
+/** The victims of a step whose body is everybody's. */
+export const sharedVictims = (step, footOfPlan) => {
+  const shared = new Set((footOfPlan?.kills ?? []).filter((x) => x.shared).map((x) => x.npc));
+  return [...new Set([step.act === 'kill' ? step.npc : null, ...(step.seams ?? []).filter((s) => s.k === 'dead').map((s) => s.npc), ...(step.falls ?? []).map((v) => v.npc)])].filter((n) => n && shared.has(n));
+};
+/** Both characters played the step the same way, so it must have paid both alike: not when a death, another
+ *  line or another ending came between, or the body had paid one of them. */
+export const paidAlike = (seams) => !seams.some((s) => /^(?:DIED|BACK|TOUGHENED|OTHER )|the kill brought it|had not paid it/.test(s));
+
 // ---- BUNDLES: PLANS ONE CHARACTER CAN PLAY ONE AFTER ANOTHER ---------------------------------
 
 const placeOf = (p) => String((p.steps ?? []).find((s) => s.cell)?.cell ?? '');
@@ -61,12 +130,14 @@ export const mayFollow = (foot, prev, next) => !foot[prev]?.last && !foot[next]?
 export const mayMix = (foot, a, b) => mayFollow(foot, a, b) && mayFollow(foot, b, a);
 
 /** Put plans together: at most `size` plans and `steps` steps to a character, plans of one place
- *  side by side, no plan after one it would feel. Plans keep their tier: a bundle is of one tier. */
-export function pack(plans, foot, { size = 10, steps = 40, tierOf = () => 1 } = {}) {
-  const out = [];
+ *  side by side, no plan after one it would feel. Plans keep their tier: a bundle is of one tier.
+ *  `fill`: tiers whose plans also fill up the bundles of the tiers before them. An escort ends its bundle, so
+ *  53 of them need 46; browsers start one at a time, and a start costs more than five plans of plain talk. */
+export function pack(plans, foot, { size = 10, steps = 40, tierOf = () => 1, fill = [] } = {}) {
+  const out = [], taken = new Set();
   const tiers = [...new Set(plans.map(tierOf))].sort((a, b) => a - b);
   for (const tier of tiers) {
-    const mine = plans.filter((p) => tierOf(p) === tier)
+    const mine = plans.filter((p) => tierOf(p) === tier && !taken.has(p.id))
       .sort((a, b) => Number(!!foot[a.id]?.last) - Number(!!foot[b.id]?.last) || placeOf(a).localeCompare(placeOf(b)) || a.id.localeCompare(b.id));
     const open = [];
     for (const p of mine) {
@@ -86,6 +157,11 @@ export function pack(plans, foot, { size = 10, steps = 40, tierOf = () => 1 } = 
         if (!best || near > best.near || (near === best.near && b.steps < best.b.steps)) best = { b, i, near };
       }
       if (best) { best.b.plans.splice(best.i, 0, p); best.b.steps += n; } else open.push({ plans: [p], steps: n });
+    }
+    for (const p of plans.filter((q) => fill.includes(tierOf(q)) && tierOf(q) > tier && !foot[q.id]?.last && !taken.has(q.id))) {
+      const n = (p.steps ?? []).length;
+      const b = open.filter((x) => x.plans.length < size && x.steps + n <= steps && x.plans.every((q) => mayMix(foot, q.id, p.id) || (foot[q.id]?.last && mayFollow(foot, p.id, q.id)))).sort((x, y) => x.steps - y.steps)[0];
+      if (b) { b.plans.unshift(p); b.steps += n; taken.add(p.id); }
     }
     for (const b of open) out.push({ tier, plans: b.plans, ...actorsOf(b.plans, foot) });
   }
@@ -123,8 +199,8 @@ export function nextBundle(queue, active, dead, now) {
  *  under way at once, one led by each, so nobody stands and waits: `turn(who)` gives the next step
  *  of a character, or null when it must wait for the other. */
 export class SeatPlay {
-  constructor(plans, foot, { pair = false, now = () => Date.now() } = {}) {
-    Object.assign(this, { foot, pair, now });
+  constructor(plans, foot, { pair = false, together = false, now = () => Date.now() } = {}) {
+    Object.assign(this, { foot, pair, together, now }); // together: a party, one plan at a time
     this.rows = plans.map((plan) => ({ plan, lead: null, at: [0, 0], stopped: [false, false], busy: null, readyAt: 0, done: false }));
   }
   who(row) { // whose turn it is in this plan (0 or 1), or null when it is over
@@ -140,7 +216,7 @@ export class SeatPlay {
     const now = this.now();
     const open = this.rows.filter((r) => r.lead !== null && !r.done);
     for (const r of open) if (r.busy === null && r.readyAt <= now && this.who(r) === who) return this.take(r, who);
-    if (open.filter((r) => r.readyAt <= now).length >= (this.pair ? 2 : 1)) return null;
+    if (open.filter((r) => r.readyAt <= now).length >= (this.pair && !this.together ? 2 : 1)) return null;
     for (const [i, r] of this.rows.entries()) {
       if (r.lead !== null) continue;
       if (this.rows.slice(0, i).every((q) => q.done || mayMix(this.foot, q.plan.id, r.plan.id)) && open.every((q) => mayMix(this.foot, q.plan.id, r.plan.id))) { r.lead = who; return this.take(r, who); }
@@ -351,14 +427,15 @@ export function strays(before, now, mine, others) {
 // ---- HOW LONG -----------------------------------------------------------------------------------
 
 /** The hours of a selection. Before any fast run the numbers are the model's (talk 6 s, a seam 0.7 s,
- *  a kill 12 s, a script stage 14 s, a boot 16 s, a new shared body 240 s); a run writes its own
+ *  a kill 12 s, a script stage 14 s, a new shared body 245 s); a run writes its own
  *  seconds into the result files, and measuredPace makes the rest of the estimate from them. */
-export const STEP_S = { talk: 6, kill: 12, script: 14, hook: 2, seam: 0.7, dead: 10, boot: 45 }; // boot: 35, 41 and 58 s apart in the trial of 2026-12-22 (WebGL2, others playing)
+export const STEP_S = { talk: 6, kill: 12, script: 14, hook: 2, seam: 0.7, dead: 10, boot: 35, body: 245 }; // boot: 837 attempts on fa9f1157 (WebGPU, solo, 2026-12-23) started about 225 browsers in 128 min, one after the other
 export const planSeconds = (p, s = STEP_S) => (p.steps ?? []).reduce((a, x) => a + (s[x.act] ?? s.talk) + (x.seams ?? []).reduce((b, m) => b + (m.k === 'dead' ? s.dead : s.seam), 0), 0);
 export function estimateFast(bundles, { seats = 6, pair = false, s = STEP_S } = {}) {
   const teams = pair ? Math.max(1, Math.floor(seats / 2)) : seats;
   // Two characters with two plans under way: each step is played twice, by two people at once.
-  const work = bundles.map((b) => b.plans.reduce((a, p) => a + planSeconds(p, s), 0) * (pair ? 1.15 : 1));
+  // A shared victim stands again after 2 game hours; the waits of a bundle overlap, so it has one of them.
+  const work = bundles.map((b) => b.plans.reduce((a, p) => a + planSeconds(p, s), 0) * (pair ? 1.15 : 1) + (pair && b.shared?.size ? s.body ?? 0 : 0));
   const free = Array(teams).fill(0);
   for (const w of [...work].sort((a, b) => b - a)) { free.sort((a, b) => a - b); free[0] += w; }
   const boots = bundles.length * (pair ? 2 : 1) * s.boot;
@@ -380,7 +457,7 @@ export function measuredPace(plans, results, min = 10) {
   }
   if (n < min || !assumed) return null;
   const ratio = real / assumed;
-  return { plans: n, ratio, s: Object.fromEntries(Object.entries(STEP_S).map(([k, v]) => [k, k === 'boot' ? v : v * ratio])) };
+  return { plans: n, ratio, s: Object.fromEntries(Object.entries(STEP_S).map(([k, v]) => [k, k === 'boot' || k === 'body' ? v : v * ratio])) };
 }
 
 // ---- THE REPORT ---------------------------------------------------------------------------------
@@ -395,7 +472,8 @@ export function playedOn(rows, { minFps = 8 } = {}) {
   const by = new Map();
   for (const { a } of last) { const t = a.renderer ?? 'renderer not recorded'; by.set(t, (by.get(t) ?? 0) + 1); }
   const fps = last.map((x) => x.a.fps).filter((n) => n > 0).sort((x, y) => x - y), slow = last.filter((x) => x.a.fps > 0 && x.a.fps < minFps).map((x) => x.id);
-  return [`Renderer: ${[...by].map(([t, n]) => `**${t}** (${n} plans)`).join(', ')}${by.size > 1 ? ' -- NOT ONE RENDERER: these results do not belong together' : ''}`,
+  const how = new Set(last.map(({ a }) => a.classes ?? 'not recorded'));
+  return [`Script classes: ${[...how].join(', ')}${how.size > 1 ? ' -- NOT ONE SETTING: these results do not belong together' : ''}`, `Renderer: ${[...by].map(([t, n]) => `**${t}** (${n} plans)`).join(', ')}${by.size > 1 ? ' -- NOT ONE RENDERER: these results do not belong together' : ''}`,
     ...(fps.length ? [`Browsers at once: at most ${Math.max(...last.map((x) => x.a.browsers ?? 0))}. Frames a second as each plan ended: lowest ${fps[0]}, middle ${fps[fps.length >> 1]}.`] : []),
     ...(slow.length ? [`Under ${minFps} frames a second, so a blocked one proves nothing: ${slow.join(', ')}`] : [])];
 }
@@ -407,6 +485,9 @@ export function report(plans, results, { mode, models = new Map(), leaks = [] } 
   const out = [`# Quest matrix, ${mode}: ${plans.length} plans`, '', '| class | plans |', '|---|---|', ...CLASSES.map((c) => `| ${TITLE[c]} | ${totals[c]} |`), `| Leaks (one character moved another's state) | ${all.length} |`, ''];
   out.push(...playedOn(rows), '');
   for (const l of all) out.push(`- LEAK ${l}`);
+  // What moved without anybody known to have moved it: no leak by itself, but somebody should look.
+  const notes = [...new Set(rows.flatMap((r) => r.attempts.flatMap((a) => (a.notes ?? []).map((n) => `${r.id}: ${n}`))))];
+  if (notes.length) out.push('', `Journal entries to look at (${notes.length}):`, '', ...notes.map((n) => `- ${n}`));
   // Every time a browser left WebGPU, also where the plan was played later: a real player's page does the same.
   const webgpu = rows.flatMap((r) => r.attempts.map((a) => ({ a, w: worst(a.row) })).filter((x) => x.w.webgpu).map((x) => ({ line: webgpuLine(r.id, x.w, x.a.at), w: x.w })));
   if (webgpu.length) out.push('', '## The browser left WebGPU (no fault of the quest)', '', ...webgpu.flatMap(({ line, w }) => [`- ${line}`, ...(w.webgpu.errors ?? []).slice(0, 6).map((e) => `  - \`${e.replace(/`/g, "'")}\``)]));

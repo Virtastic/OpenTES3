@@ -167,6 +167,79 @@ test('a step that moves the other character\'s journal, or pays one of the two, 
   assert.ok(g.out.leaks.some((l: string) => /one purse by 100 and the other by 0/.test(l)), JSON.stringify(g.out.leaks));
 });
 
+// What a pair does to each other only because of the runner (OT3-2809).
+type Trip = { who: string; cell: string };
+const logged = () => { let text = ''; return { say: (o: object) => { text += JSON.stringify(o) + '\n'; }, ctx: { serverLogSince: (m: number) => ({ mark: text.length, text: text.slice(Math.min(m, text.length)) }) } }; };
+async function pairOf(plans: Any[], foot: Record<string, Any>, rule: Rule, opts: Record<string, unknown> = {}, ctx: object = {}) {
+  const m = await load('_qmcrew.mjs');
+  const trips: Trip[] = [], order: string[] = [], all: Toy[] = [], dir = tmpDir('qm-crew-');
+  const t0 = Date.now();
+  const out = await m.runCrew({ sleep, log: () => {}, ...ctx }, { plans, cells: {}, foot: { ...footOf(plans), ...foot }, dir, mode: 'pair', seats: 2, minutes: 1, freeGB: -1000, log: () => {},
+    travel: async (_: unknown, c: Toy, __: unknown, cell: string) => { trips.push({ who: c.name, cell }); },
+    launch: async (n: string) => { const c = new Toy(n); all.push(c); return c; },
+    playOne: async (_: unknown, c: Toy, __: unknown, p: Plan, s: Step) => { order.push(`${c.name}:${p.id}:${s.stage}`); await new Promise((r) => setTimeout(r, 20)); rule(c, p, s, all); c.journal[p.id] = Math.max(s.stage, c.journal[p.id] ?? 0); return { seams: (s as Any).says ?? [] }; },
+    ...opts });
+  return { out, trips, order, ms: Date.now() - t0, file: (id: string, mode = 'pair') => JSON.parse(fs.readFileSync(join(dir, mode, `${id}.json`), 'utf8')).attempts[0] };
+}
+const at = (cell: string, more: object = {}) => ({ act: 'talk', stage: 0, npc: 'x', cell, pos: [1, 2, 3], topic: 't', seams: [], ...more });
+const three = (id: string, ...steps: Any[]) => ({ id, kind: 'quest', exp: 'mw', line: 'x', class: 'talk', steps: steps.map((s, i) => ({ ...s, stage: (i + 1) * 10 })) });
+
+test('OT3-2809: who waits goes ahead only where arriving begins nothing; before a fight, a greeting of its own or a stage it lacks it waits at home', { skip }, async () => {
+  for (const [next, goes] of [[at('b'), ['b']], [at('b', { helloGreets: 1 }), ['-2,-9']], [at('b', { forced: true }), ['-2,-9']], [at('b', { seams: [{ k: 'journal', quest: 'q', value: 5 }] }), ['-2,-9']], [at('b', { act: 'kill' }), ['-2,-9']], [at('a'), []], [at('b', { act: 'script' }), []], [at('b', { escort: true }), ['b']], [at('b', { escort: true, forced: true }), []]] as [Any, string[]][]) {
+    const r = await pairOf([three('p', at('a'), next)], {}, () => {});
+    assert.deepEqual(r.trips.map((t) => t.cell), goes, JSON.stringify(next));
+  }
+});
+
+test('OT3-2809: a shared body is waited for, out of its room; one that died as the character\'s own is not', { skip }, async () => {
+  const p = three('p', at('lair', { act: 'kill', npc: 'boss' }), at('lair', { npc: 'boss2' })), foot = { p: { clash: {}, needs: ['boss'], kills: [{ npc: 'boss', shared: true }], sets: ['p'] } };
+  const l = logged();
+  const shared = await pairOf([p], foot, (c, _p, s) => { if (s.act === 'kill') l.say({ event: 'world.kill', refId: 'boss', by: c.name }); }, { standsAgainMs: 400 }, l.ctx);
+  assert.ok(shared.ms >= 400, `${shared.ms} ms`);
+  assert.deepEqual(shared.trips.map((t) => t.cell), ['-2,-9'], 'the one who killed does not stand minutes in the lair');
+  const own = logged();
+  const priv = await pairOf([p], foot, (c, _p, s) => { if (s.act === 'kill') own.say({ event: 'phase.phase_copy_death', recordId: 'Boss', names: [c.name] }); }, { standsAgainMs: 5_000 }, own.ctx);
+  assert.ok(priv.ms < 4_000, `${priv.ms} ms`);
+  // co_10: the spriggans a script step fells three times each are everybody's too.
+  const f = three('f', at('wood', { act: 'script', falls: [{ npc: 'boss', n: 3 }] }));
+  const fell = await pairOf([f], { f: foot.p }, () => {}, { standsAgainMs: 400 });
+  assert.ok(fell.ms >= 400, `${fell.ms} ms`);
+});
+
+test('OT3-2809: what is no leak: a purse after another line, a step an earlier line did, a stray entry each hears for itself, a late script of one\'s own', { skip }, async () => {
+  let n = 0;
+  const other = await pairOf([three('p', at('a', { says: ['OTHER LINE, same result: INFO 1 answered for 2'] }))], {}, (c) => { if (!n++) c.gold += 100; });
+  assert.deepEqual(other.out.leaks, []);
+  const both = await pairOf([three('p', at('a'), at('a'))], {}, (c, p, s) => { if (s.stage === 10 && !n--) { c.journal[p.id] = 20; } else if (s.stage === 20 && (c.journal[p.id] ?? 0) < 20) c.gold += 50; });
+  assert.deepEqual(both.out.leaks, []);
+  const stray = await pairOf([three('p', at('a'), at('a'))], {}, (c, _p, s) => { if (s.stage === 20) c.journal['aside'] = 5; });
+  assert.deepEqual(stray.out.leaks, []);
+  assert.equal(stray.file('p').notes.length, 2);
+  let once = false;
+  const late = await pairOf([three('p', at('a'), at('a'), at('a'))], {}, (c, p, s, all) => { if (s.stage === 30 && !once) { once = true; for (const o of all) if (o !== c) o.journal[p.id] = 25; } });
+  assert.deepEqual(late.out.leaks, []);
+  assert.match(late.file('p').notes[0], /20 -> 25, while .* a script of .*'s that came late\?/);
+});
+
+test('OT3-2809: a leak that is one is still said, with the server\'s lines beside it', { skip }, async () => {
+  const l = logged();
+  const r = await pairOf([three('p', at('a'))], {}, (c, _p, _s, all) => { l.say({ event: 'x', name: c.name }); for (const o of all) o.journal['aside'] = 5; }, {}, l.ctx);
+  assert.ok(r.out.leaks.some((x: string) => /moved aside to 5 in .*'s journal too/.test(x)), JSON.stringify(r.out.leaks));
+  assert.ok(r.file('p').serverLog.length > 0);
+});
+
+test('OT3-2809: a party: they go to a step together, a credited stage is the friend\'s and is not played again, what was not credited is', { skip }, async () => {
+  const made: string[][] = [], p = three('p', at('a'), at('b'), at('c', { helloGreets: 1 }));
+  const r = await pairOf([p], {}, (c, q, s, all) => { if (s.stage === 20) for (const o of all) if (o !== c && (o.journal[q.id] ?? 0) < 20) o.journal[q.id] = 20; }, { mode: 'party', together: async (cs: Toy[]) => { made.push(cs.map((c) => c.name)); } });
+  assert.deepEqual([made.length, made[0]!.length, r.out.leaks.length], [1, 2, 0]);
+  const x = r.file('p', 'party');
+  assert.deepEqual([x.row.verdict, x.credits, x.row.b.seams.filter((s: string) => s.startsWith('CREDITED')).length], ['played', 1, 1]);
+  assert.equal(r.order.filter((o) => o.endsWith(':20')).length, 1, r.order.join());
+  assert.equal(r.order.filter((o) => o.endsWith(':30')).length, 2);
+  assert.ok(r.trips.some((t) => t.who === made[0]![1] && t.cell === 'b'), 'the friend goes along');
+  assert.ok(!r.trips.some((t) => t.who === made[0]![1] && t.cell === 'c'), '... not into a greeting that is said once');
+});
+
 test('another character\'s quest in this journal is named with who was playing it', { skip }, async () => {
   const plans = [plan('a', 4), plan('b', 4)];
   const r = await crew(plans, tmpDir('qm-crew-'), { seats: 2, size: 1 }, (c, p, s, all) => { if (p.id === 'a' && s.stage === 20) for (const o of all) if (o !== c) o.journal['a'] = 20; });

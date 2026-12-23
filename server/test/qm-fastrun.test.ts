@@ -39,7 +39,7 @@ function tree(per: number, plans = 7) {
   const list = Array.from({ length: plans }, (_, i) => ({ kind: 'quest', id: `q${i}`, exp: 'morrowind', line: 'misc', class: 'talk', steps: [step] }));
   writeFileSync(join(out, 'plans.json'), JSON.stringify({ cells: {}, plans: [...list, { kind: 'quest', id: 'none', exp: 'morrowind', line: 'misc', class: 'unplayable', steps: [] }] }));
   writeFileSync(join(out, 'foot.json'), JSON.stringify(Object.fromEntries([...list.map((p) => p.id), 'none'].map((id) => [id, { clash: {}, needs: [], kills: [], sets: [] }]))));
-  const go = (...a: string[]) => spawnSync('bash', [SH, '--fast', '--out', 'quest-matrix/t', ...a], { env: { ...process.env, SRC: src, HOST_SRC: src }, encoding: 'utf8', timeout: 60_000 });
+  const go = (...a: string[]) => spawnSync('bash', [SH, '--fast', '--out', 'quest-matrix/t', ...a], { env: { ...process.env, SRC: src, HOST_SRC: src, HARNESS_SCRIPT_CLASSES: '' }, encoding: 'utf8', timeout: 60_000 });
   return { src, out, go };
 }
 
@@ -50,7 +50,7 @@ test('run-quest-matrix.sh --fast plays slice after slice until nothing is left, 
   assert.match(dry.stdout, /^RUN HARNESS_RENDERER=webgpu QUEST_MATRIX=1 QUEST_MODE=solo S2073_DIR=quest-matrix\/t S2073_MINUTES=110 S2073_TIERS='1 2' SCENARIOS=s2073 HARNESS_LANES=1 HARNESS_RETRY=0 /m);
   const one = go('--modes', 'solo', '--slices', '1');
   assert.equal(one.status, 0, one.stdout + one.stderr);
-  assert.match(one.stdout, /solo slice 1: 7 plans left[\s\S]*solo slice 1: exit 0 .*, 4 plans left[\s\S]*4 plans left; the same command goes on/);
+  assert.match(one.stdout, /solo slice 1: 7 plans left, script classes on[\s\S]*solo slice 1: exit 0 .*, 4 plans left[\s\S]*4 plans left; the same command goes on/);
   const rest = go('--modes', 'solo pair');
   assert.equal(rest.status, 0, rest.stdout + rest.stderr);
   assert.equal(readdirSync(join(out, 'solo')).length, 7);
@@ -112,6 +112,30 @@ test('the estimate says whether its pace is assumed or measured here', { skip },
   assert.match(go('--estimate', '--modes', 'solo').stdout, /step times assumed, nothing measured yet[\s\S]*all still to play \| 24 \|/);
   go('--modes', 'solo', '--slices', '1');
   assert.match(go('--estimate', '--modes', 'solo').stdout, /at the pace of 12 plans played here \(2\.00 of the assumed step times\)[\s\S]*all still to play \| 12 \|/);
+});
+
+test('OT3-2809: a pair is estimated in the order it is played: one body for two first, what stopped alone last, plain talk filling the bundles', { skip }, () => {
+  const { out, go } = tree(24, 24);
+  const plans = JSON.parse(readFileSync(join(out, 'plans.json'), 'utf8')), foot = JSON.parse(readFileSync(join(out, 'foot.json'), 'utf8'));
+  plans.plans[20].steps = [{ act: 'kill', stage: 10, npc: 'boss', cell: 'hall', seams: [] }];
+  foot.q20.kills = [{ npc: 'boss', shared: true }];
+  plans.plans[21].steps[0] = { ...plans.plans[21].steps[0], escort: true };
+  foot.q21.last = 'an escort';
+  writeFileSync(join(out, 'plans.json'), JSON.stringify(plans));
+  writeFileSync(join(out, 'foot.json'), JSON.stringify(foot));
+  mkdirSync(join(out, 'solo'), { recursive: true });
+  writeFileSync(join(out, 'solo', 'q3.json'), JSON.stringify({ id: 'q3', attempts: [{ names: ['a'], before: [], row: { blocked: true, blockedAt: 10, why: 'goodbye', seams: [] } }] }));
+  const said = go('--estimate', '--modes', 'pair').stdout;
+  assert.match(said, /\| 1 one body for two[^|]*\| 10 \| 2 \|[\s\S]*\| 2 somebody comes along[^|]*\| 10 \| 2 \|[\s\S]*\| 7 talk only \| 3 \| 2 \|[\s\S]*\| 8 stopped alone[^|]*\| 1 \| 2 \|/);
+});
+
+test('OT3-2809: a folder holds one setting of the script classes, on unless said otherwise', { skip }, () => {
+  const { src, out, go } = tree(3);
+  assert.equal(go('--modes', 'solo', '--slices', '1').status, 0);
+  assert.equal(readFileSync(join(out, 'classes'), 'utf8'), 'on\n');
+  const off = spawnSync('bash', [SH, '--fast', '--out', 'quest-matrix/t', '--modes', 'solo'], { env: { ...process.env, SRC: src, HOST_SRC: src, HARNESS_SCRIPT_CLASSES: '0' }, encoding: 'utf8', timeout: 60_000 });
+  assert.equal(off.status, 2);
+  assert.match(off.stderr, /was played with script classes on, this run has them off/);
 });
 
 test('OT3-2188: the first ten verdicts of a slice are printed while it plays, and only those', { skip }, () => {

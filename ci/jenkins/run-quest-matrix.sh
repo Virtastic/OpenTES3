@@ -18,6 +18,12 @@
 #     run-quest-matrix.sh --fast [--modes "solo pair"] [--tiers "1 2"] [--slices n] [--minutes 110] \
 #       [--presets ...] [--model] [--endings] [--out <dir inside the checkout>] [--dry-run | --estimate | --merge-only]
 #   --slices n    stop after n slices (default: until nothing is left); the same command goes on
+#   pair          two strangers side by side, not a party. The order is its own: what only two can break
+#                 first (_qmfast.mjs PAIR_BLOCKS), plain talk last, so it can be cut at any minute;
+#                 --tiers still says which plans, not in which order
+#   party         the same two in one party, together at every step: what the server credits to the friend is
+#                 theirs, the rest they play themselves. Not in the default modes
+#   HARNESS_SCRIPT_CLASSES is 1 unless set; a folder holds one setting
 #   --tiers       1 never played and changed since 2026-12-04, 2 never played, 3 changed, 4 the rest,
 #                 5 what --endings adds
 #   --endings     also the other endings of the quests, a plan each ("hh_bankfraud+100"), after all the rest
@@ -107,17 +113,24 @@ if [ -n "$ESTIMATE" ] && [ -z "$FAST" ]; then
   exit 0
 fi
 for m in $MODES; do
-  case "$m" in solo|pair) ;; *) echo "run-quest-matrix.sh: mode \"$m\" is not solo or pair" >&2; exit 2 ;; esac
+  case "$m${FAST:+-fast}" in solo|pair|solo-fast|pair-fast|party-fast) ;; *) echo "run-quest-matrix.sh: mode \"$m\" is not solo or pair (or, with --fast, party)" >&2; exit 2 ;; esac
 done
 # ---- --fast ---------------------------------------------------------------------------------------
 if [ -n "$FAST" ]; then
   case "$MINUTES$SLICES" in *[!0-9]*) echo "run-quest-matrix.sh: --minutes and --slices take numbers" >&2; exit 2 ;; esac
   HEAD_SHA="$(git -C "$SRC" rev-parse --short=8 HEAD 2>/dev/null || echo local)"
   case "$HARNESS_RENDERER" in webgpu|webgl2) ;; *) echo "run-quest-matrix.sh: --fast plays one renderer: HARNESS_RENDERER=webgpu or webgl2" >&2; exit 2 ;; esac
-  # A folder holds one renderer: a plan played on the other one is not played here.
-  [ -n "$OUT" ] || OUT="quest-matrix/fast-$HEAD_SHA-$HARNESS_RENDERER"
+  # Script classes as players have them (the maintainer, 2026-12-23): on, unless HARNESS_SCRIPT_CLASSES=0.
+  export HARNESS_SCRIPT_CLASSES="${HARNESS_SCRIPT_CLASSES:-1}"
+  case "$HARNESS_SCRIPT_CLASSES" in 1|true|on|yes) CLASSES=on ;; *) CLASSES=off ;; esac
+  # A folder holds one renderer and one setting of the classes: a plan played the other way is not played here.
+  if [ -z "$OUT" ]; then OUT="quest-matrix/fast-$HEAD_SHA-$HARNESS_RENDERER"; if [ "$CLASSES" = off ]; then OUT="$OUT-classoff"; fi; fi
   case "$OUT" in "$SRC"/*) OUT="${OUT#"$SRC"/}" ;; /*) echo "run-quest-matrix.sh: --out must be inside $SRC (the harness mounts only the checkout)" >&2; exit 2 ;; esac
   mkdir -p "$OUT"
+  if [ -z "$DRY$ESTIMATE$MERGE_ONLY" ]; then
+    if [ -s "$OUT/classes" ] && [ "$(cat "$OUT/classes")" != "$CLASSES" ]; then echo "run-quest-matrix.sh: $OUT was played with script classes $(cat "$OUT/classes"), this run has them $CLASSES: another --out, or HARNESS_SCRIPT_CLASSES as before" >&2; exit 2; fi
+    echo "$CLASSES" > "$OUT/classes"
+  fi
   DATA="${MWDATA_DIR:-play/mwdata}"
   # The plans and who clashes with whom, once per folder: every slice and the model play the same.
   has=""; if head -c 300 "$OUT/plans.json" 2>/dev/null | grep -q '"endings":true'; then has=--endings; fi
@@ -166,7 +179,7 @@ if [ -n "$FAST" ]; then
       n=$((played + 1)) log="$OUT/slice-$mode-$(date -u +%m%dT%H%M%S)"
       cmd="HARNESS_RENDERER=$HARNESS_RENDERER QUEST_MATRIX=1 QUEST_MODE=$mode S2073_DIR=$OUT S2073_MINUTES=$MINUTES S2073_TIERS='$TIERS' SCENARIOS=s2073 HARNESS_LANES=1 HARNESS_RETRY=0 LOG=$log.log bash ci/jenkins/run-harness.sh > $log.out 2>&1"
       if [ -n "$DRY" ]; then echo "RUN $cmd"; played=$n; break; fi
-      echo "==> $mode slice $n: $left plans left, $(date -Is), $(free -g | awk '/^Mem:/ {print $7}') GB available"
+      echo "==> $mode slice $n: $left plans left, script classes $CLASSES, $(date -Is), $(free -g | awk '/^Mem:/ {print $7}') GB available"
       rc=0
       : > "$log.out"; early "$log.out" & early=$!
       QUEST_MATRIX=1 QUEST_MODE="$mode" SCENARIOS=s2073 HARNESS_LANES=1 HARNESS_RETRY=0 LOG="$log.log" bash ci/jenkins/run-harness.sh > "$log.out" 2>&1 || rc=$?
