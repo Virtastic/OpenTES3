@@ -506,8 +506,9 @@ test('finding 399: the first brew of a record this character just minted is expl
   await new Promise((r) => setTimeout(r, 200));
   c.sendEvent('RecordCreate', { tempId: 1, kind: 'potion', data: { name: 'Brew', value: 10 } });
   const id = String(((await c.waitEvent('RecordCreateAck')).value as { recordNetId: string }).recordNetId);
-  c.sendEvent('PlayerItemAcquired', { id, n: 1 });
-  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }, { id, n: 1 }] });
+  const made = 40; // finding 1694: brewed at one press (the number in the alchemy window)
+  c.sendEvent('PlayerItemAcquired', { id, n: made });
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }, { id, n: made }] });
   await new Promise((r) => setTimeout(r, 300));
   itemSources.sweep(Date.now() + PENDING_MS + 1);
   assert.equal(itemSources.tally(charId)?.unexplained ?? 0, 0, 'the minted record\'s first brew has a source');

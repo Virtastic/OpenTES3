@@ -74,9 +74,10 @@ export function goldUnits(id: string | undefined, n: number): { id: string | und
 /** Finding 399: units a just-acked record of the character's own may arrive as. The engine makes
  *  the first brews of a new potion (or a new enchanted item) under its local record id, whose
  *  ItemGain names an id no content defines and is dropped; the ack names the server id the pack
- *  then declares. A few brews fit between the RecordCreate and its ack; the credit expires with the
- *  rest (CREDIT_BACK_MS), and it is classification only (THE INVARIANT). */
-export const MINT_CREDIT_N = 8;
+ *  then declares. The credit expires with the rest (CREDIT_BACK_MS), and it is classification only (THE INVARIANT).
+ *  Finding 1694: not eight: the alchemy window brews as many as its number says in one frame, and a quiver is
+ *  enchanted whole. */
+export const MINT_CREDIT_N = 1000;
 export const PENDING_MS = 10_000;     // a credit may land this long after the declaration
 export const RING = 32;               // credits kept per character
 export const MAX_PENDING = 16;        // unmatched increases held per character
