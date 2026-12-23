@@ -12,7 +12,7 @@
 #                            [--public-host NAME] [--apex-host NAME] [--data-dir DIR] [--no-cdn-purge]
 #                            [--allow-test-env] [--skip-smoke] [--no-sudo] [--compose-file NAME]
 #                            [--config-path PATH [--config-profile playtest|production]
-#                             [--allow-config-errors] [--set-pin]]
+#                             [--allow-config-errors] [--set-pin]] [--mixed-commits]
 #                            [--displaced-npcs report|apply [--displaced-refs all|REFKEYS]]
 #   deploy/deploy-compose.sh <the same arguments> --rollback BUILD
 #
@@ -69,6 +69,9 @@
 #               puts the copy back before the old build starts. Without it the operator edits the
 #               pin by hand first, and then (1) a crash restart before the swap and (2) a rollback
 #               both run the OLD engine under the NEW pin: enforce = "refuse" lets nobody in.
+#   MIXED_COMMITS 1 (--mixed-commits): ship two images of different commits (a repair of one half, on purpose). Without it a
+#               pair whose labels opentes3.commit (build-prod.sh) differ is refused: page, simulator and server speak one
+#               protocol, and the engine pin only knows the page (finding 2036).
 #   DISPLACED_NPCS  off (default), report or apply: OT3-876 step 5b, see below. Needs the
 #               maintainer's go-ahead for THIS deploy (docs/OPS-RECOVERY.md section 6).
 #   DISPLACED_REFS  with apply, REQUIRED: "all" (every restorable entry of the report) or the
@@ -150,6 +153,7 @@ while [ $# -gt 0 ]; do
     --config-profile) CONFIG_PROFILE="$2"; shift ;;
     --allow-config-errors) ALLOW_CONFIG_ERRORS=1 ;;
     --set-pin) SET_PIN=1 ;;
+    --mixed-commits) MIXED_COMMITS=1 ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
     --compose-file) COMPOSE_FILE_NAME="$2"; shift ;;
     --no-cdn-purge) CDN_PURGE=0 ;;
@@ -358,8 +362,11 @@ remote_script() {
 
 # Findings 1819, 2035: the way back in one piece on the host. $1 the engine pin's file or -, $2 the build or -.
 rollback_host() {
-  remote_script "$HOST_SUDO" "$ENGINE_DIR" "$PEER_DIR" "$ENGINE_TAG" "$PEER_TAG" "$ENGINE_PREV" "$PEER_PREV" "$1" "$BACKUP_DIR" \
-    "$STOP_GRACE" "$HEALTH_TIMEOUT" "${COMPOSE_FILE_NAME:--}" "$STAMP" "$2" < "$REPO/deploy/lib/rollback-host.sh"
+  local args=() a
+  for a in "$HOST_SUDO" "$ENGINE_DIR" "$PEER_DIR" "$ENGINE_TAG" "$PEER_TAG" "$ENGINE_PREV" "$PEER_PREV" "$1" "$BACKUP_DIR" \
+    "$STOP_GRACE" "$HEALTH_TIMEOUT" "${COMPOSE_FILE_NAME:--}" "$STAMP" "$2"; do args+=("$(q "$a")"); done
+  echo "+ ssh $HOST bash -s -- ${args[*]} < deploy/lib/rollback-host.sh"
+  [ "$DRY" = 1 ] || "${SSH[@]}" -- "$HOST" bash -s -- "${args[@]}" < "$REPO/deploy/lib/rollback-host.sh"
 }
 # Two at once would stop and start each other's containers. Gone with this process, however it ends.
 if [ "$DRY" != 1 ]; then
@@ -459,6 +466,13 @@ while read -r t id; do
   [ -n "$t" ] || continue
   if [ "$id" = none ]; then echo "    :prev           $t (new)"; else echo "    :prev           $t will be OVERWRITTEN (now $id)"; OLD_PREV_IDS+=("$id"); fi
 done < <(printf '%s\n' "$pf_out" | sed -n 's/^prev //p')
+commit_of() { docker image inspect -f '{{with .Config.Labels}}{{index . "opentes3.commit"}}{{end}}' "$1" 2>/dev/null | tr -d ' \r\n' || true; }
+e_c="$(commit_of "$ENGINE_IMAGE")"; p_c="$(commit_of "$PEER_IMAGE")"
+if [ "$e_c" != "$p_c" ]; then
+  if [ "${MIXED_COMMITS:-0}" = 1 ]; then echo "    commits         engine ${e_c:-unknown}, server ${p_c:-unknown} (--mixed-commits)"
+  else pf_bad+=("$ENGINE_IMAGE is commit ${e_c:-unknown}, $PEER_IMAGE is commit ${p_c:-unknown}: not one release. Build both with deploy/build-prod.sh (--mixed-commits if only one half is meant to change)"); fi
+elif [ -n "$e_c" ]; then echo "    commits         both images are commit $e_c"
+else echo "    WARN: the images do not say their commit (not built by deploy/build-prod.sh?): nothing shows that they belong together" >&2; fi
 if [ "$SET_PIN" = 1 ]; then
   if [ -z "$SERVED_ENGINE" ] && [ "$DRY" = 1 ]; then
     echo "    WARN: --set-pin: the engine build of $ENGINE_IMAGE is unknown here (not built yet?); the real run refuses" >&2

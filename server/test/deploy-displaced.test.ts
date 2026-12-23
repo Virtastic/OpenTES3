@@ -41,7 +41,7 @@ if [ "$1" = compose ]; then
 fi
 case "$1" in
   inspect) case "$3" in *Health*) echo healthy ;; *Image*) echo sha256:0000 ;; esac; exit 0 ;;
-  image) case "$4" in *Size*) echo 1048576 ;; esac; exit 0 ;;
+  image) case "$4" in *Size*) echo 1048576 ;; *Id*) echo sha256:0000 ;; esac; exit 0 ;;
   info) echo "$FAKE_STATE"; exit 0 ;;
   save) echo x; exit 0 ;;
   load) cat >/dev/null; exit 0 ;;

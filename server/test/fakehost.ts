@@ -59,7 +59,7 @@ case "$1" in
     case "$3" in *Health*) if [ ! -f "$S/up/$p" ] || sick "$im"; then echo unhealthy; else echo healthy; fi ;; *Image*) echo "$im" ;; *Running*) [ -f "$S/up/$p" ] && echo true || echo false ;; esac ;;
   exec) p="$(cp_of "$2")"; [ -f "$S/up/$p" ] || exit 1; sick "$(cat "$S/run/$p")" && exit 1; exit 0 ;;
   image) id="$(resolve "$5")" || exit 1
-    case "$4" in *Size*) echo 1048576 ;; *RootFS*) echo "[\\"$id\\"]" ;; *evision*) cat "$FAKE_STATE/rev/$(key "$id")" 2>/dev/null || echo '' ;; *Id*) echo "$id" ;; *RepoTags*) grep -lx "$id" "$S"/tags/* 2>/dev/null | wc -l ;; esac ;;
+    case "$4" in *Size*) echo 1048576 ;; *RootFS*) echo "[\\"$id\\"]" ;; *opentes3.commit*) cat "$FAKE_STATE/rev/$(key "$id")" 2>/dev/null || echo '' ;; *Id*) echo "$id" ;; *RepoTags*) grep -lx "$id" "$S"/tags/* 2>/dev/null | wc -l ;; esac ;;
   info) echo "$FAKE_STATE" ;;
   save) echo "$2=$(resolve "$2")" ;;
   load) fails load; while IFS='=' read -r t id; do [ -n "$t" ] && printf '%s' "$id" > "$S/tags/$(key "$t")"; done ;;
