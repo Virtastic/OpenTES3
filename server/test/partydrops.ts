@@ -91,7 +91,7 @@ export function carniusRoad(all: Plan[]): Plan[] {
 
 /** One quest of a line, or the part of it between two stages. */
 export type Leg = { id: string; from?: number; to?: number };
-export type Table = { lineAlone(line: Leg[]): Promise<string[]>; joinsLate(line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string> }>;
+export type Table = { withheld: Set<string>; lineAlone(line: Leg[]): Promise<string[]>; joinsLate(line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string> }>;
   threeFriends(line: Leg[], how: 'drops' | 'leader leaves', at?: number, mid?: number): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }>; world: World & { close(): Promise<void> }; plans: Plan[]; carnius: Plan[]; run(plan: Plan, drop: number | null, late?: boolean, got?: (lead: Record<string, number>, mate: Record<string, number>) => void): Promise<string[]>; tables: string; alone(plan: Plan): Promise<string | null>; afterStranger(plan: Plan, theirs?: Plan): Promise<string | null>; across(one: Plan, other: Plan): Promise<string[]> };
 
 /** `scriptClasses`: as the game ships (on), unless a test asks for the other setting. `startup`: the world's own rows of whom the start of the
@@ -362,16 +362,22 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
   };
   /** Every line of a topic (null: of the greetings). */
   const linesOf = (topic: string | null): string[] => [...world.data.db.dials.values()].filter((d: Any) => (topic === null ? /^greeting \d/i.test(String(d.id)) : lc(d.id) === topic)).flatMap((d: Any) => [...d.infos.keys()].map(String));
+  /** The quests of the line somebody plays: a step never hands them a stage of these, or a quest that is shut for them would go unseen. */
+  const plays = new WeakMap<ModelClient, Set<string>>();
+  const withheld = new Set<string>(); // what a step took for granted and they had not reached: who, the quest and stage, for which step
+  const inTheLine = (line: Leg[], ...who: ModelClient[]): void => { for (const c of who) plays.set(c, new Set(line.map((l) => l.id))); };
   /** A line of quests in the order the story has them. What a step takes for granted from another quest is not given to somebody
    *  who has it already: a journal is never turned back to it. */
   const inLine = (c: ModelClient, s: Step): Step => {
     // After a whole story they have gold, rank and enemies the plan knows nothing of: another line that moves the quest as far is as good
     // (Curio's with 500 gold in the purse).
     const choices = ((s as Any).choices ?? []) as { n: number }[];
+    const lacks = (e: Record<string, unknown>): boolean => e['k'] === 'journal' && (c.me.journal[lc(e['quest'])] ?? -1) < Number(e['value']);
+    for (const e of s.seams ?? []) if (lacks(e) && plays.get(c)?.has(lc(e['quest']))) withheld.add(`${c.name}: ${lc(e['quest'])} ${String(e['value'])}, they stand at ${c.me.journal[lc(e['quest'])] ?? '-'}, for ${s.act} ${s.stage ?? ''} (${s.npc ?? s.script ?? ''})`);
     // Deaths that are theirs already are not died again.
     const dead = (s.seams ?? []).filter((e) => e['k'] === 'dead' && (c.me.dead[lc(e['npc'])] ?? 0) >= Number(e['n'] ?? 1));
     const sameInfo = s.act === 'talk' ? linesOf(s.topic ? lc(s.topic) : null) : [];
-    return { ...s, sameInfo, choices: choices.map((ch) => ({ ...ch, sameInfo })), seams: (s.seams ?? []).filter((e) => !dead.includes(e) && (e['k'] !== 'journal' || (c.me.journal[lc(e['quest'])] ?? -1) < Number(e['value']))) } as unknown as Step;
+    return { ...s, sameInfo, choices: choices.map((ch) => ({ ...ch, sameInfo })), seams: (s.seams ?? []).filter((e) => !dead.includes(e) && (e['k'] !== 'journal' || (lacks(e) && !plays.get(c)?.has(lc(e['quest']))))) } as unknown as Step;
   };
   /** A step of a line; what an earlier talk left open is answered first (Yngling asks for his money at once). */
   const lineStep = async (c: ModelClient, plan: Plan, s: Step): Promise<string | null> => {
@@ -485,6 +491,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
    *  end. Then the friend goes back and plays the whole line alone. `stood`: where the friend was behind when they parted. */
   const joinsLate = async (line: Leg[], join: number): Promise<{ bad: string[]; stood: Record<string, string> }> => {
     const id = ++n, lead = await joined(`ahead${id}`), mate = await joined(`later${id}`);
+    inTheLine(line, lead, mate);
     try {
       const bad = await wholeLine(lead, line.slice(0, join), 'the leader, alone');
       if (bad.length) return { bad, stood: {} };
@@ -503,6 +510,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
    *  In the end each of those who stayed plays alone whatever is left of the line. */
   const threeFriends = async (line: Leg[], how: 'drops' | 'leader leaves', at = 0, mid = 0): Promise<{ bad: string[]; stood: Record<string, string>; drops: number }> => {
     const id = ++n, all = [await joined(`first${id}`), await joined(`second${id}`), await joined(`third${id}`)];
+    inTheLine(line, ...all);
     const team: Mate[] = all.map((c) => ({ c, late: false }));
     let step = 0, drops = 0, gone: ModelClient | null = null;
     const comesBack = async (): Promise<void> => {
@@ -510,6 +518,7 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
       const was = gone;
       gone = null;
       const c = await joined(was.name, true);
+      inTheLine(line, c);
       all.push(c);
       await c.cameBack(was);
       team.push({ c, late: true });
@@ -555,9 +564,10 @@ export async function openTable(pick: RegExp, scriptClasses?: boolean, startup =
   /** One character plays the line alone: what does not go here is not the party's doing. */
   const lineAlone = async (line: Leg[]): Promise<string[]> => {
     const c = await joined(`line${++n}`);
+    inTheLine(line, c);
     try { return await wholeLine(c, line, 'alone'); } finally { c.close(); }
   };
-  return { world, tables, lineAlone, joinsLate, threeFriends, plans, carnius: carniusRoad((built.plans as Plan[]).filter((p) => pick.test(p.id))), run, alone, afterStranger, across };
+  return { world, tables, withheld, lineAlone, joinsLate, threeFriends, plans, carnius: carniusRoad((built.plans as Plan[]).filter((p) => pick.test(p.id))), run, alone, afterStranger, across };
 }
 
 /** Every plan of the table: alone, together, and with the friend gone over each step in turn. The complaints, one line each. */
