@@ -2274,10 +2274,13 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       // The speaker would turn the character away at a new talk (Mastrius attacks a vampire at exactly
       // 20, Sinyaramen ends the talk once she has her potion): the line is asked in the talk before.
       const last = plan.steps[plan.steps.length - 1];
-      if (!best?.step && /^the greeting INFO/.test(best?.why ?? '') && last?.act === 'talk' && !endsTalk(infoById.get(last.choices.at(-1)?.expectInfo ?? last.expectInfo)?.result)) {
+      // So it is when a new talk opens on a menu and only another quest's stage, set by hook, would keep that menu away (Kaye
+      // asks about the staff at once: IC18_Silver_Staff 2 with IC18_Silver_not 1, and that is the way of whoever gave up).
+      const detour = best?.step?.npc === last?.npc && best?.step?.topic && best.step.seams.some((x) => x.k === 'journal');
+      if ((detour || (!best?.step && /^the greeting INFO/.test(best?.why ?? ''))) && last?.act === 'talk' && !endsTalk(infoById.get(last.choices.at(-1)?.expectInfo ?? last.expectInfo)?.result)) {
         for (const s of cands.filter((x) => x.src === 'info')) {
           const t = talkStep(s, state, st.index, nearCell, q.id, last);
-          if (t.step && t.step.npc === last.npc) { best = t; break; }
+          if (t.step && t.step.npc === last.npc && !(detour && t.cost >= best.cost)) { best = t; break; }
         }
       }
       const kill = killSet.get(`${q.id}:${st.index}`);

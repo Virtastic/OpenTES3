@@ -913,6 +913,17 @@ test('a topic whose speaker turns the character away at the next talk is asked i
   assert.deepEqual([p.steps[1].topic, p.steps[1].before], ['escape', [{ stage: 20, topic: 'prison', expectInfo: 'a', choices: [] }]]);
 });
 
+test('a topic asked in the talk that begins the quest is not reached by another quest\'s stage set by hook (ic18_silver_staff 2: Kaye asks for the staff at every later talk)', () => {
+  const p = run([...quest('q_staff', [1, 2, 50], 50), ...quest('q_not', [1], 1), dial('greeting 5', 2),
+    info({ id: 'no', actor: 'kaye', conds: [['04JX3q_staff', 1], ['01500', 2]], result: 'Journal q_not 1\nGoodbye' }), info({ id: 'yes', actor: 'kaye', conds: [['04JX3q_staff', 1], ['01500', 1]], result: 'Journal q_staff 50\nGoodbye' }),
+    info({ id: 'later', actor: 'kaye', conds: [['04JX0q_not', 1]] }),
+    info({ id: 'menu', actor: 'kaye', conds: [['04JX3q_staff', 1], ['04JX4q_staff', 50], ['04JX1q_not', 1]], result: 'Choice "Here" 1 "I cannot" 2' }),
+    info({ id: 'begin', actor: 'kaye', conds: [['04JX4q_staff', 1]], result: 'Journal q_staff 1' }),
+    dial('silver staff', 0), info({ id: 'where', actor: 'kaye', result: 'Journal q_staff 2' }), npc('kaye'), ...hall('kaye')]).byId.q_staff;
+  assert.deepEqual(stepsOf(p), [['talk', 2], ['talk', 50]]);
+  assert.deepEqual([p.steps[0].topic, p.steps[0].before[0].stage, p.steps[0].seams], ['silver staff', 1, []]);
+});
+
 test('a speaker a script puts at one of several places has them all, a victim a script brings has the place and the order (co_9 50: Carnius Magius; tg_killienith 100: Ranes Ienith; ms_badpets 150)', () => {
   const p = run([...quest('q_nine', [10, 50], 50), ...quest('q_kill', [100], 100), ...quest('q_rats', [150], 150),
     scpt('timer', 'begin timer\nshort initialized\nshort loc\nif ( initialized == 0 )\nif ( GetJournalIndex "q_nine" >= 10 )\nset loc to Random 2\nif ( loc == 0 )\n"carnius"->PositionCell 9000 100 5 0 "Woods"\nelseif ( loc == 1 )\n"carnius"->PositionCell 17000 100 5 0 "Plain"\nendif\nset initialized to 1\nendif\nendif\nend'),
