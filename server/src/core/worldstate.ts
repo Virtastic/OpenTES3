@@ -4196,6 +4196,8 @@ export class WorldState {
   // foreign holder exists), so after any peer crash the world was unsimulated except where
   // the peer happened to be standing.
   authorityReleaseEverything(playerId: number, cellKey: string | undefined, connected: boolean): void {
+    // Finding 2171: a companion waits FOLLOW_IDLE_MS from now, not from the last door its leader went through.
+    for (const f of this.followedBy.values()) if (f.follow === playerId) f.at = Date.now();
     // Finding 188: a character's private calming of a shared actor ends with their session.
     for (const [k, m] of this.privateAi) if (m.delete(playerId) && m.size === 0) this.privateAi.delete(k);
     // Finding 350: the session's rate buckets go with it (they leaked until the 16-bit id wrapped,
@@ -5007,8 +5009,8 @@ export class WorldState {
   rebindFollows(player: Player): void {
     if (player.system) return;
     this.enqueue(() => this.expireFollows());
-    for (const f of this.followedBy.values()) {
-      if (f.charId !== player.charId || this.followStale(f)) continue;
+    for (const [key, f] of this.followedBy) {
+      if (f.charId !== player.charId || (this.followStale(f) && this.privateSpawnAsker(key) !== f.charId)) continue; // a pet waits as long as it takes (270)
       f.at = Date.now();
       if (f.follow === player.id) continue;
       f.follow = player.id;
