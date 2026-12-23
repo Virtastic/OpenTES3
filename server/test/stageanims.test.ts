@@ -14,6 +14,9 @@ const LUA = join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'stageanims.l
 const MW = [process.env.OMW_MWDATA, join(ROOT, 'play', 'mwdata')]
   .find((d): d is string => !!d && ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].every((f) => existsSync(join(d, f))));
 
+// A copy of server/ alone (the peer image, the pinned full suite) has no client Lua, though the retail files may be there.
+const SKIP = !existsSync(LUA) ? 'openmw/ is not part of the server image' : MW ? false : 'no retail ESMs';
+
 type Row = { script: string; target: string | null; group: string; quest: string; index: number };
 type Scan = {
   terminalStageAnims: (id: string, text: string) => Row[];
@@ -38,7 +41,7 @@ test('finding 186 scan: a terminal group under the stage the script writes, or u
   assert.deepEqual(terminalStageAnims('s', 'if ( GetPCCell "c" == 1 )\n PlayGroup "death1"\nendif'), [], 'a cell gate is no stage');
 });
 
-test('finding 186: scripts/mp/stageanims.lua lists exactly the scanner\'s retail rows', { skip: MW ? false : 'no retail ESMs' }, async () => {
+test('finding 186: scripts/mp/stageanims.lua lists exactly the scanner\'s retail rows', { skip: SKIP }, async () => {
   const { terminalStageAnims, load, loadOrderFrom } = await scan();
   const db = load(loadOrderFrom(MW!));
   const want: Row[] = [];
@@ -54,7 +57,7 @@ test('finding 186: scripts/mp/stageanims.lua lists exactly the scanner\'s retail
 
 // Finding 1450: where no stage says it, the script's own local does (M.KEPT). Every retail script that plays a
 // terminal group is named here, so another one cannot come in unseen.
-test('finding 1450: every retail script with a terminal group is judged, and M.KEPT is what the scripts say', { skip: MW ? false : 'no retail ESMs' }, async () => {
+test('finding 1450: every retail script with a terminal group is judged, and M.KEPT is what the scripts say', { skip: SKIP }, async () => {
   const { load, loadOrderFrom } = await scan();
   const db = load(loadOrderFrom(MW!));
   const text = (id: string) => [...db.scripts].find(([k]) => k.toLowerCase() === id)![1].replace(/;[^\r\n]*/g, '').toLowerCase();
