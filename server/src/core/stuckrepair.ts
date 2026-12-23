@@ -306,6 +306,15 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
       for (const [n, v] of Object.entries(vals)) own[Object.keys(own).find((k) => k.toLowerCase() === n) ?? n] = v;
     } };
   };
+  // Finding 1850: Mehrunes Dagon's statue writes 10 as it opens its question, 20 and 25 with the answer, and says nothing to who
+  // stands at 10. No page is left at 10 but with the question open. Back to before it: state 10 is the question without the speech.
+  if (stage('da_mehrunes') === 10) {
+    for (const q of Object.keys(doc.journal!)) if (q.toLowerCase() === 'da_mehrunes') delete doc.journal![q];
+    if (doc.journalLog) doc.journalLog = doc.journalLog.filter((e) => e.q.toLowerCase() !== 'da_mehrunes');
+    const statue = memory('daedramehrunes');
+    if (statue && statue.get('state') > 10) statue.set({ state: 10 });
+    out.push({ finding: 1850, what: 'mehrunes dagon asks again' });
+  }
   // He hides himself, and only his `enabled` can begin the walk. It begins again when they come near, as at stage 10.
   const taren = stage('ms_adulterer') === 20 && killed('taren andoren') === 0 ? memory('tarenscript') : undefined;
   if (taren && taren.get('enabled') === 0 && doc.facts?.[taren.cell]?.[taren.ref]?.t !== 'dead') {
