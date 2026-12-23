@@ -170,9 +170,7 @@ local function poseCamMirror()
 end
 
 local lastSend = 0
-local lastSentPos = nil
-local lastSentYaw = nil
-local lastSentFlags = nil
+local lastSentPose = nil
 local useLatches = { pose = false, flinch = shared.newFlinch(self) } -- the attack control on the last frame (movementTick)
 local wasMoving = false
 local forceUseUntil = 0 -- harness: attack:<ms> holds the use bit without a real keypress
@@ -348,7 +346,7 @@ local function sendPose(now)
         local okJ, v = pcall(mp.jumpSpeed)
         if okJ then animVel = shared.hopCode(v) end
     end
-    mp.sendMove({
+    local pose = {
         x = pos.x,
         y = pos.y,
         z = pos.z,
@@ -356,14 +354,13 @@ local function sendPose(now)
         pitch = self.rotation:getPitch(),
         flags = flags,
         animVel = animVel,
-    })
+    }
+    mp.sendMove(pose)
     jumpQueued = false
     -- OT3-997: the walk report's poses-sent count (isolated: nothing here may stop a pose going out)
     pcall(function() local wr = require('scripts.mp.walkreport'); wr.poses = wr.poses + 1 end)
     lastSend = now
-    lastSentPos = pos
-    lastSentYaw = yaw
-    lastSentFlags = flags
+    lastSentPose = pose
 end
 
 -- Phase 3: the input tier. ~30 Hz of raw intent (self.controls + facing) to the server,
@@ -911,7 +908,7 @@ local function movementTick()
     -- OT3-1063 finding 432: AND THE FRAME AN ATTACK STARTS. Friends see our swing from this bit, and a quick
     -- click between two poses never showed: the enemy lost health with nobody swinging at it.
     local useCtl = (self.controls.use or 0) ~= 0 and not uiModeOpen()
-    if jumpCtl and not prevJumpCtl then
+    if jumpCtl and not prevJumpCtl and shared.leavesGround(types, self, mp) then
         jumpQueued = true
         sendPose(now)
     elseif useCtl and not useLatches.pose then
@@ -919,10 +916,8 @@ local function movementTick()
     elseif now - lastSend >= SEND_INTERVAL then
         local pos = self.position
         local yaw = self.rotation:getYaw()
-        local moving = lastSentPos == nil
-            or (pos - lastSentPos):length2() > 0.25
-            or math.abs(yaw - (lastSentYaw or yaw)) > 0.005
-            or poseFlags() ~= lastSentFlags -- a swing or a drawn weapon while standing still
+        local moving = shared.poseChanged({ x = pos.x, y = pos.y, z = pos.z, yaw = yaw, pitch = self.rotation:getPitch(),
+            flags = poseFlags() }, lastSentPose)
         if moving or wasMoving then -- 'wasMoving and not moving' = the stop-edge send
             sendPose(now)
         end

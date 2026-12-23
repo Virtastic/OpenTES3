@@ -127,6 +127,31 @@ function M.checks(check)
     kit.chooseNear(6.1, me, 30, 8192 ^ 2)
     check('1911: chosen four times a second at most', not kit.near.set[1])
   end
+  print('OT3-1063 1913: what is sent of how a player stands')
+  local psrc = read('./openmw/files/data/scripts/mp/player.lua')
+  local turned = piece(read('./openmw/files/data/scripts/mp/shared.lua'), 'function shared.poseChanged(')
+  check('1913: there is one question for "has my pose changed"', turned ~= nil)
+  if turned then
+    local changed = run('local shared = {}\n' .. turned .. '\nreturn shared.poseChanged')()
+    local was = { x = 0, y = 0, z = 0, yaw = 1, pitch = 0, flags = 16 }
+    local function with(k, v) local p = {}; for a, b in pairs(was) do p[a] = b end; p[k] = v; return p end
+    check('1913: standing as before: nothing to send', changed(with('x', 0.3), was) == false)
+    check('1913: a step, a turn, a drawn weapon: sent', changed(with('y', 1), was) and changed(with('yaw', 1.1), was) and changed(with('flags', 0), was))
+    check('1913: the bow raised without a step or a turn: sent', changed(with('pitch', -0.4), was) == true)
+    check('1913: the first pose is always sent', changed(was, nil) == true)
+  end
+  check('1913: player.lua asks it', psrc:find('shared.poseChanged(', 1, true) ~= nil)
+  local leaves = piece(read('./openmw/files/data/scripts/mp/shared.lua'), 'function shared.leavesGround(')
+  check('1913: a jump is said when it is one', leaves ~= nil and psrc:find('shared.leavesGround(types, self, mp)', 1, true) ~= nil)
+  if leaves then
+    local f = run('local shared = {}\n' .. leaves .. '\nreturn shared.leavesGround')()
+    local function ask(ground, swims, speed)
+      return f({ Actor = { isOnGround = function() return ground end, isSwimming = function() return swims end } }, {}, { jumpSpeed = function() return speed end })
+    end
+    check('1913: ...on the ground, and in the water as before', ask(true, false, 400) and ask(false, true, 400))
+    check('1913: ...not in the air, nor with more than one can carry', not ask(false, false, 400) and not ask(true, false, 0))
+    check('1913: ...an engine that does not say how high: as before', ask(true, false, nil) == true)
+  end
 end
 
 return M

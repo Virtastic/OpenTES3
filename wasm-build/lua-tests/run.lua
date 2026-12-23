@@ -37608,6 +37608,8 @@ end
 -- ====================================== OT3-1063 finding 432: friends see a quick swing too
 print('player.lua -- finding 432: an attack shorter than the pose interval still reaches the friends\' screens')
 do
+  -- where the player stands: three units further at every look, or still
+  local function place(still) local x = 0; return function(_, k) if k == 'x' and not still then x = x + 3 end return k == 'x' and x or 0 end end
   local src = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   local a = src:find('\nlocal function poseFlags()', 1, true)
   local b = a and src:find('\n-- Phase 3: the input tier.', a, true)
@@ -37619,7 +37621,7 @@ do
     local out = {}
     local vmt = {}
     vmt.__sub = function() return setmetatable({}, vmt) end
-    vmt.__index = { length2 = function() return still and 0 or 9 end } -- moving, as in a fight
+    vmt.__index = place(still) -- moving, as in a fight
     local me = { controls = { use = 0 }, position = setmetatable({}, vmt), rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
     setfenv(chunk, setmetatable({ self = me, shared = require('scripts.mp.shared'), forceUseUntil = 0, lastSend = 0, wasMoving = false,
       SEND_INTERVAL = tonumber((src:match('\nlocal SEND_INTERVAL = 1 / (%d+)'))) and 1 / tonumber((src:match('\nlocal SEND_INTERVAL = 1 / (%d+)'))),
@@ -37657,7 +37659,7 @@ do
     do
       local out, vmt = {}, {}
       vmt.__sub = function() return setmetatable({}, vmt) end
-      vmt.__index = { length2 = function() return 9 end }
+      vmt.__index = place(false)
       local me = { controls = { use = 0 }, position = setmetatable({}, vmt), rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
       setfenv(chunk, setmetatable({ self = me, shared = require('scripts.mp.shared'), forceUseUntil = 0, lastSend = 0, wasMoving = false,
         SEND_INTERVAL = 1 / 15, uiModeOpen = function() return false end, useLatches = {}, core = { getRealTime = function() return 100 end },
@@ -37678,7 +37680,7 @@ do
     local function kinds(moveAt)
       local out, vmt = {}, {}
       vmt.__sub = function() return setmetatable({}, vmt) end
-      vmt.__index = { length2 = function() return 0 end }
+      vmt.__index = place(true)
       local me = { controls = { use = 0 }, position = setmetatable({}, vmt), rotation = { getYaw = function() return 0 end, getPitch = function() return 0 end } }
       setfenv(chunk, setmetatable({ self = me, shared = require('scripts.mp.shared'), forceUseUntil = 0, lastSend = 0, wasMoving = false,
         SEND_INTERVAL = 1 / 15, uiModeOpen = function() return false end, useLatches = {}, core = { getRealTime = function() return 100 end },

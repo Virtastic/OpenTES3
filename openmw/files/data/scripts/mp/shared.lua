@@ -113,6 +113,23 @@ local HOP_UNIT = 2048
 function shared.hopCode(speed) return math.max(0, math.min(2, (tonumber(speed) or 0) / HOP_UNIT)) end
 function shared.hopSpeed(code) return (tonumber(code) or 0) * HOP_UNIT end
 
+-- Is there anything to say of how we stand (`p`, against `was`, the last pose sent)? A step, a turn, a swing or a drawn
+-- weapon while standing still, and (OT3-1063 finding 1913) the look up or down: a bow is drawn along it, and an archer
+-- who stood and raised it aimed at the ground on every other screen while the arrow flew upward.
+function shared.poseChanged(p, was)
+    return was == nil or (p.x - was.x) ^ 2 + (p.y - was.y) ^ 2 + (p.z - was.z) ^ 2 > 0.25
+        or math.abs(p.yaw - was.yaw) > 0.005 or math.abs((p.pitch or 0) - (was.pitch or 0)) > 0.01 or p.flags ~= was.flags
+end
+-- Finding 1913: does the jump key lift this body? Not in the air, and not with more than it can carry (its jump speed is
+-- 0 then): said as a jump all the same, the player's copy hopped on every other screen.
+function shared.leavesGround(types, body, mp)
+    local okG, ground = pcall(types.Actor.isOnGround, body)
+    local okW, swims = pcall(types.Actor.isSwimming, body)
+    if okG and ground == false and not (okW and swims) then return false end
+    local okJ, v = pcall(mp.jumpSpeed)
+    return not (okJ and v == 0)
+end
+
 -- OT3-1063 finding 578: A CLICK GOES PAST A FRIEND. Activate on a player's body does nothing (there is nobody to
 -- talk to in it), so one who stood in front of a door, a chest or a merchant took the click for good. Look
 -- again along the crosshair without the players' `bodies`, as far as the engine does (World::getFocusObject),
