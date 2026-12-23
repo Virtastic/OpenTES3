@@ -8,12 +8,11 @@ plan that did not pass was judged against the retail scripts and dialogue lines 
 | group | plans | what it means |
 |---|---|---|
 | passed | 673 | every step reached; 27 of them only when played again |
-| stopped, the game was wrong | 10 | each has a finding, and every fix is merged; none has been played since |
+| stopped, the game was wrong | 11 | each has a finding, and every fix is merged; none has been played since |
 | **not proven, runner** | 10 | the runner could not make the trip, so the rest of the quest was not played. **Not passed:** bm_meadhall, bm_missionary, co_1, co_10, co_4, co_6, co_7, co_9, co_choice, co_estate |
 | stopped, the plan or the runner was wrong | 59 | the game did what the original does |
 | stopped, as in the original | 1 | mv_runawayslave |
 | stopped, no verdict on the quest | 1 | ms_blackdart |
-| stopped, not explained | 1 | fg_corprusstalker |
 | nothing to play | 17 | 15 journals nobody writes, and 2 that the plans missed (below) |
 | **all plans** | **772** | |
 
@@ -36,6 +35,7 @@ That replay used the plans as they were before 42f4ce705. It sees no fights, doo
 | bm_smugglers | 90 | Finding 1444: Gualtierus Spurius attacked the player whose story had calmed him |
 | bm_wildhunt | 65 | Finding 1433: Tharsten Heart-Fang stood calm after the fight, and the page opened no window |
 | co_9a | 80 | Finding 1462 (Hroldar stood switched off, no blow reached him) and 1463 (he stopped at his first halt) |
+| fg_corprusstalker | 90 | Finding 1465, most likely: for up to half a second after a fall the page counted a kill twice, and Berwen's line wants exactly one. The double count is proven by a test on the engine's own functions; that it hit this very question, 1.4 s after the kill, is not. A player who asks again gets the answer |
 | hh_odirniran | 30 | Finding 1433: Remasa Othril stood calm, and the page opened no window |
 | ms_umbra | 50 | Finding 1433: Umbra killed the player, and after the respawn the page still counted the fight |
 | mt_db_carecalmo | 50 | Finding 1433. The calm from Eno Hlaalu's line did arrive (`world.far_calm`, ok) and the server granted the talk; the page still said "in combat" |
@@ -77,7 +77,7 @@ Stopped in the last attempt:
 | bm_moonsugar | 10 | Runner: Severia Gratius appears at BM_Morale 100, and it looked before setting that stage | 6b2ff3fcb |
 | bm_retribution | 60 | Plan: Sigvatr's script writes 60 only below stage 50. Found on the way: finding 1389, fixed and merged | 35e32c764 |
 | bm_rumors | 10 | Plan: it chose a hostile smuggler. Any Imperial's "latest rumors" gives the stage | 42f4ce705 |
-| bm_skaalattack | 50 | Plan: `wereskaalScript` puts Korst Wind-Eye outdoors at -159017,212262. He stood there; the plan looked in the hut | 35e32c764, 42f4ce705 |
+| bm_skaalattack | 50 | Plan: `wereskaalScript` puts Korst Wind-Eye outdoors at -159017,212262. He stood there; the plan looked in the hut. Behind it finding 1465: stage 30 was written after one of the two werewolves | 35e32c764, 42f4ce705 |
 | bm_wolfgiver | 40 | Plan: the stage that brings this person out is missing from it | 42f4ce705 |
 | bm_wolfgiver_a | 10 | Plan: the stage that brings this person out is missing from it | 42f4ce705 |
 | co_11 | 40 | Plan: Gratian Caerellius appears at CO_5 70 | 42f4ce705 |
@@ -85,7 +85,7 @@ Stopped in the last attempt:
 | co_13 | 5 | Runner: the speaker appears after another quest's stage, and it looked before setting that stage | 6b2ff3fcb |
 | co_13a | 20 | Plan: Toralf comes between 20:00 and 22:00 | 42f4ce705 |
 | co_2 | 40 | Plan: hand-to-hand was below 20, and the line for that answered; it writes the same stage | 42f4ce705 |
-| co_3a | 20 | Runner: the six picks never reached the pack (it waited its 20 s for them), so Falco gave the line for none. Why its order failed is not known | open |
+| co_3a | 20 | Runner: its order to hand over the picks went to the mine door of Raven Rock (`ex_colony_minedoor`), which is switched off at this stage, so no script ran it. It did not look at the answer and waited its 20 s. A player's own script does not lose an AddItem this way (from the script and the runner's code) | 6b2ff3fcb |
 | co_3b | 10 | Runner: Apronia Alfena appears at CO_3 30 (`colonyapronia`), and it looked before setting that stage | 6b2ff3fcb |
 | co_5 | 50 | Plan: Apronia Alfena appears at CO_3 30 (`colonyapronia`); it had no such step | 42f4ce705 |
 | co_6a | 40 | Runner: Uryn Maren appears at CO_3 10 (`colonyuryn`), and it looked before setting that stage | 6b2ff3fcb |
@@ -171,7 +171,6 @@ Stopped once and passed when played again:
 |---|---|---|
 | mv_runawayslave | 90 | The original game too: `reeh_jahscript` does not write 90. The quest still ends: the new plan goes on by 97 to 100 (not played) |
 | ms_blackdart | 100 | No verdict: the page fell back from WebGPU to WebGL2 (`failed-this-tab:wgsl-miss`) |
-| fg_corprusstalker | 90 | Not explained. Berwen greeted the killer, then "corprus stalker" got no answer once, 1.4 s after the kill. Possible: the kill counted as two for a moment (her line wants exactly one). Not proven; needs a second run |
 
 **mv_runawayslave 90, line by line.** `reeh_jahscript` first leaves when `GetCurrentAiPackage` is not 3, and only then looks at `OnDeath`. A dead actor has no
 AI package any more when `OnDeath` comes, so stage 90 is never written. That is the engine's rule in single player too (`aiextensions.cpp`,
