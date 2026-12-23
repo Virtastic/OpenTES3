@@ -3242,12 +3242,14 @@ export class Quests {
       });
     }
     if (bounty < before) {
-      delete player.arrestBy; // paid: the arrest is over
+      // Paid: the arrest is over. Finding 1537: not while some of it is left. The Morag Tong's writs lower the bounty to what
+      // they do not cover, and the same guard then asks for that.
+      if (bounty === 0) delete player.arrestBy;
       // Finding 153: a sentence's release (the jail screen, after the window closes) may follow.
       if (player.system !== true) player.sentenceAt = now;
     }
     const lowered = bounty < before && player.system !== true;
-    this.ctx.players.update(player.charId, (doc) => { doc.bounty = bounty; if (lowered) delete doc.lawTalk; });
+    this.ctx.players.update(player.charId, (doc) => { doc.bounty = bounty; if (lowered && bounty === 0) delete doc.lawTalk; });
     player.bounty = bounty;
     player.bountyClaimed = claimed;
     (this.ctx.peerFor ? this.ctx.peerFor(player.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty, byId: player.id, ...this.charKey(player), ...(typeof kind === 'string' ? { kind } : {}) });
