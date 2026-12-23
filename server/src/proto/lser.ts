@@ -10,6 +10,8 @@
 export const LSER_FORMAT_VERSION = 0;
 export const LSER_MAX_DEPTH = 16;
 export const LSER_MAX_NODES = 65536;
+/** From the simulator (finding 1875): one report holds what it has to say of every player. */
+export const LSER_MAX_NODES_PEER = 2_000_000;
 
 // Single-byte tags < 0x20 (see SerializedType in serialization.cpp).
 const T_NUMBER = 0x00; // f64 LE
@@ -235,7 +237,7 @@ export function lserEncode(value: LValue | undefined): Buffer {
 class Reader {
   off = 0;
   nodes = 0;
-  constructor(private readonly buf: Buffer) {}
+  constructor(private readonly buf: Buffer, readonly maxNodes = LSER_MAX_NODES) {}
   get remaining(): number {
     return this.buf.length - this.off;
   }
@@ -292,7 +294,7 @@ function decodeUserdata(r: Reader, typeName: string, data: Buffer): LUserdata {
 
 export const PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 function decodeValue(r: Reader, depth: number): LValue {
-  if (++r.nodes > LSER_MAX_NODES) throw new LserError('NODES', `more than ${LSER_MAX_NODES} nodes`);
+  if (++r.nodes > r.maxNodes) throw new LserError('NODES', `more than ${r.maxNodes} nodes`);
   const tag = r.byte();
   if (tag & (CUSTOM_COMPACT_FLAG | CUSTOM_FULL_FLAG)) {
     let typeNameSize: number, dataSize: number;
@@ -362,11 +364,11 @@ function decodeValue(r: Reader, depth: number): LValue {
 }
 
 // The empty blob decodes to undefined (nil), mirroring the engine.
-export function lserDecode(buf: Buffer): LValue | undefined {
+export function lserDecode(buf: Buffer, maxNodes = LSER_MAX_NODES): LValue | undefined {
   if (buf.length === 0) return undefined;
   if (buf[0] !== LSER_FORMAT_VERSION)
     throw new LserError('BAD_VERSION', `incorrect format version ${buf[0]}`);
-  const r = new Reader(buf);
+  const r = new Reader(buf, maxNodes);
   r.off = 1;
   const value = decodeValue(r, 0);
   if (r.remaining !== 0) throw new LserError('TRAILING', 'unexpected data after serialized object');

@@ -34,7 +34,7 @@ import type { PvpConsent } from '../core/pvp-consent';
 import type { BusyFlags } from '../core/busy';
 import type { Moderation } from '../core/moderation';
 import { TokenBucket, SustainedBucket, IpRateLimiter } from './ratelimit';
-import { socketRttMs, pongTimeoutSilenceMs } from './ws';
+import { socketRttMs, pongTimeoutSilenceMs, allowLargeMessages, PEER_MAX_MSG_BYTES } from './ws';
 import { TurnWriter } from './turnwriter';
 import { closeFields } from './closeinfo';
 import { netDelayFromEnv } from './netdelay';
@@ -197,7 +197,7 @@ import type { BanStore } from '../persist/banstore';
 import type { ResumeStore, ResumeTicket } from '../core/resume';
 import type { LoginTicketStore, SessionIndex } from '../auth/identities';
 import { settledBars, type PlayerStore, type PlayerDoc } from '../persist/playerstore';
-import { lserDecode, lToJs, LserError, type JsLike, type LValue, type LTable } from '../proto/lser';
+import { lserDecode, lToJs, LserError, LSER_MAX_NODES, LSER_MAX_NODES_PEER, type JsLike, type LValue, type LTable } from '../proto/lser';
 import { parseObjRef } from '../proto/ref';
 import {
   parseSessionMessage,
@@ -1177,6 +1177,9 @@ export class Connection implements Peer {
     // died with RATE, the supervisor restarted it, every cell froze, and it happened again.
     // Post-auth `system` (the Hello claim alone is no exemption, see the internal-error path).
     const authedPeerIn = this.player?.system === true;
+    if (authedPeerIn && data.byteLength > PEER_MAX_MSG_BYTES / 2) { // finding 1875: past the whole of it the socket closes
+      log('error', 'simpeer.message_near_limit', { bytes: data.byteLength, limit: PEER_MAX_MSG_BYTES, frameType: this.frameLabel(data, isBinary, binType) });
+    }
     const bytesVerdict = authedPeerIn ? 'ok' : this.byteBucket.take(data.byteLength);
     if (bytesVerdict === 'over') metrics.rateLimited.inc({ budget: 'bytes_over' }); // OT3-278: handled, counted
     if (bytesVerdict === 'kick') {
@@ -1483,7 +1486,7 @@ export class Connection implements Peer {
     const { name, body } = unpackEvent(envelope.payload);
     let value;
     try {
-      value = lserDecode(body);
+      value = lserDecode(body, this.player?.system === true ? LSER_MAX_NODES_PEER : LSER_MAX_NODES);
     } catch (err) {
       // Malformed LSER: drop the frame, keep the session (rate limits bound abuse).
       log('warn', 'conn.bad_lser', { ip: this.ip, name, error: err instanceof LserError ? err.code : String(err) });
@@ -3352,6 +3355,7 @@ export class Connection implements Peer {
     }
     this.player.simulatesActors = this.simulatesActors;
     this.player.system = this.isSystem;
+    if (this.isSystem) allowLargeMessages(this.ws); // finding 1875: it speaks for everybody at once
     // A sim peer owns no character: keep it out of players/ entirely rather than writing a
     // doc that would be restored onto the next freshly spawned peer.
     if (this.isSystem) this.ctx.players.markEphemeral(this.player.charId);

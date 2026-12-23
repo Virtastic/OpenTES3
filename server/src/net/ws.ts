@@ -55,6 +55,20 @@ export function socketRttMs(ws: WebSocket): number | undefined {
   return rttState.get(ws)?.rttMs;
 }
 
+/** Finding 1875: the largest message of the simulator. [limits] maxMsgBytes is a bound on strangers, and the simulator speaks
+ *  for every player at once: the packs of 48 players in one frame are more than 256 KB, and the socket was closed on it. */
+export const PEER_MAX_MSG_BYTES = 16 * 1024 * 1024;
+
+/** Raise the bound of ONE socket, once it has proved to be the simulator. `ws` takes the bound at the upgrade only, before
+ *  anybody has said who they are, and reads these two fields at every message (peerbigreport1875.test.ts holds it to that). */
+export function allowLargeMessages(ws: WebSocket, bytes = PEER_MAX_MSG_BYTES): void {
+  // An operator's own larger bound stands.
+  const s = ws as unknown as { _receiver?: { _maxPayload: number }; _extensions?: Record<string, { _maxPayload: number }> };
+  if (s._receiver) s._receiver._maxPayload = Math.max(bytes, s._receiver._maxPayload);
+  const deflate = s._extensions?.['permessage-deflate'];
+  if (deflate) deflate._maxPayload = Math.max(bytes, deflate._maxPayload);
+}
+
 // ONE implementation, in net/http.ts. There used to be three — this one, http.ts's (which read
 // the raw socket peer and so made the login rate limit global), and a third in
 // data/locker-routes.ts that trusted x-forwarded-for[0] from anybody. Re-exported rather than
