@@ -1926,6 +1926,20 @@ for (const file of files) {
     spawnSync('pkill', ['-9', '-f', pat], { stdio: 'ignore' });
   }
   harnessLive = { chrome: 0, peers: 0 };
+  // The whole server log to a file. Of a failed run always: the tail printed below loses an early refusal that
+  // explains a late failure (s723 on 846a5381: A's blows dropped between server and peer). Of a passed run with
+  // HARNESS_KEEP_SERVER_LOG=1: what real pages order (world.script_order) shows in the runs that pass.
+  const keepServerLog = () => {
+    try {
+      const all = server?.logTail?.(2_000_000) ?? '';
+      if (!all) return;
+      const out = join(ROOT, 'wasm-build', 'harness-out', `${basename(file, '.mjs')}-a${process.env.HARNESS_ATTEMPT || '1'}-server.log`);
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, all);
+      console.error(`--- full server log: ${out} ---`);
+    } catch { /* a diagnostic, never a verdict */ }
+  };
+  if (!err && process.env.HARNESS_KEEP_SERVER_LOG === '1') keepServerLog();
   if (err) {
     console.error(`FAIL ${file} (${secs}s)${rendererNote()}:\n${err.stack || err}`);
     const srv = server?.logTail?.();
@@ -1937,17 +1951,7 @@ for (const file of files) {
       console.error(`--- SERVER: deaths, respawns, downs, refused moves, private corpses (whole run, last ${moves.length}) ---`
         + (moves.length ? `\n${moves.join('\n')}` : '\n(none)'));
     } catch { /* a diagnostic, never a verdict */ }
-    // The whole server log of a failed run, to a file: the tail above loses an early refusal that
-    // explains a late failure (s723 on 846a5381: A's blows dropped between server and peer).
-    try {
-      const all = server?.logTail?.(2_000_000) ?? '';
-      if (all) {
-        const out = join(ROOT, 'wasm-build', 'harness-out', `${basename(file, '.mjs')}-a${process.env.HARNESS_ATTEMPT || '1'}-server.log`);
-        mkdirSync(dirname(out), { recursive: true });
-        writeFileSync(out, all);
-        console.error(`--- full server log: ${out} ---`);
-      }
-    } catch { /* a diagnostic, never a verdict */ }
+    keepServerLog();
     for (const c of childLogs) {
       const t = c.tail();
       if (t.trim()) console.error(`--- ${c.label.toUpperCase()} LOG ---\n${t}`);

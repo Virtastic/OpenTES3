@@ -55,3 +55,15 @@ test('s90 takes S90_QUERY and never writes the baseline with it', existsSync(S90
   srcMatch(src, /launchClient\('perf', '[^']*' \+ s90Query\)/);
   srcMatch(src, /if \(!s90Query && \(!hadBaseline \|\| process\.env\.OMW_PERF_REBASELINE\)\)/);
 });
+
+// OT3-2245: the server log of a passed run was thrown away, so the orders of real pages (world.script_order) were never seen.
+const HARNESS = join(import.meta.dirname, '..', '..', 'wasm-build', 'mp-harness.mjs');
+test('HARNESS_KEEP_SERVER_LOG reaches the harness, which then keeps the log of a passed run too', existsSync(HARNESS) ? opts : { skip: 'no wasm-build/' }, () => {
+  const sh = readFileSync(SCRIPT, 'utf8');
+  const start = sh.indexOf('for v in HARNESS_SHADERLOG'), end = sh.indexOf('done', start);
+  const out = execFileSync('bash', ['-c', `PASS_ENV=""\n${sh.slice(start, end + 4)}\nprintf '%s' "$PASS_ENV"\n`], { env: { PATH: process.env.PATH ?? '', HARNESS_KEEP_SERVER_LOG: '1' }, encoding: 'utf8' });
+  assert.equal(out.trim(), '-e HARNESS_KEEP_SERVER_LOG');
+  const src = readFileSync(HARNESS, 'utf8');
+  srcMatch(src, /if \(!err && process\.env\.HARNESS_KEEP_SERVER_LOG === '1'\) keepServerLog\(\);/);
+  srcMatch(src, /if \(err\) \{[\s\S]{0,1500}\n    keepServerLog\(\);/);
+});
