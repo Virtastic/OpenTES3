@@ -1652,7 +1652,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     if (level - had < LEVEL_JUMP_LIMIT) {
       player.levelStepAt = nowMs; cureCheck.noteCause(player, 'level');
       progressCheck.seed(player, hadStats?.levelProgress?.progress);
-      progressCheck.noteLevelUp(player, had, level, nowMs);
+      progressCheck.noteLevelUp(player, had, level, nowMs, parseLevelProgress(body)?.progress);
     }
   }
   // OT3-1063 (finding 361): a claim one above a step the server itself refused for its rate is
@@ -1664,7 +1664,8 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     noteRefusedStep(player, had, level);
     player.levelStepAt = nowMs; cureCheck.noteCause(player, 'level');
     progressCheck.seed(player, hadStats?.levelProgress?.progress);
-    progressCheck.noteLevelUp(player, had, had + 1, nowMs);
+    progressCheck.noteLevelUp(player, had, had + 1, nowMs,
+      (parseLevelProgress(body)?.progress ?? 0) + (level - had - 1) * INCREASES_PER_LEVEL); // the levels still to land are paid
     ctx.store.update(player.charId, (doc) => (doc.stats = { ...doc.stats, level: had + 1 }), 'now');
     return no('level_rate');
   }

@@ -95,8 +95,10 @@ export const progressCheck = {
     }
   },
 
-  /** An ACCEPTED level rise from `from` to `to`. */
-  noteLevelUp(p: Player, from: number, to: number, now = Date.now()): void {
+  /** An ACCEPTED level rise from `from` to `to`. `left`: the count the same declaration still shows. Finding 1871: what
+   *  a level-up does not use stays for the next one (25 stored increases are two levels in a row), at most what the
+   *  client says is left and at most what this check itself saw beyond the ten. */
+  noteLevelUp(p: Player, from: number, to: number, now = Date.now(), left = 0): void {
     if (this.mode === 'off' || p.system === true || !(to > from)) return;
     this.sweep(p, now);
     const s = stateOf(p);
@@ -109,7 +111,7 @@ export const progressCheck = {
     if (have >= need) metrics.progressCheck.inc({ kind: 'level_ok' });
     else this.flag(p, s, 'level_no_skill', { from, to, need, have });
     s.rises = 0;
-    s.base = 0;
+    s.base = Math.max(0, Math.min(have - need, left));
   },
 
   /** A levelProgress declaration moved the stored counter by `delta`. */
