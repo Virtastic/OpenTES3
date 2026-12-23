@@ -245,6 +245,29 @@ test('OT3-2599: what a script reads off a worn thing is put on, and an item that
   assert.ok(!b.sent.some((x) => x.startsWith('quest:')));
 });
 
+test('OT3-2599: a weapon the speaker wants to see drawn is put on and drawn, asked again when the order is lost (co_5 60)', { skip }, async () => {
+  let wears = false, orders = 0;
+  const p = page({ cell: 'here', probe: { baro: body() }, on: (x, w) => {
+    if (x.startsWith('count:')) w.state['count'] = '1';
+    if (x === 'use:saber') { wears = true; w.state['equippedIds'] = 'saber'; }
+    if (x === 'stance:weapon' && ++orders > 1) w.state['stance'] = 'weapon';
+    if (x === 'bot:talk:baro') { const ok = wears && w.state['stance'] === 'weapon'; w.say(x, { info: ok ? 's' : 'never' }); if (ok) w.set('q', 60); }
+  } });
+  await play(p, { act: 'talk', stage: 60, npc: 'baro', ...HERE, topic: null, expectInfo: 's', choices: [], seams: [{ k: 'worn', id: 'saber', npc: 'baro', name: 'saberout', drawn: true }] });
+  assert.deepEqual([orders, p.sent.some((x) => x.startsWith('lset:'))], [2, false]);
+});
+
+test('OT3-2599: a character already in the lair leaves it before it becomes a vampire', { skip }, async () => {
+  const p = page({ cell: 'here', probe: { volrina: body() }, on: (x, w) => {
+    if (/Player->Position /.test(x)) w.state['cell'] = '-2,-9';
+    if (/StartScript Vampire_Quarra_PC/.test(x)) w.state['globalVars'] = '{"pcvampire":1}';
+    if (x === 'bot:talk:volrina') { w.say(x, { info: 'v' }); w.set('q', 10); }
+  } });
+  await play(p, { act: 'talk', stage: 10, npc: 'volrina', ...HERE, topic: null, expectInfo: 'v', choices: [], seams: [{ k: 'vampire', clan: 'quarra' }] });
+  const out = p.sent.findIndex((x) => /Player->Position /.test(x)), turned = p.sent.findIndex((x) => /Vampire_Quarra_PC/.test(x)), back = p.sent.findIndex((x, i) => i > turned && /PositionCell/.test(x));
+  assert.ok(out >= 0 && out < turned && turned < back, p.sent.join(' | '));
+});
+
 test('OT3-2599: a script that counts days gets them by rest; when a hook must stand in, what the script sets with the stage is set too (hr_stronghold 70)', { skip }, async () => {
   let day = 1;
   const step = { act: 'script', stage: 55, script: 'house', days: 3, also: [{ name: 'stronghold', value: 1 }], seams: [] };
@@ -308,6 +331,13 @@ test('OT3-2599: a death the page counted and the server takes back is said so be
   assert.match((await play(p, talk)).join(' | '), /the count of stalker FELL BACK from 1 to 0/);
   const q = page({ cell: 'here', probe: { berwen: body(), stalker: body() }, on: on(false) });
   await assert.rejects(play(q, talk), /fell back from 1 to 0 and stayed there/);
+  // Another one still stands (ms_badpets 150): it is struck too, not waited for.
+  let blows = 0;
+  const t = page({ cell: 'here', probe: { berwen: body(), stalker: body() }, on: (x, w) => {
+    if (x.startsWith('hitn:')) { blows++; w.state['killCountOf'] = 'stalker=1'; if (blows === 1) setTimeout(() => { w.state['killCountOf'] = 'stalker=0'; }, 6); }
+    if (x === 'bot:talk:berwen') { w.say(x, { info: 'b' }); w.set('q', 90); }
+  } });
+  assert.match((await play(t, talk)).join(' | '), /FELL BACK from 1 to 0 after the kill, one more was killed/);
 });
 
 test('OT3-2599: goods that did not reach the pack stop the step before the talk, by name (co_3a 20: six picks, no ref took the AddItem)', { skip }, async () => {

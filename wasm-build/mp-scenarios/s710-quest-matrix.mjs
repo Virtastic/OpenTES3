@@ -270,6 +270,11 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       if (!(await on())) await c.cmd(`use:${s.id}`);
       for (const until = Date.now() + 20_000; Date.now() < until && !(await on());) await ctx.sleep(PACE.poll);
       if (!(await on())) throw new Error(`timeout: ${c.name}: seam ${label}: it wears ${(await wornNow(c)).join(', ') || 'nothing'}`);
+      if (s.drawn) { // and in the hand (colonyBaro): one order right after a cast can be lost
+        const out = async () => String(await c.eval('window.omw.state.stance||""')) === 'weapon';
+        for (const until = Date.now() + 15_000; Date.now() < until && !(await out());) { await c.cmd('stance:weapon'); await ctx.sleep(PACE.poll); }
+        if (!(await out())) throw new Error(`timeout: ${c.name}: seam ${label}: ${s.id} was not drawn`);
+      }
       if (!s.name) break;
       // Somebody's local (theranaSkirtScript: Therana.wearingClothes), or a global.
       const read = async () => (s.npc ? Number((await localsOf(c, s.npc, 10_000).catch(() => null))?.vars?.[s.name]) === 1 : !!(await c.eval(hasExpr('globalVars', s.name, 1))));
@@ -301,11 +306,15 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
     }
     case 'vampire': { // OT3-2378: the script the game itself ends the disease with (_vampclan.mjs turnInto)
       const script = `Vampire_${s.clan[0].toUpperCase()}${s.clan.slice(1)}_PC`;
+      if (step?.cell && await cellNow(c) === step.cell) { // an earlier plan left it in the lair, among those who attack an outsider
+        await goTo(ctx, c, cells, START.cell, START.pos);
+        extra = `; out of "${step.cell}" first`;
+      }
       await runLine(`StartScript ${script}`);
       const mark = ctx.serverLogSince?.(Number.MAX_SAFE_INTEGER).mark, known = () => /"event":"state\.vampire_changed"/.test(ctx.serverLogSince(mark).text);
       await c.waitFor(hasExpr('globalVars', 'pcvampire', 1), 20_000, `${c.name}: seam ${label}: ${script} made no vampire`);
       // Before anybody travels: a lair attacks whoever the server does not know as one of its clan.
-      if (mark !== undefined) { for (const until = Date.now() + 10_000; Date.now() < until && !known();) await ctx.sleep(250); if (!known()) extra = '; the server logged no state.vampire_changed within 10 s'; }
+      if (mark !== undefined) { for (const until = Date.now() + 10_000; Date.now() < until && !known();) await ctx.sleep(250); if (!known()) extra += '; the server logged no state.vampire_changed within 10 s'; }
       break;
     }
     case 'item': {
@@ -447,7 +456,9 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
         const now = await deadCount(c, s.npc);
         if (now >= n) continue;
         extra += `; the count of ${s.npc} FELL BACK from ${n} to ${now} after the kill`;
-        for (const back = Date.now() + PACE.wait; Date.now() < back && (await deadCount(c, s.npc)) < n;) await ctx.sleep(PACE.poll);
+        for (const back = Date.now() + PACE.holds * 2; Date.now() < back && (await deadCount(c, s.npc)) < n;) await ctx.sleep(PACE.poll / 4);
+        // One death counted twice (ms_badpets 150: six pack rats counted, five dead): the one that still stands is struck too.
+        for (let k2 = await deadCount(c, s.npc); k2 < n && await c.eval(standing(s.npc)); k2 = await deadCount(c, s.npc)) { await killThroughHolder(ctx, c, s.npc, k2 + 1, `seam ${label}`); extra += ', one more was killed'; }
         if ((await deadCount(c, s.npc)) < n) throw new Error(`timeout: ${c.name}: seam ${label}: GetDeadCount ${s.npc} fell back from ${n} to ${now} and stayed there`);
         break;
       }

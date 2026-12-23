@@ -694,13 +694,41 @@ hook on its journal: 372 plans more, tier 5, after the rest. Off unless asked fo
 **What a step may ask of the runner:** `before` (lines asked first in the same talk), `leave` (the answer that
 puts a menu off, given before goodbye), `spots` (a speaker a script puts at one of several places), `bring` (a
 victim a script brings), `clothes`, `again` (a line behind a random number is asked again). A menu left open
-(finding 436) opens in place of the greeting, and the talk goes on from there. No browser had played these when
-this was written; the model had.
+(finding 436) opens in place of the greeting, and the talk goes on from there.
+
+Since 2026-12-23 the plan also names what a script reads, and the runner does that instead of writing the result
+(the model has played all of it, no browser yet):
+
+| in the plan | what the runner does | example |
+|---|---|---|
+| `worn` | puts the thing on; its own script sets the value | the gloves of tg_ss_generosity1 |
+| `put` | moves the thing into the chest the script watches | mg_sabotage 100 |
+| `item` with `use` | uses it from the pack | |
+| `soul` | adds a filled gem | |
+| `spell` | `AddSpell` for a script that asks for one | bm_skaalattack 50 |
+| `hour`, with `shows` before the search | sets the character's clock; the speaker is only out then | co_13a 20 |
+| `days` | rests that many days with the script running | the strongholds |
+| `talk`, with `leave` | a line of somebody else first, then out of the cell and back | ms_summoner 1 |
+| `falls` | kills each as often as its script makes it stand up | co_10 30 |
+| `then`, `oneOf` | the second victim the first one's script calls in; either end of a contract is right | the Morag Tong writs |
+| `follows`, `beside` | brings the companion the line asks for | mv_recoverwidowmaker |
+| `laid` | activates a body that lies there from the start | |
+| `sameInfo` | another line with the same result is right: `OTHER LINE, same result` on the row | mt_writnavil 100 |
+
+A line that makes the speaker attack or leave is an ending of its own. A speaker behind no door, or hostile from
+the start, is the last choice. A stage only a dying speaker's line gives is `not reachable in OpenMW either`.
+
+**Faults of the run, not of the quest.** A step in which the server's event loop stood still over 2 s
+(`server.loop_stalled`), a character that could not be moved and a browser that stopped answering are `runner:` rows
+and are played again by a new character. A move runs its line on something in the cell that is switched on for this
+character, on the next one after 10 s, and goes out by a load door when nothing takes it. A character that has
+played starts its next plan without a bounty. A death must still be counted 2.5 s later (`FELL BACK` if not).
 
 **Time.** `--estimate` uses assumed step times until ten plans were played in that folder, then their own
 pace. Assumed: 1.8 h solo (141 browser starts), 3.6 h pair (282). The starts set the pace: one at a time, about
 45 s each in the trial of 2026-12-22 (12 plans, WebGL2, at most four browsers). By tier, solo: 1.1, 0.5, 0.3 and
-0.2 h; pair: 2.1, 1.0, 0.5 and 0.3 h. Not in it: plans played again alone, the wait for a shared victim to stand
+0.2 h; pair: 2.1, 1.0, 0.5 and 0.3 h. The first whole solo run on WebGPU (fa9f1157, 2026-12-23, 755 plans)
+took 2 h 8 min from start to end. Not in it: plans played again alone, the wait for a shared victim to stand
 up again (2 game hours, about 4 minutes), and what six browsers on one GPU cost.
 
 **The report** sorts every plan:
