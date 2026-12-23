@@ -11,6 +11,7 @@ import { log } from '../log';
 import { fanOut } from '../proto/fanout';
 import { Interest } from '../world/interest';
 import type { ShownBars } from './farbars';
+import type { TokenBucket } from '../net/ratelimit';
 
 export interface Peer {
   sendEvent(name: string, body: JsLike): void;
@@ -224,8 +225,7 @@ export interface Player {
   /** Finding 1702: the figure we last answered a claim with (CrimeUpdate to its owner). Unset at every join. */
   bountyTold?: number;
   // PlayerActiveSpells budget (playerstate.ts handleActiveSpells).
-  activeOpsWindowAt?: number;
-  activeOpsInWindow?: number;
+  activeOps?: TokenBucket;
   // The owner's live temporary effects (key = the owner's instance id), so a late joiner can
   // be shown an invisible or lit friend. Session-only: an effect outlives nothing.
   actives?: Map<string, { key: string; id: string; effects?: number[] }>;
@@ -321,7 +321,7 @@ export interface Player {
   activeMagInWindow?: number;
   // integration (OT3-278): ids of doc.actives at the first active diff after the join; each is
   // exempt from the active-spell budgets once (the restore's re-adds). playerstate.ts.
-  restoredActives?: Set<string>;
+  restoredActives?: Map<string, number>;
   recentlyUsed?: Map<string, number>; // record id -> when it left the inventory (#359)
   /** OT3-278 (wire F4): the last equipment this client reported, and a pending re-check of the
    *  slots whose items the server did not yet see it hold. */

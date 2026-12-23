@@ -33,6 +33,7 @@ import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
 import { fortifiedBy } from './brewlimit';
+import { TokenBucket } from '../net/ratelimit';
 import type { MagickaRaise } from './content-table';
 import { bookSettled, bookTaken } from './bookgone'; // finding 1383
 import { editBook, movePoints, vampireBook } from './stuckrepair';
@@ -159,7 +160,7 @@ export interface StateCtx {
   packDeclared?(player: Player): void;
   // #359: a custom record's body (m7 RecordStore), so an active-effect add can be budgeted by
   // the magnitude it actually carries. Absent = every effect is priced at the nominal value.
-  recordOf?(id: string): { data: unknown; byAccount?: string } | undefined;
+  recordOf?(id: string): { data: unknown; byAccount?: string; kind?: string } | undefined;
   // P4: the content's item records (ContentTable.isKnownItem). Absent = every id passes.
   isKnownItem?(id: string): boolean;
   // OT3-9: the content's spell records (ContentTable.isKnownSpell). Absent = every id passes.
@@ -3379,9 +3380,11 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
 // The owner's temporary active effects, for the avatar (identity.lua snapActive). Nothing is
 // stored: an effect is as long-lived as its duration, and the avatar re-derives nothing from
 // the doc. Validated for shape and bounded, then forwarded to the world peer verbatim.
-const MAX_ACTIVE_SPELL_OPS = 32;
-const ACTIVE_OPS_WINDOW_MS = 5_000;
-const ACTIVE_OPS_BUDGET = 40; // adds+removes per window; a potion binge is a handful
+const MAX_ACTIVE_SPELL_OPS = 32; // in one entry of the simulator's report
+// Finding 1872: what the owner may say at once is what a body can have on it (MAX_LIVE_ACTIVES): the pack stands the game
+// still, so forty potions drunk in it start in one frame and come in one message, and so does everything still running
+// at a login or on a new simulator. 32 a message and 40 in five seconds dropped the lot. The rate stays 40 in five seconds.
+const ACTIVE_OPS_PER_SEC = 8; // adds and removes, on top of one full body
 const MAX_EFFECT_INDEXES = 8; // ESM spells carry at most 8 effects
 // #359: the avatar receives the WHOLE effect of every add, so adds are budgeted by the
 // magnitude they carry, per 10 s: a custom record's own magnitudeMax per effect index (the
@@ -3400,8 +3403,12 @@ const NOMINAL_EFFECT_MAG = 50;
 // is charged as the 100 this budget was sized for: two strong potions in ten seconds spent it, and the
 // avatar (the body that fights) got the third one weakened.
 const CHARGED_EFFECT_MAG = 100;
+// Finding 1872: ...and a brewed potion is not charged at all: its strength was judged at the brewing, one is used up for each,
+// and the count above bounds them. Forty of them passed the 4,000 and the last ones reached that body as nothing.
 function effectMagnitudes(ctx: StateCtx, op: ActiveOp): number[] {
-  const data = ctx.recordOf?.(op.id)?.data as { effects?: { magnitudeMax?: unknown }[] } | undefined;
+  const rec = ctx.recordOf?.(op.id);
+  if (rec?.kind === 'potion') return (op.effects ?? []).map(() => 0);
+  const data = rec?.data as { effects?: { magnitudeMax?: unknown }[] } | undefined;
   const fx = Array.isArray(data?.effects) ? data.effects : undefined;
   return (op.effects ?? []).map((i) => {
     const m = fx?.[i]?.magnitudeMax;
@@ -3461,7 +3468,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   const list = (v: LValue | undefined, withEffects: boolean): ActiveOp[] | undefined => {
     const t = tbl(v);
     if (!t) return [];
-    if (t.size > MAX_ACTIVE_SPELL_OPS) return undefined;
+    if (t.size > MAX_LIVE_ACTIVES) return undefined;
     const out: ActiveOp[] = [];
     for (const [, ev] of t) {
       const e = tbl(ev);
@@ -3487,24 +3494,27 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   const add = list(body.get('add'), true);
   const remove = list(body.get('remove'), false);
   if (!add || !remove) return false;
-  // THE PEER PAYS FOR EVERY ADD. An honest client diffs at 0.5 s and a potion is one entry;
+  // THE PEER PAYS FOR EVERY ADD. An honest client diffs ten times a second and a potion is one entry;
   // 60 messages a second of 32 adds each is a way to make the world's one simulator spend
   // its frame on activeSpells:add. Budgeted per player, and over budget is dropped and
   // counted -- the same "signal, never an action" shape as the movement envelope.
   const nowMs = Date.now();
-  if (player.activeOpsWindowAt === undefined || nowMs - player.activeOpsWindowAt > ACTIVE_OPS_WINDOW_MS) {
-    player.activeOpsWindowAt = nowMs;
-    player.activeOpsInWindow = 0;
-  }
   // integration (state F1 x false-positives F7): THE JOIN RESTORE IS NOT A BINGE. The effects the
   // record carried over (doc.actives, up to 64) are re-added by the client's restore and mirrored
-  // here in one diff; they were budgeted when first applied. Each such id is exempt from the op
-  // and magnitude budgets ONCE per session (the set is taken at the first diff after the join).
-  player.restoredActives ??= new Set((ctx.store.getCached(player.charId)?.actives ?? []).map((a) => a.id));
-  const restoredOps = new Set(add.filter((op) => player.restoredActives!.delete(op.id)));
-  player.activeOpsInWindow = (player.activeOpsInWindow ?? 0) + add.length - restoredOps.size + remove.length;
-  if (player.activeOpsInWindow > ACTIVE_OPS_BUDGET) {
-    noteGain(ctx, player, 'active_spell_flood', { inWindow: player.activeOpsInWindow });
+  // here in one diff; they were budgeted when first applied. Each such effect is exempt from the
+  // op and magnitude budgets ONCE per session (counted at the first diff after the join: 1872, two of a kind are two).
+  if (!player.restoredActives) {
+    player.restoredActives = new Map();
+    for (const a of ctx.store.getCached(player.charId)?.actives ?? []) player.restoredActives.set(a.id, (player.restoredActives.get(a.id) ?? 0) + 1);
+  }
+  const restoredOps = new Set(add.filter((op) => {
+    const left = player.restoredActives!.get(op.id) ?? 0;
+    if (left > 0) player.restoredActives!.set(op.id, left - 1);
+    return left > 0;
+  }));
+  const ops = add.length - restoredOps.size + remove.length;
+  if (!(player.activeOps ??= new TokenBucket(ACTIVE_OPS_PER_SEC, MAX_LIVE_ACTIVES)).take(ops)) {
+    noteGain(ctx, player, 'active_spell_flood', { ops });
     return true; // consumed, not forwarded
   }
   if (add.length === 0 && remove.length === 0) return true;
