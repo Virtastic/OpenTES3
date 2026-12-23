@@ -133,7 +133,9 @@ const step = (b: Body, p: HPlan, s: Step, server = false): Played => {
 };
 const wire = (r: Ref) => ({ __refnum: { index: r.index, contentFile: r.file } });
 const evs = (u: Soul, name: string): J[] => u.c.inbox.events.filter((e) => e.name === name).map((e) => e.value as J);
-const until = async (f: () => boolean, ms = 20_000): Promise<boolean> => { const end = Date.now() + ms; while (!f()) { if (Date.now() > end) return false; await nap(10); } return true; };
+/** `ms` of this process's own running time: server, simulator and players share it, and while it stands still (the shared test memory is full: 4.5 s at a
+ *  time were seen) nobody could have answered. By the wall clock an answer already on its way read as none: "the kill did not count". */
+const until = async (f: () => boolean, ms = 20_000): Promise<boolean> => { let left = ms, t = Date.now(); while (!f()) { if (left <= 0) return false; await nap(10); const n = Date.now(); left -= Math.min(n - t, 100); t = n; } return true; };
 
 before(async () => {
   if (!MW) return;
