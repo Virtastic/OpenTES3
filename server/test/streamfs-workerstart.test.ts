@@ -15,6 +15,7 @@ const CHUNK = 2 * 1024 * 1024;
 
 /** ups[n]: does the n-th worker come up (the last one stands for all after it). 'late': only when g.wake() is called. */
 let failNext = 0; // so many of the page's own requests fail
+let takes = 40; // ms, each of them
 function page(...ups: (boolean | 'late' | 'error')[]) {
   let now = 0;
   const timers: { at: number; f: () => void }[] = [], made: any[] = [];
@@ -42,7 +43,7 @@ function page(...ups: (boolean | 'late' | 'error')[]) {
   }
   const asked: number[] = [];
   class XMLHttpRequest { status = 206; responseText = ''; a = 0; b = 0; open() {} overrideMimeType() {} setRequestHeader(_: string, v: string) { [this.a, this.b] = /(\d+)-(\d+)/.exec(v)!.slice(1).map(Number) as [number, number]; }
-    send() { asked.push(now); now += 40; if (failNext > 0) { failNext--; throw new Error('NetworkError'); } this.responseText = '\x02'.repeat(this.b - this.a + 1); } }
+    send() { asked.push(now); now += takes; if (failNext > 0) { failNext--; throw new Error('NetworkError'); } this.responseText = '\x02'.repeat(this.b - this.a + 1); } }
   const window: Record<string, any> = { __omwLruDefault: 48 }, location = { href: 'https://h/', origin: 'https://h', search: '' };
   let node: any;
   new Function('window', 'self', 'location', 'navigator', 'Worker', 'Blob', 'URL', 'FS', 'caches', 'XMLHttpRequest', 'performance', 'setTimeout', 'clearTimeout', readFileSync(SFS, 'utf8'))(
@@ -117,4 +118,31 @@ test('1343: the second worker is asked the short way too, although the first too
   const was = g.bites();
   g.read(9);
   assert.equal(g.bites(), was + 1);
+});
+
+test('1514: a worker that stops in the middle of the game costs 4 s once, not for every piece, and is used again when it counts', { skip }, () => {
+  const g = page(true);
+  g.run(20_000);
+  assert.equal(g.read(1).by, 1);
+  const w = g.made[0];
+  w.up = false; // hears, and does nothing
+  const r = [2, 3, 4, 5].map((i) => g.read(i));
+  assert.deepEqual(r.map((x) => x.by), [2, 2, 2, 2]);
+  assert.ok(r[0]!.ms > 3900 && r[0]!.ms < 4200, `${r[0]!.ms} ms`);
+  for (const x of r.slice(1)) assert.ok(x.ms < 100, `${x.ms} ms`);
+  w.up = true;
+  Atomics.add(w.ctrl, 7, 1); // it picks up what was asked of it: play/streamfs.js wants()
+  const back = g.read(6);
+  assert.ok(back.by === 1 && back.ms < 100, `${back.by}, ${back.ms} ms`);
+});
+
+test('1514: the page asks no more after 70 s, as the worker', { skip }, () => {
+  const g = page(false);
+  g.read(1);
+  failNext = 4; takes = 40_000;
+  try {
+    const n = g.asked.length;
+    assert.throws(() => g.read(2), /NetworkError/);
+    assert.equal(g.asked.length - n, 2, 'two of 40 s, not four');
+  } finally { failNext = 0; takes = 40; }
 });

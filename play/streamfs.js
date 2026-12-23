@@ -77,7 +77,7 @@
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { worker: null, told: null, noWorker: false, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
+  const S = { worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, idle: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
   const SOON_AGAIN_MS = 5000;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -1258,7 +1258,9 @@
       return hit;
     }
     const lo = pos - start, hi = Math.min(lo + len, end - start);
-    const direct = !!src.url && S.noWorker && !isUp(); // finding 1343
+    // Finding 1514: a worker that was found stopped is not waited for again (4 s for every piece) until it counts again.
+    if (S.stoppedAt !== null && Atomics.load(S.ctrl, 7) !== S.stoppedAt) S.stoppedAt = null;
+    const direct = !!src.url && (S.stoppedAt !== null || S.noWorker && !isUp()); // finding 1343
     let slot = S.slots.find((s) => s.key === cacheKey);
     if (slot && slotHas(slot, lo, hi)) { ST.hits++; return slot.buf; } // copied by readSync before anything else runs
     const t0 = performance.now(), again = !!slot;
@@ -1289,7 +1291,7 @@
     // eviction-thrashing working set shows up as misses climbing without bytes growing.
     let own = null;
     while (!chunk && Atomics.load(S.ctrl, 0) !== gen) {
-      if (direct) { ST.pageReads = (ST.pageReads || 0) + 1; own = pageRead(src.url, start, end); break; }
+      if (direct) { ST.pageReads = (ST.pageReads || 0) + 1; own = pageRead(src.url, start, end, t0); break; }
       // Above the worker's whole budget (a prefetch wait, 3 s, a cache read, 3 s, its own fetch,
       // 48 s, plus the backoff between attempts, ~6 s): a slow network fails as "read failed" with
       // the reason, never as a bare timeout here.
@@ -1309,7 +1311,7 @@
         if (stopped && (picked || Atomics.load(S.ctrl, 5) >= gen)) ST.stopped = (ST.stopped || 0) + 1;
         else ST.unacked = (ST.unacked || 0) + 1;
         ST.lastUnacked = cacheKey.slice(cacheKey.lastIndexOf('/') + 1) + ' at ' + Math.round((Date.now() - S.t0) / 1000) + 's';
-        if (!isUp()) S.noWorker = true;
+        if (!isUp()) S.noWorker = true; else S.stoppedAt = Atomics.load(S.ctrl, 7);
         own = syncRange(src.url, start, end);
         break;
       }
@@ -1350,9 +1352,11 @@
   }
 
   // Finding 1343: with no worker the page has the worker's four attempts, not one: a read that fails is a broken file.
-  function pageRead(url, start, end) {
+  // Finding 1514: and no new one after the 70 s that a read by the worker may take. The one that is under way ends when the
+  // browser says so: a request the page stands still for can have no time limit of its own.
+  function pageRead(url, start, end, t0) {
     for (let i = 1; ; i++) {
-      try { return syncRange(url, start, end); } catch (e) { if (i > 3 || /HTTP 4/.test(e && e.message)) throw e; }
+      try { return syncRange(url, start, end); } catch (e) { if (i > 3 || performance.now() - t0 > 70000 || /HTTP 4/.test(e && e.message)) throw e; }
       for (const till = performance.now() + 400 * i * i; performance.now() < till;);
     }
   }
