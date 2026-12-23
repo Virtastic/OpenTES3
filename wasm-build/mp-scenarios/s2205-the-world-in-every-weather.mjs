@@ -19,16 +19,22 @@
 //   HARNESS_LANES=1 SCENARIOS=s2205 ... bash ci/jenkins/run-harness.sh
 //   -e S2205_QUERY='wxlight=0' (HARNESS_DOCKER_ARGS): page switches for both clients. wxlight=0 or noshadow=1 leaves the fault out.
 //   -e S2205_WEATHERS=clear,rain: fewer of them, clear first.
+//   -e S2205_STATES=all, or some of STATES by name: after the weathers, the other places where WebGL2 draws with other programs
+//      and textures: a stormy sea, under water, the inventory and the map window, an evening without a moon, a night with one, a
+//      lamp-lit room. Only the draws are judged there (a picture is kept). About 6 minutes more; with S2205_WEATHERS=clear alone
+//      about 9 with the boot. S2205_QUERY='indoorshadow=0' for the room without shadows.
 // WRITTEN, NOT RUN (2026-12-23), about 8 minutes by the weathers' own transitions: server/test/s2205plan.test.ts has the pure half.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RETAIL, ROOT } from './_phase.mjs';
 import { bootClient, errMsg } from './_abrun.mjs';
-import { forceWeather, pinHour, pinViewDistance, reachPose, setupCamera } from './_fixedpose.mjs';
+import { forceWeather, pinHour, pinViewDistance, poseNow, reachPose, setupCamera } from './_fixedpose.mjs';
 import { awaitSky } from './_webgpuab.mjs';
+import { enterDoor } from './_journey.mjs';
+import { VIEWS } from '../light-looks.mjs';
 import { decodePng } from '../image-diff.mjs';
-import { REGIONS, SERVER_RULES, WEATHER, poseOf } from '../look-ab.mjs';
+import { REGIONS, SERVER_RULES, WEATHER, faceCommand, poseOf } from '../look-ab.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -45,6 +51,17 @@ export const TILE = 8, FLAT = 1.5; // a tile is flat when its brightness spreads
 export const LEAST = { textured: 0.5, like: 0.7 }, LEAST_THICK = { textured: 0.25, like: 0.35 }, THICK = ['ash', 'blizzard'];
 // The other bank, in the retail files: the land is some 95 high there, and the nearest thing placed is a rock 670 units off, behind.
 export const SPOTS = { low: poseOf('street'), high: { ...poseOf('street'), spot: 'other-bank', x: -12288, y: -68864, z: 200 } };
+// In this order: the clock only goes on, and the room is last because the players leave the street for it.
+const SEA = { spot: 'point', x: -14432, y: -76824, z: 400, yaw: 210, pitch: 5 };
+export const STATES = {
+  sea: { weather: 'thunder', pose: SEA },
+  underwater: { weather: 'clear', pose: poseOf('dive-floor') },
+  inventory: { weather: 'clear', open: 'ui:Interface' },
+  map: { weather: 'clear', open: 'uimode:map' },
+  evening: { weather: 'clear', hour: 21 }, // no sun, and Masser is not up yet: the shadow samplers have no map
+  moon: { weather: 'clear', hour: 1 }, // moonlight and its shadows, where the tier has them
+  room: { weather: 'clear', hour: 12, room: VIEWS.arrille },
+};
 export const REFUSED_MAX = 0.02; // of the draws, over what the first clear sky had
 const PROBE_MS = 1000, ARRIVE_S = 150;
 
@@ -54,7 +71,9 @@ export function planOf(env = process.env) {
   const weathers = env.S2205_WEATHERS ? env.S2205_WEATHERS.split(',') : WEATHERS;
   for (const w of weathers) if (!(w in WEATHER)) throw new Error(`S2205_WEATHERS: ${w} is none of ${Object.keys(WEATHER).join(', ')}`);
   if (weathers[0] !== 'clear') throw new Error('S2205_WEATHERS starts with clear: the others are compared with it');
-  return { weathers, query: (tier) => `&tier=${tier}${q ? `&${q}` : ''}` };
+  const states = !env.S2205_STATES ? [] : env.S2205_STATES === 'all' ? Object.keys(STATES) : env.S2205_STATES.split(',');
+  for (const n of states) if (!(n in STATES)) throw new Error(`S2205_STATES: ${n} is none of ${Object.keys(STATES).join(', ')}`);
+  return { weathers, states: Object.keys(STATES).filter((n) => states.includes(n)), query: (tier) => `&tier=${tier}${q ? `&${q}` : ''}` };
 }
 
 /** The band of a picture ({ width, height, data } RGBA8): { means, textured, colours }. Pure. */
@@ -99,6 +118,13 @@ export function judge({ weather, arrived, band, gl, first }) {
   if (!(gl?.draws > 0)) why.push('no draw call was seen');
   else if (share(gl) - share(first?.gl) > REFUSED_MAX) why.push(`the browser refused ${gl.refused} of ${gl.draws} draws (${Object.keys(gl.codes).join(' ')})`);
   return { verdict: why.length ? 'FAIL' : 'OK', why, like };
+}
+
+/** The draws alone, in a state whose picture is not the street's. Pure. */
+export function judgeDraws(gl, first) {
+  if (!(gl?.draws > 0)) return { verdict: 'FAIL', why: ['no draw call was seen'] };
+  const over = share(gl) - share(first?.gl) > REFUSED_MAX;
+  return { verdict: over ? 'FAIL' : 'OK', why: over ? [`the browser refused ${gl.refused} of ${gl.draws} draws (${Object.keys(gl.codes).join(' ')})`] : [] };
 }
 
 /** In the page, before its own scripts: while window.__omwDraws.on is set, every draw is followed by getError(). */
@@ -174,6 +200,30 @@ export default async function run(ctx) {
       } catch (e) { failures.push(`FAIL ${what}: ${errMsg(e)}`); ctx.log(`S2205 FAIL ${what}: ${errMsg(e)}`); }
     }));
   }
+  for (const name of plan.states) {
+    const st = STATES[name];
+    await Promise.all(clients.map(async (k) => {
+      const { tier, c } = k, what = `${tier} ${name}`;
+      try {
+        const force = () => forceWeather(ctx, c, REGIONS.slice(0, 1), WEATHER[st.weather]);
+        await force();
+        const sky = await awaitSky(ctx, c, WEATHER[st.weather], { timeoutS: ARRIVE_S, reforce: force });
+        if (!sky.arrived) throw new Error('the weather never came');
+        if (st.hour !== undefined) { const clock = await pinHour(ctx, c, st.hour); if (clock.problem) throw new Error(clock.problem); }
+        if (st.room) { await enterDoor(ctx, c, st.room.interior); await ctx.sleep(3000); await c.cmd(faceCommand(await poseNow(c), st.room.yaw, st.room.pitch)); } // both come in by one door: turned, not placed
+        else await reachPose(ctx, c, st.pose ? { ...st.pose, x: st.pose.x + 300 * TIERS.indexOf(tier) } : SPOTS[tier]);
+        if (st.open) { await c.cmd(st.open); await c.waitFor('String(window.omw.state.uiMode||"none") === "Interface"', 15_000, `${name} is open`); }
+        await ctx.sleep(3000);
+        await c.screenshot(join(out, `${tier}-${name}.png`));
+        const gl = await drawsOf(ctx, c), v = judgeDraws(gl, k.first);
+        const line = `${v.verdict} ${what}: draws refused ${gl?.refused ?? '?'} of ${gl?.draws ?? '?'} ${JSON.stringify(gl?.codes ?? {})}${v.why.length ? `: ${v.why.join('; ')}` : ''}`;
+        lines.push(line);
+        ctx.log(`S2205 ${line}`);
+        if (v.verdict !== 'OK') failures.push(line);
+      } catch (e) { failures.push(`FAIL ${what}: ${errMsg(e)}`); ctx.log(`S2205 FAIL ${what}: ${errMsg(e)}`); }
+      if (st.open) { await c.cmd(name === 'map' ? 'uimode:off' : 'svc:close:Interface').catch(() => {}); await c.cmd('bot:close').catch(() => {}); await ctx.sleep(1000); }
+    }));
+  }
   for (const { tier, c } of clients) {
     const said = new Map();
     for (const l of c.logMatches(/GL_INVALID|INVALID_OPERATION|GL ERROR|\[\.WebGL/i)) { const t = l.replace(/0x[0-9a-f]{6,}/g, '0x..').slice(0, 220); said.set(t, (said.get(t) ?? 0) + 1); }
@@ -181,5 +231,5 @@ export default async function run(ctx) {
   }
   ctx.log(`S2205 SUMMARY (${plan.query('*')})\n  ${lines.sort().join('\n  ')}`);
   if (failures.length) assert.fail(failures.join('\n'));
-  ctx.log('PASS: the world is drawn in every weather on WebGL2');
+  ctx.log(`PASS: the world is drawn in every weather on WebGL2${plan.states.length ? `, and no draw is refused in ${plan.states.join(', ')}` : ''}`);
 }

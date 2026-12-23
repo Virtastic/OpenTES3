@@ -35,6 +35,17 @@ test('s2205: always WebGL2, low and high, clear first and last, the weathers wit
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2205 | ${NAME} |`), 'a row in JOURNEY.md');
 });
 
+test('s2205: the other states only when asked for, in their own order, judged by the draws alone', opts, async () => {
+  const p = await import(FILE), first = { gl: { draws: 900, refused: 0, codes: {} } };
+  assert.deepEqual(p.planOf({}).states, []);
+  assert.deepEqual(p.planOf({ S2205_STATES: 'all' }).states, Object.keys(p.STATES));
+  assert.deepEqual(p.planOf({ S2205_STATES: 'room,sea' }).states, ['sea', 'room']);
+  assert.throws(() => p.planOf({ S2205_STATES: 'cellar' }), /cellar/);
+  assert.equal(p.judgeDraws({ draws: 900, refused: 0, codes: {} }, first).verdict, 'OK');
+  assert.equal(p.judgeDraws({ draws: 900, refused: 40, codes: { '0x502': 40 } }, first).verdict, 'FAIL');
+  assert.equal(p.judgeDraws({ draws: 0, refused: 0, codes: {} }, first).verdict, 'FAIL');
+});
+
 test('s2205: the two players stand apart, neither in the other\'s view', opts, async () => {
   const { SPOTS, TIERS } = await import(FILE);
   assert.deepEqual(Object.keys(SPOTS), TIERS);

@@ -7,6 +7,9 @@
 - **How to reproduce:** `?renderer=webgl2`, stand outdoors, wait for rain. Seen on 1152f3dc in s1481, pictures 20 to 25 (thunder).
 - **Who:** every player whose browser gets WebGL2, with shadows on, about a third of the weather. **Severity:** high.
 - **Live:** yes, by reading: 8093645c (9 December) is the first release with the gate, and has the same texture. 16cdd7c51 has not.
+  It was in our own logs before the release: the WebGL2 proof of 8093645c on 4 December has 256 refused draws (the browser's
+  limit), "Mismatch between texture format and sampler type", in s1546 with rain over Seyda Neen, and again in s1581 at 23:00,
+  where what turned the sun off is not known. Both had failed for other reasons, and nobody read the line.
   Live it is worse: a room entered from such weather keeps the shadow pass off (OT3-2469, mended since), so it is empty too.
   `?wxlight=0` or `?noshadow=1` avoids it, but only in single player: the way in by /play drops the query.
 - **Root cause:** while the shadow pass is off, the shadow samplers get a stand-in. That was a 1x1 RGBA8 picture. WebGL refuses a draw
