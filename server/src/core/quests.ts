@@ -2683,6 +2683,7 @@ export class Quests {
     // the only tie: the ref must be in a cell this player's engine runs scripts in, and the rate
     // is a watched script's, not the socket's (the name is at most 64 characters: lser str).
     if (player.system !== true) {
+      this.localsFiled++;
       if (!this.withinRate(player, 'MemberVarUpdate')) return;
       if (this.ctx.refClaim?.(player, 'MemberVarUpdate', cellKey, ref, 'see', justLeft ? player.prevCellKey : undefined) !== undefined) {
         this.drop(player, 'MemberVarUpdate', 'object is not in a cell in reach');
@@ -2884,6 +2885,10 @@ export class Quests {
     }
     player.peer.sendEvent('MemberWrites', this.memberWritesOf!.body);
   }
+
+  /** The script variables players' pages filed since the last call (server.ts scripts.summary). */
+  private localsFiled = 0;
+  takeLocalsFiled(): number { const n = this.localsFiled; this.localsFiled = 0; return n; }
 
   private storeCharMemberVar(charId: string, cellKey: string, ref: ObjRef, name: string, value: number, by: string): void {
     if (this.isMenuWait(cellKey, ref, name, value)) return; // finding 171

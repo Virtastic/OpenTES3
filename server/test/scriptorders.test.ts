@@ -1016,3 +1016,14 @@ test('finding 1361: Fargoth is sent on every one of his seven legs, also when th
   }
   r.orders.close();
 });
+
+test('the orders of a minute are counted by kind and result, the kinds without a log line too, and once only', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  await r.orders.handle(a, o('combat', { on: true, target: 'player' }));
+  await r.orders.handle(a, o('nonsense', {}));
+  const t = r.orders.takeTally();
+  assert.equal(t['combat.forwarded'], 1);
+  assert.equal(Object.entries(t).filter(([k]) => k.startsWith('unknown.')).reduce((n, [, v]) => n + v, 0), 1);
+  assert.deepEqual(r.orders.takeTally(), {});
+});

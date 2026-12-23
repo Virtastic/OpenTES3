@@ -315,10 +315,15 @@ export class ScriptOrders {
     return this.deps.now?.() ?? Date.now();
   }
 
+  private tally: Record<string, number> = {};
   private count(kind: string, result: OrderResult): OrderResult {
-    metrics.scriptOrders.inc({ kind: ORDER_KINDS.has(kind) ? kind : 'unknown', result });
+    const k = ORDER_KINDS.has(kind) ? kind : 'unknown';
+    metrics.scriptOrders.inc({ kind: k, result });
+    this.tally[`${k}.${result}`] = (this.tally[`${k}.${result}`] ?? 0) + 1;
     return result;
   }
+  /** The orders since the last call, "kind.result" -> how many (server.ts scripts.summary: `ai` and `combat` have no log line). */
+  takeTally(): Record<string, number> { const t = this.tally; this.tally = {}; return t; }
 
   private withinRate(key: string, max: number, at: number): boolean {
     const times = (this.rates.get(key) ?? []).filter((t) => at - t < 60_000);

@@ -25,6 +25,10 @@
 //                           come back at once and play on, then log everybody in once more and compare with what each
 //                           bot knows it did (swarm-ledger.ts). A bot that stops reading stands in the crowd meanwhile.
 //   --minutes M             play on for M minutes, a line of memory and queues every minute (with --check: before it)
+//   --pages N (0)           what a real page sends for the scripts it runs: N script variables that change every second. The
+//                           retail census says 1 in Balmora, 0 to 2 in the other towns, 17 to 32 in the worst dungeons
+//                           (orders to NPCs are not in it: no recording says how many a page gives)
+//   --classes 0|1           script classes off or on; absent = as the example config has it. The row says which
 //   --spacing U (260)       how thick the crowd stands: 260 = 80 players in a circle of 33 m, 700 = of 88 m
 //   --slow K (1)            run the clock of the whole world K times slower than the wall (slowclock.ts):
 //                           the way to measure on a machine that others are using
@@ -54,6 +58,7 @@ const str = (n: string, d = ''): string => { const i = process.argv.indexOf(`--$
 const num = (n: string, d: number): number => Number(str(n, String(d)));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const CELL = 8192;
+const PAGES = num('pages', 0);
 /** --slow K: everybody's clock runs K times slower (slowclock.ts); every figure is per simulated second. */
 const SLOW = num('slow', 1);
 slowClock(SLOW);
@@ -303,7 +308,7 @@ export class Player {
   lead = false;
   gold = 5000;
   dropped = 0;
-  quest = 0; stage = 0;
+  quest = 0; stage = 0; moving = 0;
   nextAt: Record<string, number> = {};
   fights = 0;
   // The client's one-shot outbox (scripts/mp/outbox.lua): stamped, kept until acknowledged, said again after a reconnect.
@@ -500,6 +505,11 @@ async function runBots(): Promise<void> {
     if (p.every('chat', MIX.chat, now)) p.link.event('ChatSend', { text: `line ${Math.floor(now)} from ${p.name}, the quick brown guar` });
     if (p.every('spells', MIX.spells, now)) p.link.event('PlayerActiveSpells', { add: [{ key: `k${Math.floor(now / 1000) % 50}`, id: POTION, effects: [0] }], remove: [] });
     if (p.every('actives', MIX.actives, now)) p.link.event('PlayerActivesSave', { list: [{ id: POTION, effects: [0], elapsed: Math.floor(p.rand() * 30) }] });
+    if (PAGES > 0 && p.every('page', 1, now)) {
+      p.moving++;
+      for (let k = 0; k < PAGES; k++) p.link.event('MemberVarUpdate', { ref: talkRef(p), name: `moving${k}`, value: p.moving, cellKey: p.cellKey });
+      count('page_locals');
+    }
     if (p.busy) return;
     if (p.every('talk', MIX.talk, now)) { void talk(p); return; }
     if (p.every('hop', MIX.hop, now)) { void hop(p); return; }
@@ -753,7 +763,7 @@ async function main(): Promise<void> {
     mkdirSync(dataDir);
     const base = resolve(HERE, '../../deploy/config.playtest.example.toml');
     const profile = PROFILES[bots > 100 ? 'scale200' : 'scale100'];
-    writeFileSync(join(dataDir, 'config.toml'), soakConfig(existsSync(base) ? readFileSync(base, 'utf8') : null, { token: 'swarm', overrides: profile?.overrides }).toml);
+    writeFileSync(join(dataDir, 'config.toml'), soakConfig(existsSync(base) ? readFileSync(base, 'utf8') : null, { token: 'swarm', overrides: profile?.overrides, ...(has('classes') ? { scriptClasses: num('classes', 1) === 1 } : {}) }).toml);
     const hostOpts = { root, work, dataDir, tables, override: { server: { password: PEER_PASS, maxPlayers: 256 }, // The valve is off: it would queue the spread fleet behind one peer's 72 cells, and what one Node
       // process carries is the question here (with a cluster there are cells for all of them).
       simPeer: { binary: process.execPath, admitHeldCellsPerPeer: 100_000, admitMinSimReal: 0 } } };
@@ -805,7 +815,8 @@ async function main(): Promise<void> {
     const cpu = ((z['cpuMs'] as number) - (a['cpuMs'] as number) - probed) / wall, thread = ((z['threadMs'] as number) - (a['threadMs'] as number) - probed) / wall;
     const msgs = (all.inFrames + all.outFrames) / wall;
     const top = (o: Record<string, number>, n: number): string => Object.entries(o).sort((x, y) => y[1] - x[1]).slice(0, n).map(([k, v]) => `${k}=${(v / wall).toFixed(v / wall < 10 ? 1 : 0)}`).join(' ');
-    const row = { bots, place: str('place', 'towns'), alive, wall: +wall.toFixed(1), cpuMsPerS: +cpu.toFixed(1), threadMsPerS: +thread.toFixed(1), msPerBotS: +(thread / bots).toFixed(3), probeUs: Math.round(probeUs), threadPerProbe: +(thread / probeUs).toFixed(4),
+    const classes = /^scriptClasses = true$/m.test(readFileSync(join(dataDir, 'config.toml'), 'utf8')) && existsSync(join(resolve(tables || '.'), 'script-classes.json'));
+    const row = { bots, pages: PAGES, scriptClasses: classes, place: str('place', 'towns'), alive, wall: +wall.toFixed(1), cpuMsPerS: +cpu.toFixed(1), threadMsPerS: +thread.toFixed(1), msPerBotS: +(thread / bots).toFixed(3), probeUs: Math.round(probeUs), threadPerProbe: +(thread / probeUs).toFixed(4),
       usPerMsg: +((thread * 1000) / msgs).toFixed(2), inPerS: Math.round(all.inFrames / wall), outPerS: Math.round(all.outFrames / wall), kibOutPerS: Math.round(all.outBytes / wall / 1024),
       loopP50: +(z['p50'] as number).toFixed(1), loopP99: +(z['p99'] as number).toFixed(1), rssMb: Math.round((z['mem'] as NodeJS.MemoryUsage).rss / 1e6), heapMb: Math.round((z['mem'] as NodeJS.MemoryUsage).heapUsed / 1e6),
       cells: pt?.['cells'], actors: pt?.['actors'], sets: pt?.['sets'], tally };

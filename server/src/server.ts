@@ -3245,6 +3245,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const combatStats = new CombatStats();
   const combatTick = guardedInterval('combat_summary', () => {
     for (const s of combatStats.drain((id) => roster.get(id)?.name)) log('info', 'combat.summary', { ...s });
+    // What the players' pages send for the scripts they run (script classes), once a minute: the load no bot makes.
+    const orders = world.scriptOrders.takeTally(), locals = quests.takeLocalsFiled();
+    if (locals > 0 || Object.keys(orders).length > 0) {
+      log('info', 'scripts.summary', { players: roster.humansInWorld().filter((p) => p.bot !== true).length, locals, ...orders });
+    }
   }, 60_000);
   (combatTick as { unref?: () => void }).unref?.();
   const simPeers = new SimPeerSupervisor({
