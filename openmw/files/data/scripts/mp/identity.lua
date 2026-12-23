@@ -1162,16 +1162,28 @@ end
 -- trade (TradeApply.stolen). Nothing happens on an engine without the bindings.
 local STOLEN_MAX = 256
 local stolenTold = nil -- the list both sides last agreed on (sent, or written from the server)
+-- Finding 1536: past STOLEN_MAX, what is still in the pack comes first. The engine keeps a mark for good, sold or not, and
+-- lists them by name: a long career's old marks pushed out the goods in the bag, which a guard then took for nothing
+-- (the server files in the evidence chest only what the list names).
 function identity.stolenList(raw)
     local out = {}
     if type(raw) ~= 'table' then return out end
-    for _, e in ipairs(raw) do
-        if #out >= STOLEN_MAX then break end
-        if type(e) == 'table' and type(e.item) == 'string' and e.item ~= '' and type(e.owner) == 'string'
-            and e.owner ~= '' and type(e.count) == 'number' and e.count >= 1 then
-            out[#out + 1] = { item = e.item, owner = e.owner, faction = e.faction == true, count = math.floor(e.count) }
+    local function take(want)
+        for _, e in ipairs(raw) do
+            if #out >= STOLEN_MAX then break end
+            if type(e) == 'table' and type(e.item) == 'string' and e.item ~= '' and type(e.owner) == 'string'
+                and e.owner ~= '' and type(e.count) == 'number' and e.count >= 1 and (want == nil or want(e.item)) then
+                out[#out + 1] = { item = e.item, owner = e.owner, faction = e.faction == true, count = math.floor(e.count) }
+            end
         end
     end
+    if #raw <= STOLEN_MAX then take(nil); return out end
+    local inPack = {}
+    pcall(function()
+        for _, item in ipairs(types.Actor.inventory(self):getAll()) do inPack[string.lower(tostring(item.recordId))] = true end
+    end)
+    take(function(id) return inPack[string.lower(id)] == true end)
+    take(function(id) return inPack[string.lower(id)] ~= true end)
     return out
 end
 function identity.stolenFp(list)

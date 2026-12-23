@@ -183,3 +183,34 @@ test('finding 062: an arrest during character creation files nothing and notes n
   await wait(150);
   assert.deepEqual(notes, ['confiscated_not_stolen'], 'after creation an unstolen confiscation is still an anomaly');
 });
+
+test('finding 1536: a thief with a full bag loses it into the evidence chest, all of it', async (t) => {
+  const { dataDir, server, a, charId } = await setup(t, true);
+  const loot = Array.from({ length: 200 }, (_, i) => ({ id: `loot_${i}`, n: i + 1 }));
+  a.sendEvent('PlayerStolen', { list: loot.map((l) => ({ item: l.id, owner: 'arrille', count: l.n })) });
+  a.sendEvent('PlayerInventory', { items: loot });
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await wait(50); };
+  const doc = () => server.playerStore.getCached(charId);
+  await until(() => doc()?.stolen?.length === 200 && doc()?.inventory?.length === 200);
+  let writes = 0;
+  const moved = server.world.valueMoved!;
+  server.world.valueMoved = (p, c, credit) => { if (!credit?.more) writes++; return moved(p, c, credit); };
+  for (let i = 0; i < loot.length; i += 100) a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, items: loot.slice(i, i + 100) });
+  a.sendEvent('PlayerStolen', { list: [] }); // the engine drops the marks as it moves the goods
+  a.sendEvent('PlayerInventory', { items: [] }); // ...and the pack is declared without them
+  await until(() => writes >= 2 && !doc()?.stolen?.length);
+  await server.flush();
+  const got = (await new CellStore(dataDir).get(PRISON)).containers['c:5150:0']?.views?.[charId]?.items ?? [];
+  assert.equal(got.length, 200, 'every stack is in the chest');
+  assert.equal(writes, 2, 'one write a message, not one a stack');
+  assert.equal(got.reduce((n, i) => n + i.n, 0), loot.reduce((n, i) => n + i.n, 0));
+});
+
+test('finding 1536: a list is no way round the checks', async (t) => {
+  const { dataDir, server, a, charId } = await setup(t, true);
+  a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, items: [{ id: 'ingred_bread_01', n: 4 }, { id: 'misc_dwrv_goblet00', n: 50 }, { id: '', n: 1 }, 7] });
+  a.sendEvent('Confiscated', { ref: CHEST, cellKey: PRISON, items: Array.from({ length: 129 }, () => ({ id: 'ingred_moon_sugar_01', n: 1 })) });
+  await wait(200);
+  await server.flush();
+  assert.deepEqual((await new CellStore(dataDir).get(PRISON)).containers['c:5150:0']?.views?.[charId]?.items, [{ id: 'misc_dwrv_goblet00', n: 3 }]);
+});

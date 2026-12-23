@@ -3704,11 +3704,28 @@ function objects.onScriptNote(n)
         -- on this engine (MechanicsManager::confiscateStolenItems). The chest is far away and
         -- nobody opened it, so nothing reported it: the goods were gone after the session. The
         -- server files them under this character's own view of that chest.
-        if not n.ref or type(n.recordId) ~= 'string' or n.recordId == '' or type(n.cellKey) ~= 'string'
-            or n.cellKey == '' then return end
-        sendAddressed('Confiscated', n.ref, { cellKey = n.cellKey, itemId = worldmp.toNet(n.recordId),
-            n = math.max(1, math.floor(tonumber(n.count) or 1)) })
+        objects.noteConfiscated({ n })
     end
+end
+-- Finding 1536: ALL OF ONE ARREST AT ONCE, up to CONFISCATED_AT_ONCE stacks a message. It was a message a
+-- stack, and the server takes 64 a minute: what a thief with a full bag lost beyond that was in no evidence chest. Nor may
+-- they wait behind the note meter (20 a second): the server counts goods as held for 5 s after the pack was declared without them.
+objects.CONFISCATED_AT_ONCE = 100
+function objects.noteConfiscated(notes)
+    local open = {} -- chest -> the message being filled; by id, the engine hands out a new object for every note
+    local order = {}
+    for _, n in ipairs(notes) do
+        if n.ref and type(n.recordId) == 'string' and n.recordId ~= '' and type(n.cellKey) == 'string' and n.cellKey ~= '' then
+            local at = tostring(n.ref.id) .. '|' .. n.cellKey
+            local m = open[at]
+            if not m or #m.items >= objects.CONFISCATED_AT_ONCE then
+                m = { ref = n.ref, cellKey = n.cellKey, items = {} }
+                open[at], order[#order + 1] = m, m
+            end
+            m.items[#m.items + 1] = { id = worldmp.toNet(n.recordId), n = math.max(1, math.floor(tonumber(n.count) or 1)) }
+        end
+    end
+    for _, m in ipairs(order) do sendAddressed('Confiscated', m.ref, { cellKey = m.cellKey, items = m.items }) end
 end
 
 -- WHAT A QUEST SCRIPT DID TO A REF (OT3-286, mwmp/puppets.hpp ScriptNote effect kinds). The

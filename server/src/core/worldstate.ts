@@ -288,8 +288,9 @@ export function absGameHours(t: { gameHour: number; day: number; month: number; 
   return days * 24 + t.gameHour;
 }
 
-/** OT3-475: Confiscated messages one player may file in a minute (one per stolen stack). */
+/** OT3-475: Confiscated messages one player may file in a minute; finding 1536: with this many stacks in one (a page sends 100). */
 const MAX_CONFISCATED_PER_MIN = 64;
+const MAX_CONFISCATED_AT_ONCE = 128;
 
 const WORLD_EVENTS = new Set([
   'ObjectSpawnRequest',
@@ -1474,7 +1475,7 @@ export class WorldState {
   packCount?: (player: Player, recordId: string) => number;
   /** Finding 915: the open takes into the character's record (the commit of the take writes it). */
   saveOpenTakes?: (player: Player) => void;
-  valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[]; named?: readonly NamedStack[] }) => ItemStateDoc[] | void;
+  valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[]; named?: readonly NamedStack[]; more?: boolean }) => ItemStateDoc[] | void;
   /** OT3-965: the state a human's placement of `recordId` gets, from the server's record of the
    *  stack it came out of (server.ts, core/dropstate.ts); `fromInventory`: that stack leaves the
    *  pack now (the debit right after takes it). Unset: the bounded claim, as before. OT3-992:
@@ -7155,9 +7156,17 @@ export class WorldState {
     if (player.system || !player.charId) return;
     const ref = parseObjRef(body);
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
-    const itemId = str(body.get('itemId'), MAX_RECORD_ID);
-    const n = itemCount(body.get('n'), itemId);
-    if (!ref || ref.kind !== 'ref' || !cellKey || !itemId || n === undefined) {
+    // Finding 1536: `items`, all that one arrest took; an older page says one stack a message.
+    const list = body.get('items');
+    const lots: { itemId: string; n: number }[] = [];
+    if (!(list instanceof Map) || list.size <= MAX_CONFISCATED_AT_ONCE) {
+      for (const lot of list instanceof Map ? [...list.values()].map((v) => (v instanceof Map ? { id: v.get('id'), n: v.get('n') } : {})) : [{ id: body.get('itemId'), n: body.get('n') }]) {
+        const itemId = str(lot.id, MAX_RECORD_ID);
+        const n = itemCount(lot.n, itemId);
+        if (itemId && n !== undefined) lots.push({ itemId, n });
+      }
+    }
+    if (!ref || ref.kind !== 'ref' || !cellKey || lots.length === 0) {
       this.invalid(player, 'Confiscated');
       return;
     }
@@ -7166,16 +7175,23 @@ export class WorldState {
     if (this.confiscations.size > 4096) this.confiscations.clear();
     if (!rate || now - rate.from > 60_000) this.confiscations.set(player.id, { from: now, n: 1 });
     else if (++rate.n > MAX_CONFISCATED_PER_MIN) {
-      log('warn', 'world.confiscated_rate', { player: player.name, cellKey, itemId });
+      log('warn', 'world.confiscated_rate', { player: player.name, cellKey, stacks: lots.length });
       return;
     }
     const evidence = this.evidenceChest?.(cellKey, ref.key);
     if (evidence !== true) {
-      log('warn', 'world.confiscated_refused', { player: player.name, cellKey, key: ref.key, itemId, n,
+      log('warn', 'world.confiscated_refused', { player: player.name, cellKey, key: ref.key, stacks: lots.length,
         reason: evidence === false ? 'not_evidence_chest' : 'no_table' });
       if (evidence === false) this.moderationNote?.(player.accountKey, 'confiscated_not_evidence');
       return;
     }
+    const doc = await this.cells.get(cellKey);
+    // No wait between two (the pack is declared without them next), and one write for them all: at 4 ms each a full bag held up everybody.
+    for (const lot of lots) this.confiscatedLot(player, ref, cellKey, doc, lot.itemId, lot.n);
+    if (doc.containers[ref.key]) this.valueMoved?.(player, cellKey);
+  }
+
+  private confiscatedLot(player: Player, ref: ObjRef, cellKey: string, doc: CellDoc, itemId: string, n: number): void {
     if (this.wasStolen?.(player, itemId) !== true) {
       // Finding 062: an arrest DURING character creation (a theft in the Census and Excise Office
       // before its back door) confiscates goods the server never heard of: the client sends neither
@@ -7195,7 +7211,6 @@ export class WorldState {
       log('warn', 'world.confiscated_refused', { player: player.name, cellKey, key: ref.key, itemId, n, reason: 'not_held' });
       return;
     }
-    const doc = await this.cells.get(cellKey);
     let cont = doc.containers[ref.key];
     if (!cont) {
       if (cellMapFull(doc.containers, ref.key, cellKey, 'containers', player.name)) return;
@@ -7216,7 +7231,7 @@ export class WorldState {
       if (left.length) doc.unlocked![ref.key] = left; else delete doc.unlocked![ref.key];
     }
     this.cells.markDirty(cellKey);
-    const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: -take }); // off the pack, both docs journalled
+    const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: -take, more: true }); // off the pack; confiscated() journals both docs
     if (debited && debited.length) { const at = view.items.find((i) => i.id === itemId); if (at) addStates(at, debited); } // OT3-969
     log('info', 'world.confiscated', { player: player.name, cellKey, key: ref.key, itemId, n: take, ...(take < n ? { claimed: n } : {}) });
   }

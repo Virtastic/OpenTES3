@@ -1471,7 +1471,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       if (led && fromLed > 0) { if (had > fromLed) led.set(credit.id, had - fromLed); else led.delete(credit.id); }
       if (credit.n > fromLed) { const sc = (player.serverCredited ??= new Map()); sc.set(credit.id, (sc.get(credit.id) ?? 0) + credit.n - fromLed); }
     }
-    atomic.commitTogether({ players: [player.charId], cells: [cellKey], why: 'item_move' });
+    if (!credit?.more) atomic.commitTogether({ players: [player.charId], cells: [cellKey], why: 'item_move' });
     return debited;
   };
 

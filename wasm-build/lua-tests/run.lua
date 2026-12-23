@@ -3272,6 +3272,18 @@ do
   idn6.moveStolen({ { item = 'limeware bowl', owner = 'arrille', count = 1 } })
   check('with nothing unreported the list is the server\'s, and is not sent back',
     #engine == 1 and engine[1].item == 'limeware bowl' and idn6.reportStolen() == false)
+  -- Finding 1536: more marks than the list holds: what is in the bag is in it, however late its name comes.
+  do
+    local ty6 = package.loaded["openmw.types"]
+    local savedInv = ty6.Actor.inventory
+    ty6.Actor.inventory = function() return { getAll = function() return { { recordId = 'Zz_Ring_Of_Mine' } } end } end
+    local many = {}
+    for i = 1, 300 do many[i] = { item = string.format('a_sold_long_ago_%03d', i), owner = 'arrille', count = 1 } end
+    many[301] = { item = 'zz_ring_of_mine', owner = 'fargoth', count = 1 }
+    local l = idn6.stolenList(many)
+    ty6.Actor.inventory = savedInv
+    check('finding 1536: 301 marks, 256 told, the one in the pack among them', #l == 256 and l[1].item == 'zz_ring_of_mine', #l .. ' first ' .. tostring(l[1] and l[1].item))
+  end
   rawset(mpPkg, 'getStolenItems', nil)
   rawset(mpPkg, 'setStolenItems', nil)
 
@@ -10364,7 +10376,18 @@ do
   for _, c in ipairs(env.calls.events) do if c.name == 'Confiscated' then sent[#sent + 1] = c.body end end
   check('one Confiscated for the stack, at the chest in its cell; a nameless one is dropped',
     #sent == 1 and sent[1].ref == chest and sent[1].cellKey == 'vivec, hlaalu prison cells'
-    and sent[1].itemId == 'misc_dwrv_goblet00' and sent[1].n == 2)
+    and #sent[1].items == 1 and sent[1].items[1].id == 'misc_dwrv_goblet00' and sent[1].items[1].n == 2)
+  -- Finding 1536: a full bag seized in one arrest goes out as one arrest.
+  do
+    local notes, before = {}, #env.calls.events
+    for i = 1, 230 do notes[i] = { kind = 'confiscate', ref = { id = 'ev1', contentFile = 'morrowind.esm', isValid = chest.isValid }, recordId = 'loot_' .. i, count = i, cellKey = 'vivec, hlaalu prison cells' } end
+    notes[231] = { kind = 'confiscate', ref = chest, recordId = '', count = 1, cellKey = 'vivec, hlaalu prison cells' }
+    objects.noteConfiscated(notes)
+    local got, msgs, last = 0, #env.calls.events - before, nil
+    for i = before + 1, #env.calls.events do for _, it in ipairs(env.calls.events[i].body.items) do got = got + 1; last = it end end
+    check('finding 1536: 230 stacks in three messages, none lost, each with its count', msgs == 3 and got == 230 and last.id == 'loot_230' and last.n == 230,
+      msgs .. ' messages, ' .. got .. ' stacks')
+  end
   -- OT3-779 (s654): Seyda Neen's evidence chest is in the Census and Excise Office, a chargen cell.
   local census = 'seyda neen, census and excise office'
   check('the Census office is a chargen cell (the guard this passes)', require('scripts.mp.shared').isChargenCell(census) == true)
@@ -24445,6 +24468,17 @@ do
     _G.print = savedPrint
     mpmod.takeScriptNotes = savedTake
     fake.quests.reportScriptRuns = nil
+    -- Finding 1536: an arrest's goods do not wait behind the meter, or the pack is declared without them first.
+    do
+      local seized, waiting = 0, #av.pendingNotes()
+      fake.objects.noteConfiscated = function(l) seized = seized + #l end
+      mpmod.takeScriptNotes = function() local l = {}; for i = 1, 60 do l[i] = { kind = 'confiscate', recordId = 'loot_' .. i } end; return l end
+      local sok, serr = pcall(av.scriptNotesTick)
+      mpmod.takeScriptNotes = savedTake
+      check('finding 1536: 60 seized stacks are handed on in the frame they were seized, none queued',
+        sok and seized == 60 and #av.pendingNotes() == waiting, tostring(serr) .. ' ' .. seized .. ' handed on, ' .. (#av.pendingNotes() - waiting) .. ' queued')
+      while #av.pendingNotes() > waiting do table.remove(av.pendingNotes()) end
+    end
     check('a throwing reportScriptRuns does not lose the frame\'s taken notes', tok and #seen == 2 and seen[1] == 4 and seen[2] == 5
       and table.concat(logged, '|'):find('[mp] entry quests.reportScriptRuns failed', 1, true) ~= nil, tostring(terr) .. ' seen=' .. #seen)
     -- OT3-1430 (s1220): HroldarScript's Enable-then-Disable in one frame is no change; one
