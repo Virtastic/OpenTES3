@@ -27,8 +27,9 @@ scenarios passed, five failed because the free demo has no class table (they pas
 
 | quest | with OFF | with ON | known by |
 |---|---|---|---|
-| `CO_10` the spriggans' grove | **stops at 10 or 20.** Each must rise twice (`Resurrect`), and the server refuses that | goes on | model: `bloodmoon-rises.test.ts` passes with ON, and with only the switch changed she does not rise. The page raises a copy of its own; what follows on screen was not seen |
+| `CO_10` the spriggans' grove | **stops at 10 or 20.** Each must rise twice (`Resurrect`), and the server refuses that | goes on | model: `bloodmoon-rises.test.ts` passes with ON, and with only the switch changed she does not rise. What the screen shows then was not seen; s2172 without the switch reports it |
 | `BM_WolfGiver` the cure | **stops at 110.** The innocent must rise and die again; the count stays at one | goes on | the same refusal; the rest by reading. s1465 plays it with ON, not run on this release |
+| `BM_WildHunt`, Heart-Fang, and other fights a script begins **once** (about 50 scripts, finding 1378) | end, but after a death, a Recall or a reload the opponent stands calm for good; the player must strike first | the server sets him on the player again | test of the mechanism with ON (`questfightleft1378.test.ts`), OFF by reading; s2158 plays Karrod's |
 | `CO_9a`, Carnius's side | stopped at 20 before finding 1463; goes on with both halves of the fix | stopped as well; fixed with the peer's half | tests for both halves of the cause; the row `co_9a` is replayed |
 | `CO_8` Stalhrim | does not end by itself: Coventina does not fight Graring. The player can kill either | goes on | reading; the orders in the model |
 | `CO_12` Falco's side | the assassins stand idle; ends when the player strikes them | goes on | the same |
@@ -40,6 +41,8 @@ scenarios passed, five failed because the free demo has no class table (they pas
 **Why the last row changed:** the staff card and [script-classes-on-off.md](script-classes-on-off.md) said that a script's `AiTravel` is dropped with OFF.
 It is not. The page sees the walk its script ordered and asks for it, the server lets it through without a conversation, the NPC walks, and the
 arrival is told back (`scriptwalksoff1461.test.ts`; the same road as Fargoth's lookout, s184, which passed on 2 to 4 December).
+
+**Who is stuck in the first two already** goes on by themselves once the switch is on (finding [1464](../sp-with-friends/1464-dead-since-the-classes-were-off.md)).
 
 ## How an order travels
 
