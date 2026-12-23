@@ -44,3 +44,26 @@ neighbouring tests, type check clean. Not played in a browser. Server only.
 
 An order to somebody (a walk, a mood, a spell) that a script gives on a dead line before a reload. A general cure would keep such reports in the page's store as
 well; that needs the engine and is not for the week of the release.
+
+## The release night itself, played (23 December)
+
+Scenes begun on the server code of the live build `8093645c` (script classes off), stopped there in order or cut off by a copy
+of the folder, and started on this branch (`b89f2bc65`, classes on) with the clock set forward. Real servers on both sides, two model
+pages in a party, a stand-in simulator; 21 plays. Not a real page, not the real simulator, not the release image.
+
+| begun on the live build | back after 10 minutes, or 8 hours, together | the friend after a minute, the leader 10 minutes or 10 hours later | the leader alone after 10 hours |
+|---|---|---|---|
+| somebody follows the leader | follows the leader at once | follows the friend, and goes on doing so when the leader comes | follows at once |
+| a duel | the opponent stands calm until the script orders the fight again; then one opponent for both | the same | the same |
+| an enemy a script placed | gone until the script places it again; then one, not two | the same | the same |
+| somebody brought in, somebody taken away, somebody killed in their own story | unchanged | unchanged | unchanged |
+
+An order to walk was given on the live build too, but that build kept no trace of it: it begins when the script gives it again.
+After a cut-off only the first column's 10 minutes and the friend first with 10 minutes were played: the same results.
+
+The test gave the orders a second time itself, as a page does whose scripts start with an empty memory. That a real page does so for each
+script is by reading. By reading too: of the enemies whose death a quest asks for, a script or a line places ten. Ranes Ienith is
+repaired at the login (481), the five assassins can come at a later sleep, and Drarel Andus's script waits for a frame longer than 60 seconds, so it
+practically never places him. The three animals of Rerlas Mon were not followed up. Five fights that one line begins (1379) stay calm
+until the player strikes first (OT3-3413, after Christmas). No quest was found that the release stops.
+Not played: a rest or a jail term in progress, a lent death.
