@@ -4045,6 +4045,24 @@ do
   check('restored the moment it runs', scripts.sleepers.vars.state == 30 and scripts.sleepers.vars.timer == 2)
   q.tick(15)
   check('a restore is not echoed back as a change', #varEvents() == 2)
+  -- Finding 1533: the first look comes after the frame that loaded the place we were in; on a slow line that one frame is longer
+  -- than the whole wait of 30 s. The locals were given up unread, and the script's zeros went out over them.
+  local clock = 100
+  env.core.getRealTime = function() return clock end
+  q.tick(100)
+  scripts.sleepers = { vars = { state = 0, timer = 0 }, running = false }
+  q.handlers.MP_GlobalScriptsSync({ running = { 'sleepers' }, vars = { sleepers = { state = 30, timer = 2 } } })
+  scripts.sleepers.running = true -- at the end of the frame, as the load begins
+  clock = 145
+  q.tick(145)
+  check('finding 1533: a frame of 45 s does not use up the wait: the locals are restored', scripts.sleepers.vars.state == 30, tostring(scripts.sleepers.vars.state))
+  check('finding 1533: ...and no zeros go out over them', #varEvents() == 2, tostring(#varEvents()))
+  q.handlers.MP_GlobalScriptsSync({ running = {}, vars = { gonescript = { a = 1 } } })
+  scripts.gonescript = { vars = { a = 0 }, running = false }
+  for t = 146, 180 do clock = t; q.tick(t) end
+  scripts.gonescript.running = true
+  clock = 181; q.tick(181)
+  check('(a script that does not start in 30 s of play is still given up)', scripts.gonescript.vars.a == 0)
 end
 
 -- Finding 498 (OT3-1882): boneScript's locals say "the haunting has begun", and it counts a chest in another
@@ -6321,7 +6339,9 @@ do
   check('...and the order was logged once', gate._state.log[#gate._state.log] == 'open(restored)')
   gate.close(10, 'again')
   gate.tick(10.1, 1)
-  gate.tick(10 + gate.TIMEOUT_S, 1)
+  gate.tick(55, 1)
+  check('finding 1533: a frame of 45 s (the place we were in is loading) does not open it before the restore', enabled == false)
+  for t = 56, 56 + gate.TIMEOUT_S do gate.tick(t, 1) end
   check('a gate whose restore never completes opens on the timeout (never a frozen world)', enabled == true
     and gate._state.log[#gate._state.log] == 'open(timeout)')
   local p = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')

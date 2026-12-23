@@ -46,6 +46,7 @@ end
 function gate.close(now, why)
     if state.closed then return end
     state.closed, state.at, state.server, state.record, state.log, state.runs = true, now, false, false, {}, nil
+    state.seen, state.late = now, 0
     setEnabled(false)
     note('closed(' .. tostring(why) .. ')')
     mirror('closed')
@@ -71,9 +72,12 @@ end
 -- `runs` = identity.phase2Runs(): the record pass has run once more since the gate closed.
 function gate.tick(now, runs)
     if not state.closed then return end
+    -- Finding 1533: a frame that loads a place on a slow line can be longer than the whole wait. It counts as one second.
+    state.late = state.late + math.max(0, now - state.seen - 1)
+    state.seen = now
     if state.runs == nil then state.runs = runs end
     if type(runs) == 'number' and runs > state.runs and not state.record then gate.note('record', now) end
-    if state.closed and now - state.at >= gate.TIMEOUT_S then open(now, 'timeout') end
+    if state.closed and now - state.at - state.late >= gate.TIMEOUT_S then open(now, 'timeout') end
 end
 
 -- integration (OT3-278 state x clientux): THE SESSION ENDED (MP_SessionReset: the socket dropped
