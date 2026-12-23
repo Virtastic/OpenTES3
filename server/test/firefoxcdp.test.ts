@@ -124,6 +124,30 @@ test('firefox: FIREFOX_PREFS adds prefs for one run and nothing when it is not s
 });
 
 // Firefox once died on its own right after the first world picture, and nothing said where: its recorder was switched off.
+test('firefox, finding 1820: a page that captures the mouse never reaches the browser, which dies of it without a mouse', { skip }, async () => {
+  const { bidiAsCdp, NO_MOUSE } = await load();
+  const { calls, WS } = fakeFirefox(() => ({}));
+  await bidiAsCdp('ws://x', { WS });
+  const pre = calls.find((c: any) => c.method === 'script.addPreloadScript');
+  assert.ok(pre && !pre.params.contexts && pre.params.functionDeclaration.includes(NO_MOUSE), 'in every tab, before the page\'s own scripts');
+  // The page's side of it, in a page of its own.
+  const said: string[] = [], native = () => { throw new Error('asked the browser'); };
+  class Document { dispatchEvent(e: any) { said.push(`${e.type}:${!!(this as any).pointerLockElement}`); } exitPointerLock() { native(); } }
+  class Element { isConnected = true; requestPointerLock(): Promise<void> { return native(); } }
+  const document: any = new Document(), navigator = { userActivation: { isActive: false } }, canvas = new Element();
+  new Function('Document', 'Element', 'document', 'navigator', 'setTimeout', NO_MOUSE)(Document, Element, document, navigator, (f: () => void) => f());
+  await assert.rejects(canvas.requestPointerLock(), { name: 'NotAllowedError' }); // as Firefox: not without a key or a click
+  assert.equal(document.pointerLockElement, null);
+  navigator.userActivation.isActive = true;
+  await canvas.requestPointerLock();
+  assert.equal(document.pointerLockElement, canvas);
+  document.exitPointerLock(); document.exitPointerLock();
+  assert.equal(document.pointerLockElement, null);
+  assert.deepEqual(said, ['pointerlockerror:false', 'pointerlockchange:true', 'pointerlockchange:false']);
+  await canvas.requestPointerLock(); canvas.isConnected = false;
+  assert.equal(document.pointerLockElement, null, 'an element that left the page holds nothing');
+});
+
 test('firefox: a browser that crashes leaves its dump beside the logs and says which module', { skip }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ffcrash-')), bin = (name: string, body: string) => { const f = join(dir, name); writeFileSync(f, '#!/bin/sh\n' + body); chmodSync(f, 0o755); return f; };
   // A dump as Breakpad lays it out: one module, one thread with a stack, the exception and the thread's name.

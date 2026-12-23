@@ -14,6 +14,10 @@
 //    slowing down Firefox" bar is off. That bar cannot be tested here.
 //  - FIREFOX_PREFS='{"name":value}' adds prefs for one run and says so in the log, to tell suspects apart:
 //    {"media.cubeb.force_null_context":true} is a run in which Firefox never opens a sound device.
+//  - A page cannot capture the mouse. weston without a screen has no mouse and no keyboard, and Firefox on Wayland asks
+//    GTK for the first input device when a page captures the mouse: there is none, and the whole browser dies
+//    (gdk_device_manager_get_client_pointer, a null pointer; finding 1820). It never happens on a computer with a mouse.
+//    NO_MOUSE below answers the page instead: Firefox's own mouse capture is NOT tested here.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readdirSync, readFileSync, copyFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -124,6 +128,17 @@ export function keyValue({ key, code }) {
 }
 const BUTTON = { left: 0, middle: 1, right: 2, back: 3, forward: 4 };
 
+/** In the page, before its own scripts: capturing the mouse as the page sees it, without asking the browser (above). */
+export const NO_MOUSE = `
+  let on = null;
+  const told = (name) => setTimeout(() => document.dispatchEvent(new Event(name)), 0);
+  Object.defineProperty(Document.prototype, 'pointerLockElement', { configurable: true, get() { return on && on.isConnected ? on : null; } });
+  Element.prototype.requestPointerLock = function () {
+    if (!navigator.userActivation.isActive && !on) { told('pointerlockerror'); return Promise.reject(new DOMException('no gesture', 'NotAllowedError')); }
+    on = this; told('pointerlockchange'); return Promise.resolve();
+  };
+  Document.prototype.exitPointerLock = function () { if (on) { on = null; told('pointerlockchange'); } };`;
+
 /** The BiDi socket at `url` as the CDP socket mp-harness.mjs speaks to. */
 export async function bidiAsCdp(url, { width = 640, height = 360, WS = WebSocket } = {}) {
   const ws = new WS(url);
@@ -150,6 +165,7 @@ export async function bidiAsCdp(url, { width = 640, height = 360, WS = WebSocket
   });
   const stackOf = (s) => ((s && s.callFrames) || []).map((f) => `\n    at ${f.functionName || '<anonymous>'} (${f.url}:${f.lineNumber + 1}:${f.columnNumber + 1})`).join('');
   const caps = await bidi('session.new', { capabilities: { alwaysMatch: { unhandledPromptBehavior: { default: 'ignore' } } } });
+  await bidi('script.addPreloadScript', { functionDeclaration: `() => {${NO_MOUSE}\n}` });
   await bidi('session.subscribe', { events: ['log.entryAdded', 'browsingContext.load', 'browsingContext.userPromptOpened'] });
 
   const act = (context, source) => { const p = held.then(() => bidi('input.performActions', { context, actions: [source] })); held = p.catch(() => {}); return p; };
