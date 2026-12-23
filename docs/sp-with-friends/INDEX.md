@@ -5,6 +5,7 @@ or the browser cause in a game that Morrowind made for one player on a desktop.
 
 Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 All magic effects in one table, with how far each is checked: [magic-table.md](magic-table.md).
+Every movie, and every place where the desktop stops and the browser does not: [movies-and-other-stops.md](movies-and-other-stops.md).
 Records of the build of 16 November at every quest stage, two logins each (what is repaired, and that nothing is repaired twice): [old-records-two-logins.md](old-records-two-logins.md).
 
 Hashes up to 5f3ccd565 are on branch ot3-fan-sp1063c, rebased onto OpenTES3 40625670e on 2026-12-01; later ones up to
