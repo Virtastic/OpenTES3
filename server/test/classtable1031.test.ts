@@ -1,7 +1,8 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1063 findings 1031 and 1032: what the script classes cost the server for each player. 1031: the class table (30 KB)
+// OT3-1063 findings 1031 to 1033: what the script classes cost the server for each player. 1031: the class table (30 KB)
 // was built and encoded anew at every join. 1032: every value a page files of a script counted all the character has filed.
+// 1033: a timer in a script had the whole character written to disk every 1.5 s.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Quests } from '../src/core/quests';
@@ -53,4 +54,22 @@ test('1032: a value that changes counts nothing, one that does not change writes
   assert.equal(writes, 51, 'the same value again does not make the character be saved');
   put('other', 1);
   assert.equal(doc.memberVars['1,1']!['c:1:1']!['other'], undefined, 'number 4,001 is refused');
+});
+
+test('1033: a timer may wait for its write, a quest state that moves on may not, and a rest ends it', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  const flushes: string[] = [];
+  const doc = {};
+  const q = new Quests({ players: { getCached: () => doc, update: (_k: string, fn: (d: unknown) => void, flush: string) => { flushes.push(flush); fn(doc); } } } as unknown as Ctx) as unknown as {
+    storeCharMemberVar(c: string, cell: string, ref: { kind: 'ref'; key: string }, name: string, value: number, by: string): void };
+  const put = (name: string, value: number): void => q.storeCharMemberVar('ch', '1,1', { kind: 'ref', key: 'c:1:1' }, name, value, 'x');
+  for (let i = 1; i <= 60; i++) { put('timer', i); t.mock.timers.tick(1000); }
+  assert.deepEqual([flushes.filter((f) => f === 'soon').length, flushes.filter((f) => f === 'debounced').length], [5, 55]);
+  flushes.length = 0;
+  for (let i = 1; i <= 5; i++) { put('state', i * 10); t.mock.timers.tick(1000); }
+  assert.deepEqual(flushes, Array(5).fill('soon'), 'five steps of a quest in five seconds, each written soon');
+  t.mock.timers.tick(5000);
+  flushes.length = 0;
+  put('timer', 100);
+  assert.deepEqual(flushes, ['soon'], 'after a rest it is news again');
 });

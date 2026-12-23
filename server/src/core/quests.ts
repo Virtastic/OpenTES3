@@ -2909,7 +2909,24 @@ export class Quests {
         }
       }
       own[name] = value;
-    });
+    }, this.neverRests(`${charId}|${cellKey}|${ref.key}|${name}`) ? 'debounced' : 'soon');
+  }
+
+  /** Finding 1033: a timer in a script changes at every look of the page (once a second), and each time the whole character
+   *  was written to disk. From the sixth change on, none more than MOVING_MS after the last, the write may wait
+   *  EQUIP_DEBOUNCE_MS; a quest's state that moves on a few times is written as soon as ever. */
+  private static readonly MOVING_MS = 3000;
+  private static readonly MOVING_AFTER = 5;
+  private readonly moving = new Map<string, { at: number; n: number }>();
+  private neverRests(key: string, now = Date.now()): boolean {
+    const m = this.moving.get(key);
+    if (m && now - m.at <= Quests.MOVING_MS) { m.at = now; return ++m.n > Quests.MOVING_AFTER; }
+    if (!m && this.moving.size >= 4096) {
+      for (const [k, v] of this.moving) if (now - v.at > Quests.MOVING_MS) this.moving.delete(k);
+      if (this.moving.size >= 4096) this.moving.clear();
+    }
+    this.moving.set(key, { at: now, n: 1 });
+    return false;
   }
 
   /**
