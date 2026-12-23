@@ -1268,6 +1268,19 @@ test('what somebody felled earlier had on them is asked for in all, not on top o
   assert.deepEqual(p['q_hall'].steps.map((s: { act: string; seams: unknown[] }) => [s.act, s.seams]), [['kill', []], ['talk', [{ k: 'item', id: 'heart', n: 1, total: 1 }]], ['talk', [{ k: 'item', id: 'pick', n: 1 }]]]);
 });
 
+test('a death a script has read once is not there for its next read in the same run (va_vamphunter: 70 by day, never 60 by night)', () => {
+  const block = (hour: string, stage: number) => `if ( GetJournalIndex q_ano >= 20 )\nif ( OnDeath == 1 )\nif ( ${hour} )\nJournal q_ano ${stage}\nendif\nendif\nendif\n`;
+  const p = run([...quest('q_ano', [20, 60, 70], 70), ...quest('q_two', [30, 40], 40), glob('gamehour'), glob('state'),
+    scpt('anoscript', `begin anoscript\n${block('GameHour >= 9', 70)}${block('GameHour < 9', 60)}end`),
+    // Blocks of which only one runs: each reads the death for itself.
+    scpt('twoscript', 'begin twoscript\nif ( state == 1 )\nif ( OnDeath == 1 )\nJournal q_two 40\nendif\nendif\nif ( state == 0 )\nif ( OnDeath == 1 )\nJournal q_two 30\nendif\nendif\nend'),
+    npc('ano', { script: 'anoscript' }), npc('two', { script: 'twoscript' }), npc('x'), dial('hunter', 0), info({ id: 'h', actor: 'x', result: 'Journal q_ano 20' }), ...hall('ano', 'two', 'x')]).byId;
+  assert.deepEqual(p['q_ano'].steps.map((s: { stage: number }) => s.stage), [20, 70]);
+  assert.deepEqual(p['q_ano'].steps[1].seams, [{ k: 'hour', value: 22 }]);
+  assert.match(p['q_ano'].skipped.find((s: { stage: number }) => s.stage === 60).why, /not reachable in OpenMW either: anoscript reads OnDeath earlier/);
+  assert.equal(p['q_two'].steps[0].stage, 30);
+});
+
 test('creatures that rise again are felled as often as the script waits for (co_10 30: four spriggans, three deaths each)', () => {
   const rises = (wait: string) => `short deathvar\nif ( deathvar == 3 )\n${wait}\nendif\nif ( deathvar == 1 )\nResurrect\nendif`;
   const p = run([...quest('q_sprig', [30], 30), scpt('sprig1', `begin sprig1\n${rises('')}\nend`), scpt('sprig4', `begin sprig4\n${rises('if ( "s1".deathvar >= 3 )\nJournal q_sprig 30\nendif')}\nend`),

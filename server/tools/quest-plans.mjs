@@ -737,6 +737,28 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     const all = statements(db.scripts.get(kill.script), db.globals, { returns: true }).filter((x) => x.op === 'journal' && x.args[0] === quest && Number(x.args[1]) === stage);
     return all.length > 0 && all.every((st) => neverDying(kill, st)) && deathOnly(kill.script, quest, stage);
   }
+  /** True when `script` reads OnDeath before the read that `stage` waits behind, in the same run: the first read that
+   *  gives 1 clears it, so the later one never does (anoScript: the day's block, 70, comes first; the night's 60 is
+   *  written for nobody, in the original neither). Only when the earlier block's own tests all stand around the later one. */
+  function spentDeath(script, quest, stage) {
+    const open = [], reads = [], places = [];
+    for (const raw of String(db.scripts.get(script) ?? '').split(/\r?\n/)) {
+      const line = raw.replace(/;.*/, '').trim().toLowerCase().replace(/[\s"(),]+/g, ' ').trim(), m = /^(if|elseif|else|endif)\b\s*(.*)$/.exec(line);
+      if (m?.[1] === 'endif') open.pop();
+      else if (m) {
+        if (m[1] !== 'if') open.push(`not ${open.pop()} : ${m[2]}`); else open.push(m[2]);
+        if (/^ondeath\b/.test(m[2])) reads.push({ outer: open.slice(0, -1), at: open.length - 1, live: open[open.length - 1], n: reads.length });
+      } else {
+        const j = /^journal (\S+) (\d+)/.exec(line);
+        if (!j || j[1] !== quest || Number(j[2]) !== stage) continue;
+        const depth = open.findIndex((c) => /^ondeath\b/.test(c));
+        if (depth < 0) return false; // no death needed there
+        const own = reads.filter((r) => r.at === depth).at(-1);
+        places.push(reads.some((r) => r.n < own.n && r.outer.every((c) => open.slice(0, depth).includes(c))));
+      }
+    }
+    return places.length > 0 && places.every(Boolean);
+  }
   function killGuards(kill, quest, stage, state) {
     let best = null, seen = false;
     const text = db.scripts.get(kill.script), all = statements(text, new Map([...db.globals, ['gamehour', 0]]), { returns: true });
@@ -2084,6 +2106,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       const kill = killSet.get(`${q.id}:${st.index}`);
       let refused = false; // a death that writes this stage, but not for a quest that stands where this one does
       if (kill && !best?.step && deafToDeath(kill, q.id, st.index)) return { cost: 1000, why: `${NOT_IN_OPENMW}: ${kill.script} returns while ${kill.actor} follows nobody (GetCurrentAiPackage != 3) before it asks OnDeath, and there the dead follow nobody` };
+      if (kill && !best?.step && spentDeath(kill.script, q.id, st.index)) return { cost: 1000, why: `${NOT_IN_OPENMW}: ${kill.script} reads OnDeath earlier in the same run, and that read clears it` };
       if ((!best || !best.step || best.cost > 5) && kill && victimAt.has(kill.actor) && !fallsOf(kill.script, q.id, st.index).length) {
         const at = placedAt.has(kill.actor) && !(kill.worn ?? kill.held) ? whereIs(kill.actor, state) : victimAt.get(kill.actor), g = killGuards(kill, q.id, st.index, state);
         if (g) {
