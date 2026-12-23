@@ -286,7 +286,7 @@ export interface QuestCtx {
   stageMaps?(questId: string, idx: number): readonly string[] | undefined;
   // OT3-1063 (finding 086): the faction reputation and rank the stage's writers always give with it
   // (ModPCFacRep / PCRaiseRank beside its Journal); party credit hands them on. Lowercased quest id.
-  stageStanding?(questId: string, idx: number): { rep: Readonly<Record<string, number>>; raise: readonly string[]; join?: readonly string[] } | undefined;
+  stageStanding?(questId: string, idx: number): { rep: Readonly<Record<string, number>>; raise: readonly string[]; join?: readonly string[]; pardon?: boolean } | undefined;
   // OT3-1063 (finding 087): the story globals every writer of the stage sets with it (a constant,
   // or an increment of the global's own value); party credit hands them on. Lowercased quest id.
   /** OT3-1063 (finding 093): is `idx` a finishing stage of the quest / a finishing stage that is a
@@ -1699,6 +1699,7 @@ export class Quests {
   private creditStanding(m: Player, questId: string, idx: number): void {
     const st = this.ctx.stageStanding?.(questId.toLowerCase(), idx);
     if (!st) return;
+    if (st.pardon === true) this.pardon(m, questId, idx);
     const changed: Array<{ factionId: string; rank: number; reputation?: number; expelled?: boolean }> = [];
     const join = st.join ?? [];
     const before = new Map<string, FactionState | undefined>();
@@ -3408,6 +3409,34 @@ export class Quests {
     const peers = this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined);
     for (const pr of peers) pr.peer.sendEvent('CrimeCleared', body);
     this.ctx.finePaid?.(player, this.ctx.players.getCached(player.charId)?.calledOut); // finding 2004: the fights that wait for the next simulator
+  }
+
+  /** Finding 2374: a credited stage whose every line takes the price off the hearer's head (`SetPCCrimeLevel 0`: Habasi, Aengoth, Big
+   *  Helende, Ahnassi, Larrius Varro) takes it off the member's too. A theft their page has not told us of yet comes with the old total
+   *  as its `base`, and counts on its own. Once for each quest, on the ledger the items use (096): a bounty earned later stays. */
+  private pardon(m: Player, questId: string, idx: number): void {
+    const had = m.bounty ?? 0, key = `pardon:${questId.toLowerCase()}`;
+    if (this.ctx.players.getCached(m.charId)?.creditedItems?.includes(key)) return;
+    this.ctx.players.update(m.charId, (doc) => { doc.creditedItems = [...(doc.creditedItems ?? []), key].slice(-MAX_CREDITED_ITEMS); }, 'now');
+    if (had <= 0) return;
+    // Before a guard: the walk to the prison is explained as after a fine (153), as long as that window is open (pardonedWindow).
+    if (this.arrestStands(m) || this.holdsDialogue(m.id)) m.sentenceAt = Date.now();
+    if (m.arrestBy !== undefined && this.arrestStands(m)) m.arrestBy.pardoned = true; else delete m.arrestBy;
+    m.bounty = m.bountyTold = 0;
+    this.ctx.players.update(m.charId, (doc) => { doc.bounty = 0; delete doc.lawTalk; }, 'now');
+    (this.ctx.peerFor ? this.ctx.peerFor(m.cellKey) : this.ctx.worldPeer?.())?.peer.sendEvent('CrimeUpdate', { bounty: 0, byId: m.id, ...this.charKey(m) });
+    this.crimeCleared(m);
+    m.peer.sendEvent('CrimeUpdate', { bounty: 0 });
+    log('info', 'quest.party_credit_pardon', { questId, index: idx, to: m.name, had });
+  }
+
+  /** Finding 2374: a pardoned player's window with the guard is still open, or closes now (the page says so every 20 s, and at the
+   *  end). Who chooses jail in it owes nothing, so no fine tells us of the walk to the prison that follows. */
+  pardonedWindow(player: Player, open: boolean): void {
+    if (player.arrestBy?.pardoned !== true) return;
+    const stands = this.arrestStands(player);
+    if (stands) player.sentenceAt = Date.now();
+    if (!open || !stands) delete player.arrestBy;
   }
 
   private crime(player: Player, body: LTable): void {

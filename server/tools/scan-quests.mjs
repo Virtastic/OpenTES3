@@ -1345,6 +1345,7 @@ export function parseScript(text) {
       const key = raiseKey(op.slice(3)), n = Number(w[1]);
       if (key && Number.isInteger(n) && n > 0) { cur.raises.push([key, n]); return; }
     }
+    if (op === 'setpccrimelevel') { if (w[1] && Number(w[1]) === 0) cur.pardons = true; return; } // finding 2374: the price on their head, taken off as a reward
     if (op === 'showmap') { if (w[1]) cur.maps.push(w[1].toLowerCase()); return; } // finding 558: no world effect either
     if (!op || !EFFECTS.has(op)) return;
     const args = w.slice(1).map((a) => a.toLowerCase());
@@ -1397,7 +1398,7 @@ export function parseScript(text) {
     const raise = b.effects.filter((e) => e.op === 'pcraiserank' && !e.ref).map((e) => e.args[0] || null);
     // OT3-1063 (finding 088): PCJoinFaction beside the stage (A1_1_FindSpymaster 14's Blades).
     const join = b.effects.filter((e) => e.op === 'pcjoinfaction' && !e.ref).map((e) => e.args[0] || null);
-    for (const j of b.journals) standing.push({ quest: j.quest, index: j.index, rep: [...rep], raise, join });
+    for (const j of b.journals) standing.push({ quest: j.quest, index: j.index, rep: [...rep], raise, join, ...(b.pardons ? { pardon: true } : {}) });
   }
   // OT3-1063 (finding 087): per stage written in a block, the plain `set` statements (no ref) of
   // that block: `set g to 1` -> [g, {v: 1}], `set g to g + 1` (or `( g + 1 )`) -> [g, {add: 1}], anything else
@@ -3959,7 +3960,7 @@ export function scan(files, opts = {}) {
       const key = `${st.quest}:${st.index}`;
       if (!standingRows.has(key)) { standingRows.set(key, []); standingFrom.set(key, []); }
       standingFrom.get(key).push(s);
-      standingRows.get(key).push(ok ? { rep, raise, join } : { rep: {}, raise: [], join: [] });
+      standingRows.get(key).push({ ...(ok ? { rep, raise, join } : { rep: {}, raise: [], join: [] }), ...(st.pardon ? { pardon: true } : {}) });
     }
   }
   for (const [key, all] of standingRows) {
@@ -3976,8 +3977,9 @@ export function scan(files, opts = {}) {
     const raise = [...new Set(rows[0].raise)].sort().flatMap((f) => Array(Math.min(...rows.map((r) => times(r, f)))).fill(f));
     // OT3-1063 (finding 088): a faction joined only when every writer of the stage joins it.
     const join = [...new Set(rows[0].join)].filter((f) => rows.every((r) => r.join.includes(f))).sort();
-    if (Object.keys(rep).length === 0 && raise.length === 0 && join.length === 0) continue;
-    (quests[quest].standing ??= {})[index] = { ...(Object.keys(rep).length ? { rep } : {}), ...(raise.length ? { raise } : {}), ...(join.length ? { join } : {}) };
+    const pardon = rows.every((r) => r.pardon === true); // finding 2374
+    if (Object.keys(rep).length === 0 && raise.length === 0 && join.length === 0 && !pardon) continue;
+    (quests[quest].standing ??= {})[index] = { ...(pardon ? { pardon } : {}), ...(Object.keys(rep).length ? { rep } : {}), ...(raise.length ? { raise } : {}), ...(join.length ? { join } : {}) };
   }
   // OT3-1063 (finding 087): stage -> the story globals its writer sets with it (phase-quests.json
   // `globals`: { "<index>": { set: { g: n }, add: { g: n } } }). BM_Smugglers 30's LuciusChosen,

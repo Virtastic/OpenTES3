@@ -74,6 +74,7 @@ function sentenceExplains(player: Player, now: number): boolean {
   const at = player.sentenceAt;
   if (at === undefined || now - at > SENTENCE_JUMP_MS) return false;
   delete player.sentenceAt; // once: a fine buys no later teleports
+  if (player.arrestBy?.pardoned === true) delete player.arrestBy;
   return true;
 }
 // Units/second no honest client exceeds: vanilla sprint is ~600, Icarian Flight (Jump 1000)
@@ -1598,6 +1599,7 @@ export class Connection implements Peer {
     if (this.ctx.trades?.handleEvent(this.player, name, value)) return; // OT3-177
     if (this.ctx.mail?.handleEvent(this.player, name, value)) return; // OT3-650
     if (this.ctx.pvpConsent?.handleEvent(this.player, name, value)) return; // OT3-163
+    if (!this.isSystem && name === 'UiBusy' && value instanceof Map && value.get('kind') !== 'loading') this.ctx.quests.pardonedWindow(this.player, value.get('busy') === true);
     if (!this.isSystem && this.ctx.busy?.handleEvent(this.player, name, value)) return; // OT3-105
     if (!this.isSystem && this.ctx.downed?.handleEvent(this.player, name, value)) return; // OT3-294
     if (!this.isSystem && this.ctx.stuck?.handleEvent(this.player, name, value)) return; // OT3-647
