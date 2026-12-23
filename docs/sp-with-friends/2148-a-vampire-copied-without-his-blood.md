@@ -13,5 +13,5 @@
 - **Fix (OT3-3273):** the copy gets every spell the original has and it has not.
 - **Not changed:** `ModRestoration 75` of the same scripts is not copied. After a restart of the simulator the original has the spells again when a
   page comes that has not seen him yet, as before; a copy made before that is without them.
-- **Proof:** Lua runner, "finding 2148". Not played.
+- **Proof:** Lua runner, "finding 2148" (fails on the old code). Not played.
 - **Needs:** peer image (Lua the simulator runs).

@@ -15,7 +15,7 @@
   caster and of their party. Anybody else goes on seeing him, and their script asks nothing of them. A party friend's spell counts, as before.
 - **Limits:** on the simulator he is one person: the kagouti lose sight of him for everybody. After a restart of the simulator in the
   minutes of the spell nobody knows who cast it, and it shows to all, as before. A caster who logs in again within the spell has to cast again.
-- **Proof:** Lua runner, "finding 2147": eight checks, two of them controls. Not played.
+- **Proof:** Lua runner, "finding 2147": eight checks. Three fail on the old code (the caster is named; a stranger's spell does not hide him, nor after one's own); the other five hold on both. Not played.
 - **Needs:** engine rebake (client Lua) and peer image. Either half alone behaves as before.
 
 ## Looked at with it: what one carries, among friends and strangers (2026-12-23, by reading)

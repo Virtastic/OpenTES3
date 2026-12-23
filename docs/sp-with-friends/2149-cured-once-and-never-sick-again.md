@@ -11,7 +11,7 @@
   takes it for known and gives the body nothing (`SpellList::add`).
 - **Fix (OT3-3274):** what a player's body catches goes on the body only. Other people and creatures as before.
 - **Proof:** `server/test/avatardisease.test.ts` compiles the real header against stand-ins for the engine's types; the check "finding 2149" is
-  new. Not played.
+  new and fails on the old code. Not played.
 - **Needs:** simulator (C++), peer image.
 - **Seen beside it, not changed:** for everybody else the record counts, as in OpenMW. A Cure Blight Disease on one blighted cliff racer makes all of its
   kind healthy on the simulator until it starts again, and a guard bitten by a sick rat makes the guards of the same record sick.
