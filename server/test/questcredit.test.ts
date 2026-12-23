@@ -1175,11 +1175,11 @@ test('a friend whose page reloads while the leader takes a step has it when they
   const real = Date.now; Date.now = () => now;
   try {
     type M = Player & { inWorld: boolean; lastInputAt?: number; charId: string };
-    const play = async (o: { mateAt?: string; idle?: number; awayMs?: number; early?: boolean; leadGone?: boolean; twice?: boolean; own?: number; other?: boolean }) => {
-      const w = harness({ party: ['lead', 'mate'], rule: 'adjacent', stages: { mq: [10, 20, 30, 40] }, items: (_q, i) => (i === 20 ? { ring_test_a: 1 } : undefined) });
+    const play = async (o: { mateAt?: string; idle?: number; awayMs?: number; early?: boolean; leadGone?: boolean; twice?: boolean; landing?: boolean; own?: number; other?: boolean }) => {
+      const w = harness({ party: ['lead', 'mate'], rule: 'adjacent', stages: { mq: [10, 20, 30, 40], other: [10, 20] }, items: (_q, i) => (i === 20 ? { ring_test_a: 1 } : undefined) });
       const lead = w.add('lead') as M, mate = w.add('mate', o.mateAt ?? '0,0') as M;
       mate.lastInputAt = now - (o.idle ?? 1000);
-      w.setJournal('lead', 'mq', 10); w.setJournal('mate', 'mq', 10);
+      w.setJournal('lead', 'mq', 10); w.setJournal('mate', 'mq', 10); w.setJournal('lead', 'other', 10); w.setJournal('mate', 'other', 10);
       const leave = () => { mate.inWorld = false; w.quests.onCharacterLeft(mate); };
       const back = () => { mate.inWorld = true; w.quests.onCharacterBack(mate); };
       leave();
@@ -1189,6 +1189,14 @@ test('a friend whose page reloads while the leader takes a step has it when they
       w.quests.handleEvent(lead, 'JournalEntry', entry('mq', 30));
       assert.equal(w.journalOf('mate').mq, 10, 'not before they are back');
       if (o.twice) { back(); leave(); } // gone again before the first seconds are over
+      if (o.landing) { // back, the page has said no cell and no key was pressed yet
+        const at = mate.cellKey!; delete (mate as { cellKey?: string }).cellKey; delete mate.lastInputAt; back();
+        w.quests.handleEvent(lead, 'JournalEntry', entry('mq', 40));
+        assert.equal(w.journalOf('mate').mq, 10);
+        mate.cellKey = at;
+        w.quests.creditMissed(mate);
+        w.quests.handleEvent(lead, 'JournalEntry', entry('other', 20));
+      }
       now += o.awayMs ?? 30_000;
       if (o.leadGone) lead.inWorld = false;
       if (o.other) mate.charId = 'mate2';
@@ -1209,6 +1217,7 @@ test('a friend whose page reloads while the leader takes a step has it when they
     assert.equal((await play({ awayMs: 20 * 60_000 })).at, 30, 'a machine that had to be started again');
     assert.deepEqual((await play({ early: true })).told, [20, 30, 40], 'before the next one is judged');
     assert.equal((await play({ twice: true })).at, 30, 'a second reload in between');
+    assert.deepEqual((await play({ landing: true })).told, [20, 30, 40, 20], 'while they are landing, and before their first key');
     assert.equal((await play({ leadGone: true })).at, 30, 'the leader has gone to bed');
     assert.deepEqual(await play({ own: 40 }), { at: 40, told: [], given: 0, second: undefined }, 'who took them alone meanwhile is not moved back and given nothing twice');
     assert.deepEqual((await play({ own: 20 })).told, [30], 'or only the one they lack');

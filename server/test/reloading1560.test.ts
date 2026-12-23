@@ -42,9 +42,32 @@ test('1560: a friend whose page reloads while the leader takes two steps has bot
 test('1560: the same by Exit and Play, and the leader who goes on at once does not leave them behind', async (t) => {
   const { w, a, c } = await reloading(t, 'exit');
   await stage(w, a, 'fg_x', 40);
-  assert.equal(rec(w, c).journal?.['fg_x'], 40);
+  await until(() => rec(w, c).journal?.['fg_x'] === 40, 'all three');
   await until(() => told(c.c).length === 3, 'told');
   assert.deepEqual(told(c.c), [20, 30, 40]);
+});
+
+// Cael took the step too, on a line that was dead already: it waits in their page, which has the ring from its own line.
+test("1560: a step the friend took themselves on the dead line gives nothing twice, though the leader goes on before it is heard", async (t) => {
+  const { w, a, c, token } = await threeOnTheRoad(t, tables);
+  await stage(w, c, 'fg_x', 10); await stage(w, a, 'fg_x', 10);
+  c.c.close();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === c.charId), 'the line is gone');
+  await stage(w, a, 'fg_x', 20);
+  const next = await TestClient.connect(w.server.port);
+  t.after(() => next.close());
+  next.sendJson({ t: 'SessionHello', proto: 3, engineHash: 'abcdef123456', lserVersion: 0, manifest: MANIFEST, simulatesActors: true, outbox: 1 });
+  await next.waitJson('SessionHelloOk');
+  next.sendJson({ t: 'SessionResume', token });
+  await next.waitJson('SessionWelcome');
+  next.sendJson({ t: 'SessionReady' });
+  await until(() => w.server.roster.inWorld().some((p) => p.charId === c.charId), 'the same page is back');
+  await stage(w, a, 'fg_x', 30);
+  assert.equal(rec(w, c).journal?.['fg_x'], 10, 'what their page has to say comes first');
+  next.sendEvent('JournalEntry', { questId: 'fg_x', index: 20, oseq: 900 });
+  await until(() => rec(w, c).journal?.['fg_x'] === 30, 'and then the step they lack');
+  assert.deepEqual(told(next).filter((i) => i !== 20), [30]);
+  assert.equal(eventsOf(next, 'AdminGive').filter((e) => e['recordId'] === 'ring_test_a').length, 0, 'one ring, the one of their own line');
 });
 
 // Finding 1561, the other way round: the leader's page goes as they take the step. The next page says it, before it says where it stands.

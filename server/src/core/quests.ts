@@ -463,6 +463,8 @@ type JournalLogEntry = NonNullable<PlayerDoc['journalLog']>[number];
 type OwnLocal = { cellKey: string; ref: ObjRef; name: string; lower: string; value: number; body: JsLike; at: number };
 /** Finding 1560: a step the party took while this member's page was away, with what the writer's page said around it. */
 type MissedStep = { writer: Player; questId: string; idx: number; speaker?: string | undefined; writerWas?: number | undefined; at: number; how: 'dialogue' | 'script'; menus: Map<string, OpenMenu>; locals: OwnLocal[] };
+/** ...and the member, as they were when it went. */
+interface Gone { charId: string; name: string; cellKey?: string | undefined; lastInputAt?: number | undefined; lastActivityAt?: number | undefined; at: number; missed: MissedStep[] }
 
 /** OT3-1063 (finding 011): a JournalEntry's `actor`, the speaker whose dialogue wrote the entry
  *  (an NPC record's name: retail's longest is under 32 characters). Anything else is no speaker:
@@ -1899,9 +1901,14 @@ export class Quests {
     for (const acct of members) {
       if (acct === player.accountKey) continue;
       const m = this.ctx.roster.activeForAccount(acct);
-      if (!m || !m.inWorld) { this.noteMissed(player, from, acct, questId, idx, speaker, writerWas, now); continue; }
-      this.creditMissed(m); // finding 1560: in order
+      const g = this.gone.get(acct);
+      if (!m || !m.inWorld || m.cellKey === undefined) {
+        if (g && partyNear(from, g) && presentForCredit(g, now)) this.keepStep(g, player, questId, idx, speaker, writerWas, now);
+        continue;
+      }
       if (!this.creditEligible(from, m, now)) continue;
+      // In order, and after what their page still has to say itself: a step they took too on a dead line, with its reward.
+      if (g?.charId === m.charId) { this.keepStep(g, player, questId, idx, speaker, writerWas, now); continue; }
       this.creditMember(player, m, questId, idx, speaker, writerWas);
       if (stored) this.ctx.stepsCaughtUp?.(m); // the closed page cannot tell whom its line sent away
     }
@@ -1909,21 +1916,22 @@ export class Quests {
 
   // Finding 1560: A FRIEND WHOSE PAGE IS LOADING AGAIN IS STILL THERE. Credit asked who was in the world in the second of the write:
   // a friend beside the leader who reloaded just then got nothing, and by the rule 'adjacent' nothing of that quest any more. They
-  // count as long as somebody who stands still does (presentForCredit), by their last session; the steps wait until they are back,
-  // each with the menu it opened and the locals its line set (findings 436 and 096), which the writer has long gone past by then.
-  private gone = new Map<string, { p: Player; at: number; missed: MissedStep[] }>(); // by account
+  // count as long as somebody who stands still does (presentForCredit), by their last session; the steps wait until they are back
+  // and their page has said its own unsent ones, each with the menu it opened and the locals its line set (findings 436 and 096), which the writer has long gone past by then.
+  // The first seconds back count as away, until the page has said its cell: nobody was near them, or at the keyboard, by what the server knew.
+  private gone = new Map<string, Gone>(); // by account
   static MISSED_AFTER_MS = 8_000; // the page has its journal and its pack by then
   static MISSED_KEPT_MS = 30 * 60_000; // a machine that had to be started again
 
-  private noteMissed(writer: Player, from: { cellKey?: string }, acct: string, questId: string, idx: number, speaker: string | undefined, writerWas: number | undefined, at: number): void {
-    const g = this.gone.get(acct);
-    if (!g || g.missed.length >= 32 || !partyNear(from, g.p) || !presentForCredit(g.p, at)) return;
+  private keepStep(g: Gone, by: Player, questId: string, idx: number, speaker: string | undefined, writerWas: number | undefined, at: number): void {
+    if (g.missed.length >= 32) return;
+    const writer = { id: by.id, charId: by.charId, name: by.name, accountKey: by.accountKey } as Player; // not the whole of them, for half an hour
     const q = questId.toLowerCase();
     const menus = new Map(Object.entries(this.ctx.players.getCached(writer.charId)?.openMenus ?? {}).filter(([, o]) => o.quest === q && o.stage === idx));
     const step: MissedStep = { writer, questId, idx, speaker, writerWas, at, how: this.talkingOrJustTalked(writer.id) ? 'dialogue' : 'script', menus, locals: [] };
     for (const w of this.recentOwnLocals.get(writer.charId) ?? []) this.keepLocal(step, w);
     g.missed.push(step);
-    log('info', 'quest.party_step_waits', { questId, index: idx, from: writer.name, to: g.p.name });
+    log('info', 'quest.party_step_waits', { questId, index: idx, from: writer.name, to: g.name });
   }
 
   private *missedOf(writer: string): Generator<MissedStep> {
@@ -1936,17 +1944,19 @@ export class Quests {
     if (by !== undefined && s.locals.length < 32 && Math.abs(w.at - s.at) <= (by.includes('@') && w.at > s.at ? LOCAL_CREDIT_BOX_MS : LOCAL_CREDIT_MS)) s.locals.push(w);
   }
 
-  /** They are in the world again: what they missed comes when their page is up, or before the next step of the party. */
+  /** They are in the world again: what they missed comes when their page is up. */
   onCharacterBack(player: Player): void {
     const g = this.gone.get(player.accountKey);
     if (!g || player.system === true) return;
-    if (g.p.charId !== player.charId || g.missed.length === 0) { this.gone.delete(player.accountKey); return; }
-    setTimeout(() => this.creditMissed(player), Quests.MISSED_AFTER_MS).unref();
+    if (player.bot === true || player.inChargen === true || g.charId !== player.charId || Date.now() - g.at > (g.missed.length > 0 ? Quests.MISSED_KEPT_MS : PARTY_CREDIT_AFK_MS)) { this.gone.delete(player.accountKey); return; }
+    player.lastActivityAt ??= Math.max(g.lastInputAt ?? 0, g.lastActivityAt ?? 0); // at the keyboard as before, until the first key
+    const land = (): void => void setTimeout(() => { if (player.inWorld && player.cellKey === undefined) land(); else this.creditMissed(player); }, Quests.MISSED_AFTER_MS).unref();
+    land();
   }
 
   creditMissed(m: Player): void {
     const g = this.gone.get(m.accountKey);
-    if (!g || !m.inWorld || g.p.charId !== m.charId) return;
+    if (!g || !m.inWorld || g.charId !== m.charId) return;
     this.gone.delete(m.accountKey);
     if (Date.now() - g.at > Quests.MISSED_KEPT_MS) return;
     for (const s of g.missed) this.creditMember(s.writer, m, s.questId, s.idx, s.speaker, s.writerWas, s);
@@ -2716,8 +2726,10 @@ export class Quests {
     if (player.bot === true || player.inChargen === true) this.gone.delete(player.accountKey);
     else { // finding 1560
       const before = this.gone.get(player.accountKey);
-      const kept = before?.p.charId === player.charId && before.missed.length > 0 ? before : undefined;
-      this.gone.set(player.accountKey, { p: player, at: kept?.at ?? Date.now(), missed: kept?.missed ?? [] });
+      const kept = before?.charId === player.charId ? before : undefined;
+      const { charId, name, cellKey, lastInputAt, lastActivityAt } = player;
+      // Gone again before the page had said its cell: they stand where they stood.
+      if (!kept || cellKey !== undefined) this.gone.set(player.accountKey, { charId, name, cellKey, lastInputAt, lastActivityAt, at: kept?.missed.length ? kept.at : Date.now(), missed: kept?.missed ?? [] });
       if (this.gone.size > 512) for (const [k, g] of this.gone) if (Date.now() - g.at > (g.missed.length > 0 ? Quests.MISSED_KEPT_MS : PARTY_CREDIT_AFK_MS)) this.gone.delete(k);
     }
     if (this.ctx.roster.inWorld().some((p) => p.id !== player.id && p.charId === player.charId)) return;
