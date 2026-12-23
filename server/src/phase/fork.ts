@@ -813,20 +813,27 @@ export class PhaseForks {
    *  world they shared has left: they stand in another world now, and the copies stay with the
    *  others (rekey). Their `forked` fact hid the opponent in their own world too, so he was gone
    *  from their screen until the others had finished, and then dead. They are out of it: he stands
-   *  in their world, with his wounds when they strike him again (OT3-363). */
+   *  in their world, with his wounds when they strike him again (OT3-363).
+   *  Finding 1487: or whoever came late, and left the party: one of this fight had fallen before they came and is alive in their
+   *  own world. The fight's key names no opponents, so it was theirs still, and that one was nobody for them on the simulator. */
   private dropApart(f: Fork): void {
     if (!this.deps.near) return;
     const now = this.now();
-    const keys = new Map<string, string | undefined>();
-    for (const p of this.here(f)) {
+    const keys = new Map<string, string | undefined>(), here = this.here(f);
+    const worldOf = (c: string): string => this.deps.worldOf?.(c, f.cellKey) ?? c;
+    const late = new Set<string>();
+    for (const p of here) {
       if (!f.members.includes(p.charId)) continue;
-      const w = this.deps.worldOf?.(p.charId, f.cellKey) ?? p.charId;
-      if (this.holds(w, f)) keys.set(p.charId, this.deps.keyOf(w, f.cellKey));
+      const w = worldOf(p.charId);
+      if (!this.holds(w, f)) continue;
+      keys.set(p.charId, this.deps.keyOf(w, f.cellKey));
+      if (w === p.charId && !here.some((o) => o !== p && worldOf(o.charId) === w)
+        && [...f.actors.values()].some((a) => a.state === 'dead' && this.shares(w, f, a))) late.add(w);
     }
     if (![...keys.values()].includes(f.phase)) { f.apart = undefined; return; } // nobody stands in it: rekey's, or the disengage rule's
     for (const c of [...(f.apart?.keys() ?? [])]) if (!keys.has(c)) f.apart!.delete(c);
     for (const [c, k] of keys) {
-      if (k === undefined || k === f.phase) { f.apart?.delete(c); continue; }
+      if (k === undefined || (k === f.phase && !late.has(c))) { f.apart?.delete(c); continue; }
       const since = f.apart?.get(c);
       if (since === undefined) { (f.apart ??= new Map()).set(c, now); continue; } // once more, at the next pass: keys move together
       this.leave(f, c, 'apart');
