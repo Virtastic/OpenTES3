@@ -29612,6 +29612,10 @@ do
     w.pendingEvents = {}
     -- What mwmp/luabindings.cpp testDialogueRun does, for the cases the tests walk through.
     local function run(op, arg, n)
+    local g = questbot.parse('spellmake:Light:5-20x60:Lamp: hot')
+    check('spellmake with a range: <least>-<most>x<seconds> (findings 1690, 1691)',
+      g.kind == 'make' and g.op == 'spellmake' and g.n == 20 and g.arg == 'Light|Lamp: hot|5|60'
+      and kind('spellmake:Light:5-20x60:a|b') == 'bad-name', tostring(g.arg))
       local result = 'ok'
       local talking = w.mode == 'Dialogue'
       if op == 'select' then

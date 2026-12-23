@@ -209,7 +209,8 @@ namespace MWMP
                 // OT3-1063 finding 033: fill a Spellmaking or Enchanting window and press Buy, through
                 // the window's own handlers. arg = "<effect id>|<spell name>" (spellmake) or
                 // "<item record id>|<soul gem record id>|<effect id>|<item name>" (enchant); count =
-                // the magnitude (duration 10 s, no area). "ok": the window closed on the purchase;
+                // the magnitude (duration 10 s, no area); "|<least magnitude>|<seconds>" after a
+                // spell's name makes a range (finding 1690). "ok": the window closed on the purchase;
                 // "refused": it stayed open (its own message: gold, name, points, the chance).
                 std::vector<std::string> parts;
                 for (size_t from = 0;;)
@@ -234,12 +235,15 @@ namespace MWMP
                 };
                 if (base->getMode() != mode)
                     result = spellmaking ? "no-spellmaking" : "no-enchanting";
-                else if (parts.size() != (spellmaking ? 2u : 4u) || parts.back().empty())
+                else if ((parts.size() != 4u && !(spellmaking && parts.size() == 2u)) || parts.back().empty())
                     result = "bad-arg";
                 else if (spellmaking)
                 {
                     MWGui::SpellCreationDialog* window = wm->testSpellCreationDialog();
-                    if (!window->testAddKnownEffect(ESM::RefId::deserializeText(parts[0]), count, 10))
+                    const bool range = parts.size() == 4u;
+                    const int least = range ? std::atoi(parts[2].c_str()) : count;
+                    const int seconds = range ? std::atoi(parts[3].c_str()) : 10;
+                    if (!window->testAddKnownEffect(ESM::RefId::deserializeText(parts[0]), count, seconds, least))
                         result = "effect-unknown";
                     else
                     {

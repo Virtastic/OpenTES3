@@ -27,6 +27,7 @@
 --                                     OT3-1063: in the SpellCreation window, one effect the window
 --                                     lists (self, or touch when it cannot be on self; 10 s), the
 --                                     name, then Buy. Reports price (what the window asked) and goldDelta
+--   bot:spellmake:<effect>:<least>-<most>x<seconds>:<name>   the same with a range and a duration (findings 1690, 1691)
 --   bot:enchant:<item id>:<gem id>:<effect>:<magnitude>:<name>
 --                                     OT3-1063: in the Enchanting window, the item and a soul gem of
 --                                     ours holding a soul, one effect, the name, then Buy
@@ -97,6 +98,12 @@ function M.parse(text)
         return { kind = 'trade', sell = dir == 'sell', item = item:lower(), n = tonumber(count) }
     end
     -- OT3-1063: the name is the last field and may hold spaces; '|' is the engine's separator.
+    local reff, least, most, secs, rname = text:match('^spellmake:([%w_]+):(%d+)%-(%d+)x(%d+):(.+)$')
+    if reff then
+        if rname:find('|', 1, true) then return nil, 'bad-name' end
+        return { kind = 'make', op = 'spellmake', mode = 'SpellCreation', arg = reff .. '|' .. rname .. '|' .. least .. '|' .. secs,
+            n = tonumber(most) }
+    end
     local eff, mag, sname = text:match('^spellmake:([%w_]+):(%d+):(.+)$')
     if eff then
         if sname:find('|', 1, true) then return nil, 'bad-name' end

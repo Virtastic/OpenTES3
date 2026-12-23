@@ -118,8 +118,8 @@ namespace MWGui
         /// OT3-1063 finding 033 (test builds only, mp.testDialogue "spellmake" / "enchant"): add one
         /// effect from the window's own list of known effects, as the Add Effect dialog's OK does
         /// (onEffectAdded), on self (touch when the effect cannot be cast on self), magnitude
-        /// `magnitude`, `duration` seconds, no area. False when the window does not list it.
-        bool testAddKnownEffect(const ESM::RefId& effect, int magnitude, int duration);
+        /// `magnitude` (from `least`, when given), `duration` seconds, no area. False when the window does not list it.
+        bool testAddKnownEffect(const ESM::RefId& effect, int magnitude, int duration, int least = 0);
 #endif
 
     protected:
