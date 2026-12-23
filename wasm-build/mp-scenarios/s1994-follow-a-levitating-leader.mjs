@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s1994: FOLLOW A LEADER WHO IS IN THE AIR (OT3-1063 finding 803). The party's Follow put a friend on the
 // leader's exact spot, so under a levitating leader they appeared in mid-air and fell, from high enough to die.
-//   1. A (leader) and B are a party in Seyda Neen with a purse each. A has learned a Levitate spell.
-//   2. A takes the silt strider (a real click on the Travel list, as s1565), then casts Levitate at the far end
+//   1. A (leader) and B are a party in Seyda Neen with a purse each.
+//   2. A takes the silt strider (a real click on the Travel list, as s1565), then drinks three potions of Levitation at the far end
 //      and rises at least 600 u, inside the 60 s the offer stands.
 //   3. B says yes. B lands beside A's spot on the ground: at least 300 u below A, no sample more than 150 u
 //      above where B ends up, and no health lost.
-// The cast comes after the trip: a trip's hours end a running spell.
+// The potions come after the trip: a trip's hours end them. Until 2026-12-23 a spell of mintspell:, which the server refuses since finding 1690.
 // ASSUMPTIONS ONLY A RUN CAN CONFIRM: s1565's click finds a destination; the ground below A is land, or water that
-// B is set on the surface of; cast and climb fit into the offer (asserted).
+// B is set on the surface of; the potions and the climb fit into the offer (asserted).
 // Retail data, managed peer, TEST_HOOKS engine. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL, partyUp } from './_phase.mjs';
-import { GOLD, STEP, LONG, cellOf, countOf, countUntil, dist, mirror, poseOf } from './_journey.mjs';
+import { GOLD, STEP, LONG, drinkLevitation, cellOf, countOf, countUntil, dist, mirror, poseOf } from './_journey.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -70,15 +70,9 @@ export default async function run(ctx) {
     await c.waitFor('String(window.omw.state.selfStats||"").indexOf("/") > 0', 300_000, `${c.name}: the peer reports the bars`);
   }
 
-  // --- 1. party, purses, the spell.
+  // --- 1. party and purses.
   await partyUp(ctx, a, [[b, 'upfollow-b']]);
   for (const c of [a, b]) await purse(ctx, c);
-  await a.eval('window.omw.state.mintedSpell = null; 1');
-  await a.cmd('mintspell:levitate:80:240');
-  await a.waitFor("typeof window.omw.state.mintedSpell === 'string'", 10_000, 'the Levitate spell is learned and selected');
-  const spell = await a.eval('window.omw.state.mintedSpell');
-  await a.waitFor(`Object.values(JSON.parse(window.omw.state.netRecords||"{}")).includes(${JSON.stringify(spell)})`, 20_000, 'the spell is registered with the server');
-  await a.cmd('setskill:alteration:100');
   const seq0 = Number((await mirror(b, 'partyFollow')).seq || 0);
 
   // --- 2. the trip, then up.
@@ -86,19 +80,7 @@ export default async function run(ctx) {
   await b.waitFor(`Number(JSON.parse(window.omw.state.partyFollow||'{}').seq||0) > ${seq0}`, STEP, 'B is asked to follow');
   const asked = Date.now(), ask = await mirror(b, 'partyFollow');
   const ground = await poseOf(a);
-  await a.cmd('stance:spell');
-  await a.waitFor('window.omw.state.stance === "spell"', 10_000, 'the spell stance is up');
-  let on = false;
-  for (let i = 0; i < 6 && !on; i++) {
-    await a.cmd('setmp:300');
-    await a.cmd('press:500');
-    await ctx.sleep(1_800);
-    await a.eval('window.omw.state.actives = null; 1');
-    await a.cmd('actives');
-    await a.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
-    on = String(await a.eval('window.omw.state.actives')).split(',').includes(spell);
-  }
-  assert.ok(on, 'the Levitate cast never took');
+  await drinkLevitation(ctx, a, 3);
   await a.cmd(`face:${ground.x},${ground.y + 60},${ground.z + 2100}`);
   await ctx.sleep(600);
   await a.cmd('walk:0,1,8000:run');

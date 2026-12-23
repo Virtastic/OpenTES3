@@ -12,14 +12,14 @@
 //      entrance behind A, each with three times A's threat. For 60 s somebody is hurt at least twice, and
 //      no stretch without a blow landed is longer than QUIET_MS.
 //   3. No Lua error on any client.
-// SEAMS (logged): blows are hitn: relay blows; B's Levitate is a minted spell, really cast.
+// SEAMS (logged): blows are hitn: relay blows; B's Levitate is potions, given and really drunk (mintspell: is refused since finding 1690).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: B gets 400 u up in the 9 s climb; B's hitn: finds the crab from there;
 // the straight line from the entrance to her is walkable where A is set down. Leg 2 does not know how
 // wide the tunnel is: where she can walk round A she reaches B or C, and that passes too.
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT, partyUp, peerLines, rowOf, seydaPair } from './_phase.mjs';
-import { CAVE, barsOf, enterCave, poseOf, toughen } from './_journey.mjs';
+import { CAVE, barsOf, drinkLevitation, enterCave, poseOf, toughen } from './_journey.mjs';
 import { findings, seam, skipped } from './_trib.mjs';
 
 export const managedPeer = true;
@@ -60,23 +60,7 @@ async function strike(ctx, c, rec, n) {
   for (let i = 0; i < n; i++) { await c.cmd(`hitn:${rec}:1`); await ctx.sleep(1_200); }
 }
 async function hover(ctx, c) {
-  await c.eval("window.omw.state.mintedSpell = null; 'c'");
-  await c.cmd('mintspell:levitate:40:120');
-  await c.waitFor("typeof window.omw.state.mintedSpell === 'string'", 10_000, 'the Levitate spell was minted');
-  const id = await c.eval('window.omw.state.mintedSpell');
-  await c.waitFor(`Object.values(JSON.parse(window.omw.state.netRecords||"{}")).includes(${JSON.stringify(id)})`, 20_000, 'the minted spell is registered');
-  for (const x of ['setskill:alteration:65', 'setmp:300', 'stance:spell']) await c.cmd(x);
-  await ctx.sleep(700);
-  let up = false;
-  for (let i = 0; i < 5 && !up; i++) {
-    await c.cmd('press:500');
-    await ctx.sleep(1_800);
-    await c.eval("window.omw.state.actives = null; 'c'");
-    await c.cmd('actives');
-    await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
-    up = String(await c.eval('window.omw.state.actives')).split(',').includes(id);
-  }
-  assert.ok(up, `${c.name}'s Levitate did not take`);
+  await drinkLevitation(ctx, c, 2);
   const p = await poseOf(c);
   await c.cmd(`face:${Math.round(p.x)},${Math.round(p.y + 10)},${Math.round(p.z + 2000)}`);
   await ctx.sleep(600);
@@ -109,6 +93,7 @@ export default async function run(ctx) {
   seam(ctx, a, `strikes the ${CRAB} once, ${b.name} five times from the air, by hitn:`);
   await strike(ctx, a, CRAB, 1);
   await strike(ctx, b, CRAB, 5);
+  await drinkLevitation(ctx, b, 2); // the first two last 60 s, and the climb and the blows took part of that
   const air = await watch(ctx, all, 40_000);
   const { ref, target } = lastTarget(peerLines(ctx).slice(m1), CRAB, pa);
   const credited = peerLines(ctx).slice(m1).filter((l) => l.includes(`aggro hit: ${CRAB} ref=${ref}`) && l.includes(`pid=${pb}`)).length;

@@ -97,6 +97,26 @@ export async function give(ctx, c, id, n = 1, cmd = `give:${id}`) {
   return now;
 }
 
+/** `n` exclusive potions of Levitation, really drunk: 20 points each for 60 s, and they add up. Not mintspell: since finding 1690 the server
+ *  refuses a spell below its price, and at its price a long Levitate is beyond anybody's skill and magicka. */
+export const LEVITATION = { id: 'p_levitation_e', points: 20, seconds: 60 };
+export async function drinkLevitation(ctx, c, n = 2) {
+  const running = async () => {
+    await c.eval("window.omw.state.actives = null; 1");
+    await c.cmd('actives');
+    await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
+    return String(await c.eval('window.omw.state.actives')).split(',').filter((x) => x === LEVITATION.id).length;
+  };
+  await give(ctx, c, LEVITATION.id, n);
+  for (let i = 0; i < n; i++) {
+    const had = await running();
+    await c.cmd(`use:${LEVITATION.id}`);
+    let now = had;
+    for (const end = Date.now() + 10_000; now <= had && Date.now() < end;) { await ctx.sleep(400); now = await running(); }
+    assert.ok(now > had, `${c.name}: potion ${i + 1} of ${n} (${LEVITATION.id}) did not take`);
+  }
+}
+
 // ---------------------------------------------------------------- the server
 export const NL = String.fromCharCode(10);
 /** Parsed server log entries named `event` (the structured log, one JSON object a line). */

@@ -8,6 +8,7 @@
 // samples (a snap is 256 u+), and ends within 64 u of A. Then A swims up from the harbour floor and
 // dives again: the same, under water. Written, not yet run.
 import assert from 'node:assert/strict';
+import { LEVITATION, drinkLevitation } from './_journey.mjs';
 
 export const managedPeer = true;
 
@@ -22,30 +23,9 @@ const START = { x: -12288, y: -69632, z: 87 };
 const RISE = 600;
 const NEAR = 64;
 const MAX_STEP = 200; // between two samples 250-500 ms apart; a climb at <= 240 u/s covers 60-120, a snap >= 256
-const LEVITATE_S = 40; // long enough for the climb and the hover, over before the swim (below)
+const LEVITATE_S = LEVITATION.seconds; // long enough for the climb and the hover, over before the swim (below)
 
 const pose = async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'));
-
-async function castSelf(c, ctx, effect, magnitude, seconds) { // s148's real cast path
-  await c.eval("if (window.omw.state) { window.omw.state.mintedSpell = null; window.omw.state.actives = null; } 'cleared';");
-  await c.cmd(`mintspell:${effect}:${magnitude}:${seconds}`);
-  await c.waitFor("typeof window.omw.state.mintedSpell === 'string'", 10_000, 'the spell was minted and selected');
-  const id = await c.eval('window.omw.state.mintedSpell');
-  await c.waitFor(`Object.values(JSON.parse(window.omw.state.netRecords||"{}")).includes(${JSON.stringify(id)})`, 20_000, 'the minted spell is registered');
-  await c.cmd('setskill:alteration:65');
-  await c.cmd('setmp:300');
-  await c.cmd('stance:spell');
-  await ctx.sleep(700);
-  for (let attempt = 0; attempt < 5; attempt++) {
-    await c.cmd('press:500');
-    await ctx.sleep(1_800);
-    await c.eval("if (window.omw.state) window.omw.state.actives = null; 'cleared';");
-    await c.cmd('actives');
-    await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
-    if (String(await c.eval('window.omw.state.actives')).split(',').includes(id)) return id;
-  }
-  throw new Error(`the cast of ${id} did not take`);
-}
 
 // Sample A's own z and B's copy of A at 4 Hz while `act` runs and for `holdMs` after. Every
 // consecutive pair of B's samples must be within MAX_STEP (no snap), and the last within NEAR.
@@ -80,7 +60,8 @@ export default async function run(ctx) {
   const ground = (await pose(a)).z;
 
   // 1. LEVITATE STRAIGHT UP. Look almost vertically up (10 u of horizontal over 2000 up) and walk.
-  const lev = await castSelf(a, ctx, 'levitate', 40, LEVITATE_S);
+  await drinkLevitation(ctx, a, 2); // 40 points
+  const lev = LEVITATION.id;
   const p0 = await pose(a);
   await a.cmd(`face:${p0.x},${p0.y + 10},${p0.z + 2000}`);
   await ctx.sleep(600);
