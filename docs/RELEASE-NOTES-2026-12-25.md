@@ -45,6 +45,7 @@ this for you. <!-- NOT PROVEN YET: finding 584; unit tests only, no scenario -->
 - **Private story fights** stay whole when a friend walks in, leaves or joins your party in the middle. <!-- NOT PROVEN YET: findings 680, 682, 685; run s1604, s1931 -->
 - **Quest items on bodies can be taken** by the people who won the fight, including those carried by someone who walked
   with you, and the ones Almalexia holds. <!-- NOT PROVEN YET: findings 482, 645, 780; unit tests only, no scenario -->
+- **Companions no longer freeze** now and then when you leave a place, unable to walk or be hurt. <!-- NOT PROVEN YET: finding 1462; run the plan co_9a -->
 - **People you escort** follow you again after a disconnect, a long trip or a change of party leader. <!-- NOT PROVEN YET: findings 210, 296, 414, 683, 741; run s1630, s1682, s1708 -->
 - **Hired companions and pack animals** remember their contract and keep what you gave them, also behind the next door
   and after you log in again or the server starts again. <!-- NOT PROVEN YET: findings 740, 742, 900, 903; unit tests only, no scenario -->
@@ -139,6 +140,10 @@ this for you. <!-- NOT PROVEN YET: finding 584; unit tests only, no scenario -->
 The game chooses low, medium or high quality for your computer when it starts. What is only for the higher levels says
 so; everything else is for everybody.
 
+- **People and creatures are alive when they stand still:** they stretch, look around and scratch themselves, dancers
+  dance, and creatures growl and moan. <!-- NOT PROVEN YET: OT3-2663; run s2571; leave out if it ships switched off -->
+- **Torches where it is dark:** guards in mines carry one by day too, nobody holds one in a lit shop, and rain puts out
+  only the torches it falls on. <!-- NOT PROVEN YET: OT3-2669; unit tests only, no scenario -->
 - **New water** (medium and high): sunlight dances on the bottom, the colour follows depth and place, waves leave foam
   at the shore, and it looks right from below. <!-- NOT PROVEN YET: OT3-1306; unit tests only, no scenario -->
 - **Haze in the distance** (medium and high), and **sun rays** through trees and
