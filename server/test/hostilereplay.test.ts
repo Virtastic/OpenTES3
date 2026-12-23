@@ -7,6 +7,7 @@
 //   OMW_HOSTILE=all OMW_MWDATA=<Data Files> ../ci/capped.sh 4 -- npx tsx --test test/hostilereplay.test.ts
 // one test at a time (--test-name-pattern), the crash one in parts (OMW_HOSTILE_PART=1/6 to 6/6).
 // Needs the retail files (OMW_MWDATA, or the repo's play/mwdata); skipped without.
+import { HelperRewards } from '../src/core/helperrewards';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -19,6 +20,10 @@ import { HostileWorld, Soul, differ, fence, nap } from './hostileworld';
 
 const MW = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))].find((d) => !!d && existsSync(join(d, 'Morrowind.esm')));
 const skip = MW ? false : 'no retail data (OMW_MWDATA)';
+// What a friend is paid for helping (OT3-91) is no part of a quest: counted where it is paid, since it may come with the record after a dead line.
+const helped = new Map<string, number>(), payHelper = HelperRewards.prototype.reward;
+HelperRewards.prototype.reward = function (w, h, q, i) { const g = payHelper.call(this, w, h, q, i); helped.set(h.charId, (helped.get(h.charId) ?? 0) + g); return g; };
+
 const ALL = process.env.OMW_HOSTILE === 'all';
 /** The crash test over every plan leaves hundreds of dead servers in one process, more than its memory: OMW_HOSTILE_PART=2/6 plays the second sixth. */
 const [PART = 1, PARTS = 1] = (process.env.OMW_HOSTILE_PART ?? '').split('/').filter(Boolean).map(Number);
@@ -143,6 +148,14 @@ test('many quests at once with a reload, a login, a death, a party or a restart 
 /** Main quest, the first jobs of the guilds, Balmora. */
 const FIRST = /^(a1_|a2_|b1_|b8_|c[023]_|fg_(rathunt|egg|telvanni|orc)|mg_(flowers|mushrooms|fake|sharn|staff|egg)|tg_(diamond|manor|recipe|killhard)|ms_(fargoth|lookout|arrille|hannat)|tr_|bm_(rumors|smugglers|wolf|bear))/;
 
+/** What a friend has above their own at the start plus all the lines handed to the one who spoke them (once each, never twice) and the pay for helping. */
+function surplus(start: Body, writer: Body, friend: Body, pay: number): string[] {
+  const out: string[] = [], over = (what: string, has: number, may: number): void => { if (has > may) out.push(`${what}: ${has}, at most ${may}`); };
+  for (const [id, n] of friend.items) over(`item ${id}`, n, (start.items.get(id) ?? 0) + (writer.got.get(id) ?? 0) - (start.got.get(id) ?? 0) + (id === 'gold_001' ? pay : 0));
+  over('reputation', friend.stats.get('reputation') ?? 0, Math.max(start.stats.get('reputation') ?? 0, writer.stats.get('reputation') ?? 0));
+  for (const [id, x] of friend.factions) { const a = start.factions.get(id), w = writer.factions.get(id); over(`rank in ${id}`, x.rank, Math.max(a?.rank ?? 0, w?.rank ?? 0)); over(`standing in ${id}`, x.rep, Math.max(a?.rep ?? 0, w?.rep ?? 0)); }
+  return out;
+}
 test('a friend credited at any step who goes on alone finishes the quest, also when their link was dead at that moment; a stranger in the room gets nothing', { skip }, async () => {
   const q = plans.filter((p) => path(p) && (ALL || FIRST.test(p.id))), wrong: string[] = [];
   let writes = 0;
@@ -155,7 +168,7 @@ test('a friend credited at any step who goes on alone finishes the quest, also w
       for (let j = 1; j < n; j++) {
         for (const u of us) { await u.settle(); u.become(at[j]!, p.steps[j]!.cell ?? u.cell); }
         await Promise.all(us.map((u) => fence(u.c)));
-        const was = s.body.clone();
+        const was = s.body.clone(), paid = helped.get(f.charId) ?? 0;
         for (let k = j; k < n; k++) {
           const step = p.steps[k]!;
           if (step.cell && step.cell !== w.cell) { for (const u of us) u.go(step.cell); await Promise.all(us.map((u) => fence(u.c))); }
@@ -171,6 +184,7 @@ test('a friend credited at any step who goes on alone finishes the quest, also w
           // Money a quest collects (a debt, the rent, guild dues) is in the purse of the one who asked for it; the friend pays from their own.
           if (!r.ok) { const rich = f.body.clone(); rich.give('gold_001', 5000); r = finish(tools, rich, p, end); }
           if (!r.ok) wrong.push(`${p.id}: joined at ${p.steps[j - 1]!.stage}, the friend went on to ${step.stage}, now at ${f.body.journal.get(p.id)}: ${r.why[0]}`);
+          for (const x of surplus(at[j]!, w.body, f.body, (helped.get(f.charId) ?? 0) - paid)) wrong.push(`${p.id}: joined at ${p.steps[j - 1]!.stage}, the friend after ${step.stage}: ${x}`);
         }
         for (const d of differ(was, s.body, tools)) if (!d.startsWith('dead')) wrong.push(`${p.id}: the stranger: ${d}`);
       }
