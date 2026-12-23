@@ -7,7 +7,8 @@
 //   B's line is good (the control), 8 while it is bad.
 // THE LINE is made bad in B's PAGE ALONE (shapeLine below: the game's own socket hands its messages on later, in their
 // order): LAG_MS behind, and a hole of HOLE_MS every EVERY_MS, at fixed times, so that two builds get the same line. What
-// A sends and B sends is not held. A's page, the server and the peer have a good line all the time.
+// A sends and B sends is not held. A's page, the server and the peer have a good line all the time. B's page is told before it
+// loads to keep its game socket for this (CATCH): the page itself keeps it only since 95aedf071, so 60271e3a could not be played.
 // JUDGED on B: the teleports of A's copy (the engine's own "[mp] puppet snap #id (why)" lines). Lua model with the same line
 // and legs, at 25 and 60 fps: 24 in 16 legs on 60271e3a, 0 with the fix. So 8 legs: about 12 without it; more than MAX is a FAIL.
 // NOT JUDGED, and red: A was not that fast, B's line did not have its holes (or the socket was replaced), or the copy was
@@ -32,13 +33,20 @@ export const FAST_U = 1_700; // of A in one leg: 425 u/s with the start and the 
 export const MAX = 2;        // teleports on the bad line
 const DROP_Z = 400, REST_MS = 3_500, SPEED = 90;
 
+/** Runs in B's page before its own scripts: the newest socket it opens stays in window.__s2217Sock. */
+export const CATCH = `(function(){
+  if (!window.WebSocket) return;
+  window.WebSocket = new Proxy(window.WebSocket, { construct: function(N, a){ return window.__s2217Sock = Reflect.construct(N, a); } });
+})();`;
+
 /** Runs in B's page. `w`: its window. From now on the game's socket hands each message on `lag` ms late, and those that come
  *  in a hole when it is over; never out of order. Answers 'ok', or why not. w.__s2217 counts; `.on = false` ends it. */
 export function shapeLine(w, lag, hole, every) {
-  const s = w.__omwSock, clock = () => w.performance.now();
-  if (!s || typeof s.onmessage !== 'function') return 'the game has no socket with a handler';
+  const sock = () => w.__s2217Sock || w.__omwSock, s = sock(), clock = () => w.performance.now();
+  if (!s) return 'the page kept no socket (neither __s2217Sock nor __omwSock)';
+  if (typeof s.onmessage !== 'function') return `the socket the page kept has no onmessage handler (it is ${typeof s.onmessage}, readyState ${s.readyState}, ${s.url})`;
   if (w.__s2217) return 'shaped already';
-  const real = s.onmessage, q = [], L = w.__s2217 = { on: true, sock: s, frames: 0, held: 0, holes: 0, worst: 0, waiting: () => q.length };
+  const real = s.onmessage, q = [], L = w.__s2217 = { on: true, same: () => sock() === s && s.readyState === 1, frames: 0, held: 0, holes: 0, worst: 0, waiting: () => q.length };
   const t0 = clock();
   let last = 0, timer = 0, lastHole = -1;
   const drain = () => {
@@ -83,7 +91,7 @@ export function judge(good, bad, line) {
   const slowest = Math.min(...good.legs, ...bad.legs);
   if (bad.legs.length < BAD_LEGS || good.legs.length < GOOD_LEGS) return ['skip', `too few legs: ${said}`];
   if (slowest < FAST_U) return ['skip', `A ran only ${slowest} u in ${RUN_MS / 1000} s, under ${FAST_U}: ${said}`];
-  if (!line.same) return ['skip', `B's socket was replaced, so its line was good again: ${said}`];
+  if (!line.same) return ['skip', `B's socket was replaced or closed, so its line was good again: ${said}`];
   if (line.holes < BAD_LEGS || line.held < line.holes) return ['skip', `the line had only ${line.holes} holes, ${line.held} messages held: ${said}`];
   if (good.snaps > 1) return ['skip', `teleported on the good line too, so it is not the line: ${said}`];
   return [bad.snaps <= MAX ? 'ok' : 'bad', said];
@@ -94,7 +102,7 @@ export default async function run(ctx) {
   const v = verdicts(ctx, { 1915: 'over a bad line the copy of a fast friend runs on and is not teleported' });
   await v.play(async () => {
     const [a, b] = await v.need('two clients on the ground', async () => {
-      const both = await Promise.all([ctx.launchClient('fast-a', '', BOOT), ctx.launchClient('line-b', '', BOOT)]);
+      const both = await Promise.all([ctx.launchClient('fast-a', '', BOOT), ctx.launchClient('line-b', '', { ...BOOT, newDocScript: CATCH })]);
       for (const c of both) {
         await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 300_000, `${c.name}: settled`);
         await c.dismissTour(10_000).catch((e) => ctx.log(`${c.name}: ${e.message}`));
@@ -153,7 +161,7 @@ export default async function run(ctx) {
     let bad, line;
     try {
       bad = await v.need('the bad line', () => stretch('bad line', BAD_LEGS));
-      line = JSON.parse(await b.eval('(function(){var L=window.__s2217;return JSON.stringify({holes:L.holes,held:L.held,frames:L.frames,worst:Math.round(L.worst),same:L.sock===window.__omwSock});})()'));
+      line = JSON.parse(await b.eval('(function(){var L=window.__s2217;return JSON.stringify({holes:L.holes,held:L.held,frames:L.frames,worst:Math.round(L.worst),same:L.same()});})()'));
     } finally { await b.eval('window.__s2217 && (window.__s2217.on = false); 1').catch(() => {}); }
     ctx.log(`B's line: ${line.frames} messages ${LAG_MS} ms late, ${line.held} of them held in ${line.holes} holes, ${line.worst} ms at most`);
     const [how, why] = judge(good, bad, line);

@@ -6,15 +6,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { WebSocketServer } from 'ws';
 import { ROOT, journeyRow, journeyText, scenarioFile, skipWithout } from './sideplan';
 
 const FILE = scenarioFile('s2217'), skip = skipWithout(FILE);
 type Stretch = { snaps: number; legs: number[] };
 type Line = { holes: number; held: number; same: boolean };
-type L = { on: boolean; frames: number; held: number; holes: number; worst: number; waiting(): number };
+type L = { on: boolean; frames: number; held: number; holes: number; worst: number; waiting(): number; same(): boolean };
 type Mod = {
   LAG_MS: number; HOLE_MS: number; EVERY_MS: number; GOOD_LEGS: number; BAD_LEGS: number; MAX: number; FAST_U: number;
+  CATCH: string;
   shapeLine(w: unknown, lag: number, hole: number, every: number): string;
   behind(l: string[]): { lines: number; p50: number; p95: number; back: number; units: number; walk: number };
   judge(good: Stretch, bad: Stretch, line: Line): [string, string];
@@ -25,10 +28,11 @@ test('s2217: the line is late, holds everything in a hole, keeps the order, and 
   const m = await load();
   let now = 1000;
   const timers: { at: number; f: () => void }[] = [], got: [number, number][] = [];
-  const sock = { onmessage: (e: { n: number }) => { got.push([e.n, now]); } };
+  const sock = { readyState: 1, onmessage: (e: { n: number }) => { got.push([e.n, now]); } };
   const w = { performance: { now: () => now }, setTimeout: (f: () => void, ms: number) => timers.push({ at: now + ms, f }), __omwSock: sock as unknown, __s2217: undefined as unknown as L };
   const tick = () => { for (const t of timers.splice(0)) if (t.at <= now) t.f(); else timers.push(t); };
-  assert.equal(m.shapeLine({ ...w, __omwSock: null }, 1, 1, 1), 'the game has no socket with a handler');
+  assert.match(m.shapeLine({ ...w, __omwSock: null }, 1, 1, 1), /^the page kept no socket /);
+  assert.match(m.shapeLine({ ...w, __omwSock: { onmessage: null, readyState: 1, url: 'ws://x' } }, 1, 1, 1), /^the socket the page kept has no onmessage handler /);
   assert.equal(m.shapeLine(w, m.LAG_MS, m.HOLE_MS, m.EVERY_MS), 'ok');
   assert.equal(m.shapeLine(w, m.LAG_MS, m.HOLE_MS, m.EVERY_MS), 'shaped already');
   const sent: number[] = [];
@@ -47,6 +51,46 @@ test('s2217: the line is late, holds everything in a hole, keeps the order, and 
   // The first hole: nothing comes until it is over, and then all of it at once.
   const first = got.slice(0, m.HOLE_MS / 50).map((g) => g[1]);
   assert.ok(first[0]! >= 1000 + m.HOLE_MS + m.LAG_MS && first.at(-1)! - first[0]! <= 10, first.join(' '));
+});
+
+// 60271e3a, 23 December: a stand-in socket stood in window.__omwSock above, but that page did not keep one there. So here a real
+// socket goes through the page's own wrapper, as it is now and as it was then, and gets its handler as emscripten gives it.
+const PAGE = join(ROOT, 'play', 'index.html');
+for (const keeps of [true, false]) test(`s2217: it finds the game's socket in a page that ${keeps ? 'keeps' : 'does not keep'} one`, { skip: skip || (!existsSync(PAGE) && 'no play/index.html') }, async () => {
+  const m = await load(), page = readFileSync(PAGE, 'utf8');
+  const from = page.indexOf('var NativeWS = window.WebSocket;'), to = page.indexOf('var div = [], snaps = 0', from);
+  assert.ok(from > 0 && to > from, 'the wrapper in the page');
+  let wrapper = page.slice(from, to);
+  if (!keeps) { const now = wrapper; wrapper = now.replace('window.__omwSock = ws', '{}'); assert.notEqual(wrapper, now); }
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((r) => server.once('listening', r));
+  const w = { WebSocket: globalThis.WebSocket, performance, setTimeout } as unknown as { WebSocket: typeof WebSocket; __omwSock?: WebSocket; __s2217Sock?: WebSocket; __s2217: L };
+  let ws: WebSocket | undefined;
+  try {
+    new Function('window', m.CATCH)(w);
+    new Function('window', 'wsRx', 'lastSeq', wrapper)(w, {}, 0);
+    assert.match(m.shapeLine(w, 1, 1, 1), /^the page kept no socket /, 'none opened yet');
+    const joined = new Promise<{ send(s: string): void }>((r) => server.once('connection', r));
+    ws = new w.WebSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+    const there = await joined;
+    await new Promise((r) => { if (ws!.readyState === 1) r(0); else ws!.onopen = r; });
+    assert.equal(w.__omwSock === ws, keeps);
+    assert.match(m.shapeLine(w, 1, 1, 1), /has no onmessage handler /, 'opened, and nobody listens yet');
+    const got: [string, number][] = [];
+    let all: (x?: unknown) => void;
+    const done = new Promise((r) => { all = r; });
+    ws.onmessage = (e) => { got.push([String(e.data), performance.now()]); if (got.length === 3) all(); };
+    assert.equal(m.shapeLine(w, 60, 0, 10_000), 'ok');
+    const t0 = performance.now();
+    for (const s of ['a', 'b', 'c']) there.send(s);
+    await done;
+    assert.equal(got.map((g) => g[0]).join(''), 'abc');
+    assert.ok(got[0]![1] - t0 >= 59, `late by ${got[0]![1] - t0} ms`);
+    assert.equal(w.__s2217.same(), true);
+    const next = new w.WebSocket(ws.url);
+    assert.equal(w.__s2217.same(), false, 'a new socket is told');
+    next.close();
+  } finally { ws?.close(); for (const c of server.clients) c.terminate(); server.close(); }
 });
 
 test('s2217: judged only when A was fast and the line was the difference', { skip }, async () => {
