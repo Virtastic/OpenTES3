@@ -1649,8 +1649,10 @@ local function restoreTick()
     -- in the record's cell and within a short outage's reach: no snap back, no second fall.
     local keepLive, keepWhy = false, nil
     if record.position then
-        keepLive, keepWhy = require('scripts.mp.restoregate').keepLivePosition(record.liveEngine == true and prog.sameChar == true,
-            shared.cellKeyOf(player.cell), player.position, record.position)
+        -- Finding 1441: dead here and alive there: the server raised us, at the spot it names.
+        local raised = record.deathWait == nil and types.Actor.isDead(player)
+        keepLive, keepWhy = require('scripts.mp.restoregate').keepLivePosition(record.liveEngine == true and prog.sameChar == true and not raised,
+            shared.cellKeyOf(player.cell), player.position, record.position, net.heardBefore)
         if keepLive then print('[mp] restore: warm resume keeps the live position (' .. tostring(keepWhy) .. ')') end
     end
     if record.position and not keepLive then
@@ -1790,6 +1792,10 @@ local function puppetTick()
     local player = playerScript()
     if player then
         local key = shared.cellKeyOf(player.cell)
+        if now >= (kit.traceAt or 0) and not mp.isSystem() then -- finding 1441
+            kit.traceAt = now + 0.25
+            require('scripts.mp.restoregate').trace(now, key, player.position)
+        end
         if key ~= ownCellKeyCache then
             ownCellKeyCache = key
             plateState.dirty = true -- OT3-1066: who may have a plate is judged from our cell

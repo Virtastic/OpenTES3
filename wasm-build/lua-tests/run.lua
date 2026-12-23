@@ -34609,6 +34609,21 @@ do
   check('finding 313: warm but farther than a short outage can carry anyone: teleported',
     gate.keepLivePosition(true, '-3,-2', { x = 100 + gate.WARM_KEEP_RADIUS + 1, y = 200, z = 900 }, stored) == false)
   check('finding 313: no stored position: nothing to snap to', gate.keepLivePosition(true, '-3,-2', { x = 0, y = 0, z = 0 }, nil) == true)
+  -- Finding 1441: over the edge of a cell, through a door, by strider, all on the dead line.
+  local edge = { cellKey = '-3,-2', x = -16500, y = -9000, z = 900 }
+  check('finding 1441: ran over the edge of a cell of the open country: kept', gate.keepLivePosition(true, '-2,-2', { x = -15000, y = -9000, z = 800 }, edge, 100) == true)
+  check('finding 1441: ...a cold login is not', gate.keepLivePosition(false, '-2,-2', { x = -15000, y = -9000, z = 800 }, edge, 100) == false)
+  local shop, inside = 'Balmora, Ra\'Virr: Trader', { x = 200, y = 0, z = 10 }
+  gate.trace(90, '-3,-2', { x = -16400, y = -9000, z = 900 })
+  gate.trace(104, '-3,-2', { x = -16300, y = -9100, z = 900 })
+  gate.trace(105, shop, inside)
+  check('finding 1441: through a door after the last word: kept', gate.keepLivePosition(true, shop, inside, edge, 100) == true)
+  check('finding 1441: a trip across the map after the last word: kept', gate.keepLivePosition(true, '6,-6', { x = 50000, y = -48000, z = 300 }, edge, 100) == true)
+  check('finding 1441: left it well before the last word, so the server put us there: teleported', gate.keepLivePosition(true, shop, inside, edge, 110) == false)
+  check('finding 1441: a cell this page was never in (a respawn, a summon): teleported',
+    gate.keepLivePosition(true, shop, inside, { cellKey = 'Balmora, Temple', x = 0, y = 0, z = 0 }, 100) == false)
+  check('finding 1441: put down far from where we left that cell: teleported',
+    gate.keepLivePosition(true, shop, inside, { cellKey = '-3,-2', x = -24000, y = -16000, z = 900 }, 100) == false)
   local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('finding 313: global.lua asks keepLivePosition before the restore teleport and hold',
     (g:find("require('scripts.mp.restoregate').keepLivePosition(", 1, true) or math.huge) < (g:find("mp.set('restoreHold', '1')", 1, true) or 0))

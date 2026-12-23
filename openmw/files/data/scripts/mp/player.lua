@@ -878,9 +878,10 @@ local function movementTick()
         return
     end
     if key and not atOrigin and (key ~= lastCellKey or jumped) then
+        local first = lastCellKey == nil -- finding 1441: the peer's body of us may still stand where the line died
         lastCellKey = key
         teleportSeq = inputSeq -- every state sample up to here describes the old place
-        if jumped then
+        if jumped or first then
             teleportTo = { x = pos.x, y = pos.y, z = pos.z, until_ = now + TELEPORT_GRACE_S }
             latestSelf = nil -- the sample already in hand describes the old place: reconciling to it undoes the teleport
         end

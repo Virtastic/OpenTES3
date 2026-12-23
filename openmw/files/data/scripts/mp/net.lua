@@ -180,6 +180,7 @@ outbox.noticeFn = say -- OT3-278: an outbox that had to drop events says so
 
 local function setState(s)
     if net.state == s then return end
+    if net.state == 'Joined' then net.heardBefore = lastRecvAt end -- finding 1441
     if s ~= 'Joined' then outbox.onLost() end -- one-shots wait in the outbox, not in a dead socket
     net.state = s
     mp._setState(s)

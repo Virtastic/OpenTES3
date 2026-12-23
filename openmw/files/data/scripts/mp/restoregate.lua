@@ -101,13 +101,45 @@ function gate.isClosed() return state.closed end
 -- reach -> keep where we are. Cold (a page load) or another cell or farther -> teleport as before.
 gate.WARM_KEEP_RADIUS = 8192 -- a cell; a short outage at sprint/fall speeds stays well inside it
 
-function gate.keepLivePosition(warm, liveCellKey, livePos, stored)
+-- Finding 1441: ANOTHER CELL IS NOT ANOTHER PLACE. A dead line is noticed after 12 s of play. Whoever ran over the edge of
+-- a cell of the open country in that time, went through a door, or paid the strider, was put back where the server had
+-- last heard of them: the fare gone, the trip undone. The country is one map, so the reach is measured across it.
+-- Through a door or by a trip it is not; there the page knows that it left the record's cell itself, on the dead line
+-- (`trail`). A cell it did not leave so is where the server put us (a respawn, a summon): teleport as before.
+gate.TRAIL_S = 180
+gate.HEARD_SLACK_S = 3 -- what was still on its way when the last word came
+local trail = {} -- cell key -> { x, y, z, at }: where and when we were last in it
+function gate.trace(now, key, pos)
+    if type(key) ~= 'string' or not pos then return end
+    local t = trail[key]
+    if not t then
+        for k, v in pairs(trail) do if now - v.at > gate.TRAIL_S then trail[k] = nil end end
+        t = {}
+        trail[key] = t
+    end
+    t.x, t.y, t.z, t.at = pos.x, pos.y, pos.z, now
+end
+
+local function apart(a, b)
+    local dx, dy, dz = a.x - b.x, a.y - b.y, a.z - b.z
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+local function outdoors(key) return type(key) == 'string' and key:match('^%-?%d+,%-?%d+$') ~= nil end
+
+-- `heardAt`: when the session before this one last heard the server.
+function gate.keepLivePosition(warm, liveCellKey, livePos, stored, heardAt)
     if not stored then return true, 'nothing stored' end
     if not warm then return false, 'cold' end
-    if not livePos or liveCellKey ~= stored.cellKey then return false, 'other cell' end
-    local dx, dy, dz = livePos.x - stored.x, livePos.y - stored.y, livePos.z - stored.z
-    if math.sqrt(dx * dx + dy * dy + dz * dz) > gate.WARM_KEEP_RADIUS then return false, 'too far' end
-    return true, 'warm'
+    if not livePos then return false, 'other cell' end
+    if liveCellKey == stored.cellKey or (outdoors(liveCellKey) and outdoors(stored.cellKey)) then
+        if apart(livePos, stored) <= gate.WARM_KEEP_RADIUS then return true, 'warm' end
+        if liveCellKey == stored.cellKey then return false, 'too far' end
+    end
+    local left = trail[stored.cellKey]
+    if left and heardAt and left.at >= heardAt - gate.HEARD_SLACK_S and apart(left, stored) <= gate.WARM_KEEP_RADIUS then
+        return true, 'left it on the dead line'
+    end
+    return false, 'other cell'
 end
 
 -- OT3-1063 finding 540: THE BOOT TEMPLATE'S CLOTHES ARE NOT THE CHARACTER'S. Every page starts as
