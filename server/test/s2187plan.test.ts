@@ -12,6 +12,7 @@ const NAME = 's2187-the-dead-lie-the-door-stands.mjs', FILE = join(SCEN_DIR, NAM
 const opts = { skip: !existsSync(FILE) };
 type At = { x: number; y: number; z: number };
 interface Plan { judgeBody: (k: object) => string | null; judgeDoor: (k: object) => string | null; judgeAim: (k: object) => string | null;
+  judgeFriend: (k: object) => string | null; judgeThrow: (k: object) => string | null; STAR: string;
   VICTIM: string; DOOR: string; HOUSE: string; AWAY: string; IN_HOUSE: string; IN_AWAY: string; timeoutMs: number;
   AT_DOOR: At; PASSAGE: At; BODY_A: At; BODY_B: At; ELSEWHERE: At }
 const plan = async () => await import(FILE) as Plan;
@@ -37,6 +38,18 @@ test('s2187: passes on a good run, fails on each fault, judges nothing it did no
   assert.throws(() => p.judgeAim({ lines: [], pitch: -45, copy }), /45 degrees up and the copy holds the bow level/, 'OT3-2705');
   assert.throws(() => p.judgeAim({ lines: ['[mp] copy aims bowandarrow 2.1e-05'], pitch: 45 }), /leans by 0/);
   assert.throws(() => p.judgeAim({ lines: ['[mp] copy aims bowandarrow 45'], pitch: -45 }), /leans by 45/, 'the wrong way');
+  const his = '[mp] death falls "Generated:0x1f"', lay = '[mp] death lies "Generated:0x22"';
+  assert.equal(p.judgeFriend({ before: [his], lines: [lies, lay], dead: true }), null);
+  assert.throws(() => p.judgeFriend({ before: [his], lines: [his], dead: true }), /A fell once more/, 'OT3-2718');
+  assert.match(p.judgeFriend({ before: [falls], lines: [lay], dead: true })!, /did not say that A fell/, "Hickim's death is not A's");
+  assert.match(p.judgeFriend({ before: [his], lines: [lies], dead: true })!, /said nothing/);
+  assert.match(p.judgeFriend({ before: [his], lines: [], dead: false })!, /never had A dead/);
+  const star = { stance: 1, eq: [p.STAR] }, empty = '[mp] copy hand empty', filled = '[mp] copy hand filled';
+  assert.equal(p.judgeThrow({ lines: [empty, filled], copy: star, thrown: true }), null);
+  assert.throws(() => p.judgeThrow({ lines: [], copy: star, thrown: true }), /still in the hand/, 'OT3-2733');
+  assert.throws(() => p.judgeThrow({ lines: [empty], copy: star, thrown: true }), /never came into the hand/);
+  assert.match(p.judgeThrow({ lines: [], copy: star, thrown: false })!, /threw nothing/);
+  assert.match(p.judgeThrow({ lines: [], copy: null, thrown: true })!, /no star in its hand/);
   assert.ok(p.timeoutMs <= 20 * 60_000);
   assert.deepEqual(readdirSync(SCEN_DIR).filter((f) => f.startsWith('s2187-')), [NAME]);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2187 | ${NAME} |`), 'a row in JOURNEY.md');
@@ -52,6 +65,9 @@ test('s2187 reads the lines the engine writes, and no release says them', { skip
     const hook = s.lastIndexOf('#ifdef OMW_TEST_HOOKS', at);
     assert.ok(hook > 0 && !s.slice(hook, at).includes('#endif'), `outside the test hooks: ${said}`);
   }
+  const s = readFileSync(CHAR, 'utf8'), hands = [...s.matchAll(/"\[mp\] copy hand (empty|filled)"/g)];
+  assert.deepEqual(hands.map((m) => m[1]), ['empty', 'filled', 'filled']);
+  for (const m of hands) assert.ok(!s.slice(s.lastIndexOf('#ifdef OMW_TEST_HOOKS', m.index), m.index).includes('#endif'), `outside the test hooks: ${m[0]}`);
 });
 
 test('s2187 on the retail master', { skip: opts.skip || !MW }, async () => {
@@ -66,6 +82,9 @@ test('s2187 on the retail master', { skip: opts.skip || !MW }, async () => {
   // Who arrives stands far from every door of that name: none may swing for being in reach.
   for (const q of doors) assert.ok(flat(q, p.BODY_B) > 350, 'too near a door');
   assert.ok(Math.hypot(p.PASSAGE.x - p.AT_DOOR.x, p.PASSAGE.y - p.AT_DOOR.y) > 150, 'A and B stand apart');
+  const { readRecords, sub, zstr } = await import(join(ROOT, 'server', 'tools', 'esm-reader.mjs'));
+  const star = [...readRecords(join(MW!, 'Morrowind.esm'))].find((r) => r.type === 'WEAP' && zstr(sub(r, 'NAME')).toLowerCase() === p.STAR);
+  assert.equal(star && sub(star, 'WPDT')!.readInt16LE(8), 11, 'a thrown weapon');
   // Nobody asks about him: no script and no line of the game names him.
   for (const [id, text] of f.scripts) assert.ok(!text.toLowerCase().includes(p.VICTIM), id);
   for (const i of f.infos) assert.ok(i.actor.toLowerCase() !== p.VICTIM && !i.result.toLowerCase().includes(p.VICTIM), i.id);

@@ -1176,12 +1176,19 @@ namespace MWMechanics
                     // OT3-2733: what flies is no longer in the hand (WeaponAnimation::releaseArrow does it for the thrower).
                     mAnimation->showWeapons(false);
                     mCopyThrew = true;
+#ifdef OMW_TEST_HOOKS
+                    Log(Debug::Info) << "[mp] copy hand empty"; // s2187
+#endif
                 }
             }
         }
         else if (action == "shoot follow attach")
         {
             mAnimation->attachArrow();
+#ifdef OMW_TEST_HOOKS
+            if (mCopyThrew)
+                Log(Debug::Info) << "[mp] copy hand filled";
+#endif
             mCopyThrew = false;
         }
         // Make sure this key is actually for the RangeType we are casting. The flame atronach has
@@ -1950,6 +1957,9 @@ namespace MWMechanics
             mCopyThrew = false;
             if (mUpperBodyState == UpperBodyState::WeaponEquipped && mWeaponType == ESM::Weapon::MarksmanThrown)
                 mAnimation->showWeapons(true);
+#ifdef OMW_TEST_HOOKS
+            Log(Debug::Info) << "[mp] copy hand filled";
+#endif
         }
 
         return forcestateupdate;
