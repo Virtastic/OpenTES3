@@ -6,7 +6,7 @@
   me at nine?" could not be answered at the desk. The incident card named the same wrong route.
 - **Beside it:** a search through all that is kept (47 MB there) was one piece of work in the world's own process, so it would have stopped everybody.
 - **Who:** the operator, and whoever asks for help. **Severity:** high.
-- **Fix (OT3-3194, server and page):** both pages ask the world, with the front door as a choice. Owners only: the world's lines carry addresses; moderators
+- **Fix (OT3-3194, server and page):** both pages ask the world, with the front door as a choice. The page does so for owners only (the route itself lets a moderator in, see 2130): the world's lines carry addresses; moderators
   see what they saw. Typing narrows the last 500 lines, Enter searches everything. The search takes a few milliseconds at a time, newest file first, and
   ends after 10 seconds or at its number of lines.
 - **Proof:** `server/test/logsearch2112.test.ts`: 200,000 lines in six files, the oldest are found, the limit keeps the newest, and the rest of the process

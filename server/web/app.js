@@ -4614,7 +4614,9 @@ const fromApi = (path) => (logFrom === 'world' && can('owner') ? worldApi : api)
 async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity from this server.') {
   setTitle(title, lead);
   let search = ''; // Enter: everything that is kept, not the last 500 lines
-  const draw = async (ev) => {
+  let busy = 0; // finding 2130: the timer waits for the answer before it asks again
+  const draw = async (ev) => { busy++; try { await drawNow(ev); } finally { busy--; } };
+  const drawNow = async (ev) => {
     if (ev?.type === 'input') search = '';
     const { entries } = await fromApi(`/logs?limit=500&filter=${encodeURIComponent(filter)}${search ? `&text=${encodeURIComponent(search)}` : ''}`);
     // #381b: a text box narrows the 500 lines in the browser; matched against the whole
@@ -4651,7 +4653,7 @@ async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity fro
   // A live tail without a websocket: poll while the box is ticked and the page is open.
   let timer = null;
   $('#logAuto').onchange = (e) => {
-    if (e.target.checked) timer = setInterval(() => { if ($('#logBox')) draw(); else clearInterval(timer); }, 3000);
+    if (e.target.checked) timer = setInterval(() => { if (!$('#logBox')) clearInterval(timer); else if (!busy) void draw().catch(() => {}); }, 3000);
     else clearInterval(timer);
   };
   await draw();
