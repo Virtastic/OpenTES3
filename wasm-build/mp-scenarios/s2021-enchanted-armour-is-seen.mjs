@@ -47,6 +47,7 @@ export default async function run(ctx) {
   await a.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(localSteel)}) >= 0`, STEP, 'A wears the enchanted cuirass');
   await a.cmd('cam:3p');
   await ctx.sleep(3_000);
+  for (const c of [a, b]) await c.dismissTour(3_000).catch(() => {});
   await a.screenshot(join(OUT, 's2021-a-before.png'));
 
   // --- 2. on B's screen.

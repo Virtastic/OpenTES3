@@ -116,6 +116,10 @@ export default async function run(ctx) {
   if (!ctx.startSimPeer(SEYDA)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const v = verdicts(ctx, CLAIMS);
   mkdirSync(OUT, { recursive: true });
+  const lookAtHim = async (c) => {
+    const at = JSON.parse(await c.eval(`JSON.stringify(${row(VICTIM)})`) || 'null');
+    if (Number.isFinite(at?.x)) await c.cmd(`face:${Math.round(at.x)},${Math.round(at.y)},${Math.round(at.z)}`);
+  };
   const picture = (c, name) => c.screenshot(join(OUT, `${name}.png`)).catch((e) => ctx.log(`  no picture ${name}: ${e.message}`));
   await v.play(async () => {
     const enter = (name) => v.need(`${name} is in the house`, async () => {
@@ -195,6 +199,9 @@ export default async function run(ctx) {
         assert.ok(await a.eval(deadHere), `${VICTIM} did not die of four blows`);
         await b.waitFor(deadHere, 30_000, `${VICTIM} is dead for B too: B was credited`);
         await ctx.sleep(5_000);
+        await lookAtHim(a); // it still looked at the ceiling
+        await a.dismissTour(3_000).catch(() => {});
+        await ctx.sleep(1_000);
         await picture(a, 'live');
         ctx.log(`  live: A's engine: ${a.logMatches(DEATH).join(' | ') || 'nothing'}; B's: ${b.logMatches(DEATH).join(' | ') || 'nothing'}; A's health ${await a.eval('String(window.omw.state.selfStats||"")')}`);
       });
@@ -223,6 +230,8 @@ export default async function run(ctx) {
         const nBody = b.logMatches(DEATH).length, nDoor = b.logMatches(STOOD).length;
         await v.need(`B arrives (${how})`, arrive);
         const dead = await b.waitFor(deadHere, 30_000, `${VICTIM} is dead for B`).then(() => true, () => false);
+        await lookAtHim(b);
+        await b.dismissTour(3_000).catch(() => {}); // it covered both pictures of the first run
         await picture(b, how);
         await ctx.sleep(LOOKS_MS);
         const body = b.logMatches(DEATH).slice(nBody), door = b.logMatches(STOOD).slice(nDoor);

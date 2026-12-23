@@ -65,6 +65,7 @@ export default async function run(ctx) {
     const s = SCREENS[name];
     await c.cdp('Emulation.setDeviceMetricsOverride', { width: s.width, height: s.height, deviceScaleFactor: s.dpr, mobile: false, screenWidth: s.width, screenHeight: s.height });
     await reloadPage(c);
+    await c.dismissTour().catch(() => {});
     const page = await c.eval('[innerWidth, innerHeight, devicePixelRatio].join(" x ")');
     const canvas = await c.eval('(function(){var k=document.getElementById("canvas"),r=k.getBoundingClientRect();return k.width+"x"+k.height+" shown at "+Math.round(r.width)+"x"+Math.round(r.height);})()');
     ctx.log(`${name}: page ${page}, canvas ${canvas}, scale of the interface ${await c.eval('String(window.__guiScale)')}`);

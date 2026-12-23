@@ -154,6 +154,7 @@ export default async function run(ctx) {
       });
 
       mkdirSync(OUT, { recursive: true });
+      await a.dismissTour(3_000).catch(() => {}); // the panel of the first login covers the people
       for (const i of [1, 2, 3]) { await a.screenshot(join(OUT, `on-${i}.png`)).catch((e) => ctx.log(`  no picture ${i}: ${e.message}`)); await ctx.sleep(2_000); }
 
       // --- a talk.

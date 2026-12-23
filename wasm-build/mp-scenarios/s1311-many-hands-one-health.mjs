@@ -184,7 +184,7 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer(SEYDA)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   mkdirSync(SHOTS, { recursive: true });
-  const shot = async (c, name) => { const p = join(SHOTS, name); try { await c.screenshot(p); ctx.log(`screenshot ${p}`); } catch (e) { ctx.log(`screenshot ${name} failed: ${e.message}`); } };
+  const shot = async (c, name) => { const p = join(SHOTS, name); try { await c.dismissTour(3_000).catch(() => {}); await c.screenshot(p); ctx.log(`screenshot ${p}`); } catch (e) { ctx.log(`screenshot ${name} failed: ${e.message}`); } };
   const [a, b] = await seydaPair(ctx, ['mh-a', 'mh-b']);
   const pair = [a, b];
   for (const c of pair) { await raisePool(c); await focus(c); await armBlade(c); }
