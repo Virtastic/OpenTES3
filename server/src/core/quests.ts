@@ -196,8 +196,8 @@ export const MAX_SCRIPT_VAR_SCRIPTS = 64;
 export const MAX_SCRIPT_VARS = 64;
 const SCRIPT_VAR = /^[A-Za-z0-9_]{1,32}$/;
 // OT3-1982 (finding 594): carried items whose script locals are kept, per character. Retail has 136
-// scripts on carriable records; a pack holds a handful of them at once.
-export const MAX_ITEM_VAR_ITEMS = 64;
+// scripts on carriable records; a pack holds a handful of them at once. Finding 1958: a long game's pack may hold them all.
+export const MAX_ITEM_VAR_ITEMS = 256;
 
 /** The record ids in this character's pack, lowercased. */
 function carriedIds(doc: PlayerDoc): Set<string> {
@@ -4086,7 +4086,8 @@ export class Quests {
   }
 }
 
-const MAX_DISPOSITIONS = 500;
+// Finding 1958: 500, and the 501st made the character forget whom they had won over first. 3,441 people are placed in the content files.
+const MAX_DISPOSITIONS = 4096;
 export const MAX_CHAR_MEMBER_VARS = 4000; // OT3-113: NPC locals one character may keep
 const recentKey = (refKey: string, playerId: number): string => `${refKey}#${playerId}`;
 

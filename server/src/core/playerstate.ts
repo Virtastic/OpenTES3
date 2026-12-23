@@ -1508,7 +1508,7 @@ function handleMark(ctx: StateCtx, player: Player, body: LTable): boolean {
 
 // Backlog 230: the NPCs this character has spoken to (TalkedToPc), as content refs; the
 // welcome record hands them back (connection.ts) and the client re-flags each NPC it meets.
-const MAX_TALKED_TO = 2048;
+const MAX_TALKED_TO = 4096; // finding 1958: 3,441 people are placed
 function handleTalkedTo(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = body.get('list');
   if (!(list instanceof Map) || list.size === 0 || list.size > 64) return false;
