@@ -1182,10 +1182,24 @@ function omwBootResourceMarks(entries){
      if (/\[mp\] (loot|drop):/.test(text)) return true; // every corpse take and every 'you dropped it' (lost loot, 2026-10-15)
      return /^\[locker\]|\berror\b|\bwarn|\bfailed\b|\bABORT\b|Lua error|can not parse/i.test(text);
    }
-   function flush(){
-     if (sending || !queue.length) return;
+   // Finding 1516: the lines queued last are the ones that say why the page goes away. Leaving (pagehide) sends them
+   // also while an earlier batch is on its way, the newest first to have room; the browser refuses more than 64 KiB
+   // of keepalive bodies at a time and the server a larger post, so a batch is under half of that.
+   var MAX_LINE = 2000, MAX_BATCH = 28000; // MAX_CLIENT_LOG_LINE (server/src/net/http.ts); characters
+   function take(newest){
+     var n = 0, size = 0;
+     while (n < queue.length && n < 200) {
+       size += JSON.stringify(queue[newest ? queue.length - 1 - n : n]).length + 1;
+       if (n && size > MAX_BATCH) break;
+       n++;
+     }
+     return newest ? queue.splice(queue.length - n, n) : queue.splice(0, n);
+   }
+   function flush(leaving){
+     leaving = leaving === true;
+     if ((sending && !leaving) || !queue.length) return;
      sending = true;
-     var batch = queue.splice(0, 200);
+     var lines = take(leaving), batch = lines.slice();
      if (dropped) { batch.unshift('[clientlog] ' + dropped + ' line(s) dropped (queue full)'); dropped = 0; }
      // keepalive so a batch queued during unload still goes; failures are swallowed on purpose
      // -- a logging path must never be able to break the game it is reporting on.
@@ -1193,16 +1207,19 @@ function omwBootResourceMarks(entries){
        method: 'POST', keepalive: true,
        headers: { 'content-type': 'application/json' },
        body: JSON.stringify({ session: session, lines: batch })
-     }).catch(function(){}).then(function(){ sending = false; });
+     }).catch(function(){ // never reached the server (offline, just awake): again with the next batch
+       queue = lines.concat(queue);
+       if (queue.length > MAX_QUEUE) dropped += queue.splice(0, queue.length - MAX_QUEUE).length;
+     }).then(function(){ sending = false; });
    }
    setInterval(flush, 5000);
    // Last chance to ship whatever is pending when the tab goes away, which is exactly when a
    // crash report is most likely to be sitting in the queue.
-   window.addEventListener('pagehide', flush);
+   window.addEventListener('pagehide', function(){ flush(true); });
    return function(text, cls){
      if (!want(text, cls)) return;
      if (queue.length >= MAX_QUEUE) { dropped++; return; }
-     queue.push(text);
+     queue.push(String(text).slice(0, MAX_LINE));
    };
  })();
  // WHICH REQUEST FAILED. A network-level fetch failure reaches the log as a bare "unhandled
