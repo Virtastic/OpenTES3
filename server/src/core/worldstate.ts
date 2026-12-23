@@ -1501,6 +1501,8 @@ export class WorldState {
   orderScriptJournal?: (script: string) => boolean;
   /** Finding 1444: the records a local script is attached to (script-classes.json attachedTo). */
   scriptCarriers?: (script: string) => string[];
+  /** Finding 1453 (server.ts, party phase): the friends who share this character's story right now. */
+  partySharers?: (charId: string) => string[];
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
   personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number, mercantile?: number) => void;
   /** Finding 564: the holder spoke of this NPC's disposition: it is told how the NPC feels about the
@@ -2589,6 +2591,14 @@ export class WorldState {
     },
     fightBegun: (p, o) => { if (!p.system && p.charId) this.onQuestFight?.begun(p, o); }, // finding 1378
     fightOver: (p, refKey) => { if (!p.system && p.charId) this.onQuestFight?.over(p, refKey); },
+    broughtIn: (p, cellKey, refKey) => { // finding 1453
+      const home = this.refHome(p, cellKey, refKey) ?? cellKey;
+      const shown = (x: Player): boolean => layer(this.viewerFacts?.(this.viewerOf(x, home) ?? x.charId, home)?.[refKey], 'enabled') !== undefined;
+      if (!shown(p)) return undefined;
+      const mates = new Set(this.partySharers?.(p.charId) ?? []);
+      return this.roster.inWorld().filter((x) => x.id !== p.id && x.system !== true && x.cellKey === p.cellKey && mates.has(x.charId) && shown(x));
+    },
+    onePerson: (script) => { const n = script === undefined ? 0 : this.scriptCarriers?.(script).length ?? 0; return n > 0 && n <= 8; },
   });
   /** Finding 703: the walks characters' scripts wait for (core/aiwaits.ts). */
   private readonly aiWaits = new AiWaits();

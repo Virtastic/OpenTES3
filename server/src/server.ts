@@ -2077,6 +2077,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   // Finding 188: a story script's calming of a shared actor is the reporter's view (worldstate.ts privateAiOrder).
   world.orderScriptStory = (script) => contentTable.scriptStoryGlobals.has(script.toLowerCase());
   world.orderScriptJournal = (script) => contentTable.scriptJournalRead.has(script.toLowerCase()); // finding 1444
+  world.partySharers = (charId) => partyPhase.sharers(charId); // finding 1453
   world.scriptCarriers = (script) => [...contentTable.scriptCarriers.get(script.toLowerCase()) ?? []];
   world.orderScriptCombat = (script) => contentTable.combatScripts.has(script.toLowerCase()); // finding 189
   world.orderStoryConflict = (p, cellKey, refKey, script, stages) => {

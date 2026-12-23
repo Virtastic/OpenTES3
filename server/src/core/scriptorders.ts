@@ -259,6 +259,11 @@ export interface ScriptOrderDeps {
   /** Finding 1378: `p`'s script set him on them, or called him off (core/calledout.ts). */
   fightBegun?(p: Player, o: OrderInput): void;
   fightOver?(p: Player, refKey: string): void;
+  /** Finding 1453: `p`'s own quest brought this actor in (an `enabled` fact) -> the party friends in that cell who see it
+   *  too; undefined = it stands there for everybody. */
+  broughtIn?(p: Player, cellKey: string, refKey: string): Player[] | undefined;
+  /** Finding 1453: is the script a person's own, not a clan's (43 vampires say it of themselves)? */
+  onePerson?(script: string | undefined): boolean;
   /** Finding 703: `p`'s script gave the actor (or its phase copy) an AI package (core/aiwaits.ts). */
   aiOrdered?(p: Player, ref: ObjRef, vphase: string | undefined, cellKey: string, home: boolean): void;
 }
@@ -612,9 +617,20 @@ export class ScriptOrders {
       const forked = this.deps.forkForCombat(player, ref, cellKey);
       if (forked === 'forked' || forked === 'already') vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
       else if (forked !== 'not_forkable') return drop('fork_refused', { fork: forked });
+      // Finding 1453: Almalexia in the Clockwork City. She stands there by the character's own quest, so there is no copy,
+      // and the one body of the sim peer serves everybody who gets that far. Raised for good, it struck the next player in
+      // her speech, their controls held. It is a fight with them, and with the friends they brought.
+      const mates = turnsHostile && forked === 'not_forkable' ? this.deps.broughtIn?.(player, cellKey, ref.key) : undefined;
+      if (mates) {
+        const fight: OrderInput = { kind: 'combat', cellKey, ref, args: { on: true, target: 'player' }, script: o.script };
+        for (const p of [player, ...mates]) { this.forward(holder, p, fight, undefined); this.deps.fightBegun?.(p, fight); }
+        return this.count(kind, 'forwarded');
+      }
     }
     this.forward(holder, player, { kind, cellKey, ref, args, script: o.script }, vphase);
     if (kind === 'combat' && args.on !== false && toPlayer) this.deps.fightBegun?.(player, o); // finding 1378
+    // Finding 1453: his copy goes away with them as after a StartCombat, and the script raises him once (the Talos traitors).
+    if (turnsHostile && vphase !== undefined && this.deps.onePerson?.(o.script) === true) this.deps.fightBegun?.(player, o);
     return this.count(kind, 'forwarded');
   }
 
