@@ -38477,6 +38477,9 @@ do
     local function beats(state) body = state; now = now + 5; tick(now); sent = {}; for _ = 1, 8 do now = now + 0.25; tick(now) end return #sent end
     r = beats({ paralysed = true })
     check('finding 1925: held down with bars that do not move: said every quarter of a second', r == 8, r .. ' in 2 s')
+    local gap, last = 0, now -- the simulator at 10 frames a second, as in a full world
+    body = { paralysed = true }; for _ = 1, 40 do now = now + 0.1; sent = {}; tick(now); if sent[1] then gap = math.max(gap, now - last); last = now end end
+    check('finding 1925: ...and at 10 frames a second well inside the half second', gap > 0 and gap < 0.35, string.format('%.2f s', gap))
     r = beats({})
     check('finding 1925: control: a standing body whose bars do not move is not', r == 0, r .. ' in 2 s')
     -- Finding 1373: a spell fully resisted here is known here only; its player is told, once, at once.
