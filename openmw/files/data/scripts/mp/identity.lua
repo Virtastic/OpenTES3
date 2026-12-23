@@ -303,7 +303,7 @@ local function snapEquipment()
     for slot, item in pairs(worn) do
         slots[slot] = item.recordId
     end
-    return { slots = slots, rolls = wornRolls(worn) }
+    return { slots = slots, rolls = wornRolls(worn), nth = shared.wornNth(types, self, worn) } -- nth: finding 1523
 end
 
 local function snapDynamic()
@@ -2132,7 +2132,7 @@ end
 
 -- Equipment can only be applied once the granted items exist in the inventory (the global
 -- script's createObject+moveInto lands a frame or more later) — retry briefly.
-local pendingRolls, rollsUntil = nil, nil -- finding 916: a login is not another wearing
+local pendingRolls, rollsUntil, pendingNth = nil, nil, nil -- finding 916: a login is not another wearing; 1523: nor another sword
 local ROLLS_HOLD_S = 5
 local function tryApplyEquipment(now)
     if rollsUntil and now > rollsUntil then
@@ -2148,6 +2148,11 @@ local function tryApplyEquipment(now)
     for _, id in pairs(pendingEquipment) do
         if not have[id] then ready = false end
     end
+    local slots = pendingEquipment
+    if ready and pendingNth then
+        local okN, named = pcall(shared.nthSlots, types, self, pendingEquipment, pendingNth)
+        if okN then ready, slots = named ~= nil, named or pendingEquipment end -- else the record's names, as before
+    end
     if ready or now > equipRetryUntil then
         if pendingRolls and mp.setWornRolls then
             local list = {}
@@ -2158,7 +2163,7 @@ local function tryApplyEquipment(now)
             rollsUntil = now + ROLLS_HOLD_S
         end
         pendingRolls = nil
-        local ok, err = pcall(Actor.setEquipment, self, pendingEquipment)
+        local ok, err = pcall(Actor.setEquipment, self, slots)
         if not ok then print('[mp] restore equipment failed: ' .. tostring(err)) end
         -- SAY IT, DO NOT JUST REMEMBER IT. Equipment is not gated on the baseline, so before
         -- the record landed the boot TEMPLATE's outfit (shoes, shirt, pants, no weapon) already
@@ -2278,6 +2283,7 @@ local function keepLiveExtras(record)
     local worn = snap and snap.slots
     if worn then
         record.wornRolls = snap.rolls -- finding 916
+        record.wornNth = snap.nth -- finding 1523
         for slot, id in pairs(worn) do if isBoundRecord(id) then worn[slot] = nil end end -- its spell makes it again
         record.equipment = worn
     end
@@ -2516,6 +2522,7 @@ local function applyPhase2(record)
             end
             pendingEquipment = slots
             pendingRolls = type(record.wornRolls) == 'table' and #record.wornRolls > 0 and record.wornRolls or nil -- finding 916
+            pendingNth = shared.nthMap(record.wornNth) -- finding 1523
             equipRetryUntil = core.getRealTime() + 5
         end
     end)

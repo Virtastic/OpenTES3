@@ -273,6 +273,7 @@ export const NEW_SINCE_LIVE_PLAYERS = {
     respawnDue: { [K(100, 1)]: { cell: SN, atH: 4_000_000 } }, owedSpawns: { rh_boss: { cellKey: SN, x: 1, y: 2, z: 3 } }, calms: { rh_guard: 0 },
     creditedItems: ['script:rh_stone|global:rh_stones'],
     wornRolls: [{ s: 12, e: 0, m: 20 }], // finding 916
+    wornNth: [{ s: 16, k: 2 }], // finding 1523: a rollback only forgets which of two
     openTakes: [{ c: SN, r: K(9410, 1), id: 'rh_pearl', n: 1, b: 0 }], // finding 915: only a killed server leaves one
     calledOut: { [K(100, 1)]: { cell: EMPTY_CELL, script: 'rh_fight', stages: { rh_qa: 0 } } }, // finding 1378: a rollback only leaves the opponent calm
     given: ['rh_mule'], // finding 1431

@@ -2059,7 +2059,7 @@ do
   -- too, or every avatar fights bare-handed (it did, until s138 tried to draw a bow).
   local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
   check('avatar.lua applies MP_Equip on the avatar body (setEquipment is Self-gated)',
-    av:find('MP_Equip = function', 1, true) ~= nil and av:find("shared.equipWhenReady(types, self, pendingEquip, equipRetryUntil, now, 'avatar')", 1, true) ~= nil)
+    av:find('MP_Equip = function', 1, true) ~= nil and av:find("shared.equipWhenReady(types, self, pending, equipRetryUntil, now, 'avatar', pendingNth, wornKeep)", 1, true) ~= nil)
   check('social.lua tells the player why time did not pass',
     s:find('MP_WorldTimeRefused = function', 1, true) ~= nil)
   -- ...and world.lua hands the adopted hours back, or the refused player lives ahead of
@@ -35903,6 +35903,25 @@ do
     check('finding 431: control: a button still held when the weapon comes up swings it', (frame(DRAWN + USE) or 0) ~= 0)
     body, stance = 'ready', 1
   end
+  -- Finding 1523: a push that throws, whatever the cause, is tried once and not in every frame; one that waits is tried again.
+  do
+    dead, knocked, body, stance = false, false, 'ready', 1; me.controls = {}
+    av = dofile('./openmw/files/data/scripts/mp/avatar.lua'); av.engineHandlers.onActive(); frame(0)
+    local sh = package.loaded['scripts.mp.shared']
+    local real, tries, last, answer = sh.equipWhenReady, 0, nil, 'throw'
+    sh.equipWhenReady = function(_, _, _, _, _, _, nth) tries = tries + 1; last = nth; if answer == 'throw' then error('boom 1523') end; return answer end
+    av.eventHandlers.MP_Equip({ slots = { ['16'] = 'iron saber' }, nth = { ['16'] = 2 } })
+    for _ = 1, 10 do frame(0) end
+    check('finding 1523: a push that throws is not tried again in every frame', tries == 1, tries)
+    check('finding 1523: ...the place is a number under a number', type(last) == 'table' and last[16] == 2)
+    tries, answer = 0, false
+    av.eventHandlers.MP_Equip({ slots = { [16] = 'iron saber' } })
+    for _ = 1, 5 do frame(0) end
+    answer = true
+    for _ = 1, 5 do frame(0) end
+    check('finding 1523: control: one that waits is tried until it is done', tries == 6 and last == nil, tries)
+    sh.equipWhenReady = real
+  end
   -- Finding 433: a lockpick or probe is no swing either (its use never winds up), and its click is not kept for
   -- the weapon taken in hand next (live 2026-12-20 14:37:56: a pick, then the sword swung at the friend there).
   for _, tool in ipairs({ 'pick_journeyman_01', 'probe_journeyman_01' }) do
@@ -38053,7 +38072,117 @@ do
   local pe = g:match('local function pushEquipmentToPuppet%(id%)(.-)\nend\n') or ''
   local tellAt, equipAt = pe:find('mp.setWornRolls, p.obj', 1, true), pe:find("sendEvent('MP_Equip'", 1, true)
   check('the sim peer\'s body is told the sizes before it puts the items on', tellAt ~= nil and equipAt ~= nil and tellAt < equipAt)
-  check('...and both ends pass them on', g:find('rolls = data.rolls })', 1, true) ~= nil and g:find("equipment = { slots = data.slots or {}, rolls = data.rolls }", 1, true) ~= nil)
+  check('...and both ends pass them on', g:find('{ slots = slots, rolls = data.rolls', 1, true) ~= nil and g:find("equipment = { slots = data.slots or {}, rolls = data.rolls", 1, true) ~= nil)
+end
+
+print('finding 1523: which of two swords of one kind is in the hand')
+fresh()
+env = stubs.install({})
+do
+  local T = package.loaded['openmw.types']
+  local A = T.Actor
+  local R = 16
+  local function sword(id, cond, n) return { id = id, recordId = 'iron saber', count = n or 1, itemData = { condition = cond } } end
+  -- THE OWNER: the spare taken in hand while the window is open; the record in the slot is the same.
+  local eq, pack = {}, {}
+  A.getEquipment = function(_, slot) if slot then return eq[slot] end return eq end
+  A.inventory = function() return { getAll = function() return pack end, countOf = function() return #pack end, findAll = function() return pack end } end
+  local fine, worn = sword('a', 800), sword('b', 200)
+  pack, eq = { fine, worn }, { [R] = fine }
+  identity = require('scripts.mp.identity')
+  local function sent()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'mpEquipmentOut' then out[#out + 1] = c.body end end
+    return out
+  end
+  local function nthOf(b) for _, x in ipairs(b and b.nth or {}) do if x.s == R then return x.k end end return nil end
+  identity.tick(1); identity.tick(2)
+  check('finding 1523: the owner says which of the two it is', #sent() == 1 and nthOf(sent()[1]) == 1, #sent() .. ' / ' .. tostring(nthOf(sent()[1])))
+  eq = { [R] = worn }
+  identity.tick(3)
+  check('finding 1523: the other one of the kind taken in hand is told', #sent() == 2 and nthOf(sent()[2]) == 2, #sent() .. ' / ' .. tostring(nthOf(sent()[2])))
+  worn.itemData.condition = 190
+  identity.tick(4)
+  check('finding 1523: control: wear alone is no message', #sent() == 2, #sent())
+  pack, eq = { fine }, { [R] = fine }
+  identity.tick(5)
+  check('finding 1523: control: one of a kind needs no number', #sent() == 3 and sent()[3].nth == nil, #sent())
+
+  -- The next login: the pack lands, its states a moment later, and the same one is in the hand.
+  local given
+  A.setEquipment = function(_, slots) given = slots end
+  pack = { sword('a', 800), sword('b', 800) }
+  pcall(identity.applyRecord, { equipment = { ['16'] = 'iron saber' }, wornNth = { { s = R, k = 2 } } })
+  local t0 = package.loaded['openmw.core'].getRealTime()
+  identity.equipRetryTick(t0 + 1)
+  check('finding 1523: the login waits for the states', given == nil)
+  pack[1].itemData.condition = 150
+  identity.equipRetryTick(t0 + 2)
+  check('finding 1523: ...and puts the same one in the hand', given ~= nil and given[R] == pack[1], tostring(given and given[R]))
+
+  -- THE BODY.
+  local now = 100
+  local sh = require('scripts.mp.shared')
+  local hand = {}
+  local function put(slots) hand = {}; for k, v in pairs(slots) do
+    if type(v) == 'string' then for _, it in ipairs(pack) do if it.recordId == v and (it.count or 1) > 0 then v = it; break end end end
+    hand[k] = v end end
+  A.setEquipment = function(_, slots) put(slots) end
+  A.getEquipment = function(_, slot) if slot then return hand[slot] end return hand end
+  local keep = {}
+  local function push(k) now = now + 1; return sh.equipWhenReady(T, {}, { [R] = 'iron saber' }, now + 3, now, 't', k and { [R] = k } or nil, keep) end
+  local broken, spare = sword('a', 0), sword('b', 300)
+  pack = { broken, spare }
+  push()
+  check('finding 1523: a broken one is not taken for the good one', hand[R] == spare, tostring(hand[R] and hand[R].id))
+  keep, pack = {}, { sword('a', 800), sword('b', 200) }
+  push(2)
+  check('finding 1523: the body takes the one the owner took', hand[R] == pack[2], tostring(hand[R] and hand[R].id))
+  push(1)
+  check('finding 1523: ...and changes when the owner does', hand[R] == pack[1], tostring(hand[R] and hand[R].id))
+  pack[1].itemData.condition = 150 -- the body's own blows; the owner has not heard yet
+  push(1)
+  check('finding 1523: wear in the fight does not swap it', hand[R] == pack[1], tostring(hand[R] and hand[R].id))
+  push(2)
+  check('finding 1523: ...nor when the owner hears of it', hand[R] == pack[1], tostring(hand[R] and hand[R].id))
+  pack[2].itemData.condition = 100 -- the spare's own state lands late
+  push(2)
+  check('finding 1523: a spare whose state comes later is told apart then', hand[R] == pack[2], tostring(hand[R] and hand[R].id))
+  hand, keep, pack = {}, {}, { sword('a', 800) }
+  check('finding 1523: it waits for the second one to arrive', push(2) == false and hand[R] == nil)
+  -- What the owner wears is not in this pack at all (sold or dropped since, a record the peer has not got yet).
+  local function late(slots, nth) hand, keep = {}, {}; return pcall(sh.equipWhenReady, T, {}, slots, 10, 11, 't', nth, keep) end
+  local okE, done = late({ [R] = 'gone saber' }, { [R] = 1 })
+  check('finding 1523: a named one that is not in the pack does not throw at the deadline', okE and done == true, tostring(done))
+  local helm = { id = 'h', recordId = 'iron helm', count = 1, itemData = { condition = 50 } }
+  pack = { helm }
+  okE, done = late({ [R] = 'gone saber', [0] = 'iron helm' }, { [R] = 2, [0] = 1, [9] = 1 })
+  check('finding 1523: ...and what is there is put on beside it (a place for an empty slot is passed over)', okE and done == true and hand[0] == helm, tostring(done))
+  pack = {}
+  check('finding 1523: an empty pack too', (late({ [R] = 'gone saber', [0] = 'iron helm' }, { [R] = 2, [0] = 1 })))
+  local bare, none = { id = 'n1', recordId = 'iron saber', count = 1 }, { id = 'n0', recordId = 'iron saber', count = 0, itemData = { condition = 900 } }
+  pack = { none, bare, sword('b', 200) }
+  okE, done = late({ [R] = 'iron saber' }, { [R] = 1 })
+  check('finding 1523: an item without states, and a stack of none', okE and hand[R] == bare, tostring(hand[R] and hand[R].id))
+  A.inventory = function() return { getAll = function() return pack end, countOf = function() return 3 end, findAll = function() return pack end } end
+  local okN, n1 = pcall(sh.wornNth, T, {}, { [R] = bare })
+  local okS, s1 = pcall(sh.nthSlots, T, {}, { [R] = 'iron saber' }, { [R] = 2, [9] = 1 })
+  check('finding 1523: the owner and the login take them too', okN and n1 and n1[1].k == 1 and okS and s1 and s1[R] == pack[3], tostring(n1) .. ' ' .. tostring(s1))
+  pack = {}
+  okS, s1 = pcall(sh.nthSlots, T, {}, { [R] = 'iron saber' }, { [R] = 1 })
+  check('finding 1523: the login with an empty pack waits', okS and s1 == nil, tostring(s1))
+  local m = sh.nthMap({ ['1'] = { s = '16', k = '2' }, ['2'] = 'x' })
+  check('finding 1523: keys that came as words are numbers again', m ~= nil and m[16] == 2)
+  -- Two rings of one kind, one on each hand.
+  local r1, r2 = { id = 'r1', recordId = 'ring', count = 1, itemData = {} }, { id = 'r2', recordId = 'ring', count = 1, itemData = {} }
+  pack, hand = { r1, r2 }, {}
+  sh.equipWhenReady(T, {}, { [11] = 'ring', [12] = 'ring' }, 10, 5, 't')
+  check('finding 1523: two rings of a kind are two rings', hand[11] ~= nil and hand[12] ~= nil and hand[11] ~= hand[12])
+  local g = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
+  local av = io.open('./openmw/files/data/scripts/mp/avatar.lua'):read('*a')
+  check('finding 1523: the number is passed on at both ends, and the body uses it', g:find('rolls = data.rolls, nth = data.nth })', 1, true) ~= nil
+    and g:find('rolls = data.rolls, nth = data.nth }\n', 1, true) ~= nil and g:find("sendEvent('MP_Equip', { slots = effective, nth = nth })", 1, true) ~= nil
+    and av:find("now, 'avatar', pendingNth, wornKeep)", 1, true) ~= nil and av:find('not shared.isBroken(types, item)', 1, true) ~= nil)
 end
 
 print('finding 1412 -- the sim peer asks for the record of every cell it loads, and its scripts wait for it')

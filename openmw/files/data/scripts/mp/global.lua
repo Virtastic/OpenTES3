@@ -676,7 +676,12 @@ local function pushEquipmentToPuppet(id)
         end
         pcall(mp.setWornRolls, p.obj, list)
     end
-    p.obj:sendEvent('MP_Equip', { slots = effective })
+    local nth -- finding 1523: which one of a kind the owner took
+    if mp.isSystem() then
+        nth = shared.nthMap(eq.nth)
+        for slot in pairs(nth or {}) do if not effective[slot] then nth[slot] = nil end end
+    end
+    p.obj:sendEvent('MP_Equip', { slots = effective, nth = nth })
 end
 
 local function pushStatsToPuppet(id)
@@ -3331,7 +3336,7 @@ local eventHandlers = {
     MP_PlayerEquipment = function(data)
         if not data.id or data.id == net.playerId then return end
         remoteIdentity[data.id] = remoteIdentity[data.id] or {}
-        remoteIdentity[data.id].equipment = { slots = data.slots or {}, rolls = data.rolls }
+        remoteIdentity[data.id].equipment = { slots = data.slots or {}, rolls = data.rolls, nth = data.nth }
         pushEquipmentToPuppet(data.id)
     end,
 
@@ -4579,7 +4584,7 @@ local eventHandlers = {
             if netId == recordId and worldmp.isDynamicId and worldmp.isDynamicId(recordId) then pending = true end
             slots[slot] = netId
         end
-        mp.sendEvent('PlayerEquipment', { slots = slots, rolls = data.rolls })
+        mp.sendEvent('PlayerEquipment', { slots = slots, rolls = data.rolls, nth = data.nth })
         if pending then toPlayer('MP_ForgetDeclared', { kind = 'PlayerEquipment' }) end
     end,
     -- Spellbook out, mapped — the sibling of mpEquipmentOut, and for the same reason: the

@@ -407,6 +407,7 @@ end
 -- Self-gated, so this is the only place it can land. Same retry as puppet.lua: the granted
 -- items land a frame or more after the event.
 local pendingEquip = nil
+local pendingNth, wornKeep = nil, {} -- finding 1523: which one of a kind
 local equipRetryUntil = 0
 -- THE QUIVER REFILLS ITSELF ON A PLAYER, NOT ON THIS BODY. This body spends its equipped stack,
 -- the slot empties, and the engine re-equips ammo for the player character only, so an archer
@@ -434,7 +435,8 @@ local function rebindAmmo(now)
             if not (cur and (cur.count or 0) > 0) then
                 local best = nil
                 for _, item in ipairs(types.Actor.inventory(self):getAll()) do
-                    if item.recordId == rid and (not best or (item.count or 1) > (best.count or 1)) then best = item end
+                    if item.recordId == rid and (not best or (item.count or 1) > (best.count or 1))
+                        and not shared.isBroken(types, item) then best = item end -- finding 1523: not the one that just broke
                 end
                 if best then
                     if not eq then eq = {}; for s, it in pairs(types.Actor.getEquipment(self)) do eq[s] = it end end
@@ -447,8 +449,11 @@ local function rebindAmmo(now)
 end
 local function equipTick(now)
     rebindAmmo(now)
-    if pendingEquip and shared.equipWhenReady(types, self, pendingEquip, equipRetryUntil, now, 'avatar') then
-        pendingEquip = nil
+    local pending = pendingEquip
+    if not pending then return end
+    pendingEquip = nil -- first: a push that throws is said once (guard.step) and not tried again in every frame
+    if not shared.equipWhenReady(types, self, pending, equipRetryUntil, now, 'avatar', pendingNth, wornKeep) then
+        pendingEquip = pending
     end
 end
 
@@ -945,7 +950,9 @@ return guard.script({
         MP_Equip = function(data)
             local slots = {}
             for slot, id in pairs(data.slots or {}) do slots[tonumber(slot) or slot] = id end
-            pendingEquip = slots
+            local nth = nil
+            for slot, k in pairs(type(data.nth) == 'table' and data.nth or {}) do nth = nth or {}; nth[tonumber(slot) or slot] = tonumber(k) end
+            pendingEquip, pendingNth = slots, nth
             local said = {}
             for s, id in pairs(slots) do said[#said + 1] = tostring(s) .. '=' .. tostring(id) end
             -- OT3-1063 (live log read, pass 11): SAID ON CHANGE ONLY. Every MP_AvatarState re-applies

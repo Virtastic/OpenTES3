@@ -323,12 +323,14 @@ export interface Player {
    *  slots whose items the server did not yet see it hold. */
   /** OT3-278 (wire F5): a vampireSpell an appearance named before the spellbook held it. */
   vampireClaim?: string;
-  equipClaim?: { slots: Record<number, string>; rolls?: import('../persist/playerstore').WornRoll[]; stripped: number; timer?: NodeJS.Timeout; logged?: boolean; deferred?: boolean };
+  equipClaim?: { slots: Record<number, string>; rolls?: import('../persist/playerstore').WornRoll[]; nth?: import('../persist/playerstore').WornNth[]; stripped: number; timer?: NodeJS.Timeout; logged?: boolean; deferred?: boolean };
   /** OT3-629: the set last relayed, conjured bound slots included (the stored doc.equipment
    *  leaves those out): what a viewer coming into view is handed while the player is live. */
   equipRelayed?: Record<number, string>;
   /** Finding 916: the sizes relayed with them. */
   rollsRelayed?: import('../persist/playerstore').WornRoll[];
+  /** Finding 1523: which of two of one kind each slot holds, relayed with them. */
+  nthRelayed?: import('../persist/playerstore').WornNth[];
   // #361: the last moments this player did something that legitimately teleports them --
   // a spell cast (Recall/Intervention), an animated door, a conversation (guild guide, a
   // travel fare). A same-cell jump with none of them recent is a declared teleport.

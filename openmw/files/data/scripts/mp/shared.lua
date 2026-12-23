@@ -236,6 +236,84 @@ function shared.conjuredBoundRecords(core, activeSpells)
     return out
 end
 
+-- Finding 1523: WHICH OF TWO OF ONE KIND. A slot names a record, and a pack may hold a good sword and a worn or broken
+-- one of it. The better one first: by condition, then by charge.
+local function fill(types, item)
+    local ok, d = pcall(function() return types.Item.itemData(item) end)
+    if not ok or not d then return math.huge, math.huge end
+    return tonumber(d.condition) or math.huge, tonumber(d.enchantmentCharge) or math.huge
+end
+local function better(c1, e1, c2, e2) return c1 > c2 or (c1 == c2 and e1 > e2) end
+function shared.isBroken(types, item) return (fill(types, item)) == 0 end
+-- For each worn slot whose record the pack holds in different states: { s = slot, k = the worn one is the k-th best }.
+-- A place, not a condition: it changes when the other one is taken in hand and not with every blow. nil when none.
+function shared.wornNth(types, actor, worn)
+    local out = {}
+    pcall(function()
+        local inv = types.Actor.inventory(actor)
+        for slot, item in pairs(worn) do
+            if inv:countOf(item.recordId) > (item.count or 1) then
+                local c, e = fill(types, item)
+                local k, differ = 1, false
+                for _, o in ipairs(inv:findAll(item.recordId)) do
+                    local c2, e2 = fill(types, o)
+                    if c2 ~= c or e2 ~= e then differ = true end
+                    if better(c2, e2, c, e) then k = k + (o.count or 1) end
+                end
+                if differ then out[#out + 1] = { s = slot, k = k } end
+            end
+        end
+    end)
+    table.sort(out, function(x, y) return x.s < y.s end)
+    return #out > 0 and out or nil
+end
+function shared.nthMap(list)
+    local out = {}
+    for _, x in pairs(type(list) == 'table' and list or {}) do
+        if type(x) == 'table' and tonumber(x.s) and tonumber(x.k) then out[tonumber(x.s)] = tonumber(x.k) end
+    end
+    return next(out) and out or nil
+end
+-- The k-th best unit of `list` that `used` has not taken; `cur` wins between equals. nil when all are taken.
+local function kthBest(types, list, k, cur, used)
+    local by = {}
+    for i, it in ipairs(list) do
+        if (it.count or 1) > 0 and not used[it] then local c, e = fill(types, it); by[#by + 1] = { it = it, c = c, e = e, i = it == cur and 0 or i, n = it.count or 1 } end
+        if used[it] then local c, e = fill(types, it); by[#by + 1] = { c = c, e = e, i = i, n = it.count or 1 } end -- taken: it has its place, not the pick
+    end
+    if #by == 0 then return nil end -- none of the kind here: the slot keeps the record's name
+    table.sort(by, function(x, y)
+        if x.c ~= y.c or x.e ~= y.e then return better(x.c, x.e, y.c, y.e) end
+        return x.i < y.i
+    end)
+    local units, at = 0, #by
+    for i, x in ipairs(by) do units = units + x.n; if units >= k then at = i; break end end
+    for i = at, #by do if by[i].it then return by[i].it end end
+    for i = at - 1, 1, -1 do if by[i].it then return by[i].it end end
+    return nil
+end
+
+-- The login's half: `slots` with the item itself where `nth` names one of several, or nil while the pack does not show
+-- that many of them, or not yet their states (both land after the record does).
+function shared.nthSlots(types, actor, slots, nth)
+    local out, used = {}, {}
+    for slot, id in pairs(slots) do out[slot] = id end
+    for slot, k in pairs(nth) do
+        if slots[slot] then
+            local list, units, c0, e0, differ = types.Actor.inventory(actor):findAll(slots[slot]), 0, nil, nil, false
+            for _, it in ipairs(list) do
+                local c, e = fill(types, it)
+                if c0 and (c ~= c0 or e ~= e0) then differ = true end
+                c0, e0, units = c, e, units + (it.count or 1)
+            end
+            if units < k or not differ then return nil end
+            local pick = kthBest(types, list, k, nil, used)
+            if pick then used[pick] = true; out[slot] = pick end
+        end
+    end
+    return out
+end
+
 -- setEquipment only works once the granted items exist in the inventory (createObject+moveInto
 -- lands a frame or more later): wait until every pending record is there or the deadline
 -- passes, then equip. Returns true once it has tried, and the caller drops `pending`.
@@ -243,19 +321,68 @@ end
 -- hold two of the same record: the single item an equipment push fabricated before the
 -- inventory doc arrived, and the real stack the doc granted beside it. A quiver bound to the
 -- lone arrow loosed one shot with the other twenty-three still in the pack.
-function shared.equipWhenReady(types, actor, pending, deadline, now, tag)
-    local best = {}
+-- Finding 1523: never a broken one while there is another. `nth` (slot -> k, shared.wornNth) says which one the owner
+-- wears; `keep` (the caller's table) remembers what was put on for it: while the k and the other ones are the same, what
+-- is worn stays, for this body's own blows wear it down before the owner has heard of them.
+function shared.equipWhenReady(types, actor, pending, deadline, now, tag, nth, keep)
+    nth, keep = nth or {}, keep or {}
+    local stacks, units = {}, {}
     for _, item in ipairs(types.Actor.inventory(actor):getAll()) do
-        local b = best[item.recordId]
-        if not b or (item.count or 1) > (b.count or 1) then best[item.recordId] = item end
+        local l = stacks[item.recordId]
+        if not l then l = {}; stacks[item.recordId] = l end
+        l[#l + 1] = item
+        units[item.recordId] = (units[item.recordId] or 0) + (item.count or 1)
     end
     if now <= deadline then
         for _, id in pairs(pending) do
-            if not best[id] then return false end
+            if not stacks[id] then return false end
+        end
+        for slot, k in pairs(nth) do
+            local id = pending[slot]
+            if id and units[id] < k then -- the other one is on its way; a fresh push does not start the wait again
+                keep.since = keep.since or now
+                if now - keep.since < 3 then return false end
+            end
         end
     end
-    local slots = {}
-    for slot, id in pairs(pending) do slots[slot] = best[id] or id end
+    keep.since = nil
+    local okW, worn = pcall(function() return types.Actor.getEquipment(actor) end)
+    if not okW or type(worn) ~= 'table' then worn = {} end
+    local order, slots, used = {}, {}, {}
+    for slot in pairs(pending) do order[#order + 1] = slot end
+    table.sort(order, function(a, b) return (tonumber(a) or 0) < (tonumber(b) or 0) end)
+    for _, slot in ipairs(order) do
+        local id, k = pending[slot], nth[slot]
+        local list, cur, pick = stacks[id] or {}, nil, nil
+        for _, it in ipairs(list) do
+            if worn[slot] and (it == worn[slot] or (it.id ~= nil and it.id == worn[slot].id)) and not used[it] then cur = it end
+        end
+        local function others(but)
+            local t = {}
+            for i, it in ipairs(list) do if it ~= but then local c, e = fill(types, it); t[#t + 1] = tostring(it.id or i) .. ':' .. c .. ':' .. e end end
+            return table.concat(t, ' ')
+        end
+        if k then
+            local was = keep[slot]
+            if cur and was and was.id == id and was.k == k and was.others == others(cur) then pick = cur
+            else pick = kthBest(types, list, k, cur, used) end
+            keep[slot] = pick and { id = id, k = k, others = others(pick) } or nil
+        else
+            keep[slot] = nil
+            local pickBroken
+            for _, it in ipairs(list) do
+                if not used[it] then
+                    local broken = #list > 1 and shared.isBroken(types, it)
+                    local n, m = it.count or 1, pick and (pick.count or 1) or 0
+                    if not pick or (pickBroken and not broken) or (pickBroken == broken and (n > m or (n == m and it == cur))) then
+                        pick, pickBroken = it, broken
+                    end
+                end
+            end
+        end
+        if pick then used[pick] = true end
+        slots[slot] = pick or id -- a second one of the same stack: the engine splits it off by the record's name
+    end
     local ok, err = pcall(types.Actor.setEquipment, actor, slots)
     if not ok then print('[mp] ' .. tag .. ' equip failed: ' .. tostring(err)) end
     return true

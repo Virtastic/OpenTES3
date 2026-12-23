@@ -11,7 +11,7 @@ import { tbl, finite, type LValue, type LTable, type JsLike } from '../proto/lse
 import type { Player, Roster } from './players';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS } from './players';
 import { noteUnpaidFee, packGoldFell, unpaidFee } from './feepair';
-import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc, WornRoll } from '../persist/playerstore';
+import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc, WornNth, WornRoll } from '../persist/playerstore';
 import { WEREWOLF_HEALTH_MULT, settledBar, settledBars } from '../persist/playerstore';
 import { cellsVisible } from './movement';
 import { parseObjRef } from '../proto/ref';
@@ -223,7 +223,8 @@ export function sendLooks(store: PlayerStore, to: Player, of: Player): void {
   const eq = (of.inWorld && of.equipRelayed) || doc?.equipment; // OT3-629: a live conjured blade too
   if (eq) {
     const rolls = of.inWorld && of.equipRelayed ? of.rollsRelayed : doc?.wornRolls; // finding 916
-    to.peer.sendEvent('PlayerEquipment', { id: of.id, slots: equipmentToL(eq), ...(rolls ? { rolls } : {}) });
+    const nth = of.inWorld && of.equipRelayed ? of.nthRelayed : doc?.wornNth; // finding 1523
+    to.peer.sendEvent('PlayerEquipment', { id: of.id, slots: equipmentToL(eq), ...(rolls ? { rolls } : {}), ...(nth ? { nth } : {}) });
   }
   // OT3-1063 (finding 013): ...AND WHAT THEY ARE UNDER. An active-spell op goes only to those in
   // view of its owner (OT3-509), so a friend who drank Invisibility, cast Light or Levitate, or
@@ -450,6 +451,21 @@ function parseWornRolls(ctx: StateCtx, slots: Record<number, string>, v: LValue 
   return out;
 }
 
+// Finding 1523: WHICH OF TWO OF ONE KIND. A slot names a record; a pack with a good sword and a broken one of it needs
+// more: { s: slot, k: the worn one is the k-th best of them }. The sim peer's body picks by it. It chooses among the
+// player's own things and nothing else, so its shape is all there is to check.
+function parseWornNth(slots: Record<number, string>, v: LValue | undefined): WornNth[] {
+  const out: WornNth[] = [];
+  for (const r of tbl(v)?.values() ?? []) {
+    if (out.length >= MAX_WORN_ROLLS) break;
+    const t = tbl(r), s = finite(t?.get('s')), k = finite(t?.get('k'));
+    if (s === undefined || k === undefined || !Number.isInteger(k) || k < 1 || k > MAX_COUNT) continue;
+    if (slots[s] === undefined || out.some((o) => o.s === s)) continue;
+    out.push({ s, k });
+  }
+  return out;
+}
+
 // OT3-278 (wire F4): YOU WEAR WHAT YOU HOLD. An equipped id must be in the server's copy of the
 // pack: the last inventory snapshot, an acquisition credited since (PlayerItemAcquired), or an
 // item that left it in the last few seconds (equip-then-drop). The snapshot runs every 2 s and an
@@ -524,22 +540,28 @@ function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
     const list = claim.rolls?.filter((r) => worn[r.s] !== undefined && worn[r.s] === claim.slots[r.s]);
     return list?.length ? list : undefined;
   };
-  const storedRolls = rollsIn(stored);
+  const nthIn = (worn: Record<number, string>): WornNth[] | undefined => { // finding 1523
+    const list = claim.nth?.filter((r) => worn[r.s] !== undefined && worn[r.s] === claim.slots[r.s]);
+    return list?.length ? list : undefined;
+  };
+  const storedRolls = rollsIn(stored), storedNth = nthIn(stored);
   ctx.store.update(player.charId, (doc) => {
     doc.equipment = stored;
     if (storedRolls) doc.wornRolls = storedRolls; else delete doc.wornRolls;
+    if (storedNth) doc.wornNth = storedNth; else delete doc.wornNth;
   }, 'debounced');
   player.equipRelayed = kept;
   player.rollsRelayed = rollsIn(kept);
+  player.nthRelayed = nthIn(kept);
   cureCheck.noteEquipped(player, Object.values(kept)); // OT3-946: a worn constant Restore is a cure cause
-  relayToViewers(ctx.roster, player, 'PlayerEquipment', { id: player.id, slots: equipmentToL(kept), ...(player.rollsRelayed ? { rolls: player.rollsRelayed } : {}) });
+  relayToViewers(ctx.roster, player, 'PlayerEquipment', { id: player.id, slots: equipmentToL(kept), ...(player.rollsRelayed ? { rolls: player.rollsRelayed } : {}), ...(player.nthRelayed ? { nth: player.nthRelayed } : {}) });
 }
 
 function handleEquipment(ctx: StateCtx, player: Player, body: LTable): boolean {
   const slots = parseEquipment(body);
   if (!slots) return false;
   if (player.equipClaim?.timer) clearTimeout(player.equipClaim.timer);
-  player.equipClaim = { slots, rolls: parseWornRolls(ctx, slots, body.get('rolls')), stripped: 0 };
+  player.equipClaim = { slots, rolls: parseWornRolls(ctx, slots, body.get('rolls')), nth: parseWornNth(slots, body.get('nth')), stripped: 0 };
   applyEquipment(ctx, player, false);
   return true;
 }
