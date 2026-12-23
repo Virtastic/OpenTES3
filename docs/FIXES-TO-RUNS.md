@@ -75,7 +75,7 @@ For each fault mended in the morning of 12-23 that a player can notice: the line
 | 1929 a party back in the middle of a walk | medium | s1630 VERDICT 1929: both leave, the leader is back first, then the friend; about 4 min | the friend back first: that order passes without the fix where they set out |
 | 2060 crouched on a line that stands still | high | s2132 VERDICT 2060: 3.5 s of silence in front of a hostile, who must come only when B stands up; about 90 s | a guard, a page that stands still by itself |
 | 2109 the game's clock during a movie | low | s2134 VERDICT 2109: the clock of the game before and after a movie of 12 s or more. No time added. Needs an engine with OT3-3210 | the magicka and the flames, which follow the clock |
-| 2107 the rest of the frame over a movie | medium | none. s2134 shows that a movie still starts, plays and ends by Escape on an engine with OT3-3208 | the loading screen before `bm_wereend`, the sounds held back: the files are not there |
+| 2107 the rest of the frame over a movie | medium | none for the fault itself. That the new way of starting a movie broke nothing: s2134 (a movie of a script plays and Escape ends it) and s2147 VERDICT 582 (the opening movie of a new player plays and Escape ends it) and s2221 (the opening movie plays to its end and the world comes: a `START new` line), all on an engine with OT3-3208 | the loading screen before `bm_wereend`, the sounds held back: the files are not there |
 | 2108 Options, Lights, Reset | low | none; two clicks by hand | |
 
 **1928 (an escort begun on the live build): only with a real character after the release.** No run can play it: a character of a run is new, and the fault is in a record
