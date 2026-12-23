@@ -56,10 +56,11 @@ fi
 case "$1" in
   tag) id="$(resolve "$2")" || exit 1; printf '%s' "$id" > "$S/tags/$(key "$3")" ;;
   inspect) p="$(cp_of "\${@: -1}")"; im="$(cat "$S/run/$p" 2>/dev/null)" || exit 1
-    case "$3" in *Health*) if [ ! -f "$S/up/$p" ] || sick "$im"; then echo unhealthy; else echo healthy; fi ;; *Image*) echo "$im" ;; *Running*) [ -f "$S/up/$p" ] && echo true || echo false ;; esac ;;
+    case "$3" in *Health*) if [ ! -f "$S/up/$p" ] || sick "$im"; then echo unhealthy; else echo healthy; fi ;; *Image*) echo "$im" ;; *ExitCode*) echo "\${FAKE_ENDED:-0 false}" ;; *Running*) [ -f "$S/up/$p" ] && echo true || echo false ;; esac ;;
   exec) p="$(cp_of "$2")"; [ -f "$S/up/$p" ] || exit 1; sick "$(cat "$S/run/$p")" && exit 1; exit 0 ;;
   image) id="$(resolve "$5")" || exit 1
     case "$4" in *Size*) echo 1048576 ;; *RootFS*) echo "[\\"$id\\"]" ;; *opentes3.commit*) cat "$FAKE_STATE/rev/$(key "$id")" 2>/dev/null || echo '' ;; *Id*) echo "$id" ;; *RepoTags*) grep -lx "$id" "$S"/tags/* 2>/dev/null | wc -l ;; esac ;;
+  logs) fails logs; echo '{"event":"gateway.shutdown"}'; [ -z "$FAKE_WORLD_KILLED" ] || echo '{"event":"world.sigkill_escalated","id":"vvardenfell"}' ;;
   info) echo "$FAKE_STATE" ;;
   save) echo "$2=$(resolve "$2")" ;;
   load) fails load; while IFS='=' read -r t id; do [ -n "$t" ] && printf '%s' "$id" > "$S/tags/$(key "$t")"; done ;;
@@ -106,7 +107,7 @@ export class FakeHost {
       '--engine-tag', 'opentes3:prod', '--peer-tag', 'opentes3-mp:prod', '--public-host', 'play.example.org', '--skip-smoke', '--no-cdn-purge', '--no-sudo', ...flags, ...args], {
       encoding: 'utf8', timeout: 60_000,
       env: { ...process.env, PATH: `${join(this.dir, 'bin')}:${process.env.PATH}`, HOME: this.dir, FAKE_LOG: this.log, FAKE_STATE: this.state, FAKE_ENGINE_DIR: this.engineDir,
-        FAKE_UNHEALTHY: '', FAKE_FAIL: '', FAKE_DIE_AT: '', FAKE_DEAF: '', HEALTH_TIMEOUT: '1', LINE_WAIT: '1', ENGINE_TAG: '', PEER_TAG: '', ...env } });
+        FAKE_UNHEALTHY: '', FAKE_FAIL: '', FAKE_DIE_AT: '', FAKE_DEAF: '', FAKE_ENDED: '', FAKE_WORLD_KILLED: '', HEALTH_TIMEOUT: '1', LINE_WAIT: '1', ENGINE_TAG: '', PEER_TAG: '', ...env } });
     return { status: r.status, out: r.stdout + r.stderr, calls: readFileSync(this.log, 'utf8'), ssh: Number(readFileSync(join(this.state, 'calls'), 'utf8')) };
   }
   private get(p: string) { const f = join(this.state, 'host', p); return existsSync(f) ? readFileSync(f, 'utf8').trim() : ''; }

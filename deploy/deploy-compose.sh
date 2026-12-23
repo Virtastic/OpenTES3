@@ -689,6 +689,20 @@ say "4/8 stop both projects (grace ${STOP_GRACE}s)"
 STOPPED=1
 compose "$PEER_DIR" "stop -t $STOP_GRACE" || not_swapped "could not stop the game container"
 compose "$ENGINE_DIR" "stop -t $STOP_GRACE" || not_swapped "could not stop the front page's container"
+# Finding 2128: how the game ended, while its container is still there to ask. Exit 0 is not enough: the gateway kills a world that takes
+# over 20 s to save, and ends with 0 itself. Only a line to read: whatever it says, or if nobody answers, the deploy goes on.
+if [ "$HAVE_PREV" = 1 ]; then
+  HOW="$(remote_out "docker inspect -f '{{.State.ExitCode}} {{.State.OOMKilled}}' $(q "$PEER_CID") && docker logs --since 10m $(q "$PEER_CID") 2>&1 | grep -c world.sigkill_escalated" stopped "0 false
+0")" || true
+  HOW="${HOW//$'\n'/ }"
+  case "$HOW" in
+    "0 false 0") echo "    the game stopped cleanly" ;;
+    [0-9]*" "[tf]*" "[0-9]*)
+      echo "    WARN: the game was KILLED, it did not stop cleanly (exit code, out of memory, worlds killed: $HOW). The deploy goes on. The last seconds of play may" >&2
+      echo "    WARN: be missing. A werewolf whose hunt then does not end: /quest set <player> BM_Ceremony2 50 or BM_BearHunt2 30 (docs/PLAYTEST-OPS.md, \"The hunters are dead\")." >&2 ;;
+    *) echo "    WARN: nobody could say whether the game stopped cleanly (${HOW:-no answer}). The deploy goes on." >&2 ;;
+  esac
+fi
 
 # ---------------------------------------------------------------- 5. backup
 say "5/8 back up $DATA_DIR on $HOST (cold: the server is stopped)"

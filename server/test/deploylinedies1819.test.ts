@@ -92,3 +92,21 @@ test('finding 2035: the line goes in the middle of the way back: the server fini
   assert.equal(r.status, 3, r.out); srcMatch(r.out, /finishes by itself/); assert.deepEqual(h.serves(), both(OLD)); assert.equal(h.config(), CONFIG);
   assert.equal(r.calls.match(/ stop -t 60/g)?.length, 2, 'asked twice, stopped once');
 });
+
+test('finding 2128: after the stop the script says whether the game ended cleanly or was killed, and goes on in any case', skip, () => {
+  const cases: [string, Record<string, string>, RegExp][] = [
+    ['clean', {}, /the game stopped cleanly/],
+    ['killed after the grace', { FAKE_ENDED: '137 false' }, /WARN: the game was KILLED.*137 false 0\)[\s\S]*\/quest set <player> BM_Ceremony2 50/],
+    ['out of memory', { FAKE_ENDED: '137 true' }, /WARN: the game was KILLED.*137 true 0\)/],
+    ['the world killed by its gateway, which ends with 0', { FAKE_WORLD_KILLED: '1' }, /WARN: the game was KILLED.*0 false 1\)/],
+    ['docker does not say', { FAKE_ENDED: 'what?' }, /WARN: nobody could say whether the game stopped cleanly/],
+  ];
+  for (const [name, env, says] of cases) {
+    const h = new FakeHost(); const r = h.deploy([], env);
+    assert.equal(r.status, 0, `${name}: ${r.out.slice(-1500)}`);
+    assert.deepEqual(h.serves(), both(NEW), name);
+    srcMatch(r.out, says);
+    if (name !== 'clean') srcNoMatch(r.out, /stopped cleanly$/m);
+    srcMatch(r.calls, /stop -t 60[\s\S]*State\.ExitCode[\s\S]*backup-sqlite/);   // while the container is still there
+  }
+});
