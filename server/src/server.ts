@@ -3539,6 +3539,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     arrivalCells: (charId) => movedIndex.cells(charId),
   }, phaseBudget);
   world.viewerArrivals = (charId, cellKey) => movedIndex.into(charId, cellKey);
+  world.viewerBodies = (charId, cellKey) => movedIndex.bodiesIn(charId, cellKey); // finding 1490
   // The row behind an active key's arrival: any online character whose world in the cell has
   // that key (members of one key agree on what stands there: it is in the key).
   world.arrivalFor = (cellKey, phase, refKey) => {

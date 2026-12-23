@@ -65,9 +65,35 @@ export function arrivalsOf(facts: Record<string, CellFacts> | undefined): Map<st
   return out;
 }
 
+/** Finding 1490: a body that lies in another cell than its home. */
+export interface FarBody { refKey: string; home: string; fell: { x: number; y: number; z: number; rotZ: number } }
+function farBodiesOf(facts: Record<string, CellFacts>): Map<string, FarBody[]> {
+  const out = new Map<string, FarBody[]>();
+  for (const [home, cell] of Object.entries(facts)) for (const [refKey, f] of Object.entries(cell)) {
+    const at = f.t === 'dead' ? farCell(home, f) : undefined;
+    const fell = at === undefined ? false : bodyHere(at, f);
+    if (at === undefined || typeof fell !== 'object') continue;
+    out.set(at, [...(out.get(at) ?? []), { refKey, home, fell }]);
+  }
+  return out;
+}
+
 /** Is this fact a move to a cell other than `home`? */
 export function crossCell(home: string, f: Fact | undefined): f is Extract<Fact, { t: 'moved' }> {
   return f?.t === 'moved' && f.cell !== home;
+}
+
+/** Finding 1490: the body a quest's script left in the ref's own cell: where it lies, true = at its own spot. */
+export function bodyHere(home: string, f: Fact | undefined): boolean | { x: number; y: number; z: number; rotZ: number } {
+  const l = f?.t === 'dead' ? f.lies : undefined;
+  if (!l || (l.cell ?? home) !== home) return false;
+  return l.pos && l.rot ? { x: l.pos[0], y: l.pos[1], z: l.pos[2], rotZ: l.rot[2] } : true;
+}
+
+/** The other cell this ref stands or (finding 1490) lies in for the character. */
+export function farCell(home: string, f: Fact | undefined): string | undefined {
+  const cell = f?.t === 'moved' ? f.cell : f?.t === 'dead' ? f.lies?.cell : undefined;
+  return cell === home ? undefined : cell;
 }
 
 /** Does a ref with this fact stand in its own cell, as itself (the shared world willing)? */
@@ -109,6 +135,7 @@ const NOWHERE: Map<string, ArrivalRow[]> = new Map();
 /** charId -> destination -> rows, rebuilt lazily after `invalidate`. */
 export class MovedIndex {
   private cache = new Map<string, Map<string, ArrivalRow[]>>();
+  private bodies = new Map<string, Map<string, FarBody[]>>();
   /** How many character rebuilds ran (tests: no work per request). */
   rebuilds = 0;
 
@@ -122,12 +149,20 @@ export class MovedIndex {
       this.rebuilds++;
       m = arrivalsOf(facts);
       this.cache.set(charId, m);
+      const far = farBodiesOf(facts);
+      if (far.size > 0) this.bodies.set(charId, far); else this.bodies.delete(charId);
     }
     return m;
   }
 
   /** The rows moved into `cellKey` for this character (undefined = none). */
   into(charId: string, cellKey: string): readonly ArrivalRow[] | undefined { return this.of(charId).get(cellKey); }
+
+  /** Finding 1490: the bodies a quest's script laid into `cellKey` from another cell, for this character. */
+  bodiesIn(charId: string, cellKey: string): readonly FarBody[] {
+    this.of(charId);
+    return this.bodies.get(charId)?.get(cellKey) ?? [];
+  }
 
   /** The destination cells this character has rows in. */
   cells(charId: string): string[] { return [...this.of(charId).keys()]; }
@@ -138,19 +173,18 @@ export class MovedIndex {
   }
 
   /** One of the character's facts changed (or they went offline). */
-  invalidate(charId: string): void { this.cache.delete(charId); }
+  invalidate(charId: string): void { this.cache.delete(charId); this.bodies.delete(charId); }
 
   /** Forget everyone not in `online` (memory follows the online characters). */
-  retain(online: Set<string>): void { for (const c of [...this.cache.keys()]) if (!online.has(c)) this.cache.delete(c); }
+  retain(online: Set<string>): void { for (const c of [...this.cache.keys()]) if (!online.has(c)) this.invalidate(c); }
 
   get cachedCharacters(): number { return this.cache.size; }
 }
 
-/** The destination cells a fact change touches: the old and new destination of a cross-cell move. */
+/** The destination cells a fact change touches: the old and new destination of a cross-cell move, or of a body. */
 export function touchedDestinations(home: string, before: Fact | undefined, after: Fact | undefined): string[] {
   const out = new Set<string>();
-  if (crossCell(home, before)) out.add(before.cell);
-  if (crossCell(home, after)) out.add(after.cell);
+  for (const f of [before, after]) { const c = farCell(home, f); if (c !== undefined) out.add(c); }
   return [...out];
 }
 

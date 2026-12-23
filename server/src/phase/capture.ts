@@ -386,12 +386,20 @@ export class PhaseCapture {
     switch (ev.kind) {
       case 'disable': case 'setdelete': case 'enable': {
         if (ev.kind === 'setdelete' && a.deleted === false) return 'noop'; // SetDelete 0 undoes nothing on the client
-        if (cur?.t === 'dead') return ev.kind === 'enable' ? 'conflict' : 'noop';
+        if (cur?.t === 'dead') return ev.kind === 'enable' ? 'conflict' : cur.lies ? { t: 'dead' } : 'noop';
         if (ev.kind === 'enable') return shown(cur, ev.baseOn);
         if (ev.kind === 'disable' && this.deps.opened?.(ev, charId)) return cur?.t === 'disabled' || ev.baseOn === false ? shown(cur, ev.baseOn) : 'noop';
         return hidden(cur, ev.baseOn);
       }
-      case 'kill': case 'death': return { t: 'dead' };
+      case 'kill': case 'death': {
+        // Finding 1490: a script's kill leaves a body, where the character's quest had the actor. Not of one who is hidden
+        // from them, nor of one in a fight or on a walk: that one's body is the copy's (findings 1140, 1142).
+        if (cur?.t === 'dead') return cur;
+        const at = layer(cur, 'moved'), items = itemsOf(cur);
+        const lies = ev.kind === 'kill' && ev.origin === 'effect' && !layer(cur, 'disabled') && !layer(cur, 'forked') && at?.id === undefined
+          && !(ev.baseOn === false && !layer(cur, 'enabled'));
+        return lies ? { t: 'dead', lies: { ...(at ? { cell: at.cell, pos: at.pos, rot: at.rot } : {}), ...(items ? { items } : {}) } } : { t: 'dead' };
+      }
       // Finding 630: a script stands its actor up again (Bloodmoon's spriggans die three times, the
       // Rite's innocent twice). Only a `dead` fact is taken back: to the world's state of the ref, or
       // to `enabled` where only this character's quest shows it.
@@ -421,14 +429,15 @@ export class PhaseCapture {
         const now = this.now();
         if (seen && seen.fromId !== ev.fromId && now - seen.at <= this.windowMs) { this.invSeen.delete(seenKey); return 'noop'; }
         this.invSeen.set(seenKey, { at: now, fromId: ev.fromId });
-        if (cur?.t === 'dead') return 'conflict';
+        if (cur?.t === 'dead' && !cur.lies) return 'conflict';
         // OT3-322 (L7): `item` is a client string ("constructor" read Object.prototype's): a
         // null-prototype working copy and own-property tests only; the stored shape stays plain.
         if (PROTO_KEYS.has(item)) return 'noop';
-        const items: Record<string, number> = Object.assign(Object.create(null), itemsOf(cur) ?? {});
+        const items: Record<string, number> = Object.assign(Object.create(null), (cur?.t === 'dead' ? cur.lies?.items : itemsOf(cur)) ?? {});
         if (!Object.hasOwn(items, item) && Object.keys(items).length >= MAX_INV_DELTA_ITEMS) return 'conflict';
         const v = Math.max(-MAX_INV_COUNT, Math.min(MAX_INV_COUNT, (Object.hasOwn(items, item) ? items[item]! : 0) + signed));
         if (v === 0) delete items[item]; else items[item] = v;
+        if (cur?.t === 'dead') return { t: 'dead', lies: { ...cur.lies, items: { ...items } } }; // finding 1490: the note put on Jeleen's body
         return withItems(cur, items);
       }
       default: return 'noop';

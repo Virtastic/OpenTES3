@@ -82,7 +82,7 @@ test('pure: each effect kind maps to its fact', () => {
     ['disable', {}, { t: 'disabled' }],
     ['enable', {}, { t: 'enabled' }],
     ['setdelete', { deleted: true }, { t: 'disabled' }],
-    ['kill', {}, { t: 'dead' }],
+    ['kill', {}, { t: 'dead', lies: {} }], // finding 1490: a script's kill leaves a body
     ['move', { x: 1, y: 2, z: 3, rotZ: 0.5, destCellKey: 'balmora, guild of mages' },
       { t: 'moved', cell: 'balmora, guild of mages', pos: [1, 2, 3], rot: [0, 0, 0.5] }],
     ['move', { x: 1, y: 2, z: 3 }, { t: 'moved', cell: CELL, pos: [1, 2, 3], rot: [0, 0, 0] }],
@@ -140,7 +140,7 @@ test('pure: visibility flips back to base clear the fact; a higher fact is not o
   cap.capture(ev('enable'));
   cap.capture(ev('additem', { args: { item: 'x', count: 1 } }));
   cap.capture(ev('lock', { args: { level: 5 } }));
-  assert.deepEqual(facts.get('A')?.[PHASED], { t: 'dead' }, 'dead outranks the rest');
+  assert.deepEqual(facts.get('A')?.[PHASED], { t: 'dead', lies: { items: { x: 1 } } }, 'dead outranks the rest; what a script puts on the body is on it (finding 1490)');
 });
 
 test('pure: double reporting -- an unattributed peer copy is dropped either side of the attributed one', () => {

@@ -42,14 +42,16 @@ import type { PhaseOverlay } from './peertags';
 import { rankOfOverlay, type PhaseBudget, type Demand } from './budget';
 import { withInvDelta, type Item } from './inventory';
 import { DEATH_POSES } from './deathposes';
-import { arrivalViewerFacts, crossCell, foreignOf, type ArrivalRow, placedHere } from './relocate';
+import { arrivalViewerFacts, bodyHere, crossCell, farCell, foreignOf, type ArrivalRow, placedHere } from './relocate';
 import { LEVEL, layer, layersOf } from './layers';
 
 /** One fact about one ref, as THIS character's world has it. A tagged union: extend by `t`.
  *  Finding 760: `under` = what earlier effects left on the same ref (layers.ts): always of a lower
  *  level, never under `dead`; absent when there is nothing. */
 export type Fact =
-  | { t: 'dead' }
+  // Finding 1490: `lies` = a quest's script killed it (Dovor Oren, Tadera Andules): its body lies there for this character,
+  // where the script had put it (`cell`, `pos`, `rot`) or at its own spot, with what quests gave it or took (`items`).
+  | { t: 'dead'; lies?: Lies }
   | { t: 'disabled'; under?: Fact }
   // Finding 762: `lent` = not of their own quest: the world of a friend who walks with the NPC, for the walk.
   | { t: 'enabled'; lent?: true; under?: Fact }
@@ -73,6 +75,7 @@ export type Fact =
   // however it does.
   | { t: 'forked'; id: string; fell?: true; under?: Fact };
 
+export interface Lies { cell?: string; pos?: [number, number, number]; rot?: [number, number, number]; items?: Record<string, number> }
 export type CellFacts = Record<string, Fact>;
 
 /** Per-field caps (PlayerDoc has no doc-level cap). A write past one is refused, not trimmed:
@@ -94,13 +97,21 @@ function validItems(items: unknown): boolean {
   return e.length <= MAX_INV_DELTA_ITEMS && e.every(([k, v]) => k.length <= MAX_KEY_LEN && Number.isInteger(v));
 }
 
+function validLies(l: unknown): boolean {
+  if (!l || typeof l !== 'object') return false;
+  const o = l as Record<string, unknown>;
+  return (o['items'] === undefined || validItems(o['items'])) && (o['cell'] === undefined
+    || (typeof o['cell'] === 'string' && o['cell'].length <= MAX_KEY_LEN && vec3(o['pos']) && vec3(o['rot'])));
+}
+
 /** Shape check for a fact (callers and a loaded doc both go through it). */
 export function validFact(f: unknown): f is Fact {
   if (!f || typeof f !== 'object') return false;
   const o = f as Record<string, unknown>;
   if (o['under'] !== undefined && (o['t'] === 'dead' || !validFact(o['under']) || !(LEVEL[o['under'].t] < LEVEL[o['t'] as Fact['t']]))) return false;
   switch (o['t']) {
-    case 'dead': case 'disabled': return true;
+    case 'dead': return o['lies'] === undefined || validLies(o['lies']);
+    case 'disabled': return true;
     case 'enabled': return o['lent'] === undefined || o['lent'] === true;
     case 'moved': return typeof o['cell'] === 'string' && o['cell'].length <= MAX_KEY_LEN && vec3(o['pos']) && vec3(o['rot'])
       && (o['here'] === undefined || o['here'] === true)
@@ -518,7 +529,8 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
         // is alive: the hunter A killed stood again. A recorded death is killed on arrival with
         // its OnDeath muted (actors.lua killRecorded1), and a corpse reads GetDisabled 0.
         // Finding 1140: so is whoever this viewer killed in a private fight, laid where it fell.
-        { const body = corpse?.(r) ?? false;
+        // Finding 1490: and whoever a quest's script killed, where it left them.
+        { const body = bodyHere(cellKey, f) || (corpse?.(r) ?? false);
           if (body === false) { hide(r); break; }
           deaths.add(r); enabled.delete(r); disabled.delete(r); corpses = true;
           if (body !== true) moved[r] = { ...body }; }
@@ -543,8 +555,8 @@ export function applyViewerFacts(cellKey: string, body: Body, facts: CellFacts |
   }
   // Finding 1460: hidden here because it is in another cell. The client has ONE object for it, and that one may walk
   // beside the player already: "not here" must not switch it off there (objects.lua).
-  const away = refs.filter((r) => crossCell(cellKey, facts[r]) && disabled.has(r));
-  if (away.length > 0) body['elsewhere'] = Object.fromEntries(away.map((r) => [r, (facts[r] as Extract<Fact, { t: 'moved' }>).cell]));
+  const away = refs.filter((r) => farCell(cellKey, facts[r]) !== undefined && disabled.has(r));
+  if (away.length > 0) body['elsewhere'] = Object.fromEntries(away.map((r) => [r, farCell(cellKey, facts[r])!]));
   body['enabled'] = [...enabled];
   body['disabled'] = [...disabled];
   if (corpses) body['deaths'] = [...deaths];
@@ -597,6 +609,8 @@ export function factDelta(cellKey: string, base: RefBase, before: Fact | undefin
   // OT3-269: the fork's copy just died on this viewer's screen (ActorDeath reached them). Its
   // corpse stays where it fell until their next load of the cell, which hides it (dead).
   if (before?.t === 'forked' && after?.t === 'dead') return { events: [], unrestorable: [] };
+  // Finding 1490: a script took the body away.
+  if (before?.t === 'dead' && after?.t === 'dead') return { events: before.lies && !after.lies ? [{ name: 'ObjectEnabled', enabled: false }] : [], unrestorable: [] };
   // Finding 771: their copy is dead and the fight goes on with somebody else. Who was in it saw him fall; for a friend who
   // comes into their world now he is dead, as the cell state says it (applyViewerFacts): he stood there, out of reach.
   if (after?.t === 'forked' && after.fell && !(before?.t === 'forked' && before.id === after.id)) after = { t: 'dead' };
