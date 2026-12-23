@@ -29773,6 +29773,30 @@ do
   check('another record under the same net id: the old copy removed, the new one built',
     removed[dagger.id] == true and objects.objOfNet(2) ~= nil and objects.objOfNet(2).recordId == 'iron mace')
   check('and the chest the list no longer names is removed with the rest', removed.chest == true)
+  -- Finding 1495: what lies in a room we were not in at the reconnect comes into the scene before the server's list of that
+  -- room. It was nobody's by then, and beside the player: "our drop". The server refused it, and it went into the pack.
+  do
+    ty.Item.objectIsInstance = function(o) return o.isItem == true end
+    objects.init({ playerFn = function() return { position = setmetatable({ x = 0, y = 0, z = 0 }, {}) } end, ownCellKeyFn = function() return 'house' end,
+      placeholderItemFn = function() return 'mp_placeholder' end, noticeFn = function() end })
+    h.MP_ObjectPlace({ netId = 40, recordId = 'ebony shield', cellKey = 'house', x = 60, y = 20, z = 0, count = 1 })
+    local shield = objects.objOfNet(40)
+    local V = {}
+    V.__sub = function(p, q) return setmetatable({ x = p.x - q.x, y = p.y - q.y, z = p.z - q.z }, { __index = { length = function(d) return math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z) end } }) end
+    shield.position = setmetatable({ x = 60, y = 20, z = 0 }, V)
+    local wasAsk, asked = objects.requestSpawn, 0
+    objects.requestSpawn = function() asked = asked + 1 end
+    objects.onItemActive(shield)
+    check('finding 1495: control: a thing the server has named is not our drop', asked == 0, asked)
+    objects.reset()
+    objects.onItemActive(shield)
+    check('finding 1495: nor after a reconnect, when its room comes into the scene before the list of it', asked == 0, asked)
+    h.MP_WorldCellState({ cellKey = 'house', actorsComplete = true, placed = {
+      { netId = 40, recordId = 'ebony shield', cellKey = 'house', x = 60, y = 20, z = 0, count = 1 },
+    } })
+    check('finding 1495: ...and the list names it again', objects.objOfNet(40) == shield and removed[shield.id] == nil)
+    objects.requestSpawn = wasAsk
+  end
   local ws = io.open('./openmw/files/data/scripts/mp/global.lua'):read('*a')
   check('global.lua resets objects before worldmp (reset reads the record net ids before they are cleared)',
     ws:find('objects.reset()\n            actors.reset()\n            quests.reset()\n            worldmp.reset()', 1, true) ~= nil)

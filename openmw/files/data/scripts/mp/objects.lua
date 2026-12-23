@@ -2042,6 +2042,11 @@ local guardianCame -- below, with the items' own state
 function objects.onItemActive(item)
     if item.contentFile ~= nil then return end
     if netSpawned[item.id] then return end
+    -- Finding 1495: a net object of the session a reconnect ended, in a room we come into now: the server's list of the room
+    -- is on its way and names it again (readopt) or not (dropStalePrev). Nobody dropped it.
+    for _, p in pairs(prevNet) do
+        if p.obj.id == item.id then return end
+    end
     for _, obj in pairs(pendingSpawns) do
         if obj.id == item.id then return end
     end
