@@ -38,8 +38,8 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
    things dropped from a height. <!-- 1527 to 1529 PROVEN by s2193 on 60271e3a in part; 1530 fixed later, NOT PROVEN YET: run s2193 -->
 5. **Far fewer stops.** Many doors, new places, new armour, first spells and first sounds held the picture while files were
    read; most of those files now come ahead of you. Some short stops remain. <!-- NOT PROVEN YET: 826, 827, 922, 924-929, 1662-1664, 1668, 1766-1768; run s2027, s2028, s2093 -->
-6. **"New Game" in single player starts sooner:** in our test, one measurement at 20 Mbit/s, it took 36 seconds and now takes
-   11. <!-- NOT PROVEN YET: 1347, 1348; one measurement, no scenario; stays only if s2026 passes, though s2026 plays a returning online player (924), not "New Game" -->
+6. **The game starts sooner:** the download begins as soon as you have signed in, and if you come back, the game no longer
+   loads a place first that you never see. <!-- NOT PROVEN YET: 1931 (unit tests, a small page in Chromium), 924 (run s2026, plays this half only); 1347, 1348: numbers only from a run on the noon build -->
 7. **People walk like people.** Townsfolk, companions and other players slide past their place and back, get stuck behind a
    crate or fall out of the world far less often. <!-- PROVEN in part by s2166; 519-523, 1231, 1405-1407, 1754, 1917; run s2115, s2118 -->
 8. **Weapons do their full damage,** and the sound of a miss belongs to the right enemy. <!-- NOT PROVEN YET: 429, 1918; unit tests -->
@@ -139,7 +139,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
   no longer taken for a "no". <!-- NOT PROVEN YET: 1250, 1251, 1253, 1254, 1711-1715, 1717-1719, 1832; unit tests -->
 - **A full world** gives you a place in line that you keep, and lets you back in first after a lost connection. <!-- NOT PROVEN YET: 551, 658, 659, 1025, 1257, 1258; run s2120 -->
 - **The first visit no longer freezes** on the loading screen, and the loading screen is quiet. <!-- PROVEN by s1719, s1831; 400, 455, 580 -->
-- **The download** begins when you have signed in, keeps what it has, does not hang at "100%", and copes with a slow line. <!-- NOT PROVEN YET: 660, 661, 666-668, 883, 1343, 1393, 1539, 1543, 1931; unit tests -->
+- **The download** keeps what it has, does not hang at "100%", and copes with a slow line. <!-- NOT PROVEN YET: 660, 661, 666-668, 883, 1343, 1393, 1539, 1543; unit tests -->
 - **Fewer small stops in towns,** when somebody speaks, a fight begins or a crowd comes into view. <!-- NOT PROVEN YET: 710-712, 920, 921, 1518, 1519, 1660; run s2025 -->
 - **Small and older computers:** the game picks a quality that fits, lowers it by itself, and needs less memory. <!-- NOT PROVEN YET: OT3-1820, OT3-1837, 1210, 1349, 1661, 1665, 1666; run s1999, s2148 -->
 - Firefox: if your graphics card or its driver restarts while you play, the game now comes back by itself within seconds
