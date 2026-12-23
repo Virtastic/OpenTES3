@@ -123,7 +123,7 @@ test('finding 1146: the server passes on whose a summon is, from the simulator a
   const a = await w.join('Ada'), b = await w.join('Bo');
   w.peer.sendEvent('ObjectSpawnRequest', { tempId: 5, actor: true, recordId: 'scamp_summon', cellKey: CELL, x: 4100, y: 4100, z: 0, rotZ: 0, count: 1 });
   const net = ((await w.peer.waitEvent('ObjectSpawnAck', (v) => (v as Body)['tempId'] === 5)).value as { netId: number }).netId;
-  const say = async (serves?: unknown): Promise<unknown> => {
+  const say = async (serves?: number | string | boolean): Promise<unknown> => {
     const n = evs(b.c, 'ActorEquip').length;
     w.peer.sendEvent('ActorEquip', { cellKey: CELL, epoch: w.epoch, net, slots: {}, ...(serves !== undefined ? { serves } : {}) });
     await b.c.waitUntil(() => evs(b.c, 'ActorEquip').length > n, 'the word about the summon');
