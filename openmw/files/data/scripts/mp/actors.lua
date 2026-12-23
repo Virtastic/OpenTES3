@@ -1943,8 +1943,9 @@ actors.handlers.MP_ActorEffects = function(data)
         local burst = rec and sp.self == true and type(sp.effects) == 'table' and Fx.idsAt(rec, sp.effects) or {}
         if #glow > 0 or #burst > 0 then
             pcall(function()
-                obj:sendEvent('MP_EffectFx', { burst = #burst > 0 and burst or nil,
-                    glow = #glow > 0 and { key = localId, ids = glow, ttl = Fx.ttlOf(rec, sp.glow), sound = sp.self == true } or nil })
+                local before = Fx.castBefore(elapsed) -- OT3-2714
+                obj:sendEvent('MP_EffectFx', { burst = #burst > 0 and burst or nil, before = before or nil,
+                    glow = #glow > 0 and { key = localId, ids = glow, ttl = Fx.ttlOf(rec, sp.glow), sound = sp.self == true and not before } or nil })
             end)
         end
     end

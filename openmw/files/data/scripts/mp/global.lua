@@ -2731,14 +2731,14 @@ local eventHandlers = {
                 if not ok then print('[mp] avatar active effect add failed: ' .. tostring(err)) end
             end
             -- OT3-1063 (finding 012): and what it SHOWS on this observer's puppet: the burst of
-            -- what was applied (not on a join's resync: those were cast before we looked), and
+            -- what was applied (on a join's resync only what lasts of it: those were cast before we looked), and
             -- the glow of a shield or a burning body, which is never applied to a copy.
             if observer and localId then
                 local fx = av.effectFxOf(localId, sp.effects or {})
-                if fx and (#fx.glow > 0 or (#fx.burst > 0 and #effects > 0 and not data.resync)) then
+                if fx and (#fx.glow > 0 or (#fx.burst > 0 and #effects > 0)) then
                     pcall(function()
                         p.obj:sendEvent('MP_EffectFx', {
-                            burst = (not data.resync and #effects > 0) and fx.burst or nil,
+                            burst = #effects > 0 and fx.burst or nil, before = data.resync and true or nil, -- OT3-2714
                             glow = #fx.glow > 0 and { key = localId, ids = fx.glow, ttl = fx.ttl, sound = not data.resync } or nil,
                         })
                     end)

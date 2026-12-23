@@ -713,10 +713,10 @@ local function playHitSound(eff)
     end
     if snd and snd ~= '' then core.sound.playSound3d(snd, self) end
 end
-local function playBurst(id)
+local function playBurst(id, before)
     local eff = effectRecord(id)
-    if not eff then return end
-    pcall(playHitSound, eff)
+    if not eff or (before and eff.continuousVfx ~= true) then return end -- OT3-2714: cast before we came: only what lasts
+    if not before then pcall(playHitSound, eff) end
     pcall(function()
         local model = hitModel(eff)
         if model then
@@ -1528,13 +1528,13 @@ return guard.script(waking({
         -- OT3-1063 (finding 012): what the owner's or the holder's magic shows on this body.
         -- { burst = { effect ids applied by the relay just now }, glow = { key = record id,
         -- ids = { GLOW_ONLY effect ids }, ttl = seconds, sound = bool }, unglow = record id,
-        -- reset = true: drop every glow first }.
+        -- reset = true: drop every glow first, before = true: the burst was cast before this player came }.
         MP_EffectFx = function(data)
             if type(data) ~= 'table' or dead then return end
             -- A resync hands the whole set over (OT3-1063 finding 013): the glows held go first.
             if data.reset == true then glowBook = EffectFx.newBook() end
             for _, id in ipairs(type(data.burst) == 'table' and data.burst or {}) do
-                if type(id) == 'string' then playBurst(id); magicFxAt = core.getRealTime() end
+                if type(id) == 'string' then playBurst(id, data.before == true); magicFxAt = core.getRealTime() end
             end
             local now = core.getRealTime()
             local l = data.landed

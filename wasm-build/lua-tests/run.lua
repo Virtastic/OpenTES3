@@ -6649,7 +6649,7 @@ do
   check('a drop within 1 s of relayed magic, or while a relayed glow is live, never bleeds',
     body:find('magicFxAt > OTHERS_BLOOD_MAGIC_WINDOW_S', 1, true) ~= nil
     and body:find('next(EffectFx.bookWanted(glowBook', 1, true) ~= nil
-    and src:find('playBurst(id); magicFxAt = core.getRealTime()', 1, true) ~= nil
+    and src:find('playBurst(id, data.before == true); magicFxAt = core.getRealTime()', 1, true) ~= nil
     and src:find('local OTHERS_BLOOD_MAGIC_WINDOW_S = 1.0', 1, true) ~= nil)
   check('our own swing keeps its hit position (one spray, not two)',
     body:find('if recent and lastSwingPos and I.Combat and I.Combat.spawnBloodEffect then\n                        I.Combat.spawnBloodEffect(lastSwingPos)\n                    elseif not recent', 1, true) ~= nil)
@@ -33610,6 +33610,7 @@ do
     local g = Fx.glowIndexes(rec, { 0, 1, 2 }); return #g == 1 and g[1] == 0 end)())
   check('idsAt: each id once, an index the record does not have is skipped', (function()
     local ids = Fx.idsAt(rec, { 1, 1, 7 }); return #ids == 1 and ids[1] == 'light' end)())
+  check('OT3-2714: the holder\'s next look at a fresh cast is not "before", twenty seconds are', not Fx.castBefore(nil) and not Fx.castBefore(1) and Fx.castBefore(20))
   check('ttl: the longest duration of the glowing effects plus the margin, capped; unknown -> the cap',
     Fx.ttlOf(rec, { 0 }) == 60 + Fx.TTL_MARGIN and Fx.ttlOf({ effects = { { id = 'shield' } } }, { 0 }) == Fx.TTL_MAX
     and Fx.ttlOf({ effects = { { id = 'shield', duration = 99999 } } }, { 0 }) == Fx.TTL_MAX)
@@ -33639,9 +33640,9 @@ do
   local ac = io.open('./openmw/files/data/scripts/mp/actors.lua'):read('*a')
   local pp = io.open('./openmw/files/data/scripts/mp/puppet.lua'):read('*a')
   local h = gl:sub(gl:find('MP_AvatarActiveSpells = function(data)', 1, true) or 1, (gl:find('MP_AvatarRestore = function(data)', 1, true) or 2) - 1)
-  check('an observer sends the puppet what the owner\'s add shows: no burst on a resync, the glow always',
+  check('an observer sends the puppet what the owner\'s add shows: on a resync only what lasts of it, the glow always',
     h:find("local fx = av.effectFxOf(localId, sp.effects or {})", 1, true) ~= nil
-    and h:find("burst = (not data.resync and #effects > 0) and fx.burst or nil,", 1, true) ~= nil
+    and h:find("burst = #effects > 0 and fx.burst or nil, before = data.resync and true or nil,", 1, true) ~= nil
     and h:find("glow = #fx.glow > 0 and { key = localId, ids = fx.glow, ttl = fx.ttl, sound = not data.resync } or nil,", 1, true) ~= nil
     and h:find("p.obj:sendEvent('MP_EffectFx', { unglow = localId })", 1, true) ~= nil)
   check('OT3-2684: an observer hands the puppet what lands on its owner, never on a resync (it landed before we looked)',
@@ -33655,6 +33656,9 @@ do
   check('an NPC copy bursts only for a self-cast spell, glows for any, and drops the glow on the remove',
     ac:find("local burst = rec and sp.self == true and type(sp.effects) == 'table' and Fx.idsAt(rec, sp.effects) or {}", 1, true) ~= nil
     and ac:find("obj:sendEvent('MP_EffectFx', { unglow = localId })", 1, true) ~= nil)
+  check('OT3-2714: an NPC\'s spell already running when we come: its burst and the sound of its glow are marked as past',
+    ac:find('local before = Fx.castBefore(elapsed)', 1, true) ~= nil and ac:find('before = before or nil,', 1, true) ~= nil
+    and ac:find('sound = sp.self == true and not before }', 1, true) ~= nil)
   check('puppet.lua plays a burst as vanilla playEffects (sound, static, a ContinuousVfx one looping under the effect id)',
     pp:find("{ loop = eff.continuousVfx == true, vfxId = id, particleTextureOverride = eff.particle }", 1, true) ~= nil
     and pp:find('MP_EffectFx = function(data)', 1, true) ~= nil)
@@ -36468,6 +36472,22 @@ do
     check('OT3-2684: control: a heal another cast on them lights nothing here (it burst where it struck)', got2 == '0 ', got2)
     got2 = landing('heal', 6, 'heal', false)
     check('OT3-2684: control: nor does one long after their own cast', got2 == '0 ', got2)
+    -- OT3-2714: who comes later sees what lasts of a spell already running, not its casting.
+    c.magic.effects = { records = {
+      levitate = { id = 'levitate', hitStatic = 'hit_lev', hitSound = 'lev_hit', school = 'alteration', particle = '', continuousVfx = true },
+      invisibility = { id = 'invisibility', hitStatic = 'hit_inv', hitSound = 'inv_hit', school = 'illusion', particle = '' } } }
+    an.addVfx = function(_, model, o) lit[#lit + 1] = model .. (o.loop and ' loops' or '') end
+    local function running(before)
+      package.loaded['scripts.mp.interp'], sounds, lit = nil, {}, {}
+      local pup = dofile('./openmw/files/data/scripts/mp/puppet.lua')
+      pup.engineHandlers.onInit({ playerId = 7 })
+      pup.eventHandlers.MP_EffectFx({ burst = { 'levitate', 'invisibility' }, before = before })
+      return table.concat(lit, ',') .. ' | ' .. table.concat(sounds, ',')
+    end
+    got2 = running(true)
+    check('OT3-2714: a spell cast before we came: the shimmer that lasts, no flash, no sound', got2 == 'hit_lev loops | ', got2)
+    got2 = running(nil)
+    check('OT3-2714: control: one cast now shows and sounds as before', got2 == 'hit_lev loops,hit_inv | lev_hit,inv_hit', got2)
     c.magic.effects, c.sound.playSound3d, ty.Static.record, an.addVfx = magicWas, soundWas, recordWas, vfxWas
   end
   -- A creature with no casting gesture (an atronach) casts with an attack, as in its own engine.

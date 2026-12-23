@@ -103,6 +103,14 @@ function M.landsHere(landed, cast, now)
     return landed.potion == true or (cast.id == landed.key and now - (cast.at or -M.CAST_LANDS_S) < M.CAST_LANDS_S)
 end
 
+-- OT3-2714: a spell that has run this long was not cast before our eyes: whoever comes now sees what lasts of it (the
+-- shimmer of a levitation, a shield) and neither the flash nor the sound of its casting. The holder looks at a body's
+-- spells about three times a second (actors.lua effectsBeat).
+M.CAST_BEFORE_S = 3
+function M.castBefore(elapsed)
+    return type(elapsed) == 'number' and elapsed > M.CAST_BEFORE_S
+end
+
 -- The zero-based indexes of the GLOW_ONLY effects among `indexes` (what a holder sends as `glow`).
 function M.glowIndexes(rec, indexes)
     local out = {}
