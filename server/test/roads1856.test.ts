@@ -49,6 +49,13 @@ test('finding 1856: on the retail data the friend keeps the ending their road le
   // Who goes together still does, and who went wrong is still taken along by a friend who did not (1851).
   for (const [q, have, from, to] of [['co_2', 60, 60, 80], ['co_2', 70, 70, 90], ['co_9', 50, 50, 60], ['mv_cultistvictim', 20, 15, 35], ['ms_hannat', 60, 50, 70], ['mv_runawayslave', 97, 97, 100],
     ['eb_bone', 50, 40, 60], ['ms_adulterer', 110, 30, 150]] as const) assert.equal(now(q, have, from, to), to, `${q}: the friend at ${have} goes ${from} -> ${to} with the writer`);
+  // Finding 2372: who has finished is not thrown out of the Company for a miner the writer lost, or a report the writer brought too late.
+  for (const [q, have, from, to] of [['co_1', 50, 20, 300], ['co_1', 50, 10, 300], ['co_9', 60, 20, 100]] as const) {
+    assert.equal(before(q, have, from, to), to, `${q} ${have}: moved without the table`);
+    assert.equal(now(q, have, from, to), have, `${q}: finished at ${have}, and stays finished when the writer goes ${from} -> ${to}`);
+  }
+  for (const [q, have, from, to] of [['co_1', 20, 20, 300], ['co_9', 20, 20, 100], ['co_5', 70, 60, 200]] as const) assert.equal(now(q, have, from, to), to, `${q}: the friend at ${have} goes along to ${to}`);
+  assert.deepEqual([t.quests.co_1.roads, t.quests.co_9.roads], [{ 30: [300], 40: [300], 50: [300] }, { 50: [100], 60: [100] }]);
   const quests = Object.entries<any>(t.quests).filter(([, r]) => r.roads);
   assert.equal(quests.length, 39, `quests with a second road: ${quests.map(([q]) => q).join(' ')}`);
   for (const [q, r] of quests) for (const [have, list] of Object.entries<number[]>(r.roads)) assert.ok(list.every((s) => s > Number(have)), `${q} ${have}`);

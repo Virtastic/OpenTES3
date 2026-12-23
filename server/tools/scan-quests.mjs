@@ -3532,7 +3532,9 @@ export function questionsOf(dial, line) {
  *  father's thanks 70) or dead on the way (110); Hroldar beaten (50, 70, 90) or killed (60, 80, 100). A later stage `s` is of
  *  another road for who stands at `have` when somebody further back can be written it, nothing in the game leads from `have` to
  *  it, and it closes something `have` still leads to: a stage that gives the player something, or, for one of the answers of
- *  a Choice, an ending. What a line or a script asks beyond this quest's own journal is not judged: it counts as open. */
+ *  a Choice, an ending. What a line or a script asks beyond this quest's own journal is not judged: it counts as open.
+ *  Finding 2372: and who has FINISHED has nothing left to lose but the guild: a stage at which somebody throws the player out (CO_1 300,
+ *  a miner dead; CO_9 100, the report too late) is not for them either. */
 export function otherRoads(db, liveSources, quests) {
   const holds = (cmp, v, want) => [v === want, v !== want, v > want, v >= want, v < want, v <= want][Number(cmp)] !== false;
   const GIVES = /\bplayer"?\s*->\s*(?:additem|addspell)\b|\bpcraiserank\b|\bmod(?:pcfacrep|reputation)\s*,?\s*\+?\s*[1-9]/i;
@@ -3542,6 +3544,8 @@ export function otherRoads(db, liveSources, quests) {
     (m.get(index) ?? m.set(index, []).get(index)).push(row);
   };
   const lines = new Map(); // dial -> its lines that offer a menu
+  const thrownOutAt = new Set(liveSources.filter((src) => src.dial && /\bpcexpell\b/i.test(String(src.result ?? '').replace(/;[^\n]*/g, '')))
+    .flatMap((src) => (src.info.conds ?? []).filter((c) => c.type === '4' && c.cmp === '0').map((c) => `${c.name?.toLowerCase()}:${c.value}`)));
   const menusOf = (dial, line) => {
     const n = (line.conds ?? []).find((c) => c.type === '1' && c.fn === CHOICE_FN && c.cmp === '0')?.value;
     if (!(n > 0)) return null;
@@ -3595,7 +3599,8 @@ export function otherRoads(db, liveSources, quests) {
     for (const have of all) {
       if (SLIP_STAGES[quest]?.includes(have)) continue; // who went wrong is still taken along by a friend who did not (1851)
       const list = all.filter((s) => s > have && !ROAD_NEEDS_THE_DEAD[quest]?.[have]?.includes(s) && !reach.get(have).has(s) && all.some((was) => was < have && next.get(was).includes(s))
-        && [...reach.get(have)].some((x) => !reach.get(s).has(x) && x !== s && (m.get(x).some((w) => w.gives) || (answers.has(have) && row.branches?.includes(x)))));
+        && ((row.branches?.includes(have) && thrownOutAt.has(`${quest}:${s}`))
+          || [...reach.get(have)].some((x) => !reach.get(s).has(x) && x !== s && (m.get(x).some((w) => w.gives) || (answers.has(have) && row.branches?.includes(x))))));
       if (list.length) (out[quest] ??= {})[have] = list;
     }
   }
