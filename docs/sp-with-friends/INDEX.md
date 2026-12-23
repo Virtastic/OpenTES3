@@ -6,6 +6,8 @@ or the browser cause in a game that Morrowind made for one player on a desktop.
 Read [STANDING-INSTRUCTIONS.md](STANDING-INSTRUCTIONS.md) first.
 All magic effects in one table, with how far each is checked: [magic-table.md](magic-table.md). Who does what in a fight, the page or the simulator: [who-does-it-table.md](who-does-it-table.md). The traps: [trap-table.md](trap-table.md).
 Every message that is said once between page, server and simulator, and what repairs it when it is lost: [told-once-table.md](told-once-table.md). Every place in the server where a timer asks the clock: [two-clocks-table.md](two-clocks-table.md).
+Dying in the middle of a story fight, alone and with a friend, fight by fight: [dying-in-a-story-fight.md](dying-in-a-story-fight.md).
+Every message that is said once between page, server and simulator, and what repairs it when it is lost: [told-once-table.md](told-once-table.md).
 Every movie, and every place where the desktop stops and the browser does not: [movies-and-other-stops.md](movies-and-other-stops.md).
 Every movie, and every place where the desktop stops and the browser does not: [movies-and-other-stops.md](movies-and-other-stops.md). What the original keeps only once: [what-is-kept-once.md](what-is-kept-once.md).
 Records of the build of 16 November at every quest stage, two logins each (what is repaired, and that nothing is repaired twice): [old-records-two-logins.md](old-records-two-logins.md). A folder written by that build's own code, opened by this one and back: [old-records-hard-cases.md](old-records-hard-cases.md).
