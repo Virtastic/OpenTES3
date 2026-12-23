@@ -80,3 +80,21 @@ So walls get a little more than the ground, and ours are lit as much as the orig
 
 No picture of Ald-ruhn, Sadrith Mora or a Vivec walk at night exists. s1280 has only a street of Balmora and a canton from the shore. Three more places are written, not run: `ot3-1065-night-town-places.diff` in `~/opentes3-work/gfx-diffs-combined/`, then `MEASURE_ON=1 SCENARIOS="s1280" DRAWUP_PLACES=aldruhn-street,sadrith-street,vivec-walk DRAWUP_HOURS=night`, once as it is and once with `DRAWUP_QUERY=&farlamps=1`.
 Tools: `~/opentes3-work/gfx346/tool/walls.mjs` (walls), `~/opentes3-work/gfx346/panes.py` and `panes.jpg` (windows; from game files, never commit), `~/opentes3-work/gfx-diffs-combined/tools-pass341/townlight.mjs`, `lampwalk.mjs --models`.
+
+## Is a laptop's night darker than the original's? (pass 359)
+
+**No, except in the shade the moon throws.** A laptop with built-in graphics is about a quarter darker than medium, because medium's picture adapts to the dark (up to half a stop, 0.75 computed; 0.71 and 0.77 measured at two spots of `midnote`). But every tier shows the picture at brightness 1.2, the original at 1.0.
+
+Balmora's mossy ground at 1:00, brightness of 255, computed from the weather table, the light's code and the last pass:
+
+| clear night | original | laptop, Masser up | laptop, no moon | medium, Masser up | medium, no moon |
+|---|---|---|---|---|---|
+| open ground | 22 | 38 | 38 | 50 | 50 |
+| ground in a house's moon shade | 22 (houses throw none) | **13** | no shade | **17** | no shade |
+| wall towards the light | 19 | 23 | 26 | 31 | 35 |
+| wall away from it | 7 | 13 | 26 | 17 | 35 |
+
+- Cloudy is the same within 2; in rain a laptop's open ground is at 35 against 22.
+- **Check against the pictures** (`midnote`; the old night light on medium, worked back to the original's brightness): open ground 31 on the laptop against about 19, moon shade 6 against about 9. The ratios fit (1.7 and 0.6).
+- **Assumed:** the original as our engine's code describes it (its unseen night light, no house shadows, brightness 1.0), and medium fully adapted. No picture of the original program was compared, and lamps are left out.
+- **Nothing to change for Christmas.** If the shade is too dark for somebody, a little of the moon's light could fall into it as sky light (January, a matter of taste).

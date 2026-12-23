@@ -3606,5 +3606,6 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Pictures `rainlite`** (s2009 on low, `65b8c54f`): `rainlite`, `wind`, `lowfog` with `daycolour`, all three advice yes. In `claims-sheet.md`, section 6.
 - **Pictures `weather2`** (s2205 on WebGL 2): the world is there in every weather, low and high. Wet ground seen for the first time.
 - **Asked and read:** nothing Brave leaves readable separates a card from a chip (section 1 of the note).
-- **Pictures `midnote`** (s2005, WebGPU): laptop settings in order; moonlight shadows clear on laptop and medium; haze faint on medium; OT3-3353 a yes, a small one.
+- **Pictures `midnote`** (s2005, WebGPU): laptop settings in order; moonlight shadows clear on laptop and medium; haze faint on medium; OT3-3353 judged, not taken.
+- **Laptop nights** (`towns-at-night.md`): a quarter darker than medium's, but brighter than the original's except in the moon's shade (computed).
 - **Still open:** `roughsea`, `s2226`, `lowfog`, and the five dives on the final build against 33, 48, 24.

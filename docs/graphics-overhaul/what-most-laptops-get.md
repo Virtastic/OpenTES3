@@ -7,7 +7,7 @@ OT3-1065, notes only, 2026-12-23, read on `89d202649` and `470b760da`. The order
 **In short**
 1. Chrome never chooses medium. A laptop with built-in graphics, 8 GB and more than 4 threads runs **high with the heavy parts taken out**.
 2. The tier choice had a hole: some built-in graphics counted as graphics cards (OT3-3352, merged), and Brave's players land on low by lot and without limits otherwise (OT3-3356, diff ready, a decision).
-3. One leftover number is worth changing now: the shadows reach as far as on high with maps of half the size, so they are **twice as coarse as on medium and high** (OT3-3353, diff ready, waits for its picture).
+3. The shadows reach as far as on high with maps of half the size, so they are **twice as coarse as on medium and high**. A shorter reach (OT3-3353) was judged on 23 December and not taken: a house's shadow on Balmora's main street is gone seen from the strider's landing, and the finer edges show only enlarged.
 4. When frames get slow, the game shortens the view and nothing else. On these laptops the first two steps save next to nothing (counted), so it gives the land back and tries again later.
 
 ## 1. Who ends where
@@ -121,7 +121,7 @@ The limit in [`perf-budget.md`](perf-budget.md) is defined on the test card (Arc
 
 | # | number, on the limited high | why | the picture that shows it | when |
 |---|---|---|---|---|
-| 1 | shadows reach **4,096 to 3,072** (OT3-3353) | half the size of a dot near and far; medium's shadows exactly. Between 3,072 and 4,096 units lie 55 to 103 pieces in view (counted), which are then not drawn a second time: up to 0.4 to 0.9 ms of main thread (computed at 7 to 9 µs a draw). Lost: faded shadows from 44 to 58 m, paler ones from 20 m | Balmora 16:00 and a look down a street, `&shadowdist=4096` against `3072` | page, before 24 December 08:00, after the picture |
+| 1 | shadows reach **4,096 to 3,072** (OT3-3353) | half the size of a dot near and far; medium's shadows exactly. Between 3,072 and 4,096 units lie 55 to 103 pieces in view (counted), which are then not drawn a second time: up to 0.4 to 0.9 ms of main thread (computed at 7 to 9 µs a draw). Lost: faded shadows from 44 to 58 m, paler ones from 20 m | Balmora 16:00 and a look down a street, `&shadowdist=4096` against `3072` | **not taken**, reach stays 4,096 |
 | 2 | rings in rain **2 to 1** (`rainlite` here too) | the dearest view there is; on low the pair looks right (seen: half the rings, still a rained-on sea) | s2009 `rain-shore` with the line of section 1. **Needs water baked for this case on WebGPU**, which only low has today | January |
 | 3 | largest picture **4.0 to about 2.3 million dots** | every cost per dot falls by up to 40%; softer on fine screens | Balmora noon in a window of 2560x1600, both sizes side by side | January, after a week of `mpix` and `gpuMs` |
 | 4 | `min size` **0.005 to 0.003** | things that pop up at a cell border: 5% to 0.4% of the ways (counted), for 9 to 16 far pieces more all round | just after a border on foot | January, with medium |
