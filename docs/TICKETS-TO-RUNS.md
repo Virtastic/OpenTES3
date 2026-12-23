@@ -49,8 +49,8 @@ one who writes it may choose a closer one.
 | OT3-2649 1440: a fine paid on a line that died: gold and stolen goods gone, and still wanted | s1811: written, 67bffb791, unrun | a1d0646c2371c4d4e |
 | OT3-2882 1536: a thief arrested with more than 64 different stolen things found 64 of them in the evidence chest, the ... | s654: written, b9ad44e96, unrun | a1d0646c2371c4d4e |
 | OT3-2825 1505: a quest stage written after the line had dropped was forgotten while the page redialled, and the engine ... | s2175: written, af097ff0f, unrun | a547c3fed60da5031 |
-| OT3-2818 1691: the second player to make the same spell under the same name lost it at the next login | s1335 | ae660afb79c994de7 |
-| OT3-2817 1690: a made Light or Night Eye spell with a range was refused and lost, its gold paid | s1335 | ae660afb79c994de7 |
+| OT3-2818 1691: the second player to make the same spell under the same name lost it at the next login | s1335: written, 3b93f4ea5, unrun; needs a test engine with that commit | ae660afb79c994de7 |
+| OT3-2817 1690: a made Light or Night Eye spell with a range was refused and lost, its gold paid | s1335: written, 3b93f4ea5, unrun; needs a test engine with that commit | ae660afb79c994de7 |
 | OT3-2158 1120: a strong brewed potion (Night Eye, Light or Fortify Fatigue from Alchemy 21 up, any potion of an alchemy ... | s2022: written, unrun | ad0558f420e3eebcf |
 | OT3-2533 771: whoever you had killed stood there again when you left, or the server restarted, before the other opponent of ... | s1604: written, af097ff0f, unrun (look for VERDICT 771: the scenario can pass without it) | a547c3fed60da5031 |
 | OT3-2720 1453: after one player's failed fight, Almalexia of the Clockwork City struck the next one during her speech; the ... | none yet: s718 and s1941 play the fight, not the next player after one who gave up | ad0558f420e3eebcf |
