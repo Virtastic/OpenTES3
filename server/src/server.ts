@@ -2109,7 +2109,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   quests.setFineGuardCheck(config.rules.fineGuardCheck);
   quests.contentGuard = (refKey) => contentTable.isGuardRef(refKey); // OT3-780
   quests.setThiefShout(config.rules.thiefShout !== false); // OT3-510
-  world.talkedBeforeDrop = (refKey, player) => quests.takeDroppedTalk(refKey, player.charId); // OT3-278 outbox
+  world.talkedBeforeDrop = (refKey, player, what) => quests.takeDroppedTalk(refKey, player.charId, Date.now(), what); // OT3-278 outbox
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
   world.onDeathCredit = (ck, ref, witnesses, kill) => {
     const seen = witnesses.map((id) => roster.get(id)).filter((p): p is NonNullable<typeof p> => p !== undefined);

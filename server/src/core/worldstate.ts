@@ -1462,7 +1462,7 @@ export class WorldState {
   // Is this player (one of) those talking to an NPC (quests.ts)? Wired by server.ts; the
   // actor facts a non-holder may state hang off it (see actorEvent, ActorDisposition).
   talkingTo?: (refKey: string, playerId: number) => boolean;
-  talkedBeforeDrop?: (refKey: string, player: Player) => boolean; // OT3-278 outbox (quests.takeDroppedTalk)
+  talkedBeforeDrop?: (refKey: string, player: Player, what?: string) => boolean; // OT3-278 outbox (quests.takeDroppedTalk)
   /** OT3-1063 finding 222: a service window's traffic keeps the talker's conversation (quests.touchTalk). */
   touchTalk?: (refKey: string, playerId: number) => void;
   /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (content table
@@ -4383,11 +4383,14 @@ export class WorldState {
         log('info', 'actor.variant_follow_end_in_fight', { from: player.name, cellKey, key: ref.key });
         return;
       }
-      const ended = this.onEscortOrderEnd?.(player, ref.key, this.talkingTo?.(ref.key, player.id) === true) === true;
+      const talking = this.talkingTo?.(ref.key, player.id) === true || this.talkedBeforeDrop?.(ref.key, player, 'follow') === true;
+      const ended = this.onEscortOrderEnd?.(player, ref.key, talking) === true;
       log('info', 'actor.variant_follow_end', { from: player.name, cellKey, key: ref.key, ended });
       return;
     }
-    if (!this.talkingTo?.(ref.key, player.id) && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)) { // finding 1431
+    // Finding 1431: handed over by another speaker's line; finding 1442: or agreed as the line died (single use, so asked last).
+    if (!this.talkingTo?.(ref.key, player.id) && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
+      && !this.talkedBeforeDrop?.(ref.key, player, 'follow')) {
       // The copy's own report again (a door crossed, a reload): its escort already stands.
       log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'variant follow claim without the conversation', key: ref.key });
       return;
@@ -4409,6 +4412,8 @@ export class WorldState {
   private async followClaim(player: Player, body: LTable): Promise<void> {
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     const ref = parseObjRef(body);
+    // Finding 1442: `mine` = whoever says it. A claim the outbox says again names the id of the session that died.
+    if (body.get('mine') === true && body.has('follow')) body.set('follow', player.id);
     const rawFollow = body.get('follow');
     const follow = rawFollow === undefined ? undefined : finite(rawFollow);
     if (!cellKey || !ref || (rawFollow !== undefined && follow !== player.id)) {
@@ -4441,7 +4446,8 @@ export class WorldState {
     const ownPet = ownPrivateSpawnClaim(this.privateSpawns.get(ref.key), player.charId);
     // Finding 1431: or somebody else's line gave it to them (Relam Arinith hands over Rabinna: core/handovers.ts).
     if (follow !== undefined && !ownPet && !this.talkingTo?.(ref.key, player.id) && this.followedBy.get(ref.key)?.follow !== player.id
-      && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)) {
+      && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
+      && !this.talkedBeforeDrop?.(ref.key, player, 'follow')) { // finding 1442: or agreed as the line died
       // Named so a red like s123 says WHICH conversation was missing: the claim's key against
       // who the server thinks is (or just was) talking to it.
       log('warn', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'follow claim without the conversation',
@@ -4464,7 +4470,7 @@ export class WorldState {
       escort = { x, y, z, duration };
     }
     if (follow === undefined) {
-      if (this.followedBy.get(ref.key)?.follow !== player.id) return; // not yours to dismiss
+      if (this.followedBy.get(ref.key)?.charId !== player.charId) return; // not yours to dismiss (by character: finding 1442)
       if (ownPet) await this.notePet(cellKey, ref.key); // before the sweep can find it without a claim
       this.followedBy.delete(ref.key);
       await this.storeFollow(cellKey, ref.key);

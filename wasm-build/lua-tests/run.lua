@@ -5999,6 +5999,39 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+print('finding 1442: who agreed to come along on a dead line, and who was sent somewhere, is said again')
+do
+  fresh()
+  for _, m in ipairs({ 'actors', 'outbox' }) do package.loaded['scripts.mp.' .. m] = nil end
+  local env = stubs.install({})
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return true end }
+  local actors, outbox = require('scripts.mp.actors'), require('scripts.mp.outbox')
+  local me = { id = 'me' }
+  local own = 4
+  actors.init({ ownIdFn = function() return own end, netIdOf = function() return 42 end,
+    playerIdOf = function(o) return o == me and own or nil end })
+  local pilgrim = { id = 'pilgrim', recordId = 'lost pilgrim', isValid = function() return true end,
+    cell = { isExterior = true, gridX = -2, gridY = -7 } }
+  local function ai()
+    local out = {}
+    for _, c in ipairs(env.calls.events) do if c.name == 'ActorAI' then out[#out + 1] = c.body or c.data or c[2] or c end end
+    return out
+  end
+  outbox.onWelcome(0, 'char'); outbox.onReady()
+  outbox.onLost()
+  actors.noteFollow(pilgrim, me)
+  actors.noteTravel(pilgrim, { x = 1, y = 2, z = 3 })
+  check('on the dead line both wait', #ai() == 0 and outbox.depth() == 2, #ai() .. '/' .. outbox.depth())
+  own = 9
+  outbox.onWelcome(0, 'char'); outbox.onReady()
+  check('...and go out when it is back', #ai() == 2, 'n=' .. #ai())
+  local held = outbox.pending('ActorAI')
+  check('...the first names whoever says it', held[1].mine == true and held[1].follow == 4 and held[1].oseq == 1)
+  check('...the second the place', held[2].travel and held[2].travel.x == 1 and held[2].oseq == 2)
+  outbox._reset()
+  for _, m in ipairs({ 'quests', 'actors', 'outbox' }) do package.loaded['scripts.mp.' .. m] = nil end
+end
+
 print('finding 271: the peer never reports a record follow of its own dummy player as "follows nobody"')
 do
   fresh()

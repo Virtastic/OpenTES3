@@ -804,7 +804,7 @@ the last 5 s.
 
 | claim | body | gate | delivery |
 |---|---|---|---|
-| follow / escort | `{cellKey, epoch, ref|net, follow=<own id>|nil, escort={x,y,z,duration}?}` | `follow` must be the sender's own id (nil = dismissed, only by the followed player); a NEW claim needs the conversation; ≤8 followers per player | stored on the cell doc (`follows`, survives peer and world restarts, rebinds to the character's next session), relayed cell-wide; replayed to whoever next holds the cell as `ActorAI{…, epoch=0, follow, escort?}` |
+| follow / escort | `{cellKey, epoch, ref|net, follow=<own id>|nil, escort={x,y,z,duration}?}` | `follow` must be the sender's own id (`mine=true`, finding 1442: read as the sender's id whatever it names; sent through the outbox, and a talk the last session was in when its line died still counts, once) (nil = dismissed, only by the followed player); a NEW claim needs the conversation; ≤8 followers per player | stored on the cell doc (`follows`, survives peer and world restarts, rebinds to the character's next session), relayed cell-wide; replayed to whoever next holds the cell as `ActorAI{…, epoch=0, follow, escort?}` |
 | travel | `{…, travel={x,y,z}}` (AITravel dialogue result) | the conversation | relayed cell-wide |
 | combat | `{…, combat=<own id>}` (a taunt, resisting arrest) | the conversation; about the sender only | relayed cell-wide; the holder starts the real fight |
 | position | `{…, position={cell=string?, x,y,z}}` (PositionCell from a player-gated script, backlog 216) | NOT dialogue-gated; ≤5/min per player, coordinates in-world | sent to the HOLDER only, who teleports the real actor; with no holder the client's own move stands |

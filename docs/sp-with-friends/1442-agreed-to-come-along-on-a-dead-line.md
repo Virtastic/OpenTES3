@@ -1,0 +1,20 @@
+# 1442: who agreed to come along on a dead line stood there for good
+
+- **Where:** `openmw/files/data/scripts/mp/actors.lua` (`noteFollow`, `noteTravel`), `server/src/core/worldstate.ts` (`followClaim`,
+  `variantFollowClaim`), `server/src/core/quests.ts` (`takeDroppedTalk`).
+- **What the player notices:** they tell a pilgrim "travel together" in the seconds before the game notices that the connection is gone.
+  The journal has the stage. The pilgrim never moves.
+- **Who:** whoever ends such a talk in the up to 12 s of a dead line. The retail files have 119 lines with an AiFollow, AiEscort or AiTravel
+  result, 90 of them with a journal entry as well. **Severity:** high for whoever it hits, rare.
+- **Root cause:** the stage waits in the outbox and is said again after the reconnect. "They follow me now" (`ActorAI`) was sent once, into the
+  dead socket. The NPC's script says it only on a change, so never again. Had it been said again, the server would have refused it: it named the
+  id of the dead session, and that session's talk was over.
+- **Fix (OT3-2662):** the claim goes through the outbox, marked `mine`, which the server reads as whoever says it. The talk the last session was in
+  when its line died admits it once, as it already did for the disposition; each of the two now has its own "once". "Wait here" and
+  an NPC a line or a script on the player's page sends somewhere (AiTravel) go the same way.
+- **Proof:** `deadfollow1442.test.ts` on the wire: an ordinary NPC, a quest NPC (their own copy) together with the disposition of the same talk, "wait
+  here", and that nobody is recruited without a talk or under another's id. The first two fail on the old server; "wait here" was lost by
+  the page only. Lua runner, "finding 1442": both claims wait on the dead line and go out after it; fails on the old script. Not played.
+- **Left:** a page that is reloaded or closed in those seconds still loses the claim (it names the NPC by an engine handle, which is not stored). An NPC
+  told to attack the player on a dead line does not attack; left so on purpose.
+- **Needs:** an engine rebake and a server rebuild.

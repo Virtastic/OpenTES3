@@ -3426,23 +3426,28 @@ export class Quests {
   // went with the old one. What the character was talking to when its session closed is kept
   // here for a short while, and admits that one replay (worldstate.ts ActorDisposition).
   private readonly droppedTalks = new Map<string, number>();
+  private readonly droppedTold = new Map<string, Set<string>>(); // finding 1442: what each has admitted already
   private static readonly DROPPED_TALK_MS = 120_000;
   noteDroppedTalks(player: Player, now = Date.now()): void {
     if (player.system) return;
-    for (const [k, at] of this.droppedTalks) if (now - at > Quests.DROPPED_TALK_MS) this.droppedTalks.delete(k);
-    for (const [key, talkers] of this.dialogueLocks) if (talkers.has(player.id)) this.droppedTalks.set(`${player.charId}|${key}`, now);
+    for (const [k, at] of this.droppedTalks) if (now - at > Quests.DROPPED_TALK_MS) { this.droppedTalks.delete(k); this.droppedTold.delete(k); }
+    const note = (key: string): void => { this.droppedTalks.set(`${player.charId}|${key}`, now); this.droppedTold.delete(`${player.charId}|${key}`); };
+    for (const [key, talkers] of this.dialogueLocks) if (talkers.has(player.id)) note(key);
     for (const [k, r] of this.recentlyHeld) { // ...or had just stopped talking to (the lock's own 5 s grace)
       const tail = `#${player.id}`;
-      if (k.endsWith(tail) && now - r.at <= (r.ttl ?? Quests.RECENT_LOCK_MS)) this.droppedTalks.set(`${player.charId}|${k.slice(0, -tail.length)}`, now);
+      if (k.endsWith(tail) && now - r.at <= (r.ttl ?? Quests.RECENT_LOCK_MS)) note(k.slice(0, -tail.length));
     }
   }
-  /** Single use: true once for a (character, NPC) pair noted above, inside the window. */
-  takeDroppedTalk(refKey: string, charId: string, now = Date.now()): boolean {
+  /** Single use: true once for a (character, NPC) pair noted above, inside the window. Finding 1442: once for each kind of
+   *  result (`what`): one talk can change what the NPC thinks of them and have it come along. */
+  takeDroppedTalk(refKey: string, charId: string, now = Date.now(), what = 'disposition'): boolean {
     const k = `${charId}|${refKey}`;
     const at = this.droppedTalks.get(k);
-    if (at === undefined) return false;
-    this.droppedTalks.delete(k);
-    return now - at <= Quests.DROPPED_TALK_MS;
+    if (at === undefined || now - at > Quests.DROPPED_TALK_MS) return false;
+    const told = this.droppedTold.get(k) ?? new Set<string>();
+    if (told.has(what)) return false;
+    this.droppedTold.set(k, told.add(what));
+    return true;
   }
   // OT3-557: ACROSS A GRACEFUL RESTART. close() disconnects every session first (each one notes
   // its talks above), so a conversation the restart cut has its entry here; its ActorDisposition

@@ -2156,7 +2156,12 @@ function actors.noteFollow(obj, target, escort)
     }, obj)
     -- Scenario mirror (s114): what went out, or why nothing did.
     pcall(function() mp.set('followClaim', body and ('sent:' .. tostring(followId)) or 'no-addr') end)
-    if body then mp.sendEvent('ActorAI', body) end
+    if not body then return end
+    if actors.isHolderOf(cellKey) then mp.sendEvent('ActorAI', body); return end
+    -- Finding 1442: said once, like the stage of the same line. In a socket that had died it was lost, and the
+    -- NPC stood there for good. `mine`: whoever says it, our id is another one after a reconnect.
+    body.mine = true
+    outbox.send('ActorAI', body)
 end
 
 -- OT3-278 (F5): the server refused our follow claim (another character has this NPC and no
@@ -2364,7 +2369,8 @@ function actors.noteTravel(obj, dest, initial)
         cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0,
         travel ={ x = dest.x, y = dest.y or 0, z = dest.z or 0 },
     }, obj)
-    if body then mp.sendEvent('ActorAI', body) end
+    if not body then return end
+    if actors.isHolderOf(cellKey) then mp.sendEvent('ActorAI', body) else outbox.send('ActorAI', body) end -- finding 1442
 end
 
 -- SCRIPTED TELEPORT (backlog 216). "PositionCell" from a player-gated script (GetDistance
