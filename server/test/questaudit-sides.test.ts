@@ -71,6 +71,18 @@ const LATER: Row[] = [
   ['draramu hloran', 'il_knightshield', 60, 'il_knightshield', 30], ['velyna seran', 'ms_adulterer', 30, 'ms_adulterer', 20], ['uncle sweetshare', 'bm_moonsugar', 30, 'bm_moonsugar', 10],
   ['erna the quiet', 'bm_womanscorned', 30, 'bm_womanscorned', 10],
 ];
+test('finding 1619: the giant bull netch is for each Fork of Horripilation once', { skip }, async () => {
+  const { t, table } = await data(), netch = 'netch_giant_unique', q = 'da_sheogorath';
+  assert.deepEqual(t.storyKills[netch].filter((k: any) => k.by).map((k: any) => [k.index, k.from, k.by]), [[55, 10, 'fork_horripilation_unique'], [60, 10, 'fork_horripilation_unique']]);
+  for (const at of [10, 20, 30, 40, 50]) assert.equal(table.storyGoesOnWith(netch, { [q]: at }, [{ [q]: 50 }]), true, `a friend at ${at}`);
+  assert.equal(table.storyGoesOnWith(netch, {}, [{ [q]: 50 }]), true, 'a friend who has not been to the shrine');
+  assert.equal(table.storyGoesOnWith(netch, { [q]: 60 }, [{ [q]: 50 }]), false, 'done with it');
+  assert.equal(table.killAhead(netch, { [q]: 50 }), true);
+  assert.equal(table.killAhead(netch, { [q]: 50 }, 1), false);
+  // Nothing else in the game is made like this one.
+  assert.deepEqual(Object.entries(t.storyKills).filter(([, ks]: any) => ks.some((k: any) => k.by)).map(([a]) => a), [netch]);
+});
+
 test('finding 1181: nor from a friend who needs them only at a later step', { skip }, async () => {
   const { t, table } = await data();
   const bad: string[] = [];
@@ -87,6 +99,7 @@ test('finding 1180: friends on the same quest still share its kill', { skip }, a
   const { t, table } = await data();
   const bad: string[] = [];
   for (const [who, kills] of Object.entries<any>(t.storyKills)) {
+    if (kills.some((k: any) => k.by)) continue; // finding 1619: each by the thing in their own hand
     for (const k of kills) {
       const at = Math.max(...[1, ...(t.quests[k.quest]?.stages ?? [])].filter((s: number) => s < k.index && !t.quests[k.quest]?.branches?.includes(s)));
       if (Number.isFinite(at) && at >= (k.from ?? 0) && table.storyGoesOnWith(who, { [k.quest]: at }, [{ [k.quest]: at }])) bad.push(`${who} ${k.quest}:${k.index} at ${at}`);

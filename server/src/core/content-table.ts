@@ -371,7 +371,7 @@ export class ContentTable {
   readonly loneItems: ReadonlySet<string>;
   readonly soldKept: ReadonlySet<string>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
-  private storyKills = new Map<string, { quest: string; index: number; from?: number; asks?: number; n?: number; fails?: true; place?: string }[]>();
+  private storyKills = new Map<string, { quest: string; index: number; from?: number; asks?: number; n?: number; fails?: true; place?: string; by?: string }[]>();
   // Finding 500: actors whose kill only an item of a script asks for (story-kills.json rows with `reward`).
   private rewardKills: ReadonlySet<string> = new Set();
   readonly stashes: ReadonlySet<string>;
@@ -1224,6 +1224,9 @@ export class ContentTable {
     const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
     const orders = (j: Readonly<Record<string, number>>) => kills.filter((k) => on(j, k.quest) && j[k.quest]! < k.index && j[k.quest]! >= (k.from ?? 0));
     const asked = wanted || fighters.some((f) => orders(f).length > 0);
+    // Finding 1619: only the thing in the fighter's hand (the Fork of Horripilation) hears of this death. Whoever strikes no blow gets
+    // nothing from it, or (55: the Fork was in the pack) the failure. In step with the fighter, party credit brings them the stage.
+    if (kills.some((k) => k.by !== undefined && (journal[k.quest] === undefined || on(journal, k.quest)) && at(k.quest) < k.index)) return true;
     const elsewhere = (k: { place?: string }): boolean => k.place !== undefined && where !== undefined && !where.toLowerCase().startsWith(k.place); // GetPCCell compares the beginning
     const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => at(q) <= hi && (at(q) >= lo || on(journal, q) || ((asked || kills.length === 0) && journal[q] === undefined)));
     const asksLater = (q: string, i: number): boolean => kills.some((r) => r.quest === q && r.from === undefined && (r.asks ?? 0) < i);
@@ -1461,7 +1464,7 @@ export class ContentTable {
   }
 
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
-  setStoryKills(table: Record<string, { quest?: string; index?: number; source?: string; from?: number; asks?: number; n?: number; fails?: boolean; place?: string; reward?: string }[]>): void {
+  setStoryKills(table: Record<string, { quest?: string; index?: number; source?: string; from?: number; asks?: number; n?: number; fails?: boolean; place?: string; by?: string; reward?: string }[]>): void {
     this.rewardKills = new Set(Object.entries(table).filter(([, ks]) => ks.some((k) => typeof k?.reward === 'string')).map(([a]) => a.toLowerCase()));
     this.deathScripts = new Map();
     this.deathScriptOf = new Map();
@@ -1484,7 +1487,7 @@ export class ContentTable {
     }
     this.storyKills = new Map(Object.entries(table).map(([a, ks]) =>
       [a.toLowerCase(), ks.flatMap((k) => (typeof k?.quest === 'string' && typeof k.index === 'number' && Number.isFinite(k.index)
-        ? [{ quest: k.quest.toLowerCase(), index: k.index, ...(typeof k.from === 'number' ? { from: k.from } : {}), ...(typeof k.asks === 'number' ? { asks: k.asks } : {}), ...(typeof k.n === 'number' ? { n: k.n } : {}), ...(k.fails === true ? { fails: true as const } : {}), ...(typeof k.place === 'string' ? { place: k.place.toLowerCase() } : {}) }] : []))]));
+        ? [{ quest: k.quest.toLowerCase(), index: k.index, ...(typeof k.from === 'number' ? { from: k.from } : {}), ...(typeof k.asks === 'number' ? { asks: k.asks } : {}), ...(typeof k.n === 'number' ? { n: k.n } : {}), ...(k.fails === true ? { fails: true as const } : {}), ...(typeof k.by === 'string' ? { by: k.by.toLowerCase() } : {}), ...(typeof k.place === 'string' ? { place: k.place.toLowerCase() } : {}) }] : []))]));
   }
 
   /** Finding 1430: what a script writes to the journal when an actor dies, by script id and by actor. */

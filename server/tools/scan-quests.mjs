@@ -4051,10 +4051,11 @@ export function scan(files, opts = {}) {
   // by GetDeadCount is there whenever it happened, so an early kill is not lost; the quest only does not want it yet.
   // Finding 1470: `n`: how many must be dead (`Dead <actor>` >= 5), where it is more than one.
   // Finding 1008: `place`: the stage is written only for a player who stands there. One road that asks for no place is enough.
-  const addKill = (actor, quest, index, source, from, asks, place, n = 1) => {
+  const addKill = (actor, quest, index, source, from, asks, place, n = 1, by = undefined) => {
     const list = (storyKills[actor] ??= []);
     const had = list.find((k) => k.quest === quest && k.index === index);
-    if (!had) { list.push({ quest, index, source, ...(from !== undefined ? { from } : {}), ...(asks > 0 ? { asks } : {}), ...(place ? { place } : {}), ...(n > 1 ? { n } : {}) }); return; }
+    if (!had) { list.push({ quest, index, source, ...(from !== undefined ? { from } : {}), ...(asks > 0 ? { asks } : {}), ...(place ? { place } : {}), ...(n > 1 ? { n } : {}), ...(by ? { by } : {}) }); return; }
+    if (had.by !== by) delete had.by;
     if (had.place !== place) delete had.place;
     if (had.from !== undefined && !(from >= had.from)) { if (from === undefined) delete had.from; else had.from = from; } // the easiest road to the stage
     if (had.n > n) { if (n > 1) had.n = n; else delete had.n; }
@@ -4083,6 +4084,12 @@ export function scan(files, opts = {}) {
     for (const k of killStages(text)) addKill(k.actor, k.quest, k.index, `script:${id}`);
     for (const obj of db.attached.get(id) ?? []) {
       for (const k of killStages(text, obj)) if (k.actor === obj) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from, undefined, k.place);
+      // Finding 1619: the script of a thing in the player's hand that watches somebody else die (da_forkScript: "netch_giant_unique"->OnDeath).
+      // Only who has that thing hears of it (`by`): for everybody else beside them the death writes nothing.
+      if (!db.actorIds.has(obj)) for (const [, who] of text.matchAll(/"([^"]+)"\s*->\s*ondeath\b/gi)) {
+        const own = text.replaceAll(new RegExp(`"${who.replace(/[^\w ]/g, '\\$&')}"\\s*->\\s*(?=ondeath\\b)`, 'gi'), '');
+        for (const k of killStages(own, who.toLowerCase())) if (k.actor === who.toLowerCase()) addKill(k.actor, k.quest, k.index, `script:${id}`, k.from, undefined, k.place, 1, obj);
+      }
     }
   }
   for (const list of Object.values(storyKills)) list.sort((a, b) => a.quest.localeCompare(b.quest) || a.index - b.index);

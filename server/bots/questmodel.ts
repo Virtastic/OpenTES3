@@ -163,6 +163,8 @@ export class Character {
   journal: Record<string, number> = {};
   globals: Record<string, number> = {};
   items: Record<string, number> = {};
+  /** What lines and party credit put into the pack, all in all: what a reward comes to, whatever became of it. */
+  gained: Record<string, number> = {};
   dead: Record<string, number> = {};
   factions = new Map<string, { rank: number; reputation: number; expelled: boolean }>(); // rank from 1
   topics = new Set<string>();
@@ -302,6 +304,8 @@ export class ModelClient {
     if (again) c.playerId = (await c.tc.joinExisting(name, 'hunter22', MANIFEST))['playerId'] as number;
     else c.playerId = (await c.tc.joinAsNew(name, 'hunter22', MANIFEST)).playerId;
     for (const until = Date.now() + 15_000; !c.charId && Date.now() < until; await nap(5)) c.charId = w.server.roster.get(c.playerId)?.charId ?? '';
+    // The opening is behind them: whoever leaves without a word of it is taken for somebody still being made, and gets no credit (1586).
+    if (!again) c.tc.sendEvent('ChargenComplete', {});
     await c.go(START.cell, START.pos);
     return c;
   }
@@ -330,7 +334,7 @@ export class ModelClient {
       case 'FactionUpdate': me.factions.set(lc(v['factionId']), { rank: Number(v['rank']), reputation: Number(v['reputation'] ?? 0), expelled: v['expelled'] === true }); break;
       case 'TopicsLearned': for (const t of (v['topics'] ?? []) as string[]) me.topics.add(lc(t)); break;
       // What party credit hands over besides: an item of the line, and the local of the object that wrote the stage.
-      case 'AdminGive': this.addItem(String(v['recordId']), Number(v['count'] ?? 1)); break;
+      case 'AdminGive': this.gain(String(v['recordId']), Number(v['count'] ?? 1)); break;
       case 'MemberVarUpdate': { const k = keyOf(v['ref']), rec = k && this.w.data.recOf(k); if (rec) this.ownLocal(rec, lc(v['name']), Number(v['value'])); break; }
       case 'WorldKillCount': me.dead[lc(v['refId'])] = Number(v['count']); this.state['killCountOf'] = `${lc(v['refId'])}=${Number(v['count'])}`; break;
       case 'ActorDeath': { const k = keyOf(v['ref']); if (k) { this.deadRefs.add(k); this.version++; } break; }
@@ -580,6 +584,7 @@ export class ModelClient {
     this.me.factions.set(lc(id), f);
     if (f.rank > 0) this.tc.sendEvent('FactionUpdate', { factionId: lc(id), rank: f.rank, reputation: f.reputation, expelled: f.expelled });
   }
+  private gain(id: string, n: number): void { this.me.gained[lc(id)] = (this.me.gained[lc(id)] ?? 0) + n; this.addItem(id, n); }
   private addItem(id: string, n: number): void {
     const had = this.me.items[lc(id)] ?? 0, now = Math.max(0, had + n);
     if (now === had) return;
@@ -673,14 +678,14 @@ export class ModelClient {
     const f = me.factions.get(fac);
     switch (op) {
       case 'journal': case 'setjournalindex': this.setStage(a[0]!, num(1), self); return;
-      case 'additem': if (ref === 'player') this.addItem(a[0]!, num(1)); return;
+      case 'additem': if (ref === 'player') this.gain(a[0]!, num(1)); return;
       case 'addspell': { // the speaker's own script asks for it every frame
         const s = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'spell' && lc(x['id']) === lc(a.join(' ')));
         if (ref === 'player' && s) this.setLocal(lc(s['npc']), lc(s['name']), 1);
         return;
       }
       case 'addsoulgem': { // the speaker's own script counts the filled gems (StrongSoulCheck), as the plan's seam says
-        if (ref === 'player') this.addItem(a[1]!, 1);
+        if (ref === 'player') this.gain(a[1]!, 1);
         const s = ((this.playing?.step.seams ?? []) as Row[]).find((x) => x['k'] === 'soul' && lc(x['id']) === lc(a[0]));
         if (s) this.setLocal(lc(s['npc']), lc(s['name']), Number(s['value']));
         return;

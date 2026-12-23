@@ -239,6 +239,20 @@ test('story kills: from which stage on an OnDeath block writes', () => {
   assert.deepEqual(rows('wolf'), [[90, undefined]], 'a dead count is still there later');
 });
 
+// Finding 1619: da_forkScript is on the Fork, not on the netch, and asks for the death by name.
+test('story kills: a death that the script of a thing in the hand watches', () => {
+  const t = run([[
+    dial('Q_Hunt', 4), info({ id: 'j10', index: 10 }), info({ id: 'j55', index: 55 }), info({ id: 'j60', index: 60 }),
+    scpt('forkscript', 'begin forkscript\nshort OnPCEquip\nif ( GetJournalIndex Q_Hunt < 10 )\n  return\nendif\nif ( "big netch"->OnDeath == 1 )\n  if ( OnPCEquip == 1 )\n    Journal Q_Hunt 60\n  elseif ( OnPCEquip != 1 )\n    Journal Q_Hunt 55\n  endif\nendif\nend'),
+    record('WEAP', [['NAME', z('fork')], ['SCRI', z('forkscript')]]),
+    record('CREA', [['NAME', z('big netch')]]),
+    scpt('nobodys', 'begin nobodys\nif ( "small netch"->OnDeath == 1 )\n  Journal Q_Hunt 60\nendif\nend'),
+  ]]);
+  const k = t.storyKills as Record<string, { index: number; from?: number; by?: string }[]>;
+  assert.deepEqual(k['big netch']?.map((x) => [x.index, x.from, x.by]), [[55, 10, 'fork'], [60, 10, 'fork']]);
+  assert.equal(k['small netch'], undefined, 'a script nothing carries never runs');
+});
+
 // Finding 567: treboniusScript asks the other way round: below MG_Guildmaster 50 it returns, before anything else.
 test('story kills: a stage below which the script returns at its top', () => {
   const t = run([[

@@ -223,6 +223,28 @@ for (const who of ['boss', 'thug'] as const) {
   });
 }
 
+test('finding 1619: the giant bull netch dies by one Fork: friends beside it keep theirs, and who is in step has the stage all the same', async (t) => {
+  const w = await groupWorld(t, {}, {}, { ...TABLES,
+    'story-kills.json': { netch: [{ quest: 'mad', index: 55, from: 10, by: 'fork', source: 's' }, { quest: 'mad', index: 60, from: 10, by: 'fork', source: 's' }] }, 'story-talk.json': {},
+    'phase-quests.json': { mad: { name: 'm', kind: 'side', stages: [10, 40, 50, 55, 60, 70], branches: [55, 70], alternatives: [[55, 60]] } } });
+  const a = await w.join('Avis'), b = await w.join('Brannoc'), c = await w.join('Cyra'), d = await w.join('Dralas');
+  w.party(a, b, c, d); // Dralas has not been to the shrine
+  await journal(a, 'mad', 50);
+  await journal(c, 'mad', 50); // in step, their Fork in the pack
+  await journal(b, 'mad', 10); // has still to fetch the Fork
+  await kill(w, a, 'netch');
+  await journal(a, 'mad', 60);
+  assert.equal(counted(a, 'netch'), true);
+  assert.deepEqual([b, c, d].map((f) => counted(f, 'netch')), [false, false, false], 'no blow of theirs: their Fork would say 55, or nothing');
+  const stage = (f: Friend) => w.server.playerStore.getCached(f.charId)?.journal?.['mad'];
+  assert.deepEqual([stage(b), stage(c)], [10, 60], 'Cyra is brought along, Brannoc is not there yet');
+  await w.walk(b, FAR);
+  await until(() => fact(w, b) === undefined, 'it floats again in Brannoc\'s story');
+  await w.walk(d, FAR);
+  await until(() => fact(w, d) === undefined, 'and in Dralas\'s');
+  assert.deepEqual(fact(w, a), { t: 'dead' });
+});
+
 test('finding 1286: a friend whose own hunt has not begun finds the quarry there when it does', async (t) => {
   const w = await groupWorld(t, {}, {}, { ...TABLES,
     'story-kills.json': { thug: [{ quest: 'hunt', index: 90, from: 40, source: 't' }] }, 'story-talk.json': {},
