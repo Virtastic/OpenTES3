@@ -476,6 +476,18 @@ namespace MWMP
     void noteCriticalBlow(ESM::RefNum avatar, ESM::RefNum victim, int cues);
     int takeCriticalBlow(ESM::RefNum avatar, ESM::RefNum victim);
     std::vector<StuckArrow> takeStuckArrowsFor(ESM::RefNum avatar);
+    /** Findings 2040, 2041 (peer): what somebody else's magic did to an avatar and its active spells do not show a second
+     *  later, when avatars.lua looks. mIndex < 0: a Dispel or a cure took the instance off (2040). Else: this effect of it
+     *  has no duration and wore an attribute or a skill down by mMagnitude in one frame (2041). */
+    struct MagicNews
+    {
+        std::string mSpell;
+        std::string mInstance;
+        int mIndex;
+        float mMagnitude;
+    };
+    void noteAvatarMagic(ESM::RefNum avatar, MagicNews news);
+    std::vector<MagicNews> takeAvatarMagic(ESM::RefNum avatar);
     /** OT3-1063 finding 532 (peer): an avatar's on-strike enchantment on an actor whose blow may be
      *  withheld for a fork (mwmp/strikehold.hpp), not applied: avatars.lua hands it to combat.lua
      *  onHeldStrike, which applies it where the blow went. mItem: the weapon's or projectile's

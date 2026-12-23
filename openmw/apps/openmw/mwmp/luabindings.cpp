@@ -2210,6 +2210,26 @@ namespace MWMP
             }
             return out;
         };
+        // Findings 2040, 2041 (peer): { { spell, instance, index = nil or effect index, magnitude }, ... } since the last call.
+        api["takeAvatarMagic"] = [](sol::this_state state, const sol::object& obj) {
+            sol::table out(state, sol::create);
+            if (!obj.is<MWLua::Object>())
+                return out;
+            int i = 1;
+            for (const MagicNews& n : takeAvatarMagic(obj.as<MWLua::Object>().id()))
+            {
+                sol::table e(state, sol::create);
+                e["spell"] = n.mSpell;
+                e["instance"] = n.mInstance;
+                if (n.mIndex >= 0)
+                {
+                    e["index"] = n.mIndex;
+                    e["magnitude"] = n.mMagnitude;
+                }
+                out[i++] = e;
+            }
+            return out;
+        };
         // OT3-1063 finding 532: the avatar's on-strike enchantments that wait for their blow's fork
         // verdict (strikehold.hpp), since the last call: { { victim, item = record id, indexes, splash, indirect } }.
         api["takeHeldStrikes"] = [](sol::this_state state, const sol::object& obj) {

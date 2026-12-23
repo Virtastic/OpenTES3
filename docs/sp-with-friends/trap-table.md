@@ -34,7 +34,8 @@ The numbers are places, not kinds; a spell with several effects stands where its
 | Disintegrate Armor or Weapon | 9 | the simulator. Since 1894 nobody: **2042** | run |
 | Soul Trap | 1 | does nothing to a player, in the original too | counted |
 
-No trap on a door or chest has a duration of 0, so none is lost the way the mines of the Forgotten Sewer were (**1787**).
+No trap on a door or chest has a duration of 0, so none is lost the way the mines of the Forgotten Sewer were (**1787**). A friend's Cure Poison or Cure
+Paralyzation did not help against a trap: **2040**.
 
 ## The hardest
 

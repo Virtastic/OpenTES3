@@ -2659,7 +2659,7 @@ local eventHandlers = {
             local localId = sp.id and worldmp.toLocal(sp.id)
             local effects = localId and av.withoutBarCarried(localId, sp.effects or {}) or {}
             if localId and #effects > 0 then
-                toPlayer('MP_PeerEffect', { id = localId, on = true, effects = effects,
+                toPlayer('MP_PeerEffect', { id = localId, on = true, effects = effects, once = sp.once == true or nil,
                     magnitudes = av.rolledMagnitudes(sp),
                     taken = av.mirrorCaster(localId, effects, true) == nil or nil,
                 })
@@ -2671,7 +2671,7 @@ local eventHandlers = {
         for _, sp in ipairs(data.remove or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
             -- One instance, not all: a second potion of the same kind is a second instance.
-            if localId then toPlayer('MP_PeerEffect', { id = localId, on = false, remove = true }) end
+            if localId then toPlayer('MP_PeerEffect', { id = localId, on = false, remove = true, own = sp.own == true or nil }) end
         end
     end,
 

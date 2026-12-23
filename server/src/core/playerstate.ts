@@ -3441,7 +3441,8 @@ function effectMagnitudes(ctx: StateCtx, op: ActiveOp): number[] {
 function effectMagnitude(ctx: StateCtx, op: ActiveOp): number {
   return effectMagnitudes(ctx, op).reduce((a, b) => a + b, 0);
 }
-type ActiveOp = { key: string; id: string; effects?: number[]; mags?: number[] };
+// once (finding 2041): over in the frame it lands. own (2040, on a remove): the owner's own instance, dispelled or cured.
+type ActiveOp = { key: string; id: string; effects?: number[]; mags?: number[]; once?: true; own?: true };
 // The sender's ROLLED magnitude per effect (identity.lua snapActive / global.lua
 // avatarEffectsTick), parallel to `effects`, -1 = none: the other body applies exactly that
 // instead of re-rolling a ranged effect into a different speed. Optional (older clients send
@@ -3775,13 +3776,13 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
       for (const [, ov] of t) {
         const o = tbl(ov); const rid = o ? recordId(o.get('id')) : undefined;
         if (!o || !rid) return [];
-        if (!withEffects) { out.push({ key: rid, id: rid }); continue; }
+        if (!withEffects) { out.push({ key: rid, id: rid, ...(o.get('own') === true ? { own: true as const } : {}) }); continue; }
         const fx = tbl(o.get('effects')); const effects: number[] = [];
         if (!fx || fx.size === 0 || fx.size > MAX_EFFECT_INDEXES) return [];
         for (const [, iv] of fx) { const i = finite(iv); if (i === undefined || !Number.isInteger(i) || i < 0 || i >= MAX_EFFECT_INDEXES) return []; effects.push(i); }
         const mags = magsOf(o, effects.length);
         if (mags === null) return [];
-        out.push(mags ? { key: rid, id: rid, effects, mags } : { key: rid, id: rid, effects });
+        out.push({ key: rid, id: rid, effects, ...(mags ? { mags } : {}), ...(o.get('once') === true ? { once: true as const } : {}) });
       }
       return out;
     };
@@ -3795,15 +3796,17 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     }
     const add = ops(e.get('effectsAdd'), true);
     const remove = ops(e.get('effectsRemove'), false);
+    // What stands on the body until it is told gone: not what was over at once, and the owner's own ends are the owner's.
+    const lasting = add.filter((o) => !o.once), ended = remove.filter((o) => !o.own);
     if (add.length > 0 || spellsAdd.length > 0) cureCheck.noteHit(p); // OT3-322: the world did something to the avatar
     // OT3-328: ...and what it landed is a cause, like the owner's own relayed add: a companion's,
     // a healer's or another player's Restore / Cure on the avatar reaches the owner's body, whose
     // damage then falls. Seen by the peer, so it stands until the peer reports it gone.
     if (add.length > 0) {
       cureCheck.noteCause(p, 'effect', activeEffects(add));
-      for (const op of add) cureCheck.noteActive(p, `w:${op.id}`, activeEffects([op]));
+      for (const op of lasting) cureCheck.noteActive(p, `w:${op.id}`, activeEffects([op]));
     }
-    for (const op of remove) cureCheck.dropActive(p, `w:${op.id}`);
+    for (const op of ended) cureCheck.dropActive(p, `w:${op.id}`);
     // OT3-825: what the world put on whom, by name. An area blast from another phase's caster (s718:
     // Almalexia's Wrath on B) left no line in the log, so the cause could only be inferred.
     if (add.length > 0 || spellsAdd.length > 0) log('info', 'state.peer_effects', { player: p.name, add: add.map((o) => o.id).slice(0, 8), spells: spellsAdd.slice(0, 8), remove: remove.length });
@@ -3851,7 +3854,7 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
     // never stored (a stat modifier is not saved; a relog starts at zero and the peer reports again).
     const absorb = absorbReportOf(e.get('absorb'));
     if (absorb) p.peer.sendEvent('SelfAbsorb', absorb);
-    noteWorldEffects(ctx, p, sender, add, remove);
+    noteWorldEffects(ctx, p, sender, lasting, ended);
     if (add.length > 0) { p.peerActiveIds ??= new Set(); for (const op of add) if (p.peerActiveIds.size < 256) p.peerActiveIds.add(op.id); }
     if (add.length > 0 || remove.length > 0) p.peer.sendEvent('SelfActiveSpells', { add, remove });
   }

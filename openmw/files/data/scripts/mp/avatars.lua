@@ -1133,6 +1133,28 @@ local avatarOwnerEffectsBody = {} -- id -> object id the owner-seen set belongs 
 -- nobody's here (its owner's word was forgotten at once) and went to the owner as something the world had put on them.
 M.leaving = {} -- id -> { activeSpellId -> true }, for as long as the body still lists it
 
+-- Findings 2040, 2041: WHAT A LOOK ONCE A SECOND DOES NOT SHOW, from the engine (mwmp/puppets.hpp MagicNews).
+--   off:  the instances a Dispel or a cure took off this body. One of the owner's own that is merely missing here says
+--         nothing (OT3-820: a fresh body, or its clock ran ahead), so the owner's page keeps it; one that was taken off goes.
+--   wear: attributes and skills worn down by effects without a duration (Dagoth Ur's), over in the frame they came.
+M.takenOff = {} -- id -> { activeSpellId -> record id } until the body no longer lists it
+function M.avatarMagic(id, obj)
+    local off, wear = M.takenOff[id] or {}, {}
+    M.takenOff[id] = off
+    if mp.takeAvatarMagic then
+        local ok, list = pcall(mp.takeAvatarMagic, obj)
+        for _, n in ipairs(ok and type(list) == 'table' and list or {}) do
+            if n.index == nil then off[n.instance] = n.spell else
+                local w = wear[n.instance] or { id = n.spell, effects = {}, mags = {} }
+                wear[n.instance] = w
+                w.effects[#w.effects + 1] = n.index
+                w.mags[#w.effects] = n.magnitude
+            end
+        end
+    end
+    return off, wear
+end
+
 local function avatarEffectsTick(now)
     if not (mp.isSystem()) then return end
     local entries = {}
@@ -1190,6 +1212,7 @@ local function avatarEffectsTick(now)
             -- owner put them there.
             local ownerSeen = {}
             local ownerReported = avatarOwnerEffectsSeen[id] or {}
+            local off, wear = M.avatarMagic(id, p.obj)
             if avatarOwnerEffectsBody[id] ~= p.obj.id then ownerReported = {} end -- OT3-820
             avatarOwnerEffectsBody[id] = p.obj.id
             local okE = pcall(function()
@@ -1212,15 +1235,18 @@ local function avatarEffectsTick(now)
                         -- gets this Burden's roll, and an instance not rolled yet waits a tick
                         -- (unseen, so the next tick reports it).
                         local idx, mags, rolled = {}, {}, true
+                        -- Finding 2041: an effect over in this very frame is still listed; `wear` tells it, once.
+                        local worn = {}
+                        for _, i in ipairs(wear[sp.activeSpellId] and wear[sp.activeSpellId].effects or {}) do worn[i] = true end
                         for _, e in ipairs(sp.effects or {}) do
-                            if e.index ~= nil then
+                            if e.index ~= nil and not worn[e.index] then
                                 local m = e.magnitudeThisFrame
                                 if m == 0 and (e.minMagnitude or 0) > 0 then rolled = false end
                                 idx[#idx + 1] = e.index
                                 mags[#idx] = type(m) == 'number' and m or -1
                             end
                         end
-                        if rolled or reported[sp.activeSpellId] then seen[sp.activeSpellId] = sp.id end
+                        if rolled and (#idx > 0 or next(worn) == nil) or reported[sp.activeSpellId] then seen[sp.activeSpellId] = sp.id end
                         if rolled and not reported[sp.activeSpellId] and #idx > 0 then
                             entry.effectsAdd = entry.effectsAdd or {}
                             entry.effectsAdd[#entry.effectsAdd + 1] = { id = worldmp.toNet(sp.id), effects = idx, mags = mags }
@@ -1246,6 +1272,22 @@ local function avatarEffectsTick(now)
                 -- read as gone, and a friend's Shield, given back after a restart, ended on the owner at the next door.
                 local still = {}
                 for _, rid in pairs(ownerSeen) do still[rid] = true end
+                for aid, rid in pairs(off) do -- finding 2040
+                    if not ownerSeen[aid] then
+                        off[aid], ownerReported[aid] = nil, nil
+                        -- Not a friend's of the same name; and not while another of theirs runs here: they cast it again.
+                        if known[rid] and not reported[aid] and not still[rid] then
+                            entry.effectsRemove = entry.effectsRemove or {}
+                            entry.effectsRemove[#entry.effectsRemove + 1] = { id = worldmp.toNet(rid), own = true }
+                            any = true
+                        end
+                    end
+                end
+                for _, w in pairs(wear) do -- finding 2041: over already, so never in `seen` and never told as ended
+                    entry.effectsAdd = entry.effectsAdd or {}
+                    entry.effectsAdd[#entry.effectsAdd + 1] = { id = worldmp.toNet(w.id), effects = w.effects, mags = w.mags, once = true }
+                    any = true
+                end
                 for aid, rid in pairs(ownerReported) do
                     if not ownerSeen[aid] and known[rid] and not still[rid] then
                         entry.effectsRemove = entry.effectsRemove or {}
@@ -2005,6 +2047,7 @@ function M.forgetPlayer(id)
     ownerWater[id], avatarWaterSent[id] = nil, nil -- OT3-943
     -- Finding 2021: and these, the first of them a character's whole spell list.
     avatarSpellsPrev[id], avatarSpellsCured[id], avatarOwnerEffectsBody[id] = nil, nil, nil
+    M.takenOff[id] = nil
     M.resurrectAt[id], latchSince[id], latchFixAt[id] = nil, nil, nil
 end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.

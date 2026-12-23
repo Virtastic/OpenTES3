@@ -1398,6 +1398,40 @@ namespace MWMP
 
     namespace
     {
+        std::vector<std::pair<ESM::RefNum, MagicNews>>& avatarMagic()
+        {
+            static std::vector<std::pair<ESM::RefNum, MagicNews>> v;
+            return v;
+        }
+    }
+
+    void noteAvatarMagic(ESM::RefNum avatar, MagicNews news)
+    {
+        auto& q = avatarMagic();
+        if (q.size() >= sMaxPending) // nobody took them: a body without its player
+            q.erase(q.begin());
+        q.emplace_back(avatar, std::move(news));
+    }
+
+    std::vector<MagicNews> takeAvatarMagic(ESM::RefNum avatar)
+    {
+        std::vector<MagicNews> out;
+        auto& q = avatarMagic();
+        for (auto it = q.begin(); it != q.end();)
+        {
+            if (it->first == avatar)
+            {
+                out.push_back(std::move(it->second));
+                it = q.erase(it);
+            }
+            else
+                ++it;
+        }
+        return out;
+    }
+
+    namespace
+    {
         struct CriticalBlow
         {
             ESM::RefNum mAvatar;

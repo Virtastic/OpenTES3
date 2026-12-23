@@ -854,12 +854,20 @@ local peerInst = {}    -- activeSpellId -> record id, put on by applyPeerEffect'
 local ownInst = {}     -- activeSpellId -> record id, the player's own (cast, drunk, restored)
 local peerPending = {} -- record id -> peer adds not yet seen as an instance
 local peerCancel = {}  -- record id -> peer removes that arrived before their add landed
+identity.askedOff = {} -- finding 2040: own instances whose removal the engine has not carried out yet
+identity.onceAt = {}   -- finding 2041: record id -> when the peer's harm of one frame was put on
+function identity.overAtOnce(sp)
+    local at = identity.onceAt[sp.id]
+    if not at or core.getRealTime() - at >= 2 then return false end
+    for _, e in ipairs(sp.effects or {}) do if e.duration ~= 0 then return false end end
+    return true
+end
 local function claimInstances(spells)
     local present = {}
     pcall(function()
         for _, active in pairs(spells) do
             local aid = active.activeSpellId
-            if active.temporary and aid ~= nil and type(active.id) == 'string' then
+            if active.temporary and aid ~= nil and type(active.id) == 'string' and not identity.overAtOnce(active) then
                 aid = tostring(aid)
                 present[aid] = true
                 if not peerInst[aid] and not ownInst[aid] then
@@ -883,7 +891,7 @@ local function claimInstances(spells)
         end
     end)
     for aid in pairs(peerInst) do if not present[aid] then peerInst[aid] = nil end end
-    for aid in pairs(ownInst) do if not present[aid] then ownInst[aid] = nil end end
+    for aid in pairs(ownInst) do if not present[aid] then ownInst[aid], identity.askedOff[aid] = nil, nil end end
 end
 identity._claimInstances = function() claimInstances(Actor.activeSpells(self)) end -- test handle
 
@@ -892,9 +900,36 @@ identity._claimInstances = function() claimInstances(Actor.activeSpells(self)) e
 -- place before the instance can be seen, or the 0.5 s active diff below declares the peer's
 -- effect as one we cast (s458: the assassin's Wild Vipersword strike -> active_spell_unknown).
 -- data: { id, on, effects, magnitudes } to add; { id, on = false, remove = true } to remove.
+-- Finding 2041: `once`: every effect of it is over in the frame it lands. No instance to count, to claim or to call cured;
+-- identity.overAtOnce keeps the looks from taking it for a cast of ours should one fall on that very frame.
+-- Finding 2040: `own` on a remove: a Dispel or a cure took OUR instance off the body that fights.
 function identity.applyPeerEffect(data)
     if type(data) ~= 'table' or type(data.id) ~= 'string' then return end
     local spells = Actor.activeSpells(self)
+    if data.once == true then
+        identity.onceAt[data.id] = core.getRealTime()
+        local ok, err = pcall(function()
+            spells:add({ id = data.id, effects = data.effects, stackable = true, magnitudes = data.magnitudes,
+                ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true })
+        end)
+        if not ok then print('[mp] peer effect apply failed: ' .. tostring(err)) end
+        return
+    end
+    if data.own == true then
+        claimInstances(spells)
+        pcall(function()
+            for _, active in pairs(spells) do
+                local aid = active.activeSpellId and tostring(active.activeSpellId)
+                if active.temporary and active.id == data.id and aid and ownInst[aid] and not identity.askedOff[aid] then
+                    identity.askedOff[aid] = true
+                    spells:remove(active.activeSpellId)
+                    print('[mp] own effect taken off by another\'s magic: ' .. data.id)
+                    break
+                end
+            end
+        end)
+        return -- the diff below sees it gone and says so, as for our own Dispel
+    end
     if data.on == true then
         identity.notePeerEffect(data.id, true)
         -- OT3-820: every instance already here is claimed BEFORE this add counts as pending,
@@ -961,7 +996,7 @@ local function snapActive()
     local veils, runs = {}, {}
     local ok = pcall(function()
         for _, sp in pairs(Actor.activeSpells(self)) do
-            if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil then
+            if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil and not identity.overAtOnce(sp) then
                 local aid, left = tostring(sp.activeSpellId), {}
                 for _, e in ipairs(sp.effects or {}) do
                     if e.index ~= nil then left[#left + 1] = e.index end

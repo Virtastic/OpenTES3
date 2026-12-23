@@ -10315,6 +10315,67 @@ do
       for k = #inst, 1, -1 do if inst[k].id == 'friends_ward' then table.remove(inst, k) end end
       beat(3)
       check('OT3-2347: control: dispelled on the body, the owner is told, once', gone('friends_ward') == 1, tostring(gone('friends_ward')))
+      -- Findings 2040, 2041: what the engine says beside the list (mp.takeAvatarMagic).
+      do
+        local function ops(kind, id) -- every op of that kind for `id` the owner was sent
+          local out = {}
+          for _, e in ipairs(env.calls.events) do if e.name == 'AvatarEffectsBatch' then
+            for _, entry in ipairs(e.body.entries) do for _, r in ipairs(entry[kind] or {}) do if r.id == id then out[#out + 1] = r end end end
+          end end
+          return out
+        end
+        local news = {}
+        env.mp.takeAvatarMagic = function() local n = news; news = {}; return n end
+        local function drop(id) for k, i in ipairs(inst) do if i.id == id then return table.remove(inst, k).activeSpellId end end end
+        env.calls.events = {}
+        op({ { key = 'd1', id = 'own_fly', effects = { 0 } }, { key = 'd2', id = 'own_shield2', effects = { 0 } } }); beat(2)
+        news = { { spell = 'own_fly', instance = drop('own_fly') } }
+        drop('own_shield2') -- merely missing: its clock ran ahead here
+        beat(3)
+        local fly, shield = ops('effectsRemove', 'own_fly'), ops('effectsRemove', 'own_shield2')
+        check('finding 2040: an enemy\'s Dispel on the body that fights: the owner is told that their own spell is off, once',
+          #fly == 1 and fly[1].own == true, #fly .. ' ' .. tostring(fly[1] and fly[1].own))
+        check('finding 2040: control: one that is merely missing is not said to be taken off', #shield == 1 and shield[1].own == nil, #shield .. ' ' .. tostring(shield[1] and shield[1].own))
+        op({ { key = 'd3', id = 'own_fly', effects = { 0 } } }); env.calls.events = {}
+        news = { { spell = 'own_fly', instance = drop('own_fly') } } -- before the first look at it
+        beat(2)
+        fly = ops('effectsRemove', 'own_fly')
+        check('finding 2040: ...also when it was cast within the second before', #fly == 1 and fly[1].own == true, tostring(#fly))
+        op({ { key = 'd4', id = 'own_fly', effects = { 0 } } }); beat(2); env.calls.events = {}
+        news = { { spell = 'own_fly', instance = drop('own_fly') } }
+        op({ { key = 'd5', id = 'own_fly', effects = { 0 } } }) -- cast again before the look
+        beat(2)
+        check('finding 2040: ...but not when they have cast it again since: the page would lose the new one',
+          #ops('effectsRemove', 'own_fly') == 0, tostring(#ops('effectsRemove', 'own_fly')))
+        env.calls.events = {}
+        news = { { spell = 'wrath of dagoth', instance = 'h1', index = 2, magnitude = 5 }, { spell = 'wrath of dagoth', instance = 'h1', index = 4, magnitude = 5 } }
+        beat(3)
+        local hand = ops('effectsAdd', 'wrath of dagoth')
+        check('finding 2041: an attribute worn down in one frame is told with its roll, once, and never as ended',
+          #hand == 1 and hand[1].once == true and table.concat(hand[1].effects, ',') == '2,4' and table.concat(hand[1].mags, ',') == '5,5'
+            and #ops('effectsRemove', 'wrath of dagoth') == 0, tostring(#hand))
+        -- The look falls on the very frame: the engine still lists what is over (it goes at the start of the next one).
+        env.calls.events = {}
+        news = { { spell = 'wrath of dagoth', instance = 'h2', index = 2, magnitude = 5 } }
+        inst[#inst + 1] = { id = 'wrath of dagoth', activeSpellId = 'h2', temporary = true, effects = { { index = 2, magnitudeThisFrame = 5 } } }
+        beat(1); drop('wrath of dagoth'); beat(2)
+        hand = ops('effectsAdd', 'wrath of dagoth')
+        check('finding 2041: ...and not twice when the look falls on that frame',
+          #hand == 1 and hand[1].once == true and #ops('effectsRemove', 'wrath of dagoth') == 0, #hand .. ' ' .. #ops('effectsRemove', 'wrath of dagoth'))
+        env.calls.events = {}
+        news = { { spell = 'wrath of dagoth', instance = 'h3', index = 2, magnitude = 3 } }
+        inst[#inst + 1] = { id = 'wrath of dagoth', activeSpellId = 'h3', temporary = true, effects = {
+          { index = 0, id = 'damagehealth', duration = 3, minMagnitude = 1, magnitudeThisFrame = 10 }, { index = 2, id = 'damageattribute', duration = 0, minMagnitude = 1, magnitudeThisFrame = 3 } } }
+        beat(1); inst[#inst].effects[2] = nil; beat(2)
+        local told = {}
+        for _, o in ipairs(ops('effectsAdd', 'wrath of dagoth')) do told[#told + 1] = table.concat(o.effects, ',') .. (o.once and ' once' or '') end
+        table.sort(told)
+        check('finding 2041: ...while the same spell\'s harm over seconds is told as ever', table.concat(told, '; ') == '0; 2 once', table.concat(told, '; '))
+        drop('wrath of dagoth'); beat(2)
+        env.mp.takeAvatarMagic = nil
+        op(nil, { { key = 'd4', id = 'own_fly' }, { key = 'd5', id = 'own_fly' } })
+        op(nil, { { key = 'd1', id = 'own_fly' }, { key = 'd2', id = 'own_shield2' }, { key = 'd3', id = 'own_fly' } }); beat(1)
+      end
       -- Finding 1371: TWO IDENTICAL POTIONS ARE TWO EFFECTS (spellcasting.cpp: a potion is Flag_Stackable). The
       -- second one replaced the first on the avatar, and the first one's end took it off as well.
       do
@@ -17942,6 +18003,44 @@ do
   body({ brandy, { id = 'p_brandy', activeSpellId = '3', temporary = true, effects = { { index = 0 } } } })
   id._claimInstances()
   check('OT3-820: ...and takes the peer instance once it lands', #removed == 1 and removed[1] == '3', table.concat(removed, ','))
+  -- Finding 2040: ...unless the body that fights lost OUR instance to somebody's Dispel or cure.
+  removed = {}
+  local theirs = { id = 'p_brandy', activeSpellId = '4', temporary = true, effects = { { index = 0 } } }
+  body({ brandy })
+  id._claimInstances()
+  id.applyPeerEffect({ id = 'p_brandy', on = true, effects = { 0 } })
+  body({ theirs, brandy })
+  id.applyPeerEffect({ id = 'p_brandy', on = false, remove = true, own = true })
+  check('finding 2040: our own spell, dispelled on the body that fights, comes off here too, and only it',
+    #removed == 1 and removed[1] == '1', table.concat(removed, ','))
+  local second = { id = 'p_brandy', activeSpellId = '5', temporary = true, effects = { { index = 0 } } }
+  body({ theirs, brandy, second })
+  id.applyPeerEffect({ id = 'p_brandy', on = false, remove = true, own = true }) -- '1' is asked for and still listed
+  check('finding 2040: two of one name taken off in one frame are two', #removed == 2 and removed[2] == '5', table.concat(removed, ','))
+end
+
+do
+  -- Finding 2041: Dagoth Ur's Wrath wears six attributes down in the frame it lands. The page puts it on once and tells nobody.
+  fresh()
+  local e = stubs.install({})
+  local id = require('scripts.mp.identity')
+  local added = {}
+  local ops = { __index = { add = function(_, o) added[#added + 1] = o end, remove = function() end } }
+  local function body(list) e.setActive(setmetatable(list, ops)) end
+  body({})
+  id.markBaselineReady()
+  id.tick(0)
+  id.applyPeerEffect({ id = 'wrath of dagoth', on = true, once = true, effects = { 2 }, magnitudes = { [2] = 5 } })
+  check('finding 2041: the harm of one frame lands on our own sheet, with the roll', #added == 1 and added[1].magnitudes[2] == 5
+    and added[1].ignoreResistances == true, tostring(#added))
+  e.calls.events = {}
+  body({ { id = 'wrath of dagoth', activeSpellId = '7', temporary = true, effects = { { index = 2, id = 'damageattribute', duration = 0, magnitudeThisFrame = 5 } } } })
+  id.tick(1)
+  body({})
+  id.tick(2)
+  local said = 0
+  for _, ev in ipairs(e.calls.events) do if ev.name == 'mpActiveSpellsOut' then said = said + #(ev.body.add or {}) + #(ev.body.remove or {}) end end
+  check('finding 2041: ...and should the look fall on that frame, it is no cast of ours and no cure', said == 0, tostring(said))
 end
 
 do

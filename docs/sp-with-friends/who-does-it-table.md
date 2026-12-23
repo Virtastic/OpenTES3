@@ -22,7 +22,8 @@ was played for this table. Spells, effect by effect: [magic-table.md](magic-tabl
 | Elemental shields of the one struck | simulator; the page plays the sound (1617) | simulator | run |
 | Reflect and absorb | simulator, once; for a trap the page | simulator | read |
 | Harm of an enemy's spell | simulator. The page took it once more: **1786** | simulator | run |
-| Attribute or skill damage of a spell | each body takes it with the same roll; one sheet comes of it | simulator | read |
+| Attribute or skill damage of a spell | each body takes it with the same roll. Dagoth Ur's, over in one frame, reached only the simulator: **2041** | simulator | run |
+| Dispel by somebody else | the simulator rolls; the page kept the player's own spells: **2040** | simulator | run |
 | Disintegrate | simulator, also for a trap: **2042** | simulator | run |
 | Knockdown and knockout | simulator; shown on every page (382) | simulator | run |
 | Disease or poison caught by a blow | simulator, handed to the page | simulator; never from a player (434) | run |

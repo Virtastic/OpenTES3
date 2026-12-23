@@ -30,13 +30,13 @@ Counts: S = on oneself, T = touch, G = at a distance; spells and all enchantment
 | Lock, Open | T 13, G 2 | never on people; the crime of opening is the page's report, as with a pick | read, no fault |
 | Fire, Shock, Frost Damage, Poison, Damage Health, Magicka, Fatigue | S 22, T 218, G 129; 2; 16 | bars belong to the simulator; the icon to the page | run |
 | Drain Attribute, Health, Magicka, Fatigue, Skill | S 85, T 75, G 99; 18; 155 | 1125, 1126, 1129, 1131 | run |
-| Damage Attribute, Damage Skill | S 1, T 81, G 20; 2; 1. Damage Skill once | each body takes it itself with the same roll; only a new avatar body takes over the page's number | read, no fault |
+| Damage Attribute, Damage Skill | S 1, T 81, G 20; 2; 1. Damage Skill once | each body takes it itself with the same roll; only a new avatar body takes over the page's number. Without a duration (Dagoth Ur's) the page never heard of it: **2041** | run |
 | Weakness to ... (9), Resist ... (10) | S 197, T 21, G 27; 30; 35 | resisting is the simulator's; the page's own roll no longer decides (ignoreResistances) | read, no fault |
 | Disintegrate Weapon, Armor | S 1, T 10, G 13 | worn twice: **1894**; by a trap not at all: **2042** | run |
 | Invisibility, Chameleon, Light, Night Eye | S 53, T 1, G 4; 22; 21 | seen by others (013); Night Eye only on one's own screen; made ones with a range: 1690, 1120 | run |
 | Charm, Calm, Frenzy, Demoralize, Rally | T 26, G 28 | 413, 881, 962, 964; no humanoid is frenzied for everybody (OT3-169) | run |
 | Paralyze, Silence, Blind, Sound | S 11, T 40, G 35; 10; 14 | the fighter's own state on both bodies; twice from one's own blade: **1892**; neither seen nor heard: **1893** | run |
-| Dispel | S 10, T 3, G 4; 1; 5 | one roll for both bodies (1372); others' (965, 974) | run |
+| Dispel | S 10, T 3, G 4; 1; 5 | one roll for both bodies (1372); others' (965, 974). Another's Dispel ended the player's own spells on the simulator only: **2040** | run |
 | Soultrap | T 3, G 4 | the soul goes to the first who trapped, into the smallest gem that fits, on the simulator; the page says so (050, 051, 1373). With two traps the second gets nothing, as in the original | read; s1339 |
 | Telekinesis | S 5; 2; 3 | 15 to 60 feet in the game, 100 the most one can make: 2400 units; the server's limits are above (005). Not on people or bodies, as in the original | read, no fault |
 | Mark, Recall, the two Interventions | S 14; 3; 1 | never through a friend's hand | read |

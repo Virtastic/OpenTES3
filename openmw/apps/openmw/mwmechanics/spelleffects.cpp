@@ -162,6 +162,42 @@ namespace
         return MWMP::isClient() && MWMP::peerRulesBody();
     }
 
+    // Findings 2040, 2041 (puppets.hpp MagicNews): on the simulator, for a player's body.
+    bool tellsOwner(const MWWorld::Ptr& target)
+    {
+        return MWMP::isSimPeer() && MWMP::isAvatar(target.getCellRef().getRefNum());
+    }
+
+    void noteTakenOff(const MWWorld::Ptr& target, const MWMechanics::ActiveSpells::ActiveSpellParams& params)
+    {
+        MWMP::noteAvatarMagic(target.getCellRef().getRefNum(),
+            { params.getSourceSpellId().serializeText(), params.getActiveSpellId().serializeText(), -1, 0.f });
+    }
+
+    // Cure Poison and Cure Paralyzation take single effects; the instance goes when it has no other.
+    void noteCured(const MWWorld::Ptr& target, const ESM::RefId& effectId)
+    {
+        if (!tellsOwner(target))
+            return;
+        for (const auto& params : target.getClass().getCreatureStats(target).getActiveSpells())
+        {
+            const auto& effects = params.getEffects();
+            if (params.hasFlag(ESM::ActiveSpells::Flag_Temporary) && !effects.empty()
+                && std::all_of(
+                    effects.begin(), effects.end(), [&](const auto& effect) { return effect.mEffectId == effectId; }))
+                noteTakenOff(target, params);
+        }
+    }
+
+    void noteWorn(const MWWorld::Ptr& target, const MWWorld::Ptr& caster,
+        const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams, const ESM::ActiveEffect& effect)
+    {
+        if (effect.mDuration == 0.f && caster != target && tellsOwner(target))
+            MWMP::noteAvatarMagic(target.getCellRef().getRefNum(),
+                { spellParams.getSourceSpellId().serializeText(), spellParams.getActiveSpellId().serializeText(),
+                    effect.mEffectIndex, effect.mMagnitude });
+    }
+
     // Finding 1787: harm that is over in this frame, claimed as a script's loss is (statsextensions.cpp).
     void claimHarm(const MWWorld::Ptr& target, int index, float magnitude)
     {
@@ -593,22 +629,31 @@ namespace MWMechanics
                 target.getClass().getCreatureStats(target).getActiveSpells().purgeEffect(
                     target, ESM::MagicEffect::Corprus);
             else if (effect.mEffectId == ESM::MagicEffect::CurePoison)
+            {
+                noteCured(target, ESM::MagicEffect::Poison);
                 target.getClass().getCreatureStats(target).getActiveSpells().purgeEffect(
                     target, ESM::MagicEffect::Poison);
+            }
             else if (effect.mEffectId == ESM::MagicEffect::CureParalyzation)
+            {
+                noteCured(target, ESM::MagicEffect::Paralyze);
                 target.getClass().getCreatureStats(target).getActiveSpells().purgeEffect(
                     target, ESM::MagicEffect::Paralyze);
+            }
             else if (effect.mEffectId == ESM::MagicEffect::Dispel)
                 // Dispel removes entire spells at once
                 target.getClass().getCreatureStats(target).getActiveSpells().purge(
-                    [magnitude = effect.mMagnitude](const ActiveSpells::ActiveSpellParams& params) {
+                    [magnitude = effect.mMagnitude, target](const ActiveSpells::ActiveSpellParams& params) {
                         if (params.hasFlag(ESM::ActiveSpells::Flag_Temporary))
                         {
                             const ESM::Spell* spell = params.getSpell();
                             if (spell && spell->mData.mType == ESM::Spell::ST_Spell)
                             {
                                 auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-                                return Misc::Rng::roll0to99(prng) < magnitude;
+                                const bool off = Misc::Rng::roll0to99(prng) < magnitude;
+                                if (off && tellsOwner(target))
+                                    noteTakenOff(target, params);
+                                return off;
                             }
                         }
                         return false;
@@ -913,7 +958,10 @@ namespace MWMechanics
             else if (effect.mEffectId == ESM::MagicEffect::DamageAttribute)
             {
                 if (!godmode)
+                {
                     damageAttribute(target, effect, effect.mMagnitude);
+                    noteWorn(target, caster, spellParams, effect);
+                }
             }
             else if (effect.mEffectId == ESM::MagicEffect::DamageSkill)
             {
@@ -928,7 +976,10 @@ namespace MWMechanics
                         skill.setBase(std::max(skill.getBase() - effect.mMagnitude, 0.f));
                     }
                     else
+                    {
                         damageSkill(target, effect, effect.mMagnitude);
+                        noteWorn(target, caster, spellParams, effect);
+                    }
                 }
             }
             else if (effect.mEffectId == ESM::MagicEffect::RestoreAttribute)

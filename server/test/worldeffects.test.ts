@@ -75,6 +75,20 @@ test('on the wire: a new sim peer is told what each player is under, the world\'
   const third = await peerIn('Peer3');
   await until('the third peer hears of the rest', () => heard(third, id).length > 0, 3_000);
   assert.deepEqual(heard(third, id), ['+friend_light', '+own_levitate']);
+
+  // Findings 2040, 2041: what Dagoth Ur's Wrath does to the attributes is over in a frame (`once`), and somebody dispelled the player's own Levitate (`own`).
+  third.sendEvent('AvatarEffectsBatch', { entries: [{ id, effectsAdd: [{ id: 'wrath of dagoth', effects: [2], mags: [5], once: true }],
+    effectsRemove: [{ id: 'own_levitate', own: true }, { id: 'friend_light', own: 'yes' }] }] });
+  await until('the owner hears of both', () => told(a, 'wrath of dagoth', 'add') === 1 && told(a, 'own_levitate', 'remove') === 1);
+  const last = a.inbox.events.filter((e) => e.name === 'SelfActiveSpells').at(-1)!.value as Record<string, { id: string; once?: boolean; own?: boolean; mags?: number[] }[]>;
+  assert.equal(last.add![0]!.once, true);
+  assert.deepEqual(last.add![0]!.mags, [5]);
+  assert.deepEqual(last.remove!.map((o) => o.own), [true, undefined], 'said only of the one that was taken off');
+  third.close();
+  await a.waitEvent('ActorAuthorityInfo', (v) => (v as { holderId?: number }).holderId === undefined);
+  const fourth = await peerIn('Peer4');
+  await until('the fourth peer hears of the rest', () => heard(fourth, id).length > 0, 3_000);
+  assert.deepEqual(heard(fourth, id), ['+own_levitate'], 'what was over at once is not put on again; the player\'s own ends by their page\'s word');
 });
 
 test('on the wire: what the world put on a player goes with them across a border between two peers, once, and ends on both', async (t) => {

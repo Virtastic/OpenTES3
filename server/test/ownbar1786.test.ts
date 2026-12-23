@@ -82,3 +82,13 @@ test('findings 1894, 2042: a page wears nobody\'s things under a Disintegrate wh
   for (const what of ['DisintegrateArmor', 'DisintegrateWeapon'])
     srcMatch(s, new RegExp(`effect\\.mEffectId == ESM::MagicEffect::${what}\\)\\s*\\{(?:(?!else if)[\\s\\S])*?if \\(!godmode && !wornElsewhere\\(\\)\\)`));
 });
+
+test('findings 2040, 2041: the engine says what a look once a second does not show', { skip }, () => {
+  const s = readFileSync(join(APPS, 'mwmechanics/spelleffects.cpp'), 'utf8');
+  srcMatch(s, /bool tellsOwner\(const MWWorld::Ptr& target\)\s*\{\s*return MWMP::isSimPeer\(\) && MWMP::isAvatar\(/);
+  srcMatch(s, /const bool off = Misc::Rng::roll0to99\(prng\) < magnitude;\s*if \(off && tellsOwner\(target\)\)\s*noteTakenOff\(target, params\);/);
+  for (const cured of ['Poison', 'Paralyze'])
+    srcMatch(s, new RegExp(`noteCured\\(target, ESM::MagicEffect::${cured}\\);\\s*target\\.getClass\\(\\)\\.getCreatureStats\\(target\\)\\.getActiveSpells\\(\\)\\.purgeEffect\\(\\s*target, ESM::MagicEffect::${cured}\\)`));
+  assert.equal(s.match(/damage(?:Attribute|Skill)\(target, effect, effect\.mMagnitude\);\s*noteWorn\(target, caster, spellParams, effect\);/g)?.length, 2);
+  srcMatch(readFileSync(join(APPS, 'mwmp/luabindings.cpp'), 'utf8'), /api\["takeAvatarMagic"\]/);
+});
