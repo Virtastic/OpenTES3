@@ -229,6 +229,8 @@ export interface ScriptOrderDeps {
   escort?(p: Player, ref: ObjRef, cellKey: string, escort?: { x: number; y: number; z: number; duration: number }): 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant';
   /** OT3-271: the variant `p`'s request about the ref reaches (worldstate.ts variantRouteFor). */
   variantRoute?(p: Player, cellKey: string, refKey: string): string | undefined;
+  /** Finding 1992: the name of the reporter's copy that does not run yet; null = there will be none (worldstate.ts comingCopy). */
+  comingCopy?(p: Player, cellKey: string, refKey: string): string | null | undefined;
   /** OT3-271: a non-follow AI order from `p` on an NPC they escort ends that escort. True = ended. */
   escortOrderEnd?(p: Player, refKey: string): boolean;
   /** OT3-358: a scripted StartCombat on a story NPC forks it for `p` first (phase/fork.ts), so the
@@ -453,6 +455,11 @@ export class ScriptOrders {
     if (holder.id === player.id) return drop('own_holder');
     // OT3-271: their world's copy of the NPC (an escort, a relocated NPC) is what the order is about.
     let vphase = this.deps.variantRoute?.(player, cellKey, ref.key);
+    if (vphase === undefined) {
+      const coming = this.deps.comingCopy?.(player, cellKey, ref.key);
+      if (coming === null) return drop('absent_in_phase');
+      vphase = coming;
+    }
     if (vphase === undefined && this.deps.phaseRefused(player, 'ScriptOrder', cellKey, ref.key)) return this.count(kind, 'absent_in_phase');
 
     // Targets: "player" is the reporter, always; a player's body is never nameable.

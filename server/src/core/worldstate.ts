@@ -2767,6 +2767,7 @@ export class WorldState {
     // OT3-271: escorts of phase-relevant NPCs fork (phase/escort.ts); a copy is what an order reaches.
     escort: (p, ref, cellKey, escort) => this.onEscortOrder?.(p, this.refHome(p, cellKey, ref.key) ?? cellKey, cellKey, ref.key, escort) ?? 'not_relevant',
     variantRoute: (p, cellKey, refKey) => this.variantRouteFor(p, cellKey, refKey),
+    comingCopy: (p, cellKey, refKey) => this.comingCopy(p, cellKey, refKey), // finding 1992
     escortOrderEnd: (p, refKey) => this.onEscortOrderEnd?.(p, refKey) === true,
     // OT3-358: only a phase-listed / story NPC forks on a scripted StartCombat.
     forkForCombat: (p, ref, cellKey) => this.forkForOrder(p, ref, cellKey),
@@ -3476,6 +3477,16 @@ export class WorldState {
   variantRouteFor(p: Player, cellKey: string, refKey: string): string | undefined {
     if (p.system === true || this.variants.size === 0) return undefined;
     return this.variants.route(cellKey, refKey, this.viewerPhaseKey(p, cellKey));
+  }
+
+  /** Finding 1992: a quest moved `refKey` here in `p`'s world and their copy does not run yet (or there is no room for it): the
+   *  name it will have. The simulator keeps what is asked of a copy it does not know yet for ten seconds, in order (scriptorders.lua
+   *  holdOrder); asked without a name it finds the body by its number, at home, beside a stranger. Null: they have no world of
+   *  their own there, so there is nobody to ask. Undefined: not moved here, or the copy runs. */
+  comingCopy(p: Player, cellKey: string, refKey: string): string | null | undefined {
+    if (p.system === true || this.refHome(p, cellKey, refKey) === undefined || this.variantRouteFor(p, cellKey, refKey) !== undefined) return undefined;
+    const key = this.viewerPhaseKey(p, cellKey);
+    return key === undefined || key === BASE_PHASE ? null : key;
   }
 
   /** An event about a variant: to the system peers as is, to the humans in its phase without the
@@ -5239,7 +5250,12 @@ export class WorldState {
         if (isGhostNetRef(r.key)) { this.ghostRefused(player, name, r.key); return; } // OT3-274
         const vphase = this.variantRouteFor(player, ck, r.key);
         if (vphase !== undefined) { body.set(VARIANT_FIELD, vphase); this.engageGhost(player, 'fight', ck, r.key, { vphase }); }
-        else if (this.phaseRefused(player, name, ck, r.key)) return;
+        else {
+          const coming = this.comingCopy(player, ck, r.key); // finding 1992
+          if (coming === null) { log('info', 'actor.dropped', { from: player.name, name, why: 'own copy not there yet' }); return; }
+          if (coming !== undefined) body.set(VARIANT_FIELD, coming);
+          else if (this.phaseRefused(player, name, ck, r.key)) return;
+        }
       }
     }
     if (name === 'ActorAI' &&this.authority.holderOf(str(body.get('cellKey'), MAX_CELL_KEY) ?? '') !== player.id) {

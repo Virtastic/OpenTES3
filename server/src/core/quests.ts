@@ -238,6 +238,8 @@ export interface QuestCtx {
   // OT3-269: the variant (its phase key) a human naming `refKey` is routed to (worldstate.ts
   // variantRouteFor); undefined = the original. A conversation parks the copy it is held with.
   variantRoute?(player: Player, cellKey: string, refKey: string): string | undefined;
+  /** Finding 1992: the copy of theirs that does not run yet; null = there will be none (worldstate.ts comingCopy). */
+  comingCopy?(player: Player, cellKey: string, refKey: string): string | null | undefined;
   /** Finding 1504: is the actor everybody shares, in `cellKey`, the one `player` sees (no copy of their own, not taken elsewhere)? */
   seesShared?(player: Player, cellKey: string, refKey: string): boolean;
   /** Finding 1504: the actors from other cells that stand in `cellKey` in the world `player` sees. */
@@ -3621,7 +3623,10 @@ export class Quests {
         return;
       }
     }
-    const vphase = player.system ? undefined : this.ctx.variantRoute?.(player, cellKey, ref.key);
+    const routed = player.system ? undefined : this.ctx.variantRoute?.(player, cellKey, ref.key);
+    // Finding 1992: held by the name of their copy, also before it runs: without it the one at home stood still beside a stranger.
+    const coming = player.system || routed !== undefined ? undefined : this.ctx.comingCopy?.(player, cellKey, ref.key);
+    const vphase = routed ?? coming ?? undefined;
     // OT3-278 (dialogue F6) / OT3-790: as vanilla, an NPC refuses a talk with the one it is
     // fighting; one fighting ANOTHER player, following, escorting or arresting one, is talked to WALKING:
     // never parked, so their fight or their quest does not stall.
@@ -3643,7 +3648,7 @@ export class Quests {
     let map = this.dialogueLocks.get(ref.key);
     if (!map) this.dialogueLocks.set(ref.key, (map = new Map()));
     const now = Date.now();
-    const park = busy === undefined && this.parkAllowed(ref.key, player.id, now);
+    const park = busy === undefined && coming !== null && this.parkAllowed(ref.key, player.id, now);
     map.set(player.id, { cellKey, ref, at: now, ...(vphase !== undefined ? { vphase } : {}), parked: park });
     if (!player.system) {
       for (const [k, v] of this.talkStarts) if (now - v.since > Quests.TALK_START_MS) this.talkStarts.delete(k);

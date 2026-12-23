@@ -1925,6 +1925,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     phaseRefused: (p, name, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey) === undefined && world.phaseRefused(p, name, cellKey, refKey),
     deadFor: (p, cellKey, refKey) => factsOf(worldCharOf(p, cellKey))?.[cellKey]?.[refKey]?.t === 'dead', // finding 775
     variantRoute: (p, cellKey, refKey) => world.variantRouteFor(p, cellKey, refKey), // OT3-269: the lock is per (ref, phase)
+    comingCopy: (p, cellKey, refKey) => world.comingCopy(p, cellKey, refKey), // finding 1992
     seesShared: (p, cellKey, refKey) => { // finding 1504
       const f = factsOf(worldCharOf(p, cellKey))?.[cellKey]?.[refKey];
       return !(f?.t === 'moved' && f.cell !== cellKey) && world.variantRouteFor(p, cellKey, refKey) === undefined && world.refPresentFor(p, cellKey, refKey);
