@@ -367,6 +367,9 @@ namespace MWWorld
 
             state.mNode->addChild(projectileLightSource);
             projectileLightSource->setLight(projectileLight);
+
+            // The bolt's own light is a few units from it: 10 / distance, far over 1.
+            SceneUtil::capEffectLight(state.mNode->getOrCreateStateSet());
         }
 
         state.mNode->addCullCallback(new SceneUtil::LightListCallback);

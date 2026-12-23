@@ -14,6 +14,7 @@
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/glextensions.hpp>
 #include <components/sceneutil/util.hpp>
+#include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
 
 #include "memorybarrier.hpp"
@@ -147,6 +148,15 @@ namespace SceneUtil
     void configureSunAmbientOverride(const osg::Vec4f& ambient, osg::StateSet* stateset)
     {
         stateset->getOrCreateUniform(OMW_SUN_UNIFORM("ambient"), osg::Uniform::FLOAT_VEC4)->set(ambient);
+    }
+
+    void capEffectLight([[maybe_unused]] osg::StateSet* stateset)
+    {
+#ifdef __EMSCRIPTEN__
+        // OT3-2749: 2 = the whole light sum stops at 1 (lib/light/clamp.glsl), whatever the cell's own value is.
+        if (Settings::shaders().mWebParticleClamp)
+            stateset->getOrCreateUniform("webDayCap", osg::Uniform::FLOAT)->set(2.f);
+#endif
     }
 
     LightManager* findLightManager(const osg::NodePath& path)

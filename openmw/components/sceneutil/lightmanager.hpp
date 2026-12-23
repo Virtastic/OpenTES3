@@ -432,6 +432,10 @@ namespace SceneUtil
         int mode = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 
     void configureSunAmbientOverride(const osg::Vec4f& ambient, osg::StateSet* stateset);
+
+    /// OT3-2749: a spell effect is never drawn brighter than its texture, as in the original. The web build does that for
+    /// particles by itself (OT3-1188); this does it for the flat shapes of the same effects. Same switch.
+    void capEffectLight(osg::StateSet* stateset);
 }
 
 #endif
