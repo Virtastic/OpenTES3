@@ -268,7 +268,7 @@ test('2070: the three ways back lead to that page, and a reload in the middle of
   const game = readFileSync(join(path, '..', 'index.html'), 'utf8');
   assert.ok(html.includes("if (s && s.lockerToken) { location.href = '/join#characters'; return; }"), 'Morrowind Online, signed in');
   assert.ok(game.includes("window.__omwLeaveTo(dest || '/join#characters')"), 'Exit'); assert.ok(game.includes("window.__omwExitToLauncher(signedIn ? '/join#characters' : '/')"), 'the error panel');
-  const a = game.indexOf(" try {\n   if (!location.hash && (location.search"), b = game.indexOf('} catch (e) {}\n if (location.pathname.endsWith', a); assert.ok(a > 0 && b > a);
+  const a = game.indexOf('/*KEEPWORLD*/'), b = game.indexOf('} catch (e) {}\n if (location.pathname.endsWith', a); assert.ok(a > 0 && b > a);
   const reload = (frag: string) => {
     const at: string[] = [], asked: string[] = [];
     new Function('location', 'sessionStorage', 'history', 'fetch', 'window', game.slice(a, b) + '} catch (e) { throw e; }')(

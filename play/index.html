@@ -2361,7 +2361,23 @@ function omwStateDump(s){
  }
  window.__omwHangUp = omwHangUp;
  /*END HANGUP*/
- // opts: { kicker, actionLabel, actionHref } — the default is the multiplayer-styled
+ /*RESETCFG*/
+ // Finding 2115: the address that starts this same game once with the settings the page picks, and the address after it.
+ function omwWithoutReset(search){ var q = search.replace(/^\?/, '').split('&').filter(function(x){ return x && !/^resetcfg=/.test(x); }).join('&'); return q ? '?' + q : ''; }
+ function omwResetHref(l){ var q = omwWithoutReset(l.search); return l.pathname + (q ? q + '&' : '?') + 'resetcfg=1' + l.hash; }
+ // The two lines under a start or a run that broke, unless this start already was such a one.
+ function omwResetLines(doc, l){
+   if (/[?&]resetcfg=1/.test(l.search)) return null;
+   var p = doc.createElement('p'), a = doc.createElement('a');
+   p.className = 'omw-reset'; a.href = omwResetHref(l); a.textContent = 'reset the settings';
+   a.addEventListener('click', function(){ window.__omwAllowLeave = true; });
+   p.appendChild(doc.createTextNode('If this happens every time, ')); p.appendChild(a); p.appendChild(doc.createTextNode('.'));
+   p.appendChild(doc.createElement('br'));
+   p.appendChild(doc.createTextNode('Your keys, characters, saves and login stay as they are.'));
+   return p;
+ }
+ /*END RESETCFG*/
+ // opts: { kicker, actionLabel, actionHref, reset (the two lines above) } — the default is the multiplayer-styled
  // panel with a Reload button, which is what every pre-existing caller wants.
  window.__omwLog = append;
  function fatalOverlay(title, detail, showReload, opts){
@@ -2419,6 +2435,8 @@ function omwStateDump(s){
        });
        box.appendChild(b);
      }
+     var again = opts.reset && omwResetLines(document, location);
+     if (again) box.appendChild(again);
      o.appendChild(box);
      document.body.appendChild(o);
      var fb = box.querySelector('button');
@@ -2509,8 +2527,13 @@ function omwStateDump(s){
  // the resume the parked token was waiting for. The fragment minus the single-use ticket is
  // kept in sessionStorage (this tab only, gone when it closes) and put back before the
  // launcher check runs, so a reload rejoins the same world in the same role.
+ /*KEEPWORLD*/
+ // Finding 2115: so does an address with one of the switches support gives a player (docs/OPTIONS-MENU.md) added by hand:
+ // it named no game, and the world was gone. Any other query chose something else.
+ function omwKeepsWorld(search){ return /^(\?((resetcfg|tier|renderer)=\w+(&|$))*)?$/.test(search); }
+ /*END KEEPWORLD*/
  try {
-   if (!location.hash && (location.search === '' || location.search === '?')) {
+   if (!location.hash && omwKeepsWorld(location.search)) {
      var savedFrag = sessionStorage.getItem('opentes3:bootfrag');
      if (savedFrag) {
        history.replaceState(null, '', location.pathname + location.search + '#' + savedFrag);
@@ -7119,8 +7142,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                // e.g. ?aa=0 reliably disables MSAA. ?resetcfg=1 wipes all user settings.
                try {
                  var ucfg = __userRoot + '/config/openmw/settings.cfg';
-                 if (/[?&]resetcfg=1/.test(location.search) && FS.analyzePath(ucfg).exists) {
-                   FS.unlink(ucfg); append('[cfg] ?resetcfg=1 — user settings.cfg wiped');
+                 if (/[?&]resetcfg=1/.test(location.search)) {
+                   if (FS.analyzePath(ucfg).exists) { FS.unlink(ucfg); append('[cfg] ?resetcfg=1 — user settings.cfg wiped'); }
+                   // Once (finding 2115): left in the address it would take the player's settings again at every reload.
+                   if (!stored.failed) history.replaceState(null, '', location.pathname + omwWithoutReset(location.search) + location.hash);
                  } else if (/[?&]aa=(\d+)/.test(location.search) && FS.analyzePath(ucfg).exists) {
                    var want = 'antialiasing = ' + RegExp.$1;
                    var txt = FS.readFile(ucfg, {encoding:'utf8'});
@@ -8796,12 +8821,12 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          + (mem && mem.peakMb ? ' (it was using ' + (mem.peakMb / 1024).toFixed(1) + ' GB)' : '') + '. '
          + (window.__omwMPEnabled ? 'Rejoin to carry on: you come back where you were. ' : 'Your saves are safe. ')
          + 'Closing other tabs and apps first gives it more room.',
-         true, { actionLabel: window.__omwMPEnabled ? 'Rejoin' : 'Reload' });
+         true, { actionLabel: window.__omwMPEnabled ? 'Rejoin' : 'Reload', reset: true });
        return;
      }
      fatalOverlay('The game hit a fatal error', window.__omwMPEnabled
        ? 'Reload to keep playing. Your progress is saved on the server.'
-       : 'Reload to keep playing. Your saves are kept in this browser.');
+       : 'Reload to keep playing. Your saves are kept in this browser.', true, { reset: true });
    },
    setStatus: (t)=>{ if(t){ append('[status] '+t);
      // Emscripten reports the wasm/.data preload as "Downloading data... (x/y)" — feed the bar.
@@ -8970,7 +8995,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              omwHangUp('engine crashed');
              if (typeof fatalOverlay === 'function') fatalOverlay('The game engine crashed', window.__omwMPEnabled
                ? 'Reload to keep playing. Your progress is saved on the server.'
-               : 'Reload to keep playing. Your saves are kept in this browser.');
+               : 'Reload to keep playing. Your saves are kept in this browser.', true, { reset: true });
            }
          }
          if (glrEnd) try { glrEnd(); } catch (_) {}
@@ -9237,7 +9262,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
         try { window.__omwLoading.show('Starting again', 'The game did not finish starting. What was downloaded is kept.'); } catch (e) {}
         setTimeout(function(){ window.__omwAllowLeave = true; location.reload(); }, 3000);
       } else fatalOverlay('The game did not finish starting',
-        'Your browser did not finish starting the game, twice in a row. Reload to try again. If it happens again, close the browser completely and open it once more.');
+        'Your browser did not finish starting the game, twice in a row. Reload to try again. If it happens again, close the browser completely and open it once more.', true, { reset: true });
     }
     var timer = setInterval(function(){
       var now = Date.now(), gap = now - last; last = now;
@@ -9388,6 +9413,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
 .omw-modal .mw-button{ display:flex; width:100%; margin-top:18px; }
 .omw-modal .mw-button + .mw-button{ margin-top:10px; }
 .omw-modal .omw-err{ margin:12px 0 0; min-height:1.2em; color:var(--mw-bad, #d7643c); font-size:15px; }
+.omw-modal .omw-reset{ margin-top:16px; font-size:15px; }
+.omw-modal .omw-reset a{ text-decoration:underline; color:var(--mw-text-over, #dfc99f); }
 .omw-modal .omw-back{ display:inline-block; margin-top:10px; font-size:15px; color:var(--mw-text, #caa560); }
 /* Small corner buttons over the game (single player's Download save): the theme's button, sized
    for the corner. Multiplayer puts nothing of the page's in the top-right corner (OT3-763; the

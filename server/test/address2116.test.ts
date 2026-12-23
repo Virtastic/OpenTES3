@@ -15,7 +15,7 @@ function tab() {
   const html = readFileSync(PAGE, 'utf8');
   const cut = (a: string, b: string): string => { const i = html.indexOf(a), j = html.indexOf(b, i); assert.ok(i > 0 && j > i, `${a} is in the page`); return html.slice(i, j); };
   const at = html.indexOf("sessionStorage.getItem('opentes3:bootfrag')");
-  const restore = html.slice(Math.max(html.indexOf('/*KEEPWORLD*/'), html.lastIndexOf(' try {\n', at)), html.indexOf('} catch (e) {}\n if (location.pathname', at)) + '} catch (e) {}';
+  const restore = html.slice(html.indexOf('/*KEEPWORLD*/'), html.indexOf('} catch (e) {}\n if (location.pathname', at)) + '} catch (e) {}';
   const read = `try { ${cut("var h = location.hash || '';\n               var tk", "} catch(e){ append('[mp sso err] '")}} catch (e) { throw e; }`;
   const store = new Map<string, string>(), location = { pathname: '/index.html', search: '', hash: '' };
   const history = { replaceState(_s: null, _t: string, u: string) { const m = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(u)!; location.search = m[2] ?? ''; location.hash = m[3] ?? ''; } };

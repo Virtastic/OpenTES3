@@ -11,7 +11,9 @@ tried in a running game for this page**. A number is a finding in `docs/sp-with-
   wins over what the page picks for the machine (the tier) at every later start.
 - The page takes back at a start: values WebGPU has no shaders for (OT3-1794), a viewing distance no tier has (2079), autosave
   online (2080), effects that are switched off (2083), lines the engine cannot read (1093).
-- **To start over:** add `resetcfg=1` to the game's address once. It drops the settings, not the keys, characters or saves.
+- **To start over:** the error screen of a game that does not start or breaks has a link for it. Otherwise, with the game's tab
+  open, add `?resetcfg=1` to its address (`&resetcfg=1` if there is a `?` already). It drops the settings, not the keys, characters,
+  saves or the login, and works once (2115).
 
 ## The controls
 
@@ -63,9 +65,8 @@ F2 opens OpenMW's window of screen effects. It saves the whole list, which then 
   choice is remembered in the browser, for both games. For one start: `renderer=webgl2`, `renderer=webgpu` or `renderer=auto` in
   the address.
 
-## Proposals, not done
+## Decided
 
-1. Do not show what does nothing: window mode, window border, VSync, clustered lighting, and autosave online. The difficulty
-   slider is hidden online in the same way.
-2. A size control for texts and menus, or Ctrl with plus and minus left to the browser while a window is open.
-3. Two lines for a player who wants to start over, instead of an address switch that nobody is told about.
+- What does nothing stays shown in grey, as in the original. Autosave online stays shown until after Christmas; it does nothing (2080).
+- Ctrl with plus and minus is the browser's while a window is open: done (2114).
+- Two lines for a player who wants to start over: done (2115).
