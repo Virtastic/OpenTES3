@@ -473,9 +473,10 @@ end
 local flinch = shared.newFlinch(self)
 local function equipTick(now)
     flinch.tick()
-    if pendingEquip and shared.equipWhenReady(types, self, pendingEquip, equipRetryUntil, now, 'puppet') then
-        pendingEquip = nil
-    end
+    local pending = pendingEquip
+    if not pending then return end
+    pendingEquip = nil -- first: a push that throws is said once (guard.step) and not tried again in every frame
+    if not shared.equipWhenReady(types, self, pending, equipRetryUntil, now, 'puppet') then pendingEquip = pending end
 end
 
 -- M5: intercept every hit landed on this puppet. Handlers run last-registered-first

@@ -6810,6 +6810,23 @@ do
     run(0.3, true, 0)
   end)
   check('a pose without t, y or z is dropped: no throw in MP_Pose or the next frames, later poses still play', okM, tostring(errM))
+  -- OT3-2774: an equipment push that throws is tried once and not in every frame; one that waits is tried again (avatar: 1523).
+  do
+    local sh = package.loaded['scripts.mp.shared']
+    local real, tries, answer = sh.equipWhenReady, 0, 'throw'
+    sh.equipWhenReady = function() tries = tries + 1; if answer == 'throw' then error('boom 2774') end; return answer end
+    pup.eventHandlers.MP_Equip({ slots = { ['16'] = 'iron saber' } })
+    run(0.4, true, 0)
+    check('OT3-2774: a puppet push that throws is not tried again in every frame', tries == 1, tries)
+    tries, answer = 0, false
+    pup.eventHandlers.MP_Equip({ slots = { ['16'] = 'iron saber' } })
+    run(0.2, true, 0)
+    local waited = tries
+    answer = true
+    run(0.2, true, 0)
+    check('OT3-2774: control: one that waits is tried until it is done', waited > 1 and tries == waited + 1, waited .. '/' .. tries)
+    sh.equipWhenReady = real
+  end
   -- a FRIEND's puppet (playerId, no actorKey) is never far-snapped: on a slow link it trails farther
   -- than 128 u for seconds, and the pop is worse than the lag (s172 #180: five snaps in one walk)
   do
