@@ -3242,7 +3242,7 @@ export class Quests {
       });
     }
     if (bounty < before) {
-      // Paid: the arrest is over. Finding 1537: not while some of it is left. The Morag Tong's writs lower the bounty to what
+      // Paid: the arrest is over. Finding 1538: not while some of it is left. The Morag Tong's writs lower the bounty to what
       // they do not cover, and the same guard then asks for that.
       if (bounty === 0) delete player.arrestBy;
       // Finding 153: a sentence's release (the jail screen, after the window closes) may follow.

@@ -1,4 +1,4 @@
-# 1537: Morag Tong writs shown at an arrest, then the fine for the rest: refused
+# 1538: Morag Tong writs shown at an arrest, then the fine for the rest: refused
 
 - **Where:** `server/src/core/quests.ts` `crime`.
 - **What the player notices:** a member of the Morag Tong is arrested with writs in the bag and more on their head than the writs cover (the
@@ -9,6 +9,6 @@
   that. The server ended the arrest at the first lowering of any size. The arrest window has no lock, so what came more than ten seconds after the
   arrest was a bounty lowered out of nothing, and refused.
 - **Fix:** the arrest is over when the whole bounty is. The same for the conversation the server keeps over a dropped line (1440).
-- **Proof:** `server/test/writsthenfine1537.test.ts` on the real server: writs, twenty seconds of reading, the fine; and the same with the line dead
+- **Proof:** `server/test/writsthenfine1538.test.ts` on the real server: writs, twenty seconds of reading, the fine; and the same with the line dead
   in between. Both fail without the fix. It also checks that a paid arrest does not pay the next bounty.
 - **Status:** fixed (OT3-2877), server only. The live server (8093645c) has the fault.

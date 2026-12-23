@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1063 finding 1537: WRITS PRESENTED, THEN THE REST PAID. The Morag Tong's way out of an arrest takes two steps: the writs
+// OT3-1063 finding 1538: WRITS PRESENTED, THEN THE REST PAID. The Morag Tong's way out of an arrest takes two steps: the writs
 // lower the bounty to what they do not cover, and the guard then asks for that (Morrowind.esm, BILL_MT_redeem_writs). The first
 // step ended the arrest on the server, so the second was refused.
 import test, { type TestContext } from 'node:test';
@@ -33,7 +33,7 @@ const restPaid = async (w: GroupWorld, c: Friend): Promise<void> => {
   assert.equal(rec(w, c).bounty, 0, 'wanted no longer');
 };
 
-test('1537: writs first, then the fine for the rest', async (t) => {
+test('1538: writs first, then the fine for the rest', async (t) => {
   const { w, c } = await writsShown(t);
   await restPaid(w, c);
   assert.deepEqual(eventsOf(c.c, 'CrimeUpdate'), [], 'and the rest is not handed back');
@@ -44,7 +44,7 @@ test('1537: writs first, then the fine for the rest', async (t) => {
   assert.equal(((await c.c.waitEvent('CrimeUpdate')).value as { bounty: number }).bounty, 35, 'one arrest settles its own bounty only');
 });
 
-test('1537: the line dies between the two', async (t) => {
+test('1538: the line dies between the two', async (t) => {
   const { w, c, token } = await writsShown(t);
   await page(w, c, token);
   await restPaid(w, c);
