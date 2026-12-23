@@ -138,6 +138,11 @@ const PLAYER_MIGRATIONS = [
       db.exec('CREATE TABLE map_tiles (key TEXT NOT NULL, cell TEXT NOT NULL, px BLOB NOT NULL, PRIMARY KEY (key, cell)) WITHOUT ROWID');
     },
   },
+  {
+    // Finding 1812: which snapshots are past their time, without reading every row.
+    name: '009-snapshots-ts',
+    up: (db: DatabaseSync) => { db.exec('CREATE INDEX IF NOT EXISTS snapshots_ts ON snapshots (ts)'); },
+  },
 ];
 
 /** OT3-278: moves every doc's inline `facts` into player_facts rows (in SQL, no JSON parse in
@@ -907,8 +912,9 @@ export class PlayerStore {
     this.db = openDb(join(dataDir, 'players.db'), PLAYER_MIGRATIONS);
     this.worldId = worldId;
     this.pruneExpired();
+    this.pruneSnapshots(-1); // at boot nobody waits: all of them
     this.sweepTimer = guardedInterval('players', beat({ playersFlush: () => this.flushAll(),
-      playersPrune: () => { if (Date.now() - this.prunedAt >= PRUNE_EVERY_MS) this.pruneExpired(); } }), SWEEP_MS);
+      playersPrune: () => { if (Date.now() - this.prunedAt >= PRUNE_EVERY_MS) this.pruneExpired(); else this.pruneSnapshots(); } }), SWEEP_MS);
     this.sweepTimer.unref();
   }
 
@@ -921,7 +927,14 @@ export class PlayerStore {
     // Backlog 196: a tombstone only has to outlive any sweep that could still rewrite the
     // row (seconds); 90 days is generous, and without this the table grows forever.
     try { this.db.prepare('DELETE FROM erased WHERE at < ?').run(this.prunedAt - ERASED_TTL_MS); } catch { /* best effort */ }
-    try { this.db.prepare('DELETE FROM snapshots WHERE ts < ?').run(this.prunedAt - SNAPSHOT_TTL_MS); } catch { /* best effort */ }
+    this.pruneSnapshots();
+  }
+  /** Finding 1812: a slice at each sweep. In one go it read the whole table (91 ms with a day of 256 people) and then
+   *  freed an hour's rows, all on the event loop; 100 rows are 4 ms, and 45 s of 256 people make 20. */
+  private pruneSnapshots(max = 100): void {
+    try {
+      this.db.prepare('DELETE FROM snapshots WHERE rowid IN (SELECT rowid FROM snapshots WHERE ts < ? ORDER BY ts LIMIT ?)').run(Date.now() - SNAPSHOT_TTL_MS, max);
+    } catch { /* best effort */ }
   }
 
   /** OT3-265: the world's content list is `names` (WorldState.adoptContentList, BEFORE the cell

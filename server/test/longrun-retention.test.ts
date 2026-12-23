@@ -60,3 +60,23 @@ test('chat lines and reports leave after retentionDays while the world stays up'
   assert.ok(Date.now() - oldest('chat_lines') >= 3 * DAY, 'what is inside the limit is kept');
   db.close();
 });
+
+test('finding 1812: old snapshots go in slices, found by an index, and at boot all at once', async (t) => {
+  const dir = tmpDir('longrun-slice-');
+  let store = new PlayerStore(dir);
+  const old = Date.now() - 8 * 24 * 3_600_000;
+  const db = (store as unknown as { db: DatabaseSync }).db;
+  const n = (d: DatabaseSync): number => (d.prepare('SELECT COUNT(*) AS n FROM snapshots').get() as { n: number }).n;
+  const put = (d: DatabaseSync): void => { for (let i = 0; i < 250; i++) d.prepare('INSERT INTO snapshots (key, ts, doc) VALUES (?, ?, ?)').run(`c${i}`, i < 230 ? old + i : Date.now(), '{}'); };
+  put(db);
+  const slice = (): void => (store as unknown as { pruneSnapshots(): void }).pruneSnapshots();
+  slice(); assert.equal(n(db), 150);
+  slice(); slice(); slice(); assert.equal(n(db), 20, 'what is not old stays');
+  const plan = JSON.stringify(db.prepare('EXPLAIN QUERY PLAN SELECT rowid FROM snapshots WHERE ts < ? ORDER BY ts LIMIT 100').all(1));
+  assert.match(plan, /SEARCH snapshots USING .*INDEX snapshots_ts/);
+  db.exec('DELETE FROM snapshots'); put(db);
+  await store.close();
+  store = new PlayerStore(dir);
+  t.after(() => store.close());
+  assert.equal(n((store as unknown as { db: DatabaseSync }).db), 20);
+});
