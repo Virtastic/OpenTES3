@@ -196,7 +196,7 @@ const SSO_PROVIDERS = ['discord', 'google', 'microsoft'];
  * are moderator-shaped by nature. resetCell wipes a cell's contents and is owner-only -
  * it has no command equivalent, so nothing else was gating it at all.
  */
-const ACTION_ROLE: Record<string, DashboardRole> = {
+export const ACTION_ROLE: Record<string, DashboardRole> = {
   kick: 'moderator',
   mute: 'moderator',
   unmute: 'moderator',

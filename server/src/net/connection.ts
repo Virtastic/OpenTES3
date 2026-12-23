@@ -3375,7 +3375,10 @@ export class Connection implements Peer {
     // lookup at once. The fix is to guarantee a username: set [login] requireProfile = true,
     // which refuses SessionReady until one exists, and this fallback becomes unreachable.
     // ponytail: config guarantee, not a second name-resolution path.
-    this.player = this.ctx.roster.addAuthed(account.username ?? account.name, accountKey, account.rank, this, this.ip, char?.id ?? accountKey);
+    // Finding 2039: a sign-in name that is an e-mail address (the setup's owner, the Accounts page's "Add someone") is never
+    // shown: such an account is called as a new sign-in account is, and is found by its account key as before.
+    const publicName = !this.isSystem && account.name.includes('@') ? `Outlander-${this.ctx.social.wireId(accountKey).slice(1, 7)}` : account.name;
+    this.player = this.ctx.roster.addAuthed(account.username ?? publicName, accountKey, account.rank, this, this.ip, char?.id ?? accountKey);
     const created = Date.parse(account.createdAt);
     if (!this.isSystem && account.rank === 0 && Number.isFinite(created)) {
       this.player.probationUntil = created + this.ctx.config.limits.probationHours * 3_600_000;

@@ -3037,9 +3037,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         // outrank rule and admin_audit apply exactly as for a typed /layer.
         case 'layerHandoff':
           if (!online) return { ok: false, message: `${target} is not online in this layer` };
-          return asStaff('layer', ['move', online.name, detail, '--', `requested by ${by || 'the gateway'}`], /^Moved /);
+          return asStaff('layer', ['move', online.name, detail, '--', 'requested by staff'], /^Moved /);
         case 'layerDrain':
-          return asStaff('layer', ['drain', target, '--', detail || `requested by ${by || 'the gateway'}`], /^Draining /);
+          return asStaff('layer', ['drain', target, '--', detail || 'requested by staff'], /^Draining /);
         case 'broadcast':
           if (detail === '') return { ok: false, message: 'nothing to say' };
           broadcastChat(roster, operatorLine(detail));

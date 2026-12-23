@@ -51,13 +51,13 @@ export class RestartCountdown {
     return true;
   }
 
-  cancel(by: string): RestartPlan | undefined {
+  cancel(): RestartPlan | undefined {
     const was = this.plan;
     if (!was) return undefined;
     for (const t of this.timers) this.deps.clearTimer(t);
     this.timers = [];
     this.plan = undefined;
-    this.deps.broadcast(msg('srv.restart.cancelled', { by }));
+    this.deps.broadcast(msg('srv.restart.cancelled', { by: 'the server' }) /* finding 2039: never who */);
     return was;
   }
 

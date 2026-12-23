@@ -295,6 +295,10 @@ function elsewhereHint(ctx: AdminCtx, who: string): string {
   return at && at !== L.layer ? ` They play in layer ${at}: act from that layer (/layer where, the dashboard's layer rows), or /layer move them here from there.` : '';
 }
 
+// Finding 2039: WHAT A PLAYER READS NEVER NAMES WHO ACTED. From the dashboard actor.name is the account's sign-in name, an
+// e-mail address more often than not. The name is in the audit and the log, and in the answer the operator gets.
+const SERVER = 'The server';
+
 // OT3-295: what one Admin.exec call writes to admin_audit besides the result text. Every exit of
 // a command sets it: `no(why, text)` for a refusal or an error, `on(target)` once the target is
 // resolved, `audit()` for what changed. ok | refused (minrank, veto, outrank) | error (args,
@@ -495,7 +499,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         }
         const got = live
           ? { charKey: live.charId, label: live.name }
-          : await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+          : await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
         if (typeof got === 'string') return got;
         ctx.chars!.edit(got.charKey, (doc) => {
           // OT3-454: a new journal revision, so the rejoin's sync moves the stage even below
@@ -518,7 +522,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         const applied = effects ? await ctx.questEffects!.apply(got.charKey, questId, index) : undefined;
         if (live) {
           live.peer.sendEvent('JournalEntry', { questId, index, regress: true });
-          live.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.journal_set', { staff: actor.name, quest: questId, index })));
+          live.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.journal_set', { staff: SERVER, quest: questId, index })));
         }
         audit(rec, actor, 'quest', { sub, questId, ...(sub === 'set' ? { index, effects } : {}), ...(wantLive ? { live: live !== undefined } : {}),
           ...(facts ? { factsRemoved: facts.removed, factsKept: facts.kept.length } : {}),
@@ -735,7 +739,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       const t = await resolveTarget(ctx, actor, name, 'account');
       if (refused(t)) return rec.miss(name, t);
       rec.on(t);
-      const reason = args.slice(2).join(' ').slice(0, MAX_ARG) || `muted by ${actor.name}`;
+      const reason = args.slice(2).join(' ').slice(0, MAX_ARG) || 'no reason was given';
       const until = minutes > 0 ? Date.now() + minutes * 60_000 : undefined;
       ctx.setMuted(t.accountKey!, true, until, reason);
       t.online?.peer.sendEvent('ChatMessage', serverLine(minutes > 0
@@ -790,10 +794,10 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       const t = await resolveTarget(ctx, actor, name, 'online');
       if (refused(t)) return rec.miss(name, t);
       rec.on(t);
-      const reason = args.slice(1).join(' ').slice(0, MAX_ARG) || `kicked by ${actor.name}`;
+      const reason = args.slice(1).join(' ').slice(0, MAX_ARG); // none: the page says "The server ended your session."
       t.online!.peer.disconnect('KICKED', reason);
       audit(rec, actor, 'kick', { reason });
-      return `Kicked ${t.name}: ${reason}`;
+      return `Kicked ${t.name}: ${reason || 'no reason given'}`;
     },
   },
   // OT3-180: the "stuck" fix that works offline -- the saved position goes to the respawn
@@ -807,7 +811,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       const reason = args.slice(1).join(' ').slice(0, MAX_ARG);
       if (!who || !reason) return usage(rec, '/unstick <player|account|charKey> <reason>');
       rec.reason = reason;
-      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+      const got = await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       const safe = ctx.chars!.safePoint();
       ctx.chars!.edit(got.charKey, (doc) => { doc.position = { ...safe }; });
@@ -841,7 +845,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (refused(t)) return rec.miss(who, t);
       rec.on(t);
       if (sub === 'revive') {
-        if (!d.staffRevive(t.online!, actor.name)) return rec.no('invalid', `${t.name} is not downed (use /respawn for a dead body).`);
+        if (!d.staffRevive(t.online!, SERVER)) return rec.no('invalid', `${t.name} is not downed (use /respawn for a dead body).`);
         audit(rec, actor, 'downed', { sub });
         return `Stood ${t.name} up where they lay.`;
       }
@@ -994,7 +998,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (!who || !newName || !reason) return usage(rec, '/rename <player|account|charKey> <new name> -- <reason>');
       rec.reason = reason;
       if (!ctx.chars?.rename) return rec.no('unavailable', 'Renaming is not available on this world.');
-      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+      const got = await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       const res = await ctx.chars.rename(got.charKey, newName);
       if (typeof res === 'string') return rec.no('invalid', res);
@@ -1042,7 +1046,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       }
       const until = new Date(lockUntil).toISOString().slice(0, 16).replace('T', ' ');
       for (const p of ctx.roster.inWorld()) {
-        if (p.accountKey === t.accountKey) p.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.handle_changed', { staff: actor.name, handle, reason })));
+        if (p.accountKey === t.accountKey) p.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.handle_changed', { staff: SERVER, handle, reason })));
       }
       audit(rec, actor, 'handle', { old: r.old, handle, reset, lockedUntil: new Date(lockUntil).toISOString(), live: r.sessions, reason });
       return `Handle of ${t.accountKey} is now ${handle} (was ${r.old ?? 'none'}); `
@@ -1089,7 +1093,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
           const p = t.online;
           if (recordId === GOLD_ID) hintGold(p, 'admin');
           itemSources.credit(p, 'staff', recordId, count);
-          giveItem(p, ctx.records, recordId, count, coded('note', msg('srv.staff.gave_back', { staff: actor.name, count, item: recordId })));
+          giveItem(p, ctx.records, recordId, count, coded('note', msg('srv.staff.gave_back', { staff: SERVER, count, item: recordId })));
           ctx.ledger({ id: 0, ts: Date.now(), reason: `restore by ${actor.name}: ${reason}`,
             a: { char: `staff:${actor.accountKey}`, name: actor.name, gave: [{ id: recordId, n: count }] },
             b: { char: p.charId, name: p.name, gave: [] } });
@@ -1098,7 +1102,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         }
         fellBack = t.online ? `${t.name} is still loading: disconnected and edited on disk instead. ` : `${t.name} is offline: edited on disk. `;
       }
-      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+      const got = await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       ctx.chars!.edit(got.charKey, (doc) => {
         const inv = (doc.inventory ??= []);
@@ -1135,7 +1139,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       rec.reason = reason;
       if (!all && (!Number.isInteger(count) || count < 1 || count > 10000)) return rec.no('args', 'count must be an integer 1-10000 or all.');
       if (!ctx.ledger) return rec.no('unavailable', 'The item ledger is not available on this world.');
-      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+      const got = await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       let taken = 0;
       ctx.chars!.edit(got.charKey, (doc) => {
@@ -1262,7 +1266,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         if (!ctx.chars) return rec.no('unavailable', 'The respawn point is not known on this world.');
         at = ctx.chars.safePoint();
         label = `the respawn point (${at.cellKey})`;
-        told = msg('srv.staff.moving_to_respawn', { staff: actor.name, cell: at.cellKey });
+        told = msg('srv.staff.moving_to_respawn', { staff: SERVER, cell: at.cellKey });
       } else {
         const to = ctx.roster.findByName(dest);
         if (!to) return rec.no('notfound', `No player named "${dest}".`);
@@ -1270,7 +1274,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         if (!to.cellKey || !to.pose) return rec.no('invalid', `${to.name} is not in a cell yet.`);
         at = { cellKey: to.cellKey, x: to.pose.x, y: to.pose.y, z: to.pose.z };
         label = `${to.name} (${to.cellKey})`;
-        told = msg('srv.staff.moving_to_player', { staff: actor.name, name: to.name, cell: to.cellKey });
+        told = msg('srv.staff.moving_to_player', { staff: SERVER, name: to.name, cell: to.cellKey });
       }
       sendTeleport(t.online!, at.cellKey, at);
       t.online!.peer.sendEvent('ChatMessage', serverLine(told));
@@ -1319,13 +1323,13 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (!ctx.restore) return rec.no('unavailable', 'Restore is not available on this world.');
       // Without the offline tools, a raw character key is still restorable (it outranks nobody known).
       const got = ctx.chars
-        ? await offlineChar(ctx, actor, who, rec, `Your character was restored by ${actor.name}; rejoin to continue.`)
+        ? await offlineChar(ctx, actor, who, rec, 'Your character was restored by the server; rejoin to continue.')
         : await (async () => {
           const t = await resolveTarget(ctx, actor, who, 'online');
           if (refused(t) && t.refuse !== 'notfound') return rec.miss(who, t);
           if (refused(t)) { rec.targetKey = who; rec.targetName = who; return { charKey: who, label: who }; }
           rec.on(t);
-          t.online!.peer.disconnect('KICKED', `Your character was restored by ${actor.name}; rejoin to continue.`);
+          t.online!.peer.disconnect('KICKED', 'Your character was restored by the server; rejoin to continue.');
           ctx.resume.revokeAccount(t.online!.accountKey);
           return { charKey: t.charKey!, label: t.name };
         })();
@@ -1514,7 +1518,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
           extra = ' Applies to the next death; nobody is downed by the switch.';
         } else {
           c.rules.downed = false;
-          const r = ctx.downedSwitch?.resolveAll(actor.name) ?? { revived: [], parked: 0, owed: 0 };
+          const r = ctx.downedSwitch?.resolveAll(SERVER) ?? { revived: [], parked: 0, owed: 0 };
           extra = ` Stood up ${r.revived.length} downed player(s) where they lay${r.revived.length ? ` (${r.revived.slice(0, 10).join(', ')})` : ''} with the usual protection window;`
             + ` dropped ${r.parked} parked down(s) and ${r.owed} owed respawn(s) (their next login is ordinary). Later deaths are plain respawns.`;
           rec.fields.revived = r.revived.length; rec.fields.parked = r.parked; rec.fields.owed = r.owed;
@@ -1542,7 +1546,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         return p ? `Restart at ${when(p.at)} UTC (in ${Math.max(0, Math.round((p.at - Date.now()) / 1000))} s) by ${p.by}: ${p.reason}.` : 'No restart scheduled.';
       }
       if (args[0] === 'cancel') {
-        const was = r.cancel(actor.name);
+        const was = r.cancel();
         if (!was) return rec.no('notfound', 'No restart is counting down.');
         audit(rec, actor, 'restart', { cancel: true, wasAt: new Date(was.at).toISOString(), by: was.by });
         return `Cancelled the restart ${was.by} set for ${when(was.at)} UTC; players were told.`;
