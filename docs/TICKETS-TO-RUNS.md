@@ -25,6 +25,8 @@ scenario names only in its verdict lines (s2033 to s2037, s2146, s2147 and other
 
 OT3-2756 has no commit on the branch at all.
 
+Tickets that came after 06:36 are not here. For the faults mended on 12-23 that a player can notice see [FIXES-TO-RUNS.md](FIXES-TO-RUNS.md).
+
 ## The urgent ones without a run on the release head
 
 | Ticket | The run asked for |
@@ -57,7 +59,7 @@ one who writes it may choose a closer one.
 | OT3-2771 1468: a quest target killed away from its home cell stands at home again for its killer | s2177: written, 966f40e05, unrun | adf0a3cd3eb5412a3 |
 | OT3-2541 1187: the leader logs out and their world stays on the friend's screen (people missing, doors locked) | s437: written, unrun | ad0558f420e3eebcf |
 | OT3-2540 1186: who leaves the party in the middle of an escort loses the quest NPC to the others | s1630: written, unrun | ad0558f420e3eebcf |
-| OT3-2962 1832: "Back to sign-in" did not sign out: the next person got the last one's characters, and after their own ... | s448 or s449 | a3ea0b511ba90ca35 |
+| OT3-2962 1832: "Back to sign-in" did not sign out: the next person got the last one's characters, and after their own ... | s448 VERDICT 1832, night of 12-23 | written |
 | OT3-2950 1831: after Exit the next character, or the next account in the same tab, found the last one's chat, whispers included | s448 | a3ea0b511ba90ca35 |
 | OT3-2901 1717: a server that did not answer in time sent an invited player to the ownership check, and a new one past the ... | s2147 | a3ea0b511ba90ca35 |
 | OT3-2550 1393: a start that stands still at "100%" for ever because one engine worker never started | s2147: written, af097ff0f, unrun | a547c3fed60da5031 |
