@@ -32,7 +32,7 @@ Counts: S = on oneself, T = touch, G = at a distance; spells and all enchantment
 | Drain Attribute, Health, Magicka, Fatigue, Skill | S 85, T 75, G 99; 18; 155 | 1125, 1126, 1129, 1131 | run |
 | Damage Attribute, Damage Skill | S 1, T 81, G 20; 2; 1. Damage Skill once | each body takes it itself with the same roll; only a new avatar body takes over the page's number | read, no fault |
 | Weakness to ... (9), Resist ... (10) | S 197, T 21, G 27; 30; 35 | resisting is the simulator's; the page's own roll no longer decides (ignoreResistances) | read, no fault |
-| Disintegrate Weapon, Armor | S 1, T 10, G 13 | worn twice: **1894** | run |
+| Disintegrate Weapon, Armor | S 1, T 10, G 13 | worn twice: **1894**; by a trap not at all: **2042** | run |
 | Invisibility, Chameleon, Light, Night Eye | S 53, T 1, G 4; 22; 21 | seen by others (013); Night Eye only on one's own screen; made ones with a range: 1690, 1120 | run |
 | Charm, Calm, Frenzy, Demoralize, Rally | T 26, G 28 | 413, 881, 962, 964; no humanoid is frenzied for everybody (OT3-169) | run |
 | Paralyze, Silence, Blind, Sound | S 11, T 40, G 35; 10; 14 | the fighter's own state on both bodies; twice from one's own blade: **1892**; neither seen nor heard: **1893** | run |

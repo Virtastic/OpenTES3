@@ -8766,7 +8766,7 @@ do
     g:find("return { key = e.key, id = worldmp.toNet(e.id), effects = e.effects, mags = e.mags }", 1, true) ~= nil)
   check('the peer reports the avatar roll back to the owner',
     g:find("{ id = worldmp.toNet(sp.id), effects = idx, mags = mags }", 1, true) ~= nil)
-  local _, n = g:gsub('magnitudes = av%.mirroredMagnitudes%(localId, effects, sp%),', '')
+  local _, n = g:gsub('magnitudes = av%.rolledMagnitudes%(sp%),', '')
   check('both appliers (avatar and self) pass the roll to activeSpells:add', n == 2)
   check('the engine pins a passed roll as min == max, capped at the record max',
     cpp:find('effect.mMinMagnitude = effect.mMaxMagnitude = std::clamp(*m, 0.f, std::max(0.f, cap));', 1, true) ~= nil)
@@ -8777,13 +8777,10 @@ do
   local m = rm({ effects = { 0, 2, 5 }, mags = { 12, -1, 7.5 } })
   check('rolledMagnitudes keys by effect index and drops -1', m[0] == 12 and m[2] == nil and m[5] == 7.5)
   check('rolledMagnitudes of an older sender (no mags) is empty: the engine rolls', next(rm({ effects = { 0 } })) == nil)
-  -- Finding 1894: a Disintegrate wears the things of the body it struck; the other body hears it as the items' state.
-  local wearTold = require('scripts.mp.reconcile').wearTold or function(_, _, x) return x end
-  local curse = { effects = { { id = 'firedamage' }, { id = 'disintegratearmor' }, { id = 'DisintegrateWeapon' } } }
-  local w = wearTold(curse, { 0, 1, 2 }, { [0] = 12, [1] = 30 })
-  check('finding 1894: on the second body a Disintegrate runs its time and wears nothing', w[0] == 12 and w[1] == 0 and w[2] == 0,
-    tostring(w[1]) .. '/' .. tostring(w[2]))
-  check('finding 1894: only the effects that are handed over', wearTold(curse, { 0 }, { [0] = 12 })[1] == nil)
+  -- Findings 1894, 2042: a Disintegrate, an enemy's or a trap's, reaches the other body at its real size; the page's engine
+  -- wears nothing while a simulator does (server/test/ownbar1786.test.ts has the engine's half).
+  check('finding 2042: a trap that eats armour reaches the body that wears it at full size',
+    n == 2 and rm({ id = 'armor eater', effects = { 0 }, mags = { 30 } })[0] == 30)
 end
 
 print('s171 a creature bite held for one peer frame is shown on a client that saw no frame of it')

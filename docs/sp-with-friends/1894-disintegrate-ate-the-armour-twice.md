@@ -10,7 +10,7 @@
   - An effect that runs on over a login goes from the page to the new avatar in the same way: both wear.
 - **Who:** everybody online whom an enemy with Disintegrate strikes. **Severity:** medium (repair costs; a piece can break that should have held).
 - **Fix (OT3-2991):** the second body gets the effect at a size of 0: icon and time stay, nothing is worn twice. The state of the items travels as before.
-- **Kept:** the icon's text says 0 points while it runs.
+- **Changed by finding 2042:** the size stays as it is, and the page wears nothing while a simulator does. At size 0 a trap's Disintegrate wore nothing at all.
 - **Proof:** Lua runner, "finding 1894" (run against the code from before: fails). The double wear itself is read from `spelleffects.cpp`, `avatarItemStatesTick`
   (every 2 s) and the merge in `playerstate.ts`; not played.
 - **Needs:** engine rebake and peer rebuild (client Lua runs in both). The live build 8093645c has the fault.

@@ -75,3 +75,10 @@ test('finding 1788: a weapon is worn by the body that strikes the blow', { skip 
   const s = readFileSync(join(APPS, 'mwmechanics/combat.cpp'), 'utf8');
   srcMatch(s, /void reduceWeaponCondition\([^)]*\)\s*\{(?:(?!setCharge)[\s\S])*attacker == getPlayer\(\) && MWMP::isClient\(\) && MWMP::peerRulesBody\(\)\)\s*return;/);
 });
+
+test('findings 1894, 2042: a page wears nobody\'s things under a Disintegrate while a simulator does', { skip }, () => {
+  const s = readFileSync(join(APPS, 'mwmechanics/spelleffects.cpp'), 'utf8');
+  srcMatch(s, /bool wornElsewhere\(\)\s*\{\s*return MWMP::isClient\(\) && MWMP::peerRulesBody\(\);/);
+  for (const what of ['DisintegrateArmor', 'DisintegrateWeapon'])
+    srcMatch(s, new RegExp(`effect\\.mEffectId == ESM::MagicEffect::${what}\\)\\s*\\{(?:(?!else if)[\\s\\S])*?if \\(!godmode && !wornElsewhere\\(\\)\\)`));
+});

@@ -2660,7 +2660,7 @@ local eventHandlers = {
             local effects = localId and av.withoutBarCarried(localId, sp.effects or {}) or {}
             if localId and #effects > 0 then
                 toPlayer('MP_PeerEffect', { id = localId, on = true, effects = effects,
-                    magnitudes = av.mirroredMagnitudes(localId, effects, sp),
+                    magnitudes = av.rolledMagnitudes(sp),
                     taken = av.mirrorCaster(localId, effects, true) == nil or nil,
                 })
             end
@@ -2832,7 +2832,7 @@ local eventHandlers = {
                 end
                 local ok, err = pcall(function()
                     spells:add({ id = localId, effects = effects, caster = av.mirrorCaster(localId, effects, p.obj), stackable = stack,
-                        magnitudes = av.mirroredMagnitudes(localId, effects, sp), elapsed = not observer and tonumber(sp.elapsed) or nil,
+                        magnitudes = av.rolledMagnitudes(sp), elapsed = not observer and tonumber(sp.elapsed) or nil,
                         ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true, quiet = true })
                 end)
                 if not ok then print('[mp] avatar active effect add failed: ' .. tostring(err)) end

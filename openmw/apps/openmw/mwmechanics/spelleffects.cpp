@@ -155,6 +155,13 @@ namespace
         return runs == MWMP::ScriptClass::Both || runs == MWMP::ScriptClass::World;
     }
 
+    // Findings 1894, 2042: a page wears nobody's things while a simulator does. The body there has every Disintegrate that
+    // the page has, an enemy's and a trap's, and the state of each piece comes back.
+    bool wornElsewhere()
+    {
+        return MWMP::isClient() && MWMP::peerRulesBody();
+    }
+
     // Finding 1787: harm that is over in this frame, claimed as a script's loss is (statsextensions.cpp).
     void claimHarm(const MWWorld::Ptr& target, int index, float magnitude)
     {
@@ -1146,7 +1153,7 @@ namespace MWMechanics
             {
                 if (!target.getClass().hasInventoryStore(target))
                     return ESM::ActiveEffect::Flag_Invalid;
-                if (!godmode)
+                if (!godmode && !wornElsewhere())
                 {
                     static const std::array<int, 9> priorities{
                         MWWorld::InventoryStore::Slot_CarriedLeft,
@@ -1170,7 +1177,7 @@ namespace MWMechanics
             {
                 if (!target.getClass().hasInventoryStore(target))
                     return ESM::ActiveEffect::Flag_Invalid;
-                if (!godmode)
+                if (!godmode && !wornElsewhere())
                     disintegrateSlot(target, MWWorld::InventoryStore::Slot_CarriedRight, effect.mMagnitude);
             }
             return ESM::ActiveEffect::Flag_Applied;

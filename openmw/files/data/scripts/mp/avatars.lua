@@ -1108,9 +1108,7 @@ local function rolledMagnitudes(sp)
     end
     return out
 end
-function M.mirroredMagnitudes(localId, indexes, sp) -- finding 1894
-    return reconcile.wearTold(magicRecordOf(localId), indexes, rolledMagnitudes(sp))
-end
+M.rolledMagnitudes = rolledMagnitudes
 function M.mirrorCaster(localId, indexes, body) return reconcile.mirrorCaster(magicRecordOf(localId), indexes, body) end -- finding 1895
 local AVATAR_EFFECTS_EVERY = 1.0
 local avatarSpellsReported = {} -- id -> { localSpellId -> true }

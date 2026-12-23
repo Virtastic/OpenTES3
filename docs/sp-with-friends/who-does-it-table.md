@@ -23,6 +23,7 @@ was played for this table. Spells, effect by effect: [magic-table.md](magic-tabl
 | Reflect and absorb | simulator, once; for a trap the page | simulator | read |
 | Harm of an enemy's spell | simulator. The page took it once more: **1786** | simulator | run |
 | Attribute or skill damage of a spell | each body takes it with the same roll; one sheet comes of it | simulator | read |
+| Disintegrate | simulator, also for a trap: **2042** | simulator | run |
 | Knockdown and knockout | simulator; shown on every page (382) | simulator | run |
 | Disease or poison caught by a blow | simulator, handed to the page | simulator; never from a player (434) | run |
 | Disease caught by searching a body | page (1573) | does not happen | run |
@@ -52,7 +53,7 @@ was played for this table. Spells, effect by effect: [magic-table.md](magic-tabl
 
 | what | who | state |
 |---|---|---|
-| Trap on a door or chest (468 in the game) | page springs it, the simulator takes the harm (006); each character has their own trap (021) | run |
+| Trap on a door or chest (468 in the game, [trap-table.md](trap-table.md)) | page springs it, the simulator takes the harm (006); each character has their own trap (021) | run |
 | Its blast on somebody beside | nobody; it reaches one foot, five feet for six of them (the Hlaalu and Redoran vaults, Ashalmawia, Dubdilla) | read, stays |
 | Lockpick, probe and their wear | page; the server keeps the lock | read |
 | Proximity mines and their bolts (14, Forgotten Sewer) | page; the harm got lost: **1787** | run |
