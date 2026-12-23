@@ -31,6 +31,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { wantsFirefox, spawnFirefox, bidiUrl, bidiAsCdp } from './firefox-cdp.mjs';
+import { watchCensus } from './census-log.mjs';
 import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote, refusedDraws, pictureVerdict, flatRun, FLAT_PICTURES, PLAYER_POLICY, comesAsPlayer, DRAWN_EXPR, drawnWatch } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
 import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
@@ -1828,6 +1829,7 @@ for (const file of files) {
         // and leak a headless Chrome (each retail client pins ~1.5 GB) — close it here.
         if (torndown) { c.close(); return c; }
         clients.push(c);
+        watchCensus(c, file); // OT3-2889
         return c;
       },
     })]);
