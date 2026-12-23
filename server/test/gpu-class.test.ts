@@ -89,7 +89,7 @@ test('finding 1665: the AMD chips seen live are told from the cards', opts, () =
       assert.equal(omwGpuClass(null, d3d(name)), want, 'WebGL 2: ' + name);
     }
   assert.equal(omwGpuClass(null, 'ANGLE (AMD, AMD Radeon R3 Graphics (stoney LLVM 15.0.7), OpenGL ES 3.2)'), 'igpu');
-  assert.equal(omwTierGpuCap({ ...HIGH, vd: '24576' }, omwGpuClass({ vendor: 'amd', architecture: 'rdna-2' }, d3d(chips[0][1])), '').tier.vd, '12288');
+  assert.equal(omwTierGpuCap({ ...HIGH, vd: '24576' }, omwGpuClass({ vendor: 'amd', architecture: 'rdna-2' }, d3d(chips[0]![1]!)), '').tier.vd, '12288');
 });
 
 test('omwTierGpuCap: igpu capped to shadow 2048 / vd 12288; dgpu, unknown and overrides untouched', opts, () => {
