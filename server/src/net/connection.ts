@@ -3596,6 +3596,7 @@ export class Connection implements Peer {
     this.ctx.quests.sendGlobalSync(this.player); // Phase 4 character-shadowed quest globals
     this.ctx.world.sendFarContainers(this.player); // finding 498 (OT3-1882): the far chests those scripts count, first
     this.ctx.quests.sendScriptsSync(this.player); // backlog 219: the campaign's running global scripts
+    this.ctx.quests.onCharacterBack(this.player); // finding 1560
     this.ctx.quests.sendOpenMenus(this.player); // OT3-1849 (finding 436): choice menus not answered yet
     // OT3-278 (state F9): the restore set is out. The client holds MWScript shut for a returning
     // character until this (and its own record pass) has landed; same socket, so in order.

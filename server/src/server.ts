@@ -2033,6 +2033,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
         for (const h of r.hides ?? []) world.stageHide(p, h.cellKey, h.refKey, `${r.stage} gated started`);
       }
     },
+    stepsCaughtUp: (p) => { // finding 1560: whom those lines sent elsewhere or took away: the leader's page told it to whoever was there
+      if (!config.sharing.stageEnables) return;
+      for (const r of missedStageActs(contentTable.effectTables, (id) => contentTable.phaseRefsOf(id), playerStore.getCached(p.charId))) world.stageAct(p, r, true);
+    },
     journalJoined: (p) => {
       questReturn.watch(p); // finding 1557
       if (!config.sharing.stageEnables) return;

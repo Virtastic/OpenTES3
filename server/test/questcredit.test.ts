@@ -1168,6 +1168,82 @@ test('a credited object local reaches a friend whose page closed while the write
   } finally { Date.now = real; }
 });
 
+// Finding 1560: party credit asked who was in the world in the second of the write. A friend beside the leader whose page was
+// loading again just then got nothing, and by the rule 'adjacent' nothing of that quest any more, step after step.
+test('a friend whose page reloads while the leader takes a step has it when they are back (finding 1560)', async () => {
+  let now = 1_800_000_000_000;
+  const real = Date.now; Date.now = () => now;
+  try {
+    type M = Player & { inWorld: boolean; lastInputAt?: number; charId: string };
+    const play = async (o: { mateAt?: string; idle?: number; awayMs?: number; early?: boolean; leadGone?: boolean; twice?: boolean; own?: number; other?: boolean }) => {
+      const w = harness({ party: ['lead', 'mate'], rule: 'adjacent', stages: { mq: [10, 20, 30, 40] }, items: (_q, i) => (i === 20 ? { ring_test_a: 1 } : undefined) });
+      const lead = w.add('lead') as M, mate = w.add('mate', o.mateAt ?? '0,0') as M;
+      mate.lastInputAt = now - (o.idle ?? 1000);
+      w.setJournal('lead', 'mq', 10); w.setJournal('mate', 'mq', 10);
+      const leave = () => { mate.inWorld = false; w.quests.onCharacterLeft(mate); };
+      const back = () => { mate.inWorld = true; w.quests.onCharacterBack(mate); };
+      leave();
+      now += 5_000;
+      w.quests.handleEvent(lead, 'JournalEntry', entry('mq', 20));
+      now += 60_000;
+      w.quests.handleEvent(lead, 'JournalEntry', entry('mq', 30));
+      assert.equal(w.journalOf('mate').mq, 10, 'not before they are back');
+      if (o.twice) { back(); leave(); } // gone again before the first seconds are over
+      now += o.awayMs ?? 30_000;
+      if (o.leadGone) lead.inWorld = false;
+      if (o.other) mate.charId = 'mate2';
+      mate.lastInputAt = now;
+      back();
+      if (o.own !== undefined) w.setJournal('mate', 'mq', o.own); // taken alone meanwhile
+      if (o.early) w.quests.handleEvent(lead, 'JournalEntry', entry('mq', 40)); // the leader goes on at once
+      w.quests.creditMissed(mate);
+      const told = w.events('mate', 'JournalEntry').map((e) => e.body['index']);
+      w.quests.creditMissed(mate);
+      assert.equal(w.events('mate', 'JournalEntry').length, told.length, 'once');
+      const out = { at: w.journalOf('mate').mq, told, given: w.given.length, second: w.journalOf('mate2').mq };
+      await w.close();
+      return out;
+    };
+    assert.deepEqual(await play({}), { at: 30, told: [20, 30], given: 1, second: undefined }, 'both steps, in order, with what the line hands over');
+    assert.equal((await play({ awayMs: 120_000 })).at, 30, 'a page that takes minutes');
+    assert.equal((await play({ awayMs: 20 * 60_000 })).at, 30, 'a machine that had to be started again');
+    assert.deepEqual((await play({ early: true })).told, [20, 30, 40], 'before the next one is judged');
+    assert.equal((await play({ twice: true })).at, 30, 'a second reload in between');
+    assert.equal((await play({ leadGone: true })).at, 30, 'the leader has gone to bed');
+    assert.deepEqual(await play({ own: 40 }), { at: 40, told: [], given: 0, second: undefined }, 'who took them alone meanwhile is not moved back and given nothing twice');
+    assert.deepEqual((await play({ own: 20 })).told, [30], 'or only the one they lack');
+    assert.equal((await play({ mateAt: '9,9' })).at, 10, 'somebody who was elsewhere missed nothing');
+    assert.equal((await play({ idle: 6 * 60_000 })).at, 10, 'nor somebody who had walked away from the keyboard');
+    assert.equal((await play({ awayMs: 40 * 60_000 })).at, 10, 'nor who stayed away');
+    assert.deepEqual(await play({ other: true }), { at: 10, told: [], given: 0, second: undefined }, "nor the account's other character");
+  } finally { Date.now = real; }
+});
+
+test('and has the menu the step opened and the local its line set, though the leader is long past both (finding 1560)', async () => {
+  let now = 1_800_000_000_000;
+  const real = Date.now; Date.now = () => now;
+  try {
+    const w = harness({ party: ['lead', 'mate'], rule: 'adjacent', stages: { mq: [10, 20] }, locals: (_q, i) => (i === 20 ? ['givenreward'] : undefined) });
+    const lead = w.add('lead'), mate = w.add('mate') as Player & { inWorld: boolean; lastInputAt?: number };
+    mate.lastInputAt = now;
+    w.setJournal('lead', 'mq', 10); w.setJournal('mate', 'mq', 10);
+    mate.inWorld = false; w.quests.onCharacterLeft(mate);
+    const reward = (value: number) => new Map<string, unknown>([['ref', { __refnum: { index: 4242, contentFile: 0 } }], ['cellKey', '0,0'], ['name', 'givenreward'], ['value', value]]) as never;
+    const say = (menu?: Record<string, unknown>) => w.quests.handleEvent(lead, 'DialogueMenu', new Map<string, unknown>([['npc', 'giver_test'], ...(menu ? [['menu', new Map(Object.entries(menu))] as [string, unknown]] : [])]) as never);
+    w.quests.handleEvent(lead, 'JournalEntry', entry('mq', 20));
+    say({ topic: 'deed', info: 'i1', quest: 'mq', stage: 20 });
+    w.quests.handleEvent(lead, 'MemberVarUpdate', reward(1));
+    now += 60_000;
+    say(); // answered
+    w.quests.handleEvent(lead, 'MemberVarUpdate', reward(2)); // the leader's own business
+    mate.inWorld = true; w.quests.onCharacterBack(mate); w.quests.creditMissed(mate);
+    assert.equal(w.journalOf('mate').mq, 20);
+    assert.deepEqual(w.events('mate', 'DialogueMenus').map((e) => (e.body['menus'] as { npc: string }[]).map((m) => m.npc)), [['giver_test']]);
+    assert.equal(w.players.getCached('mate')?.memberVars?.['0,0']?.['c:4242:0']?.['givenreward'], 1);
+    await w.close();
+  } finally { Date.now = real; }
+});
+
 // Finding 466: Raven Rock's ColonyTimer counts the colony's days AND moves its settlers about, so the
 // "keeps its own state only" rule (097) never started it for a friend credited CO_1 50: their colony
 // stayed at its first day. An order to a named NPC on the friend's own engine is safe; one with no ref

@@ -350,6 +350,8 @@ export interface QuestCtx {
    *  script's. */
   /** `stored` (finding 1556): an earlier page left it behind, with nothing else its line did. */
   stageReached?(player: Player, questId: string, idx: number, via?: 'dialogue' | 'script', stored?: boolean): void;
+  /** Finding 1560: the steps the party took while this member's page was away are theirs now. */
+  stepsCaughtUp?(player: Player): void;
   /** Finding 1430: a human's page reports this stage, whatever becomes of it. */
   stageReported?(player: Player, questId: string, idx: number): void;
   /** OT3-717: a human's engine reports these global scripts started (accepted onto their doc). */
@@ -458,6 +460,9 @@ export function presentForCredit(m: Pick<Player, 'lastInputAt' | 'lastActivityAt
 }
 
 type JournalLogEntry = NonNullable<PlayerDoc['journalLog']>[number];
+type OwnLocal = { cellKey: string; ref: ObjRef; name: string; lower: string; value: number; body: JsLike; at: number };
+/** Finding 1560: a step the party took while this member's page was away, with what the writer's page said around it. */
+type MissedStep = { writer: Player; questId: string; idx: number; speaker?: string | undefined; writerWas?: number | undefined; at: number; how: 'dialogue' | 'script'; menus: Map<string, OpenMenu>; locals: OwnLocal[] };
 
 /** OT3-1063 (finding 011): a JournalEntry's `actor`, the speaker whose dialogue wrote the entry
  *  (an NPC record's name: retail's longest is under 32 characters). Anything else is no speaker:
@@ -1778,13 +1783,13 @@ export class Quests {
   /** charId -> the last stage party credit gave them, per lower-case quest. */
   private creditedStage = new Map<string, Map<string, { idx: number; from: string }>>();
 
-  private creditMenu(from: Player, m: Player, quest: string, idx: number): void {
+  private creditMenu(from: Player, m: Player, quest: string, idx: number, kept?: Map<string, OpenMenu>): void {
     let mine = this.creditedStage.get(m.charId);
     if (!mine) this.creditedStage.set(m.charId, mine = new Map());
     mine.set(quest, { idx, from: from.charId });
     const old = Object.entries(this.ctx.players.getCached(m.charId)?.openMenus ?? {}).filter(([, o]) => o.quest === quest && o.stage !== idx);
     if (old.length > 0) this.setOpenMenus(m, (menus) => { for (const [npc] of old) delete menus[npc]; });
-    for (const [npc, menu] of Object.entries(this.ctx.players.getCached(from.charId)?.openMenus ?? {})) {
+    for (const [npc, menu] of kept ?? Object.entries(this.ctx.players.getCached(from.charId)?.openMenus ?? {})) {
       if (menu.quest === quest && menu.stage === idx) this.giveMenu(from, m, npc, menu);
     }
   }
@@ -1835,6 +1840,7 @@ export class Quests {
       || !this.realStage(quest, stage)) { this.drop(player, 'DialogueMenu', 'bad menu'); return; }
     const menu: OpenMenu = { topic, info, quest, stage };
     this.setOpenMenus(player, (menus) => { delete menus[npc]; menus[npc] = menu; });
+    for (const s of this.missedOf(player.charId)) if (s.questId.toLowerCase() === quest && s.idx === stage) s.menus.set(npc, menu); // finding 1560
     for (const acct of this.ctx.partyMembers?.(player.accountKey) ?? []) {
       const m = acct === player.accountKey ? undefined : this.ctx.roster.activeForAccount(acct);
       if (!m) continue;
@@ -1890,9 +1896,63 @@ export class Quests {
     for (const acct of members) {
       if (acct === player.accountKey) continue;
       const m = this.ctx.roster.activeForAccount(acct);
-      if (!m || !this.creditEligible(player, m, now)) continue;
+      if (!m || !m.inWorld) { this.noteMissed(player, acct, questId, idx, speaker, writerWas, now); continue; }
+      this.creditMissed(m); // finding 1560: in order
+      if (this.creditEligible(player, m, now)) this.creditMember(player, m, questId, idx, speaker, writerWas);
+    }
+  }
+
+  // Finding 1560: A FRIEND WHOSE PAGE IS LOADING AGAIN IS STILL THERE. Credit asked who was in the world in the second of the write:
+  // a friend beside the leader who reloaded just then got nothing, and by the rule 'adjacent' nothing of that quest any more. They
+  // count as long as somebody who stands still does (presentForCredit), by their last session; the steps wait until they are back,
+  // each with the menu it opened and the locals its line set (findings 436 and 096), which the writer has long gone past by then.
+  private gone = new Map<string, { p: Player; at: number; missed: MissedStep[] }>(); // by account
+  static MISSED_AFTER_MS = 8_000; // the page has its journal and its pack by then
+  static MISSED_KEPT_MS = 30 * 60_000; // a machine that had to be started again
+
+  private noteMissed(writer: Player, acct: string, questId: string, idx: number, speaker: string | undefined, writerWas: number | undefined, at: number): void {
+    const g = this.gone.get(acct);
+    if (!g || g.missed.length >= 32 || !partyNear(writer, g.p) || !presentForCredit(g.p, at)) return;
+    const q = questId.toLowerCase();
+    const menus = new Map(Object.entries(this.ctx.players.getCached(writer.charId)?.openMenus ?? {}).filter(([, o]) => o.quest === q && o.stage === idx));
+    const step: MissedStep = { writer, questId, idx, speaker, writerWas, at, how: this.talkingOrJustTalked(writer.id) ? 'dialogue' : 'script', menus, locals: [] };
+    for (const w of this.recentOwnLocals.get(writer.charId) ?? []) this.keepLocal(step, w);
+    g.missed.push(step);
+    log('info', 'quest.party_step_waits', { questId, index: idx, from: writer.name, to: g.p.name });
+  }
+
+  private *missedOf(writer: string): Generator<MissedStep> {
+    for (const g of this.gone.values()) for (const s of g.missed) if (s.writer.charId === writer) yield s;
+  }
+
+  private keepLocal(s: MissedStep, w: OwnLocal): void {
+    const names = this.ctx.stageLocals?.(s.questId.toLowerCase(), s.idx) ?? [];
+    const by = names.find((n) => creditWants(new Set([n.toLowerCase()]), w.lower, w.ref.key));
+    if (by !== undefined && s.locals.length < 32 && Math.abs(w.at - s.at) <= (by.includes('@') && w.at > s.at ? LOCAL_CREDIT_BOX_MS : LOCAL_CREDIT_MS)) s.locals.push(w);
+  }
+
+  /** They are in the world again: what they missed comes when their page is up, or before the next step of the party. */
+  onCharacterBack(player: Player): void {
+    const g = this.gone.get(player.accountKey);
+    if (!g || player.system === true) return;
+    if (g.p.charId !== player.charId || g.missed.length === 0) { this.gone.delete(player.accountKey); return; }
+    setTimeout(() => this.creditMissed(player), Quests.MISSED_AFTER_MS).unref();
+  }
+
+  creditMissed(m: Player): void {
+    const g = this.gone.get(m.accountKey);
+    if (!g || !m.inWorld || g.p.charId !== m.charId) return;
+    this.gone.delete(m.accountKey);
+    if (Date.now() - g.at > Quests.MISSED_KEPT_MS) return;
+    for (const s of g.missed) this.creditMember(s.writer, m, s.questId, s.idx, s.speaker, s.writerWas, s);
+    if (g.missed.length > 0) this.ctx.stepsCaughtUp?.(m);
+  }
+
+  /** `late`: the step waited for them (finding 1560). */
+  private creditMember(player: Player, m: Player, questId: string, idx: number, speaker?: string, writerWas?: number, late?: MissedStep): void {
+    {
       const have = this.ctx.players.getCached(m.charId)?.journal?.[questId];
-      if (have === undefined || have >= idx) { this.ctx.helperReward?.(player, m, questId, idx); continue; } // OT3-91
+      if (have === undefined || have >= idx) { this.ctx.helperReward?.(player, m, questId, idx); return; } // OT3-91
       // OT3-1063 (finding 093): an ending is each character's own. A member who already finished
       // the quest on one ending is never moved to another ending (CO_Choice 40, Falco, is below 50, Carnius: "only
       // forward" alone flipped them to the friend's side and set their ColonySide 2), and a stage
@@ -1905,7 +1965,7 @@ export class Quests {
       if (endToEnd || this.ctx.choiceStage?.(ql, idx) === true || this.ctx.choiceBetween?.(ql, have, idx) === true) {
         log('info', 'quest.party_credit_choice', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        continue;
+        return;
       }
       // Finding 1272: a stage of one side of the story is not for a friend on the other. Two friends built Raven Rock
       // side by side, one for Falco and one for Carnius: Carnius's word on the grove (CO_10 110) moved Falco's friend past
@@ -1913,7 +1973,7 @@ export class Quests {
       if (!this.onSideOf(m, ql, idx)) {
         log('info', 'quest.party_credit_side', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        continue;
+        return;
       }
       // OT3-1063 (finding 108): a dream is the sleeper's own (Sleepers' A1_Dreams 1-15, the Wild
       // Hunt's BM_WildHunt 20). A friend awake beside them was moved past their own dream, which
@@ -1921,7 +1981,7 @@ export class Quests {
       if (this.ctx.dreamStage?.(ql, idx) === true) {
         log('info', 'quest.party_credit_dream', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        continue;
+        return;
       }
       // OT3-1063 (finding 110): a stage written only behind a test of the writer's own body (PCWerewolf,
       // PCVampire, IsWerewolf: Lycanthropycure's BM_Lycanthropycure 20, Molag Bal's MS_VampireCure 50,
@@ -1931,7 +1991,7 @@ export class Quests {
       if (this.ctx.bodyStage?.(ql, idx) === true) {
         log('info', 'quest.party_credit_body', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        continue;
+        return;
       }
       // OT3-1063 (finding 111, OT3-1568): a stage written by a line that also moves the writer (Almalexia's
       // "must be stopped": Journal TR_SothaSil 20 + StartScript SothaSilTeleport, the only way into the
@@ -1940,7 +2000,7 @@ export class Quests {
       if (this.ctx.journeyStage?.(ql, idx) === true) {
         log('info', 'quest.party_credit_journey', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        continue;
+        return;
       }
       // Finding 1851: a stage that says the writer went wrong, by a word, a refusal or by being seen (the vow of
       // silence broken, Azura's wager disturbed). Since 471 a friend in step was handed it, and their own quest was
@@ -1948,7 +2008,7 @@ export class Quests {
       if (this.ctx.slipStage?.(ql, idx) === true) {
         log('info', 'quest.party_credit_slip', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        continue;
+        return;
       }
       // OT3-1063 (finding 504): a stage whose lines give different things, by the answer or by the character
       // (Foe-Grinder or Foe-Quern for IC29_Crusher 50, the spell of IC2_Muck 15). Credit can hand on neither,
@@ -1956,7 +2016,7 @@ export class Quests {
       if (this.ctx.pickStage?.(ql, idx) === true) {
         log('info', 'quest.party_credit_pick', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        continue;
+        return;
       }
       // Finding 468: a stage a day timer writes (ColonyTimer's Colony_update 20-70) comes from the member's own
       // timer when their character runs it. The friend's earlier day also carried its ColonyState along, past
@@ -1966,7 +2026,7 @@ export class Quests {
       if (timer !== undefined && (timer === '*' || (this.ctx.players.getCached(m.charId)?.scripts ?? []).includes(timer))) {
         log('info', 'quest.party_credit_clock', { questId, index: idx, have, script: timer, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        continue;
+        return;
       }
       // OT3-1063 (finding 112): under 'any', a jump over a stage the friend must take themselves (a
       // dream, a body-state stage, a journey, an ending choice: the skips above) is refused like that
@@ -1976,7 +2036,7 @@ export class Quests {
       if (own.length > 0) {
         log('info', 'quest.party_credit_crosses_own', { questId, index: idx, have, own, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        continue;
+        return;
       }
       // Finding 473: in step with the writer (471), but the writer went past one ending to another answer's (MS_BattleBots1
       // 20 -> 90, the wager declined; 60 is the wager). An ending is each character's own (093): theirs is still open.
@@ -1984,14 +2044,14 @@ export class Quests {
         && this.stagesBetween(ql, have, idx).some((s) => this.ctx.otherEnding?.(ql, s, idx) === true)) {
         log('info', 'quest.party_credit_choice', { questId, index: idx, have, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
-        continue;
+        return;
       }
       const gap = this.creditGap(questId, have, idx, writerWas);
       if (gap.length > 0) {
         log('info', 'quest.party_credit_gap', { questId, index: idx, have, skipped: gap, from: player.name, to: m.name });
         this.ctx.helperReward?.(player, m, questId, idx);
         m.peer.sendEvent('ChatMessage', serverLine(msg('srv.party.quest_behind', { quest: questId })));
-        continue;
+        return;
       }
       // OT3-1063 (finding 085): the topics the writer's dialogue added with this stage (EB_Express
       // 20's "delivery for Llaalam Dredil"). The member did not hear that dialogue, so without them
@@ -2015,8 +2075,8 @@ export class Quests {
       }, 'now');
       m.peer.sendEvent('JournalEntry', { questId, index: idx, ...(speaker ? { actor: speaker } : {}) });
       // Finding 1001: who the stage shows is shown in the member's own world too, as for the writer (journal, OT3-676/681).
-      this.ctx.stageReached?.(m, questId, idx, this.talkingOrJustTalked(player.id) ? 'dialogue' : 'script');
-      this.creditMenu(player, m, ql, idx);
+      this.ctx.stageReached?.(m, questId, idx, late?.how ?? (this.talkingOrJustTalked(player.id) ? 'dialogue' : 'script'));
+      this.creditMenu(player, m, ql, idx, late?.menus);
       if (topics.length > 0) {
         m.peer.sendEvent('TopicsLearned', { topics: [...topics] });
         // Logged so a run can tell "never sent" from "sent, not applied" (s1552 on f694ab05 could not).
@@ -2080,7 +2140,7 @@ export class Quests {
       // OT3-1063 (finding 096): the speaker's locals that stop the item line from playing twice
       // (Baladas's givenReward): the writer's own write of them goes onto the member too.
       const locals = theirs ? [] : this.ctx.stageLocals?.(ql, idx) ?? []; // 1620: the line has to stay open to them
-      if (locals.length > 0) this.creditLocals(player, m, locals);
+      if (locals.length > 0) this.creditLocals(player, m, locals, late);
       // OT3-1063 (finding 097): the quest-driver scripts the writer starts with the stage (MoonAndStar's
       // All_Hortator and All_Nerevarine: they write B8_All_Hortator 50 once the three Houses have named
       // the character; the stronghold timers that build it). Never run for the member, their quest never
@@ -2276,13 +2336,15 @@ export class Quests {
   // OT3-1063 (finding 096): a human's recent writes of NPC locals, and the credited members waiting
   // for the writer's write of a gating local (the result's Set may come before or after its Journal).
   // Both by character: a writer whose page closed on the message box comes back on a new connection (finding 1270).
-  private recentOwnLocals = new Map<string, Array<{ cellKey: string; ref: ObjRef; name: string; lower: string; value: number; body: JsLike; at: number }>>();
+  private recentOwnLocals = new Map<string, OwnLocal[]>();
   private pendingLocalCredit = new Map<string, Array<{ names: Set<string>; charId: string; until: number }>>();
 
   private noteOwnLocal(player: Player, cellKey: string, ref: ObjRef, name: string, value: number, body: JsLike, now: number): void {
     const lower = name.toLowerCase();
     const list = (this.recentOwnLocals.get(player.charId) ?? []).filter((w) => now - w.at <= LOCAL_CREDIT_MS);
-    list.push({ cellKey, ref, name, lower, value, body, at: now });
+    const own: OwnLocal = { cellKey, ref, name, lower, value, body, at: now };
+    list.push(own);
+    for (const s of this.missedOf(player.charId)) this.keepLocal(s, own); // finding 1560
     this.recentOwnLocals.set(player.charId, list.slice(-32));
     const pend = (this.pendingLocalCredit.get(player.charId) ?? []).filter((p) => p.until >= now);
     if (pend.length === 0) { this.pendingLocalCredit.delete(player.charId); return; }
@@ -2299,12 +2361,12 @@ export class Quests {
     }
   }
 
-  private creditLocals(writer: Player, m: Player, names: readonly string[]): void {
+  private creditLocals(writer: Player, m: Player, names: readonly string[], late?: MissedStep): void {
     if (m.bot === true) return;
-    const now = Date.now();
+    const now = late?.at ?? Date.now();
     const want = new Set(names.map((n) => n.toLowerCase()));
     const came = new Set<string>();
-    for (const w of this.recentOwnLocals.get(writer.charId) ?? []) {
+    for (const w of late?.locals ?? this.recentOwnLocals.get(writer.charId) ?? []) {
       if (now - w.at > LOCAL_CREDIT_MS || !creditWants(want, w.lower, w.ref.key)) continue;
       this.mirrorLocal(m, w.cellKey, w.ref, w.name, w.value, w.body);
       came.add(`${w.lower}@${w.ref.key.toLowerCase()}`);
@@ -2646,6 +2708,13 @@ export class Quests {
   /** OT3-278: a character left the world: the story values the peer holds for them are reset. */
   onCharacterLeft(player: Player): void {
     if (player.system === true || !player.charId) return;
+    if (player.bot === true || player.inChargen === true) this.gone.delete(player.accountKey);
+    else { // finding 1560
+      const before = this.gone.get(player.accountKey);
+      const kept = before?.p.charId === player.charId && before.missed.length > 0 ? before : undefined;
+      this.gone.set(player.accountKey, { p: player, at: kept?.at ?? Date.now(), missed: kept?.missed ?? [] });
+      if (this.gone.size > 512) for (const [k, g] of this.gone) if (Date.now() - g.at > (g.missed.length > 0 ? Quests.MISSED_KEPT_MS : PARTY_CREDIT_AFK_MS)) this.gone.delete(k);
+    }
     if (this.ctx.roster.inWorld().some((p) => p.id !== player.id && p.charId === player.charId)) return;
     this.creditedStage.delete(player.charId); // OT3-1849: only a menu opened this session is handed on
     const peers = this.ctx.allPeers?.() ?? [this.ctx.worldPeer?.()].filter((x): x is Player => x !== undefined);

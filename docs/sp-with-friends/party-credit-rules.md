@@ -4,6 +4,8 @@
 (online, near: same or visible cell, at the keyboard; `creditEligible`) who is ON that quest and behind it is
 moved to the stage, unless a rule below refuses. Every refusal pays the helper reward (OT3-91) instead. A member
 not on the quest (journal undefined) is never credited, so credit never STARTS a quest for anyone.
+A member whose page is away (a reload, a crash, a lost line) counts by the place and the hour they left; the step waits until they are back
+([1560](1560-the-friend-whose-page-reloads.md)).
 
 The one idea behind the table: a member is moved when they missed nothing the writer did, and never past a step
 that only they can take. Rules 4 to 9 say which steps are a member's own (`ownStage`, and the running day timer).
