@@ -728,35 +728,10 @@ local gaitScale = {} -- OT3-1082: [run] -> mp.gaitSpeedScale, once the body's an
 local glowBook = EffectFx.newBook()
 local glowShown = {} -- effect id -> true: its glow is on this body
 local glowCheckAt = 0
-local function effectRecord(id)
-    local rec
-    pcall(function() rec = core.magic.effects.records[id] end)
-    return rec
-end
-local function hitModel(eff)
-    local static = types.Static.record((eff.hitStatic and eff.hitStatic ~= '') and eff.hitStatic or 'VFX_DefaultHit')
-    return static and static.model
-end
-local function playHitSound(eff)
-    local snd = eff.hitSound
-    if not snd or snd == '' then
-        local skill = core.stats.Skill.records[eff.school]
-        snd = skill and skill.school and skill.school.hitSound
-    end
-    if snd and snd ~= '' then core.sound.playSound3d(snd, self) end
-end
-local function playBurst(id, before)
-    local eff = effectRecord(id)
-    if not eff or (before and eff.continuousVfx ~= true) then return end -- OT3-2714: cast before we came: only what lasts
-    if not before then pcall(playHitSound, eff) end
-    pcall(function()
-        local model = hitModel(eff)
-        if model then
-            require('openmw.animation').addVfx(self, model,
-                { loop = eff.continuousVfx == true, vfxId = id, particleTextureOverride = eff.particle })
-        end
-    end)
-end
+local function effectRecord(id) return EffectFx.effectRecord(core, id) end
+local function hitModel(eff) return EffectFx.hitModel(types, eff) end
+local function playHitSound(eff) EffectFx.playHitSound(core, self, eff) end
+local function playBurst(id, before) EffectFx.playBurst(core, types, self, id, before) end
 local function refreshGlow(now)
     local add, remove = EffectFx.diff(glowShown, EffectFx.bookWanted(glowBook, now))
     if #add == 0 and #remove == 0 then return end

@@ -1057,6 +1057,9 @@ local function effectFxOf(localId, indexes)
     local applied, glow = EffectFx.split(rec, indexes, VISIBLE_EFFECT)
     return { burst = applied, glow = glow, landed = EffectFx.landed(rec, indexes, VISIBLE_EFFECT), ttl = EffectFx.ttlOf(rec, EffectFx.glowIndexes(rec, indexes)) }
 end
+function M.landedOnSelf(localId, indexes) -- finding 1893
+    return EffectFx.onSelf(magicRecordOf(localId), indexes, core.magic.RANGE and core.magic.RANGE.Target)
+end
 -- The effects whose RESULT already travels on the bar channel: the engine that cast them
 -- applied them to its body once, and the bars carry the outcome (a raise claim to the avatar,
 -- the peer's bar report to the owner; magicka in both directions -- playerstate.ts spend).

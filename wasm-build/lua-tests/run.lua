@@ -4683,7 +4683,7 @@ do
     check("412: the owner's strike on a puppet drains no charge (the avatar's copy does)",
       sc:find('&& !strikeIsPeers', 1, true) ~= nil
       and sc:find('MWMP::isPuppet(mTarget.getCellRef().getRefNum())', 1, true) ~= nil)
-    -- Finding 1892: what the weapon does to its WIELDER (18 retail ones) is the avatar's strike's too. Every place that
+    -- Finding 1892: what the weapon does to its WIELDER (17 retail ones) is the avatar's strike's too. Every place that
     -- puts it on the caster of an item's cast is either the simulator's or not a strike at somebody else's body.
     local item = sc:match('bool CastSpell::cast%(const MWWorld::Ptr& item, bool launchProjectile%)(.-)\n    }\n')
     local bare = 0
@@ -6887,6 +6887,46 @@ do
   check('the body blood point is the bounding box, above centre',
     src:find('box.center + util.vector3(0, 0, box.halfSize.z * 0.4)', 1, true) ~= nil)
 end
+end
+
+print('finding 1893 -- a spell that somebody lays on you flashes and sounds on your own screen')
+do
+  stubs.install({})
+  local core, T = require('openmw.core'), require('openmw.types')
+  local Fx = dofile('./openmw/files/data/scripts/mp/effectfx.lua')
+  local rec = { effects = { { id = 'restorehealth', range = 1 }, { id = 'paralyze', range = 1 }, { id = 'paralyze', range = 1 },
+    { id = 'firedamage', range = 2 }, { id = 'frostdamage', range = 0 }, { id = 'drainattribute', range = 2 } } }
+  local on = Fx.onSelf and Fx.onSelf(rec, { 0, 1, 2, 3, 4, 5, 9 }, 2) or {}
+  local said = {}
+  for _, e in ipairs(on) do said[#said + 1] = e.id .. (e.lasts and '+' or '') end
+  check('finding 1893: each effect once; of a bolt, which burst where it struck, only what lasts', table.concat(said, ' ')
+    == 'restorehealth paralyze firedamage+ frostdamage drainattribute+', table.concat(said, ' '))
+  -- The burst itself, on the player's body.
+  local sounds, vfx, had = {}, {}, { package.loaded['openmw.animation'], T.Static, core.sound, core.stats }
+  package.loaded['openmw.animation'] = { addVfx = function(_, model, o) vfx[#vfx + 1] = model .. '|' .. o.vfxId .. '|' .. tostring(o.loop) end }
+  T.Static = { record = function(id) return { model = 'm/' .. id } end }
+  core.sound = { playSound3d = function(snd) sounds[#sounds + 1] = snd end }
+  core.stats = { Skill = { records = { restoration = { school = { hitSound = 'restoration hit' } } } } }
+  local wasFx, fxs = core.magic.effects, {}
+  core.magic.effects = { records = fxs }
+  fxs.restorehealth = { school = 'restoration', hitStatic = 'VFX_RestorationHit' }
+  fxs.firedamage = { school = 'destruction', hitSound = 'destruction hit', hitStatic = 'VFX_DestructHit', continuousVfx = true }
+  fxs.drainattribute = { school = 'destruction', hitSound = 'destruction hit' }
+  local body = {}
+  if Fx.playBurst then
+    Fx.playBurst(core, T, body, 'restorehealth', false)
+    Fx.playBurst(core, T, body, 'firedamage', true)
+    Fx.playBurst(core, T, body, 'drainattribute', true)
+  end
+  check('finding 1893: a friend\'s touch heal is seen and heard', sounds[1] == 'restoration hit' and vfx[1] == 'm/VFX_RestorationHit|restorehealth|false', tostring(vfx[1]))
+  check('finding 1893: after a bolt the body burns on without a second sound', #sounds == 1 and #vfx == 2 and vfx[2] == 'm/VFX_DestructHit|firedamage|true', #sounds .. '/' .. #vfx)
+  core.magic.effects = wasFx
+  package.loaded['openmw.animation'], T.Static, core.sound, core.stats = had[1], had[2], had[3], had[4]
+  -- ...and the way there: the page tells the player's script, with the Restore Health the bars carry.
+  local h = globalSrc():match('\n    MP_SelfActiveSpells = function%(data%)(.-)\n    end,\n') or ''
+  check('finding 1893: the page hands over what landed, before what only the bars carry is left out',
+    h:find("toPlayer('MP_SelfLanded', { fx = shown })", 1, true) ~= nil and h:find('av.landedOnSelf(localId, sp.effects or {})', 1, true) ~= nil)
+  check('finding 1893: player.lua shows it', io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a'):find('MP_SelfLanded = function(data)', 1, true) ~= nil)
 end
 
 print('players said NPCs are jerky and movement rubber-bandy: the render delay adapts to the stream (it was a fixed 40 ms, below one batch interval)')
@@ -34931,8 +34971,8 @@ do
     ac:find('local before = Fx.castBefore(elapsed)', 1, true) ~= nil and ac:find('before = before or nil,', 1, true) ~= nil
     and ac:find('sound = sp.self == true and not before }', 1, true) ~= nil)
   check('puppet.lua plays a burst as vanilla playEffects (sound, static, a ContinuousVfx one looping under the effect id)',
-    pp:find("{ loop = eff.continuousVfx == true, vfxId = id, particleTextureOverride = eff.particle }", 1, true) ~= nil
-    and pp:find('MP_EffectFx = function(data)', 1, true) ~= nil)
+    io.open('./openmw/files/data/scripts/mp/effectfx.lua'):read('*a'):find("{ loop = eff.continuousVfx == true, vfxId = id, particleTextureOverride = eff.particle }", 1, true) ~= nil
+    and pp:find('EffectFx.playBurst(core, types, self, id, before)', 1, true) ~= nil and pp:find('MP_EffectFx = function(data)', 1, true) ~= nil)
   check('puppet.lua glows under its own vfx id (updateContinuousVfx drops a loop named after an effect the body is not under)',
     pp:find("vfxId = EffectFx.GLOW_PREFIX .. id", 1, true) ~= nil and Fx.GLOW_PREFIX == 'mpglow:'
     and pp:find("guard.step('puppet.glowTick', glowTick, now)", 1, true) ~= nil)

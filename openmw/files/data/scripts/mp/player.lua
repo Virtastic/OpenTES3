@@ -2651,6 +2651,13 @@ local script = {
         MP_PeerEffect = function(data)
             if data then identity.applyPeerEffect(data) end -- OT3-712: mark and apply together
         end,
+        -- Finding 1893: a spell somebody laid on us flashes and sounds, as playEffects does for one of this engine's own.
+        MP_SelfLanded = function(data)
+            local show = require('scripts.mp.effectfx').playBurst
+            for _, e in ipairs(type(data) == 'table' and type(data.fx) == 'table' and data.fx or {}) do
+                if type(e.id) == 'string' then show(core, types, self, e.id, e.lasts == true) end
+            end
+        end,
         -- Finding 804: the server moves us (a Follow, an invite, a staff move, a respawn).
         MP_OrderedMove = function()
             pcall(shared.closeOwnedWindows, I.UI, true)

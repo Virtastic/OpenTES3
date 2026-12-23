@@ -111,6 +111,53 @@ function M.castBefore(elapsed)
     return type(elapsed) == 'number' and elapsed > M.CAST_BEFORE_S
 end
 
+-- Finding 1893: WHAT THE WORLD LAID ON OUR OWN BODY (an enemy's touch or blade, a friend's healing hand). The struck player
+-- saw and heard nothing of it. Each effect once, { id, lasts }. A bolt burst where it struck already (showCosmeticBoltHit):
+-- of those only what lasts is shown, a body on fire.
+function M.onSelf(rec, indexes, targetRange)
+    local out, seen = {}, {}
+    for _, i in ipairs(indexes or {}) do
+        local e = effectAt(rec, i)
+        if e and e.id and not seen[e.id] then
+            seen[e.id] = true
+            out[#out + 1] = { id = e.id, lasts = targetRange ~= nil and e.range == targetRange or nil }
+        end
+    end
+    return out
+end
+
+-- Vanilla's playEffects on `self` (a local script's own body). The caller hands in core and types.
+function M.effectRecord(core, id)
+    local rec
+    pcall(function() rec = core.magic.effects.records[id] end)
+    return rec
+end
+function M.hitModel(types, eff)
+    local static = types.Static.record((eff.hitStatic and eff.hitStatic ~= '') and eff.hitStatic or 'VFX_DefaultHit')
+    return static and static.model
+end
+function M.playHitSound(core, self, eff)
+    local snd = eff.hitSound
+    if not snd or snd == '' then
+        local skill = core.stats.Skill.records[eff.school]
+        snd = skill and skill.school and skill.school.hitSound
+    end
+    if snd and snd ~= '' then core.sound.playSound3d(snd, self) end
+end
+function M.playBurst(core, types, self, id, before)
+    local eff = M.effectRecord(core, id)
+    if not eff or (before and eff.continuousVfx ~= true) then return end -- OT3-2714: cast before we came: only what lasts
+    if not before then pcall(M.playHitSound, core, self, eff) end
+    pcall(function()
+        local model = M.hitModel(types, eff)
+        local okA, anim = pcall(require, 'openmw.animation') -- a local script's package: global.lua loads this file too
+        if model and okA then
+            anim.addVfx(self, model,
+                { loop = eff.continuousVfx == true, vfxId = id, particleTextureOverride = eff.particle })
+        end
+    end)
+end
+
 -- The zero-based indexes of the GLOW_ONLY effects among `indexes` (what a holder sends as `glow`).
 function M.glowIndexes(rec, indexes)
     local out = {}

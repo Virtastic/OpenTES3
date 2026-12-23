@@ -2646,6 +2646,9 @@ local eventHandlers = {
                     magnitudes = av.rolledMagnitudes(sp),
                 })
             end
+            -- Finding 1893: and it is seen and heard, a friend's Restore Health too, which only the bars carry.
+            local shown = localId and av.landedOnSelf(localId, sp.effects or {}) or {}
+            if #shown > 0 then toPlayer('MP_SelfLanded', { fx = shown }) end
         end
         for _, sp in ipairs(data.remove or {}) do
             local localId = sp.id and worldmp.toLocal(sp.id)
