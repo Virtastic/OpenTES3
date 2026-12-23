@@ -542,9 +542,11 @@
        btn.disabled = true; note.textContent = 'Saving…'; note.className = 'note muted';
        let r;
        try {
-         r = await (await fetch(gwHttp + '/auth/profile', { method:'POST',
+         const res = await fetch(gwHttp + '/auth/profile', { method:'POST',
            headers: { 'content-type':'application/json', authorization: 'Bearer ' + token },
-           body: JSON.stringify({ username, email }) })).json();
+           body: JSON.stringify({ username, email }) });
+         if (res.status === 401) return signInEnded(); // finding 1711
+         r = await res.json();
        } catch(e){ note.textContent = 'Could not reach the server. Try again.'; note.className = 'note err'; btn.disabled = false; return; }
        btn.disabled = false;
        if (r && r.ok){ bd.classList.remove('show'); resolve(true); return; }
@@ -553,6 +555,33 @@
      // Enter submits.
      ['ob-username','ob-email'].forEach((id) => { $(id).onkeydown = (e) => { if (e.key === 'Enter'){ e.preventDefault(); btn.click(); } }; });
    });
+ }
+
+ // The username (and an email if we have none) BEFORE any world, so nobody is shown as "Outlander-" and a
+ // number. Asked on EVERY way to the character screen (finding 1711): only the sign-in's own return used to,
+ // and a reload of the username screen led round it. False: the player went back without a name.
+ async function ensureProfile(gwHttp, token){
+   const read = async () => {
+     const res = await fetch(gwHttp + '/auth/profile', { headers: { authorization: 'Bearer ' + token } });
+     return res.ok ? res.json() : null; // the character list says what is wrong, an ended sign-in included
+   };
+   try {
+     let st = await read();
+     if (st && st.needsProfile){
+       if (!await runOnboarding(gwHttp, token, st.hasEmail)) return false;
+       st = await read();
+     }
+     // Carry the PUBLIC username in the session.
+     if (st && st.username) {
+       const cur = JSON.parse(sessionStorage.getItem('opentes3-mp-session') || '{}');
+       cur.username = st.username;
+       // Never write an address back: a read-modify-write would re-persist the stale
+       // gwHttp/gwUrl of a session an older build wrote, undoing the migration.
+       delete cur.gwHttp; delete cur.gwUrl;
+       sessionStorage.setItem('opentes3-mp-session', JSON.stringify(cur));
+     }
+   } catch(e){ /* if the check fails, proceed; the in-game gate is the backstop */ }
+   return true;
  }
 
  // Character select — a full screen with the characters as a list. Lists slots (alias, level, last played)
@@ -617,8 +646,10 @@
          ok.disabled = true; cnote.textContent = 'Deleting…'; cnote.className = 'note muted';
          let r;
          try {
-           r = await (await fetch(gwHttp + '/auth/characters?id=' + encodeURIComponent(c.id),
-             { method: 'DELETE', headers: auth })).json();
+           const res = await fetch(gwHttp + '/auth/characters?id=' + encodeURIComponent(c.id),
+             { method: 'DELETE', headers: auth });
+           if (res.status === 401) return signInEnded(); // finding 1711
+           r = await res.json();
          } catch(e){ cnote.textContent = 'Could not reach the server.'; cnote.className = 'note err'; ok.disabled = false; return; }
          if (!r.ok){ cnote.textContent = r.error || 'Could not delete.'; cnote.className = 'note err'; ok.disabled = false; return; }
          close(); await load();
@@ -711,6 +742,7 @@
        note.textContent = 'Preparing your data…'; note.className = 'note muted';
        try {
          const r = await fetch(gwHttp + '/auth/account/export', { headers: auth });
+         if (r.status === 401) return signInEnded(); // finding 1711
          if (!r.ok) throw new Error('http ' + r.status);
          const a = document.createElement('a');
          a.href = URL.createObjectURL(await r.blob()); a.download = 'opentes3-export.json';
@@ -723,11 +755,15 @@
        if (typed !== 'DELETE') return;
        note.textContent = 'Deleting…'; note.className = 'note muted';
        let r;
-       try { r = await (await fetch(gwHttp + '/auth/account/delete', { method:'POST',
-         headers:{ ...auth, 'content-type':'application/json' }, body: JSON.stringify({ confirm: typed }) })).json(); }
+       try {
+         const res = await fetch(gwHttp + '/auth/account/delete', { method:'POST',
+           headers:{ ...auth, 'content-type':'application/json' }, body: JSON.stringify({ confirm: typed }) });
+         if (res.status === 401) return signInEnded(); // finding 1711
+         r = await res.json();
+       }
        catch(e){ note.textContent = 'Could not reach the server.'; note.className = 'note err'; return; }
        if (!r.ok){ note.textContent = r.error || 'Could not delete.'; note.className = 'note err'; return; }
-       try { localStorage.clear(); } catch(e){}
+       try { localStorage.clear(); sessionStorage.removeItem('opentes3-mp-session'); } catch(e){}
        location.reload();
      };
      $('cs-back').textContent = '‹ Back to sign-in';
@@ -761,6 +797,8 @@
        headers:{ 'content-type':'application/json', authorization: 'Bearer ' + sess.lockerToken },
        body: '{}' });
      let r = await open();
+     // A tab left on the character screen overnight: Play is the first thing it asks (finding 1711).
+     if (r.status === 401) return signInEnded();
      world = await r.json();
      // A restart finds the old process still draining; it is back within seconds. One retry.
      if (r.status === 503 && world && world.error === 'restarting') {
@@ -849,6 +887,7 @@
    history.replaceState(null, '', location.pathname);
    const sess = mpSession();
    if (!sess || !sess.lockerToken) return leaveDoor(); // no session: sign in again
+   if (!await ensureProfile(sess.gwHttp, sess.lockerToken)) return leaveDoor();
    const ch = await runCharacterSelect(sess.gwHttp, sess.lockerToken).catch(() => null);
    if (!ch) return leaveDoor(); // backed out
    await bootGame(sess, '', ch); // no spare ticket: bootGame mints the boot ticket itself
@@ -884,28 +923,7 @@
    // this tab only, gone when the tab closes.
    // Deliberately NOT storing gwHttp/gwUrl — see mpSession(). They are derived on read.
    try { sessionStorage.setItem('opentes3-mp-session', JSON.stringify({ account, lockerToken })); } catch(e){}
-   // First-login onboarding: pick a public username (and a contact email if we have none) BEFORE
-   // entering any world, so a new player is never shown by their real name. Skipped once set.
-   try {
-     let st = await (await fetch(gwHttp + '/auth/profile', { headers: { authorization: 'Bearer ' + lockerToken } })).json();
-     if (st && st.needsProfile){
-       const ok = await runOnboarding(gwHttp, lockerToken, st.hasEmail);
-       if (!ok) return leaveDoor(); // closed without finishing, do not enter a world unnamed
-       st = await (await fetch(gwHttp + '/auth/profile', { headers: { authorization: 'Bearer ' + lockerToken } })).json();
-     }
-     // Carry the PUBLIC username in the session: the world id is derived from it so that no
-     // id, directory or join link is ever built from the account's real name.
-     if (st && st.username) {
-       try {
-         const cur = JSON.parse(sessionStorage.getItem('opentes3-mp-session') || '{}');
-         cur.username = st.username;
-         // Never write an address back: a read-modify-write would re-persist the stale
-         // gwHttp/gwUrl of a session an older build wrote, undoing the migration.
-         delete cur.gwHttp; delete cur.gwUrl;
-         sessionStorage.setItem('opentes3-mp-session', JSON.stringify(cur));
-       } catch(e){}
-     }
-   } catch(e){ /* if the check fails, proceed; the in-game gate is the backstop */ }
+   if (!await ensureProfile(gwHttp, lockerToken)) return leaveDoor(); // closed without finishing
    // Character select: pick or create a character (given an alias) on a launcher-styled tile
    // screen BEFORE opening any world. Returns the chosen slot id, or null if they backed out.
    let chosenChar = null;
