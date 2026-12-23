@@ -150,6 +150,16 @@
    "run": "both",
    "reason": "OT3-1063 finding 1448: placed by a script on the player's page where somebody vanishes or turns (the raven, Hroldar, Ulfgar's ghost, the wolf ritual); it explodes a spell on its spot, hides and deletes itself after three seconds. As a world script it ran on the sim peer alone, which has no screen, and ExplodeSpell from an object is told to nobody: with script classes on there was no burst and no sound. Every engine runs its own copy, as with script classes off.",
    "textHash": "44f1cab0da40f2d5"
+  },
+  "sprigganeffect": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1571: the burst of smoke or light a quest script lays where somebody turns or comes up (Hircine's hunt, the Skaal werewolves, the grove's spriggans); its own script hides it after two seconds and deletes it after four. Laid by the player's page it exists there only (an activator is never reported), and as a world script it ran on the sim peer alone: with script classes on it stood there until the page was closed. Every engine runs its own copy, as with script classes off.",
+   "textHash": "4445b8c0f527469a"
+  },
+  "wereeffectscript": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1571: the burst of smoke or light a quest script lays where somebody turns or comes up (Hircine's hunt, the Skaal werewolves, the grove's spriggans); its own script hides it after two seconds and deletes it after four. Laid by the player's page it exists there only (an activator is never reported), and as a world script it ran on the sim peer alone: with script classes on it stood there until the page was closed. Every engine runs its own copy, as with script classes off.",
+   "textHash": "b6b9b7225c0468d0"
   }
  }
 }
