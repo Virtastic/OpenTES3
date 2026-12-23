@@ -219,8 +219,8 @@ namespace MWGui
 #ifdef __EMSCRIPTEN__
     void TravelWindow::updateWaitingTrip()
     {
-        // Left with Escape or Cancel in these two frames, or the actor is gone: nothing was paid and nobody travels. The
-        // page takes its screen away by itself before it can be seen, as for a door that stays shut.
+        // Left with Escape or Cancel in these two frames, or another window came on top: nothing was paid and nobody
+        // travels. The page takes its screen away by itself before it can be seen, as for a door that stays shut.
         if (mTripDelay.waits() && MWBase::Environment::get().getWindowManager()->getMode() != GM_Travel)
             mTripDelay.stop();
         if (mTripDelay.due())
