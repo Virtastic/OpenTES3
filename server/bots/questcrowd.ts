@@ -10,7 +10,8 @@
 //   --bots     the sizes of the crowd, one world each; the run alone always comes first
 //   --per      plans of each faction (the longest that has a kill in it, then the longest), besides the first ten of the main quest
 //   --all      every plan that can be played, as far as --minutes goes
-//   --rivals   strangers who go wherever a plan is being played and work against it: each writes the same quest to its last stage
+//   --part     3/8 = the third of eight pieces of the plans chosen, each with its own run alone, for a small memory budget
+//   --rivals   (4; several numbers: a world for each, 0 = the crowd alone) strangers who go wherever a plan is being played and work against it: each writes the same quest to its last stage
 //              for itself, and one holds the same speaker in talk, one has them gone from its own world, one kills them
 //   --modes    solo: one player a plan; pair: two strangers take the same quest and play it side by side, step for step
 //
@@ -172,7 +173,14 @@ class Rivals {
   }
 }
 
-export interface Result { bots: number; mode: string; done: Map<string, number>; stopped: Map<string, string>; faults: string[]; loop: { p50: number; p99: number }; did: string; throttled: number }
+export interface Result { bots: number; rivals: number; mode: string; done: Map<string, number>; stopped: Map<string, string>; faults: string[]; loop: { p50: number; p99: number }; did: string; throttled: number;
+  /** How long the players waited for the server, by what for (ms), and the seconds of the plans by kind of step; `between` is the crew's own waiting. */
+  waits: Record<string, number[]>; kinds: Record<string, number>;
+  /** What the server answered the crowd's pings in (ms), the seconds this mode took, and those of them spent on the model's own thinking. */
+  pings: number[]; seconds: number; thought: number;
+  /** The stand-in simulator's connection, asked four times a second (ms), and the longest the server's own loop was held up. When the first is long and
+   *  the second is not, the machine held the bytes back (a full test budget shrinks the receive buffers): the seconds of that run compare nothing. */
+  link: number[]; stall: number }
 /** One world: the plans in every mode, with `bots` around them and `rivals` against them (0 and 0: alone). */
 export async function play(o: { libs: Any; dataDir: string; tables: string; all: Plan[]; plans: Plan[]; cells: Row; foot: Row; bots: number; rivals: number; modes: string[]; seats: number; minutes: number; out: string; acts?: Record<string, Act> }): Promise<Result[]> {
   const { libs, plans, bots } = o, w = await openWorld(o.all, o.dataDir, o.tables, { libs, scriptClasses: true }), kids: ChildProcess[] = [], results: Result[] = [];
@@ -192,26 +200,37 @@ export async function play(o: { libs: Any; dataDir: string; tables: string; all:
     await Promise.all(crowd.map((k) => k.ask({ t: 'go' }, 'going')));
     if (bots) { for (const k of crowd) k.p.send({ t: 'count' }); await nap(10_000); }
     await rivals.start(o.rivals);
+    const tally: Record<string, number> = {};
     for (const mode of o.modes) {
-      const dir = join(o.out, `${bots}`), loop = monitorEventLoopDelay({ resolution: 5 });
+      const dir = join(o.out, `${bots}-${o.rivals}`), loop = monitorEventLoopDelay({ resolution: 5 });
       loop.enable();
+      const link: number[] = [], beat = setInterval(() => { const at = Date.now(); w.peer.tc.ws.ping(String(at)); }, 250), heard = (b: Buffer): void => { link.push(Date.now() - Number(b.toString())); };
+      w.peer.tc.ws.on('pong', heard);
+      const waits: Record<string, number[]> = w.waits = {}, kinds: Record<string, number> = {}, from = Date.now(), thought = w.data.thoughtMs;
+      for (const k of crowd) k.p.send({ t: 'count' });
       const r = await playMode(w, libs, { plans, cells: o.cells, foot: o.foot, mode, dir, seats: mode === 'pair' ? o.seats * 2 : o.seats, size: 6, minutes: o.minutes, log: () => {}, label: `${mode[0]}${bots}`, onStep: (c2, plan, step) => rivals.see(c2, plan, step) });
       loop.disable();
+      clearInterval(beat);
+      w.peer.tc.ws.off('pong', heard);
+      const seconds = (Date.now() - from) / 1000, told = await Promise.all(crowd.map((k) => k.ask({ t: 'totals' }, 'totals')));
+      for (const x of told) for (const [k, n] of Object.entries(x['tally'] as Record<string, number>)) tally[k] = (tally[k] ?? 0) + n;
       const done = new Map<string, number>(), stopped = new Map<string, string>();
       for (const p of plans) {
         const f = join(dir, mode, libs.fast.fileOf(p.id));
         if (!fs.existsSync(f)) { stopped.set(p.id, 'not reached in the time'); continue; }
-        const all = JSON.parse(fs.readFileSync(f, 'utf8')).attempts as { seconds: number; row: Row }[], last = all.at(-1)!, b = last.row['b'] as Row | undefined, bad = last.row['blocked'] ? last.row : b?.['blocked'] ? b : null;
+        const all = JSON.parse(fs.readFileSync(f, 'utf8')).attempts as { seconds: number; stepSeconds: [string, string, number][]; row: Row }[], last = all.at(-1)!, b = last.row['b'] as Row | undefined, bad = last.row['blocked'] ? last.row : b?.['blocked'] ? b : null;
+        let steps = 0;
+        for (const [, kind, s] of last.stepSeconds) { kinds[kind] = (kinds[kind] ?? 0) + s; steps += s; }
+        kinds['between'] = (kinds['between'] ?? 0) + Math.max(0, last.seconds - steps);
         if (bad) stopped.set(p.id, `at ${String(bad['blockedAt'])}: ${String(bad['why'] ?? '').replace(/\s+/g, ' ').slice(0, 260)}`); else done.set(p.id, last.seconds);
       }
-      results.push({ bots, mode, done, stopped, faults: [...r.crew.leaks.map((l: string) => `LEAK ${l}`), ...r.relogs.map((l) => `RELOG ${l}`), ...r.crew.failed.map((l: string) => `RUNNER ${l}`)],
-        loop: { p50: Math.round(loop.percentile(50) / 1e6), p99: Math.round(loop.percentile(99) / 1e6) }, did: '', throttled: 0 });
+      results.push({ bots, rivals: o.rivals, mode, done, stopped, faults: [...r.crew.leaks.map((l: string) => `LEAK ${l}`), ...r.relogs.map((l) => `RELOG ${l}`), ...r.crew.failed.map((l: string) => `RUNNER ${l}`)],
+        loop: { p50: Math.round(loop.percentile(50) / 1e6), p99: Math.round(loop.percentile(99) / 1e6) }, did: '', throttled: 0, waits, kinds, pings: told.flatMap((x) => (x['answers'] as { ms: number }[]).map((a) => a.ms)), seconds, thought: (w.data.thoughtMs - thought) / 1000, link, stall: Math.round(loop.max / 1e6) });
     }
     const last = results.at(-1)!;
     last.faults.push(...(await rivals.stop()).map((l) => `RIVAL ${l}`));
     if (bots) {
-      const t = await Promise.all(crowd.map((k) => k.ask({ t: 'totals' }, 'totals'))), tally: Record<string, number> = {};
-      for (const r of t) for (const [k, n] of Object.entries(r['tally'] as Record<string, number>)) tally[k] = (tally[k] ?? 0) + n;
+      const t = await Promise.all(crowd.map((k) => k.ask({ t: 'totals' }, 'totals')));
       const alive = t.reduce((n, r) => n + Number(r['alive']), 0);
       if (alive !== bots) last.faults.push(`CROWD ${bots - alive} bots fell out: ${t.flatMap((r) => r['closed'] as string[]).join('; ')}`);
       const rest = await Promise.all(crowd.map((k) => k.ask({ t: 'rest' }, 'resting', 300_000)));
@@ -229,38 +248,54 @@ export async function play(o: { libs: Any; dataDir: string; tables: string; all:
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
+/** The simulator's connection lost for the size of a message or for what waits to be read. */
+const QUEUE = /"code":1009[,}]|"code":"BACKLOG"|"NODES"|simpeer\.(?:message_near_limit|reading_behind)/;
+const at = (a: number[], q: number): number => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(q * a.length))] ?? NaN;
+/** Where the time went, alone and in the crowd. */
+export function where(alone: Result, r: Result): string[] {
+  const of = (x: Result, k: string): string => { const a = x.waits[k]; return a?.length ? `${a.length} times, half within ${at(a, 0.5)} ms, 95 of 100 within ${at(a, 0.95)}, the longest ${at(a, 1)}` : 'never'; };
+  const p = r.pings.length ? `the server answered the crowd's ${r.pings.length} pings within ${at(r.pings, 0.5)} ms (half), ${at(r.pings, 0.95)} ms (95 of 100), ${at(r.pings, 1)} ms (all)` : 'no crowd to ping it';
+  return [`  SERVER ${p}; it shared its process with the model, whose own thinking took ${Math.round(r.thought)} of ${Math.round(r.seconds)} s (alone ${Math.round(alone.thought)} of ${Math.round(alone.seconds)})`,
+    `  LINK the simulator's connection answered within ${at(r.link, 0.5)} ms (half), ${at(r.link, 0.99)} ms (99 of 100), ${at(r.link, 1)} ms (all); the server's loop was never held up for more than ${r.stall} ms${at(r.link, 1) > 1000 + r.stall ? ': THE MACHINE HELD IT BACK, the seconds of this run compare nothing' : ''}`,
+    `  SECONDS by step: ${[...new Set([...Object.keys(alone.kinds), ...Object.keys(r.kinds)])].map((k) => `${k} ${Math.round(r.kinds[k] ?? 0)} (alone ${Math.round(alone.kinds[k] ?? 0)})`).join(', ')}`,
+    ...[...new Set([...Object.keys(alone.waits), ...Object.keys(r.waits)])].sort().map((k) => `  WAITED ${k}: ${of(r, k)}; alone ${of(alone, k)}`)];
+}
 /** The line that counts, and what stands behind it. */
 export function verdict(alone: Result, r: Result, plans: FullPlan[]): { ok: boolean; lines: string[] } {
   const both = [...alone.done.keys()].filter((p) => r.done.has(p)), only = [...alone.done.keys()].filter((p) => !r.done.has(p)), sum = (x: Result): number => both.reduce((n, p) => n + x.done.get(p)!, 0);
   const lines = [...new Set(plans.map((p) => p.line))].sort(), whole = lines.filter((l) => both.some((id) => plans.find((p) => p.id === id)!.line === l));
   const ok = alone.done.size > 0 && whole.length === lines.length && only.length === 0 && r.faults.length === 0;
   return { ok, lines: [
-    `QUESTCROWD ${r.throttled ? 'NOT A RESULT' : ok ? 'PASS' : 'FAIL'} bots=${r.bots} mode=${r.mode}: ${both.length} of the ${alone.done.size} plans that end alone end in the crowd, from ${whole.length} of ${lines.length} lines; ${r.faults.length} faults; `
+    `QUESTCROWD ${r.throttled ? 'NOT A RESULT' : ok ? 'PASS' : 'FAIL'} bots=${r.bots} rivals=${r.rivals} mode=${r.mode}: ${both.length} of the ${alone.done.size} plans that end alone end in the crowd, from ${whole.length} of ${lines.length} lines; ${r.faults.length} faults; `
       + `${sum(r)} s against ${sum(alone)} s alone; loop p50 ${r.loop.p50} p99 ${r.loop.p99} ms (alone ${alone.loop.p50} and ${alone.loop.p99})`,
     ...only.map((p) => `  ONLY ALONE ${p}: ${r.stopped.get(p)}`), ...lines.filter((l) => !whole.includes(l)).map((l) => `  NO PLAN of ${l} ended in both`), ...r.faults.slice(0, 60).map((f) => `  ${f}`),
-    ...(r.did ? [`  ${r.did.replace(/^; /, '')}`] : [])] };
+    ...where(alone, r), ...(r.did ? [`  ${r.did.replace(/^; /, '')}`] : [])] };
 }
 
 async function main(): Promise<void> {
-  const { values: v } = parseArgs({ options: { 'data-dir': { type: 'string' }, tables: { type: 'string' }, out: { type: 'string' }, bots: { type: 'string', default: '100,200' }, per: { type: 'string', default: '2' }, plans: { type: 'string' }, all: { type: 'boolean' },
+  const { values: v } = parseArgs({ options: { 'data-dir': { type: 'string' }, tables: { type: 'string' }, out: { type: 'string' }, bots: { type: 'string', default: '100,200' }, per: { type: 'string', default: '2' }, plans: { type: 'string' }, part: { type: 'string' }, all: { type: 'boolean' },
     rivals: { type: 'string', default: '4' }, modes: { type: 'string', default: 'solo pair' }, seats: { type: 'string', default: '6' }, minutes: { type: 'string', default: '30' }, built: { type: 'string' }, foot: { type: 'string' } } });
   if (!v['data-dir'] || !v.tables || !v.out) throw new Error('questcrowd: --data-dir <Data Files> --tables <build-tables.sh output> --out <dir>');
   const write = process.stdout.write.bind(process.stdout), say = (s: string): void => { write(s + '\n'); };
-  process.stdout.write = ((s: string, ...r: never[]) => (typeof s === 'string' && s.startsWith('{"ts"') ? true : write(s, ...r))) as typeof process.stdout.write;
   fs.rmSync(v.out, { recursive: true, force: true });
   fs.mkdirSync(v.out, { recursive: true });
+  // The server's log goes to <out>/server.log: the warnings, the closes for size and backlog (findings 1875 to 1877), and what QC_LOG (a pattern) asks for.
+  const log = fs.createWriteStream(join(v.out, 'server.log')), more = new RegExp(`${QUEUE.source}|fork_not_holder${process.env.QC_LOG ? `|${process.env.QC_LOG}` : ''}`), queue: string[] = [];
+  process.stdout.write = ((s: string, ...r: never[]) => { if (typeof s !== 'string' || !s.startsWith('{"ts"')) return write(s, ...r); if (/"level":"(?:warn|error)"/.test(s) || more.test(s)) log.write(s); if (QUEUE.test(s)) queue.push(s); return true; }) as typeof process.stdout.write;
   const libs = await loadLibs(), files = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(v['data-dir']!, f)).filter((f) => fs.existsSync(f));
   const built = v.built ? JSON.parse(fs.readFileSync(v.built, 'utf8')) : libs.plans.buildPlans(files, {}), foot = v.foot ? JSON.parse(fs.readFileSync(v.foot, 'utf8')) : libs.foot.footprints(built.plans, files);
   const every = built.plans as FullPlan[], re = v.plans ? new RegExp(v.plans, 'i') : null;
-  const plans = re ? every.filter((p) => re.test(p.id)) : v.all ? every.filter((p) => p.class !== 'unplayable') : choose(every, Number(v.per));
+  const [piece, of] = (v.part ?? '1/1').split('/').map(Number) as [number, number];
+  const plans = (re ? every.filter((p) => re.test(p.id)) : v.all ? every.filter((p) => p.class !== 'unplayable') : choose(every, Number(v.per))).filter((_p, i) => i % of === piece - 1);
   say(`PLANS ${plans.length}: ${[...new Set(plans.map((p) => p.line))].map((l) => `${l}: ${plans.filter((p) => p.line === l).map((p) => p.id).join(' ')}`).join('; ')}`);
   const common = { libs, dataDir: v['data-dir'], tables: v.tables, all: every, plans, cells: built.cells as Row, foot: foot as Row, modes: v.modes!.split(/\s+/), seats: Number(v.seats), minutes: Number(v.minutes), out: v.out };
   const alone = await play({ ...common, bots: 0, rivals: 0 });
   for (const r of alone) { say(`ALONE mode=${r.mode}: ${r.done.size} of ${plans.length} end`); for (const [p, why] of r.stopped) say(`  STOPS ALONE ${p}: ${why}`); for (const f of r.faults) say(`  ${f}`); }
-  for (const bots of v.bots!.split(',').map(Number)) for (const [i, r] of (await play({ ...common, bots, rivals: Number(v.rivals) })).entries()) {
+  for (const bots of v.bots!.split(',').map(Number)) for (const rivals of v.rivals!.split(',').map(Number)) if (bots || rivals) for (const [i, r] of (await play({ ...common, bots, rivals })).entries()) {
     const said = verdict(alone[i]!, r, plans);
     for (const l of said.lines) say(l);
     if (!said.ok || r.throttled) process.exitCode = 1;
   }
+  say(queue.length ? `SIMULATOR QUEUE ${queue.length} lines, the first: ${queue[0]!.trim().replace(/"(ip|player)":"[^"]*"/g, '"$1":"-"').slice(0, 300)}` : 'SIMULATOR QUEUE clean: no close 1009, NODES, BACKLOG, message_near_limit or reading_behind in the server\'s log (the simulator is a stand-in)');
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().then(() => process.exit(), (e) => { process.stderr.write(`${String((e as Error).stack ?? e)}\n`); process.exit(1); });

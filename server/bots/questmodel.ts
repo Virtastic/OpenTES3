@@ -103,7 +103,9 @@ export class Data {
     if (!v) this.vars.set(id, (v = Object.fromEntries([...String(this.db.scripts.get(this.db.scriptOf.get(id) ?? '') ?? '').matchAll(/^\s*(?:short|long|float)\s+(\w+)/gim)].map((m) => [lc(m[1]), 0]))));
     return v;
   }
-  answer(q: Row): { info: string | null; text?: string; result?: string; dial?: string; choice?: boolean; unsure: { id: string; why: string }[] } { return this.lib.answer(this.db, q); }
+  answer(q: Row): { info: string | null; text?: string; result?: string; dial?: string; choice?: boolean; unsure: { id: string; why: string }[] } { const from = performance.now(), a = this.lib.answer(this.db, q); this.thoughtMs += performance.now() - from; return a; }
+  /** Time this process spent on the retail dialogue rules, which is nobody's wait for the server but holds it up here. */
+  thoughtMs = 0;
 
   baseDisposition(npc: Any, c: Character): number {
     const ranks = new Map([...c.factions].filter(([, v]) => v.rank > 0).map(([f, v]) => [f, v.rank]));
@@ -186,6 +188,9 @@ export class Peer {
   private deathNo = 0;
   private token = 0;
   private answers = new Map<number, (r: Row) => void>();
+  /** Who lies dead for everybody. A simulator stands them up when the server asks, says so, and only then can they be killed again:
+   *  a death sent before that answer is taken for the end of the life before it. */
+  private readonly down = new Set<string>();
   /** Everything a real peer would have been asked and this one answered, for the report. */
   readonly did = { shared: 0, private: 0, stoodUp: 0, refused: 0 };
   constructor(readonly tc: TestClient, private readonly server: RunningServer) {
@@ -196,7 +201,7 @@ export class Peer {
     if (name === 'ActorAuthorityGrant') this.epochs.set(String(v['cellKey']), Number(v['epoch']));
     else if (name === 'ActorAuthorityRevoke') this.epochs.delete(String(v['cellKey']));
     else if (name === 'ActorForkResult') { this.answers.get(Number(v['token']))?.(v); this.answers.delete(Number(v['token'])); }
-    else if (name === 'ActorRevive') { this.did.stoodUp++; this.tc.sendEvent('ActorRevive', { ref: refOf(keyOf(v['ref'])!), cellKey: String(v['cellKey']), epoch: this.epochs.get(String(v['cellKey'])) ?? 0 }); }
+    else if (name === 'ActorRevive') { this.did.stoodUp++; this.down.delete(keyOf(v['ref'])!); this.tc.sendEvent('ActorRevive', { ref: refOf(keyOf(v['ref'])!), cellKey: String(v['cellKey']), epoch: this.epochs.get(String(v['cellKey'])) ?? 0 }); }
   }
   /** The cell, as simPeerPass gives it to the peer when a player stands there (that pass runs only
    *  for a peer the server started itself). */
@@ -205,6 +210,8 @@ export class Peer {
     const me = this.server.roster.get(this.tc.playerId);
     if (me) (this.server.world as unknown as { authorityEnter(p: unknown, c: string): void }).authorityEnter(me, cell);
   }
+  /** A script of the game raised them where they fell. */
+  raised(refKey: string): void { this.down.delete(refKey); }
   async holds(cell: string, ms = 15_000): Promise<number | null> {
     this.claim(cell);
     for (const until = Date.now() + ms; Date.now() < until;) { const e = this.epochs.get(cell); if (e !== undefined) return e; await nap(10); }
@@ -225,8 +232,13 @@ export class Peer {
       if (r['land'] !== true) {
         // A party member strikes in the leader's world: the copy is filed under that world's key, not their own.
         vphase = this.server.forks.all().find((f) => f.cellKey === b.cell && f.actors.has(b.refKey!) && f.members.includes(who.charId))?.phase ?? this.server.phases.keyOf(who.charId, b.cell);
-        if (r['why'] !== 'forked' && r['why'] !== 'already') { this.did.refused++; return `no private fight: ${String(r['why'])}`; }
+        if (r['why'] !== 'forked' && r['why'] !== 'already') { this.did.refused++; if (r['why'] === 'no answer') process.stdout.write(`${JSON.stringify({ ts: new Date().toISOString(), level: 'warn', event: 'model.no_answer', cell: b.cell, ref: b.refKey, rec: b.rec, by: who.name, epoch })}\n`); return `no private fight: ${String(r['why'])}`; }
       }
+    }
+    if (!vphase) {
+      for (const until = Date.now() + 5_000; this.down.has(b.refKey!) && Date.now() < until;) await nap(10);
+      if (this.down.has(b.refKey!)) { this.did.refused++; return 'they lie dead already'; }
+      this.down.add(b.refKey!);
     }
     this.did[vphase ? 'private' : 'shared']++;
     this.tc.sendEvent('ActorDeath', { ref, cellKey: b.cell, epoch, deathNo: ++this.deathNo, killedRecordId: b.rec, ...(vphase ? { vphase } : {}), killerPlayerId: who.playerId, hitters: [who.playerId] });
@@ -254,7 +266,9 @@ export function selfShownOf(tables: string): Map<string, SelfShown[]> {
   }
   return out;
 }
-export type World = { data: Data; server: RunningServer; peer: Peer; notes: Map<string, number>; hours: () => number; selfShown: Map<string, SelfShown[]> };
+export type World = { data: Data; server: RunningServer; peer: Peer; notes: Map<string, number>; hours: () => number; selfShown: Map<string, SelfShown[]>;
+  /** How long the players waited for the server, by what for, in ms (questcrowd.ts). */
+  waits?: Record<string, number[]> };
 
 export class ModelClient {
   readonly me = new Character();
@@ -270,6 +284,7 @@ export class ModelClient {
   private offIds = new Set<string>();
   private brought = new Map<string, string>(); // what a line put beside the character -> where
   private deadRefs = new Set<string>();
+  private readonly fell = new Map<string, number>();
   private movedTo = new Map<string, { cell: string; pos: number[] }>();
   private seen = new Set<string>(); // cells whose state has come
   private hourOffset = 0;
@@ -337,8 +352,8 @@ export class ModelClient {
       case 'AdminGive': this.gain(String(v['recordId']), Number(v['count'] ?? 1)); break;
       case 'MemberVarUpdate': { const k = keyOf(v['ref']), rec = k && this.w.data.recOf(k); if (rec) this.ownLocal(rec, lc(v['name']), Number(v['value'])); break; }
       case 'WorldKillCount': me.dead[lc(v['refId'])] = Number(v['count']); this.state['killCountOf'] = `${lc(v['refId'])}=${Number(v['count'])}`; break;
-      case 'ActorDeath': { const k = keyOf(v['ref']); if (k) { this.deadRefs.add(k); this.version++; } break; }
-      case 'ActorRevive': { const k = keyOf(v['ref']); if (k) { this.deadRefs.delete(k); this.version++; } break; }
+      case 'ActorDeath': { const k = keyOf(v['ref']); if (k) { if (!this.deadRefs.has(k)) this.fell.set(k, Date.now()); this.deadRefs.add(k); this.version++; } break; }
+      case 'ActorRevive': { const k = keyOf(v['ref']); if (k) { if (this.deadRefs.has(k) && this.fell.has(k)) this.waited('a body before it stood again', this.fell.get(k)!); this.deadRefs.delete(k); this.version++; } break; }
       case 'ObjectEnabled': { const k = keyOf(v['ref']); if (k) { const s = this.offRefs.get(String(v['cellKey'])) ?? new Set(); if (v['enabled'] === false) s.add(k); else { s.delete(k); this.stands(k); } if (v['revive'] === true) this.deadRefs.delete(k); this.offRefs.set(String(v['cellKey']), s); this.version++; } break; }
       case 'WorldCellState': case 'CellSnapshotReplace': {
         const cell = String(v['cellKey']);
@@ -457,10 +472,12 @@ export class ModelClient {
     const moved = cell !== this.cell || !this.seen.has(cell);
     this.pos = pos;
     if (moved) {
+      const from = Date.now();
       this.seen.delete(cell);
       this.w.peer.claim(cell);
       this.tc.sendCellChange(cell, pos[0], pos[1], pos[2]);
       for (const until = Date.now() + 5_000; !this.seen.has(cell) && Date.now() < until;) await nap(5);
+      this.waited('a cell entered', from);
       if (!this.seen.has(cell)) this.note(`a cell entered whose state never came: ${cell}`);
       this.cell = cell;
       this.version++;
@@ -515,6 +532,7 @@ export class ModelClient {
     const all = this.bodies().here.filter((b) => b.rec === rec);
     return all.find((b) => b.refKey !== null && !this.deadRefs.has(b.refKey) && b.cell === this.cell) ?? all.find((b) => b.refKey === null || !this.deadRefs.has(b.refKey)) ?? null;
   }
+  private waited(what: string, from: number): void { (this.w.waits?.[what] ?? (this.w.waits ? (this.w.waits[what] = []) : [])).push(Date.now() - from); }
   private note(what: string): void { this.w.notes.set(what, (this.w.notes.get(what) ?? 0) + 1); }
 
   private async hit(rec: string): Promise<void> {
@@ -525,10 +543,11 @@ export class ModelClient {
       this.me.dead[rec] = (this.me.dead[rec] ?? 0) + 1;
       this.state['killCountOf'] = `${rec}=${this.me.dead[rec]}`;
     } else {
-      const had = this.me.dead[rec] ?? 0, got = await this.w.peer.kill(this, b, this.w.data.fights.get(rec) ?? 30);
+      const from = Date.now(), had = this.me.dead[rec] ?? 0, got = await this.w.peer.kill(this, b, this.w.data.fights.get(rec) ?? 30);
       this.lines.push(`combat: ${rec} ${got}`);
       if (got !== 'struck') this.note(`a blow that did not land: ${got}`);
       for (const until = Date.now() + 3_000; (this.me.dead[rec] ?? 0) <= had && got === 'struck' && Date.now() < until;) await nap(5);
+      this.waited(got === 'struck' ? 'a kill told' : 'a blow refused', from);
       if ((this.me.dead[rec] ?? 0) > had) { this.deadRefs.add(b.refKey); this.version++; }
     }
     const s = this.playing?.step;
@@ -537,7 +556,7 @@ export class ModelClient {
     if (sum && ((s!.seams ?? []) as Row[]).every((x) => x['k'] !== 'dead' || (this.me.dead[lc(x['npc'])] ?? 0) >= Number(x['n'] ?? 1))) { if (sum.npc) this.setLocal(sum.npc, sum.name, sum.value); else this.setGlobal(sum.name, sum.value); }
     const falls = s?.falls, one = falls?.find((v) => v.npc === rec);
     if (falls && one) { // its script raises it until the last death, and the last one's writes the stage
-      if ((this.me.dead[rec] ?? 0) < one.n) { this.deadRefs.delete(b.refKey!); this.version++; } else if (falls.every((v) => (this.me.dead[v.npc] ?? 0) >= v.n)) this.asScript();
+      if ((this.me.dead[rec] ?? 0) < one.n) { this.w.peer.raised(b.refKey!); this.deadRefs.delete(b.refKey!); this.version++; } else if (falls.every((v) => (this.me.dead[v.npc] ?? 0) >= v.n)) this.asScript();
       return;
     }
     if (s?.act === 'kill' && s.then && lc(s.npc) === rec) { this.brought.set(lc(s.then), this.cell); this.version++; return; } // Navil calls Ranes in; the second death writes the stage
@@ -835,8 +854,10 @@ export class ModelClient {
       }
     }
     const p = new Promise<Row>((r) => { this.lockAnswer = r; setTimeout(() => r({ granted: false, reason: 'no answer in 10 s' }), 10_000).unref(); });
+    const from = Date.now();
     this.tc.sendEvent('DialogueLock', { ref: refOf(b.refKey!), cellKey: b.cell, want });
     const v = await p;
+    this.waited(want ? (v['granted'] === true ? 'talk granted' : `talk refused: ${String(v['reason'])}`) : 'talk ended', from);
     this.lockAnswer = null;
     return v;
   }
