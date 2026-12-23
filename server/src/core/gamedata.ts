@@ -286,6 +286,11 @@ export function buildPeerSettings(opts: { meshCleanup?: boolean; meshCollisionFi
     // Finding 1811: navmesh.db grew by 65 MB in 23 hours of play, and the engine's own limit is 2 GB. When this is
     // reached nothing new is kept, and a tile that is not in it is computed again: as before the first visit.
     'max navmeshdb file size = 1073741824',
+    // Finding 2213: after each change of the places it holds, the engine waited, however long it took, for the tiles about
+    // the simulator's OWN body at startCell. Nobody plays there, and since finding 1750 they are built in turn with the
+    // players' tiles, or last of all: everybody's NPCs stood still for up to 67 s. 0 = no wait. It never covered anywhere
+    // but Seyda Neen; a walker whose tiles are not there yet manages as it does everywhere else (findings 1325, 1750).
+    'wait until min distance to player = 0',
     // PHYSICS ON THE MAIN THREAD, deliberately (#267 had moved it off for parallelism). Async
     // physics lands a body's move one frame AFTER the frame whose scripts read its position,
     // so every avatar pose the peer streams was one frame (50 ms at the 20 fps cap) behind the
