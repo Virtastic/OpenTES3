@@ -244,21 +244,24 @@ export function missedStageEnables(tables: EffectTables | undefined, refsById: R
 // The join judges characters of any age, so it leaves out more: a move only while its stage is the quest's last (a script puts
 // Korst Wind-Eye back in the village later), and nobody who sells or trains: they stood there all along, and may be in the middle of something with
 // the player (Odral Helvi and Ranis Athrys give errands too).
+// Finding 1558: what a line puts into a chest or somebody's pack (the errand's own object: Anareren's tanto) only with the closed page's
+// step: at a login nobody can tell a thing that never came from one that was taken since.
 export const SERVES: ReadonlySet<string> = new Set(['adusamsi assurnarairan', 'odral helvi', 'ranis athrys', 'sovor trandel', 'tarvyn faren']);
 export interface StageActRef { cellKey: string; refKey: string; target: string; stage: string; op: StageAct['op'];
   /** `rotZ` in radians. */
-  to?: { x: number; y: number; z: number; rotZ: number; destCellKey: string } }
+  to?: { x: number; y: number; z: number; rotZ: number; destCellKey: string } | { item: string; count: number } }
 export function stageActRefs(tables: EffectTables | undefined, refsById: RefsById, questId: string, index: number): StageActRef[] {
   const stage = `${questId.toLowerCase()}:${index}`, acts = tables?.stageActs.get(stage) ?? [], writers = tables?.stageWriters.get(stage) ?? [];
   const out: StageActRef[] = [];
   if (writers.length === 0) return out;
   for (const a of acts) {
     if (!writers.every((w) => a.sources.has(w)) || tables!.stageEnables.get(stage)?.includes(a.target) === true
-      || acts.some((b) => b !== a && b.target === a.target)) continue;
+      || acts.some((b) => b !== a && b.target === a.target && b.op !== 'additem' && a.op !== 'additem')) continue;
     const rows = refsById(a.target), homes = rows.filter((r) => r.home === undefined && r.stages.includes(stage));
     if (homes.length !== 1) continue;
     const at = { cellKey: homes[0]!.cellKey, refKey: homes[0]!.refKey, target: a.target, stage, op: a.op };
     if (a.op === 'disable') { out.push(at); continue; }
+    if (a.op === 'additem') { out.push({ ...at, to: { item: a.to![0]!, count: Number(a.to![1]) } }); continue; } // finding 1558
     const [x, y, z, angle] = a.to!.slice(0, 4).map(Number) as [number, number, number, number], name = a.to![4];
     const grid = `${Math.floor(x / 8192)},${Math.floor(y / 8192)}`;
     const dest = rows.find((r) => r.cellKey.toLowerCase() === name) ?? rows.find((r) => r.cellKey === grid);
@@ -275,7 +278,7 @@ export function missedStageActs(tables: EffectTables | undefined, refsById: Refs
   const reached = new Set([...Object.entries(journal).map(([q, i]) => `${q}:${i}`), ...(doc.journalLog ?? []).map((e) => `${String(e.q).toLowerCase()}:${e.i}`)]);
   return [...reached].filter((s) => tables.stageActs.has(s)).flatMap((stage) => {
     const at = stage.lastIndexOf(':'), quest = stage.slice(0, at), index = Number(stage.slice(at + 1));
-    return stageActRefs(tables, refsById, quest, index).filter((r) => (r.op === 'move' ? journal[quest] === index : !SERVES.has(r.target))
+    return stageActRefs(tables, refsById, quest, index).filter((r) => (r.op === 'move' ? journal[quest] === index : r.op === 'disable' && !SERVES.has(r.target))
       && doc.facts?.[r.cellKey]?.[r.refKey] === undefined
       && !takenAwaySince(tables, r.target, quest, index, journal, CHANGES));
   });

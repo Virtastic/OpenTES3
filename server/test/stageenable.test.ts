@@ -412,13 +412,18 @@ const EFFECTS_M = {
       { op: 'disable', cmd: 'disable', args: [], source: 'info:a:1', site: 'info:a:1:3', when: [{ quest: 'q', cmp: 'ge', value: 5 }], target: 'gated' },
     ],
     'q:9': [{ op: 'disable', cmd: 'disable', args: [], source: 'info:b:1', site: 'info:b:1:1', target: 'tanar' }],
+    'tg_lootaldruhnmg:10': [
+      { op: 'additem', cmd: 'additem', args: ['devil_tanto_tgamg', '1'], source: 'info:c:1', site: 'info:c:1:2', target: 'chest_anararen' },
+      { op: 'additem', cmd: 'additem', args: ['gold_001', '5'], source: 'info:c:1', site: 'info:c:1:3', implicit: true, target: 'speaker' },
+    ],
   },
-  writers: { 'a2_4_milogone:1': [LINE], 'a2_4_milogone:20': ['info:d:1'], 'q:5': ['info:a:1'], 'q:9': ['info:b:1', 'script:other'] },
+  writers: { 'a2_4_milogone:1': [LINE], 'a2_4_milogone:20': ['info:d:1'], 'q:5': ['info:a:1'], 'q:9': ['info:b:1', 'script:other'], 'tg_lootaldruhnmg:10': ['info:c:1'] },
 };
 const REFS_M: Record<string, Record<string, { id: string; ops: string[]; stages: string[]; home?: string }>> = {
   [LIBRARY]: { [MEHRA_SCAN]: { id: 'mehra milo', ops: ['move'], stages: ['a2_4_milogone:1', 'a2_4_milogone:20'] } },
   [PRISON]: { [MEHRA_SCAN]: { id: 'mehra milo', ops: ['move'], stages: ['a2_4_milogone:1'], home: LIBRARY } },
   'cell a': { 'c:7:0': { id: 'tanar', ops: ['disable'], stages: ['q:5', 'q:9'] }, 'c:8:0': { id: 'gated', ops: ['disable'], stages: ['q:5'] } },
+  'ald-ruhn, guild of mages': { 'c:29078:0': { id: 'chest_anararen', ops: ['additem'], stages: ['tg_lootaldruhnmg:10'] }, 'c:29079:0': { id: 'speaker', ops: ['additem'], stages: ['tg_lootaldruhnmg:10'] } },
 };
 const refsM = (id: string) => Object.entries(REFS_M).flatMap(([cellKey, refs]) => Object.entries(refs).filter(([, r]) => r.id === id)
   .map(([refKey, r]) => ({ cellKey, refKey, stages: r.stages, ...(r.home ? { home: r.home } : {}) })));
@@ -426,7 +431,7 @@ type Moved = { t: string; cell?: string; pos?: number[]; rot?: number[] };
 
 test('finding 1556: what the line itself does, the same in every line that writes the stage, and nothing under a condition', () => {
   const t = buildEffectTables(EFFECTS_M);
-  assert.deepEqual(stageActRefs(t, refsM, 'A2_4_MiloGone', 1).map((r) => [r.op, r.cellKey, r.refKey, r.to?.destCellKey]), [['move', LIBRARY, MEHRA_SCAN, PRISON]]);
+  assert.deepEqual(stageActRefs(t, refsM, 'A2_4_MiloGone', 1).map((r) => [r.op, r.cellKey, r.refKey, (r.to as { destCellKey?: string } | undefined)?.destCellKey]), [['move', LIBRARY, MEHRA_SCAN, PRISON]]);
   assert.deepEqual(stageActRefs(t, refsM, 'a2_4_milogone', 20), [], 'a started script is kept with its stage');
   assert.deepEqual(stageActRefs(t, refsM, 'q', 5).map((r) => [r.op, r.target]), [['disable', 'tanar']]);
   assert.deepEqual(stageActRefs(t, refsM, 'q', 9), [], 'another writer of the stage does not do it');
@@ -459,4 +464,17 @@ for (const stored of [true, false]) test(`finding 1556: ${stored ? 'the stage co
   assert.deepEqual([fact()?.t, fact()?.cell, fact()?.pos], ['moved', PRISON, [-680, -363, 88]]);
   assert.ok(Math.abs((fact()?.rot?.[2] ?? 0) - (4.5 * Math.PI) / 180) < 1e-6, '270 minutes of arc');
   assert.equal(server.world.viewerFacts?.(bob.charId, LIBRARY), undefined, 'nobody else');
+});
+
+test('finding 1558: the thing an errand sends them for is in the chest, though the page closed on the line that put it there', async (t) => {
+  const { server, join1 } = await world(t, true, { refs: REFS_M, effects: EFFECTS_M });
+  const bob = await join1('Bob'), ann = await join1('Ann');
+  const facts = (id: string) => server.world.viewerFacts?.(id, 'ald-ruhn, guild of mages') ?? {};
+  bob.c.sendEvent('JournalEntry', { questId: 'TG_LootAldruhnMG', index: 10 });
+  ann.c.sendEvent('JournalEntry', { questId: 'TG_LootAldruhnMG', index: 10, stored: true });
+  await ann.c.waitUntil(() => server.playerStore.getCached(ann.charId)?.journal?.['TG_LootAldruhnMG'] === 10, 'the step');
+  await settle(600);
+  assert.deepEqual(Object.values(facts(ann.charId)), [{ t: 'invDelta', items: { devil_tanto_tgamg: 1 } }], 'one, in the chest, and nothing for the speaker');
+  assert.deepEqual(facts(bob.charId), {}, 'a page that is there says it itself');
+  assert.deepEqual(missedStageActs(buildEffectTables(EFFECTS_M), refsM, { journal: { tg_lootaldruhnmg: 10 } }), [], 'and not at a login');
 });

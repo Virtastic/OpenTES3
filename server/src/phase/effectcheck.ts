@@ -167,8 +167,8 @@ export interface EffectTables {
   /** Finding 1556: "quest:index" -> whom the dialogue line that writes the stage places elsewhere or takes away itself. */
   stageActs: Map<string, StageAct[]>;
 }
-/** `to`: PositionCell's or Position's own arguments (x, y, z, angle, cell name). `sources`: the lines that do exactly this. */
-export interface StageAct { op: 'move' | 'disable'; target: string; to?: string[]; sources: Set<string> }
+/** `to`: PositionCell's or Position's own arguments (x, y, z, angle, cell name); AddItem's: item, count. `sources`: the lines that do exactly this. */
+export interface StageAct { op: 'move' | 'disable' | 'additem'; target: string; to?: string[]; sources: Set<string> }
 
 export type JournalCmp = 'ge' | 'gt' | 'eq' | 'lt' | 'le' | 'ne';
 export interface JournalCond { quest: string; cmp: JournalCmp; value: number }
@@ -298,10 +298,11 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         ss.add(e.source.toLowerCase());
       }
     }
-    if ((op === 'move' || op === 'disable') && l.quest !== undefined && l.index !== undefined && e.character !== true && e.unresolved === undefined
+    // An item only where the line names whom or what gets it: what the speaker takes from the player is no loss (finding 1558).
+    if ((op === 'move' || op === 'disable' || (op === 'additem' && e.implicit !== true)) && l.quest !== undefined && l.index !== undefined && e.character !== true && e.unresolved === undefined
       && none(e.when) && none(e.via) && none(e.also) && typeof e.source === 'string' && e.source.startsWith('info:') && e.target.toLowerCase() !== 'player') {
-      const to = op === 'move' && Array.isArray(e.args) ? e.args.map((x) => String(x).toLowerCase()) : undefined;
-      if (op === 'disable' || (to && (e.cmd === 'positioncell' || e.cmd === 'position') && to.length >= 4 && to.slice(0, 4).every((x) => Number.isFinite(Number(x))))) {
+      const to = op !== 'disable' && Array.isArray(e.args) ? e.args.map((x) => String(x).toLowerCase()) : undefined;
+      if (op === 'disable' || (op === 'additem' && to?.[0] && Number.isInteger(Number(to[1])) && Number(to[1]) > 0) || (op === 'move' && to && (e.cmd === 'positioncell' || e.cmd === 'position') && to.length >= 4 && to.slice(0, 4).every((x) => Number.isFinite(Number(x))))) {
         const sk = `${l.quest}:${l.index}`, target = e.target.toLowerCase(), all = stageActs.get(sk) ?? [];
         const same = all.find((a) => a.op === op && a.target === target && a.to?.join('|') === to?.join('|'));
         if (same) same.sources.add(e.source.toLowerCase());

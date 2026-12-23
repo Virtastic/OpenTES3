@@ -2266,7 +2266,7 @@ Low, not fixed: beyond 500 people whose opinion of a character changed, the olde
 marks of theft (in the thief's favour). With classes off the centurion of Baladas follows again after each login. A page files only its own cell, so a
 script that acts just across an outdoor border is not filed until the player crosses it.
 
-## Pass 211 (2026-12-23): things that assume one player, the login with script classes off, and characters left stuck; findings 1458, 1459, 1550 to 1556
+## Pass 211 (2026-12-23): things that assume one player, the login with script classes off, and characters left stuck; findings 1458, 1459, 1550 to 1558
 
 Read in the scripts of the three masters and in our code; faults were then shown with a test. None of it has been played.
 
@@ -2276,6 +2276,7 @@ Read in the scripts of the three masters and in our code; faults were then shown
 | Scripts a stage starts, lost before 466 and 1156 were fixed | 1550 (22 more), 1551 (the werewolf's dreams) |
 | Enemies a quest counts, shared out in a party | 1552 (classes off only), 1553 (who is short already), 1554 and 1555 (gone before the script read the death) |
 | What a quest line does to somebody else, when the page closes on it | 1556 (Mehra Milo's prison, Korst Wind-Eye's lake: 52 acts) |
+| The player's own place and the errand's object, when the page closes on the line | 1557 (Clockwork City, Hircine's maze), 1558 (five errands) |
 | Killing a merchant, trainer or guide others need | no fault: 1072 placed service people, none stands up again by the data; a peaceful person's death is private to who struck them |
 | Levelled chests, restocking, rest and wait, jail, disease, vampires, training, trips, soul gems, doors and traps, bounty | compared with the index and the scripts that touch them: each has findings; nothing new. Not played again |
 | Stuck for good before a fix, and no way back in the record | 436, 472, 484/1286, 594, 989, 1123, 1130, 1162, 1272, 1456, 1459's wrong count, 1491, `krishcount`: staff only, with the player's own account |

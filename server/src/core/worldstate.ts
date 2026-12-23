@@ -1977,7 +1977,7 @@ export class WorldState {
     this.enqueue(async () => {
       if (!this.phaseCapture?.relevant(cellKey, refKey) || (missed && this.viewerFacts?.(charId, cellKey)?.[refKey] !== undefined)) return;
       const baseOn = this.cells.has(cellKey) ? this.baseOnOf(await this.cells.get(cellKey), cellKey, refKey) : undefined;
-      this.phaseCapture.capture({ kind: r.op, origin: r.op === 'move' ? 'effect' : 'object', cellKey, refKey, args: r.to ?? {}, ...(baseOn !== undefined ? { baseOn } : {}),
+      this.phaseCapture.capture({ kind: r.op, origin: r.op === 'disable' ? 'object' : 'effect', cellKey, refKey, args: r.to ?? {}, ...(baseOn !== undefined ? { baseOn } : {}),
         causerCharId: charId, fromId: 0, system: false, derived: true, script: `stage:${r.stage}` });
       log('info', 'phase.stage_act', { charId, cellKey, refKey, stage: r.stage, op: r.op, missed });
     }, cellKey);

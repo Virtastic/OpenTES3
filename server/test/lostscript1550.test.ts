@@ -164,11 +164,15 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
   table.setPhaseRefs(scanned.refs);
   const effects = buildEffectTables(scanned.refEffects);
   const placed = ['a2_4_milogone:1', 'bm_draugr:20', 'bm_draugr:100'].flatMap((x) => stageActRefs(effects, (id) => table.phaseRefsOf(id), x.split(':')[0]!, Number(x.split(':')[1])));
-  assert.deepEqual(placed.map((r) => [r.target, r.op, r.to?.destCellKey]),
+  assert.deepEqual(placed.map((r) => [r.target, r.op, (r.to as { destCellKey?: string } | undefined)?.destCellKey]),
     [['mehra milo', 'move', 'ministry of truth, holding cells'], ['korst wind-eye', 'move', '-20,23'], ['tharsten heart-fang', 'move', 'skaal village, the greathall']]);
+  // Finding 1558: and the errand's own object, put where they are to find it.
+  const put = ['tg_lootaldruhnmg:10', 'tg_vintagebrandy:10', 'tg_cookbookalchemy:10', 'eb_tradespy:30', 'hh_disguisedarmor:10', 'hh_disguisedarmor:11', 'tg_brotherthief:100'].flatMap((x) =>
+    stageActRefs(effects, (id) => table.phaseRefsOf(id), x.split(':')[0]!, Number(x.split(':')[1])).filter((r) => r.op === 'additem'));
+  assert.deepEqual(put.map((r) => (r.to as { item: string }).item), ['devil_tanto_tgamg', 'p_vintagecomberrybrandy1', 'bk_dispelrecipe_tgca', 'bk_letterfromllaalam2', 'bk_nemindasorders', 'bk_nemindasorders', 'key_tgbt']);
   // At a login: nobody who sells or trains, by the records of the three games themselves (service flags).
   const facts = await Promise.all(files.map(factsOf)), of = (id: string) => table.phaseRefsOf(id);
-  const serves = (id: string) => facts.some((f) => (f.npcs.get(id)?.services ?? 0) !== 0 || (f.npcs.get(id)?.travel.length ?? 0) > 0);
+  const serves = (id: string) => facts.some((f) => ((f.npcs.get(id)?.services ?? 0) & 0x3ffff) !== 0 || (f.npcs.get(id)?.travel.length ?? 0) > 0);
   const stages = [...effects.stageActs.keys()].map((x) => { const at = x.lastIndexOf(':'); return { q: x.slice(0, at), i: Number(x.slice(at + 1)) }; });
   const taken = stages.flatMap(({ q, i }) => stageActRefs(effects, of, q, i)).filter((r) => r.op === 'disable').map((r) => r.target);
   assert.deepEqual([...new Set(taken.filter(serves))].sort(), [...SERVES].sort());
