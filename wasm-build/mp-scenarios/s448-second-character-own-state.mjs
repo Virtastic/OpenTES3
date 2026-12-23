@@ -19,7 +19,9 @@
 //      nothing of them: no sign-in, no way back into the game, no chat. The browser's Back and "Morrowind Online" on the front page
 //      show nobody's characters (1832), and the server takes the old key no more (1837). Old build: the next person got the list, with
 //      Play, Delete and "Delete my account". In the engine page's own tab, against the real gateway.
-// SEAMS of 6: the provider's sign-in (the gateway's harness key is put where /join puts one), and a relay from the page server's
+//   7. A NEWCOMER ON THE WAY BACK (finding 2070), in the same tab: the account, its two characters deleted, comes to the character screen as Exit
+//      leads there. The screen stands and waits with "Create character". Old build: it made one and threw them into the game again.
+// SEAMS of 6 and 7: the provider's sign-in (the gateway's harness key is put where /join puts one), and a relay from the page server's
 // upstream port to this gateway, so that page and gateway are one origin as they are live.
 // THE HOOKS, plainly: gvar:, quest: and give: are the harness hooks (the values, not the
 // separation, are what they set); charcreate:/charswitch: are the Characters tab's own commands
@@ -28,7 +30,7 @@
 //   - after a switch (page reload) the client re-syncs the journal and globals mirrors, so the
 //     scenario waits for journalSynced and a non-empty globals mirror before reading.
 //   - a retail marker global (FreedSlavesCounter) exists for the retail boot.
-// GATEWAY + the retail boot, no peer. 1 to 5 ran on 60271e3a and before; 6 is unrun at commit time.
+// GATEWAY + the retail boot, no peer. 1 to 5 ran on 60271e3a and before; 6 and 7 are unrun at commit time.
 import assert from 'node:assert/strict';
 import { connect, createServer } from 'node:net';
 import { gatewayRules, grantLockerSession, harnessSession, startGatewayAndClient } from './_gateway.mjs';
@@ -44,6 +46,7 @@ const MARK = 'FreedSlavesCounter', QUEST = 'fg_rathunt';
 export const CLAIMS = {
   1832: '"Back to sign-in" leaves nothing of the player in the tab, and the next person sees nobody\'s characters',
   1837: 'the server takes the key of the player who signed out no more',
+  2070: 'a newcomer who comes back without a character is asked, not thrown into the game',
 };
 const SAID = 's448 a word before I go';
 
@@ -62,6 +65,16 @@ async function signedOut(ctx, a, account) {
   try {
     await v.play(async () => {
       let token = '';
+      /** Signed in with `key`, the way Exit from the game leads; past the name a first sign-in asks for, until `ready`. */
+      const enter = async (who, key, ready, what) => {
+        await a.eval(`sessionStorage.setItem('opentes3-mp-session', ${JSON.stringify(JSON.stringify({ account: who, lockerToken: key }))}); window.__omwAllowLeave = true; location.href = '/join#characters'; 1`);
+        await a.waitFor(`${shown('ob-bd')} || (${ready})`, STEP, what);
+        if (!await a.eval(shown('ob-bd'))) return;
+        const name = `Shared${Date.now() % 100_000}`;
+        await a.eval(`document.getElementById('ob-username').value = '${name}'; document.getElementById('ob-email').value = '${name}@example.com'; 1`);
+        await a.click('#ob-continue');
+        await a.waitFor(ready, STEP, what);
+      };
       await v.need('the character screen, signed in', async () => {
         await a.cmd(`chat:${SAID}`);
         await a.waitFor(`(sessionStorage.getItem('opentes3:chatlog') || '').includes(${JSON.stringify(SAID)})`, 20_000, 'the tab keeps the chat for a reload').catch(async (e) => {
@@ -73,14 +86,7 @@ async function signedOut(ctx, a, account) {
         token = await harnessSession(GW_PORT, account);
         assert.equal((await list(token)).status, 200, 'the key is good before');
         ctx.log("SEAM: the provider's sign-in: the gateway's harness key is put into the tab");
-        await a.eval(`sessionStorage.setItem('opentes3-mp-session', ${JSON.stringify(JSON.stringify({ account, lockerToken: token }))}); window.__omwAllowLeave = true; location.href = '/join#characters'; 1`);
-        await a.waitFor(`${shown('ob-bd')} || (${shown('cs-bd')} && ${people} >= 2)`, STEP, 'the character screen');
-        if (await a.eval(shown('ob-bd'))) {
-          const name = `Shared${Date.now() % 100_000}`;
-          await a.eval(`document.getElementById('ob-username').value = '${name}'; document.getElementById('ob-email').value = '${name}@example.com'; 1`);
-          await a.click('#ob-continue');
-          await a.waitFor(`${shown('cs-bd')} && ${people} >= 2`, STEP, 'both characters on the screen');
-        }
+        await enter(account, token, `${shown('cs-bd')} && ${people} >= 2`, 'both characters on the character screen');
         const kept = JSON.parse(await a.eval('JSON.stringify(Object.keys(sessionStorage))'));
         ctx.log(`signed in, the tab holds: ${kept.join(', ')}`);
         assert.ok(kept.includes('opentes3:chatlog'), 'the chat is in the tab before the press, or its going proves nothing');
@@ -114,6 +120,26 @@ async function signedOut(ctx, a, account) {
         await a.waitFor("location.pathname === '/' && !!document.getElementById('chooser') && !document.getElementById('chooser').hidden", STEP, 'the front page');
         await a.click('#card-online');
         assert.equal(await nobody('"Morrowind Online"'), '/play', 'the next person is not asked to sign in');
+      });
+
+      // --- 7.
+      const key = await harnessSession(GW_PORT, account).catch(() => '');
+      const mine = async () => { const r = await list(key); return r.ok ? (await r.json()).characters : [{ id: `http ${r.status}` }]; };
+      ctx.log('SEAM: both characters are deleted at the server: an account without a character, as a newcomer has');
+      let left = await mine().catch((e) => [{ id: String(e?.message ?? e) }]);
+      for (const by = Date.now() + 45_000; left.length > 0 && Date.now() < by; await ctx.sleep(2_000)) { // one still in play is refused
+        for (const c of left) await fetch(`${home}/auth/characters?id=${encodeURIComponent(c.id)}`, { method: 'DELETE', headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) }).catch(() => {});
+        left = await mine().catch((e) => [{ id: String(e?.message ?? e) }]);
+      }
+      if (left.length > 0) v.skip(2070, `the account still has ${left.map((c) => c.id).join(', ')}`);
+      else await v.beat([2070], 'the character screen without a character', async () => {
+        await enter(account, key, `${shown('cs-bd')} || location.pathname === '/index.html'`, "the newcomer's character screen");
+        await ctx.sleep(8_000);
+        const at = await a.eval('location.pathname'), play = at === '/join' ? await a.eval("(b => `${b.textContent.trim()}${b.disabled ? ', grey' : ''}`)(document.getElementById('cs-play'))") : '';
+        ctx.log(`the newcomer after 8 s: ${at}, the button says "${play}", ${(await mine()).length} character(s)`);
+        assert.equal(at, '/join', 'thrown out of the character screen');
+        assert.equal(play, 'Create character');
+        assert.equal((await mine()).length, 0, 'a character was made without a press');
       });
     });
   } finally {
