@@ -15,3 +15,6 @@
 - **Proof:** `server/test/questmpleft779.test.ts` (real server, 3 cases; the first two failed before this fix, the third before 771's second part); found by `questmpmix.test.ts`, seeds 803
   and 858.
   Server rebuild only. Not run in a browser.
+- **A change taken back:** `d40a26796` sent the whole cell for the death that waits; `c6be45526` took it out. Its commit message says a friend was shown a body
+  they had not seen fall. That is wrong: the cell state named him dead and disabled, so nothing was shown. It was redundant beside finding 771's second
+  part, and `questmpheld771.test.ts` waits for the single event it replaced.

@@ -735,12 +735,12 @@ export class PhaseForks {
       const k = `${f.cellKey}|${w}`;
       const other = met.get(k);
       const [into, from] = other && !this.holds(w, other) && this.holds(w, f) ? [f, other] : [other ?? f, f];
-      if (into !== from) this.merge(into, from);
+      if (into !== from) this.merge(into, from, w);
       met.set(k, into);
     }
   }
 
-  private merge(into: Fork, from: Fork): void {
+  private merge(into: Fork, from: Fork, world: string): void {
     const cellKey = into.cellKey;
     const peer = this.deps.holderOf?.(cellKey);
     if (peer === undefined) return; // no sim peer to move the copies: at a later pass
@@ -751,6 +751,7 @@ export class PhaseForks {
     for (const a of from.actors.values()) {
       if (a.state === 'gone') continue; // it went back to the world, its facts with it
       const b = into.actors.get(a.refKey);
+      if (!b && this.layDown(from, a, world)) continue; // finding 1480
       if (b?.state === 'dead' || (b?.state === 'live' && a.state === 'dead')) {
         // He fell in one of the two fights: a death for who was there, and nobody else's.
         if (a.state === 'live') this.deps.retireVariant(cellKey, a.refKey, from.phase, 'met');
@@ -847,6 +848,7 @@ export class PhaseForks {
     const open = live.filter((a) => this.shares(charId, f, a));
     if (open.length === 0) return; // a story of their own about the opponent: they keep it
     if (theirs) for (const a of live) if (!open.includes(a)) this.stayBehind(f, a, charId);
+    if (theirs) for (const a of f.actors.values()) this.layDown(f, a, charId);
     f.members.push(charId);
     (f.joined ??= new Set()).add(charId);
     for (const a of open) this.deps.writeFacts([charId], f.cellKey, a.refKey, { t: 'forked', id: f.id });
@@ -859,13 +861,29 @@ export class PhaseForks {
    *  that one's place, and killed in the fight he was dead for the leader too. That one fight is over, with his wounds
    *  kept (OT3-363), unless somebody still stands in a world that has it. */
   private stayBehind(f: Fork, a: ForkActor, world: string): void {
-    const mine = (c: string): boolean => { const x = this.deps.facts(c, f.cellKey)?.[a.refKey]; return x?.t === 'forked' && x.id === f.id; };
-    if (mine(world) || this.here(f).some((p) => { const w = this.deps.worldOf!(p.charId, f.cellKey); return w !== world && mine(w); })) return;
+    if (this.has(f, a, world) || this.here(f).some((p) => { const w = this.deps.worldOf!(p.charId, f.cellKey); return w !== world && this.has(f, a, w); })) return;
     this.keepWounds(f, a);
     this.deps.retireVariant(f.cellKey, a.refKey, f.phase, 'stays_behind');
     a.state = 'gone';
     this.release(f, a);
     log('info', 'phase.fork_stays_behind', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, world });
+  }
+
+  /** Finding 1480: THE FIGHT MOVES INTO `world`, AND ONE OF ITS OPPONENTS LIES DEAD ALREADY, a death `world` has no part in: he
+   *  lives there. The dead copy came along under the key they have now and kept the one who lives off the simulator: he stood
+   *  on their screen, no blow reached him, and a fight with him never ended. The death does not wait for the end of the fight
+   *  then: whoever was there has it now, and the copy gives up the place. */
+  private layDown(f: Fork, a: ForkActor, world: string): boolean {
+    if (a.state !== 'dead' || this.has(f, a, world) || this.deps.facts(world, f.cellKey)?.[a.refKey]?.t === 'dead') return false;
+    this.release(f, a);
+    a.state = 'gone';
+    this.deps.retireVariant(f.cellKey, a.refKey, f.phase, 'laid_down');
+    log('info', 'phase.fork_laid_down', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, refId: a.recordId ?? null, world });
+    return true;
+  }
+  private has(f: Fork, a: ForkActor, charId: string): boolean {
+    const x = this.deps.facts(charId, f.cellKey)?.[a.refKey];
+    return x?.t === 'forked' && x.id === f.id;
   }
 
   /** Keys moved in `cellKey`: its fights' copies are re-filed under the key their people have now.
