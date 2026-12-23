@@ -2158,6 +2158,32 @@ export function stageFound(sources, quests, carried) {
   return out;
 }
 
+/** Finding 1800: the dead a stage rests on while a later line of the quest counts them again (phase-quests.json `fell`:
+ *  { "<index>": { actor: n } }). Alof's word that the Orcs are gone (FG_AlofsFarm 50) is said to whoever killed Burub
+ *  gra-Bamog, and Eydis pays (100) by the same count. Named when every line that writes the stage asks for them. */
+export function stageFell(sources, quests) {
+  const rows = new Map();
+  for (const s of sources) {
+    const least = new Map();
+    for (const c of s.conds ?? []) {
+      if (c.type !== '6' || !c.name) continue;
+      const n = c.cmp === '0' || c.cmp === '3' ? c.value : c.cmp === '2' ? c.value + 1 : 0; // = n, >= n, > n
+      if (n > 0) least.set(c.name.toLowerCase(), Math.max(n, least.get(c.name.toLowerCase()) ?? 0));
+    }
+    for (const x of new Set(s.parsed.stagesSet.map((y) => `${y.quest}:${y.index}`))) (rows.get(x) ?? rows.set(x, []).get(x)).push(least);
+  }
+  const out = [];
+  for (const [key, all] of rows) {
+    const at = key.lastIndexOf(':'), quest = key.slice(0, at), index = key.slice(at + 1);
+    if (!quests[quest]) continue;
+    const later = [...rows].filter(([k]) => k.slice(0, k.lastIndexOf(':')) === quest && Number(k.slice(k.lastIndexOf(':') + 1)) > Number(index)).flatMap(([, r]) => r);
+    const fell = {};
+    for (const who of [...all[0].keys()].sort()) if (all.every((r) => r.has(who)) && later.some((r) => r.has(who))) fell[who] = Math.min(...all.map((r) => r.get(who)));
+    if (Object.keys(fell).length > 0) out.push({ quest, index, fell });
+  }
+  return out;
+}
+
 /** Finding 1272: the SIDE a stage belongs to (phase-quests.json `globals`: { "<index>": { side: { g: [values] } } }). A side
  *  is a global two endings of one quest set differently (093's rule: CO_Choice's ColonySide, 1 for Falco, 2 for Carnius).
  *  A stage is a side's when every line that writes it asks for a value of it, itself or in the question it answers:
@@ -3720,6 +3746,7 @@ export function scan(files, opts = {}) {
     ((quests[quest].globals ??= {})[index] ??= {}).need = need;
   }
   for (const { quest, index, items } of stageFound(liveSources, quests, db.actorItems)) (quests[quest].found ??= {})[index] = items;
+  for (const { quest, index, fell } of stageFell(liveSources, quests)) (quests[quest].fell ??= {})[index] = fell;
   for (const { quest, index, side } of stageSides(liveSources, quests)) ((quests[quest].globals ??= {})[index] ??= {}).side = side;
   // OT3-1063 (finding 504): can the line a stage is written by be said to a party member who is on the quest and
   // behind the stage? Not when its own test of the quest fails at every stage below (TT_GalomDeus 100's

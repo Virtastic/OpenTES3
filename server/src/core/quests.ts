@@ -328,6 +328,8 @@ export interface QuestCtx {
   stageSky?(questId: string, idx: number): readonly SkyRow[] | undefined;
   /** Finding 1601: items whose carrier is gone from the world with this stage, while a later line still asks for them. */
   stageFound?(questId: string, idx: number): readonly string[] | undefined;
+  /** Finding 1800: whom the stage rests on being dead (record id -> how many), while a later line counts them again. */
+  stageFell?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
   creditSky?(m: Player, sky: readonly SkyRow[]): void;
   /** OT3-1063 (finding 095): put a credited stage's item on a party member (ledgered, AdminGive). */
   creditItem?(m: Player, item: string, count: number, questId: string, idx: number): void;
@@ -2023,6 +2025,11 @@ export class Quests {
         this.ctx.creditItem?.(m, item, 1, questId, idx);
         log('info', 'quest.party_credit_found', { questId, index: idx, to: m.name, item });
       }
+      // Finding 1800: the leader had killed the Orcs' chief while the friend waited at the farm, and Alof's thanks (FG_AlofsFarm
+      // 50) reached both. Eydis pays by the same count, so she gave the friend the order once more.
+      const fell = Object.entries(this.ctx.stageFell?.(ql, idx) ?? {});
+      for (const [who, n] of fell) this.creditFell(m, who, n);
+      if (fell.length > 0) log('info', 'quest.party_credit_fell', { questId, index: idx, to: m.name, fell: Object.fromEntries(fell) });
       // OT3-1063 (finding 109): the spells the line gives or takes with the stage. Divayth Fyr's potion
       // (A2_3_CorprusCure 50) is the only cure for Corprus: a member moved past it by a friend's drink
       // got the journal's "cured" and kept the disease for good (his potion topic says "It worked" from 50).
@@ -2059,6 +2066,15 @@ export class Quests {
       }
       log('info', 'quest.party_credit', { questId, index: idx, from: player.name, to: m.name });
     }
+  }
+
+  /** Finding 1800: at least `n` dead of `who` on this character's own count. */
+  private creditFell(m: Player, who: string, n: number): void {
+    const kills = this.ctx.players.getCached(m.charId)?.kills ?? {};
+    const id = Object.keys(kills).find((k) => k.toLowerCase() === who) ?? who;
+    if ((kills[id] ?? 0) >= n) return;
+    this.ctx.players.update(m.charId, (doc) => { (doc.kills ??= {})[id] = n; }, 'now');
+    m.peer.sendEvent('WorldKillCount', { refId: id, count: n });
   }
 
   /** The items a stage's line gives that this character has not had from that line (finding 096); noted as given. */

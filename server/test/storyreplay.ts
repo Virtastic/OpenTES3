@@ -75,7 +75,7 @@ export async function rig() {
     scriptClasses: () => (process.env.OMW_SCRIPT_CLASSES === 'off' ? undefined : content.scriptClasses), scriptCensusClass: (id: string) => content.censusClassOf(id), selfKeptScript: (id: string) => content.selfKeptScript(id), // on, as the game ships (OT3-2755)
     questStages: (q: string) => t.questStages.get(q) ?? [], unlistedStage: (q: string, i: number) => t.unlistedStages.get(q)?.has(i) === true,
     alternativeStages: (q: string, x: number, y: number) => t.stageAlternatives.get(q)?.has(`${x}:${y}`) === true,
-    stageTopics: at(t.stageTopics), stageStanding: at(t.stageStanding), stageGlobals: at(t.stageGlobals), stageItems: at(t.stageItems), stageFound: at(t.stageFound), stageWriters: at(t.stageWriters),
+    stageTopics: at(t.stageTopics), stageStanding: at(t.stageStanding), stageGlobals: at(t.stageGlobals), stageItems: at(t.stageItems), stageFound: at(t.stageFound), stageFell: at(t.stageFell), stageWriters: at(t.stageWriters),
     stageLocals: at(t.stageLocals), stageScripts: at(t.stageScripts), stageSpells: at(t.stageSpells), clockStage: at(t.clockStages),
     creditItem: (m: Player, item: string, n: number) => { const i = st[m.charId]!.items; i[low(item)] = (i[low(item)] ?? 0) + n; },
     finishingStage: has(t.questFinishing), choiceStage: has(t.choiceStages), dreamStage: has(t.dreamStages), bodyStage: has(t.bodyStages), journeyStage: has(t.journeyStages),

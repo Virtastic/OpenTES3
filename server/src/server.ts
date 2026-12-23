@@ -1933,6 +1933,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     stageLocals: (q, i) => contentTable.effectTables?.stageLocals?.get(`${q}:${i}`), // OT3-1063 finding 096
     stageScripts: (q, i) => contentTable.effectTables?.stageScripts?.get(`${q}:${i}`), // OT3-1063 finding 097
     stageFound: (q, i) => contentTable.effectTables?.stageFound?.get(`${q}:${i}`), // finding 1601
+    stageFell: (q, i) => contentTable.effectTables?.stageFell?.get(`${q}:${i}`), // finding 1800
     creditItem: (m, item, count, q, i) => { // OT3-1063 finding 095
       itemSources.credit(m, 'reward', item, count);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: `party credit item: ${q}@${i}`,
