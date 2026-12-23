@@ -28,6 +28,8 @@
 | 1459 | BM_BearHunt2 10 to 29 with a tracker count of 0 or more (only that script writes the first), and the script does not know it | that it has counted |
 | 1550 | a stage whose script runs for certain, and does not: 22 more scripts | the script |
 | 1551 | a werewolf without the script that changes them, or with a dream's stage and a lower count of dreams (the last one: [1494](1494-taken-to-the-hunt-twice.md)) | the script; the count |
+| 1551 | a werewolf without the script that changes them, or with a dream's stage and a lower count of dreams | the script; the count |
+| 1553 | as many of a quest's enemies dead as it waits for, the quest at the stages where it waits, and the count short: eight counts | the count; where only the dead one's script writes the stage, the last death is played once more |
 | 987 | see finding 1260 | the vampire's spells with their points, or Corprus |
 
 - **Setting:** `"apply"` by default, `"report"` logs only, `"off"`. For the maintainer to confirm: it writes to stored characters.

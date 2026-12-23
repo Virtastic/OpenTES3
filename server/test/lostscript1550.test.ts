@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { DREAMS, LAST_DREAM, RUNS_WHILE, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
+import { DREAMS, LAST_DREAM, RUNS_WHILE, SHARED_OUT, repairStuck, type Asked, type StuckRepairTables } from '../src/core/stuckrepair';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { MW } from './esmfacts';
 import { frame, newWorld, nextMove, parse, play, rng } from './scriptplay';
@@ -101,10 +101,11 @@ test('finding 1494: a werewolf who has been taken to the Wild Hunt is not taken 
   assert.deepEqual(wrong.slice(0, 10), []);
 });
 
-test('finding 1550 on the retail files: every line that writes the stage starts the script, and it does not stop while the stage stands', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, () => {
-  const scripts = new Map<string, string>(), lines: string[] = [];
+test('finding 1550 on the retail files: every line that writes the stage starts the script, and it does not stop while the stage stands', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, async () => {
+  const scripts = new Map<string, string>(), lines: string[] = [], carries = new Map<string, string>();
   for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MW!, f))) {
     if (r.type === 'SCPT') scripts.set(zstr(sub(r, 'SCHD')!.subarray(0, 32)).toLowerCase(), zstr(sub(r, 'SCTX')));
+    if (r.type === 'NPC_' || r.type === 'CREA') carries.set(zstr(sub(r, 'NAME')).toLowerCase(), zstr(sub(r, 'SCRI')).toLowerCase());
     if (r.type === 'INFO') lines.push(zstr(sub(r, 'BNAM')).toLowerCase().replace(/;.*$/gm, ''));
   }
   const wrong: string[] = [];
@@ -134,6 +135,20 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
     }
   }
   assert.deepEqual([...new Set(wrong)], []);
+  // Finding 1553: each of them carries a script that adds one at its death, and there are as many as are waited for.
+  // @ts-ignore -- plain .mjs tools, no types
+  const db = (await import('../tools/scan-quests.mjs')).load(['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].map((f) => join(MW!, f)));
+  for (const c of SHARED_OUT) {
+    let there = 0;
+    for (const id of c.dead) {
+      const own = (scripts.get(carries.get(id) ?? '') ?? '').toLowerCase().replace(/;.*$/gm, '');
+      assert.match(own, new RegExp(`ondeath == 1[\\s\\S]*set ${c.global} to \\( ${c.global} \\+ 1 \\)`), `${c.global}: ${id}`);
+      there += Math.min(c.each, (db.refsById.get(id) ?? []).length);
+    }
+    assert.ok(there >= c.need, `${c.global}: ${there}`);
+    if (c.stage !== undefined) for (const id of c.dead) assert.match(scripts.get(carries.get(id)!)!.toLowerCase().replace(/;.*$/gm, ''),
+      new RegExp(`set ${c.global} to[\\s\\S]*if \\( ${c.global} [>=]= ${c.need} \\)[\\s\\S]*journal ${c.quest} ${c.stage}\\b`), `${id} writes ${c.quest} ${c.stage} itself`);
+  }
   // Finding 1551: who starts the werewolf's script, that nobody stops it, and the count beside each dream's stage.
   const all = [...[...scripts.values()].map((x) => x.toLowerCase().replace(/;.*$/gm, '')), ...lines];
   assert.equal(all.filter((x) => /startscript[\s,]+"?werechangescript/.test(x)).length, 1);
@@ -147,4 +162,32 @@ test('finding 1550 on the retail files: every line that writes the stage starts 
     assert.equal(after.length, dream.match(new RegExp(`journal ${q} ${at}\\b`, 'g'))!.length);
   }
   assert.match(scripts.get('movemehra')!.toLowerCase(), /== 20 \)[\s\S]*cellchanged == 1[\s\S]*"mehra milo"->positioncell[^\r\n]*"holamayan monastery"\s*stopscript movemehra/);
+});
+
+test('finding 1553: who shared a quest\'s enemies out with a friend, and has them all dead, has them counted', () => {
+  const run = (doc: PlayerDoc) => { const d = structuredClone(doc), f = repairStuck(T, d, 1).map((r) => r.finding); assert.deepEqual(repairStuck(T, structuredClone(d), 1), [], 'once'); return [f, d.globals]; };
+  const trolls = (kills: number, trollsdead: number, stage = 70): PlayerDoc => ({ journal: { BM_FrostGiant1: stage }, kills: { bm_icetroll_fg_uni: kills }, globals: { TrollsDead: trollsdead } });
+  assert.deepEqual(run(trolls(8, 4)), [[1553], { trollsdead: 8 }]);
+  for (const d of [trolls(7, 4), trolls(8, 8), trolls(8, 4, 80), trolls(8, 4, 0), trolls(9, 9)]) assert.deepEqual(run(d), [[], d.globals]);
+  const five = { 'mol gro-shat': 1, 'mazorn gro-gar': 1, 'mus roscius': 1, sorian: 1 };
+  assert.deepEqual(run({ journal: { bm_smugglers: 93 }, kills: { ...five, 'gualtierus spurius': 1 } }), [[1553], { smugdead: 5 }]);
+  assert.deepEqual(run({ journal: { bm_smugglers: 93 }, kills: { ...five, sorian: 3 } }), [[], undefined], 'four of them, one twice');
+});
+
+test('finding 1553: where only the dead ones\' script writes the stage, the last death is owed to them once more', () => {
+  const at = (n: number) => ({ cellKey: 'the chambers', refKey: `c:${n}:1` });
+  const t2 = { ...T, phaseRefsOf: (id: string) => (/^hels_assassin[123]$/.test(id) ? [at(Number(id.at(-1)))] : []) };
+  const doc = (dead: number[], stage = 85): PlayerDoc => ({ journal: { TR_Assassins: stage }, globals: { helsassdead: 1 }, kills: Object.fromEntries(dead.map((n) => [`hels_assassin${n}`, 1])),
+    facts: { 'the chambers': Object.fromEntries(dead.map((n) => [`c:${n}:1`, { t: 'dead' as const }])) } });
+  const d = doc([1, 2, 3]);
+  assert.deepEqual(repairStuck(t2, d, 1).map((r) => r.finding), [1553]);
+  assert.equal(d.globals!['helsassdead'], 2);
+  assert.deepEqual(d.deathScenes, [{ cell: 'the chambers', ref: 'c:3:1', rec: 'hels_assassin3', to: ['tr_assassins', 90] }]);
+  assert.deepEqual(repairStuck(t2, d, 1), [], 'owed once');
+  d.deathScenes![0]!.done = true;
+  assert.deepEqual(repairStuck(t2, d, 1), [], 'and not again once it was played');
+  for (const other of [doc([1, 2]), doc([1, 2, 3], 90), doc([1, 2, 3], 80)]) assert.deepEqual(repairStuck(t2, other, 1), []);
+  const alive = doc([1, 2, 3]);
+  delete alive.facts!['the chambers']!['c:2:1'];
+  assert.deepEqual(repairStuck(t2, alive, 1), [], 'one of them stands again: they can be killed');
 });

@@ -242,6 +242,30 @@ test('finding 1430: characters stuck from before: their own counted kill, the qu
   assert.equal(deaths(a), 0, 'once');
 });
 
+test('finding 1553: a death the login repair owes (its script writes the stage by a count) is played once, until its stage has come', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  const [a, has] = await Promise.all(['Avis', 'Brannoc'].map((n) => w.join(n))) as [Friend, Friend];
+  await stage(w, a, 85, 'tr_assassins');
+  await stage(w, has, 90, 'tr_assassins');
+  for (const f of [a, has]) {
+    w.server.playerStore.update(f.charId, (d) => {
+      ((d.facts ??= {})[CELL] ??= {})[X] = { t: 'dead' };
+      d.deathScenes = [{ cell: CELL, ref: X, rec: 'passerby', to: ['tr_assassins', 90] }]; // no stage of this record is in the tables
+    });
+    await w.walk(f, FAR); clear(f); await w.walk(f, CELL);
+  }
+  await replayed(a, 'the owed death');
+  await stage(w, a, 90, 'tr_assassins');
+  await until(() => row(w, a)?.done === true && row(w, has)?.done === true, 'both are settled');
+  assert.deepEqual(row(w, a)!.to, ['tr_assassins', 90], 'the repair sees that it was played');
+  assert.equal(deaths(has), 0, 'who has the stage is owed nothing');
+  clear(a);
+  await w.walk(a, FAR); await w.walk(a, CELL);
+  await settle(1500);
+  assert.equal(deaths(a), 0, 'once');
+});
+
 test('finding 1430: stuck from before, where the script only notes the deed (Bedal Alen): the quest it serves is under way', async (t) => {
   quick(t);
   const w = await groupWorld(t, {}, REFS, { ...TABLES, 'story-kills.json': { townsman: [{ quest: 'tr08', index: 170, source: 'info:conspiracy:1' },

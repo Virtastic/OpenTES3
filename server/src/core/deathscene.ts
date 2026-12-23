@@ -19,7 +19,9 @@ import { log } from '../log';
 
 export const MAX_DEATH_SCENES = 128;
 /** `at`: where the character stood. `had`: their stages of the quests this death writes to, at the death. */
-export interface DeathScene { cell: string; ref: string; rec: string; at?: { x: number; y: number }; had?: Record<string, number>; done?: true }
+export interface DeathScene { cell: string; ref: string; rec: string; at?: { x: number; y: number }; had?: Record<string, number>;
+  /** Finding 1553: the stage this one is played for, where the scan names none (the script writes it by a count of deaths). */
+  to?: [string, number]; done?: true }
 export interface DeathSceneDoc { deathScenes?: DeathScene[]; journal?: Record<string, number>; kills?: Record<string, number> }
 export interface Who { id: number; charId: string }
 /** What a death's script writes: quest (lower case) -> its stages; and the records that carry the script. `asked`: the stages of
@@ -60,6 +62,11 @@ export class DeathScenes<P extends Who> {
   private readonly watched = new Map<string, number>();
   private readonly waiting = new Set<string>();
   constructor(private readonly d: DeathSceneDeps<P>) {}
+
+  private static over(s: DeathScene): DeathScene { return { cell: s.cell, ref: s.ref, rec: s.rec, ...(s.to ? { to: s.to } : {}), done: true }; }
+  private stagesFor(s: DeathScene): DeathStages | undefined {
+    return s.to ? { quests: new Map([[s.to[0], new Set([s.to[1]])]]), recs: [s.rec] } : this.d.stagesOf(s.rec);
+  }
 
   private key(charId: string, cell: string, ref: string): string { return `${charId}|${cell}|${ref}`; }
   private rows(charId: string): DeathScene[] { return this.d.doc(charId)?.deathScenes ?? []; }
@@ -110,7 +117,7 @@ export class DeathScenes<P extends Who> {
       if (--left > 0) { this.d.schedule(tick, DeathScenes.TICK_MS); return; }
       this.watched.delete(k);
       const s = this.row(p.charId, cell, ref);
-      if (s && !s.done) this.file(p.charId, { cell, ref, rec: s.rec, done: true });
+      if (s && !s.done) this.file(p.charId, DeathScenes.over(s));
     };
     this.d.schedule(tick, DeathScenes.TICK_MS);
   }
@@ -141,9 +148,9 @@ export class DeathScenes<P extends Who> {
 
   /** `p`'s page wrote this stage: the oldest death still open that writes it has been read. */
   onJournal(charId: string, quest: string, index: number): void {
-    const s = this.rows(charId).find((x) => !x.done && this.d.stagesOf(x.rec)?.quests.get(quest.toLowerCase())?.has(index) === true);
+    const s = this.rows(charId).find((x) => !x.done && this.stagesFor(x)?.quests.get(quest.toLowerCase())?.has(index) === true);
     if (!s) return;
-    this.file(charId, { cell: s.cell, ref: s.ref, rec: s.rec, done: true });
+    this.file(charId, DeathScenes.over(s));
     this.watched.delete(this.key(charId, s.cell, s.ref));
   }
 
@@ -188,11 +195,11 @@ export class DeathScenes<P extends Who> {
   private tryPlay(p: P, cell: string, ref: string): void {
     const w = `${this.key(p.charId, cell, ref)}|${p.id}`, s = this.row(p.charId, cell, ref);
     if (!s || s.done || !this.d.sees(p, cell)) { this.waiting.delete(w); return; }
-    const stages = this.d.stagesOf(s.rec);
+    const stages = this.stagesFor(s);
     const dead = this.d.dead(p.charId, cell, ref);
     if (!stages || dead === false || this.reached(p.charId, s, stages)) {
       this.waiting.delete(w);
-      this.file(p.charId, { cell, ref, rec: s.rec, done: true });
+      this.file(p.charId, DeathScenes.over(s));
       return;
     }
     // One death at a time: a second script would read journal, crime level and dead counts in the middle of the first.
