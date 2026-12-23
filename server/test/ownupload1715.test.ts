@@ -119,3 +119,19 @@ test('2058: a player without the files has a way back, before and after a try, a
     assert.deepEqual(w.left, [to]); assert.equal(w.win.__omwAllowLeave, true, 'and the page does not ask whether to leave');
   }
 });
+
+test('2059: the upload says what the server does: three files, checked, not kept', opts, () => {
+  const box = html.slice(html.indexOf('<div id="lkhelp"'), html.indexOf('</div>', html.indexOf('id="lkwiz-note"')));
+  const own = box.replace(/<p class="wz-eula-lead">[\s\S]*?<\/p>|<div class="wz-eula"[\s\S]*?<\/div>|<!--[\s\S]*?-->/g, ''); // the terms are the maintainer's
+  const run = html.slice(html.indexOf('         async function runWizard('), html.indexOf('         (async function(){\n           var files;'));
+  for (const wrong of [/private locker/, /lives in your account/, /what we store/, /music, videos and voices/]) { assert.doesNotMatch(own, wrong); assert.doesNotMatch(run, wrong); }
+  assert.match(own, /checks them and does not keep them/);
+  assert.doesNotMatch(run, /'(?:hashing…|authorizing…|verifying…|over quota)'/, 'the words beside a file are plain');
+});
+
+test('2059: Firefox hands over the whole folder; only the files in the list are read and sent', opts, async () => {
+  const w = wizard(() => ({})), more = ['Music/Explore/a.mp3', 'Video/b.mp3', 'Sound/Vo/c.mp3', 'Other.esm'];
+  w.$('lkwiz-dir').files = [...NEED.map((f) => f.name), ...more].map((n) => ({ name: n.split('/').pop(), size: 9, webkitRelativePath: `Data Files/${n}` }));
+  w.$('lkwiz-dir').onchange!(); await new Promise((r) => setTimeout(r, 100));
+  assert.ok(Array.isArray(w.out.v)); assert.deepEqual(w.sent.filter((s) => /mp3|Other/.test(s)), []);
+});

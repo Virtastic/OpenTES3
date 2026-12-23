@@ -358,7 +358,7 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
        <code>Morrowind.exe</code> but no <code>.esm</code> files, you are one level too high:
        open <b>Data Files</b> inside it.</p>
     <p class="wz-p lkhelp-tip">Nothing leaves your machine except the files listed on the previous
-       screen, and they go only to your own account's private locker.</p>
+       screen, and the server does not keep them once it has checked them.</p>
   </div>
 </div>
 <div id="lkwiz" role="dialog" class="mw" aria-modal="true" aria-labelledby="lkwiz-h">
@@ -371,10 +371,10 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
     <button class="wz-help" id="lkwiz-help" type="button"
             aria-label="Where do I find my Data Files folder?">?</button>
     <h2 class="wz-h" id="lkwiz-h">Add your Morrowind files</h2>
-    <p class="wz-p">Your game data lives in your account, so it follows you to any device. Choose your
-       Morrowind <b>Data Files</b> folder once and we find everything below inside it, including
-       music, videos and voices. It uploads to your private locker and is verified. You only do
-       this the first time.</p>
+    <!-- Finding 2059: what locker.ts does. The terms further down are the maintainer's words. -->
+    <p class="wz-p">To play you need your own copy of Morrowind. Choose its <b>Data Files</b> folder and the
+       files below are sent to the server, which checks them and does not keep them. The game then runs on
+       the server's own copy, on any computer you sign in on. You only do this once.</p>
     <!-- OT3-643: which copies count here and what the player gets (from /locker/needed). -->
     <p class="wz-p" id="lkwiz-editions" hidden></p>
     <ul class="wz-list" id="lkwiz-list"></ul>
@@ -398,9 +398,8 @@ try { Object.defineProperty(window, 'opentes3', { configurable: true, enumerable
     <button class="wz-btn wz-alt" id="lkwiz-skip" type="button" style="display:none">Continue without the expansions</button>
     <button class="wz-btn wz-alt" id="lkwiz-back" type="button">Back</button>
     <p class="wz-note" id="lkwiz-note" role="status"></p>
-    <p class="wz-fine">Your browser asks you to confirm the folder. Only Morrowind's own game files are
-       read from it — plugins, archives, music, videos and voices. Nothing else is touched or uploaded,
-       and what we store stays private to you, used only to stream your own game back to you.</p>
+    <p class="wz-fine">Your browser asks you to confirm the folder. Only the files in the list above
+       are read and sent. Nothing else in it is touched.</p>
   </div>
 </div>
 <script>
@@ -7536,7 +7535,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                r.ic.textContent = state==='done'?'✓':(state==='err'?'!':'');
                if(text!=null) r.st.textContent=text;
              },
-             // The rows an aborted run left spinning ("hashing…"): mark them so the retry
+             // The rows an aborted run left spinning ("reading…"): mark them so the retry
              // button and the checklist tell the same story.
              failBusy:function(text){
                Object.keys(rows).forEach(function(k){ if ((' '+rows[k].li.className+' ').indexOf(' busy ')!==-1) wiz.set(k,'err',text); });
@@ -7737,14 +7736,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              // Upload one already-hashed record with live per-row status. Returns true on success.
              async function put(rec, file, row){
                try {
-                 if (row) wiz.set(row,'busy','authorizing…');
+                 if (row) wiz.set(row,'busy','sending…');
                  var au=await step('/locker/authorize-upload', rec);
                  // OT3-369: a refused master says which release the server accepts (au.detail).
-                 if(!au.ok){ if(row) wiz.set(row,'err',au.reason==='quota'?'over quota':'not accepted'); if(au.detail) refusal=refusal||au.detail; return false; }
-                 if (row) wiz.set(row,'busy','uploading…');
+                 if(!au.ok){ if(row) wiz.set(row,'err',au.reason==='quota'?'no room left':'not accepted'); if(au.detail) refusal=refusal||au.detail; return false; }
+                 if (row) wiz.set(row,'busy','sending…');
                  var r=await fetch(au.url,{method:'PUT',body:file});
                  if(!r.ok) throw new Error('upload HTTP '+r.status);
-                 if (row) wiz.set(row,'busy','verifying…');
+                 if (row) wiz.set(row,'busy','checking…');
                  var conf=await step('/locker/uploaded', rec);
                  if(conf&&conf.ok===false){ if(row) wiz.set(row,'err','not a valid file'); if(conf.detail) refusal=refusal||conf.detail; return false; }
                  if (row) wiz.set(row,'done','uploaded');
@@ -7796,7 +7795,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                      if (!packable || packable[m[1].toLowerCase()]) voice.push({ path:m[1], file:f });
                      else skippedVoice++;
                    }
-                   else loose.push({ path:m[1], file:f });
+                   // Finding 2059: a picker without folder access (Firefox) hands over everything; read what was asked for.
+                   else if (needed.some(function(r){ return r.name.slice(-1)==='/' && m[1].toLowerCase().indexOf(r.name.toLowerCase())===0; })) loose.push({ path:m[1], file:f });
                  } else if (wanted[base.toLowerCase()] && /\.(esm|esp|bsa|omwaddon)$/i.test(base)){
                    core[base.toLowerCase()]=f; // canonical spelling comes from the manifest
                  }
@@ -7829,14 +7829,14 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                for (const f of fileNeeded){
                  var file=core[f.name.toLowerCase()];
                  if (!file || have.indexOf(f.name.toLowerCase())!==-1) continue;
-                 wiz.set(f.name,'busy','hashing…');
+                 wiz.set(f.name,'busy','reading…');
                  records.push({ name:f.name, size:file.size, sha256: await hashFile(file) });
                }
                refusal=''; broken=false; slow=false; over=false;
                try { await step('/locker/attest',{files:records}); }
                catch(e){ if (over) { wiz.hide(); return signedOut('HTTP 401'); } return stop('Could not reach the server. Try again.'); }
 
-               wiz.note('Uploading to your private locker. Keep this page open.','');
+               wiz.note('Sending your files. Keep this page open.','');
                var failed=[];
                for (const rec of records){
                  if (!(await put(rec, core[rec.name.toLowerCase()], rec.name))) failed.push(rec.name);
