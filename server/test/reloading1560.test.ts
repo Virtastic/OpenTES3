@@ -4,8 +4,9 @@
 // Nobody was there to be credited, and from then on every step of it was refused to Cael as a gap.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { held, page, rec, stage, threeOnTheRoad } from './deadline';
+import { page, rec, stage, threeOnTheRoad } from './deadline';
 import { eventsOf, until } from './partygroup';
+import { MANIFEST, TestClient } from './helpers';
 
 const FG = 'fighters guild';
 const tables = {
@@ -44,6 +45,26 @@ test('1560: the same by Exit and Play, and the leader who goes on at once does n
   assert.equal(rec(w, c).journal?.['fg_x'], 40);
   await until(() => told(c.c).length === 3, 'told');
   assert.deepEqual(told(c.c), [20, 30, 40]);
+});
+
+// Finding 1561, the other way round: the leader's page goes as they take the step. The next page says it, before it says where it stands.
+test("1561: a step the leader's closed page could not send any more counts for the friend beside them", async (t) => {
+  const { w, a, c } = await threeOnTheRoad(t, tables);
+  await stage(w, c, 'fg_x', 10); await stage(w, a, 'fg_x', 10);
+  a.c.close();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'the page is gone');
+  w.awake(c);
+  const next = await TestClient.connect(w.server.port);
+  t.after(() => next.close());
+  next.sendJson({ t: 'SessionHello', proto: 3, engineHash: 'abcdef123456', lserVersion: 0, manifest: MANIFEST, simulatesActors: true, outbox: 1 });
+  await next.waitJson('SessionHelloOk');
+  next.login(a.name, 'hunter22');
+  await next.waitJson('SessionWelcome');
+  next.sendJson({ t: 'SessionReady' });
+  next.sendEvent('JournalEntry', { questId: 'fg_x', index: 20, stored: true, oseq: 900 });
+  await until(() => rec(w, a).journal?.['fg_x'] === 20, 'said again');
+  await until(() => rec(w, c).journal?.['fg_x'] === 20, 'the friend has it');
+  await until(() => w.server.world.viewerFacts?.(c.charId, 'cell a')?.['c:7:1'] !== undefined, 'and whom the line sent away is gone');
 });
 
 // Whoever fell behind before this was mended: the record does not say whether they were there, so nothing is given to them. They

@@ -2266,7 +2266,7 @@ Low, not fixed: beyond 500 people whose opinion of a character changed, the olde
 marks of theft (in the thief's favour). With classes off the centurion of Baladas follows again after each login. A page files only its own cell, so a
 script that acts just across an outdoor border is not filed until the player crosses it.
 
-## Pass 211 (2026-12-23): things that assume one player, the login with script classes off, and characters left stuck; findings 1458, 1459, 1550 to 1560
+## Pass 211 (2026-12-23): things that assume one player, the login with script classes off, and characters left stuck; findings 1458, 1459, 1550 to 1561
 
 Read in the scripts of the three masters and in our code; faults were then shown with a test. None of it has been played.
 
@@ -2279,7 +2279,7 @@ Read in the scripts of the three masters and in our code; faults were then shown
 | The player's own place and the errand's object, when the page closes on the line | 1557 (Clockwork City, Hircine's maze), 1558 (five errands) |
 | Killing a merchant, trainer or guide others need | no fault: 1072 placed service people, none stands up again by the data; a peaceful person's death is private to who struck them |
 | Levelled chests, restocking, rest and wait, jail, disease, vampires, training, trips, soul gems, doors and traps, bounty | compared with the index and the scripts that touch them: each has findings; nothing new. Not played again |
-| Two friends, one of whom reloads or crashes in the middle | 1560 (a quest step). Read and found covered: escorts (210, 741, 745, 1442, 1600), private fights (569, 771), the fall and the helping hand, trips (806), the talk (its lock goes with the session) |
+| Two friends, one of whom reloads or crashes in the middle | 1560 (the friend misses a quest step), 1561 (the leader's own page goes with it). Read and found covered: escorts (210, 741, 745, 1442, 1600), private fights (569, 771), the fall and the helping hand, trips (806), the talk (its lock goes with the session) |
 | Stuck for good before a fix, and no way back in the record | 436, 472, 484/1286, 594, 989, 1123, 1130, 1162, 1272, 1456, 1459's wrong count, 1491, `krishcount`: staff only, with the player's own account |
 
 Low, not fixed: with classes off `fab_cent_fight_watch` places its creatures again at each login. `clientscript` (Audenian Valius) is a carried

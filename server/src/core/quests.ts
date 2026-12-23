@@ -1610,7 +1610,7 @@ export class Quests {
       // Finding 737: their page has the item, and shows it up to a quarter of a second after the stage. Not for a stage an
       // earlier page left behind: that page's own report of the item is stored too and follows (finding 1159).
       if (body.get('stored') !== true) for (const [item, count] of this.lineItems(player, questId, idx)) this.ctx.oweLineItem?.(player, item, count, questId, idx);
-      this.creditParty(player, questId, idx, speaker, current);
+      this.creditParty(player, questId, idx, speaker, current, body.get('stored') === true);
     }
   }
 
@@ -1644,7 +1644,7 @@ export class Quests {
    *  in the world, co-present (partyNear: the same cell or one visible from it) and at the
    *  keyboard. The quest part (on the quest and behind / at a stage the effect applies to) is
    *  the caller's: creditParty below, phase/partyphase.ts sharers for facts. */
-  creditEligible(from: Player, m: Player, now = Date.now()): boolean {
+  creditEligible(from: { cellKey?: string }, m: Player, now = Date.now()): boolean {
     if (m.system || !m.inWorld || m.inChargen === true || !partyNear(from, m)) return false; // creation: finding 1586
     return presentForCredit(m, now, { busy: this.ctx.busyOf?.(m), talking: this.holdsDialogue(m.id) });
   }
@@ -1882,7 +1882,7 @@ export class Quests {
     if (live.length > 0) player.peer.sendEvent('DialogueMenus', { menus: live.map(([npc, m]) => ({ npc, ...m })) });
   }
 
-  private creditParty(player: Player, questId: string, idx: number, speaker?: string, writerWas?: number): void {
+  private creditParty(player: Player, questId: string, idx: number, speaker?: string, writerWas?: number, stored = false): void {
     const members = this.ctx.partyMembers?.(player.accountKey) ?? [];
     const now = Date.now();
     // OT3-660: a stage the quest's content does not have (a modified client's made-up index) is
@@ -1893,12 +1893,17 @@ export class Quests {
       log('info', 'quest.party_credit_unreal', { questId, index: idx, from: player.name });
       return;
     }
+    // Finding 1561: a step the closed page left behind is said before the page says its cell: the line was said where that page went.
+    const at = player.cellKey ?? this.ctx.players.getCached(player.charId)?.position?.cellKey;
+    const from = at === undefined ? {} : { cellKey: at };
     for (const acct of members) {
       if (acct === player.accountKey) continue;
       const m = this.ctx.roster.activeForAccount(acct);
-      if (!m || !m.inWorld) { this.noteMissed(player, acct, questId, idx, speaker, writerWas, now); continue; }
+      if (!m || !m.inWorld) { this.noteMissed(player, from, acct, questId, idx, speaker, writerWas, now); continue; }
       this.creditMissed(m); // finding 1560: in order
-      if (this.creditEligible(player, m, now)) this.creditMember(player, m, questId, idx, speaker, writerWas);
+      if (!this.creditEligible(from, m, now)) continue;
+      this.creditMember(player, m, questId, idx, speaker, writerWas);
+      if (stored) this.ctx.stepsCaughtUp?.(m); // the closed page cannot tell whom its line sent away
     }
   }
 
@@ -1910,9 +1915,9 @@ export class Quests {
   static MISSED_AFTER_MS = 8_000; // the page has its journal and its pack by then
   static MISSED_KEPT_MS = 30 * 60_000; // a machine that had to be started again
 
-  private noteMissed(writer: Player, acct: string, questId: string, idx: number, speaker: string | undefined, writerWas: number | undefined, at: number): void {
+  private noteMissed(writer: Player, from: { cellKey?: string }, acct: string, questId: string, idx: number, speaker: string | undefined, writerWas: number | undefined, at: number): void {
     const g = this.gone.get(acct);
-    if (!g || g.missed.length >= 32 || !partyNear(writer, g.p) || !presentForCredit(g.p, at)) return;
+    if (!g || g.missed.length >= 32 || !partyNear(from, g.p) || !presentForCredit(g.p, at)) return;
     const q = questId.toLowerCase();
     const menus = new Map(Object.entries(this.ctx.players.getCached(writer.charId)?.openMenus ?? {}).filter(([, o]) => o.quest === q && o.stage === idx));
     const step: MissedStep = { writer, questId, idx, speaker, writerWas, at, how: this.talkingOrJustTalked(writer.id) ? 'dialogue' : 'script', menus, locals: [] };
