@@ -50,6 +50,22 @@ export function tourRow(stop, min, places, samples) {
     used: pick(low, 'usedMb'), js: pick(low, 'jsMb'), gpu: pick(low, 'gpuMb') };
 }
 
+/** The line of a stop, printed as it happens (about two a minute), so growth is seen while the tour runs: the engine's allocator, the page's
+ *  objects, the GPU process, the wasm heap; how many places were visited and how many different cells were entered; the longest frame of the
+ *  walk out of the place, which is when what the last place held is let go (finding 1660). */
+export function tourLine(row) {
+  const mb = (v) => (Number.isFinite(v) ? Math.round(v) : '?');
+  const long = row.long ? `, longest frame of the walk ${Math.round(row.long.t)} ms ${row.long.at} s in${row.long.top ? ` (${row.long.top})` : ''}` : '';
+  return `${row.min} min, ${row.stop}: wasm heap ${mb(row.heap)}, used ${mb(row.used)}, js ${mb(row.js)}, gpu ${mb(row.gpu)} MB; ${row.places} places, ${row.cells} cells so far; `
+    + `${Number.isFinite(row.frameMs) ? row.frameMs.toFixed(1) : '?'} ms a frame, ${row.draws} draws${long}`;
+}
+/** Every time home (every 3 minutes or so): each memory against the first time home. */
+export function homeLine(homes) {
+  const a = homes[0], b = homes.at(-1);
+  const one = (k, name) => (Number.isFinite(a[k]) && Number.isFinite(b[k]) ? `${name} ${Math.round(a[k])} -> ${Math.round(b[k])} MB` : `${name} no reading`);
+  return `GROWTH at home, time ${homes.length}, ${b.min} min, ${b.places} places, ${b.cells} cells: ${[['heap', 'wasm heap'], ['used', 'used'], ['js', 'js'], ['gpu', 'gpu']].map(([k, n]) => one(k, n)).join(', ')}`;
+}
+
 /** homes: the rows at home, in order. rows: every row, for the peak. budgetMb: the tier's (page, omwMemory). */
 export function judgeTour(homes, rows, { budgetMb = 0, limits = LIMITS } = {}) {
   const failures = [], growth = {};

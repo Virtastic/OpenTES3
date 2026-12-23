@@ -5,6 +5,8 @@
 // it, on to the next. After every four places it comes home to the same spot in Seyda Neen. At every
 // stop: the engine's allocator, the JS heap, the GPU process's memory (kernel counters, gpu-memory.mjs),
 // engine ms a frame and draws. The garbage collector is never forced: what waits for it is part of the test.
+// One line a stop (two a minute), with the places and cells visited so far, and a GROWTH line every time home: a run that dies half way
+// still shows how it grew. The longest frame of each walk is reported, not judged: finding 1660 lets a left town go during it.
 //
 // PASS (wasm-build/tour-judge.mjs, pinned by server/test/tourjudge.test.ts): the last time home against the
 // first, each of the three memories level; the peak under the tier's budget; the frame no slower at a like
@@ -27,12 +29,13 @@ import { RETAIL, BOOT } from './_phase.mjs';
 import { goTo } from './_guildline.mjs';
 import { toughen } from './_journey.mjs';
 import { gpuProcessMemory } from '../gpu-memory.mjs';
-import { HOME, PLACES, judgeTour, tourRow } from '../tour-judge.mjs';
+import { HOME, PLACES, homeLine, judgeTour, tourLine, tourRow } from '../tour-judge.mjs';
 
 export const TOUR_MIN = num('MEASURE_TOUR_MIN', 10);
 const TIER = /^(low|mid|high)$/.test(process.env.MEASURE_TIER ?? '') ? process.env.MEASURE_TIER : 'low';
 const THROTTLE = num('MEASURE_THROTTLE', 1);
 const HOME_EVERY = 4;
+const WALK_S = 12;
 const RUNS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
 const TROUBLE = /out of memory|Cannot enlarge memory|bad_alloc|\[pump\] frame threw|\[mem\] (oom|critical)|\[gpu\] (device lost|rt-oom|error type=3)|context lost/i;
 const SAMPLE = `(function(){
@@ -41,6 +44,10 @@ const SAMPLE = `(function(){
   return JSON.stringify({ frameMs: Number(window.__frameMs), draws: g.draws, jsMb: r.jsMb, usedMb: r.usedMb, heapMb: r.heapMb,
     budgetMb: r.budgetMb, growFailed: r.growFailed, cell: String(window.omw.state.cell || '') });
 })()`;
+
+// The cell now, and the engine's longest frame of 100 ms or more since the last look (globalThis.__omwLong, OT3-1825; taken, so the next is new).
+const LOOK = `(function(){ var f = globalThis.__omwLong || null; globalThis.__omwLong = null;
+  return JSON.stringify({ cell: String(window.omw.state.cell || ''), long: f }); })()`;
 
 export async function grandTour(ctx, renderer) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -57,10 +64,21 @@ export async function grandTour(ctx, renderer) {
   let places = 0, budgetMb = 0, growFailed = 0;
   const stop = async (at) => {
     await goTo(ctx, c, {}, at.cell, at.pos);
+    let long = null;
     if (at !== HOME) {
       const [dx, dy] = RUNS[(places + Math.floor(places / PLACES.length)) % RUNS.length]; // another way out each time round
-      await c.cmd(`walk:${dx},${dy},12000:run`);
-      await ctx.sleep(12_500);
+      await c.eval(LOOK); // the arrival's own long frame is not the walk's
+      await c.cmd(`walk:${dx},${dy},${WALK_S * 1000}:run`);
+      for (let s = 2; s <= WALK_S; s += 2) {
+        await ctx.sleep(2_000);
+        const look = JSON.parse(await c.eval(LOOK));
+        if (look.cell) seen.add(look.cell);
+        if (look.long && look.long.t > (long?.t ?? 0)) {
+          const top = Object.entries(look.long.ms ?? {}).filter(([, v]) => v >= 5).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, v]) => `${k} ${Math.round(v)}`).join(', ');
+          long = { t: look.long.t, at: s, top };
+        }
+      }
+      await ctx.sleep(500);
     }
     await ctx.sleep(at === HOME ? 20_000 : 4_000); // unreferenced things expire after 5 s; home is read settled
     const samples = [];
@@ -71,14 +89,16 @@ export async function grandTour(ctx, renderer) {
       budgetMb = s.budgetMb || budgetMb; growFailed = Math.max(growFailed, s.growFailed || 0);
       await ctx.sleep(1_500);
     }
-    const row = { ...tourRow(at.name, +minutes().toFixed(1), places, samples), cell: samples.at(-1).cell, heap: samples.at(-1).heapMb };
-    rows.push(row); seen.add(row.cell);
-    ctx.log(`${row.min} min, ${row.stop}: used ${row.used}, js ${row.js}, gpu ${row.gpu}, heap ${row.heap} MB; ${row.frameMs} ms, ${row.draws} draws`);
+    if (samples.at(-1).cell) seen.add(samples.at(-1).cell);
+    const row = { ...tourRow(at.name, +minutes().toFixed(1), places, samples), cell: samples.at(-1).cell, heap: samples.at(-1).heapMb, cells: seen.size, long };
+    rows.push(row);
+    ctx.log(tourLine(row));
     return row;
   };
   while (homes.length < 3 || minutes() < TOUR_MIN) {
     for (let i = 0; i < HOME_EVERY; i++) { await stop(PLACES[places % PLACES.length]); places++; }
     homes.push(await stop(HOME));
+    ctx.log(homeLine(homes));
   }
 
   const verdict = judgeTour(homes, rows, { budgetMb });
@@ -88,6 +108,6 @@ export async function grandTour(ctx, renderer) {
   verdict.pass = verdict.failures.length === 0;
   const file = writeResult(`grand-tour-${renderer}-${TIER}`, { measure: 'grand-tour', ticket: 'OT3-2239', renderer, tier: TIER,
     throttle: THROTTLE, minutes: TOUR_MIN, gl: process.env.SMOKE_GL ?? 'default', budgetMb, cells: [...seen], verdict, rows });
-  ctx.log(`RESULT: ${verdict.pass ? 'PASS' : 'FAIL'}: ${places} places, ${JSON.stringify(verdict.growth)}, peak ${verdict.peakMb} of ${budgetMb} MB -> ${file}`);
+  ctx.log(`RESULT: ${verdict.pass ? 'PASS' : 'FAIL'}: ${places} places, ${seen.size} cells, ${JSON.stringify(verdict.growth)}, peak ${verdict.peakMb} of ${budgetMb} MB -> ${file}`);
   assert.ok(verdict.pass, verdict.failures.join('; '));
 }

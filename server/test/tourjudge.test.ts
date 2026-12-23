@@ -4,7 +4,7 @@
 // every place left behind, and does not cry at one allocator step, a busier street or a slow first visit.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -68,4 +68,17 @@ test('every stop is in the cell it says, where goTo puts the player', { skip }, 
   const { HOME, PLACES } = await import(pathToFileURL(FILE).href);
   for (const p of [HOME, ...PLACES]) assert.equal(`${Math.floor((p.pos[0] + 60) / 8192)},${Math.floor(p.pos[1] / 8192)}`, p.cell, p.name);
   assert.equal(new Set(PLACES.map((p: { cell: string }) => p.cell)).size, PLACES.length, 'no cell twice');
+});
+
+test('every stop says the heap, the graphics memory and the cells so far; every time home, the growth', { skip }, async () => {
+  const { tourLine, homeLine, tourRow } = await import(pathToFileURL(FILE).href);
+  const row = (min: number, places: number, usedMb: number, gpuMb: number, more = {}) => ({ ...tourRow('Seyda Neen', min, places,
+    [{ frameMs: 9, draws: 400, usedMb, jsMb: 180, gpuMb }]), heap: usedMb + 100, cells: places * 3, long: null, ...more });
+  assert.equal(tourLine(row(3.1, 4, 640, 700, { long: { t: 182.4, at: 6, top: 'wrld 120, rend 40' } })),
+    '3.1 min, Seyda Neen: wasm heap 740, used 640, js 180, gpu 700 MB; 4 places, 12 cells so far; 9.0 ms a frame, 400 draws, longest frame of the walk 182 ms 6 s in (wrld 120, rend 40)');
+  assert.match(tourLine(row(3.1, 4, 640, NaN)), /gpu \? MB/, 'a missing reading shows');
+  assert.equal(homeLine([row(3.1, 4, 640, 700), row(6.2, 8, 704, 710)]),
+    'GROWTH at home, time 2, 6.2 min, 8 places, 24 cells: wasm heap 740 -> 804 MB, used 640 -> 704 MB, js 180 -> 180 MB, gpu 700 -> 710 MB');
+  const tour = readFileSync(join(dirname(FILE), 'mp-scenarios', '_grandtour.mjs'), 'utf8');
+  assert.ok(tour.includes('ctx.log(tourLine(row))') && tour.includes('ctx.log(homeLine(homes))'), 'the tour prints both as it goes');
 });
