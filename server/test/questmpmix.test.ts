@@ -116,6 +116,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
   let foes: Foe[] = [];
   // Who saw whom fall, ever; and who has not looked away since (another world, a cell change, a login), so that he must still lie there.
   const saw = names.map(() => new Set<number>()), looking = names.map(() => new Set<number>()), stood = names.map((_, n) => n);
+  const fought = names.map(() => new Set<number>());
   /** Whose world they stand in. */
   const worldOf = (n: number): number => (party.includes(n) && !afar.has(n) && !afar.has(party[0]!) ? party[0]! : n);
   const phase = (n: number): string | undefined => w.server.world.avatarPhaseKey(w.server.roster.get(who[n]!.id)!, CELL);
@@ -314,10 +315,12 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
         assert.equal(record(n, i), say(solo[n]!.get(i)!), `on the record: ${told}`);
         if (afar.has(n)) continue;
         const s = solo[lead]!.get(i)!, stands = s.on && !s.dead;
+        if (factsOf(n)?.[K(i)]?.t === 'forked') fought[n]!.add(i);
         assert.equal(eyes.on.get(i) !== false && !eyes.dead.has(i), stands, `on the screen (${eyes.dead.has(i) ? 'dead' : eyes.on.get(i) ? 'shown' : 'hidden'}, last told ${lately(n, i)}): ${told}`);
         if (s.dead) {
           const lies = eyes.on.get(i) !== false && eyes.dead.has(i);
-          if (!saw[n]!.has(i) && !(TABLE && HIDDEN.has(i))) assert.equal(lies, false, `a body they never saw fall (last told ${lately(n, i)}): ${told}`);
+          // One of a fight who was elsewhere when he fell may find the body in the leader's world, and loot it (their own kill is still ahead).
+          if (!saw[n]!.has(i) && !fought[n]!.has(i) && !(TABLE && HIDDEN.has(i))) assert.equal(lies, false, `a body they never saw fall (last told ${lately(n, i)}): ${told}`);
           else if (looking[n]!.has(i) && (solo[n]!.get(i)!.dead || TABLE || !HIDDEN.has(i))) assert.equal(lies, true, `the body they saw fall is gone (last told ${lately(n, i)}): ${told}`);
         }
         if (stands && s.x !== undefined && !s.walk && !s.fight) assert.equal(eyes.x.get(i), s.x, `where the screen has it: ${told}`);
