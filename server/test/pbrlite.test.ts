@@ -251,7 +251,7 @@ test('OT3-1199/1216: s990 records PBR-lite and wetness off against on, per tier'
 test('OT3-2556: the bed of the sea does not get wet in rain, seen from the shore or while diving, and nothing down there mirrors the day sky', engine, () => {
   const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), fn = rm.slice(rm.indexOf('void RenderingManager::updatePbrLite('));
   srcMatch(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed && !underwater \? mPbrWetness : 0\.f;/, 'the eye under water: dry; the ramp goes on');
-  srcMatch(fn, /const osg::Vec3f sky = !exposed\s+\? ambient\s+: underwater \? horizon\s+:/, 'under water the fog is all there is to mirror');
+  srcMatch(fn, /const osg::Vec3f sky = !exposed\s+\? room\s+: underwater \? horizon\s+:/, 'under water the fog is all there is to mirror');
   const water = read('openmw', 'apps', 'openmw', 'mwrender', 'water.cpp'), refraction = water.slice(water.indexOf('class Refraction :'), water.indexOf('class Reflection :'));
   srcMatch(refraction, /addUniform\(new osg::Uniform\("pbrState",\s+osg::Vec4f\(Settings::shaders\(\)\.mPbrAmbientSpecular \? 1\.f : 0\.f, 0\.f,\s+Settings::shaders\(\)\.mPbrGlass \? 1\.f : 0\.f, 0\.f\)\)\);/, 'the picture through the surface is dry, and else as the scene');
 });
