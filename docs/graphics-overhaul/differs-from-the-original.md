@@ -73,6 +73,7 @@ Effects shorter than about a tenth of a second (a cure, a dispel) can still be m
 |---|---|---|
 | **A werewolf's wide view is missing** in first person: `General_Werewolf_FOV` (100) is in no `openmw.cfg`, so the wolf keeps the normal view. Adding the line is not enough: with it, `RenderingManager::getFieldOfView` answers 1 instead of 100 (a slip in OpenMW itself), and scripts that ask for the view get that | players who are werewolves | OT3-2665, low, after the release: the setting in both `openmw.cfg` files, and the one word in the function |
 | **The flash round a friend who arrives by Divine or Almsivi Intervention** (`VFX_Summon_end`). *Corrected in pass 335:* the original shows it only for the two Interventions and only where they arrive. Recall has none, and nobody has one where they leave | whoever stands at the temple or shrine | OT3-2696, low, after the release: it needs the mover's page and the server, not only a few lines on the watcher's side |
+| **A friend who already lies dead when you come falls once more**, and so does an opponent from a friend's private fight, stood up for the friend to loot. OT3-2679 covers only the dead of the cell's record (*read*, pass 335) | who arrives, or stands beside the looting | OT3-2718, low; first read how such a copy gets up again |
 | **Colour-changing meshes share one colour**: two copies of the same mesh show the state of whichever moved last | six meshes have such a colour change (counted) | OT3-1540, open |
 | **A door moved by a world script** reaches the screen after it has come to rest, as one turn; a `PlaySound` without a place is heard only by who caused it | 22 doors and gates | as designed (OT3-307); not a fault |
 
@@ -124,7 +125,7 @@ I found no new mistake that is only on low. The three above are the same on ever
 ## Not looked at yet
 
 Banners and fires near a cell border when the neighbour cell comes in; what a container shows while a friend empties it; animals that flee. The three faults of passes 334 and 335 that hang on arriving (the dead, doors, spells) were found by asking one question of each message
-in the cell's record: "does this say when it happened?" Not asked yet of: `visitors`, `away`, and the memories of scripts (`memberVars`, sent with `replay`).
+in the cell's record: "does this say when it happened?" `visitors` and `away` move people without a sound or a picture, so nothing can be replayed there. Not asked yet of the memories of scripts (`memberVars`, sent with `replay`).
 
 ## The tools
 
