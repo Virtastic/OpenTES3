@@ -9,7 +9,7 @@
 //   locals   cell-scoped, stored in the cell doc
 // Individual mode stores per-player and never relays.
 
-import { giveName } from './owedgives';
+import { giveName, lineSaid } from './owedgives';
 import { listStanding, standingNamed, standingSaid, type StandingGift } from './standinggifts'; // finding 1385
 import { msg } from '../l10n';
 import { serverLine } from './chat';
@@ -343,7 +343,7 @@ export interface QuestCtx {
   stageFell?(questId: string, idx: number): Readonly<Record<string, number>> | undefined;
   creditSky?(m: Player, sky: readonly SkyRow[]): void;
   /** OT3-1063 (finding 095): put a credited stage's item on a party member (ledgered, AdminGive). */
-  creditItem?(m: Player, item: string, count: number, questId: string, idx: number): void;
+  creditItem?(m: Player, item: string, count: number, questId: string, idx: number, line?: boolean): void; // line: the stage's own line gives it (2220)
   /** OT3-1063 (finding 096): the sources that write the stage (`info:..`, `script:..`): an item one of
    *  them gives is credited to a character once, whichever of its stages credits it. */
   stageWriters?(questId: string, idx: number): readonly string[] | undefined;
@@ -1595,6 +1595,7 @@ export class Quests {
       this.ctx.players.update(player.charId, (doc) => this.logEntry(doc, questId, idx, speaker), 'debounced');
       return;
     }
+    lineSaid(player, questId, idx); // finding 2220
     if (current === idx) return;
     const regressing = current !== undefined && idx < current;
     if (regressing && !this.ctx.regressAllowed(questId)) {
@@ -2171,7 +2172,7 @@ export class Quests {
         && due.some(([item]) => this.ctx.stageHandIn?.(ql, e.i)?.[item] !== undefined));
       if (paid) log('info', 'quest.party_credit_paid_before', { questId, index: idx, to: m.name });
       for (const [item, count] of theirs || paid ? [] : this.lineItems(m, questId, idx)) {
-        this.ctx.creditItem?.(m, item, count, questId, idx);
+        this.ctx.creditItem?.(m, item, count, questId, idx, true);
         log('info', 'quest.party_credit_item', { questId, index: idx, to: m.name, item, count });
       }
       // Finding 1601: the leader had searched the healer's body, the line took the body away (MS_WhiteGuar 70), and the last

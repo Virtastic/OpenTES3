@@ -31,7 +31,7 @@ import { saveSection } from './net/admin/settings-store';
 import { markServerInv } from './net/outbox'; // OT3-278
 import { bookSettled, bookTaken } from './core/bookgone'; // finding 1383
 import { applyRaises, pendingRaises } from './core/stageraises'; // finding 736
-import { giveItem, giveName, oweLineItem, owedOnDisk, SETTLE_MS as OWED_SETTLE_MS } from './core/owedgives'; // OT3-1063 findings 098, 735, 1161
+import { giveItem, giveLineItem, giveName, oweLineItem, owedOnDisk, SETTLE_MS as OWED_SETTLE_MS } from './core/owedgives'; // OT3-1063 findings 098, 735, 1161
 import { savedTakes, takeKey, takeLeft } from './core/opentakes'; // OT3-1063 finding 915
 import { orderedContent } from './net/admin/api-mods';
 import { regenerateTables } from './core/tablebuild';
@@ -1974,12 +1974,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     stageFound: (q, i) => contentTable.effectTables?.stageFound?.get(`${q}:${i}`), // finding 1601
     stageHandIn: (q, i) => contentTable.effectTables?.stageHandIn?.get(`${q}:${i}`), // finding 1620
     stageFell: (q, i) => contentTable.effectTables?.stageFell?.get(`${q}:${i}`), // finding 1800
-    creditItem: (m, item, count, q, i) => { // OT3-1063 finding 095
+    creditItem: (m, item, count, q, i, line) => { // OT3-1063 finding 095
       itemSources.credit(m, 'reward', item, count);
       tradeLedger.write({ id: 0, ts: Date.now(), reason: `party credit item: ${q}@${i}`,
         a: { char: 'server:questcredit', name: 'party quest credit', gave: [{ id: item, n: count }] }, b: { char: m.charId, name: m.name, gave: [] } });
       // OT3-1063 (finding 098): owed until a declaration shows it; a logout before that folds it into the doc.
-      giveItem(m, playerStore, item, count);
+      if (line && quests.talkingOrJustTalked(m.id)) giveLineItem(m, playerStore, item, count, q, i); // finding 2220
+      else giveItem(m, playerStore, item, count);
     },
     stageSpells: (q, i) => contentTable.effectTables?.stageSpells?.get(`${q}:${i}`), // OT3-1063 finding 109
     vampireChanged: (p) => vampireChanged(stateCtx, p), // finding 1261

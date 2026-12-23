@@ -2594,7 +2594,7 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
     log('info', 'state.acquired_replay_ignored', { player: player.name, item: id, n, note: 'the server changed this id itself (invSrv); its record stands until the first declaration' });
     return true;
   }
-  owedArrived(player, id, n); // finding 735
+  owedArrived(player, id, n, undefined, body.get('script') === true); // finding 735
   const led = (player.pendingAcquired ??= new Map<string, number>());
   // Bounded by the same breadth limit the snapshot uses, so a client cannot grow this map
   // without bound between snapshots.
