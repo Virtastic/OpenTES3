@@ -228,6 +228,13 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       const v = solo[worldOf(n)]!.get(i)!;
       const copy = () => { const k = phase(n) ?? 'base'; return w.server.world.variants.get(CELL, K(i), k)?.state === 'live' ? k : undefined; };
       if (!copy() && !HIDDEN.has(i)) { const how = await w.blow(p, i); assert.ok(how === 'forked' || (friends && how === 'already'), `${p.name}'s blow on npc${i}: ${how}, seed ${seed0}, ${log.join(' ')}`); await settle(60); }
+      // They parted from the others in the middle of the fight: it stays with whoever is in its world, and at the server's 2 s pass he
+      // stands in theirs again. Until then he is on no screen of theirs, and the simulator lands no blow: they strike him after it.
+      if (!copy() && !HIDDEN.has(i) && factsOf(n)?.[K(i)]?.t === 'forked') {
+        for (const end = Date.now() + 6_000; Date.now() < end && factsOf(n)?.[K(i)]?.t === 'forked';) await settle(100);
+        assert.equal(await w.blow(p, i), 'forked', `${p.name}'s blow on npc${i} after the parting: seed ${seed0}, ${log.join(' ')}`);
+        await settle(60);
+      }
       if (!copy()) { if (!struck.has(i)) struck.set(i, new Set()); struck.get(i)!.add(n); }
       const k = copy(), at = { ref, cellKey: CELL, epoch: w.epoch, ...(k ? { vphase: k } : {}) };
       w.peer.sendEvent('ActorHitBy', { ...at, by: p.id });
@@ -511,7 +518,7 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       } else await change(party.includes(n) ? meet(n) : rnd3(2) ? meet(b, n) : meet(n, b));
       for (const m of [n, b]) { back.add(m); scatter(m); }
     }
-    if (afar.has(n)) { log.push(`${names[n]}:returns`); afar.delete(n); await go(n, CELL); }
+    if (afar.has(n)) { await settle(250); log.push(`${names[n]}:returns`); afar.delete(n); await go(n, CELL); } // nobody is out and in again within one 0.1 s look of the server's
     await settle(600);
     await agree(30);
   };
