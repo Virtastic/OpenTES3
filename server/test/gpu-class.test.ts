@@ -56,6 +56,19 @@ test('omwGpuClass: WebGPU adapter info and WebGL renderer strings', opts, () => 
     [{ vendor: 'amd', architecture: 'rdna-3', description: 'AMD Radeon RX 7900 XTX', device: '0x744c' }, '', 'dgpu'],
     [{ vendor: 'amd', architecture: 'rdna-3', description: 'AMD Radeon RX 7600M XT' }, '', 'dgpu'],
     [{ vendor: 'amd', architecture: 'rdna-3' }, '', 'dgpu'],                             // masked: stays discrete
+    // Intel's built-in graphics called Arc, on WebGL 2 (no adapter): the 140V is a live machine's name, 17 December 2026.
+    [null, 'ANGLE (Intel, Intel(R) Arc(TM) 140V GPU (8GB) (0x000064A0) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'igpu'],
+    [null, 'ANGLE (Intel, Intel(R) Arc(TM) 130T GPU (0x00007DD1) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'igpu'],
+    [null, 'ANGLE (Intel, Intel(R) Arc(TM) Graphics (0x00007D55) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'igpu'],
+    [null, 'ANGLE (Intel, Mesa Intel(R) Arc(tm) Graphics (MTL), OpenGL ES 3.2)', 'igpu'],
+    [null, 'ANGLE (Intel, Intel(R) Arc(TM) B390 GPU Direct3D11 vs_5_0 ps_5_0, D3D11)', 'igpu'],
+    [null, 'ANGLE (Intel, Intel(R) Arc(TM) A370M Graphics (0x00005693) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'dgpu'],
+    [null, 'ANGLE (Intel, Intel(R) Arc(TM) B570 Graphics (0x0000E20C) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'dgpu'],
+    [null, 'ANGLE (Intel, Intel(R) Arc(TM) Pro A40 Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)', 'dgpu'],
+    [null, 'ANGLE (Intel, Intel(R) Arc(TM) A750 Graphics Direct3D11 vs_5_0 ps_5_0), or similar', 'dgpu'], // Firefox: every Arc
+    // Firefox hides the name. 'AMD Radeon(TM) Graphics' comes out as the first, a Vega or an RX as the second (stays as it was).
+    [{ vendor: '', architecture: '' }, 'ANGLE (AMD, Radeon HD 3200 Graphics Direct3D11 vs_5_0 ps_5_0), or similar', 'igpu'],
+    [null, 'ANGLE (AMD, Radeon R9 200 Series Direct3D11 vs_5_0 ps_5_0), or similar', 'dgpu'],
     [null, 'Apple M2', 'apple'],
     [null, 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)', 'sw'],
     [null, '', ''],

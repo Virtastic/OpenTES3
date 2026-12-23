@@ -3432,14 +3432,20 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // Mendocino, Phoenix 1/2, Hawk Point, Strix Point, Strix Halo, Krackan, Barcelo, Hawk Point again).
  var OMW_AMD_IGPU_IDS = [0x15dd, 0x15d8, 0x1636, 0x164c, 0x1638, 0x163f, 0x1681, 0x164e, 0x1506,
    0x15bf, 0x15c8, 0x150e, 0x1586, 0x1114, 0x15e7, 0x1900, 0x1901];
+ // OT3-3352: 'Arc' is also what Intel calls the graphics inside a processor: 'Arc(TM) Graphics' (Core Ultra), 'Arc(TM) 140V GPU',
+ // 'Arc(TM) 130T GPU', 'Arc(TM) B390 GPU'. With WebGPU the architecture tells; on WebGL 2, where such a laptop goes when its GPU
+ // has hung, only the name does. Cards are A310 to A770, B570, B580 and the Pro ones.
+ var OMW_ARC_CHIP_NAME = /\bArc ?(\(TM\))? (Graphics|\d{3}[TV]|B3[79]0)\b/i;
  function omwGpuClass(info, gl){
    info = info || {}; gl = String(gl || '');
    var v = String(info.vendor || '').toLowerCase(), a = String(info.architecture || '').toLowerCase();
    if (omwSoftwareAdapter(info) || OMW_SOFTWARE_ADAPTER.test(gl) || /software/i.test(gl)) return 'sw';
    if (v === 'apple' || /\bApple (M\d|GPU)/.test(gl)) return 'apple';
    if (v === 'intel') return /^(gen-12hp|xe-hpg|xe-2hpg)$/.test(a) ? 'dgpu' : 'igpu';
-   if (/Intel/i.test(gl)) return /\bArc/i.test(gl) ? 'dgpu' : (/Intel(\(R\))? (U?HD|Iris|Graphics)/i.test(gl) ? 'igpu' : '');
+   if (/Intel/i.test(gl)) return /\bArc/i.test(gl) ? (OMW_ARC_CHIP_NAME.test(gl) ? 'igpu' : 'dgpu') : (/Intel(\(R\))? (U?HD|Iris|Graphics)/i.test(gl) ? 'igpu' : '');
    if (OMW_AMD_IGPU_NAME.test(gl)) return 'igpu';
+   // Firefox's word for every Radeon whose name has no number: 'AMD Radeon(TM) Graphics', the chip inside a Ryzen.
+   if (/Radeon HD 3200 Graphics[^,]*, or similar/i.test(gl)) return 'igpu';
    // Finding 1665: 'AMD Radeon(TM) 660M (0x00001681)': no 'Graphics' in the name, and WebGPU gives no device id to a
    // page, but Windows puts the id into the WebGL name.
    var glId = /AMD|Radeon/i.test(gl) && /\(0x([0-9a-f]+)\)/i.exec(gl);
