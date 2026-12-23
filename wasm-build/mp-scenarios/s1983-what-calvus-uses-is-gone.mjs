@@ -84,6 +84,9 @@ export default async function run(ctx) {
   await converse(ctx, a, REC, [{ topic: HIRE.topic, expectInfo: HIRE.offer }, { choice: HIRE.choice, expectInfo: HIRE.taken }], { side: 0 });
   const f = await aiProbeUntil(ctx, a, REC, (s) => /Follow/.test(s) && /player=true/.test(s), 60_000);
   assert.ok(f.ok, `${REC} does not follow A (followprobe: ${f.said})`);
+  // The engine sets a follower going only once it has seen its leader within some 570 units (aifollow.cpp mActive, looked at twice a
+  // second). On 60271e3a (2026-12-23) A was at the door, 659 units off, half a second after the handshake, and he stood there for good.
+  await ctx.sleep(4_000);
   await through(ctx, a, AT.court, HALL);
   await through(ctx, a, AT.hall, CELLAR);
   const had = {};
