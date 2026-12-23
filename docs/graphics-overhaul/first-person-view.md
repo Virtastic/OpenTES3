@@ -55,3 +55,21 @@ water masks). Same as upstream; OT3-1211.
    gains nothing once FV1 is in.
 
 Needs an engine rebake (FV1 only). No peer change, no assets, no licence concern.
+
+## Against the original, 2026-12-23 (OT3-2942)
+
+FV1 above has landed since (`viewmodelDepth`, live since hotfix 13). This pass drew the first-person arms on the host from the retail meshes and first-person animations with the shaders' sums: Wood Elf, Nord, High Elf and Redguard, by day, at night, in a shop and in a tomb, low and high. WebGL2 and WebGPU have the same source. **Computed or read, nothing seen in the game.**
+
+| what | verdict | how it was found |
+|---|---|---|
+| Dark rim along the arms and the weapon on every wall, table or person within 72 units (mid, high) | **a fault, mended (OT3-2942)** | up to 16% darker, moving with the arms: ambient occlusion took the arms for a plate right before the eye. The shipped shader drawn by `ssao.test.ts`: 0.84 before, 1.00 after |
+| Torch in the hand indoors: hand, blade and torch burnt out | **a fault, known; mended by `?peoplecap=1`** (off) | Wood Elf, share of all that is held burnt out: original 0%, high 26%, low 19%; with the switch 9% (nearly all of it the torch's own head) and 1%. The switch covers the first-person arms too, near any lamp indoors. Outdoors the same limit is always on: at night 7% on high, 0% on low |
+| Light on the hands without a torch | in order | in the shop 1.3 to 1.5 times the original, as the room is. By day a fist turned to the sun is up to 1.6 times as bright, 5 to 30% over full light, as faces are |
+| Cut off by the near plane | in order | all ten first-person weapon, spell and torch animations sampled 15 times a second: nothing in view comes nearer than 3.4 units (the sleeve in a spear thrust); the plane is at 1 |
+| Shadows | in order | the arms take the shadow of roofs and trees and cast none, not even on each other. The sun's contact shadows cannot fall on them. The player has no shadow of their own in first person (FV4) |
+| Seams at wrist and sleeve | as in the original | the hand's edge shows as a fine ridge at a bare wrist, in the original's meshes too; light does not jump across it |
+| Sharpness so close | as in the original | hands are 64 x 64 texels, 2 to 7 screen pixels to a texel at 1080p; blades 3 to 7; the back of a raised shield 14. Only new textures would change that |
+| Glow of an enchanted weapon | in order, read only | added after the light since OT3-1170, so it shows in the dark as in the original |
+| Field of view | in order | 60 degrees upright, for the world and the arms alike: 75 across at 4:3. To my knowledge that is the original's; not looked up |
+| In the water | in order, read only | the arms take the water's fog by their true distance. A hand below the surface with the eye above it is drawn over the water, untinted, as in desktop OpenMW |
+| A flame or a spell's glow in the hand | **small, for later** | everything in the hands is drawn in one unsorted pass, the left hand first: a blade that swings behind the torch's flame can be painted over it for a moment. Read only; desktop OpenMW does the same. To mend: draw what is blended last in `DepthClearCallback`'s bin |
