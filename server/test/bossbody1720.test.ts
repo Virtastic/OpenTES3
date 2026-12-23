@@ -1,0 +1,156 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// OT3-1063 finding 1720: THE BODY OF A QUEST'S ENEMY IS ITS KILLERS', ALSO WHEN HE STANDS AGAIN FOR THE NEXT. Somebody a quest
+// needs, who attacks on sight (Dregas Volar with the Daedric Crescent, the ash vampires, Sorkvild), is fought in the shared world
+// and stands again two game hours later: four minutes. The body's things went with the shared death, and whoever killed him keeps
+// him dead for good: what they had not picked up by then was lost to them for ever.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
+import { join as pathJoin } from 'node:path';
+import { startServer } from '../src/server';
+import { TestClient, tmpDataDir } from './helpers';
+
+const PASS = 'peer-secret-1', CELL = 'magas volar', BOSS = 'lord_of_the_hall', CRESCENT = 'daedric_crescent_unique', NOTE = 'quest_note';
+const REF = { __refnum: { index: 61, contentFile: 1 } };
+type Body = Record<string, unknown>;
+type Item = { id: string; n: number };
+const settle = (ms = 200) => new Promise((r) => setTimeout(r, ms));
+const LOOT: Item[] = [{ id: CRESCENT, n: 1 }, { id: 'gold_001', n: 30 }];
+
+async function hall(t: test.TestContext, dir = tmpDataDir(), peerName = 'simpeer-one') {
+  writeFileSync(pathJoin(dir, 'content-table.json'), JSON.stringify({ questItems: [NOTE], questCarriers: { [BOSS]: [NOTE] } }));
+  writeFileSync(pathJoin(dir, 'phase-refs.json'), JSON.stringify({}));
+  writeFileSync(pathJoin(dir, 'story-kills.json'), JSON.stringify({ [BOSS]: [{ quest: 'hall_quest', index: 100 }] }));
+  const saved = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = dir;
+  const server = await startServer({ requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS }, limits: { maxConnsPerIp: 32, loginPerMinPerIp: 600 }, time: { scale: 0 }, sharing: { questCorpseLootSeconds: 1 } } as never });
+  if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
+  let closed = false;
+  const close = async () => { if (!closed) { closed = true; await server.flush(); await server.close(); } };
+  t.after(close);
+  const peer = await TestClient.simPeer(server.port, PASS, peerName);
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 0, 0, 0);
+  const epoch = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as Body)['cellKey'] === CELL)).value as { epoch: number }).epoch;
+  const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
+  const enter = async (c: TestClient) => {
+    c.sendCellChange(CELL, 100, 0, 0);
+    return (await c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === CELL)).value as { deaths: string[]; disabled: string[]; moved: Record<string, Body> };
+  };
+  const join = async (name: string, existing = false) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
+    const state = await enter(c);
+    return { c, name, state, id: server.roster.inWorld().find((p) => p.name === name)!.id };
+  };
+  type Who = Awaited<ReturnType<typeof join>>;
+  const kill = async (deathNo: number, by: Who[], contents: Item[] | null = LOOT) => {
+    peer.sendEvent('ActorDeath', { ref: REF, cellKey: CELL, epoch, deathNo, killedRecordId: BOSS, hitters: by.map((w) => w.id), x: 500, y: 60, z: 7, rotZ: 1 });
+    if (contents) peer.sendEvent('ContainerOpen', { ref: REF, cellKey: CELL, contents }); // null: nobody has looked at him
+    await settle(300);
+  };
+  /** Two game hours and more: he stands again for everybody else. */
+  const standsAgain = async () => {
+    const n = evs(peer, 'ActorRevive').length;
+    server.api.world.advanceTime(2.5);
+    await peer.waitUntil(() => evs(peer, 'ActorRevive').length > n, 'the simulator is told to stand him up', 12_000);
+    peer.sendEvent('ActorRevive', { ref: REF, cellKey: CELL, epoch });
+    await settle(300);
+  };
+  const open = async (who: Who): Promise<string[] | undefined> => {
+    const n = evs(who.c, 'ContainerState').length;
+    who.c.sendEvent('ContainerOpen', { ref: REF, cellKey: CELL, contents: [] });
+    await settle(300);
+    return (evs(who.c, 'ContainerState').slice(n).pop()?.['items'] as Item[] | undefined)?.map((i) => i.id).sort();
+  };
+  let op = 0;
+  const take = async (who: Who, itemId: string, n = 1): Promise<unknown> => {
+    const opId = ++op;
+    who.c.sendEvent('ContainerOpRequest', { ref: REF, cellKey: CELL, opId, op: 'take', itemId, n });
+    const r = (await who.c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean; reason?: string };
+    return r.ok ? true : r.reason;
+  };
+  const again = async (who: Who) => { who.c.sendCellChange('elsewhere', 0, 0, 0); await settle(); who.c.inbox.events.length = 0; return enter(who.c); };
+  return { server, peer, epoch, dir, close, join, kill, standsAgain, open, take, again, evs };
+}
+
+test('finding 1720: his killer finds what is left on the body after he stands again for others, once', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis');
+  await w.kill(1, [a]);
+  assert.equal(await w.take(a, 'gold_001', 30), true); // a hand on the purse, and then the next enemy
+  await w.standsAgain();
+  assert.deepEqual(await w.open(a), [CRESCENT]);
+  assert.equal(await w.take(a, CRESCENT), true);
+  assert.equal(await w.take(a, CRESCENT), 'gone');
+});
+
+test('finding 1720: the body lies there when the killer comes back, where he fell, and a stranger finds him alive', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await w.kill(1, [a, b]);
+  await w.standsAgain();
+  const state = await w.again(a);
+  assert.deepEqual(state.deaths, ['c:61:1']);
+  assert.deepEqual([state.moved['c:61:1']?.['x'], state.moved['c:61:1']?.['y'], state.moved['c:61:1']?.['z']], [500, 60, 7]);
+  assert.equal(await w.take(a, CRESCENT), true);
+  assert.equal(await w.take(b, CRESCENT), true, 'each their own');
+  const c = await w.join('Cyra');
+  assert.deepEqual([c.state.deaths, c.state.disabled], [[], []], 'alive for whoever has not killed him');
+  assert.notEqual(await w.take(c, CRESCENT), true);
+});
+
+test('finding 1720: the next one\'s kill leaves the first killer\'s body alone, and each has their own', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
+  await w.kill(1, [a]);
+  await w.standsAgain();
+  await w.kill(2, [b]);
+  assert.equal(await w.take(a, 'gold_001', 30), true);
+  assert.equal(await w.take(b, CRESCENT), true);
+  await w.standsAgain();
+  assert.deepEqual([await w.open(a), await w.open(b)], [[CRESCENT], ['gold_001']]);
+});
+
+test('finding 1720: a quest item is paid as before and does not lie there a second time', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis');
+  await w.kill(1, [a], [...LOOT, { id: NOTE, n: 1 }]);
+  await settle(1200); // the grace: it is handed over
+  assert.equal(w.evs(a.c, 'AdminGive').filter((e) => e['recordId'] === NOTE).length, 1);
+  await w.standsAgain();
+  assert.deepEqual(await w.open(a), [CRESCENT, 'gold_001']);
+});
+
+test('finding 1720: a restart between the kill and his return loses nothing', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis');
+  await w.kill(1, [a]);
+  a.c.close();
+  await settle();
+  await w.close();
+  const w2 = await hall(t, w.dir, 'simpeer-two');
+  const a2 = await w2.join('Avis', true);
+  await w2.standsAgain();
+  assert.deepEqual(await w2.open(a2), [CRESCENT, 'gold_001']);
+});
+
+test('finding 1720: a body nobody had looked at yet is read before he stands, and is his killer\'s', async (t) => {
+  const w = await hall(t);
+  const a = await w.join('Avis');
+  await w.kill(1, [a], null);
+  const reads = setInterval(() => { // the simulator says what is on him, when it is asked
+    for (const e of w.peer.inbox.events.splice(0)) {
+      if (e.name === 'ContainerSeedAsk' && (e.value as Body)['corpse'] !== undefined) w.peer.sendEvent('ContainerOpen', { ref: REF, cellKey: CELL, corpse: (e.value as Body)['corpse'] as number, contents: LOOT });
+      else if (e.name === 'ActorRevive') w.peer.sendEvent('ActorRevive', { ref: REF, cellKey: CELL, epoch: w.epoch });
+    }
+  }, 50);
+  t.after(() => clearInterval(reads));
+  w.server.api.world.advanceTime(2.5);
+  await settle(4000);
+  assert.deepEqual(await w.open(a), [CRESCENT, 'gold_001']);
+  assert.equal(await w.take(a, CRESCENT), true);
+});

@@ -496,6 +496,22 @@ export function containerView(cont: CellDoc['containers'][string], charId: strin
     ...(organicRoll ? { roll: organicRoll.map((i) => ({ ...i })) } : {}) });
 }
 
+/** Finding 1721: `items` on top of what `to` holds, their wear and charge with them. */
+function addItems(to: { items: ContainerItems }, items: ContainerItems): void {
+  for (const i of items) {
+    let have = to.items.find((x) => x.id.toLowerCase() === i.id.toLowerCase());
+    if (have) have.n += i.n; else to.items.push(have = { id: i.id, n: i.n });
+    if (i.st) addStates(have, i.st);
+  }
+}
+/** Finding 1721: what each character has PUT into a row: over what it holds and first held. */
+function laidBy(cont: CellDoc['containers'][string], had?: (charId: string, itemId: string) => boolean): [string, ContainerItems][] {
+  const base = [...cont.items, ...depositsOver(cont.items, cont.origin ?? [])];
+  // `had` (finding 1722): an artifact they have taken from it before can only be there because they put it back.
+  return Object.entries(cont.views ?? {}).map(([c, v]): [string, ContainerItems] =>
+    [c, depositsOver(had ? base.filter((i) => !had(c, i.id)) : base, v.items)]).filter(([, i]) => i.length > 0);
+}
+
 /** OT3-380: a plant regrows. A character's view of an organic container older than this many
  *  game hours (30 days, vanilla's monthly refill) is dropped, so they see the shared roll again. */
 export const ORGANIC_REFILL_HOURS = 30 * 24;
@@ -5248,6 +5264,7 @@ export class WorldState {
         delete doc.actorDeaths[ref.key];
         // Finding 788: a raised actor has its record's things again (the engine drops its old pack), and its purse:
         // the body's row goes, as when a death is forgotten, or a raised trader has no shop.
+        this.keepLaid(doc, cellKey, ref.key);
         if (doc.containers[ref.key]?.gold === undefined) delete doc.containers[ref.key];
         this.cells.markDirty(cellKey);
       }
@@ -5972,7 +5989,12 @@ export class WorldState {
       const by = storied ? this.onSharedUniqueDeath?.(cellKey, ref.key, storiedCredit, killedRecordId, respawns) : undefined;
       if (!phased && deaths[ref.key] && ref.key.startsWith('c:')) { // finding 1470: who may have to stand up again, and whose body it is
         deaths[ref.key]!.rec = killedRecordId.toLowerCase();
-        if (by?.length) deaths[ref.key]!.by = by.slice(0, WorldState.MAX_FORK_CORPSE_CHARS);
+        if (by?.length) {
+          deaths[ref.key]!.by = by.slice(0, WorldState.MAX_FORK_CORPSE_CHARS);
+          const fell = fellAt(body);
+          if (fell) deaths[ref.key]!.fell = fell; // finding 1720: kept, a restart may lie in between
+          this.clearBody(by, cellKey, ref.key); // a body of his earlier life is not theirs any more
+        }
         this.noteFellNow(cellKey, ref.key);
       }
       // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
@@ -7994,13 +8016,13 @@ export class WorldState {
       return { hide: true };
     }
     const row = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now(), ...(ask.fell ? { fell: { ...ask.fell } } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
-    this.putForkCorpse(doc, refKey, row);
+    this.putForkCorpse(doc, cellKey, refKey, row);
     for (const g of ask.gifts ?? []) this.giveToCorpse(cellKey, refKey, row, g.charId, g.item, g.n); // finding 482
     this.cells.markDirty(cellKey);
     log('info', 'phase.fork_corpse_seeded', { cellKey, refKey, members: ask.chars.length, stacks: items.length });
     return { hide: false };
   }
-  private putForkCorpse(doc: CellDoc, refKey: string, row: NonNullable<CellDoc['forkCorpses']>[string]): void {
+  private putForkCorpse(doc: CellDoc, cellKey: string, refKey: string, row: NonNullable<CellDoc['forkCorpses']>[string]): void {
     const rows = (doc.forkCorpses ??= {});
     const old = rows[refKey];
     rows[refKey] = row;
@@ -8013,10 +8035,11 @@ export class WorldState {
       if (old!.gifts?.[c]) (row.gifts ??= {})[c] = old!.gifts[c]!;
       row.chars.push(c);
     }
+    this.applyLaid(doc, cellKey, refKey, row, row.chars); // finding 1721
     const keys = Object.keys(rows);
     if (keys.length > WorldState.MAX_FORK_CORPSES) {
       keys.sort((a, b) => rows[a]!.at - rows[b]!.at);
-      for (const old of keys.slice(0, keys.length - WorldState.MAX_FORK_CORPSES)) delete rows[old];
+      for (const k of keys.slice(0, keys.length - WorldState.MAX_FORK_CORPSES)) delete rows[k];
     }
   }
 
@@ -8567,7 +8590,8 @@ export class WorldState {
         log('debug', 'world.merchant_fixed_restock', { cellKey, key: ref.key, units: fixed.added });
       }
     }
-    if (doc.actorDeaths?.[ref.key] !== undefined && this.applyStuck(doc, ref.key, cont)) this.cells.markDirty(cellKey); // finding 294
+    if (doc.actorDeaths?.[ref.key] !== undefined && this.openBody(player, doc, cellKey, ref.key, cont)) this.cells.markDirty(cellKey); // findings 294, 1721, 1722
+    if (this.chestWithoutTaken(player, cont, cellKey, ref.key)) this.cells.markDirty(cellKey); // finding 1722
     const view = containerView(cont, player.system ? player.charId : (this.viewAs?.(player, cellKey)?.charId ?? player.charId), player.system === true, false);
     const purse = cont.gold === undefined ? undefined : this.purseOf(player, cont, cellKey);
     player.peer.sendEvent('ContainerState', {
@@ -8951,13 +8975,77 @@ export class WorldState {
     }, cellKey);
   }
 
-  /** Finding 294: the stuck arrows waiting for this corpse, into each shooter's own copy. */
-  private applyStuck(doc: CellDoc, refKey: string, cont: CellDoc['containers'][string]): boolean {
-    const byChar = doc.stuckArrows?.[refKey];
+  /** Finding 1721: WHAT A CHARACTER PUT ON A BODY IS THEIRS WHEN HE STANDS AGAIN. The body's row goes when the death is forgotten
+   *  (in a busy cave after 24 minutes), and with it went what somebody too heavily laden had left there to fetch; the
+   *  original leaves such a body lying for good. As at a cell's reset (CellStore.resetCell), what was PUT rides through: he
+   *  carries it, and whoever kills him next finds their own on their own copy of the body. */
+  private static MAX_LAID_KEYS = 256; // per cell
+  private keepLaid(doc: CellDoc, cellKey: string, refKey: string, own: readonly string[] = [], cont: CellDoc['containers'][string] | undefined = doc.containers[refKey]): void {
+    if (!refKey.startsWith('c:') || !cont?.views || cont.gold !== undefined) return;
+    for (const [c, items] of laidBy(cont, (ch, id) => this.artifactTaken?.(ch, cellKey, refKey, id) === true)) {
+      if (own.includes(c)) continue; // finding 1720: they keep the body itself
+      const all = (doc.leftOn ??= {});
+      const keys = Object.keys(all);
+      if (!all[refKey] && keys.length >= WorldState.MAX_LAID_KEYS) delete all[keys[0]!];
+      const at = (all[refKey] ??= {}), have = { items: at[c] ?? [] };
+      addItems(have, items);
+      at[c] = have.items;
+      this.cells.markDirty(cellKey);
+    }
+  }
+  private applyLaid(doc: CellDoc, cellKey: string, refKey: string, cont: CellDoc['containers'][string], only?: readonly string[]): boolean {
+    const byChar = doc.leftOn?.[refKey];
     if (!byChar || cont.gold !== undefined) return false;
+    let any = false;
+    for (const [c, items] of Object.entries(byChar)) {
+      if (only && !only.includes(c)) continue;
+      const view = this.bodyCopy(cont, c, cellKey, refKey);
+      addItems(view, items);
+      view.stateSeq += 1;
+      delete byChar[c];
+      any = true;
+    }
+    if (Object.keys(byChar).length === 0) delete doc.leftOn![refKey];
+    if (Object.keys(doc.leftOn!).length === 0) delete doc.leftOn;
+    return any;
+  }
+
+  /** Finding 1722: AN ARTIFACT IS EARNED ONCE BY EACH CHARACTER (DECISIONS-V2 OT3-410). Whoever is no quest's stands again for
+   *  everybody, his killer too: Dreveni Hlaren had a Staff of Magnus for the same character every three days. The questloot
+   *  ledger knows what they have had from him; their copy of his next body is without it. */
+  isArtifact?: (itemId: string) => boolean;
+  artifactTaken?: (charId: string, cellKey: string, refKey: string, itemId: string) => boolean;
+  private bodyCopy(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string): ReturnType<typeof containerView> {
+    const old = cont.views?.[charId], view = containerView(cont, charId, false, true);
+    if (!old && view !== cont) view.items = view.items.filter((i) => this.artifactTaken?.(charId, cellKey, refKey, i.id) !== true);
+    return view;
+  }
+  /** Makes their copy when the row has something they have had from him already. */
+  private withoutTaken(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string): boolean {
+    if (cont.gold !== undefined || cont.views?.[charId] || !cont.items.some((i) => this.artifactTaken?.(charId, cellKey, refKey, i.id) === true)) return false;
+    this.bodyCopy(cont, charId, cellKey, refKey).stateSeq += 1;
+    return true;
+  }
+  /** ... and a chest's copy goes when its owner has been away for long (pruneIdleViews): the artifact is not in the next one. */
+  private chestWithoutTaken(player: Player, cont: CellDoc['containers'][string], cellKey: string, refKey: string): boolean {
+    return !player.system && !!player.charId && !cont.stash && !cont.views?.[player.charId]
+      && !cont.items.some((i) => this.keptItems.has(i.id.toLowerCase())) && this.withoutTaken(cont, player.charId, cellKey, refKey);
+  }
+  /** Finding 1722: it lies there again, so they have not had it (what they put back can look like the untouched row, and go). */
+  onArtifactReturned?: (charId: string, cellKey: string, refKey: string, itemId: string) => void;
+  private openBody(player: Player, doc: CellDoc, cellKey: string, refKey: string, cont: CellDoc['containers'][string]): boolean {
+    const any = this.applyStuck(doc, cellKey, refKey, cont);
+    return (!player.system && !!player.charId && this.withoutTaken(cont, player.charId, cellKey, refKey)) || any;
+  }
+
+  /** Finding 294: the stuck arrows waiting for this corpse, into each shooter's own copy. */
+  private applyStuck(doc: CellDoc, cellKey: string, refKey: string, cont: CellDoc['containers'][string]): boolean {
+    const laid = this.applyLaid(doc, cellKey, refKey, cont);
+    const byChar = doc.stuckArrows?.[refKey];
+    if (!byChar || cont.gold !== undefined) return laid;
     delete doc.stuckArrows![refKey];
     for (const [charId, items] of Object.entries(byChar)) {
-      const view = containerView(cont, charId, false, true);
+      const view = this.bodyCopy(cont, charId, cellKey, refKey);
       for (const [id, n] of Object.entries(items)) {
         const have = view.items.find((i) => i.id.toLowerCase() === id && !i.st);
         if (have) have.n += n; else view.items.push({ id, n });
@@ -9157,7 +9245,8 @@ export class WorldState {
     const worldHView = absGameHours(this.cells.worldM7().time);
     const nowHView = worldHView + (player.system ? 0 : (this.personalOffsetHours?.(player) ?? 0));
     if (!player.system && expireOrganicViews(cont, worldHView, player.charId ? { charId: player.charId, nowH: nowHView } : undefined)) this.cells.markDirty(cellKey);
-    if (doc.actorDeaths?.[ref.key] !== undefined && this.applyStuck(doc, ref.key, cont)) this.cells.markDirty(cellKey); // finding 294
+    if (doc.actorDeaths?.[ref.key] !== undefined && this.openBody(player, doc, cellKey, ref.key, cont)) this.cells.markDirty(cellKey); // findings 294, 1721, 1722
+    if (this.chestWithoutTaken(player, cont, cellKey, ref.key)) this.cells.markDirty(cellKey); // finding 1722
     const view = packOf ? cont : containerView(cont, player.charId, player.system === true, true, nowHView);
     const shared = view === cont && !packOf;
     const item = view.items.find((i) => i.id === itemId);
@@ -9220,7 +9309,7 @@ export class WorldState {
       // (OT3-278 worldevents: every quest-item take is noted, kept or depleted, for the quest
       // corpse-loot rule's "already looted it".)
       const questItem = this.keptItems.has(itemId.toLowerCase());
-      if (questItem && !player.system) this.onQuestItemTaken?.(player, cellKey, ref.key, itemId.toLowerCase());
+      if ((questItem || this.isArtifact?.(itemId) === true) && !player.system) this.onQuestItemTaken?.(player, cellKey, ref.key, itemId.toLowerCase());
       if (shared && questItem) {
         reply(true, undefined, view.stateSeq);
         log('debug', 'world.quest_item_kept', { itemId, by: player.name, cellKey });
@@ -9256,6 +9345,7 @@ export class WorldState {
       }
       if (item) item.n += n;
       else view.items.push({ id: itemId, n });
+      if (!player.system && !shared && this.isArtifact?.(itemId) === true && !this.keptItems.has(itemId.toLowerCase())) this.onArtifactReturned?.(player.charId, cellKey, ref.key, itemId);
       if (!player.system && cont.gold !== undefined) this.noteSold(player, ref.key, itemId, n); // OT3-585: a sale the server saw
       // OT3-969: the stacks the putter's record gave up at the request (prePut's debit) land here;
       // what is debited only now (no request-time debit) lands after valueMoved, below.
@@ -9497,6 +9587,8 @@ export class WorldState {
       const rules = this.respawnRules;
       if (!legacyStory && d.paced === true && rules.busyHours < after && nowH - d.atH >= rules.busyHours) {
         after = respawnDelayHours(rules, (visitors ??= this.visitorsOf(cellKey, nowH)));
+        // Finding 1721: a list's creature never comes back as itself: what was put on it lies there as long as in the original.
+        if (key.startsWith('n:') && doc.containers[key]?.views && laidBy(doc.containers[key]!).length > 0) after = CORPSE_RESPAWN_HOURS;
       }
       if (!legacyStory && !wanted && nowH - d.atH < after) continue;
       // OT3-641: NOT ON TOP OF ITS KILLER. A due respawn waits while a character that fought it
@@ -9504,10 +9596,9 @@ export class WorldState {
       // in it). A `reset` death is its witnesses' own fact already.
       if (!legacyStory && !wanted && d.reset !== true && nowH - d.atH < after + rules.killerHoldHours && this.killerHere(cellKey, key)) continue;
       if (!legacyStory && !wanted && d.reset !== true && this.somebodyBeside(cellKey, key, nowH)) continue; // finding 1145
-      if (wanted) {
-        log('info', 'world.wanted_rises', { cellKey, key, refId: d.rec ?? null, afterH: Math.round((nowH - d.atH) * 100) / 100, killers: d.by?.length ?? 0, wanters: wanters.length });
-        this.keepKillersBody(doc, cellKey, key, d, wanters);
-      }
+      if (!legacyStory && this.bodyUnread(doc, cellKey, key, d)) continue; // finding 1720
+      if (wanted) log('info', 'world.wanted_rises', { cellKey, key, refId: d.rec ?? null, afterH: Math.round((nowH - d.atH) * 100) / 100, killers: d.by?.length ?? 0, wanters: wanters.length });
+      this.keepLaid(doc, cellKey, key, this.keepKillersBody(doc, cellKey, key, d, wanters)); // findings 1470, 1720, 1721
       delete deaths[key];
       this.dropKillers(`${cellKey}|${key}`);
       this.deathSpots.delete(`${cellKey}|${key}`);
@@ -9572,20 +9663,55 @@ export class WorldState {
     return this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !d.by?.includes(p.charId)
       && this.stillToKill!(p.charId, rec) && this.refPresentFor(p, cellKey, refKey));
   }
-  /** The shared body becomes its killers' own, with what each of them has left in it. */
-  private keepKillersBody(doc: CellDoc, cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string], wanters: Player[]): void {
-    const others = this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !wanters.includes(p)
+  /** Finding 1720: nobody has looked at his killers' body yet, and nobody holds the cell who could say what is on it: he stays down
+   *  until the sim peer has it (the next 2 s passes), but for seconds only: somebody may be waiting for him (finding 1470). */
+  static UNREAD_WAIT_MS = 10_000;
+  private readonly unreadSince = new Map<string, number>(); // memory only
+  private bodyUnread(doc: CellDoc, cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string]): boolean {
+    const k = `${cellKey}|${refKey}`, now = Date.now(), since = this.unreadSince.get(k) ?? now;
+    if (!d.by?.length || !refKey.startsWith('c:') || doc.containers[refKey] || this.authority.holderOf(cellKey) !== undefined || now - since >= WorldState.UNREAD_WAIT_MS) {
+      this.unreadSince.delete(k);
+      return false;
+    }
+    if (this.unreadSince.size >= 1024) this.unreadSince.delete(this.unreadSince.keys().next().value!);
+    this.unreadSince.set(k, since);
+    return true;
+  }
+  /** Findings 1470, 1720: THE BODY OF A QUEST'S ENEMY STAYS ITS KILLERS'. He dies in the shared world and stands again for
+   *  everybody else after four minutes (UNIQUE_RESET_HOURS), or at once for whoever's quest needs him (`wanters`). His things went
+   *  with the shared row, and the killers' `dead` fact is for good: a friend still fighting, a death on the way, a reload, and the
+   *  Daedric Crescent or an ash vampire's amulet was lost to them for ever. What each has left on him is laid down as a private
+   *  fight's body is; the quest items of his record are paid by questloot.ts, as there. Returns whose body it now is. */
+  private keepKillersBody(doc: CellDoc, cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string], wanters: Player[]): string[] {
+    const others = wanters.length === 0 ? [] : this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !wanters.includes(p)
       && !d.by?.includes(p.charId) && this.refPresentFor(p, cellKey, refKey));
     const lent = others.length ? this.lendDeath?.(cellKey, refKey, others, wanters) ?? [] : [];
     const chars = [...new Set([...(d.by ?? []), ...lent])].slice(0, WorldState.MAX_FORK_CORPSE_CHARS), shared = doc.containers[refKey];
-    if (chars.length === 0) return;
-    const spot = this.deathSpots.get(`${cellKey}|${refKey}`)?.at[0], fell = spot && { x: spot.x, y: spot.y, z: spot.z, rotZ: 0 };
-    if (!shared) { this.seedCopyCorpse(cellKey, refKey, chars, d.rec, fell); return; } // nobody has looked yet: the holder is asked before it stands
-    const row = { items: shared.items.map((i) => ({ ...i })), stateSeq: shared.stateSeq, chars, at: Date.now(), ...(fell ? { fell } : {}),
-      ...(shared.origin ? { origin: shared.origin.map((i) => ({ ...i })) } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
-    for (const c of chars) if (shared.views?.[c]) (row.views ??= {})[c] = shared.views[c]!;
-    this.putForkCorpse(doc, refKey, row);
+    if (chars.length === 0 || shared?.gold !== undefined) return [];
+    const spot = this.deathSpots.get(`${cellKey}|${refKey}`)?.at[0], fell = d.fell ?? (spot && { x: spot.x, y: spot.y, z: spot.z, rotZ: 0 });
+    if (!shared) { this.seedCopyCorpse(cellKey, refKey, chars, d.rec, fell); return chars; } // nobody has looked yet: the holder is asked before it stands
+    this.applyStuck(doc, cellKey, refKey, shared); // finding 294
+    for (const c of chars) this.withoutTaken(shared, c, cellKey, refKey); // finding 1722
+    const paid = new Set((d.rec !== undefined && this.questItemsCarriedBy?.(d.rec)) || []);
+    const left = (items: ContainerItems): ContainerItems => items.filter((i) => !paid.has(i.id.toLowerCase())).map((i) => ({ ...i }));
+    const row = { items: left(shared.items), stateSeq: shared.stateSeq + 1, origin: left(shared.origin ?? shared.items), chars, at: Date.now(),
+      ...(fell ? { fell: { ...fell } } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
+    for (const c of chars) { const v = shared.views?.[c]; if (v) (row.views ??= {})[c] = { ...v, items: left(v.items), stateSeq: v.stateSeq + 1 }; }
+    this.putForkCorpse(doc, cellKey, refKey, row);
     this.cells.markDirty(cellKey);
+    return chars;
+  }
+  /** Finding 1721: this character's death of him ends (a loan, finding 1470; a Respawn-flagged one, finding 985): he stands again for
+   *  them, and what they had put on the body goes with him. */
+  endBody(charId: string, cellKey: string, refKey: string): void {
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey), fc = doc.forkCorpses?.[refKey];
+      if (!fc?.chars.includes(charId)) return;
+      const view = fc.views?.[charId];
+      if (view) this.keepLaid(doc, cellKey, refKey, [], { ...fc, views: { [charId]: view } });
+      if (fc.views) delete fc.views[charId];
+      this.clearBody([charId], cellKey, refKey);
+    }, cellKey);
   }
 
   private noteReviveDue(cellKey: string, refKey: string): void {

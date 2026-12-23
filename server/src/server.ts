@@ -4001,8 +4001,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     nowH: () => absGameHours(cellStore.worldM7().time),
     online: () => roster.inWorld(),
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
-    writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => changeFact(c, cellKey, refKey,
-      fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey))).every(Boolean),
+    writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => {
+      if (!fact) world.endBody(c, cellKey, refKey); // finding 1721
+      return changeFact(c, cellKey, refKey,
+        fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey));
+    }).every(Boolean),
     near: (charId, cellKey) => roster.inWorld().some((p) => p.system !== true && p.charId === charId && cellsVisible(p.cellKey, cellKey)),
     due: (charId) => playerStore.getCached(charId)?.respawnDue,
     setDue: (charId, refKey, d) => playerStore.update(charId, (doc) => {
@@ -4205,6 +4208,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     return kept;
   };
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
+  world.isArtifact = (id) => contentTable.notableItems.has(id.toLowerCase()) || contentTable.rewardArtifacts.has(id.toLowerCase()); // finding 1722
+  world.artifactTaken = (charId, cellKey, refKey, itemId) => world.isArtifact!(itemId) && questLoot.hasTaken(charId, cellKey, refKey, itemId);
+  world.onArtifactReturned = (charId, cellKey, refKey, itemId) => questLoot.forgetTaken(charId, cellKey, refKey, itemId);
   world.questItemTakenBefore = (p, cellKey, refKey, itemId) => questLoot.hasTaken(p.charId, cellKey, refKey, itemId); // OT3-386
   // OT3-270: no phase tables -> isPhaseRef is false everywhere -> only story actors count.
   // OT3-511: ...and an actor whose death a quest stage needs (story-kills.json). The nest crabs of

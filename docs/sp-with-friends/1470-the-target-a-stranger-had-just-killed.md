@@ -20,6 +20,8 @@
   - **No copies:** it is the one shared actor that rises, however many come. One row of loot per body is kept, for 64 characters at most.
 - **Left alone:** victims whose death itself begins the quest (82 of the table's names): nobody can come with that quest. The Dreugh
   Warlord of Koal Cave, whose kill pays an item and has no stage. An actor a script places.
+- **Since finding 1720** the body is laid down in one step for both cases (the early rise and the four minutes): without the quest items that are
+  paid, with the arrows in it, and at the spot where he fell also after a restart.
 - **Proof:** `strangerkills1470.test.ts` (three rounds, 381 of 381 alive for the holder and their own kill counted);
   `wantedrise1470.test.ts` (killer, bystander, two holders, a party, the holder's own party as killers, a respawner, twenty holders in a row,
   a death scene of finding 1430). Not played in a browser yet: scenario s2186.

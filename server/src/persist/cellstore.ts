@@ -312,11 +312,16 @@ export interface CellDoc {
   // `openWorld`: any other unique actor's, forgotten after UNIQUE_OPEN_WORLD_HOURS (worldstate.ts).
   // `paced` (OT3-641): an ordinary content actor that comes back anyway (Respawn-flagged or open
   // world): forgotten sooner in a cell many characters use (core/respawnpace.ts).
-  // `rec`, `by` (finding 1470): a content actor's record, and the characters who hold this death as their own fact.
-  actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true; lev?: true; rec?: string; by?: string[] }>;
+  // `rec`, `by` (finding 1470): a content actor's record, and the characters who hold this death as their own fact: the body
+  // becomes theirs (forkCorpses) when it is forgotten. `fell` (finding 1720): where it lies, for after a restart.
+  actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true; lev?: true; rec?: string; by?: string[];
+    fell?: { x: number; y: number; z: number; rotZ: number } }>;
   // OT3-1063 (findings 294/295): arrows an avatar left in a peer actor, refKey -> charId -> item ->
   // count. The shooter's, waiting for its own copy of the corpse; saved, so a restart keeps them.
   stuckArrows?: Record<string, Record<string, Record<string, number>>>;
+  // Finding 1721: what characters had put on a body that has stood up again, refKey -> charId -> items: he carries it,
+  // and it is on their own copy of his next body (worldstate.ts keepLaid, applyStuck).
+  leftOn?: Record<string, Record<string, ContainerItems>>;
   // M6: per-object MWScript locals, refKey -> {varName: value}.
   memberVars?: Record<string, Record<string, number>>;
   // Phase 4: refKey -> the enabled state a script last set. A `true` is a scripted reveal
@@ -477,6 +482,7 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   rekey(doc.forkCorpses); // OT3-1063 (finding 069)
   rekey(doc.farBodies); // finding 1143
   rekey(doc.stuckArrows); // OT3-1063 (finding 295)
+  rekey(doc.leftOn); // finding 1721
   const deleted: string[] = [];
   for (const k of doc.deleted) {
     const nk = rk(k);
@@ -775,6 +781,7 @@ export class CellStore {
     // `follows` who follows whom (a companion would stop following at a reset).
     if (before.taken) doc.taken = Object.fromEntries(Object.entries(before.taken).map(([k, who]) => [k, [...who]]));
     if (before.enabled) doc.enabled = { ...before.enabled };
+    if (before.leftOn) doc.leftOn = structuredClone(before.leftOn); // finding 1721: a character's own things
     if (before.memberVars) doc.memberVars = Object.fromEntries(Object.entries(before.memberVars).map(([k, v]) => [k, { ...v }]));
     if (before.follows) doc.follows = Object.fromEntries(Object.entries(before.follows).map(([k, f]) =>
       [k, { charId: f.charId, ...(f.escort ? { escort: { ...f.escort } } : {}) }]));
@@ -1193,12 +1200,22 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
     for (const id of Object.keys(byChar)) if (gone(id)) { delete byChar[id]; n++; }
     if (Object.keys(byChar).length === 0) delete doc.stuckArrows![key];
   }
+  for (const [key, byChar] of Object.entries(doc.leftOn ?? {})) { // finding 1721
+    for (const id of Object.keys(byChar)) if (gone(id)) { delete byChar[id]; n++; }
+    if (Object.keys(byChar).length === 0) delete doc.leftOn![key];
+  }
   if (doc.follows) {
     for (const [ref, f] of Object.entries(doc.follows)) if (gone(f.charId)) { delete doc.follows[ref]; n++; }
   }
   for (const [key, by] of Object.entries(doc.farBodies ?? {})) { // finding 1143
     for (const id of Object.keys(by)) if (gone(id)) { delete by[id]; n++; }
     if (Object.keys(by).length === 0) delete doc.farBodies![key];
+  }
+  for (const d of Object.values(doc.actorDeaths ?? {})) { // finding 1720
+    if (!d.by?.some(gone)) continue;
+    n += d.by.length;
+    d.by = d.by.filter((id) => !gone(id));
+    n -= d.by.length;
   }
   for (const [key, fc] of Object.entries(doc.forkCorpses ?? {})) { // OT3-1063 (finding 069)
     const keep = fc.chars.filter((id) => !gone(id));

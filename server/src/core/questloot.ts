@@ -56,6 +56,12 @@ export class QuestLoot<P> {
     this.note(charId, `${cellKey}|${refKey}|${itemId.toLowerCase()}`);
   }
 
+  /** Finding 1722: they laid it back where they had it from. */
+  forgetTaken(charId: string, cellKey: string, refKey: string, itemId: string): void {
+    const key = `${cellKey}|${refKey}|${itemId.toLowerCase()}`;
+    if (charId && this.has(charId, key)) this.d.update(charId, (doc) => { doc.questLoot = (doc.questLoot ?? []).filter((k) => k !== key); });
+  }
+
   private note(charId: string, key: string): void {
     if (!charId || this.has(charId, key)) return;
     this.d.update(charId, (doc) => {

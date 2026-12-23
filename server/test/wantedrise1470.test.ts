@@ -50,9 +50,9 @@ async function scene(t: T, tables: Record<string, unknown> = TABLES) {
 const fact = (w: GroupWorld, f: Friend) => w.server.playerStore.getCached(f.charId)?.facts?.[CELL]?.[KEY]?.t;
 const kills = (w: GroupWorld, f: Friend, rec = 'outlaw') => w.server.playerStore.getCached(f.charId)?.kills?.[rec] ?? 0;
 let op = 0;
-const take = async (f: Friend, itemId: string): Promise<boolean> => {
+const take = async (f: Friend, itemId: string, what: 'take' | 'put' = 'take'): Promise<boolean> => {
   const opId = ++op;
-  f.c.sendEvent('ContainerOpRequest', { ref: contentRef(50), cellKey: CELL, opId, op: 'take', itemId, n: 1 });
+  f.c.sendEvent('ContainerOpRequest', { ref: contentRef(50), cellKey: CELL, opId, op: what, itemId, n: 1 });
   return ((await f.c.waitEvent('ContainerOpResult', (v) => (v as { opId: number }).opId === opId)).value as { ok: boolean }).ok;
 };
 
@@ -192,4 +192,33 @@ test('finding 1470 and 1430: a killer who left before the script read the death 
   await settle(5000);
   assert.deepEqual([eventsOf(a.c, 'ActorDeath').length, s.revives(), fact(w, killer), fact(w, a)], [0, had, 'dead', undefined]);
   assert.equal(s.row()?.actorDeaths?.[KEY], undefined, 'alive in the shared world');
+});
+
+test('findings 1470, 1720, 1721: half looted, something of a bystander on it, and then somebody whose quest needs it: one body each, nothing twice, nothing lost', async (t) => {
+  const s = await scene(t), { w } = s;
+  const killer = await w.join('Killer'), idle = await w.join('Idle');
+  await s.kill([killer]);
+  const body = [{ id: 'iron dagger', n: 1 }, { id: 'gold_001', n: 1 }];
+  w.peer.sendEvent('ContainerOpen', { ref: contentRef(50), cellKey: CELL, contents: body });
+  await settle();
+  assert.equal(await take(killer, 'iron dagger'), true);
+  assert.equal(await take(idle, 'silver spear', 'put'), true);
+  await s.quest(await w.join('Holder'));
+  await until(() => s.revives() > 0, 'it stands up', 8000);
+  await until(() => fact(w, idle) === 'dead', 'lent');
+  await settle(500);
+  assert.deepEqual([await take(killer, 'iron dagger'), await take(killer, 'gold_001'), await take(killer, 'gold_001'), await take(killer, 'silver spear')], [false, true, false, false]);
+  const doc = () => s.row() as unknown as { leftOn?: Record<string, Record<string, { id: string; n: number }[]>>; forkCorpses?: Record<string, { chars: string[] }> };
+  assert.equal(doc().leftOn, undefined, 'it lies on the body they were lent, and nowhere else');
+  await w.walk(idle, FAR);
+  await until(() => fact(w, idle) === undefined, 'the loan ends', 8000);
+  await until(() => doc().leftOn !== undefined, 'he carries it');
+  assert.deepEqual(doc().leftOn, { [KEY]: { [idle.charId]: [{ id: 'silver spear', n: 1 }] } });
+  assert.deepEqual(doc().forkCorpses?.[KEY]?.chars, [killer.charId]);
+  // Their own kill later: theirs again, once.
+  await w.walk(idle, CELL);
+  await s.kill([idle]);
+  w.peer.sendEvent('ContainerOpen', { ref: contentRef(50), cellKey: CELL, contents: body });
+  await settle();
+  assert.deepEqual([await take(idle, 'silver spear'), await take(idle, 'silver spear'), await take(idle, 'iron dagger')], [true, false, true]);
 });
