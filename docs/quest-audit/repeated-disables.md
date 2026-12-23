@@ -58,3 +58,15 @@ colonyuryn (walks his round again at CO_6a 40, ten more ebony in his own pack), 
 
 The other direction, a script that waits until it finds its object hidden, is in
 [finding 1414](../sp-with-friends/1414-two-doors-in-one-place.md).
+
+## Scripts on things a character carries
+
+Checked on 2026-12-23, no defect. 136 scripts sit on something that can be carried; 24 repeat something when they start from nothing.
+
+- Their memory is kept since finding 594: the page files it every 5 s, and a login gives it back while the scripts are still held.
+  That a login gives it back in time was read in `restoregate.lua`, `global.lua` and `quests.lua`, not played in a browser.
+- All 136 were played in the model with random lives. With the memory given back nothing is different. Without it three are:
+  `alen_note` and `oddrumorscript` (above) and `fallingscript` (the helper under the falling man is hidden).
+- Still open, and small: a page lost within 5 s of picking the thing up has filed nothing yet. For Bolrin's client list (`clientscript`)
+  that means Audenian Valius's disposition falls by 30 a second time. Two copies of one scripted thing are not filed either;
+  none of the 24 has two copies of one id in the world, but for the torches of the Mournhold sewers.
