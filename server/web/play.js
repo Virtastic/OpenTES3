@@ -179,7 +179,8 @@
   if (invited) carry(invited.trim());
   // Finding 1256: refused for WHO they are, so the next try asks the provider to ask which account. One that is
   // signed in there with a single account was sent straight back with it, and never saw a choice.
-  if (/[#&]mperror=(invite_required|other_provider|email_unverified|registration_disabled|banned|link_conflict)(&|$)/.test(location.hash)) {
+  // The same for somebody who came "Back to sign-in" from the characters, to change accounts (finding 1712).
+  if (/[#&](mperror=(invite_required|other_provider|email_unverified|registration_disabled|banned|link_conflict)|pick=1)(&|$)/.test(location.hash)) {
     for (const a of box.querySelectorAll('a.prov')) { const u = new URL(a.href); u.searchParams.set('pick', '1'); a.href = u.href; }
   }
 

@@ -94,3 +94,12 @@ test('1711: a sign-in that ran out goes to the sign-in page from every button, n
   p.$('ob-username').value = 'Tester1'; p.$('ob-continue').click(); await p.settle();
   assert.deepEqual(p.went, END, 'the username');
 });
+
+test('1712: "Back to sign-in" goes to the sign-in, on both ways in and from the username', opts, async () => {
+  for (const way of [SIGNED_IN, AGAIN]) {
+    const p = page(way); await p.settle(); p.$('cs-back').click(); await p.settle();
+    assert.deepEqual(p.went, ['/play#pick=1'], way);
+    const q = page(way, { 'GET /auth/profile': NAMELESS }); await q.settle(); q.$('ob-back').click(); await q.settle();
+    assert.deepEqual(q.went, ['/play#pick=1'], `${way}, username`);
+  }
+});

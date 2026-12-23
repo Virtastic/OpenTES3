@@ -138,3 +138,11 @@ test('1256: the try after a refusal lets the player choose another account at th
   const d = await refused('invite_required'); d.type('ABCD-EFGH-JKMN');
   assert.deepEqual([d.sent(), pick(d)], [['ABCD-EFGH-JKMN', 'ABCD-EFGH-JKMN'], ['1', '1']], 'the code and the choice travel together');
 });
+
+test('1712: back from the characters to change accounts: the provider is told to ask which one', async () => {
+  const d = await door({ hash: '#pick=1' });
+  assert.deepEqual(d.links().map((h) => new URL(h).searchParams.get('pick')), ['1', '1']);
+  assert.doesNotMatch(d.note(), /did not finish|ended/);
+  const plain = await door();
+  assert.deepEqual(plain.links().map((h) => new URL(h).searchParams.get('pick')), [null, null], 'everybody else keeps the single click');
+});

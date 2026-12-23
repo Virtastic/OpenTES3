@@ -389,6 +389,7 @@
       </label>
       <p class="note" id="ob-note" role="status" aria-live="polite"></p>
       <button id="ob-continue" class="btn btn-primary mp-primary" type="button">Continue <span class="arw">▸</span></button>
+      <button id="ob-back" class="btn btn-ghost cs-quiet" type="button">‹ Back to sign-in</button>
     </div>
   </div>
 </div>
@@ -440,6 +441,9 @@
  const $ = (id) => document.getElementById(id);
  // Every "back out" goes to the server's front door.
  function leaveDoor(){ location.href = '/'; }
+ // Finding 1712: "Back to sign-in" goes to the sign-in, and there the provider asks which account (#pick):
+ // "/" knew the session and led straight back to the same characters, so nobody could change accounts.
+ function backToSignIn(){ location.href = '/play#pick=1'; }
 
  /*BACKTODOOR*/
  // Finding 1082: Back out of the game. The browser brings this page back exactly as it was left: on
@@ -552,6 +556,7 @@
        if (r && r.ok){ bd.classList.remove('show'); resolve(true); return; }
        note.textContent = (r && r.error) || 'Could not save. Try again.'; note.className = 'note err';
      };
+     $('ob-back').onclick = () => { bd.classList.remove('show'); resolve(false); };
      // Enter submits.
      ['ob-username','ob-email'].forEach((id) => { $(id).onkeydown = (e) => { if (e.key === 'Enter'){ e.preventDefault(); btn.click(); } }; });
    });
@@ -887,9 +892,9 @@
    history.replaceState(null, '', location.pathname);
    const sess = mpSession();
    if (!sess || !sess.lockerToken) return leaveDoor(); // no session: sign in again
-   if (!await ensureProfile(sess.gwHttp, sess.lockerToken)) return leaveDoor();
+   if (!await ensureProfile(sess.gwHttp, sess.lockerToken)) return backToSignIn();
    const ch = await runCharacterSelect(sess.gwHttp, sess.lockerToken).catch(() => null);
-   if (!ch) return leaveDoor(); // backed out
+   if (!ch) return backToSignIn();
    await bootGame(sess, '', ch); // no spare ticket: bootGame mints the boot ticket itself
  })();
 
@@ -923,13 +928,13 @@
    // this tab only, gone when the tab closes.
    // Deliberately NOT storing gwHttp/gwUrl — see mpSession(). They are derived on read.
    try { sessionStorage.setItem('opentes3-mp-session', JSON.stringify({ account, lockerToken })); } catch(e){}
-   if (!await ensureProfile(gwHttp, lockerToken)) return leaveDoor(); // closed without finishing
+   if (!await ensureProfile(gwHttp, lockerToken)) return backToSignIn(); // closed without finishing
    // Character select: pick or create a character (given an alias) on a launcher-styled tile
    // screen BEFORE opening any world. Returns the chosen slot id, or null if they backed out.
    let chosenChar = null;
    try { chosenChar = await runCharacterSelect(gwHttp, lockerToken); }
    catch(e){ chosenChar = null; }
-   if (!chosenChar) return leaveDoor(); // backed out
+   if (!chosenChar) return backToSignIn();
    // Everyone boots into the one world; a new character runs chargen there (mpnew=1).
    let username = '';
    try { username = (JSON.parse(sessionStorage.getItem('opentes3-mp-session') || '{}')).username || ''; } catch(e){}
