@@ -58,6 +58,9 @@ namespace MWMechanics
         bool mUseCustomDestination;
         osg::Vec3f mCustomDestination;
 
+        const char* mSaidWay; // finding 1750: a string literal
+        int mWaysSaid;
+
         AiCombatStorage();
 
         void startCombatMove(bool isDistantCombat, float distToTarget, float rangeAttack, const MWWorld::Ptr& actor,
@@ -72,6 +75,8 @@ namespace MWMechanics
         void startFleeing();
         void stopFleeing();
         bool isFleeing() const;
+
+        void sayWay(const MWWorld::Ptr& actor, const char* way);
     };
 
     /// \brief Causes the actor to fight another actor

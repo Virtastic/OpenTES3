@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include <components/debug/debuglog.hpp>
 #include <components/detournavigator/navigatorutils.hpp>
 #include <components/esm3/aisequence.hpp>
 #include <components/misc/coordinateconverter.hpp>
@@ -366,6 +367,7 @@ namespace MWMechanics
                     currentAction = std::make_unique<ActionFlee>();
                     actionCooldown = currentAction->getActionCooldown();
                     storage.startFleeing();
+                    storage.sayWay(actor, "flees");
                     MWBase::Environment::get().getDialogueManager()->say(actor, ESM::RefId::stringRefId("flee"));
                 }
             }
@@ -374,6 +376,9 @@ namespace MWMechanics
                 storage.mUseCustomDestination = false;
             }
         }
+
+        if (!storage.isFleeing() && mPathFinder.isPathConstructed())
+            storage.sayWay(actor, mPathFinder.getLastPathSource());
 
         return false;
     }
@@ -558,6 +563,8 @@ namespace MWMechanics
         , mFleeBlindRunTimer(0.0f)
         , mUseCustomDestination(false)
         , mCustomDestination()
+        , mSaidWay("")
+        , mWaysSaid(0)
     {
     }
 
@@ -765,6 +772,20 @@ namespace MWMechanics
         mMovement.mPosition[2] = 0;
         mReadyToAttack = false;
         mAttack = false;
+    }
+
+    // Finding 1750 (s2203): what an enemy's way to its target was planned by, on the sim peer: "navmesh", "pathgrid",
+    // "straight" (neither is there), or "flees" (no way at all). Said when it changes, at most 6 times a fight; on a real
+    // server the line is kept at debug (server/src/core/triage.ts).
+    void AiCombatStorage::sayWay(const MWWorld::Ptr& actor, const char* way)
+    {
+        if (mWaysSaid >= 6 || std::strcmp(mSaidWay, way) == 0 || !MWMP::isSimPeer())
+            return;
+        mSaidWay = way;
+        ++mWaysSaid;
+        const osg::Vec3f at = actor.getRefData().getPosition().asVec3();
+        Log(Debug::Info) << "[mp] combat way: " << actor.getCellRef().getRefId().toDebugString() << " " << way << " at "
+                         << static_cast<int>(at.x()) << "," << static_cast<int>(at.y());
     }
 
     void AiCombatStorage::startFleeing()
