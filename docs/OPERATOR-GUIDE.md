@@ -42,7 +42,7 @@ Typed lines go on the page **Players**, card **Anything else**, then **Run**; th
 | What | Do |
 |---|---|
 | **Slow for one person** | their computer or line; reloading the page often helps |
-| **Slow for everybody** *(owner)* | Over the list of players stands, for example, "40 of 256". Note both. Type `live maxPlayers 40`: nobody is sent away, newcomers wait. Well again: the same with 256. Do not restart |
+| **Slow for everybody** *(owner)* | Over the list of players stands, for example, "40 of 100". Note both. Type `live maxPlayers 40`: nobody is sent away, newcomers wait. Well again: the same with 100. Do not restart |
 | **Full** | nothing: people wait in line and come in by themselves |
 | **"The world is recovering"** | it mends itself; longer than five minutes: call |
 | **Somebody is stuck** | `unstick "Their Name" stuck` sends them out; they come back at a safe place |
