@@ -150,6 +150,21 @@ const USERNAME_BLOCKLIST = new Set([
 function readsAsStaff(word: string): boolean {
   return USERNAME_BLOCKLIST.has(word) || (word.endsWith('s') && USERNAME_BLOCKLIST.has(word.slice(0, -1)));
 }
+/** Finding 1791: what a name looks like over a head: a capital I and a 1 are an l there, a 0 is an o. A small i is not. */
+export function nameLook(name: string): string {
+  return name.trim().normalize('NFC').replace(/[I1]/g, 'l').replace(/0/g, 'o').toLowerCase();
+}
+const LOOKED_LIKE: Record<string, string> = { 0: 'o', 1: 'i', 3: 'e', 4: 'a', 5: 's', 7: 't' };
+// The words that stand for a person with a say: refused as a part of a handle too ("AdminBob", "TheGM"), where
+// "SystemShock" and "OpenMWFan" are only names.
+const STAFF_PEOPLE = /^(?:admin|administrator|moderator|mod|staff|gm|gamemaster|support|operator|opentes3?|virtastic)s?$/;
+function handleReadsAsStaff(handle: string): boolean {
+  const whole = (h: string) => readsAsStaff(h) || readsAsStaff(h.replace(/\d+$/, ''));
+  const plain = handle.toLowerCase();
+  const read = (h: string) => h.replace(/[013457]/g, (d) => LOOKED_LIKE[d]!);
+  if (whole(plain) || readsAsStaff(read(plain)) || readsAsStaff(read(plain.replace(/\d+$/, '')))) return true;
+  return handle.split(/(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/).some((w) => STAFF_PEOPLE.test(w.toLowerCase()));
+}
 // Character names (OT3-32): what other players read over a head on the one public world. Words
 // of letters joined by single spaces, apostrophes or hyphens ("M'aiq", "Jo-Ann Telvanni"),
 // ASCII only so nobody can wear a look-alike of someone else's name.
@@ -209,10 +224,11 @@ export function characterNameKey(name: string): string {
 export function nameHeldInCreation(name: string, exceptAccountKey: string,
   inCreation: Iterable<{ accountKey: string; name: string | undefined }>): boolean {
   const want = characterNameKey(name);
+  const look = nameLook(name);
   const me = exceptAccountKey.toLowerCase();
   for (const c of inCreation) {
     if (c.accountKey.toLowerCase() === me || typeof c.name !== 'string') continue;
-    if (characterNameKey(c.name) === want) return true;
+    if (characterNameKey(c.name) === want || nameLook(c.name) === look) return true;
   }
   return false;
 }
@@ -229,7 +245,7 @@ export function characterNameProblemMsg(name: string): Msg | null {
   }
   if (!CHARACTER_NAME_RE.test(n)) return msg('srv.name.letters');
   const lower = n.toLowerCase();
-  if (PLACEHOLDER_NAMES.has(lower) || RESERVED_CHARACTER_NAMES.has(lower) || RESERVED_NAME_PREFIXES.some((x) => lower.startsWith(x))
+  if (PLACEHOLDER_NAMES.has(lower) || RESERVED_CHARACTER_NAMES.has(lower) || RESERVED_CHARACTER_NAMES.has(nameLook(n)) || RESERVED_NAME_PREFIXES.some((x) => lower.startsWith(x))
     || npcReservedNames.has(characterNameKey(n))) return msg('srv.name.npc');
   const words = lower.split(/[ '-]/);
   if (words.some((w, i) => readsAsStaff(w) || (i > 0 && readsAsStaff(words[i - 1]! + w)))) return msg('srv.name.staff');
@@ -249,8 +265,7 @@ export const USERNAME_CASE_COOLDOWN_MS = 60_000;
 
 export function validUsername(username: string): 'ok' | 'badformat' | 'reserved-word' {
   if (!USERNAME_RE.test(username)) return 'badformat';
-  const lower = username.toLowerCase();
-  if (readsAsStaff(lower) || readsAsStaff(lower.replace(/\d+$/, ''))) return 'reserved-word';
+  if (handleReadsAsStaff(username)) return 'reserved-word';
   return 'ok';
 }
 
@@ -706,11 +721,12 @@ export class AccountStore {
    *  ponytail: a JSON scan of every account; add a names table if chargen gets hot. */
   characterNameTaken(name: string, exceptAccountKey: string): boolean {
     const want = characterNameKey(name);
+    const look = nameLook(name); // finding 1791
     return (this.db.prepare(
       `SELECT json_extract(c.value, '$.name') AS name FROM accounts, json_each(accounts.doc, '$.characters') c
         WHERE accounts.key <> ?`,
     ).all(exceptAccountKey.toLowerCase()) as { name: unknown }[])
-      .some((r) => typeof r.name === 'string' && characterNameKey(r.name) === want);
+      .some((r) => typeof r.name === 'string' && (characterNameKey(r.name) === want || nameLook(r.name) === look));
   }
 
   /** The refusal for a character name, rules then uniqueness; null when it may be used. */
@@ -776,6 +792,14 @@ export class AccountStore {
     });
   }
 
+  /** Finding 1791: somebody else has a handle that looks the same ("KaIdor" beside "Kaldor"). The index row holds small
+   *  letters only, so the handles are read as they are shown. Asked when a handle is chosen, never of one there already. */
+  private handleLooksTaken(username: string, exceptAccountKey: string): boolean {
+    const look = nameLook(username);
+    return (this.db.prepare("SELECT json_extract(doc, '$.username') AS name FROM accounts WHERE key <> ?")
+      .all(exceptAccountKey) as { name: unknown }[]).some((r) => typeof r.name === 'string' && nameLook(r.name) === look);
+  }
+
   // Onboarding. Sets/changes the unique public handle. The index write is awaited (a
   // uniqueness race must lose loudly, not eventually); the account itself rides the dirty
   // queue like every other mutation.
@@ -819,6 +843,7 @@ export class AccountStore {
       if (reserved || existing.reservedUntil === undefined) return 'taken';
       // Reservation expired: the handle is free again.
     }
+    if (this.handleLooksTaken(username, accountKey)) return 'taken';
     // The claim and the old handle's reservation are ONE transaction: a crash between them
     // would either free a handle nobody can reclaim or leave two rows pointing at this
     // account with no reservation window.
@@ -864,6 +889,7 @@ export class AccountStore {
       const row = this.db.prepare('SELECT accountKey, reservedUntil FROM usernames WHERE username = ?')
         .get(usernameLower) as { accountKey: string; reservedUntil: string | null } | undefined;
       if (row && row.accountKey !== accountKey && (row.reservedUntil === null || Date.parse(row.reservedUntil) > Date.now())) return { ok: false, why: 'taken' };
+      if (this.handleLooksTaken(username, accountKey)) return { ok: false, why: 'taken' };
       const holdUntil = new Date(Math.max(lockUntil, Date.now() + USERNAME_RESERVE_MS)).toISOString();
       tx(this.db, () => {
         const put = this.db.prepare('INSERT OR REPLACE INTO usernames (username, accountKey, reservedUntil) VALUES (?, ?, ?)');
