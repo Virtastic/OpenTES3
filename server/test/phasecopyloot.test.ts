@@ -108,19 +108,24 @@ test('finding 780 wired: two friends who killed her together each loot a body of
   }
 });
 
-test('finding 780 wired: a holder that never answers, or answers late, opens nothing of the next character\'s', async (t) => {
+for (const late of [false, true]) test(`findings 780, 2364 wired: a holder that ${late ? 'answers late: the body is its killer\'s all the same, once' : 'never answers opens nothing of the next character\'s'}`, async (t) => {
   const was = WorldState.FORK_CORPSE_WAIT_MS;
   WorldState.FORK_CORPSE_WAIT_MS = 300;
   t.after(() => { WorldState.FORK_CORPSE_WAIT_MS = was; });
   const w = await world(t);
-  const a = await w.join('Avis');
+  const a = await w.join('Avis'), b = await w.join('Brannoc');
   await w.kill(a, 1);
-  await settle(400);
-  await w.answer(BODY);
-  assert.equal(await w.open(a), undefined);
+  await w.server.world['cells'].get(CELL);
+  await a.c.waitUntil(() => !w.server.world.forkCorpseAsked(CELL, X), 'the ask ran out');
+  if (late) await w.answer(BODY);
   const doc = await w.server.world['cells'].get(CELL);
   assert.equal(doc.containers[X], undefined, 'a late answer never becomes the shared row');
-  assert.equal(doc.forkCorpses?.[X], undefined);
+  assert.deepEqual((await w.open(a))?.map((i) => i.id).sort(), late ? [BAND, SWORD] : undefined);
+  assert.equal((await w.take(b, BAND))['ok'], false, 'nobody else\'s');
+  if (!late) return;
+  assert.equal((await w.take(a, BAND))['ok'], true);
+  await w.answer(BODY); // said twice
+  assert.deepEqual((await w.open(a))?.map((i) => i.id), [SWORD]);
 });
 
 test('finding 780 wired: a body a script enables lies there at every return, and still holds its loot the next day', async (t) => {

@@ -6,6 +6,7 @@
 // died to the next enemy never got their share. The loot was kept (finding 069); nothing showed it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { WorldState } from '../src/core/worldstate';
 import { TestClient } from './helpers';
 import { groupWorld, settle, until, eventsOf, contentRef, GROUP_CELL, type Body, type Friend, type GroupWorld } from './partygroup';
 
@@ -130,6 +131,28 @@ test('finding 1140: a quest script that clears the body away clears it for good'
   const s = await comesBack(w, a);
   assert.equal(has(s, 'deaths'), false, 'it does not come back');
   assert.equal(has(s, 'disabled'), true);
+});
+
+for (const when of ['in the first seconds', 'after the wait']) test(`finding 2364: a quest script clears the body away ${when}, and the simulator answers late: it stays away`, async (t) => {
+  const was = WorldState.FORK_CORPSE_WAIT_MS;
+  WorldState.FORK_CORPSE_WAIT_MS = 1500;
+  t.after(() => { WorldState.FORK_CORPSE_WAIT_MS = was; });
+  const w = await groupWorld(t, {}, { [GROUP_CELL]: { 'c:50:0': { id: 'townsman', ops: ['disable'] } } });
+  const a = await w.join('Avis');
+  w.blow(a, 50);
+  await until(() => w.server.forks.all().length === 1, 'the private fight stands');
+  const phase = w.server.forks.all()[0]!.phase;
+  w.peer.sendEvent('ActorDeath', { cellKey: GROUP_CELL, epoch: w.epoch, ref: contentRef(50), vphase: phase, deathNo: 1, killerPlayerId: a.id, killedRecordId: 'townsman', ...FELL });
+  await w.peer.waitEvent('ContainerSeedAsk');
+  const clear = async (): Promise<void> => { a.c.sendEvent('ObjectEnabled', { ref: contentRef(50), cellKey: GROUP_CELL, enabled: false, script: 'townsmanscript' }); await settle(200); };
+  if (when !== 'after the wait') { assert.equal(w.server.world.forkCorpseAsked(GROUP_CELL, X), true, 'still waiting'); await clear(); }
+  await until(() => !w.server.world.forkCorpseAsked(GROUP_CELL, X), 'the ask ran out');
+  if (when === 'after the wait') await clear();
+  w.peer.sendEvent('ContainerOpen', { ref: contentRef(50), cellKey: GROUP_CELL, vphase: phase, contents: GEAR });
+  await settle(300);
+  const s = await comesBack(w, a);
+  assert.deepEqual([has(s, 'deaths'), has(s, 'disabled')], [false, true], 'cleared away for good');
+  assert.equal(await open(a), undefined);
 });
 
 test('finding 1140: a body too old is gone at the next visit', async (t) => {

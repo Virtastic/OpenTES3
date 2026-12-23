@@ -1269,6 +1269,18 @@ test('OT3-1063 finding 069 wired: no answer for the body, or nothing left after 
   assert.equal(evs(b.c, 'ObjectEnabled').length, 0, 'the body stays while its answer is on its way');
   await b.c.waitUntil(() => evs(b.c, 'ObjectEnabled').some((e) => e['enabled'] === false), 'unanswered: the body is taken off B\'s screen');
   assert.equal(server.world.forkCorpseAsked(CELL, X), false);
+  // Finding 2364: he is dead for B for good. The answer comes after all: the body lies there when B comes back, and it is B's.
+  peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: 'iron dagger', n: 1 }] });
+  await settle(300);
+  b.c.sendCellChange('elsewhere', 0, 0, 0);
+  await settle(200);
+  b.c.inbox.events.length = 0;
+  b.c.sendCellChange(CELL, 4096, 4096, 0);
+  const st = (await b.c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === CELL)).value as { deaths?: string[]; disabled?: string[] };
+  assert.deepEqual([[...(st.deaths ?? [])].includes(X), [...(st.disabled ?? [])].includes(X)], [true, false], 'he lies there');
+  b.c.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, contents: [] });
+  await b.c.waitUntil(() => evs(b.c, 'ContainerState').length > 0, 'the body opens');
+  assert.deepEqual((evs(b.c, 'ContainerState').pop()!['items'] as { id: string }[]).map((i) => i.id), ['iron dagger']);
 });
 
 // OT3-1063 (finding 482): AN ITEM ITS OWN DEATH SCRIPT PUTS ON THE BODY. girasscript (OnDeath: AddItem

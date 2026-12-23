@@ -1879,6 +1879,7 @@ export class WorldState {
       const by = this.cells.getCached(at)?.farBodies?.[refKey]; // finding 1143: the ref's facts, and `cellKey`, are its home's
       for (const c of charIds) if (by?.[c]) { delete by[c]; this.cells.markDirty(at); }
     }
+    for (const [k, ask] of this.forkCorpseAsks) if (k.startsWith(`${cellKey}|${refKey}|`)) (ask.cleared ??= []).push(...charIds); // finding 2364
     const doc = this.cells.getCached(cellKey);
     const row = doc?.forkCorpses?.[refKey];
     if (!row || !charIds.some((c) => row.chars.includes(c))) return;
@@ -8548,7 +8549,12 @@ export class WorldState {
   static MAX_FORK_CORPSES = 32; // per cell (the oldest goes)
   static MAX_FORK_CORPSE_CHARS = 256; // (a full world: finding 1847) earlier killers whose body a new kill of the actor keeps (finding 782), beside those of `bodyWaits`
   private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; fell?: VariantPose; script?: Record<string, number>; walk?: Parameters<FollowerPacks['bury']>[0]; timer: ReturnType<typeof setTimeout>;
-    waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[] }>();
+    waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[]; late?: boolean; cleared?: string[] }>();
+  /** Finding 2364: how long an answer that missed FORK_CORPSE_WAIT_MS is still taken. He is dead for his killers for good, so
+   *  what he had on him was lost with it. The simulator reads the body when it comes to the ask, before the order after it that
+   *  takes the body away or stands him up again, so its answer is about that body however late it is.
+   *  Less than the four minutes after which somebody a quest needs stands again. */
+  static FORK_CORPSE_LATE_MS = 3 * 60_000;
 
   /** OT3-1063 (finding 482): AN ITEM THE ACTOR'S OWN DEATH SCRIPT PUTS ON THE BODY. girasscript (the 2000
    *  gold HR_BillCollect asks for), enohlaaluscript (the Sanguine items handed in), staceyscript
@@ -8607,7 +8613,7 @@ export class WorldState {
 
   /** True while the holder's answer for this fork corpse is awaited (questloot's hide waits for it). */
   forkCorpseAsked(cellKey: string, refKey: string): boolean {
-    for (const k of this.forkCorpseAsks.keys()) if (k.startsWith(`${cellKey}|${refKey}|`)) return true;
+    for (const [k, ask] of this.forkCorpseAsks) if (!ask.late && k.startsWith(`${cellKey}|${refKey}|`)) return true;
     return false;
   }
 
@@ -8658,7 +8664,14 @@ export class WorldState {
   private async forkCorpseUnanswered(k: string, cellKey: string, refKey: string): Promise<void> {
     const ask = this.forkCorpseAsks.get(k);
     if (!ask) return;
-    this.forkCorpseAsks.delete(k);
+    if (ask.late || ask.walk || ask.script) this.forkCorpseAsks.delete(k); // an escort's is its followers' (finding 743); a script's is asked for again (1490)
+    if (ask.late) return;
+    if (!ask.walk && !ask.script) { // finding 2364
+      ask.late = true;
+      ask.waiters = [];
+      ask.timer = guardedTimeout('fork_corpse', () => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_LATE_MS);
+      (ask.timer as { unref?: () => void }).unref?.();
+    }
     metrics.phaseRefused.inc({ event: 'ForkCorpseUnanswered' });
     log('warn', 'phase.fork_corpse_unanswered', { cellKey, refKey, members: ask.chars.length });
     if (!ask.script) await this.hideCorpseForNow(ask.chars, cellKey, refKey); // finding 1490: that one is there to be found
@@ -8667,9 +8680,13 @@ export class WorldState {
   /** The holder's read of a fork copy's body: it becomes the members' corpse row. */
   private forkCorpseAnswered(k: string, doc: CellDoc, cellKey: string, refKey: string, contents: ContainerItems,
     ask: { chars: string[]; recordId?: string; fell?: VariantPose; script?: Record<string, number>; timer: ReturnType<typeof setTimeout>; waiters: { player: Player; body: LTable }[];
-      gifts?: { charId: string; item: string; n: number }[] }): { hide: boolean } {
+      gifts?: { charId: string; item: string; n: number }[]; late?: boolean; cleared?: string[] }): { hide: boolean } {
     clearTimeout(ask.timer);
     this.forkCorpseAsks.delete(k);
+    if (ask.late) { // finding 2364: not for whom a script has cleared him away, and nobody's body is filled a second time
+      ask.chars = ask.chars.filter((c) => ask.cleared?.includes(c) !== true && doc.forkCorpses?.[refKey]?.chars.includes(c) !== true);
+      if (ask.chars.length === 0) return { hide: false };
+    }
     // questloot.ts paid the quest items of its own record at the death, so they are not in the row. Finding 790:
     // one that somebody HANDED the actor (Widowmaker to Botrir, a line's AddItem) is paid to nobody: it lies there.
     // OT3-1103 (DECISIONS-V2, 2026-12-02, delegated): the unique no-drop rule does NOT apply here.
@@ -8803,7 +8820,7 @@ export class WorldState {
   private parkOnForkCorpse(p: Player, body: LTable, cellKey: string, refKey: string): boolean {
     if (p.system === true || !p.charId) return false;
     for (const [k, ask] of this.forkCorpseAsks) {
-      if (!k.startsWith(`${cellKey}|${refKey}|`) || !ask.chars.includes(p.charId)) continue;
+      if (ask.late || !k.startsWith(`${cellKey}|${refKey}|`) || !ask.chars.includes(p.charId)) continue;
       if (!ask.waiters.some((w) => w.player === p)) ask.waiters.push({ player: p, body });
       return true;
     }
@@ -9849,7 +9866,7 @@ export class WorldState {
       const doc = await this.cells.get(cellKey), d = doc.actorDeaths?.[refKey], cont = doc.containers[refKey];
       if (typeof d !== 'object' || cont?.gold !== undefined) return;
       const own = doc.forkCorpses?.[refKey]?.chars.includes(charId) === true
-        || [...this.forkCorpseAsks].some(([k, ask]) => k.startsWith(`${cellKey}|${refKey}|`) && ask.chars.includes(charId));
+        || [...this.forkCorpseAsks].some(([k, ask]) => !ask.late && k.startsWith(`${cellKey}|${refKey}|`) && ask.chars.includes(charId));
       if (!own && Date.now() - (this.unsearched.get(`${charId}|${cellKey}|${refKey}`) ?? 0) <= WorldState.UNSEARCHED_MS) return;
       if (cont) this.emptyCopy(cont, charId, cellKey, refKey); else (d.had ??= []).push(charId);
       this.cells.markDirty(cellKey);
