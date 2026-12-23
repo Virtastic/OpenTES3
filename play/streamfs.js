@@ -314,6 +314,9 @@
       // the background so those reads are local. One chunk at a time, and only while the game
       // has not asked for anything for 1.5 s: it never competes with a read the game is waiting on.
       let fg = 0, lastFg = 0, warming = false;
+      // Finding 1539: urgent lists under way (prefetchFiles). A place or a body can be waited for while the game goes on
+      // drawing (fg is 0): the background starts nothing then either; it took half of a slow line.
+      let hurry = 0;
       const nap = (ms) => new Promise((r) => setTimeout(r, ms));
       // EVERY CACHE STEP HAS A DEADLINE. Every read awaits the chunk store before the network, and
       // a Cache API that stalls never answers: the read waited the main thread's full timeout and
@@ -575,7 +578,7 @@
           const c = await caches.open('mwdata-chunks-v1');
           outer: for (const f of files) {
             for (let s = 0; s < f.size; s += chunk) {
-              while (fg > 0 || Date.now() - lastFg < 1500) await nap(250);
+              while (fg > 0 || hurry || Date.now() - lastFg < 1500) await nap(250);
               const ckey = 'https://sfs.chunk/' + encodeURIComponent(f.pkey) + '/' + s;
               if (await opfsHas(f.pkey, s, chunk)) continue;
               if (await opfsFile(f.pkey)) {
@@ -833,7 +836,7 @@
         let next = 0, fetched = 0;
         // Lane k may fetch: in the background never beside a read the game waits on; urgent, beside it, as
         // far as the line has room for both (finding 668).
-        const may = (k) => k < (room(chunk) || 1) && (fg === 0 || (urgent && room(chunk) > 0));
+        const may = (k) => k < (room(chunk) || 1) && (urgent ? fg === 0 || room(chunk) > 0 : fg === 0 && !hurry);
         const one = async (j, k) => {
           while (!may(k)) await nap(25);
           const end = Math.min(j.s + chunk, j.f.size);
@@ -920,8 +923,11 @@
           }
         };
         const lanes = () => Promise.all(Array.from({ length: urgent ? LANES : 2 }, lane));
-        await Promise.all([lanes(), (async () => { for (const x of here) await scan(x); })()]);
-        while (next < jobs.length) await lanes(); // textures found after a lane had run out of work
+        if (urgent) hurry++;
+        try {
+          await Promise.all([lanes(), (async () => { for (const x of here) await scan(x); })()]);
+          while (next < jobs.length) await lanes(); // textures found after a lane had run out of work
+        } finally { if (urgent) hurry--; }
         postMessage({ prefetched: m.id, fetched, chunks: jobs.length, tex: [...tex], named, lost });
       }
       // size: what a folder file was mounted with (a Blob mount sends none: it cannot be re-opened).
