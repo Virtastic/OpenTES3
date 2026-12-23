@@ -452,11 +452,15 @@ function variants.applyCellState(cellKey, rows)
         v.fight = nil
         if r.fight == false or type(r.fight) == 'number' then v.fight = r.fight end
         local follow = tonumber(r.follow)
-        if v.state == 'ready' and follow ~= nil and follow ~= v.follow and deps and deps.follow then
-            pcall(deps.follow, v.obj, follow, type(r.escort) == 'table' and r.escort or nil)
+        -- Finding 1463: a new destination under the same leader is an order too (his script sends him on from
+        -- the first halt: Hroldar the Strange, CO_9a). Every cell state repeats the last one: that is none.
+        local escort = type(r.escort) == 'table' and r.escort or nil
+        local onward = escort ~= nil and (v.escort == nil or escort.x ~= v.escort.x or escort.y ~= v.escort.y or escort.z ~= v.escort.z)
+        if v.state == 'ready' and follow ~= nil and (follow ~= v.follow or onward) and deps and deps.follow then
+            pcall(deps.follow, v.obj, follow, escort)
         end
         v.follow = follow
-        v.escort = type(r.escort) == 'table' and r.escort or nil
+        v.escort = escort
         registerReaders(v) -- OT3-562: the fight may have changed hands
     end
 end

@@ -20741,6 +20741,18 @@ do
   v.cell = homeCell
   variants.tick(2); variants.tick(2.5)
   check('ready: it follows its player (escort destination kept)', #follows == 1 and follows[1].player == 5 and follows[1].escort.x == 1)
+  -- Finding 1463: his script sends him on to a second place (Hroldar the Strange, CO_9a): same leader, new destination.
+  do
+    local function say(x) variants.applyCellState('Vivec, Arena', { { ref = 'c:812:1', phase = 'E', follow = 5, escort = { x = x, y = 2, z = 3, duration = 0 } } }) end
+    say(1)
+    check('finding 1463: the same order said again (every cell state says it) is no new order', #follows == 1)
+    say(9)
+    check('finding 1463: a new destination under the same leader is ordered', #follows == 2 and follows[2].player == 5 and follows[2].escort.x == 9, tostring(#follows))
+    say(9)
+    check('...once', #follows == 2)
+    say(1) -- as it was, for the checks below
+    follows[3], follows[2] = nil, nil
+  end
   -- The avatar went through a door: the copy is in another cell now.
   v.cell = { isExterior = true, gridX = 2, gridY = -9 }
   v.rotation = { getYaw = function() return 0.5 end }
