@@ -54,7 +54,7 @@ export function boot(search: string, opt: { stored?: string | null; gpu?: unknow
       createElement: () => { const c = canvas('hidden'); created.push(c); return c; }, body: { appendChild: () => {} } },
     Event: class { type: string; constructor(t: string) { this.type = t; } },
     // The lines the server counts (finding 1397) apart: every boot and every step writes one.
-    append: (t: string, c?: string) => { if (/^\[renderer\] (boot|step) to=/.test(t)) counted.push(t); else logs.push([t, c]); },
+    append: (t: string, c?: string) => { if (/^\[renderer\] (boot|step|back) to=/.test(t)) counted.push(t); else logs.push([t, c]); },
     fatalOverlay: (t: string) => overlays.push(t),
     omwGpuOverlay: (t: string) => overlays.push(t),
     setTimeout: (f: () => void, ms?: number) => { if (ms !== 15000) f(); }, // 15000: the probe's patience (finding 1314)

@@ -2764,6 +2764,8 @@ function omwStateDump(s){
      e.preventDefault();
      try { if (window.__omwSync) window.__omwSync(); } catch(ex){}
      append('GPU context lost', 'err');
+     // Finding 1775: counted like a lost WebGPU device, unless this is the hidden context going with it.
+     if (!window.__omwGpuGone && window.__omwGpuStep) window.__omwGpuStep((window.__omwRenderer || {}).chosen || 'webgl2', 'context-lost');
      omwGpuOverlay('Graphics context lost',
        'The browser lost the graphics card for a moment. Your game is safe. Reloading…');
      // OT3-1063 finding 168: a reload the page starts itself must not meet its own "Leave site?"
@@ -3863,6 +3865,20 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        if (waiting >= 30) { waiting = -1; window.omwWebGpuFail('start-failed', 'the graphics card did not answer in 30 s'); }
      }, 1000);
    };
+   // Finding 1775: the way back, for the count: how long until the player was in the world again after a step down that
+   // reloads the page, and on what. A step without one is somebody who did not come back.
+   var stepped = false; // once per page: the hidden WebGL context may go before the device or after it
+   window.__omwGpuStep = function(to, why){ if (stepped) return; stepped = true; sess('set', 'opentes3.gpuStepAt', JSON.stringify({ at: Date.now(), why: why })); tellStep('step', to, why); };
+   var watchBack = function(to){
+     var r = null; try { r = JSON.parse(sess('get', 'opentes3.gpuStepAt') || 'null'); } catch (e) {}
+     if (!r || !(Date.now() - r.at >= 0 && Date.now() - r.at < OMW_GPU_RETRY_GAP_MS) || typeof setInterval !== 'function') return;
+     var t = setInterval(function(){
+       var cross = globalThis.__omwCross; // as in pendingStart
+       if (!(cross && cross.n > 0)) return;
+       clearInterval(t); sess('del', 'opentes3.gpuStepAt');
+       append('[renderer] back to=' + to + ' why=' + omwToken(r.why, 60) + ' fam=' + omwBrowserFamily(navigator.userAgent) + ' after=' + Math.round((Date.now() - r.at) / 1000));
+     }, 1000);
+   };
    // Finding 1675: no WebGL 2 in this browser, as against one that gave it to this tab before and holds it back for a moment.
    var OMW_GPU_AGAIN = /^(device-lost|rt-oom|gpu-oom|gpu-stuck)/;
    var glNone = function(){ return !!window.__omwNoGl && !sess('get', 'opentes3.glSeen'); };
@@ -4051,6 +4067,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          return new Promise(function(){}); // the engine is not loaded
        }
        tellStep('boot', dec.chosen, dec.reason);
+       watchBack(dec.chosen);
        window.__omwRt = dec.chosen === 'webgpu' ? rtBoot(dec) : null;
        return dec;
      };
@@ -4129,7 +4146,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var none = glNone(), to = !none ? 'webgl2' : OMW_GPU_AGAIN.test(why) ? 'webgpu' : 'panel';
      append('[renderer] webgpu failed: ' + why + (detail ? ' (' + String(detail).slice(0, 200) + ')' : '')
        + ' -- ' + (to === 'panel' ? 'no WebGL 2 here, a panel' : 'reloading on ' + to), 'err');
-     tellStep('step', to, why);
+     window.__omwGpuStep(to, why);
      omwGpuOverlay(title || (none ? 'Graphics stopped working' : 'Switching graphics to WebGL2'),
        'WebGPU stopped working in this browser (' + why + '). Your game is safe. '
        + (none ? 'Reloading…' : 'Reloading with WebGL2 for this tab…'));
@@ -4223,7 +4240,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      rt.mask = next.mask;
      rtKeep(rt.mask);
      append(head + 'rung R' + omwRtRung(rt.mask) + ' (' + rtWords(added) + ')' + (next.reload ? ' -- reloading on webgpu' : ''), 'err');
-     tellStep('step', next.reload ? 'webgpu' : 'lighter', 'rt-oom');
+     if (next.reload) window.__omwGpuStep('webgpu', 'rt-oom'); else tellStep('step', 'lighter', 'rt-oom');
      if (next.reload) {
        gpuReloadSame('Adjusting graphics', 'Your graphics card is short of memory. Your game is safe. Reloading with lighter graphics…');
        return -1;
@@ -4291,7 +4308,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (plan.lighter) rtKeep(mask);
      append('[renderer] webgpu lost the device (' + detail + ') -- reloading on webgpu'
        + (plan.lighter ? ', lighter (R' + omwRtRung(mask) + ')' : '') + (plan.snap ? ', canvas height in 128s' : ''), 'err');
-     tellStep('step', 'webgpu', 'device-lost');
+     window.__omwGpuStep('webgpu', 'device-lost');
      gpuReloadSame('Graphics context lost', 'The browser lost the graphics card for a moment. Your game is safe. Reloading…');
    };
    // Finding 1043: no room on the graphics card for an ordinary texture or buffer (type 3,
@@ -4309,7 +4326,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var mask = (rt ? rt.mask : 0) | OMW_RT_LIGHTER;
      rtKeep(mask);
      append('[renderer] webgpu out of memory (' + detail + ') -- reloading on webgpu, lighter (R' + omwRtRung(mask) + ')', 'err');
-     tellStep('step', 'webgpu', 'gpu-oom');
+     window.__omwGpuStep('webgpu', 'gpu-oom');
      gpuReloadSame('Adjusting graphics', 'Your graphics card is short of memory. Your game is safe. Reloading with lighter graphics…');
    }
    // Finding 1311: a pipeline that could not be built or a burst of refused frames is no failure of the card,
@@ -4328,7 +4345,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      var plain = why === 'gpu-errors';
      if (plain) sess('set', 'opentes3.gpuPlain', '1');
      append('[renderer] webgpu failed: ' + why + ' (' + detail.slice(0, 200) + ') -- reloading on webgpu' + (lighter ? ', lighter (R' + omwRtRung(mask) + ')' : '') + (plain ? ', every draw in full' : ''), 'err');
-     tellStep('step', 'webgpu', why);
+     window.__omwGpuStep('webgpu', why);
      gpuReloadSame('Restarting the graphics', 'The graphics stopped working for a moment. Your game is safe. Reloading…');
    }
    // The engine's uncaptured-error callback (omw_webgpu.cpp onUncapturedError); the engine has

@@ -70,6 +70,8 @@ test('mp-health.py: renderer opt-in section only when a boot opted in', existsSy
     line({ event: 'client.log', session: 's4', text: '[renderer] webgpu failed: gpu-stuck (frame 7 did not finish in 20 s) -- reloading on webgpu, lighter (R4)' }),
     line({ event: 'client.log', session: 's4', text: '[renderer] step to=webgpu why=gpu-stuck fam=chrome-desktop' }),
     line({ event: 'client.log', session: 's5', text: '[renderer] boot to=webgl2 why=no-adapter fam=firefox' }),
+    line({ event: 'client.log', session: 's6', text: '[renderer] step to=webgl2 why=device-lost fam=firefox' }),
+    line({ event: 'client.log', session: 's7', text: '[renderer] back to=webgpu why=gpu-stuck fam=chrome-desktop after=34' }),
     tel(' renderer=webgpu rAsk=policy adapter=intel/gen-12hp gpuLost=0 gpuErr=12'),
     tel(' renderer=webgpu rAsk=policy adapter=intel/gen-12hp gpuLost=0 gpuErr=0'),
   ].join('\n') + '\n');
@@ -78,6 +80,7 @@ test('mp-health.py: renderer opt-in section only when a boot opted in', existsSy
   assert.ok(!/given up while running[^.]*gpu-stuck/.test(out3), 'WebGPU started anew: not given up');
   srcMatch(out3, /\n\s+1\s+step webgpu\s+gpu-stuck \(chrome-desktop\)\n/);
   srcMatch(out3, /\n\s+1\s+boot webgl2\s+no-adapter \(firefox\)\n/);
+  srcMatch(out3, /graphics card lost or given up: 2 reloads, 1 back in the world, after 34 s \(median\), 34 s \(longest\)/); // finding 1775
   srcMatch(out3, /windows of a client whose graphics had errors \(WebGPU errors, or draws WebGL2 refused\): 1/);
   assert.ok(!/boots by choice:[^.]*webgpu failed/.test(out3), 'a failure is not a boot choice');
 });

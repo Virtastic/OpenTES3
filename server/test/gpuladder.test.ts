@@ -255,3 +255,27 @@ test('1397: every step down and every boot say where to and why, in one form the
   assert.ok(whys.length > 10);
   for (const w of whys) assert.equal(observeClientRenderer(`[renderer] step to=webgl2 why=${w} fam=-`), `step webgl2 ${w}`);
 });
+
+test('1775: the player in the world again after a lost card is one more line, with the seconds it took; nobody back, no line', opts, async () => {
+  const a = await page(); a.start(); a.g.__omwCross = { n: 4 }; a.pass(300);
+  assert.equal(a.counted.length, 1, 'a start that follows no loss says nothing');
+  a.g.omwWebGpuDeviceLost(1, LOST);
+  const b = await next(a); b.start(); b.pass(20);
+  assert.equal(b.counted.length, 1, 'still loading');
+  b.g.__omwCross = { n: 1 }; b.pass(60);
+  assert.deepEqual(b.counted.slice(1), ['[renderer] back to=webgpu why=device-lost fam=chrome-desktop after=26'], 'once');
+  assert.equal(observeClientRenderer(b.counted[1]!), 'back webgpu device-lost');
+  // The last step down, and a page left alone for an hour.
+  b.g.omwWebGpuDeviceLost(1, LOST); const c = await next(b); c.start(); c.g.omwWebGpuDeviceLost(1, LOST);
+  const d = await next(c); d.g.__omwCross = { n: 1 }; d.pass(3);
+  assert.match(d.counted[1]!, /back to=webgl2 why=device-lost fam=chrome-desktop after=\d+$/);
+  const e = await page(); e.start(); e.pass(200); e.g.omwWebGpuDeviceLost(1, LOST);
+  const f = await next(e, 60 * MIN); f.start(); f.g.__omwCross = { n: 1 }; f.pass(3);
+  assert.equal(f.counted.length, 1, 'that is another visit');
+  // A lost WebGL context is counted, once, and not when it only goes with the device.
+  assert.match(html, /if \(!window\.__omwGpuGone && window\.__omwGpuStep\) window\.__omwGpuStep\(.*'context-lost'\)/);
+  const g = await page({ ls: new Map([['opentes3.renderer', 'webgl2']]) });
+  g.g.__omwGpuStep('webgl2', 'context-lost'); g.g.__omwGpuStep('webgl2', 'context-lost');
+  assert.deepEqual(g.counted.slice(1), ['[renderer] step to=webgl2 why=context-lost fam=chrome-desktop']);
+  assert.equal(observeClientRenderer(g.counted[1]!), 'step webgl2 context-lost');
+});

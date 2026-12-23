@@ -885,7 +885,7 @@ export const metrics = {
   // Finding 1393: starts that stood still, told by the page (play/index.html BOOTWATCH).
   clientBootStuck: reg(new Counter('opentes3_client_boot_stuck_total', 'Starts in which nothing moved any more, by stage (workers, files, compile, download) and what the page did: again (started again by itself), button (gave up and said so), replaced (one engine worker made again, the start went on).', ['stage', 'act'])),
   // Finding 1397: which renderer each page started on, each step down from WebGPU, and why.
-  clientRenderer: reg(new Counter('opentes3_client_renderer_total', 'Page starts (what=boot) and steps down while running (what=step), by where to (webgpu, webgl2, lighter, panel) and why.', ['what', 'to', 'why'])),
+  clientRenderer: reg(new Counter('opentes3_client_renderer_total', 'Page starts (what=boot), steps down while running (what=step) and players in the world again after one (what=back), by where to (webgpu, webgl2, lighter, panel) and why.', ['what', 'to', 'why'])),
   // Finding 1212: why the browser says a page died (its own crash reports on /clientlog; Chrome and Edge).
   clientCrashReports: reg(new Counter('opentes3_client_crash_reports_total', 'The browser\'s own crash reports: oom, unresponsive (the player closed a page that did not answer) or crash, and whether the page was hidden.', ['reason', 'hidden'])),
   // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.

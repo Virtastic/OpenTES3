@@ -29,5 +29,5 @@
 - **Proof:** `server/test/firefoxfrozen1773.test.ts` and the Firefox walks of `gpulostwalk1675.test.ts` (failed first). In the same Firefox with the mended page: 2.1 s after the loss it
   draws again at 60 frames, on WebGPU, after an early F5 and on WebGL2 as the last step.
 - **Not proven:** a loss made by the driver itself (it cannot be made in Firefox here without hanging the card), Firefox on Windows and macOS, and the whole game. The header rule of
-  the Caddyfile was read, not run: after the deploy `/gpu-back.html` must answer without `Cross-Origin-Opener-Policy` and `/index.html` with it.
+  the Caddyfile was read, not run: after the deploy `/gpu-back.html` must answer without `Cross-Origin-Opener-Policy` and `/index.html` with it. `deploy/mp-health.py --probe` says so when it does not.
 - **Left:** the 1.5 to 2.5 s until the page goes, and where it waits for the player (a fifth loss in ten minutes), Firefox still shows the frozen picture instead of the panel; F5 goes on.
