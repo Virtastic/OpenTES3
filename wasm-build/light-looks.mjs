@@ -115,6 +115,9 @@ export const BOOTS = {
   // OT3-1142 on the low tier, where it is off: two boots of their own, everything else as low has it.
   lownight: { query: '&tier=low&moonlight=0', cfg: { 'Shaders/web moon light': null } },
   lowmoon: { query: '&tier=low&moonlight=1', cfg: { 'Shaders/web moon light': 'true' } },
+  // What players on low, and on an integrated card of any tier, see: no filmic curve and no eye adaptation, which on high lift a dark room.
+  lowshape: { query: '&tier=low&moonlight=0&roomshape=1', cfg: { 'Shaders/web moon light': null, 'Shaders/web room shape': 'true' } },
+  lowlava: { query: '&tier=low&moonlight=0&lavalight=1', cfg: { 'Shaders/web moon light': null, 'Shaders/web lava light': 'true' } },
   lowskin: { query: '&tier=low&lampamb=1&lampshadow=1&skin=0&indoorshadow=1', cfg: { 'Shaders/actor skin': null } },
 };
 
@@ -135,6 +138,10 @@ export const LOOKS = [
     what: 'tombs and ruins keep their shape (?roomshape=1)', look: 'Is a side turned from the light too dark to play in? That decides first. Then: corners, ledges and steps stand out, and the picture as a whole is as bright as before.' },
   { name: 'lavalight', ticket: 'OT3-2792', on: false, a: 'after', b: 'lava', views: ['lava-column', 'lava-wall'],
     what: 'lava lights the rock around it (?lavalight=1)', look: 'The walls beside the pool are red, as in the original. Is the crust of the lava itself too bright?' },
+  { name: 'lowroomshape', ticket: 'OT3-2791', on: false, a: 'lownight', b: 'lowshape', views: ['tomb-hall', 'tomb-stair'],
+    what: 'low tier: tombs and ruins keep their shape (?tier=low&roomshape=1)', look: 'Is the side turned from the light still light enough to play in? Low has nothing that lifts a dark room, so this picture decides for low and for integrated cards.' },
+  { name: 'lowlavalight', ticket: 'OT3-2792', on: false, a: 'lownight', b: 'lowlava', views: ['lava-wall', 'lava-column'],
+    what: 'low tier: lava lights the rock around it (?tier=low&lavalight=1)', look: 'Is the crust of the lava too bright? Low has no filmic curve that would hold it back.' },
   { name: 'peoplecap', ticket: 'OT3-2871', on: false, a: 'after', b: 'people', views: ['mages-torch', 'arrille'],
     what: 'indoors a held torch does not burn out its holder (?peoplecap=1)', look: 'The hand keeps the colour of skin and the torch its iron, and it still looks lit by fire. The control is Arrille, who holds none: he must look the same.' },
   { name: 'lampshadow', ticket: 'OT3-1178', on: false, a: 'after', b: 'room', views: ['arrille', 'mages', 'waistworks'], shadow: 'turned',

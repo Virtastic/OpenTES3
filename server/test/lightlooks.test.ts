@@ -23,7 +23,7 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
   const m = await lib();
   assert.deepEqual(m.LOOKS.slice(0, 4).map((l: Any) => l.name), ['moonlight', 'indoorshadow', 'suncap', 'daycolour']);
   const params = (b: string) => new URLSearchParams(m.BOOTS[b].query.slice(1));
-  const own: Record<string, string> = { 'lightquad-a': 'lightquad', 'lightquad-b': 'lightquad', lowmoonlight: 'moonlight' };
+  const own: Record<string, string> = { 'lightquad-a': 'lightquad', 'lightquad-b': 'lightquad', lowmoonlight: 'moonlight', lowroomshape: 'roomshape', lowlavalight: 'lavalight' };
   for (const l of m.LOOKS) {
     const a = params(l.a), b = params(l.b), name = own[l.name] ?? l.name;
     assert.equal(a.get('tier'), b.get('tier'), l.name);
@@ -40,17 +40,18 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
   }
 });
 
-test('the plan: seventeen boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
+test('the plan: nineteen boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
   const m = await lib();
   const p = m.lightPlan();
-  assert.equal(p.boots.length, 17);
+  assert.equal(p.boots.length, 19);
   assert.deepEqual(m.lightPlan(['peoplecap']).boots.map((b: Any) => [b.name, b.views]), [['after', ['arrille', 'mages-torch']], ['people', ['arrille', 'mages-torch']]]);
   assert.deepEqual(m.lightPlan(['lowmoonlight']).boots.map((b: Any) => [b.name, b.views.length]), [['lownight', 4], ['lowmoon', 4]]);
+  assert.deepEqual(m.lightPlan(['lowroomshape', 'lowlavalight']).boots.map((b: Any) => [b.name, b.views.length]), [['lownight', 4], ['lowshape', 2], ['lowlava', 2]]);
   assert.deepEqual(m.lightPlan(['grain']).boots.map((b: Any) => [b.name, b.views]), [['grainoff', ['arrille', 'arrille-wall']], ['grainon', ['arrille', 'arrille-wall']]]);
   assert.deepEqual(p.boots[0].views, ['seyda-morning', 'balmora-afternoon', 'balmora-moonless', 'balmora-moon', 'docks-moon', 'canton-moon', 'arrille', 'mages', 'waistworks']);
   assert.deepEqual(m.lightPlan(['indoorshadow']).boots.map((b: Any) => b.name), ['low', 'lowflat']);
   assert.throws(() => m.lightPlan(['moon']), /unknown look moon/);
-  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 390, `${m.lightMinutes(p)} min`);
+  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 430, `${m.lightMinutes(p)} min`);
 });
 
 test('a torch lit for a picture is put away before the next view, or the boot ends there (OT3-2871)', opts, () => {
