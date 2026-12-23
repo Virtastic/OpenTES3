@@ -2415,7 +2415,7 @@ export function menuLocals(text) {
   const locals = new Set();
   for (const l of lines) { const m = /^\s*(short|long|float)\s+(\w+)/i.exec(l); if (m) locals.add(m[2].toLowerCase()); }
   const out = visitLocals(lines, locals);
-  for (const [n, vs] of Object.entries(poseLocals(lines, locals))) for (const v of vs) if (!(out[n] ?? []).includes(v)) (out[n] ??= []).push(v);
+  for (const [n, vs] of Object.entries({ ...waterLocals(lines, locals), ...poseLocals(lines, locals) })) for (const v of vs) if (!(out[n] ?? []).includes(v)) (out[n] ??= []).push(v);
   if (!/getbuttonpressed/i.test(text)) return out;
   const waits = (name, v) => {
     const head = new RegExp(`^\\s*(?:else)?if\\s*\\(?\\s*${name}\\s*==\\s*${v}\\s*\\)?\\s*$`, 'i');
@@ -2507,10 +2507,24 @@ function withoutHidingWhatItMoved(lines) {
   }
   return hides ? [...lines.slice(0, from), ...lines.slice(to + 1)] : lines;
 }
+/** Finding 1452: a lever that moves its room's water. The water starts at the content's level after a login (DECISIONS-V2
+ *  OT3-943), so the lever has to start over too: torch_lever's state 1 was kept and the lever of Temple Sewers West was
+ *  "stuck" over a dry floor. What it does beside the water (its own angle and group, SetHealth on those who stand there)
+ *  is done again by the next pull; a script with any other lasting effect is left alone. */
+const WATER_MOVES = /^\s*(?:setwaterlevel|modwaterlevel)\b/i;
+const WATER_AGAIN = /\b(?:setwaterlevel|modwaterlevel|setangle|playgroup|sethealth)\b/ig;
+function waterLocals(lines, locals) {
+  if (!lines.some((l) => WATER_MOVES.test(l))) return {};
+  const body = lines.filter((l) => !/^\s*(short|long|float|begin|end)\b/i.test(l));
+  return body.some((l) => POSE_LASTING.test(l.replace(WATER_AGAIN, ''))) ? {} : writtenLocals(body, locals);
+}
 function poseLocals(lines, locals) {
   if (!lines.some((l) => POSE_MOVES.test(l))) return {};
   const body = withoutHidingWhatItMoved(lines.filter((l) => !/^\s*(short|long|float|begin|end)\b/i.test(l)));
-  if (body.some((l) => POSE_LASTING.test(l))) return {};
+  return body.some((l) => POSE_LASTING.test(l)) ? {} : writtenLocals(body, locals);
+}
+/** Every non-zero value a script gives its own locals ('*' = a computed one); {} when it writes anything else. */
+function writtenLocals(body, locals) {
   const out = {};
   const wild = new Set(); // a local set from an expression (a timer): every value is pose-only
   for (const l of body) {
