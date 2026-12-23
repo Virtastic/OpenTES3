@@ -698,6 +698,17 @@ that is everybody's stands up for the one a step behind, whose quest wants it (f
 step itself waits; `ROSE` on the second's row says the server did it); 245 s only where the death begins the quest. A leak has the
 server's lines in its file. `Journal entries to look at` in the report are entries nobody is known to have written.
 
+**A party (`--modes party`, OT3-2809)** is two friends in one party. The first plays each step, the friend goes along, and a
+stage the server credits to the friend is not played again (`CREDITED 40 by ...` on their row). What the server leaves to each
+character (an answer, a pick, a journey, a dream, a death that begins a quest) the friend plays afterwards, and the first goes
+home meanwhile: beside each other both would see the leader's world. A death both have a share in is not asked for again
+(`SHARED`), and what the harness itself had put into the first's hands for a credited step the friend is given too.
+`FIRST 10 PLANS` says how many stages were credited; with none the run halts, for then it is no party. Money is not
+compared here (a helper is paid as well).
+
+**What `leaks` compares**: the journals of both, and for two strangers the money of a step. Not bodies, doors, locks, hidden people or
+things lying about. `HARNESS_KEEP_SERVER_LOG=1` keeps the server's log for that.
+
 **Script classes** are on, as players have them, unless `HARNESS_SCRIPT_CLASSES=0`; a folder holds one setting.
 
 **The other endings (`--endings`, OT3-2308).** One character plays one way through a quest. A stage only another
