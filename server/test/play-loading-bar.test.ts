@@ -29,7 +29,7 @@ function boot() {
   const lines: string[] = [];
   const window: Record<string, unknown> = { omw: { state: {} }, __omwBoot: { scriptStart: 5 }, __omwMark: () => {} };
   let tick = () => {};
-  const ld = new Function('window', 'document', 'append', 'setInterval', 'setTimeout', `return ${src};`)(
+  const ld = new Function('window', 'document', 'append', 'setInterval', 'setTimeout', `function omwWaits() {} return ${src};`)(
     window, { getElementById: (id: keyof typeof els) => els[id] }, (t: string) => lines.push(t), (f: () => void) => { tick = f; return 0; }, () => 0);
   const p = () => Number(els['ld-fill'].props.get('--p') ?? 0);
   return { ld, els, lines, p, window, tick: () => tick() };
