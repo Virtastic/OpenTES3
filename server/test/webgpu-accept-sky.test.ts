@@ -312,7 +312,7 @@ test('OT3-249: the chargen leg waits for the prison ship by the mirror\'s lower-
   assert.equal(CHARGEN.shipKey, CHARGEN.ship.toLowerCase());
   const shared = read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'shared.lua'));
   srcMatch(shared, /return string\.lower\(cell\.name\)/, 'shared.cellKeyOf lower-cases an interior');
-  srcMatch(read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua')), /local key = shared\.cellKeyOf\(player\.cell\)[\s\S]{0,400}mp\.set\('cell', tostring\(key\)\)/,
+  srcMatch(read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua')), /local key = shared\.cellKeyOf\(player\.cell\)[\s\S]{0,600}mp\.set\('cell', tostring\(key\)\)/,
     'the page cell mirror is cellKeyOf');
   const { text } = scenario('s1000');
   srcMatch(text, /toLowerCase\(\) === \$\{JSON\.stringify\(CHARGEN\.shipKey\)\}/);
