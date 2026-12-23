@@ -13,5 +13,8 @@
   for a body it has been told to switch on until the body is on and has its scripts, at most ten seconds (the list of finding 2001). An order to
   somebody who is off and stays off waits for nothing, as before.
 - **Left:** what a page says itself of a walk or a fight (`ActorAI`) takes the server's old way; the simulator's half helps it too where it asks `standsHere`.
-- **Proof:** `server/test/orderbehindswitch2157.test.ts`: real server, 0, 4 and 20 ms between the messages, two orders for one NPC. The Lua runner with the real
+  On the simulator the note "told to switch on" can stay behind for somebody who was on already (the poll that clears it looks only at the cell of the
+  simulator's own player). If a script there switches them off later, an order to them waits up to ten seconds and then goes as before: a delay, not a loss.
+- **Proof:** `server/test/orderbehindswitch2157.test.ts`: real server, 0, 4 and 20 ms between the messages, two orders for one NPC. Red at 0 ms without the change; 4 and 20 ms
+  were right already. The Lua runner with the real
   `scriptorders.lua`, `actors.lua` and `objects.lua`. Server rebuild and peer rebuild (its Lua), a commit for each; each half is safe without the other. No running game.

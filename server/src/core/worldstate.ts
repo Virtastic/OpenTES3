@@ -2895,7 +2895,7 @@ export class WorldState {
   onQuestFight?: { begun(p: Player, o: OrderInput, quests?: string[]): void; over(p: Player, refKey: string): void };
   /** Finding 1378: one of them given again; past the repeat checks, it is not the script's own repeat. */
   orderAgain(p: Player, o: OrderInput): Promise<OrderResult> {
-    return new Promise((done) => this.enqueue(async () => { done(p.inWorld ? await this.scriptOrders.handle(p, o, true) : 'out_of_reach'); }));
+    return new Promise((done) => this.enqueue(async () => { done(p.inWorld ? await this.giveOrder(p, o, true) : 'out_of_reach'); }));
   }
   /** Finding 1476: the walks as the characters' records keep them (core/walkorders.ts); wired by server.ts. */
   walkOrders?: WalkOrders;
@@ -8087,7 +8087,7 @@ export class WorldState {
           return;
         }
         args.actors = actors;
-        this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
+        this.enqueue(() => this.giveOrder(player, { kind, cellKey, ref, args, script }).then(() => undefined));
         return;
       }
       if (!this.acceptScriptOrders && !player.system) {
@@ -8097,7 +8097,7 @@ export class WorldState {
         const calm = script !== undefined && !script.startsWith('@') ? this.dialogueCalmOf(player, kind, args, script) : undefined;
         if (calm) {
           args.actors = calm;
-          this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
+          this.enqueue(() => this.giveOrder(player, { kind, cellKey, ref, args, script }).then(() => undefined));
           return;
         }
         metrics.scriptEffects.inc({ kind, result: 'order_refused' });
@@ -8107,9 +8107,21 @@ export class WorldState {
         log(fromGlobal ? 'debug' : 'warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key, ...(fromGlobal ? { script, why: 'not a content calm' } : {}) });
         return;
       }
-      this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
+      this.enqueue(() => this.giveOrder(player, { kind, cellKey, ref, args, script }).then(() => undefined));
     }
   }
+
+  /** Finding 2157: SWITCHED ON, THEN ORDERED. A script's Enable and its next line leave a page in one frame. The switch
+   *  asks for the cell state on the cell's lane, and an order (the global lane) already queued goes before it: the simulator
+   *  gave the order to an actor that was still switched off. What the simulator is owed of this cell is sent first. Orders
+   *  run one at a time, so they keep their own order. */
+  private async giveOrder(p: Player, o: OrderInput, settledReturn?: boolean): Promise<OrderResult> {
+    const holder = this.roster.get(this.authority.holderOf(o.cellKey) ?? -1);
+    if (holder?.system === true && this.stateOwed.has(`${holder.id}|${o.cellKey}`)) await this.sendCellStateNow(holder, o.cellKey);
+    return this.scriptOrders.handle(p, o, settledReturn);
+  }
+  /** `<player id>|<cell>`: a cell state asked for (sendCellState) and not begun yet. Simulators only. */
+  private readonly stateOwed = new Set<string>();
 
   /** OT3-358: this character's own copy of a story actor, for a fight their script orders. */
   private forkForOrder(p: Player, ref: ObjRef, cellKey: string) {
@@ -10087,6 +10099,7 @@ export class WorldState {
   sendCellState(player: Player, cellKey: string, after?: Promise<void>): Promise<void> {
     // OT3-452: read-only on its lane. A send writes nothing a rollback must undo (an expired death
     // it forgets is marked dirty and stays forgotten), so it skips the per-op doc snapshot.
+    if (player.system === true) this.stateOwed.add(`${player.id}|${cellKey}`); // finding 2157: giveOrder
     return new Promise<void>((resolve) => void this.queue.run(cellKey, async () => {
       try { await this.sendCellStateNow(player, cellKey, after); } finally { resolve(); }
     }, { readOnly: true }));
@@ -10095,6 +10108,7 @@ export class WorldState {
   private async sendCellStateNow(player: Player, cellKey: string, after?: Promise<void>): Promise<void> {
     {
       if (after) await after;
+      this.stateOwed.delete(`${player.id}|${cellKey}`); // before the doc is read: a change from here on asks again
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       this.dropStaleToggles(doc, cellKey);
       const deaths = this.liveDeaths(doc, cellKey); // before placed is read: an expired corpse takes its spawn entry with it
