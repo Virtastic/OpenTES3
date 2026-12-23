@@ -688,8 +688,8 @@ export class PhaseForks {
     const away = a.state === 'dead' && a.there ? holding.filter((c) => !a.there!.has(c) && !spared.includes(c)) : [];
     const held = away.length || spared.length ? holding.filter((c) => !away.includes(c) && !spared.includes(c)) : holding;
     if (spared.length) {
+      this.deps.onLoan?.(spared, f.cellKey, a.refKey); // first: it keeps what `dead` ends (finding 1956)
       this.deps.writeFacts(spared, f.cellKey, a.refKey, { t: 'dead' });
-      this.deps.onLoan?.(spared, f.cellKey, a.refKey);
       log('info', 'phase.fork_death_spared', { id: f.id, cellKey: f.cellKey, refKey: a.refKey, refId: a.recordId ?? null, members: spared.length });
     }
     if (held.length) this.deps.writeFacts(held, f.cellKey, a.refKey, a.state === 'dead' ? { t: 'dead' } : undefined);

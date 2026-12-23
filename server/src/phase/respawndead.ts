@@ -10,11 +10,13 @@
 // death of an actor a quest counts one by one (finding 985: the clan war's vampires).
 import { log } from '../log';
 import type { CellFacts, Fact } from './facts';
+import { without } from './layers';
 
 /** Vanilla's fCorpseRespawnDelay, in game hours. */
 export const RESPAWN_DEAD_HOURS = 72;
 
-export interface RespawnDue { cell: string; atH: number }
+/** `was` (finding 1956): a lent death only: what the character's own quests had left on the actor (a thing given or taken, a place). */
+export interface RespawnDue { cell: string; atH: number; was?: Fact }
 
 export interface RespawnDeadDeps {
   respawns(recordId: string): boolean;
@@ -40,9 +42,14 @@ export class RespawnDead {
     for (const c of charIds) this.deps.setDue(c, refKey, { cell: cellKey, atH: this.deps.nowH() + RESPAWN_DEAD_HOURS });
   }
 
-  /** Finding 1180: a death that is not theirs (fork.ts `spared`): due at once, so it goes when they have left the place. */
+  /** Finding 1180: a death that is not theirs (fork.ts `spared`): due at once, so it goes when they have left the place.
+   *  Finding 1956: called BEFORE the `dead` fact is written, which ends every layer below it: what lay there comes back with him. */
   loan(charIds: string[], cellKey: string, refKey: string): void {
-    for (const c of charIds) this.deps.setDue(c, refKey, { cell: cellKey, atH: this.deps.nowH() });
+    for (const c of charIds) {
+      const now = this.deps.facts(c, cellKey)?.[refKey];
+      const was = now?.t === 'dead' ? this.deps.due(c)?.[refKey]?.was : without(now, 'forked');
+      this.deps.setDue(c, refKey, { cell: cellKey, atH: this.deps.nowH(), ...(was ? { was } : {}) });
+    }
   }
 
   /** The 2 s pass. Returns how many stood up. */
@@ -56,7 +63,7 @@ export class RespawnDead {
         if (dead && (now < d.atH || this.deps.near(p.charId, d.cell))) continue;
         this.deps.setDue(p.charId, refKey, undefined);
         if (!dead) continue; // a staff reset, or a quest's own fact since
-        this.deps.writeFacts([p.charId], d.cell, refKey, undefined);
+        this.deps.writeFacts([p.charId], d.cell, refKey, d.was);
         log('info', 'phase.respawned', { charId: p.charId, cellKey: d.cell, refKey });
         n++;
       }

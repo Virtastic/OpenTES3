@@ -4170,8 +4170,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     online: () => roster.inWorld(),
     facts: (charId, cellKey) => factsOf(charId)?.[cellKey],
     writeFacts: (charIds, cellKey, refKey, fact) => charIds.map((c) => {
-      if (!fact) world.endBody(c, cellKey, refKey); // finding 1721
-      if (!fact) deadAtHome(c, cellKey, refKey, false); // finding 1468
+      if (fact?.t !== 'dead') { // stands again, with what a lent death had covered (finding 1956)
+        world.endBody(c, cellKey, refKey); // finding 1721
+        deadAtHome(c, cellKey, refKey, false); // finding 1468
+      }
       return changeFact(c, cellKey, refKey,
         fact ? () => setFact(playerStore, c, cellKey, refKey, fact, factCapOf(cellKey)) : () => clearFact(playerStore, c, cellKey, refKey));
     }).every(Boolean),
@@ -4393,10 +4395,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   };
   world.lendDeath = (cellKey, refKey, others, wanters) => {
     const mates = new Set(wanters.flatMap((w) => (w.accountKey ? social.partyMembers(w.accountKey) : [])));
-    const kept = others.filter((p) => !(p.accountKey && mates.has(p.accountKey)) && changeFact(p.charId, cellKey, refKey,
-      () => setFact(playerStore, p.charId, cellKey, refKey, { t: 'dead' }, factCapOf(cellKey)), p.id)).map((p) => p.charId); // p.id: their screen shows the body already
-    respawnDead.loan(kept, cellKey, refKey);
-    return kept;
+    return others.filter((p) => {
+      if (p.accountKey && mates.has(p.accountKey)) return false;
+      respawnDead.loan([p.charId], cellKey, refKey); // first: it keeps what `dead` ends (finding 1956); without the fact its sweep drops it
+      return changeFact(p.charId, cellKey, refKey, () => setFact(playerStore, p.charId, cellKey, refKey, { t: 'dead' }, factCapOf(cellKey)), p.id); // p.id: their screen shows the body already
+    }).map((p) => p.charId);
   };
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
   world.isArtifact = (id) => contentTable.notableItems.has(id.toLowerCase()) || contentTable.rewardArtifacts.has(id.toLowerCase()); // finding 1722
