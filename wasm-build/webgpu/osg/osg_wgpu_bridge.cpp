@@ -4968,6 +4968,19 @@ namespace MWRender::WebGpu
     }
 }
 
+// Finding 1772: the bridge half of the guard on PostProcessor::makeTargets (apps/openmw/mwrender/postprocessor.cpp,
+// OMW_WEBGPU only), which mends WebGL2's texture bindings. True while the device is coming up, while it runs and
+// after it is lost (the page then reloads). False on a WebGL2 page, and when no device ever came up: GL draws then.
+namespace MWRender::WebGpu
+{
+    bool ownsPicture()
+    {
+        static bool ran = false;
+        ran = ran || Scene::instance().ready();
+        return ran || omw::wg::deviceStarting();
+    }
+}
+
 // OT3-2095: the bridge half of the texture filter options (apps/openmw/mwrender/renderingmanager.cpp
 // updateTextureFiltering, OMW_WEBGPU only). textureSource keeps a texture's sampler with its upload, and a
 // filter set in place moves nothing it is checked against. Read again here, once per change of the option;

@@ -138,6 +138,11 @@ namespace MWRender
 
         void resize();
 
+#ifdef __EMSCRIPTEN__
+        // Finding 1772: makes this frame's missing render targets through State, before a framebuffer needs them.
+        void makeTargets(osg::State& state) const;
+#endif
+
         Status enableTechnique(std::shared_ptr<Fx::Technique> technique, std::optional<int> location = std::nullopt);
 
         Status disableTechnique(std::shared_ptr<Fx::Technique> technique, bool dirty = true);

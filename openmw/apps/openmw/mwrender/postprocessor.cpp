@@ -44,6 +44,15 @@
 #include "vismask.hpp"
 #include "webrtcaps.hpp"
 
+#ifdef OMW_WEBGPU
+// Finding 1772: true from the moment the page has asked for WebGPU, and for good once its device has run
+// (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp defines this). False on a WebGL2 page and when WebGPU never came up.
+namespace MWRender::WebGpu
+{
+    bool ownsPicture();
+}
+#endif
+
 namespace
 {
     struct ResizedCallback : osg::GraphicsContext::ResizedCallback
@@ -63,6 +72,23 @@ namespace
 
         MWRender::PostProcessor* mPostProcessor;
     };
+
+#ifdef __EMSCRIPTEN__
+    struct MakeTargetsCallback : osg::Camera::DrawCallback
+    {
+        MakeTargetsCallback(const MWRender::PostProcessor* postProcessor)
+            : mPostProcessor(postProcessor)
+        {
+        }
+
+        void operator()(osg::RenderInfo& renderInfo) const override
+        {
+            mPostProcessor->makeTargets(*renderInfo.getState());
+        }
+
+        const MWRender::PostProcessor* mPostProcessor;
+    };
+#endif
 
     class HUDCullCallback : public SceneUtil::NodeCallback<HUDCullCallback, osg::Camera*, osgUtil::CullVisitor*>
     {
@@ -270,6 +296,9 @@ namespace MWRender
         mViewer->getCamera()->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
         mViewer->getCamera()->getGraphicsContext()->setResizedCallback(new ResizedCallback(this));
         mViewer->getCamera()->setUserData(this);
+#ifdef __EMSCRIPTEN__
+        mViewer->getCamera()->setPreDrawCallback(new MakeTargetsCallback(this));
+#endif
 
         setCullCallback(mStateUpdater);
 
@@ -774,6 +803,30 @@ namespace MWRender
 
         mCanvases[frameId]->dirty();
     }
+
+#ifdef __EMSCRIPTEN__
+    // Finding 1772: the scene's targets are thrown away and made anew whenever the chain or the picture's size
+    // changes. The first FrameBufferObject::apply after that makes the textures itself, on whatever texture unit is
+    // active, and does not tell osg::State: State goes on believing the unit still holds the texture it bound there.
+    // The first draws that want that texture are not given it: they sample the target they are drawing into, a
+    // feedback loop, which WebGL2 refuses (GL_INVALID_OPERATION, 3 to 5 draws for each change in s1010). So the
+    // textures are made here, before the scene's framebuffer is bound, through State, which then knows what it bound.
+    // Only where WebGL2 draws the picture: this callback also runs on a WebGPU page, whose GL context is a hidden one.
+    void PostProcessor::makeTargets(osg::State& state) const
+    {
+#ifdef OMW_WEBGPU
+        if (WebGpu::ownsPicture())
+            return;
+#endif
+        const auto& textures = mTextures[state.getFrameStamp()->getFrameNumber() % 2];
+        for (const TextureIndex index : { Tex_Scene, Tex_Depth, Tex_OpaqueDepth, Tex_Distortion })
+        {
+            const osg::Texture* texture = textures[index];
+            if (texture && !texture->getTextureObject(state.getContextID()))
+                state.applyTextureAttribute(0, texture);
+        }
+    }
+#endif
 
     void PostProcessor::dirtyTechniques(bool dirtyAttachments)
     {
