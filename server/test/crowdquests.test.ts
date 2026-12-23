@@ -84,6 +84,25 @@ test('finding 510: 100 strangers who each killed a different local do not take t
   assert.equal(strangers.filter((s) => server.world.viewerFacts?.(s.charId, CELL)?.[K(50)] !== undefined).length, 0, 'the outlaw stays alive for every stranger');
 });
 
+test('finding 2089: sixteen private fights in one place: the 17th waits, and has theirs as soon as one of the sixteen has killed their man', async (t) => {
+  const { server, peer, epoch, strangers, forkHit } = await crowdWorld(t, { strangers: 17 });
+  const told = (c: TestClient) => evs(c, 'ChatMessage').filter((e) => JSON.stringify(e).includes('srv.fork.refused')).length;
+  for (let i = 0; i < 16; i++) { forkHit(strangers[i]!.id, 50 + i, `villager ${i}`); await until(() => server.forks.size === i + 1); }
+  assert.equal(server.forks.size, 16, 'sixteen fights, each in a world of its own');
+  const last = strangers[16]!;
+  forkHit(last.id, 90, 'villager 16');
+  await until(() => told(last.c) > 0);
+  assert.equal(server.forks.size, 16);
+  assert.equal(server.phases.keyOf(last.charId, CELL), undefined, 'nothing of the refused fight is left on them');
+  // A body does not keep the place, although the killer stays beside it.
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: server.phases.keyOf(strangers[0]!.charId, CELL)!, deathNo: 1, killedRecordId: 'villager 0' });
+  await until(() => server.forks.size === 15 && server.world.variants.inCell(CELL).length === 15);
+  assert.equal(server.world.variants.inCell(CELL).length, 15);
+  forkHit(last.id, 90, 'villager 16');
+  await until(() => server.forks.size === 16);
+  assert.ok(server.world.variants.inCell(CELL).some((v) => v.refKey === K(90)), 'the 17th fights');
+});
+
 test('finding 511: 100 characters with 100 different worlds over 20 places: the one peer holds every one of them', async (t) => {
   const { server, strangers } = await crowdWorld(t);
   const cellOf = (i: number) => `${3 * (i % 20)},3`;
