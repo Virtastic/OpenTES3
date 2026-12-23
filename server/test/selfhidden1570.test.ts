@@ -332,7 +332,8 @@ test('finding 1498: retail, all of them: begun before the switch or after it, th
   };
   let w = await start(t, tab, dir, false, RETAIL);
   await w.peer();
-  await begin(await w.human('Ann')); // live's players: the switch was off
+  const made = async (c: TestClient) => { c.sendEvent('ChargenComplete', {}); await settle(); return c; }; // finding 1586: nobody in creation shares a world
+  await begin(await made(await w.human('Ann'))); // live's players: the switch was off
   await w.stop();
   w = await start(t, tab, dir, true, RETAIL);
   await w.peer(true);
@@ -344,8 +345,7 @@ test('finding 1498: retail, all of them: begun before the switch or after it, th
   cyr.close();
   await settle(400);
   await check(await w.human('Cyr', true), 'Cyr, after a login', true);
-  const bea = await w.human('Bea');
-  bea.sendEvent('ChargenComplete', {}); // nobody still in creation is in a leader's world (finding 1586)
+  const bea = await made(await w.human('Bea'));
   await check(bea, 'Bea, alone', false);
   const me = (name: string) => w.server.roster.inWorld().find((p) => p.name === name)!;
   assert.equal(w.server.social.partyInvite(me('Ann'), me('Bea').accountKey), 'ok');
