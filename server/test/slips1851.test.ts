@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { MW } from './sideplan';
 import { storySkip } from './storyreplay';
 import { creditServer } from './creditserver';
-import { buildEffectTables } from '../src/phase/effectcheck';
+import { buildEffectTables, sharedEffect } from '../src/phase/effectcheck';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const low = (s: unknown): string => String(s ?? '').toLowerCase();
@@ -33,6 +33,7 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
     ['eb_express', 10, 10, 30], ['hh_disguisedarmor', 10, 10, 150], ['hh_ashlanderebony', 30, 30, 200],
     ['hr_honorchallenge', 70, 70, 200], ['ht_monopoly', 32, 32, 200], ['ms_adulterer', 20, 20, 110],
     ['co_6', 40, 40, 100], ['co_12a', 30, 30, 150],
+    ['mg_spycatch', 10, 10, 110], ['mg_spycatch', 80, 80, 110], // finding 1857: the writer lied to Trebonius about Ranis
   ] as const) assert.equal(friend(q, have, from, to), have, `${q}: the writer goes ${from} -> ${to}, the friend stays at ${have}`);
 
   // Finding 1853: either of two people died, in the writer's world. Finding 505's list knew only endings with one name in every line.
@@ -45,10 +46,15 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
   const got = s55.write('w', 'mg_killtelvanni', 100).f!;
   assert.deepEqual([got.stage, got.rep['mages guild']], [100, 20], 'the standing goes with the stage');
 
+  // Finding 1857: nor is Ranis taken from the friend beside the liar: she waits for their word and has their other work.
+  const ranis = (stage: number): boolean => sharedEffect(tables, 'disable', 'ranis athrys', { mg_spycatch: 80 }, { mg_spycatch: stage });
+  assert.deepEqual([ranis(80), ranis(110)], [false, false], 'before the line has written its stage, and after');
+
   // What is done right is shared as before, over the mistake too.
   for (const [q, have, from, to] of [
     ['tt_sanctusshrine', 20, 20, 50], ['tt_sanctusshrine', 50, 50, 100], ['da_azura', 10, 10, 20], ['da_azura', 20, 20, 30],
     ['da_mephala', 40, 40, 50], ['da_mephala', 50, 50, 60], ['hh_disguisedarmor', 50, 50, 100], ['ms_adulterer', 20, 20, 30],
+    ['mg_spycatch', 10, 10, 80], ['mg_spycatch', 80, 80, 100],
   ] as const) assert.equal(friend(q, have, from, to), to, `${q}: the writer goes ${from} -> ${to}, and so does the friend`);
 
   // And the two go on together: the friend finishes, and who went wrong is taken along unless their own quest has ended.
@@ -56,7 +62,7 @@ test('finding 1851: what one of two friends does wrong is not credited to the ot
     ['tt_sanctusshrine', 20, 70, [50, 100], 100], ['da_azura', 20, 25, [30], 30], ['da_mephala', 40, 55, [50, 60], 60], ['da_mehrunes', 10, 25, [20, 30, 40], 40],
     ['eb_express', 10, 30, [20, 40, 50], 50], ['ms_adulterer', 20, 110, [30, 150], 150],
     ['hh_disguisedarmor', 10, 150, [50, 100], 150], ['hh_ashlanderebony', 30, 200, [50, 100], 200], ['hr_honorchallenge', 70, 200, [100], 200],
-    ['ht_monopoly', 32, 200, [100], 200], ['co_6', 40, 100, [50, 60, 65, 70, 80], 100], ['co_12a', 30, 150, [40, 50], 150],
+    ['ht_monopoly', 32, 200, [100], 200], ['co_6', 40, 100, [50, 60, 65, 70, 80], 100], ['co_12a', 30, 150, [40, 50], 150], ['mg_spycatch', 80, 110, [100], 110],
   ] as [string, number, number, number[], number][]) {
     const s = creditServer(['bad', 'good'], tables);
     s.setJournal('bad', q, from); s.setJournal('good', q, from);

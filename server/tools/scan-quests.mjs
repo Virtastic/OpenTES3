@@ -3276,9 +3276,10 @@ export const SAME_TALK_STAGES = { va_vampchild: [70], va_vampcurse: [20] };
 /** Finding 1851: stages where the writer alone went wrong, by a word, a refusal or by being seen: the vow of silence broken, Azura's
  *  wager disturbed, the helm forgotten at Neminda's, Uryn Maren spoken to on his way. Nobody dies in them (`byDeath`), no ending of
  *  the quest need be written (`choices`), and whoever is credited one has failed beside a friend. Each read in the retail lines;
- *  test/slips1851.test.ts holds them to those. Not own stages for the gap rule: a friend passes them by like the writer. */
+ *  test/slips1851.test.ts holds them to those. Not own stages for the gap rule: a friend passes them by like the writer.
+ *  Finding 1857: and one lie (MG_SpyCatch 110, Ranis Athrys denounced). `choices` misses it: the truthful answer writes no stage. */
 export const SLIP_STAGES = { tt_sanctusshrine: [70], da_azura: [25], da_mephala: [55, 57], da_mehrunes: [25], eb_express: [30], hh_disguisedarmor: [150],
-  hh_ashlanderebony: [200], hr_honorchallenge: [200], ht_monopoly: [200], ms_adulterer: [110], co_6: [100], co_12a: [150] };
+  hh_ashlanderebony: [200], hr_honorchallenge: [200], ht_monopoly: [200], ms_adulterer: [110], co_6: [100], co_12a: [150], mg_spycatch: [110] };
 export const CHOICE_FN = '50'; // SCVR function code of `Choice`
 /** OT3-1063 finding 230: the stages written by the answers to the Choice `info`'s result offers:
  *  INFOs of `dial` by the same speaker (any, when the question names none) filtered `Choice == v`
