@@ -222,7 +222,7 @@ function M.sim(o)
     for _, e in ipairs(due) do pup.eventHandlers.MP_Pose(e) end
     if sameFrame then routed = {} end
     pup.engineHandlers.onUpdate(frameGame)
-    if o.trace then o.trace(at, shown, path) end
+    if o.trace then yaw = o.trace(at, shown, path, yaw) or yaw end -- (what it returns: the page turned the body itself)
     start = start + len
     frameReal = len
   end
@@ -256,6 +256,26 @@ end
 function M.line(r)
   return string.format('back %5.1f u %5.1f times, to and fro %4.0f u, jumps %4.1f (worst %3.0f u), snaps %4.1f /min; uneven %.2f, off by p50 %3.0f p95 %3.0f u',
     r.back / r.min, r.backs / r.min, r.extra / r.min, r.jumps / r.min, r.worstJump, r.snapN / r.min, r.uneven, r.p50, r.p95)
+end
+
+-- Finding 1754: the turn of a body that turns on the spot, a quarter to and fro, as the AI turns (4 rad/s). The longest turn
+-- in one picture, and how many pictures in the middle of a turn showed none.
+function M.turning(fps, dir)
+  local path = function(t)
+    local u = t % 2
+    return 0, 0, u < 1 and math.min(4 * u, 1.5) or 1.5 - math.min(4 * (u - 1), 1.5), false
+  end
+  local r, last = { step = 0, still = 0, n = 0, off = 0 }, nil
+  M.sim({ path = path, fps = fps, jitter = 0.1, dir = dir, secs = 20, trace = function(at, _, _, yaw)
+    if at > 2 and last then
+      local d = math.abs(yaw - last)
+      r.step = math.max(r.step, d)
+      if yaw > 0.2 and yaw < 1.3 then r.n = r.n + 1; if d == 0 then r.still = r.still + 1 end end
+      if at % 1 > 0.85 then r.off = math.max(r.off, math.abs(yaw - (at % 2 < 1 and 1.5 or 0))) end
+    end
+    last = yaw
+  end })
+  return r
 end
 
 function M.checks(check)
@@ -304,6 +324,22 @@ function M.checks(check)
     check(string.format('1407: %s%s after a pause of 1 s: placed at once, once', c[2] and 'a friend, ' or '', c[1]),
       r7.p95 < c[3] and r7.snapN <= 20 and r7.back / r7.min < 90, M.line(r7))
   end
+  -- Finding 1754: a body turns in every picture, not once per pose. Before: 0.24 rad at once, then none in two pictures of three.
+  for _, c in ipairs({ { 60, 0.13 }, { 30, 0.2 }, { 12, 0.55 } }) do
+    local t = M.turning(c[1])
+    check(string.format('1754: %d fps: a body turns evenly, and ends where its NPC looks', c[1]),
+      t.step < c[2] and t.still <= 0.05 * t.n and t.off < 0.03,
+      string.format('longest turn in one picture %.2f rad, %d of %d pictures in a turn without one, off at the end %.3f', t.step, t.still, t.n, t.off))
+  end
+  local last, most, off = nil, 0, 0
+  M.sim({ path = 'walk', fps = 60, secs = 12, trace = function(at, _, _, yaw)
+    if last then most = math.max(most, math.abs(yaw - last)) end
+    if at > 6.2 and at < 9 then off = math.max(off, math.abs(yaw)) end
+    last = yaw
+    if at > 5.3 and at < 5.45 then last = 3; return 3 end -- it stands, and has turned to greet the player
+  end })
+  check('1754: who had turned to greet you turns back at the pace of a body, not in one picture', most < 0.35 and off < 0.03,
+    string.format('longest turn in one picture %.2f rad, off afterwards %.3f', most, off))
   local rd = M.sim({ path = 'door', fps = 15, jitter = 0.3, long = 1, longEvery = 3.7, stage = 2, secs = 180 })
   check('1407: a door taken right after a pause does not wait for that placement (4.95 s a minute before, 5.66 if it did)',
     rd.away / rd.min < 5.3 and rd.awayMax < 1.3, string.format('%.2f s a minute on the wrong side, longest %.2f s', rd.away / rd.min, rd.awayMax))

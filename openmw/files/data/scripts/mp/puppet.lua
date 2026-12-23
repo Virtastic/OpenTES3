@@ -1133,6 +1133,9 @@ local function onUpdate(dt)
     -- body is facing: no turn, so the stance's idle plays.
     local yawErr = shortestArc((target.yaw or curYaw) - curYaw)
     if math.abs(yawErr) < YAW_DEADBAND then yawErr = 0 end
+    -- Finding 1754: who had turned to greet you (on this page alone) spun round in one picture when they walked on.
+    -- 16 rad/s is the AI's own fastest turn for a body of speed 200 (steering.hpp getAngularVelocity).
+    if actorKey ~= nil then yawErr = math.max(-16 * dt, math.min(16 * dt, yawErr)) end
     -- A CREATURE'S TOP SPEED IS ITS MAX SPEED. getRunSpeed is a creature's WALK speed, but a flier
     -- or a swimmer moves at its fly or swim speed (creature.cpp getMaxSpeed): the controls asked a
     -- slaughterfish for the wrong fraction, and it overshot and oscillated round its path.

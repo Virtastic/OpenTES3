@@ -2,6 +2,8 @@
 -- Poses arrive at ~15 Hz near, 5 Hz mid (server rebroadcast tick 66 ms); the puppet renders
 -- the stream a little behind real time so there is almost always a pair of snapshots to
 -- interpolate between -- network jitter turns into smooth motion instead of stutter.
+local shortestArc = require('scripts.mp.shared').shortestArc
+
 local Interp = {}
 Interp.__index = Interp
 
@@ -111,8 +113,9 @@ local function advance(self, now)
 end
 
 -- Pose at render time rt: linear position interpolation between the bracketing snapshots,
--- extrapolated for at most EXTRAP_S past the newest. Angles/flags snap to the newer sample
--- (they are already low-rate discrete state). nil when the buffer is empty. A pose between two
+-- extrapolated for at most EXTRAP_S past the newest. The heading turns between the two the short way round, as the
+-- place moves (finding 1754: at the newer sample's at once, a turning body jerked once per pose, 13 degrees at a time,
+-- and stood in between, its turning step stopping with it). Pitch and flags are the newer sample's. nil when the buffer is empty. A pose between two
 -- samples is written into `out`, the stream's own table: a new one a frame for every copy in a crowd
 -- was the largest garbage the scripts made.
 local function sample(self, rt, out)
@@ -136,6 +139,7 @@ local function sample(self, rt, out)
             out.t = rt
             out.x, out.y, out.z = a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k
             out.yaw, out.pitch, out.flags, out.animVel = b.yaw, b.pitch, b.flags, b.animVel
+            if a.yaw and b.yaw then out.yaw = b.yaw - shortestArc(b.yaw - a.yaw) * (1 - k) end
             return out
         end
     end

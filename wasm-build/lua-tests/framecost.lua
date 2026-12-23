@@ -305,8 +305,14 @@ function M.interpChecks(check)
           if not p or h <= 0 or a.t - p.t < 1e-3 then return a end
           k, from, b, last = h / (a.t - p.t), p, a, a
         end
+        local heading = last.yaw
+        if from == a then -- between two poses it turns the short way round (finding 1754)
+          local arc = b.yaw - a.yaw
+          if arc > math.pi then arc = arc - 2 * math.pi elseif arc < -math.pi then arc = arc + 2 * math.pi end
+          heading = b.yaw - arc * (1 - k)
+        end
         return { t = rt, x = a.x + (b.x - from.x) * k, y = a.y + (b.y - from.y) * k, z = a.z + (b.z - from.z) * k,
-          yaw = last.yaw, pitch = last.pitch, flags = last.flags, animVel = last.animVel }
+          yaw = heading, pitch = last.pitch, flags = last.flags, animVel = last.animVel }
       end
     end
     return buf[#buf]
