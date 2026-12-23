@@ -1,6 +1,7 @@
 # The first 30 seconds, and the first seconds after a door (passes 340 and 341)
 
 OT3-1065, notes only, 2026-12-23. Read at `e1980d5cb`. What comes in late, flashes or is drawn wrong first. **Nobody has filmed it**: everything below is read in the code, except where it says measured.
+**Goes on in [`first-ten-seconds.md`](first-ten-seconds.md) (pass 348)**, which corrects row 6: going out is hidden by the loading screen, only going in can be seen.
 Before this: [`first-five-minutes.md`](first-five-minutes.md). How long a door takes: [`loading-cell-travel-transitions.md`](loading-cell-travel-transitions.md).
 
 ## 1. What covers the picture

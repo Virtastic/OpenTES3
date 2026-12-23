@@ -13,7 +13,8 @@ the river, 9 of 12 in the high town, and 3 or 4 of 13 in Seyda Neen.
   server uses 4096 instead of 7168 (`:3437`). The page comment (`:3248`) says what matters for the look: the engine's
   `actors processing range` also decides which actors are **drawn**. Player puppets are exempt (`actors.cpp`), NPCs
   are not.
-- So on low an NPC or creature appears from nothing about 43 m away (3072 units, under half a cell) and vanishes again
+- **Corrected in pass 348:** they fade in over the last tenth of the range, 2,765 to 3,072 units (`Actors::updateVisibility`), so they do not pop. They still come late.
+- So on low an NPC or creature appears about 43 m away (3072 units, under half a cell) and vanishes again
   when the player walks off, in full daylight, while the land, statics and paged objects run to vd 8192. In a town
   (Balmora, Vivec) that is a crowd blinking in and out at the edge of a street; on open ground a cliff racer appearing
   in mid-air. The server streams NPCs at mid LOD out to `lodMidRadius = 8192` (`server/config.default.toml:942`), so

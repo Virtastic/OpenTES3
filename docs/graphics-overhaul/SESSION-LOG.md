@@ -3504,6 +3504,7 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - `release-look.md` sections 4 and 6 rewritten. Measured (from files of the run on `e737b718`, 22 December): whole frame on high 4.2 to 7.6 ms on the graphics card, effects after the scene 1.9 to 2.1 ms. The earlier sum of 6 to 10 ms mixed estimates for different cards.
 - Found: the blur of the glow reads four times as often as needed (OT3-3167, merged as `268a5f0ec` and `0058f774d`; no picture yet).
 - For the coordinator: `ot3-1065-s2005-what-all-looks-cost.diff` (one run for all looks, 16 minutes for high and mid; its unit tests pass, never run in the game) and `ot3-1065-s2009-cloudyday.diff`, corrected: it switched wind as well as colour, so a difference could not have been put down to either.
-- Computed: fog by distance for built-in graphics (`release-look.md` section 6).
+- Computed: fog by distance for built-in graphics (`release-look.md` section 6). Advice there turned round on the same day: 12,288 stays, four hangs are known on these chips.
+- `first-ten-seconds.md` (new). Computed with the real `viewdistctl.lua`: high may never shorten its view (OT3-3177); the land draws in again after each shop. Read: trips have no loading screen (OT3-3175). Counted: fires already burn when a place is loaded. Two older notes corrected (people fade in; going out into the sun is hidden).
 - Next: the pictures of the noon build (from 13:45) into section 1 of `first-hour-look.md` and the column "seen" of `release-look.md`; then the `COST` lines into section 4.
 - Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
