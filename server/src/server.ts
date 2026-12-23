@@ -82,7 +82,7 @@ import { Protection } from './core/protection';
 import { StoryMovies } from './core/storymovie';
 import { DeathWait, RESPAWN_DELAY_DEFAULT_SEC } from './core/deathwait';
 import { Stuck } from './core/stuck';
-import { questPlaceEntry } from './core/questplace';
+import { questPlaceEntry, QuestPlaceReturn } from './core/questplace';
 import { OwnWater } from './core/ownwater'; // OT3-943
 import { Mail } from './core/mail'; // OT3-650
 import { MailStore } from './persist/mailstore';
@@ -1988,6 +1988,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     // OT3-717: or a global script's that runs for the character (their doc's `scripts`).
     stageReported: (p, q, i) => deathScenes.onJournal(p.charId, q, i), // finding 1430
     stageReached: (p, q, i, via, stored) => {
+      if (stored) questReturn.watch(p); // finding 1557
       if (!config.sharing.stageEnables) return;
       const refsOf = (id: string) => contentTable.phaseRefsOf(id);
       if (stored) for (const r of stageActRefs(contentTable.effectTables, refsOf, q, i)) world.stageAct(p, r, false); // finding 1556
@@ -2010,6 +2011,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
     },
     journalJoined: (p) => {
+      questReturn.watch(p); // finding 1557
       if (!config.sharing.stageEnables) return;
       sendPhaseView(p); // OT3-723: first, so the derived enables below arrive as its deltas
       const refsOf = (id: string) => contentTable.phaseRefsOf(id);
@@ -2604,6 +2606,13 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     move: (p, at) => sendTeleport(p, at.cellKey, at),
     audit: (row) => adminAudit.write(row),
     count: (result) => metrics.stuck.inc({ result }),
+  });
+  const questReturn = new QuestPlaceReturn({ // finding 1557
+    same: (p) => p.inWorld && roster.get(p.id) === p,
+    doc: (p) => playerStore.getCached(p.charId),
+    busy: (p) => (downed?.isDowned(p.id) ?? false) || deathWait.isWaiting(p.id) || quests.talkingOrJustTalked(p.id),
+    move: (p, at) => sendTeleport(p, at.cellKey, at),
+    after: (fn) => { setTimeout(fn, 8_000).unref(); },
   });
   const stuckTick = guardedInterval('stuck', () => stuck.sweep(), 1_000);
   stuckTick.unref?.();

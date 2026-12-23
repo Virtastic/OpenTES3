@@ -14,13 +14,17 @@
 // Lord Dregas Volar's Magas Volar is the third such place and is NOT listed: he stands beside its
 // arrival spot, so coming back there would only be killed again.
 
+import { log } from '../log';
+import type { Player } from './players';
+
 export interface QuestPoint { cellKey: string; x: number; y: number; z: number }
-export interface QuestPlace { prefix: string; quest: string; from: number; done: number; entry: QuestPoint }
+/** `sent`: the steps that are written only by going in. */
+export interface QuestPlace { prefix: string; quest: string; from: number; done: number; entry: QuestPoint; sent: readonly number[] }
 
 export const QUEST_PLACES: readonly QuestPlace[] = [
-  { prefix: 'sotha sil, ', quest: 'tr_sothasil', from: 20, done: 100,
+  { prefix: 'sotha sil, ', quest: 'tr_sothasil', from: 20, done: 100, sent: [20],
     entry: { cellKey: 'Sotha Sil, Outer Flooded Halls', x: -50, y: -124, z: -37 } },
-  { prefix: 'solstheim, mortrag glacier: ', quest: 'bm_wildhunt', from: 20, done: 100,
+  { prefix: 'solstheim, mortrag glacier: ', quest: 'bm_wildhunt', from: 20, done: 100, sent: [20, 25],
     entry: { cellKey: 'Solstheim, Mortrag Glacier: Entry', x: -11.328, y: -134.609, z: -107.016 } },
 ];
 
@@ -48,4 +52,48 @@ const sealedIn = (cellKey: string | undefined): string | undefined => {
 export function entersSealedPlace(from: string | undefined, to: string): boolean {
   const place = sealedIn(to);
   return place !== undefined && sealedIn(from) !== place;
+}
+
+/** OT3-1063 finding 1557: SENT IN, NOT DONE, AND OUTSIDE. The page keeps the step it could not send (TR_SothaSil 20) for the next
+ *  page; where the player stood is what the server last heard: outside, and nothing leads in a second time. Whoever died in there
+ *  before finding 692 was mended is outside in the same way. The arrival spot, or undefined when all is well.
+ *  Only who has the step of going in: a later one can be a friend's credit (finding 066), and the maze has no way out for them. */
+export function sentButOutside(cellKey: string | undefined, doc: JournalDoc | undefined): QuestPoint | undefined {
+  const journal = doc?.journal;
+  if (cellKey === undefined || sealedIn(cellKey) !== undefined) return undefined;
+  const has = (quest: string, i: number) => Object.entries(journal ?? {}).some(([q, at]) => at === i && q.toLowerCase() === quest)
+    || doc?.journalLog?.some((e) => e.i === i && e.q.toLowerCase() === quest) === true;
+  return QUEST_PLACES.filter((q) => q.sent.some((i) => has(q.quest, i))).map((q) => questPlaceEntry(q.prefix, journal)).find((at) => at !== undefined);
+}
+
+interface JournalDoc { journal?: Record<string, number>; journalLog?: readonly { q: string; i: number }[] }
+
+export interface QuestPlaceReturnDeps {
+  /** Still in the world, and the same session. */
+  same(p: Player): boolean;
+  doc(p: Player): JournalDoc | undefined;
+  /** Talking, down or dead: look again later. */
+  busy(p: Player): boolean;
+  move(p: Player, at: QuestPoint): void;
+  after(fn: () => void): void;
+}
+
+/** One look some seconds after a login, or after a step an earlier page left: by then the page has said where it stands, a kept
+ *  script (SothaSilTeleport) has done its own, and the rest of the closed page's steps are in the journal. */
+export class QuestPlaceReturn {
+  private readonly due = new Set<Player>();
+  constructor(private readonly d: QuestPlaceReturnDeps) {}
+  watch(p: Player): void {
+    if (this.due.has(p) || p.system === true) return;
+    this.due.add(p);
+    this.d.after(() => {
+      this.due.delete(p);
+      if (!this.d.same(p)) return;
+      const at = sentButOutside(p.cellKey, this.d.doc(p));
+      if (!at && p.cellKey !== undefined) return;
+      if (!at || this.d.busy(p)) { this.watch(p); return; }
+      log('info', 'quest.place_return', { charId: p.charId, from: p.cellKey, to: at.cellKey });
+      this.d.move(p, at);
+    });
+  }
 }
