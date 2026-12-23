@@ -2040,6 +2040,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     npcBusyFor: (refKey, p, copy) => world.npcBusyFor(refKey, p, copy), // OT3-278
     refClaim: (p, name, cellKey, ref, mode, seeFrom) => world.refClaim(p, name, cellKey, ref, mode, seeFrom), // OT3-566
     ownWorldAgrees: (p, cellKey, refKey) => world.ownWorldAgrees(p, cellKey, refKey), // OT3-1063 finding 067
+    comesWith: (refKey) => { const cellKey = contentTable.phaseRefCell(refKey); return cellKey === undefined ? undefined : { cellKey, stages: contentTable.phaseRefStagesOf(cellKey, refKey) }; }, // finding 1602
     dialogueParkMs: () => config.sharing.dialogueParkSeconds * 1000, // OT3-278
     inQueue: (fn) => world.inQueue(fn),
     noteAnomaly: (accountKey, kind) => moderation.noteAnomaly(accountKey, kind), // #366

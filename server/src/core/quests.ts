@@ -256,6 +256,8 @@ export interface QuestCtx {
    *  only for a party follower (or stronghold guest) looking at an object the anchor's facts put
    *  there or took away. */
   ownWorldAgrees?(p: Player, cellKey: string, refKey: string): boolean;
+  /** Finding 1602: the stages ("quest:index") that switch this person on (phase-refs.json), and the cell they are placed in. */
+  comesWith?(refKey: string): { cellKey: string; stages: readonly string[] } | undefined;
   // OT3-105: is this player in a menu/dialogue right now (busy.ts)? Counts as presence for credit.
   busyOf?(player: Player): boolean;
   // Finding 1534: since when this player has had a window open without a break (busy.ts); undefined: none is.
@@ -772,6 +774,21 @@ export class Quests {
     }
     this.borrowedUse.set(player, { cellKey, refKey: ref.key, at: Date.now() });
     log('info', 'quest.use_not_own_world', { from: player.name, via: name, cellKey, refKey: ref.key });
+  }
+
+  /** Finding 1602: whom `player` talks to, if that is somebody only the anchor's world has, whom this very quest switches on at a stage
+   *  the player has not reached, and `idx` lies past it. Caius sends a player to Dagoth Gares (A2_2_6thHouse 5 enables him); a friend who
+   *  came along began the quest at his 40, and Caius then had no line left for his first five orders. The first lines of a quest are
+   *  each one's own: the friend takes the errand from whoever gives it. */
+  private notYetSentTo(player: Player, questId: string, idx: number): string | undefined {
+    if (!this.ctx.comesWith || !this.ctx.ownWorldAgrees) return undefined;
+    const q = questId.toLowerCase(), mine = this.storedStage(player.charId, questId) ?? -1;
+    return this.talkingWith(player.id).find((refKey) => {
+      const comes = this.ctx.comesWith!(refKey);
+      const at = (comes?.stages ?? []).filter((s) => s.slice(0, s.lastIndexOf(':')) === q).map((s) => Number(s.slice(s.lastIndexOf(':') + 1)));
+      const first = Math.min(...at); // Infinity: another quest's doing
+      return mine < first && idx > first && !this.ctx.ownWorldAgrees!(player, comes!.cellKey, refKey);
+    });
   }
 
   /** The borrowed object `player` used within the window, if any. */
@@ -1445,6 +1462,14 @@ export class Quests {
       const mine = this.storedStage(player.charId, questId!);
       if (mine !== idx) player.peer.sendEvent('JournalEntry', { questId, index: mine ?? 0, regress: true });
       log('info', 'quest.use_journal_corrected', { questId, refused: idx, to: mine ?? 0, from: player.name, cellKey: borrowed.cellKey, refKey: borrowed.refKey });
+      return;
+    }
+    // Finding 1602: ...and neither does somebody who stands only in the anchor's world, before the quest has sent this player to them.
+    const early = player.system === true || written || !questId || idx === undefined ? undefined : this.notYetSentTo(player, questId, idx);
+    if (early !== undefined) {
+      const mine = this.storedStage(player.charId, questId!);
+      player.peer.sendEvent('JournalEntry', { questId, index: mine ?? 0, regress: true });
+      log('info', 'quest.talk_journal_corrected', { questId, refused: idx, to: mine ?? 0, from: player.name, refKey: early });
       return;
     }
     hintGold(player, 'quest'); // OT3-189: a reward lands in the next declaration

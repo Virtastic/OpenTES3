@@ -670,6 +670,7 @@ export class ContentTable {
     this.phaseRefs = new Map();
     this.phaseRefIds = new Map();
     this.phaseRefStages = new Map();
+    this.phaseRefCells = new Map();
     this.phaseRefsById = new Map();
     this.phaseEnableRefs = new Map();
     this.phaseRiseRefs = new Set();
@@ -698,6 +699,7 @@ export class ContentTable {
           let a = this.phaseRefsById.get(id);
           if (!a) this.phaseRefsById.set(id, (a = []));
           const home = (row as { home?: unknown }).home; // finding 1556: this row is where a quest takes them
+          if (typeof home !== 'string') this.phaseRefCells.set(r, cell);
           a.push({ cellKey: cell, refKey: r, stages: this.phaseRefStages.get(`${lc}|${r}`) ?? [], ...(typeof home === 'string' ? { home } : {}) });
         }
       }
@@ -718,6 +720,9 @@ export class ContentTable {
   /** OT3-723: the phase refs some script Enables, per cell (phase/viewmirror.ts). */
   enableTargets(): ReadonlyMap<string, ReadonlySet<string>> { return this.phaseEnableRefs; }
   private phaseRefStages = new Map<string, string[]>();
+  private phaseRefCells = new Map<string, string>();
+  /** Finding 1602: the cell phase-refs.json has this ref in (refCell knows no actors). */
+  phaseRefCell(refKey: string): string | undefined { return this.phaseRefCells.get(refKey); }
   private phaseRefsById = new Map<string, { cellKey: string; refKey: string; stages: readonly string[]; home?: string }[]>();
   /** OT3-295: the phase-refs.json rows of one record id (lowercase), as written. */
   phaseRefsOf(id: string): readonly { cellKey: string; refKey: string; stages: readonly string[]; home?: string }[] {
