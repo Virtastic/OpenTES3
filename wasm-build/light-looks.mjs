@@ -204,14 +204,15 @@ export const SPELLS = [
   { name: 'area', spell: 'firebloom', skill: 'destruction', lasts: 0, ahead: 380, at: [500, 700, 900, 1100, 1300, 1600, 2000], what: 'Firebloom on the ground 380 units ahead: the bolt, then the burst' },
 ];
 
-/** What a client's lines say against the mesh fix list this checkout ships (its text), or null: refused, another one, or entries that did not fit. */
-export function meshListProblem(lines, yaml) {
+/** What a client's lines say against the mesh fix list this checkout ships (its text), or null: refused, another one, or entries that did not fit.
+ *  `packed`: the engine has the asset pack, whose own files take the place of 236 of the meshes; their entries cannot fit ("hash differs"), no fault of the list. */
+export function meshListProblem(lines, yaml, packed = false) {
   const refused = meshListErrors(lines)[0]; if (refused) return refused;
   const want = new Set([...yaml.matchAll(/^  - mesh: (\S+)/gm)].map((m) => m[1].toLowerCase())).size;
   const got = (lines ?? []).map((l) => /Mesh fix list: (\d+) meshes/.exec(l)).filter(Boolean).at(-1)?.[1];
   if (got === undefined) return 'the engine never said it read the mesh fix list';
   if (Number(got) !== want) return `the engine has another mesh fix list: ${got} meshes, ${want} in this checkout`;
-  return (lines ?? []).find((l) => /Mesh fixes \S+: \d+ applied, \d+ did not match/.test(l))?.trim() ?? null;
+  return (lines ?? []).find((l) => /Mesh fixes \S+: \d+ applied, \d+ did not match/.test(l) && !(packed && /: 0 applied, 0 did not match, hash differs/.test(l)))?.trim() ?? null;
 }
 
 /** The looks asked for (all by default) -> { looks, boots: [{ name, query, cfg, views }], stops }: each view once a boot, outdoors
@@ -220,9 +221,11 @@ export function lightPlan(only = []) {
   for (const n of only) if (n !== 'meshes' && n !== 'spells' && !LOOKS.some((l) => l.name === n)) throw new Error(`unknown look ${n} (${[...LOOKS.map((l) => l.name), 'meshes', 'spells'].join(', ')})`);
   const looks = LOOKS.filter((l) => (only.length ? only.includes(l.name) : !l.cost));
   const stops = !only.length || only.includes('meshes') ? MESH_STOPS : [], spells = !only.length || only.includes('spells') ? SPELL_STOPS : [];
-  const when = (v) => (VIEWS[v].interior ? 100 : (VIEWS[v].hour + 24 - 10) % 24);
+  // A spell cast in a room leaves the camera behind the player, and indoors nothing puts it back: that room comes last (2026-12-23: five rooms after it had no picture).
+  const stays = (name, v) => !!VIEWS[v].interior && spells.some(([b, s]) => b === name && s === v);
+  const when = (v, name) => (stays(name, v) ? 200 : VIEWS[v].interior ? 100 : (VIEWS[v].hour + 24 - 10) % 24);
   const boots = Object.keys(BOOTS).map((name) => ({ name, ...BOOTS[name],
-    views: Object.keys(VIEWS).filter((v) => looks.some((l) => (l.a === name || l.b === name) && l.views.includes(v)) || [...stops, ...spells].some(([b, s]) => b === name && s === v)).sort((x, y) => when(x) - when(y)) }))
+    views: Object.keys(VIEWS).filter((v) => looks.some((l) => (l.a === name || l.b === name) && l.views.includes(v)) || [...stops, ...spells].some(([b, s]) => b === name && s === v)).sort((x, y) => when(x, name) - when(y, name)) }))
     .filter((b) => b.views.length);
   return { looks, boots, stops, spells };
 }

@@ -228,9 +228,10 @@ export default async function run(ctx) {
         ctx.log(`BOOT NUMBERS ${boot.name}: engine ${b.runtimeInitS} s, first picture ${b.firstFrameS} s, joined ${b.joinedS} s, screen lifted ${b.releasedS} s; memory at the end: `
           + `game ${mem?.heapMb ?? '?'} MB (most ${mem?.peakMb ?? '?'}), page ${heap ? Math.round(heap.usedSize / 1048576) : '?'} MB, card ${g?.drm ? `${g.drm.totalMb} MB` : 'not measured'}`);
       }
-      if (PLAN.looks.some((l) => l.name.startsWith('pack-'))) { const p = packProblem(await c.eval(READ_CFG.replace('/settings.cfg', '/openmw.cfg')).catch(() => ''), boot.query); if (p) fail(p); }
+      const cfg = String(await c.eval(READ_CFG.replace('/settings.cfg', '/openmw.cfg')).catch(() => ''));
+      if (PLAN.looks.some((l) => l.name.startsWith('pack-'))) { const p = packProblem(cfg, boot.query); if (p) fail(p); }
       await pass.endClient(c);
-      const list = meshListProblem(c.logMatches(/Mesh fix/), MESH_LIST);
+      const list = meshListProblem(c.logMatches(/Mesh fix/), MESH_LIST, !packProblem(cfg, ''));
       if (list) fail(`the repaired meshes: ${list.slice(0, 300)}`);
       for (const l of [...new Set(wgslMisses(c).map((x) => x.trim()))].slice(0, 5)) fail(`a shader the bake lacks: ${l.slice(0, 200)}`);
     } finally { await c.close?.(); }

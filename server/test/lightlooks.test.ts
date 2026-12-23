@@ -244,3 +244,19 @@ test('the Eight Plates are entered by their street door (Morrowind.esm)', MW ? o
   assert.ok([v.outside.x, v.outside.y, v.outside.z, m.VIEWS['eight-plates'].yaw].every(Number.isFinite));
   assert.equal(v.outsideCell, `${Math.floor(v.outside.x / 8192)},${Math.floor(v.outside.y / 8192)}`);
 });
+
+test('the room a spell is cast in comes last in its boot: indoors the camera stays behind the player', opts, async () => {
+  const m = await lib();
+  for (const only of [[], ['roomshape', 'lavalight', 'grain', 'meshes', 'spells', 'peoplecap']]) {
+    const p = m.lightPlan(only), after = p.boots.find((b: Any) => b.name === 'after').views;
+    assert.equal(after.at(-1), 'barrow-rock'); assert.ok(after.includes('lava-wall') && after.includes('dwemer-hall'));
+  }
+});
+
+test('with the asset pack an entry whose file the pack replaces is no fault of the list; any other is', opts, async () => {
+  const m = await lib(), yaml = '  - mesh: meshes/a.nif\n  - mesh: meshes/b.nif\n', read = 'Mesh fix list: 2 meshes';
+  const other = '[W] Mesh fixes meshes/a.nif: 0 applied, 0 did not match, hash differs (file is 5c22)', wrong = '[W] Mesh fixes meshes/b.nif: 1 applied, 2 did not match';
+  assert.match(m.meshListProblem([read, other], yaml), /hash differs/);
+  assert.equal(m.meshListProblem([read, other], yaml, true), null);
+  assert.match(m.meshListProblem([read, other, wrong], yaml, true), /meshes\/b\.nif/);
+});
