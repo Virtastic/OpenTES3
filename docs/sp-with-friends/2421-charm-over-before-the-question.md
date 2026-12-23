@@ -15,4 +15,4 @@ A Charm whose time is over while its caster talks to that person stays until the
 
 ## Proof
 
-Lua runner "2421" (two of four checks failed before; the others are controls). Not played. **Needs:** an engine rebake (client Lua).
+Lua runner "2421" (two of four checks failed before; the others are controls). Not played; s2229 plays it on the final build. **Needs:** an engine rebake (client Lua).

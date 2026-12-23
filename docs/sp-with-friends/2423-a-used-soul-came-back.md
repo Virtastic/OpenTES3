@@ -22,4 +22,4 @@ goes. A soul no sheet has named yet is one the body has just caught: it is not t
   handed-in soul back and loses the other. (A trial, not kept: nothing on the server is changed.)
 - Lua runner "2423": the pack taken apart as the engine does it, red before. That an empty gem lies before the filled ones after a login is read in
   `writeState` and `ContainerStore::addNewStack`.
-- Not played with the engine. **Needs:** a peer rebuild and an engine rebake (the same Lua files are in both).
+- Not played with the engine; s2229 plays it on the final build. **Needs:** a peer rebuild and an engine rebake (the same Lua files are in both).

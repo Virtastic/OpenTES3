@@ -17,7 +17,7 @@ The running Charm is remembered by person, spell and effect. A new cast ends it 
 
 ## Proof
 
-Lua runner "2420" (three of four checks failed before; the fourth is a control). Not played. **Needs:** an engine rebake (client Lua).
+Lua runner "2420" (three of four checks failed before; the fourth is a control). Not played; s2229 plays it on the final build. **Needs:** an engine rebake (client Lua).
 
 ## Not changed
 
