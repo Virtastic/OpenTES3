@@ -25776,11 +25776,24 @@ do
       pass(40)
       check('finding 2003: ...and while the line is dead', on[dandras.id] == true and on[other.id] == true)
       joined = 9
+      pass(40) -- a slow join
+      check('finding 2003: a slow join ends no block: no cell state has been heard yet', on[dandras.id] == true and on[other.id] == true)
+      actorsF.noteCellDeaths(hall, {})
       pass(3)
+      at = at + 3600; envF.advance(3600); actorsF.tick(at)
+      check('finding 2003: a page that froze, or a laptop that slept, ends none either', on[dandras.id] == true and on[other.id] == true)
       actorsF.handlers.MP_ForcedGreeting({ ref = other, cellKey = hall, mine = false }) -- that fight goes on
       pass(20)
       check('finding 2003: a fight the server does not name after the reconnect is over: the NPC greets this player again', on[dandras.id] == nil)
       check('finding 2003: ...and one it names again is not', on[other.id] == true)
+      joined = nil
+      actorsF.reset()
+      pass(2)
+      joined = 11
+      pass(100)
+      local before = on[other.id]
+      pass(30)
+      check('finding 2003: with no cell state at all the block ends two minutes after the join', before == true and on[other.id] == nil)
     end
   end
   -- OT3-1063 finding 066 (s1344, release 8 proof): B landed every blow on A's Hircine aspect, so A

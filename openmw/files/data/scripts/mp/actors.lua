@@ -3809,16 +3809,21 @@ actors.handlers.MP_ForcedGreeting = function(data)
 end
 -- Finding 2003: "it is yours again" is said once. Into a dead line, or by a server that was started again and knows of no fight, it was
 -- never heard: the block has no end of its own, and that NPC never greeted this player again. The server says at each
--- cell whose fights go on; what it has not said again some seconds after the reconnect is over.
-actors.GREET_OLD_S = 15
+-- cell whose fights go on; what it has not said again GREET_OLD_S after the first cell state of the new session is over.
+-- A tick counts a second at most (net.lua, LIVENESS_STEP_MAX): a slow join, a frozen page and a laptop that slept are not
+-- time in which the server was heard. If no cell state ever comes, GREET_NEVER_S after the join ends it.
+actors.GREET_OLD_S, actors.GREET_NEVER_S = 15, 120
+actors.greetOld = nil -- { at = last tick, joined = seconds in the session, heard = seconds since its first cell state (nil: none yet) }
 function actors.greetingsOld()
-    for _, h in pairs(greetHeld) do h.old = true actors.greetOldAt = false end
+    for _, h in pairs(greetHeld) do h.old = true actors.greetOld = {} end
 end
 function actors.greetingsTick(now)
-    if not deps.ownIdFn() then actors.greetOldAt = false return end -- not joined yet
-    actors.greetOldAt = actors.greetOldAt or now + actors.GREET_OLD_S
-    if now < actors.greetOldAt then return end
-    actors.greetOldAt = nil
+    local g = actors.greetOld
+    if not deps.ownIdFn() then g.at, g.joined, g.heard = nil, nil, nil return end -- not joined yet
+    local step = math.max(0, math.min(1, now - (g.at or now)))
+    g.at, g.joined, g.heard = now, (g.joined or 0) + step, g.heard and g.heard + step
+    if (g.heard or 0) < actors.GREET_OLD_S and g.joined < actors.GREET_NEVER_S then return end
+    actors.greetOld = nil
     local over = {}
     for _, h in pairs(greetHeld) do if h.old then over[#over + 1] = h.obj end end
     for _, obj in ipairs(over) do actors.handlers.MP_ForcedGreeting({ ref = obj, mine = true }) end
@@ -4163,6 +4168,7 @@ end
 actors._disposed = function() return disposed, disposedN end -- test handle
 
 function actors.noteCellDeaths(cellKey, keys)
+    if actors.greetOld then actors.greetOld.heard = actors.greetOld.heard or 0 end -- finding 2003
     -- OT3-781: A RECORD THAT NO LONGER LISTS A DEATH HAS FORGOTTEN IT (respawnpace.ts). The mark
     -- that guards a recorded death against the holder's bars is the server's word; once a state
     -- send for its cell leaves the actor out, it is no longer that word (s595: B kept the first
@@ -4669,7 +4675,7 @@ function actors.tick(now)
     if actors.heldOrdersTick then guard.step('scriptorders.heldTick', actors.heldOrdersTick, now) end -- finding 630 (scriptorders.lua)
     guard.step('actors.ghosts.tick', ghosts.tick, now) -- OT3-274: ghost fades
     if pendingRevives[1] then guard.step('actors.reviveRetryTick', actors.reviveRetryTick) end -- OT3-781
-    if actors.greetOldAt ~= nil then guard.step('actors.greetingsTick', actors.greetingsTick, now) end -- finding 2003
+    if actors.greetOld then guard.step('actors.greetingsTick', actors.greetingsTick, now) end -- finding 2003
     if next(fightsHeld) ~= nil then guard.step('actors.fightsAgain', actors.fightsAgain, now) end -- finding 536
     guard.step('actors.drainDisposed', actors.drainDisposed) -- finding 158: stamped when disposed
     if next(doneWaiting) then guard.step('actors.drainDoneWaiting', actors.drainDoneWaiting) end -- finding 703
