@@ -53,6 +53,6 @@ test('questcrowd: eight bots and three rivals around three plans', { skip, timeo
   assert.deepEqual([...r!.stopped], []);
   assert.equal(r!.done.size, 3);
   assert.deepEqual(r!.faults, []);
-  assert.match(r!.did, /the crowd: .*hops \d/);
+  assert.match(r!.did, /the crowd: .*talks \d/); // not hops: one a minute each (swarm.ts MIX), and these three plans can end before the first
   for (const act of ['talk', 'gone', 'kill']) assert.match(r!.did, new RegExp(`the rivals: .*\\b${act} \\d`), `a rival did ${act}`);
 });

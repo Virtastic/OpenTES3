@@ -51,12 +51,15 @@ test('a friend who was reloading gets of every step what one who was there gets'
     const doc = docs.get('b')!; delete doc['lastActivityAt'];
     return { stage: (doc['journal'] as Record<string, number>)[q]!, doc: plain(doc), calls: [...calls].sort().join('\n') };
   };
-  let credited = 0, refused = 0; const bad: string[] = [];
-  for (const [q, stages] of tables.questStages) stages.forEach((_, i) => {
+  let credited = 0, refused = 0, own = 0; const bad: string[] = [];
+  for (const [q, stages] of tables.questStages) for (const i of stages.keys()) {
     const seq = stages.slice(i, i + 2), have = stages[i - 1] ?? 0, there = play(q, have, seq, false), late = play(q, have, seq, true);
     if (there.stage === have) refused++; else credited++;
+    // Finding 2200: who missed her scene at 70 and her death at 100 stays before both, and has the fight and the Mazed Band themselves (almalexia2200.test.ts).
+    if (q === 'tr_sothasil' && have < 70 && seq.join() === '70,100') { assert.equal(late.stage, have, 'Almalexia still comes for them'); own++; continue; }
     if (there.doc !== late.doc || there.calls !== late.calls) bad.push(`${q} ${have} -> ${seq.join(', ')}: ${there.stage} there, ${late.stage} late`);
-  });
+  }
   assert.equal(bad.length, 0, `${bad.length} differ:\n${bad.slice(0, 10).join('\n')}`);
+  assert.equal(own, 1, 'the end of Sotha Sil is in the tables');
   assert.ok(credited > 2000 && refused > 100, `${credited} credited, ${refused} refused`);
 });
