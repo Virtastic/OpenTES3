@@ -53,6 +53,11 @@ test('the plan: seventeen boots for all, only the needed ones for one look, the 
   assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 390, `${m.lightMinutes(p)} min`);
 });
 
+test('a torch lit for a picture is put away before the next view, or the boot ends there (OT3-2871)', opts, () => {
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8'),
+    /\} catch \(e\) \{ fail\(`\$\{name\}: \$\{errMsg\(e\)\}`\); \}[^{}]*if \(v\.holds\) \{\s*await c\.cmd\(`unequip:\$\{CARRIED_LEFT\}`\);\s*await c\.waitFor\([^\n]*< 0`, 30_000/);
+});
+
 test('the repaired meshes: three single pictures in boots that go there anyway, each at a place of its own (OT3-2480)', opts, async () => {
   const m = await lib();
   const night = ['daycolour', 'indoorshadow', 'suncap', 'grain'], bare = m.lightPlan(night), p = m.lightPlan([...night, 'meshes']);

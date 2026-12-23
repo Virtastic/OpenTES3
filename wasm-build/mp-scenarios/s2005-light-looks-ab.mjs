@@ -186,9 +186,14 @@ export default async function run(ctx) {
             for (const j of turns.jumps) fail(`the shadow light jumped ${j.deg.toFixed(1)} degrees in ${Math.round(j.ms)} ms while walking`);
           }
           if (PLAN.spells.some(([n, w]) => n === boot.name && w === name)) await castHere(c, name, fail);
-          if (v.holds) { await c.cmd(`unequip:${CARRIED_LEFT}`); await c.waitFor(`String(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(v.holds)}) < 0`, 30_000, `the ${v.holds} put away`); }
           if (v.interior) { await c.cmd(snapCommand(home)).catch(() => {}); await ctx.sleep(1500); } // back at the door
         } catch (e) { fail(`${name}: ${errMsg(e)}`); }
+        // Whatever went wrong above: a torch left in the hand would light every later picture of this boot, so without this the boot ends here.
+        if (v.holds) {
+          await c.cmd(`unequip:${CARRIED_LEFT}`);
+          await c.waitFor(`String(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(v.holds)}) < 0`, 30_000, `${name}: the ${v.holds} put away; the views after it are not taken`);
+          await ctx.sleep(1000);
+        }
       }
       await pass.endClient(c);
       const list = meshListProblem(c.logMatches(/Mesh fix/), MESH_LIST);
