@@ -52,6 +52,7 @@ import { rekeyPhaseTable, scanIndexMap } from '../src/core/content-table';
 import { contentRefKey, sameContentList } from '../src/proto/ref';
 import { LiveStoreError, openExclusive, stampedContentList } from './migrate-quest-facts';
 import { envValue } from '../src/envnames';
+import { logToStderr } from '../src/log';
 
 export interface RepairOptions {
   data: string;
@@ -192,6 +193,7 @@ export function formatRepairReport(r: RepairReport): string {
 }
 
 function cli(argv: string[]): number {
+  logToStderr();
   const opt = (k: string): string | undefined => { const i = argv.indexOf(k); return i === -1 ? undefined : argv[i + 1]; };
   const flag = (k: string): boolean => argv.includes(k);
   const data = opt('--data');

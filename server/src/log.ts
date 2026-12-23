@@ -217,13 +217,17 @@ export function onLog(fn: Subscriber): () => void {
   };
 }
 
+/** A command line tool prints its report on stdout: its log lines go beside it, or nobody can read the report (OT3-2732). */
+let toStderr = false;
+export function logToStderr(): void { toStderr = true; }
+
 export function log(level: LogLevel, event: string, fields?: Record<string, unknown>): void {
   if (ORDER[level] < ORDER[minLevel]) return;
   const entry: LogEntry = {
     ts: new Date().toISOString(), level, event, ...(fields ? redact(fields) : undefined),
   };
   const line = JSON.stringify(entry);
-  process.stdout.write(line + '\n');
+  (toStderr ? process.stderr : process.stdout).write(line + '\n');
 
   ring.push(entry);
   if (ring.length > RING_SIZE) ring.splice(0, ring.length - RING_SIZE);

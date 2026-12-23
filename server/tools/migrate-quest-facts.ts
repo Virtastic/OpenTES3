@@ -61,6 +61,7 @@ import type { CellDoc } from '../src/persist/cellstore';
 import { rekeyPhaseTable } from '../src/core/content-table';
 import { sameContentList } from '../src/proto/ref';
 import { envValue } from '../src/envnames';
+import { logToStderr } from '../src/log';
 
 /** One fact per ref comes out of a shared doc: the highest (finding 760 stacks later ones over it). */
 const RANK: Record<Fact['t'], number> = { dead: 5, disabled: 4, enabled: 4, moved: 3, lock: 2, invDelta: 2, forked: 1 };
@@ -566,6 +567,7 @@ export function formatReport(r: Report): string {
 }
 
 function cli(argv: string[]): number {
+  logToStderr();
   const opt = (k: string) => { const i = argv.indexOf(k); return i === -1 ? undefined : argv[i + 1]; };
   const flag = (k: string) => argv.includes(k);
   const data = opt('--data');
