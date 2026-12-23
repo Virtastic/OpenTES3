@@ -13318,10 +13318,28 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (d.id === 'omw-tour') return d.querySelector('#omw-tour-next');
     return on && on.tagName === 'BUTTON' && d.contains(on) ? on : d.id === 'omw-ask' ? null : d.querySelector('button');
   }
+  // Finding 1331: asking the browser for its controllers is the dearest thing this page did twenty times a second. Without one
+  // it asks once a second; the browser says when one comes (at its first button), and then every time.
+  function omwPadLooks(get){
+    var here = false, n = 0;
+    return {
+      came: function(){ here = true; },
+      look: function(){
+        if (!here && n++ % 20) return null;
+        var pads = get() || [];
+        here = false;
+        for (var i = 0; i < pads.length; i++) if (pads[i]) here = true;
+        return pads;
+      }
+    };
+  }
   /*END PADBOX*/
-  var pad = { a: true, b: true };
+  var pad = { a: true, b: true }, padLooks = omwPadLooks(function(){ return navigator.getGamepads ? navigator.getGamepads() : []; });
+  window.addEventListener('gamepadconnected', padLooks.came);
   setInterval(function(){
-    pad = omwPadStep(pad, navigator.getGamepads ? navigator.getGamepads() : []);
+    var pads = padLooks.look();
+    if (!pads) return;
+    pad = omwPadStep(pad, pads);
     if (!pad.act || !document.hasFocus()) return;
     var box = window.__omwBox && window.__omwBox();
     if (pad.act === 'press'){ var b = omwPadButton(box || visibleDialog(), document.activeElement, Date.now()); if (b) b.click(); return; }
