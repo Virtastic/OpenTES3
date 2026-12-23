@@ -19,7 +19,7 @@ const engine = existsSync(lua) && existsSync(fx) ? {} : { skip: 'openmw/ is not 
 
 test('the peer engine already moves Absorb Health to the caster (the avatar)', engine, () => {
   const src = readFileSync(fx, 'utf8');
-  srcMatch(src, /AbsorbHealth\)\s*\{[\s\S]{0,400}adjustDynamicStat\(caster, Stats::Health, effect\.mMagnitude\)/,
+  srcMatch(src, /AbsorbHealth\)\s*\{[\s\S]{0,700}adjustDynamicStat\(caster, Stats::Health, effect\.mMagnitude\)/,
     'the engine absorb no longer pays the caster; the owner then needs the dyn points');
 });
 

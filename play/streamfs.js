@@ -289,7 +289,7 @@
         const get = async (s, e) => {
           for (;;) {
             try { return await rangeFetch(url, s, e, tries, budget, fl); }
-            catch (err) { if (!err || !err.yielded) throw err; while (!fl.wanted && !fl.dead && fg > 0) await nap(25); }
+            catch (err) { if (!err || !err.yielded) throw err; while (!fl.wanted && !fl.dead && (fg > 0 || nearOut)) await nap(25); }
           }
         };
         // Nearer to the chunk's start than FIRST_MIN: in one piece, one round trip.
@@ -1244,7 +1244,7 @@
           let buf;
           while (!buf && ok) {
             try { buf = await readHosted(r, false); }
-            catch (err) { if (err && err.yielded) while (fg > 0) await nap(25); else ok = false; }
+            catch (err) { if (err && err.yielded) while (fg > 0 || nearOut) await nap(25); else ok = false; }
           }
           if (!buf) break;
           const copy = buf.slice(); // its own buffer, transferred; the store and a joined read keep the original
@@ -1304,7 +1304,7 @@
           while (!buf) {
             try { buf = await readHosted(m, waits, read); }
             // Somebody else's fetch, let go by the game and given up for another read: after that one, again.
-            catch (err) { if (!err || !err.yielded || over) throw err; while (!waits && !over && fg > 0) await nap(25); }
+            catch (err) { if (!err || !err.yielded || over) throw err; while (!waits && !over && (fg > 0 || nearOut)) await nap(25); }
           }
           const a = hd[1], b = hd[2], c = hd[3];
           let same = !over && !mixed && buf.length === n;
