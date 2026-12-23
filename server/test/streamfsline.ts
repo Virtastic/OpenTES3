@@ -140,7 +140,9 @@ export function line(mbit: number, stored?: number[], silent?: RegExp, disk?: { 
     ask: async (at: number) => {
       const t = now, g = ++gen;
       post({ data: { ask: 1, pkey: FILE.pkey, pos: at, gen: g } });
-      await run(() => Atomics.load(ctrl, 0) === g);
+      setT(() => {}, 200_000); // no answer is an answer here (n: -2); the page would stand still for good
+      await run(() => Atomics.load(ctrl, 0) === g || now >= t + 200_000);
+      if (Atomics.load(ctrl, 0) !== g) return { ms: now - t, n: -2 };
       const n = ctrl[1]!, rel = ctrl[15]!;
       for (let i = rel; i < n; i += 1021) if (data[i] !== piece(at - rel + i, 1)[0]) return { ms: now - t, n: -1 };
       return { ms: now - t, n: n && n - rel };

@@ -32,3 +32,25 @@ the line is in it. The list or the doors were named 3 s before.
 So a real street was not hit: its houses share most of their files, and all twelve found room. The list of towns was.
 
 - **Proof:** `server/test/door2074.test.ts` (twelve made-up houses; at 5 Mbit/s it fails on the old code). Not run in a browser.
+
+## From the review: those that wait go first
+
+- **What was left:** a fetch that gave its share of the line back was not counted while it waited. As soon as the player's page was free again, new ones began in its place, and it came back beside them.
+  With everybody who came into view there were more on the line, each cut off and asked for again.
+- **Fix:** those that wait are counted (`nearParked`), and nothing new is begun ahead until they are back on the line.
+- **Seen on the way:** before 2133 the same case stood still altogether. The fetches that had given way waited for the person to be here, and that person's gear waited for a share of the line.
+  Reads of the game were still answered; everything fetched ahead stopped.
+- **Measured** as above, 200 files of 100 kB fetched ahead at 5 Mbit/s, somebody new in view every 200 ms, 25 times:
+
+  | | most at once | requests for 200 files | done |
+  |---|---|---|---|
+  | before 2133 | 6 | 6, then none | never |
+  | with 2133 | 156 | 2106 | not all of them |
+  | with this | 6 | 350 | after 39 s, all |
+
+  At 25 and 100 Mbit/s all three are the same: 8 and 16 at once, 200 requests.
+- **Twelve doors and a strider's list of four towns at once, then into a house** (made-up places that share nothing): at 5 Mbit/s 170.5 s before 2133 (171 reads in a piece), 8.3 s with it (0), and the
+  same with this. At 25 Mbit/s 2.1 s with all three.
+- **No question of the game's stays without an answer:** 60 random mixes of places, refusals, reads and questions, 2 to 100 Mbit/s: every one answered with the right bytes, the longest after 5.2 s,
+  and never more held than the page allows.
+- **Proof:** `server/test/near2133.test.ts`. On the simulated line only; not run in a browser.

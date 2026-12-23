@@ -1028,7 +1028,7 @@
       const RUN = 262144, GAP = 32768, NEAR_LANES = 16;
       const nearAt = new Map();  // pkey -> its runs by place: { f, at, end, buf, done, fl, begun, dead }
       const nearOld = [], nearLists = new Set();
-      let nearHeld = 0, nearAir = 0, nearGoing = 0, nearBad = 0;
+      let nearHeld = 0, nearAir = 0, nearGoing = 0, nearParked = 0, nearBad = 0;
       // The last run that begins at or before pos.
       const nearIndex = (l, pos) => { let lo = 0, hi = l.length; while (lo < hi) { const c = (lo + hi) >> 1; if (l[c].at <= pos) lo = c + 1; else hi = c; } return lo - 1; };
       function nearFind(pkey, pos) { const l = nearAt.get(pkey), i = l ? nearIndex(l, pos) : -1; return i >= 0 && pos < l[i].end ? l[i] : undefined; }
@@ -1111,9 +1111,9 @@
             try { r.buf = await rangeFetch(r.f.url, r.at, r.end, 2, 20000, r.fl); break; }
             catch (err) {
               if (!err || !err.yielded) break;
-              nearAir -= n; nearGoing--; // it is not on the line while it waits: what is entered needs the room there too
+              nearAir -= n; nearGoing--; nearParked++; // it is not on the line while it waits: what is entered needs the room there too
               while (!r.fl.wanted && (fg > 0 || nearUrgent)) await nap(10);
-              nearAir += n; nearGoing++;
+              nearAir += n; nearGoing++; nearParked--;
             }
           }
           nearAir -= n; nearGoing--;
@@ -1162,7 +1162,8 @@
           await putting;
           let left = (m.meshes || []).length;
           for (const x of m.meshes || []) scan(x).catch(() => {}).then(() => { left--; });
-          const may = () => (urgent || (fg === 0 && !nearUrgent)) && nearGoing < NEAR_LANES && (nearAir < 524288 || nearAir * slowness < 250);
+          // Those that wait go first (nearParked): with new ones begun in their place there were more on the line after every read of the game.
+          const may = () => (urgent || (fg === 0 && !nearUrgent && !nearParked)) && nearGoing < NEAR_LANES && (nearAir < 524288 || nearAir * slowness < 250);
           for (;;) {
             if (found.length && !q.length) await list.flush();
             while (q.length && (q[0].begun || may())) q.shift().go();
