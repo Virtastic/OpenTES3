@@ -13,4 +13,5 @@
   is called "Outlander-" and six signs.
 - **Proof:** `server/test/staffname2039.test.ts`: fifteen players, every command of the table and every button through the front door, and every frame the
   players receive searched for the address. A command or a button added later must be added there, or the test fails. Red before (27 of 697 frames), green now.
+  Such an account can be befriended and blocked by the name that is shown (the test asks for a friend by it).
 - **Left:** a reason the operator types is shown to the player as typed.

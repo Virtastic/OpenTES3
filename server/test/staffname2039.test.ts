@@ -79,6 +79,9 @@ test('finding 2039: an account that signs in with an e-mail address is never sho
   await wait(400);
   assert.ok(got.some((g) => /Outlander-[0-9a-f]{6}/.test(g)), 'they are seen under a made-up name');
   assert.deepEqual(got.filter((g) => /somebody|example\.net/.test(g)).map((g) => g.replace(/[^\x20-\x7e]+/g, ' ').slice(0, 200)), []);
+  const shown = /Outlander-[0-9a-f]{6}/.exec(got.join(' '))![0];
+  c.sendEvent('FriendRequest', { name: shown });
+  await s.waitUntil(() => s.inbox.events.some((e) => /Friend/.test(e.name) && JSON.stringify(e.value).includes('Watcher')), 'the friend request reaches them by the name that is shown');
   const r = await d.press('/world/action', { kind: 'kick', target: 'somebody@example.net' });
   assert.equal(r.body.ok, true, 'and the desk still finds them');
 });

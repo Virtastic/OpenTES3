@@ -1433,7 +1433,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (!lifted && !liftedIp) return rec.no('notfound', `"${name}" is not banned.`);
       if (lifted) rec.targetKey = lifted.toLowerCase();
       audit(rec, actor, 'unban', { account: lifted !== undefined, ip: liftedIp });
-      return `Unbanned ${name}${liftedIp ? ' (IP)' : ''}.`;
+      return `Unbanned ${lifted ?? name}${liftedIp ? ' (IP)' : ''}.`;
     },
   },
   ipban: {

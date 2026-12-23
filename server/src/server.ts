@@ -2408,7 +2408,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       ?? accounts.usernameOf(acct)
       ?? roster.activeForAccount(acct)?.name,
     // Resolution must accept what players SEE, which is now the username.
-    resolveName: (name) => accounts.keyForUsername(name) ?? (accounts.existsNow(name) ? name.toLowerCase() : undefined),
+    // Finding 2039: last, the made-up name of an account that signs in with an address: only the roster knows it.
+    resolveName: (name) => accounts.keyForUsername(name) ?? (accounts.existsNow(name) ? name.toLowerCase() : roster.findByName(name)?.accountKey),
     characterAccount: (name) => accounts.characterByName(name)?.key, // OT3-278 (wire F7)
     now: () => Date.now(),
     levelOf,

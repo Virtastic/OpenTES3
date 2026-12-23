@@ -57,6 +57,6 @@ test('finding 2071: the name people see is enough to lift a ban, and an account 
   assert.equal((await d.cmd('ban', 'Nightshade', 'spam')).body.ok, true);
   await c.closed;
   assert.equal(await signIn(d, 'Eve'), 'BANNED');
-  assert.equal((await d.cmd('unban', 'Nightshade')).body.ok, true, 'the handle the operator banned is the one they lift');
+  assert.equal((await d.cmd('unban', 'Nightshade')).body.message, 'Unbanned Eve.', 'the handle the operator banned is the one they lift, and the answer says whose account it was');
   assert.equal(await signIn(d, 'Eve'), 'in');
 });
