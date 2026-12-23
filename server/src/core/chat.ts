@@ -9,6 +9,8 @@ import type { Moderation } from './moderation';
 import { msg as tr, type Msg, type MsgArgs, type MsgCode } from '../l10n'; // `msg` is a local name here
 
 /** What chat delivery needs to know about the world it runs in. */
+interface Budget { tokens: number; at: number }
+
 export interface ChatContext {
   roster: Roster;
   /** Record a delivered line for SCROLLBACK. Optional so a partial context in a test still
@@ -32,7 +34,14 @@ export interface ChatContext {
   lastGlobalAt?: Map<string, number>;
   globalCooldownMs?: number;
   // OT3-583: accountKey -> its budget for lines the whole server hears (world, world-scoped say).
-  wideChat?: Map<string, { tokens: number; at: number }>;
+  wideChat?: Map<string, Budget>;
+  // Finding 1835: accountKey -> its budget for lines people nearby hear, and for whispers to strangers.
+  nearChat?: Map<string, Budget>;
+  strangerWhispers?: Map<string, Budget>;
+  /** Who whispered to whom, and when (`from>to`). */
+  whispered?: Map<string, number>;
+  /** Friends, or in one party or fellowship. */
+  knowEachOther?(a: string, b: string): boolean;
   // OT3-67: may this player read and post on the Novice channel? Absent = nobody may.
   noviceOk?(player: Player): boolean;
   // OT3-185: the public-channel filter (makeChatFilter). Absent = no filtering.
@@ -156,6 +165,48 @@ function wideRefusal(budget: Map<string, { tokens: number; at: number }>, player
     for (const [k, v] of budget) if (v.tokens + (now - v.at) / WIDE_EVERY_MS >= WIDE_BURST) budget.delete(k);
   }
   return null;
+}
+
+// Finding 1835: one connection may send five lines a second. That was all that held somebody who whispers to a
+// stranger, or shouts and waves beside them. Lines people nearby hear: a pasted
+// paragraph at once (20, as the connection allows), then one in two seconds. Whispers to people
+// who are no friends, share no party or fellowship and have not whispered back in the last ten minutes: a few, then
+// one in twenty seconds, counted over all of them together. The answer is the same whether a block or a mute holds.
+const NEAR_BURST = 20;
+const STRANGER_WHISPERS = 6;
+const STRANGER_WHISPER_EVERY_MS = 20_000;
+const ANSWERED_MS = 10 * 60_000;
+
+function spend(budget: Map<string, Budget>, key: string, burst: number, every: number, now: number): boolean {
+  const b = budget.get(key) ?? { tokens: burst, at: now };
+  b.tokens = Math.min(burst, b.tokens + (now - b.at) / every);
+  b.at = now;
+  budget.set(key, b);
+  if (b.tokens < 1) return false;
+  b.tokens -= 1;
+  if (budget.size > 10_000) for (const [k, v] of budget) if (v.tokens + (now - v.at) / every >= burst) budget.delete(k);
+  return true;
+}
+
+function nearRefused(ctx: ChatContext, player: Player, line: string): boolean {
+  if (spend(ctx.nearChat ??= new Map(), player.accountKey, NEAR_BURST, WIDE_EVERY_MS, Date.now())) return false;
+  refuseLine(player, tr('srv.chat.rate'), line);
+  log('info', 'chat.near_refused', { from: player.name });
+  return true;
+}
+
+function whisperRefused(ctx: ChatContext, player: Player, to: string, line: string): boolean {
+  const now = Date.now(), from = player.accountKey;
+  const sent = ctx.whispered ??= new Map();
+  if (ctx.knowEachOther?.(from, to) !== true && now - (sent.get(`${to}>${from}`) ?? -Infinity) >= ANSWERED_MS
+    && !spend(ctx.strangerWhispers ??= new Map(), from, STRANGER_WHISPERS, STRANGER_WHISPER_EVERY_MS, now)) {
+    refuseLine(player, tr('srv.chat.rate'), line);
+    log('info', 'chat.whisper_refused', { from: player.name });
+    return true;
+  }
+  sent.set(`${from}>${to}`, now);
+  if (sent.size > 10_000) for (const [k, at] of sent) if (now - at >= ANSWERED_MS) sent.delete(k);
+  return false;
 }
 
 // Type alias (not interface) so it structurally satisfies JsLike's index signature.
@@ -322,6 +373,7 @@ function deliverWhisper(
     refuseLine(player, tr('srv.chat.whisper_nobody', { name: toAcct }), line);
     return;
   }
+  if (whisperRefused(ctx, player, target.accountKey, line)) return; // finding 1835
   recordChat(mod, player, 'whisper', line);
   const muted = ctx.isMuted?.(target.accountKey, player.accountKey) === true;
   if (!muted) {
@@ -377,6 +429,7 @@ export function handleChatSend(
   const emote = channel === 'say' || channel === 'world' || channel === 'global' ? parseEmote(line) : undefined;
   if (emote !== undefined) {
     if ('empty' in emote) { serverWhisper(player, tr('srv.chat.me_usage')); return; }
+    if (nearRefused(ctx, player, line)) return; // finding 1835
     recordChat(mod, player, 'say', line);
     const shown = ctx.filter ? ctx.filter(emote.text) : emote.text;
     const msg: ChatMessageBody = {
@@ -405,7 +458,7 @@ export function handleChatSend(
       return;
     }
     line = line.slice(0, MAX_GLOBAL_CHARS);
-  }
+  } else if (channel === 'say' && nearRefused(ctx, player, line)) return; // finding 1835
 
   if (channel === 'whisper') {
     deliverWhisper(ctx, player, whisperTo, line, mod);

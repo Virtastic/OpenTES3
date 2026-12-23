@@ -764,6 +764,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     pvpPairsTimer = guardedTimeout('pvp_pairs_soon', () => { pvpPairsTimer = undefined; pushPvpPairs(); }, 100);
     pvpPairsTimer.unref?.();
   };
+  /** Friends, or in one party or fellowship (account keys): no stranger's limits hold between them. */
+  const knowEachOther = (a: string, b: string): boolean => socialStore.areFriends(a, b)
+    || (socialStore.partyOf(a)?.members.includes(b) ?? false) || (socialStore.fellowshipOf(a)?.members.includes(b) ?? false);
   const pvpConsent = new PvpConsent({ // OT3-163
     findByName: (name) => roster.findByName(name),
     byId: (id) => roster.get(id),
@@ -773,6 +776,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     dead: (id) => (downed?.isDowned(id) ?? false) || deathWait.isWaiting(id), // finding 1707
     busy: (id) => busy.pvpShielded(id), // OT3-278: no duel asks to a player in a window / away / arriving
     blocked: (a, b) => socialStore.blockedEitherWay(a.accountKey, b.accountKey), // OT3-571
+    friends: (a, b) => knowEachOther(a, b), // finding 1836
   });
   // The dashboard operator as a command actor (runCommand, factsAction).
   const execAs = async (actor: { accountKey: string; name: string; rank: number }, cmd: string, parts: string[]):
@@ -1118,6 +1122,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       : []),
     partyMembers: (accountKey) => socialStore.partyOf(accountKey)?.members ?? [],
     fellowshipMembers: (accountKey) => socialStore.fellowshipOf(accountKey)?.members ?? [], // OT3-650
+    knowEachOther, // finding 1835
     // Opt-in per deployment: a crowded public world wants proximity say, a co-op session
     // very much does not (friends spread across the map must still be able to talk).
     sayProximity: config.rules.sayScope === 'proximity',
@@ -2511,6 +2516,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   relayTimer?.unref();
 
   const trades = new Trades({
+    friends: knowEachOther, // finding 1836
     findByName: (name) => roster.findByName(name),
     inventoryOf: (charId) => playerStore.getCached(charId)?.inventory ?? [],
     // OT3-278: every id whose count the trade moved is the server's on a resume (a TradeApply
@@ -2572,7 +2578,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     characterByName: (name) => accounts.characterByName(name),
     onlineChar: (charId) => { const p = roster.activeForChar(charId); return p?.inWorld ? p : undefined; },
     refuses: (from, to) => socialStore.blockedEitherWay(from, to) || socialStore.isMuted(to, from),
-    friends: (a, b) => socialStore.areFriends(a, b) || (socialStore.partyOf(a)?.members.includes(b) ?? false) || (socialStore.fellowshipOf(a)?.members.includes(b) ?? false), // finding 1792
+    friends: knowEachOther, // finding 1792
     charsOf: (account) => accounts.characterIds(account),
     send: (p, event, body) => p.peer.sendEvent(event, body as JsLike),
     now: () => Date.now(),

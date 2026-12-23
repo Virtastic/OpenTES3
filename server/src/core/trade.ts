@@ -37,6 +37,7 @@ import { departures } from './departures';
 import { moveStolen, type StolenEntry } from './stolen';
 import { parseNamedStacks, pickNamed, type ItemMax, type NamedStack } from './containerstates';
 import { guardedTimeout } from './beat';
+import { AskPatience } from './askpatience';
 
 export type Item = { id: string; n: number };
 /** One stack's state (persist/playerstore.ts ItemStateDoc): n, condition, charge, soul. */
@@ -73,6 +74,8 @@ export interface TradeDeps {
   blocked?(a: Player, b: Player): boolean;
   inCombat?(id: number): boolean;
   busy?(id: number): boolean;
+  /** Finding 1836: friends, or in one party or fellowship: their questions are not counted. */
+  friends?(a: string, b: string): boolean;
   /** OT3-952: why `busy` holds (busy.ts BusyFlags.why: 'window' | 'hidden' | 'arriving'), for
    *  the trade.refused line only. Absent = 'busy'. */
   busyWhy?(id: number): string;
@@ -145,6 +148,7 @@ export function standTogether(a: Player, b: Player, aAt?: { cellKey: string; x: 
 export class Trades {
   private seq = 0;
   private readonly byPlayer = new Map<number, Trade>();
+  private readonly patience = new AskPatience(); // finding 1836
   private readonly asks = new Map<number, { from: number; at: number }[]>(); // to -> asks
   private readonly refusalSaid = new Map<number, { key: string; at: number }>(); // OT3-952 log throttle
   private readonly awayByChar = new Map<string, Trade>(); // OT3-953: charId -> the trade it left
@@ -265,10 +269,13 @@ export class Trades {
     if ((this.asks.get(p.id) ?? []).some((a) => a.from === t.id && now - a.at < ASK_TTL_MS)) return this.accept(p, name);
     const mine = live.find((a) => a.from === p.id);
     if (mine && now - mine.at < ASK_COOLDOWN_MS) return this.refuseAsk(p, t, 'cooldown', 'cooldown');
+    const counted = this.d.friends?.(p.accountKey, t.accountKey) !== true;
+    if (counted && this.patience.spent(p.accountKey, t.accountKey, now)) return this.refuseAsk(p, t, 'cooldown', 'unanswered'); // finding 1836
     const list = live.filter((a) => a.from !== p.id);
     if (list.length >= ASK_PER_TARGET) return this.refuseAsk(p, t, 'busy', 'target_asks_full');
     list.push({ from: p.id, at: now });
     this.asks.set(t.id, list);
+    if (counted) this.patience.asked(p.accountKey, t.accountKey, now);
     this.d.send(t, 'TradeAsk', { fromName: p.name });
   }
 
@@ -284,6 +291,7 @@ export class Trades {
     if (!standTogether(p, from)) return this.fail(p, 'too_far');
     if (this.byPlayer.has(from.id) || this.byPlayer.has(p.id) || this.d.downed?.(from.id) || this.d.downed?.(p.id)) return this.fail(p, 'busy');
     this.asks.set(p.id, (this.asks.get(p.id) ?? []).filter((a) => a !== ask));
+    this.patience.answered(p.accountKey, from.accountKey);
     const t: Trade = { id: ++this.seq, a: { p: from, offer: [], stage: 0 }, b: { p, offer: [], stage: 0 } };
     this.byPlayer.set(from.id, t);
     this.byPlayer.set(p.id, t);

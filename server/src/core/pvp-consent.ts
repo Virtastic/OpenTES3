@@ -14,6 +14,7 @@ import type { Player } from './players';
 import type { LValue } from '../proto/lser';
 import { log } from '../log';
 import { standTogether } from './trade'; // finding 103
+import { AskPatience } from './askpatience';
 
 export const DUEL_ASK_MS = 30_000;
 export const DUEL_MAX_MS = 10 * 60_000;
@@ -41,9 +42,12 @@ export interface ConsentDeps {
   dead?(id: number): boolean;
   /** OT3-571: either has blocked the other (social.ts): no challenge is delivered. */
   blocked?(a: Player, b: Player): boolean;
+  /** Finding 1836: friends, or in one party or fellowship: their challenges are not counted. */
+  friends?(a: string, b: string): boolean;
 }
 
 export class PvpConsent {
+  private readonly patience = new AskPatience(); // finding 1836
   private readonly asks = new Map<string, number>(); // `${from}>${to}` -> at
   private readonly duels = new Map<number, { with: number; until: number }>();
   private readonly flagged = new Set<number>();
@@ -191,6 +195,7 @@ export class PvpConsent {
     const mine = this.asks.get(`${p.id}>${t.id}`);
     if (mine !== undefined && now - mine < DUEL_ASK_MS) return this.refuse(p, 'already_asked', msg('srv.pvp.already_asked', { name: t.name }), t);
     if (answer) {
+      this.patience.answered(p.accountKey, t.accountKey);
       this.asks.delete(`${t.id}>${p.id}`);
       const until = now + DUEL_MAX_MS;
       this.duels.set(p.id, { with: t.id, until });
@@ -199,6 +204,10 @@ export class PvpConsent {
       log('info', 'pvp.duel_start', { a: t.name, b: p.name });
       this.d.changed?.();
       return;
+    }
+    if (this.d.friends?.(p.accountKey, t.accountKey) !== true) {
+      if (this.patience.spent(p.accountKey, t.accountKey, now)) return this.refuse(p, 'unanswered', msg('srv.pvp.already_asked', { name: t.name }), t);
+      this.patience.asked(p.accountKey, t.accountKey, now);
     }
     this.asks.set(`${p.id}>${t.id}`, now);
     this.d.tell(t, msg('srv.pvp.challenged_by', { name: p.name }));
