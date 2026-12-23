@@ -784,6 +784,13 @@ export class ScriptOrders {
     wait();
   }
 
+  /** Finding 1479: a private copy went away, or (`renamed`) goes on in another phase. The next one in this phase (the one who left
+   *  is back, or a stranger is at the same step) is a fresh body that fights nobody: the order that sets it on somebody is no repeat. */
+  forgetCopyFight(refKey: string, vphase: string, renamed = false): void {
+    const any = `w|${vphase}|${refKey}|combat|`, mine = `|${refKey}|combat|`;
+    for (const k of this.recent.keys()) if (k.startsWith(any) || (!renamed && k.startsWith('c|') && k.includes(mine))) this.recent.delete(k);
+  }
+
   /** Finding 124: the actor died (or was reset): its next life takes its scripts' changes again. */
   forgetActor(refKey: string): void {
     const tag = `|${refKey}|`;

@@ -3450,6 +3450,7 @@ export class WorldState {
       if (!this.variants.rehome(cellKey, v.refKey, phase, cellKey, to)) continue;
       peer.peer.sendEvent('VariantRehome', { ref: v.refKey, phase, toCellKey: cellKey, toPhase: to });
       this.onVariantRenamed?.(cellKey, v.refKey, phase, cellKey, to);
+      this.scriptOrders.forgetCopyFight(v.refKey, phase, true); // finding 1479
       const ref = parseRefKey(v.refKey);
       if (ref && at && at.pos.join() !== v.place) {
         const [x, y, z] = at.pos, rotZ = at.rot[2];
@@ -3680,6 +3681,7 @@ export class WorldState {
     const peer = this.roster.get(peerId);
     if (peer?.system === true) peer.peer.sendEvent('VariantRehome', { ref: refKey, phase, toCellKey: toCell, toPhase });
     this.onVariantRenamed?.(fromCell, refKey, phase, toCell, toPhase);
+    if (phase !== toPhase) this.scriptOrders.forgetCopyFight(refKey, phase, true); // finding 1479
     log('info', 'phase.variant_rehome', { from: fromCell, to: toCell, key: refKey, phase, toPhase });
     this.resendPeerCell(toCell);
     if (toCell !== fromCell) this.resendPeerCell(fromCell);
@@ -3732,7 +3734,8 @@ export class WorldState {
     }
     v.fightSeenBy = [...seen].slice(-32);
   }
-  private calmVariantFight(cellKey: string, v: { refKey: string; fighting?: boolean; fightSeenBy?: number[] }): void {
+  private calmVariantFight(cellKey: string, v: { refKey: string; phase: string; fighting?: boolean; fightSeenBy?: number[] }): void {
+    this.scriptOrders.forgetCopyFight(v.refKey, v.phase); // finding 1479: gone, or on its feet again
     if (v.fighting !== true || !v.fightSeenBy?.length) return;
     const ref = parseRefKey(v.refKey);
     if (!ref) return;
