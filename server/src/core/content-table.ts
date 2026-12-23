@@ -326,8 +326,9 @@ export function ownLocalScriptIds(table: ScriptClassLists | undefined, patterns:
 /** Scripts no rule of the scanner names that must not forget either.
  *  Finding 1457: Taren Andoren (MS_Adulterer) hides while his memory is empty and shows himself at stage 10 only: a login
  *  during his walk, at stage 20, hid him for good.
- *  Finding 1458: Hircine in the Huntsman's Hall begins at BM_WildHunt 82 only, and writes 85 before he asks his question. */
-const FORGETFUL: ReadonlySet<string> = new Set(['tarenscript', 'hircine2script']);
+ *  Finding 1458: Hircine in the Huntsman's Hall begins at BM_WildHunt 82 only, and writes 85 before he asks his question.
+ *  Finding 1459: the trackers' marker (BM_BearHunt2) sets trackercount to 3 once, at the start of the hunt. */
+const FORGETFUL: ReadonlySet<string> = new Set(['tarenscript', 'hircine2script', 'weretrackerscript']);
 
 const MOVE_OPS = new Set(['positioncell', 'position', 'setpos', 'setatstart', 'moveworld']);
 
@@ -941,7 +942,7 @@ export class ContentTable {
     for (const s of this.scriptsInCell.get(cellKey.toLowerCase()) ?? []) if (this.forgivingScripts.has(s)) return true;
     return false;
   }
-  /** The one place a script of that table stands (findings 1457 and 1458), undefined when there is none or more than one. */
+  /** The one place a script of that table stands (findings 1457 to 1459), undefined when there is none or more than one. */
   clientLocalPlace(script: string): { cellKey: string; refKey: string } | undefined {
     const at = [...this.refsInCell].filter(([, m]) => m.has(script)).map(([cellKey, m]) => ({ cellKey, refKey: m.get(script)! }));
     return at.length === 1 ? at[0] : undefined;

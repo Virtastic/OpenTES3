@@ -200,7 +200,7 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     out.push({ finding: 1432, what: 'the death of ranes ienith was never read' });
   }
 
-  // Finding 1458: with script classes off nobody kept what this script remembers, and it does not find its way back
+  // Findings 1458 and 1459: with script classes off nobody kept what these two scripts remember, and none finds its way back
   // from an empty memory at these stages.
   const memory = (script: string): { get(name: string): number; set(vals: Record<string, number>): void; cell: string; ref: string } | undefined => {
     const at = t.scriptPlace?.(script);
@@ -216,6 +216,13 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     const come = answer && t.phaseRefsOf(answer[1])[0], fact = come && doc.facts?.[come.cellKey]?.[come.refKey];
     if (!answer) { hircine.set({ speech: 10 }); out.push({ finding: 1458, what: 'hircine asks again' }); }
     else if (fact?.t !== 'dead' && !layer(fact, 'enabled')) { hircine.set({ speech: 15, aspect: answer[0] }); out.push({ finding: 1458, what: `${answer[1]} comes` }); }
+  }
+  // Only this script gives the count its first 3. (Below 0: a friend's hunt before their own, finding 637; theirs has not begun.)
+  const hunted = ci(doc.globals, 'trackercount');
+  const trackers = stage('bm_bearhunt2') >= 10 && stage('bm_bearhunt2') < 30 && hunted !== undefined && hunted >= 0 ? memory('weretrackerscript') : undefined;
+  if (trackers && trackers.get('doonce') === 0) {
+    trackers.set({ doonce: 1 });
+    out.push({ finding: 1459, what: `the trackers are counted already: ${hunted}` });
   }
 
   // Finding 987: the stage and PCVampire were stored, the spells of the same script were not.

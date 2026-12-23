@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1063 finding 1458: A NEW PAGE IN THE MIDDLE OF A SCENE THAT CANNOT BEGIN TWICE, script classes off. The game's own
+// OT3-1063 findings 1458 and 1459: A NEW PAGE IN THE MIDDLE OF A SCENE THAT CANNOT BEGIN TWICE, script classes off. The game's own
 // scripts are played here: with an empty memory (as it was), with the memory kept (as it is), and with what the repair at the
 // login writes for a character who was stuck before.
 import test from 'node:test';
@@ -61,4 +61,17 @@ test('finding 1458: Hircine asks his question, and the aspect comes, after a rel
   healthy('the aspect stands there', { journal: { bm_wildhunt: 88 }, facts: { 'the hall': { 'c:31422:2': { t: 'enabled' } } } });
   healthy('his scene goes on by itself', { journal: { bm_wildhunt: 88 }, memberVars: { 'the hall': { 'c:31424:2': { speech: 13, aspect: 2 } } } });
   healthy('the aspect is dead', { journal: { bm_wildhunt: 93 } });
+});
+
+test('finding 1459: a reload in the hunt for the trackers does not count three of them anew', { skip }, async () => {
+  const s = await script('weretrackerscript');
+  const hunt = (own: Map<string, number>): number => { const w = newWorld([['trackercount', 1], ['trackersdead', 9]]); w.journal.set('bm_bearhunt2', 10); play(s, own, w, 2); return w.globals.get('trackercount')!; };
+  assert.equal(hunt(new Map()), 3, 'an empty memory: one stands, three are counted, and the stage waits for none');
+  assert.equal(hunt(new Map([['doonce', 1]])), 1, 'the memory kept');
+  const [f, d] = repaired({ journal: { BM_BearHunt2: 10 }, globals: { TrackerCount: 1, trackersdead: 9 } });
+  assert.deepEqual(f, [1459]);
+  assert.equal(hunt(memory(d, 'weretrackerscript')), 1);
+  healthy('never been there: the script has to count its first three', { journal: { bm_bearhunt2: 10 } });
+  healthy('helped a friend before (637): the same', { journal: { bm_bearhunt2: 10 }, globals: { trackercount: -2 } });
+  healthy('over', { journal: { bm_bearhunt2: 30 }, globals: { trackercount: 0 } });
 });
