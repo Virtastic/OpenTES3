@@ -43,7 +43,7 @@ export const QUESTS = Object.freeze({
 });
 
 /** The fields of a phase-quests.json row the credit rule reads (creditRule, creditGives). */
-export const CREDIT_FIELDS = Object.freeze(['stages', 'branches', 'choices', 'chains', 'alternatives', 'unwritten', 'endings', 'byDeath', 'dreams', 'body', 'journey', 'pick', 'clock', 'globals', 'items', 'standing']);
+export const CREDIT_FIELDS = Object.freeze(['stages', 'branches', 'choices', 'chains', 'alternatives', 'unwritten', 'endings', 'byDeath', 'dreams', 'body', 'journey', 'pick', 'clock', 'globals', 'items', 'found', 'standing']);
 
 /** `defs` (QUESTS, MQ_QUESTS) with the credit fields of the run's own tables, and what to say about it. */
 export function questRows(defs, table, from = 'the tables') {
@@ -223,11 +223,13 @@ export function creditRule(row, have, idx, writerWas, globals = {}) {
 }
 
 /** What a credited stage brings besides the journal: the line's items (never gold, 095), the faction it
- *  joins (088) and, for a member of that faction, its reputation (086). `factions`: the member's own. */
+ *  joins (088) and, for a member of that faction, its reputation (086). `factions`: the member's own. An item whose carrier
+ *  the line takes away (finding 1601) comes too, unless the member has it: for one who has it, take it out of `items`. */
 export function creditGives(row, idx, factions = []) {
   const st = row.standing?.[idx] ?? {};
   return {
-    items: Object.fromEntries(Object.entries(row.items?.[idx] ?? {}).filter(([id, n]) => id !== 'gold_001' && n <= 100)), // the server's bounds (effectcheck.ts)
+    items: { ...Object.fromEntries((row.found?.[idx] ?? []).map((id) => [id, 1])),
+      ...Object.fromEntries(Object.entries(row.items?.[idx] ?? {}).filter(([id, n]) => id !== 'gold_001' && n <= 100)) }, // the server's bounds (effectcheck.ts)
     join: (st.join ?? []).filter((f) => !factions.includes(f)),
     rep: Object.fromEntries(Object.entries(st.rep ?? {}).filter(([f]) => factions.includes(f) || (st.join ?? []).includes(f))),
   };
