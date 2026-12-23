@@ -11,6 +11,8 @@
   dialogue, the walk comes as `ActorAI` and was lost in the same way.
 - **Fix:** an order for a copy the simulator has no row for waits in the queue of finding 630: at most 10 s, 64 orders, in the order given. The walk that comes as `ActorAI` waits in
   the same queue. An order that is dropped in the end is said in the log ("dropped: no copy ... here").
+- **Found in review:** the first form also called a copy unknown while it stood but its original was gone (the shared one dead and cleared, or its home cell unloaded, as on a
+  long escort): every order to it would have waited the 10 s. The two are now told apart as `variants.resolve` does, by id alone.
 - **What else can come before the copy, read:** every script order (StartCombat, a cast, stats, spells, Drop, the arrows of `arm`) goes through that queue. The fight, whom it
   follows, its first blow, its pack and its bars are in the copy's own row. A teleport is sent only for a body that stands.
 - **Proof:** Lua runner, "finding 1474". Not run on a real simulator yet: s2065, s184 and s2156 are to show it. Simulator rebuild (its Lua).

@@ -608,7 +608,7 @@ function variants.unknown(data)
     for _, cell in pairs(byCell) do
         for _, v in pairs(cell) do
             local orig = v.phase == data.vphase and (v.orig or resolveContentRef(v.refKey)) or nil
-            if orig and valid(orig) and orig.id == origId then return false end
+            if orig and orig.id == origId then return false end -- as resolve: the copy may outlive its original
         end
     end
     return true

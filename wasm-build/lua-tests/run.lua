@@ -19161,6 +19161,12 @@ do
   check('finding 1474: a copy with no row here is unknown; one being built, and the original, are not',
     variants.unknown({ ref = orig, vphase = 'J' }) == true and variants.unknown({ ref = orig, vphase = 'K' }) == false
     and variants.unknown({ ref = orig }) == false)
+  -- The shared one died and its body was cleared (count 0), or its home cell unloaded: the copy that stands is still known.
+  local n1474 = {}
+  orig.count = 0; n1474[1] = variants.unknown({ ref = orig, vphase = 'K' }) == false and variants.resolve({ ref = orig, vphase = 'K' }) ~= nil
+  orig.count = 1; removed.orig = true; n1474[2] = variants.unknown({ ref = orig, vphase = 'K' }) == false and variants.resolve({ ref = orig, vphase = 'K' }) ~= nil
+  removed.orig = nil
+  check('finding 1474: ...nor is a copy that stands while its original is gone: its orders are not kept 10 s', n1474[1] and n1474[2])
   check('OT3-562: the body is registered with its original and the players whose fight it is (combat, struck)',
     readers[vobj.id] ~= nil and readers[vobj.id].orig == 'orig' and readers[vobj.id].players == '5,5',
     readers[vobj.id] and readers[vobj.id].players)
