@@ -1,8 +1,8 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1063 finding 1482: YOU KILL SOMEBODY ONLY YOUR QUEST BROUGHT IN (Feruren Oran, the first writ; Almalexia). The
+// OT3-1063 findings 1482 and 1483: YOU KILL SOMEBODY ONLY YOUR QUEST BROUGHT IN (Feruren Oran, the first writ; Almalexia). The
 // simulator stands its one copy up again for the next character. That is not said to whoever killed it, also when nobody else is
-// there.
+// there; and the body they can loot stays where it fell.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WorldState } from '../src/core/worldstate';
@@ -51,4 +51,26 @@ for (const crowd of [false, true]) test(`finding 1482: ${crowd ? 'a stranger at 
   assert.ok(evs(w.peer, 'ActorRevive').length > 0, 'the simulator was asked to stand its copy up');
   assert.equal(told(bo, 'ActorRevive').length, 0);
   if (cy) assert.ok(told(cy, 'ActorRevive').length > 0);
+});
+
+test('finding 1483: the body that can be looted stays there, now as on the next visit', async (t) => {
+  const w = await start(t);
+  const bo = await w.join('Bo');
+  await bring(bo);
+  await kill(w, bo);
+  assert.equal(evs(bo.c, 'WorldCellState').some((b) => (b['deaths'] as string[] | undefined)?.includes(K(N))), false, 'told as a death that happens now, not as a record');
+  await settle(2000);
+  assert.deepEqual(told(bo, 'ObjectEnabled').filter((v) => v['enabled'] === false), []);
+  const n = evs(bo.c, 'ContainerState').length;
+  bo.c.sendEvent('ContainerOpen', { ref: R(N), cellKey: CELL, contents: [] });
+  await bo.c.waitUntil(() => evs(bo.c, 'ContainerState').length > n, 'it opens');
+  assert.deepEqual((evs(bo.c, 'ContainerState').at(-1)!['items'] as Body[]).map((x) => x['id']), ['mazed_band_end']);
+  bo.c.sendCellChange('40,40', 4096, 4096, 0);
+  await settle(300);
+  bo.c.sendCellChange(CELL, 4096, 4096, 0);
+  await settle(500);
+  const s = evs(bo.c, 'WorldCellState').filter((b) => b['cellKey'] === CELL).at(-1)!;
+  assert.deepEqual([s['deaths'], s['disabled']], [[K(N)], []]);
+  // It fell once, before their eyes, and is only recorded dead on the next visit (OT3-2679: such a body is laid down, it does not fall).
+  assert.equal(told(bo, 'ActorDeath').length, 1);
 });

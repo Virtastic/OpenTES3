@@ -1800,7 +1800,11 @@ export class WorldState {
    *  copy's death was on their screen for DEATH_SHOW_MS, and then only if the fact is still `dead`. */
   private sendDeadHide(p: Player, charId: string, cellKey: string, refKey: string, out: [string, JsLike][]): void {
     const k = `${charId}|${cellKey}|${refKey}`;
-    const send = (): void => { for (const [name, body] of out) this.sendDelta(p, this.cells.getCached(cellKey) ?? emptyCellDoc(), cellKey, refKey, name, body); };
+    // Finding 1483: a body kept for them (its loot, or a script that would only show it again: 071) lies there on their next
+    // visit, so it is not taken from under their eyes either.
+    const seen = this.deathShown.has(k);
+    const lies = (): boolean => seen && this.viewerOf(p, cellKey) === charId && this.corpseFor(p, this.cells.getCached(cellKey) ?? emptyCellDoc(), cellKey)(refKey) !== false;
+    const send = (): void => { if (!lies()) for (const [name, body] of out) this.sendDelta(p, this.cells.getCached(cellKey) ?? emptyCellDoc(), cellKey, refKey, name, body); };
     const until = this.deathShown.get(k);
     const wait = until === undefined ? 0 : until - Date.now();
     if (wait <= 0) {
