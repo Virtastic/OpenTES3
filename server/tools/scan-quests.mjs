@@ -1476,7 +1476,7 @@ export function parseScript(text) {
  * character though it writes no stage (shrineKoalCave: the Dreugh Warlord's cuirass). `rewards`
  * asks for those rows; the stages alone otherwise. Finding 1181: OnDeath is true once, so a stage its block writes only from
  * a stage of the same quest on (`GetJournalIndex Q >= 40`) carries `from: 40`: the death of an actor who falls earlier is lost.
- * So does one behind `if ( GetJournalIndex Q < 40 ) Return endif` (treboniusScript; finding 567).
+ * So does one behind `if ( GetJournalIndex Q < 40 ) Return endif` (treboniusScript; finding 567), or `!= 50` (ondresNeranoScript; finding 1852).
  * Finding 1289: so is what follows its own `sethealth 0` in the same branch.
  * Finding 1008: `place` is where the player must stand for it (`if ( GetPCCell "Vivec, Arena" == 0 ) Return`, or the branch asks for == 1).
  * Finding 1009: with `living`, instead the stages it writes outside every branch that asks for a death.
@@ -1521,7 +1521,7 @@ export function killStages(text, ownActor, rewards = false, living = false) {
     if (head === 'if') {
       stack.push([...stack[stack.length - 1], ...deadIn(line)]); froms.push(merge(froms[froms.length - 1], fromIn(line)));
       places.push({ at: places.at(-1).at, ...placeIn(line) });
-      const m = line.match(/^if\s*\(?\s*getjournalindex\s*,?\s*"?(\w+)"?\s*\)?\s*(<=?)\s*(\d+)\s*\)?$/i);
+      const m = line.match(/^if\s*\(?\s*getjournalindex\s*,?\s*"?(\w+)"?\s*\)?\s*(<=?|!=)\s*(\d+)\s*\)?$/i); // `!=`: finding 1852
       early.push(m ? { below: { [m[1].toLowerCase()]: Number(m[3]) + (m[2] === '<=' ? 1 : 0) }, returns: false } : undefined);
       continue;
     }

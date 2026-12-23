@@ -70,6 +70,7 @@ const LATER: Row[] = [
   // one quest, a step behind: the death's own script asks for a later stage, so it would write nothing for the friend
   ['draramu hloran', 'il_knightshield', 60, 'il_knightshield', 30], ['velyna seran', 'ms_adulterer', 30, 'ms_adulterer', 20], ['uncle sweetshare', 'bm_moonsugar', 30, 'bm_moonsugar', 10],
   ['erna the quiet', 'bm_womanscorned', 30, 'bm_womanscorned', 10],
+  ['ondres nerano', 'hr_honorchallenge', 50, 'hr_honorchallenge', 10], // finding 1852: his script returns unless the stage is 50
 ];
 test('finding 1619: the giant bull netch is for each Fork of Horripilation once', { skip }, async () => {
   const { t, table } = await data(), netch = 'netch_giant_unique', q = 'da_sheogorath';

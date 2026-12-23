@@ -253,6 +253,20 @@ test('story kills: a death that the script of a thing in the hand watches', () =
   assert.equal(k['small netch'], undefined, 'a script nothing carries never runs');
 });
 
+// Finding 1852: ondresNeranoScript returns at its top unless HR_HonorChallenge is 50, so his death counts at 50 only.
+test('story kills: the one stage at which a script does not return at its top', () => {
+  const t = run([[
+    dial('Q_Hunt', 4), info({ id: 'j10', index: 10 }), info({ id: 'j40', index: 40 }), info({ id: 'j90', index: 90 }),
+    scpt('duelscript', 'begin duelscript\nif ( GetJournalIndex Q_Hunt != 40 )\n  Return\nendif\nif ( OnDeath == 1 )\n  Journal Q_Hunt 90\nendif\nend'),
+    record('CREA', [['NAME', z('duellist')], ['SCRI', z('duelscript')]]),
+    scpt('openscript', 'begin openscript\nif ( GetJournalIndex Q_Hunt != 40 )\n  set x to 1\nendif\nif ( OnDeath == 1 )\n  Journal Q_Hunt 90\nendif\nend'),
+    record('CREA', [['NAME', z('passer')], ['SCRI', z('openscript')]]),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; from?: number }[]>;
+  assert.deepEqual(k['duellist']?.map((x) => [x.index, x.from]), [[90, 40]]);
+  assert.deepEqual(k['passer']?.map((x) => [x.index, x.from]), [[90, undefined]], 'no Return, no condition');
+});
+
 // Finding 567: treboniusScript asks the other way round: below MG_Guildmaster 50 it returns, before anything else.
 test('story kills: a stage below which the script returns at its top', () => {
   const t = run([[
