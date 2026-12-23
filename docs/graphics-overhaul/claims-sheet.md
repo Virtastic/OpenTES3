@@ -56,7 +56,7 @@ Two traps in the comparison itself. **Water:** the creek changed twice since the
 | Smoother edges, calmer relief | a pair. **Fine grain: judged, not to be claimed.** Arrille's wall gets a fine tooth instead of a blur, but one has to know where to look |
 | Sun rays, wet ground in rain | a pose against the low sun; a street in rain |
 | People who stretch, look around and dance | s2571, not passed so far |
-| Chimney smoke, grey snow clouds, clearer clouds at the horizon | step `outdoor`, step `snow` |
+| Chimney smoke, clearer clouds at the horizon | step `outdoor` |
 | Clean ghosts, archers, the figure in the inventory window on WebGPU | s2187, s1011 |
 
 **Seen, but leave it out:** warmer faces and lamps that warm what faces away. Both are in the pictures and nobody will notice them.
@@ -113,6 +113,8 @@ How trees and candles look also depends on the files that go live with the relea
 | `daycolour` in cloudy weather (high and medium, step `cloudyday`, 18:47 UTC) | the same small change as in clear weather: sky 118, 123, 126 to 124, 130, 134, ground 78, 71, 47 to 83, 75, 45; the white haze does not glare; high and medium alike | **yes** |
 
 **The sheet against the original** (step `retail`, s2145, `65b8c54f`, WebGPU, five places on low, medium, high and in the imitation of the original): candle glow and shining metal **hold on medium and high**, haze too; on high the hills behind Balmora and the trees across the bay are there, on medium part of them. No black or missing mesh in the twenty. It has no dark hall, so eyes that adapt stay without a picture.
+
+**Snow** (step `snow2`, `65b8c54f`, high, WebGPU): **grey clouds, no magenta: may be claimed.** The blizzard in the Moesring Mountains is a proper white-out, near slopes clear and the rest gone. **Say nothing about falling snow:** hardly a flake is to be seen, in the blizzard or at Skaal, and the WebGL 2 pictures of a blizzard are alike. Probably the fade before the eye that was made for ash (read, not proven; OT3-2838, after Christmas; the live build has it too).
 
 **Shadow edges while the sun moves** (step `shadowedge`, s2226, `65b8c54f`, high, 18:59 UTC): the run says 0.00%, but it was blind, because the shadow there is only 7 to 11 of 255 darker. Followed by hand near 16:00, the edge jumps back 2 to 5 picture points, as in finding 2162, whose mend this build does not have. Faint in this view. **Never say that shadow edges stand still** before the final build has been measured.
 

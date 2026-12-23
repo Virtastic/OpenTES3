@@ -12,7 +12,8 @@ OT3-1065, notes only, 2026-12-23. Closed early for the release, so only what is 
 | low | 21% plain white; none with `suncap` | seen |
 | laptop (built-in graphics) | 21% plain white; none with `suncap` | seen |
 | medium or high **without** HDR | the same as low; `suncap` acts there too | read |
-| medium or high with HDR | snow of 0.7 to 0.9 brightness ends between about 229 and 247 of 255, so its texture stays (before the eyes adapt, which dims it further) | by hand, no picture |
+| high with HDR, in snowfall | the snow keeps its texture, nothing white | seen (step `snow2`) |
+| medium or high with HDR, clear noon | snow of 0.7 to 0.9 brightness ends between about 229 and 247 of 255, so its texture stays (before the eyes adapt, which dims it further) | by hand, no picture |
 
 - **Why:** at noon the light sums to about 1.4 and snow is nearly white, so the product passes 1. Only the film curve of the HDR scene holds that back. Without HDR nothing does.
 - **The mend, `suncap` (OT3-2456):** outdoors the sum of the light stops at 1, as in the original. No cost to be seen (frame time the same within the scatter). Page only. It waits for the maintainer.

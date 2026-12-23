@@ -21,6 +21,7 @@ Firefox with built-in graphics and 5 to 7 threads gets "laptop" too, with shadow
 | Leaves, faces and clothes in the shade are no longer black | yes | yes | yes | yes | seen |
 | Candle flames are golden | yes | yes | yes | yes | seen |
 | Land in bad weather, also on the older graphics system (WebGL 2) | yes | yes | yes | yes | seen |
+| Snow clouds on Solstheim are grey, not magenta | yes | yes | yes | yes | seen on high |
 | Waves grow in an ash storm | hardly | yes | yes | yes | seen on medium and high |
 | Moonlight with shadows | - | yes | yes | yes | seen |
 | Distant land fades into haze | - | yes | yes | yes | seen |
