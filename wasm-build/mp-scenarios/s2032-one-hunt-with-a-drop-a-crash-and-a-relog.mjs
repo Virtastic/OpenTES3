@@ -35,6 +35,9 @@
 // Pinned to the retail masters by server/test/s2032plan.test.ts. RETAIL DATA (with Bloodmoon) + managed peer + TEST_HOOKS.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { keepFull, maxHp, stage0 } from './_bm2.mjs';
 import { go } from './_daedric.mjs';
 import { joinFresh, partySizeExpr, toughen } from './_journey.mjs';
@@ -46,7 +49,10 @@ import { stageWithin } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
-export const serverRules = `${SCRIPT_CLASSES_RULES}\n[time]\nscale = 60\n`;
+const OUT = join(dirname(dirname(fileURLToPath(import.meta.url))), 'harness-out', 's2032');
+/** HARNESS_SCRIPT_CLASSES=0 (a line named -classoff) plays it with script classes off, to compare; else they are on, whatever the run says. */
+export const OFF = process.env.HARNESS_SCRIPT_CLASSES === '0';
+export const serverRules = `${OFF ? SCRIPT_CLASSES_RULES.replace('true', 'false') : SCRIPT_CLASSES_RULES}\n[time]\nscale = 60\n`;
 export const serverEnv = scriptClassesEnv;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 40 * 60_000;
@@ -62,6 +68,23 @@ const MARKS = [20320, 20321], TAG = 'hunt';
 
 /** The living hunters on `c`'s screen: net ids, without those this run has killed. */
 export const huntersIn = (netObjects, dead) => Object.entries(netObjects).filter(([n, rec]) => String(rec).toLowerCase() === HUNTER && !dead.has(n)).map(([n]) => n);
+
+/** Finding 889: every second from the kill until 25 s after the simulator is back, what each page thinks of placed actors: does its own
+ *  engine build them (localSpawns), is the simulator ready for it, its huntercount, and the hunters it holds that no net object stands for. */
+export function watchOutage(ctx, pages) {
+  let until = Date.now() + 180_000;
+  const ask = `(function(){var s=window.omw.state,g=JSON.parse(s.globalVars||"{}"),p=JSON.parse(s.actorProbe||"{}")[${JSON.stringify(HUNTER)}],n=JSON.parse(s.netObjects||"{}"),count=null;`
+    + `for(var k in g)if(k.toLowerCase()==="huntercount")count=g[k];`
+    + `return JSON.stringify({localSpawns:s.localSpawns,dbg:s.localSpawnsDbg,simReady:s.simReady,count:count,probe:p||null,net:Object.keys(n).filter(function(i){return String(n[i]).toLowerCase()===${JSON.stringify(HUNTER)};})});})()`;
+  (async () => {
+    for (; Date.now() < until; await ctx.sleep(1_000)) {
+      const at = new Date().toISOString().slice(11, 23);
+      const said = await Promise.all(Object.entries(pages).map(async ([k, c]) => `${k.toUpperCase()} ${await c.eval(ask).catch((e) => String(e.message).split('\n')[0].slice(0, 80))}`));
+      ctx.log(`OUTAGE ${at} ${said.join(' | ')}`);
+    }
+  })().catch(() => {});
+  return { back: () => { until = Date.now() + 25_000; } };
+}
 
 export default async function run(ctx) {
   if (solSkip('-20,25')(ctx)) return;
@@ -124,6 +147,7 @@ export default async function run(ctx) {
   };
 
   await v.play(async () => {
+    if (OFF) ctx.log('played with script classes OFF, to compare: a red line says how it is without them');
     try {
       // --- 0. Strangers: two atronachs.
       [a, b] = await v.need('both in the world', () => pairIn(ctx, HUT, TAG, MARKS));
@@ -166,7 +190,8 @@ export default async function run(ctx) {
 
       // --- 3. The simulator dies.
       const pre = await balanced('before the crash', { min: 1 }).catch((e) => { v.skip(705, e.message); return null; });
-      const { stillMs } = await v.need('the simulator is back', () => restartPeer(ctx, a, { settleMs: 0 }));
+      const watched = watchOutage(ctx, { a, b });
+      const { stillMs } = await v.need('the simulator is back', () => restartPeer(ctx, a, { settleMs: 0 })).finally(() => watched.back());
       const post = await read(); // at once: what the counts gained up to here was asked for with nobody to place it
       await ctx.sleep(20_000); // the new peer loads the tomb
       if (pre) {
@@ -179,6 +204,10 @@ export default async function run(ctx) {
       const due = pre && post.ca + post.cb > pre.ca + pre.cb;
       if (due) { if (!await v.beat([889], `the hunters due in ${Math.round(stillMs / 1000)} s without a simulator`, () => balanced('after the crash'))) await mend('889'); }
       else { v.skip(889, `no hunter came due while the simulator was down (${Math.round(stillMs / 1000)} s; counts ${pre ? pre.ca + pre.cb : '?'} -> ${post.ca + post.cb})`); await balanced('after the crash').catch(() => mend('705')); }
+      try { // what each page said through the outage (a refused or an unsent ask is told nowhere else), without the [gpu] lines
+        mkdirSync(OUT, { recursive: true });
+        for (const [k, c] of [['a', a], ['b', b]]) writeFileSync(join(OUT, `page-${k}.log`), c.logMatches(/^(?!\[log\] \[gpu\])/).join('\n'));
+      } catch (e) { ctx.log(`the pages' logs were not kept: ${e.message}`); }
       await inTheHunt('the hunt after the crash');
 
       // --- 4. B's line drops; then B is gone, and A fights on.
