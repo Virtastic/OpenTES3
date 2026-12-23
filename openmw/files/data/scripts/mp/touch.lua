@@ -136,6 +136,14 @@ function M.new(deps)
         return false
     end
 
+    -- OT3-2700: nothing held, nothing waiting and nothing of ours left to undo: T.tick would write
+    -- nothing whatever ctx says, so the caller need not gather it (every frame, on every desktop).
+    function T.idle()
+        return not (T.stickAt or T.useHeld or T.usePressed or T.sneak or T.active
+            or T.useWritten or T.lookWritten or T.sneakWritten)
+            and T.fwd == 0 and T.side == 0 and T.lookX == 0 and T.lookY == 0 and T.pending[1] == nil
+    end
+
     -- ctx: { allowed = bool (no menu, controls switch on, not downed), stance = 'weapon'|'spell'|'none',
     --        ATTACK_ANY, ATTACK_NONE }. c: self.controls (or a table in tests).
     function T.tick(ctx, c)

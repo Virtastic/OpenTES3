@@ -23818,6 +23818,52 @@ do
       and plSrc:find("mp.set('msgBox', said)", 1, true) ~= nil
       and plSrc:find('answerMessageBox = mp.answerMessageBox and function(i) return mp.answerMessageBox(i) end or nil', 1, true) ~= nil)
   end
+  -- OT3-2700: with nothing to do and nothing to undo the tick is not run at all. The same page
+  -- commands to two sets of controls, one skipping while idle(): every write must be the same.
+  do
+    local seed = 7
+    local function rnd(n) seed = (seed * 16807) % 2147483647; return seed % n end
+    local clock = 0
+    local function side()
+      local s = { log = {}, fired = {} }
+      s.T = TM.new({ now = function() return clock end, activateTrigger = function(k) s.fired[#s.fired + 1] = k end })
+      s.c = setmetatable({}, { __newindex = function(_, k, v) s.log[#s.log + 1] = k .. '=' .. tostring(v) end })
+      return s
+    end
+    local full, skip = side(), side()
+    local cmds = { 'm:1:0:1', 'm:0:0:0', 'm:0:0:1', 'l:5:-3', 'l:0:0', 'use:1', 'use:0', 'sneak', 'off', 'jump', 'weapon', 'm:0.2:-1:0' }
+    local stances = { 'weapon', 'spell', 'none' }
+    local ran, differ = 0, nil
+    for f = 1, 20000 do
+      clock = clock + 0.05
+      if rnd(12) == 0 then local m = cmds[rnd(#cmds) + 1]; full.T.command(m); skip.T.command(m) end
+      local x = ctx({ allowed = rnd(9) ~= 0, stance = stances[rnd(3) + 1] })
+      full.T.tick(x, full.c)
+      if not skip.T.idle() then ran = ran + 1; skip.T.tick(x, skip.c) end
+      if #full.log ~= #skip.log or full.log[#full.log] ~= skip.log[#skip.log] or #full.fired ~= #skip.fired then differ = differ or f end
+    end
+    check('OT3-2700: 20000 frames of touches: the same writes and triggers with the idle frames skipped',
+      differ == nil and #full.log > 1000 and #full.fired > 50 and ran < 20000, tostring(differ) .. ', ' .. #full.log .. ' writes, ran ' .. ran)
+    -- the desktop: player.lua's own touchTick, every question to the game counted
+    local src = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
+    local a0 = src:find('local function touchTick()', 1, true)
+    local a1 = a0 and select(2, src:find('\nend\n', a0, true))
+    local asked = 0
+    local function ask(v) return function() asked = asked + 1; return v end end
+    local Tq = TM.new({ now = function() return clock end, activateTrigger = function() end })
+    local controls = {}
+    local tick = a1 and assert(loadstring('local I, types, self, core, downedState, touchState = ...\n' .. src:sub(a0, a1) .. 'return touchTick'))(
+      { UI = { getMode = ask(nil) } },
+      { Player = { getControlSwitch = ask(true), CONTROL_SWITCH = {} }, Actor = { getStance = ask(1), STANCE = { Weapon = 1, Spell = 2 } } },
+      { ATTACK_TYPE = { Any = 1, NoAttack = 0 }, controls = controls }, { isWorldPaused = ask(false) }, { isDowned = ask(false) }, Tq)
+    check('player.lua touchTick is where this test expects it', tick ~= nil)
+    if tick then
+      for _ = 1, 100 do tick() end
+      check('...100 frames on a desktop ask the game nothing (5 questions a frame before)', asked == 0, asked .. ' asked')
+      Tq.command('m:1:0:0'); tick()
+      check('...and the first touch is served in its frame', asked == 5 and controls.movement == 1, asked .. ' asked')
+    end
+  end
   -- the release allow-list and the dispatcher route touch:, and the tick sits before the send
   local pl = io.open('./openmw/files/data/scripts/mp/player.lua'):read('*a')
   check('player.lua: touch is a page command', (pl:match('local PAGE_COMMANDS = (%b{})') or ''):find('touch = true', 1, true) ~= nil)

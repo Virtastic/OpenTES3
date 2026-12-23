@@ -1206,6 +1206,7 @@ local touchState = require('scripts.mp.touch').new({
 })
 if mp.executeAction then pcall(mp.set, 'touchActions', '1') end
 local function touchTick()
+    if touchState.idle() then return end -- OT3-2700
     local okM, mode = pcall(function() return I.UI.getMode() end)
     local okC, ctl = pcall(types.Player.getControlSwitch, self, types.Player.CONTROL_SWITCH.Controls)
     local allowed = okM and mode == nil and not core.isWorldPaused() and okC and ctl == true
