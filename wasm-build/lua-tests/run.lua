@@ -14061,6 +14061,68 @@ do
     near and tostring(near.alpha))
   package.loaded['scripts.mp.nameplates'] = nil
 end
+print('nameplates.lua -- a crowd: the plates go to the people in sight, one\'s own people first (finding 1705)')
+do
+  package.loaded['scripts.mp.nameplates'] = nil
+  local np = dofile('./openmw/files/data/scripts/mp/nameplates.lua')
+  -- The camera at the origin looks along +y, 90 degrees wide, on a 1600-wide screen.
+  local asked = 0
+  local function env()
+    return { now = function() return 0 end, cameraPos = function() return { x = 0, y = 0, z = 0 } end,
+      posOf = function(o) return o.pos end,
+      project = function(x, y, z) if y <= 1 then return nil end return 800 + 800 * x / y, 450 - 450 * z / y end,
+      onScreen = function(x, y, z) asked = asked + 1; return y > 1 and math.abs(x / y) < 1.1 end,
+      create = function() return { show = function() end, hide = function() end, destroy = function() end } end }
+  end
+  local function at(id, name, x, y, more)
+    local p = { id = id, name = name, obj = { pos = { x = x, y = y, z = 0 } } }
+    for k, v in pairs(more or {}) do p[k] = v end
+    return p
+  end
+  local function has(pl, name)
+    for _, t in ipairs(pl.shownTexts()) do if t:find(name, 1, true) then return true end end
+    return false
+  end
+  -- 200 people in a market: 120 close behind the viewer, 60 close at the sides, out of the picture,
+  -- 20 spread out in front and farther away than all of those.
+  local list = {}
+  for i = 1, 120 do list[#list + 1] = at(i, 'back' .. i, (i % 11) * 20 - 100, -100 - i) end
+  for i = 121, 180 do list[#list + 1] = at(i, 'side' .. i, (i % 2 == 0 and 1 or -1) * (400 + i), 50) end
+  for i = 181, 200 do list[#list + 1] = at(i, 'ahead' .. i, (i - 190.5) * 150, 2000) end
+  local pl = np.new(env())
+  pl.setPlates(list)
+  pl.update(0.2)
+  local n = 0
+  for i = 181, 200 do if has(pl, 'ahead' .. i) then n = n + 1 end end
+  check('200 around: all 20 people in front have their names, whoever stands behind or beside the camera', n == 20, tostring(n))
+  -- A party member and a friend at the back of a crowd that is all in front.
+  list = {}
+  for i = 1, 60 do list[i] = at(i, 'crowd' .. i, (i % 21 - 10) * 40, 600 + i) end
+  list[#list + 1] = at(901, 'Mate', -900, 1800)
+  list[#list + 1] = at(902, 'Pal', 900, 1800, { friend = true })
+  pl = np.new(env())
+  pl.setParty({ [901] = { hp = { 50, 100 } } })
+  pl.setPlates(list)
+  pl.update(0.2)
+  check('60 strangers nearer: the party member keeps a name', has(pl, 'Mate'))
+  check('60 strangers nearer: the friend keeps a name', has(pl, 'Pal'))
+  -- In the thick of it: the same spot on the screen as a pile of nearer strangers.
+  list = {}
+  for i = 1, 10 do list[i] = at(i, 'pile' .. i, 0, 500 + i) end
+  list[#list + 1] = at(901, 'Mate', 0, 512)
+  pl = np.new(env())
+  pl.setParty({ [901] = {} })
+  pl.setPlates(list)
+  pl.update(0.2)
+  check('a pile of strangers in one spot: the party member is not the one left out', has(pl, 'Mate'))
+  -- No crowd, no extra work: with a slot for everybody the sight is not asked for.
+  asked = 0
+  pl = np.new(env())
+  pl.setPlates({ at(1, 'one', 0, 300), at(2, 'two', 0, -300) })
+  pl.update(0.2)
+  check('fewer people than plates: nobody is tested for being in the picture', asked == 0, tostring(asked))
+  package.loaded['scripts.mp.nameplates'] = nil
+end
 -- OT3-1040: the per-frame plate update allocates nothing, measures a box once per text and reads
 -- the GUI scale once a frame (s871 on 88b3e8a1 timed 20 plates at 1.5 ms a frame). Counts and
 -- bytes, not milliseconds: these hold on any machine.
@@ -14268,6 +14330,8 @@ do
     local texts = table.concat(pe.shownTexts(), '|')
     check('the player ahead has a plate', texts:find('Ahead', 1, true) ~= nil, texts)
     check('the player behind the camera has none (old: drawn mirrored in front of the viewer)', texts:find('Behind', 1, true) == nil, texts)
+    check('onScreen: in the picture yes; behind the camera and far beside it no (finding 1705)', eenv.onScreen(100, 1500, 0) == true
+      and eenv.onScreen(-100, -1500, 0) == false and eenv.onScreen(3000, 1500, 0) == false)
     -- Turned round: now the other one.
     camYaw = math.pi
     local back = package.loaded['openmw.camera'].worldToViewportVector

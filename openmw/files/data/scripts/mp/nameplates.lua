@@ -138,16 +138,27 @@ function M.bubbleFor(data)
     return M.bubbleText(data.text, data.emote == true)
 end
 
--- plates: array of {id, name, title, pos = {x,y,z}}; cam = {x,y,z}. Nearest MAX_PLATES within MAX_DIST.
-function M.select(plates, cam, maxN, maxDist)
+-- plates: array of {id, name, title, pos = {x,y,z}, rank}; cam = {x,y,z}. The first MAX_PLATES within
+-- MAX_DIST: one's own people first (rank: RANK_*, none = everybody else), then the nearest.
+-- Finding 1705: inSight(plate) -> bool, asked only when there are more people than plates: the
+-- ones out of the picture come last. The nearest 20 of a crowd stood mostly behind and beside the
+-- camera, held every plate and drew nothing, and the people in front had no names.
+M.RANK_DOWN, M.RANK_PARTY, M.RANK_FRIEND, M.RANK_OTHER = 1, 2, 3, 4
+function M.select(plates, cam, maxN, maxDist, inSight)
     maxN, maxDist = maxN or M.MAX_PLATES, maxDist or M.MAX_DIST
     local out = {}
     for _, p in ipairs(plates or {}) do
         local dx, dy, dz = p.pos.x - cam.x, p.pos.y - cam.y, p.pos.z - cam.z
         local d = math.sqrt(dx * dx + dy * dy + dz * dz)
-        if d <= maxDist then out[#out + 1] = { plate = p, dist = d } end
+        if d <= maxDist then out[#out + 1] = { plate = p, dist = d, rank = p.rank or M.RANK_OTHER } end
     end
-    table.sort(out, function(a, b) return a.dist < b.dist end)
+    if inSight and #out > maxN then
+        for _, o in ipairs(out) do if not inSight(o.plate) then o.rank = o.rank + M.RANK_OTHER end end
+    end
+    table.sort(out, function(a, b)
+        if a.rank ~= b.rank then return a.rank < b.rank end
+        return a.dist < b.dist
+    end)
     local sel = {}
     for i = 1, math.min(maxN, #out) do sel[i] = out[i].plate end
     return sel
@@ -217,8 +228,8 @@ end
 
 -- OT3-976: PLATES OF PLAYERS STANDING TOGETHER. Each plate is drawn at its own head, so two or
 -- three players within a few metres put their plates on one screen spot and the texts pile into
--- one unreadable jumble. After projection, the plates are laid out in distance order (nearest
--- first, the selection's order): a plate keeps its spot unless its box overlaps a plate already
+-- one unreadable jumble. After projection, the plates are laid out in the selection's order (one's
+-- own people, then the nearest first: finding 1705): a plate keeps its spot unless its box overlaps a plate already
 -- placed, and then it moves up to sit just above that plate (again until it is clear). At most
 -- STACK_MAX lifts: a plate that would need more is not drawn this frame (the farthest of a crowd
 -- go first). Plates that do not overlap are drawn exactly where they were before.
@@ -324,6 +335,7 @@ end
 -- env = { cameraPos() -> {x,y,z}, project(x,y,z) -> sx, sy | nil (behind the camera),
 --         create() -> element{show(text,x,y,style,alpha), hide(), destroy()}, posOf(obj) -> {x,y,z} | nil,
 --         optional: liveOf(obj) -> bool (OT3-1066: an enabled body in the viewer's own space),
+--         onScreen(x,y,z) -> bool (finding 1705: in the picture, or just beside it),
 --         cellKey() -> the viewer's server cell key (OT3-1066: downed markers in our space only),
 --         optional: stealthOf(obj) -> {invis, cham} | nil, occluded(cam, pos) -> bool | nil, now() }
 -- Plates in the list may carry `sneak = true` (global.lua, from the pose flag).
@@ -388,6 +400,8 @@ function M.new(env)
         for i, e in ipairs(self.pool) do e.hide(); forget(i) end
     end
 
+    local inSight = env.onScreen and function(p) return env.onScreen(p.pos.x, p.pos.y, p.pos.z) end or nil -- finding 1705
+
     -- THE SLOW HALF (RATE Hz): who gets a plate, its text, style and stealth alpha.
     local function refresh(cam)
         local t = now()
@@ -411,6 +425,7 @@ function M.new(env)
                 local dz = low and M.BODY_Z or M.HEAD_Z
                 live[#live + 1] = { id = p.id, obj = p.obj, name = p.name, title = p.title, status = self.status[p.id], marker = mk,
                     sneak = p.sneak == true, dz = dz, level = p.level, friend = p.friend == true,
+                    rank = mk and M.RANK_DOWN or self.party[p.id] and M.RANK_PARTY or p.friend == true and M.RANK_FRIEND or nil,
                     pos = { x = pos.x, y = pos.y, z = pos.z + dz } }
             end
         end
@@ -421,13 +436,13 @@ function M.new(env)
         local here = env.cellKey and env.cellKey() or nil
         for id, mk in pairs(self.markers) do
             if not seen[id] and mk.x and (not env.cellKey or M.sameSpaceKey(here, mk.cellKey)) then
-                live[#live + 1] = { id = id, name = mk.name, marker = mk, pos = { x = mk.x, y = mk.y, z = (mk.z or 0) + M.BODY_Z } }
+                live[#live + 1] = { id = id, name = mk.name, marker = mk, rank = M.RANK_DOWN, pos = { x = mk.x, y = mk.y, z = (mk.z or 0) + M.BODY_Z } }
             end
         end
         for id, b in pairs(self.bubbles) do
             if t - b.at >= M.BUBBLE_S or t < b.at then self.bubbles[id] = nil end
         end
-        local sel = M.select(live, cam)
+        local sel = M.select(live, cam, nil, nil, inSight)
         local prev = {}
         for _, s in ipairs(self.sel) do prev[s.id] = s end
         local out = {}
@@ -641,6 +656,8 @@ end
 -- with (camera.getViewTransform: mViewMatrix), as the point's eye-space z (OSG eye space looks
 -- down -z): in front iff z_eye < -NEAR_PLANE. One source for the cull and the projection.
 M.NEAR_PLANE = 1
+-- Finding 1705: how far past the edge of the screen still counts as in the picture (a share of it).
+M.EDGE = 0.1
 --- In front of the camera, from the point's eye-space z (the view transform applied to it).
 function M.inFrontEye(zEye)
     zEye = tonumber(zEye)
@@ -688,9 +705,11 @@ function M.engineEnv()
     -- UI SCALE. worldToViewportVector answers in screen pixels; HUD positions are in UI units,
     -- which the engine's GUI scale stretches. pixels / (screen px per UI unit) = UI units.
     local function hudSize() return ui.layers[ui.layers.indexOf('HUD')].size end
+    local hudW, hudH = math.huge, math.huge -- the HUD in UI units (finding 1705: onScreen)
     local function uiScale()
         local okS, scr = pcall(ui.screenSize)
         local okL, sz = pcall(hudSize)
+        if okL and sz and sz.x and sz.y then hudW, hudH = sz.x, sz.y end
         if okS and okL and scr and sz and sz.x and sz.x > 0 and scr.x > 0 then return scr.x / sz.x, scr.y / sz.y end
         return 1, 1
     end
@@ -747,6 +766,18 @@ function M.engineEnv()
         local ok, e = pcall(function() return fx:getEffect(id) end)
         return ok and e and tonumber(e.magnitude) or 0
     end
+    local function project(x, y, z)
+        -- OT3-1066: behind the camera = no plate (v.z is a distance, never <= 0): the point's
+        -- depth in the projection's own view transform (M.inFrontEye), else M.inFront.
+        local p = util.vector3(x, y, z)
+        if viewT then
+            local okZ, ze = pcall(eyeZ, p)
+            if okZ and not M.inFrontEye(ze) then return nil end
+        elseif not M.inFront(camP, camF, x, y, z) then return nil end
+        local ok, v = pcall(camera.worldToViewportVector, p)
+        if not ok or not v then return nil end
+        return v.x / kx, v.y / ky
+    end
     return {
         now = function() return okCore and core.getRealTime() or 0 end,
         beginFrame = function() kx, ky = uiScale(); viewFrame() end,
@@ -794,18 +825,13 @@ function M.engineEnv()
             end)
             return ok and hit or nil
         end or nil,
-        project = function(x, y, z)
-            -- OT3-1066: behind the camera = no plate (v.z is a distance, never <= 0): the point's
-            -- depth in the projection's own view transform (M.inFrontEye), else M.inFront.
-            local p = util.vector3(x, y, z)
-            if viewT then
-                local okZ, ze = pcall(eyeZ, p)
-                if okZ and not M.inFrontEye(ze) then return nil end
-            elseif not M.inFront(camP, camF, x, y, z) then return nil end
-            local ok, v = pcall(camera.worldToViewportVector, p)
-            if not ok or not v then return nil end
-            return v.x / kx, v.y / ky
+        onScreen = function(x, y, z)
+            local sx, sy = project(x, y, z)
+            if not sx then return false end
+            local mx, my = hudW * M.EDGE, hudH * M.EDGE
+            return sx > -mx and sx < hudW + mx and sy > -my and sy < hudH + my
         end,
+        project = project,
         create = function()
             local el = ui.create({
                 layer = 'HUD',
