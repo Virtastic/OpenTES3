@@ -9,6 +9,4 @@
   ours can answer.
 - **Fix (OT3-2807, engine image: the Caddyfile):** these addresses answer with a page that says so and goes to `/play` after ten
   seconds, where one more press starts the sign-in again.
-- **Proof:** `server/test/playdown.test.ts` reads the block. **Not run through Caddy** (none on this machine): the block has the form of
-  the one from 1094, and the smoke test of the deploy, which starts the new engine image beside the live site, is the first
-  time Caddy reads it.
+- **Proof:** `server/test/playdown.test.ts` reads the block; `caddycache1635.test.ts` ran it in Caddy 2.11.9 on 2026-12-23.

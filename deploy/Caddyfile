@@ -100,8 +100,17 @@
 		# Hosted game data caches itself (mwdata-routes.ts: retail immutable, mods not). Stamped
 		# here it also made the gateway's 404 -- "not serving" -- immutable in caches.
 		not path /mwdata/*
+		# Finding 1635: ONLY A FILE THAT IS THERE. A missing one answered 404 with "keep this for a year", and the CDN and
+		# the browser did: an old tab asking for the old engine while the new one is live, or the other way round after
+		# a rollback, left that address "not found" for when the build came back.
+		file
 	}
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	@missing {
+		path /e/* /demo/*
+		not file
+	}
+	header @missing Cache-Control "no-store"
 	# "/" MUST be in this matcher. The rewrite above serves launcher.html for the bare root, but
 	# this matcher tests the REQUEST path, which is still "/" — so the root shipped with no
 	# Cache-Control at all while /launcher.html got no-cache. Absent Cache-Control (and with a
