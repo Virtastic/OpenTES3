@@ -144,6 +144,9 @@ const FAR_DISABLE_FREE = 256;
 const FAR_DISABLE_WINDOW_MS = 60_000;
 const MAX_FAR_DISABLES_PER_WINDOW = 12;
 const MAX_HUMAN_ACTOR_SPAWN_COUNT = 10; // backlog 338
+/** Finding 1761: the only items a retail script places: rings that cast a light and are gone three seconds later. Nobody ever
+ *  holds one, so every player who got there was marked for a forged drop. */
+const SCRIPT_LIGHTS: ReadonlySet<string> = new Set(['hroldar_ring', 'ulfgar_ring', 'ritual_ring', 'glenmoril_ring_bm']);
 // #365: one stack in a first-open roll. No levelled list or merchant stocks more than a few
 // dozen of one thing; "64 stacks x 10,000 daedric" was legit for friends via server take.
 const MAX_FIRST_OPEN_STACK = 100;
@@ -6690,7 +6693,9 @@ export class WorldState {
     // The world peer owns nothing and drops nothing: what it places is the world's (a missed
     // arrow, a creature's death drop, a scripted item, a named runtime actor). Never judged.
     const held = actor || player.system === true ? undefined : this.heldCount?.(player, recordId);
-    if (held !== undefined && held < count) {
+    // Finding 1761: a light ring of four Bloodmoon scripts. By name: other things worth nothing (a report to hand in, a key) matter.
+    const effectOnly = !fromInventory && SCRIPT_LIGHTS.has(recordId.toLowerCase());
+    if (held !== undefined && held < count && !effectOnly) {
       metrics.unownedDrops.inc();
       this.moderationNote?.(player.accountKey, 'unowned_drop');
       log('warn', 'object.unowned_drop', {
