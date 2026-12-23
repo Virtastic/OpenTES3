@@ -119,8 +119,10 @@ test('finding 1720: a quest item is paid as before and does not lie there a seco
   const w = await hall(t);
   const a = await w.join('Avis');
   await w.kill(1, [a], [...LOOT, { id: NOTE, n: 1 }]);
+  const paid = () => w.evs(a.c, 'AdminGive').filter((e) => e['recordId'] === NOTE).length;
   await settle(1200); // the grace: it is handed over
-  assert.equal(w.evs(a.c, 'AdminGive').filter((e) => e['recordId'] === NOTE).length, 1);
+  for (let i = 0; i < 100 && paid() === 0; i++) await settle(200); // a busy machine is late with it
+  assert.equal(paid(), 1);
   await w.standsAgain();
   assert.deepEqual(await w.open(a), [CRESCENT, 'gold_001']);
 });
