@@ -13,12 +13,15 @@ const html = existsSync(path) ? readFileSync(path, 'utf8') : '';
 const opts = html === '' ? { skip: 'play/index.html is not part of the server image' } : {};
 
 /** One hosted boot's file list. `cookie`: the browser still holds it; `signedIn`: the token still counts. */
-function boot(o: { cookie: boolean; signedIn: boolean; token?: string; online?: boolean }) {
+function boot(o: { cookie: boolean; signedIn: boolean; token?: string; online?: boolean; first?: (number | 'down')[]; needed?: number }) {
   const asked: string[] = [], shown: { title: string; text: string; href: string }[] = [], timers: { f: () => void; ms: number }[] = [];
   let cookie = o.cookie;
   const window: Record<string, any> = { __omwLockerToken: o.token ?? 'tok', __omwMPEnabled: o.online ?? true };
   const fetch = async (url: string, q: { headers?: Record<string, string> } = {}) => {
     asked.push(url);
+    const bad = url === 'mwdata-manifest.json' ? o.first?.shift() : /needed$/.test(url) ? o.needed : undefined;
+    if (bad === 'down') throw new TypeError('Failed to fetch');
+    if (bad) return { ok: false, status: bad, headers: { get: () => null }, json: async () => ({ error: 'busy' }) };
     if (/\/locker\/needed$/.test(url)) {
       const ok = o.signedIn && q.headers?.authorization === 'Bearer tok';
       if (ok) cookie = true;
@@ -29,11 +32,11 @@ function boot(o: { cookie: boolean; signedIn: boolean; token?: string; online?: 
   const i = html.indexOf('function noGameData('), j = html.indexOf('// DISCOVER what the host', i);
   const k = html.indexOf("window.__mwRootFiles = new Map();", j), l = html.indexOf('.then(function(list){', k);
   assert.ok(i > 0 && j > i && k > j && l > k, 'the boot chain was found');
-  const helpers = ['omwRenewFiles', 'omwFileFetch'].map((f) => pageFn(html, f) ?? '').join('\n');
-  const run = new Function('window', 'fetch', 'fatalOverlay', 'setInterval', 'location',
+  const helpers = ['omwAnswer', 'omwRenewFiles', 'omwFileFetch'].map((f) => pageFn(html, f) ?? '').join('\n');
+  const run = new Function('window', 'fetch', 'fatalOverlay', 'setInterval', 'location', 'setTimeout', 'clearTimeout',
     `${helpers}\n${html.slice(i, j)}\n${html.slice(k, l).replace(/(omwFileFetch|fetch)\('mwdata-manifest\.json'\)/, 'return $&')}`) as (...a: unknown[]) => Promise<unknown>;
   const list = run(window, fetch, (title: string, text: string, _r: boolean, q: { actionHref: string }) => shown.push({ title, text, href: q.actionHref }),
-    (f: () => void, ms: number) => { timers.push({ f, ms }); return 1; }, { origin: 'x' });
+    (f: () => void, ms: number) => { timers.push({ f, ms }); return 1; }, { origin: 'x' }, (f: () => void, ms: number) => (ms < 5000 ? setImmediate(f) : 0), () => {});
   return { list, asked, shown, timers };
 }
 
@@ -71,4 +74,23 @@ test('586: single player without a sign-in keeps its own message', opts, async (
   await assert.rejects(b.list);
   assert.match(b.shown[0]!.title, /^Sign in to play the server/);
   assert.deepEqual(b.asked, ['mwdata-manifest.json']);
+});
+
+test('1717: a server that does not answer, or is restarting, is neither "no game data" nor "your session has ended"', opts, async () => {
+  const back = boot({ cookie: true, signedIn: true, first: ['down'] });
+  assert.deepEqual(await back.list, [{ p: 'Morrowind.esm', s: 1 }], 'asked once more');
+  for (const first of [['down', 'down'], [502, 502], [429, 503]] as (number | 'down')[][]) {
+    const b = boot({ cookie: true, signedIn: true, first }); await assert.rejects(b.list);
+    assert.equal(b.shown.length, 1); assert.match(b.shown[0]!.title, /^The server did not answer/);
+  }
+  const renew = boot({ cookie: false, signedIn: true, needed: 503 }); await assert.rejects(renew.list);
+  assert.match(renew.shown[0]!.title, /^The server did not answer/);
+});
+
+test('1717: the list of the server\'s mods: 404 is "none", no answer stops with the reason', opts, async () => {
+  const fn = /async function mountServerMods\(\)\{[\s\S]*?\n       \}/.exec(html)![0], shown: string[] = [];
+  const mount = (answer: () => Promise<unknown>) => (new Function('location', 'omwFileFetch', 'fatalOverlay', 'append', 'window', `${fn}; return mountServerMods();`) as (...a: unknown[]) => Promise<{ content: unknown[] }>)(
+    { search: '' }, answer, (t: string) => shown.push(t), () => {}, {});
+  assert.deepEqual((await mount(async () => ({ ok: false, status: 404 }))).content, []); assert.deepEqual(shown, []);
+  await assert.rejects(mount(async () => { throw new Error('HTTP 503'); })); assert.deepEqual(shown, ['The server did not answer']);
 });

@@ -15,8 +15,9 @@ type Answer = { status: number; body?: unknown } | 'down' | 'silent';
 type El = { hidden: boolean; textContent: string; innerHTML: string; click?: () => void; [k: string]: unknown };
 
 /** The chooser's own script on a page that has every element, with the network and browser given. */
-function chooser(answer: () => Answer, abortSignal: unknown, search = '') {
+function chooser(answer: () => Answer, abortSignal: unknown, search = '', session: string | null = null) {
   const page = html();
+  const ask = page.slice(page.indexOf('function ask('), page.indexOf('/*BACKTODOOR*/'));
   const logic = /<script id="chooser-logic">([\s\S]*?)<\/script>/.exec(page)![1]!;
   const from = page.indexOf('// THE CHOOSER\'S PAGE WIRING');
   const wiring = page.slice(from, page.indexOf('</script>', from));
@@ -30,8 +31,8 @@ function chooser(answer: () => Answer, abortSignal: unknown, search = '') {
     }
     return els.get(id)!;
   };
-  const went: string[] = [];
-  const store = { getItem: () => null, setItem() {}, removeItem() {} };
+  const went: string[] = [], boots: unknown[] = [];
+  const store = { getItem: (k: string) => (k === 'opentes3-mp-session' ? session : null), setItem() {}, removeItem() {} };
   const location = { pathname: '/', search, hash: '', origin: 'https://x', set href(u: string) { went.push(u); } };
   const fetch = (u: string): Promise<unknown> => {
     if (!u.startsWith('/worlds')) return Promise.reject(new TypeError('Failed to fetch'));
@@ -43,11 +44,11 @@ function chooser(answer: () => Answer, abortSignal: unknown, search = '') {
   const win: Record<string, unknown> = { __omwChooserMode: true, addEventListener() {} };
   let threw: unknown;
   try {
-    new Function('window', 'document', 'location', 'history', 'fetch', 'sessionStorage', 'localStorage', 'AbortSignal', 'setInterval', 'bootSingle', `${logic}\n${wiring}`)(
+    new Function('window', 'document', 'location', 'history', 'fetch', 'sessionStorage', 'localStorage', 'AbortSignal', 'setInterval', 'bootSingle', `${ask}\n${logic}\n${wiring}`)(
       win, { getElementById: el, addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], createElement: () => el('new' + els.size), visibilityState: 'visible' },
-      location, { replaceState() {} }, fetch, store, store, abortSignal, () => 0, () => true);
+      location, { replaceState() {} }, fetch, store, store, abortSignal, () => 0, (_s: string, o: unknown) => { boots.push(o); return true; });
   } catch (e) { threw = e; }
-  return { el, went, threw };
+  return { el, went, threw, boots };
 }
 const settle = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const signal = { timeout: () => undefined };
@@ -112,4 +113,13 @@ test('1084: Play while the server restarts names the reason, not the parser\'s w
   assert.equal(await said(async () => ({ ok: false, status: 502, json: async () => JSON.parse('') as unknown })), plain);
   assert.equal(await said(async () => { throw new TypeError('Failed to fetch'); }), plain);
   assert.match(await said(async () => ({ ok: false, status: 400, json: async () => ({ error: 'no such world' }) })), /^no such world/, 'the server\'s own reason stays');
+});
+
+test('1717: a signed-in player whose files the server did not vouch for in time is not told their account has no invite', opts, async () => {
+  const p = chooser(() => up, signal, '', JSON.stringify({ account: 'a', lockerToken: 'tok' })); // every other request: no answer
+  await settle();
+  p.el('card-sp').click!();
+  assert.equal(p.el('src-hosted').hidden, false); assert.equal(p.el('src-verify').hidden, true);
+  p.el('src-hosted').click!();
+  assert.equal((p.boots[0] as { lockerToken?: string }).lockerToken, 'tok', 'and the check behind the button decides');
 });

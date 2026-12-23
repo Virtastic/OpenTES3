@@ -2228,20 +2228,41 @@ function omwStateDump(s){
  // Finding 586: the server's game files are read with a cookie (the file worker cannot send a token), and
  // the browser drops it 24 hours after it was last set. Play sets it; a reload, a rejoin and a long evening
  // do not, and then every file is "not found". The token this page holds sets it again (/locker/needed).
+ // Finding 1717: NO ANSWER IS NOT A NO. A question whose answer chooses the way on (are the files there, are they
+ // this player's) is asked twice, with a limit for the first word of the answer; a dropped line, the proxy's 502 and
+ // "too many" are no answer. Rejects when nobody answered.
+ function omwAnswer(url, opts, limits){
+   limits = limits || [20000, 40000];
+   function one(i){
+     var ac = new AbortController(), tm = setTimeout(function(){ ac.abort(); }, limits[i]);
+     return fetch(url, Object.assign({}, opts, { signal: ac.signal }))
+       .then(function(r){ if (r.status >= 500 || r.status === 429) throw new Error('HTTP ' + r.status); return r; })
+       .then(function(r){ clearTimeout(tm); return r; }, function(e){
+         clearTimeout(tm);
+         if (i + 1 >= limits.length) throw e;
+         return new Promise(function(go){ setTimeout(go, 1500); }).then(function(){ return one(i + 1); });
+       });
+   }
+   return one(0);
+ }
+ /** true: this player's files; false: not (any more); null: the server did not say. */
  function omwRenewFiles(){
    var tok = window.__omwLockerToken || '';
    if (!tok) return Promise.resolve(false);
-   return fetch((window.__lockerHttpBase ? window.__lockerHttpBase() : '') + '/locker/needed',
+   return omwAnswer((window.__lockerHttpBase ? window.__lockerHttpBase() : '') + '/locker/needed',
                 { cache: 'no-store', headers: { authorization: 'Bearer ' + tok } })
      .then(function(r){ return r.ok ? r.json() : null; })
-     .then(function(j){ return !!(j && j.owned); }, function(){ return false; });
+     .then(function(j){ return !!(j && j.owned); }, function(){ return null; });
  }
  /** A game-file request that renews the cookie once when the server answers "not found". */
  function omwFileFetch(url){
-   return fetch(url).then(function(r){
+   return omwAnswer(url).then(function(r){
      if (r.status !== 404 || !window.__omwLockerToken) return r;
      if (!window.__omwFilesRenewed) window.__omwFilesRenewed = omwRenewFiles();
-     return window.__omwFilesRenewed.then(function(ok){ return ok ? fetch(url) : r; });
+     return window.__omwFilesRenewed.then(function(ok){
+       if (ok === null) { window.__omwFilesRenewed = null; throw new Error('no answer about the sign-in'); }
+       return ok ? omwAnswer(url) : r;
+     });
    });
  }
  function omwPreflightFail(check, title, detail, opts){
@@ -3414,7 +3435,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        again = false;
        funs.forEach(function(f){ if (!f.gone && (!f.name || f.name !== main && calls.get(f.name) === 1)) { f.gone = again = true; walk(f.from, f.to, -1); } });
      }
-     function hash(w){ for (var h = 0x811C9DC5, i = 0; i < w.length; i++) h = Math.imul(h ^ w.charCodeAt(i), 0x01000193); return h; }
+     function hash(w){ var h = 0x811C9DC5; for (var i = 0; i < w.length; i++) h = Math.imul(h ^ w.charCodeAt(i), 0x01000193); return h; }
      function declared(word){
        var re = new RegExp('(?:^|[;{}\\n)])[^\\S\\n]*(?:' + word + ')\\s+(?:(?:highp|mediump|lowp|flat)\\s+)*(\\w+)\\s+([^;(){]+);', 'g'), m, into = [];
        while ((m = re.exec(src))) {
@@ -6852,18 +6873,20 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
         * A mod whose declared plugin failed to arrive is dropped WHOLE rather than half-loaded,
         * because a hard startup abort presents to the player as a black screen with no message.
         *
-        * Never throws and never blocks the boot: 404 means this server has no mods, which is
+        * An answer never blocks the boot: 404 means this server has no mods, which is
         * the ordinary case, and a mod that cannot be mounted is not a reason to refuse the game.
         */
        async function mountServerMods(){
          var out = { dirs: [], content: [], groundcover: [], archives: [], perMod: [] };
          if (/[?&]nomods=1\b/.test(location.search)) return out;
-         var doc;
-         try {
-           var r = await omwFileFetch('mwdata-mods.json');
-           if (!r.ok) return out;                       // 404 = no mods installed
-           doc = await r.json();
-         } catch (e) { return out; }
+         var doc, r;
+         try { r = await omwFileFetch('mwdata-mods.json'); }
+         catch (e) { // Finding 1717: no answer is not "no mods": the world would run with other files than this game.
+           fatalOverlay('The server did not answer', 'It may be restarting. Wait a minute, then reload to try again.', true, { kicker: 'Game data' });
+           throw e;
+         }
+         if (!r.ok) return out;                         // 404 = no mods installed
+         try { doc = await r.json(); } catch (e) { return out; }
          if (!doc || doc.v !== 2) return out;
          // OT3-210: the world's engine options (mesh cleanup). Read before the no-mods return;
          // applied to /settings.cfg with the load order, before the engine starts.
@@ -7032,6 +7055,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
          var TOKEN = window.__omwLockerToken || '';
          var HTTP = lockerHttpBase();
          function api(path, opts){ opts=opts||{}; opts.headers=Object.assign({ authorization:'Bearer '+TOKEN }, opts.headers||{}); return fetch(HTTP+path, opts); }
+         function ask(path){ return omwAnswer(HTTP+path, { headers: { authorization: 'Bearer '+TOKEN } }); } // finding 1717
          // Every failure of this step lands here (finding 587): it says which one it was and stays until the
          // player presses its button. `why` is for the log only.
          function lockerStop(title, msg, why, o){ append('[locker] '+title+(why ? ' ('+why+')' : ''),'err');
@@ -7517,7 +7541,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
 
          (async function(){
            var files;
-           try { files = (await (await api('/locker/files')).json()).files; }
+           // Finding 1717: a refusal has no list either, and "no list" opened the upload wizard.
+           try {
+             var fres = await ask('/locker/files');
+             if (fres.status === 401) return signedOut('HTTP 401');
+             files = (await fres.json()).files;
+             if (!fres.ok || !Array.isArray(files)) throw new Error('HTTP '+fres.status);
+           }
            catch(e){ return lockerStop('The server did not answer',
              'Check your internet connection, then reload to try again.', e && e.message || e); }
            // The wizard runs when the locker is EMPTY, and also when it is merely INCOMPLETE:
@@ -7528,7 +7558,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            var have = (files||[]).map(function(f){ return f.name.toLowerCase(); });
            var needed, neededFailed = null, lkInvited = false;
            try {
-             var nres = await api('/locker/needed');
+             var nres = await ask('/locker/needed');
              if (!nres.ok) throw new Error('HTTP '+nres.status);
              var nj = await nres.json();
              needed = nj.files||[];
@@ -7946,6 +7976,11 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                { kicker: 'Morrowind Online', actionLabel: 'Sign in', actionHref: '/play#mperror=not_signed_in' });
              throw new Error(why);
            }
+           if (status === 0) {
+             fatalOverlay('The server did not answer', 'It may be restarting. Wait a minute, then reload to try again.', true,
+               { kicker: 'Game data' });
+             throw new Error(why);
+           }
            fatalOverlay('No game data on this server',
              'This server does not host a copy of Morrowind, so there is nothing here to play. '
              + 'Ask the operator to install the game data.',
@@ -7966,7 +8001,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                  // OT3-2657: only when the server has them, always from this origin, and nobody waits for the answer.
                  if (r.headers.get('x-mwdata-texts')) omwTextsUse(fetch('mwdata/morrowind-texts.json').then(function(t){ return t.ok ? t.json() : null; }).then(function(j){ return j && j.v === 1 ? j.texts : null; }), 'the server');
                  return r.json(); },
-               function(){ return noGameData('no manifest'); })
+               function(e){ return noGameData('no answer (' + (e && e.message || e) + ')', 0); }) // finding 1717
          .then(function(list){
            // OT3-44: the operator may host the BULK bytes on a data origin (an S3-compatible bucket or a CDN
            // in front of one; [content] dataOrigin, sent as X-Mwdata-Origin). Probe it with a one-byte Range

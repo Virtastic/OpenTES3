@@ -21,7 +21,7 @@ interface WorldsRes { ok: boolean; body: unknown }
 interface Chooser {
   singleUrl(source: string, o?: { verified?: boolean; lockerToken?: string; gwHttp?: string }): string | null;
   deepLink(search: string): 'sp' | 'online' | null;
-  hostedOption(signedIn: boolean, verified: boolean): 'continue' | 'verify' | 'signin';
+  hostedOption(signedIn: boolean, verified: boolean | null): 'continue' | 'verify' | 'signin';
   worldStatus(res: WorldsRes | null): { state: string; text: string };
   singlePlayerOn(res: WorldsRes | null): boolean;
   remember(c: string): void;
@@ -82,6 +82,8 @@ test('the hosted copy is offered only to a verified owner; others get the check 
   assert.equal(C.hostedOption(false, true), 'continue', 'the verified cookie alone is a sign-in');
   assert.equal(C.hostedOption(true, false), 'verify');
   assert.equal(C.hostedOption(false, false), 'signin');
+  assert.equal(C.hostedOption(true, null), 'continue', '1717: no answer yet is not "this account has no invite"');
+  assert.equal(C.hostedOption(false, null), 'signin');
   // And the page wires exactly those three: hidden by default, never a wall.
   srcMatch(html, /<button class="ch-opt" id="src-hosted" type="button" hidden>/);
   srcMatch(html, /<button class="ch-opt" id="src-verify" type="button" hidden>/);

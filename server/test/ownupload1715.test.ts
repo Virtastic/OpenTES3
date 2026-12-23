@@ -71,3 +71,26 @@ test('1715: too many tries, and a sign-in that ran out, are said as such', opts,
     await over.pick(); assert.deepEqual(over.ended, ['HTTP 401'], at); assert.equal(over.open(), false);
   }
 });
+
+test('1717: the check that finds no answer does not open the upload; one that finds a grant goes on', opts, async () => {
+  const from = html.indexOf('         (async function(){\n           var files;'), end = "           'Something went wrong. Reload to try again.', e && e.message || e); });";
+  const src = html.slice(from, html.indexOf(end, from) + end.length);
+  assert.ok(from > 0 && src.length > end.length, 'the check is found');
+  const run = async (files: { status: number; body: unknown } | 'down', needed: { status: number; body: unknown } | 'down') => {
+    const out: string[] = [];
+    const ask = async (p: string) => { const a = p.endsWith('files') ? files : needed; if (a === 'down') throw new Error('HTTP 503'); return { ok: a.status < 400, status: a.status, json: async () => a.body }; };
+    const win: Record<string, unknown> = { __omwBootFrag: 'mphome=x&mp=x' };
+    new Function('ask', 'api', 'lockerStop', 'signedOut', 'runWizard', 'needs', 'append', 'window', 'document', 'location', 'history', 'sessionStorage', 'fatalOverlay', 'TOKEN', src)(
+      ask, ask, (t: string) => out.push(t), () => out.push('signed out'), async () => { out.push('UPLOAD'); return []; }, () => true, () => {}, win, { getElementById: () => null },
+      { hash: '', pathname: '/index.html', search: '', reload: () => out.push('hosted') }, { replaceState() {} }, { getItem: () => null, setItem() {} }, (t: string) => out.push(t), 'tok');
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    return out;
+  };
+  const list = { status: 200, body: { files: [] } }, need = (more: object) => ({ status: 200, body: { files: NEED, ...more } });
+  assert.deepEqual(await run('down', need({ owned: false })), ['The server did not answer']);
+  assert.deepEqual(await run({ status: 500, body: { error: 'internal' } }, need({ owned: false })), ['The server did not answer'], 'a refusal has no list either');
+  assert.deepEqual(await run({ status: 401, body: { error: 'sign_in_first' } }, need({ owned: false })), ['signed out']);
+  assert.deepEqual(await run(list, 'down'), ['Could not check your game files']);
+  assert.deepEqual(await run(list, need({ owned: true, grant: 'invited' })), ['hosted']);
+  assert.equal((await run(list, need({ owned: false })))[0], 'UPLOAD', 'an answer decides');
+});

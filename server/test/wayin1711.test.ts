@@ -33,8 +33,8 @@ class El {
 type Answer = { status?: number; body?: unknown } | 'hang';
 const ONE = { max: 8, characters: [{ id: 'c1', name: 'Ann', level: 3, lastPlayedAt: 1 }] };
 
-function page(hash: string, more: Record<string, Answer> = {}) {
-  const answers: Record<string, Answer> = {
+function page(hash: string, more: Record<string, Answer | Answer[]> = {}) {
+  const answers: Record<string, Answer | Answer[]> = {
     'GET /auth/profile': { body: { username: 'Tester', hasEmail: true, needsProfile: false } }, 'GET /auth/characters': { body: ONE },
     'POST /worlds': { body: { wsPath: '/w/v' } }, 'HEAD /mwdata-manifest.json': {}, 'POST /auth/ticket': { body: { ticket: 't2' } }, ...more };
   const els = new Map<string, El>(), went: string[] = [], calls: string[] = [], limits: number[] = [];
@@ -49,7 +49,7 @@ function page(hash: string, more: Record<string, Answer> = {}) {
     AbortSignal: { timeout: (ms: number) => { limits.push(ms); return { ms }; } },
     fetch: async (u: string, o: { method?: string; signal?: unknown } = {}) => {
       const k = `${o.method ?? 'GET'} ${u.replace(/^https:\/\/x/, '').split('?')[0]}`; calls.push(k);
-      const a = answers[k]; assert.ok(a !== undefined, `the test knows ${k}`);
+      const list = answers[k], a = Array.isArray(list) ? (list.length > 1 ? list.shift() : list[0]) : list; assert.ok(a !== undefined, `the test knows ${k}`);
       if (a === 'hang') { if (!o.signal) return new Promise(() => {}); throw new TimeoutError('signal timed out'); }
       const status = a.status ?? 200; return { ok: status < 400, status, json: async () => a.body, blob: async () => ({}) };
     },
@@ -57,7 +57,7 @@ function page(hash: string, more: Record<string, Answer> = {}) {
   g.window = g;
   vm.runInNewContext(src, g);
   const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
-  return { $, went, calls, limits, session, settle, answers, open: (id: string) => $(id).shown.has('show'),
+  return { $, went, calls, limits, session, settle, answers, ok: async () => { $('modal-close').on.click!({}); await settle(); }, open: (id: string) => $(id).shown.has('show'),
     trash: () => ($('cs-grid').children[0]!.children[0]!.onclick!({ stopPropagation() {} })) };
 }
 const SIGNED_IN = '#mpticket=t&mpaccount=a&mplocker=tok', AGAIN = '#characters';
@@ -125,4 +125,41 @@ test('1713: a server that does not answer is said so, and there is a next press:
 
   const d = page(AGAIN, { 'DELETE /auth/characters': 'hang' }); await d.settle(); d.trash(); d.$('cd-confirm').click(); await d.settle();
   assert.match(d.$('cd-note').textContent, /Could not reach the server/); assert.equal(d.$('cd-confirm').disabled, false);
+});
+
+const HEAD = 'HEAD /mwdata-manifest.json', NO = /The server did not answer/;
+test('1717: a slow server is no "no": it does not send an invited player to the ownership check', opts, async () => {
+  const late = page(AGAIN, { [HEAD]: ['hang', {}] }); await late.settle(); late.$('cs-play').click(); await late.settle();
+  assert.match(late.went[0] ?? '', /^index\.html#mwdata=1&/, 'asked once more'); assert.ok(!late.open('modal-bd'));
+
+  for (const silent of ['hang', { status: 502 }, { status: 503 }, { status: 429 }] as Answer[]) {
+    const p = page(AGAIN, { [HEAD]: silent }); await p.settle(); p.$('cs-play').click(); await p.settle();
+    assert.deepEqual(p.went, [], JSON.stringify(silent)); assert.match(p.$('modal-body').textContent, NO);
+    p.answers[HEAD] = {}; await p.ok();
+    assert.ok(p.open('cs-bd') && !p.open('modal-bd')); assert.equal(p.$('cs-play').disabled, false); assert.deepEqual(p.went, [], 'still on the characters');
+    p.$('cs-play').click(); await p.settle();
+    assert.match(p.went[0] ?? '', /^index\.html#mwdata=1&/, 'and Play works once it answers');
+  }
+  for (const status of [401, 403, 404]) {
+    const p = page(AGAIN, { [HEAD]: { status } }); await p.settle(); p.$('cs-play').click(); await p.settle();
+    assert.match(p.went[0] ?? '', /^index\.html#mphome=/, `${status} is an answer: the check decides`);
+  }
+});
+
+test('1717: a name check without an answer is made again before the world, never skipped', opts, async () => {
+  const p = page(SIGNED_IN, { 'GET /auth/profile': ['hang', NAMELESS] }); await p.settle(); p.$('cs-play').click(); await p.settle();
+  assert.ok(p.open('ob-bd') && !p.open('cs-bd')); assert.ok(!p.calls.includes('POST /worlds'));
+  p.answers['POST /auth/profile'] = { body: { ok: true, username: 'Tester1' } }; p.$('ob-username').value = 'Tester1'; p.$('ob-continue').click(); await p.settle();
+  assert.match(p.went[0] ?? '', /^index\.html#/, 'and then into the world with the character chosen before');
+
+  const q = page(SIGNED_IN, { 'GET /auth/profile': 'hang' }); await q.settle(); q.$('cs-play').click(); await q.settle();
+  assert.match(q.$('modal-body').textContent, NO); assert.ok(!q.calls.includes('POST /worlds'));
+});
+
+test('1717: a world that did not open leaves a new player on the characters, and makes nothing by itself', opts, async () => {
+  const p = page(SIGNED_IN, { 'GET /auth/characters': { body: { max: 8, characters: [] } }, 'POST /auth/characters': { body: { ok: true, character: { id: 'c9', name: 'New character', needsChargen: true } } }, 'POST /worlds': 'hang' });
+  await p.settle(); assert.match(p.$('modal-body').textContent, NO); await p.ok();
+  assert.equal(p.calls.filter((c) => c === 'POST /auth/characters').length, 1); assert.equal(p.$('cs-play').textContent, 'Create character'); assert.equal(p.$('cs-play').disabled, false);
+  p.answers['POST /worlds'] = { body: { wsPath: '/w/v' } }; p.$('cs-play').click(); await p.settle();
+  assert.match(p.went[0] ?? '', /mpnew=1/);
 });

@@ -451,6 +451,16 @@
    const limit = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms || 20000) } : {};
    return fetch(url, { ...opts, ...limit });
  }
+ // Finding 1717: a question whose answer chooses the way on. NO ANSWER IS NOT A NO: a limit that ran out, a dropped
+ // line, the proxy's 502 and "too many" decide nothing. Asked once per limit given; null: nobody answered.
+ async function decide(url, opts, limits){
+   for (let i = 0; i < limits.length; i++){
+     if (i) await new Promise((go) => setTimeout(go, 1500));
+     try { const res = await ask(url, opts, limits[i]); if (res.status < 500 && res.status !== 429) return res; } catch(e){}
+   }
+   return null;
+ }
+ const NO_ANSWER = 'The server did not answer. It may be restarting. Try again in a minute.';
 
  /*BACKTODOOR*/
  // Finding 1082: Back out of the game. The browser brings this page back exactly as it was left: on
@@ -479,17 +489,24 @@
    return true;
  }
  // Themed error dialog (reuses the .modal styling) instead of a raw browser alert().
- function launcherError(title, msg){
+ // stay: the player comes back to the screen behind it, and the promise ends when they press OK (finding 1717).
+ let modalClosed = null;
+ function launcherError(title, msg, stay){
    const body = $('modal-body');
-   if (!body){ alert(title + ': ' + msg); return; }
+   if (!body){ alert(title + ': ' + msg); return Promise.resolve(); }
    body.innerHTML = '<h3 class="mw-window-title" id="modal-title">' + title + '</h3><p>' + msg + '</p>';
    $('modal-bd').classList.add('show');
    try { $('modal-close').focus(); } catch(e){}
+   return new Promise((go) => { modalClosed = stay ? go : null; });
  }
 
  (function(){
    const bd=$('modal-bd');
-   function close(){ bd.classList.remove('show'); leaveDoor(); }
+   function close(){
+     bd.classList.remove('show');
+     const go = modalClosed; modalClosed = null;
+     if (go) go(); else leaveDoor();
+   }
    $('modal-close').addEventListener('click', close);
    bd.addEventListener('click', e=>{ if(e.target===bd) close(); });   // backdrop click
    document.addEventListener('keydown', e=>{ if(e.key==='Escape' && bd.classList.contains('show')) close(); });
@@ -571,17 +588,21 @@
 
  // The username (and an email if we have none) BEFORE any world, so nobody is shown as "Outlander-" and a
  // number. Asked on EVERY way to the character screen (finding 1711): only the sign-in's own return used to,
- // and a reload of the username screen led round it. False: the player went back without a name.
- async function ensureProfile(gwHttp, token){
+ // and a reload of the username screen led round it. False: the player went back without a name. Null: the server
+ // did not answer, so it is asked again before the world (finding 1717).
+ async function ensureProfile(gwHttp, token, limits){
+   let silent = false;
    const read = async () => {
-     const res = await ask(gwHttp + '/auth/profile', { headers: { authorization: 'Bearer ' + token } });
-     return res.ok ? res.json() : null; // the character list says what is wrong, an ended sign-in included
+     const res = await decide(gwHttp + '/auth/profile', { headers: { authorization: 'Bearer ' + token } }, limits);
+     if (!res) silent = true;
+     return res && res.ok ? res.json() : null; // the character list says what is wrong, an ended sign-in included
    };
    try {
      let st = await read();
      if (st && st.needsProfile){
+       $('cs-bd').classList.remove('show');
        if (!await runOnboarding(gwHttp, token, st.hasEmail)) return false;
-       st = await read();
+       st = await read(); silent = false; // the name is set, whether or not it can be read back
      }
      // Carry the PUBLIC username in the session.
      if (st && st.username) {
@@ -593,13 +614,14 @@
        sessionStorage.setItem('opentes3-mp-session', JSON.stringify(cur));
      }
    } catch(e){ /* if the check fails, proceed; the in-game gate is the backstop */ }
-   return true;
+   return silent ? null : true;
  }
 
  // Character select — a full screen with the characters as a list. Lists slots (alias, level, last played)
  // from GET /auth/characters and lets the player create one (alias -> POST). Resolves the
  // chosen slot id, or null if they back out. Log out clears the resume token and reloads.
- function runCharacterSelect(gwHttp, token){
+ // again: the player is back from a world that did not open, so nothing starts by itself (finding 1717).
+ function runCharacterSelect(gwHttp, token, again){
    return new Promise((resolve) => {
      const bd = $('cs-bd'), grid = $('cs-grid'), note = $('cs-note');
      const auth = { authorization: 'Bearer ' + token };
@@ -738,15 +760,16 @@
          const when = c.lastPlayedAt || 0;
          if (!first || when > newest){ first = t; firstAct = act; newest = when; }
        });
+       let nt = null;
        if (chars.length < max){
-         const nt = row(showCreate, 'Create character');
+         nt = row(showCreate, 'Create character');
          nt.classList.add('new');
          nt.innerHTML = '<div class="ava" aria-hidden="true">+</div><div class="txt"><div class="nm">New character</div>'
            + '<div class="meta">Named in Morrowind&rsquo;s own character creation</div></div>';
          grid.appendChild(nt);
        }
        if (first) select(first, firstAct, 'Play');
-       if (chars.length === 0) showCreate();
+       if (chars.length === 0) { if (again) select(nt, showCreate, 'Create character'); else showCreate(); }
      }
      // OT3-395: the data-rights buttons. Export fetches with the Bearer header (a plain link
      // cannot carry it) and saves the JSON; delete is typed-confirm and permanent.
@@ -798,6 +821,7 @@
  class CapacityError extends Error {}
 
  // Make sure the one world is up and boot the game with a login ticket + chosen character.
+ // 'again': it said why the world did not open, and the player may choose and press Play once more.
  // Shared by the fresh-SSO path and the #characters re-entry (Exit from the game).
  async function bootGame(sess, ticket, chosenChar){
    let world;
@@ -826,10 +850,10 @@
      if (!r.ok || !world.wsPath) throw new Error(world.error || 'the server could not open the world');
    } catch(e){
      // A capacity refusal is a complete sentence on its own; do not append the "unreachable" guess.
-     if (e instanceof CapacityError) { launcherError('The server is busy', e.message); return; }
+     if (e instanceof CapacityError) { await launcherError('The server is busy', e.message, true); return 'again'; }
      // No answer, or one that is not the server's (the proxy's 502 page while it restarts): finding 1084.
-     if (e instanceof TypeError || e instanceof SyntaxError || (e && e.name === 'TimeoutError')) { launcherError('Could not open the world', 'The server did not answer. It may be restarting. Try again in a minute.'); return; }
-     launcherError('Could not open the world', (e && e.message || e) + '. The multiplayer server may be unreachable, please try again in a moment.'); return;
+     if (e instanceof TypeError || e instanceof SyntaxError || (e && e.name === 'TimeoutError')) { await launcherError('Could not open the world', NO_ANSWER, true); return 'again'; }
+     await launcherError('Could not open the world', (e && e.message || e) + '. The multiplayer server may be unreachable, please try again in a moment.', true); return 'again';
    }
  // Every world is its own process on an internal port that NOTHING publishes, so the only
    // reachable address is a path on this origin that the gateway splices through (/w/<id>).
@@ -856,8 +880,10 @@
    //
    // The manifest answers only an account that has proved ownership with its three ESMs, so
    // its status IS the question; before that, index.html's locker gate runs the ESM upload.
-   let hosted = false;
-   try { hosted = (await ask('/mwdata-manifest.json', { method: 'HEAD' }, 8000)).ok; } catch(e){}
+   // Finding 1717: only an answer sends a player to that gate. A slow server sent invited ones there too.
+   const files = await decide('/mwdata-manifest.json', { method: 'HEAD', cache: 'no-store' }, [8000, 20000]);
+   if (!files) { await launcherError('Could not open the world', NO_ANSWER, true); return 'again'; }
+   const hosted = files.ok;
    // MINT THE BOOT TICKET LAST. A ticket lives 15 minutes from the SSO callback, and a player
    // who idled on the character tiles that long booted the game with a dead one: AUTH_FAILED,
    // then the expensive rescue reload. Every boot path ends here, so this is the one place a
@@ -869,7 +895,7 @@
      if (r.status === 401) return signInEnded();
      ticket = (r.ok && (await r.json()).ticket) || ticket;
    } catch(e){}
-   if (!ticket) { launcherError('Could not open the world', 'The server did not answer. Try again in a moment.'); return; }
+   if (!ticket) { await launcherError('Could not open the world', NO_ANSWER, true); return 'again'; }
    const frag = (hosted ? '#mwdata=1&mphome=' : '#mphome=') + encodeURIComponent(worldWs)
      + '&mp=' + encodeURIComponent(worldWs)
      + '&locker=' + encodeURIComponent(sess.gwHttp)
@@ -890,6 +916,23 @@
    location.href = 'index.html' + frag;
  }
 
+ // From a sign-in to the world: the username, the character, Play; and Play again when the world did not open.
+ async function enterWorld(sess, ticket){
+   let named = await ensureProfile(sess.gwHttp, sess.lockerToken, [8000]);
+   for (let again = false; ; again = true){
+     if (named === false) return backToSignIn(); // closed without finishing
+     const ch = await runCharacterSelect(sess.gwHttp, sess.lockerToken, again).catch(() => null);
+     if (!ch) return backToSignIn();
+     if (named === null){
+       named = await ensureProfile(sess.gwHttp, sess.lockerToken, [8000, 20000]);
+       if (named === false) return backToSignIn();
+       if (named === null){ await launcherError('Could not open the world', NO_ANSWER, true); continue; }
+       $('cs-bd').classList.add('show');
+     }
+     if (await bootGame(sess, ticket, ch) !== 'again') return;
+   }
+ }
+
  // Exit from the game lands on launcher.html#characters: show the character screen straight
  // away from the stored session (no re-SSO); bootGame mints the fresh single-use login ticket
  // for the next boot (the original was spent). A dead/restarted gateway session = sign in again.
@@ -899,10 +942,7 @@
    history.replaceState(null, '', location.pathname);
    const sess = mpSession();
    if (!sess || !sess.lockerToken) return leaveDoor(); // no session: sign in again
-   if (!await ensureProfile(sess.gwHttp, sess.lockerToken)) return backToSignIn();
-   const ch = await runCharacterSelect(sess.gwHttp, sess.lockerToken).catch(() => null);
-   if (!ch) return backToSignIn();
-   await bootGame(sess, '', ch); // no spare ticket: bootGame mints the boot ticket itself
+   await enterWorld(sess, ''); // no spare ticket: bootGame mints the boot ticket itself
  })();
 
  // We are back from SSO if the fragment carries a ticket (or an error). Turn it into the
@@ -935,17 +975,8 @@
    // this tab only, gone when the tab closes.
    // Deliberately NOT storing gwHttp/gwUrl — see mpSession(). They are derived on read.
    try { sessionStorage.setItem('opentes3-mp-session', JSON.stringify({ account, lockerToken })); } catch(e){}
-   if (!await ensureProfile(gwHttp, lockerToken)) return backToSignIn(); // closed without finishing
-   // Character select: pick or create a character (given an alias) on a launcher-styled tile
-   // screen BEFORE opening any world. Returns the chosen slot id, or null if they backed out.
-   let chosenChar = null;
-   try { chosenChar = await runCharacterSelect(gwHttp, lockerToken); }
-   catch(e){ chosenChar = null; }
-   if (!chosenChar) return backToSignIn();
    // Everyone boots into the one world; a new character runs chargen there (mpnew=1).
-   let username = '';
-   try { username = (JSON.parse(sessionStorage.getItem('opentes3-mp-session') || '{}')).username || ''; } catch(e){}
-   await bootGame({ gwHttp, gwUrl, account, lockerToken, username }, decodeURIComponent(tk[1]), chosenChar);
+   await enterWorld({ gwHttp, gwUrl, account, lockerToken }, decodeURIComponent(tk[1]));
  })();
 </script>
 <script src="spsaves.js"></script>
@@ -985,8 +1016,10 @@
    function deepSafe(search){ return deepLink(search) === 'sp' && /[?&]safe=1(?:&|$)/.test(String(search || '')); }
    // Which hosted option the Morrowind step offers: a verified owner continues, a signed-in
    // player who has not proved ownership is offered the check, anyone else a quiet sign-in link.
+   // null: the server has not answered yet. That is no "no" (finding 1717), so a signed-in player is not told
+   // that their account has no invite; the check behind the button decides.
    function hostedOption(signedIn, verified){
-     if (verified) return 'continue';
+     if (verified || (signedIn && verified === null)) return 'continue';
      return signedIn ? 'verify' : 'signin';
    }
    // GET /worlds -> the Online card's status line. `res` is null when the gateway did not answer.
@@ -1056,7 +1089,7 @@
    if (!window.__omwChooserMode) return;
    const C = window.OmwChooser, $ = (id) => document.getElementById(id);
    const chooser = $('chooser'), step = $('sp-source');
-   let worldsRes = null, verified = false;
+   let worldsRes = null, verified = null;
    // A limit on a request. Older browsers have no AbortSignal.timeout: they ask without a limit
    // (finding 1084: calling it stopped this script before the cards were shown, on an empty page).
    const within = (ms) => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);
@@ -1136,11 +1169,9 @@
    $('sp-back').addEventListener('click', () => { history.replaceState(null, '', location.pathname); showChooser(); });
    $('src-demo').addEventListener('click', () => bootSingle('demo'));
    $('src-local').addEventListener('click', () => bootSingle('local'));
-   $('src-hosted').addEventListener('click', () => bootSingle('hosted', { verified: true }));
-   $('src-verify').addEventListener('click', () => {
-     const s = session();
-     bootSingle('hosted', { lockerToken: s && s.lockerToken, gwHttp: location.origin });
-   });
+   const viaCheck = () => { const s = session(); bootSingle('hosted', { lockerToken: s && s.lockerToken, gwHttp: location.origin }); };
+   $('src-hosted').addEventListener('click', () => { if (verified) bootSingle('hosted', { verified: true }); else viaCheck(); });
+   $('src-verify').addEventListener('click', viaCheck);
    $('src-signin').addEventListener('click', () => { try { sessionStorage.setItem('opentes3.chooser.intent', 'sp'); } catch(e){} });
 
    // SAFE MODE, OFFERED (OT3-293): a single-player boot that never reached its first frame
@@ -1191,8 +1222,8 @@
      });
    // A verified owner gets the hosted copy offered automatically. HEAD: no bytes, and the
    // gateway answers 200 only to a session whose ESMs verified (mwdata-routes mayServe).
-   fetch('/mwdata-manifest.json', { method: 'HEAD', cache: 'no-store', signal: within(6000) })
-     .then((r) => { verified = r.ok; }, () => { verified = false; })
+   decide('/mwdata-manifest.json', { method: 'HEAD', cache: 'no-store' }, [6000, 20000])
+     .then((r) => { verified = r ? r.ok : null; })
      .then(() => { if (!step.hidden) renderSource(); });
  })();
 </script>
