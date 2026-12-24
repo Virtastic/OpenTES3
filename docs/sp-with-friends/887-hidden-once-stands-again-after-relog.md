@@ -6,7 +6,7 @@
 | Where | server/src/core/worldstate.ts (`enabled`, `sendCellStateNow`), server/tools/scan-quests.mjs |
 | Who | a player who logs in again in Akulakhan's Chamber after a second visit, or in either ring of Hircine's maze |
 | Severity | low (looks only: the Heart is destroyed, the werewolf has already come out of the statue) |
-| Status | fixed, unbaked (server rebuild with its phase tables) |
+| Status | after a relog: fixed in the server, the verdict of s2031 is still to come: `____`. On the visit itself: open, January |
 
 ## What
 
@@ -26,7 +26,7 @@ at every login. The script then believes it has hidden the object, which stands 
 `server/test/hiddenonce887.test.ts`: the peer holds the cell, the script hides the object and files its
 local, the player logs in again. Before the fix the cell state says `doOnce 2` and hides nothing. The same
 was seen on the full retail tables with the Heart itself (c:197602:0).
-What the screen shows has not been seen: s2031 looks at the Heart after a relog.
+What the screen shows after a relog: s2031 looks at the Heart then.
 
 ## Fix
 
@@ -38,6 +38,13 @@ them still sees the Heart they have yet to strike. Characters who already hold t
 Not chosen: accepting the Disable as the character's fact (a party follows its leader's facts, so the
 Heart would vanish for the friend beside them), or not keeping the local (each statue would let out a
 second werewolf).
+
+## Not covered: the visit in which the script hides it
+
+Played in `s2031` on e3469d9b (24 December, 15:14 UTC, WebGPU, script classes on). A had destroyed the Heart and left, and came back into Akulakhan's Chamber while B stood in it. A's
+script hid the Heart at 15:14:15.928; 0.12 s later the server's answer (`ObjectEnabled`) put it back, and it still stood there 60 s later (`rc-e3469d9b/z0ends-on.out` 105,
+`z0ends-on-client-887.log`). The fix works when the cell state is sent anew, so it does not reach this visit. Looks only, after `C3_DestroyDagoth` 20. Decided by the
+coordinator: January, on the list of known problems. The statues of the maze were not looked at.
 
 ## Proof
 
