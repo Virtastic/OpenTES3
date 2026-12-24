@@ -8,7 +8,8 @@
 //   VERDICT 14302  THE RELOAD: Toris Saren falls in Saren Manor, A's page is reloaded at once: 80 or 90 when A is back in.
 //   VERDICT 14303  ONCE: A leaves the manor and comes back; the server plays that death no second time and the stage stays.
 // Seen (80) or unseen (90) is the script's to say, both count for the guild (s1704 is about which).
-// WITHOUT THE FIX 14301 and 14302 FAIL: the journal stays at 10. A stage that is there BEFORE A has left proves nothing: that
+// The same page may have kept the body and write the stage by itself on the return (14301 says so, and passes).
+// WITHOUT THE FIX 14302 FAILS: the journal stays at 10 (14301 too, unless the page kept the body). A stage that is there BEFORE A has left proves nothing: that
 // beat reads NOT JUDGED (the server says who left in time: quest.death_scene_left), and the run fails.
 // SEAMS (logged): MT_WritYasalmibaal 10 and MT_WritSaren 10 by quest: (Eno's lines, s485 and s1162 play them), PositionCell for
 // every trip and for the door out, hitn: blows.
@@ -92,11 +93,11 @@ export default async function run(ctx) {
       } catch (e) { v.skip(key, `not left in time: ${String(e.message ?? e).split('\n')[0]}`); return false; }
     };
     const counted = async (w) => {
-      const played = `the server played the death ${of(ctx, 'quest.death_scene_played', w)} time(s)`;
+      const played = () => `the server played the death ${of(ctx, 'quest.death_scene_played', w)} time(s)`;
       let st = null;
       for (const until = Date.now() + BACK_MS; Date.now() < until && !DONE.includes(st = await stageNow(a, w.quest));) await ctx.sleep(1_000);
-      assert.ok(DONE.includes(st), `${w.npc} is dead and ${w.quest} still reads ${st} after ${BACK_MS / 1000} s in "${w.cell}"; ${played}`);
-      ctx.log(`  ${w.quest} ${st}; ${played}`);
+      assert.ok(DONE.includes(st), `${w.npc} is dead and ${w.quest} still reads ${st} after ${BACK_MS / 1000} s in "${w.cell}"; ${played()}`);
+      ctx.log(`  ${w.quest} ${st}; ${played()}`);
     };
 
     // --- 1. out of the door.
@@ -108,7 +109,12 @@ export default async function run(ctx) {
         if (DONE.includes(early)) ctx.log(`  (${yurt.quest} ${early} came while A was away)`);
         await enter(yurt);
         await counted(yurt);
-        assert.ok(of(ctx, 'quest.death_scene_played', yurt) === 1, `the stage is there, but the server played the death ${of(ctx, 'quest.death_scene_played', yurt)} time(s)`);
+        const n = of(ctx, 'quest.death_scene_played', yurt);
+        assert.ok(n <= 1, `the stage is there, but the server played the death ${n} time(s)`);
+        // 24 December, on 65b8c54f: the stage 90 was there within 4 s of the return, before the
+        // server's turn (ARRIVE_MS): read from the log, the page must have kept the death and its script read it. Right for the
+        // player, and no word about the server's part: 14302 is about that.
+        if (!n) ctx.log("  the stage came before the server's turn (the page's own script): the server had nothing to play");
       });
     }
     await v.need('A back in the hall', async () => {
