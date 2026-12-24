@@ -19,5 +19,14 @@
   yet now does what it does everywhere: it goes by the cell's path grid, or straight on up to the first cliff, and a straight plan is made again as soon as the
   tiles are there (`PathFinder::buildPath`, `AiPackage::doesPathNeedRecalc`; findings 1325, 1750).
 - **Left as it is:** one thread builds the tiles, nearest each player first. With an empty `navmesh.db` and many new places the far ones can take over a minute.
-- **Proof:** `server/test/gamedata.test.ts`, tests 2213 (the setting is written; the engine takes 0 as no wait; its default stays 5). Not run in a simulator:
-  the class matrix on the next build must show no "worst" of many seconds in "[mp] sim frame".
+- **Proof:** `server/test/gamedata.test.ts`, tests 2213 (the setting is written; the engine takes 0 as no wait; its default stays 5).
+  **Played** on build 65b8c54f plus this one line, script classes on, one run each. Longest frame in "[mp] sim frame", without the line and with it:
+
+  | run | without | with |
+  |---|---|---|
+  | class matrix, "rest" (34 quests) | 33.58 s | 0.41 s |
+  | class matrix, "main" (14 quests) | 9.44 s | 0.49 s |
+  | one player's route | 67.12 s | 0.33 s |
+  | 200 bots | 5.95 s | 0.55 s |
+  | 100 bots in Seyda Neen, Balmora and the quest places | not played | 0.45 s |
+  | 100 bots, all in Seyda Neen | not played | 0.32 s |
