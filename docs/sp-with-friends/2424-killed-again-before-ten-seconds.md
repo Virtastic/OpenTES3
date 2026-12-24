@@ -20,5 +20,7 @@
   - Each half helps alone only in part: without the page's the order never leaves it, without the server's it is dropped there for whoever is killed inside a running fight.
 - **As it was:** no safety net for the seed grove and `BM_spriggan`.
 - **Proof:** Lua runner, "finding 2424"; `server/test/bloodmoon-rises.test.ts`: two friends who both run the script, three kinds of spriggan, one rise for each death and a repeat still
-  dropped. Not played in a browser; s2172 plays it on the final build.
+  dropped.
+- **Played (24 December, 16:05 UTC, release head 36aaf16f6, script classes on, one player):** s2172 PASS. Three of Raven Rock's four got their second order 7.0 to 7.6 seconds after the first and
+  rose by it; no order was refused (`rc-36aaf16f/z0grove-on.out`, the lines "GAP"). The seed grove's five and the forest's are not played.
 - **Live:** 8093645c has script classes off, so she does not rise there at all.

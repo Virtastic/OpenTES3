@@ -35,8 +35,8 @@ The innocent of the Rite was not affected: both friends had two deaths counted.
 
 `server/test/leftdead1464.test.ts`: the server is started with the switch off, she dies, it is started with the switch on, she rises (fails without
 the fix), dies again, and the count is two. The same for a spriggan, beside one who has died three times. Two friends in a party, at the
-grove and at the Rite: after the last death nobody rises (failed for the spriggan before). Not played in a browser: s2172 plays the
-grove with the switch on from the start. Server only.
+grove and at the Rite: after the last death nobody rises (failed for the spriggan before). Server only. Not played in a browser:
+s2172 (PASS on 36aaf16f6, 24 December) plays the grove with the switch on from the start, and the rescue of this finding was not needed there.
 
 ## The switch and stored characters
 

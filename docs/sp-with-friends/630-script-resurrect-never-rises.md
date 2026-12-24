@@ -26,6 +26,7 @@
 - **Proof:** `server/test/bloodmoon-rises.test.ts` (three lives alone with a stranger beside, a friend sharing, the late hide, the
   made-up order) and the Lua runner's "finding 630" checks. The first case failed on the old server code. The browser half is
   proved in the Lua runner with a stubbed engine only.
-- **Needs:** peer rebuild and engine rebake. **Unrun in a browser.** s1465 plays the Rite; no scenario kills a spriggan yet.
+- **Played:** s2172, PASS on the release head 36aaf16f6 (24 December, 16:05 UTC, script classes on, one player): each of Raven Rock's four rose twice by her own script and stayed down after
+  the third death, `CO_10` went to 30 and 40. The seed grove is not played; s1465 plays the Rite.
 - **Left alone:** Dandras Vules (`dandrasScript` resurrects him if one blow kills him before his greeting) is not in the ops
   table; his death already pays his contract (OT3-799).
