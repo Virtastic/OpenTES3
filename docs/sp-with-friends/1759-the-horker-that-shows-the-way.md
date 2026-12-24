@@ -38,3 +38,12 @@ In the class matrix on 65b8c54f (12-23, one real page, script classes on) the pa
 entering its cell. The server refused both as `follow claim without the conversation`, and each is a mark (`follow_claim`). So "no mark in any of
 them" above holds for the test, not for this script in a real page. The quest's step was written all the same. The mark is a count for the
 moderators and quarantines nobody. Why the page's claim was not covered by the script's order has not been looked into. After Christmas (OT3-3059).
+
+It is not the slow simulator. The same quests were played again on 65b8c54f with finding 2213 mended (12-24, `p2213matrix-on-server.log`): the
+longest simulator frame was 0.41 s, and the white guar (`c:289083:1`, cell 9,15) brought the same two marks, 4 s after it was shown and 12 s
+later (01:00:17 and 01:00:29 UTC; in the first run 5 s and 12 s). The
+runner reached the end of the quest, but with help: it is placed beside the guar, stays about 2.5 s, and set stage 60 itself.
+
+**Not known: whether the guar leads the way in a real page.** In both server logs there is no script order for it, only the two refused claims,
+while the orders of other scripts are there. The run says nothing either way, because the runner does not walk behind the guar. The quest cannot
+stop on it: whoever finds the dead woman without the guar gets 65, which counts as 60 (`docs/quest-audit/script-orders.md`).
