@@ -103,7 +103,7 @@ export const STEPS = [
   { by: 'b', q: 'bm_skaalattack', stage: 30, name: 'the wolves in the Greathall', cell: HALL, at: [0, 150, -240], ms: LONG, dead: [HALL_WOLF, HALL_WOLF], gvars: { skaalattack: 4 }, locals: { 'korst wind-eye': { hasdisease: 1 } },
     run: async (S, c) => { await S.sees(c, HALL_WOLF); await S.fell(c, [HALL_WOLF], { dmg: 900, done: () => S.at(c, 'bm_skaalattack', 30, 1) }); },
     also: async (S, w) => { await S.storedIs(w, (d) => S.spells(d).includes(DISEASE), `whoever fells the last one is infected ("${DISEASE}", wereskaalScript)`).catch((e) => S.find(String(e.message))); } },
-  { by: 'b', q: 'bm_skaalattack', stage: 50, ...korstOutside, talk: [['been infected', '605190083225324351']] },
+  { by: 'b', q: 'bm_skaalattack', stage: 50, ...korstOutside, talk: [['protect these people', '19432458115259792'], ['been infected', '605190083225324351']] },
   { by: 'b', friend: 'first', name: 'the cure', preBoth: [{ item: [CURE, 1], why: "Korst's advice" }], run: cure, locals: { 'korst wind-eye': { hasdisease: 0 } } },
   { by: 'b', friend: 'own', q: 'bm_skaalattack', stage: 100, ...korstOutside, talk: [['been infected', '18268146551167123180']] },
   { by: 'a', friend: 'first', q: 'bm_ceremony1', stage: 10, ...korstOutside, talk: [['ristaag', '212221359119662936']] },
