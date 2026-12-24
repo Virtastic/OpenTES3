@@ -262,6 +262,14 @@ main quest, the first contracts. Rows with "no scenario" at the end can be prove
 | Strangers cannot steal | `server/bots/questthieves.ts`, 12-23: four strangers, real server, **stand-in simulator**, not in a crowd; table below | `THIEVES` lines; a `BLOCKED` line is named and explained below | no quest that ends alone was stopped by strangers | not at 100 or 200, not in a game |
 | The player count measured | from the lines above | the highest N that kept 0.95 | 30 in one town (2026-11-16) | `____` |
 
+**Seen on `65b8c54f`, 12-24, 11:11 to 11:17 UTC: s100, 100 bots, PASS.** Server image `openmw-mp:h65b8c54f-2213-1062` (the mends of 2213 and 1062 laid over), the new
+bench, script classes on. **Not the final build: point C stands on that build's s100 and o100.** The run is in `~/opentes3-work/soak-xmas/s100-newbench/` (`verdict.txt`, `run.out`, `census.txt`).
+
+- Simulated against real time 1.000, mean and lowest, over 29 samples. The server's loop p99 28.3 ms at worst (limit 100). 100 of 100 bots in the world at the end, no crash, no restart.
+- The simulator's frame p99 was 113 ms, above the 100 ms once set for it. For this profile that line only informs; the simulator kept real time.
+- 0 violations, 0 crossovers, 0 lost after a new login. Looked at: journal, globals, disable, enable, kill, lock, additem. **Unlock was not looked at.** No fights: kills are those of quest scripts.
+- `peer_dropped` 4: the four orc workers in -9,4, explained by a862d841f4d66868f.
+
 **What the crowd's quests are** (its author, 12-23). Each bot has a fixed target among the first four stages of one quest and
 *reports* the stages up to it to the server, again in every turn; some have not started. Nobody talks, fights, fetches, trades or steals.
 Proven by a pass: with 100 or 200 there, each character keeps its own stage, also after a new login, and nobody gets another's.
@@ -317,6 +325,20 @@ game script writes is written as the plan says. Tribunal, Bloodmoon's own story 
 | 60 minutes without running out of memory | s2069, `MEASURE_ON=1 MEASURE_TOUR_MIN=60`; 12-25 01:25; 72 min | the last `GROWTH at home, ...` and `RESULT: PASS: <n> places ... peak <x> of <y> MB` | never run | `____` |
 | The hardware | write it down | here: Arc A750, a desktop card. **s2097 says itself that a pass there proves the processor's half only** | | `____` |
 | Integrated graphics | **no machine.** Live telemetry counts, but this build has none before it is live | `gpu=igpu tier=low` windows without `hidden=1`, `settling=1`, `chargen=1`: `fps`, `worstFrameMs`, sessions of an hour without `[mem] oom` | only older builds | `____` |
+
+**Measured on `65b8c54f`, 12-24, 11:19 to 11:24 UTC: s2005 with the extra looks off, WebGPU, on the Arc A750** (`barenew.out` 57 to 102). Frame times in ms, p50 / p95:
+
+| Place | high (view distance 24576) | low (view distance 8192) |
+|---|---|---|
+| Balmora, noon | 25.9 / 30.5 | 14.4 / 31.5 |
+| hill, noon | 19.4 / 23.2 | 11.4 / 13.6 |
+| Balmora, Mages Guild | 9.9 / 26.0 | 7.7 / 9.5 |
+
+- **A fast desktop card alone does not prove point E.** These are numbers for this card only.
+- **There is no comparison with the live site:** the same run on the live engine (`barelive.out` 56 to 80) gave no numbers, because that engine has no test hooks.
+- In Balmora low makes the usual frame 44 % shorter, but not the slow ones: 41 of 328 frames took over twice the p50.
+- **The run itself is red:** in both settings the fix for the mesh `flora_bc_fern_02` was not applied, because its file has another hash than the list says (`barenew.out` 105, 106).
+  Four earlier s2005 runs on this build say the same (`alllooks`, `fxoff`, `light`, `lowrooms`). The cause was not looked for. The frame times were taken all the same.
 
 E can therefore close only after the release, from live sessions or on a borrowed laptop. The telemetry line gives an average over
 about 5 s and the worst frame, not p95: someone has to say what is accepted in its place.
