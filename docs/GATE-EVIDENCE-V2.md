@@ -121,8 +121,16 @@ tr_sothasil, tr_blade, bm_lycanthropycure, bm_frostgiant1, and after other plans
 
 **The stopped rows of the class matrix of 12-23** (65b8c54f, script classes ON, solo, 48 plans, 0 leaks; agent a7fe290b9635e9133). 40 passed,
 two more on their replay alone, six did not get through. "Runner" means that the game was not at fault. Logs: `rc-65b8c54f/matrix-on-main-server.log`
-("main") and `matrix-on-rest-server.log` ("rest"). The mends of the runner and the plans are OT3-2599; none has been played yet, the six are in
-the line of 12-24, about 05:00 UTC.
+("main") and `matrix-on-rest-server.log` ("rest"). The mends of the runner and the plans are OT3-2599.
+
+**Played again with the mends** (12-24, 04:46 to 04:52 UTC, 65b8c54f with 2213 and 1062, script classes ON, solo, `n0rows-on.out`; tables: the new
+ones of finding 1061, both fabricants 4, `bm_werewolf_skaal2a` 2). Six of seven got through: tr_mhattack 110, bm_beasts 100, co_2 100, co_13a 60,
+ms_battlebots2 20, bm_smugglers 100. **bm_skaalattack stopped at 20 twice and is open:** the runner's fault. The page's mirror of the count names only the
+record that died last; the guards felled another werewolf 0.24 to 2.3 s later, and the runner read 0 for the one before (server: `world.kill`
+`bm_werewolf_skaal1d3` 1 at 04:47:47.125, `..1g3` at 04:47:49.432; `..1c3` at 04:48:46.402, `..1g3` at .645). The same stop on 12-24 at 01:25. In the
+first try the journal went on to 20 by itself. The two werewolves of stage 30 have therefore not been played with the new table. In tr_mhattack
+all eight fabricants counted for the character, none was dead before the attack began, so the case of finding 1061 did not come up; stages 10, 20
+and 25 were set by hook.
 
 | Row | Whose fault | The line that says so |
 |---|---|---|
