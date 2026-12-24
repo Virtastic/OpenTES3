@@ -23,5 +23,13 @@
 - **Left open:** if he arrives in the moment between the crossing and the server's answer, the word still carries the old name and is refused. No retail walk ends that close behind an edge
   it has crossed on foot.
 - **Proof:** `server/test/walkback2461.test.ts`, a real server with a stand-in simulator: alone and with a friend, a stage written in the middle, a third cell, no order, a late word, a stranger, coming
-  back later, a restart before and after the edge, a new simulator. All eleven are red without the fix. Not played in a browser yet; s2066 plays it.
+  back later, a restart before and after the edge, a new simulator. All eleven are red without the fix.
+- **Played (24 December):** s2066, two friends in browsers, script classes on, build 65b8c54f with this fix laid over it. The first run went from stage 15 to 100 and was red for faults of the scenario only.
+  With those mended the second passed in 284 seconds.
+  - Rolf spoke 0 and 25 units from his first and second stop, and stood about 75 from the third. His crossing back was taken at 05:30:09.845 (`phase.rest_crossed`, filed for both friends).
+    No `phase.variant_left_cell` and no `phase.variant_stale` in the whole log.
+  - Both friends have the quest at 100 after a relog, and a stranger sees no hunt. Still to come: the same on the final build.
+- **Seen in that run, left for January (OT3-3444):** when `trackerScript` turns the third walk into "follow the player", he starts from the end of his second walk, about 2,400 units back, and is with the
+  friends again after about 10 seconds. The server gives a copy that a quest had put somewhere no present place to start from, only the last one it filed. No quest stops: from stage 60 on
+  nothing asks for Rolf, and in the first run, where he did not follow at all, both friends reached 100. By the code Urvel Dulni (Tribunal, the Shrine of the Dead) does the same inside one room.
 - **Live:** 8093645c has the same gap in the code (read only), but script classes are off there, so nobody meets it.
