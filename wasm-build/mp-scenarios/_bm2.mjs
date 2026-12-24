@@ -61,7 +61,9 @@ export function peaceOnRecord(log, name, rec, script) {
   const said = String(log).split('\n').filter((l) => l.includes('hostile_calmed') || l.includes('script_order_dropped'))
     .flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }).filter((e) => e.from === name);
   const at = (e) => String(e.ts).slice(11, 23);
-  const calm = said.find((e) => e.event === 'world.hostile_calmed' && (e.recs ?? []).some((r) => String(r).toLowerCase() === rec));
+  // The last word counts: beside a standing copy the server writes the same line when the story turns the actor on them again (Fight 70 and more).
+  const calm = said.filter((e) => e.event === 'world.hostile_calmed' && (e.recs ?? []).some((r) => String(r).toLowerCase() === rec)).at(-1);
+  if (calm && !(calm.fight < 70)) return `NOT JUDGED: their story turned the actor on them again at ${at(calm)} (Fight ${calm.fight})`;
   if (calm) return `PASS: on record at ${at(calm)} (Fight ${calm.fight})`;
   const lost = said.filter((e) => e.event === 'world.script_order_dropped' && e.kind === 'aisetting' && String(e.script).toLowerCase() === script);
   return `NOT JUDGED: the server has no peace on record${lost.map((e) => `; the order was dropped at ${at(e)}: ${e.why}`).join('')}`;

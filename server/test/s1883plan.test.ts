@@ -123,10 +123,13 @@ test('s1885: VERDICT 1444 reads Krish\'s blows on the player he sides with, and 
   srcMatch(lib.verdict1444({ before: 'PASS: no blow', after: 'PASS: no blow' }), /^PASS/);
   // 65b8c54f, 08:12:55: the calm came before the server knew the player's cell, and no blow landed all the same: luck, not the mend.
   const dropped = JSON.stringify({ ts: '2026-12-24T08:12:55.221Z', event: 'world.script_order_dropped', from: 'b', kind: 'aisetting', key: 'c:31053:3', why: 'out_of_reach', script: 'krishScript' });
-  const calmed = (from: string, rec: string): string => JSON.stringify({ ts: '2026-12-24T08:12:55.300Z', event: 'world.hostile_calmed', from, key: 'c:31053:3', recs: [rec], fight: 30 });
+  const calmed = (from: string, rec: string, fight = 30): string => JSON.stringify({ ts: '2026-12-24T08:12:55.300Z', event: 'world.hostile_calmed', from, key: 'c:31053:3', recs: [rec], fight });
   const peace = (log: string): string => lib.peaceOnRecord(log, 'b', krish, 'krishscript');
   assert.equal(peace(dropped), 'NOT JUDGED: the server has no peace on record; the order was dropped at 08:12:55.221: out_of_reach');
   srcMatch(lib.verdict1444({ 'the peace': peace(dropped), before: 'PASS: no blow' }), /^NOT JUDGED/);
   assert.equal(peace([dropped, calmed('b', krish)].join('\n')), 'PASS: on record at 08:12:55.300 (Fight 30)');
   srcMatch(peace([calmed('a', krish), calmed('b', 'somebody_else')].join('\n')), /^NOT JUDGED/);
+  // Beside a standing copy the server says a raise with the same line (626e1f968): that is no peace.
+  srcMatch(peace([calmed('b', krish), calmed('b', krish, 90)].join('\n')), /^NOT JUDGED: their story turned/);
+  srcMatch(peace([calmed('b', krish, 90), calmed('b', krish)].join('\n')), /^PASS/);
 });
