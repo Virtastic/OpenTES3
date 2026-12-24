@@ -95,6 +95,18 @@ export function judgeHunt({ cut, end, kept = true, anew, stands, ended }) {
   return { fail: `nobody stands in the hall after the reload, and his script is done (${said}; quest.scene_ended ${ended ? 'was' : 'was not'} logged)` };
 }
 
+/** The same grid from the water up to Krish's own place: where he may stand after a fight. */
+export const BELOW = [[-8670, 4864, -1384], [-8677, 4328, -1196], [-8672, 4090, -1208]];
+const ALONG = [...BELOW, ...WAY];
+const nearestTo = (k, min = 0) => ALONG.reduce((m, p, i) => { const d = dist(xyz(p), k); return d >= min && d < m.d ? { i, d } : m; }, { i: 0, d: Infinity });
+/** The way up from where he stands. */
+export const wayFrom = (k) => ALONG.slice(nearestTo(k).i);
+/** A place beside him on the floor: the grid's next point if it is near, else 150 units towards it. */
+export function beside(k) {
+  const { i, d } = nearestTo(k, 90), p = xyz(ALONG[i]), f = d <= 280 ? 1 : 150 / d;
+  return { x: k.x + (p.x - k.x) * f, y: k.y + (p.y - k.y) * f, z: k.z + (p.z - k.z) * f + (f === 1 ? 0 : 40) };
+}
+
 /** `c` walks ahead of Krish along `way`, a jump each time he has caught up; `b` a point behind. Resolves with the one he follows first: he is beside them at
  *  the end of the way, the other a point behind. Throws where he stays. */
 async function lead(ctx, c, b, way) {
@@ -148,17 +160,26 @@ async function upstairs(ctx, c, ms) {
   const row = await rowOf(c, KRISH.rec), l = await localsOf(c, KRISH.rec).catch(() => ({}));
   return { secs: null, why: `Krish ${row ? `at ${at(row)}${row.dead ? ', dead' : ''}` : 'is not there'}, ${beside === null ? 'never within 512 units' : `beside them after ${Math.round(beside)} s`}, his openDoor ${l.vars?.opendoor ?? '?'}${said ? `; the door said "${said}"` : ''}` };
 }
-/** Krish's own two talks (his script greets who comes near): the stage and the word that opens the door are `c`'s. */
+/** Krish's own two talks (his script greets who comes within 512 units): the stage and the word that opens the door are `c`'s. He is looked for where he
+ *  stands on their page, again every 10 s: on 65b8c54f (24 December) he had gone down to the water in a fight, 1154 units from his own place. */
 async function greeted(ctx, c) {
-  await c.cmd(`snapto:${Math.round(KRISH.at.x + 60)},${Math.round(KRISH.at.y - 180)},${Math.round(KRISH.at.z + 60)}`);
+  const off = async () => { const row = await rowOf(c, KRISH.rec), me = await poseOf(c); return { row, d: row && me ? Math.round(dist(row, me)) : null }; };
+  const go = async (k) => { const p = beside(k); await c.cmd(`snapto:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}`); };
+  const row0 = await rowOf(c, KRISH.rec);
+  await go(row0 && !row0.dead ? row0 : KRISH.at);
   await c.waitFor(standingExpr(KRISH.rec), LONG, `${c.name} sees Krish`);
-  let l = {};
+  let l = {}, looked = Date.now();
   for (const until = Date.now() + 75_000; Date.now() < until; await ctx.sleep(1_000)) {
     if (await inDialogue(c)) { await ctx.sleep(1_000); await closeAll(c).catch(() => {}); continue; }
     l = await localsOf(c, KRISH.rec);
-    if (Number(l.vars?.opendoor) === 1 && Number(await stageNow(c, KRISH.quest)) >= 80) return;
+    if (Number(l.vars?.opendoor) === 1 && Number(await stageNow(c, KRISH.quest)) >= 80) { ctx.log(`   ${c.name}: Krish has let them in; he stands at ${at((await off()).row)}`); return; }
+    if (Date.now() - looked < 10_000) continue;
+    looked = Date.now();
+    const { row, d } = await off();
+    if (row && !row.dead && (d === null || d > 300)) await go(row);
   }
-  throw new Error(`${c.name} was not let in by Krish: ${KRISH.quest} ${await stageNow(c, KRISH.quest)}, TrollsDead ${await globalOf(c, 'trollsdead')}, his numbers ${JSON.stringify(l.vars ?? null)}`);
+  const { row, d } = await off();
+  throw new Error(`${c.name} was not let in by Krish: ${KRISH.quest} ${await stageNow(c, KRISH.quest)}, TrollsDead ${await globalOf(c, 'trollsdead')}, his numbers ${JSON.stringify(l.vars ?? null)}, he is ${row ? `at ${at(row)}${row.dead ? ', dead' : ''}` : 'not there'}, ${d ?? '?'} units from them`);
 }
 
 export const PARTS = {
@@ -245,7 +266,7 @@ export const PARTS = {
       await here('after the trolls');
     });
     await P.setup('Krish greets them', async () => { await greeted(ctx, a); await greeted(ctx, b); });
-    [a, b] = await P.setup('the way up with Krish', () => lead(ctx, a, b, WAY)); // A: whom he follows
+    [a, b] = await P.setup('the way up with Krish', async () => lead(ctx, a, b, wayFrom((await rowOf(a, M.rec)) ?? M.at))); // A: whom he follows
     const up = await P.setup('A goes through the door with Krish', async () => {
       const r = await upstairs(ctx, a, STEP);
       assert.ok(r.secs !== null, `the door stays shut for A as well: ${r.why}`);
@@ -278,8 +299,7 @@ export const PARTS = {
     await a.waitFor(standingExpr(M.rec), LONG, 'A is back in the caverns and Krish is not there');
     const k = await rowOf(a, M.rec);
     ctx.log(`   A is back in the caverns; Krish stands at ${at(k)}`);
-    const from = WAY.reduce((m, p, i) => (dist(xyz(p), k) < dist(xyz(WAY[m]), k) ? i : m), 0);
-    await lead(ctx, a, null, WAY.slice(from));
+    await lead(ctx, a, null, wayFrom(k));
     const again = await upstairs(ctx, a, STEP);
     assert.ok(again.secs !== null, `the door stays shut for A, who had left the castle: ${again.why}`);
   },

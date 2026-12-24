@@ -14,7 +14,7 @@ interface Scen {
   ALMA: { quest: string; dome: string; out: string; body: string; her: string; band: string; herAt: P; a: P; aHears: P; b: P; SHOWS: number };
   KRISH: { quest: string; cell: string; hall: string; rec: string; at: P; door: string; doorAt: P; troll: string; REACH: number; fort: string; fortVia: string; shrineAt: P; hallVia: string; start: string; startVia: string; dry: P; WATER: number };
   HUNT: { hall: string; he: string; heAt: P; giant: string; aspect: string; stage: number; LAST: number[]; OVER: number; CUT_AFTER_MS: number };
-  TROLLS: number[][]; WAY: number[][]; LIMIT_MS: Record<string, number>; CLAIMS: Record<string, string>; PARTS: Record<string, unknown>; timeoutMs: number; managedPeer: boolean; serverRules: string;
+  TROLLS: number[][]; WAY: number[][]; BELOW: number[][]; wayFrom(k: P): number[][]; beside(k: P): P; LIMIT_MS: Record<string, number>; CLAIMS: Record<string, string>; PARTS: Record<string, unknown>; timeoutMs: number; managedPeer: boolean; serverRules: string;
   wantedOf(only?: string): number[]; judgeHunt(n: { cut: number; end: number; kept?: boolean; anew: number; stands: boolean; ended: boolean }): Said; cutLine(w: unknown): number;
 }
 const file = scenarioFile('s2235'), gone = skipWithout(file);
@@ -83,6 +83,14 @@ test('s2235: Krish, the trolls, the way up and the door', { skip }, async () => 
   const trolls = placesOf(db, m.troll).filter((p) => p.cell === cell);
   assert.equal(trolls.length, 8);
   for (const t of trolls) assert.ok(s.TROLLS.some((p) => dist(t.pos!, at(p)) < 260), `nobody goes to the troll at ${t.pos}`);
+  // Where he is looked for: at his own place, down by the water after a fight (the run of 24 December), and anywhere on the way up.
+  const below = { x: -8672, y: 4764, z: -1356 }, all = [...s.BELOW, ...s.WAY];
+  for (const [i, p] of all.entries()) if (i) assert.ok(far(at(p), at(all[i - 1]!)) < 1000, `a step to ${p}`);
+  assert.deepEqual([s.wayFrom(m.at)[0], s.wayFrom(below)[0], s.wayFrom(at(s.WAY[5]!))[0]], [s.WAY[0], s.BELOW[0], s.WAY[5]], 'the way begins where he stands');
+  for (const k of [m.at, below, { x: -8660, y: 4600, z: -1300 }, { ...m.dry }, ...all.map(at)]) {
+    const p = s.beside(k), d = far(p, k);
+    assert.ok(d >= 80 && d <= 290 && p.z > m.WATER + 100, `beside ${JSON.stringify(k)}: ${JSON.stringify(p)}, ${Math.round(d)} units`);
+  }
   // Where the two are put in: above the water (a player who starts in the cell stands at its entrance, 480 units under it, and drowns), and near nobody.
   assert.ok(m.dry.z > m.WATER + 100 && far(m.dry, m.at) > 800 && trolls.every((t) => dist(t.pos!, m.dry) > 3_000), 'a dry place away from Krish and the trolls');
   assert.ok(m.start.toLowerCase() !== cell && placesOf(db, m.startVia).some((p) => p.cell === m.start.toLowerCase()), 'they start elsewhere');
