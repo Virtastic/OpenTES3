@@ -166,7 +166,8 @@ export const STEPS = [
   { set: [['a2_3_corpruscure', 40]], why: "Divayth's offer and Yagrum: s660" },
   { by: 'a', q: 'a2_3_corpruscure', stage: 50, npc: 'divayth fyr', cell: 'Tower of Tel Fyr, Hall of Fyr', at: [4134, 4896, 14843],
     pre: [{ cmd: 'learnspell:corprus', why: 'only the killer of Gares got it: the drinker needs one of their own to lose' }, { item: ['dwemer_boots of flying', 1], why: "Yagrum's boots: s660" }, { disp: ['divayth fyr', 60] }],
-    talk: [['potion', '15308224362369325059'], [1, '15529239743264811941'], [4, '636330165231253963'], [5, '15488233542752612417']], takes: ['dwemer_boots of flying'],
+    // With the artifact Caius gave in the pack he greets with a question; it is his (red on 65b8c54f, 24 December: the bot stood in that menu).
+    talk: [['greets', '12986238521349227591'], [1, '159141733123312338'], ['potion', '15308224362369325059'], [1, '15529239743264811941'], [4, '636330165231253963'], [5, '15488233542752612417']], takes: ['dwemer_boots of flying'],
     also: async (S) => { for (const c of S.both) await S.storedIs(c, (d) => !S.spells(d).includes('corprus') && S.spells(d).includes('corprus immunity'), "is not cured by Divayth's potion"); } },
   // --- Act 2: Mehra gone, the lost prophecies.
   { by: 'b', friend: 'first', q: 'a2_4_milogone', stage: 1, npc: CAIUS, cell: HOUSE, at: AT_CAIUS, talk: [['orders', '256041812384511341']] },
@@ -175,10 +176,12 @@ export const STEPS = [
   { by: 'b', q: 'a2_4_milogone', stage: 20, npc: MEHRA, cell: 'Ministry of Truth, Holding Cells', at: [-1217, -606, 172],
     pre: [{ item: ['sc_divineintervention', 1], why: 'buying a scroll is not played' }],
     talk: [['divine intervention scrolls', '1345913876324724030'], [1, '133612291843529903']], takes: ['sc_divineintervention'] },
+  // MoveMehra moves her at the first change of cell while the journal reads 20, so the friends come here before 48 is hooked (65b8c54f, 24 December: 48 came first and she stayed in her cell).
+  { by: 'b', friend: 'free', name: "Mehra's flight", cell: 'Holamayan Monastery', at: [1099, 397, -610],
+    run: async (S) => { for (const c of S.both) if (!(await c.waitFor(standingExpr(MEHRA), LONG, 'x').then(() => true, () => false))) S.find(`${c.name} does not see ${MEHRA} at Holamayan after her flight (MoveMehra)`); } },
   { set: [['a2_4_milogone', 48]], why: 'the boat and the talks with Gilvas are plain talk' },
   { by: 'a', q: 'a2_4_milogone', stage: 50, npc: 'gilvas barelo', cell: 'Holamayan Monastery', at: [1099, 397, -610],
-    talk: [['lost prophecies', '2503712409524725855'], [1, '1989213207236428662']], gets: ['bk_thelostprophecy', 'bk_thesevencurses'], hands: ['bk_thelostprophecy', 'bk_thesevencurses'],
-    also: async (S) => { for (const c of S.both) if (!(await c.waitFor(standingExpr(MEHRA), LONG, 'x').then(() => true, () => false))) S.find(`${c.name} does not see ${MEHRA} at Holamayan after her flight (MoveMehra)`); } },
+    talk: [['lost prophecies', '2503712409524725855'], [1, '1989213207236428662']], gets: ['bk_thelostprophecy', 'bk_thesevencurses'], hands: ['bk_thelostprophecy', 'bk_thesevencurses'] },
   // --- Act 2: the trials. (Stage 3 is written by NibaniWaitOneDay, which nothing in the game starts: her answer waits on her own day count.)
   { by: 'b', friend: 'first', q: 'a2_6_incarnate', stage: 1, npc: 'nibani maesa', cell: WISE, at: [92, 242, -155], talk: [['lost prophecies', '1756732638309928813']] },
   { by: 'b', friend: 'first', name: 'the day Nibani thinks', run: (S, c) => c.cmd('rest:24'), locals: { 'nibani maesa': { localdayspassed: 2 } } },
