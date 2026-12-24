@@ -36,6 +36,8 @@
   new tests failed without it; not played yet. Not mended: Dagoth Uthol's lines of talk (a creature too, so the calm above does not reach him).
 - **Played, first half not shown** (24 December, 08:12, s1885 on 65b8c54f with the fix above laid over it): the calm came 29 ms before the page had said its new cell and was dropped, so nothing was on the record until the relog
   (finding [2462](2462-a-rooms-script-speaks-a-frame-too-early.md), mended by itself). He struck nobody, by luck. When it goes on record beside a copy that stands already, the log now says so too (`world.hostile_calmed` with `copy`).
+- **From which stage Krish is calm at all:** `krishScript` says "Fight 30" from `BM_FrostGiant1` 10 on, and "Fight 90" from `BM_FrostGiant2` 10 on if the other quest has not begun. Before either he has his record's 90 and
+  strikes anybody, as in the original: no fault.
 - **When the calm counts:** the simulator reads it by the name of the actor's record, not from the copy's values. So a copy is calm from its first frame if the calm was there before it, although its own values are laid on
   it only some 0.06 to 0.3 s later.
 - **Left:** with the script classes off his script's order is dropped (finding 184), and he strikes through the talk. A character whose script had already said

@@ -33,6 +33,23 @@ test('2462: a calm said a frame before the page names the room is on the record,
   await until(() => w.server.playerStore.getCached(a.charId)?.calms?.['bm_riekling_krish_uniqu'] === 30, 'on the record', 1500);
 });
 
+// The party trial of 24 December, 07:37: two friends set down beside Krish together, and he struck the one who had not spoken with him.
+for (const [who, both] of [['both pages say it', true], ['only the leader\'s page says it', false]] as const) {
+  test(`2462: two friends arrive beside him together, ${who}: the simulator has him calm toward both, and nothing of theirs reaches the shared one`, async (t) => {
+    const { w, a } = await outside(t), b = await w.join('Brannoc'), s = await w.join('Stranger');
+    await w.walk(b, FAR);
+    w.party(a, b);
+    for (const f of both ? [a, b] : [a]) say(f, KRISH, 'aisetting', { op: 'set', setting: 'fight', value: 30 });
+    await settle(29);
+    await Promise.all([w.walk(a, CELL), w.walk(b, CELL)]);
+    const calm = (f: Friend): unknown => ((eventsOf(w.peer, 'AvatarCalms').at(-1)?.['calms'] ?? []) as { id: number; fight: Body }[]).find((r) => r.id === f.id)?.fight['bm_riekling_krish_uniqu'];
+    await until(() => calm(a) === 30 && calm(b) === 30, 'calm toward both', 1000);
+    assert.equal(calm(s), undefined, 'not toward a stranger');
+    assert.deepEqual([...orders(w, a), ...orders(w, b)], []);
+    assert.equal(w.server.playerStore.getCached(b.charId)?.calms?.['bm_riekling_krish_uniqu'], both ? 30 : undefined);
+  });
+}
+
 test('2462: the orders of that frame go out once each, in the order they were said, before what is said in the room', async (t) => {
   const { w, a } = await outside(t);
   const said = ['one', 'two', 'three', 'four', 'five'];

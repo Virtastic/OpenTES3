@@ -17,6 +17,6 @@
   player keep their order, and what waited goes before what is said in the room. At most 80 wait for one player (a lair's ten vampires are given seven spells each in one frame); what is over that is dropped at once. If no such cell comes, the order is dropped with the same line as before, 2 seconds later.
   Who leaves meanwhile takes theirs along.
 - **Not touched:** what a script did to the world (`world.script_effect`, `phase.capture`) is taken before this check, once, and was not lost. No message about an object was refused too early in those logs.
-- **Proof:** `server/test/earlyorder2462.test.ts`, a real server with a stand-in simulator: the calm 29 ms before the cell; five orders around the change, in order, once each; from afar and into another room: dropped; a flood; a player who leaves and comes back.
-  Three of the five are red without the fix, the other two guard the limits. **Not played yet.**
+- **Proof:** `server/test/earlyorder2462.test.ts`, a real server with a stand-in simulator: the calm 29 ms before the cell; five orders around the change, in order, once each; from afar and into another room: dropped; a flood; a player who leaves and comes back;
+  two friends who arrive beside Krish together, with both pages or only the leader's saying the calm: the simulator has him calm toward both. Of the first five, three are red without the fix, the other two guard the limits. **Not played yet.**
 - **Needs:** a server rebuild.
