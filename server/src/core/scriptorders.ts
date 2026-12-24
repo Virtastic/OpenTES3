@@ -717,7 +717,14 @@ export class ScriptOrders {
 
     // OT3-271: "stay here" / "walk there" for an NPC they escort: the escort is over, it stays.
     if (kind === 'ai' && !(toPlayer && (args.package === 'follow' || args.package === 'escort'))
-      && this.deps.escortOrderEnd?.(player, ref.key) === true) return this.count(kind, 'escort_ended');
+      && this.deps.escortOrderEnd?.(player, ref.key) === true) {
+      this.count(kind, 'escort_ended');
+      if (args.package !== 'travel') return 'escort_ended';
+      // Finding 2464: the walk itself was dropped here, and a script that waits for its end (dulniScript, rigmorScript) waited for good. The
+      // copy that followed is gone: the walk is for whoever stands there now, asked for anew as the script's first word to them.
+      this.recent.delete(mineKey);
+      return this.handle(player, o, true);
+    }
     // OT3-357: travel / wander on the shared original of a phase-relevant NPC.
     const pkg = kind === 'ai' ? args.package : undefined;
     if ((pkg === 'travel' || pkg === 'wander') && vphase === undefined && !toPlayer
