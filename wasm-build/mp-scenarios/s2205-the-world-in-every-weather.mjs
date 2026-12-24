@@ -53,7 +53,8 @@ export const LEAST = { textured: 0.5, like: 0.4 }, LEAST_THICK = { textured: 0.2
 // The other bank, in the retail files: the land is some 95 high there, and the nearest thing placed is a rock 670 units off, behind.
 export const SPOTS = { low: poseOf('street'), high: { ...poseOf('street'), spot: 'other-bank', x: -12288, y: -68864, z: 200 } };
 // In this order: the clock only goes on, and the room is last because the players leave the street for it.
-const SEA = { spot: 'point', x: -14432, y: -76824, z: 400, yaw: 210, pitch: 5 };
+// The shore falls off: the second player, 300 to the east, came to rest 14 u from the spot on 65b8c54f (24 December). Only the draws count here.
+const SEA = { spot: 'point', x: -14432, y: -76824, z: 400, yaw: 210, pitch: 5, slip: 25 };
 export const STATES = {
   sea: { weather: 'thunder', pose: SEA },
   underwater: { weather: 'clear', pose: poseOf('dive-floor') },

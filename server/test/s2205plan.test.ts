@@ -46,6 +46,15 @@ test('s2205: the other states only when asked for, in their own order, judged by
   assert.equal(p.judgeDraws({ draws: 0, refused: 0, codes: {} }, first).verdict, 'FAIL');
 });
 
+test('s2205: at the sea a player who slid a little on the shore is judged, one elsewhere or turned away is not', opts, async () => {
+  const p = await import(FILE), { poseCheck } = await import(join(SCEN_DIR, '..', 'look-ab.mjs')), rad = (d: number): number => (d * Math.PI) / 180;
+  const want = { ...p.STATES.sea.pose, x: p.STATES.sea.pose.x + 300 }; // as run() places the second player
+  const at = (y: number, yaw: number) => ({ x: -14129, y, z: 384, yaw: rad(yaw), pitch: rad(5), cam: { mode: 'FirstPerson', yaw: rad(yaw), pitch: rad(5) } });
+  assert.equal(poseCheck(want, at(-76837, -150)).ok, true, 'where 65b8c54f left them');
+  assert.equal(poseCheck(want, at(-76850, -150)).ok, false);
+  assert.equal(poseCheck(want, at(-76837, 30)).ok, false);
+});
+
 test('s2205: the two players stand apart, neither in the other\'s view', opts, async () => {
   const { SPOTS, TIERS } = await import(FILE);
   assert.deepEqual(Object.keys(SPOTS), TIERS);
