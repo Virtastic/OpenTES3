@@ -5,7 +5,8 @@
 //   2205. The Dome of Sotha Sil. A finds the body and hears Almalexia out; B stays more than 240 units from her. At 70 B sees her too; A kills her; both have
 //         100, each takes a Mazed Band from her body, and each leaves the city with it (its box: "Mournhold").
 //   2211. Castle Karstaag, BM_FrostGiant1. Both are put in above the water, the eight trolls die, Krish greets both (80) and walks up with them; A goes through
-//         the castle door with him. Three questions, an ANSWER line each (is Krish on their page, does the door open): 1 B, who stays behind for 20 s; 2 A, who
+//         the castle door with him. Four questions, an ANSWER line each (is Krish on their page, does the door open): 4, asked first: B stood beside him at the
+//         door, 7 s within 300 units, touches nothing for 20 s and tries it once; 1 B, who was further behind, and goes back for him; 2 A, who
 //         leaves by a scroll of Divine Intervention, waits until the server has parted them and 15 s more, and comes back; 3 A, who leaves and is back at once.
 //   2320. Hircine's hall, one player. A chooses Strength; in his last words the line dies (22 s after the answer: the page goes on, nothing it says gets out, and he ends before it notices); the page is
 //         loaded anew: the aspect stands there and the server's log says quest.scene_ended. The timing is read, not assumed: his script's `speech` must be
@@ -17,7 +18,7 @@
 // up with Krish is made in short jumps, each when he has caught up; doors, boxes, the band and the scroll are used as a player does.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Krish finds his way up the caverns (16,000 units); the scroll is not interrupted (else A is put outside, logged).
 // Pinned to the retail files by server/test/s2235plan.test.ts. RETAIL DATA with Tribunal and Bloodmoon + phase tables + managed peer + TEST_HOOKS.
-// About 5, 10 to 20 and 4 minutes, a guess; 2211's three questions were unrun at commit time.
+// About 5, 12 to 25 and 4 minutes, a guess; 2211's fourth question was unrun at commit time.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -25,6 +26,7 @@ import { fileURLToPath } from 'node:url';
 import { BOOT, SCRIPT_CLASSES_RULES, deadOrGoneExpr, hitUntil, partyUp, realTables, rowOf, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, STEP, countOf, dist, give, globalOf, reloadPage, toughen } from './_journey.mjs';
 import { keepFull, maxHp, noDeath } from './_bm2.mjs';
+import { walkTo } from './_realfight.mjs';
 import { boxOf, slay, takeFrom } from './_daedric.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { cellOf, poseOf, snapTo, srvLines } from './_dayone.mjs';
@@ -43,8 +45,8 @@ export const CLAIMS = {
   2320: "the aspect that was chosen stands there when the line died in Hircine's last words and the page was loaded anew",
 };
 /** The most a part may take, starts included; the scenario's own limit is above their sum. */
-export const LIMIT_MS = { 2205: 8 * 60_000, 2211: 23 * 60_000, 2320: 7 * 60_000 };
-export const timeoutMs = 42 * 60_000;
+export const LIMIT_MS = { 2205: 8 * 60_000, 2211: 28 * 60_000, 2320: 7 * 60_000 };
+export const timeoutMs = 47 * 60_000;
 export const wantedOf = (only) => {
   const all = Object.keys(CLAIMS).map(Number), some = String(only ?? '').split(/[\s,]+/).filter(Boolean).map(Number);
   assert.ok(some.every((n) => all.includes(n)), `S2235_ONLY=${only}: one or more of ${all.join(', ')}`);
@@ -197,23 +199,29 @@ async function greeted(ctx, c) {
   throw new Error(`${c.name} was not let in by Krish: ${KRISH.quest} ${await stageNow(c, KRISH.quest)}, TrollsDead ${await globalOf(c, 'trollsdead')}, his numbers ${JSON.stringify(l.vars ?? null)}, he is ${row ? `at ${at(row)}${row.dead ? ', dead' : ''}` : 'not there'}, ${d ?? '?'} units from them`);
 }
 
-/** 2211's three questions, `a` in the hall with Krish and `b` a point before the door. Each has a line of its own: is Krish on their page, does the door open. What
+/** 2211's four questions, 4 first: `a` up at the door with Krish, `b` a point behind. Each has a line of its own: is Krish on their page, does the door open. What
  *  needs the way out or a new page to work is a fault all the same, and the line names the way round. A question whose setup fails is said and the next is asked. */
 async function theDoor(ctx, P, a, b) {
   const M = KRISH, open = [], yn = (x) => (x ? 'yes' : 'no');
   const stands = (c, ms) => c.waitFor(standingExpr(M.rec), ms, 'Krish').then(() => true, () => false);
+  /** The server has him home again for `c`, said to their page since `t0` (world.home_again, finding 2211): the time, or null. */
+  const homeFor = (c, t0) => { const e = srvEvents(ctx, 'world.home_again').find((x) => Date.parse(x.ts) >= t0 && (x.to ?? []).includes(c.name)); return e ? Date.parse(e.ts) : null; };
+  /** With nobody left beside him in the hall the server takes his walk back after 120 s (ESCORT_GRACE_MS), so he is waited for that long, and how long is said. */
+  const PATIENCE = 170_000;
   /** `c` looks for him, walks up with him and tries the door: { there, opens, why }. With him or without: the door is tried where he is on their page. */
   const tryIt = async (c, ms) => {
-    if (!(await stands(c, ms))) return { there: false, opens: false, why: 'he is not on their page' };
+    const t0 = Date.now();
+    if (!(await stands(c, ms))) return { there: false, opens: false, why: `he is not on their page within ${Math.round(ms / 1000)} s` };
+    const waited = Math.round((Date.now() - t0) / 1000);
     const k = await rowOf(c, M.rec);
     ctx.log(`   ${c.name}: Krish stands at ${at(k)}`);
     let why = '';
     await lead(ctx, c, null, wayFrom(k)).catch((e) => { why = `${first(e)}; `; });
     await c.cmd(`snapto:${WAY.at(-1)[0]},${WAY.at(-1)[1]},${WAY.at(-1)[2] + 20}`);
     const r = await upstairs(ctx, c, 45_000);
-    return { there: true, opens: r.secs !== null, why: why + (r.why ?? '') };
+    return { there: true, waited, opens: r.secs !== null, why: why + (r.why ?? '') };
   };
-  const say = (r) => `Krish is there: ${yn(r.there)}, the door opens: ${yn(r.opens)}${r.opens ? '' : ` (${r.why})`}`;
+  const say = (r) => `Krish is there: ${yn(r.there)}${r.waited === undefined ? '' : ` after ${r.waited} s`}, the door opens: ${yn(r.opens)}${r.opens ? '' : ` (${r.why})`}`;
   const ask = async (n, what, fn) => {
     ctx.log(`--- 2211.${n} ${what}`);
     try { await fn((line, ok, fault) => { ctx.log(`   ANSWER 2211.${n} ${what}: ${line}`); if (!ok) P.fault(`${n} ${what}: ${fault ?? line}`); }); } catch (e) { open.push(`${n} (${first(e)})`); ctx.log(`   ANSWER 2211.${n} ${what}: NOT ANSWERED, ${first(e)}`); }
@@ -244,41 +252,84 @@ async function theDoor(ctx, P, a, b) {
     return tryIt(c, LONG);
   };
 
-  await ask(1, 'the slower friend', async (answer) => {
+  await ask(4, 'the friend beside him at the door', async (answer) => {
+    // The common case in play (main, 24 December, 22:38 UTC): all three stand at the door, one goes through with him, the other touches nothing for 20 s.
+    const top = xyz(WAY.at(-1)), by = async (c) => { const k = await rowOf(c, M.rec), me = await poseOf(c); return k && me && !k.dead ? dist(k, me) : Infinity; };
+    await b.cmd(`snapto:${top.x - 60},${top.y + 60},${top.z}`);
+    let near = 0, far = Infinity; // seconds in a row within 300 units of him, on their own page
+    for (const until = Date.now() + 45_000; near < 7 && Date.now() < until; await ctx.sleep(1_000)) { far = await by(b); near = far <= 300 ? near + 1 : 0; }
+    if (near < 7) throw new Error(`B never stood within 300 units of Krish for 7 s at the door (${Math.round(far)} units off)`);
+    ctx.log(`   B stands ${Math.round(far)} units from Krish at the door, A ${Math.round(await by(a))}`);
+    const up = await upstairs(ctx, a, STEP);
+    if (up.secs === null) throw new Error(`the door stays shut for A: ${up.why}`);
+    ctx.log(`   A is in the hall after ${Math.round(up.secs)} s; B stands at ${at(await poseOf(b))} and touches nothing for 20 s`);
     await ctx.sleep(20_000);
-    const seen = await stands(b, 1_000), me = await poseOf(b);
+    const seen = await stands(b, 1_000), off = await by(b), r = await upstairs(ctx, b, 45_000);
+    const line = `20 s after A, Krish ${Math.round(off)} units away: ${say({ there: seen, opens: r.secs !== null, why: r.why })}`;
+    return answer(r.secs === null ? line : `${line}${r.secs < 4 ? ' at the first try' : `, not at the first try but after ${Math.round(r.secs)} s`}`, r.secs !== null && r.secs < 4);
+  });
+
+  await ask(1, 'the slower friend', async (answer) => {
+    // From the start again: both out of the castle, back to the caverns, up with him; B stays a point behind.
+    for (const c of [a, b]) {
+      const hall = await c.eval(inCell(M.hall));
+      seam(ctx, c, `out of the ${hall ? 'hall' : 'caverns'}: put outside at the fort, for the second question`);
+      await goOut(ctx, c, hall ? M.hallVia : M.cavesVia, M.shrineAt, M.fort);
+    }
+    await ctx.sleep(20_000);
+    for (const c of [a, b]) await inside(c);
+    if (!(await stands(a, LONG))) throw new Error(`Krish is not on ${a.name}'s page after both were out`);
+    [a, b] = await lead(ctx, a, b, wayFrom(await rowOf(a, M.rec)));
+    const up = await upstairs(ctx, a, STEP);
+    if (up.secs === null) throw new Error(`the door stays shut for A: ${up.why}`);
+    ctx.log(`   A is in the hall after ${Math.round(up.secs)} s; B stands at ${at(await poseOf(b))} and touches nothing for 20 s`);
+    await ctx.sleep(20_000);
+    const seen = await stands(b, 1_000), me = await poseOf(b), krish = await rowOf(b, M.rec);
     await b.cmd(`snapto:${WAY.at(-1)[0]},${WAY.at(-1)[1]},${WAY.at(-1)[2] + 20}`);
     const r = await upstairs(ctx, b, 45_000), now = { there: seen, opens: r.secs !== null, why: r.why };
     if (now.opens) return answer(`20 s behind, from ${at(me)}: ${say(now)}`, true);
+    // Krish is back, but further down the way: he sets off when they come near, so they go back for him, as a player does who sees him. No way out, no new page:
+    // that is no fault (main, 24 December, 22:38 UTC). The first try at the door stays in the line.
+    let fetched = null, walked = '';
+    if (seen) {
+      const w = await walkTo(ctx, b, () => rowOf(b, M.rec), 250, 30_000), foot = w.ok && !w.snapped, off = await rowOf(b, M.rec), d = off ? Math.round(dist(off, await poseOf(b))) : null;
+      ctx.log(`   ${b.name} went back for Krish${foot ? ' on foot' : ', the last piece by a jump'} (${w.strides} strides), and is ${d} units from him`);
+      fetched = await tryIt(b, LONG);
+      walked = `. Back for Krish (${Math.round(dist(krish ?? me, me))} units, ${foot ? 'on foot' : 'on foot, the last piece by a jump'}), and up again: ${say(fetched)}`;
+    }
+    if (fetched?.opens) return answer(`20 s behind, from ${at(me)}: ${say(now)}${walked}`, true);
     seam(ctx, b, 'out of the caverns: put outside at the fort instead of the swim out by the lower door');
     await goOut(ctx, b, M.cavesVia, M.shrineAt, M.fort);
     await ctx.sleep(15_000);
     await inside(b);
     const then = await tryIt(b, LONG);
-    return answer(`20 s behind: ${say(now)}. Out of the caverns, 15 s, and in again: ${say(then)}`, false);
+    return answer(`20 s behind: ${say(now)}${walked}. Out of the caverns, 15 s, and in again: ${say(then)}`, false);
   });
 
   await ask(2, "who left the castle, at a player's pace", async (answer) => {
     const t0 = Date.now();
     await leave(a);
-    let e = null;
-    for (const until = Date.now() + 150_000; !e && Date.now() < until; await ctx.sleep(1_000)) e = ['phase.escort_parted', 'phase.escort_end'].flatMap((ev) => srvEvents(ctx, ev)).find((x) => Date.parse(x.ts) >= t0) ?? null;
-    const said = e ? `${e.event} after ${Math.round((Date.parse(e.ts) - t0) / 1000)} s` : 'the server said no escort_parted in 150 s';
+    // Their own parting, by their name: any phase.escort_end counted before, and that was the friend's walk (24 December, 22:25:55 and 22:36:16 UTC).
+    let home = null;
+    for (const until = Date.now() + 200_000; !home && Date.now() < until; await ctx.sleep(1_000)) home = homeFor(a, t0);
+    const said = home ? `the server had him home again after ${Math.round((home - t0) / 1000)} s` : 'the server did not say that he is home again in 200 s';
     ctx.log(`   ${said}; 15 s more outside`);
     await ctx.sleep(15_000);
     await inside(a);
-    const r = await tryIt(a, LONG);
+    const r = await tryIt(a, PATIENCE);
     if (r.opens) return answer(`${said}, in again 15 s later: ${say(r)}`, true);
     return answer(`${said}, in again 15 s later: ${say(r)}. After a reload of the page: ${say(await anew(a))}`, false);
   });
 
   await ask(3, 'who left and is back at once', async (answer) => {
+    const t0 = Date.now();
     await leave(a);
     await ctx.sleep(4_000);
     await inside(a);
-    const r = await tryIt(a, LONG);
-    if (r.opens) return answer(`in again at once: ${say(r)}`, true);
-    return answer(`in again at once: ${say(r)}. After a reload of the page: ${say(await anew(a))}`, false);
+    const r = await tryIt(a, PATIENCE);
+    const home = homeFor(a, t0), when = home ? `; the server had him home again ${Math.round((home - t0) / 1000)} s after the scroll` : '; the server did not say that he is home again';
+    if (r.opens) return answer(`in again at once: ${say(r)}${when}`, true);
+    return answer(`in again at once: ${say(r)}${when}. After a reload of the page: ${say(await anew(a))}`, false);
   });
   if (open.length) throw new Unjudged(`not answered: ${open.join(' | ')}`);
 }
@@ -368,12 +419,6 @@ export const PARTS = {
     });
     await P.setup('Krish greets them', async () => { await greeted(ctx, a); await greeted(ctx, b); });
     [a, b] = await P.setup('the way up with Krish', async () => lead(ctx, a, b, wayFrom((await rowOf(a, M.rec)) ?? M.at))); // A: whom he follows
-    const up = await P.setup('A goes through the door with Krish', async () => {
-      const r = await upstairs(ctx, a, STEP);
-      assert.ok(r.secs !== null, `the door stays shut for A as well: ${r.why}`);
-      return r;
-    });
-    ctx.log(`   A is in the hall after ${Math.round(up.secs)} s; B stands at ${at(await poseOf(b))} and touches nothing for 20 s`);
     await theDoor(ctx, P, a, b);
   },
   /** 2320 */
