@@ -76,7 +76,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - **Fargoth** makes his whole walk at night, to his stump and home, and takes no gold of yours. <!-- FINAL s2156; 1360,1361 -->
 - **Companions, escorts and pack animals** stay with you through doors, hatches, trips, reloads and new party leaders, fight
   beside you, wear what you give them and keep what they carry. They no longer freeze when you walk through a door with
-  them. <!-- SEEN s2232 (1062); OLD s2169; 210,296,524,740-747,903,905,1431,1442,1460,1462,1600,1756,1880-1882,2104,2105; run s1983,s2222 -->
+  them. <!-- SEEN s2232 (1062; one run, 65b8c54f with the mend laid over it); OLD s2169; 210,296,524,740-747,903,905,1431,1442,1460,1462,1600,1756,1880-1882,2104,2105; run s1983,s2222 -->
 - **Follow** on your leader's strider, boat or guide works while they talk or fight, when their line drops, and never drops
   you in mid-air. <!-- UNPROVEN: 461,803,806,1884,1885,2000 -->
 - **Invitations wait** for a friend who is making a character, talking or trading, and can be sent again. <!-- UNPROVEN: 589,1100,1108,1109 -->
