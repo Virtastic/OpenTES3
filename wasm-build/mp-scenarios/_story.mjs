@@ -218,7 +218,9 @@ export class Story {
       }
       // No way behind him was seen (he had walked before the page showed him): beside him then, or nobody ever follows.
       // The same when he was seen at his start and then 1,500 units on (s2066 on 65b8c54f): a point farther off than `far` holds them back for ever.
-      const back = at && ([...path].reverse().find((p) => d(p, at) >= gap && d(p, at) <= far) ?? at);
+      // Judged where the friends will really stand: beside an edge the point is moved to either side of it, and 560 units from him the friend's own script
+      // holds him for good (s2066 on 36aaf16f6, 24 December, 15:51).
+      const back = at && ([...path].reverse().find((p) => d(p, at) >= gap && d(p, at) <= far && who.every((_, i) => d(beside2(p, i), at) <= far)) ?? at);
       const lost = at && Date.now() - seenAt > 6_000;
       for (const [i, c] of who.entries()) {
         const me = poses[i], to = lost ? at : back;

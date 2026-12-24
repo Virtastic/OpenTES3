@@ -38,8 +38,9 @@ const leg = (stage, stop, from = null) => async (S, c) => {
   if (!(off <= 400)) S.find(`${stage}: ${ROLF} spoke ${off} units from the stop he was sent to: he did not walk this way`);
   await shut(S);
 };
-/** A walk ends within 64 units plus half the walker's height of its goal (aitravel.cpp, endTolerance): some 130 for a Nord. */
-export const REACH = 64 + 70;
+/** trackerScript writes the stage within 200 units of the body: whoever goes where the hunter was sent must find it from there. (A walk may end some 134 short,
+ *  aitravel.cpp, endTolerance, and the fall carries the body on: 146 and 166 on 36aaf16f6, 105 and 29 on 65b8c54f.) */
+export const REACH = 200;
 /** trackerScript's own goals (AiTravel): Rolf's two stops, and where the others go to be found. */
 export const STOPS = { first: [-172008, 195049], second: [-172090, 193469], sattir: [-173941, 194911], grerid: [-169822, 193691] };
 /** Both beside the body: the script looks for it only when they are away from Rolf, and within 200 units of it, wherever it lies. `at`: where the friends
@@ -51,7 +52,7 @@ const body = (rec, at, goal) => async (S) => {
   S.ctx.log(`   ${rec}: ${r ? `${r.dead ? 'dead' : 'ALIVE'} at ${[r.x, r.y, r.z].map(Math.round)}, ${off} units from where his or her script sends them` : 'in nobody\'s cell'}`);
   if (r?.dead !== true) S.find(`${rec} does not lie dead where the hunters were sent`);
   else {
-    if (off > REACH) S.find(`${rec} lies ${off} units from the goal of the walk: more than a walk ends short of it (${REACH})`);
+    if (off > REACH) S.find(`${rec} lies ${off} units from the goal of the walk: a player who goes there does not find the body from the goal (${REACH})`);
     await S.stand(S.both, r);
   }
 };

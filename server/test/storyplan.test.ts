@@ -57,27 +57,31 @@ test('a walk that begins over the edge of a cell: the friends go after him, and 
   assert.equal(poseSaid('rolf|0|0|0|1|2|3', 'false', 'rolf'), null, 'switched off is not there');
   assert.equal(poseSaid('none', '', 'rolf'), null);
   const real = Date.now;
-  const play = async (knows: boolean, o = {}) => {
-    let now = 1_000_000; const rolf = { x: -172050, y: 195000, z: 800 }, said: string[] = [], found: string[] = [];
+  const play = async (knows: boolean, o = {}, way = { from: { x: -172050, y: 195000, z: 800 }, to: { x: -172050, y: 193469 }, both: false, speed: 0.1 }) => {
+    let now = 1_000_000; const rolf = { ...way.from }, len = Math.hypot(way.to.x - rolf.x, way.to.y - rolf.y), step = { x: (way.to.x - rolf.x) / len, y: (way.to.y - rolf.y) / len }, said: string[] = [], found: string[] = [];
     const cellOf = (p: { x: number; y: number }) => `${Math.floor(p.x / 8192)},${Math.floor(p.y / 8192)}`;
     const friend = (name: string, x: number) => {
-      const pose = { x, y: 194860, z: 790 }, state: Record<string, unknown> = {}, window = { omw: { state } };
+      const pose = { x, y: way.from.y - 140, z: 790 }, state: Record<string, unknown> = {}, window = { omw: { state } };
       const show = () => { state.pose = JSON.stringify(pose); state.cell = cellOf(pose); state.actorProbe = JSON.stringify(cellOf(rolf) === cellOf(pose) ? { rolf } : {}); };
       return { name, pose, keyHold: async () => {}, waitFor: async () => {}, eval: async (e: string) => { show(); return new Function('window', 'e', 'return eval(e)')(window, e) as unknown; },
         cmd: async (c: string) => { const m = /^snapto:(.+),(.+),(.+)$/.exec(c); if (m) Object.assign(pose, { x: Number(m[1]), y: Number(m[2]) });
           if (c === 'objpose:rolf') { state.objPose = knows ? `rolf|0|0|0|${rolf.x}|${rolf.y}|${rolf.z}` : 'none'; state.objOn = 'true'; } } };
     };
-    const a = friend('a', -171960), b = friend('b', -171915), near = () => [a, b].some((c) => Math.hypot(c.pose.x - rolf.x, c.pose.y - rolf.y) <= 500);
-    const ctx = { log: (m: string) => said.push(m), sleep: async (ms: number) => { now += ms; if (near() && rolf.y > 193469) rolf.y -= ms / 10; } };
+    const a = friend('a', -171960), b = friend('b', -171915), near = () => [a, b][way.both ? 'every' : 'some']((c) => Math.hypot(c.pose.x - rolf.x, c.pose.y - rolf.y) <= 500);
+    const ctx = { log: (m: string) => said.push(m), sleep: async (ms: number) => { now += ms; if (near() && rolf.y > way.to.y) { rolf.x += step.x * ms * way.speed; rolf.y += step.y * ms * way.speed; } } };
     const S = new Story(ctx, {}, { add: (m: string) => found.push(m) }); S.a = a; S.b = b;
     Date.now = () => now;
-    try { await S.trail([a, b], 'rolf', async () => rolf.y <= 193469, { ms: 120_000, ...o }); } finally { Date.now = real; }
+    try { await S.trail([a, b], 'rolf', async () => rolf.y <= way.to.y, { ms: 120_000, ...o }); } finally { Date.now = real; }
     return { secs: (now - 1_000_000) / 1000, said: said.join('\n'), found };
   };
   const there = await play(true);
   assert.ok(there.secs < 40, `${there.secs} s`);
   assert.match(there.said, /NEXT DOOR: b had him [1-9]\d* times from the next cell, [1-9]\d* times at a new place/);
   assert.deepEqual(there.found, []);
+  // 24 December, 15:51: he left the edge to the south-west, the ground behind him lay beside it, and the friend on the far side was put 560 units from him
+  // again and again: each friend's script holds him at more than 500, so he stood for good.
+  const away = await play(true, {}, { from: { x: -172090, y: 193469, z: 452 }, to: { x: -173890, y: 191969 }, both: true, speed: 0.6 });
+  assert.ok(away.secs < 60, `${away.secs} s`);
   const gone = await play(false, { from: { x: -172008, y: 195049, z: 802 } });
   assert.match(gone.found.join(), /in the next cell and less than 1,500 units away, does not have him/, 'an engine that does not have him is a finding');
 });
