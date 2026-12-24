@@ -67,12 +67,12 @@ are such gates unless they say otherwise. The rehearsal on `fa9f1157` took 94.7 
 
 **Point A is open, sweep from 26 December.** The waiting tickets on 12-23 at 07:10 UTC ([TICKETS-TO-RUNS.md](TICKETS-TO-RUNS.md)): 358 urgent and high.
 114 of them have no scenario (113 since 361 counts as proven on the server); for 96 of these nobody has been asked for a beat. 70 more have a scenario that is on no list. Nobody has said that these will close.
-Finding 1360 (scripted walks) is not proven before s2156 and s2065 pass. On `65b8c54f` (12-24) s2156 failed through 1361 and passed with the second mend (63f55d636) laid over it; s2065 did not reach a verdict on 1475.
+Finding 1360 (scripted walks) is not proven before s2156 and s2065 pass. On `65b8c54f` (12-24) s2156 failed through 1361 and passed with the second mend (63f55d636) laid over it; s2065 did not reach a verdict on 1475 at first and passed at 09:41 UTC.
 
 Two defects stay **unproven**, and no run is planned that would show them: 900 (OT3-2111, goods on a bought pack animal; it takes two days of the world clock,
 96 minutes of play, and nothing can move that clock) and 1453 (OT3-2720: after one player's lost fight Almalexia strikes the next one during her speech; s1941 passed on
-`65b8c54f`, but it keeps both friends alive). A third, 690 (OT3-1972, Dagoth Ur's doors after a relog), has a run: its first mend is said never to have taken effect in the
-running game, and a second one is on its way. s2031 plays it on `65b8c54f` on 12-24 about 09:40 UTC, where it is expected to be red, and again on the final build.
+`65b8c54f`, but it keeps both friends alive). A third, 690 (OT3-1972, Dagoth Ur's doors after a relog), has a run: its first mend never took effect in the
+running game, and s2031 saw the doors shut on `65b8c54f` (12-24, 09:36 UTC). The second mend is 9767b429d; s2031 on the final build: `____`.
 
 **Seen on `60271e3a`, 12-23** (logs in `rc-60271e3a/`; WebGPU, classes on, 0 WebGPU errors). They show that the fixes work there and prove nothing for the
 release head. The scenario files of s2132 and s2193 were newer than the images.
@@ -100,8 +100,23 @@ s2035 and s2036 had never run; s2132 passed on `60271e3a` without 2060. They pro
 | s2156 again, 06:54 UTC, PASS, 246.6 s, with 63f55d636 laid over the build | 1360 1361 | none | `n0watch-on.out` 132 to 138 |
 | s1886, 07:07 UTC, PASS, 156.6 s | 1182 1184 (no verdict lines; the scenario fails if a part of either is wrong) | 1956 is not judged here, though it is the only scenario near it: Ragash had been neither given anything nor moved by the friend's own quest. Its mend (b544a2a6d) is newer than this build too. It has a server test with made-up tables only (`lentdeath1956.test.ts`), by its author's word as well | `n1keep-on.out` 70 to 80 |
 | s2165, 06:58 UTC, FAIL | none; no finding hangs on it. Three readers looked at its 24 pictures and saw nothing wrong | red by its own picture check, mended (463b3f365), not played since | `firstten-on.out` |
-| s1885, 07:10 UTC, PASS, 550.0 s | 1784 (VERDICT), 1180 (B kept Krish after A had killed him) | **1444 is red for Krish, though the run passed, and is being looked at** (for Spurius it passed, s1743): he struck B ten times right after his talk, and the server never filed the calm (`n0twice-on-server.log`, 07:18:12 to 07:18:44). The scenario tops up B's health and does not look at it | `n0twice-on.out` 72 to 112 |
+| s1885, 07:10 UTC, PASS, 550.0 s | 1784 (VERDICT), 1180 (B kept Krish after A had killed him) | **1444 is red for Krish, though the run passed** (for Spurius it passed, s1743; two later runs of s1885 are below): he struck B ten times right after his talk, and the server never filed the calm (`n0twice-on-server.log`, 07:18:12 to 07:18:44). The scenario tops up B's health and does not look at it | `n0twice-on.out` 72 to 112 |
 | s1935, 05:59 UTC, PASS, 205.7 s | 1146 (no verdict line) | none | `n8moved3-on.out` 66 to 75 |
+| s2022, 08:15 UTC, FAIL, 235.2 s | 735 913 914 915 1120 | 1890 red: of eight things out of a basket the first was told as gained before it was taken. The page leaves the first 0.2 s open on purpose; January (OT3-2932) | `n0basket-on.out` 130 to 135 |
+| s1885 again, 08:04 UTC, PASS, 616.1 s, with 3341ebe09 and d754510ea | 1784 | **1444 printed PASS and is not counted:** nobody was struck, but the server had dropped the calm (`out_of_reach`, 08:12:55.221) and had no peace on record | `n0krish-on.out` 122 and 158, `n0krish-on-server.log` |
+| s2236, 08:55 UTC, PASS, 124.5 s | 1463: his second walk was ordered 14 s after the first; he came within 70 units of the second place, and 30 was written there | not judged: at the moment 30 is written the player's copy of him ends, and in the last look he stood by the fort's gate, 4,700 units from the player. His words opened all the same (picture). The run stopped 2 s later, so where he stands after that is not known | `n6messenger-on.out` 50 to 62, `walk.json` |
+| s2034, 09:24 UTC, FAIL, 254.4 s | 434 765 1125 | 429 431 1122 1126 red, 530 not judged, all five by the scenario as its author reads it (mended in 8be659221, not played since) | `n6bars-on.out` 90 to 97 |
+| s2223, 09:27 UTC, PASS, 175.4 s | 2074: 1.1 s of waiting for files in four steps, 10.6 s without the mend in the same run (not judged at 05:56, the files were here already) | the journeys to the two towns are not played | `n6slow-on.out` 71 |
+| s2031, 09:36 UTC, FAIL, 536.9 s | 692 693 694 | **690 red, as expected:** the mend that takes effect (9767b429d) is newer than this build. Both doors to the Heart are shut after A's relog, and for B, who was elsewhere. 887 not judged: A died at the Heart (scenario, mended in 54f193cc7) | `n6maze-on.out` 109 to 113 |
+| s2065 again, 09:41 UTC, PASS, 290.5 s | 1475: Uryn walked 60 s, seen at 49 places, to the ore and on to the place where he speaks | 2270 is not judged here: the leader stays outside on purpose | `n6uryn-on.out` 100 to 103 |
+| s1885, third time, 09:42 UTC, FAIL, 756.3 s, with the server's files up to ad73e9a03 | 1784; **of 1444 the second visit:** the peace is on record 0.2 s after B came in (`world.hostile_calmed`, 09:51:40.150), and no blow from Krish after it, before the relog or after | **1444 red on the first visit:** six blows on B, 09:45:31.876 to 09:45:44.226. That is finding 2463, whose mend (863579f42, engine) is not in this build: **unproven until the final build.** 2462 is not shown either: no order had to wait | `n6peace-on.out` 126 and 165, `n6peace-on-server.log` |
+| s448, 08:35 UTC, FAIL, 196.6 s | 1837 2070 | 1832 not judged: the scenario's gateway had no owner (mended, not played since); it passed in s2147 on this build | `n0shared-on.out` 72 to 74 |
+| s2210, 08:24 UTC, FAIL, 160.8 s | 1880 | 1881 (locked hatch) and 1972 not judged | `n0hatch-on.out` 64 to 66 |
+| s1102, 08:27 UTC, PASS, 223.9 s | 1990 | none | `n0mehra-on.out` 75 |
+
+**Red on purpose, 12-24, 09:00 to 09:20 UTC:** five faults whose mends are newer than `65b8c54f` were played there, to see that the scenarios notice them. Seen: 2300 and 2301
+(s2234, `n6lever-on.out` 114 and 115), 2281 (s2234, `n6lever2-on.out` 77; its first try passed because the fault needs a click on door 6 first), 2205 (s2235, `n6ends-on.out` 136),
+2320 (s2235, `n6hunt2-on.out` 87). 2211 was not judged (`n6krish-on.out` 79). Their green runs belong to the release head: 2281 `____`, 2300 `____`, 2301 `____`, 2205 `____`, 2320 `____`, 2211 `____`.
 
 The three decisions: OT3-2331 (urgent, 20 invite codes an hour for the whole server), OT3-2804 (sneaking forward is Ctrl+W),
 OT3-2032 (party members away from the leader do not share a world).

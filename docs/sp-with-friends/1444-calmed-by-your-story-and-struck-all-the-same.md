@@ -24,8 +24,8 @@
 - **Played (24 December 2026, s1743, build 65b8c54f plus finding 2213's line, script classes on, two players, passed at the first try):** the
   first player's story calmed Spurius (`world.hostile_calmed`, fight 30) as soon as Saenus stood beside him, about 6 s before the player came near, and
   his four smugglers after the deal (stage 93). None of them struck anybody. The second player, who had chosen Gaea, still found Spurius standing. Both kept their
-  stages over a relog. Not shown by it: Saenus was put beside Spurius by a script line and did not walk there. **Krish is not played yet:** only the test
-  on the wire covers him; s1885 brings two friends to him, s1744 one after the other (both unrun).
+  stages over a relog. Not shown by it: Saenus was put beside Spurius by a script line and did not walk there. Krish is not in that run:
+  he is in s1885, below; s1744, one player after the other, is unrun.
 - **Krish and the five spriggans were never calm, for anybody** (s1885 on 65b8c54f, 24 December 2026): the server filed a calm only for somebody whom
   the simulator had said to attack on sight. It says that with the disposition, which only a person has, so no creature's was ever known. Krish's "Fight 30"
   went to the shared one, and the player's own copy, which stands up when he follows them, stood there for 0.3 s with the value of his record (90): when its
@@ -36,6 +36,9 @@
   new tests failed without it; not played yet. Not mended: Dagoth Uthol's lines of talk (a creature too, so the calm above does not reach him).
 - **Played, first half not shown** (24 December, 08:12, s1885 on 65b8c54f with the fix above laid over it): the calm came 29 ms before the page had said its new cell and was dropped, so nothing was on the record until the relog
   (finding [2462](2462-a-rooms-script-speaks-a-frame-too-early.md), mended by itself). He struck nobody, by luck. When it goes on record beside a copy that stands already, the log now says so too (`world.hostile_calmed` with `copy`).
+- **Played, the second visit shown** (24 December, 09:42 UTC, s1885 on 65b8c54f with the server's files up to ad73e9a03): B came back to Krish through the door. His peace was on record 0.2 s later
+  (`world.hostile_calmed`, Fight 30, 09:51:40.150), and he struck nobody after that, before the relog or after it. **The first visit was red:** six blows on B from 09:45:31.876 to 09:45:44.226, with no
+  calm said at all. That is finding [2463](2463-he-was-never-told-to-be-calm.md), an engine fix this build does not have: unproven until the final build.
 - **From which stage Krish is calm at all:** `krishScript` says "Fight 30" from `BM_FrostGiant1` 10 on, and "Fight 90" from `BM_FrostGiant2` 10 on if the other quest has not begun. Before either he has his record's 90 and
   strikes anybody, as in the original: no fault.
 - **When the calm counts:** the simulator reads it by the name of the actor's record, not from the copy's values. So a copy is calm from its first frame if the calm was there before it, although its own values are laid on
