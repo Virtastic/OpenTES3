@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
-// s2232: A COMPANION STANDS WHERE YOU SEE HIM, AFTER EVERY DOOR (finding 1062, OT3-2666; bm_smugglers alone on 65b8c54f, 24 December: twice in three
+// s2232: A COMPANION STANDS WHERE YOU SEE HIM, AFTER EVERY DOOR (finding 1062, OT3-3441; bm_smugglers alone on 65b8c54f, 24 December: twice in three
 // attempts the simulator had Saenus Lusius beside the player and the page still drew him at the cavern's entry, 21 s long). One client.
 // THE CASE: a companion carried through a door is set aside from the player's landing point and given the new room's phase. When the simulator
 // does both in ONE frame ("carried followers step aside" and "re-homed to" within some 4 ms in its log), the body kept the old room's phase
