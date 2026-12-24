@@ -13,7 +13,7 @@
 // SEAMS (logged): those of s184 (the errand by the quest: hook, the way up by snapto, the night by rest:), the kill.
 // RETAIL DATA + managed peer + TEST_HOOKS. Script classes ON or OFF. Needs the peer image (server and peer Lua) with
 // "CL (OT3-3083)"; no engine bake of its own. About 8 minutes. Unrun at commit.
-import { ARRIVED, LEGS, cameFromHome, climb, d2, fargothFrom, keepWatching } from './_lookout.mjs';
+import { ARRIVED, LEGS, cameFromHome, climb, d2, fargothFrom, keepWatching, passed } from './_lookout.mjs';
 import { restartPeer } from './_peerdown.mjs';
 import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, scriptClassesEnv, srvEvents, waitClasses } from './_phase.mjs';
 import { verdicts } from './_verdicts.mjs';
@@ -59,6 +59,7 @@ export default async function run(ctx) {
     if (!before) { v.skip(2001, 'he was not on the screen before the peer was killed'); return; }
     if (d2(before, LEGS[1][1]) < ARRIVED) { v.skip(2001, 'he was at the wall before the peer was killed'); return; }
     const eye = keepWatching(ctx, a);
+    let again = Infinity; // the readings before this one are from the time without orders
     const { stillMs } = await restartPeer(ctx, a, { settleMs: 1_000 });
     ctx.log(`he was at ${JSON.stringify(before)}; ${Math.round(stillMs / 1000)} s without a simulator`);
     await v.beat([2001], 'he is sent on', async () => {
@@ -67,11 +68,14 @@ export default async function run(ctx) {
         await ctx.sleep(1_000);
       }
       ctx.log(`given again: ${JSON.stringify(said()[0])}`);
+      again = eye.seen.length;
     });
     await v.beat([2001], 'from where he was, not from home', async () => {
       await ctx.sleep(LOOK_MS);
       const seen = await eye.stop(), bad = cameFromHome(seen);
       ctx.log(`${seen.length} readings since: ${seen.map((f) => `${Math.round(f.x)},${Math.round(f.y)}`).filter((x, i, l) => x !== l[i - 1]).join(' ')}`);
+      been = passed(seen.slice(again), been);
+      ctx.log(`he has been at ${been} of ${LEGS.length} places by now`);
       if (bad) throw new Error(`he came from home: seen at ${JSON.stringify(bad)}`);
       if (seen.length < 10) throw new Error(`he was on the screen in ${seen.length} readings only`);
     });

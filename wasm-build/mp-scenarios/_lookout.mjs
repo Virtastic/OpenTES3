@@ -36,6 +36,9 @@ export const RING = [500, 850];
 /** Of readings of his place after a restart: the first that shows him on his way from HOME, or undefined. Readings AT home
  *  say nothing: that is everybody's Fargoth, on the screen until the watcher's own is back. */
 export const cameFromHome = (seen) => seen.find((f) => d2(f, HOME) > RING[0] && d2(f, HOME) < RING[1]);
+/** How many of the places he has been at, in order, when he had been at `been` before these readings. Whoever looks at his way for a while and
+ *  only then waits for the next place waits for one he has passed (s2218 on 65b8c54f: the wall, while the readings were taken). */
+export const passed = (seen, been) => seen.reduce((n, f) => (n < LEGS.length && d2(f, LEGS[n][1]) < ARRIVED ? n + 1 : n), been);
 /** Reads his place twice a second until stop(), which returns the readings. */
 export function keepWatching(ctx, c) {
   const seen = [];

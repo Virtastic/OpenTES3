@@ -34,3 +34,16 @@ test('a Fargoth who comes from home is found out, one who walks on is not', opts
   assert.equal(l.cameFromHome([mid, mid, l.HOME, l.HOME, mid, ...way(mid, legs[1]!, legs[2]!)]), undefined, "everybody's Fargoth is seen for a moment");
   for (const to of legs) assert.ok(l.cameFromHome([mid, ...way(l.HOME, to)]), 'stood up at home');
 });
+
+test('a place he passes while his way is looked at counts, in order only', opts, async () => {
+  const l = await import(join(SCEN, '_lookout.mjs')) as { HOME: At; LEGS: [string, At][]; passed(seen: At[], been: number): number };
+  const legs = l.LEGS.map(([, p]) => p), mid = { x: (legs[0]!.x + legs[1]!.x) / 2, y: (legs[0]!.y + legs[1]!.y) / 2 };
+  // the readings of s2218 on 65b8c54f (24 December, 06:42), after the order was given again: he passed the wall and came to the shore
+  const real = [[-11395, -71511], [-11434, -71865], [-11462, -71999], [-11450, -72069], [-11476, -72283], [-11577, -72596], [-11687, -72774], [-11771, -72893]].map(([x, y]) => ({ x: x!, y: y! }));
+  assert.equal(l.passed(real, 1), 3);
+  assert.equal(l.passed([mid], 1), 1, 'on his way');
+  assert.equal(l.passed([], 1), 1);
+  assert.equal(l.passed(way(mid, legs[2]!), 1), 3, 'the wall and the shore');
+  assert.equal(l.passed([legs[4]!, legs[5]!], 1), 1, 'a place left out is not made good by a later one');
+  assert.equal(l.passed(way(...legs), 0), legs.length);
+});
