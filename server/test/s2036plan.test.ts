@@ -15,6 +15,7 @@ const skip = gone || (MW && existsSync(join(MW, 'Bloodmoon.esm')) && existsSync(
 type P = { x: number; y: number; z: number };
 type Place = { cell: string; at: P; via: string };
 type M = {
+  mustCome: (far: number) => number; farEnd: (p: P) => P;
   STREET: [P, P]; HALL: Place; MAZE: Place; WILD: Place; HOUSE: Place; SHOP: { cell: string; at: P; who: string }; CLAIMS: Record<string, string>; serverRules: string;
   ERRAND: { quest: string; open: number; done: number; topic: string; info: string; shirt: string; n: number; belt: string };
   DREAM: { script: string; quest: string; dreamt: number; ritual: number; end: number; siege: [string, number] };
@@ -51,6 +52,16 @@ test('767: Fargoth and Vodunius are in the phase tables, and the street is one e
   assert.equal(edge, 1, 'the two corners are joined by a straight edge');
   const far = Math.hypot(m.STREET[0].x - m.STREET[1].x, m.STREET[0].y - m.STREET[1].y);
   assert.ok(far > 450 && far < 800, `${Math.round(far)} u: far enough to see him come, under the 800 u at which a jump leaves him behind`);
+});
+
+test('767: what is asked of Fargoth fits where he stood on 24 December, and who stands still never passes', { skip: gone }, async () => {
+  const m = await load(), gap = (p: P, q: P) => Math.hypot(p.x - q.x, p.y - q.y);
+  const before = { x: -10785, y: -71139, z: 200 }, after = { x: -10885, y: -71100, z: 207 }; // the simulator's "Follow on peer" lines, 65b8c54f
+  const to = m.farEnd(before);
+  assert.deepEqual(to, m.STREET[1], 'the walk leads away from him');
+  assert.ok(gap(after, to) < 320 && gap(before, after) >= m.mustCome(gap(before, to)), 'the walk of that run counts');
+  assert.deepEqual(m.farEnd(after), m.STREET[0], 'the second walk leads back');
+  for (const far of [0, 300, 355, 500, 900]) assert.ok(m.mustCome(far) >= 60 && m.mustCome(far) <= 250, `${far} u`);
 });
 
 test('808, 801, 695: the mark, the maze and the wilds', { skip }, async () => {

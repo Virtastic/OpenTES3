@@ -5,7 +5,7 @@
 //
 //   Seyda Neen, together.
 //     767  Fargoth walks with A. A's connection drops for a second while B's quest shows and hides Vodunius in the same
-//          street. A is back and walks 580 u on: Fargoth comes along, as he did before the drop.
+//          street. A is back and walks twice up and down the street: Fargoth comes along, as he did before the drop.
 //          Old build: the simulator has A in everybody's world and Fargoth stands where he was.
 //   Then each goes their own way, at the same time.
 //   A (a teleporter):
@@ -99,18 +99,24 @@ const mayMove = (ctx, c) => c.waitFor('String(window.omw.state.restoreHold||"") 
 const confirmed = (c, what) => c.waitFor('window.omw.state.outboxDepth === "0"', LONG, `${c.name}: the server has ${what}`);
 
 // ---------------------------------------------------------------- 767
-/** `a` walks to `to`; true once Fargoth has come 250 u and stands within 320 u of `a`. */
+/** How far Fargoth must have come on a walk that takes A `far` units away from him: he stops about 250 u behind (24 December: 248), so
+ *  a short walk moves him little. Who stands still moves nothing. */
+export const mustCome = (far) => Math.max(60, Math.min(250, far - 280));
+/** The end of the street that is farther from `p`: only a walk away from him shows that he follows. */
+export const farEnd = (p) => STREET.reduce((x, y) => (dist(y, p) > dist(x, p) ? y : x));
+/** `a` walks to `to`; true once Fargoth has come mustCome() and stands within 320 u of `a`. */
 async function comesAlong(ctx, a, to, ms = 40_000) {
   const from = await rowOf(a, FARGOTH.id);
   assert.ok(from, 'Fargoth is not on A\'s screen');
+  const need = mustCome(dist(from, to));
   await snapTo(ctx, a, to, { cell: SEYDA, within: 200, what: 'the next corner of the street' });
   let q = from, me = to;
   for (const until = Date.now() + ms; Date.now() < until; await ctx.sleep(1_000)) {
     q = (await rowOf(a, FARGOTH.id)) ?? q;
     me = (await poseOf(a)) ?? me;
-    if (dist(q, me) < 320 && dist(q, from) > 250) { ctx.log(`Fargoth came ${Math.round(dist(q, from))} u and stands ${Math.round(dist(q, me))} u from A`); return true; }
+    if (dist(q, me) < 320 && dist(q, from) >= need) { ctx.log(`Fargoth came ${Math.round(dist(q, from))} u (${Math.round(need)} asked) and stands ${Math.round(dist(q, me))} u from A`); return true; }
   }
-  ctx.log(`Fargoth moved ${Math.round(dist(q, from))} u and stands ${Math.round(dist(q, me))} u from A after ${ms / 1000} s`);
+  ctx.log(`Fargoth moved ${Math.round(dist(q, from))} u of ${Math.round(need)} asked and stands ${Math.round(dist(q, me))} u from A after ${ms / 1000} s`);
   return false;
 }
 async function recruit(ctx, a) {
@@ -374,7 +380,8 @@ export default async function run(ctx) {
       assert.ok(q, 'Fargoth is gone from A\'s screen after the drop');
       await a.cmd(`snapto:${Math.round(q.x + 60)},${Math.round(q.y + 60)},${Math.round(q.z + 8)}`); // beside him, as goToCompanion
       await ctx.sleep(4_000);
-      assert.ok(await comesAlong(ctx, a, STREET[1]), 'the link dropped for a moment and Fargoth no longer follows A');
+      // Two walks, each to the end farther from him: one alone can be as short as 90 u for him.
+      for (const n of [1, 2]) assert.ok(await comesAlong(ctx, a, farEnd((await rowOf(a, FARGOTH.id)) ?? q)), `the link dropped for a moment and Fargoth no longer follows A (walk ${n} after it)`);
     });
     await b.cmd(`setenabled:${VODUNIUS.id}:1`);
     clock('the two part');
