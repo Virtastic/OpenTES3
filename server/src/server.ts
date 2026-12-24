@@ -1056,6 +1056,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     isKillSpell: (a, s) => contentTable.isKillSpell(a, s), // OT3-616: Dagoth Gares' corprus
     ownDeath: (r) => contentTable.effectTables?.ownDeaths?.has(r) === true, // finding 472: Ignatius's robots
     keepsForStory: (r, p, fighters, wanted) => { // finding 1180; 1284: or the kill raises them in a guild (sjoringScript, enoHlaaluScript)
+      if (r.toLowerCase() === 'gothren') return false; // finding 2466: his vote for Hortator is his death (CountTelvanniHortator: GetDeadCount), and no line of his gives anybody anything
       const of = (charId: string) => lowerJournal(playerStore.getCached(charId)?.journal);
       return contentTable.storyGoesOnWith(r, of(p.charId), fighters.flatMap((id) => { const h = roster.get(id); return h ? [of(h.charId)] : []; }), wanted || contentTable.isKillEffect(r, 'faction'), p.cellKey, config.rules.partyKill === 'needed');
     },
