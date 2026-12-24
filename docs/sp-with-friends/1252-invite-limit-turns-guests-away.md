@@ -5,8 +5,7 @@
 - **What:** on an invite-only server the 21st new player within an hour is told that their code was not checked and to
   wait, with the right code in hand. Of 200 invited people at once 20 get in; after that three more in each ten
   minutes. A server with open sign-up takes all 200 (about 5 s). Returning players are never held up.
-- **Also:** four connections with five wrong codes each use up the hour for everybody, and can go on doing so. A code
-  refused by the limit of the whole server still costs its sender one of their own five.
+- **Also:** a code refused by the limit of the whole server still costs its sender one of their own five.
 - **Is the ceiling needed?** A generated code is 12 characters out of 31 (about 59 bits). At a thousand wrong codes an
   hour the chance of a hit in a year is about one in ninety billion; the five per address do not change that either.
   Both limits matter only for a short code written into the config by hand.

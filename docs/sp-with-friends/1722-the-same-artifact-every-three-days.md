@@ -13,7 +13,6 @@
   from him. Everybody else finds it, and one laid back on him is theirs to fetch (finding 1721).
   A chest is the same: a character's copy of it goes after 60 days without a login, and the artifact is not in the next one either. What is laid back
   where it came from is struck from the ledger.
-- **Not covered:** one-of-a-kind things that are on neither list: Warlock's Ring, Ring of the Wind, Bonebiter, the Sanguine items, and the
-  rare Solstheim ingredients; an artifact that is a quest item too, in a chest. Whether they count as artifacts is the maintainer's call. What was taken before this build is not in the ledger.
+- **Not covered:** one-of-a-kind things that are on neither list; an artifact that is a quest item too, in a chest. Whether they count as artifacts is the maintainer's call. What was taken before this build is not in the ledger.
 - **Proof:** `server/test/leftonbody1721.test.ts`, the last three cases (the enemy and the chest fail on the code before it). Not played in a browser. Server rebuild only.
 - **Ticket:** OT3-2831.

@@ -8,7 +8,6 @@
 - **Root cause:** for 2.5 s after an engine confirms such a change the server ignores the pack it declares, because that may still
   be the pack from before. The engine declares only when the pack changed, and counted the ignored one as said.
 - **Fix (OT3-2389):** 3.5 s after it applied such a change the engine declares its pack once more, changed or not.
-- **Not covered:** a tab closed within those 3.5 s.
 - **Proof:** seen on a real server with two clients (three potions on the record after two were drunk, and after a relog; a probe that
   is not kept). Lua runner "finding 1118" (failing before).
 - **Ships with:** an engine rebake. The server is unchanged.

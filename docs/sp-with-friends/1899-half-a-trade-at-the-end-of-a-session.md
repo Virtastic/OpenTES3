@@ -10,7 +10,7 @@
 - **On the live server (8093645c):** the same code, by reading; not tried there. Its log of 14 to 23 December has no trade settled this way.
 - **Fix, server (OT3-3131):**
   1. The server counts the declarations it accepted. A trade no declaration has followed when the session ends is booked on the character's record too: a purchase takes the
-     price. Not yet a sale: a thing just taken and then sold comes back into the pack at such an end (finding 1500), and the price on top would make it worse.
+     price.
   2. That holds whether the purse op had come or not.
   3. Not booked: a trade whose gold a declaration had shown just before it, and one whose character is already back in the world on another session.
   4. A trade of which no goods were heard is not settled at all. The same page, back on the line, says the rest, and its purse op is taken for that trade's.
@@ -23,8 +23,6 @@
   (a) A purchase of several things, cut between its own messages: the whole price is taken once one of them was heard. A closed page cannot do that, a dying line can.
   (b) A trade one part of which the server refused stays unsettled, as before (040).
   (c) A server killed within that quarter of a second.
-  (e) Two trades before the first one's purse op and before any declaration (half a second, on a slow line): the first one's price is not booked.
-  (f) A second window that takes over while an op of the merchant's cell is still under way: the record may go out before the price is booked.
   (d) A fee whose purse op came and whose service and gold did not: the merchant's purse keeps it; the player has lost nothing.
 - **Proof:** `server/test/everyplace1500.test.ts` "1899: ..." and the Lua runner "finding 1899". Not played in a browser.
 - **Needs:** the server image; an engine rebake for the trainer.

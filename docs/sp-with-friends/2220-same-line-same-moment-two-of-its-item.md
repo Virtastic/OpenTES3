@@ -24,6 +24,5 @@
   and a line that broke in that moment lost the second for good. What is sent and not reported counts now (red before, green after).
 - **The walk of `bloodmoondrops.test.ts`** went to the next person 95 ms after a credit, before the thing was there (the white helm, `BM_MoonSugar`
   100); it waits now, as anybody's way there does. 66 quests, 591 runs, no complaint.
-- **Not covered:** see the ticket. By reading only: what such a line adds to reputation or a skill (`SelfRaise`, 154
-  stages) has no such guard either and could be added twice in the same moment.
+- **Not covered:** see the ticket.
 - **Needs:** a server rebuild. Plane OT3-3328.

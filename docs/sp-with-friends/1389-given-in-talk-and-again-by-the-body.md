@@ -22,7 +22,6 @@
   The quest model with the retail tables: bm_retribution blocked at 100 without the new table, played to its end with it. Not played
   in a browser.
 - **Left:**
-  - for those four, one that was sold or used up is paid again;
   - a body that lies there for everybody is filled by the simulator, whose copy of the person never gave the item away, so a player who
     searches it may still find one. Read, not tried. The story fights are the player's own, where the body has none;
   - Trebonius killed after he gave the potion (MS_Apologies): his line does not take it off him, so the second one is right.

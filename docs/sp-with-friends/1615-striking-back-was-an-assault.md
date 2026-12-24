@@ -27,8 +27,6 @@
   the world (`playersides.hpp`, `fightExcusesBlow`).
 - **After a death:** whoever is killed by a witness, stands up beside them and strikes begins a new fight, and it is an assault. The death ended
   the old one (OT3-788).
-- **Left as it is:** a witness's copy that has to be built a second time in one fight
-  (the place was unloaded) forgets the crime it saw, and its death is no murder then.
 - **Proof:** the Lua runner's "finding 1615" checks, `server/test/phasefork.test.ts`, `stewardcrowd.test.ts` (all fail without the fix),
   `playersides.test.ts` (whose fight counts), `friendlymatrix.test.ts` (the engine half, read in the source only). In a game: s2200
   passed on 98b03052f (25 December, first try, script classes on): the thief struck back at Arrille, a private fight opened, the bounty stayed

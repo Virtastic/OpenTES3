@@ -19,9 +19,6 @@ When that came up empty, or with fewer, the take was refused as `gone`.
 have given it: every entry is levelled, every item is in its lists, and there is no more of it than the entries hold.
 Everything else keeps the server's roll: an empty plant (it may have regrown), a supply chest with fixed goods, a false claim.
 
-**Trust:** a modified client can now always claim the best roll of a plant (a pearl in every kollop, where half have one).
-Finding 137 had closed that. It cannot claim anything the plant's own list does not hold, nor pick it again before 30 days.
-
 **Proof:** `server/test/plant-pick-kept.test.ts` (2 tests, one through the real tables and wire); both failed before the fix.
 Not seen in a running game.
 

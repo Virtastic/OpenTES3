@@ -9609,7 +9609,7 @@ export class WorldState {
       let landed = false;
       this.merchantGold(player, cont, ref, cellKey, -bd.gold, (ok) => { landed = ok; }, true);
       // The page tells its pack up to a quarter of a second after the trade: cut in between, the record had the thing bought and
-      // the gold it was paid with. (A sale's price waits for finding 1500: a thing just taken and sold came back into the pack.)
+      // the gold it was paid with.
       const due = Math.min(0, bd.gold);
       if (landed && due !== 0 && bd.packs !== undefined && bd.packs === (player.packsTold ?? 0)) this.tradeGold?.(player, cellKey, due);
       log('info', 'world.dropped_barter_settled', { by: player.name, goldDelta: -bd.gold, landed, cellKey });

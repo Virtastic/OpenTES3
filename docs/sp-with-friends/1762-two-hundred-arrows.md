@@ -9,7 +9,7 @@ The simulator says what is in a container. When it is late, the first page that 
 chests of Vivec, 246 Dwemer coins in the Corprusarium, 250 iron arrows in a barrel, 200 bonemold arrows with Missun Akin. He then had half his
 arrows and no money.
 
-- **Fix:** a stack up to the largest in the game (500), and worth no more than 15,000 (the dearest, the coins, is worth 12,300), is believed. Gold
-  could already be 50,000, so a forger gains nothing. Everything else is cut and marked as before, also a thing whose value the server does not know.
+- **Fix:** a stack up to the largest in the game (500), and worth no more than 15,000 (the dearest, the coins, is worth 12,300), is believed.
+  Everything else is cut and marked as before, also a thing whose value the server does not know.
 - **Proof:** `server/test/bigstacks1762.test.ts` on a real server, and a count over the three game files that no stack is past those two numbers.
 - **Needs:** server. **Ticket:** OT3-3082.

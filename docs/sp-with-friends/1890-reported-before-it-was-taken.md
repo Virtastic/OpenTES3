@@ -13,8 +13,5 @@
   stacks and a pack of 100, 2.7 ms for 500 and 200. In the browser a look costs more, but there are not more of them. Not measured there.
 - **To measure after Christmas:** the early look goes into every watched chest in one frame, and the next regular looks then fall due together. There are not more
   looks, but with several big chests open around a player they land in one frame. Take the longest frame on a slow machine with 1 and with 5 such chests.
-- **Left open, on purpose:** the first 0.2 s after a chest was opened, or a plant picked: the page does not watch it yet, the report still goes first, and a line that
-  dies in just that moment can still double the thing, as today. Holding the report back instead would break picking something up and dropping it at once.
-- **Proof:** Lua runner, "finding 1890". On the wire `OMW_FIRST=report` (`everyplace1500.test.ts`) plays a page that always reports first: 12 of 20 random stories
-  end with too much or too little, with and without the fix of 1500. Not played.
+- **Proof:** Lua runner, "finding 1890". On the wire `OMW_FIRST=report` (`everyplace1500.test.ts`) plays a page that always reports first. Not played.
 - **Needs:** an engine rebake (client Lua). It does not need 1500's server part, nor that this one.

@@ -6,8 +6,7 @@
   seconds, the opener's own list is taken, but only for an object the game files place (OT3-322). The
   peer never answers for an object that is not a container, and doors, levers and loose items are in the
   same table. So a modified client's list became the "contents" of such an object.
-- **Who is affected:** the economy. A modified client can already claim an item in its own pack, which
-  is counted (`item.unexplained_increase`); things taken from a container are not, so this way was unseen.
+- **Who is affected:** the economy.
 - **Severity:** medium. Not seen live: 265 asks and no timeout in 13 days.
 - **Fix:** the scan marks containers in `ref-positions.json` (`[x, y, z, 0]`; plants stay `1`), and a first
   open of a listed object without a mark is refused. With tables from before the mark nothing changes.

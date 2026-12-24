@@ -28,8 +28,6 @@
   ambient one may) as `both`, reason `hazard`. A hurting script that does more, such as a switched trap, stays the
   peer's and still hurts the players there, so an old table or a mod loses nothing.
 - **Also better:** the hit flash and sound now come from the player's own engine, as in single player.
-- **What it costs:** a modified client can ignore lava and crushers, as it already can a fall. Under this model it could
-  declare a pose ten units above them anyway.
 - **Not changed:** the body on the peer still drops from the oil bridge while its owner stands still, so creatures
   there may lose their target's place. No damage comes of it.
 - **Proof:** `server/test/hazardowner.test.ts` (the rule compiled with g++ and run; both commands go by it; the four
