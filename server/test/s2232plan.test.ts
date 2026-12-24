@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// s2232 judges finding 1444's follow-up by two places of one companion: where the page draws him and where the simulator has him. The
+// s2232 judges finding 1062 by two places of one companion: where the page draws him and where the simulator has him. The
 // verdict must tell a page that gets his places from one that gets none, and must not judge what it did not see.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,8 +13,9 @@ interface P { x: number; y: number; z: number }
 interface Row { t: number; cell: string; me: number[] | null; key: string | null; batches: number; off: boolean; holds?: boolean; sent?: Record<string, number[]>; him: (P & { hz?: number; puppet: boolean; far: boolean; n: number; dead: boolean; id?: string; enabled?: boolean }) | null; wire: (P & { age: number }) | null }
 interface Seen extends Row { sim: P | null; from: string | null; apart: number | null }
 interface Plan { HIM: string; CAVE: string; ENTRY: number[]; SPURIUS: number[]; STEPS: { npc: string; stage: number }[]; APART: number;
-  watchCopy: (w: unknown, rec: string, keyOf: (r: unknown) => string | null) => string; sentThere: (r: Seen) => string[]; followLines: (e: { ts: string; text: string }[]) => (P & { t: number })[];
-  beside: (rows: Row[], log: (P & { t: number })[]) => Seen[]; judge: (rows: Seen[], o?: { moved?: number }) => [string, string] }
+  watchCopy: (w: unknown, rec: string, keyOf: (r: unknown) => string | null) => string; sentThere: (r: Seen) => string[]; simPlaces: (e: { ts: string; text: string }[]) => (P & { t: number })[];
+  beside: (rows: Row[], log: (P & { t: number })[], jumps?: number[]) => Seen[]; SPOTS: Record<string, number[][]>;
+  homings: (e: { ts: string; text: string }[]) => { t: number; room: string; gap: number | null }[]; overall: (d: { room: string; gap: number | null; r: string; why: string }[]) => [string, string]; judge: (rows: Seen[], o?: { moved?: number }) => [string, string] }
 const plan = async () => await import(FILE) as Plan;
 
 const T = 1_000_000, place = (x: number): P => ({ x, y: 0, z: 0 });
@@ -52,6 +53,7 @@ test('s2232: a log line of the room before says nothing about this one', { skip 
   const seen = p.beside(rows, [{ t: T + 19 * 500, ...place(9) }]);
   assert.equal(seen[19]!.from, 'log');
   assert.equal(seen[20]!.from, null);
+  assert.equal(p.beside(room(walks, walks, false), log(walks), [T + 5_200])[12]!.from, null, 'nor one from before the last jump');
 });
 test('s2232: the watcher reads the page, and the log line is the one the simulator writes', { skip }, async () => {
   const p = await plan(), real = globalThis.setInterval, now = Date.now;
@@ -67,7 +69,22 @@ test('s2232: the watcher reads the page, and the log line is the one the simulat
     assert.deepEqual(w.__copy, [{ t: T, cell: p.CAVE, me: [1, 2, 3], key: 'k', batches: 17, off: false, holds: false, sent: { k: [8, 9] }, him: { x: 4, y: 5, z: 6, hz: 7, puppet: true, far: false, n: 1, dead: false, id: '0x3005c99', enabled: undefined }, wire: { x: 8, y: 9, z: 10, age: 60 } }]);
   } finally { globalThis.setInterval = real; Date.now = now; }
   const text = 'L@0xc7[scripts/mp/companion.lua]:\t[mp] Follow on peer: saenus lusius leader=Generated:0x10 at 76; dest 76 away; pos=(10163,-9201,13303)';
-  assert.deepEqual(p.followLines([{ ts: '2026-12-24T02:45:03.320Z', text }, { ts: '2026-12-24T02:45:03.320Z', text: 'x' }]), [{ t: Date.parse('2026-12-24T02:45:03.320Z'), x: 10163, y: -9201, z: 13303 }]);
+  assert.deepEqual(p.simPlaces([{ ts: '2026-12-24T02:45:03.320Z', text }, { ts: '2026-12-24T02:45:03.320Z', text: 'x' }]), [{ t: Date.parse('2026-12-24T02:45:03.320Z'), x: 10163, y: -9201, z: 13303 }]);
+});
+test('s2232: the gap of every door from the log, and a pass only when the case has come', { skip }, async () => {
+  const p = await plan(), at = (ms: string, text: string) => ({ ts: `2026-12-24T02:4${ms}Z`, text: `Global[scripts/mp/global.lua]:\t[mp] ${text}` });
+  const aside = 'avatar #2 carried followers step aside: 1 to (4032,5250,14336), 0 left on the landing point (1 spots of 10 tried, navmesh not checked)';
+  const homed = (r: string) => `variant c:23705:3 re-homed to ${r} as fcfb4882bdc013d61`;
+  // Attempts 1 and 3 on 65b8c54f; the last line is a new phase in the same room, no door.
+  const got = p.homings([at('4:32.753', aside), at('4:32.753', homed('fort frostmoth, armory')), at('8:41.206', aside), at('8:41.242', homed(p.CAVE)), at('9:13.493', homed(p.CAVE)), at('9:41.023', homed('-22,17'))]);
+  assert.deepEqual(got.map((h) => [h.room, h.gap]), [['fort frostmoth, armory', 0], [p.CAVE, 36], ['-22,17', null]]);
+  assert.deepEqual(p.simPlaces([at('8:41.206', aside)]).map(({ x, y, z }) => [x, y, z]), [[4032, 5250, 14336]]);
+  const d = (gap: number | null, r: string) => ({ room: 'armory', gap, r, why: 'x' });
+  assert.equal(p.overall([d(36, 'ok'), d(0, 'ok')])[0], 'ok');
+  assert.match(p.overall([d(36, 'ok'), d(50, 'ok'), d(null, 'ok')])[1], /the case never came/);
+  assert.equal(p.overall([d(0, 'skip'), d(50, 'ok')])[0], 'skip');
+  assert.match(p.overall([d(0, 'bad'), d(50, 'ok')])[1], /frozen after 1 of 2 doors, 1 of them in one frame/);
+  for (const [a, b] of Object.values(p.SPOTS)) assert.ok(Math.hypot(a![0]! - b![0]!, a![1]! - b![1]!) > 400);
 });
 test('s2232: its table is s1743\'s, and JOURNEY.md has its row', { skip }, async () => {
   const p = await plan();
