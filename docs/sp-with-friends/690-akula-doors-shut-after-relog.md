@@ -18,7 +18,25 @@ fact hides Dagoth Ur, and his script never runs again. OT3-1445 made the swing i
 while he dies, because the engines in the room play the swing. Every retail script that turns or moves another object by
 name was read: this is the only one that leaves it so for good.
 
-**Proof.** `server/test/deathposes690.test.ts`: failed before, passes after. It enters the cavern with and without the
-death through a real server, and checks the poses against Morrowind.esm (placement and the script's own numbers). The
-turn matches past s963 runs, whose log reads "A 90 -> 135". phasefacts and phasecapture tests pass. The relog itself has
-not been played in a harness.
+**The first mend (e20d9786f, 22 December) never took effect in the running game.** Its table named Dagoth Ur and the doors
+`c:258093:0`, `c:270745:0` and `c:270746:0`, as the scanner of the game's files counts them. The running game loads
+`builtin.omwscripts` first and Morrowind.esm second, and there he is `c:258093:1`, as every server log of s963 says. The
+number was never found and nobody was told a pose. The test was green because it used the same 0. Found on 24 December by
+reading the tests against the logs. The table now holds the objects' numbers alone, and the doors are of the dead man's own
+file (`deathPosesOf`). It is the only place in the server or the page's scripts with this slip: the scanner's tables are
+translated when the content list arrives.
+
+**Who is stuck already** is helped: his death is on their record as before, and with the mend the doors stand open the next
+time they come in. The live build of 4 December has no mend at all.
+
+**Proof.** `server/test/deathposes690.test.ts`, on a real server with the keys of the running game's content list: a character
+whose record holds the death from before, after a restart and a new login; the whole way of a private fight, his death, his
+script taking him away and a relog; somebody whose Dagoth Ur stands keeps the doors shut; a mod's object of the same number
+turns nothing. Red without the mend, except the last. The poses are checked against Morrowind.esm (placement and the
+script's own numbers), and the turn matches past s963 runs, whose log reads "A 90 -> 135". **Not played yet:** the relog, and
+that the page lays the pose on the doors, is step 2 of s2031 (VERDICT 690).
+
+**Rare, not covered:** if another of the same private fight's enemies still stands when his script ends, the live build may
+have kept him as sent away and not as dead; only read. Staff can put such a player into Akulakhan's Chamber.
+
+**Needs:** the peer image (server only).
