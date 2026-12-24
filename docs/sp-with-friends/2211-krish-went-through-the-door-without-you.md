@@ -24,9 +24,10 @@
 - **Third fix, a hole of its own, on the release head as well:** when the **leader** is the slower one and comes up with a second Krish, the friend up there loses theirs: they see the leader's world from then on, in which he
   still stands at the door, so their page takes him home, and the leader's crossing was not told to them, because it was judged by how they see the caverns. Now it is judged by the world they see where they stand.
 - **Proof of both:** `server/test/krishpage2211.test.ts` follows where the page has him by what it is sent: the friend at the door, the leader at the door, back at once, back late, alone, a new login (red before, but for the login, which
-  was right already); `wasm-build/lua-tests/run.lua` "Finding 2211" does the page's half in the real scripts. The mends are not seen in a browser yet.
-- **Played on 36aaf16f6, without the two mends (s2235 again, 24 December, 22:23 to 22:29 UTC):** the friend who waited 20 s at the door, who left the castle and came back 15 s later, and who came back at once: no Krish and a
-  dead door for all three. A reload put him back for the last two and the door opened. The friend at the door got him by going out of the caverns and in again: his copy went out with them and came back, and a crossing is told to the page.
+  was right already); `wasm-build/lua-tests/run.lua` "Finding 2211" does the page's half in the real scripts. Not seen in a browser yet.
+- **Played without the second and third fix (s2235 on 36aaf16f6, 24 December, 22:21 to 22:30 UTC, WebGPU, script classes on), three times red, as the test says:** the friend who comes to the door 20 s behind finds no Krish and a shut door;
+  they get him by leaving the caverns for 15 s and coming in again. Whoever left the castle by the scroll finds none, back at once or late, and gets him only by a reload of the page. The replay with the fixes is on 4dbd5fc74.
+  Why the way out helps the friend at the door: his copy goes out with them and comes back, and a crossing is told to the page.
 - **He does not walk until you are near him:** in that run he stood still for 55 s with the player 597 units away. That is the game's own rule: a follower sets off once its leader has been within about 500 units and in sight.
 - **Together with [2450](2450-a-friend-killed-the-one-you-must-talk-to.md) and strangers:** two parties at the door in the same moment each keep their own; a friend who kills
   the one at the door takes nothing from whoever is upstairs; a stranger who kills the one everybody shares takes nothing from either.
