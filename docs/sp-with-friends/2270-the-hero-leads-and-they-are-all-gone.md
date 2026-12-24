@@ -49,5 +49,8 @@ who has the next word of a quest of theirs, or could begin one with them in the 
 - **Murders no quest asks for** are not served: whom the beginner only wants to kill for their own reasons stays gone in the hero's world until they part.
 - **A hero who has refused a killing** (Irarak, Merta, Ano Vando) and changes their mind is not lent the room for it; they do it in their own world, without the party.
 - **What it does not solve:** while a room is lent, everything in it is the beginner's: doors, chests, other people. The hero can speak with the person too, and what they are offered goes by the hero's own journal, as after a Sync Up.
+- **Whom a friend is walking behind** (Uryn Maren, `CO_6a` 40, beside a leader at `CO_6` 70 or later; s2065 on 65b8c54f): the leader's script puts him away, the simulator has no copy to send, and he stands still
+  on the friend's screen. Not for good: each leg counts as walked ten minutes after its order. Once the leader has left the place that happens at most once more, then he walks. After a parting with both
+  still there it is the same. With `"leader"` this stays so; the way out is to do this walk without the leader in the mine. `urynwalk2270.test.ts` (real server, stand-in simulator).
 - **Proof:** `lentroom2270.test.ts` (real server, made-up tables). Fifteen cases, green, with the neighbouring files (1802, 1180, 1470, 1605, 1956, 2097, 2201, 2271, 2450). The neighbours were also run once with `"story"` switched on, 65 cases green. Not played in a browser or against the real simulator.
 - **Ships with:** a server (peer image) rebuild; no new table, no engine rebake. OT3-3369.
