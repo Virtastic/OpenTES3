@@ -165,7 +165,7 @@ export const STEPS = [
     talk: [['orders', '2620214463062927750'], [1, '1302330988311795704'], [2, '1774027995387524122']], gets: ['misc_dwrv_artifact50'] },
   { set: [['a2_3_corpruscure', 40]], why: "Divayth's offer and Yagrum: s660" },
   { by: 'a', q: 'a2_3_corpruscure', stage: 50, npc: 'divayth fyr', cell: 'Tower of Tel Fyr, Hall of Fyr', at: [4134, 4896, 14843],
-    pre: [{ cmd: 'learnspell:corprus', why: 'only the killer of Gares got it: the drinker needs one of their own to lose' }, { item: ['dwemer_boots of flying', 1], why: "Yagrum's boots: s660" }, { disp: ['divayth fyr', 60] }],
+    pre: [{ cmd: 'learnspell:corprus', why: 'only the killer of Gares got it: the drinker needs one of their own to lose' }, { item: ['dwemer_boots of flying', 1], credited: 8_000, why: "Yagrum's boots: s660; the credit for 40 may be bringing a pair, and Divayth asks for exactly one" }, { disp: ['divayth fyr', 60] }],
     // With the artifact Caius gave in the pack he greets with a question; it is his (red on 65b8c54f, 24 December: the bot stood in that menu).
     talk: [['greets', '12986238521349227591'], [1, '159141733123312338'], ['potion', '15308224362369325059'], [1, '15529239743264811941'], [4, '636330165231253963'], [5, '15488233542752612417']], takes: ['dwemer_boots of flying'],
     also: async (S) => { for (const c of S.both) await S.storedIs(c, (d) => !S.spells(d).includes('corprus') && S.spells(d).includes('corprus immunity'), "is not cured by Divayth's potion"); } },

@@ -284,7 +284,7 @@ export class Story {
   }
   async pre(c, p, st) {
     if (p.quest) await this.hook(c, p.quest[0], p.quest[1], p.why ?? 'not played here');
-    else if (p.item) { if ((await countOf(c, p.item[0])) < p.item[1]) { seam(this.ctx, c, `${p.item[1]} x ${p.item[0]} by give: (${p.why ?? 'finding it is not played'})`); await give(this.ctx, c, p.item[0], p.item[1]); } }
+    else if (p.item) { if ((p.credited ? await countUntil(this.ctx, c, p.item[0], (n) => n >= p.item[1], p.credited) : await countOf(c, p.item[0])) < p.item[1]) { seam(this.ctx, c, `${p.item[1]} x ${p.item[0]} by give: (${p.why ?? 'finding it is not played'})`); await give(this.ctx, c, p.item[0], p.item[1]); } }
     else if (p.gvar) { seam(this.ctx, c, `${p.gvar[0]} = ${p.gvar[1]} by gvar: (${p.why ?? 'not played here'})`); await c.cmd(`gvar:${p.gvar[0]}:${p.gvar[1]}`); await c.waitFor(hasExpr('globalVars', p.gvar[0], p.gvar[1]), STEP, `${c.name}: ${p.gvar[0]} reads ${p.gvar[1]}`); }
     else if (p.disp) { await this.sees(c, p.disp[0]); await ensureDisposition(this.ctx, c, p.disp[0], p.disp[1]); }
     else if (p.line) { seam(this.ctx, c, `${p.line[1]} on ${p.line[0]} (${p.why ?? 'not played here'})`); await runLine(this.ctx, c, p.line[0], p.line[1]); }
