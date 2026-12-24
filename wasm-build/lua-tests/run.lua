@@ -13312,6 +13312,32 @@ do
   check('and once the state is here a change is filed', sent('change') == 2 and sent('nolore') == nil, tostring((sent('change'))))
 end
 
+print("finding 2465 quests.lua -- the peer says what an NPC's script noted, and says nothing of a private copy: whoever's note is asked for walks herself")
+do
+  local e, q = questEnv()
+  e.mp.isSystem = function() return true end
+  local cell = { isExterior = false, name = 'Vivec, Library of Vivec' }
+  local own, copy = { travelDone = 0 }, { travelDone = 0 }
+  local mehra = { id = 'mehra', recordId = 'mehra milo', contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+  local body = { id = 'copy', recordId = 'mehra milo', isValid = function() return true end, cell = cell } -- made while running: no content file, no net id
+  cell.getAll = function() return { mehra, body } end
+  q.init({ playerFn = function() return nil end, ownCellKeyFn = function() return '0,0' end, heldCellsFn = function() return { cell } end })
+  e.world.mwscript.getLocalScript = function(o) return { recordId = 'MehraMiloScript', variables = o.id == 'mehra' and own or copy } end
+  local function said()
+    local n, ref = 0, nil
+    for _, c in ipairs(e.calls.events) do if c.name == 'MemberVarUpdate' and c.body.name == 'travelDone' then n, ref = n + 1, c.body.ref end end
+    return n, ref
+  end
+  for _ = 1, 8 do e.advance(1); q.tick(e.now()) end
+  copy.travelDone = 1
+  for _ = 1, 8 do e.advance(1); q.tick(e.now()) end
+  check('the note of a copy goes nowhere (server.ts onWalkOrder keeps Mehra from walking as one)', said() == 0, tostring((said())))
+  own.travelDone = 1
+  for _ = 1, 8 do e.advance(1); q.tick(e.now()) end
+  local n, ref = said()
+  check('her own is said once', n == 1 and ref == mehra, tostring(n))
+end
+
 print("finding 1391 quests.lua -- with script classes off, what these scripts do by themselves is filed and is there at the next login")
 for _, x in ipairs({
   { 'hircine1Script', 'speech', 1, 'finding 131: Hircine has begun to speak' },

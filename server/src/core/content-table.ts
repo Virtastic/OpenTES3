@@ -488,6 +488,9 @@ export class ContentTable {
    *  Milo's `travelDone`): what the peer notes in them is the world's, never one character's. */
   selfKeptScript(id: string): boolean { return this.selfKeptScripts.has(id.toLowerCase()); }
   private selfKeptScripts = new Set<string>();
+  /** ...and who carries one (record id): the shared one walks, for a private copy's locals are told to nobody. */
+  selfKeptActor(id: string | undefined): boolean { return id !== undefined && this.selfKeptActors.has(id.toLowerCase()); }
+  private selfKeptActors = new Set<string>();
 
   /** OT3-777: the world-only day counters the scanner marks `day-counter` (WaitOneDay, NarisaAdus,
    *  BolsIndalen, BrynjolfrScript), lowercased, whatever personalDayCounters says. */
@@ -535,7 +538,7 @@ export class ContentTable {
     const local = new Set<string>();
     const carriers = new Map<string, Set<string>>();
     const storyScripts = new Set<string>();
-    const selfKept = new Set<string>();
+    const selfKept = new Set<string>(), selfKeptBy = new Set<string>();
     const dayCounters = new Set<string>();
     const dayKeepers = new Set<string>(); // finding 1280
     const onces = new Set<string>(); // finding 1391
@@ -559,7 +562,10 @@ export class ContentTable {
       const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
       if (dayCounter) dayCounters.add(id.toLowerCase());
       if (row?.run === 'client' && Array.isArray(row?.why) && row.why.includes('story-global')) storyScripts.add(id.toLowerCase());
-      if (row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('self-kept')) selfKept.add(id.toLowerCase()); // finding 727
+      if (row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('self-kept')) { // finding 727
+        selfKept.add(id.toLowerCase());
+        for (const a of Array.isArray(row.attachedTo) ? row.attachedTo : []) if (typeof a === 'string') selfKeptBy.add(a.toLowerCase());
+      }
       // OT3-681: a LOCAL script (attached to an object): it runs wherever that object's cell is loaded.
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
@@ -652,6 +658,7 @@ export class ContentTable {
     this.onceScripts = onces;
     this.storyGlobalScripts = storyScripts;
     this.selfKeptScripts = selfKept;
+    this.selfKeptActors = selfKeptBy;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
     this.combatScripts = this.scriptClasses ? combats : new Set();

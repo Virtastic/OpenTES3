@@ -273,3 +273,35 @@ test('finding 1360: with script classes off, where his script\'s walk comes as a
   assert.ok(evs(h.peer, 'ActorAI').filter((e) => e['travel']).every((e) => e['vphase'] !== undefined), 'only a copy walks');
   assert.equal(h.fact(b, FARGOTH), undefined);
 });
+
+// Finding 2465: MEHRA MILO SAID "FOLLOW ME" FOR EVER. Her script, on the peer, notes the walk's end in a local her greeting
+// asks for, and the peer watches only what has an address of its own (quests.lua npcAddr): a private copy has none.
+test('finding 2465: who carries a self-kept script walks herself: what the peer notes at the end reaches both who asked her, and the next visitor', async (t) => {
+  const h = await questWorld(t, { [FARGOTH]: 'mehra milo', [HUNTER]: 'galbedir' }, {
+    config: { sharing: { scriptClasses: true }, limits: { harness: true, maxConnsPerIp: 64, loginPerMinPerIp: 200 } },
+    tables: { 'script-classes.json': {
+      MehraMiloScript: { run: 'world', why: ['world-only', 'self-kept'], attachedTo: ['mehra milo'] },
+      galbedirScript: { run: 'client', why: ['story-global'], attachedTo: ['galbedir'] } } } });
+  const a = await h.join('Ana'), b = await h.join('Bo');
+  await h.party(a, b);
+  const send = async (p: typeof a, index: number, to: Body): Promise<Body> => {
+    p.c.sendEvent('DialogueLock', { cellKey: CELL, ref: R(index), want: true });
+    await p.c.waitEvent('DialogueLockResult');
+    const n = evs(h.peer, 'ActorAI').filter((e) => e['travel']).length;
+    p.c.sendEvent('ActorAI', { cellKey: CELL, epoch: 0, ref: R(index), travel: to as never });
+    await h.peer.waitUntil(() => evs(h.peer, 'ActorAI').filter((e) => e['travel']).length > n, 'the walk reaches the peer', 4000);
+    return evs(h.peer, 'ActorAI').filter((e) => e['travel']).at(-1)!;
+  };
+  const go = await send(a, FARGOTH, { x: 5000, y: 5000, z: 0 });
+  // The peer's side: it says what her script noted only of a body it can name.
+  if (go['vphase'] === undefined) h.peer.sendEvent('MemberVarUpdate', { ref: R(FARGOTH), cellKey: CELL, name: 'travelDone', value: 1, script: 'mehramiloscript' });
+  await settle(300);
+  const heard = (p: typeof a) => evs(p.c, 'MemberVarUpdate').filter((e) => e['name'] === 'travelDone' && e['value'] === 1).length;
+  assert.equal(heard(a), 1, 'who was asked to follow gets the next line');
+  assert.equal(heard(b), 1, 'the friend too');
+  assert.equal(go['vphase'], undefined, 'it is she who walks, no copy');
+  const late = await h.join('Late');
+  await settle(200);
+  assert.ok(evs(late.c, 'WorldCellState').some((s) => JSON.stringify(s).includes('travelDone')), 'and whoever comes later finds it in the cell');
+  assert.ok((await send(b, HUNTER, { x: 5000, y: 5000, z: 0 }))['vphase'], 'anybody else still walks as a copy');
+});

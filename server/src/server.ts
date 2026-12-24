@@ -4436,6 +4436,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   world.walkOrders = walkOrders;
   world.onWalkOrder = (p, cellKey, refKey) => {
+    // Finding 2465: Mehra Milo. Her script, on the peer, notes the walk's end, and a copy's locals reach nobody.
+    if (contentTable.selfKeptActor(contentTable.phaseRefId(cellKey, refKey))) return 'not_forkable';
     const at = walkOrders.begins(p.charId, cellKey, refKey);
     return forks.request({ cellKey, refKey, playerId: p.id, walk: true, ...(at ? { at } : {}) });
   };
