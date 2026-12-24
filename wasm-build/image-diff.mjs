@@ -224,6 +224,30 @@ export function sceneStats(img, { maxDominant = 0.5 } = {}) {
 }
 
 /**
+ * A DARK ROOM IS A SCENE TOO (s2165 on 65b8c54f, 24 December). The count of colours calls the hold of the prison ship "no scene": 134 colours
+ * on high, 46 on low, all of them brown, and rightly drawn. What a black, one-coloured or fogged-over frame lacks is detail EVERYWHERE: the
+ * frame is cut into 16 x 9 tiles, and a tile counts when its brightness spreads by `least` or more (standard deviation, of 255).
+ * All 24 pictures of that run have 0.965 or more of their tiles so; a black frame with the HUD and a window on it does not come to ROOM_MIN_DETAIL (s2165plan.test.ts).
+ */
+export function detailShare(img, { cols = 16, rows = 9, least = 2 } = {}) {
+  let n = 0;
+  for (let ty = 0; ty < rows; ty++) for (let tx = 0; tx < cols; tx++) {
+    const x0 = Math.floor(tx * img.width / cols), x1 = Math.floor((tx + 1) * img.width / cols);
+    const y0 = Math.floor(ty * img.height / rows), y1 = Math.floor((ty + 1) * img.height / rows);
+    let sum = 0, sq = 0, c = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const o = (y * img.width + x) * 4, l = 0.2126 * img.data[o] + 0.7152 * img.data[o + 1] + 0.0722 * img.data[o + 2];
+      sum += l; sq += l * l; c++;
+    }
+    if (c && Math.sqrt(Math.max(0, sq / c - (sum / c) ** 2)) >= least) n++;
+  }
+  return Number((n / (cols * rows)).toFixed(3));
+}
+/** Is this a rendered room, however dark? `stats` of sceneStats, `share` of detailShare. */
+export const ROOM_MIN_DETAIL = 0.8;
+export const isRoom = (stats, share) => stats.meanLum > 4 && stats.meanLum < 245 && stats.fineDominant < 0.5 && share >= ROOM_MIN_DETAIL;
+
+/**
  * OT3-811: LAND DRAWN BLACK. s989 on b7c67860 (WebGL2, Arc A750) drew stretches of land around
  * Balmora as pure (0,0,0) with lit rocks and trees standing on them, and the fog fading over the
  * top: 1-3% of the frame. A rendered scene has almost no exact black (every shot of that run and of
