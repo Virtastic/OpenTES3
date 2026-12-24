@@ -55,6 +55,17 @@ export function blowsOnPlayers(log, rec, spare = []) {
 /** The bodies the players who struck `rec` stand in, in the simulator's words. */
 export const bodiesThatStruck = (log, rec) => [...new Set([...String(log).matchAll(/hit on peer: (\S+) by (Generated:\w+) ok=true/g)]
   .filter((m) => m[1].toLowerCase() === rec).map((m) => m[2]))];
+/** Is `rec`'s peace with the player `name` on the server's record? Without it "no blow" is luck: on 65b8c54f (24 December, 08:12) the calm
+ *  was dropped, for it came 29 ms before the server knew the player's cell. `script` = whose dropped orders are named then. */
+export function peaceOnRecord(log, name, rec, script) {
+  const said = String(log).split('\n').filter((l) => l.includes('hostile_calmed') || l.includes('script_order_dropped'))
+    .flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }).filter((e) => e.from === name);
+  const at = (e) => String(e.ts).slice(11, 23);
+  const calm = said.find((e) => e.event === 'world.hostile_calmed' && (e.recs ?? []).some((r) => String(r).toLowerCase() === rec));
+  if (calm) return `PASS: on record at ${at(calm)} (Fight ${calm.fight})`;
+  const lost = said.filter((e) => e.event === 'world.script_order_dropped' && e.kind === 'aisetting' && String(e.script).toLowerCase() === script);
+  return `NOT JUDGED: the server has no peace on record${lost.map((e) => `; the order was dropped at ${at(e)}: ${e.why}`).join('')}`;
+}
 /** One line for several stretches: { 'before the relog': line, ... }. */
 export function verdict1444(parts) {
   const all = Object.entries(parts), said = all.map(([k, v]) => `${k}: ${v}`).join('; ');
