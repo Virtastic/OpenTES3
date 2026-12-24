@@ -11,5 +11,5 @@
   find out why.
 - **Root cause:** the client starts at "Friends" and only heard its own changes; nothing told it the stored value.
 - **Fix (OT3-2190):** the snapshot carries the player's own stored visibility and availability, and the panel shows those.
-- **Proof:** `partyinvitelive.test.ts` (the 1101 test) and the Lua runner, both failing before. In a browser: s2081, not run yet.
+- **Proof:** `partyinvitelive.test.ts` (the 1101 test) and the Lua runner, both failing before. In a browser: s2081, passed on `65b8c54f`, 24 December.
 - **Ships with:** the server image and an engine rebake.

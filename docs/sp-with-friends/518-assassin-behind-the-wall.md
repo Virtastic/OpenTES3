@@ -21,7 +21,7 @@
 
   In Drarayne Thelas' house: 3 of 5 before, 0 now. The last column's rest slips through a gap between two wall pieces;
   a second ray, straight down, now turns those spots down too.
-- **Reproduce:** `server/test/placespot.test.ts`; Lua runner, "finding 518"; scenario s2041 (unrun).
+- **Reproduce:** `server/test/placespot.test.ts`; Lua runner, "finding 518"; scenario s2041.
 - **Who:** everybody who sleeps indoors with Tribunal's assassins about, the sleepers' ash zombies, the summoning
   quests, Hircine's hunt. **Severity:** high (the encounter, and its quest, is lost).
 - **Fix:** one rule for the placement and for every spot that is only named. With a wall in all four directions
@@ -29,5 +29,5 @@
   behaviour to the letter. The peer sets the body down on the floor, as vanilla does. Several event creatures stand round
   the player instead of all in one spot.
 - **Proof:** the rule compiled on the host and run in rooms of four sizes; the Lua runner on the real `mpQuestSpawn`; the
-  measurement above. Not played in a browser. Engine rebake **and** peer rebuild. OT3-2130.
+  measurement above. In a browser: s2041, three spots beside that bed, passed on `65b8c54f`, 24 December. Engine rebake **and** peer rebuild. OT3-2130.
 - **Still open here:** how an actor that falls anyway comes back is finding 519.

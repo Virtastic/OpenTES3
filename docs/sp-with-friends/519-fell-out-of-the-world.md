@@ -17,7 +17,7 @@
 - **The record:** while a body has nothing below it, the cell's snapshot says the last good spot.
 - **Cost:** one engine call per simulated actor every 2 s; a ray only for one that does not stand.
 - **Reproduce / proof:** Lua runner, "finding 519" (the real `actors.lua` and `voidheal.lua` on a stubbed engine);
-  `placespot.test.ts` checks the engine query's source. Not run in an engine. Peer rebuild. OT3-2167.
+  `placespot.test.ts` checks the engine query's source. Not run in an engine: s2041 passes only if nobody falls, so it does not judge this. Peer rebuild. OT3-2167.
 - **Who:** anybody meeting a script's actor, a companion's owner, a quest whose person was pushed through a wall.
   **Severity:** high.
 - **Not covered:** a body pushed through a wall onto the floor of another room stands on something and stays.

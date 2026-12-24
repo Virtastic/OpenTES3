@@ -120,6 +120,8 @@ s2035 and s2036 had never run; s2132 passed on `60271e3a` without 2060. They pro
 | s2175, 10:44 UTC, FAIL, 321.4 s | 1441 (behind a door and over a cell's edge), 1443, 1505 | 1442, the game's: Botrir was asked along on the dead line and never came over to 13,8. The server took the claim; the simulator had it 2812 u from the player and he did not move | `gap2175-on.out` 105 to 108; `gap2175-on-server.log`, 10:41:28.577 to 10:41:30.919 |
 | s2082, 10:51 UTC, PASS, 98.0 s | 393, 1102 (one row, one locked), 1106 (typing while the other side offers), 1107 | not in it: lists past the 60th stack (1102), a friend who changes cell while you type (1106) | `gap2082-on.out` 58, 59, 63 |
 | s2191, 10:52 UTC, PASS, 104.5 s | 1501, 1502 (a ring put into a chest) | not in it: a thing dropped or sold on the dead line (1502) | `gap2191-on.out` 57 to 72, 75 |
+| s2041, PASS, 124.2 s | 518, at three spots beside the bed in Drarayne Thelas' house | 519 is **not** judged: the run passes only if nobody falls out of the world, so nobody had to come back | `gap2041-on.out` 55 to 63 |
+| s2081, demo world, PASS, 189.5 s | 1100, 1101, 1105, 1108 (behind an open window) | not in it: a notice that comes behind the loading screen or with the join (1108) | `gap2081-on.out` 28 to 36 |
 
 **Red on purpose, 12-24, 09:00 to 09:20 UTC:** five faults whose mends are newer than `65b8c54f` were played there, to see that the scenarios notice them. Seen: 2300 and 2301
 (s2234, `n6lever-on.out` 114 and 115), 2281 (s2234, `n6lever2-on.out` 77; its first try passed because the fault needs a click on door 6 first), 2205 (s2235, `n6ends-on.out` 136),

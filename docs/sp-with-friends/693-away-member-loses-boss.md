@@ -21,7 +21,7 @@ stands again, whole. A member lying dead in the room during the respawn wait is 
 
 **Proof.** Three "finding 693" cases in `server/test/phasefork.test.ts` (the fork rule alone, a party of two through a
 real server, a quest-enabled boss through a real server): all failed before, 67 of 67 in the file pass after. partyphase,
-killeffects, killtable, realfightunique tests pass. Not played in a harness.
+killeffects, killtable, realfightunique tests pass. In a browser: s2031, passed on `65b8c54f`, 24 December, 09:36 UTC.
 
 **Still true, by design.** Beside the party's leader a member is shown the leader's world, where the boss is dead. To
 fight it again they go in alone, or the party syncs to them, and then the others can help.
