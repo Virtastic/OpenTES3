@@ -17,14 +17,16 @@
   right behind the first. So s2235 can prove the second half on the final build; for the first half the server test stays the proof.
 - **Red on the release head (s2235 on 36aaf16f6, 24 December, 21:54 UTC, script classes on), and why:** the server had Krish back in the caverns five seconds after the player was, and the player's own page did not. A page has one body of
   him. It goes to another room only when it is told to; the poses of his copy move it within the room it stands in, and a cell state leaves alone what walked off with a copy. The server only wrote
-  `world.fact_delta_unrestorable` into its log. So he stood in the hall on that page until the player logged in again. The same goes for the slower friend at the door, for a player alone, and for whoever comes back late: by
+  `world.fact_delta_unrestorable` into its log. So he stood in the hall on that page until the page was loaded again, or until his copy next walked through a door with the player. The same goes for the slower friend at the door, for a player alone, and for whoever comes back late: by
   the test all of them had him in the hall. s2235 did not play the friend at the door, because both went through in the same second.
 - **Second fix:** the page is told `ObjectRelocate` with `home` (the message of finding 773, which the released pages know), wherever the player is at that moment. This covers every live change from "a quest has it in another cell" to
   "at home": a guest who leaves the party in the middle of a walk (1186), a walk that ends or goes stale away from home, a step that is taken back. Not when the NPC is dead or hidden there.
 - **Third fix, a hole of its own, on the release head as well:** when the **leader** is the slower one and comes up with a second Krish, the friend up there loses theirs: they see the leader's world from then on, in which he
   still stands at the door, so their page takes him home, and the leader's crossing was not told to them, because it was judged by how they see the caverns. Now it is judged by the world they see where they stand.
 - **Proof of both:** `server/test/krishpage2211.test.ts` follows where the page has him by what it is sent: the friend at the door, the leader at the door, back at once, back late, alone, a new login (red before, but for the login, which
-  was right already); `wasm-build/lua-tests/run.lua` "Finding 2211" does the page's half in the real scripts. Not seen in a browser yet.
+  was right already); `wasm-build/lua-tests/run.lua` "Finding 2211" does the page's half in the real scripts. The mends are not seen in a browser yet.
+- **Played on 36aaf16f6, without the two mends (s2235 again, 24 December, 22:23 to 22:29 UTC):** the friend who waited 20 s at the door, who left the castle and came back 15 s later, and who came back at once: no Krish and a
+  dead door for all three. A reload put him back for the last two and the door opened. The friend at the door got him by going out of the caverns and in again: his copy went out with them and came back, and a crossing is told to the page.
 - **He does not walk until you are near him:** in that run he stood still for 55 s with the player 597 units away. That is the game's own rule: a follower sets off once its leader has been within about 500 units and in sight.
 - **Together with [2450](2450-a-friend-killed-the-one-you-must-talk-to.md) and strangers:** two parties at the door in the same moment each keep their own; a friend who kills
   the one at the door takes nothing from whoever is upstairs; a stranger who kills the one everybody shares takes nothing from either.
