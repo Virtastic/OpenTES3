@@ -13,22 +13,32 @@
 // for B: out of the cell and back, a second login beside him, a login in the Greathall and out into the village.
 // SEAMS: BM_Draugr 10 and 85, BM_SkaalAttack 10 and 25 by quest:, the trips by PositionCell, the blows by hitn:.
 import { mirror, relogFresh, toughen } from './_journey.mjs';
-import { BOOT } from './_phase.mjs';
+import { BOOT, acctName, factsOf, ownerToken } from './_phase.mjs';
 import { solSkip, tablesEnv } from './_solsplay.mjs';
 import { STORY_RULES, engineHas, playStory, spot } from './_story.mjs';
 import { ANCHORS as BM1, STEPS as BM1_STEPS } from './s2062-story-bloodmoon-one-two-friends.mjs';
 
 export const managedPeer = true;
 export const serverRules = STORY_RULES;
-export const serverEnv = tablesEnv;
+export const serverEnv = () => ({ ...tablesEnv(), LOG_LEVEL: 'debug' }); // phase.capture and world.script_effect of kind "move" are logged at debug only
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 
-const TAG = 'kw', KORST = 'korst wind-eye', HALL = 'Skaal Village, The Greathall', HUT = "Skaal Village, Shaman's Hut", LAKE = '-20,23', VILLAGE = '-20,25', FAR = '-22,17';
+const TAG = 'kw', KORST = 'korst wind-eye', KORST_REF = 'c:11561:3', HALL = 'Skaal Village, The Greathall', HUT = "Skaal Village, Shaman's Hut", LAKE = '-20,23', VILLAGE = '-20,25', FAR = '-22,17';
 const LAKE_AT = [-158513, 195175, 90], FAR_AT = [-174937, 144676, 1050], HALL_AT = [0, 150, -240], OUTSIDE_AT = [-159017, 212262, 2949];
 export const ANCHORS = Object.fromEntries([HALL.toLowerCase(), LAKE, VILLAGE, FAR].map((k) => [k, BM1[k]]));
 const beat = (q, stage) => BM1_STEPS.find((s) => s.q === q && s.stage === stage);
 
+/** What the server keeps of Korst for each friend, in whatever cell: the facts of the character's own. */
+async function sayFacts(S, when) {
+  try {
+    S.token ??= await ownerToken(S.ctx);
+    for (const k of ['a', 'b']) {
+      const f = await factsOf(S.ctx, S.token, acctName(S.ctx, `${TAG}-${k}`)), own = (f?.cells ?? []).flatMap((c) => (c.facts ?? []).filter((x) => x.refKey === KORST_REF).map((x) => `${c.cellKey}: ${JSON.stringify(x.fact)}`));
+      S.log(`   FACTS ${when}: ${k} ${f?.error ? `not read (${f.error})` : own.length ? own.join(' | ') : `none of ${KORST_REF} (${f?.cells?.length ?? '?'} cells with facts)`}`);
+    }
+  } catch (e) { S.log(`   FACTS ${when}: not read (${String(e?.message ?? e).split('\n')[0]})`); }
+}
 /** Each of `cs` sees Korst at `at` (300 units); the verdict says where each engine has him. True when all do. */
 async function stands(S, cs, at, where, ms = 60_000) {
   const said = [];
@@ -41,6 +51,7 @@ async function stands(S, cs, at, where, ms = 60_000) {
     said.push(`${c.name} ${p ? `has him at ${[p.x, p.y, p.z].map(Math.round).join(', ')}, ${off} units from it, after ${((Date.now() - t0) / 1000).toFixed(1)} s` : `does not see him in ${ms / 1000} s: ${has}`}`);
   }
   S.log(`VERDICT Korst ${where} ${good ? 'PASS' : 'FAIL'}: ${said.join('; ')}`);
+  await sayFacts(S, where);
   return good ? null : `Korst does not stand ${where}: ${said.join('; ')}`;
 }
 const must = async (S, cs, at, where) => { const bad = await stands(S, cs, at, where); if (bad) throw new Error(bad); };
@@ -52,6 +63,7 @@ async function login(S) {
 }
 /** The control, and what brings him back when it is red. Each way is judged, whatever the one before it said. */
 async function afterLogin(S) {
+  await sayFacts(S, 'before B logs out');
   await login(S);
   await S.bothTo(VILLAGE, OUTSIDE_AT, S.b, 'beside Korst again');
   const bad = await stands(S, S.both, OUTSIDE_AT, 'outside after the login');
