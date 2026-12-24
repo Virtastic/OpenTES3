@@ -821,6 +821,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
     const at = statements(db.scripts.get(script), db.globals).filter((x) => x.op === 'journal' && x.args[0] === quest && Number(x.args[1]) === stage);
     return at.length > 0 && at.every((x) => x.unsure?.some((t) => /^ondeath\s*=+\s*1$/.test(t)));
   };
+  /** True when somebody else's script keeps this one away while a value of its own is 0, and the plan has not set it (IgnatiusScript:
+   *  two of the eight centurions of MS_BattleBots2 are away until `BotFix` 1, which a later visit during MS_BattleBots1 sets). */
+  const heldBack = (id, state) => [...scriptOf].some(([who, sid]) => who !== id && victimAt.has(who) && statements(db.scripts.get(sid), db.globals).some((x) => x.op === 'disable' && x.ref === id
+    && (x.unsure ?? []).some((t) => { const m = /^\(?\s*"?([^".]+)"?\.(\w+)\s*=+\s*0\s*\)?$/.exec(t); return m && !state.locals.get(`${m[1]}:${m[2]}`) && statements(db.scripts.get(sid), db.globals).some((y) => y.op === 'enable' && y.ref === id && y.unsure?.includes(`not ${t}`)); })));
   /** The fight a count stands for, instead of the count itself: the deaths a script adds up (trollsdead 8 of
    *  karstaagTrollScript, ColonyNord 10, PlagueStage 7) or lists (IgnatiusScript2: eight centurions). The last one
    *  carries `counts`, what must read so afterwards. [x] when it is no such value, or not all of them are placed. */
@@ -855,7 +859,7 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       if (left || !victims.length) return [x];
     }
     if (victims.some(([o]) => state.dead.has(o))) return [x];
-    const out = victims.map(([o, n]) => ({ k: 'dead', npc: o, ...(n > 1 ? { n } : {}), ...victimAt.get(o), ...(n > 1 && body(o).length > 1 ? { spots: body(o) } : {}) }));
+    const out = victims.map(([o, n]) => ({ k: 'dead', npc: o, ...(n > 1 ? { n } : {}), ...victimAt.get(o), ...(heldBack(o, state) ? { hidden: true } : {}), ...(n > 1 && body(o).length > 1 ? { spots: body(o) } : {}) }));
     out.at(-1).counts = { ...(x.npc ? { npc: x.npc } : {}), name: x.name, value: x.value };
     return [...before, ...out];
   }
@@ -1781,8 +1785,10 @@ export function buildPlans(files, { quests: questRe = null, pc = DEFAULT_PC, end
       // A speaker this path killed (an earlier step's dead seam or kill, OT3-884: FG_AlofsFarm 15's
       // "Alof is dead" seam, then Alof's own stage-30 line) answers nothing: the per-character view
       // holds the body disabled (actorProbeOff), as the dead are.
-      if (sim.dead.has(npc.id)) { deadSpeaker ??= npc.id; continue; }
-      if (sim.off.has(npc.id)) { goneSpeaker ??= npc.id; continue; }
+      // So does somebody a script laid dead with an earlier stage (BM_SkaalAttack 20: the guard "skaal_guard2", SetHealth 0). A line
+      // that names nobody is then somebody else's to say (25: any other of the Skaal).
+      if (sim.dead.has(npc.id) || sim.laid.has(npc.id)) { deadSpeaker ??= npc.id; more = true; continue; }
+      if (sim.off.has(npc.id)) { goneSpeaker ??= npc.id; more = true; continue; }
       if (state.beast.has(npc.id)) { hostile ??= `${npc.id} fights as a werewolf from here on`; continue; }
       const calm = calmedBy(npc, sim);
       if (calm?.no) { hostile ??= calm.no; continue; }

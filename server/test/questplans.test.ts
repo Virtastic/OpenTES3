@@ -1475,3 +1475,20 @@ test('of two who could say a line, nobody picks the one in a cell without a door
   assert.equal(run(recs()).byId.q_rum.steps[0].npc, 'b local');
   assert.equal(run(recs(90)).byId.q_rum.steps[0].npc, 'c local');
 });
+
+test('nobody is picked who lies dead by then through the script that wrote an earlier stage, or is switched off by it, while somebody else can say the line (bm_skaalattack 25 and 40)', () => {
+  const recs = (gone: string, second = true) => [...quest('q_raid', [20, 25], 25), scpt('wolf_fell', `begin wolf_fell\nif ( OnDeath == 1 )\nJournal q_raid 20\n${gone}\nendif\nend`), creature('wolf', 'wolf_fell'),
+    dial('raid', 0), info({ id: 'r', conds: [['04JX0q_raid', 20]], result: 'Journal q_raid 25' }), npc('a guard'), ...(second ? [npc('b villager')] : []), ...hall('wolf', 'a guard', ...(second ? ['b villager'] : []))];
+  const last = (r: unknown[]) => { const x = run(r as never).byId.q_raid.steps.find((y: { stage: number }) => y.stage === 25); return x?.npc ?? `${x?.act}: ${x?.why}`; };
+  assert.equal(last(recs('')), 'a guard');
+  assert.equal(last(recs('"a guard"->SetHealth 0')), 'b villager');
+  assert.equal(last(recs('"a guard"->Disable')), 'b villager');
+  assert.match(last(recs('"a guard"->SetHealth 0', false)), /^hook: the speaker a guard is dead on this path/, 'nobody else: the step says why');
+});
+
+test('of a fight a script counts, whoever another\'s script keeps away until a value of an earlier quest is said to be away, the others are not (ms_battlebots2 20: two of the eight centurions wait for BotFix)', () => {
+  const p = run([...quest('q_bots', [20], 20), scpt('tally', 'begin tally\nshort off\nif ( GetDeadCount bot1 == 1 )\nif ( GetDeadCount bot2 == 1 )\nset off to 1\nendif\nendif\nend'),
+    scpt('keeper', 'begin keeper\nshort fixed\nshort once\nif ( old_ignatius.fixed == 0 )\nif ( once = 0 )\nbot2->disable\nset once to 1\nendif\nelse\nbot2->enable\nendif\nend'),
+    dial('bots', 0), info({ id: 'b', actor: 'ignatius', conds: [['03sX0off', 1]], result: 'Journal q_bots 20' }), creature('bot1'), creature('bot2'), npc('ignatius', { script: 'tally' }), npc('old_ignatius', { script: 'keeper' }), ...hall('ignatius', 'old_ignatius', 'bot1', 'bot2')]).byId;
+  assert.deepEqual(p.q_bots.steps[0].seams.map((x: { npc: string; hidden?: boolean }) => [x.npc, x.hidden ?? false]), [['bot1', false], ['bot2', true]]);
+});

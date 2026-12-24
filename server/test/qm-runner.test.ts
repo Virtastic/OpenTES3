@@ -21,6 +21,11 @@ const skip = existsSync(join(DIR, 's710-quest-matrix.mjs')) ? false : 'wasm-buil
 
 type Seam = { k: string; [x: string]: unknown };
 interface Lib {
+  noteInWhy: (message: unknown, note: string, max?: number) => string;
+  killSeamWhen: (s: object, seams: object[]) => string;
+  severalKinds: (step: object) => boolean;
+  stagesReached: (plan: object, step: object) => number[];
+  stageCame: (journal: unknown, plan: object, step: object) => string;
   freshPerPlan: (env: Record<string, string | undefined>) => boolean;
   seamOrder: (seams: Seam[] | undefined) => Seam[];
   alreadyPast: (journal: unknown, stage: number | undefined) => boolean;
@@ -171,7 +176,7 @@ function page(o: { cell: string; off?: string[]; deaf?: string[]; door?: string;
     } };
   return { c, sent, logs, ctx: { log: () => {}, sleep: () => new Promise((r) => setTimeout(r, 1)), serverLogTail: () => server.join('\n'), serverLogSince: () => ({ text: server.join('\n'), mark: 0 }) }, w };
 }
-const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50, holds: 60 }); return m; };
+const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50, holds: 60, forced: 200 }); return m; };
 
 test('OT3-2599: a script line whose door is switched off for this character goes to the next ref at once (co_9 20 stood 90 s at the Raven Rock mine)', { skip }, async () => {
   const { goTo } = await s710();
@@ -1122,7 +1127,7 @@ test('OT3-933: a victim another character killed in the shared world is waited f
   // The dead seam's standing wait falls back to the reset (it was a bare 60 s timeout), and so does
   // bringNpc's "lies dead" (fg_vas B's Daris Adram), once.
   const seam = src.slice(src.indexOf("case 'dead': {"), src.indexOf("default: break; // unsupported"));
-  srcMatch(seam, /seen standing in \$\{spot\.cell \?\? 'this cell'\}`\)\.catch\(async \(e\) => \{\n\s+const r = await awaitSharedReset\(ctx, c, cells, s\.npc, k \+ 1, spot\);/);
+  srcMatch(seam, /seen standing in \$\{spot\.cell \?\? 'this cell'\}`\)\.catch\(async \(e\) => \{\n(\s+if \(\(k = await deadCount\(c, s\.npc\)\) >= n\) return;[^\n]*\n)?\s+const r = await awaitSharedReset\(ctx, c, cells, s\.npc, k \+ 1, spot\);/);
   srcMatch(seam, /if \(!r\.stood\) throw new Blocked/);
   const bring = src.slice(src.indexOf('async function bringNpc('), src.indexOf('class Blocked'));
   srcMatch(bring, /tried\.includes\('reset'\) \? null : await awaitSharedReset\(ctx, c, cells, step\.npc, 1, \{ cell: step\.cell, pos: step\.pos \}\)/);
@@ -1563,4 +1568,137 @@ test('OT3-2599: a character with a past is liked less than a new one: what the l
   const { moodMissing } = await load();
   assert.equal(typeof moodMissing, 'function', '_qmrun.mjs exports moodMissing');
   assert.deepEqual([moodMissing!({ mood: 70 }, 45), moodMissing!({ mood: 70 }, 70), moodMissing!({ mood: 70 }, 100), moodMissing!({ mood: 70 }, undefined), moodMissing!({}, 0), moodMissing!(null, 0)], [25, 0, 0, 0, 0, 0]);
+});
+
+const BEASTS = { id: 'q', finished: [100, 105], skipped: [{ stage: 60, why: 'no setter' }, { stage: 70, why: 'another branch (INFO 1)' }], steps: [{ act: 'script', stage: 40 }, { act: 'talk', stage: 50 }, { act: 'talk', stage: 100 }] };
+
+test('OT3-2599: a stage a script writes is reached when the journal is past it on the plan\'s own way, not when it is on another (bm_beasts 40)', { skip }, async () => {
+  const { stageCame, stagesReached } = await load();
+  const at = (j: unknown): string => stageCame(j, BEASTS, BEASTS.steps[0]!);
+  assert.deepEqual(stagesReached(BEASTS, BEASTS.steps[0]!), [40, 50, 100]);
+  assert.deepEqual([undefined, null, 30, 40, 50, 60, 100].map(at), ['no', 'no', 'no', 'here', 'past', 'past', 'past']);
+  assert.deepEqual([70, 90, 105].map(at), ['other', 'other', 'other'], 'another branch, a number the plan does not know, another end');
+});
+
+test('OT3-2599: the note on the journal stays in the row, before the page\'s last lines', { skip }, async () => {
+  const { noteInWhy, splitWhy } = await load();
+  const w = splitWhy(noteInWhy(`${'x'.repeat(2000)}\n--- last logs ---\ntail`, '; the journal of q stands at 50'));
+  assert.ok(w.why.endsWith('; the journal of q stands at 50')); assert.equal(w.why.length, 900);
+  assert.equal(noteInWhy('short', '; n'), 'short; n');
+});
+
+const script = async (to: number | undefined, plan: Row = BEASTS) => {
+  let held = 0;
+  const p = page({ cell: 'here', on: (x, w) => { if (x === 'give:arrow') held = 1; if (x.startsWith('count:')) w.state['count'] = String(held); if (x === 'use:arrow' && to) w.set('q', to); } });
+  const { playStep } = await s710(), step = { act: 'script', stage: 40, script: 'arrow_script', item: 'arrow', use: true, seams: [] };
+  const said = await playStep(p.ctx, p.c, {}, plan, step, 0).then((r: { seams: string[] }) => r.seams.join(' | '), (e: Error) => `BLOCKED ${e.message}`) as string;
+  return { said, hooked: p.sent.some((x) => x.startsWith('quest:')) };
+};
+test('OT3-2599: a script that writes the next stage at once has done its step; one that goes another way, or writes nothing, still stops, and the row says where the journal stands', { skip }, async () => {
+  const past = await script(50);
+  assert.ok(!past.said.startsWith('BLOCKED') && !past.hooked, past.said);
+  for (const to of [70, 105]) {
+    const r = await script(to);
+    assert.match(r.said, new RegExp(`^BLOCKED .*(went another way|did not write 40).*${to}`));
+    assert.match(r.said, new RegExp(`the journal of q stands at ${to}`));
+    assert.equal(r.hooked, false, 'and nothing sets it back');
+  }
+  const none = await script(undefined);
+  assert.match(none.said, /^BLOCKED .*did not write 40.*the journal of q stands at nothing/);
+});
+
+test('OT3-2599: what brings the victims out is set before they are looked for, and a death somebody else dealt is no stop when the script has written its stage (tr_mhattack 30)', { skip }, async () => {
+  const { killSeamWhen, severalKinds } = await load();
+  const hulkin = { k: 'dead', npc: 'hulkin', n: 2, ...HERE }, verm = { k: 'dead', npc: 'verm', n: 2, ...HERE }, on = { k: 'global', name: 'fabattack', value: 1 };
+  assert.deepEqual([killSeamWhen(on, [verm, on]), killSeamWhen(on, [on]), killSeamWhen(verm, [verm, on])], ['before', 'here', 'trip']);
+  assert.deepEqual([severalKinds({ npc: 'hulkin', seams: [verm] }), severalKinds({ npc: 'hulkin', seams: [hulkin, on] })], [true, false]);
+  const run = async (writes: boolean) => {
+    const dead: Record<string, number> = { hulkin: 0, verm: 0 };
+    const p = page({ cell: 'here', probe: {}, on: (x, w) => {
+      const fall = (k: string): void => { dead[k]!++; w.state['killCountOf'] = `${k}=${dead[k]}`; if (dead[k]! >= 2) delete w.probe[k]; };
+      if (x === 'gvar:fabattack:1') { w.probe['hulkin'] = body(); w.probe['verm'] = body(); w.state['globalVars'] = '{"fabattack":1}'; fall('hulkin'); } // a guard is at it already
+      const m = /^hitn?:([^:]+)/.exec(x);
+      if (m && dead[m[1]!]! < 2) fall(m[1]!);
+      if (dead['verm']! >= 2 && dead['hulkin']! < 2) fall('hulkin'); // the guards' last one
+      if (writes && dead['verm']! >= 2 && dead['hulkin']! >= 2) w.set('q', 30);
+    } });
+    const step = { act: 'kill', stage: 30, npc: 'hulkin', ...HERE, script: 'check', seams: [verm, on] };
+    const said = await play(p, step).then((r) => r.join(' | '), (e: Error) => `BLOCKED ${e.message}`);
+    const set = p.sent.indexOf('gvar:fabattack:1'), hit = p.sent.findIndex((x) => /^hitn?:/.test(x));
+    return { said, first: set >= 0 && (hit < 0 || set < hit), hooked: p.sent.some((x) => x.startsWith('quest:')) };
+  };
+  const good = await run(true);
+  assert.ok(!good.said.startsWith('BLOCKED'), good.said);
+  assert.deepEqual([good.first, good.hooked], [true, false]);
+  const bad = await run(false);
+  assert.match(bad.said, /^BLOCKED .*the journal of q stands at nothing/);
+});
+
+const beaten = async (to: number | undefined, after = 20) => {
+  let blows = 0, shut = false;
+  const p = page({ cell: 'here', probe: { hroldar: body() }, on: (x, w) => {
+    if (x === 'hitnfat:hroldar:40' && ++blows === 3) { w.state['uiMode'] = 'Dialogue'; if (to) setTimeout(() => { if (!shut) w.set('q', to); }, after); } // the greeting comes with the server's word
+    if ((x === 'bot:close' || x === 'bot:goodbye') && !w.journal['q']) shut = true;
+    if (x === 'bot:close' || x === 'bot:goodbye') w.state['uiMode'] = 'none';
+    if (x === 'bot:talk:hroldar') w.say(x, { info: 'something else' });
+    const m = /^lscript:hroldar:(.+)$/.exec(x);
+    if (m) w.state['localScript'] = JSON.stringify({ nonce: m[1], present: true, scripted: true, vars: { beaten: blows >= 3 ? 1 : 0 } });
+  } });
+  const step = { act: 'talk', stage: 50, npc: 'hroldar', ...HERE, topic: null, expectInfo: 'h', choices: [], forced: true, seams: [{ k: 'local', npc: 'hroldar', name: 'beaten', value: 1, beat: true }] };
+  const said = await play(p, step, [step, { act: 'kill', stage: 60, npc: 'hroldar' }]).then((r) => r.join(' | '), (e: Error) => `BLOCKED ${e.message}`);
+  return { said, clicked: p.sent.includes('bot:talk:hroldar'), hooked: p.sent.some((x) => x.startsWith('quest:')) };
+};
+test('OT3-2599: the talk a beaten man begins himself is heard out, not shut and asked for again (co_2 50)', { skip }, async () => {
+  const r = await beaten(50);
+  assert.match(r.said, /HEARD the talk hroldar began when beaten: the journal stands at 50/);
+  assert.deepEqual([r.clicked, r.hooked], [false, false]);
+});
+test('OT3-2599: a window that opens without the stage, or a later stage in its place, is no talk heard (co_2 50)', { skip }, async () => {
+  const none = await beaten(undefined);
+  assert.match(none.said, /^BLOCKED .*the journal of q stands at nothing/);
+  assert.deepEqual([none.clicked, none.hooked], [true, false]);
+  const later = await beaten(60);
+  assert.doesNotMatch(later.said, /HEARD the talk/);
+});
+
+// spur strikes the character down, before the page has said that he is calm beside lus. `calm`: how he is once they are back.
+const struckBesideSpur = (o: { calm: boolean; left?: boolean }) => {
+  let reads = 0, deaths = 0;
+  const p = page({ cell: 'here', on: (x, w) => {
+    const up = /^sethpbase:(\d+)$/.exec(x);
+    if (up) w.state['selfStats'] = `${up[1]}/${up[1]}`;
+    if (/^mwscript:.*Player->PositionCell .*"here"$/.test(x)) { w.probe['spur'] = body({ fight: o.calm ? 30 : 90 }); if (!o.left) w.probe['lus'] = body({ x: 100 }); }
+    if (/lus.*PositionCell/i.test(x)) { w.probe['lus'] = body({ x: 100 }); setTimeout(() => { w.state['cell'] = 'here'; }, 0); }
+    if (x === 'bot:talk:spur') w.say(x, { info: 'hi', topics: ['deal'] });
+    if (x === 'bot:topic:deal') { w.say(x, { info: 'd' }); w.set('q', 90); }
+  } });
+  p.w.probe['lus'] = body({ x: 100 });
+  p.w.probe['spur'] = Object.defineProperty(body(), 'fight', { enumerable: true, get: () => {
+    if (++reads === 12) setTimeout(() => { // well inside the wait for his calm
+      deaths++;
+      p.w.server.push('{"event":"player.death","id":2,"name":"A"}');
+      p.w.state['cell'] = 'fort';
+      delete p.w.probe['spur']; delete p.w.probe['lus'];
+    }, 0);
+    return 90;
+  } });
+  const step = { act: 'talk', stage: 90, npc: 'spur', ...HERE, topic: 'deal', expectInfo: 'd', choices: [], seams: [], beside: 'lus', within: 512 };
+  return { p, deaths: () => deaths, run: async () => { const { playStep } = await s710(); return ((await playStep(p.ctx, p.c, { fort: { name: 'fort', interior: true, via: 'door' }, here: { name: 'here', interior: true, via: 'door' } }, { id: 'q', steps: [step] }, step, 0)).seams as string[]).join(' | '); } };
+};
+
+test('OT3-2599: struck down before the speaker is calm, the character goes back and finds the companion where they left them (bm_smugglers 90)', { skip }, async () => {
+  const s = struckBesideSpur({ calm: true }), said = await s.run();
+  assert.equal(s.deaths(), 1);
+  assert.match(said, /TOUGHENED to max 2\d\d before going to spur.*SEEN beside spur: .*Fight 90.*DIED \(player\.death x1 .*BESIDE lus came along.*CALM spur: Fight 30, lus 100 u away/);
+  assert.doesNotMatch(said, /FETCH/);
+  assert.ok(!s.p.sent.some((x) => x.startsWith('quest:') || /lus.*PositionCell/i.test(x)), 'no stage set, nobody fetched');
+  // Nobody there on the way back: they are fetched as before, and the row says so.
+  const gone = struckBesideSpur({ calm: true, left: true });
+  assert.match(await gone.run().catch((e: Error) => e.message), /FETCH follower lus/);
+});
+
+test('OT3-2599: still hostile beside the companion after the way back is a stop, and no stage is set (bm_smugglers 90)', { skip }, async () => {
+  const s = struckBesideSpur({ calm: false });
+  await assert.rejects(s.run(), /STILL HOSTILE: spur has Fight 90 with lus 100 u away, within the 512 their script asks: a defect of the game; their locals .*SEEN beside spur: .*near, Fight 90/);
+  assert.ok(!s.p.sent.some((x) => x.startsWith('quest:')));
 });

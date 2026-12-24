@@ -218,6 +218,12 @@ export function splitWhy(message, max = 900) {
   return { why: head.slice(0, max), tail: rest.join('\n').slice(-1_500) };
 }
 
+/** A short note at the end of a stop's head, where splitWhy keeps it: before the client's last lines, inside the `max` characters. */
+export function noteInWhy(message, note, max = 900) {
+  const cut = '\n--- last logs ---\n', [head, ...rest] = String(message ?? '').split(cut);
+  return [head.slice(0, max - note.length) + note, ...rest].join(cut);
+}
+
 /** The spots a `dead` seam kills at, in order (OT3-884), as { cell, pos, count }: its `spots` (every
  *  placed body, when n > 1: FG_RatHunt's cave rats, one in Drarayne Thelas' house and two in her
  *  storage) grouped by cell, the seam's own cell first; `count` is how many bodies stand there.
@@ -469,6 +475,32 @@ export const viaFor = (here, cells, probe) => viasFor(here, cells, probe)[0] ?? 
 export function seamWhen(s) {
   if (s && (s.k === 'dead' || s.k === 'talk' || s.k === 'put' || s.k === 'led') && !!s.cell && Array.isArray(s.pos)) return 'trip';
   return ['journal', 'faction', 'vampire'].includes(s?.k) ? 'before' : s?.k === 'global' || (s?.k === 'hour' && s.shows) ? 'here' : 'speaker'; // an hour that brings the speaker out comes before we look for them
+}
+
+/** ... in a kill step. A global beside deaths to travel to is what brings the victims out (tr_mhattack 30: while
+ *  FabAttack is 0 the fabricants' own script says Disable, and the first run waited 60 s for nobody): it goes first. */
+export const killSeamWhen = (s, seams) => (s?.k === 'global' && (seams ?? []).some((x) => x?.k === 'dead' && seamWhen(x) === 'trip') ? 'before' : seamWhen(s));
+/** Whether a kill step asks for more than one kind of victim: killCountOf names only the last record that died,
+ *  and beside guards who fight too that is often the other kind. */
+export const severalKinds = (step) => new Set([step?.npc, ...(step?.seams ?? []).filter((s) => s.k === 'dead').map((s) => s.npc)].filter(Boolean).map((x) => String(x).toLowerCase())).size > 1;
+
+/** The stages that say a step's script has done its work: its own, and every higher one the plan itself plays. A script
+ *  can write the next stage a frame later (bm_beasts: 40 with the arrow, 50 at once after it), and the page never shows 40. */
+export function stagesReached(plan, step) {
+  const own = (step.oneOf ?? [step.stage]).map(Number), top = Math.max(...own);
+  return [...new Set([...own, ...(plan?.steps ?? []).flatMap((x) => x.oneOf ?? [x.stage]).map(Number).filter((n) => n > top)])];
+}
+/** Where the journal stands for such a step: 'no' (not there yet), 'here', 'past' (at a later stage) or 'other': at a higher
+ *  number that is another way or another end than this plan's (bm_beasts 105: the bear died). A higher number the plan left out
+ *  for any other reason (nobody sets it, somebody is dead by then) is later, not elsewhere. */
+export function stageCame(journal, plan, step) {
+  const j = Number(journal), own = (step.oneOf ?? [step.stage]).map(Number);
+  if (journal === undefined || journal === null || !Number.isFinite(j)) return 'no';
+  if (own.includes(j)) return 'here';
+  if (j <= Math.max(...own)) return 'no';
+  if (stagesReached(plan, step).includes(j)) return 'past';
+  const why = (plan?.skipped ?? []).find((x) => Number(x.stage) === j)?.why;
+  return (plan?.finished ?? []).map(Number).includes(j) || !why || /^(another (branch|way)|an ending of its own|not on the way|the same death)/.test(why) ? 'other' : 'past';
 }
 
 /** The INFO a conversation opened with: the first response of the report that is not a voice bark.

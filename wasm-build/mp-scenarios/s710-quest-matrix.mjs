@@ -84,6 +84,7 @@ import { notTalkable, notTalkableNote } from './_qmrun.mjs';
 import { CLEAR_MAX, clearedNote, clearsFor, hostilesAround, planActors } from './_qmrun.mjs'; // OT3-936
 import { presetFilter } from './_qmrun.mjs'; // OT3-645: the named slices
 import { besideSpot, dropLines } from './_qmrun.mjs'; // OT3-903
+import { killSeamWhen, noteInWhy, severalKinds, stageCame, stagesReached } from './_qmrun.mjs';
 
 export const managedPeer = true;
 // OT3-888: an `hour` seam rests this character's own clock (rest:). Under the shipped "shared" sky
@@ -125,7 +126,7 @@ const OUTDOOR = /^-?\d+,-?\d+$/;
 /** The waits no state answers. s2073 (the fast matrix, which plays these same steps) turns `states`
  *  on: `settle` then ends as soon as the cell's actors stand still in the probe, and a poll looks
  *  more often. This scenario keeps the times its recorded runs were measured with. */
-export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000, wait: 20_000, holds: 2_500 };
+export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000, wait: 20_000, holds: 2_500, forced: 6_000 };
 async function settle(ctx, c, ms) {
   if (!PACE.states) return ctx.sleep(ms);
   const t0 = Date.now();
@@ -377,7 +378,8 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
         for (; blows < 30 && await reads() !== s.value; blows++) { await c.cmd(`hitnfat:${who}:40`); await ctx.sleep(PACE.global); }
         const won = await reads() === s.value;
         extra += `; ${blows} blow(s) with the fist, and the script ${won ? 'set it' : 'did not: written by mvar:'}`;
-        if (won) { await clearWindows(ctx, c, `after ${who} gave up`); break; }
+        // Their script opens the talk itself with that blow; when it is this step's, playTalk hears it out (co_2 50: shut, it never came again).
+        if (won) { if (!(step.forced && lc(step.npc) === lc(who))) await clearWindows(ctx, c, `after ${who} gave up`); break; }
       }
       await c.cmd(`mvar:${who}:${s.name}:${s.value}`);
       break;
@@ -482,6 +484,7 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
             // waits for a standing one; mpTestHit itself picks the nearest living body each time.
             // OT3-933: a body another character killed lies dead until the 2 h shared reset.
             await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing in ${spot.cell ?? 'this cell'}`).catch(async (e) => {
+              if ((k = await deadCount(c, s.npc)) >= n) return; // somebody else killed the rest, and it counted for this character
               const r = await awaitSharedReset(ctx, c, cells, s.npc, k + 1, spot);
               if (!r) throw e;
               if (!r.stood) throw new Blocked(`seam ${label}: ${r.note}`);
@@ -561,9 +564,13 @@ const standing = (rec) => `(function(){var r=JSON.parse(window.omw.state.actorPr
 const lyingDead = (rec) => `(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];return !!r&&r.dead===true;})()`;
 /** This client's GetDeadCount for the record, as actors.lua mirrors it (killCountOf "<rec>=<n>"). */
 async function deadCount(c, rec) {
-  const m = /^(.*)=(\d+)$/.exec(String(await c.eval('window.omw.state.killCountOf||""')));
+  const m = /^(.*)=(\d+)$/.exec(String(await c.eval(`(window.__qmKills||{})[${JSON.stringify(lc(rec))}]||window.omw.state.killCountOf||""`)));
   return m && lc(m[1]) === lc(rec) ? Number(m[2]) : 0;
 }
+/** From here on the page keeps the last count of EVERY record, not only of the last that died (_qmrun.mjs severalKinds). */
+const COUNT_ALL = `(function(){if(window.__qmKills)return 1;var all=window.__qmKills={},s=window.omw.state,v=s.killCountOf;
+var put=function(x){v=x;var m=/^(.*)=(\\d+)$/.exec(String(x||""));if(m)all[m[1].toLowerCase()]=String(x);};put(v);
+Object.defineProperty(s,"killCountOf",{configurable:true,enumerable:true,get:function(){return v;},set:put});return 1;})()`;
 
 /** The worth of the clothes for a line that asks for costly ones (PcClothingModifier): the ring alone is 240. */
 const COSTLY = { id: 'exquisite_ring_01', slot: 12, worth: 240 };
@@ -585,6 +592,8 @@ async function haveOne(ctx, c, id) {
   for (const until = Date.now() + 20_000; Date.now() < until && (await countOf(c, id)) < 1;) await ctx.sleep(PACE.poll);
   return '; given';
 }
+/** True on the page once a script's stage is there, or a later one of the same plan (_qmrun.mjs stagesReached). */
+const reachedExpr = (plan, step) => stagesReached(plan, step).map((n) => stageExpr(questOf(plan), n)).join(' || ');
 /** Wait for what a step must leave behind. */
 function doneExpr(plan, step) {
   if (step.expectRank) return `(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f){if(k.toLowerCase()===${JSON.stringify(plan.faction)})return Number(String(f[k]).split("|")[0])>=${Number(step.expectRank)};}return false;})()`;
@@ -662,6 +671,8 @@ export async function playStep(ctx, c, cells, plan, step, side) {
     const kept = await stopKeepAlive();
     const note = diedNote(deathCount(ctx, c) - before, await cellNow(c).catch(() => '?'));
     if (note || kept) e.message = note + (kept ? `[${kept}] ` : '') + e.message;
+    const at = await stageOf(c, questOf(plan)).catch(() => undefined); // where it really stands, so that nobody has to guess
+    e.message = noteInWhy(e.message, `; the journal of ${questOf(plan)} stands at ${at ?? 'nothing'}`);
     throw e;
   } finally {
     c.qmDeaths = deathCount(ctx, c);
@@ -751,11 +762,11 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
   if (step.act === 'hook') {
     seams.push(`HOOK stage ${step.stage} (${step.why})`);
     await c.cmd(`quest:${questOf(plan)}:${step.stage}`);
-    await c.waitFor(stageExpr(questOf(plan), step.stage), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
+    await c.waitFor(reachedExpr(plan, step), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
     return { seams };
   }
   if (step.act === 'script') {
-    const ends = step.oneOf ?? [step.stage], done = () => c.eval(ends.map((n) => stageExpr(questOf(plan), n)).join(' || ')); // one death, two ends (co_9a)
+    const done = () => c.eval(reachedExpr(plan, step)); // one death, two ends (co_9a); or the script has already gone on (bm_beasts 40, 50)
     for (const s of step.seams ?? []) seams.push(await applySeam(ctx, c, cells, s, step)); // whom the thing works for (the scroll: a werewolf)
     // An item's own script writes it: the item is carried, and used or put on when the script asks for that.
     if (step.item) {
@@ -784,10 +795,14 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     }
     if (step.item) await clearWindows(ctx, c, `after ${step.item}`); // a book or a scroll opened itself
     if (step.use && !(await done())) throw new Blocked(`${step.script} did not write ${step.stage} though ${step.item} was used (journal ${await stageOf(c, questOf(plan))}): no hook stands in for that`);
-    if (!(await done())) {
+    // Before the hook, which would set back a character that has gone another way.
+    const now = await stageOf(c, questOf(plan)), came = stageCame(now, plan, step);
+    if (came === 'other') fail(`${step.script} went another way: the journal stands at ${now}, a stage this plan does not play, not at ${step.stage}`);
+    if (came === 'past') seams.push(`STAGE ${step.stage}: ${step.script} had already gone on to ${now}`);
+    else if (!(await done())) {
       seams.push(`SCRIPT ${step.script} did not set ${step.stage}: set by quest:`);
       await c.cmd(`quest:${questOf(plan)}:${step.stage}`);
-      await c.waitFor(stageExpr(questOf(plan), step.stage), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
+      await c.waitFor(reachedExpr(plan, step), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
       // What the script would have set with it (Stronghold 1 brings Bugdul gro-Kharbush).
       for (const x of step.also ?? []) { await c.cmd(`gvar:${x.name}:${x.value}`); seams.push(`${x.name} = ${x.value} by gvar:, as ${step.script} sets with it`); }
       if (step.also?.length) await ctx.sleep(PACE.global);
@@ -816,6 +831,8 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
         await killStep(ctx, c, cells, step, side, seams, died0, todo);
         break;
       } catch (e) {
+        // Others fight there too (the plaza guards): the script counted the last death while we looked for one more to kill.
+        if (await c.eval(reachedExpr(plan, step)).catch(() => false)) { seams.push(`STAGE ${step.stage} written by ${step.script} while the runner looked for one more ${step.npc} (${String(e.message).slice(0, 120)})`); break; }
         if (again >= 1 || !(e.died || diedSince(died0, deathCount(ctx, c)))) {
           if (e instanceof Blocked) throw e;
           fail(`${step.npc} did not die: ${e.message}`);
@@ -852,15 +869,33 @@ async function companion(ctx, c, cells, step) {
   await c.waitFor(standing(step.beside), 20_000, `${step.beside} here`).catch(() => { throw new Blocked(`${step.beside}, who follows the character, is not seen in ${step.cell} after the fetch`); });
   return [`FETCH follower ${step.beside} to ${step.cell} by mwscript: (${step.npc} is calm only with them within ${step.within})`];
 }
+/** What the page shows of the two from the moment we go there: how far apart, and his Fight. Each change once, with its second. Whether his
+ *  script was late because the companion's copy was, or did not speak beside them, is read from this. Ends with the returned function. */
+function besideTrace(ctx, c, step) {
+  const t0 = Date.now(), said = [];
+  let on = true, last = '';
+  const run = (async () => {
+    while (on) {
+      const [me, them] = [await probeRow(c, step.npc).catch(() => null), await probeRow(c, step.beside).catch(() => null)];
+      const u = me && them ? Math.hypot(me.x - them.x, me.y - them.y, me.z - them.z) : null;
+      const now = `${step.beside} ${u === null ? (them ? 'here' : 'not here') : u <= step.within ? 'near' : 'far'}, Fight ${me?.fight ?? '?'}`;
+      if (now !== last && said.length < 12) { last = now; said.push(`+${((Date.now() - t0) / 1000).toFixed(1)} s ${now}${u === null ? '' : ` (${Math.round(u)} u)`}`); }
+      if (on) await ctx.sleep(200);
+    }
+  })();
+  return async () => { on = false; await run; return `SEEN beside ${step.npc}: ${said.join('; ')}`; };
+}
 /** ... and the speaker calmed by it, or what is wrong: with the companion that near it is no fault of the plan. */
-async function calmed(ctx, c, step) {
+async function calmed(ctx, c, step, struckDown = () => false) {
   let me = null, them = null;
   const near = () => (me && them ? Math.round(Math.hypot(me.x - them.x, me.y - them.y, me.z - them.z)) : null);
-  for (const until = Date.now() + 20_000; Date.now() < until; await ctx.sleep(500)) {
+  for (const until = Date.now() + PACE.wait; Date.now() < until; await ctx.sleep(500)) {
+    if (struckDown()) throw new Blocked(`${step.npc} struck the character down before they were calm`);
     me = await probeRow(c, step.npc).catch(() => null); them = await probeRow(c, step.beside).catch(() => null);
     if (me && Number(me.fight) < 80) return `CALM ${step.npc}: Fight ${me.fight}, ${step.beside} ${near() ?? '?'} u away`;
   }
-  throw new Blocked(`STILL HOSTILE: ${step.npc} has Fight ${me?.fight ?? '?'} with ${step.beside} ${near() ?? '?'} u away${near() !== null && near() <= step.within ? `, within the ${step.within} their script asks: a defect of the game` : `, and their script asks for ${step.within}`}`);
+  const own = await followerLocals(c, step.npc).catch(() => null); // has his script said it (doOnce)?
+  throw new Blocked(`STILL HOSTILE: ${step.npc} has Fight ${me?.fight ?? '?'} with ${step.beside} ${near() ?? '?'} u away${near() !== null && near() <= step.within ? `, within the ${step.within} their script asks: a defect of the game` : `, and their script asks for ${step.within}`}; their locals ${JSON.stringify(own)}`);
 }
 /** Remember who of the plan's later steps follows us from here. */
 async function noteFollowers(c, plan, step) {
@@ -873,7 +908,8 @@ async function noteFollowers(c, plan, step) {
 /** A kill step's trip and blows (OT3-892: split out so a death travels again). Throws Blocked, or
  *  killThroughHolder's error ({ died: true } when the character died). */
 async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set()) {
-  const apply = async (...when) => { for (const s of [...todo]) if (when.includes(seamWhen(s))) { seams.push(await applySeam(ctx, c, cells, s, step)); todo.delete(s); } };
+  if (severalKinds(step)) await c.eval(COUNT_ALL).catch(() => {});
+  const apply = async (...when) => { for (const s of [...todo]) if (when.includes(killSeamWhen(s, step.seams))) { seams.push(await applySeam(ctx, c, cells, s, step)); todo.delete(s); } };
   const fail = (why) => { throw new Blocked(why); };
   // OT3-910: a follower still beside us (solo: the recruit's cell) is left only once it follows:
   // a hostile there pulls it into a fight, and the package our puppet holds when we leave is the
@@ -1005,16 +1041,27 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
   // OT3-884: a seam's victim can kill the character (Dagoth Hlevul, a1_sleepers_neldris): the
   // server respawns it elsewhere, and the trip on from a cell it no longer stands in goes nowhere.
   // A death since the seams is logged and the trip made again, from where the respawn put it.
+  // He strikes until his script sees the companion, and one blow is more than a level 1 character has (bm_smugglers 90, three times in four).
+  // The half minute it takes also gives the page time to place the companion; without it we jumped twice within a second, as no player does.
+  if (step.beside) {
+    const tough = toughenSteps(String(await c.eval('window.omw.state.selfStats||""')), { keepAlive: KEEPALIVE });
+    if (tough > 0) seams.push(`TOUGHENED to max ${await toughen(ctx, c, tough)} before going to ${step.npc}`);
+  }
   for (let tries = 0; ; tries++) {
     let brought = null, err = null;
+    const seen = step.beside ? besideTrace(ctx, c, step) : null;
     try {
       // They walk in together: whoever comes in alone is struck down in two seconds (Gualtierus Spurius and a level 1 character).
-      if (step.beside && await cellNow(c) !== step.cell) await runVia(ctx, c, cells, fetchLine(step.beside, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos)).catch(() => {});
+      // After a death the first look is without that fetch: a player walks back in, and whoever followed them is still there or is not.
+      if (step.beside && !tries && await cellNow(c) !== step.cell) await runVia(ctx, c, cells, fetchLine(step.beside, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos)).catch(() => {});
       await goTo(ctx, c, cells, step.cell, step.pos, side);
       if (step.beside) seams.push(...await companion(ctx, c, cells, step));
       for (; inCell.length; inCell = inCell.slice(1)) seams.push(await applySeam(ctx, c, cells, inCell[0], step, held));
       brought = await bringNpc(ctx, c, cells, step);
+      // Inside the tries: one blow of his can kill before he is calm, and the judging then went on from the respawn (bm_smugglers 90).
+      if (step.beside) brought = [...brought, await calmed(ctx, c, step, () => deaths() > died)];
     } catch (e) { err = e; }
+    if (seen) seams.push(await seen());
     const now = deaths();
     if (now > died && tries < 2) {
       seams.push(`DIED (player.death x${now - died} since the seams: respawned; travelled to ${step.cell} again)`);
@@ -1022,7 +1069,7 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
       await ctx.sleep(8_000); // the respawn teleport lands first
       continue;
     }
-    if (err) throw err;
+    if (err) { if (seen) err.message += ` [${seams.at(-1)}]`; throw err; }
     seams.push(...brought);
     arrived = now;
     break;
@@ -1030,8 +1077,13 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
   const there = arrived; // the deaths from here on are the talk's
   const enough = () => notTalkable(there, deathCount(ctx, c));
   const giveUp = async () => { if (enough()) throw new Blocked(notTalkableNote(step.npc, deathCount(ctx, c) - there, (await probeRow(c, step.npc).catch(() => null))?.fight)); };
-  if (step.beside) seams.push(await calmed(ctx, c, step));
   for (const s of after) if (seamWhen(s) === 'speaker') seams.push(await applySeam(ctx, c, cells, s, step, held));
+  // Only when this character's own journal stands at just this stage: a window alone, or a later stage (his death), is no talk heard.
+  if (step.forced && after.some((s) => s.beat)) {
+    const heardOut = async () => stageCame(await stageOf(c, questOf(plan)), plan, step) === 'here';
+    for (const until = Date.now() + PACE.forced; Date.now() < until && !(await heardOut());) await ctx.sleep(PACE.poll);
+    if (await heardOut()) { await goodbye(c).catch(() => closeAll(c)); seams.push(`HEARD the talk ${step.npc} began when beaten: the journal stands at ${step.stage}`); return { seams }; }
+  }
   // OT3-936: an escort is kept alive as the character is: the cell's hostiles die first.
   if (clearsFor(step, KEEPALIVE)) { const cleared = await clearAround(ctx, c, plan, step); if (cleared) seams.push(cleared); }
   // OT3-911: back to the speaker after a death or a move since the arrival (solo a1_sleepers_neldris
@@ -1195,7 +1247,7 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
       // Refused because the server did not have them out yet for this character (Dralora Favelnim, switched on a
       // second and a half before the click, co_7 30): a player clicks again.
       const lock = await lockNow(c);
-      if (!asked && lock?.granted === false && lock.reason === 'absent_in_phase') {
+      if (!asked && lock?.granted === false && ['absent_in_phase', 'busy_combat'].includes(lock.reason)) { // or the fight had ended a moment before (co_2 50)
         asked = true;
         await ctx.sleep(3_000);
         await clearWindows(ctx, c, `before the second click on ${step.npc}`);
