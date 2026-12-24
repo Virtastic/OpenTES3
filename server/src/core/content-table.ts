@@ -750,6 +750,11 @@ export class ContentTable {
   private phaseRefMovedIn = new Set<string>();
   /** Finding 1498: ref -> the cell (lower case) the content files place it in. */
   private phaseRefPlacedIn = new Map<string, string>();
+  /** Finding 2467: the cell a quest ref is placed in, asked with a cell its quests only bring it to. undefined = `cellKey` is no such
+   *  cell, or the tables do not list it at home. */
+  movedInFrom(cellKey: string, refKey: string): string | undefined {
+    return this.phaseRefMovedIn.has(`${cellKey.toLowerCase()}|${refKey}`) ? this.phaseRefCells.get(refKey) : undefined;
+  }
   /** Finding 630: does some script Resurrect this phase ref (phase-refs.json ops)? Retail: nine
    *  (two of Raven Rock's spriggans, the seed grove's five, the Rite's innocent, Karrod). */
   risesByScript(cellKey: string, refKey: string): boolean { return this.phaseRiseRefs.has(`${cellKey.toLowerCase()}|${refKey}`); }

@@ -36,7 +36,7 @@
 // under the HOME cell (server.ts relocatedDeath), which ends the arrival: the holder is asked for
 // the corpse first, so the body left on their screens can still be looted.
 import type { CellFacts, Fact } from './facts';
-import { itemsOf } from './layers';
+import { itemsOf, layer, put, without } from './layers';
 
 /** One ref moved into a cell from its home. `id`: an escort still walking it (escort.ts). */
 export interface ArrivalRow {
@@ -62,6 +62,39 @@ export function arrivalsOf(facts: Record<string, CellFacts> | undefined): Map<st
     }
   }
   for (const rows of out.values()) rows.sort((a, b) => (a.refKey < b.refKey ? -1 : a.refKey > b.refKey ? 1 : 0));
+  return out;
+}
+
+/** Finding 2467: MOVES FILED UNDER A CELL THE PERSON WAS ONLY BROUGHT TO (`homeOf` names the one they are placed in) go home; no walk's
+ *  (it has an id), and no pose inside that cell. Two builds left them: up to December 2026 EVERY move was filed where it was reported,
+ *  so the legs form a way (hut to lake under the hut, lake to village under the lake) and its last leg is where they are; after that
+ *  only a friend's second report was, and the home already says the end of the way. So: from what the home says, on along the legs.
+ *  Dead, gone or in a fight at home stays so. The order in memory decides nothing. In place; returns whom it touched. */
+export function refileMoves(facts: Record<string, CellFacts> | undefined, homeOf: (cellKey: string, refKey: string) => string | undefined): { refKey: string; home: string; from: string[]; cell?: string }[] {
+  type Move = Extract<Fact, { t: 'moved' }>;
+  const strays = new Map<string, { home: string; legs: Map<string, Move> }>();
+  for (const from of Object.keys(facts ?? {}).sort()) for (const [refKey, f] of Object.entries(facts![from]!)) {
+    const m = layer(f, 'moved'), home = m && m.id === undefined && m.cell !== from ? homeOf(from, refKey) : undefined;
+    if (!m || home === undefined || home === from) continue;
+    const s = strays.get(refKey) ?? { home, legs: new Map<string, Move>() };
+    s.legs.set(from, m);
+    strays.set(refKey, s);
+  }
+  const out: { refKey: string; home: string; from: string[]; cell?: string }[] = [];
+  for (const [refKey, { home, legs }] of strays) {
+    const at = facts![home]?.[refKey], own = layer(at, 'moved');
+    const settled = own?.id !== undefined || (['dead', 'disabled', 'forked'] as const).some((k) => layer(at, k) !== undefined);
+    // No move at home: the way begins with the leg no other leg leads to.
+    let last = own ?? [...legs].find(([from]) => ![...legs.values()].some((m) => m.cell === from))?.[1] ?? [...legs.values()][0]!;
+    for (const gone = new Set<string>(); legs.has(last.cell) && !gone.has(last.cell);) { gone.add(last.cell); last = legs.get(last.cell)!; }
+    if (!settled && last !== own) (facts![home] ??= {})[refKey] = put(at, { t: 'moved', cell: last.cell, pos: last.pos, rot: last.rot });
+    for (const from of legs.keys()) {
+      const cell = facts![from]!, rest = without(cell[refKey], 'moved');
+      if (rest) cell[refKey] = rest; else delete cell[refKey];
+      if (Object.keys(cell).length === 0) delete facts![from];
+    }
+    out.push({ refKey, home, from: [...legs.keys()], ...(settled ? {} : { cell: last.cell }) });
+  }
   return out;
 }
 

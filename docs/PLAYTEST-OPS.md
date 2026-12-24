@@ -11,6 +11,7 @@ The answer appears under "Output", on top. Every press is in **Audit**. Each lin
 | "My quest thing is gone" | `inventory <name>`, then `restoreitem <name> <thing> 1 live lost`. Theirs only |
 | "My quest does not go on" | `quest <name>` first and write the stage down. Then `quest set <name> <quest> <stage> live`. It changes their journal, nobody else's. No idea which stage: leave it and note it |
 | "Somebody is dead or gone who should be there" | `facts <name>`: gone for them alone, `facts <name> clear "<cell>" <ref> -- why`. Gone for everybody: `refstate "<cell>" <ref>` |
+| "Korst is not in the Skaal village" (after the siege) | **(now)** into the Shaman's Hut and out again, then he stands outside; the same after each login. After the release a login mends it (2467) |
 | "He insults, blocks, follows us" | **Reports**: **(new)** place and the chat before it, find, take, close. **(now)** `reports` shows them, `triage <number> close` closes. More chat: `chatlog <name> 60`. Then, one after the other: **mute**, **kick**, **ban** |
 | "He is back with another account" | `logins <name>`: accounts from the same address. Ban that one too. IP-ban also shuts out the whole household |
 | "The world is full" | They wait in line with a number, and come in by themselves. More room: `live maxPlayers <n>`, until the next restart |

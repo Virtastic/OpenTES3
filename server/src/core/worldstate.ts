@@ -1162,6 +1162,8 @@ export class WorldState {
   /** OT3-1063 (finding 048): the cell the content files load a placed ACTOR in (ContentTable.actorHome,
    *  actor-homes.json). contentRefCell cannot say: ref-positions.json holds interactables only. */
   contentActorCell?: (refKey: string) => string | undefined;
+  /** Finding 2467: the cell a ref is placed in, asked with one a quest brings it to (ContentTable.movedInFrom). */
+  movedInFrom?: (cellKey: string, refKey: string) => string | undefined;
   /**
    * OT3-566: DOES WHAT THE WORLD KNOWS CONTRADICT A HUMAN'S CLAIM ABOUT WHERE A REF IS? Quest
    * events (ScriptActivate, MemberVarUpdate, DialogueLock) reach-checked only the cell the client
@@ -2259,9 +2261,15 @@ export class WorldState {
   }
   /** The cell a quest effect on `refKey`, reported from `cellKey`, is filed under: its home when it
    *  stands here for the reporter, or (the peer's report of a copy it runs) for the causer. */
-  private effectHome(player: Player, causerCharId: string | undefined, cellKey: string, refKey: string): string {
-    if (player.system !== true) return this.refHome(player, cellKey, refKey) ?? this.lyingBody(player, cellKey, refKey)?.home ?? cellKey;
-    return (causerCharId === undefined ? undefined : this.viewerArrivals?.(causerCharId, cellKey)?.find((r) => r.refKey === refKey)?.from) ?? cellKey;
+  private effectHome(player: Player, causerCharId: string | undefined, cellKey: string, refKey: string, movedTo?: string): string {
+    if (player.system !== true) return this.refHome(player, cellKey, refKey) ?? this.lyingBody(player, cellKey, refKey)?.home ?? this.movedOnFrom(cellKey, refKey, movedTo) ?? cellKey;
+    return (causerCharId === undefined ? undefined : this.viewerArrivals?.(causerCharId, cellKey)?.find((r) => r.refKey === refKey)?.from ?? this.movedOnFrom(cellKey, refKey, movedTo)) ?? cellKey;
+  }
+  /** Finding 2467: the home of somebody sent on to `movedTo` from a cell a quest had only brought them to. Two friends' pages run the
+   *  same script; when the second one's report comes the first has moved them on already: they stand in `cellKey` for nobody any more,
+   *  yet it is not their home. undefined = no such cell by the tables, or no move out of it. */
+  private movedOnFrom(cellKey: string, refKey: string, movedTo: string | undefined): string | undefined {
+    return movedTo === undefined || movedTo === cellKey ? undefined : this.movedInFrom?.(cellKey, refKey);
   }
   /** Finding 760: the fact the world `p` sees holds on `refKey`, which stands in `cellKey` for them, and
    *  the cell it is filed under (a relocated NPC's home: what a quest gave it went with it). */
@@ -2884,7 +2892,7 @@ export class WorldState {
       // under the ref's home cell. fromId 0: no session is skipped, the reporter's own screen
       // never applied the withheld order and needs the relocation too.
       const v = this.phaseCapture.capture({
-        kind: 'move', origin: 'effect', cellKey: this.refHome(p, cellKey, ref.key) ?? cellKey, refKey: ref.key,
+        kind: 'move', origin: 'effect', cellKey: this.refHome(p, cellKey, ref.key) ?? this.movedOnFrom(cellKey, ref.key, dest.cellKey) ?? cellKey, refKey: ref.key,
         fromId: 0, system: false, causerCharId: p.charId, ...(script !== undefined ? { script } : {}),
         args: { x: dest.x, y: dest.y, z: dest.z, rotZ: 0, destCellKey: dest.cellKey },
       });
@@ -8223,7 +8231,7 @@ export class WorldState {
     const row = mayRise ? this.cells.getCached(cellKey) : undefined;
     const rises = mayRise && causerCharId !== undefined && row?.actorDeaths?.[ref.key] === undefined
       && this.viewerFacts?.(causerCharId, cellKey)?.[ref.key]?.t === 'dead';
-    const home = this.effectHome(player, causerCharId, cellKey, ref.key); // OT3-271, finding 760
+    const home = this.effectHome(player, causerCharId, cellKey, ref.key, kind === 'move' && typeof args.destCellKey === 'string' ? args.destCellKey : undefined); // OT3-271, finding 760
     const homeDoc = kind === 'move' || kind === 'kill' ? this.cells.getCached(home) : undefined;
     const riseInBase = rises && row?.enabled?.[ref.key] !== false && this.refInBase(cellKey, ref.key);
     // OT3-265: an effect on a phase-relevant ref becomes the causer's fact.

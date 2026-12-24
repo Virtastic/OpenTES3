@@ -184,7 +184,7 @@ import { memberReplay, withoutMenuWaits, mirrorDelta, mirrorFor, type ViewMirror
 import { objRefToJs, parseRefKey } from './proto/ref';
 import { PhaseBudget } from './phase/budget';
 import { PhaseForks, defaultForkSharers, type ForkPlayer } from './phase/fork';
-import { MovedIndex, crossCell, hereRow, placedHere, placeOf, stands, touchedDestinations } from './phase/relocate';
+import { MovedIndex, crossCell, hereRow, placedHere, placeOf, refileMoves, stands, touchedDestinations } from './phase/relocate';
 import { itemsOf, laid, layer, walked, withItems, without } from './phase/layers';
 import { MAX_WALK_VARIANTS, type VariantDeath } from './phase/variants';
 import { EscortForks, type EscortWait } from './phase/escort';
@@ -507,6 +507,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.contentRefPos = (cellKey, refKey) => contentTable.refPosition(cellKey, refKey); // OT3-278 (wire F3)
   world.contentRefCell = (refKey) => contentTable.refCell(refKey); // OT3-566
   world.contentActorCell = (refKey) => contentTable.actorHome(refKey); // OT3-1063 (finding 048)
+  world.movedInFrom = (cellKey, refKey) => contentTable.movedInFrom(cellKey, refKey); // finding 2467
   world.evidenceChest = (cellKey, refKey) => contentTable.isEvidenceChest(cellKey, refKey); // OT3-574
   world.wasStolen = (player, itemId) => { // OT3-574: the registry (OT3-505), or a mark just dropped
     const lc = itemId.toLowerCase();
@@ -2745,6 +2746,19 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     count: (result) => metrics.ownWater.inc({ result }),
   });
 
+  /** Finding 2467: what older builds filed under a cell somebody was only brought to goes under their home, before anything is shown. */
+  const homeMoves = (charId: string): void => {
+    const homeOf = (c: string, r: string) => contentTable.movedInFrom(c, r);
+    const facts = playerStore.getCached(charId)?.facts;
+    const did = refileMoves(structuredClone(facts), homeOf);
+    if (did.length === 0) return;
+    for (const d of did) for (const c of [d.home, ...d.from]) playerStore.touchFacts(charId, c);
+    playerStore.update(charId, (d) => { refileMoves(d.facts, homeOf); }, 'now');
+    movedIndex.invalidate(charId);
+    phases.forget(charId);
+    log('info', 'phase.moves_refiled', { charId, moves: did });
+  };
+
   const contentGate = new ContentGate(config.content.enforce);
   // Approved cosmetic mods (meshes/textures) may differ between players; record-bearing
 
@@ -2759,7 +2773,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     abilityRepair: (charId, doc) => { abilityRepairAtLogin(config.persist.abilityRepair, contentTable, charId, doc,
       (fn) => playerStore.update(charId, (d) => { fn(d); repairBases(d); }, 'now'), (ev, f) => log('info', ev, f)); },
     // OT3-1063 finding 942: only what the record itself proves.
-    stuckRepair: (charId, doc) => { stuckRepairAtLogin(config.persist.stuckRepair, {
+    stuckRepair: (charId, doc) => { homeMoves(charId); stuckRepairAtLogin(config.persist.stuckRepair, {
       stageAsked: (q, i) => contentTable.effectTables?.stageAsked?.get(`${q}:${i}`), stageTopics: (q, i) => contentTable.effectTables?.stageTopics?.get(`${q}:${i}`),
       phaseRefId: (c, r) => contentTable.phaseRefId(c, r), phaseRefsOf: (id) => contentTable.phaseRefsOf(id),
       killedOnce: contentTable.killedOnce, respawnQuestActors: contentTable.respawnQuestActors, scriptPlace: (s) => contentTable.clientLocalPlace(s), standing: (records) => cellStore.standingFor(charId, records),

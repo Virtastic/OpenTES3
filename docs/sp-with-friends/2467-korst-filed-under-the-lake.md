@@ -1,0 +1,24 @@
+# 2467: after a login a friend did not find Korst Wind-Eye in the Skaal village
+
+- **Where:** `server/src/core/worldstate.ts` (`effectHome`, `relocateForOrder`), `server/src/phase/relocate.ts` (`refileMoves`), `server/src/server.ts` (at the login).
+- **What the player notices:** two friends have fought off the siege of the village (`BM_SkaalAttack` 30). Korst stands outside and wants to be spoken to. One friend logs in again: for
+  them he is nowhere, while the other still has him.
+- **Who:** in the release build friends in one party, when both pages report the move of somebody who already stood away from home. **In the live version of 2026-12-09 everybody, alone
+  too:** there a move is always filed where it is reported (played on that version's server code with test clients). **Severity:** high, main quest of Bloodmoon.
+- **How to reproduce:** both at `BM_Draugr` 20, Korst goes from his hut to Lake Fjalding. At `BM_SkaalAttack` 30 `wereskaalScript` puts him into the village, and both pages report it from
+  the lake's cell. B logs in again in the village (`s2240`).
+- **Root cause:** a move is kept under the cell the person is placed in. The first report moved him for both friends. When the second came he stood at the lake for nobody any more, so no
+  home was found, and the move was filed as if the lake's cell were his home. Each friend then had two facts, and which one a page was told went by their order in memory. A page that has
+  him loaded does not need the home; one that has just logged in looks for him there, finds nobody and gives up without a word.
+- **Fix (OT3-3463):** a move out of a cell the tables say a quest only brings the person to is filed under the cell they are placed in. The second report then says what is known already:
+  no new fact, no new phase. Where the tables do not know the person or the cell, or the report names no other cell, all is as before.
+- **Who already has wrong facts** is healed at the next login, without a staff command (`phase.moves_refiled` in the log). The legs of the way are followed from what his home says to the
+  last one, and that goes under his home; the others are dropped. So a record of the live version (hut to lake, lake to village) ends in the village and not at the lake again, and one of
+  the release build (hut to village, lake to village) stays as it is. Dead, gone, in a fight or on a walk at home stays so; a death or a pose filed elsewhere is not touched.
+- **Way out without the fix:** go into his hut and come out again: he stands there within a second. It holds until the next login. Leaving the place and coming back, or a second login,
+  does not help. Played in `s2240` on e3469d9b, 24 December, once each; not played on the live version.
+- **Who else can be hit, by the tables:** people a quest moves on from a cell it had brought them to. Carnius Magius (`CO_9`); the people and guards of Raven Rock (`CO_1`, `CO_12`,
+  `CO_12a`, `CO_13`, `Colony_Update`); the couple and the suitors of `MS_MatchMaker`; Karrod (`TR_Champion`). Not played.
+- **Proof:** `server/test/movedontwice2467.test.ts`, red without the fix except for its case on the healing function alone. A replay with the tables of the retail files gives one fact per
+  friend, whichever page reports first. `s2240` on e3469d9b shows the cause in play: the reports came 4 ms apart, two facts each, B's login without him. Not yet played with the fix.
+- **Needs:** a server (peer image) rebuild; no new table.
