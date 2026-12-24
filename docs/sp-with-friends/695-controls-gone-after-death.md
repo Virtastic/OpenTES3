@@ -17,4 +17,4 @@ during the wait, where it is overridden on purpose, or never came, because the r
 character creation turns them off.
 
 **Proof.** The "finding 695" checks in `wasm-build/lua-tests/run.lua`: the respawn check failed before, passes after.
-Whole Lua run: 4752 passed. Not played in a harness. Needs an engine rebake.
+Whole Lua run: 4752 passed. In a browser: s2036, passed on `65b8c54f`, 24 December. Needs an engine rebake.

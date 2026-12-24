@@ -15,4 +15,4 @@
 - **Proof:** `server/test/questmprelog767.test.ts`, three cases that fail without the fix: the walk above on the real server, the world asked for
   while the player's record is not loaded, and the same for what a quest moved to another cell. The bigparty lane met the same fault from
   another side (a party leader back within two seconds, and the party's fight dropped). Found by a randomized test,
-  `server/test/questmpmix.test.ts`. Server rebuild only. Not run in a browser.
+  `server/test/questmpmix.test.ts`. Server rebuild only. In a browser: s2036, passed on `65b8c54f`, 24 December (a companion stays with its player).

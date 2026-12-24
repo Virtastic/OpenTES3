@@ -33,7 +33,7 @@ they are set on it, and those that still wait come with the next restore. Its ch
 night.
 
 **Proof.** Lua runner, "finding 986": three checks failed before (dreamcount 0, nothing told, 0 after a reload) and pass
-after. Not run in a browser.
+after. In a browser: s2036, passed on `65b8c54f`, 24 December.
 
 Needs an engine rebake (client Lua). Characters who are already stuck this way: finding
 [1551](1551-the-werewolf-who-lost-a-dream.md).

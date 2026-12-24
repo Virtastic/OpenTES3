@@ -17,5 +17,5 @@
   Otherwise the town's point is where they arrived, inside. A point already saved must stand by a door into
   that town, or it counts as none and the next choice is used. The shrine's outdoor side follows the same rule.
 - **Kept:** mod buildings the door table does not know, and a server without the table, work as before.
-- **Proof:** `respawntown.test.ts`: 2 of the 3 new tests failed before, all pass after. On the retail door table all
+- **Proof:** In a browser: s2036, passed on `65b8c54f`, 24 December (after a Recall into a town building). `respawntown.test.ts`: 2 of the 3 new tests failed before, all pass after. On the retail door table all
   247 doors into those towns are believed, and Balmora at 0,0 is refused. Server rebuild only. OT3-2072.

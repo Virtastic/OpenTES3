@@ -16,5 +16,5 @@
   meant that for everybody in there). `/stuck` takes them out, and so does a death: they come back in their own town.
 - **Kept:** single player, the ice outside the maze, and levitation in it.
 - **Proof:** the test failed before and passes after: the rule compiled and run against a model of both scripts, in either
-  order and after a relog, and the scripts read from the masters. Syntax gate ok. Not played in a browser. Engine rebake.
+  order and after a relog, and the scripts read from the masters. Syntax gate ok. In a browser: s2036, passed on `65b8c54f`, 24 December. Engine rebake.
   OT3-2173.

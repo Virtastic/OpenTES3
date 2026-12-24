@@ -25,4 +25,4 @@
   Seen in s2036 on 65b8c54f (24 December): 0 belts and 5 shirts in the record while the page stayed in the world, belt and 5 shirts
   at the next join, right 11 s later when a robe left the pack. The mend is in the client's Lua, for January.
 - **Proof:** Lua runner: 9 checks failed before, 5559 pass after. Engine rebake. In a browser: s2036 on 65b8c54f, the page right after the
-  reload, the server's record not (above), so its check 1159 is red. OT3-2292.
+  reload, the server's record not (above), so its check 1159 is red, twice (06:09 and 11:11 UTC). OT3-2292.
