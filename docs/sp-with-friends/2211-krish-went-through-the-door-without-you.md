@@ -27,6 +27,8 @@
   then, so nobody was beside this one, and the server keeps such a walk for two minutes (`ESCORT_GRACE_MS`, for a lost connection or a death on the way). The page was loaded again after 80 s, and only that brought him.
 - **Fourth fix:** that wait does not hold for who stands before the door that opens only beside him: he is back within about five seconds of their coming into the caverns. It stays as it is for everybody else who follows, for a walk
   that goes on, for a reconnect up in the hall, and for a friend who is still outside.
+- **Two things it changes besides (by reading):** a friend without the quest who only stands beside him in the hall loses him after about four seconds, not two minutes, once the one whose quest it is stands at the door again. And when that one
+  goes down from the hall and he is more than about four seconds behind, he starts again at his own place by the water.
 - **Proof:** `server/test/krishpage2211.test.ts` follows where the page has him by what it is sent: the friend at the door, the leader at the door, back at once, back late, alone, a new login (red before, but for the login, which
   was right already); `wasm-build/lua-tests/run.lua` "Finding 2211" does the page's half in the real scripts. The fourth fix is tested on the real clock: at once, after 15 s, after a death, alone and with the friend up there (all red before). It is not seen in a browser yet.
 - **Played on 36aaf16f6, without the two mends (s2235 again, 24 December, 22:23 to 22:29 UTC):** the friend who waited 20 s at the door, who left the castle and came back 15 s later, and who came back at once: no Krish and a
