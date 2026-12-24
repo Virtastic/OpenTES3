@@ -21,7 +21,9 @@
 //      Play, Delete and "Delete my account". In the engine page's own tab, against the real gateway.
 //   7. A NEWCOMER ON THE WAY BACK (finding 2070), in the same tab: the account, its two characters deleted, comes to the character screen as Exit
 //      leads there. The screen stands and waits with "Create character". Old build: it made one and threw them into the game again.
-// SEAMS of 6 and 7: the provider's sign-in (the gateway's harness key is put where /join puts one), and a relay from the page server's
+// Before 6 the gateway is made one an operator has finished: [setup] completed in its config, and a first owner. Without both, /play leads to
+// /admin (net/admin/routes.ts), and 1832 was red on 65b8c54f for that alone.
+// SEAMS of 6 and 7: the first owner, made through the dashboard's own first-run request; the provider's sign-in (the gateway's harness key is put where /join puts one), and a relay from the page server's
 // upstream port to this gateway, so that page and gateway are one origin as they are live.
 // THE HOOKS, plainly: gvar:, quest: and give: are the harness hooks (the values, not the
 // separation, are what they set); charcreate:/charswitch: are the Characters tab's own commands
@@ -30,8 +32,10 @@
 //   - after a switch (page reload) the client re-syncs the journal and globals mirrors, so the
 //     scenario waits for journalSynced and a non-empty globals mirror before reading.
 //   - a retail marker global (FreedSlavesCounter) exists for the retail boot.
-// GATEWAY + the retail boot, no peer. 1 to 5 ran on 60271e3a and before; 6 and 7 are unrun at commit time.
+// GATEWAY + the retail boot, no peer. 1 to 5 ran on 60271e3a and before. On 65b8c54f (24 December) 1837 and 2070 passed;
+// 1832 was not judged, and is unrun with the finished gateway.
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { connect, createServer } from 'node:net';
 import { gatewayRules, grantLockerSession, harnessSession, startGatewayAndClient } from './_gateway.mjs';
 import { RETAIL } from './_phase.mjs';
@@ -40,7 +44,7 @@ import { verdicts } from './_verdicts.mjs';
 
 const GW_PORT = 19240;
 export const bootTimeoutMs = 420_000;
-export const serverRules = gatewayRules(GW_PORT);
+export const serverRules = `${gatewayRules(GW_PORT)}\n[setup]\ncompleted = true\ndeploymentMode = "multiplayer"`;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 const MARK = 'FreedSlavesCounter', QUEST = 'fg_rathunt';
 export const CLAIMS = {
@@ -49,6 +53,18 @@ export const CLAIMS = {
   2070: 'a newcomer who comes back without a character is asked, not thrown into the game',
 };
 const SAID = 's448 a word before I go';
+
+/** The first owner on the gateway at `home`, whose setup is finished by serverRules: from here on /play is the sign-in page there, as it is live.
+ *  The password is random and is never said; of a refusal only the status and the reason are. */
+export async function finishGateway(home, runId) {
+  const r = await fetch(`${home}/admin/api/setup/owner`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: `owner-${runId}@example.com`, password: randomBytes(24).toString('base64url') }), signal: AbortSignal.timeout(30_000) });
+  const said = await r.json().catch(() => ({}));
+  assert.equal(r.status, 200, `the gateway made no owner (${r.status}: ${said.error ?? 'no reason'})`);
+  const door = await fetch(`${home}/play`, { redirect: 'manual', signal: AbortSignal.timeout(10_000) }), page = await door.text();
+  assert.equal(door.status, 200, `/play on the gateway is no sign-in page (${door.status} ${door.headers.get('location') ?? ''})`);
+  assert.ok(page.includes('id="options"'), '/play on the gateway is some other page');
+}
 
 /** Findings 1832 and 1837, in the tab `a` that has just played `account`. */
 async function signedOut(ctx, a, account) {
@@ -75,6 +91,10 @@ async function signedOut(ctx, a, account) {
         await a.click('#ob-continue');
         await a.waitFor(ready, STEP, what);
       };
+      await v.need('a gateway whose setup is finished', async () => {
+        await finishGateway(home, ctx.runId);
+        ctx.log("SEAM: a first owner is made on the gateway; its /play is the sign-in page");
+      });
       await v.need('the character screen, signed in', async () => {
         await a.cmd(`chat:${SAID}`);
         await a.waitFor(`(sessionStorage.getItem('opentes3:chatlog') || '').includes(${JSON.stringify(SAID)})`, 20_000, 'the tab keeps the chat for a reload').catch(async (e) => {
@@ -93,7 +113,7 @@ async function signedOut(ctx, a, account) {
       });
       await a.click('#cs-back');
       await v.beat([1832], 'the tab after "Back to sign-in"', async () => {
-        await a.waitFor("location.pathname === '/play' && document.readyState === 'complete'", 30_000, 'the sign-in page');
+        await a.waitFor("location.pathname === '/play' && document.readyState === 'complete' && !!document.getElementById('options')", 30_000, 'the sign-in page');
         const kept = JSON.parse(await a.eval('JSON.stringify(Object.entries(sessionStorage))'));
         ctx.log(`signed out, the tab holds: ${kept.map(([k]) => k).join(', ') || 'nothing'}`);
         for (const [k, x] of kept) {
