@@ -77,6 +77,35 @@ for (const how of ['leaves by a door or Recall', 'closes the page', 'the server 
   });
 }
 
+// The blow lands, the killer is through the door, and only then the server hears of the death: where they stand by then is no place of it.
+for (const [where, cell, x, y] of [['in a house', 'some house', 0, 0], ['in a far cell', FAR, 53248, 53248]] as const) {
+  test(`finding 1430: the killer is already ${where} when the death is counted: it dies for them on their return, once`, async (t) => {
+    quick(t);
+    const w = await groupWorld(t, {}, REFS, TABLES), a = await w.join('Avis');
+    await stage(w, a, 10);
+    w.blow(a);
+    const live = () => w.server.world.variants.inCell(CELL).find((v) => v.refKey === X && v.state === 'live');
+    await until(() => live() !== undefined, 'the fight');
+    await settle(200);
+    const { phase } = live()!;
+    a.c.sendCellChange(cell, x, y, 0);
+    await until(() => a.me.cellKey === cell, 'gone');
+    w.copyDies(phase, 50, a);
+    await until(() => fact(w, a) === 'dead' && row(w, a) !== undefined, 'counted');
+    clear(a);
+    await settle(1800);
+    assert.deepEqual([deaths(a), row(w, a)!.done], [0, undefined], 'nothing is played while they are away, and it stays owed');
+    a.c.sendCellChange(CELL, 4096, 4096, 0);
+    await replayed(a, 'it dies again');
+    await stage(w, a, 90);
+    assert.equal(row(w, a)?.done, true);
+    await w.walk(a, FAR); clear(a); await w.walk(a, CELL);
+    await settle(1200);
+    assert.equal(deaths(a), 0, 'not a second time');
+    assert.equal(doc(w, a).kills?.['townsman'], 1, 'one kill');
+  });
+}
+
 test('finding 1430: a death watched to its end, or whose stage has arrived, is not played again', async (t) => {
   quick(t, 600);
   const w = await groupWorld(t, {}, REFS, TABLES);

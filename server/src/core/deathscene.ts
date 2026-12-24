@@ -89,7 +89,7 @@ export class DeathScenes<P extends Who> {
     const stages = p.charId ? this.d.stagesOf(recordId.toLowerCase()) : undefined;
     const fx = !stages && !!p.charId && !DeathScenes.isSpawn(ref) && this.d.doesMore?.(recordId.toLowerCase()) === true;
     if (!stages && !fx) return;
-    const s = this.scene(p.charId, cell, ref, recordId.toLowerCase(), stages ?? { quests: new Map(), recs: [] }, seenIn === cell ? this.d.at(p) : undefined);
+    const s = this.scene(p.charId, cell, ref, recordId.toLowerCase(), stages ?? { quests: new Map(), recs: [] }, seenIn === cell && this.d.sees(p, cell) ? this.d.at(p) : undefined);
     this.file(p.charId, fx ? { ...s, fx } : s);
     if (fx) this.toRead(p.charId, cell, ref, s.rec);
     this.watch(p, cell, ref, seenIn);
