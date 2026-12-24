@@ -8373,7 +8373,9 @@ export class WorldState {
     return this.scriptOrders.handle(p, o, settledReturn);
   }
   private async giveHeld(p: Player): Promise<void> {
-    for (const o of this.scriptOrders.takeArrived(p)) await this.giveOrder(p, o);
+    for (const o of this.scriptOrders.takeArrived(p)) { // one that fails takes no other along
+      await this.giveOrder(p, o).catch((err) => log('error', 'world.script_order_cell_failed', { from: p.name, key: o.ref.key, error: String(err) }));
+    }
   }
   /** Finding 2462 (server.ts): `p` is in a new cell: what its scripts ordered a frame too early (scriptorders.ts). */
   ordersArrived(p: Player): void { this.enqueue(() => this.giveHeld(p)); }

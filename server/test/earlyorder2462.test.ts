@@ -74,6 +74,27 @@ test('2462: from afar, and no cell follows: dropped as before when the wait is o
   assert.deepEqual(orders(w, a), [], 'too late');
 });
 
+test('2462: a "stop fighting" that waited in vain ends no fight begun meanwhile', async (t) => {
+  const { w, a } = await outside(t), over: string[] = [];
+  w.server.world.onQuestFight = { begun: () => undefined, over: (_p, refKey) => { over.push(refKey); } };
+  say(a, 50, 'combat', { on: false, target: 'player' });
+  await until(() => over.length > 0, 'heard on arrival, as before', 1000);
+  await settle(300);
+  const heard = over.length;
+  await settle(ScriptOrders.CELL_WAIT_MS + 200);
+  assert.equal(over.length, heard, 'and not again when the wait is over');
+});
+
+test('2462: one order that fails takes no other along', async (t) => {
+  const { w, a } = await outside(t), was = early(), so = w.server.world.scriptOrders, handle = so.handle.bind(so);
+  for (const s of ['one', 'two', 'three']) say(a, 50, 'spell', { op: 'add', spell: s });
+  await until(() => early() - was === 3, 'all three wait', 1000);
+  so.handle = (p, o, ...rest) => (o.args['spell'] === 'one' ? Promise.reject(new Error('broken')) : handle(p, o, ...rest));
+  await w.walk(a, CELL);
+  await until(() => orders(w, a).length === 2, 'the two behind it', 1500);
+  assert.deepEqual(orders(w, a).map((o) => (o['args'] as Body)['spell']), ['two', 'three']);
+});
+
 test('2462: a flood from afar: a fixed number waits, the rest is judged at once, and what waited meets the minute\'s limit', async (t) => {
   const { w, a } = await outside(t), before = count('out_of_reach'), was = early();
   for (let i = 0; i < 100; i++) say(a, 50, 'spell', { op: 'add', spell: `s${i % 4}`, n: i }, 'floodscript');

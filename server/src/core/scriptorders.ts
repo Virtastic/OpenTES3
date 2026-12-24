@@ -481,7 +481,7 @@ export class ScriptOrders {
       return this.count(kind, result);
     };
     // Finding 1378: their script called him off. Finding 1419: whether or not anybody can carry the order out just now.
-    if (kind === 'combat' && args.on === false && (typeof args.target !== 'string' || args.target.toLowerCase() === 'player')) this.deps.fightOver?.(player, ref.key);
+    if (!waited && kind === 'combat' && args.on === false && (typeof args.target !== 'string' || args.target.toLowerCase() === 'player')) this.deps.fightOver?.(player, ref.key);
     // OT3-900: ashvampire's ModHealth on Dagoth Ur is the server's, from the character's facts.
     if (o.script !== undefined && this.deps.serverComputed?.(o.script) === true) return drop('server_computed');
     if (!cellsVisible(player.cellKey, cellKey)) {
@@ -894,6 +894,8 @@ export class ScriptOrders {
     for (const d of this.deferred.values()) clearTimeout(d.timer);
     this.deferred.clear();
     for (const k of [...this.returning.keys()]) this.stopReturning(k);
+    for (const e of this.early.values()) clearTimeout(e.timer);
+    this.early.clear();
   }
 }
 
