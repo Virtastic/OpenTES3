@@ -43,7 +43,7 @@ from a message. **Not judged, skipped, dropped from the list and passed on the r
 
 | | Line | What must stand in the log | Log, line | Green? |
 |---|---|---|---|---|
-| 1 | Gate pair on `36aaf16f6` | twice in a row `==> 40 passed, 0 failed over 1 lane(s)` and `journey=0 s170=0 s241=0`, WebGPU, script classes 1, no retry | round 1: **40 of 40**, s170 and s241 PASS, 12-24 18:24:55 to 19:40:08 (`final-again2-36aaf16f.out`; `gate-36aaf16f-1/journey.out` 1190); round 2, begun 19:40:10: `____` | half: `____` |
+| 1 | Gate pair on `36aaf16f6` | twice in a row `==> 40 passed, 0 failed over 1 lane(s)` and `journey=0 s170=0 s241=0`, WebGPU, script classes 1, no retry | round 1: **40 of 40**, s170 and s241 PASS, 12-24 18:24:55 to 19:40:08 (`final-again2-36aaf16f.out`; `gate-36aaf16f-1/journey.out` 1190); round 2: **40 of 40**, s170 and s241 PASS, 19:40:10 to 20:55:09 (`gate-36aaf16f-2/journey.out` 1190) | **GREEN**, for the game code of 36aaf16f6 |
 | 2 | s128 and o128 | mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash, 0 crossovers and nothing lost after the new login | s128 `____`; o128 `____` | `____` |
 | 3 | Every run placed before the production build | a whole PASS for each run of "The order of the night" below, as it stood in 592f61a7e at 12-24 18:35, when the conditions were written; each red row of the quest matrix looked at. A red by the scenario counts only after its mend has played green. A run taken off the list is marked "taken out" with the reason, never green; line 3 is then green only if the maintainer has agreed to it | taken out: `____`; the table below | `____` |
 | 4 | Rehearsal on a copy of the real data | the data opens in the release, nobody ends up worse off | `____` | `____` |
@@ -61,7 +61,7 @@ So this table and the last count are made at **07:00 UTC on 12-25**, from what h
 
 | Point | Played by 07:00 UTC on 12-25: result | Not shown by then | Verdict at 07:00 | Played only AFTER the deploy (no evidence for it) |
 |---|---|---|---|---|
-| A gameplay | gate: round 1 40 of 40 with s170 and s241, round 2 `____`; s2057 (main quest, acts 1 and 2, two friends) PASS; quiet loading (s1713, s1831): `____`; suite on the production commit: `____` | `____` | `____`; the full sweep and the waiting tickets keep the point **open** in any case | class proof: `____`; gap list: `____`; full sweep, from 12-26: `____` |
+| A gameplay | gate: **both rounds 40 of 40 with s170 and s241**; s2057 (main quest, acts 1 and 2, two friends) PASS; quiet loading (s1713, s1831): `____`; suite on the production commit: `____` | `____` | `____`; the full sweep and the waiting tickets keep the point **open** in any case | class proof: `____`; gap list: `____`; full sweep, from 12-26: `____` |
 | B every quest | party quests played and passed: `____`; s2061 `____`, s2062 `____`; solo: `____`; two strangers: `____` | coverage: 30 of 81 rows had no run on 12-23: `____`; act 3 as a whole (s2058); the guilds' first contracts | `____` | s2058 s2060, the ends of the three stories, the main quest's twelve, the rest of the matrix: `____` |
 | C crowds | s128 `____`, o128 `____`, isolation in both: `____` | 200 players, which the goal asks for; quests finished in a crowd; blockers, killers and thieves in a game | **open**, whatever the 128 runs say | 200 players: `____` |
 | D browsers | Chrome: `____`; Firefox, joining only: `____` | Edge; the browser's own folder dialog (nobody but a person can click it) | `____` | Firefox with s98 and s80: `____` |
@@ -76,7 +76,7 @@ are the old ones; this order replaces them.
 
 | About (UTC) | What plays before the deploy | Ended, result |
 |---|---|---|
-| 18:25 | gate, two rounds; then s128, o128 | round 1 green, 19:40; round 2 `____`; s128 `____`; o128 `____` |
+| 18:25 | gate, two rounds; then s128, o128 | both rounds green, 19:40 and 20:55; s128 `____`; o128 `____` |
 | 21:15 | pipelines in four settings, s2200, s2201, s2167, s2234, s2235 (2211 only), s2066 | `____` |
 | 22:00 | s2061 (Tribunal, second half) and s2062 (Bloodmoon, first half), two friends | `____` |
 | 22:35 | s2241 s2033 s2221 s2224 s1713 s1831 s1751 s1871 s2186 s1714 s1801 s2191 s2280 | `____` |
@@ -101,8 +101,8 @@ that count. Three were each red once: act 3 (s2058, not played again before the 
 | Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
 |---|---|---|---|---|
 | Gate, run 1 | `gate40.sh <worktree> <name>`; 12-24, begun 18:24:55 on 36aaf16f6, `gate-36aaf16f-1`; about 70 min | first line `renderer webgpu script classes 1`; `GATE <name> END ... journey=0 s170=0 s241=0`; `==> 40 passed, 0 failed over 1 lane(s)` | twice on `2dd6c723` (12-02). With classes ON on `fa9f1157`: 34 of 40 | **40 passed, 0 failed, 0 skipped**, 19:31:47; s170 PASS (365.1 s), s241 PASS (118.2 s); `GATE 36aaf16f-1 END 19:40:08 ... journey=0 s170=0 s241=0`; no retry, 86 clients on WebGPU, 0 WebGPU errors, `scriptClasses = true` in all 40 (`gate-36aaf16f-1/journey.out` 1146, 1190; `s170.out` 120; `s241.out` 71). s170 and s241 asked for WebGPU, but their pages did not report which renderer ran |
-| Gate, run 2 | the same, straight after, `gate-36aaf16f-2` | the same | the same | `____` |
-| s170 with classes ON | in both gates; it can switch them on since `c2a9eb0a2` | `script classes ON: [mp] script classes: ...` for each player | with classes ON never; PASS without on `fa9f1157`, 368.8 s | run 1: ON for the host and for the guest, also after the guest's new login (`s170.out` 63, 74, 110), PASS; run 2 `____` |
+| Gate, run 2 | the same, straight after, `gate-36aaf16f-2` | the same | the same | **40 passed, 0 failed, 0 skipped**, 20:47:01; s170 PASS (350.7 s), s241 PASS (118.0 s); `GATE 36aaf16f-2 END 20:55:09 ... journey=0 s170=0 s241=0`; the same 40, no retry, 86 clients on WebGPU, 0 WebGPU errors, `scriptClasses = true` in all 40 (`gate-36aaf16f-2/journey.out` 1146, 1190; `s170.out` 112; `s241.out` 71) |
+| s170 with classes ON | in both gates; it can switch them on since `c2a9eb0a2` | `script classes ON: [mp] script classes: ...` for each player | with classes ON never; PASS without on `fa9f1157`, 368.8 s | run 1: ON for the host and for the guest, also after the guest's new login (`s170.out` 63, 74, 110), PASS; run 2: the same (`s170.out` 62, 73, 100), PASS |
 | s1246, stolen goods keep their owner | 12-24 14:15, alone, 5 min | `PASS  s1246-` | never run | `____` |
 | Full sweep | on the released commit from 12-26 (the coordinator, 12-23); one lane needs days | `==> n passed, m failed over ...`, and a reason beside every FAIL | `2cdbf4ea` (12-02): 392 passed, 75 failed, from 40 scenarios | `____` |
 | No urgent or high defect open under OT3-1063 | Plane count on the day | open = every state but Merged, Shipped, Cancelled | 12-23 06:35: 358 awaiting a run, 6 in progress, 3 waiting for a decision | `____` |
