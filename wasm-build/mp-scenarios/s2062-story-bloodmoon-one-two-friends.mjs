@@ -5,8 +5,9 @@
 // Fort Frostmoth with one comrade chosen for both, the smugglers' caverns, the way back to a burnt fort; the skull
 // for Tharsten; the siege of the Skaal village and the two wolves in the Greathall, the werewolves' disease told and
 // cured (each asks for themselves: a healthy friend's word is not the sick one's); the totem out of its locked chest;
-// the Spirit Bear and its heart; Krish; Korst's three signs. Korst stands outside from the Greathall on:
-// wereskaalScript moves him.
+// the Spirit Bear and its heart; Krish; Korst's three signs. Korst goes to Lake Fjalding by Tharsten's line
+// (BM_Draugr 20) and stands outside in the village from the Greathall on (wereskaalScript): its Position takes
+// nobody out of a house, so without that line he would still be in his hut (e3469d9b, 24 December, 14:08).
 //
 // SEAMS: the walks, plain talk (set), Gualtierus's deal (s1743), the six stones (s1747, s729), Lake Fjalding, the
 // trackers' deaths before the bear (BM_BearHunt1 30 to 55), Krish's and Dulk's own talk, the cure's potion given.
@@ -32,6 +33,7 @@ const BEAR = 'bm_bear_spr_unique', KRISH = 'bm_riekling_krish_uniqu', GUARD = 's
 const WOLVES = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((x) => `bm_werewolf_skaal1${x}3`), HALL_WOLF = 'bm_werewolf_skaal2a';
 const carius = { npc: 'falx carius', cell: CHAMBERS, at: [4095, 3943, 15124] }, saenus = { npc: 'saenus lusius', cell: QUARTERS, at: [-1451, 37, -111] };
 const tharsten = { npc: 'tharsten heart-fang', cell: HALL, at: [-27, -149, -244] };
+const LAKE = '-20,23', korstAtLake = { npc: 'korst wind-eye', cell: LAKE, at: [-158513, 195175, 90] };
 const korstOutside = { npc: 'korst wind-eye', cell: VILLAGE, at: [-159017, 212262, 2949] }, rolf = { npc: 'rolf long-tooth', cell: WOODS, at: [-172348, 196352, 938] };
 
 export const ANCHORS = {
@@ -45,6 +47,7 @@ export const ANCHORS = {
   'solstheim, castle karstaag, caverns of karstaag': 'bm_ic_stalag_06',
   [FORT]: 'terrain_rock_bm_05',
   [VILLAGE]: 'terrain_rock_bm_61',
+  [LAKE]: 'terrain_rock_bm_70',
   [WOODS]: 'terrain_rock_bm_23',
   [DEN]: 'terrain_rock_bm_05',
 };
@@ -84,7 +87,10 @@ export const STEPS = [
   { by: 'a', friend: 'first', q: 'bm_stones', stage: 10, ...tharsten, talk: [['your business here', '2053125750103547972']], takes: [SKULL] },
   { set: [['bm_stones', 80]], why: 'the six stones (s1747, s729)' },
   { by: 'b', q: 'bm_stones', stage: 100, ...tharsten, preBoth: [{ gvar: ['stones', -1], why: 'the six stones' }], talk: [['restore the power of the skaal', '32392142562214631127']], gets: [MACE], hands: [MACE] },
-  { set: [['bm_draugr', 100]], why: 'Aesliip under Lake Fjalding' },
+  { set: [['bm_draugr', 10]], why: 'the Test of Wisdom (s722) and what Tharsten says first' },
+  { by: 'a', q: 'bm_draugr', stage: 20, ...tharsten, talk: [['prove your strength', '32258278733275029945']] },
+  { set: [['bm_draugr', 85]], why: 'Aesliip under Lake Fjalding' },
+  { by: 'b', q: 'bm_draugr', stage: 100, ...korstAtLake, talk: [['aesliip', '313774185293056124']] },
   { by: 'a', friend: 'first', q: 'bm_skaalattack', stage: 10, name: 'the alarm', cell: HALL, at: tharsten.at, run: alarm },
   { by: 'b', q: 'bm_skaalattack', stage: 20, name: 'the siege', cell: VILLAGE, at: [-159160, 211900, 3090], ms: LONG, dead: WOLVES, gvars: { skaalattack: 3 },
     run: async (S, c) => {

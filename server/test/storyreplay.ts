@@ -152,6 +152,8 @@ export async function replayStory(spec: Spec): Promise<string[]> {
   const places = (id: string) => [...r.db.placed.values()].filter((p) => p.id === low(id));
   const moved = (npc: string, to: string): boolean => { // a line or script sends them there
     const walk = new RegExp(`"?${npc.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"?\\s*->\\s*position\\s+(-?\\d+)[\\s,]+(-?\\d+)`, 'gi'); // into the open: the cell of the coordinates
+    const put = new RegExp(`"?${npc.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"?\\s*->\\s*positioncell\\s+(-?\\d+)[\\s,]+(-?\\d+)`, 'gi'); // a named place outdoors ("Solstheim, Lake Fjalding"): its coordinates say which cell
+    if (/^-?\d+,-?\d+$/.test(to)) for (const d of r.db.dials.values()) for (const i of d.infos.values()) for (const [, px, py] of i.result.matchAll(put)) if (`${Math.floor(Number(px) / 8192)},${Math.floor(Number(py) / 8192)}` === to) return true;
     for (const x of r.db.scripts.values()) for (const [, px, py] of String(x).matchAll(walk)) if (`${Math.floor(Number(px) / 8192)},${Math.floor(Number(py) / 8192)}` === to) return true;
     const re = new RegExp(`"?${npc.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"?\\s*->\\s*positioncell[^\\n]*"${to.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&')}"`, 'i');
     return [...r.db.scripts.values()].some((x) => re.test(String(x))) || [...r.db.dials.values()].some((d) => [...d.infos.values()].some((i) => re.test(i.result)
