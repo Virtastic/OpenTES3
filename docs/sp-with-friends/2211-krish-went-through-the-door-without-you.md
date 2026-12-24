@@ -8,7 +8,7 @@
 - **How to reproduce:** kill the trolls, walk up with Krish, let one friend go through; or go through and use Almsivi Intervention.
 - **Who:** the slower one of every party, and everybody who dies in the castle. **Severity:** high: the front door opens only for a werewolf, so the main quest
   of Bloodmoon ends there.
-- **Fix:** whoever has the quest and still stands before the door gets Krish back beside them after three seconds and goes through with him. That goes for the whole cavern: a friend still fighting
+- **Fix:** whoever has the quest and still stands before the door gets Krish back within about five seconds, where he was when the server last saw him in the caverns with them (it looks every two seconds: beside them, or a little behind on the way up), and goes through with him. That goes for the whole cavern: a friend still fighting
   at its entrance has him back where they last stood beside him, and walks up with him. Whoever is out
   again finds him where he was at first, in the caverns, and walks up with him once more.
 - **Proof:** `server/test/krishdoor2211.test.ts` on the real server, both orders, with another escort as the control (red before). The mend is not seen in a browser yet: on the release head 36aaf16f6 (24 December, 16:22 UTC) s2235 did not judge it, because the scenario went ahead before Krish's order to follow took effect.
@@ -23,11 +23,14 @@
   "at home": a guest who leaves the party in the middle of a walk (1186), a walk that ends or goes stale away from home, a step that is taken back. Not when the NPC is dead or hidden there.
 - **Third fix, a hole of its own, on the release head as well:** when the **leader** is the slower one and comes up with a second Krish, the friend up there loses theirs: they see the leader's world from then on, in which he
   still stands at the door, so their page takes him home, and the leader's crossing was not told to them, because it was judged by how they see the caverns. Now it is judged by the world they see where they stand.
-- **Proof of both:** `server/test/krishpage2211.test.ts` follows where the page has him by what it is sent: the friend at the door, the leader at the door, back at once, back late, alone, a new login (red before, but for the login, which
-  was right already); `wasm-build/lua-tests/run.lua` "Finding 2211" does the page's half in the real scripts. Not seen in a browser yet.
-- **Played without the second and third fix (s2235 on 36aaf16f6, 24 December, 22:21 to 22:30 UTC, WebGPU, script classes on), three times red, as the test says:** the friend who comes to the door 20 s behind finds no Krish and a shut door;
-  they get him by leaving the caverns for 15 s and coming in again. Whoever left the castle by the scroll finds none, back at once or late, and gets him only by a reload of the page. The replay with the fixes is on 4dbd5fc74.
-  Why the way out helps the friend at the door: his copy goes out with them and comes back, and a crossing is told to the page.
+- **Red on 4dbd5fc7 with these two (s2235, 24 December, 22:33 to 22:41 UTC):** the friend at the door had him, 1,490 units behind them on the way up. Whoever left the castle and came back had no Krish: the friend up there had their own by
+  then, so nobody was beside this one, and the server keeps such a walk for two minutes (`ESCORT_GRACE_MS`, for a lost connection or a death on the way). The page was loaded again after 80 s, and only that brought him.
+- **Fourth fix:** that wait does not hold for who stands before the door that opens only beside him: he is back within about five seconds of their coming into the caverns. It stays as it is for everybody else who follows, for a walk
+  that goes on, for a reconnect up in the hall, and for a friend who is still outside.
+- **Proof:** `server/test/krishpage2211.test.ts` follows where the page has him by what it is sent: the friend at the door, the leader at the door, back at once, back late, alone, a new login (red before, but for the login, which
+  was right already); `wasm-build/lua-tests/run.lua` "Finding 2211" does the page's half in the real scripts. The fourth fix is tested on the real clock: at once, after 15 s, after a death, alone and with the friend up there (all red before). It is not seen in a browser yet.
+- **Played on 36aaf16f6, without the two mends (s2235 again, 24 December, 22:23 to 22:29 UTC):** the friend who waited 20 s at the door, who left the castle and came back 15 s later, and who came back at once: no Krish and a
+  dead door for all three. A reload put him back for the last two and the door opened. The friend at the door got him by going out of the caverns and in again: his copy went out with them and came back, and a crossing is told to the page.
 - **He does not walk until you are near him:** in that run he stood still for 55 s with the player 597 units away. That is the game's own rule: a follower sets off once its leader has been within about 500 units and in sight.
 - **Together with [2450](2450-a-friend-killed-the-one-you-must-talk-to.md) and strangers:** two parties at the door in the same moment each keep their own; a friend who kills
   the one at the door takes nothing from whoever is upstairs; a stranger who kills the one everybody shares takes nothing from either.

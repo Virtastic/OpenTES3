@@ -871,11 +871,14 @@ export class EscortForks {
     if (!this.deps.together) return;
     const along = e.members.filter((c) => this.along(e, c));
     const near = along.filter((c) => this.deps.near(c, e.cellKey));
-    if (near.length === 0) return; // left behind by all of them: ESCORT_GRACE_MS
+    // Left behind by all of them: ESCORT_GRACE_MS, for a lost connection or a death on the way. But not for who stands before the door that opens only beside
+    // it (finding 2211): that one is back from wherever they were, and stood there for two minutes.
+    const back = near.length === 0 ? along.filter((c) => this.shutOut(e, c)) : along;
+    if (back.length === 0) return;
     this.look(e);
     const at = e.last ?? (e.pose && { cell: e.cellKey, ...e.pose });
     for (const c of near) { if (at) (e.beside ??= new Map()).set(c, at); e.partedAt?.delete(c); }
-    for (const c of along) {
+    for (const c of back) {
       if (near.includes(c)) continue;
       const shut = this.shutOut(e, c);
       if (!shut && near.some((n) => this.deps.together!(n, c))) { e.partedAt?.delete(c); continue; }
