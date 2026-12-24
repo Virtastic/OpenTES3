@@ -28,7 +28,10 @@
   With those mended the second passed in 284 seconds.
   - Rolf spoke 0 and 25 units from his first and second stop, and stood about 75 from the third. His crossing back was taken at 05:30:09.845 (`phase.rest_crossed`, filed for both friends).
     No `phase.variant_left_cell` and no `phase.variant_stale` in the whole log.
-  - Both friends have the quest at 100 after a relog, and a stranger sees no hunt. Still to come: the same on the final build.
+  - Both friends have the quest at 100 after a relog, and a stranger sees no hunt.
+- **On the release head 36aaf16f6 (24 December, 15:47 to 16:01 UTC):** s2066 was red by faults of the scenario. The second walk itself is shown: his crossing back was taken at 15:50:53.702 for both
+  friends, he spoke 21 units from the stop, no `phase.variant_left_cell`, no `phase.variant_stale`. Stage 70 (the third way and the werewolves) and stage 80 (the heart) are not shown: the
+  scenario had put one friend 560 units from Rolf, which holds him, and set 70 by hook. To be played again: ____
 - **Seen in that run, left for January (OT3-3444):** when `trackerScript` turns the third walk into "follow the player", he starts from the end of his second walk, about 2,400 units back, and is with the
   friends again after about 10 seconds. The server gives a copy that a quest had put somewhere no present place to start from, only the last one it filed. No quest stops: from stage 60 on
   nothing asks for Rolf, and in the first run, where he did not follow at all, both friends reached 100. By the code Urvel Dulni (Tribunal, the Shrine of the Dead) does the same inside one room.
