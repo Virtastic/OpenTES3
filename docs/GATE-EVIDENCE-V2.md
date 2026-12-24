@@ -51,8 +51,8 @@
 
 | Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
 |---|---|---|---|---|
-| Gate, run 1 | `gate40.sh <worktree> <name>`; 12-24 14:25; about 100 min | first line `renderer webgpu script classes 1`; `GATE <name> END ... journey=0 s170=0 s241=0`; `==> 40 passed, 0 failed over 1 lane(s)` | twice on `2dd6c723` (12-02). With classes ON on `fa9f1157`: 34 of 40 | `____` |
-| Gate, run 2 | the same, straight after, to 17:50 | the same | the same | `____` |
+| Gate, run 1 | `gate40.sh <worktree> <name>`; 12-24, begun 17:05:57 on 36aaf16f6, `gate-36aaf16f-1`; about 70 min | first line `renderer webgpu script classes 1`; `GATE <name> END ... journey=0 s170=0 s241=0`; `==> 40 passed, 0 failed over 1 lane(s)` | twice on `2dd6c723` (12-02). With classes ON on `fa9f1157`: 34 of 40 | `____` |
+| Gate, run 2 | the same, straight after, `gate-36aaf16f-2` | the same | the same | `____` |
 | s170 with classes ON | in both gates; it can switch them on since `c2a9eb0a2` | `script classes ON: [mp] script classes: ...` for each player | with classes ON never; PASS without on `fa9f1157`, 368.8 s | `____` |
 | s1246, stolen goods keep their owner | 12-24 14:15, alone, 5 min | `PASS  s1246-` | never run | `____` |
 | Full sweep | on the released commit from 12-26 (the coordinator, 12-23); one lane needs days | `==> n passed, m failed over ...`, and a reason beside every FAIL | `2cdbf4ea` (12-02): 392 passed, 75 failed, from 40 scenarios | `____` |
@@ -60,6 +60,14 @@
 | Urgent defects that need a run of their own | s1719 (OT3-1842), s2033 (OT3-1908), s723 (OT3-2776), party rows eb_pest co_10 tr_shrinedead (OT3-2872), `swarm.ts` with 100 bots (OT3-2244); on the release list (12-25 08:30, `rc-final-goal.txt`); s723 in the class proof; the rows on 12-24 20:45; `swarm.ts` after the crowd slot of 12-24 | their PASS; `KILLS <plan> <record> A <a> B <b> of <n>` for the rows (being written; without it a green row does not show it); `swarm.ts`: main thread at most 110 % of a core with the fixed probe at most 2,000 us, `onRivalBusiness` under 5 % | s1719 PASS `2e333f58`; s2033 5 of 6 verdicts on `60271e3a`, 550 and 652 among them, and 6 of 6 on `65b8c54f` (12-24 11:42), and it stays on the release list: 550 and 652 are played on the release head on 12-25, s2033 there: `____`; s723 FAIL with classes on, PASS off, `1152f3dc` | `____` |
 | Loading in is quiet: no fight | s1713, 2 min; 12-25 08:30, first in `rc-final-goal.txt` | `PASS  s1713-quiet-join` | `2e333f58` (12-22) | `____` |
 | Loading in is quiet: no sound | s1831, 2 min; the same slot | `PASS  s1831-` | `0bc4bf81` (12-22) | `____` |
+
+**The gate pair on the release head is played with one scenario file that is newer than the head.** `s207-private-fight.mjs` comes from d410cf2d3 and lies over the tree in both runs, by the coordinator's
+word; engine, server and Lua are 36aaf16f6, and s170 and s241 play as baked (`overlay.txt` and the first lines of the gate's log say it).
+- Why: a first round, begun 12-24 16:22 UTC, was stopped at 17:02 with 24 PASS and 1 FAIL. **It is no gate round** (`STOPPED-round-36aaf16f-1622-s207`). The red was s207: "two characters with the
+  same facts in -2,-9 hold 3 peer phases (they must share one)".
+- The scenario had counted the phases of the whole region. Since finding 1587 every character has facts of their own in the two cells next door as well, so three cells with one shared phase each
+  are 3. The mended scenario asks for exactly 1 in the fullest cell. That A and B hold equally many facts in the cell was asked before and still is.
+- s207 alone on 36aaf16f6 with it: PASS, 142.2 s, 17:05 UTC, "omwmp_phase_max_per_cell = 1 (in the region: 3)" (`gate-36aaf16f-s207alone/journey.out` 69, 74).
 
 Until 2026-12-23 06:33 `gate40.sh` set neither the renderer nor the classes, so it played WebGL2 without them. The older gates in this file
 are such gates unless they say otherwise. The rehearsal on `fa9f1157` took 94.7 min for the 40 scenarios on WebGPU (machine not idle) and
