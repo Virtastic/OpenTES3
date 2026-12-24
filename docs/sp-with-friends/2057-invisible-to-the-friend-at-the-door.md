@@ -41,4 +41,5 @@ and s1982 fails if the largest cave would take 500 ms or more at that rate.
 ## Proof
 
 Lua runner "Finding 2057" and `awayhome.test.ts` (both failed before). **Needs:** an engine rebake (client Lua) for placed creatures, the server for spawned ones. `s1982` plays
-it with two clients; not yet played with the fix.
+it with two clients. **Played with the fix** on 65b8c54f, 24 December, WebGPU, script classes on: PASS, the friend saw the rat
+(`n0door-on.out` line 112). That is the placed creature; a spawned one, an enemy in pursuit and a companion were not played.

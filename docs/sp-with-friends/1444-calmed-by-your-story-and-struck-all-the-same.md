@@ -24,8 +24,11 @@
 - **Played (24 December 2026, s1743, build 65b8c54f plus finding 2213's line, script classes on, two players, passed at the first try):** the
   first player's story calmed Spurius (`world.hostile_calmed`, fight 30) as soon as Saenus stood beside him, about 6 s before the player came near, and
   his four smugglers after the deal (stage 93). None of them struck anybody. The second player, who had chosen Gaea, still found Spurius standing. Both kept their
-  stages over a relog. Not shown by it: Saenus was put beside Spurius by a script line and did not walk there. **Krish is not played yet:** only the test
-  on the wire covers him; s1885 brings two friends to him, s1744 one after the other (both unrun).
+  stages over a relog. Not shown by it: Saenus was put beside Spurius by a script line and did not walk there. Krish was not in that run.
+- **Krish, played: red, being looked at** (24 December, 07:10 UTC, s1885 on 65b8c54f plus 2213 and 1062, script classes on; the scenario passed, it does not look at this):
+  B came back to him at BM_FrostGiant1 75, he spoke, and then he landed ten blows on B in 23 seconds (`n0twice-on-server.log`, 07:18:21 to 07:18:44). The server never
+  filed the calm (no `world.hostile_calmed`). By reading, not tested: the script's order came 0.13 s after B was in the room, `calmHostile` gives up while the actor's own
+  Fight is not known yet, and the copy made for B two seconds after the talk stood up hostile. Whether it happens to somebody who walks up to him is not known.
 - **Left:** with the script classes off his script's order is dropped (finding 184), and he strikes through the talk. A character whose script had already said
   its "Fight 30" before this fix does not say it again. Two party friends who chose different partners share the calm: whoever came with Gaea has
   to strike first.

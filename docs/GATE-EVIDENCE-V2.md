@@ -33,6 +33,8 @@
 |---|---|
 | Release commit | `____` |
 | Test images, engine hash (`TEST_HOOKS=1`; A to E run on these) | `____` |
+| Settings in force in every run that counts (read them in its log) | WebGPU, script classes ON, asset pack ON; message compression off (`[limits] compressMessages = false`), 30 people shown (`maxVisiblePlayers = 30`), contact shadows and ambient occlusion off (`[fx] off = ["contact", "ssao"]`). A run without them is "not as shipped" and says so: `____` |
+| Build tree and inputs read before the bake (the laptop has bad memory): every tracked file against git (`treecheck.sh`), the inputs git does not hold (`inputcheck.sh`) | tree `____`; inputs `____` |
 | Production images, engine hash (`TEST_HOOKS=0`; F, and what goes live) | `____`: another build of the same commit, so another hash |
 | Server suite and Lua runner on the commit | `____` pass, `____` fail; Lua `____` passed, `____` failed |
 
@@ -65,10 +67,12 @@ are such gates unless they say otherwise. The rehearsal on `fa9f1157` took 94.7 
 
 **Point A is open, sweep from 26 December.** The waiting tickets on 12-23 at 07:10 UTC ([TICKETS-TO-RUNS.md](TICKETS-TO-RUNS.md)): 358 urgent and high.
 114 of them have no scenario (113 since 361 counts as proven on the server); for 96 of these nobody has been asked for a beat. 70 more have a scenario that is on no list. Nobody has said that these will close.
-Finding 1360 (scripted walks) is not proven before s184, s2156 and s2065 pass: s2065 failed on `60271e3a`, and its cause is being mended (1474, 1475).
+Finding 1360 (scripted walks) is not proven before s2156 and s2065 pass. On `65b8c54f` (12-24) s2156 failed through 1361 and passed with the second mend (63f55d636) laid over it; s2065 did not reach a verdict on 1475.
 
 Two defects stay **unproven**, and no run is planned that would show them: 900 (OT3-2111, goods on a bought pack animal; it takes two days of the world clock,
-96 minutes of play, and nothing can move that clock) and 1453 (OT3-2720: after one player's lost fight Almalexia strikes the next one during her speech).
+96 minutes of play, and nothing can move that clock) and 1453 (OT3-2720: after one player's lost fight Almalexia strikes the next one during her speech; s1941 passed on
+`65b8c54f`, but it keeps both friends alive). A third, 690 (OT3-1972, Dagoth Ur's doors after a relog), has a run: its first mend is said never to have taken effect in the
+running game, and a second one is on its way. s2031 plays it on `65b8c54f` on 12-24 about 09:40 UTC, where it is expected to be red, and again on the final build.
 
 **Seen on `60271e3a`, 12-23** (logs in `rc-60271e3a/`; WebGPU, classes on, 0 WebGPU errors). They show that the fixes work there and prove nothing for the
 release head. The scenario files of s2132 and s2193 were newer than the images.
@@ -83,8 +87,43 @@ release head. The scenario files of s2132 and s2193 were newer than the images.
 s2033: the server never heard that the pack rat was told to stay, so there is no verdict on 746. For 550 the character had 2 quests, 3 topics, one kill and a
 bounty of 40 to lose, and had them all on the second computer.
 
+**Seen on `65b8c54f`, 12-24** (logs in `rc-65b8c54f/`; WebGPU, classes on, 0 WebGPU errors, with the mends of 2213 and 1062; message compression not switched off, so not as shipped).
+s2035 and s2036 had never run; s2132 passed on `60271e3a` without 2060. They prove nothing for the release head.
+
+| Scenario | Pass | Red or open | Lines |
+|---|---|---|---|
+| s2035, 06:00 UTC, FAIL, 512.8 s | 466 467 468 704 760 762 812 | 683 red: the slave B had bought was gone from B's screen beside the leader. 708 red: Falura no longer followed A after a door and a login. **709 printed PASS and is not proven:** the page showed the slave following, the server had refused that very order (`actor.dropped`, "follow claim without the conversation", `n6people-on-server.log`, 06:05:31.937), and he stayed behind; 683 comes after it with the same slave | `n6people-on.out` 114 to 126 |
+| s2036, 06:09 UTC, FAIL, 284.0 s | 695 801 808 986 | 1159 red: the reward was on the page after the reload, the server's record was at least 47 s behind and had it at the next login. 767 open, not red: the log shows the companion followed to Balmora (`phase.escort_rebound` 06:11:08.534, `phase.escort_crossed` 06:12:00.970), and the check asked for too long a walk | `n6road-on.out` 97 to 106 |
+| s2132, 06:14 UTC, FAIL as a whole, 162.1 s | 1302 1303 2060 ("PASS SO FAR") | nothing red among the findings: the run's last check met five server lines (`state.implausible_gain`) about the extra health the scenario gives A. 1530 is not judged here: the things are laid down by `Player->Drop`, the way round that finding | `n0crouch-on.out` 73 to 80 |
+| s2156, 06:33 UTC, FAIL, 428.3 s | none; "B's begins at the tree while A's goes on" was right | 1361 red, and the game's fault: both strangers' Fargoths stopped at the third of seven places, their orders dropped with `why=rate`. 1360 red through the same stop only | `n0walk-on.out` 125 to 139 |
+| s184, 06:31 UTC, PASS, 127.6 s | the first three places of the same walk: counts for 1474 (his first step after his copy stood up), says nothing about 1361 | | `n0walk-on.out` 71 |
+| s2156 again, 06:54 UTC, PASS, 246.6 s, with 63f55d636 laid over the build | 1360 1361 | none | `n0watch-on.out` 132 to 138 |
+| s1886, 07:07 UTC, PASS, 156.6 s | 1182 1184 (no verdict lines; the scenario fails if a part of either is wrong) | 1956 is not judged here, though it is the only scenario near it: Ragash had been neither given anything nor moved by the friend's own quest. Its mend (b544a2a6d) is newer than this build too. It has a server test with made-up tables only (`lentdeath1956.test.ts`), by its author's word as well | `n1keep-on.out` 70 to 80 |
+| s2165, 06:58 UTC, FAIL | none; no finding hangs on it. Three readers looked at its 24 pictures and saw nothing wrong | red by its own picture check, mended (463b3f365), not played since | `firstten-on.out` |
+| s1885, 07:10 UTC, PASS, 550.0 s | 1784 (VERDICT), 1180 (B kept Krish after A had killed him) | **1444 is red for Krish, though the run passed, and is being looked at** (for Spurius it passed, s1743): he struck B ten times right after his talk, and the server never filed the calm (`n0twice-on-server.log`, 07:18:12 to 07:18:44). The scenario tops up B's health and does not look at it | `n0twice-on.out` 72 to 112 |
+| s1935, 05:59 UTC, PASS, 205.7 s | 1146 (no verdict line) | none | `n8moved3-on.out` 66 to 75 |
+
 The three decisions: OT3-2331 (urgent, 20 invite codes an hour for the whole server), OT3-2804 (sneaking forward is Ctrl+W),
 OT3-2032 (party members away from the leader do not share a world).
+
+**How much of what was mended has been played** (counted 12-24, 07:21 UTC; the last count comes on 12-25 after the last run). 484 findings are rated high or worse,
+476 of them have a fix on the tip. The count is made by script from the findings' index, the scenarios, the logs and the lists; the titles were read, the pages were not.
+
+| Of the 476 | |
+|---|---|
+| passed on 65b8c54f, not on the release head | 62: 45 with a verdict line of their own, 17 by a scenario that passed and names them or by a server log. For five of them (1062, 1360, 1361, 2213, 2461) the mend was laid over that build |
+| not passed yet, planned on a list for the release head | 51 |
+| not passed yet, on the list of 12-25 that plays as far as time allows (`rc-final-gap.txt`) | 113 |
+| neither | 250: 8 were played on 65b8c54f and are red or open, for 9 a scenario that names them passed on an older build, for 55 there is a scenario without a pass, 178 have server or Lua tests only |
+
+Three groups of the last kind are entered here as groups. Their numbers are the findings in [sp-with-friends](sp-with-friends/INDEX.md):
+
+- **Crowd and load (33): proven by server test only, not seen in a game; open at the release head; named to the maintainer on 24 December.**
+  511 513 515 516 610 612 618 658 659 710 1020 1021 1022 1023 1025 1027 1030 1037 1038 1039 1631 1634 1638 1763 1875 1877 1879 1950 1951 2030 2152 2155 2290
+- **Server, deploy and admin pages (23): proven by server test only, not seen in a game; open at the release head; named to the maintainer on 24 December.**
+  255 568 615 617 650 706 1630 1635 1639 1709 1710 1711 1815 1818 1819 1835 2035 2036 2038 2039 2071 2112 2131. (650 is proven on the server by the rule above.)
+- **Characters from before the release (8): proven by server test only, not seen in a game; open at the release head; named to the maintainer on 24 December.**
+  941 942 1494 1553 1920 1928 2125 2126
 
 **Script classes** (runbook section 4) decide one config line and touch every point:
 
@@ -229,7 +268,7 @@ game script writes is written as the plan says. Tribunal, Bloodmoon's own story 
 | Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
 |---|---|---|---|---|
 | Default in Chrome | every harness run on WebGPU asks for it by address; the default itself: `/worlds` after the deploy | `/worlds` says `renderer ... "default"`; a client without `renderer=` in its address logs `[renderer] webgpu` | live since 2026-12-09 (hotfix 13, a config line) | `____` |
-| Default in Firefox | s98 and s80, `HARNESS_BROWSER=firefox`, both renderers; 12-25 02:40; 20 min: joins and resumes, no more | PASS, and the client's renderer line says webgpu | first run on the card planned 12-23 15:10 | `____` |
+| Default in Firefox | s98 and s80, `HARNESS_BROWSER=firefox`, both renderers; 12-25 02:40; 20 min: joins and resumes, no more | PASS, and the client's renderer line says webgpu | 65b8c54f, 12-24, on the card, classes on: s98 and s80 PASS on WebGPU, 0 errors (`rc-65b8c54f/firefox-webgpu.out` lines 1066 and 1108), and on WebGL2 (`firefox-webgl2.out` lines 84 and 124); s98 as a walk with message compression off PASS (`firefox-walk2-on.out` line 109); a lost card, s2216 PASS (`firefox-lostcard.out` line 74) | `____` |
 | Default in Edge | **no run before the release: unproven.** 12-26, runbook 7.3: a person opens the game in their own Edge (its terms for Linux do not clearly allow it in an image), and the live log is counted | `[renderer] boot to=webgpu why=... fam=edge` | none. Our own half, choosing WebGPU for Edge's name, has a unit test (`edgedefault.test.ts`). The live build writes no browser family, so 12-10 to 12-23 cannot be counted |  `____` |
 | Zero wgsl misses, no GPU error | count over all WebGPU logs of this head | 0 lines `[gpu] wgsl miss`, and `[WebGPU errors: <client> 0; ...]` behind every verdict | `fa9f1157`: 0 misses in its kept logs | `____` |
 | Nothing missing, nothing black: the picture set | 12-25 08:30, `rc-final-goal.txt`: s1716 early, s2002 and s1010 at its end, so these two may fall off (they also play in the night of 12-23, on the noon build, if it is long enough); 34 min; the three no build has ever judged. The other five (s1001 s1002 s1012 s1000 s1013, 42 min) only with the sweep. None of the eight has a verdict on a build after `8093645c` | 8 PASS | s1001 s1012 s1000 `bada13b8`, s1002 `16cdd7c5`, s1013 `b7c67860`; s2002 s1716 never run; s1010 never passed | `____` |
