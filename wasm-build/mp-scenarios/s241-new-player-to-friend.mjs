@@ -13,8 +13,8 @@
 //   ESM      -> the in-game locker wizard (#lkwiz): the three ownership boxes ticked, the folder
 //               picked, three ESMs uploaded and verified by hash. The files are TEST-SIZED (a few
 //               bytes each, made here) and their sha256s are this server's [locker] esmHashes;
-//               the folder pick is window.showDirectoryPicker answered with those files (the
-//               only browser dialog a headless Chrome cannot click).
+//               the folder pick is window.showDirectoryPicker answered with a real folder of the
+//               browser's private storage (the dialog itself a headless Chrome cannot click).
 //   CHARGEN  -> the real character windows (s183's clicks): name typed, race, class, birthsign,
 //               then out of the ship's hatch (s405's way) and chargenstate -1 as the census
 //               office's exit does.
@@ -81,15 +81,16 @@ const NEW_DOC_SCRIPT = `(function(){
       return;
     }
     // The folder pick: a Data Files folder holding the three test-sized ESMs and nothing else.
+    // A real folder of the browser's own (its private storage), so that the page's search runs on real handles: it lists the
+    // folder since finding 2158, and a made-up one with an empty list hid from it (gate round of 2026-12-24, 18:21).
     window.showDirectoryPicker = async function(){
-      return { kind: 'directory', name: 'Data Files',
-        getFileHandle: async function(n){
-          var k = Object.keys(ESM).find(function(x){ return x.toLowerCase() === String(n).toLowerCase(); });
-          if (!k) throw new DOMException('not here', 'NotFoundError');
-          return { kind: 'file', name: k, getFile: async function(){ return new File([new TextEncoder().encode(ESM[k])], k); } };
-        },
-        getDirectoryHandle: async function(){ throw new DOMException('not here', 'NotFoundError'); },
-        entries: async function*(){} };
+      var mine = await (await navigator.storage.getDirectory()).getDirectoryHandle('s241', { create: true });
+      var data = await mine.getDirectoryHandle('Data Files', { create: true });
+      for (var k of Object.keys(ESM)) {
+        var w = await (await data.getFileHandle(k, { create: true })).createWritable();
+        await w.write(new TextEncoder().encode(ESM[k])); await w.close();
+      }
+      return data;
     };
   }
 })();`;
@@ -195,7 +196,13 @@ async function uploadEsms(ctx, c) {
   const err = await c.eval(`(/err/.test((document.getElementById('lkwiz-note')||{}).className||'') ? ${note} : '')`).catch(() => '');
   assert.equal(err, '', `${c.name}: the locker refused the test-sized ESMs: ${err}`);
   await c.waitFor(`/mwdata=1/.test(location.hash + ' ' + (window.__omwBootFrag || ''))`, 120_000, `${c.name}: ownership verified, the game reboots onto the server's copy`);
-  ctx.log(`${c.name}: three ESMs uploaded and verified`);
+  // The folder goes again; everything else in that storage is the game's. The page may still be on its way to the reboot.
+  let gone = '';
+  for (let i = 0; i < 15 && gone !== 'gone'; i++) {
+    if (i) await ctx.sleep(1_000);
+    gone = await c.eval("(async function(){ try { var r = await navigator.storage.getDirectory(); await r.removeEntry('s241', { recursive: true }).catch(function(e){ if (e.name !== 'NotFoundError') throw e; }); return 'gone'; } catch (e) { return String(e && e.message || e); } })()").catch((e) => String(e?.message ?? e));
+  }
+  ctx.log(`${c.name}: three ESMs picked from a real folder, uploaded and verified (the folder afterwards: ${gone})`);
 }
 
 // s183's helpers: a point inside a centred MyGUI window; open a chargen window by its UI mode;
