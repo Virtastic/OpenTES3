@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { groupWorld, settle, until, contentRef, eventsOf, GROUP_CELL as VILLAGE, type Friend, type GroupWorld, type Body } from './partygroup';
 import { arrivalsOf, refileMoves } from '../src/phase/relocate';
+import { layer, put as lay } from '../src/phase/layers';
 import type { CellFacts, Fact } from '../src/phase/facts';
 
 const HUT = 'the hut', LAKE = '0,-2', K = 'c:50:1';
@@ -36,14 +37,14 @@ const sends = async (w: GroupWorld, f: Friend, from: string, p: Spot, to: string
 };
 const shownFrom = (f: Friend): unknown => ((eventsOf(f.c, 'WorldCellState').filter((b) => b['cellKey'] === VILLAGE).at(-1)?.['foreign'] as Record<string, Body> | undefined)?.[K])?.['from'];
 /** Both on the quest, both reporting; he is in the village. */
-const played = async (w: GroupWorld, a: Friend, b: Friend, second = true) => {
+const played = async (w: GroupWorld, a: Friend, b: Friend, second = true, on = true) => {
   w.party(a, b);
   for (const f of [a, b]) await journal(w, f, 'draugr', 20);
   await sends(w, a, HUT, SHORE, LAKE);
   if (second) await sends(w, b, HUT, SHORE, LAKE);
   assert.deepEqual(facts(w, b), { [HUT]: at(LAKE, SHORE) }, 'at the lake for the friend too');
   for (const f of [a, b]) await journal(w, f, 'attack', 30);
-  await sends(w, a, LAKE, SQUARE, VILLAGE);
+  if (on) await sends(w, a, LAKE, SQUARE, VILLAGE);
 };
 
 test('finding 2467: the second friend says it too, one move is one fact, and nothing else changes', async (t) => {
@@ -91,6 +92,28 @@ test('finding 2467: real second moves go on as before: by one page, and home aga
   for (const f of [a, b]) assert.deepEqual(Object.keys(facts(w, f)), [HUT], `${f.name}: nothing under the lake`);
   const f = facts(w, a)[HUT] as Extract<Fact, { t: 'moved' }>;
   assert.deepEqual([f.t, f.cell, f.pos], ['moved', HUT, [...bed]], 'at home, where the script put him');
+});
+
+test('finding 2467: the simulator reports the script for each of them: one fact under his home', async (t) => {
+  const w = await world(t), a = await w.join('Avis'), b = await w.join('Brannoc'), s = await w.join('Stranger'), [x, y, z] = SQUARE;
+  await played(w, a, b, true, false);
+  for (const f of [a, b]) w.peer.sendEvent('ScriptEffect', { ref: contentRef(50), cellKey: LAKE, kind: 'move', args: { x, y, z, rotZ: 0, destCellKey: VILLAGE }, script: 's', by: f.id });
+  // An effect the simulator reports last on the same connection: both of the above are read by then.
+  w.peer.sendEvent('ScriptEffect', { ref: contentRef(50), cellKey: LAKE, kind: 'move', args: { x: x + 1, y, z, rotZ: 0, destCellKey: VILLAGE }, script: 's', by: b.id });
+  await until(() => (facts(w, b)[HUT] as { pos?: number[] } | undefined)?.pos?.[0] === x + 1, 'the simulator was read');
+  for (const f of [a, b]) assert.deepEqual(Object.keys(facts(w, f)), [HUT], f.name);
+  assert.deepEqual(facts(w, s), {}, 'a stranger has nothing of it');
+});
+
+test('finding 2467: a walk out of the lake cell, ordered when he has gone on already, is filed under his home', async (t) => {
+  const w = await groupWorld(t, { sharing: { scriptClasses: true } }, REFS, TABLES), a = await w.join('Avis'), b = await w.join('Brannoc');
+  await played(w, a, b);
+  await w.walk(b, LAKE);
+  w.peer.sendCellChange(LAKE, 4096, -12288, 0); // an order is for somebody in reach, in a cell the simulator holds
+  await w.peer.waitEvent('ActorAuthorityGrant', (v) => (v as Body)['cellKey'] === LAKE);
+  b.c.sendEvent('ScriptEffect', { ref: contentRef(50), cellKey: LAKE, kind: 'ai', args: { package: 'travel', x: SQUARE[0] + 1, y: SQUARE[1], z: SQUARE[2], order: true }, script: 's' });
+  await until(() => Object.values(facts(w, b)).some((f) => (f as { pos?: number[] }).pos?.[0] === SQUARE[0] + 1), 'the order was read');
+  assert.deepEqual(Object.keys(facts(w, b)), [HUT]);
 });
 
 test('finding 2467: a character who carries the wrong fact is healed at the login: his home keeps the end of the way, whoever wrote it', async (t) => {
@@ -147,6 +170,12 @@ test('finding 2467, pure: what the healing leaves alone, and that the order in m
   const gift = { t: 'invDelta', items: { ring: 1 } } as Fact;
   const put = heal({ [HUT]: { [K]: gift }, ...Object.fromEntries([structuredClone(wrong)]) });
   assert.deepEqual([...arrivalsOf(put).get(VILLAGE)!].map((x) => [x.from, x.items]), [[HUT, { ring: 1 }]], 'what a quest gave him goes with him');
+  for (const beside of [{ t: 'enabled' }, { t: 'lock', level: 0 }] as Fact[]) { // what else his home says of him stays beside the move
+    const f = heal({ [HUT]: { [K]: lay(beside, at(LAKE, SHORE)) }, ...Object.fromEntries([structuredClone(wrong)]) });
+    assert.deepEqual(Object.keys(f), [HUT]);
+    assert.deepEqual(layer(f[HUT]![K], 'moved') && { ...layer(f[HUT]![K], 'moved'), under: undefined }, { ...at(VILLAGE, SQUARE), under: undefined }, beside.t);
+    assert.deepEqual(layer(f[HUT]![K], beside.t) && { ...layer(f[HUT]![K], beside.t), under: undefined }, { ...beside, under: undefined }, beside.t);
+  }
   // Lake, then 5,5, then the village, all of it misfiled: the last leg, whichever is read first.
   const legs: [string, CellFacts][] = [[LAKE, { [K]: at('5,5', SHORE) }], ['5,5', { [K]: at(VILLAGE, SQUARE) }]];
   for (const o of [legs, [...legs].reverse()]) assert.deepEqual(heal(structuredClone(Object.fromEntries(o))), { [HUT]: { [K]: at(VILLAGE, SQUARE) } });
