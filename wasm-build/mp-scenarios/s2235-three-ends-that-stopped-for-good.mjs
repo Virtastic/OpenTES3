@@ -8,6 +8,7 @@
 //         the castle door with him. Four questions, an ANSWER line each (is Krish on their page, does the door open): 4, asked first: B stood beside him at the
 //         door, 7 s within 300 units, touches nothing for 20 s and tries it once; 1 B, who was further behind, and goes back for him; 2 A, who
 //         leaves by a scroll of Divine Intervention, waits until the server has parted them and 15 s more, and comes back; 3 A, who leaves and is back at once.
+//         Asked in the order 4, 1, 3, 2; before 3 and 2 A is brought up again if the question before left them below.
 //   2320. Hircine's hall, one player. A chooses Strength; in his last words the line dies (22 s after the answer: the page goes on, nothing it says gets out, and he ends before it notices); the page is
 //         loaded anew: the aspect stands there and the server's log says quest.scene_ended. The timing is read, not assumed: his script's `speech` must be
 //         11 to 13 after the cut, 16 before the reload and 16 on the new page, else NOT JUDGED.
@@ -261,6 +262,16 @@ async function theDoor(ctx, P, a, b) {
     return tryIt(c, LONG);
   };
 
+  /** `c` in the hall with Krish, whatever the question before left behind: up with him, else by a new page. Throws only when both fail. */
+  const upAgain = async (c) => {
+    if (await c.eval(inCell(M.hall))) return;
+    if (!(await c.eval(inCell(M.cell)))) await inside(c);
+    let r = await tryIt(c, PATIENCE);
+    if (!r.opens) r = await anew(c);
+    ctx.log(`   ${c.name} is brought up again for the next question: ${say(r)}`);
+    if (!r.opens) throw new Error(`${c.name} does not get up into the hall for it: ${r.why}`);
+  };
+
   await ask(4, 'the friend beside him at the door', async (answer) => {
     // The common case in play (main, 24 December, 22:38 UTC): all three stand at the door, one goes through with him, the other touches nothing for 20 s.
     const top = xyz(WAY.at(-1)), by = async (c) => { const k = await rowOf(c, M.rec), me = await poseOf(c); return k && me && !k.dead ? dist(k, me) : Infinity; };
@@ -315,7 +326,20 @@ async function theDoor(ctx, P, a, b) {
     return answer(`20 s behind: ${say(now)}${walked}. Out of the caverns, 15 s, and in again: ${say(then)}`, false);
   });
 
+  await ask(3, 'who left and is back at once', async (answer) => {
+    // Before 2: it alone shows the walk that ends with nobody left beside him, and after 1 A is up there with him (main, 24 December, 23:0x UTC).
+    await upAgain(a);
+    const t0 = Date.now();
+    await leave(a);
+    await ctx.sleep(4_000);
+    const r = await tryIt(a, PATIENCE, await inside(a));
+    const home = homeFor(a, t0), when = home ? `; the server had him home again ${Math.round((home - t0) / 1000)} s after the scroll` : '; the server did not say that he is home again';
+    if (r.opens) return answer(`in again at once: ${say(r)}${late(r)}${when}`, inTime(r));
+    return answer(`in again at once: ${say(r)}${when}. After a reload of the page: ${say(await anew(a))}`, false);
+  });
+
   await ask(2, "who left the castle, at a player's pace", async (answer) => {
+    await upAgain(a);
     const t0 = Date.now();
     await leave(a);
     // Their own parting, by their name: any phase.escort_end counted before, and that was the friend's walk (24 December, 22:25:55 and 22:36:16 UTC).
@@ -327,16 +351,6 @@ async function theDoor(ctx, P, a, b) {
     const r = await tryIt(a, PATIENCE, await inside(a));
     if (r.opens) return answer(`${said}, in again 15 s later: ${say(r)}${late(r)}`, inTime(r));
     return answer(`${said}, in again 15 s later: ${say(r)}. After a reload of the page: ${say(await anew(a))}`, false);
-  });
-
-  await ask(3, 'who left and is back at once', async (answer) => {
-    const t0 = Date.now();
-    await leave(a);
-    await ctx.sleep(4_000);
-    const r = await tryIt(a, PATIENCE, await inside(a));
-    const home = homeFor(a, t0), when = home ? `; the server had him home again ${Math.round((home - t0) / 1000)} s after the scroll` : '; the server did not say that he is home again';
-    if (r.opens) return answer(`in again at once: ${say(r)}${late(r)}${when}`, inTime(r));
-    return answer(`in again at once: ${say(r)}${when}. After a reload of the page: ${say(await anew(a))}`, false);
   });
   if (open.length) throw new Unjudged(`not answered: ${open.join(' | ')}`);
 }
