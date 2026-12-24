@@ -28,4 +28,4 @@
 - **Not restored:** pets and goods already lost.
 - **Proof:** `server/test/petrestart903.test.ts` (peer restart; server and peer restart with the owner away)
   and `server/test/bloodmoon-huntsurvives.test.ts` (the hunter), all seen failing before; Lua runner for the
-  tag on the peer. Not played. Needs a server and peer rebuild (the peer's Lua changed).
+  tag on the peer. In a browser: s2033, passed on `65b8c54f`, 24 December, 11:42 UTC. Needs a server and peer rebuild (the peer's Lua changed).

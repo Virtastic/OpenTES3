@@ -14,7 +14,7 @@
   20 seconds at most), so the payment is still there to give back.
 - **Side effect:** if the other player's game hangs right after a trade, the goods stay in the pack for
   up to 20 seconds. They can be used and worn meanwhile.
-- **Proof:** `server/test/tradeshort652.test.ts` (7 tests; 5 of the first 6 failed before the fix), and
+- **Proof:** In a browser: s2033, passed on `65b8c54f`, 24 December, 11:42 UTC. `server/test/tradeshort652.test.ts` (7 tests; 5 of the first 6 failed before the fix), and
   the 1000 random trades of `trade-integrity.test.ts` pass. Two older tests now answer a swap with its id,
   as the client does.
 - **Needs:** server rebuild only. OT3-1915.

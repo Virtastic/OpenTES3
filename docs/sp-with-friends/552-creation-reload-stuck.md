@@ -9,4 +9,4 @@
 - **Severity:** high (the first quarter of an hour, no way out but a new character).
 - **Fix:** an id with no character slot that logs in (not a resume) is a new game: its old record is dropped, and what it took, opened or unlocked in the nine exteriors around the dock is there again. A record that stands outside the opening's cells is never dropped. A page that boots a new game throws the old resume token away. A dropped link in creation resumes in the same engine and keeps everything, as before; a finished character's loot stays taken.
 - **Left:** the minutes spent before the reload are still lost: creation is not saved, by design. The ring cannot be doubled this way, since the first run's pack goes with it.
-- **Proof:** the two reload tests failed first (`[]` instead of `ring_keley`). Server rebuild; the page half ships with the engine image. Not yet played in a browser. OT3-1953.
+- **Proof:** the two reload tests failed first (`[]` instead of `ring_keley`). Server rebuild; the page half ships with the engine image. In a browser: s2033, passed on `65b8c54f`, 24 December, 11:42 UTC. OT3-1953.

@@ -26,4 +26,4 @@
 - **Not covered:** a companion's armour that was changed on the way is right in the list; what the body wears on screen is
   whatever the engine shows.
 - **Proof:** eight tests on a real server; the three about the body fail before (the other five were written with the
-  fix). The three tests of 645 and the two of 646 pass on this code. Not run with an engine. Server rebuild. OT3-2125.
+  fix). The three tests of 645 and the two of 646 pass on this code. In a browser: s2033, passed on `65b8c54f`, 24 December, 11:42 UTC. Server rebuild. OT3-2125.

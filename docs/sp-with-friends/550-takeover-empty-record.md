@@ -7,4 +7,4 @@
 - **Who:** anyone who changes computer or browser without leaving the game first. A reload of the same tab, and a redial on the resume token, were not affected. No case in the live log of 2026-12-09 to 22 (no login over an open session at all).
 - **Severity:** high.
 - **Fix:** the store knows which session holds each character (`PlayerStore.claim`, called before the old session is closed). A release by any other session, by a tool or by a body lingering after a fight does nothing while somebody holds the character, also when the takeover lands while the release waits for its write.
-- **Proof:** the wire test fails on the old code (`login over an open session: WorldKillCount`, nothing sent) and passes. Server rebuild only. OT3-1908.
+- **Proof:** the wire test fails on the old code (`login over an open session: WorldKillCount`, nothing sent) and passes. In a browser: s2033, passed on `65b8c54f`, 24 December, 11:42 UTC. Server rebuild only. OT3-1908.

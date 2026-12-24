@@ -19,4 +19,4 @@
 - **Not changed:** what was on a pet's body goes with it after those 72 hours. The scrib has no such lines: it only follows.
 - **Not restored:** pets and goods already lost.
 - **Proof:** `server/test/petstay746.test.ts`, five tests on a real server; four fail before, the fifth keeps the old rule
-  for a creature that never followed. Not run with an engine. Server rebuild. OT3-2280.
+  for a creature that never followed. In a browser: s2033, passed on `65b8c54f`, 24 December, 11:42 UTC. Server rebuild. OT3-2280.
