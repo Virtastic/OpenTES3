@@ -128,7 +128,10 @@ ones of finding 1061, both fabricants 4, `bm_werewolf_skaal2a` 2). Six of seven 
 ms_battlebots2 20, bm_smugglers 100. **bm_skaalattack stopped at 20 twice and is open:** the runner's fault. The page's mirror of the count names only the
 record that died last; the guards felled another werewolf 0.24 to 2.3 s later, and the runner read 0 for the one before (server: `world.kill`
 `bm_werewolf_skaal1d3` 1 at 04:47:47.125, `..1g3` at 04:47:49.432; `..1c3` at 04:48:46.402, `..1g3` at .645). The same stop on 12-24 at 01:25. In the
-first try the journal went on to 20 by itself. The two werewolves of stage 30 have therefore not been played with the new table. In tr_mhattack
+first try the journal went on to 20 by itself. Played twice more on 12-24: 05:06 past 20, then stopped at 25 by an old
+plan (`n0skaal-on`); 05:33 stopped at 20 (`n0skaal2-on`): two werewolves fell 0.39 s apart (05:34:42.649 and 05:34:43.042), the mirror never named the
+first, and the runner waited 339 s for a body the server had credited to the character, with the journal at 20 all the while. The two
+werewolves of stage 30 have therefore not been played with the new table. In tr_mhattack
 all eight fabricants counted for the character, none was dead before the attack began, so the case of finding 1061 did not come up; stages 10, 20
 and 25 were set by hook.
 
