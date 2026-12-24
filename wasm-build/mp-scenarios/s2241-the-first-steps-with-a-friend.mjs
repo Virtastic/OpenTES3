@@ -143,9 +143,9 @@ export const PARTS = {
       const has = await countUntil(ctx, a, PACKAGE, (n) => n >= 1, 15_000);
       ctx.log(`   A has ${has} of B's package${has ? '' : ': it lies on the floor, as good as lost'}`);
       await closeWindows(ctx, a).catch(() => {});
-      await ctx.sleep(4_000); // B's pack reaches the server's record
       assert.equal(await countOf(b, PACKAGE), 0, 'B still has one');
-      assert.equal(invCount(await docByGlobal(ctx, MARK, MARKS.b), PACKAGE), 0, "the server's record of B still has one");
+      const written = await until(ctx, async () => { const d = await docByGlobal(ctx, MARK, MARKS.b); return !!d && invCount(d, PACKAGE) === 0; }, 20_000, 1_000); // written in batches
+      assert.ok(written, "the server's record of B still has one after 20 s");
       assert.equal(await stageNow(b, M.quest), M.asked, "B's stage");
     });
     const b2 = await P.setup('B logs in anew', async () => { P.off(b); const c = await relogFresh(ctx, b, 's41way-b', boot); P.on(c); return c; });
@@ -284,9 +284,9 @@ const LOOKS = {
 /** One finding: its own players, its own limit; what goes wrong in it stays in it. */
 async function part(ctx, v, n) {
   const clients = [], stops = [], faults = [], t0 = Date.now(), within = (p, ms) => Promise.race([p, ctx.sleep(ms).then(() => null)]).catch(() => null);
-  let step = 'the start', timer;
+  let step = 'the start', timer, ended = false; // ended: a start or a login still under way at the limit brings its page only now; it is closed at once
   /** fault: a check that failed and does not end the part. Whatever comes later, the verdict is FAIL. */
-  const P = { stops, fault: (msg) => { faults.push(msg); ctx.log(`   FAULT ${n}: ${msg}`); }, on: (...cs) => clients.push(...cs), off: (c) => { const i = clients.indexOf(c); if (i >= 0) clients.splice(i, 1); },
+  const P = { stops: { push: (s) => { if (ended) s().catch(() => {}); else stops.push(s); } }, fault: (msg) => { faults.push(msg); ctx.log(`   FAULT ${n}: ${msg}`); }, on: (...cs) => { if (ended) for (const c of cs) within(c.close(), 20_000); else clients.push(...cs); }, off: (c) => { const i = clients.indexOf(c); if (i >= 0) clients.splice(i, 1); },
     setup: async (what, fn) => { step = what; try { const r = await fn(); step = `after "${what}"`; return r; } catch (e) { throw e instanceof Unjudged ? e : new Unjudged(`${what}: ${first(e)}`, { cause: e }); } } };
   ctx.log(`--- ${n}: ${CLAIMS[n]}`);
   try {
@@ -311,6 +311,7 @@ async function part(ctx, v, n) {
     if (faults.length) v.fail(n, `${faults.join(' | ')}; then: ${first(e)}`); else if (e instanceof Unjudged || gone(e)) v.skip(n, first(e)); else v.fail(n, first(e));
   } finally {
     clearTimeout(timer);
+    ended = true;
     await within(Promise.all(stops.map((s) => s())), 10_000);
     for (const c of clients) {
       if (c.luaErrors().length) ctx.log(`Lua errors of ${c.name} (printed, not judged): ${c.luaErrors().slice(0, 3).join(' | ')}`);
