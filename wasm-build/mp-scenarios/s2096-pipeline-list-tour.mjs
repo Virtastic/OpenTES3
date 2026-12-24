@@ -21,10 +21,12 @@
 //     [HARNESS_DOCKER_ARGS='-e S2096_VARIANTS=low,igpu -e S2096_FORM=full'] ... bash ci/jenkins/run-harness.sh
 // S2096_QUERY='&rainlite=1' goes after every variant's own switches: a tier recorded with a look that becomes its default only
 // later. A run removes the files of its own variants alone, so the tiers can be recorded one after the other in one worktree.
-// RETAIL DATA + managed peer + TEST_HOOKS. WRITTEN, NOT RUN (2026-12-22).
+// S2096_ONLY=census-office,under-water: only these stops of the tour, in this order (a name may come twice; S2096_TIMES=5: five clients, one after the other), into <variant>-9-only.txt beside the
+// files of a run before; it says how many pipelines those files did not have.
+// RETAIL DATA + managed peer + TEST_HOOKS. Ran 2026-12-24 (65b8c54f): 240 of high with HDR, 235 of high, 140 of built-in graphics in 48 minutes.
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { acceptSkip, bootClient, errMsg } from './_abrun.mjs';
 import { chargenNameOwn, chargenPicks, closeWindows, escapeWindows, leaveShip } from './_dayone.mjs';
@@ -34,7 +36,7 @@ import { ROOT, awaitSky } from './_webgpuab.mjs';
 import { RETAIL, gpuErrors } from './_wgproof.mjs';
 import { SERVER_RULES, faceCommand } from '../look-ab.mjs';
 import { placeCommand, standing } from '../ghost-looks.mjs';
-import { BUDGET_MIN, LEGS, LOOKS, MIN_RECORDS, formOf, recordedFile, stopsOf, variantsOf, worth } from '../pipeline-tour.mjs';
+import { BUDGET_MIN, LEGS, LOOKS, MIN_RECORDS, formOf, legsOnly, recordedFile, stopsOf, variantsOf, worth } from '../pipeline-tour.mjs';
 import { MAX_ENTRIES, mergeRecorded } from '../webgpu/pipeline-list.mjs';
 
 export const managedPeer = true;
@@ -42,6 +44,7 @@ export const bootTimeoutMs = 420_000;
 const FORM = formOf(process.env.S2096_FORM);
 const EXTRA = process.env.S2096_QUERY ?? '';
 if (EXTRA && !/^(&\w+=[\w.-]+)+$/.test(EXTRA)) throw new Error(`S2096_QUERY: "${EXTRA}" is not &name=value`);
+const ONLY = legsOnly(process.env.S2096_ONLY, process.env.S2096_TIMES), TOUR = ONLY ?? LEGS;
 /** A leg begun just before the budget ends still boots and finishes its stop. */
 export const timeoutMs = variantsOf(process.env.S2096_VARIANTS).length * (BUDGET_MIN[FORM] + 15) * 60_000;
 export const serverRules = SERVER_RULES;
@@ -127,7 +130,7 @@ async function record(ctx, variant, dir, rows) {
   const count = () => mergeRecorded([...texts.values()]).variants.get(variant.name)?.length ?? 0;
   const over = (t0) => Date.now() - t0 > BUDGET_MIN[FORM] * 60_000 || count() >= MAX_ENTRIES;
   const t0 = Date.now();
-  for (const leg of LEGS) {
+  for (const leg of TOUR) {
     const stops = stopsOf(leg, FORM);
     if (!stops.length) continue;
     if (over(t0)) { left.push(...stops.map((s) => s.name)); continue; }
@@ -155,7 +158,7 @@ async function record(ctx, variant, dir, rows) {
     } catch (e) { missed.push(`${variant.id} ${leg.id}: ${errMsg(e)}`); } finally { await c?.close?.(); }
   }
   if (left.length) ctx.log(`NOTE ${variant.id}: ${count() >= MAX_ENTRIES ? 'the list is full' : `${BUDGET_MIN[FORM]} minutes are over`}, not visited: ${left.join(', ')}`);
-  if (count() < MIN_RECORDS) missed.push(`${variant.id}: ${count()} pipelines recorded, expected ${MIN_RECORDS} or more`);
+  if (!ONLY && count() < MIN_RECORDS) missed.push(`${variant.id}: ${count()} pipelines recorded, expected ${MIN_RECORDS} or more`);
   return missed;
 }
 
@@ -166,8 +169,13 @@ export default async function run(ctx) {
   mkdirSync(dir, { recursive: true });
   const missed = [], rows = [];
   for (const v of variantsOf(process.env.S2096_VARIANTS)) {
-    for (const leg of LEGS) rmSync(join(dir, `${v.id}-${leg.id}.txt`), { force: true }); // an older run's
+    for (const leg of TOUR) rmSync(join(dir, `${v.id}-${leg.id}.txt`), { force: true }); // an older run's
+    const had = new Set(readdirSync(dir).filter((f) => f.startsWith(`${v.id}-`)).flatMap((f) => mergeRecorded([readFileSync(join(dir, f), 'utf8')]).variants.get(v.name) ?? []).map((x) => x.key));
     missed.push(...await record(ctx, v, dir, rows));
+    if (ONLY) {
+      const now = mergeRecorded(ONLY.map((l) => join(dir, `${v.id}-${l.id}.txt`)).filter((x) => existsSync(x)).map((x) => readFileSync(x, 'utf8'))).variants.get(v.name) ?? [];
+      ctx.log(`S2096 ONLY ${v.id}: ${now.length} recorded, ${now.filter((x) => !had.has(x.key)).length} of them not in the ${had.size} recorded before`);
+    }
   }
   for (const r of worth(rows)) ctx.log(`S2096 WORTH ${r.perMin} a minute: ${r.name} (+${r.added} in ${r.s} s)`);
   for (const m of missed) ctx.log(`MISSED ${m}`);

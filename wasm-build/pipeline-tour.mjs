@@ -31,7 +31,8 @@ const STREET = at('seyda-street');
 const ARRILLE = { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } };
 const { noon, dusk, night } = HOURS;
 
-const OFFICE = { cell: 'Seyda Neen, Census and Excise Office', outsideCell: '-2,-9', outside: { x: -10199, y: -71534, z: 300 } };
+// Before its front door. Outside the back door, where a new character comes out, the nearest door that opens is the warehouse's (65b8c54f, 24 December).
+const OFFICE = { cell: 'Seyda Neen, Census and Excise Office', outsideCell: '-2,-9', outside: { x: -11056, y: -72286, z: 300 } };
 
 /**
  * The legs, one client each, with an empty storage of its own; pipeline-list.mjs puts their files together in this order.
@@ -87,6 +88,18 @@ export const LEGS = [
     { name: 'great-bazaar-night', here: true, hour: night, full: true },
   ] },
 ];
+/** S2096_ONLY: stops of the tour by name, in the order they are given and as often, as one leg with a file of its own behind the others: to put
+ *  a missed stop into a recording, or to do one thing several times; `times` (S2096_TIMES): each time with a client of its own. Null without names. */
+export function legsOnly(names, times = 1) {
+  const want = String(names ?? '').split(',').map((s) => s.trim()).filter(Boolean), tour = LEGS.find((l) => l.id === '2-tour');
+  if (!want.length) return null;
+  const stops = want.map((name) => {
+    const s = tour.stops.find((x) => x.name === name);
+    if (!s) throw new Error(`no stop ${name} (${tour.stops.map((x) => x.name).join(', ')})`);
+    return { ...s, full: false };
+  });
+  return Array.from({ length: Math.max(1, Number(times) || 1) }, (_, i) => ({ ...tour, id: i ? `9-only-${i + 1}` : '9-only', stops }));
+}
 export const stopsOf = (leg, form) => leg.stops.filter((s) => form === 'full' || !s.full);
 
 /** Minutes for one variant, boots included. The short form starts no stop after that and says which it left out; both end

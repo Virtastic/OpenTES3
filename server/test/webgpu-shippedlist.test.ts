@@ -254,6 +254,42 @@ test('830: on the machine that records, each variant of the tour is the one its 
   assert.deepEqual(looks(pageCfg(`?mp=1${t.VARIANTS.find((x: Any) => x.id === 'igpu').query}`, ...ARC, 8)), looks(pageCfg('?mp=1', ...UHD, 8)));
 });
 
+const MASTER = [process.env.OMW_MWDATA ?? join(ROOT, 'play', 'mwdata')].map((d) => join(d, 'Morrowind.esm')).find((f) => existsSync(f));
+test('830: the way into the Census Office is its front door: of the doors a grown character can open, the nearest leads there', { skip: !MASTER && 'no retail data' }, async () => {
+  const t: Any = await import(join(ROOT, 'wasm-build', 'pipeline-tour.mjs'));
+  const { readRecords }: Any = await import(join(ROOT, 'server', 'tools', 'esm-reader.mjs'));
+  const zs = (b: Buffer) => b.toString('latin1').replace(/\0.*/s, '');
+  const doors: { id: string; to: string; x: number; y: number }[] = [];
+  for (const r of readRecords(MASTER!)) {
+    if (r.type !== 'CELL') continue;
+    const subs: [string, Buffer][] = [...r.subs].map((x: Any) => (Array.isArray(x) ? x : [x.type ?? x.name ?? x.tag, x.data ?? x.buf]) as [string, Buffer]);
+    const c = subs.find(([k]) => k === 'DATA')?.[1];
+    if (!c || (c.readInt32LE(0) & 1) || c.readInt32LE(4) !== -2 || c.readInt32LE(8) !== -9) continue;
+    let ref: Any = null;
+    for (const [k, b] of subs) {
+      if (k === 'FRMR') ref = {};
+      else if (ref && k === 'NAME') ref.id = zs(b).toLowerCase();
+      else if (ref && k === 'DNAM') ref.to = zs(b);
+      else if (ref && k === 'DATA' && ref.to) doors.push({ id: ref.id, to: ref.to, x: b.readFloatLE(0), y: b.readFloatLE(4) });
+    }
+  }
+  const nearest = (o: Any) => doors.filter((d) => /door/.test(d.id) && !/chargen/.test(d.id)).sort((p, q) => Math.hypot(p.x - o.x, p.y - o.y) - Math.hypot(q.x - o.x, q.y - o.y))[0]!;
+  const office = t.LEGS.flatMap((l: Any) => l.stops).find((x: Any) => x.name === 'census-office').interior;
+  assert.equal(nearest(office.outside).to, office.cell);
+  assert.match(nearest({ x: -10199, y: -71534 }).to, /Warehouse/, 'as on 65b8c54f, 24 December: from behind the house it is the warehouse');
+});
+test('830: S2096_ONLY takes stops by name, in order and as often as said, into a file behind the others', tree, async () => {
+  const t: Any = await import(join(ROOT, 'wasm-build', 'pipeline-tour.mjs'));
+  assert.equal(t.legsOnly(''), null);
+  const [leg, ...more] = t.legsOnly('under-water, seyda-docks,under-water');
+  assert.equal(more.length, 0);
+  assert.deepEqual(t.stopsOf(leg, 'short').map((s: Any) => s.name), ['under-water', 'seyda-docks', 'under-water'], 'also a stop the short form leaves out');
+  assert.equal(leg.query, t.LEGS[1].query);
+  assert.deepEqual(['high-9-only.txt', ...t.LEGS.map((l: Any) => `high-${l.id}.txt`)].sort().at(-1), 'high-9-only.txt', 'read last: what the tour met first stays first');
+  assert.deepEqual(t.legsOnly('under-water', '3').map((l: Any) => l.id), ['9-only', '9-only-2', '9-only-3']);
+  assert.throws(() => t.legsOnly('census'), /no stop census /);
+});
+
 test('830: one tier recorded again keeps the others, and what is missing is said', tree, async () => {
   const tool: Any = await import(TOOL), t: Any = await import(join(ROOT, 'wasm-build', 'pipeline-tour.mjs'));
   const A = rec(tool, 'a.vert.wgsl', 'a.frag.wgsl'), B = rec(tool, 'b.vert.wgsl', 'a.frag.wgsl'), C = rec(tool, 'c.vert.wgsl', 'a.frag.wgsl');
