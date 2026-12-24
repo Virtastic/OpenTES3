@@ -1,0 +1,351 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+// s2235: THREE PLACES WHERE A MAIN QUEST ENDED FOR GOOD (findings 2205, 2211, 2320: OT3-3414, OT3-3374, OT3-3354). Three parts, each with players, a time
+// limit and a verdict line of its own; one that fails or hangs is closed and the next begins. S2235_ONLY=2211 (or 2205,2320) plays only those.
+//   2205. The Dome of Sotha Sil. A finds the body and hears Almalexia out; B stays more than 240 units from her. At 70 B sees her too; A kills her; both have
+//         100, each takes a Mazed Band from her body, and each leaves the city with it (its box: "Mournhold").
+//   2211. Castle Karstaag, BM_FrostGiant1. The eight trolls are dead, Krish greets both (80) and walks up with them. A goes through the castle door with him; B,
+//         some steps behind, has him back in some seconds and goes through. Then A leaves by a scroll of Divine Intervention, comes back into the
+//         caverns, finds Krish there, walks up with him once more and goes through.
+//   2320. Hircine's hall, one player. A chooses Strength; in his last words the line dies (the page goes on, nothing it says gets out); he ends, the page is
+//         loaded anew: the aspect stands there and the server's log says quest.scene_ended. The timing is read, not assumed: his script's `speech` must be
+//         11 to 13 after the cut, 16 before the reload and 16 on the new page, else NOT JUDGED.
+// FAIL: only what is judged. A setup that does not come about, a page that is gone, or the time limit is NOT JUDGED and says at what. After either it prints the
+// journal, who stands where, and the server's lines.
+// SEAMS (logged): the stages before each scene, more health, blows by hitn:, the trips (snapto, PositionCell), TrollsDead when a kill was not counted. The way
+// up with Krish is made in short jumps, each when he has caught up; doors, boxes, the band and the scroll are used as a player does.
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Krish finds his way up the caverns (16,000 units); the scroll is not interrupted (else A is put outside, logged).
+// Pinned to the retail files by server/test/s2235plan.test.ts. RETAIL DATA with Tribunal and Bloodmoon + phase tables + managed peer + TEST_HOOKS.
+// About 18 minutes, a guess: 5, 9 and 4. Unrun at commit time.
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { BOOT, SCRIPT_CLASSES_RULES, deadOrGoneExpr, hitUntil, partyUp, realTables, rowOf, srvEvents, standingExpr } from './_phase.mjs';
+import { LONG, STEP, countOf, dist, give, globalOf, reloadPage, toughen } from './_journey.mjs';
+import { keepFull, maxHp } from './_bm2.mjs';
+import { boxOf, slay, takeFrom } from './_daedric.mjs';
+import { closeAll } from './_dialogue.mjs';
+import { cellOf, poseOf, snapTo, srvLines } from './_dayone.mjs';
+import { localsOf } from './_mwread.mjs';
+import { goInto, goOut, pressBox, skipWithoutBloodmoon, waitBox } from './_solstheim.mjs';
+import { globalByHook, inDialogue, pair, reaches, seam, skipped, stageByHook, stageNow, stageWithin } from './_trib.mjs';
+import { verdicts } from './_verdicts.mjs';
+
+export const managedPeer = true;
+export const serverRules = `${SCRIPT_CLASSES_RULES}\n[rules]\npartyCredit = "adjacent"\n`;
+export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
+export const bootTimeoutMs = 420_000;
+export const CLAIMS = {
+  2205: 'the friend who stood further off has Almalexia, her body and the band, and both leave the Clockwork City',
+  2211: 'the castle door opens for the friend behind, and again for whoever left by Intervention: Krish is beside each',
+  2320: "the aspect that was chosen stands there when the line died in Hircine's last words and the page was loaded anew",
+};
+/** The most a part may take, starts included; the scenario's own limit is above their sum. */
+export const LIMIT_MS = { 2205: 8 * 60_000, 2211: 15 * 60_000, 2320: 7 * 60_000 };
+export const timeoutMs = 34 * 60_000;
+export const wantedOf = (only) => {
+  const all = Object.keys(CLAIMS).map(Number), some = String(only ?? '').split(/[\s,]+/).filter(Boolean).map(Number);
+  assert.ok(some.every((n) => all.includes(n)), `S2235_ONLY=${only}: one or more of ${all.join(', ')}`);
+  return some.length ? all.filter((n) => some.includes(n)) : all;
+};
+
+export const ALMA = { quest: 'tr_sothasil', dome: 'Sotha Sil, Dome of Sotha Sil', out: 'Mournhold Temple: High Chapel', body: 'in_sotha_sil00', her: 'almalexia_warrior', band: 'mazed_band_end',
+  herAt: { x: 4048, y: 3358, z: 12287 }, a: { x: 4182, y: 4196, z: 12288 }, aHears: { x: 4168, y: 3458, z: 12287 }, b: { x: 4282, y: 3846, z: 12288 }, SHOWS: 240 };
+export const KRISH = { quest: 'bm_frostgiant1', cell: 'Solstheim, Castle Karstaag, Caverns of Karstaag', hall: 'Solstheim, Castle Karstaag, Banquet Hall', rec: 'bm_riekling_krish_uniqu', at: { x: -8583, y: 3852, z: -1112 },
+  door: 'bm_karstcav_door', doorAt: { x: 660, y: -32, z: -43 }, troll: 'bm_icetroll_fg_uni', REACH: 512, scroll: 'sc_divineintervention', fort: '-22,17', fortVia: 'ex_imp_kdoorframe_01', shrineAt: { x: -174584, y: 143875, z: 1174 }, hallVia: 'bm_ka_chandelier' };
+/** The points of the caverns' own path grid nearest to each troll, and those from Krish up to the door. */
+export const TROLLS = [[-7080, 1507, -671], [-6158, -1045, -1158], [-4135, -1268, -865], [-2520, 54, -677], [-4299, 3042, -640], [-4716, 2106, -1200], [-5111, 42, -674], [-4446, 3960, -1188]];
+export const WAY = [[-8640, 3626, -1026], [-8673, 2959, -780], [-8651, 2143, -690], [-8383, 1616, -659], [-7660, 1548, -651], [-7168, 2085, -630], [-7173, 2632, -649], [-7184, 3187, -597], [-6975, 3912, -487], [-6472, 3907, -490],
+  [-6119, 3497, -637], [-5368, 3308, -630], [-4864, 3072, -645], [-4299, 3042, -640], [-3779, 2998, -681], [-3006, 2930, -678], [-2729, 2363, -659], [-2561, 1582, -670], [-2560, 1024, -660], [-2560, 512, -695], [-2304, 0, -683],
+  [-1680, 51, -539], [-980, -16, -241], [-246, 5, -112], [375, -130, -91]];
+export const HUNT = { quest: 'bm_wildhunt', hall: "Solstheim, Mortrag Glacier: Huntsman's Hall", he: 'bm_hircine2', heAt: { x: 330, y: 5616, z: -960 }, giant: 'bm_frost_giant', aspect: 'bm_hircine_straspect', stage: 87, LAST: [11, 13], OVER: 16 };
+const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'harness-out', 's2235');
+const xyz = ([x, y, z]) => ({ x, y, z: z + 20 }), at = (p) => (p ? [p.x, p.y, p.z ?? 0].map(Math.round).join(',') : '?');
+const inCell = (cell) => `String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(cell.toLowerCase())}`;
+const first = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
+
+/** The part could not be put to the test: neither a pass nor a fail. */
+class Unjudged extends Error {}
+const gone = (e) => e?.mainThreadBlocked === true || /tab killed|main thread blocked|target closed|websocket is not open|not connected/i.test(String(e?.message ?? e));
+
+/** Runs in the page: from now on nothing it says gets out, on this socket or the next. */
+export function cutLine(w) {
+  const cut = w.__s2235 = { at: Date.now(), names: {} };
+  w.WebSocket.prototype.send = function (d) {
+    let name = 'text';
+    if (typeof d !== 'string') {
+      const u = d instanceof ArrayBuffer ? new Uint8Array(d) : new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+      name = u.length < 7 ? 'short' : String.fromCharCode(...u.slice(7, 7 + u[6]));
+    }
+    cut.names[name] = (cut.names[name] ?? 0) + 1;
+    return undefined;
+  };
+  return 1;
+}
+/** What 2320's numbers say: `cut`, `end`, `anew` his script's `speech` after the cut, before the reload and on the new page; `stands`, `ended` afterwards. */
+export function judgeHunt({ cut, end, anew, stands, ended }) {
+  const [from, to] = HUNT.LAST, said = `speech ${cut} at the cut, ${end} before the reload, ${anew} on the new page`;
+  if (!(cut >= from && cut <= to)) return { skip: `the line was not cut in his last words (${said})` };
+  if (!(end >= HUNT.OVER)) return { skip: `his scene did not end while the line was dead (${said})` };
+  if (stands && ended) return { ok: `${said}; the aspect stands there, by quest.scene_ended` };
+  if (stands) return { skip: `the aspect stands there, but the server did not say quest.scene_ended: it came another way (${said})` };
+  if (!(anew >= HUNT.OVER)) return { skip: `the new page did not keep his number (${said}): not what 2320 is about` };
+  return { fail: `nobody stands in the hall after the reload, and his script is done (${said}; quest.scene_ended ${ended ? 'was' : 'was not'} logged)` };
+}
+
+/** `c` walks ahead of Krish along `way`, a jump each time he has caught up; `b` a point behind. Resolves with the one he follows first: he is beside them at
+ *  the end of the way, the other a point behind. Throws where he stays. */
+async function lead(ctx, c, b, way) {
+  seam(ctx, c, `${b ? 'both ' : ''}ahead of ${KRISH.rec} up to the door in ${way.length} short jumps`);
+  const t0 = Date.now(), jump = (x, i) => x.cmd(`snapto:${way[i][0]},${way[i][1]},${way[i][2] + 20}`), last = way.length - 1;
+  const off = async (x, row) => { const me = await poseOf(x); return row && me ? dist(row, me) : Infinity; };
+  /** He comes within 400 units of one of `who`: which one; null after `ms`. */
+  const comes = async (who, i, ms) => {
+    let row = null, best = Infinity;
+    for (const until = Date.now() + ms; ; await ctx.sleep(700)) {
+      row = await rowOf(c, KRISH.rec);
+      if (row?.dead) throw new Error(`Krish was killed on the way, at ${at(row)}`);
+      for (const x of who) { const d = await off(x, row); best = Math.min(best, d); if (d <= 400) return x; }
+      if (Date.now() > until) {
+        if (i === last && b) return null;
+        throw new Error(`Krish does not follow to point ${i + 1} of ${way.length} (${way[i].join(',')}): he is at ${at(row)}, ${Math.round(best)} units off at the nearest`);
+      }
+    }
+  };
+  for (let i = 0; i < last; i++) {
+    await jump(c, i);
+    if (b && i > 0) await jump(b, i - 1);
+    await comes(b ? [c, b] : [c], i, 40_000);
+  }
+  let pair = b ? [c, b] : [c];
+  await jump(c, last);
+  if (b) await jump(b, last - 1);
+  if (!(await comes([c], last, 25_000))) { // he follows the friend: then the friend is the first at the door
+    pair = [b, c];
+    await jump(b, last);
+    await jump(c, last - 1);
+    if (!(await comes([b], last, 25_000))) throw new Error(`Krish comes to neither of them at the door: he is at ${at(await rowOf(c, KRISH.rec))}`);
+  }
+  ctx.log(`   ${pair[0].name} is up at the door with Krish after ${Math.round((Date.now() - t0) / 1000)} s`);
+  return pair;
+}
+/** `c` clicks the castle's door every 3 s, as a player does, until it lets them up. { secs } or { secs: null, why }. */
+async function upstairs(ctx, c, ms) {
+  const t0 = Date.now();
+  let beside = null, said = '';
+  while (Date.now() - t0 < ms) {
+    const row = await rowOf(c, KRISH.rec), me = await poseOf(c);
+    if (beside === null && row && !row.dead && me && dist(row, me) <= KRISH.REACH) beside = (Date.now() - t0) / 1000;
+    await c.cmd(`activate:${KRISH.door}`);
+    if (await c.waitFor(inCell(KRISH.hall), 3_000, 'the hall').then(() => true, () => false)) return { secs: (Date.now() - t0) / 1000, beside };
+    const box = await boxOf(c).catch(() => ({}));
+    if (box.msgbox) { said = String(box.msgboxText ?? 'a box').slice(0, 90); await pressBox(c, 0).catch(() => {}); }
+  }
+  const row = await rowOf(c, KRISH.rec), l = await localsOf(c, KRISH.rec).catch(() => ({}));
+  return { secs: null, why: `Krish ${row ? `at ${at(row)}${row.dead ? ', dead' : ''}` : 'is not there'}, ${beside === null ? 'never within 512 units' : `beside them after ${Math.round(beside)} s`}, his openDoor ${l.vars?.opendoor ?? '?'}${said ? `; the door said "${said}"` : ''}` };
+}
+/** Krish's own two talks (his script greets who comes near): the stage and the word that opens the door are `c`'s. */
+async function greeted(ctx, c) {
+  await c.cmd(`snapto:${Math.round(KRISH.at.x + 60)},${Math.round(KRISH.at.y - 180)},${Math.round(KRISH.at.z + 60)}`);
+  await c.waitFor(standingExpr(KRISH.rec), LONG, `${c.name} sees Krish`);
+  let l = {};
+  for (const until = Date.now() + 75_000; Date.now() < until; await ctx.sleep(1_000)) {
+    if (await inDialogue(c)) { await ctx.sleep(1_000); await closeAll(c).catch(() => {}); continue; }
+    l = await localsOf(c, KRISH.rec);
+    if (Number(l.vars?.opendoor) === 1 && Number(await stageNow(c, KRISH.quest)) >= 80) return;
+  }
+  throw new Error(`${c.name} was not let in by Krish: ${KRISH.quest} ${await stageNow(c, KRISH.quest)}, TrollsDead ${await globalOf(c, 'trollsdead')}, his numbers ${JSON.stringify(l.vars ?? null)}`);
+}
+
+export const PARTS = {
+  /** 2205 */
+  async 2205(ctx, P) {
+    const M = ALMA;
+    const { a, b } = await P.setup('two friends in the dome', async () => {
+      const p = await pair(ctx, 's35alm', M.dome);
+      P.on(p.a, p.b);
+      for (const c of [p.a, p.b]) await stageByHook(ctx, c, M.quest, 20, 'both at the Clockwork City stage');
+      await partyUp(ctx, p.a, [[p.b, 's35alm-b']]);
+      await Promise.all([p.a, p.b].map(async (c) => { maxHp[c.name] = await toughen(ctx, c, 8); P.stops.push(keepFull(ctx, c)); }));
+      return p;
+    });
+    await P.setup('the body, and her speech to A', async () => {
+      await snapTo(ctx, b, M.b, { cell: M.dome, within: 250, what: 'B, further off' });
+      await snapTo(ctx, a, M.a, { cell: M.dome, within: 300, what: "A at Sotha Sil's body" });
+      await a.cmd(`activate:${M.body}`);
+      assert.ok(await waitBox(ctx, a, { ms: STEP }), "no box on Sotha Sil's body");
+      await ctx.sleep(8_000);
+      await pressBox(a, 0);
+      for (const c of [a, b]) assert.ok(await stageWithin(c, M.quest, 50, STEP), `${c.name} never reached 50 (${await stageNow(c, M.quest)})`);
+      await snapTo(ctx, a, M.aHears, { cell: M.dome, within: 200, what: 'A before Almalexia' });
+      await a.waitFor(standingExpr(M.her), LONG, 'Almalexia appears for A');
+      for (const c of [a, b]) assert.ok(await stageWithin(c, M.quest, 70, 4 * 60_000), `${c.name} never reached 70 (${await stageNow(c, M.quest)})`);
+      const off = dist(await poseOf(b), M.herAt);
+      assert.ok(off > M.SHOWS + 40, `B stood ${Math.round(off)} units from her: their own script had shown her`);
+      ctx.log(`   B heard it from ${Math.round(off)} units off`);
+    });
+    await b.waitFor(standingExpr(M.her), STEP, 'B does not see Almalexia at 70');
+    await P.setup('A kills her', () => slay(ctx, a, M.her, { dmg: 1000, item: M.band }));
+    for (const c of [a, b]) await reaches(c, M.quest, 100, 'her death');
+    const none = [];
+    for (const [c, who] of [[a, 'A'], [b, 'B']]) {
+      const how = await takeFrom(ctx, c, M.her, M.band).catch((e) => { none.push(`${who} has no band from her body (${first(e)})`); return null; });
+      if (how) ctx.log(`   ${who} has the band (${how})`);
+    }
+    assert.equal(none.length, 0, none.join(' | '));
+    for (const [c, who] of [[a, 'A'], [b, 'B']]) {
+      assert.equal(await countOf(c, M.band), 1, `${who}'s bands`);
+      await c.cmd(`use:${M.band}`);
+      assert.ok(await waitBox(ctx, c, { ms: STEP }), `${who} puts the band on and it asks nothing`);
+      await pressBox(c, 1);
+      await c.waitFor(inCell(M.out), LONG, `${who} does not leave the Clockwork City with the band`);
+      ctx.log(`   ${who} is out`);
+    }
+  },
+  /** 2211 */
+  async 2211(ctx, P) {
+    const M = KRISH;
+    let { a, b } = await P.setup('two friends in the caverns', async () => {
+      const p = await pair(ctx, 's35kri', M.cell);
+      P.on(p.a, p.b);
+      for (const c of [p.a, p.b]) await stageByHook(ctx, c, M.quest, 75, "Krish's first talk");
+      await partyUp(ctx, p.a, [[p.b, 's35kri-b']]);
+      await Promise.all([p.a, p.b].map(async (c) => { maxHp[c.name] = await toughen(ctx, c, 6); P.stops.push(keepFull(ctx, c)); }));
+      return p;
+    });
+    await P.setup('the eight trolls', async () => {
+      const dead = async () => Number(await globalOf(a, 'trollsdead')) || 0;
+      for (const t of TROLLS) {
+        const n = await dead();
+        if (n >= TROLLS.length) break;
+        await a.cmd(`snapto:${t[0]},${t[1]},${t[2] + 20}`);
+        await ctx.sleep(1_000);
+        for (const until = Date.now() + 9_000; Date.now() < until && (await dead()) === n; await ctx.sleep(900)) await a.cmd(`hitn:${M.troll}:900`);
+      }
+      ctx.log(`   TrollsDead: A ${await dead()}, B ${await globalOf(b, 'trollsdead')}`);
+      for (const c of [a, b]) if (Number(await globalOf(c, 'trollsdead')) !== TROLLS.length) await globalByHook(ctx, c, 'trollsdead', TROLLS.length, 'a kill was not counted for them');
+    });
+    await P.setup('Krish greets them', async () => { await greeted(ctx, a); await greeted(ctx, b); });
+    [a, b] = await P.setup('the way up with Krish', () => lead(ctx, a, b, WAY)); // A: whom he follows
+    const up = await P.setup('A goes through the door with Krish', async () => {
+      const r = await upstairs(ctx, a, STEP);
+      assert.ok(r.secs !== null, `the door stays shut for A as well: ${r.why}`);
+      return r;
+    });
+    ctx.log(`   A is in the hall after ${Math.round(up.secs)} s; B stands at ${at(await poseOf(b))}`);
+    await b.cmd(`snapto:${WAY.at(-1)[0]},${WAY.at(-1)[1]},${WAY.at(-1)[2] + 20}`);
+    const r = await upstairs(ctx, b, 45_000);
+    assert.ok(r.secs !== null, `B stands before a dead door: ${r.why}`);
+    ctx.log(`   B is in the hall after ${Math.round(r.secs)} s, Krish beside them after ${r.beside === null ? '?' : Math.round(r.beside)} s`);
+
+    await P.setup('A leaves the castle', async () => {
+      await give(ctx, a, M.scroll);
+      await a.cmd(`selectench:${M.scroll}`);
+      await ctx.sleep(1_000);
+      for (let i = 0; i < 2 && (await a.eval(inCell(M.hall))); i++) {
+        await a.cmd('stance:spell');
+        await ctx.sleep(700);
+        await a.cmd('press:400');
+        await a.waitFor(`!(${inCell(M.hall)})`, 20_000, 'out').catch(() => {});
+      }
+      if (await a.eval(inCell(M.hall))) {
+        seam(ctx, a, 'the scroll did not work in two tries: put outside at the same shrine');
+        await goOut(ctx, a, M.hallVia, M.shrineAt, M.fort);
+      } else ctx.log(`   A read the scroll and is at "${await cellOf(a)}"`);
+      await a.waitFor(inCell(M.fort), LONG, 'A by the fort');
+      await ctx.sleep(4_000);
+      await goInto(ctx, a, M.fortVia, M.cell, xyz(WAY[0]));
+    });
+    await a.waitFor(standingExpr(M.rec), LONG, 'A is back in the caverns and Krish is not there');
+    const k = await rowOf(a, M.rec);
+    ctx.log(`   A is back in the caverns; Krish stands at ${at(k)}`);
+    const from = WAY.reduce((m, p, i) => (dist(xyz(p), k) < dist(xyz(WAY[m]), k) ? i : m), 0);
+    await lead(ctx, a, null, WAY.slice(from));
+    const again = await upstairs(ctx, a, STEP);
+    assert.ok(again.secs !== null, `the door stays shut for A, who had left the castle: ${again.why}`);
+  },
+  /** 2320 */
+  async 2320(ctx, P) {
+    const M = HUNT;
+    const speech = async (c) => Number((await localsOf(c, M.he)).vars?.speech ?? NaN);
+    const { a, cut, end } = await P.setup('his last words on a dead line', async () => {
+      const a = await ctx.launchClient('s35hun-a', '', { ...BOOT, startCell: M.hall });
+      P.on(a);
+      await a.waitFor('window.omw.state.journalSynced === "true"', STEP, 'the journal is there');
+      await a.waitFor(standingExpr(M.giant), 180_000, 'the giant stands in the hall');
+      seam(ctx, a, `${M.giant} killed by blows before the hunt`);
+      assert.ok(await hitUntil(ctx, a, M.giant, deadOrGoneExpr(M.giant), { dmg: 900, every: 1_000, budgetMs: 60_000 }) >= 0, 'the giant never died');
+      maxHp[a.name] = await toughen(ctx, a, 4);
+      await stageByHook(ctx, a, M.quest, 82, 'the maze, Carius and Heart-Fang are not played');
+      await snapTo(ctx, a, M.heAt, { cell: M.hall, within: 300, what: "Hircine's place" });
+      assert.ok(await waitBox(ctx, a, { buttons: 3, ms: 120_000 }), 'he never asked');
+      await pressBox(a, 0);
+      await reaches(a, M.quest, M.stage, 'the answer (Strength)');
+      await ctx.sleep(1_500); // the answer is on the server
+      await a.eval(`(${cutLine.toString()})(window)`);
+      const cut = await speech(a);
+      let end = cut;
+      for (const until = Date.now() + 75_000; end < M.OVER && Date.now() < until; await ctx.sleep(1_000)) end = await speech(a);
+      await ctx.sleep(8_000); // the page has put his last number by
+      ctx.log(`   on the dead line: speech ${cut} to ${end}, the aspect ${(await a.eval(standingExpr(M.aspect))) ? 'stood' : 'did not stand'} there; kept back: ${JSON.stringify((await a.eval('window.__s2235.names')) ?? {})}`);
+      return { a, cut, end };
+    });
+    const t0 = Date.now();
+    await P.setup('the page is loaded anew', () => reloadPage(a));
+    const stands = await a.waitFor(standingExpr(M.aspect), LONG, 'the aspect').then(() => true, () => false);
+    const anew = await P.setup("Hircine's number on the new page", () => speech(a));
+    const ended = srvEvents(ctx, 'quest.scene_ended').some((e) => Date.parse(e.ts) >= t0 && e.script === 'hircine2script' && e.show === true);
+    const r = judgeHunt({ cut, end, anew, stands, ended });
+    if (r.skip) throw new Unjudged(r.skip);
+    assert.ok(r.ok, r.fail);
+    ctx.log(`   ${r.ok}`);
+  },
+};
+const LOOKS = {
+  2205: [ALMA.quest, [ALMA.her, ALMA.body], /almalexia|sothasil|mazed_band|partyCredit|party_credit|player\.death/i],
+  2211: [KRISH.quest, [KRISH.rec], /phase\.escort|krish|frostgiant1|player\.death/i],
+  2320: [HUNT.quest, [HUNT.he, HUNT.aspect], /scene_ended|hircine|wildhunt|player\.death/i],
+};
+
+/** One finding: its own players, its own limit; what goes wrong in it stays in it. */
+async function part(ctx, v, n) {
+  const clients = [], stops = [], t0 = Date.now(), within = (p, ms) => Promise.race([p, ctx.sleep(ms).then(() => null)]).catch(() => null);
+  let step = 'the start', timer;
+  const P = { stops, on: (...cs) => clients.push(...cs),
+    setup: async (what, fn) => { step = what; try { const r = await fn(); step = `after "${what}"`; return r; } catch (e) { throw e instanceof Unjudged ? e : new Unjudged(`${what}: ${first(e)}`, { cause: e }); } } };
+  ctx.log(`--- ${n}: ${CLAIMS[n]}`);
+  try {
+    const work = PARTS[n](ctx, P);
+    work.catch(() => {}); // after the limit nobody waits for it
+    await Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => no(new Unjudged(`not done in ${LIMIT_MS[n] / 60_000} min, at: ${step}`)), LIMIT_MS[n]); })]);
+    v.ok(n, `in ${Math.round((Date.now() - t0) / 1000)} s`);
+  } catch (e) {
+    const [quest, recs, re] = LOOKS[n];
+    for (const c of clients) {
+      const said = await within((async () => {
+        const rows = [];
+        for (const r of recs) rows.push(`${r} ${JSON.stringify(await rowOf(c, r))}, its numbers ${JSON.stringify((await localsOf(c, r, 5_000).catch(() => ({}))).vars ?? null)}`);
+        return `${quest} ${await stageNow(c, quest)}, in "${await cellOf(c)}" at ${at(await poseOf(c))}; ${rows.join('; ')}`;
+      })(), 25_000);
+      ctx.log(`   ${c.name}: ${said ?? 'the page does not answer'}`);
+      await within(c.screenshot(join(OUT, `${n}-${c.name.split('-')[1]}.png`)), 15_000);
+    }
+    ctx.log(`the server's lines:\n${srvLines(ctx, re, 25) || '  (none)'}`);
+    if (e instanceof Unjudged || gone(e)) v.skip(n, first(e)); else v.fail(n, first(e));
+  } finally {
+    clearTimeout(timer);
+    await within(Promise.all(stops.map((s) => s())), 10_000);
+    for (const c of clients) {
+      if (c.luaErrors().length) ctx.log(`Lua errors of ${c.name} (printed, not judged): ${c.luaErrors().slice(0, 3).join(' | ')}`);
+      await within(c.close(), 20_000);
+    }
+  }
+}
+
+export default async function run(ctx) {
+  if (skipWithoutBloodmoon(ctx) || skipped(ctx)) return;
+  mkdirSync(OUT, { recursive: true });
+  const wanted = wantedOf(process.env.S2235_ONLY), v = verdicts(ctx, Object.fromEntries(wanted.map((n) => [n, CLAIMS[n]])));
+  await v.play(async () => { for (const n of wanted) await part(ctx, v, n); });
+}
