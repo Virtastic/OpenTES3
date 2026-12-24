@@ -10,7 +10,7 @@
 //      the potion running, the key and the note there.
 //   4. A fresh page reads the dagger, the key and the note back from the SERVER.
 // s1801 is the half of findings 554 to 556 (a made item, a skill, an open window).
-// NEEDS: retail data, the managed peer, TEST_HOOKS, an engine with c4072692f. Unrun at commit time.
+// NEEDS: retail data, the managed peer, TEST_HOOKS, an engine with c4072692f. First played on 65b8c54f (24 December).
 import assert from 'node:assert/strict';
 import { BOOT, RETAIL } from './_phase.mjs';
 import { STEP, give, relogFresh } from './_journey.mjs';
@@ -72,7 +72,9 @@ export default async function run(ctx) {
   assert.equal(await a.eval('window.omw.state.authPath'), 'resume', 'the same page resumed');
   await a.waitFor('window.omw.state.baselineReady === "1"', STEP, 'the restore is done');
 
-  // --- 3. still there, and it stays.
+  // --- 3. still there, and it stays. The effects are put back a tick after the restore says it is done (identity.lua pendingActives; a purge would take
+  // them off again), so the potion has 4 s to be there: the first look on 65b8c54f (24 December) came in between.
+  for (const until = Date.now() + 4_000; Date.now() < until && !(await look(a)).actives.includes(POTION);) await ctx.sleep(250);
   for (const until = Date.now() + HOLD_MS; Date.now() < until; await ctx.sleep(1_000)) {
     const running = Date.now() - drunk < 50_000; // the potion lasts 60 s
     const why = lost(await look(a, { actives: running }));
