@@ -16,5 +16,5 @@
   lost. It now waits for the blow. Found by the reviewer of the first fix, by reading.
 - **As before:** creatures and enemies who attack on sight, people the game puts there anew, other players' companions (finding 963), creatures that serve nobody.
 - **Proof:** the Lua runner's "finding 1616" checks (fail without the fix), `server/test/friendlymatrix.test.ts` (the rule compiled and asked for every
-  pair; where the engine asks it is read in the source only). Not played.
+  pair; where the engine asks it is read in the source only). Played once: s2200 on 60271e3a (23 December), its part 1616 PASS.
 - **Needs:** peer rebuild (C++ and Lua), server; the same Lua is in the engine image. **Ticket:** OT3-2811.

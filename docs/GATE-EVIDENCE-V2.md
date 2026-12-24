@@ -132,6 +132,15 @@ build, the scenarios' author for the later ones):
 | s2156, 16:13, PASS, 240.9 s, first try, 2 of 2 verdicts | **36aaf16f6** | **1360, 1361:** two strangers at different legs of the walk each saw their own Fargoth go to all seven places and home, and the stump was filled for both. No order dropped in the server's log | The clock moved to 23 by hook, the lookout by hook | `rc-36aaf16f/z0watch-on.out` 58 to 96 |
 | s2235, parts 2205 and 2211, 16:22, red as a whole, 506.2 s: 2205 PASS, 2211 not judged | **36aaf16f6** | **2205:** the friend who heard Almalexia from 542 units off sees her, her body and the band; both have the band and both leave the Clockwork City | **2211: nothing shown.** Krish did not follow. By the logs the scenario had moved both friends about 2,100 units up the way by 16:21:31.83, half a second before his order to follow took effect (16:21:32.34, held back by the talk), and an escort sets out only once the leader has been near him (`aifollow.cpp`, some 384 units). That is my reading, not played. `TR_SothaSil` 20 and `BM_FrostGiant1` 75 by hook. Once more: ____ | `rc-36aaf16f/z0last2-on.out` 46 to 128; `z0last2-on-server.log` 728 to 773 |
 
+**Four scenarios whose earlier runs must not be read as a pass** (asked for by the coordinator, 12-24; every line checked in the log):
+
+| Scenario | What has really been played | What may be said | On 36aaf16f6 |
+|---|---|---|---|
+| s2201 "Every kill counts" (1554) | once, on `60271e3a`, 12-23, **red**: two trolls in one second counted right (15542 PASS); the reload was not judged (15541), the count had moved before the page was gone (`m2once-on.out` 64 to 68) | the scenario was mended (566f23b84) and has not played since | tonight: `____` |
+| s2200 striking back (1615, 1616) | once, on `60271e3a`, 12-23, **red**: the thief's bounty went from 1 to 41 for striking back (1615); 1616 passed (`m2back-on.out` 61, 62). By 461193e2a the thief had died just before that blow, so the scenario had a share in it | a second mend of the game and of the scenario, 461193e2a, is in 36aaf16f6; **no run has shown it** | tonight: `____` |
+| s2167 killed and gone (1430) | twice on `65b8c54f`, **both red**. First: nothing judged. Second: 2 of 3 passed (14302, 14303); the third part asked for something the scenario no longer asks (43058c7fc) (`n0kill.out`, `n0kill2-on.out` 71 to 74) | **no whole PASS on any build.** That the quest hears of the kill was seen (14302), with the page loaded anew, not by the door | 12-25, end of the reserve list: `____` |
+| s2232 companion (1062) | four times on `65b8c54f`: without the mend not judged, red, red; **with the mend of 1062 laid over the simulator one PASS** (`n0copym1-on.out` 124) | seen on 65b8c54f with the mend, not on the final build | 12-25, behind the dry run, if there is room: `____` |
+
 **Seen on `60271e3a`, 12-23** (logs in `rc-60271e3a/`; WebGPU, classes on, 0 WebGPU errors). They show that the fixes work there and prove nothing for the
 release head. The scenario files of s2132 and s2193 were newer than the images.
 
@@ -212,7 +221,7 @@ OT3-2032 (party members away from the leader do not share a world).
 
 | Of the 476 | |
 |---|---|
-| passed on 65b8c54f, not on the release head | 62: 45 with a verdict line of their own, 17 by a scenario that passed and names them or by a server log. For five of them (1062, 1360, 1361, 2213, 2461) the mend was laid over that build |
+| passed on 65b8c54f, not on the release head | 62: 45 with a verdict line of their own, 17 by a scenario that passed and names them or by a server log. For five of them (1062, 1360, 1361, 2213, 2461) the mend was laid over that build. 1430 counts by two verdicts of three; its scenario s2167 was red as a whole |
 | not passed yet, planned on a list for the release head | 51 |
 | not passed yet, on the list of 12-25 that plays as far as time allows (`rc-final-gap.txt`) | 113 |
 | neither | 250: 8 were played on 65b8c54f and are red or open, for 9 a scenario that names them passed on an older build, for 55 there is a scenario without a pass, 178 have server or Lua tests only |
