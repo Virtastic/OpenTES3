@@ -9,8 +9,8 @@
 // a house. This plays the way in its order, short: the line, the lake, the fight, his words outside, one login in between.
 // On e3469d9b (24 December, 14:26) he stood there for both, and after B's login for A only: B's page had the village without him.
 // The seven werewolves of the siege, set to 25 by hook, were alive then and killed B again and again; now the siege is fought.
-// READ: "VERDICT Korst". "outside after the login" is the control, red on e3469d9b. Is it red, three more say what brings him back
-// for B: out of the cell and back, a second login beside him, a login in the Greathall and out into the village.
+// READ: "VERDICT Korst". "outside after the login" is the control, red on e3469d9b. Is it red, four more say what brings him back
+// for B: into his hut and out again, a second login beside him, out of the cell and back, a login in the Greathall and out into the village.
 // SEAMS: BM_Draugr 10 and 85, BM_SkaalAttack 10 and 25 by quest:, the trips by PositionCell, the blows by hitn:.
 import { mirror, relogFresh, toughen } from './_journey.mjs';
 import { BOOT, acctName, factsOf, ownerToken } from './_phase.mjs';
@@ -25,8 +25,8 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 
 const TAG = 'kw', KORST = 'korst wind-eye', KORST_REF = 'c:11561:3', HALL = 'Skaal Village, The Greathall', HUT = "Skaal Village, Shaman's Hut", LAKE = '-20,23', VILLAGE = '-20,25', FAR = '-22,17';
-const LAKE_AT = [-158513, 195175, 90], FAR_AT = [-174937, 144676, 1050], HALL_AT = [0, 150, -240], OUTSIDE_AT = [-159017, 212262, 2949];
-export const ANCHORS = Object.fromEntries([HALL.toLowerCase(), LAKE, VILLAGE, FAR].map((k) => [k, BM1[k]]));
+const LAKE_AT = [-158513, 195175, 90], FAR_AT = [-174937, 144676, 1050], HALL_AT = [0, 150, -240], HUT_AT = [0, 60, -200], OUTSIDE_AT = [-159017, 212262, 2949];
+export const ANCHORS = { ...Object.fromEntries([HALL.toLowerCase(), LAKE, VILLAGE, FAR].map((k) => [k, BM1[k]])), [HUT.toLowerCase()]: 'in_s_longhouse_small' };
 const beat = (q, stage) => BM1_STEPS.find((s) => s.q === q && s.stage === stage);
 
 /** What the server keeps of Korst for each friend, in whatever cell: the facts of the character's own. */
@@ -71,10 +71,27 @@ async function afterLogin(S) {
   S.find(bad);
   const back = () => S.move(S.b, VILLAGE, spot(OUTSIDE_AT, 0), 'back into the village');
   for (const [where, way] of [
-    ['for B who left the cell and came back', async () => { await S.move(S.b, FAR, spot(FAR_AT, 0), 'eight cells away'); await S.ctx.sleep(8_000); await back(); }],
+    ['for B who went into his hut and came out', async () => { await S.move(S.b, HUT, spot(HUT_AT, 0), 'into his hut'); await S.ctx.sleep(5_000); await back(); }],
     ['for B after a second login beside him', () => login(S)],
+    ['for B who left the cell and came back', async () => { await S.move(S.b, FAR, spot(FAR_AT, 0), 'eight cells away'); await S.ctx.sleep(8_000); await back(); }],
     ['for B after a login in the Greathall and the way out', async () => { await S.move(S.b, HALL, spot(HALL_AT, 0), 'into the Greathall'); await login(S); await back(); }],
-  ]) await way().then(() => stands(S, [S.b], OUTSIDE_AT, where, 30_000), (e) => S.find(`${where}: not judged: ${String(e?.message ?? e).split('\n')[0]}`));
+  ]) {
+    try {
+      // A way counts only from a page without him: one that has him logs in once more first (the second login is that login itself).
+      let first = 'missing before';
+      if (await S.sees(S.b, KORST, 3_000).then(() => true, () => false)) {
+        first = 'there before that login';
+        if (!where.includes('second login')) {
+          await login(S);
+          first = await S.sees(S.b, KORST, 20_000).then(() => 'THERE after one more login, so this way is not judged', () => 'missing again after one more login');
+        }
+      }
+      S.log(`   ${where}: he was ${first}`);
+      if (first.startsWith('THERE')) continue;
+      await way();
+      await stands(S, [S.b], OUTSIDE_AT, where, 30_000);
+    } catch (e) { S.find(`${where}: not judged: ${String(e?.message ?? e).split('\n')[0]}`); }
+  }
 }
 
 export const STEPS = [
