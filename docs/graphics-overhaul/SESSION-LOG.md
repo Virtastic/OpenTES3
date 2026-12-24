@@ -3645,3 +3645,10 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - Measured twice on a quiet machine (table in `release-look.md`, section 4). Without the two, high keeps its 2 ms of graphics time in all three places; mid is 0.1 to 0.2 ms over its 1 ms. No difference to be seen.
 - The question is with the maintainer. s2005 and s1614 now ask the page what the server has switched off (`[fx] off`), so they pass with either answer; with an empty list they check as before.
 - **The maintainer said yes (24 December):** `contact` and `ssao` go off in the server's config, mid may stay 0.1 to 0.2 ms over its limit. The page's own defaults are unchanged, so a server without that line still shows both.
+
+## 2026-12-24, 07:15 UTC: the first pictures of the ship and the census office
+
+- s2165 on `65b8c54f`, 24 pictures: in order (`first-hour-look.md` section 1, `claims-sheet.md`). Two other judges say the same.
+- `roomshape` stays on for low: it does nothing on the ship (computed). The 13 to 18% darker sides belong to tombs.
+- High only, new: a grey patch on a plank beside the first lantern. Cause not proven; for January.
+- **Still open, final build:** s2226, the five dives, `laptopboth`.

@@ -10,7 +10,7 @@ OT3-1065, notes only, 2026-12-23, 08:15 UTC. What is new against the live build,
 - **On high and mid the first hour looks good.** The weakest things are hard leaves, pale colours by day, plants that never move, and dark towns at night.
 - **On low one thing is wrong and not just plain:** the land ends in a white wall.
 - **No look has ever been judged in cloudy weather**, and that is the weather of six hours in ten at Seyda Neen (section 2).
-- **The ship, character creation and the census office have never been photographed.** s2165 takes the ship and the office tonight.
+- **The ship, the race window and the census office have pictures since 24 December** (s2165, `65b8c54f`, high and low, 9:00, clear). Nothing black, missing or floating. That build did not yet have the looks switched on on 23 December.
 
 ## 1. Place by place
 
@@ -18,9 +18,9 @@ Builds: `fa9f1157` and `60271e3a` (22 December), `1152f3dc` (night of 23 Decembe
 
 | place | newest picture | good | dated or wrong | what cures it |
 |---|---|---|---|---|
-| **Prison ship** | none. Computed, three views | brown wood, lanterns, depth; a little lighter than the original | dark and all one brown; people may not stand out (a guess) | nothing needed. `?roomshape=1` changes **nothing** here |
+| **Prison ship** | **s2165, `65b8c54f`, high and low** | planks, hammocks, lanterns, people and the ladder can be told apart on both; on high the lanterns glow | low is dark: middle brightness 18 to 23 of 255, high 28 to 31, the original's light 11 to 12 (computed). High only: a smooth grey patch on a plank in the very first view, gone from the next spot | nothing before Christmas. `roomshape` changes **nothing** here (computed: the room's own light is already at our minimum); `daycolour` takes about 1 of 255 |
 | **Character creation** | none on WebGPU since November, when the figure was missing (OT3-3074, mended for the noon build) | - | - | s1011, 13:30 today |
-| **Census office** | none. Computed, two views | warm candles, clear shapes | nothing found | `roomshape`: hardly a difference |
+| **Census office** | **s2165, `65b8c54f`, high and low** | warm candles, clear shapes, clean faces; low nearly as bright as high | nothing found | `roomshape`: hardly a difference |
 | **Dock, by day** | **s2005 `docks-noon`, `65b8c54f`, high**; low: s2145 `water`, `fa9f1157` | high: a far shore with trees where the original has fog; shadows of ropes on the planks | the ship is not mirrored in the water on any tier (the original shows its hull); low: empty horizon, flat blue water | `?mirror=1` (off, dear); low: `lowfog`, `shore` |
 | **Seyda Neen, by day** | s2145 `street`, `fa9f1157`; s2003 and s2189, `60271e3a` | houses, thatch, big trees; high and mid: shadows of the bridge and trees | leaves like punched sheets, every tier; blurred ground close by; low: no shadows, a tree half dark and half white, white wall behind | low: `lowfog`. Leaves: OT3-1126, after Christmas |
 | **Seyda Neen, low sun** | s1481, 20 to 25, `1152f3dc`, high, small | **the best pictures of all**: pink clouds, haze, silhouettes | tops of boulders pale (OT3-2885) | a look question, later |
@@ -81,7 +81,7 @@ The order is my judgement.
 
 | what | who could take it | when |
 |---|---|---|
-| Ship, deck, dock, yard, office, captain | s2165, `S2165_BOOTS=high,low`, about 27 minutes (computed) | tonight, firm place, before 08:00 UTC. It never ran: first time it may stumble. Clear weather only |
+| Ship, deck, dock, yard, office, captain | s2165, high and low | **taken 24 December, 07:07 UTC**, on `65b8c54f`; red only because a dark wooden room has few colours. The look of the release is only in the final build |
 | Character creation | s1011 | 13:30 today |
 | Cloudy weather | step `lowfog`, one pair on low; `together`, low | 19:20 and this afternoon. **Mid and high: none**, see below |
 | Night on low | step `lowmoon` | this evening |
