@@ -1,6 +1,6 @@
 # OpenTES3 (v2): module gate evidence
 
-## The goal A to F on the Christmas release head (page prepared 2026-12-23, results still empty)
+## The goal A to F on the Christmas release head (page prepared 2026-12-23, results since 12-24, 12:36 UTC)
 
 `docs/GOAL-V2.md` is done when A to F all hold on **one** release head. This section is the form for that. Written on
 2026-12-23 before the head existed, from the plan, the scripts and every verdict line in `~/opentes3-work/logs`.
@@ -31,8 +31,8 @@
 
 | The head | |
 |---|---|
-| Release commit | `____` |
-| Test images, engine hash (`TEST_HOOKS=1`; A to E run on these) | `____` |
+| Release commit | `109ab2100` |
+| Test images, engine hash (`TEST_HOOKS=1`; A to E run on these) | `morrowind:h109ab210`, `openmw-mp:h109ab210`, engine `25e4da2b500a`, ready 12-24 12:29 UTC (`final-build-109ab210.out`) |
 | Settings in force in every run that counts (read them in its log) | WebGPU, script classes ON, asset pack ON; message compression off (`[limits] compressMessages = false`), 30 people shown (`maxVisiblePlayers = 30`), contact shadows and ambient occlusion off (`[fx] off = ["contact", "ssao"]`). A run without them is "not as shipped" and says so: `____` |
 | Build tree and inputs read before the bake (the laptop has bad memory): every tracked file against git (`treecheck.sh`), the inputs git does not hold (`inputcheck.sh`) | tree `____`; inputs `____` |
 | Production images, engine hash (`TEST_HOOKS=0`; F, and what goes live) | `____`: another build of the same commit, so another hash |
@@ -130,11 +130,13 @@ s2035 and s2036 had never run; s2132 passed on `60271e3a` without 2060. They pro
 | s2158, 11:34 UTC, FAIL, 389.6 s | 1378 after a reload (`13783`): Karrod attacks again, the server gave the order again at 11:32:48.858 | **1378 after a death: the game's, decided, January, OT3-3454:** A stood up in the throne room itself, and Karrod did nothing for 76 s. The scenario called it not judged, because it waits for A outside. After a Recall: not judged, the Recall never took in 8 tries under his blows (a guess: each blow broke off the cast). Won: not judged, he was not beaten in time | `n0k.out` 63 to 78; `n0k-server.log` 588, 589, 602, 670 |
 | s2033, 11:42 UTC, PASS, 393.0 s | 550 552 652 743 746 903 | none. By hooks: things out of the barrel and the body, the potions onto the rat, the way through Mournhold, a bounty of 40 | `n0pet-on.out` 86 to 95 |
 | s2060, 11:54 UTC, FAIL, 685.3 s, 23 of 25 beats without a finding | 2119 (the friend who was awake got no `TR_DBAttack`), 1001 (both friends see Almalexia after `TR_MazedBand` 100) | two beats red, causes found since. Step 15, `TR_ShrineDead` 60 not written (a seam set it): the game's share is 2464, the first friend's order to walk was dropped; the scenario's share is A's window left open, which held Dulni for two minutes, and a PositionCell in the middle of his walk. Step 2, another greeting for B: the scenario's, two lines have the same result and B carried the dart. Scenario mended in 1aecf77ab. Final build: `____` | `n0rest-on.out` 57 to 164, 68, 124, 189 |
+| s2057, 12:32 UTC, FAIL, 563.8 s, 41 of 45 beats without a finding, WebGPU, classes on | acts 1 and 2 of the main quest by two friends, first run ever; a hook set the stage after three of the red beats | four beats red, all the scenario's: the Dwemer box (new characters went in without health), Mehra's walk (asked once only), Divayth Fyr (he has a greeting of his own for whoever carries the artifact), Mehra at Holamayan (48 was hooked before the change of cell that moves her). Mended in 3f3117db2 and 28d877bd5, the mended file has not run. Final build: `____` | `n9st2057-on.out` 76, 131, 200, 226 |
 
 **Red on purpose, 12-24, 12:16 UTC, s2237, one player alone** (608.6 s, WebGPU, classes on, `red2237-on.out` 133 to 136): VERDICT 2464 FAIL (Urvel Dulni, `TR_ShrineDead` stays at 50) and
 VERDICT 2464105 FAIL (Rigmor, `BM_Trial` 105; never nearer than 2317 units to the pen). Both were let go and wandered about; the server's log has the end of each following
-(`red2237-on-server.log` 570, 1014) and no walk passed on. So the scenario notices the fault. The mend 53911178a is in the final build 109ab2100, where s2237 plays before
-everything else: 2464 `____`, 2464105 `____`.
+(`red2237-on-server.log` 570, 1014) and no walk passed on. So the scenario notices the fault. The mend 53911178a is in the final build 109ab2100, where s2237 was the
+first run of all: **2464 PASS, 2464105 PASS** (12-24 12:36 UTC, 236.7 s, engine 25e4da2b500a, WebGPU, classes and asset pack on, `rc-109ab210/z0sent-on.out` 123, 124, 134). Dulni wrote
+`TR_ShrineDead` 60 by his own script (line 108), Rigmor walked to the pen (line 120); the server passed the walk on (`z0sent-on-server.log` 684).
 
 **Red on purpose, 12-24, 09:00 to 09:20 UTC:** five faults whose mends are newer than `65b8c54f` were played there, to see that the scenarios notice them. Seen: 2300 and 2301
 (s2234, `n6lever-on.out` 114 and 115), 2281 (s2234, `n6lever2-on.out` 77; its first try passed because the fault needs a click on door 6 first), 2205 (s2235, `n6ends-on.out` 136),

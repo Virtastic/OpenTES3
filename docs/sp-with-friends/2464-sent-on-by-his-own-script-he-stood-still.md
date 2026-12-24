@@ -20,5 +20,6 @@
 - **Related:** 703, 1360, 1400, 1475 (who waits for an arrival), 271 (escorts).
 - **Left as it was:** a walk that leads out of the cell he stands in outdoors is still answered by placing him there (OT3-357), as for everybody else a quest touches.
 - **Proof:** `server/test/followersent2464.test.ts` (the real server, a stand-in simulator): red without the fix for one player alone, away from his home and at it; two
-  friends pass with and without it; with the fix 4 of 4. The fix (53911178a) is in the final build 109ab2100 and has **not been played yet**; `s2237` plays there first of all.
-  Final build: 2464 `____`, 2464105 `____`.
+  friends pass with and without it; with the fix 4 of 4. The fix (53911178a) is in the final build 109ab2100.
+- **Seen with the fix:** `s2237` on 109ab2100 (engine 25e4da2b500a), one player alone, 24 December, 12:36 UTC, WebGPU, script classes on: both pass (`rc-109ab210/z0sent-on.out` 123, 124).
+  Dulni's script wrote 60; Rigmor walked to the pen and, not judged, on into it.
