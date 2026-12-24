@@ -13,7 +13,7 @@
 //         11 to 13 after the cut, 16 before the reload and 16 on the new page, else NOT JUDGED.
 // FAIL: only what is judged. A setup that does not come about, a page that is gone, or the time limit is NOT JUDGED and says at what. After either it prints the
 // journal, who stands where, and the server's lines. In 2211 every question is asked whatever the one before said;
-// a door that opens only after the way out and in again, or after a new page, is a FAIL, and the line names that way round.
+// a door that opens only after the way out and in again, or after a new page, is a FAIL, and the line names that way round. In 2 and 3 he must be there within 30 s.
 // SEAMS (logged): the stages before each scene, more health, blows by hitn:, the trips (snapto, PositionCell), TrollsDead when a kill was not counted. The way
 // up with Krish is made in short jumps, each when he has caught up; doors, boxes, the band and the scroll are used as a player does.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Krish finds his way up the caverns (16,000 units); the scroll is not interrupted (else A is put outside, logged).
@@ -208,9 +208,11 @@ async function theDoor(ctx, P, a, b) {
   const homeFor = (c, t0) => { const e = srvEvents(ctx, 'world.home_again').find((x) => Date.parse(x.ts) >= t0 && (x.to ?? []).includes(c.name)); return e ? Date.parse(e.ts) : null; };
   /** With nobody left beside him in the hall the server takes his walk back after 120 s (ESCORT_GRACE_MS), so he is waited for that long, and how long is said. */
   const PATIENCE = 170_000;
+  /** What a player gives him, counted from the moment their page is in the caverns again: over it is a FAIL, also when he comes later (main, 24 December, 22:41 UTC). */
+  const SOON_S = 30;
+  const inTime = (r) => r.opens && r.waited <= SOON_S, late = (r) => (r.there && r.waited > SOON_S ? `; over the ${SOON_S} s that count` : '');
   /** `c` looks for him, walks up with him and tries the door: { there, opens, why }. With him or without: the door is tried where he is on their page. */
-  const tryIt = async (c, ms) => {
-    const t0 = Date.now();
+  const tryIt = async (c, ms, t0 = Date.now()) => {
     if (!(await stands(c, ms))) return { there: false, opens: false, why: `he is not on their page within ${Math.round(ms / 1000)} s` };
     const waited = Math.round((Date.now() - t0) / 1000);
     const k = await rowOf(c, M.rec);
@@ -226,7 +228,14 @@ async function theDoor(ctx, P, a, b) {
     ctx.log(`--- 2211.${n} ${what}`);
     try { await fn((line, ok, fault) => { ctx.log(`   ANSWER 2211.${n} ${what}: ${line}`); if (!ok) P.fault(`${n} ${what}: ${fault ?? line}`); }); } catch (e) { open.push(`${n} (${first(e)})`); ctx.log(`   ANSWER 2211.${n} ${what}: NOT ANSWERED, ${first(e)}`); }
   };
-  const inside = (c) => goInto(ctx, c, M.fortVia, M.cell, xyz(WAY[0]));
+  /** Into the caverns; resolves with the moment the page was there. */
+  const inside = async (c) => {
+    let t = null;
+    const there = c.waitFor(inCell(M.cell), LONG, 'the caverns').then(() => { t = Date.now(); }, () => {});
+    await goInto(ctx, c, M.fortVia, M.cell, xyz(WAY[0]));
+    await there;
+    return t ?? Date.now();
+  };
   const leave = async (c) => { // by the scroll, out of the hall
     assert.ok(await c.eval(inCell(M.hall)), `${c.name} is not in the hall but in "${await cellOf(c)}"`);
     await give(ctx, c, M.scroll);
@@ -315,9 +324,8 @@ async function theDoor(ctx, P, a, b) {
     const said = home ? `the server had him home again after ${Math.round((home - t0) / 1000)} s` : 'the server did not say that he is home again in 200 s';
     ctx.log(`   ${said}; 15 s more outside`);
     await ctx.sleep(15_000);
-    await inside(a);
-    const r = await tryIt(a, PATIENCE);
-    if (r.opens) return answer(`${said}, in again 15 s later: ${say(r)}`, true);
+    const r = await tryIt(a, PATIENCE, await inside(a));
+    if (r.opens) return answer(`${said}, in again 15 s later: ${say(r)}${late(r)}`, inTime(r));
     return answer(`${said}, in again 15 s later: ${say(r)}. After a reload of the page: ${say(await anew(a))}`, false);
   });
 
@@ -325,10 +333,9 @@ async function theDoor(ctx, P, a, b) {
     const t0 = Date.now();
     await leave(a);
     await ctx.sleep(4_000);
-    await inside(a);
-    const r = await tryIt(a, PATIENCE);
+    const r = await tryIt(a, PATIENCE, await inside(a));
     const home = homeFor(a, t0), when = home ? `; the server had him home again ${Math.round((home - t0) / 1000)} s after the scroll` : '; the server did not say that he is home again';
-    if (r.opens) return answer(`in again at once: ${say(r)}${when}`, true);
+    if (r.opens) return answer(`in again at once: ${say(r)}${late(r)}${when}`, inTime(r));
     return answer(`in again at once: ${say(r)}${when}. After a reload of the page: ${say(await anew(a))}`, false);
   });
   if (open.length) throw new Unjudged(`not answered: ${open.join(' | ')}`);
