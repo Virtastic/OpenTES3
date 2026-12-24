@@ -11,4 +11,4 @@
   told to show her again. Played on the server's side; that a page does it is by reading.
 - **Who stands at 70 without her from an older build** has her at the next login. **Not mended:** a character who is past 100 without the band. None is known.
 - **Proof:** `server/test/almalexia2200.test.ts` ("2205"), real server and model pages: a friend further off who strikes her or only watches, one near her, one who was elsewhere (not credited, and has all of it when they come), the leader leaving in the middle,
-  a new login at 70; one band each, nothing for a stranger; and the retail files, read. Not played in a browser. **Needs:** a server rebuild only.
+  a new login at 70; one band each, nothing for a stranger; and the retail files, read. **Played:** s2235 VERDICT 2205, PASS on the release head 36aaf16f6 (24 December, 16:22 UTC): the friend 542 units off has her, her body and the band, and both leave.
