@@ -18,10 +18,12 @@
 // B's bars are the server's word (selfStats); the companion's are his holder's (actorProbe hp).
 // SEAMS (logged): A's rank, stage and global by hook; health; every trip by Position or PositionCell, also up to the roof: the hatch and the street
 // door are not played. REAL: the three talks that hire the companion, the invitation, the way A leaves (the page is closed).
-// ASSUMPTIONS ONLY A RUN CAN CONFIRM: the simulator carries the companion up with B (they stand within 800 units, global.lua FOLLOW_RANGE) and
+// CONFIRMED BY THAT RUN: the simulator carries the companion up with B (they stand within 800 units, global.lua FOLLOW_RANGE) and
 // finds him ground on the roof; the open yard is open up to the height of the roof.
 // Script classes ON. RETAIL DATA with Bloodmoon + managed peer + TEST_HOOKS + phase tables. Needs the server of 2380 and 2381, the simulator of
-// 2382; on a build without them all three are red. About 7 minutes. Unrun at commit.
+// 2382; on a build without them all three are red. About 4 minutes.
+// First run: 65b8c54f, which has none of the mends, 24 December 05:15 UTC: all three judged and red, as they should be (the wall gone 6 s after A went
+// in; the roof 36 health, the measure 28, the next fall 29; the companion 19). So a PASS on a build with the mends says something.
 import assert from 'node:assert/strict';
 import { STEP, barsOf, poseOf, toughen } from './_journey.mjs';
 import { BOOT, SCRIPT_CLASSES_RULES, partyUp, rowOf, waitClasses } from './_phase.mjs';
