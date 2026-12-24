@@ -12,13 +12,20 @@
   him loaded does not need the home; one that has just logged in looks for him there, finds nobody and gives up without a word.
 - **Fix (OT3-3463):** a move out of a cell the tables say a quest only brings the person to is filed under the cell they are placed in. The second report then says what is known already:
   no new fact, no new phase. Where the tables do not know the person or the cell, or the report names no other cell, all is as before.
-- **Who already has wrong facts** is healed at the next login, without a staff command (`phase.moves_refiled` in the log). The legs of the way are followed from what his home says to the
-  last one, and that goes under his home; the others are dropped. So a record of the live version (hut to lake, lake to village) ends in the village and not at the lake again, and one of
-  the release build (hut to village, lake to village) stays as it is. Dead, gone, in a fight or on a walk at home stays so; a death or a pose filed elsewhere is not touched.
+- **Who already has wrong facts:** the old records of seven people are healed at the next login, without a staff command (`phase.moves_refiled` in the log): Korst Wind-Eye, Carnius
+  Magius, Fons Beren, Sunel Hlas, Goval Ralen, Marena Gilnith and Karrod. For each it was shown on records the live version's own server code wrote. The steps of the way are followed
+  from what the home says to the last one, and that goes under the home; so Korst ends in the village and not at the lake again. A walk or a fight still marked at the login, somebody
+  hidden at home and a record whose steps do not hang together are left alone; the next login looks again.
+- **Who is not healed:** everybody else keeps the old record as it is, no better and no worse than in the live version. Of the people looked at these are Gidar Verothan, Gamin Girith,
+  Sabinus Oranius and Apronia Alfena in Raven Rock: the live version never wrote down some of their steps, so the record does not always say where they belong. Staff: `/facts <player>`
+  shows where the person was put last; `/facts <player> clear "<cell>" <ref> -- <reason>` takes a wrong entry away, and the person is then where the remaining one says, or at home.
+  Not played. Aldam Berendus, Unel Lloran and the three guards: once their quest
+  had switched them on, the live version wrote none of their moves down, so there is nothing to heal and they stand at home.
 - **Way out without the fix:** go into his hut and come out again: he stands there within a second. It holds until the next login. Leaving the place and coming back, or a second login,
   does not help. Played in `s2240` on e3469d9b, 24 December, once each; not played on the live version.
-- **Who else can be hit, by the tables:** people a quest moves on from a cell it had brought them to. Carnius Magius (`CO_9`); the people and guards of Raven Rock (`CO_1`, `CO_12`,
-  `CO_12a`, `CO_13`, `Colony_Update`); the couple and the suitors of `MS_MatchMaker`; Karrod (`TR_Champion`). Not played.
-- **Proof:** `server/test/movedontwice2467.test.ts`, red without the fix except for its case on the healing function alone. A replay with the tables of the retail files gives one fact per
+- **Who else is moved on from a cell a quest had brought them to:** Carnius Magius (`CO_9`), the couple and the suitors of `MS_MatchMaker`, Karrod (`TR_Champion`), the people and guards of
+  Raven Rock (`CO_12`, `CO_12a`, `CO_13`, `Colony_Update`). With the fix two friends' reports give one fact under the right home for all of them, at every step, and a new login finds
+  them (`movedpeople2467.test.ts`, test clients with the tables of the retail files). Not played.
+- **Proof:** `server/test/movedontwice2467.test.ts`, red without the fix except for its case on the healing function alone; `server/test/movedpeople2467.test.ts` for the others. A replay with the tables of the retail files gives one fact per
   friend, whichever page reports first. `s2240` on e3469d9b shows the cause in play: the reports came 4 ms apart, two facts each, B's login without him. Not yet played with the fix.
 - **Needs:** a server (peer image) rebuild; no new table.

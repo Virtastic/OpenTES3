@@ -69,7 +69,7 @@ export function arrivalsOf(facts: Record<string, CellFacts> | undefined): Map<st
  *  (it has an id), and no pose inside that cell. Two builds left them: up to December 2026 EVERY move was filed where it was reported,
  *  so the legs form a way (hut to lake under the hut, lake to village under the lake) and its last leg is where they are; after that
  *  only a friend's second report was, and the home already says the end of the way. So: from what the home says, on along the legs.
- *  Dead, gone or in a fight at home stays so. The order in memory decides nothing. In place; returns whom it touched. */
+ *  Dead at home stays so. The order in memory decides nothing. In place; returns whom it touched. */
 export function refileMoves(facts: Record<string, CellFacts> | undefined, homeOf: (cellKey: string, refKey: string) => string | undefined): { refKey: string; home: string; from: string[]; cell?: string }[] {
   type Move = Extract<Fact, { t: 'moved' }>;
   const strays = new Map<string, { home: string; legs: Map<string, Move> }>();
@@ -83,10 +83,16 @@ export function refileMoves(facts: Record<string, CellFacts> | undefined, homeOf
   const out: { refKey: string; home: string; from: string[]; cell?: string }[] = [];
   for (const [refKey, { home, legs }] of strays) {
     const at = facts![home]?.[refKey], own = layer(at, 'moved');
-    const settled = own?.id !== undefined || (['dead', 'disabled', 'forked'] as const).some((k) => layer(at, k) !== undefined);
+    // A walk or a fight still marked at home: the mark goes soon after the login, and with the legs gone too nothing would be left: the next
+    // login heals it. Hidden at home: they may be shown again, and then the legs say where. As it is.
+    if (own?.id !== undefined || layer(at, 'forked') || layer(at, 'disabled')) continue;
+    const settled = layer(at, 'dead') !== undefined;
     // No move at home: the way begins with the leg no other leg leads to.
     let last = own ?? [...legs].find(([from]) => ![...legs.values()].some((m) => m.cell === from))?.[1] ?? [...legs.values()][0]!;
-    for (const gone = new Set<string>(); legs.has(last.cell) && !gone.has(last.cell);) { gone.add(last.cell); last = legs.get(last.cell)!; }
+    const gone = new Set([...legs].filter(([, m]) => m === last).map(([from]) => from));
+    while (legs.has(last.cell) && !gone.has(last.cell)) { gone.add(last.cell); last = legs.get(last.cell)!; }
+    // A leg that is neither on the way nor another word for its end: this is no record we know, it stays as it is.
+    if (!settled && [...legs].some(([from, m]) => !gone.has(from) && m.cell !== last.cell)) continue;
     if (!settled && last !== own) (facts![home] ??= {})[refKey] = put(at, { t: 'moved', cell: last.cell, pos: last.pos, rot: last.rot });
     for (const from of legs.keys()) {
       const cell = facts![from]!, rest = without(cell[refKey], 'moved');
