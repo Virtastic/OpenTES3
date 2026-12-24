@@ -42,5 +42,8 @@
   empty it once more, once per kill. A quest NPC who fell far from where they belong (a companion) is played at their own place.
 - **Proof:** `server/test/deathscene1430.test.ts`: a door, a dropped page, a server restart; a friend with the credit and a stranger; the
   stage that arrived meanwhile; seen to the end; the stuck characters, those it must not touch, and once only; the retail writ of Bedal
-  Alen frame by frame. Seven of its first nine tests fail without the fix; the later ones are for the points added after the review. Not played in a browser yet: scenario s2167.
+  Alen frame by frame. Seven of its first nine tests fail without the fix; the later ones are for the points added after the review. In a browser: s2167 on 65b8c54f, script classes
+  on (2026-12-24): page reloaded at once, the server played the death once, stage 90, and not again after going in and out (14302, 14303
+  PASS). Out by the door the stage was there within 4 s of the return, before the server's turn: right for the player, but 14301 FAILED
+  as it was then written (it asked for the server's part); the scenario is mended (OT3-2647) and has not run again.
 - **Needs:** a server rebuild. **Ticket:** OT3-2647.
