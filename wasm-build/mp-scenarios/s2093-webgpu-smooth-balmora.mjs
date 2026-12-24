@@ -61,7 +61,9 @@ export default async function run(ctx) {
   ctx.log(line('arriving in Balmora (not judged)', await take(c)));
   await look(ctx, c);
   let from = await poseOf(c), far = 0;
-  for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+  // Four headings, and the slanting ones while the houses have let the player go less than 1,000 units (919 on 109ab210, 24 December).
+  for (const [i, [dx, dy]] of [[1, 0], [0, 1], [-1, 0], [0, -1], [0.7, 0.7], [-0.7, 0.7], [-0.7, -0.7], [0.7, -0.7]].entries()) {
+    if (i > 3 && far > 1_000) break;
     const p = await poseOf(c);
     await c.cmd(`face:${Math.round(p.x + dx * 4000)},${Math.round(p.y + dy * 4000)},${Math.round(p.z)}`);
     await c.cmd('walk:0,1,6000:run');
@@ -71,6 +73,13 @@ export default async function run(ctx) {
   }
   await ctx.sleep(5_000);
   await seen('Balmora', { ...LIMITS, wholeAtEndMs: 2_000 });
+  if (LIST) { // every entry of the shipped list, said before anything else can end the run
+    const whole = (l) => l.total > 0 && l.done === l.total;
+    let l = await prewarm(c);
+    for (const until = Date.now() + 90_000; !whole(l) && Date.now() < until; l = await prewarm(c)) await ctx.sleep(1_000);
+    ctx.log(`THE LIST ${whole(l) && l.failed === 0 ? 'ACCEPTED' : 'NOT ACCEPTED'} ${JSON.stringify(l)}; the engine: ${c.logMatches(/\[gpu\] (prewarm|async)/).slice(-6).join(' | ') || '(nothing)'}`);
+    if (!whole(l) || l.failed) problems.push(`the shipped list: ${JSON.stringify(l)}`);
+  }
   assert.ok(far > 1_000, `the run through Balmora covered ${Math.round(far)} units: nothing was tested`);
 
   const { start, startCell, toCell, north } = PLACES.foot;
