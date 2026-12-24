@@ -215,7 +215,7 @@ async function uploadEsms(ctx, c) {
   let gone = '';
   for (let i = 0; i < 15 && gone !== 'gone'; i++) {
     if (i) await ctx.sleep(1_000);
-    gone = await c.eval("(async function(){ try { var r = await navigator.storage.getDirectory(); await r.removeEntry('s241', { recursive: true }).catch(function(e){ if (e.name !== 'NotFoundError') throw e; }); return 'gone'; } catch (e) { return String(e && e.message || e); } })()").catch((e) => String(e?.message ?? e));
+    gone = await c.evalAsync("(async function(){ try { var r = await navigator.storage.getDirectory(); await r.removeEntry('s241', { recursive: true }).catch(function(e){ if (e.name !== 'NotFoundError') throw e; }); return 'gone'; } catch (e) { return String(e && e.message || e); } })()").catch((e) => String(e?.message ?? e));
   }
   ctx.log(`${c.name}: three ESMs picked from ${way}, uploaded and verified (the folder afterwards: ${gone})`);
 }
