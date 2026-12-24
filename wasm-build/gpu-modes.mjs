@@ -249,6 +249,16 @@ export function gpuErrorNote(clients) {
 export const PLAYER_POLICY = { webgpu: 'default', webgpuFor: ['chrome-desktop', 'chrome-android', 'edge', 'firefox', 'safari', 'other'] };
 /** Does this page of its own come to its renderer as a player's does? Not one that names it in its address, nor one that draws no game. */
 export const comesAsPlayer = (mode, opts) => !!mode && opts.rawPath !== undefined && !opts.anyRenderer && !/[?&]renderer=/.test(opts.rawPath);
+/** The look effects the run's own config switches off for everybody ([fx] off, HARNESS_EXTRA_CONFIG): the last one wins, as in the config the
+ *  harness writes. The world's server cannot tell the page, only a gateway's GET /worlds does, and most scenarios have none. */
+export function fxOffOf(toml) {
+  let table = '', off = [];
+  for (const line of String(toml ?? '').replace(/\\n/g, '\n').split('\n').map((l) => l.trim())) {
+    const head = /^\[([^\]]+)\]$/.exec(line);
+    if (head) table = head[1]; else if (table === 'fx' && /^off\s*=/.test(line)) off = [...line.matchAll(/["']([a-z0-9]+)["']/gi)].map((m) => m[1]);
+  }
+  return off;
+}
 /** The decision of a page that has drawn a frame, with a number for the document (a reload is another one); null before. */
 export const DRAWN_EXPR = `(window.__omwBoot && window.__omwBoot.firstFrame !== undefined && window.__omwRenderer && window.__omwRenderer.chosen)
   ? JSON.stringify({ doc: Math.round(performance.timeOrigin), d: window.__omwRenderer }) : null`;

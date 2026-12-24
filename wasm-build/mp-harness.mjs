@@ -32,7 +32,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { wantsFirefox, spawnFirefox, bidiUrl, bidiAsCdp } from './firefox-cdp.mjs';
 import { watchCensus } from './census-log.mjs';
-import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote, refusedDraws, pictureVerdict, flatRun, FLAT_PICTURES, PLAYER_POLICY, comesAsPlayer, DRAWN_EXPR, drawnWatch } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
+import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote, refusedDraws, pictureVerdict, flatRun, FLAT_PICTURES, PLAYER_POLICY, comesAsPlayer, fxOffOf, DRAWN_EXPR, drawnWatch } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
 import { anyoneJoined, bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
@@ -937,9 +937,12 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // launcher never builds the game URL itself -- the launcher does, and navigates -- so this
     // is the only hook that can see that boot before index.html acts on it (s170).
     if (opts.newDocScript) await bsend('Page.addScriptToEvaluateOnNewDocument', { source: opts.newDocScript }, sessionId);
+    // [fx] off of the run's config: the page finds the list as if GET /worlds had told it; a gateway that answers beats it, as live.
+    const fxOff = fxOffOf(runExtraConfig());
+    if (fxOff.length) await bsend('Page.addScriptToEvaluateOnNewDocument', { source: `window.__omwFxOff = ${JSON.stringify(fxOff)};` }, sessionId);
     // Every launch sets or clears it: a WebGL2 page that loads again must not find the policy an earlier client was given.
     const player = comesAsPlayer(gpuMode, opts);
-    const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/__test/worlds${player ? `?renderer=${encodeURIComponent(JSON.stringify(PLAYER_POLICY))}` : ''}`).catch(() => null);
+    const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/__test/worlds${player ? `?renderer=${encodeURIComponent(JSON.stringify(PLAYER_POLICY))}${fxOff.length ? `&fx=${encodeURIComponent(JSON.stringify(fxOff))}` : ''}` : ''}`).catch(() => null);
     if (player && !r?.ok) throw new Error(`[${name}] play server has no /__test/worlds (HTTP ${r?.status}): reused a server the harness did not start with OPENMW_TEST_SHAPING=1`);
     if (player && new URL(url).pathname !== '/') {
       await bsend('Page.navigate', { url: `http://127.0.0.1:${PLAY_PORT}/` }, sessionId);

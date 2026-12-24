@@ -352,6 +352,10 @@ test('the play server answers /worlds with the policy when the harness says so, 
     const ask = new Function(`${cut('omwRendererPolicyNorm')}\n${cut('omwBrowserFamily')}\n${cut('omwRendererRequest')}\nreturn (p, ua) => omwRendererRequest('?nomw', null, p, omwBrowserFamily(ua));`)();
     assert.deepEqual(ask(body.renderer, 'Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/140.0 Chrome/140.0 Safari/537.36'), { want: 'webgpu', source: 'policy' });
     assert.deepEqual(ask(null, 'Chrome/140.0'), { want: 'webgl2', source: 'default' }, 'without an answer: what the harness played until now');
+    assert.equal((await fetch(`${set}&fx=${encodeURIComponent('["contact","ssao"]')}`)).status, 200);
+    assert.deepEqual(await (await fetch(`${root}/worlds`)).json(), { worlds: [], renderer: m.PLAYER_POLICY, fx: { off: ['contact', 'ssao'] } }, 'and with the effects the live server switches off');
+    assert.equal((await fetch(set)).status, 200);
+    assert.deepEqual(await (await fetch(`${root}/worlds`)).json(), { worlds: [], renderer: m.PLAYER_POLICY }, 'the next page without them finds none');
     assert.equal((await fetch(`${root}/__test/worlds`)).status, 200);
     assert.equal((await fetch(`${root}/worlds`)).status, 502, 'off again');
     proc.kill('SIGTERM'); await new Promise((r) => proc.once('exit', r));
@@ -360,4 +364,17 @@ test('the play server answers /worlds with the policy when the harness says so, 
     assert.equal((await fetch(set)).status, 404, 'never without the switch of the harness');
     assert.equal((await fetch(`${root}/worlds`)).status, 502);
   } finally { proc.kill('SIGTERM'); }
+});
+
+// 2026-12-24: what ships has [fx] off = ["contact", "ssao"], and the harness's pages played with both on: only a gateway's /worlds carries the list.
+test('the [fx] off list of the run reaches the page: read as the harness writes a config (the last one wins), and the game page starts with it', opts, async () => {
+  const m: Any = await import(MODES);
+  const ship = '[limits]\\ncompressMessages = false\\nmaxVisiblePlayers = 30\\n[fx]\\noff = ["contact", "ssao"]';
+  assert.deepEqual(m.fxOffOf(ship), ['contact', 'ssao']);
+  assert.deepEqual(m.fxOffOf(`${ship}\\n[fx]\\noff=[]`), [], 'a call of its own switches them on again');
+  assert.deepEqual(m.fxOffOf('off = ["ssao"]\n[rules]\noff = ["ssao"]'), [], 'another table');
+  assert.deepEqual(m.fxOffOf(undefined), []);
+  const html = readFileSync(join(ROOT, 'play', 'index.html'), 'utf8');
+  assert.match(html, /omwFxOffNorm\(\{ off: \(window\.__omwFxOff \|\| \[\]\)/, 'the settings writer reads window.__omwFxOff, also when /worlds did not answer');
+  assert.match(html, /if \(!body \|\| typeof body !== 'object'\) return null;\n\s*window\.__omwFxOff = /, 'a /worlds without an answer leaves the list alone');
 });

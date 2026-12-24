@@ -171,7 +171,9 @@ _shape = {'latencyMs': 0, 'kbps': 0, 'until': 0, 'line': 0}
 _line = {'free': 0.0, 'sent': 0, 'log': []}
 # Same switch: GET /__test/worlds?renderer=<JSON> makes GET /worlds answer with that [renderer] policy, as the live server
 # does, while no gateway is up: single player in the harness then finds its renderer the way a player's page does. No parameter = off.
+# &fx=<JSON list>: with the look effects that server switches off ([fx] off).
 _test_renderer = [None]
+_test_fx = [None]
 _shape_lock = threading.Lock()
 
 def _shape_now():
@@ -275,7 +277,7 @@ class H(http.server.SimpleHTTPRequestHandler):
     # creating or joining a private world is POST /worlds.
     def do_GET(self):
         if TEST_SHAPING and _test_renderer[0] is not None and self.path.split('?', 1)[0] == '/worlds':
-            return self._test_json({'worlds': [], 'renderer': _test_renderer[0]})
+            return self._test_json(dict({'worlds': [], 'renderer': _test_renderer[0]}, **({'fx': {'off': _test_fx[0]}} if _test_fx[0] else {})))
         if _is_gateway_path(self.path):
             return self._relay_to_gateway()
         if TEST_SHAPING and self.path.split('?', 1)[0] == '/__test/shape':
@@ -283,6 +285,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         if TEST_SHAPING and self.path.split('?', 1)[0] == '/__test/worlds':
             q = urllib.parse.parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '')
             _test_renderer[0] = json.loads(q['renderer'][0]) if q.get('renderer') else None
+            _test_fx[0] = json.loads(q['fx'][0]) if q.get('fx') else None
             return self._test_json({'renderer': _test_renderer[0]})
         return super().do_GET()
 
