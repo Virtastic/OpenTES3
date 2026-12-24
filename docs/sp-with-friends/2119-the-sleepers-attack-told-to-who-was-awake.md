@@ -11,5 +11,5 @@
   party whose scripts ask within five seconds). It no longer matters who struck him. The kill still counts for all of them.
 - **Second half:** the kill counts for the friend, the stage does not, and finding 481 asked only for the kill. So the friend's own assassin, once lost (15 minutes, a logout), was taken for dead and did not stand again, and every attack makes the
   next one less likely (`attackonce`, ten points each). Such an assassin is now owed until his stage is written.
-- **Proof:** `server/test/sleepersassassin2119.test.ts`, with script classes on and off; each half failed before. Not played: `s2060` plays the night with two friends in one party and says "finding 2119" if the awake one is told.
+- **Proof:** `server/test/sleepersassassin2119.test.ts`, with script classes on and off; each half failed before. Seen right on `65b8c54f`, 24 December, 11:54 UTC (that run is red for two other beats): `s2060` plays the night with two friends in one party and says "finding 2119" if the awake one is told.
 - **Needs:** server. **Ticket:** OT3-3211.
