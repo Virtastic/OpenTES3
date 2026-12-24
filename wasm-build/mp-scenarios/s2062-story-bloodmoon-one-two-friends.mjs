@@ -13,11 +13,12 @@
 // trackers' deaths before the bear (BM_BearHunt1 30 to 55), Krish's and Dulk's own talk, the cure's potion given.
 import assert from 'node:assert/strict';
 import { closeAll, goodbye, talkTo } from './_dialogue.mjs';
+import { converse } from './_contract.mjs';
 import { LONG } from './_journey.mjs';
 import { runLine } from './_trib.mjs';
 import { takeFrom } from './_daedric.mjs';
 import { tablesEnv, solSkip } from './_solsplay.mjs';
-import { STORY_RULES, playStory, seam } from './_story.mjs';
+import { STORY_RULES, engineHas, playStory, seam } from './_story.mjs';
 
 export const managedPeer = true;
 export const serverRules = STORY_RULES;
@@ -56,11 +57,42 @@ const sick = async (S, c) => S.spells(await S.storedIs(c, () => true, 'its spell
 
 /** Tharsten's farewell starts the siege; his guard runs in with the alarm, or is spoken to. */
 async function alarm(S, c) {
-  const r = await talkTo(S.ctx, c, tharsten.npc, { side: S.key(c) === 'a' ? 0 : Math.PI });
-  assert.equal(String(r.info), '283812497113506022', `${c.name}: Tharsten's greeting before the siege`);
+  // The answer is read half a second after the window opens: `info` is the last one heard, which may be a voice line of somebody near, or nothing yet. So the
+  // written answers count, and where there is none he is spoken to once more (his line only sets SkaalAttack to 1). On 36aaf16f6, 24 December, 22:15, B's read otherwise.
+  const WANT = '283812497113506022', heard = [];
+  for (let i = 0; i < 2; i++) {
+    const r = await talkTo(S.ctx, c, tharsten.npc, { side: S.key(c) === 'a' ? 0 : Math.PI });
+    const said = [r.info, ...(r.responses ?? []).filter((x) => x?.type !== 'voice').map((x) => x.info)].map((x) => String(x ?? '')).filter(Boolean);
+    heard.push(`info "${r.info ?? ''}", answers ${JSON.stringify(r.responses ?? null)}`);
+    if (said.includes(WANT)) break;
+    S.log(`   ${c.name} at Tharsten, try ${i + 1}: ${heard.at(-1)}`);
+    const written = (r.responses ?? []).some((x) => x?.type !== 'voice');
+    if (i || written) throw new Error(`${c.name}: Tharsten's greeting before the siege is not ${WANT}: ${heard.join(' | ')}`);
+    await closeAll(c).catch(() => {});
+    await S.ctx.sleep(1_000);
+  }
   await goodbye(c).catch(() => {});
   if (!(await S.at(c, 'bm_skaalattack', 10, 30_000))) { S.log(`   (${GUARD} did not come to ${c.name} within 30 s; ${c.name} speaks to him)`); await talkTo(S.ctx, c, GUARD); }
   await closeAll(c).catch(() => {});
+}
+
+/** Rolf at 55. The stages between are hooked, so trackerScript is still at its first way: he walks to a stop 24 units over the edge of -22,23 and may speak by himself
+ *  there. The page's list of people knows the own cell only (s2066): on 36aaf16f6, 24 December, 22:17, he idled on A's screen for 60 s, in the next cell. */
+async function rolfAtLast(S, c) {
+  const EDGE = -21 * 8192, there = () => S.at(c, 'bm_bearhunt1', 60, 1);
+  let at = null, still = 0;
+  for (const until = Date.now() + 60_000; still < 2 && Date.now() < until && !(await there()); await S.ctx.sleep(1_500)) {
+    const p = await engineHas(c, rolf.npc).catch(() => null);
+    still = p && at && Math.hypot(p.x - at.x, p.y - at.y) < 20 ? still + 1 : 0;
+    at = p ?? at;
+  }
+  if (await there()) { S.log(`   Rolf spoke to ${c.name} by himself`); await closeAll(c).catch(() => {}); return; }
+  assert.ok(at, `${c.name}'s engine does not have Rolf within 60 s, in their own cell or the next`);
+  const east = at.x >= EDGE;
+  S.log(`   Rolf stands at ${[at.x, at.y, at.z].map(Math.round).join(',')}, ${Math.round(Math.abs(at.x - EDGE))} units ${east ? 'east' : 'west'} of the edge; ${c.name} goes to him`);
+  await c.cmd(`snapto:${Math.round(at.x + (east ? 90 : -90))},${Math.round(at.y)},${Math.round(at.z + 15)}`);
+  await S.sees(c, rolf.npc, 20_000);
+  await converse(S.ctx, c, rolf.npc, [{ greets: '2481581481971429807' }], { side: east ? 0 : Math.PI });
 }
 
 /** The potion, drunk by whoever has the disease. */
@@ -124,7 +156,7 @@ export const STEPS = [
   // One conversation: from 20 on his greeting is a goodbye again.
   { by: 'a', q: 'bm_bearhunt1', stage: 25, ...rolf, talk: [['ristaag', '26117263882304727628'], ['ensure our success', '33121380253777860']] },
   { set: [['bm_bearhunt1', 55]], why: "Sattir's and Grerid's deaths (trackerScript)" },
-  { by: 'a', q: 'bm_bearhunt1', stage: 60, ...rolf, talk: [['greets', '2481581481971429807']] },
+  { by: 'a', q: 'bm_bearhunt1', stage: 60, name: 'Rolf after both deaths', cell: rolf.cell, at: rolf.at, run: rolfAtLast },
   { by: 'b', q: 'bm_bearhunt1', stage: 75, name: 'the Spirit Bear', cell: DEN, at: [-171540, 189016, 950], ms: LONG, dead: [BEAR], gets: [HEART], run: (S, c) => S.kill(c, BEAR, { dmg: 900, item: HEART }) },
   { by: 'b', q: 'bm_bearhunt1', stage: 100, ...korstOutside, talk: [['ristaag', '402925034215549759']], takes: [HEART] },
   { by: 'a', friend: 'first', q: 'bm_frostgiant1', stage: 10, ...korstOutside, talk: [['ominous signs', '15628193861261426220']] },
