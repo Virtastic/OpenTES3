@@ -19,7 +19,7 @@ import { mirror, poseOf } from './_journey.mjs';
 import { RETAIL, SCRIPT_CLASSES_RULES, partyUp, realTables, srvEvents } from './_phase.mjs';
 import { W } from './_realfight.mjs';
 import { STORY_RULES, storyEnv } from './_story.mjs';
-import { TRIBUNAL, pair, runLine, seam, stageByHook, stageNow } from './_trib.mjs';
+import { TRIBUNAL, pair, runLine, seam, stageNow } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
@@ -69,7 +69,12 @@ export default async function run(ctx) {
         await c.keyHold(W, 250); // at the keyboard: party credit asks for that
         await snapTo(ctx, c, { x: START[0] + 45 * i, y: START[1], z: START[2] }, { cell: STREET, within: 200, what: 'their place, far from him' });
       }
-      await Promise.all(cs.map((c) => stageByHook(ctx, c, Q, 10, 'the talk with his wife is s2067\'s')));
+      // From where they stand his script writes 20 in the same moment (65b8c54f, 24 December: 7 ms later), so 10 may never be read.
+      await Promise.all(cs.map(async (c) => {
+        seam(ctx, c, `${Q} 10 by the quest: hook (the talk with his wife is s2067's)`);
+        await c.cmd(`quest:${Q}:10`);
+        for (const until = Date.now() + 30_000; !((await stageNow(c, Q)) >= 10); await ctx.sleep(500)) if (Date.now() > until) throw new Error(`${c.name}'s engine journal never read ${Q} 10 (quest: hook)`);
+      }));
       return cs;
     });
 
