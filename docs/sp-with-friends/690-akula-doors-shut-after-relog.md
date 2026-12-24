@@ -33,8 +33,9 @@ time they come in. The live build of 4 December has no mend at all.
 whose record holds the death from before, after a restart and a new login; the whole way of a private fight, his death, his
 script taking him away and a relog; somebody whose Dagoth Ur stands keeps the doors shut; a mod's object of the same number
 turns nothing. Red without the mend, except the last. The poses are checked against Morrowind.esm (placement and the
-script's own numbers), and the turn matches past s963 runs, whose log reads "A 90 -> 135". **Not played yet:** the relog, and
-that the page lays the pose on the doors, is step 2 of s2031 (VERDICT 690).
+script's own numbers), and the turn matches past s963 runs, whose log reads "A 90 -> 135". The relog, and
+that the page lays the pose on the doors, is step 2 of s2031 (VERDICT 690). **Played: PASS** on e3469d9b, 24 December, 15:18 UTC: A after a relog, and B, who was elsewhere,
+beside A (`rc-e3469d9b/z0ends-on.out` 77, 80, 134).
 
 **Rare, not covered:** if another of the same private fight's enemies still stands when his script ends, the live build may
 have kept him as sent away and not as dead; only read. Staff can put such a player into Akulakhan's Chamber.

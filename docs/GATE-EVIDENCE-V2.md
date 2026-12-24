@@ -72,7 +72,7 @@ Finding 1360 (scripted walks) is not proven before s2156 and s2065 pass. On `65b
 Two defects stay **unproven**, and no run is planned that would show them: 900 (OT3-2111, goods on a bought pack animal; it takes two days of the world clock,
 96 minutes of play, and nothing can move that clock) and 1453 (OT3-2720: after one player's lost fight Almalexia strikes the next one during her speech; s1941 passed on
 `65b8c54f`, but it keeps both friends alive). A third, 690 (OT3-1972, Dagoth Ur's doors after a relog), has a run: its first mend never took effect in the
-running game, and s2031 saw the doors shut on `65b8c54f` (12-24, 09:36 UTC). The second mend is 9767b429d; s2031 on the final build: `____`.
+running game, and s2031 saw the doors shut on `65b8c54f` (12-24, 09:36 UTC). The second mend is 9767b429d; seen right in s2031 on `e3469d9bd`, 12-24 15:18 UTC, VERDICT 690 PASS.
 
 **Played on the release build, 12-24** (WebGPU, script classes, asset pack and the settings of the head in every log, 0 WebGPU errors, one lane, no retry). The engine is the same in all three
 builds; the server was built three times:
@@ -86,7 +86,7 @@ What an older build showed counts for the head where the later mends do not touc
 build, the scenarios' author for the third):
 
 - **Counts, on 109ab2100:** s2237, s2238, the way back alone in s2239, the 39 good beats of s2058.
-- **Counts, on e3469d9bd:** s2239 with the killer leading, s2059, s1885, and s2057 **without Mehra's flight and what follows it**: `MoveMehra` moves her on from the Holding Cells, where a quest had
+- **Counts, on e3469d9bd:** s2239 with the killer leading, s2059, s1885, s2031, and s2057 **without Mehra's flight and what follows it**: `MoveMehra` moves her on from the Holding Cells, where a quest had
   brought her, and that is what 2467 changes (the tables list her there with her home in the library). The whole story plays again on the head, right after s1102: `____`.
 - **Played again on the head:** s1102, s2240, s2063, s2062, s2061, 2320 of s2235, s2058. The gate, the crowd runs and the matrix are played on the head itself.
 
@@ -109,6 +109,7 @@ build, the scenarios' author for the third):
 | s2063, 14:41, FAIL, 550.4 s, 18 of 19 beats without a finding | e3469d9bd | Hircine's Hunt by two friends, first run ever, to the last gate | **the game's, finding 2468:** the aspect's body took the amulet of Strength with it, so one friend ends the story without it, also after a relog. On the head: `____` | `z0bm2-on.out` 107, 119, 140, 141 |
 | s2240 again, 14:54, FAIL, 759.5 s | e3469d9bd | the way out of 2467 without the mend: into Korst's hut and out again, and he stands there | 2467 as before: not after the login, a second login, leaving the cell and coming back, or a login in the Greathall | `z0korst2-on.out` 116, 131, 142, 149, 161 |
 | s1885, 15:06, PASS, 775.6 s, first try | e3469d9bd | **1444 for Krish, all four parts:** the peace on record at the first visit (14:57:06.170, Fight 30) and at the second (15:04:16.235), no blow on B before or after the relog. **2463:** the order of his script came from the page at the first visit. 1784: the simulator 4 blows, 51.4 health, the page by itself none | none. This stays a result of e3469d9bd: a server build with more mends follows, and its author reads nothing in it that touches Krish | `z0peace-on.out` 70, 77, 116; `z0peace-on-server.log` 684 to 687, 1248 |
+| s2031, 15:18, FAIL as a whole, 4 of 5 verdicts, first try | e3469d9bd | **690** (both doors to the Heart open for A after a relog, and for B, who was elsewhere, beside A), 692, 693, 694; of 887 the look after a relog in the chamber: the Heart is gone | 887 on the visit in which the script hides the Heart: the server puts it back (page 887). Looks only, January; the run is not repeated for it | `z0ends-on.out` 77, 80, 105, 124, 134 to 139 |
 
 **Seen on `60271e3a`, 12-23** (logs in `rc-60271e3a/`; WebGPU, classes on, 0 WebGPU errors). They show that the fixes work there and prove nothing for the
 release head. The scenario files of s2132 and s2193 were newer than the images.

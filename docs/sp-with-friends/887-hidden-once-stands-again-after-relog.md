@@ -6,7 +6,7 @@
 | Where | server/src/core/worldstate.ts (`enabled`, `sendCellStateNow`), server/tools/scan-quests.mjs |
 | Who | a player who logs in again in Akulakhan's Chamber after a second visit, or in either ring of Hircine's maze |
 | Severity | low (looks only: the Heart is destroyed, the werewolf has already come out of the statue) |
-| Status | after a relog: fixed in the server, the verdict of s2031 is still to come: `____`. On the visit itself: open, January |
+| Status | after a relog: fixed in the server and seen right (s2031 on e3469d9b, 24 December, `z0ends-on.out` 124: A logs in again in the chamber, the Heart is gone and stays gone). On the visit itself: open, January |
 
 ## What
 
