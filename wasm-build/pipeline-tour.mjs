@@ -31,12 +31,14 @@ const STREET = at('seyda-street');
 const ARRILLE = { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', outside: { x: -12415, y: -70046, z: 427 } };
 const { noon, dusk, night } = HOURS;
 
-// Before its front door. Outside the back door, where a new character comes out, the nearest door that opens is the warehouse's (65b8c54f, 24 December).
-const OFFICE = { cell: 'Seyda Neen, Census and Excise Office', outsideCell: '-2,-9', outside: { x: -11056, y: -72286, z: 300 } };
+// No door leads the test hook in here: door:enter leaves out every door into the rooms of creation (shared.isChargenCell) and takes the
+// warehouse's, from the front as from the back (65b8c54f, 24 December, all four settings). So a client begins inside, as in s821 and s630.
+const OFFICE = 'Seyda Neen, Census and Excise Office';
 
 /**
  * The legs, one client each, with an empty storage of its own; pipeline-list.mjs puts their files together in this order.
- * A stop: where (`spot`, `interior` through its door, `here`: where the player stands, `drive`: s2096 DRIVES does it),
+ * A stop: where (`spot`, `interior` through its door, `here`: where the player stands, `drive`: s2096 DRIVES does it; a leg with
+ * a `startCell` begins there, and s2096 looks whether it did),
  * `yaw` to look round from, `hour`, `full`: left out of the short form.
  * A leg's `query` goes after the variant's.
  * `sky` forces a region's weather; that needs somebody to run the line on, so only stops in Seyda Neen have one (the
@@ -50,6 +52,8 @@ export const LEGS = [
     // Where chargen_shipdoor puts a new character (Morrowind.esm): live, 39 to 60 pipelines were made in one frame there.
     { name: 'ship-door', drive: 'offShip', yaw: 45 },
   ] },
+  // The first room a new player goes into. The loot is gone from it, as for every character that comes back (finding 268).
+  { id: '1-office', startCell: OFFICE, stops: [{ name: 'census-office', here: true }] },
   // OT3-1253: with ?wind=1 a plant's vertex carries one number more, so its pipelines are others. The first leg keeps the
   // page as it ships, this one bends the plants: whichever way the maintainer answers, both sorts are in the list.
   { id: '2-tour', query: '&wind=1', camera: 'fargoth', stops: [
@@ -57,7 +61,6 @@ export const LEGS = [
       sky: [['Bitter Coast Region', WEATHER.clear], ['Ascadian Isles Region', WEATHER.clear], ['West Gash Region', WEATHER.clear],
         ['Ashlands Region', WEATHER.ash], ['Hirstaang Forest Region', WEATHER.snow], ['Moesring Mountains Region', WEATHER.blizzard], ['Felsaad Coast Region', WEATHER.clear]] },
     { name: 'arrille', interior: ARRILLE },
-    { name: 'census-office', interior: OFFICE },
     { ...STREET, name: 'seyda-ghosts', yaw: placeNamed('seyda-street').yaw, acts: ['ghosts'] },
     { ...at('seyda-docks'), full: true },
     { name: 'under-water', spot: SPOTS.harbourdive },
@@ -88,17 +91,18 @@ export const LEGS = [
     { name: 'great-bazaar-night', here: true, hour: night, full: true },
   ] },
 ];
-/** S2096_ONLY: stops of the tour by name, in the order they are given and as often, as one leg with a file of its own behind the others: to put
- *  a missed stop into a recording, or to do one thing several times; `times` (S2096_TIMES): each time with a client of its own. Null without names. */
+/** S2096_ONLY: stops by name, in the order they are given and as often, as one leg with a file of its own behind the others: to put a missed
+ *  stop into a recording, or to do one thing several times; `times` (S2096_TIMES): each time with a client of its own. All from one leg: its
+ *  client begins where the leg does. Null without names. */
 export function legsOnly(names, times = 1) {
-  const want = String(names ?? '').split(',').map((s) => s.trim()).filter(Boolean), tour = LEGS.find((l) => l.id === '2-tour');
+  const want = String(names ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (!want.length) return null;
-  const stops = want.map((name) => {
-    const s = tour.stops.find((x) => x.name === name);
-    if (!s) throw new Error(`no stop ${name} (${tour.stops.map((x) => x.name).join(', ')})`);
-    return { ...s, full: false };
-  });
-  return Array.from({ length: Math.max(1, Number(times) || 1) }, (_, i) => ({ ...tour, id: i ? `9-only-${i + 1}` : '9-only', stops }));
+  const all = LEGS.flatMap((l) => l.stops.map((s) => s.name));
+  for (const name of want) if (!all.includes(name)) throw new Error(`no stop ${name} (${all.join(', ')})`);
+  const from = LEGS.find((l) => want.every((name) => l.stops.some((s) => s.name === name)));
+  if (!from) throw new Error(`${want.join(', ')}: not in one leg (${LEGS.map((l) => `${l.id}: ${l.stops.map((s) => s.name).join(' ')}`).join('; ')})`);
+  const stops = want.map((name) => ({ ...from.stops.find((x) => x.name === name), full: false }));
+  return Array.from({ length: Math.max(1, Number(times) || 1) }, (_, i) => ({ ...from, id: i ? `9-only-${i + 1}` : '9-only', stops }));
 }
 export const stopsOf = (leg, form) => leg.stops.filter((s) => form === 'full' || !s.full);
 

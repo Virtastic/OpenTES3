@@ -21,7 +21,7 @@
 //     [HARNESS_DOCKER_ARGS='-e S2096_VARIANTS=low,igpu -e S2096_FORM=full'] ... bash ci/jenkins/run-harness.sh
 // S2096_QUERY='&rainlite=1' goes after every variant's own switches: a tier recorded with a look that becomes its default only
 // later. A run removes the files of its own variants alone, so the tiers can be recorded one after the other in one worktree.
-// S2096_ONLY=census-office,under-water: only these stops of the tour, in this order (a name may come twice; S2096_TIMES=5: five clients, one after the other), into <variant>-9-only.txt beside the
+// S2096_ONLY=under-water,seyda-docks: only these stops of one leg, in this order (a name may come twice; S2096_TIMES=5: five clients, one after the other), into <variant>-9-only.txt beside the
 // files of a run before; it says how many pipelines those files did not have.
 // RETAIL DATA + managed peer + TEST_HOOKS. Ran 2026-12-24 (65b8c54f): 240 of high with HDR, 235 of high, 140 of built-in graphics in 48 minutes.
 import assert from 'node:assert/strict';
@@ -141,6 +141,8 @@ async function record(ctx, variant, dir, rows) {
         : await bootClient(ctx, 'webgpu', name, query, leg.startCell ? { startCell: leg.startCell } : {});
       if (leg.newGame) await c.dismissTour(15_000).catch(() => {});
       assert.equal(await c.eval('(globalThis.__omwGpuList||{}).variant || ""'), variant.name, 'the page works out this variant from the settings');
+      const began = String(await c.eval('window.omw.state.cell||""'));
+      if (leg.startCell && began.toLowerCase() !== leg.startCell.toLowerCase()) throw new Error(`began in "${began}", not in "${leg.startCell}"`);
       if (leg.camera) await setupCamera(ctx, c, leg.camera);
       for (const stop of stops) {
         if (over(t0)) { left.push(stop.name); continue; }
