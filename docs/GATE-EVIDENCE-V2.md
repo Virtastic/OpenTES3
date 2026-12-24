@@ -122,6 +122,7 @@ s2035 and s2036 had never run; s2132 passed on `60271e3a` without 2060. They pro
 | s2191, 10:52 UTC, PASS, 104.5 s | 1501, 1502 (a ring put into a chest) | not in it: a thing dropped or sold on the dead line (1502) | `gap2191-on.out` 57 to 72, 75 |
 | s2041, PASS, 124.2 s | 518, at three spots beside the bed in Drarayne Thelas' house | 519 is **not** judged: the run passes only if nobody falls out of the world, so nobody had to come back | `gap2041-on.out` 55 to 63 |
 | s2081, demo world, PASS, 189.5 s | 1100, 1101, 1105, 1108 (behind an open window) | not in it: a notice that comes behind the loading screen or with the join (1108) | `gap2081-on.out` 28 to 36 |
+| s2018, 11:01 UTC, second run, PASS, 110.5 s, with the scenario mended in ed7c92ae0 | 598: gear, potion, quick key and map note, after the reconnect and (without the potion) on a fresh page | the first run (10:56 UTC) was red on the potion; the scenario most likely looked too early (read). Not in it: a daily power, a skill book | `gap2018b-on.out` 53, 60, 63; first run `gap2018-on.out` 54 |
 
 **Red on purpose, 12-24, 09:00 to 09:20 UTC:** five faults whose mends are newer than `65b8c54f` were played there, to see that the scenarios notice them. Seen: 2300 and 2301
 (s2234, `n6lever-on.out` 114 and 115), 2281 (s2234, `n6lever2-on.out` 77; its first try passed because the fault needs a click on door 6 first), 2205 (s2235, `n6ends-on.out` 136),

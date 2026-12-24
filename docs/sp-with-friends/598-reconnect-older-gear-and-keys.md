@@ -21,5 +21,6 @@
   spell. A restore that was cut off before it was finished is not taken for the character's own. A fresh page, a corpse
   and a werewolf still take the record.
 - **Proof:** Lua runner, "a reconnect in the same page keeps gear, selection, keys, notes, effects, powers and books":
-  9 checks failed first (the quick key and the note fail too once three seconds have passed). **Not proved:** not played.
+  9 checks failed first (the quick key and the note fail too once three seconds have passed). In a browser: s2018, passed on `65b8c54f`, 24 December, 11:01 UTC
+  (gear, potion, key, note). **Not played:** a daily power, a skill book.
 - **Needs:** an engine rebake (client Lua).
