@@ -6,16 +6,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { SCEN_DIR } from './esmfacts';
+import { MW, SCEN_DIR } from './esmfacts';
+import { fightOf, readEsm } from './esmrooms';
 
+const CAVE = 'solstheim, gandrung caverns';
 const NAME = 's2232-a-companion-is-where-you-see-him.mjs', FILE = join(SCEN_DIR, NAME), skip = !existsSync(FILE);
 interface P { x: number; y: number; z: number }
 interface Row { t: number; cell: string; me: number[] | null; key: string | null; batches: number; off: boolean; holds?: boolean; sent?: Record<string, number[]>; him: (P & { hz?: number; puppet: boolean; far: boolean; n: number; dead: boolean; id?: string; enabled?: boolean }) | null; wire: (P & { age: number }) | null }
 interface Seen extends Row { sim: P | null; from: string | null; apart: number | null }
-interface Plan { HIM: string; CAVE: string; ENTRY: number[]; SPURIUS: number[]; STEPS: { npc: string; stage: number }[]; APART: number;
+interface Plan { HIM: string; STEPS: { npc: string; stage: number }[]; APART: number;
   watchCopy: (w: unknown, rec: string, keyOf: (r: unknown) => string | null) => string; sentThere: (r: Seen) => string[]; simPlaces: (e: { ts: string; text: string }[]) => (P & { t: number })[];
-  beside: (rows: Row[], log: (P & { t: number })[], jumps?: number[]) => Seen[]; SPOTS: Record<string, number[][]>;
-  homings: (e: { ts: string; text: string }[]) => { t: number; room: string; gap: number | null }[]; overall: (d: { room: string; gap: number | null; r: string; why: string }[]) => [string, string]; judge: (rows: Seen[], o?: { moved?: number }) => [string, string] }
+  beside: (rows: Row[], log: (P & { t: number })[], jumps?: number[]) => Seen[];
+  homings: (e: { ts: string; text: string }[]) => { t: number; room: string; gap: number | null }[]; overall: (d: { room: string; gap: number | null; r: string; why: string }[]) => [string, string]; judge: (rows: Seen[]) => [string, string]; ROOMS: [string, string, number[], number[]][]; DOORS: { min: number; cases: number } }
 const plan = async () => await import(FILE) as Plan;
 
 const T = 1_000_000, place = (x: number): P => ({ x, y: 0, z: 0 });
@@ -37,14 +39,13 @@ test('s2232: a copy left behind is red, and it says whether the page got his pla
   assert.match(none[1], /gets none of his places/);
   assert.equal(p.judge(p.beside(room(walks, () => null), []))[0], 'bad', 'not on the screen at all');
   // 65b8c54f: beside the player he stands still, 7,400 units from where he is drawn.
-  assert.equal(p.judge(p.beside(room(() => 7_400, () => 0), []), { moved: 0 })[0], 'bad');
+  assert.equal(p.judge(p.beside(room(() => 7_400, () => 0), []))[0], 'bad');
 });
 test('s2232: a copy that keeps up is green, one that proves nothing is not judged', { skip }, async () => {
   const p = await plan();
   assert.equal(p.judge(p.beside(room(walks, (i) => walks(i - 1)), []))[0], 'ok');
-  assert.equal(p.judge(p.beside(room(walks, (i) => (i < 6 ? 5_000 : walks(i))), []))[0], 'ok', 'the first seconds after a door');
+  assert.equal(p.judge(p.beside(room(walks, (i) => (i < 3 ? 5_000 : walks(i))), []))[0], 'ok', 'the first seconds after a door');
   assert.equal(p.judge(p.beside(room(walks, (i) => (i > 15 && i < 20 ? 5_000 : walks(i))), []))[0], 'ok', 'two seconds are a hitch');
-  assert.match(p.judge(p.beside(room(() => 0, () => 0), []))[1], /moved only 0 units/);
   assert.match(p.judge(p.beside(room(walks, () => 0, false), []))[1], /known in only 0 looks/);
   assert.equal(p.judge([])[0], 'skip');
 });
@@ -66,7 +67,7 @@ test('s2232: the watcher reads the page, and the log line is the one the simulat
     p.watchCopy(w, p.HIM, () => 'k');
     tick();
     assert.deepEqual(p.sentThere({ ...w.__copy[0]!, sim: { x: 10, y: 9, z: 0 }, from: 'log', apart: 0 }), ['k']);
-    assert.deepEqual(w.__copy, [{ t: T, cell: p.CAVE, me: [1, 2, 3], key: 'k', batches: 17, off: false, holds: false, sent: { k: [8, 9] }, him: { x: 4, y: 5, z: 6, hz: 7, puppet: true, far: false, n: 1, dead: false, id: '0x3005c99', enabled: undefined }, wire: { x: 8, y: 9, z: 10, age: 60 } }]);
+    assert.deepEqual(w.__copy, [{ t: T, cell: CAVE, me: [1, 2, 3], key: 'k', batches: 17, off: false, holds: false, sent: { k: [8, 9] }, him: { x: 4, y: 5, z: 6, hz: 7, puppet: true, far: false, n: 1, dead: false, id: '0x3005c99', enabled: undefined }, wire: { x: 8, y: 9, z: 10, age: 60 } }]);
   } finally { globalThis.setInterval = real; Date.now = now; }
   const text = 'L@0xc7[scripts/mp/companion.lua]:\t[mp] Follow on peer: saenus lusius leader=Generated:0x10 at 76; dest 76 away; pos=(10163,-9201,13303)';
   assert.deepEqual(p.simPlaces([{ ts: '2026-12-24T02:45:03.320Z', text }, { ts: '2026-12-24T02:45:03.320Z', text: 'x' }]), [{ t: Date.parse('2026-12-24T02:45:03.320Z'), x: 10163, y: -9201, z: 13303 }]);
@@ -76,19 +77,31 @@ test('s2232: the gap of every door from the log, and a pass only when the case h
   const aside = 'avatar #2 carried followers step aside: 1 to (4032,5250,14336), 0 left on the landing point (1 spots of 10 tried, navmesh not checked)';
   const homed = (r: string) => `variant c:23705:3 re-homed to ${r} as fcfb4882bdc013d61`;
   // Attempts 1 and 3 on 65b8c54f; the last line is a new phase in the same room, no door.
-  const got = p.homings([at('4:32.753', aside), at('4:32.753', homed('fort frostmoth, armory')), at('8:41.206', aside), at('8:41.242', homed(p.CAVE)), at('9:13.493', homed(p.CAVE)), at('9:41.023', homed('-22,17'))]);
-  assert.deepEqual(got.map((h) => [h.room, h.gap]), [['fort frostmoth, armory', 0], [p.CAVE, 36], ['-22,17', null]]);
+  const got = p.homings([at('4:32.753', aside), at('4:32.753', homed('fort frostmoth, armory')), at('8:41.206', aside), at('8:41.242', homed(CAVE)), at('9:13.493', homed(CAVE)), at('9:41.023', homed('-22,17'))]);
+  assert.deepEqual(got.map((h) => [h.room, h.gap]), [['fort frostmoth, armory', 0], [CAVE, 36], ['-22,17', null]]);
   assert.deepEqual(p.simPlaces([at('8:41.206', aside)]).map(({ x, y, z }) => [x, y, z]), [[4032, 5250, 14336]]);
   const d = (gap: number | null, r: string) => ({ room: 'armory', gap, r, why: 'x' });
   assert.equal(p.overall([d(36, 'ok'), d(0, 'ok')])[0], 'ok');
   assert.match(p.overall([d(36, 'ok'), d(50, 'ok'), d(null, 'ok')])[1], /the case never came/);
   assert.equal(p.overall([d(0, 'skip'), d(50, 'ok')])[0], 'skip');
   assert.match(p.overall([d(0, 'bad'), d(50, 'ok')])[1], /frozen after 1 of 2 doors, 1 of them in one frame/);
-  for (const [a, b] of Object.values(p.SPOTS)) assert.ok(Math.hypot(a![0]! - b![0]!, a![1]! - b![1]!) > 400);
 });
 test('s2232: its table is s1743\'s, and JOURNEY.md has its row', { skip }, async () => {
   const p = await plan();
-  assert.deepEqual(p.STEPS.map((s) => [s.npc, s.stage]), [['falx carius', 10], ['falx carius', 20], ['saenus lusius', 30], ['saenus lusius', 40], ['zeno faustus', 70]]);
-  assert.ok(Math.hypot(p.SPURIUS[0]! - p.ENTRY[0]!, p.SPURIUS[1]! - p.ENTRY[1]!) > 7_000);
+  assert.deepEqual(p.STEPS.map((s) => [s.npc, s.stage]), [['falx carius', 10], ['falx carius', 20], ['saenus lusius', 30], ['saenus lusius', 40]]);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2232 | ${NAME} |`));
+});
+test('s2232: the rooms are different, somebody unscripted stands in each, nobody hostile', { skip: skip || !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, async () => {
+  const p = await plan(), names = p.ROOMS.map((r) => r[0]);
+  assert.equal(new Set(names).size, names.length);
+  assert.ok(names.length >= 16 && names.length > p.DOORS.min);
+  const esm = ['Morrowind.esm', 'Bloodmoon.esm'].map((f) => readEsm(join(MW!, f), names, ['NPC_', 'CREA']));
+  for (const [name, who, a, b] of p.ROOMS) {
+    const { rooms, recs } = esm.find((e) => e.rooms.has(name))!, refs = rooms.get(name)!;
+    assert.equal(refs.filter((r) => r.id === who).length, 1, `${who} in ${name}`);
+    const rec = (id: string) => recs.get(`NPC_:${id}`) ?? recs.get(`CREA:${id}`);
+    assert.ok(refs.every((r) => fightOf(rec(r.id)) < 60), `nobody hostile in ${name}`);
+    const d = Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!);
+    assert.ok(d > 350 && d < 780 && Math.abs(a[2]! - b[2]!) < 60, `${name}: ${Math.round(d)} units`);
+  }
 });
