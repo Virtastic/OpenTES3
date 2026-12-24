@@ -4,11 +4,15 @@
 // 24 December would have brought in, each its own part with its own players, party and VERDICT line; one that fails or cannot be put to
 // the test does not stop the next. S2234_ONLY=2281 (or 2301, 2300, or a list with commas) plays only those.
 //   2281. One player in the Outer Flooded Halls. Lever 1 opens door 1 and they walk through (the measure: shut, that door stopped them).
-//         Lever 6, at the end of the Inner Flooded Halls, opens door 6. Back at the spot where one wakes after a death in the City the page
-//         is loaded anew. JUDGED: the FIRST pull of lever 1 opens door 1, and they get through.
-//         BEFORE: both doors' numbers came back as 1, so lever 1 only shut a door that was drawn shut, at every pull: the only way on.
-//         THE SERVER'S LOG says nothing of its own here; the RECORD line does: what the server keeps of the levers and doors 1 and 6. With
-//         the mend that is nothing. "RECORD ... state 1" and both doors read at 1 after the reload is the fault itself.
+//         At the end of the Inner Flooded Halls they CLICK ON DOOR 6, which is shut, and pull its lever within the next seconds. Back at the
+//         spot where one wakes after a death in the City the page is loaded anew. JUDGED: the FIRST pull of lever 1 opens door 1, and they
+//         get through.
+//         WHY THE CLICK: a page files the numbers of what was clicked on for six seconds, and else only those of objects whose own script is
+//         the character's. The doors' script (LocalState) is the world's, with script classes on as well, so the levers alone never file a
+//         door's number: played so on 65b8c54f (24 December, 08:56 UTC) the record held the two levers, both doors read 0, and it passed.
+//         BEFORE: door 6's number came back as 1, and lever 1, which asks it, only shut a door that was drawn shut, at every pull: the only way.
+//         THE SERVER'S LOG says nothing of its own here; the RECORD line does: what the server keeps of the levers and doors. With the mend that
+//         is nothing. A RECORD of door 6 at state 1, and "door 6 at 1" after the reload, is the fault itself.
 //   2301. Two friends before Vivec at B8_MeetVivec 30. A has asked how to defeat Dagoth Ur (55). JUDGED: B stays at 30, asks Vivec for
 //         "business", answers four times and holds Wraithguard at 50.
 //         THE SERVER'S LOG must have quest.party_credit_slip, b8_meetvivec, index 55, to B.
@@ -58,6 +62,8 @@ export const VIVEC = { cell: 'Vivec, Palace of Vivec', quest: 'b8_meetvivec', fr
 export const STACEY = { cell: 'Vivec, Simine Fralinie: Bookseller', quest: 'tg_ss_churchpolice', from: 10, word: 60, why: 'A told Danso Indules that the goblet is stolen', gift: 50, npc: 'stacey', to: 100,
   guild: 'thieves guild', pays: 5, before: ['tg_ss_plutocrats', 100], talk: [{ topic: 'dwemer goblet', expectInfo: '12110311893013414604' }] };
 
+/** Between the click on door 6 and its lever: well inside the six seconds a page watches what was clicked on (quests.lua MEMBER_WATCH_SECONDS). */
+export const CLICK_MS = 4_500;
 /** The parts S2234_ONLY asks for, all of them without it. */
 export function chosen(only = process.env.S2234_ONLY ?? '') {
   const want = String(only).split(',').map((s) => s.trim()).filter(Boolean);
@@ -138,12 +144,12 @@ async function lever(ctx, h, setup, pages, shows) {
   };
   const both = async (when) => { const l = `${when}: door 1 is at ${await doorOf(DOOR1, LEVER1)}, door 6 at ${await doorOf(DOOR6, LEVER1)}`; read.push(l); ctx.log(l); };
   const to = async (p) => { await a.cmd(`snapto:${p.x},${p.y},${p.z}`); await ctx.sleep(2_000); };
-  const pull = async (rec) => {
+  const click = async (rec) => {
     seam(ctx, a, `${rec} by the activate: hook`);
     const got = await h.activateAnswer(ctx, a, rec);
     assert.ok(!got.missed, `no ${rec} near A`);
-    await ctx.sleep(4_000); // the door's way, and the number to the server
   };
+  const pull = async (rec) => { await click(rec); await ctx.sleep(4_000); }; // the door's way, and the number to the server
   /** Walks at door 1 from the lever's side. True: A is past it. */
   const through = async () => {
     await to(AT.near);
@@ -180,7 +186,12 @@ async function lever(ctx, h, setup, pages, shows) {
     measured = !shut && open;
     if (!measured) ctx.log(`the walk tells nothing here (past the shut door: ${shut}, past the open one: ${open}): door 1's number alone is judged`);
     await h.jump(ctx, a, LEVER1, INNER, AT.lever6, 'the way through the halls is not played');
-    await pull(LEVER6);
+    const t0 = Date.now(); // from before the click, so that the time is never told too short
+    await click(DOOR6);
+    await click(LEVER6);
+    const took = Date.now() - t0;
+    assert.ok(took <= CLICK_MS, `the lever came ${took} ms after the click on door 6: its number need not have been filed`);
+    await ctx.sleep(4_000);
     assert.equal(await doorOf(DOOR6, LEVER6), 1, 'the pull at the end of the inner hall: door 6');
     await h.jump(ctx, a, LEVER6, HALLS, AT.wakes, 'they died further in and wake here');
     await ctx.sleep(5_000); // the server has it all

@@ -5,7 +5,7 @@
 // the one before, and NOT JUDGED when something else went wrong.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { creditServer } from './creditserver';
 import { srcMatch } from './srcassert';
@@ -19,7 +19,7 @@ type P = { x: number; y: number; z: number };
 type Step = { topic?: string; choice?: number; expectInfo: string };
 type Pair = { cell: string; quest: string; from: number; word: number; gift?: number; npc: string; to: number; pays: string | number; guild?: string; before?: [string, number]; talk: Step[] };
 type Stand = Record<string, unknown>;
-interface Scen { CLAIMS: Record<string, string>; HALLS: string; INNER: string; LEVER1: string; DOOR1: string; LEVER6: string; DOOR6: string; PAST_X: number; AT: Record<'wakes' | 'lever1' | 'lever6' | 'near' | 'far', P>;
+interface Scen { CLAIMS: Record<string, string>; HALLS: string; INNER: string; LEVER1: string; DOOR1: string; LEVER6: string; DOOR6: string; PAST_X: number; CLICK_MS: number; AT: Record<'wakes' | 'lever1' | 'lever6' | 'near' | 'far', P>;
   VIVEC: Pair; STACEY: Pair; HANDS: Stand; chosen(only?: string): number[]; journey(ctx: unknown, only: number[], h: Stand): Promise<void>; [k: string]: unknown }
 const load = async () => await scenarioExports(file!) as unknown as Scen;
 
@@ -73,6 +73,22 @@ test("s2234: Vivec and Stacey answer B as the run expects, and turn away whoever
   }
 });
 
+// The first control run (65b8c54f, 24 December): the levers alone file no door's number, for the doors' script is the world's, and the page
+// watches only its own scripts' objects and, for six seconds, whatever was clicked on.
+test('s2234: only a click on door 6 itself files its number, so the run makes one, and the lever comes while the page still watches', { skip }, async () => {
+  const m = await load(), { db } = await retail();
+  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+  const { scan } = await import('../tools/scan-quests.mjs' as string) as { scan: (f: string[]) => { scriptClasses: unknown } };
+  const classes = scan(defaultContentList(MW!)).scriptClasses, run = (id: string): string | undefined => {
+    const c = classes as { scripts?: Record<string, { run: string }> } & Record<string, { run: string }>;
+    return (c.scripts ?? c)[id]?.run;
+  };
+  for (const d of [m.DOOR1, m.DOOR6]) assert.equal(run(scriptOn(db, d).name.toLowerCase()), 'world', d);
+  for (const l of [m.LEVER1, m.LEVER6]) assert.equal(run(scriptOn(db, l).name.toLowerCase()), 'client', l);
+  const lua = readFileSync(join(import.meta.dirname, '..', '..', 'openmw', 'files', 'data', 'scripts', 'mp', 'quests.lua'), 'utf8');
+  assert.ok(m.CLICK_MS <= Number(/^local MEMBER_WATCH_SECONDS = (\d+)/m.exec(lua)![1]) * 1000 - 1_000);
+});
+
 test("s2234: the server's credit code leaves B where B is, and logs it as a slip", { skip }, async () => {
   const m = await load();
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
@@ -88,9 +104,10 @@ test("s2234: the server's credit code leaves B where B is, and logs it as a slip
 });
 
 /** The run with a stand-in for engine and page. `mended`: the game after the three mends; `odd`: what goes wrong besides. */
-async function play(m: Scen, only: number[], mended: boolean, odd: { quiet?: boolean; talk?: string; wall?: boolean; pull?: boolean } = {}) {
+async function play(m: Scen, only: number[], mended: boolean, odd: { unclicked?: boolean; quiet?: boolean; talk?: string; wall?: boolean; pull?: boolean } = {}) {
   const said: string[] = [], server: string[] = [], num: Record<string, number> = { [m.DOOR1]: 0, [m.DOOR6]: 0 };
-  let drawn = false, x = 0, marker = 0;
+  const filed: Record<string, number> = {}; // what the server has of the doors: only the number of one that was clicked on just before
+  let drawn = false, x = 0, marker = 0, clicked = '';
   type C = { name: string; j: Record<string, number>; rep: number };
   const client = (name: string) => ({ name, j: {} as Record<string, number>, rep: 0, waitFor: async () => true, eval: async () => '', walk: async () => {}, close: async () => {}, luaErrors: () => [] as string[],
     cmd: async (c: string) => {
@@ -105,12 +122,15 @@ async function play(m: Scen, only: number[], mended: boolean, odd: { quiet?: boo
     globalOf: async () => marker, runLine: async (_: unknown, __: unknown, ___: string, line: string) => { marker = num[/"([^"]+)"\.state/.exec(line)![1]!]!; },
     activateAnswer: async (_: unknown, __: unknown, rec: string) => { // the levers' own scripts
       if (odd.pull) return { missed: true };
+      if (rec === m.DOOR6) { if (!odd.unclicked) clicked = rec; return { missed: false }; }
       const door = rec === m.LEVER1 ? m.DOOR1 : m.DOOR6, open = num[m.DOOR6] === 0 ? 1 : 0;
       num[door] = open;
       if (door === m.DOOR1) drawn = open === 1;
+      if (clicked === door && !mended) filed[door] = open;
+      clicked = '';
       return { missed: false };
     },
-    reloadPage: async () => { drawn = false; if (mended) for (const k of Object.keys(num)) num[k] = 0; },
+    reloadPage: async () => { drawn = false; for (const k of Object.keys(num)) num[k] = filed[k] ?? 0; },
     stored: async () => ({ memberVars: mended ? {} : { [m.INNER.toLowerCase()]: { 'c:1:2': { state: 1 } } } }),
     cellOf: async () => m.HALLS, poseOf: async () => ({ x, y: 0, z: 0 }),
     stageByHook: async (_: unknown, c: C, q: string, n: number) => {
@@ -141,7 +161,7 @@ test('s2234, played with a stand-in: PASS for the mended game, FAIL in all three
   assert.ok(old.err);
   assert.equal(old.lines.filter((l) => /^VERDICT \d+ FAIL: /.test(l)).length, 3);
   srcMatch(old.lines.join('\n'), /B was put at b8_meetvivec 55[^\n]*answered by INFO/);
-  for (const s of [/SHOWS 2281: RECORD .*"state":1/, /SHOWS 2281: after the reload.* door 1 is at 1, door 6 at 1/, /SHOWS 2300: the journals: A at tg_ss_churchpolice 60, B at 60/]) assert.ok(old.said.some((l) => s.test(l)), String(s));
+  for (const s of [/SHOWS 2281: RECORD .*"state":1/, /SHOWS 2281: after the reload.* door 1 is at 0, door 6 at 1/, /SHOWS 2300: the journals: A at tg_ss_churchpolice 60, B at 60/]) assert.ok(old.said.some((l) => s.test(l)), String(s));
   for (const n of all) {
     assert.equal((await play(m, [n], true)).lines.length, 1);
     assert.equal((await play(m, [n], false)).lines[0]!.startsWith(`VERDICT ${n} FAIL`), true);
@@ -157,6 +177,8 @@ test('s2234, played with a stand-in: what is not the finding is NOT JUDGED', { s
     await says(n, { talk: 'could not get within 160 u' }, new RegExp(`^VERDICT ${n} NOT JUDGED: `));
     await says(n, { talk: 'topic was answered by INFO 7, expected 8' }, new RegExp(`^VERDICT ${n} FAIL: .*is not paid`));
   }
+  // As it was played first: without the click the old game passes too, which is why the click is there.
+  assert.equal((await play(m, [2281], false, { unclicked: true })).err, null);
   const wall = await play(m, [2281], true, { wall: true }); // the walk cannot tell: the number alone
   assert.equal(wall.err, null, wall.err?.message);
   assert.ok(wall.said.some((l) => /the walk tells nothing here/.test(l)));
