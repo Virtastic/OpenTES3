@@ -12,11 +12,33 @@ Worlds asked for in the fullest cell when ALL of them stand in one place (25 / 5
 |---|---|---|
 | Thirsk (the most of all, quests alone) | 3 / 5 / 7 / 14 | 0; stories of all lengths: 24 worlds and 23 people at 256 |
 | Seyda Neen, 20 % have killed 1 to 3 villagers | 3 / 5 / 8 / 14 | 0 / 0 / 0 / 2 |
-| Seyda Neen, 40 % | 6 / 8 / 13 / 21 | 0 / 0 / 1 / 9 |
+| Seyda Neen, 40 % (too low when all of them killed out of doors: see below) | 6 / 8 / 13 / 21 | 0 / 0 / 1 / 9 |
 | Balmora, 40 % | 3 / 5 / 7 / 9 | 0 |
 | Ald-ruhn, 40 % | 4 / 5 / 9 / 15 | 0 |
 
 Spread over the world as people are, 256 ask for 4 in one cell at most and nobody goes without.
+
+### Corrected on 24 December: measured with 256 players, the count is too low for Seyda Neen
+
+`bots/swarm.ts` on 500452f1e, script classes on, a stand-in for the simulator, stories "mixed", 256 model players, one run per line
+unless said. Each figure is the highest seen, not all at the same moment:
+
+| where | killers, 1 to 3 victims each | worlds asked for | held | most people without a place |
+|---|---|---|---|---|
+| Seyda Neen, all in -2,-9 | 40 % | 49 and 52 (two runs) | 12 | 53 and 51 |
+| the same, and 30 of 100 fights are with townspeople | 40 % | 65 | 24 | 87 |
+| three towns | 30 % | 16 | 12 | 5 |
+| three towns, 100 players | 30 % | 8 | 9 | 0 |
+
+- **Why the count said 21:** it draws the victims from the people of the whole town, houses included (about 24 who are in no quest). The bench draws them from
+  those who live where the crowd stands, 11 in this cell. The same 100 killers then differ from each other nearly all in one cell. By a rough estimate
+  that is about 60 different worlds, before friends in a party share one. The first alert already said 45, when they had only just come in, so the story they
+  bring explains most of it. How much the overloaded server (main thread at 93 to 99 % of a core) adds was not looked into.
+- **Which is right:** neither is how people play. The table above is for victims all over the town, this one is the worst case: everybody in one
+  place, and four in ten have killed only there.
+- **What holds:** 12 places for worlds that only hide somebody dead, 24 with fights. In the fight run 11 fights were refused, each time for want of a
+  world (`why=budget`), never because of the 16 copies: the worlds of the cell run out first there.
+- **What a player without a place notices** is what is said below: the dead villager is still on the simulator, and a private fight may not open.
 
 ## Measured
 
