@@ -8,12 +8,13 @@
 // a day later the fabricants in the plaza. s2061 is the second half.
 //
 // [sharing] scriptClasses is on, as this release is meant to have it (the walk to the shrine arrives with it off too: docs/quest-audit/script-orders.md).
-// SEAMS: the walks between cells, plain talk (set), Dulni's walk to the shrine (he is put there), one rest of 24 h.
+// SEAMS: the walks between cells, plain talk (set), Dulni's walk to the shrine (he comes along by PositionCell, and is put beside it if he has not begun by himself), one rest of 24 h.
 // A stranger in the High Chapel sees no Almalexia. Strangers side by side stay with s712 to s716.
 import assert from 'node:assert/strict';
 import { SCRIPT_CLASSES_RULES, hitUntil } from './_phase.mjs';
 import { LONG, STEP, hasExpr, mirror, stageOf } from './_journey.mjs';
 import { closeAll } from './_dialogue.mjs';
+import { localsOf } from './_mwread.mjs';
 import { takeFrom } from './_daedric.mjs';
 import { runLine } from './_trib.mjs';
 import { STORY_RULES, playStory, seam, storyEnv } from './_story.mjs';
@@ -80,15 +81,24 @@ async function lastWords(S, c) {
   await Promise.all(S.both.map((x) => closeAll(x).catch(() => {})));
 }
 
-/** Dulni beside the shrine: he speaks first, walks up to it and down again, and it is cleansed. */
+/** Dulni speaks first, walks up to the shrine and down again, and it is cleansed. Whoever of the two stood within 256 units of him when the fifth Profane
+ *  fell has heard him already (both, on 65b8c54f, 24 December), and he is on his way: he is let go. Moved then, by PositionCell, his page seems to have lost the word that
+ *  he had arrived; and a friend's window left open holds him for two minutes. So both windows are closed, as two friends would, and he is put beside the
+ *  shrine only if he has not begun by himself. */
 async function cleanse(S, c) {
+  const close = () => Promise.all(S.both.map((x) => closeAll(x).catch(() => {})));
+  const begun = async () => Number((await localsOf(c, DULNI, 5_000).catch(() => ({}))).vars?.approach ?? 0) >= 2;
+  for (const until = Date.now() + 10_000; Date.now() < until; await S.ctx.sleep(1_000)) {
+    await close();
+    if (await begun()) { S.log(`   ${DULNI} has begun by himself: he is not moved`); await close(); return; }
+  }
   await S.stand(S.other(c), { x: 1463, y: -2287, z: -163 }); // out of his 256: he speaks to the one he follows
   seam(S.ctx, c, `${DULNI} put beside the shrine (the walk through the sewers with him is not played)`);
   await runLine(S.ctx, c, 'furn_shrinedead_01', `"${DULNI}"->PositionCell 2036 -2319 -90 0 "${SHRINE}"`);
   await S.sees(c, DULNI);
   await S.stand(c, { x: 2085, y: -2367, z: -50 }, 200);
   await c.waitFor('window.omw.state.uiMode==="Dialogue"', LONG, `${DULNI} speaks to ${c.name} at the shrine (dulniScript, TR_ShrineDead 50)`);
-  await closeAll(c);
+  await close();
 }
 
 /** The day after the band was given (TribFabAttackCheck, each on their own clock); both still in the High Chapel. */
@@ -100,7 +110,8 @@ async function nextDay(S, c) {
 
 export const STEPS = [
   { by: 'a', friend: 'own', q: 'tr_dbattack', stage: 20, name: 'the assassin in the night', cell: COUNCIL, at: [1180, 497, -128], gvars: { dbattack: 1 }, run: night },
-  { by: 'b', q: 'tr_dbattack', stage: 30, npc: 'augurius sialius', cell: 'Ebonheart, Hawkmoth Towers', at: [-1930, 3906, 655], talk: [['greets', '16043312532573123088']] },
+  { by: 'b', q: 'tr_dbattack', stage: 30, npc: 'augurius sialius', cell: 'Ebonheart, Hawkmoth Towers', at: [-1930, 3906, 655],
+    pre: [{ item: ['ebony dart_db_unique', 1], why: 'it came from their own assassin' }], talk: [['greets', '7817111001232614388']] }, // the line for whoever carries the dart; without it 16043312532573123088, to the same stage
   { set: [['tr_dbattack', 50]], why: 'who may know more of the Brotherhood' },
   { by: 'a', friend: 'own', q: 'tr_dbattack', stage: 60, npc: 'asciene rane', cell: COUNCIL, at: [1271, 650, -123], talk: [['transport to mournhold', '2399717232665011086'], [1, '25282287292091227193']],
     also: async (S) => { for (const c of S.both) await c.waitFor('String(window.omw.state.cell||"").toLowerCase() === "mournhold, royal palace: reception area"', LONG, `${c.name} arrives in Mournhold (MHTransportScript)`); } },
