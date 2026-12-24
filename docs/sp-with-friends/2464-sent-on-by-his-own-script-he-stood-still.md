@@ -3,7 +3,7 @@
 - **Where:** `server/src/core/scriptorders.ts` (`handle`, the order that ends an escort).
 - **What the player notices:** after the five Profane are dead (`TR_ShrineDead` 50) Urvel Dulni says his line at the shrine and stays where he is. The shrine is never cleansed,
   stage 60 never comes, and talking to him again gets the same goodbye.
-- **Who:** by the code, everybody who plays Tribunal's main quest alone, with script classes on. With a friend beside them the friend's page sends the same order a moment later,
+- **Who:** everybody who plays Tribunal's main quest alone, with script classes on. With a friend beside them the friend's page sends the same order a moment later,
   and that one walked him. Rigmor Halfhand (`BM_Trial` 105, sent to the wolves) is sent on in the same way. **Severity:** high, a main quest stops for good.
 - **How to reproduce:** take Dulni along to the Temple Shrine, alone, kill the five, let him speak. The server counts `ai.escort_ended` and no `ai.forwarded`.
 - **Root cause:** an AiTravel or AiWander to somebody who follows the player says that the following is over (OT3-271). The server ended it and dropped the order. For "stay here"
@@ -14,8 +14,11 @@
 - **Who else is sent on while following**, from all scripts and dialogue results of the three files: Satyana (`MS_ArenimTomb` 100 and later) now walks back to her place at the
   entrance instead of stopping there; nothing waits for it. Aldam Berendus and Rolf Long-Tooth have both orders, but their walks come before the following.
 - **Seen without the fix:** `s2060`, two friends, 24 December, 11:48 UTC, 65b8c54f: A's order ended the escort and was dropped, B's reached the copy. That run is red at stage 60 for
-  the scenario's sake too: it left A's window open, which held him for two minutes, and moved him by PositionCell on B's page meanwhile.
+  the scenario's sake too: it left A's window open, which held him for two minutes, and moved him by PositionCell on B's page meanwhile (mended in 1aecf77ab).
+- **Seen without the fix, one player alone:** `s2237`, 24 December, 12:16 UTC, 65b8c54f, script classes on: red for both, as it must be (`red2237-on.out` 133, 134). Dulni was let go
+  and wandered about the shrine, `TR_ShrineDead` stayed at 50 for the 150 s watched; Rigmor did the same outside, `BM_Trial` at 105, never nearer than 2317 units to the pen.
 - **Related:** 703, 1360, 1400, 1475 (who waits for an arrival), 271 (escorts).
 - **Left as it was:** a walk that leads out of the cell he stands in outdoors is still answered by placing him there (OT3-357), as for everybody else a quest touches.
 - **Proof:** `server/test/followersent2464.test.ts` (the real server, a stand-in simulator): red without the fix for one player alone, away from his home and at it; two
-  friends pass with and without it. Not played; `s2237` plays Dulni and Rigmor with one player.
+  friends pass with and without it; with the fix 4 of 4. The fix (53911178a) is in the final build 109ab2100 and has **not been played yet**; `s2237` plays there first of all.
+  Final build: 2464 `____`, 2464105 `____`.
