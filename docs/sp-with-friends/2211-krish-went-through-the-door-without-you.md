@@ -15,6 +15,11 @@
 - **Seen without the mend (s2235 on `65b8c54f`, 24 December, 10:49 UTC, WebGPU, script classes on):** two friends walked up with Krish and went through. The first left the hall by the scroll and came back to the caverns: no Krish
   for 60 s. He stood in the hall, still ordered to follow the one who had left, and after 11 s the server gave him to the friend up there. The slower friend was **not** shut out in this run: they were in the hall
   right behind the first. So s2235 can prove the second half on the final build; for the first half the server test stays the proof.
+- **Seen with the mend (s2235 on the release head `36aaf16f6`, 24 December, 21:55 UTC, WebGPU, script classes on): red, by the game.** The first left the hall by the scroll and was back in the caverns 5 s later. The server gave
+  Krish back to them after another 5 s, and he stood there and followed them until the end. Their page never showed him, for 60 s. Cause, by the server's log and the code: when a quest takes back a move to
+  another cell, `pushFactDelta` (`server/src/core/worldstate.ts` 2331) only writes `world.fact_delta_unrestorable` and tells nobody; the page keeps its own Krish in the hall. The message that brings him home exists
+  (`ObjectRelocate` with `home`, finding 773), but is sent only when the world somebody sees changes. **By reading only:** the slower friend before the door takes the same path, so they are likely shut out as well;
+  leaving the caverns and coming back, or a new login, should bring him. Neither is played. The server test asks the server, not the page.
 - **Together with [2450](2450-a-friend-killed-the-one-you-must-talk-to.md) and strangers:** two parties at the door in the same moment each keep their own; a friend who kills
   the one at the door takes nothing from whoever is upstairs; a stranger who kills the one everybody shares takes nothing from either.
 - **If Krish is killed:** [2212](2212-krish-is-killed-and-the-castle-stays-shut.md).
