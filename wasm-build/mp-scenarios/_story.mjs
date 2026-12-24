@@ -132,6 +132,19 @@ export class Story {
     return c.waitFor(standingExpr(rec), ms, `${c.name} sees ${rec} standing`)
       .catch(async (e) => { throw new Error(`${first(e)} (probe ${JSON.stringify((await mirror(c, 'actorProbe'))[rec] ?? (await mirror(c, 'actorProbeOff'))[rec] ?? null)}, cell "${await this.cell(c)}")`); });
   }
+  /** Who has just been asked along is still being made when the bot is gone 0.4 s later, and stays behind for good (Huleeya, s2057 on 109ab210, 24 December: gone 10 ms before
+   *  his copy was ready; no player is that quick). So before the friends leave a room: the copy the last claim to follow made is ready, and a moment more. */
+  async followed() {
+    await this.ctx.sleep(700); // the claim itself comes some 0.5 s after the line
+    const e = srvEvents(this.ctx, 'phase.escort').at(-1);
+    if (!e || this.escorted === e.id) return;
+    this.escorted = e.id;
+    const ready = () => srvEvents(this.ctx, 'simpeer.output').some((l) => l.ts >= e.ts && String(l.text).includes(`variant ${e.refKey}|`) && / ready$/.test(String(l.text).trim()));
+    const t0 = Date.now();
+    while (!ready() && Date.now() - t0 < 10_000) await this.ctx.sleep(500);
+    await this.ctx.sleep(1_500);
+    this.log(`   (${e.refKey} was asked along: ${ready() ? 'their copy is ready' : 'no word of their copy in 10 s'}, ${((Date.now() - t0) / 1000).toFixed(1)} s waited)`);
+  }
   /** Health is raised in the background from the first minute; a fight waits for it. */
   async ready() { if (this.tough) { const t = this.tough; this.tough = null; await t; } }
   /** `fn` with both kept at full health, no death of either. */
@@ -300,6 +313,7 @@ export class Story {
     if (st.set) { for (const [q, n] of st.set) await this.hook(this.both, q, n, st.why ?? 'plain talk'); return; }
     // Nobody leaves the first room, which is a safe one, before their health is up: both came to Arkngthand as new characters and stood in Balmora again when it was (s2057 on 65b8c54f).
     if (st.cell && low(st.cell) !== low(this.spec.start)) await this.ready();
+    if (st.cell) await this.followed();
     if (st.cell && st.alone) await this.move(w, st.cell, spot(st.at, 0), st.why);
     else if (st.cell) await this.bothTo(st.cell, st.at, w, st.why);
     for (const p of st.preBoth ?? []) await Promise.all(this.both.map((c) => this.pre(c, p, st)));

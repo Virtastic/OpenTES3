@@ -139,6 +139,7 @@ async function askAlong(ctx, c, M) {
   await closeAll(c).catch(() => {});
   const f = await aiProbeUntil(ctx, c, M.rec, follows, 60_000);
   assert.ok(f.ok, `${M.rec} does not follow after the line (${f.said})`);
+  await ctx.sleep(4_000); // the page says so at once; the simulator is still making their copy, and who is moved away within half a second leaves them behind (s2057, 24 December)
 }
 /** Who is not seen in time is not there to be killed: said, no end of the part. */
 const appear = (ctx, c, recs) => c.waitFor(`(${recs.map((f) => standingExpr(f)).join(' && ')})`, 60_000, recs.join(' and ')).catch(() => ctx.log(`   not all of ${recs.join(', ')} were seen within 60 s`));
