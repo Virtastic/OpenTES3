@@ -2328,7 +2328,7 @@ export class WorldState {
           if (p.system === true || p.id === skipPlayerId || viewers.includes(p) || !cellsVisible(p.cellKey, before.cell) || this.viewerOf(p, before.cell) !== charId) continue;
           p.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey: before.cell, byId: 0, enabled: false });
         }
-      } else if (crossCell(cellKey, before)) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: ['home'], why: 'back from a relocation: the home pose is the content file\'s; the next session places it' });
+      } else if (crossCell(cellKey, before)) await this.sendHomeAgain(charId, cellKey, refKey, before.cell, after, skipPlayerId);
       // OT3-1453 (finding 070): a fork dropped while its member is away (the 2 s sweep retires the copy
       // as soon as they take a door). The OT3-816 restore below reaches only screens that show the
       // cell, and their next WorldCellState says nothing about a ref they hold no fact on, so their
@@ -2364,6 +2364,22 @@ export class WorldState {
         else for (const [name, body] of out) this.sendDelta(p, doc, cellKey, refKey, name, body);
       }
     });
+  }
+
+  /** Finding 2211: AN NPC STANDS AT HOME AGAIN FOR `charId`, and their page has it where it went. A page never fetches a body for the
+   *  poses of its copy, and no cell state sends home one that walked with a copy (actors.lua phaseMoved): Krish stood at the castle door
+   *  for the server, and in no room the player could enter for the rest of that session. Said to their page wherever they are: he comes
+   *  back to the door while they are out of the castle. Not to a friend beside whom he stands. */
+  private async sendHomeAgain(charId: string, home: string, refKey: string, was: string, after: Fact | undefined, skipPlayerId?: number): Promise<void> {
+    const ref = parseRefKey(refKey);
+    if (!ref || (after?.t !== 'forked' && !stands(home, after)) || layer(after, 'moved')) return; // a pose at home is an ObjectMove of its own
+    const doc = this.cells.getCached(home) ?? (await this.cells.get(home)) ?? emptyCellDoc();
+    if (doc.enabled?.[refKey] === false && !layer(after, 'enabled')) return; // nobody is there in the world's own state
+    const to = this.roster.inWorld().filter((p) => p.system !== true && p.id !== skipPlayerId && this.viewerOf(p, home) === charId
+      && (p.charId === charId || cellsVisible(p.cellKey, home) || cellsVisible(p.cellKey, was))
+      && (p.cellKey === undefined || this.refHome(p, p.cellKey, refKey) === undefined));
+    for (const p of to) p.peer.sendEvent('ObjectRelocate', { ...objRefToJs(ref), refKey, cellKey: home, from: home, home: true });
+    if (to.length) log('info', 'world.home_again', { cellKey: home, refKey, charId, was, to: to.map((p) => p.name) });
   }
 
   /** OT3-1453: per session, the fork restores (cellKey \0 refKey) owed since the fork was dropped

@@ -15,11 +15,15 @@
 - **Seen without the mend (s2235 on `65b8c54f`, 24 December, 10:49 UTC, WebGPU, script classes on):** two friends walked up with Krish and went through. The first left the hall by the scroll and came back to the caverns: no Krish
   for 60 s. He stood in the hall, still ordered to follow the one who had left, and after 11 s the server gave him to the friend up there. The slower friend was **not** shut out in this run: they were in the hall
   right behind the first. So s2235 can prove the second half on the final build; for the first half the server test stays the proof.
-- **Seen with the mend (s2235 on the release head `36aaf16f6`, 24 December, 21:55 UTC, WebGPU, script classes on): red, by the game.** The first left the hall by the scroll and was back in the caverns 5 s later. The server gave
-  Krish back to them after another 5 s, and he stood there and followed them until the end. Their page never showed him, for 60 s. Cause, by the server's log and the code: when a quest takes back a move to
-  another cell, `pushFactDelta` (`server/src/core/worldstate.ts` 2331) only writes `world.fact_delta_unrestorable` and tells nobody; the page keeps its own Krish in the hall. The message that brings him home exists
-  (`ObjectRelocate` with `home`, finding 773), but is sent only when the world somebody sees changes. **By reading only:** the slower friend before the door takes the same path, so they are likely shut out as well;
-  leaving the caverns and coming back, or a new login, should bring him. Neither is played. The server test asks the server, not the page.
+- **Red on the release head (s2235 on 36aaf16f6, 24 December, 21:54 UTC, script classes on), and why:** the server had Krish back in the caverns five seconds after the player was, and the player's own page did not. A page has one body of
+  him. It goes to another room only when it is told to; the poses of his copy move it within the room it stands in, and a cell state leaves alone what walked off with a copy. The server only wrote
+  `world.fact_delta_unrestorable` into its log. So he stood in the hall on that page until the player logged in again. The same goes for the slower friend at the door, for a player alone, and for whoever comes back late: by
+  the test all of them had him in the hall. s2235 did not play the friend at the door, because both went through in the same second.
+- **Second fix:** the page is told `ObjectRelocate` with `home` (the message of finding 773, which the released pages know), wherever the player is at that moment. This covers every live change from "a quest has it in another cell" to
+  "at home": a guest who leaves the party in the middle of a walk (1186), a walk that ends or goes stale away from home, a step that is taken back. Not when the NPC is dead or hidden there.
+- **Proof:** `server/test/krishpage2211.test.ts` follows where the page has him by what it is sent: the friend at the door, the leader at the door, back at once, back late, alone, a new login (red before, but for the login, which
+  was right already); `wasm-build/lua-tests/run.lua` "Finding 2211" does the page's half in the real scripts. Not seen in a browser yet.
+- **He does not walk until you are near him:** in that run he stood still for 55 s with the player 597 units away. That is the game's own rule: a follower sets off once its leader has been within about 500 units and in sight.
 - **Together with [2450](2450-a-friend-killed-the-one-you-must-talk-to.md) and strangers:** two parties at the door in the same moment each keep their own; a friend who kills
   the one at the door takes nothing from whoever is upstairs; a stranger who kills the one everybody shares takes nothing from either.
 - **If Krish is killed:** [2212](2212-krish-is-killed-and-the-castle-stays-shut.md).

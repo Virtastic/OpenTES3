@@ -37335,6 +37335,41 @@ do
   package.loaded['scripts.mp.actors'] = nil
 end
 
+-- FINDING 2211: the copy he walked with took him up into the hall on this page; then the server has him at home again.
+print('Finding 2211 -- one that went off with a private copy is brought home by the word, and by nothing else')
+do
+  fresh()
+  for _, m in ipairs({ 'scripts.mp.actors', 'scripts.mp.retry', 'scripts.mp.variants', 'scripts.mp.objects' }) do package.loaded[m] = nil end
+  local env = stubs.install({})
+  env.types.Player.objectIsInstance = env.types.Player.objectIsInstance or function() return false end
+  package.loaded['scripts.mp.quests'] = { isTalkingTo = function() return false end }
+  local W, CAVERNS, HALL = package.loaded['openmw.world'], 'castle, caverns', 'castle, hall'
+  local function cell(name) return { isExterior = false, name = name, getAll = function() return {} end } end
+  local krish = { id = '2211', recordId = 'krish', contentFile = 'bloodmoon.esm', count = 1, enabled = true, cell = cell(CAVERNS), startingCell = cell(CAVERNS),
+    startingPosition = { x = -8, y = 4, z = -1 }, isValid = function() return true end, addScript = function() end, sendEvent = function() end }
+  function krish:teleport(c, p) self.cell = cell(c); self.x = p.x end
+  W.getCellByName, W.getExteriorCell = cell, function() return cell('') end
+  W.getObjectByFormId = function(index) return index == 2211 and krish or nil end
+  env.core.getFormId = function(_, index) return index end
+  local actors, objects = require('scripts.mp.actors'), require('scripts.mp.objects')
+  actors.init({ ownIdFn = function() return 7 end, netIdOf = function() return nil end, playerIdOf = function() return nil end })
+  objects.init({ playerFn = function() return nil end, ownCellKeyFn = function() return 'the snow' end, noticeFn = function() end,
+    homeFromQuestFn = function(o) return actors.homeFromQuest(o) end,
+    homeUnlessFiledFn = function(cellKey, filed) return actors.homeUnlessFiled(cellKey, filed) end })
+  local function up() actors.handlers.MP_ActorCellChange({ ref = krish, cellKey = CAVERNS, toCellKey = HALL, x = -17, y = 4, z = -7, phased = true }) end
+  up()
+  check('he went up', krish.cell.name == HALL, krish.cell.name)
+  actors.handlers.MP_ActorMoveBatch({ { ref = krish, x = -8, y = 4, z = -1, yaw = 0, pitch = 0, flags = 0 } })
+  objects.handlers.MP_WorldCellState({ cellKey = CAVERNS, disabled = {} })
+  check('neither the poses of his copy in the caverns nor their cell state bring him back', krish.cell.name == HALL, krish.cell.name)
+  local home = { refKey = 'c:2211:1', cellKey = CAVERNS, from = CAVERNS, home = true }
+  objects.handlers.MP_ObjectRelocate(home)
+  check('the word does, to where the game\'s files have him', krish.cell.name == CAVERNS and krish.x == -8 and krish.enabled == true, krish.cell.name)
+  up()
+  check('and he goes up again with the next copy', krish.cell.name == HALL and krish.x == -17, krish.cell.name)
+  for _, m in ipairs({ 'scripts.mp.quests', 'scripts.mp.actors', 'scripts.mp.objects' }) do package.loaded[m] = nil end
+end
+
 -- OT3-1063 (finding 048): A CONTENT ACTOR AWAY FROM ITS HOME CELL. A restarted peer (and a friend's
 -- client that was not there when it crossed) has it back on its spot at home; the grant's `home`
 -- and the cell states' `visitors` / `away` carry a copy that is still there, unmoved, to where the
