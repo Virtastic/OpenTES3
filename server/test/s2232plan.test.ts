@@ -17,7 +17,7 @@ interface Seen extends Row { sim: P | null; from: string | null; apart: number |
 interface Plan { HIM: string; STEPS: { npc: string; stage: number }[]; APART: number;
   watchCopy: (w: unknown, rec: string, keyOf: (r: unknown) => string | null) => string; sentThere: (r: Seen) => string[]; simPlaces: (e: { ts: string; text: string }[]) => (P & { t: number })[];
   beside: (rows: Row[], log: (P & { t: number })[], jumps?: number[]) => Seen[];
-  homings: (e: { ts: string; text: string }[]) => { t: number; room: string; gap: number | null }[]; overall: (d: { room: string; gap: number | null; r: string; why: string }[]) => [string, string]; judge: (rows: Seen[]) => [string, string]; ROOMS: [string, string, number[], number[]][]; DOORS: { min: number; cases: number } }
+  homings: (e: { ts: string; text: string }[]) => { t: number; room: string; gap: number | null }[]; overall: (d: { room: string; gap: number | null; r: string; why: string }[]) => [string, string]; judge: (rows: Seen[]) => [string, string]; ROOMS: [string, string, number[], number[]][]; DOORS: { min: number; cases: number }; route: (kind: string) => [[string, string, number[], number[]], boolean][] }
 const plan = async () => await import(FILE) as Plan;
 
 const T = 1_000_000, place = (x: number): P => ({ x, y: 0, z: 0 });
@@ -104,4 +104,17 @@ test('s2232: the rooms are different, somebody unscripted stands in each, nobody
     const d = Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!);
     assert.ok(d > 350 && d < 780 && Math.abs(a[2]! - b[2]!) < 60, `${name}: ${Math.round(d)} units`);
   }
+});
+test('s2232: both kinds of doors, each into another room than the one before, "new" only once', { skip }, async () => {
+  const p = await plan();
+  for (const kind of ['mixed', 'old', 'new']) {
+    const way = p.route(kind), seen = new Set<string>();
+    for (const [i, [[name], fresh]] of way.entries()) {
+      if (i) assert.notEqual(name, way[i - 1]![0][0], kind);
+      if (kind !== 'old') assert.equal(fresh, !seen.has(name), `${kind}: ${name}`);
+      seen.add(name);
+    }
+    assert.ok(way.length > p.DOORS.min);
+  }
+  assert.ok(p.route('mixed').filter(([, fresh]) => !fresh).length >= 6);
 });

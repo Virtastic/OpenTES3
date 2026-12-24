@@ -4,18 +4,20 @@
 // attempts the simulator had Saenus Lusius beside the player and the page still drew him at the cavern's entry, 21 s long). One client.
 // THE CASE: a companion carried through a door is set aside from the player's landing point and given the new room's phase. When the simulator
 // does both in ONE frame ("carried followers step aside" and "re-homed to" within some 4 ms in its log), the body kept the old room's phase
-// and nobody was sent his places any more, until a door where the two fell into different frames. It takes a long frame: the first run of this
-// went to and fro between two rooms, and from the third door on the gap was 47 to 52 ms, sixteen times. So every room here is a new one.
+// and nobody was sent his places any more, until a door where the two fell into different frames. Played without the mend on 65b8c54f: twice in
+// 8 doors, both frozen, both into rooms already loaded; before that sixteen such doors in a row with a gap of 47 to 52 ms. So it is chance.
 //   1. A hears Carius, hires Saenus and asks him (BM_Smugglers 10 to 40, nothing else of the quest).
-//   2. The armory, then up to 18 large rooms this server has not loaded yet, he with A, some 3 s in each. Then A goes to a second spot of the
-//      room, he with A: is he drawn there? It ends early when the case has come three times (after 8 rooms at least).
+//   2. The armory, then large rooms this server has not loaded yet, and after every second one back into a room it has, he with A, some 3 s in
+//      each. Then A goes to a second spot of the room, he with A: is he drawn there? It ends early when the case has come three times (after
+//      8 doors at least). S2232_ROOMS=old: only to and fro between armory and quarters; =new: only rooms not loaded yet.
 //   3. Twice a second: which body the page draws (id, enabled, puppet, its place, how far from A), whether the position messages name him, and
 //      where the simulator has him: the newest pose sent, else its own log. Apart by more than 200 units for 3 s in a row = he stands frozen.
 //   4. One DOOR line each: the gap between the two log lines, and frozen or not. The first time he is frozen A goes back to where he is drawn
-//      (HEAL going back); the next doors show whether a door puts him right; frozen after the last door: a relog (HEAL a relog).
+//      and then once more to another spot (HEAL going back); the next doors show whether a door puts him right; frozen after the last door: a
+//      relog and another spot (HEAL a relog). NOT SHOWN: the simulator did not move him, so a copy that stands still says nothing.
 // FAIL: frozen after any door. PASS: never, and the case came at least once. NOT JUDGED: the case never came, or his place was never known.
 // SEAMS (logged): PositionCell between the rooms, snapto: inside a room, health.
-// Script classes ON. RETAIL DATA with Bloodmoon + managed peer + TEST_HOOKS + phase tables. 5 to 7 minutes. Played on 65b8c54f in its first form.
+// Script classes ON. RETAIL DATA with Bloodmoon + managed peer + TEST_HOOKS + phase tables. 5 to 8 minutes.
 import assert from 'node:assert/strict';
 import { converse, scriptMove } from './_contract.mjs';
 import { closeWindows } from './_dayone.mjs';
@@ -25,6 +27,7 @@ import { SOL_ANCH, solSkip, tablesEnv } from './_solsplay.mjs';
 import { seam } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 import { tapKeyOf } from './_realfight.mjs';
+import { poseOf } from './_journey.mjs';
 import { SMUG_A, START } from './s1743-frostmoth-smugglers-two-partners-two-players.mjs';
 
 export const managedPeer = true;
@@ -59,6 +62,18 @@ export const ROOMS = [
   ['Pelagiad, Fort Pelagiad', 'imperial guard captain', [2185, 387, 212], [2183, -387, 211]],
   ['Vivec, Ordinator Barracks', 'nervana verelas', [258, 1017, -35], [-268, 1007, -39]],
 ];
+const QUARTERS = ['Fort Frostmoth, General Quarters', 'furn_com_rm_table_03', [-1391, 37, -103], [400, 23, -73]];
+/** The doors in order: [room, new to the server?]. */
+export function route(kind) {
+  if (kind === 'old') return Array.from({ length: 18 }, (_, i) => [i % 2 ? QUARTERS : ROOMS[0], i === 0]);
+  if (kind === 'new') return ROOMS.map((r) => [r, true]);
+  const out = [[ROOMS[0], true]];
+  for (let i = 1; i < ROOMS.length; i++) {
+    out.push([ROOMS[i], true]);
+    if (i % 2 === 0) out.push([ROOMS[i - 2], false]);
+  }
+  return out;
+}
 export const DOORS = { min: 8, cases: 3 }, ONE_FRAME = 4;
 /** Apart: further than a drawn companion ever hangs back; for how long; after a change of place this long is nobody's fault. */
 export const APART = 200, FOR_MS = 3_000, SETTLE_MS = 1_500;
@@ -177,14 +192,20 @@ export default async function run(ctx) {
       return [r, why];
     };
     let went = false;
-    const heal = async (what, act) => {
+    const heal = async (what, spot, act) => {
       try {
         const t = await act();
-        await ctx.sleep(7_000);
-        const [r, why] = await look(`after ${what}`, t);
-        ctx.log(`HEAL ${what}: ${r === 'ok' ? 'YES' : r === 'bad' ? 'NO' : 'NOT KNOWN'}: ${why}`);
+        await ctx.sleep(2_500);
+        const before = (await rowsSince(t)).filter((q) => q.sim).at(-1)?.sim, t2 = await jump(spot);
+        await ctx.sleep(6_500);
+        const [r, why] = await look(`after ${what}`, t2), after = (await rowsSince(t2)).filter((q) => q.sim).at(-1)?.sim;
+        const moved = before && after ? Math.hypot(after.x - before.x, after.y - before.y) : 0;
+        ctx.log(`HEAL ${what}: ${r === 'bad' ? 'NO' : r === 'ok' && moved > APART ? 'YES' : 'NOT SHOWN'}: ${why}; the simulator moved him ${Math.round(moved)} units`);
       } catch (e) { ctx.log(`HEAL ${what}: NOT KNOWN: ${String(e?.message ?? e).split('\n')[0]}`); }
     };
+    /** The one of the two spots that is further from `p`. */
+    const apartFrom = (p, one, two) => (Math.hypot(p.x - one[0], p.y - one[1]) > Math.hypot(p.x - two[0], p.y - two[1]) ? one : two);
+    let lastRoom = null;
     const jump = async (to) => { const t = Date.now(); jumps.push(t); await a.cmd(`snapto:${to.map(Math.round).join(',')}`); return t; };
 
     await v.need('A hires Saenus', async () => {
@@ -200,22 +221,25 @@ export default async function run(ctx) {
       await ctx.sleep(3_000);
     });
     await v.need('from room to room', async () => {
-      for (const [cell, who, first, second] of ROOMS) {
+      const kind = process.env.S2232_ROOMS ?? 'mixed';
+      ctx.log(`rooms: ${kind}`);
+      for (const [[cell, who, first, second], fresh] of route(kind)) {
         if (doors.length >= DOORS.min && doors.filter((d) => oneFrame(d) && d.r !== 'skip').length >= DOORS.cases) break;
         const n = doors.length + 1, sent = Date.now();
+        lastRoom = [first, second];
         await go(cell, first, who, `door ${n}, into ${cell}`);
         const t2 = await jump(second);
         await ctx.sleep(6_500);
         const [r, why] = await look(`door ${n}, at the second spot of ${cell}`, t2);
         const h = homings(lines()).findLast((q) => q.room === room && q.t >= sent);
-        doors.push({ room: cell, gap: h ? h.gap : null, r, why });
-        ctx.log(`DOOR ${n} into ${cell}: ${h ? `${h.gap === null ? 'no step aside before it' : `step aside -> re-homed ${h.gap} ms`}, ${oneFrame(h) ? 'ONE FRAME' : 'different frames'}` : 'no re-homing in the log'}; he is ${r === 'bad' ? 'FROZEN' : r === 'ok' ? 'where he should be' : `not judged (${why})`}`);
+        doors.push({ fresh, room: cell, gap: h ? h.gap : null, r, why });
+        ctx.log(`DOOR ${n} into ${cell} (${fresh ? 'new' : 'loaded before'}): ${h ? `${h.gap === null ? 'no step aside before it' : `step aside -> re-homed ${h.gap} ms`}, ${oneFrame(h) ? 'ONE FRAME' : 'different frames'}` : 'no re-homing in the log'}; he is ${r === 'bad' ? 'FROZEN' : r === 'ok' ? 'where he should be' : `not judged (${why})`}`);
         const him = r === 'bad' && !went ? (await rowsSince(0)).at(-1)?.him : null;
         ctx.log(`  the drawn copy's AI: ${await aiProbe(a, HIM, 5_000).catch((e) => `no answer (${String(e.message).split('\n')[0]})`)}`);
-        if (him) { went = true; await heal('going back', () => jump([him.x + 60, him.y, him.z + 8])); }
+        if (him) { went = true; await heal('going back', apartFrom(him, first, second), () => jump([him.x + 60, him.y, him.z + 8])); }
       }
     });
-    if (doors.at(-1).r === 'bad') await heal('a relog', async () => { a = await relog(ctx, a, 'copy-a'); await watch(); await ctx.sleep(1_000); return Date.now(); });
+    if (doors.at(-1).r === 'bad') await heal('a relog', apartFrom(await poseOf(a), ...lastRoom), async () => { a = await relog(ctx, a, 'copy-a'); await watch(); await ctx.sleep(1_000); return Date.now(); });
 
     ctx.log(`TOGETHER: ${doors.map((d) => `${d.gap ?? '-'}ms${oneFrame(d) ? '=' : ''}${{ bad: ' FROZEN', ok: ' ok', skip: ' ?' }[d.r]}`).join(' | ')} (= : one frame)`);
     const [r, why] = overall(doors);
