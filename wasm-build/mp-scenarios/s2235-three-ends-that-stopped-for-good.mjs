@@ -108,29 +108,43 @@ export function beside(k) {
 }
 
 /** `c` walks ahead of Krish along `way`, a jump each time he has caught up; `b` a point behind. Resolves with the one he follows first: he is beside them at
- *  the end of the way, the other a point behind. Throws where he stays. */
+ *  the end of the way, the other a point behind. Throws where he stays.
+ *  He sets out only behind somebody he sees within some 570 units (aifollow.cpp), and his script's order reaches the simulator when the last talk with him is
+ *  closed. On 36aaf16f6 (24 December, 16:21) both were three points on, 1,336 units off, half a second before it came, and he stood for good. So they wait
+ *  beside him first, a jump counts when the page is there, and whoever is not followed goes back for him, as a player does (twice at most for each point). */
 async function lead(ctx, c, b, way) {
   seam(ctx, c, `${b ? 'both ' : ''}ahead of ${KRISH.rec} up to the door in ${way.length} short jumps`);
-  const t0 = Date.now(), jump = (x, i) => x.cmd(`snapto:${way[i][0]},${way[i][1]},${way[i][2] + 20}`), last = way.length - 1;
+  const t0 = Date.now(), last = way.length - 1;
+  const put = async (x, p) => { // and until the page's own place says so: read too early, the old place counted as the new one
+    await x.cmd(`snapto:${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}`);
+    for (const until = Date.now() + 5_000; Date.now() < until; await ctx.sleep(200)) { const me = await poseOf(x); if (me && dist(me, p) <= 150) return; }
+  };
+  const jump = (x, i) => put(x, xyz(way[i]));
+  const toHim = async () => { const row = await rowOf(c, KRISH.rec); if (row && !row.dead) for (const x of b ? [c, b] : [c]) await put(x, beside(row)); await ctx.sleep(4_000); };
   const off = async (x, row) => { const me = await poseOf(x); return row && me ? dist(row, me) : Infinity; };
   /** He comes within 400 units of one of `who`: which one; null after `ms`. */
-  const comes = async (who, i, ms) => {
+  const comes = async (who, i, ms, soft = i === last && !!b) => {
     let row = null, best = Infinity;
     for (const until = Date.now() + ms; ; await ctx.sleep(700)) {
       row = await rowOf(c, KRISH.rec);
       if (row?.dead) throw new Error(`Krish was killed on the way, at ${at(row)}`);
       for (const x of who) { const d = await off(x, row); best = Math.min(best, d); if (d <= 400) return x; }
       if (Date.now() > until) {
-        if (i === last && b) return null;
+        if (soft) return null;
         throw new Error(`Krish does not follow to point ${i + 1} of ${way.length} (${way[i].join(',')}): he is at ${at(row)}, ${Math.round(best)} units off at the nearest`);
       }
     }
   };
+  await toHim();
   for (let i = 0; i < last; i++) {
     const t = Date.now();
-    await jump(c, i);
-    if (b && i > 0) await jump(b, i - 1);
-    await comes(b ? [c, b] : [c], i, 40_000);
+    for (let back = 0; ; back++) {
+      await jump(c, i);
+      if (b && i > 0) await jump(b, i - 1);
+      if (await comes(b ? [c, b] : [c], i, back < 2 ? 20_000 : 40_000, back < 2)) break;
+      ctx.log(`   point ${i + 1}: Krish does not come, he is at ${at(await rowOf(c, KRISH.rec))}: back to him`);
+      await toHim();
+    }
     if (Date.now() - t > 10_000) ctx.log(`   point ${i + 1} of ${way.length} (${way[i].join(',')}): Krish took ${Math.round((Date.now() - t) / 1000)} s`);
   }
   let pair = b ? [c, b] : [c];
