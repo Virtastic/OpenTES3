@@ -20,7 +20,12 @@
   (HR_MadMilk), Dagoth Uthol's lines.
 - **Proof:** `hostilecalm1444.test.ts` on the wire, the script classes on and, for the line, off: calm for the player and the friend, not for the
   stranger; in the middle of the fight; by a line; taken back; without a table row; the mine worker as before. The first four failed while the
-  new way was not reached. The engine half is syntax-checked and read only. Not played; s1743 (unrun) goes there with two players.
+  new way was not reached. The engine half is syntax-checked and read only.
+- **Played (24 December 2026, s1743, build 65b8c54f plus finding 2213's line, script classes on, two players, passed at the first try):** the
+  first player's story calmed Spurius (`world.hostile_calmed`, fight 30) as soon as Saenus stood beside him, about 6 s before the player came near, and
+  his four smugglers after the deal (stage 93). None of them struck anybody. The second player, who had chosen Gaea, still found Spurius standing. Both kept their
+  stages over a relog. Not shown by it: Saenus was put beside Spurius by a script line and did not walk there. **Krish is not played yet:** only the test
+  on the wire covers him; s1885 brings two friends to him, s1744 one after the other (both unrun).
 - **Left:** with the script classes off his script's order is dropped (finding 184), and he strikes through the talk. A character whose script had already said
   its "Fight 30" before this fix does not say it again. Two party friends who chose different partners share the calm: whoever came with Gaea has
   to strike first.
