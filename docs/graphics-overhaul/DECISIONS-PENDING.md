@@ -16,7 +16,7 @@ rays > water; mid SSAO > HDR > water > haze. Watch after ship: `hotfix15-watch.m
 
 ## Waiting for the maintainer now (pass 330, 2026-12-22), in plain words
 
-**The pictures of 23 December, one hour, in order: [`christmas-look-review.md`](christmas-look-review.md).** New there: contact shadows on mid and high (OT3-1133) are **on already and were never judged**; without a clear yes, `[fx] off = ["contact"]` is the safe answer.
+**The pictures of 23 December, one hour, in order: [`christmas-look-review.md`](christmas-look-review.md).** New there: contact shadows on mid and high (OT3-1133) are **on already and were never judged**; without a clear yes, `[fx] off = ["contact"]` is the safe answer. **Decided 24 December: `[fx] off = ["contact", "ssao"]`**, mid may stay slightly over its limit.
 
 **Ordered by the maintainer on 2026-12-22, so no longer a question: rows 66, 67 and 68, and the roadmap of row 70** (each step has its own agent; everything lands behind a switch). **One thing in row 66 is still yours:** the legal question. Please answer it before play order is switched on for the hosted Morrowind files; our own pack does not wait for it.
 

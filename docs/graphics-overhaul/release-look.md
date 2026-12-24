@@ -17,7 +17,7 @@ OT3-1065, notes only, 2026-12-23, 08:50 UTC. Every visible change between the li
 | 2 | **Water** (OT3-1306, OT3-2066) | mid, high, built-in graphics too | "Water has the colour of its place, you can see the bottom, and the sea grows rough in a storm." | **yes**, creek, harbour and storm. Light on the bottom and the view under water: no |
 | 3 | **Haze over the land; on high the view reaches half as far again** (OT3-1186, OT3-1768) | haze: mid, high. View: high with a separate card | "Hills fade into the distance instead of ending in a white wall." | **yes** |
 | 4 | **Nights** (OT3-1142, OT3-2068, OT3-2660) | moonlight and stars: mid, high. Larger moons: everybody | "Shadows fall away from the moon, the sky is full of stars, and both moons have the size they have in Morrowind." | moonlight and stars **yes**; the larger moons **no** |
-| 5 | **Light and shade** (OT3-1110, OT3-1192, OT3-1107) | mid and high with a separate card | "Corners and the ground under things are softly shaded, bright things glow, and your eyes get used to the dark." | **yes**, as part of the pictures of mid and high; never looked at one by one |
+| 5 | **Light and shade** (OT3-1110, OT3-1192, OT3-1107) | mid and high with a separate card | "Bright things glow, and your eyes get used to the dark." | **yes**, as part of the pictures of mid and high; never looked at one by one |
 
 **Close behind:** people who stretch and look around (OT3-2663, everybody). It may well deserve a place among the five, but its scenario s2571 has not passed yet.
 
@@ -69,8 +69,8 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 | Snow clouds grey, not magenta | yes | yes | yes | yes | none | 0 | no |
 | Wide range of light, film curve, eyes that adapt | - | yes | yes | - | `hdr` | 0.2 to 0.5 ms | as part of mid, high |
 | Glow of bright things | - | yes | yes | - | `bloom` | about half of all effects after the scene, by count of texture reads; OT3-3167 (merged) should take most of it away | yes |
-| Soft shade in corners | - | yes | yes | - | `ssao` | 0.6 to 1.5 ms | as part of mid, high |
-| Short shadows where things touch | - | yes | yes | - | `contact` | 0.3 to 0.5 ms | yes: no difference to be seen on dry ground, 0 ms measured |
+| Soft shade in corners | - | off in the server's config (`[fx] off`) | off in the server's config (`[fx] off`) | - | `ssao` | with the next one 0.4 to 0.7 ms, measured | yes: no difference to be seen |
+| Short shadows where things touch | - | off in the server's config (`[fx] off`) | off in the server's config (`[fx] off`) | - | `contact` | see above | yes: no difference to be seen on dry ground, 0 ms measured |
 | Sun rays | - | - | yes | - | `godrays` | 0.3 to 0.6 ms | no judged picture found |
 | Materials that catch the light, wet in rain | - | yes | yes | - | `pbr` | 1 to 2 ms | metal in a room yes, wet yes (WebGL 2) |
 | Relief made from the textures | - | half size | yes | - | `gennormals` | card about 0; more passes for ground (counted), 48 to 96 MB | its calmer version (OT3-2511) no |
@@ -92,7 +92,7 @@ New pictures: s2145 on `fa9f1157`. The creek has been changed twice since (no su
 
 **Also visible, not looks:** archers who aim, the dead who lie still, doors that stay open, magic on friends, the figure in the inventory window on WebGPU, the land in bad weather on WebGL2 ([`differs-from-the-original.md`](differs-from-the-original.md)).
 
-**In the build but off, so not to be promised:** `wind` on anything but low, `lowfog`, `lavalight`; `shore`, `mirror`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`, grass. **On since the maintainer's yes of 23 December, 19:40 UTC:** `daycolour` and `peoplecap` on every setting, `roomshape` on low and high, `suncap` on low, medium and built-in graphics, `rainlite` on low.
+**In the build but off, so not to be promised:** `contact` and `ssao` (the maintainer, 24 December, for their cost: in the server's config), `wind` on anything but low, `lowfog`, `lavalight`; `shore`, `mirror`, `farlamps`, `farhills`, `todease`, `blizzard`, `watercut`, `animblend`, `lampshadow`, grass. **On since the maintainer's yes of 23 December, 19:40 UTC:** `daycolour` and `peoplecap` on every setting, `roomshape` on low and high, `suncap` on low, medium and built-in graphics, `rainlite` on low.
 
 **Never tell players that these were mended.** They were faults of looks that no player has had yet: the white small map, surf on the creek, the grey veil before the sky, stripes on walls, shade counted twice, grey boxes round raindrops, pink lamps, the turquoise creek, leather that shone like steel.
 

@@ -61,7 +61,7 @@ Two traps in the comparison itself. **Water:** the creek changed twice since the
 
 **Seen, but leave it out:** warmer faces and lamps that warm what faces away. Both are in the pictures and nobody will notice them.
 
-**Never say:** anything that is off (`wind` on anything but low, `lowfog`, grass, mirrored ships, lit windows, the list in [`release-look.md`](release-look.md) section 3), or that we mended faults which no player ever had.
+**Never say:** anything that is off (`contact`, `ssao`, `wind` on anything but low, `lowfog`, grass, mirrored ships, lit windows, the list in [`release-look.md`](release-look.md) section 3), or that we mended faults which no player ever had.
 
 **The release notes** ([`../RELEASE-NOTES-2026-12-25.md`](../RELEASE-NOTES-2026-12-25.md)) go beyond this in the section "Looks": "twice the view" is half as far again (16,384 to 24,576 units); "light on the bottom, foam at the shore", "sun rays, smooth edges" and "wood, plaster and stone that stay sharp" have no picture; leaves, moonlight and the glow are missing.
 

@@ -17,7 +17,7 @@ Judged from single pictures at full size, before beside after; motion was not ju
 
 | look | seen on | verdict | measured graphics time |
 |---|---|---|---|
-| `contact` | high | no difference one can see | |
+| `contact` | high | no difference one can see; **off with `ssao` since 24 December** (`[fx] off`) | together 0.4 to 0.7 ms |
 | `daycolour` | high, medium, clear and cloudy | a little better: bluer sky, greener ground, no glare | at most +0.3 ms |
 | `suncap` | low, a laptop's settings | better: a fifth of the snow picture at Skaal was plain white, now none | none |
 | `rainlite` | low | hardly a difference, the sea still looks rained on | 2.18 to 1.90 ms, 1.66 to 1.51 ms |
@@ -47,7 +47,7 @@ The questions themselves, with good and bad signs, are in `~/opentes3-work/pictu
 
 | question | switch, on today | asked for | pair | cost a frame |
 |---|---|---|---|---|
-| 1 contact shadows | `contact`, **on** for mid and high, not on integrated graphics | mid, high | high, about 15:10 (same shader on mid) | GPU 0.3 ms mid, 0.5 ms high (estimate) |
+| 1 contact shadows | `contact`, **off** in the server's config since 24 December | mid, high | high, about 15:10 (same shader on mid) | GPU 0.3 ms mid, 0.5 ms high (estimate) |
 | 2 stronger colours | `daycolour`, **on** (yes, 23 December) | all | high, about 15:10. **Low: worked out**, below | 0 or less: one power instead of three in a pass that runs anyway (read) |
 | 3 no people's shadows indoors | `indoorshadow=0`, shadows on | low | low, about 15:10 | saves 0.2 to 0.4 ms of main thread (estimate) |
 | 4 sunlight as in the original | `suncap`, **on** (yes, 23 December) | low, medium, built-in graphics | **seen 19:07 on low and on a laptop's settings, advice yes** | 0: another value in a uniform (read) |
