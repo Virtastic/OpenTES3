@@ -18,7 +18,7 @@
 // SEAMS (logged): the hatch's key given, PositionCell for the walks, snapto: inside the hall, follow: (her answer in the talk), learnspell:, setskill:, setmp:.
 // The hatch is used by the engine's own action (activate:, else the use key), never by a teleport of the script: only that is noted.
 // RETAIL DATA + managed peer + TEST_HOOKS. Engine and simulator with "CL (OT3-3010)" and "CL (OT3-2986)". 1972: engine and simulator with "CL (OT3-3134)".
-// About 5 minutes after the boot. Played on 65b8c54f (24 December): 1880 passed, the hatch was locked and she was not seen in the river. The numbers are pinned to the retail master by server/test/s2210plan.test.ts.
+// About 5 minutes after the boot. Played on 65b8c54f (24 December): 1880 passed; the hop down the hatch was 302 u, and the river was never judged: the wait there was a syntax error (`p.x--18400`). The numbers are pinned to the retail master by server/test/s2210plan.test.ts.
 import assert from 'node:assert/strict';
 import { cellOf, dist, give, poseOf, toughen } from './_journey.mjs';
 import { BOOT, RETAIL, STEP, rowOf } from './_phase.mjs';
@@ -248,7 +248,7 @@ export default async function run(ctx) {
       const down = [SWIM.from, SWIM.to], up = [{ ...SWIM.to, z: SWIM.from.z }, { ...SWIM.from, z: SWIM.to.z }];
       for (const [from, to] of [down, up, down]) {
         await a.cmd(`snapto:${from.x},${from.y},${from.z}`);
-        await a.waitFor(`(function(){var h=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HER)}],p=JSON.parse(window.omw.state.pose||"null");return !!h&&!!p&&Math.hypot(h.x-p.x,h.y-p.y)<${WITH_ME}&&Math.hypot(p.x-${from.x},p.y-${from.y})<${WITH_ME};})()`, STEP, 'she is in the water with A');
+        await a.waitFor(`(function(){var h=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(HER)}],p=JSON.parse(window.omw.state.pose||"null");return !!h&&!!p&&Math.hypot(h.x-p.x,h.y-p.y)<${WITH_ME}&&Math.hypot(p.x-(${from.x}),p.y-(${from.y}))<${WITH_ME};})()`, STEP, 'she is in the water with A');
         await ctx.sleep(2_000);
         const key = tapKeyOf(await her());
         assert.ok(key, 'the page has no name for her poses');

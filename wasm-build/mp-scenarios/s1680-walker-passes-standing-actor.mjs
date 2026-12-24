@@ -92,7 +92,7 @@ export default async function run(ctx) {
   // Put the walker at the east end first (a travel order, unchecked), then the timed leg west.
   await snap(a, { ...pa[rec], x: pa[rec].x + 80 });
   await talk(ctx, a, rec, `travel:${rec}:${EAST.x},${EAST.y},${EAST.z}`);
-  await a.waitFor(`(()=>{const g=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];return g&&Math.hypot(g.x-${EAST.x},g.y-${EAST.y})<${ARRIVED_U};})()`, 4 * 60_000, `"${rec}" reached the causeway's east end`);
+  await a.waitFor(`(()=>{const g=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];return g&&Math.hypot(g.x-(${EAST.x}),g.y-(${EAST.y}))<${ARRIVED_U};})()`, 4 * 60_000, `"${rec}" reached the causeway's east end`);
   const forked = srvEvents(ctx, 'actor.follow_claim', 1e9).find((e) => e.from === a.name && e.by === 'fork');
   assert.ok(!forked, `"${rec}" forked for A: the pick must leave phase-relevant NPCs out`);
 

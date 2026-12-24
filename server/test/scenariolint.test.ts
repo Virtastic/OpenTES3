@@ -65,6 +65,9 @@ export function pageLogBugsOf(src: string, pageOnly: string[]): string[] {
   if (/getElementById\(\\?["']log\\?["']\)|\bpageLines\(/.test(s)) return [];
   return [...s.matchAll(/logMatches\(\s*(\/(?:\\.|[^/\n])+\/)/g)].map((m) => m[1]!).filter((re) => pageOnly.some((t) => re.includes(`\\[${t}\\]`)));
 }
+/** A coordinate taken from another with no space and no parentheses: a negative one makes `p.x--18400`, a syntax error on the page, and the wait
+ *  runs out whatever happens there (s2210 on 65b8c54f, 24 December). */
+export const minusBugsOf = (src: string): string[] => [...codeOf(src).matchAll(/\.[xyz]-\$\{[^}]*\}/g)].map((m) => m[0]);
 /** A limit set to bind (under 100): the pinned value wins and nothing is limited. Raising one is only redundant. */
 export const limitBugsOf = (src: string): string[] =>
   [...codeOf(src).matchAll(/(?:loginPerMinPerIp|maxConnsPerIp)\s*=\s*(\d+)/g)].filter((m) => Number(m[1]) < 100).map((m) => m[0]);
@@ -123,6 +126,7 @@ test('the rules flag the old mistakes and pass the fixed forms', () => {
   assert.deepEqual(pageLogBugsOf("(await pageLines(c)).find((l) => l.includes('[renderer] webgpu failed'))", ['renderer']), []);
   assert.deepEqual(pageLogBugsOf(`c.logMatches(/\\[renderer\\] x/); c.eval("document.getElementById('log').textContent")`, ['renderer']), []);
   assert.equal(limitBugsOf("export const serverRules = '[limits]\\nloginPerMinPerIp = 5\\n';").length, 1);
+  assert.deepEqual(minusBugsOf('Math.hypot(p.x-${from.x},p.y-(${from.y}),p.z - ${from.z})'), ['.x-${from.x}']);
   assert.deepEqual(relogBugsOf("await ctx.launchClient('cl-a', '', B); a = await relogFresh(ctx, a, 'cl-a2', B);"), ['cl-a2']);
   assert.deepEqual(relogBugsOf("await pair(ctx, 'cf', R); b = await relogFresh(ctx, b, 'cf-b', B); await relogFresh(ctx, b, 'cf-b', B);"), []);
   assert.deepEqual(castsOf("const SPELL = 'Absorb Health';\nawait prepareCast(a, ctx, SPELL, 'destruction'); prepareCast(b, ctx, BITE, 'x');", "export const BITE = 'fire bite';"),
@@ -177,6 +181,9 @@ test('pagelog: a line only the page\'s append() prints is read from #log', { ski
   assert.deepEqual(flagged((s) => pageLogBugsOf(s, only)), []);
 });
 
+test('minus: a coordinate is taken off in parentheses or with a space', { skip }, () => {
+  assert.deepEqual(flagged(minusBugsOf), []);
+});
 test('limits: no scenario sets a limit the test server pins', { skip }, () => {
   assert.deepEqual(flagged(limitBugsOf), [], 'use serverEnv HARNESS_LOGIN_PER_MIN (src/testhost.ts)');
 });

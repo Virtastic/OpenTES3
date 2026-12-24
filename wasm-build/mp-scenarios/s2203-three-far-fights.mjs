@@ -83,7 +83,7 @@ const samplesOf = async (c) => JSON.parse(await c.eval('JSON.stringify(window.__
 async function goTo(ctx, c, cell, at) {
   for (let tries = 1; ; tries++) {
     await c.cmd(`snapto:${at.x},${at.y},${at.z + 20}`);
-    const there = await c.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"{}");return String(window.omw.state.cell||"")===${JSON.stringify(cell)}&&Math.hypot(p.x-${at.x},p.y-${at.y})<300;})()`,
+    const there = await c.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"{}");return String(window.omw.state.cell||"")===${JSON.stringify(cell)}&&Math.hypot(p.x-(${at.x}),p.y-(${at.y}))<300;})()`,
       STEP, `${c.name} in ${cell}`).then(() => true, () => false);
     if (there) return;
     assert.ok(tries < 3, `${c.name} never came to ${cell} (now in ${await c.eval('String(window.omw.state.cell||"")')}, ${await c.eval('String(window.omw.state.selfSnapAsked||"")')})`);

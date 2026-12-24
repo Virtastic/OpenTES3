@@ -46,7 +46,7 @@ export default async function run(ctx) {
   // The companion comes to the bridge and stands there with its leader.
   await snap(a, { ...pa[rec], x: pa[rec].x + 80 });
   await talk(ctx, a, rec, `travel:${rec}:${BRIDGE.x},${BRIDGE.y},${BRIDGE.z}`);
-  await a.waitFor(`(()=>{const g=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];return g&&Math.hypot(g.x-${BRIDGE.x},g.y-${BRIDGE.y})<120;})()`, 5 * 60_000, `"${rec}" came to the bridge`);
+  await a.waitFor(`(()=>{const g=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(rec)}];return g&&Math.hypot(g.x-(${BRIDGE.x}),g.y-(${BRIDGE.y}))<120;})()`, 5 * 60_000, `"${rec}" came to the bridge`);
   await snap(a, { ...BRIDGE, x: BRIDGE.x - 110 });
   await talk(ctx, a, rec, `follow:${rec}`);
   const at0 = (await probeOf(a))[rec];
