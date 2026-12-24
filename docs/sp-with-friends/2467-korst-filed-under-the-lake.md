@@ -43,4 +43,5 @@
   friend, whichever page reports first. `s2240` on e3469d9b shows the cause in play: the reports came 4 ms apart, two facts each, B's login without him.
 - **Played with the fix:** `s2240` on cafd3f71b, 24 December, 15:24 UTC, PASS: after B's login he stands there for both, one move record per friend, and his lines go on to `BM_SkaalAttack` 100 and
   `BM_Ceremony1` 20 (`rc-cafd3f71/z0korst3-on.out` 166 to 179). New characters only: the healing of old records did not run in it and is proven by tests alone.
+- **Looked for in the live data,** 24 December, 21:15 UTC, on a copy, read only: none of the 54 characters has such a record, for any of the ten people on the list.
 - **Needs:** a server (peer image) rebuild; no new table.
