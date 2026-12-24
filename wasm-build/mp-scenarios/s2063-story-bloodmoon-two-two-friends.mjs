@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict';
 import { closeAll } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
-import { LONG, STEP, countUntil } from './_journey.mjs';
+import { LONG, STEP, countOf, countUntil } from './_journey.mjs';
 import { takeFrom } from './_daedric.mjs';
 import { activateAnswer } from './_hookanswer.mjs';
 import { pressBox, waitBox } from './_solstheim.mjs';
@@ -101,8 +101,25 @@ export const STEPS = [
       for (const c of S.both) await S.sees(c, ASPECT, 120_000);
     } },
   { by: 'a', q: HUNT, stage: 92, name: "Hircine's strength, a prize and a key for each", dead: [ASPECT], ms: LONG, gets: [PRIZE, KEY3], alsoGets: [PRIZE, KEY3],
-    run: async (S, c) => { await S.kill(c, ASPECT, { dmg: 900, item: PRIZE }); await takeFrom(S.ctx, c, ASPECT, KEY3); },
-    also: async (S, w, m) => { for (const it of [PRIZE, KEY3]) await takeFrom(S.ctx, m, ASPECT, it); } },
+    // The server pays the key at the death, and aspect1Script takes the body away 1.5 s after the key is in the pack: on e3469d9b
+    // (24 December) the prize went with it. So the pack is counted, however the prize comes, and no hook makes a missing one good.
+    // A reaches for the body at once and B does not, and nobody may end with two: one paid and one from the body.
+    noGive: [PRIZE],
+    run: async (S, c) => {
+      await S.kill(c, ASPECT, { dmg: 900, item: PRIZE });
+      await c.eval('window.omw.state.lootTest = ""; 1');
+      await c.cmd(`loot:${ASPECT}:${PRIZE}`);
+      await c.waitFor('String(window.omw.state.lootTest||"").length > 0', 10_000, 'loot:').catch(() => {});
+      S.log(`  ${c.name} reaches for the body at once: "${await c.eval('String(window.omw.state.lootTest||"no answer")')}"`);
+    },
+    also: async (S, w, m) => {
+      for (const c of [w, m]) for (const it of [PRIZE, KEY3]) {
+        const how = await takeFrom(S.ctx, c, ASPECT, it).catch((e) => `NOT HAD (${String(e?.message ?? e).split('\n')[0].slice(0, 160)})`);
+        S.log(`  ${c.name}: ${it} ${how}`);
+      }
+      await S.ctx.sleep(5_000);
+      for (const c of [w, m]) for (const it of [PRIZE, KEY3]) { const n = await countOf(c, it); S.log(`  VERDICT ${c.name} holds one ${it} after the aspect's death: ${n === 1 ? 'PASS' : `FAIL (${n})`}`); if (n !== 1) S.find(`${c.name} holds ${n} ${it} after the aspect's death (one expected)`); }
+    } },
   { by: 'b', friend: 'own', q: HUNT, stage: 100, name: 'the last gate', ms: LONG,
     run: async (S, c) => {
       assert.ok(!(await activateAnswer(S.ctx, c, 'bm_mazegate_03')).missed, `${c.name} finds no bm_mazegate_03`);

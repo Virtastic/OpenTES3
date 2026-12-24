@@ -25,6 +25,7 @@
 //   takes            items the player no longer holds
 //   also             async (S, w, m): what both must read once the beat and its credit are done
 //   alsoGets         what the friend takes in `also` (read by the replay)
+//   noGive           items of the beat no hook gives when it fails: a missing one stays missing, for both
 //
 // A beat that fails is a FINDING: the stage is then set by the hook for both and the story goes on, so one
 // run names every broken beat. The scenario fails at the end with all of them. Nothing here sleeps for a
@@ -373,7 +374,7 @@ export async function playStory(ctx, spec) {
       await Promise.all(S.both.map((c) => c.eval('1'))); // a dead tab ends the run here, by its own name
       await Promise.all(S.both.map((c) => closeAll(c).catch(() => {})));
       if (st.q) await S.hook(S.both, st.q, st.stage, 'the beat failed: FINDING above, the story goes on').catch((x) => S.find(`${label}: ${first(x)}`));
-      for (const [c, items] of [[S[st.by ?? 'a'], st.gets], [S.other(S[st.by ?? 'a']), st.friend ? st.gets : st.hands]]) for (const it of items ?? []) if ((await countOf(c, it).catch(() => 1)) < 1) await give(ctx, c, it, 1).catch(() => {});
+      for (const [c, items] of [[S[st.by ?? 'a'], st.gets], [S.other(S[st.by ?? 'a']), st.friend ? st.gets : st.hands]]) for (const it of (items ?? []).filter((x) => !st.noGive?.includes(x))) if ((await countOf(c, it).catch(() => 1)) < 1) await give(ctx, c, it, 1).catch(() => {});
     }
     ctx.log(`   ${((Date.now() - t1) / 1000).toFixed(0)} s`);
   }
