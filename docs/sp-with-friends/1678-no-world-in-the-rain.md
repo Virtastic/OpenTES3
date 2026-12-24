@@ -19,6 +19,14 @@
 - **Proof:** the refusal measured in Chromium 159 and Firefox 161: RGBA8 `0x502` and nothing drawn, with and without the comparison; DEPTH_COMPONENT32F
   no error, reads as lit. `server/test/shadowsamplerdepth1678.test.ts` fails on the old source. The file passes the syntax check.
   **The fault in the game:** s2205 on 60271e3a, without the fix, clear and rain: 1,797 of 2,112 draws refused in rain on low, 1,381 of
-  1,500 on high, all with 0x502, none in clear weather. **The fix is not run in the game:** s2205 needs the next engine build.
+  1,500 on high, all with 0x502, none in clear weather.
+  **The fix in the game:** s2205 on 65b8c54f, which has it, WebGL2, script classes on; both runs are red as a whole, for reasons that are not this fault:
+  - 23 December, 18:22 UTC (`rc-65b8c54f/weather2.out`): clear, rain, thunder, ash, blizzard, clear, on low and high: 0 draws refused in all twelve looks,
+    and land, houses, trees and water are in every picture. Red: high's four pictures in bad weather, by a measure that compared brightness; since 30f693524
+    it compares what stands there, and by that the same pictures are right.
+  - 24 December, 08:47 UTC (`rc-65b8c54f/n0rain.out`): clear, then stormy sea, under water, inventory, map, an evening without a moon, moonlight, a lamp-lit room:
+    15 of 16 looks right, 0 draws refused in each. Not judged: high at the stormy sea, where the camera stood 14 units off its mark.
+  - High's page has the same message four times in each run, outside the looks: finding 1682, the first frames after a start; its mend is not in 65b8c54f.
+  - Not played: overcast, blight and snow. They leave the shadow pass off in the same way (read). The release head: ____.
 - **Left:** a frame in which no shadow map could be made while shadows are on (a view that is not a number, finding 1398) binds no
   stand-in; WebGL draws it, in shade.
