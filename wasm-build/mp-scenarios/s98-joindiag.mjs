@@ -44,7 +44,8 @@ async function walk(ctx, c, seconds) {
   ctx.log(`the walk key goes down ${((down - shown) / 1000).toFixed(1)} s after the loading screen went, for ${seconds} s`);
   const held = c.keyHold(W, seconds * 1000).then(() => true, () => false);
   while (Date.now() - down < seconds * 1000 && !looks.at(-1).silent) { await ctx.sleep(4_000); looks.push(await look()); }
-  if (!looks.at(-1).silent) { await held; looks.push(await look()); }
+  // four seconds after the last look, like the others: a look in the same moment sees the same frame and says nothing (2026-12-24, 2,560 frames drawn and red)
+  if (!looks.at(-1).silent) { await held; await ctx.sleep(4_000); looks.push(await look()); }
   ctx.log(`walk: ${looks.map((l) => (l.silent ? `${l.s}s silent` : `${l.s}s f${l.frames} ${Math.round(l.x)},${Math.round(l.y)}`)).join(' | ')}`);
   assert.deepEqual(walkProblems(looks), []);
   ctx.log(`PASS: ${seconds} s of walking, the browser draws and answers`);
