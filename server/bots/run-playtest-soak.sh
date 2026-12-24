@@ -43,6 +43,7 @@
 #                s100 s200        60 % in Seyda Neen, 40 % in Balmora, one square each, the same quests; 12 of them where
 #                                 a quest locks a door, leaves a body or hides somebody (37 held cells)
 #                o200             all 200 in Seyda Neen: the most one area can be asked to do (9 held cells)
+#                o100             all 100 in Seyda Neen: the opening evening at its worst, at the cap the release opens with
 #   Every profile's isolation step is iso24: --isolation, the image's (or PHASE_TABLES') real tables, 24 bots, 5 min.
 #
 # The playtest config: --config <config.toml>, default deploy/config.playtest.example.toml for the
