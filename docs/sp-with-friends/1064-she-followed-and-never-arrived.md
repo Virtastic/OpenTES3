@@ -17,7 +17,8 @@
   - If Jocien is dead, Radd writes 200, disposition -20.
   - Either opens his next contract (Dandsa). Until then his "orders" stay at this one. Promotion does not ask for the contract.
 - **Who else (read):** every other script that waits for "done" without ordering a walk itself, and writes a stage, has a second way: the player's cell, or a
-  distance. Three of them are main quest and not played either: `A1_7_HuleeyaInformant` 20, `B2_AhemmusaSafe` 40, `B3_ZainabBride` 47.
+  distance. Three of them are main quest, and there the second way works: `A1_7HuleeyaInformant` 20, `B2_AhemmusaSafe` 40 and `B3_ZainabBride` 47
+  were each written by their own script for one player alone (`s2238`, 109ab2100, 24 December, 13:21 UTC, `z0walk-on.out` 101 to 103).
 - **Fix:** open, **decided: January.** The place has to travel with the Follow, and the simulator's "done" has to reach the page that owns the follower. It touches
   everybody who follows, so a failing test, a second reader and a played round come first. Engine rebake and peer rebuild.
 - **Proof:** none yet. Read in the code and in the retail script, plus the log line above. OT3-3457.

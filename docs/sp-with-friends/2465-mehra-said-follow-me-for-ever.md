@@ -22,5 +22,6 @@
   script of the three files was found that needs it.
 - **Proof:** `server/test/strangerwalk1360.test.ts` "finding 2465" (the real server, a stand-in simulator; red without the fix); the Lua runner
   "finding 2465": a copy's note goes nowhere, her own is said once. Seen without the fix: `s2057` on 109ab2100 (24 December, 12:47 UTC) and
-  `s1102` on 65b8c54f. Not played with the fix: `s1102` has to pass without its line "travelDone still reads 0".
+  `s1102` on 65b8c54f. Played with the fix: `s1102` on e3469d9b, 24 December, 13:27 UTC, PASS without its line "travelDone still reads 0" (`rc-e3469d9b/z0mehra-on.out` 113 to 115): the
+  first player follows her and reaches 50 by her own lines; the second gets the right greeting at once.
 - **Needs:** the peer image (server part). **Related:** 727, 1360.
