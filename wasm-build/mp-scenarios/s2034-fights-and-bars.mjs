@@ -17,7 +17,7 @@
 //        doubled the maximum and with it what was left.
 //   1125 the Ebony Cuirass of Soscean (Fortify Health 50) at full health; the record is refreshed (an item, a skill);
 //        cuirass off: full health again. Before: cut to the base at the refresh, 50 short at the end.
-//   1126 the cuirass on, 120 health lost, a relog: the same health. Before: 50 more at every login.
+//   1126 the cuirass on, 25 health lost, a relog: the same health. Before: 50 more at every login.
 // BOTH, IN THE PIT:
 //   765  both at HR_Archmaster 50 and no party: A kills Bolvyn Venim (70 for A). B, who never struck him, still reads 50,
 //        has him to fight, kills him and reads 70. Before: he was dead for B as well, for good.
@@ -30,7 +30,10 @@
 // Redoran rank and HR_Archmaster 50 by hook, PositionCell into the pit, the blows on Bolvyn by hitn:, A's diseases.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: "Ald-ruhn, Practice Room" is a valid ?start= cell; one sweep of W and the
 // mouse button gives a blow in reach; both characters see the ONE copy of Bolvyn (else 765 is NOT JUDGED).
-// RETAIL DATA (Tribunal for the cuirass) + managed peer + TEST_HOOKS. Unrun.
+// RETAIL DATA (Tribunal for the cuirass) + managed peer + TEST_HOOKS.
+// FIRST RUN (65b8c54f, 24 December): 765, 434 and 1125 PASS; 429, 431, 1122 and 1126 were red and 530 not judged, all five by this file: he walks about
+// and each touch missed him; the engine takes no stance change while a cast runs; W came up before a wind-up a stagger had delayed; a new character's
+// 50 magicka are 30 at the first change of Intelligence; and the server puts health no level-1 character can have back at a login. Unrun in this form.
 import assert from 'node:assert/strict';
 import { barsOf, relogFresh, toughen } from './_journey.mjs';
 import { scriptMove } from './_contract.mjs';
@@ -59,7 +62,7 @@ export const DAGGER = 'iron dagger';
 export const RING = { id: 'ring_mentor_unique', slot: 12, points: 10 };
 export const CUIRASS = { id: 'ebony_cuirass_soscean', slot: 1, points: 50 };
 export const SICK = ['greenspore', 'dampworm', 'rust chancre', 'ash-chancre', 'helljoint', 'witbane', 'rockjoint', 'chanthrax blight'];
-const LOSS = 120, BLOWS = 10, SICK_BLOWS = 25;
+const LOSS = 25, STEPS = 4, BLOWS = 10, SICK_BLOWS = 25;
 
 /** Thrown where the check could not be made: NOT JUDGED, never a pass. */
 class Untested extends Error {}
@@ -102,21 +105,41 @@ export default async function run(ctx) {
     let { a, b, boot } = await v.need('both in the Practice Room', () => pair(ctx, 'fb', ROOM.name));
     const idA = Number(await a.eval('window.omw.state.playerId'));
     await v.need('Vonden Mano stands there', () => a.waitFor(standingExpr(MAN.rec), 180_000, `A sees ${MAN.rec}`));
-    seam(ctx, a, 'both toughened (four steps): a new character is no match for a master-at-arms');
-    await Promise.all([toughen(ctx, a, 4), toughen(ctx, b, 4)]);
 
     // ------------------------------------------------------------------ A and the spearman
     const man = () => rowOf(a, MAN.rec);
     const beside = async (side = 0) => { const t = await man(); assert.ok(t, `${MAN.rec} is not on A's screen`); await snapBeside(ctx, a, t, side); return t; };
+    /** He walks about, and a touch needs him where it was aimed: the row of a moment in which he stands, null if none comes. */
+    const standing = async (ms = 30_000) => {
+      for (let was = await man(), until = Date.now() + ms; Date.now() < until;) {
+        await ctx.sleep(600);
+        const now = await man();
+        if (was && now && Math.hypot(now.x - was.x, now.y - was.y) < 6) return now;
+        was = now;
+      }
+      return null;
+    };
+    const apart = (p, q) => (p && q ? Math.round(Math.hypot(p.x - q.x, p.y - q.y)) : '?');
     const fighter = async () => {
+      seam(ctx, a, `toughened (${STEPS} steps): a new character is no match for a master-at-arms`);
+      await toughen(ctx, a, STEPS);
       await judge(530, 'the first Frostbite', async () => {
         await prepareCast(a, ctx, SPELL.hurt, 'destruction');
         const full = Number((await man())?.hp);
         if (!near(full, MAN.health, 1)) throw new Untested(`${MAN.rec} has ${full} health before the first spell, not ${MAN.health}`);
         const t0 = Date.now();
         const hits = () => said(t0).filter((l) => l.includes(`CombatSpellHit on peer: spell=${SPELL.hurt}`) && l.includes(`resolved=${MAN.rec}`)).length;
-        for (let i = 0; i < 6 && !hits(); i++) { await beside(i); await ctx.sleep(500); await castAt(a, ctx, await man()); await ctx.sleep(1_000); }
-        if (!hits()) throw new Untested('six casts, none reached him on the peer');
+        for (let i = 0; i < 8 && !hits(); i++) {
+          if (!(await standing())) { ctx.log(`  530: cast ${i + 1}: he did not stand still for 30 s`); continue; }
+          await beside(i);
+          const t = await man(), mp = await magicka(a);
+          if (!t) continue;
+          await castAt(a, ctx, t);
+          await ctx.sleep(1_000);
+          const now = await man(), me = await poseOf(a);
+          ctx.log(`  530: cast ${i + 1}: he moved ${apart(now, t)} u, A ${apart(now, me)} u from him, magicka ${mp.c} -> ${(await magicka(a)).c}, reached him ${hits()}x`);
+        }
+        if (!hits()) throw new Untested('no cast reached him on the peer');
         let hp = full;
         for (const until = Date.now() + 8_000; Date.now() < until && hp > full - 10; await ctx.sleep(500)) hp = Number((await man())?.hp ?? hp);
         assert.equal(hits(), 1, `${hits()} spells reached him: this was not the first alone`);
@@ -137,8 +160,9 @@ export default async function run(ctx) {
         const m0 = (await magicka(a)).c, t0 = Date.now();
         await a.cmd('press:400');
         await ctx.sleep(700); // the button is up again: one still held when the weapon comes up swings, as in the game
-        await a.cmd('stance:weapon');
-        await a.waitFor('window.omw.state.stance === "weapon"', 5_000, 'the spear is drawn');
+        // The engine takes no change of stance while the cast runs, from the key either: said again until it does.
+        for (const until = t0 + 6_000; Date.now() < until && (await a.eval('window.omw.state.stance')) !== 'weapon'; await ctx.sleep(120)) await a.cmd('stance:weapon');
+        if ((await a.eval('window.omw.state.stance')) !== 'weapon') throw new Untested('the spear was not up 6 s after the cast');
         const drawn = Date.now() - t0;
         await ctx.sleep(4_000);
         const alone = presses(t0), blows = said(t0).map(parseBlow).filter((x) => x?.by === idA).length;
@@ -169,10 +193,12 @@ export default async function run(ctx) {
           await faceMan();
           if (d > 220) { await snapBeside(ctx, a, t, swings); await faceMan(); }
           else if (d < 90) await a.keyHold(S, 300); // room to walk forward in
-          // W goes down before the button and comes up after it: forward is what the player holds as the blow starts.
-          const walk = a.keyHold(W, 1_900);
+          // W goes down before the button and comes up after it, however long that takes: the kind of a blow is what the player holds as the
+          // wind-up starts, and a stagger puts that off.
+          let up = false;
+          const walk = a.keyHold(W, 8_000, { until: () => up });
           await ctx.sleep(250);
-          await a.mouseHold(1_300, 'left', { tick: faceMan, every: 300 });
+          await a.mouseHold(1_300, 'left', { tick: faceMan, every: 300 }).finally(() => { up = true; });
           await walk;
           await ctx.sleep(500);
         }
@@ -190,6 +216,8 @@ export default async function run(ctx) {
     const bars = async () => {
       await b.cmd(`snapto:${ROOM.far.join(',')}`);
       await judge(1122, "the Mentor's Ring at 40% magicka", async () => {
+        // A new character's maximum is what the start gave; it follows Intelligence from the first change on.
+        await wear(b, RING); await ctx.sleep(3_000); await takeOff(b, RING); await ctx.sleep(4_000);
         const int = await attr(b, 'intelligence'), full = await magicka(b);
         if (!(full.b >= 20 && int > 0)) throw new Untested(`B's magicka reads ${JSON.stringify(full)}, Intelligence ${int}`);
         const some = Math.round(full.b * 0.4);
@@ -243,6 +271,9 @@ export default async function run(ctx) {
         assert.ok(near(back.c, still.c, 5), `the relog took health from ${still.c} to ${back.c}`);
         return `${still.c} -> ${back.c}`;
       });
+      // Only now: at a login the server puts health that no character of that level can have back (players.bases_repaired).
+      seam(ctx, b, `toughened (${STEPS} steps), for the pit`);
+      await toughen(ctx, b, STEPS);
     };
     // What one of them could not get ready for stays NOT JUDGED; the other, and the pit, go on.
     await Promise.all([fighter, bars].map((f) => f().catch((e) => ctx.log(`  (${f.name} stopped early: ${String(e?.message ?? e).split('\n')[0]})`))));
