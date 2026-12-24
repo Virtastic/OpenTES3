@@ -167,6 +167,10 @@ const STORED_FOLLOW_MS = 60_000;
 /** Finding 1444: from this Fight on an actor attacks whoever comes near, whatever it thinks of them. */
 const HOSTILE_ON_SIGHT = 70;
 const STOPPED_WITH_CALM_MS = 3_000;
+/** Finding 1444: whose own story script calms somebody whose record attacks on sight (all of them in the three games, the ones below left
+ *  out). The simulator tells an NPC's Fight a moment after the place has loaded and a creature's never (actors.lua: it goes with the
+ *  disposition), while the script says its calm once, in its first frame: Krish and the spriggans were never calm toward anybody. */
+const HOSTILE_BY_RECORD = new Set(['krishscript', 'treesprigscript', 'spuriousscript', 'smugscript', 'mandasguards']);
 /** Not a story's calm: the vampires' scripts go by the body in front of them (mwmp/clanlair.hpp), a mine's blighted workers
  *  (one record in twenty mines) by the queen of the mine. */
 const NO_STORY_CALM = new Set(['vampire_aundae', 'vampire_berne', 'vampire_quarra', 'mararascript', 'mertascript', 'irarakscript',
@@ -3094,7 +3098,7 @@ export class WorldState {
    *  the same; in a fight, or by a line of a talk, the shared actor went calm for everybody. The calm is the character's own,
    *  as finding 620's from afar, and their party's. Handled = nothing about the shared actor changes. */
   private calmHostile(p: Player, cellKey: string, ref: ObjRef, value: number, script?: string): boolean {
-    const shared = this.sharedAi.get(ref.key)?.fight;
+    const shared = this.sharedAi.get(ref.key)?.fight ?? (script !== undefined && HOSTILE_BY_RECORD.has(script.toLowerCase()) ? HOSTILE_ON_SIGHT : undefined);
     const rec = this.contentRefId?.(this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key)?.toLowerCase();
     // Who carries the script, when no table names this one (Mandas' guards): each of them says the same of itself.
     const recs = rec !== undefined ? [rec] : script !== undefined ? this.scriptCarriers?.(script) ?? [] : [];

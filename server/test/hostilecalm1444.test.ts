@@ -10,14 +10,14 @@ import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { contentRef, eventsOf, groupWorld, GROUP_CELL as CELL, settle, until, type Body, type Friend, type GroupWorld } from './partygroup';
 
-const SPURIUS = 18044, SMUGGLER = 18045, WORKER = 77, GUARD = 78;
+const SPURIUS = 18044, SMUGGLER = 18045, WORKER = 77, GUARD = 78, KRISH = 31053, SPRIGGAN = 31500;
 const script = (reads: string[], journalRead?: string[], attachedTo: string[] = []) => ({ run: 'client', why: ['reads-player', ...(reads.length ? ['story-global'] : [])],
   attachedTo, analysis: { globalsRead: reads, readsPlayer: journalRead ? ['journal'] : [], ...(journalRead ? { journalRead } : {}) } });
 const TABLES = { 'script-classes.json': {
   spuriousscript: script(['luciuschosen', 'smugdead'], ['bm_smugglers']), smugscript: script(['smugdead']),
-  treesprigscript: script([], ['bm_trees']), diseaseashchancrekw: script([], ['c3_destroydagoth'], ['kwama worker blighted']),
+  treesprigscript: script([], ['bm_trees'], ['bm_spriggan_st_unique']), krishscript: script(['krishcount', 'trollsdead'], ['bm_frostgiant1', 'bm_frostgiant2']), diseaseashchancrekw: script([], ['c3_destroydagoth'], ['kwama worker blighted']),
   mandasguards: script([], ['hr_madmilk'], ['dramis maryon', 'faver seran']) } };
-const REFS = { [CELL]: { [`c:${SPURIUS}:0`]: { id: 'gualtierus spurius' }, [`c:${SMUGGLER}:0`]: { id: 'sorian' } } };
+const REFS = { [CELL]: { [`c:${SPURIUS}:0`]: { id: 'gualtierus spurius' }, [`c:${SMUGGLER}:0`]: { id: 'sorian' }, [`c:${KRISH}:0`]: { id: 'bm_riekling_krish_uniqu' } } };
 
 async function cave(t: TestContext, classes = true): Promise<{ w: GroupWorld; a: Friend; b: Friend; s: Friend }> {
   const w = await groupWorld(t, { sharing: { scriptClasses: classes } }, REFS, TABLES);
@@ -126,4 +126,37 @@ test('1444: the simulator reads the calm for whoever goes with that character to
   const src = readFileSync(file, 'utf8');
   const fn = src.slice(src.indexOf('int getFightTerm('), src.indexOf('float getFightDispositionBias('));
   assert.match(fn, /getPlayerLeader\(target\)/);
+});
+
+// s1885 on 65b8c54f (24 December): the simulator says no creature's Fight (it goes with the disposition, which only an NPC has), so Krish's calm
+// was never filed: B's own copy stood up five seconds after it and struck them ten times.
+for (const [name, index, script, rec] of [['Krish', KRISH, 'krishScript', 'bm_riekling_krish_uniqu'], ['a spriggan of the grove', SPRIGGAN, 'treesprigscript', 'bm_spriggan_st_unique'],
+  ['a smuggler, before the simulator has said anything', SMUGGLER, 'smugScript', 'sorian']] as const) {
+  test(`1444: nobody has told the server that ${name} attacks on sight: calm toward them and their party all the same, before their copy stands up and after a relog`, async (t) => {
+    const w = await groupWorld(t, { sharing: { scriptClasses: true } }, REFS, TABLES);
+    const [a, b, s] = [await w.join('Avis'), await w.join('Brannoc'), await w.join('Stranger')];
+    w.party(a, b);
+    setFight(a, index, script);
+    await until(() => calms(w)[a.id]?.[rec] === 30, 'the simulator hears it', 4000);
+    assert.equal(calms(w)[b.id]?.[rec], 30, 'the friend too');
+    assert.equal(calms(w)[s.id], undefined, 'not the stranger');
+    assert.deepEqual(orders(w, 'aisetting'), [], 'the shared one stays as he is');
+    if (index === KRISH) {
+      effect(a, KRISH, 'krishScript', 'ai', { package: 'follow', target: 'player' });
+      await until(() => w.server.world.variants.inCell(CELL).some((v) => v.refKey === `c:${KRISH}:1` && v.follow === a.id), 'their copy follows them', 4000);
+      const names = w.peer.inbox.events.map((e) => e.name);
+      assert.ok(names.indexOf('AvatarCalms') < names.lastIndexOf('WorldCellState'), 'the calm is there before the copy is');
+    }
+    a.c.close();
+    await settle(400);
+    const back = await w.join('Avis', true);
+    await until(() => calms(w)[back.id]?.[rec] === 30, 'and after a new login', 6000);
+  });
+}
+
+test('1444: krishScript turns him on them (the other side of the quest): the shared order, and no calm', async (t) => {
+  const { w, a } = await cave(t);
+  setFight(a, KRISH, 'krishScript', 90);
+  await until(() => orders(w, 'aisetting').length === 1, 'ordered');
+  assert.deepEqual(calms(w), {});
 });
