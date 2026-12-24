@@ -15,7 +15,7 @@
 //      there dead, or is gone (finding 1140: a body whose loot is kept lies where it fell).
 //   5. A kills A's own copy (a second fork). Now A and B hold the SAME facts in the cell -- both
 //      `dead` on X -- so they share one peer phase: the server's admin listing shows the same fact
-//      for both, and omwmp_phase_active_peer_phases does not count two phases for them.
+//      for both, and omwmp_phase_max_per_cell does not count two phases for them.
 //
 // The blows are the hitn: relay hook (its hit reaches the peer's onHit chain with the server-
 // stamped attacker mapped to the avatar, combat.lua attackInfoFrom, which is where the fork rule
@@ -93,8 +93,11 @@ export default async function run(ctx) {
   const cellsA = (fa.cells ?? []).find((c) => c.cellKey === SEYDA)?.facts?.length;
   const cellsB = (fb.cells ?? []).find((c) => c.cellKey === SEYDA)?.facts?.length;
   assert.equal(cellsA, cellsB, `A and B hold different fact sets in ${SEYDA} (${cellsA} vs ${cellsB}): they cannot share a phase`);
-  const phases = await metric(ctx, 'omwmp_phase_active_peer_phases');
-  ctx.log(`omwmp_phase_active_peer_phases = ${phases}`);
-  if (phases !== null) assert.ok(phases <= 1, `two characters with the same facts in ${SEYDA} hold ${phases} peer phases (they must share one)`);
+  // Per cell, not over the region: a phase key is made from one cell's facts, and since finding 1587 every character has its
+  // own facts in the two cells next door too (CharGenDisable takes the walls round the prison ship away for each player).
+  // Three cells with one shared phase each are 3 in the region (gate 1 on 36aaf16f6, 2026-12-24, was red on that).
+  const [perCell, inRegion] = [await metric(ctx, 'omwmp_phase_max_per_cell'), await metric(ctx, 'omwmp_phase_active_peer_phases')];
+  ctx.log(`omwmp_phase_max_per_cell = ${perCell} (in the region: ${inRegion})`);
+  assert.equal(perCell, 1, `two characters with the same facts in ${SEYDA} must share one peer phase; the fullest cell holds ${perCell}`);
   ctx.log('PASS: a townsperson\'s fight and death are private; two players who both killed him share one world again');
 }
