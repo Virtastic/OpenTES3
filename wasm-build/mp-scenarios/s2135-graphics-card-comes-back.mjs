@@ -78,6 +78,9 @@ export default async function run(ctx) {
       const { at } = await decision(c), before = await pageReloads();
       await c.eval(`(function(){ var r = JSON.parse(sessionStorage.getItem('opentes3.gpuRetry') || 'null');
         if (r) { r.at = Date.now() - ${AGO}; sessionStorage.setItem('opentes3.gpuRetry', JSON.stringify(r)); } return '1'; })()`);
+      // Whatever the page had asked the GPU process for is refused as it dies, once, in the page that then reloads (24 December).
+      const thrown = c.jsErrors;
+      c.jsErrors = () => thrown().filter((l) => !/A valid external Instance reference no longer exists/.test(l));
       await drawsOn(await reloads(at, 'after the crash', () => c.browserCdp('Browser.crashGpuProcess')), 'after the crash');
       assert.equal(await pageReloads() - before, 1, 'reloads the page made for one crash');
     });
