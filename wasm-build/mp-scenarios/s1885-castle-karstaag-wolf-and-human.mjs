@@ -11,6 +11,7 @@
 //   3. A kills Krish, B strikes nothing: KrishCount 9, a troll's script writes A 70. B's BM_FrostGiant1 is not 85.
 //   4. B leaves the party and the castle and comes back: Krish stands and speaks by himself (80: he opens the castle). He is an
 //      enemy by nature (Fight 90), so his body is everybody's for two game hours: B sits those out before going back.
+//      VERDICT 1444: he has taken B's side and strikes B no more: 20 s beside him before the relog and 20 s after it.
 //   5. Stored records and a relog of both.
 // SEAMS (logged): the stages before (quest:), the wolf's form (mwscript: BecomeWerewolf), the trips (PositionCell), toughen, health kept up.
 // NOT PLAYED: the dream before (10) and after (100); the castle above.
@@ -18,7 +19,7 @@
 // Pinned to the retail masters by server/test/s1883plan.test.ts. RETAIL DATA (with Bloodmoon) + managed peer + TEST_HOOKS.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
-import { keepFull, maxHp, verdict1784 } from './_bm2.mjs';
+import { blowsOnPlayers, bodiesThatStruck, keepFull, maxHp, verdict1444, verdict1784 } from './_bm2.mjs';
 import { settledTallyOf, tallyAtLeastExpr } from './_dayone.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { go, slay } from './_daedric.mjs';
@@ -53,7 +54,7 @@ export default async function run(ctx) {
   for (const c of [a, b]) await waitClasses(c);
   [maxHp[a.name], maxHp[b.name]] = await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
   for (const [c, rows] of [[a, SEAMS.a], [b, SEAMS.b]]) for (const [q, s] of rows) await stageByHook(ctx, c, q, s, 'the quests before Castle Karstaag (s1462, s1464, s1744)');
-  const stops = [keepFull(ctx, a), keepFull(ctx, b)];
+  const stops = [keepFull(ctx, a), keepFull(ctx, b)], log = () => String(ctx.serverLogTail(1e9)), calm = {};
   try {
     // --- 1. Dulk.
     await go(ctx, a, ANCHORS, THRONE, spot(AT.dulk, 900), 'the way up through the castle');
@@ -99,16 +100,35 @@ export default async function run(ctx) {
     await b.waitFor(partySizeExpr(0), STEP, 'B is still in the party after PartyLeave');
     await go(ctx, b, ANCHORS, START.toLowerCase(), { x: 0, y: 60, z: -200 }, 'away from the castle');
     for (const until = Date.now() + RESET_REAL_MS; Date.now() < until && !((await gameAbs(b)) >= fell + SHARED_RESET_HOURS + 0.1);) await ctx.sleep(5_000);
+    const from = log().length;
     await go(ctx, b, ANCHORS, CAVERNS, spot(AT.krish, 200), 'back to Krish');
     await b.waitFor(standingExpr(KRISH), 60_000, `B lost ${KRISH} to the werewolf's order (finding 1180)`);
     if (!(await stageWithin(b, HUMAN, 80, 60_000))) f.add(`Krish did not tell B that the castle is open (INFO ${INFO.krish}): ${HUMAN} ${await stageNow(b, HUMAN)}`);
     await closeAll(b).catch(() => {});
+    // He has taken B's side (Fight 30): 20 s beside him and no blow, by the simulator's own lines (B's health is kept up, so it tells
+    // nothing). On 65b8c54f he struck ten times in 23 s. A still stands there as his enemy, and may be struck.
+    await ctx.sleep(20_000);
+    calm['before the relog'] = blowsOnPlayers(log().slice(from), KRISH, bodiesThatStruck(log(), KRISH));
+    ctx.log(`SHOWS 1444: before the relog: ${calm['before the relog']}`);
   } finally { for (const s of stops) await s(); }
 
   // --- 5. records, relog.
   await ctx.sleep(6_000);
   const last = [await stageNow(a, WOLF), await stageNow(b, HUMAN)];
   [a, b] = await relogBoth(ctx, a, b, 'siege', boot);
+  const again = [keepFull(ctx, a), keepFull(ctx, b)];
+  try { // the bodies are new ones: A goes away first, so whoever he strikes from here on is B
+    await go(ctx, a, ANCHORS, START.toLowerCase(), { x: 0, y: 60, z: -200 }, 'away from Krish');
+    await ctx.sleep(2_000);
+    const from = log().length;
+    await ctx.sleep(20_000);
+    const there = String(await b.eval(standingExpr(KRISH))) === 'true';
+    const said = blowsOnPlayers(log().slice(from), KRISH);
+    calm['after the relog'] = there || said.startsWith('FAIL') ? said : 'NOT JUDGED: Krish does not stand beside B';
+  } finally { for (const s of again) await s(); }
+  const line = verdict1444(calm);
+  ctx.log(`VERDICT 1444 ${line}`);
+  if (line.startsWith('FAIL')) f.add(`1444 ${line}`);
   for (const [c, m, q, s] of [[a, MARKS.a, WOLF, last[0]], [b, MARKS.b, HUMAN, last[1]]]) {
     const d = await stored(ctx, m);
     assert.equal(await stageNow(c, q), s, `${c.name}'s ${q} after the relog`);

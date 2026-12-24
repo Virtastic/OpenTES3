@@ -40,6 +40,27 @@ export async function verdict1784(ctx, clients, { want = 4, budgetMs = 60_000 } 
   ctx.log(`VERDICT 1784 ${line}`);
   return line;
 }
+/** Finding 1444, from a stretch of the server's log: somebody a player's story has calmed strikes no player there. `rec` = whose
+ *  blows; `spare` = bodies he may strike (a friend on the other side). A log without the simulator's lines says nothing. */
+export function blowsOnPlayers(log, rec, spare = []) {
+  const lines = String(log).split('\n').filter((l) => l.includes('simpeer.output'));
+  if (lines.length === 0) return 'NOT JUDGED: no line of the simulator in the log';
+  const blows = lines.filter((l) => {
+    const m = /hit on peer: (Generated:\w+) by (\S+) ok=true/.exec(l);
+    return m && m[2].toLowerCase() === rec && !spare.includes(m[1]);
+  });
+  const ts = (l) => /"ts":"[^T]*T([\d:.]+)/.exec(l)?.[1] ?? '?';
+  return blows.length === 0 ? 'PASS: no blow' : `FAIL: ${blows.length} blow(s), ${ts(blows[0])} to ${ts(blows.at(-1))}`;
+}
+/** The bodies the players who struck `rec` stand in, in the simulator's words. */
+export const bodiesThatStruck = (log, rec) => [...new Set([...String(log).matchAll(/hit on peer: (\S+) by (Generated:\w+) ok=true/g)]
+  .filter((m) => m[1].toLowerCase() === rec).map((m) => m[2]))];
+/** One line for several stretches: { 'before the relog': line, ... }. */
+export function verdict1444(parts) {
+  const all = Object.entries(parts), said = all.map(([k, v]) => `${k}: ${v}`).join('; ');
+  const is = (w) => all.some(([, v]) => v.startsWith(w));
+  return `${is('FAIL') ? 'FAIL' : is('NOT JUDGED') ? 'NOT JUDGED' : 'PASS'}: ${said}`;
+}
 export const distTo = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
 /** The pinned INFO of a LINES entry: `who` (a or b) clicked `key` (a topic or a choice number), the

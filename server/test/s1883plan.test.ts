@@ -7,7 +7,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { srcMatch } from './srcassert';
 import { MW, arrivalsInto, code, journeyRow, journeyText, placesOf, retail, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
@@ -89,4 +90,25 @@ test('s1885: Dulk and Krish speak by themselves, the count is eight trolls and K
   const wolf = { [m.WOLF]: 50 }, human = { [m.HUMAN]: 75 };
   assert.equal(C.storyGoesOnWith(m.KRISH, human, [wolf]), true, 'Krish is still the human\'s');
   assert.equal(C.storyGoesOnWith(m.TROLL, human, [wolf]), false, 'the trolls are dead for both');
+});
+
+test('s1885: VERDICT 1444 reads Krish\'s blows on the player he sides with, and nobody else\'s', { skip: gone }, async () => {
+  const lib = await import(pathToFileURL(join(dirname(scenarioFile('s1885')!), '_bm2.mjs')).href) as {
+    blowsOnPlayers: (log: string, rec: string, spare?: string[]) => string; bodiesThatStruck: (log: string, rec: string) => string[]; verdict1444: (p: Record<string, string>) => string };
+  const krish = 'bm_riekling_krish_uniqu', wolf = 'Generated:0x10', human = 'Generated:0x14';
+  const line = (t: string, text: string): string => JSON.stringify({ ts: `2026-12-24T${t}Z`, event: 'simpeer.output', text });
+  const blow = (t: string, on: string, by: string): string => line(t, `[mp] hit on peer: ${on} by ${by} ok=true health=31.7 fatigue=nil type=melee`);
+  const quiet = [line('07:18:17.941', `[mp] variant c:31053:3|f of ${krish} standing up`), blow('07:18:20.000', human, 'bm_icetroll_fg_uni'),
+    blow('07:18:21.000', krish, wolf), blow('07:18:21.500', wolf, krish)].join('\n');
+  const spare = lib.bodiesThatStruck(quiet, krish);
+  assert.deepEqual(spare, [wolf]);
+  assert.equal(lib.blowsOnPlayers(quiet, krish, spare), 'PASS: no blow');
+  srcMatch(lib.blowsOnPlayers(quiet, krish), /^FAIL: 1 blow/);
+  const struck = lib.blowsOnPlayers([quiet, blow('07:18:21.836', human, krish), blow('07:18:44.433', human, krish)].join('\n'), krish, spare);
+  assert.equal(struck, 'FAIL: 2 blow(s), 07:18:21.836 to 07:18:44.433');
+  const blind = lib.blowsOnPlayers('{"event":"world.minute"}', krish);
+  srcMatch(blind, /^NOT JUDGED/);
+  srcMatch(lib.verdict1444({ before: 'PASS: no blow', after: struck }), /^FAIL: before: PASS/);
+  srcMatch(lib.verdict1444({ before: 'PASS: no blow', after: blind }), /^NOT JUDGED/);
+  srcMatch(lib.verdict1444({ before: 'PASS: no blow', after: 'PASS: no blow' }), /^PASS/);
 });
