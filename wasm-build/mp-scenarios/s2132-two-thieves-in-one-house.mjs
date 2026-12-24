@@ -235,7 +235,8 @@ export default async function run(ctx) {
       else await v.beat([2060], hidden[1], async () => { assert.equal(hidden[0], 'ok', hidden[1]); });
     } finally { on = false; await alive; }
 
-    const noise = noiseFor(ctx, [nameOf(ctx, 'tt-a'), nameOf(ctx, 'tt-b')]);
+    const noise = noiseFor(ctx, [nameOf(ctx, 'tt-a'), nameOf(ctx, 'tt-b')])
+      .filter((e) => !(e.event === 'state.implausible_gain' && e.kind === 'base_step' && e.stat === 'hp')); // toughen's own steps (65b8c54f, 24 December)
     assert.deepEqual(noise.map((e) => e.event), [], `the server objected: ${JSON.stringify(noise).slice(0, 800)}`);
     const errs = a.luaErrors().concat(b.luaErrors());
     assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
