@@ -44,7 +44,7 @@ from a message. **Not judged, skipped, dropped from the list and passed on the r
 | | Line | What must stand in the log | Log, line | Green? |
 |---|---|---|---|---|
 | 1 | Gate pair on `36aaf16f6` | twice in a row `==> 40 passed, 0 failed over 1 lane(s)` and `journey=0 s170=0 s241=0`, WebGPU, script classes 1, no retry | round 1: **40 of 40**, s170 and s241 PASS, 12-24 18:24:55 to 19:40:08 (`final-again2-36aaf16f.out`; `gate-36aaf16f-1/journey.out` 1190); round 2: **40 of 40**, s170 and s241 PASS, 19:40:10 to 20:55:09 (`gate-36aaf16f-2/journey.out` 1190) | **GREEN**, for the game code of 36aaf16f6 |
-| 2 | s128 and o128 | mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash, 0 crossovers and nothing lost after the new login | s128 `____`; o128 `____` | `____` |
+| 2 | s128 and o128 | mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash, 0 crossovers and nothing lost after the new login | s128 (Seyda Neen 70, Balmora 46, four quest cells 12) **PASS**: sim/real mean 1.000, lowest 1.000, loop p99 33.6 ms, no crash, 0 crossovers, 81 of 81 stages read back after the new login; o128 (all 128 in Seyda Neen) **PASS**: 1.000, lowest 1.000, 34.5 ms, no crash, 0 crossovers, 73 of 73 read back (12-24, 20:55 to 21:08; `soak-xmas/final-36aaf16f/{s128,o128}/verdict.txt`, `01_*/soak.out`) | **GREEN**, for the server of 36aaf16f6, on the laptop |
 | 3 | Every run placed before the production build | a whole PASS for each run of "The order of the night" below, as it stood in 592f61a7e at 12-24 18:35, when the conditions were written; each red row of the quest matrix looked at. A red by the scenario counts only after its mend has played green. A run taken off the list is marked "taken out" with the reason, never green; line 3 is then green only if the maintainer has agreed to it | taken out: `____`; the table below | `____` |
 | 4 | Rehearsal on a copy of the real data | the data opens in the release, nobody ends up worse off | `____` | `____` |
 | 5 | Script classes on | s1749, s1726, s723 and s2196 PASS, `scriptClasses = true` in each log | s1749 `____`; s1726 `____`; s723 `____`; s2196 `____` | `____` |
@@ -63,7 +63,7 @@ So this table and the last count are made at **07:00 UTC on 12-25**, from what h
 |---|---|---|---|---|
 | A gameplay | gate: **both rounds 40 of 40 with s170 and s241**; s2057 (main quest, acts 1 and 2, two friends) PASS; quiet loading (s1713, s1831): `____`; suite on the production commit: `____` | `____` | `____`; the full sweep and the waiting tickets keep the point **open** in any case | class proof: `____`; gap list: `____`; full sweep, from 12-26: `____` |
 | B every quest | party quests played and passed: `____`; s2061 `____`, s2062 `____`; solo: `____`; two strangers: `____` | coverage: 30 of 81 rows had no run on 12-23: `____`; act 3 as a whole (s2058); the guilds' first contracts | `____` | s2058 s2060, the ends of the three stories, the main quest's twelve, the rest of the matrix: `____` |
-| C crowds | s128 `____`, o128 `____`, isolation in both: `____` | 200 players, which the goal asks for; quests finished in a crowd; blockers, killers and thieves in a game | **open**, whatever the 128 runs say | 200 players: `____` |
+| C crowds | s128 PASS, o128 PASS, isolation PASS in both (0 crossovers; journal, globals, disable, additem in both; enable, kill, lock in s128 only; unlock in neither) | 200 players, which the goal asks for; quests finished in a crowd; blockers, killers and thieves in a game | **open**, whatever the 128 runs say | 200 players: `____` |
 | D browsers | Chrome: `____`; Firefox, joining only: `____` | Edge; the browser's own folder dialog (nobody but a person can click it) | `____` | Firefox with s98 and s80: `____` |
 | E speed | processor's half and memory: `____` | integrated graphics: no machine | `____` | `____` |
 | F release | production images checked: `____`; dry run: `____`; rehearsal on the real copy: `____` | `____` | `____` | the live check after the deploy: `____` |
@@ -76,7 +76,7 @@ are the old ones; this order replaces them.
 
 | About (UTC) | What plays before the deploy | Ended, result |
 |---|---|---|
-| 18:25 | gate, two rounds; then s128, o128 | both rounds green, 19:40 and 20:55; s128 `____`; o128 `____` |
+| 18:25 | gate, two rounds; then s128, o128 | both rounds green, 19:40 and 20:55; s128 PASS 21:02; o128 PASS 21:08 |
 | 21:15 | pipelines in four settings, s2200, s2201, s2167, s2234, s2235 (2211 only), s2066 | `____` |
 | 22:00 | s2061 (Tribunal, second half) and s2062 (Bloodmoon, first half), two friends | `____` |
 | 22:35 | s2241 s2033 s2221 s2224 s1713 s1831 s1751 s1871 s2186 s1714 s1801 s2191 s2280 | `____` |
@@ -379,20 +379,22 @@ main quest, the first contracts. Rows with "no scenario" at the end can be prove
 
 | Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
 |---|---|---|---|---|
-| **128, the number the release opens with** (the maintainer, 12-24; before that 256, then 100) | `s128` and `o128`; tonight after the gate, first in the crowd slot | these two carry the rule: mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash | never | s128 `____`; o128 `____` |
+| **128, the number the release opens with** (the maintainer, 12-24; before that 256, then 100) | `s128` and `o128`; tonight after the gate, first in the crowd slot | these two carry the rule: mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash | never | **s128 (Seyda Neen 70, Balmora 46, four quest cells 12) PASS: sim/real mean 1.000, lowest 1.000, loop p99 33.6 ms, no crash, 0 crossovers, 81 of 81 stages read back after the new login**; **o128 (all 128 in Seyda Neen) PASS: 1.000, lowest 1.000, 34.5 ms, no crash, 0 crossovers, 73 of 73 read back** |
 | 256 in the towns | soak `--profile xmas --only t256`; 12-24 17:50 | `VERDICT:` line and `[peer] N=256 ... simReal= ... loopP99=` | never with a real simulator | `____` |
 | 200, the first hour | `s200`: **not played on this build**, neither tonight nor on 12-25 (the coordinator, 12-24: it could start until 20:15 UTC only, and the gate had to begin afresh); planned after the release | mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash | FAIL three times on `65b8c54f`, 12-23, below | **not measured; open** |
-| 100, the first hour | `s100`: only if s128 or o128 is under 0.95 or gives no number, then tonight at any hour | the same | PASS on `65b8c54f`, 12-24, below | `____` |
+| 100, the first hour | `s100`: only if s128 or o128 is under 0.95 or gives no number, then tonight at any hour | the same | PASS on `65b8c54f`, 12-24, below | not needed: both 128 runs are at 1.000 |
 | 100 and 200 in the towns | `--only t100,t200`: not played on this build, they stepped out for 128 | the same | never | not measured |
-| Nobody's quest state on another, 19 quests of all factions | in each of these runs; a line for each quest since `d84d63625` | `[iso] ... crossovers=0 persistence=0`; `[iso] quest <id>: bots n ..., read back after the new login n of n, crossovers 0` | OT3-306, 2026-11-17 | `____` |
+| Nobody's quest state on another, 19 quests of all factions | in each of these runs; a line for each quest since `d84d63625` | `[iso] ... crossovers=0 persistence=0`; `[iso] quest <id>: bots n ..., read back after the new login n of n, crossovers 0` | OT3-306, 2026-11-17 | 24 quests in s128, 21 in o128: 0 crossovers, 154 of 154 stages read back |
 | 30 spread out | `spread30`; only 12-23 18:15, on the noon build | `[peer] N=30 frameP99=... simReal=...` | 0.61 on 2026-11-16 | does not count here |
 | Quests of every faction still complete (the server's part) | `server/bots/questcrowd.ts`; written, **never run, no slot yet**. 100 and 200 bots, each solo and with two strangers on the same quest; up to 34 plans: the first ten of the main quest, two of each of 12 lines (three Houses, three guilds, Morag Tong, Temple, Cult, Legion, Blades, East Empire Company) | four lines `QUESTCROWD ... PASS`, and the printed list of plans. `NOT A RESULT` = the machine was too full | never run | `____` |
 | Strangers cannot block, kill or advance | the same run: four rivals hold the speaker in talk, write the same quest to its end for themselves, remove the speaker from their own world, or kill the step's victim | the same lines | never run | `____` |
 | Strangers cannot steal | `server/bots/questthieves.ts`, 12-23: four strangers, real server, **stand-in simulator**, not in a crowd; table below | `THIEVES` lines; a `BLOCKED` line is named and explained below | no quest that ends alone was stopped by strangers | not at 100 or 200, not in a game |
-| The player count measured | from the lines above | the highest N that kept 0.95 | 30 in one town (2026-11-16) | `____` |
+| The player count measured | from the lines above | the highest N that kept 0.95 | 30 in one town (2026-11-16) | **128**, five minutes, also all in one town; more was not tried on this build |
 
 **Point C is open and is not to be read as passed.** The goal asks for 100 and then 200 players. On this build the crowd runs are played with 128, the number the live server allows from Christmas on:
-s128 `____`, o128 `____`. 200 is not measured on it and is planned after the release.
+both PASS on 12-24, 20:55 to 21:08 UTC. 200 is not measured on it and is planned after the release.
+What the two runs do not show: they are bots, not game clients, five minutes each, on the laptop with 6.5 of its cores and 6 GB for the server, not on the live machine. Nobody fought to the death, and no quest was
+finished against a rival. The bots' tree is `a95dad1c1`; the server is the image `openmw-mp:h36aaf16f` (`preflight.txt`), with script classes on, compression off, 30 players shown and `maxPlayers = 128`.
 
 **200 on an older build, `65b8c54f`, 12-23, 23:14 to 23:28 UTC: FAIL three times.** Mean sim/real over the window (asked: 0.95): 0.945 with script classes on (`s200-on`), 0.843 with them
 off (`s200-off`), 0.896 with the mend of 2213 laid over (`s200-2213`; all under `~/opentes3-work/soak-xmas/`, `verdict.txt`). All 200 bots were in the world to the end.
