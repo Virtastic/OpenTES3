@@ -1,0 +1,77 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
+// s2232 judges finding 1444's follow-up by two places of one companion: where the page draws him and where the simulator has him. The
+// verdict must tell a page that gets his places from one that gets none, and must not judge what it did not see.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SCEN_DIR } from './esmfacts';
+
+const NAME = 's2232-a-companion-is-where-you-see-him.mjs', FILE = join(SCEN_DIR, NAME), skip = !existsSync(FILE);
+interface P { x: number; y: number; z: number }
+interface Row { t: number; cell: string; me: number[] | null; key: string | null; batches: number; off: boolean; holds?: boolean; sent?: Record<string, number[]>; him: (P & { hz?: number; puppet: boolean; far: boolean; n: number; dead: boolean; id?: string; enabled?: boolean }) | null; wire: (P & { age: number }) | null }
+interface Seen extends Row { sim: P | null; from: string | null; apart: number | null }
+interface Plan { HIM: string; CAVE: string; ENTRY: number[]; SPURIUS: number[]; STEPS: { npc: string; stage: number }[]; APART: number;
+  watchCopy: (w: unknown, rec: string, keyOf: (r: unknown) => string | null) => string; sentThere: (r: Seen) => string[]; followLines: (e: { ts: string; text: string }[]) => (P & { t: number })[];
+  beside: (rows: Row[], log: (P & { t: number })[]) => Seen[]; judge: (rows: Seen[], o?: { moved?: number }) => [string, string] }
+const plan = async () => await import(FILE) as Plan;
+
+const T = 1_000_000, place = (x: number): P => ({ x, y: 0, z: 0 });
+/** 20 s in one room, two rows a second. `real` and `drawn`: his x at i; `sent`: does the page get poses? */
+const room = (real: (i: number) => number, drawn: (i: number) => number | null, sent = true): Row[] => Array.from({ length: 40 }, (_, i) => {
+  const d = drawn(i);
+  return { t: T + i * 500, cell: 'cave', me: [0, 0, 0], key: '3:7', batches: i, off: false, him: d === null ? null : { ...place(d), hz: 0, puppet: true, far: false, n: 1, dead: false }, wire: sent ? { ...place(real(i)), age: 50 } : null };
+});
+const log = (real: (i: number) => number) => [0, 10, 20, 30].map((i) => ({ t: T + i * 500, ...place(real(i)) }));
+const walks = (i: number) => Math.min(i, 20) * 40;
+
+test('s2232: a copy left behind is red, and it says whether the page got his places', { skip }, async () => {
+  const p = await plan();
+  const kept = p.judge(p.beside(room(walks, () => 0), []));
+  assert.equal(kept[0], 'bad');
+  assert.match(kept[1], /gets his places and does not draw them/);
+  const none = p.judge(p.beside(room(walks, () => 0, false), log(walks)));
+  assert.equal(none[0], 'bad');
+  assert.match(none[1], /gets none of his places/);
+  assert.equal(p.judge(p.beside(room(walks, () => null), []))[0], 'bad', 'not on the screen at all');
+  // 65b8c54f: beside the player he stands still, 7,400 units from where he is drawn.
+  assert.equal(p.judge(p.beside(room(() => 7_400, () => 0), []), { moved: 0 })[0], 'bad');
+});
+test('s2232: a copy that keeps up is green, one that proves nothing is not judged', { skip }, async () => {
+  const p = await plan();
+  assert.equal(p.judge(p.beside(room(walks, (i) => walks(i - 1)), []))[0], 'ok');
+  assert.equal(p.judge(p.beside(room(walks, (i) => (i < 6 ? 5_000 : walks(i))), []))[0], 'ok', 'the first seconds after a door');
+  assert.equal(p.judge(p.beside(room(walks, (i) => (i > 15 && i < 20 ? 5_000 : walks(i))), []))[0], 'ok', 'two seconds are a hitch');
+  assert.match(p.judge(p.beside(room(() => 0, () => 0), []))[1], /moved only 0 units/);
+  assert.match(p.judge(p.beside(room(walks, () => 0, false), []))[1], /known in only 0 looks/);
+  assert.equal(p.judge([])[0], 'skip');
+});
+test('s2232: a log line of the room before says nothing about this one', { skip }, async () => {
+  const p = await plan(), rows = room(walks, walks, false).map((r, i) => (i < 20 ? { ...r, cell: 'armory' } : r));
+  const seen = p.beside(rows, [{ t: T + 19 * 500, ...place(9) }]);
+  assert.equal(seen[19]!.from, 'log');
+  assert.equal(seen[20]!.from, null);
+});
+test('s2232: the watcher reads the page, and the log line is the one the simulator writes', { skip }, async () => {
+  const p = await plan(), real = globalThis.setInterval, now = Date.now;
+  let tick = (): void => {};
+  try {
+    globalThis.setInterval = ((f: () => void) => { tick = f; return 1; }) as unknown as typeof setInterval;
+    Date.now = () => T;
+    const w = { omw: { state: { cell: 'Solstheim, Gandrung Caverns', pose: '{"x":1,"y":2,"z":3}', actorBatchesIn: '17', actorProbe: JSON.stringify({ [p.HIM]: { x: 4, y: 5, z: 6, hz: 7, puppet: true, id: '0x3005c99', n: 1 } }) } },
+      __omwActorTap: { last: { k: { t: T - 60, x: 8, y: 9, z: 10 } } }, __copy: [] as Row[] };
+    p.watchCopy(w, p.HIM, () => 'k');
+    tick();
+    assert.deepEqual(p.sentThere({ ...w.__copy[0]!, sim: { x: 10, y: 9, z: 0 }, from: 'log', apart: 0 }), ['k']);
+    assert.deepEqual(w.__copy, [{ t: T, cell: p.CAVE, me: [1, 2, 3], key: 'k', batches: 17, off: false, holds: false, sent: { k: [8, 9] }, him: { x: 4, y: 5, z: 6, hz: 7, puppet: true, far: false, n: 1, dead: false, id: '0x3005c99', enabled: undefined }, wire: { x: 8, y: 9, z: 10, age: 60 } }]);
+  } finally { globalThis.setInterval = real; Date.now = now; }
+  const text = 'L@0xc7[scripts/mp/companion.lua]:\t[mp] Follow on peer: saenus lusius leader=Generated:0x10 at 76; dest 76 away; pos=(10163,-9201,13303)';
+  assert.deepEqual(p.followLines([{ ts: '2026-12-24T02:45:03.320Z', text }, { ts: '2026-12-24T02:45:03.320Z', text: 'x' }]), [{ t: Date.parse('2026-12-24T02:45:03.320Z'), x: 10163, y: -9201, z: 13303 }]);
+});
+test('s2232: its table is s1743\'s, and JOURNEY.md has its row', { skip }, async () => {
+  const p = await plan();
+  assert.deepEqual(p.STEPS.map((s) => [s.npc, s.stage]), [['falx carius', 10], ['falx carius', 20], ['saenus lusius', 30], ['saenus lusius', 40], ['zeno faustus', 70]]);
+  assert.ok(Math.hypot(p.SPURIUS[0]! - p.ENTRY[0]!, p.SPURIUS[1]! - p.ENTRY[1]!) > 7_000);
+  assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2232 | ${NAME} |`));
+});
