@@ -11,7 +11,7 @@
 // only near there, and 20 s after the return at the earliest.
 // NOT JUDGED (red): in four tries the count had moved before the reload, or it came right without the death being played again: the page's own late report, and
 // nothing was tested (15541); three pairs of trolls and never one step of two (15542).
-// SEAMS (logged): the quests before, the trips (PositionCell), toughen, health kept up, hitn: blows of 900.
+// SEAMS (logged): the quests before, the trips (PositionCell), toughen, level 2, health kept up, hitn: blows of 900.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: a blow of 900 fells a troll; two that fall within a quarter of a second are read within the same second
 // in one of three tries (a creature may fall in different ways). About 10 minutes, estimated.
 // RETAIL DATA (with Bloodmoon) + phase tables + managed peer + TEST_HOOKS. Unrun at commit time.
@@ -68,6 +68,12 @@ export default async function run(ctx) {
       await a.waitFor('window.omw.state.journalSynced === "true"', STEP, 'journal synced');
       await a.cmd(`gvar:${MARK}:${MARKS.a}`);
       maxHp[a.name] = await toughen(ctx, a, 8);
+      // The server gives a LEVEL-1 record its own health back at a login (repairBases, 515 -> 30): on 36aaf16f6 the player died of two blows after
+      // the fourth reload, on the way to the pairs. From level 2 on the raised health stays.
+      await a.cmd('setlevel:2');
+      const level = async () => (await ctx.serverStatus()).players.find((p) => p.name === a.name)?.level;
+      for (const until = Date.now() + STEP; await level() !== 2 && Date.now() < until;) await ctx.sleep(500);
+      assert.equal(await level(), 2, 'the server has the level');
       for (const [q, s] of BEFORE) await stageByHook(ctx, a, q, s, 'the quests before the trolls (s1744)');
     });
     const goTo = (i, why) => go(ctx, a, ANCHORS, CAVERNS, spot(TROLLS[i]), why);
@@ -94,6 +100,9 @@ export default async function run(ctx) {
         await v.need(`to troll ${i + 1}`, () => goTo(i, `to troll ${i + 1}`));
         const base = await count(), dead = kills(), played0 = played();
         used.add(i);
+        // Off before the blow, not after it: keepFull ends only when its 1.5 s wait is over. On 36aaf16f6 three of four pages left 1.1 to 1.6 s after
+        // the kill, when the count was already on its way; the one that left after 0.6 s was in time.
+        await stop();
         for (const until = Date.now() + 60_000; kills() === dead && Date.now() < until;) {
           await a.cmd(`hitn:${TROLL}:900`);
           for (const next = Date.now() + 1_500; kills() === dead && Date.now() < next;) await ctx.sleep(50);
@@ -107,6 +116,7 @@ export default async function run(ctx) {
           if (why) { v.fail(15541, why); judged = true; break; }
           if (played() > played0) { v.ok(15541, 'played again and counted once'); judged = true; break; }
         }
+        if (lost) stop = keepFull(ctx, a); // reload() has turned it on again itself
         ctx.log(`  try ${n + 1} of ${ALONE.length} with troll ${i + 1}: ${lost || 'counted, but the death was never played again: the page had reported it itself'}`);
         await ctx.sleep(6_000); // the count of a lost race comes in
       }
