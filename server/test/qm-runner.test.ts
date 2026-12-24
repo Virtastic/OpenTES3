@@ -24,6 +24,7 @@ interface Lib {
   noteInWhy: (message: unknown, note: string, max?: number) => string;
   killSeamWhen: (s: object, seams: object[]) => string;
   severalKinds: (step: object) => boolean;
+  creditsOf: (log: string, name: string, rec: string) => number;
   stagesReached: (plan: object, step: object) => number[];
   stageCame: (journal: unknown, plan: object, step: object) => string;
   freshPerPlan: (env: Record<string, string | undefined>) => boolean;
@@ -176,7 +177,7 @@ function page(o: { cell: string; off?: string[]; deaf?: string[]; door?: string;
     } };
   return { c, sent, logs, ctx: { log: () => {}, sleep: () => new Promise((r) => setTimeout(r, 1)), serverLogTail: () => server.join('\n'), serverLogSince: () => ({ text: server.join('\n'), mark: 0 }) }, w };
 }
-const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50, holds: 60, forced: 200 }); return m; };
+const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50, holds: 60, back: 50, forced: 200 }); return m; };
 
 test('OT3-2599: a script line whose door is switched off for this character goes to the next ref at once (co_9 20 stood 90 s at the Raven Rock mine)', { skip }, async () => {
   const { goTo } = await s710();
@@ -810,7 +811,7 @@ test('OT3-889: a death since the last step is a seam, a death in a step heads it
   srcMatch(step, /finally \{\s*c\.qmDeaths = deathCount\(ctx, c\);/);
   // The kill stops striking once the character died (b6_omanihort A: 12 blows from Seyda Neen) ...
   const kill = src.slice(src.indexOf('async function killThroughHolder('), src.indexOf('/** A living actor of that record'));
-  srcMatch(kill, /died0 = deathCount\(ctx, c\)\) \{/); // OT3-892: the caller's count, else its own
+  srcMatch(kill, /died0 = deathCount\(ctx, c\), written = ''\) \{/); // OT3-892: the caller's count, else its own
   srcMatch(kill, /diedSince\(died0, deathCount\(ctx, c\)\)/);
   srcMatch(kill, /\{ died: true \}/);
   // ... and the dead seam visits the spot again, once.
@@ -818,8 +819,8 @@ test('OT3-889: a death since the last step is a seam, a death in a step heads it
   srcMatch(dead, /if \(!\(e\.died \|\| diedSince\(died0, deathCount\(ctx, c\)\)\) \|\| again >= 1\) throw e;/);
   // ms_trerayna_bounty on fa9f1157: the kill had counted and the character fell in the same fight; the second try must not
   // wait for another living victim beside the character's own corpse.
-  const enough = dead.indexOf('if (again > 0 && (k = await deadCount(c, s.npc)) >= n) break;');
-  assert.ok(enough > 0 && enough > dead.indexOf('await goTo(') && enough < dead.indexOf('await c.waitFor(standing('), 'the count is asked again before the wait');
+  const enough = dead.indexOf('if (again > 0 && ((k = await deadCount(c, s.npc)) >= n || await written())) break;');
+  assert.ok(enough > 0 && enough > dead.indexOf('await goTo(') && enough < dead.indexOf('await c.waitFor(held.written ? `(${standing('), 'the count is asked again before the wait');
   srcMatch(dead, /DIED during the kill/);
   // The talk travels again after a death at it, twice at most.
   const talk = src.slice(src.indexOf('for (let again = 0, fetched = false, asked = false; ; again++)'));
@@ -901,11 +902,11 @@ test('OT3-892: a death before the first blow or before the victim is seen travel
   const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf('default: break; // unsupported'));
   const d0 = dead.indexOf('const died0 = deathCount(ctx, c);');
   assert.ok(d0 > 0 && d0 < dead.indexOf('await goTo(ctx, c, cells, spot.cell, spot.pos)'), 'died0 before the trip');
-  assert.ok(dead.indexOf('try {') < dead.indexOf('await c.waitFor(standing(s.npc)'), 'the standing wait inside the retry');
-  srcMatch(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1, `seam \$\{label\}`, died0\)/);
+  assert.ok(dead.indexOf('try {') < dead.indexOf('await c.waitFor(held.written ? `(${standing(s.npc)'), 'the standing wait inside the retry');
+  srcMatch(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1, `seam \$\{label\}`, died0, held\.written\)/);
   // A kill step travels again after a death too, once.
   const step = src.slice(src.indexOf("if (step.act === 'kill') {"), src.indexOf('async function killStep('));
-  srcMatch(step, /const died0 = deathCount\(ctx, c\);\s*try \{\s*await killStep\(ctx, c, cells, step, side, seams, died0, todo\);/);
+  srcMatch(step, /const died0 = deathCount\(ctx, c\);\s*try \{\s*await killStep\(ctx, c, cells, step, side, seams, died0, todo, reachedExpr\(plan, step\)\);/);
   srcMatch(step, /if \(again >= 1 \|\| !\(e\.died \|\| diedSince\(died0, deathCount\(ctx, c\)\)\)\)/);
   srcMatch(step, /DIED at the kill of/);
   // keepAlive runs around every step and its seam rides the row (or the block).
@@ -1127,7 +1128,7 @@ test('OT3-933: a victim another character killed in the shared world is waited f
   // The dead seam's standing wait falls back to the reset (it was a bare 60 s timeout), and so does
   // bringNpc's "lies dead" (fg_vas B's Daris Adram), once.
   const seam = src.slice(src.indexOf("case 'dead': {"), src.indexOf("default: break; // unsupported"));
-  srcMatch(seam, /seen standing in \$\{spot\.cell \?\? 'this cell'\}`\)\.catch\(async \(e\) => \{\n(\s+if \(\(k = await deadCount\(c, s\.npc\)\) >= n\) return;[^\n]*\n)?\s+const r = await awaitSharedReset\(ctx, c, cells, s\.npc, k \+ 1, spot\);/);
+  srcMatch(seam, /seen standing in \$\{spot\.cell \?\? 'this cell'\}`\)\.catch\(async \(e\) => \{\n\s+if \(\(k = await deadCount\(c, s\.npc\)\) >= n \|\| await missed\(\)\) return;[^\n]*\n\s+const r = await awaitSharedReset\(ctx, c, cells, s\.npc, k \+ 1, spot\);/);
   srcMatch(seam, /if \(!r\.stood\) throw new Blocked/);
   const bring = src.slice(src.indexOf('async function bringNpc('), src.indexOf('class Blocked'));
   srcMatch(bring, /tried\.includes\('reset'\) \? null : await awaitSharedReset\(ctx, c, cells, step\.npc, 1, \{ cell: step\.cell, pos: step\.pos \}\)/);
@@ -1643,6 +1644,53 @@ test('OT3-2599: a script that waits for several kinds of dead: a guard fells the
   const said = await play(p, { act: 'script', stage: 20, script: 'wolfscript', seams: [dead('wolfa'), dead('wolfb')] }).then((r) => r.join(' | '), (e: Error) => `BLOCKED ${e.message}`);
   assert.ok(!said.startsWith('BLOCKED') && !/FELL BACK/.test(said), said);
   assert.ok(!p.sent.some((x) => /^hitn?:wolfb/.test(x) || x.startsWith('quest:')), p.sent.join(' | '));
+});
+
+// Seven werewolves, and the guards fell the last but one in the moment of the character's own blow: the page writes its mirror once, with one name.
+const siege = async (o: { writes?: boolean; credited?: boolean; act?: string }) => {
+  const wolves = Array.from({ length: 7 }, (_, i) => `wolf${i + 1}`), left = new Set(wolves);
+  const p = page({ cell: 'here', probe: Object.fromEntries(wolves.map((k) => [k, body()])), on: (x, w) => {
+    const fall = (k: string, seen: boolean): void => {
+      if (!left.delete(k)) return;
+      w.probe[k]!['dead'] = true;
+      if (seen) w.state['killCountOf'] = `${k}=1`;
+      if (seen || o.credited) w.server.push(`{"event":"phase.phase_copy_death","recordId":"${k}","chars":1,"names":["A"]}`, '{"event":"quest.ondeath_grant","credited":1,"to":["A"]}', `{"event":"world.kill","refId":"${k}","count":1}`);
+      else w.server.push(`{"event":"phase.phase_copy_death","recordId":"${k}","chars":1,"names":["B"]}`, '{"event":"quest.ondeath_grant","credited":1,"to":["B"]}', `{"event":"world.kill","refId":"${k}","count":1}`);
+      if (o.writes && !left.size) w.set('q', 20);
+    };
+    const m = /^hitn?:([^:]+)/.exec(x);
+    if (m?.[1] === 'wolf6') fall('wolf7', false);
+    if (m) fall(m[1]!, true);
+    if (/^gvar:|^snapto:/.test(x)) w.state['gameTime'] = JSON.stringify({ abs: (JSON.parse(String(w.state['gameTime'] ?? '{"abs":0}')) as { abs: number }).abs + 3 });
+  } });
+  p.w.state['gameTime'] = '{"abs":10}';
+  const seams = wolves.map((npc) => ({ k: 'dead', npc, ...HERE }));
+  const step = o.act === 'kill' ? { act: 'kill', stage: 20, npc: 'wolf7', ...HERE, script: 'wolfscript', seams } : { act: 'script', stage: 20, script: 'wolfscript', seams };
+  const { playStep } = await s710();
+  const ctx = { ...p.ctx, sleep: (ms: number) => { if (ms >= 5_000) p.w.state['gameTime'] = JSON.stringify({ abs: (JSON.parse(String(p.w.state['gameTime'])) as { abs: number }).abs + 1 }); return p.ctx.sleep(); } }; // the reset wait's clock
+  const said = await playStep(ctx, p.c, {}, { id: 'q', steps: [step] }, step, 0).then((r: { seams: string[] }) => r.seams.join(' | '), (e: Error) => `BLOCKED ${e.message}`) as string;
+  return { said, hooked: p.sent.some((x) => x.startsWith('quest:')) };
+};
+test('OT3-2599: once the script has written its stage nobody waits for a victim the page\'s mirror missed (bm_skaalattack 20: two dead in one moment)', { skip }, async () => {
+  for (const act of ['script', 'kill']) {
+    const r = await siege({ writes: true, credited: true, act });
+    assert.ok(!r.said.startsWith('BLOCKED') && !r.hooked, `${act}: ${r.said}`);
+    assert.match(r.said, /STAGE 20 WRITTEN: 1 of 1 wolf7 credited by the server, 0 by the page's mirror/, act);
+  }
+});
+test('OT3-2599: ... a stage that is not written still stops the step, no hook stands in, and "not this character\'s kill" is said only on the server\'s word', { skip }, async () => {
+  const mine = await siege({ credited: true });
+  assert.match(mine.said, /^BLOCKED .*did not write 20 .*though the server credited every victim/); assert.equal(mine.hooked, false);
+  assert.ok(!/not this character's kill/.test(mine.said), mine.said);
+  const theirs = await siege({});
+  assert.match(theirs.said, /^BLOCKED .*wolf7 lies dead here, not this character's kill/); assert.equal(theirs.hooked, false);
+});
+test('OT3-2599: whose death it was, by the server\'s log: a copy\'s by its names, a shared body\'s by the grant right before the kill', { skip }, async () => {
+  const { creditsOf } = await load();
+  const copy = (rec: string, ...n: string[]): string => `{"event":"phase.phase_copy_death","recordId":"${rec}","chars":${n.length},"names":${JSON.stringify(n)}}`;
+  const grant = (...n: string[]): string => `{"event":"quest.ondeath_grant","credited":${n.length},"to":${JSON.stringify(n)}}`, kill = (rec: string): string => `{"event":"world.kill","refId":"${rec}","count":1}`;
+  const log = [copy('Wolf', 'qm-s1'), grant('qm-s1'), kill('Wolf'), copy('wolf', 'qm-s1-x'), grant('qm-s1-x'), kill('wolf'), grant('qm-s1'), kill('rat'), grant(), kill('rat')].join('\n');
+  assert.deepEqual([creditsOf(log, 'qm-s1', 'wolf'), creditsOf(log, 'qm-s1', 'rat'), creditsOf(log, 'qm-s1-x', 'wolf'), creditsOf(log, 'qm-s2', 'wolf'), creditsOf('', 'qm-s1', 'wolf')], [1, 1, 1, 0, 0]);
 });
 
 const beaten = async (to: number | undefined, after = 20) => {

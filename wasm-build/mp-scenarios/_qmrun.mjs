@@ -260,6 +260,20 @@ export function deathsOf(log, name) {
   return n;
 }
 
+/** How many deaths of `rec` the server put down to this character: of its own copies (phase.phase_copy_death names it), or of
+ *  the shared body (the quest.ondeath_grant that names it stands right before the world.kill; only with script classes on).
+ *  The page's mirror names only the record that died last: two deaths within half a second, and it never says the first. */
+export function creditsOf(log, name, rec) {
+  const me = JSON.stringify(String(name ?? '')), it = JSON.stringify(String(rec ?? '').toLowerCase());
+  let copies = 0, grants = 0, granted = false;
+  for (const raw of String(log ?? '').split('\n')) {
+    if (raw.includes('"event":"phase.phase_copy_death"')) { if (raw.toLowerCase().includes(`"recordid":${it}`) && raw.slice(raw.indexOf('"names":')).includes(me)) copies++; }
+    else if (raw.includes('"event":"quest.ondeath_grant"')) { const to = /"to":\[([^\]]*)\]/.exec(raw); granted = !!to && to[1].split(',').includes(me); }
+    else if (raw.includes('"event":"world.kill"')) { if (granted && raw.toLowerCase().includes(`"refid":${it}`)) grants++; granted = false; }
+  }
+  return Math.max(copies, grants);
+}
+
 // ---- A CHARACTER THAT DIES BETWEEN THE CHECKS, A SPEAKER OFF ITS FLOOR (OT3-889). The fb598a53
 // matrix had four new blocks, three of them a fresh level-1 character killed by a cell's hostiles
 // where OT3-884 did not look (it counts deaths only around the talk step's own trip):

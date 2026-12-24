@@ -72,7 +72,7 @@ import { basename, isAbsolute, join } from 'node:path';
 import { BOOT, RETAIL, ROOT } from './_phase.mjs';
 import { countOf, factionOf, hasExpr } from './_journey.mjs';
 import { snap, stepLeaks } from './_isolation.mjs';
-import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, seamWhen, viasFor, leaveAhead, matrixPath, moodMissing, offSpot, questFilter, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, questOf } from './_qmrun.mjs';
+import { adoptOpenTalk, afterHit, awayFrom, backToSpeaker, creditsOf, DEATH_LOG_MS, deathsOf, diedNote, diedSince, emptyVerdict, fallbackPath, fetchLine, followerNote, followerReady, freshPerPlan, greetingInfo, hourNear, keepAliveHp, keepAliveOn, keptAliveNote, killHit, killSpots, seamWhen, viasFor, leaveAhead, matrixPath, moodMissing, offSpot, questFilter, restHoursTo, seamOrder, splitWhy, stepPassed, talkAgainAfterDeath, unofferedTopic, unseenAction, questOf } from './_qmrun.mjs';
 import { localsOf } from './_mwread.mjs';
 import { bot, changeCellAndBack, choose, clearWindows, closeAll, dispositionOf, goodbye, pickTopic, stageExpr, stageOf, talkTo, teachTopic } from './_dialogue.mjs';
 import { toughen } from './_journey.mjs';
@@ -126,7 +126,7 @@ const OUTDOOR = /^-?\d+,-?\d+$/;
 /** The waits no state answers. s2073 (the fast matrix, which plays these same steps) turns `states`
  *  on: `settle` then ends as soon as the cell's actors stand still in the probe, and a poll looks
  *  more often. This scenario keeps the times its recorded runs were measured with. */
-export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000, wait: 20_000, holds: 2_500, forced: 6_000 };
+export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000, wait: 20_000, holds: 2_500, back: 20_000, forced: 6_000 };
 async function settle(ctx, c, ms) {
   if (!PACE.states) return ctx.sleep(ms);
   const t0 = Date.now();
@@ -145,6 +145,8 @@ const lc = (s) => String(s ?? '').toLowerCase();
 const cellNow = async (c) => lc(await c.eval('window.omw.state.cell||""'));
 /** How many times the server logged this character's death (OT3-884, _qmrun.mjs deathsOf). */
 const deathCount = (ctx, c) => (ctx.deathsOf ? ctx.deathsOf(c.name) : deathsOf(ctx.serverLogTail ? ctx.serverLogTail(1e9) : '', c.name)); // ctx.deathsOf: s2073's running tally
+/** The deaths of `rec` the server put down to this character (_qmrun.mjs creditsOf). */
+const credits = (ctx, c, rec) => creditsOf(ctx.serverLogTail ? ctx.serverLogTail(32e6) : '', c.name, rec); // some minutes: the whole log of a long matrix is no string any more
 /** This client's probe row for a record (null when it lists none). */
 const probeRow = async (c, rec) => JSON.parse(String(await c.eval('window.omw.state.actorProbe||"{}"')) || '{}')[rec] ?? null;
 /** The client's game clock in absolute hours (world.lua gameTime.abs), NaN when unread. */
@@ -159,7 +161,7 @@ const START = { cell: '-2,-9', pos: [-12288, -69632, 77] };
  *  the death is this character's, else { stood, note } (_qmrun.mjs sharedReset / resetNote). */
 async function awaitSharedReset(ctx, c, cells, rec, want, spot) {
   const row = await probeRow(c, rec);
-  const own = (await deadCount(c, rec)) >= want;
+  const own = (await deadCount(c, rec)) >= want || credits(ctx, c, rec) >= want; // the server's word: the page's mirror can miss one
   if (sharedReset({ dead: !!row && row.dead === true, own, startH: 0, nowH: 0 }) === 'none') return null;
   const startH = await gameAbs(c), t0 = Date.now();
   ctx.log(`  (${c.name}: ${rec} lies dead here and is not this character's kill (GetDeadCount below ${want}): waiting for the ${SHARED_RESET_HOURS} h shared reset from game hour ${startH})`);
@@ -174,7 +176,7 @@ async function awaitSharedReset(ctx, c, cells, rec, want, spot) {
       await goTo(ctx, c, cells, START.cell, START.pos).catch((e) => ctx.log(`  (${c.name}: reset trip out: ${e.message.slice(0, 160)})`));
       await ctx.sleep(2_000);
       await goTo(ctx, c, cells, spot.cell, spot.pos);
-      for (const until = Date.now() + 20_000; Date.now() < until && !(await c.eval(standing(rec)));) await ctx.sleep(1_000);
+      for (const until = Date.now() + PACE.back; Date.now() < until && !(await c.eval(standing(rec)));) await ctx.sleep(1_000);
       continue;
     }
     if (act === 'trip') trips++; // nowhere to come back to: the probe alone decides
@@ -264,7 +266,8 @@ export async function goTo(ctx, c, cells, key, pos, side = 0) {
   return 'move';
 }
 
-/** Meet one seam with its hook; returns its label for the row. */
+/** Meet one seam with its hook; returns its label for the row. `held.written`: whether the journal has the stage of a script or kill
+ *  step, as an expression: then the victims still open are over, whoever struck them (the guards of bm_skaalattack 20). */
 async function applySeam(ctx, c, cells, s, step, held = {}) {
   const label = JSON.stringify(s);
   let extra = ''; // what happened on the way (a death during the kill: OT3-889)
@@ -452,10 +455,11 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
       // house, two in her storage); the 8f7a1778+2d2a7e16 runs killed the one and struck at nothing
       // ("mpTestHit: no victim"). Each cell is visited in turn and as many bodies as stand there
       // are killed, until the count is reached.
-      let k = await deadCount(c, s.npc);
+      let k = await deadCount(c, s.npc), byServer = false;
+      const written = async () => !!held.written && !!(await c.eval(held.written).catch(() => false));
       const spots = killSpots(s), route = [...spots]; // a place where all of them lie dead for this character comes last (a friend's kill: fg_rathunt)
       for (const spot of route) {
-        if (k >= n) break;
+        if (k >= n || await written()) break;
         // OT3-889: the cell's hostiles can kill the character mid-kill (Navil Ienith in Dren's villa,
         // b6_omanihort pair A: 12 blows from Seyda Neen, "no victim"): the spot is visited again, once.
         for (let again = 0; ; again++) {
@@ -469,7 +473,7 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
             // The blow that killed the character's last opponent may have landed before the character fell: the count
             // says so after the respawn, and the body lying here is their own kill, which never stands again
             // (ms_trerayna_bounty on fa9f1157: 456 s of waiting for "somebody else's" corpse, then blocked).
-            if (again > 0 && (k = await deadCount(c, s.npc)) >= n) break;
+            if (again > 0 && ((k = await deadCount(c, s.npc)) >= n || await written())) break;
             // A victim only a line of the game brings (the pack rats Rerlas Mon sells): brought the same way.
             if (s.bring) for (let i = k; i < n; i++) await runLine(`PlaceAtPC ${JSON.stringify(s.npc)} 1 256 1`);
             // One the game hides from the start and no line of the plan's path brings (planner: `hidden`).
@@ -483,14 +487,16 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
             // The probe keeps one row per record (the holder's first body), so only a cell's first kill
             // waits for a standing one; mpTestHit itself picks the nearest living body each time.
             // OT3-933: a body another character killed lies dead until the 2 h shared reset.
-            await c.waitFor(standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing in ${spot.cell ?? 'this cell'}`).catch(async (e) => {
-              if ((k = await deadCount(c, s.npc)) >= n) return; // somebody else killed the rest, and it counted for this character
+            const missed = async () => { const m = credits(ctx, c, s.npc); if (m > k) { k = m; byServer = true; } return k >= n; };
+            if (k === 0 && await c.eval(lyingDead(s.npc)) && !(await c.eval(standing(s.npc))) && await missed()) break; // fell with another within one write of the mirror
+            await c.waitFor(held.written ? `(${standing(s.npc)}) || (${held.written})` : standing(s.npc), 60_000, `${c.name}: seam ${label}: ${s.npc} seen standing in ${spot.cell ?? 'this cell'}`).catch(async (e) => {
+              if ((k = await deadCount(c, s.npc)) >= n || await missed()) return; // somebody else killed the rest, and it counted for this character
               const r = await awaitSharedReset(ctx, c, cells, s.npc, k + 1, spot);
               if (!r) throw e;
               if (!r.stood) throw new Blocked(`seam ${label}: ${r.note}`);
               extra += `; ${r.note}`;
             });
-            for (let here = 0; here < spot.count && k < n; here++, k++) await killThroughHolder(ctx, c, s.npc, k + 1, `seam ${label}`, died0);
+            for (let here = 0; here < spot.count && k < n && !(await written()); here++, k++) await killThroughHolder(ctx, c, s.npc, k + 1, `seam ${label}`, died0, held.written);
             break;
           } catch (e) {
             if (!(e.died || diedSince(died0, deathCount(ctx, c))) || again >= 1) throw e;
@@ -504,11 +510,15 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
           }
         }
         k = await deadCount(c, s.npc);
+        if (byServer) k = Math.max(k, credits(ctx, c, s.npc));
       }
-      if (k < n) throw new Error(`timeout: ${c.name}: seam ${label}: GetDeadCount ${s.npc} reached ${k} of ${n} after ${spots.length} spot(s)`);
+      const over = k < n && await written();
+      if (over) extra += `; STAGE ${step.stage} WRITTEN: ${credits(ctx, c, s.npc)} of ${n} ${s.npc} credited by the server, ${await deadCount(c, s.npc)} by the page's mirror; nobody else is looked for`;
+      else if (k < n) throw new Error(`timeout: ${c.name}: seam ${label}: GetDeadCount ${s.npc} reached ${k} of ${n} after ${spots.length} spot(s)`);
       // The page counts a death it saw before the server has said so, and takes the server's count when it comes:
       // the count must still stand a moment later (fg_corprusstalker 90: Berwen greeted with it and then had no line).
-      for (const until = Date.now() + PACE.holds; Date.now() < until;) {
+      if (byServer && !over) extra += `; CREDITED BY THE SERVER: ${k} of ${n} ${s.npc}, which the page's mirror missed`;
+      for (const until = Date.now() + PACE.holds; Date.now() < until && !over && !byServer;) {
         await ctx.sleep(PACE.poll / 4);
         const now = await deadCount(c, s.npc);
         if (now >= n) continue;
@@ -537,12 +547,12 @@ async function applySeam(ctx, c, cells, s, step, held = {}) {
  *  (hitn: blows relayed to the holder, _qmrun.mjs killHit), until this character's GetDeadCount
  *  (the killCountOf mirror of the server's WorldKillCount) reaches `want`. Throws with what the
  *  client and the server said when it does not within 30 s. */
-async function killThroughHolder(ctx, c, rec, want, label, died0 = deathCount(ctx, c)) {
+async function killThroughHolder(ctx, c, rec, want, label, died0 = deathCount(ctx, c), written = '') {
   const until = Date.now() + 30_000;
   let hitAt = 0, hits = 0;
   for (;;) {
     const act = afterHit({ tally: await deadCount(c, rec), want, sinceHitMs: Date.now() - hitAt });
-    if (act === 'done') return hits;
+    if (act === 'done' || (written && await c.eval(written).catch(() => false))) return hits;
     // OT3-889: a character the cell's hostiles killed strikes from where the respawn put it ("no
     // victim" for 30 s): said at once, and the caller travels again. OT3-892: before the first blow
     // too, from the caller's count taken before its trip (fg_tenimbounty A: 12 blows from Seyda Neen).
@@ -768,7 +778,7 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
   }
   if (step.act === 'script') {
     const done = () => c.eval(reachedExpr(plan, step)); // one death, two ends (co_9a); or the script has already gone on (bm_beasts 40, 50)
-    for (const s of step.seams ?? []) seams.push(await applySeam(ctx, c, cells, s, step)); // whom the thing works for (the scroll: a werewolf)
+    for (const s of step.seams ?? []) seams.push(await applySeam(ctx, c, cells, s, step, { written: reachedExpr(plan, step) })); // whom the thing works for (the scroll: a werewolf)
     // An item's own script writes it: the item is carried, and used or put on when the script asks for that.
     if (step.item) {
       const how = await haveOne(ctx, c, step.item);
@@ -801,6 +811,8 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     if (came === 'other') fail(`${step.script} went another way: the journal stands at ${now}, a stage this plan does not play, not at ${step.stage}`);
     if (came === 'past') seams.push(`STAGE ${step.stage}: ${step.script} had already gone on to ${now}`);
     else if (!(await done())) {
+      // All dead by the server's word, and the script has written nothing: that is to be looked at, not set by a hook.
+      if (seams.some((x) => x.includes('; CREDITED BY THE SERVER: '))) fail(`${step.script} did not write ${step.stage} (journal ${now ?? 'nothing'}) though the server credited every victim to this character: no hook stands in for that`);
       seams.push(`SCRIPT ${step.script} did not set ${step.stage}: set by quest:`);
       await c.cmd(`quest:${questOf(plan)}:${step.stage}`);
       await c.waitFor(reachedExpr(plan, step), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
@@ -829,7 +841,7 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     for (let again = 0; ; again++) {
       const died0 = deathCount(ctx, c);
       try {
-        await killStep(ctx, c, cells, step, side, seams, died0, todo);
+        await killStep(ctx, c, cells, step, side, seams, died0, todo, reachedExpr(plan, step));
         break;
       } catch (e) {
         // Others fight there too (the plaza guards): the script counted the last death while we looked for one more to kill.
@@ -908,8 +920,8 @@ async function noteFollowers(c, plan, step) {
 
 /** A kill step's trip and blows (OT3-892: split out so a death travels again). Throws Blocked, or
  *  killThroughHolder's error ({ died: true } when the character died). */
-async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set()) {
-  const apply = async (...when) => { for (const s of [...todo]) if (when.includes(killSeamWhen(s, step.seams))) { seams.push(await applySeam(ctx, c, cells, s, step)); todo.delete(s); } };
+async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set(), written = '') {
+  const apply = async (...when) => { for (const s of [...todo]) if (when.includes(killSeamWhen(s, step.seams))) { seams.push(await applySeam(ctx, c, cells, s, step, { written })); todo.delete(s); } };
   const fail = (why) => { throw new Blocked(why); };
   // OT3-910: a follower still beside us (solo: the recruit's cell) is left only once it follows:
   // a hostile there pulls it into a fight, and the package our puppet holds when we leave is the
@@ -920,6 +932,7 @@ async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set(
   }
   await apply('before');
   await apply('trip');
+  if (seams.some((x) => x.includes(`; STAGE ${step.stage} WRITTEN: `))) return; // the guards had the last one too
   await goTo(ctx, c, cells, step.cell, step.pos, side);
   await apply('here');
   // Laid dead there by a line's script (SadriThief: Tadera Andules, SetHealth 0): the body is found, not made.
@@ -974,7 +987,7 @@ async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set(
     return;
   }
   if (!seams.includes(`KILL ${step.npc} by hitn: through the holder`)) seams.push(`KILL ${step.npc} by hitn: through the holder`);
-  await killThroughHolder(ctx, c, step.npc, (await deadCount(c, step.npc)) + 1, `kill ${step.npc}`, died0);
+  await killThroughHolder(ctx, c, step.npc, (await deadCount(c, step.npc)) + 1, `kill ${step.npc}`, died0, written);
   // Whom the victim's own script calls in (Navil Ienith, once hit: Ranes, a copy of this character's own):
   // the last of the two deaths writes the stage.
   if (step.then) {
