@@ -21,7 +21,7 @@
   before it hands over from the front. It only chooses among stacks its record holds, so a false claim makes no state. A
   client that names nothing is handled as before.
 - **Proof:** `trade-states.test.ts` and `mail.test.ts` (the 393 tests; the two trade ones failing before), the Lua runner
-  (4 checks). In a browser: s2082 step 6, not run yet.
+  (4 checks). In a browser: s2082 step 6, passed on `65b8c54f`, 24 December, 10:51 UTC.
 - **Ships with:** the server image and an engine rebake.
 - **Still open, read only:** when a trade is undone (finding 652: a stack drunk in the moment of the swap), the goods that
   go back are taken from the front of the receiver's stacks, so with one of their own the wear can swap there.

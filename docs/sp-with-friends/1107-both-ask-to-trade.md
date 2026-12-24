@@ -9,5 +9,5 @@
 - **Root cause:** asking back counted as a second question. A duel already takes a challenge back as a yes.
 - **Fix (OT3-2221):** asking somebody whose own question still stands opens the trade. Every refusal (too far, fighting, in a
   menu, blocked) is checked before, as for any question.
-- **Proof:** `trade.test.ts` (the 1107 test, failing before). In a browser: s2082, not run yet.
+- **Proof:** `trade.test.ts` (the 1107 test, failing before). In a browser: s2082, passed on `65b8c54f`, 24 December, 10:51 UTC.
 - **Ships with:** the server image.

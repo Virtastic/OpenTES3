@@ -13,5 +13,5 @@
 - **Fix (OT3-2202):** the fields have names. Before a rebuild the page takes what was typed (and not yet set) and where the
   cursor was, and puts both back into the field of the same name. A trade with somebody else starts empty; a letter that
   was sent is not written again.
-- **Proof:** `panelfields.test.ts` (4 tests, all failing before). In a browser: s2082, not run yet.
+- **Proof:** `panelfields.test.ts` (4 tests, all failing before). In a browser: s2082, passed on `65b8c54f`, 24 December, 10:51 UTC (the other side sets an offer; a friend who changes cell is not in it).
 - **Ships with:** the page only.

@@ -22,7 +22,7 @@
   before the line is back, is lost (7 of 8 rings in the test; today's page keeps 8), because the old server drops the put without a word. So the new
   server goes out with or before the new page, and a rollback takes both back, never the server alone.
 - **Proof:** `everyplace1500.test.ts`, the stories "1501" (2 shields of 1, 202 of 200, 0 of 1 on the old server); in the Lua runner "finding 1501" (six checks).
-  Not played.
+  In a browser: s2191 (an amulet taken on the dead line, then out of the door), passed on `65b8c54f`, 24 December, 10:52 UTC.
 - **From the review (third commit), page only:** taken *and put away again or dropped* on the same dead line, both refused: the take found nothing in the
   pack to give up, and the put made a second one (2 shields of 1, in the record too). What a refused take could not find is owed now, and the refused
   put or drop that follows pays it. An op of the silence's first two seconds is still waited for (it was forgotten after 10 s, a line is found dead after
