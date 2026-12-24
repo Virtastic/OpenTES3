@@ -31,6 +31,8 @@ test('s2223 passes the figures of the finding and names each thing that is wrong
   assert.match(s.judge(ours, { ...whole, exact: 4 }).skip!, /all the same/);
   const idle = { ...whole, steps: steps(1, 0, 1, 1) };
   assert.match(s.judge(ours, idle).skip!, /only 3 s/);
+  // The first run, 24 December, at 25 Mbit/s: too little to judge. The line was made slower for it, not the limit lower.
+  assert.match(s.judge({ ...ours, steps: steps(0.5, 0, 0.1, 0.1) }, { ...whole, steps: steps(4.9, 0, 0.3, 0.1) }).skip!, /only 5\.3 s/);
   assert.match(s.judge({ ...ours, exact: 0 }, idle).bad![0]!, /no exact bytes/, 'that is a failure however fast the line was');
 });
 

@@ -13,12 +13,14 @@
 // JUDGED, a step at a time: the reads that waited for files, from the step's first moment until SETTLE_S after the new place is there. FAIL when the
 // shipped pass used no exact bytes, a read was given up, a file is said missing that the other pass had, a step waited over SLOWER_S longer than
 // with whole pieces (0.5 s and more is printed), or all four together waited more than MOST of it.
+// THE LINE was 25 Mbit/s until the first run (65b8c54f, 24 December): 0.7 s of waiting as shipped against 5.3 s with whole pieces, NOT JUDGED for
+// LEAST_S. Nearly all of it was Balmora (0.5 against 4.9 s); both houses and Ald-ruhn were as good as here. The line is half as fast since; no limit was moved.
 // NOT JUDGED when ?exact=0 used exact bytes all the same, or when the whole pass waited less than LEAST_S: then the files were here already.
 // PRINTED: for each step the wait, the longest read, the engine's own line ([cell] load: ms in all, sfsStallMs of it for files), and how long the door
 // had been in reach before it was used.
 // SEAMS (logged): the two journeys (Position, PositionCell), snapto: to the doors. The doors are used by door:enter.
 // Out: harness-out/s2223/<pass>-<step>.png, index.json.
-// RETAIL DATA + managed peer + TEST_HOOKS. Either renderer. About 8 minutes, a guess. Unrun at commit time.
+// RETAIL DATA + managed peer + TEST_HOOKS. Either renderer. About 3.5 minutes (3.1 at 25 Mbit/s). Not played yet at 12.5 Mbit/s.
 //   HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS=s2223 ... bash ci/jenkins/run-harness.sh
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -32,7 +34,7 @@ import { lostOf, waitsIn } from './s2221-first-visit-waits-only-for-what-it-read
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 25 * 60_000;
-export const LINE = { latencyMs: 40, kbps: 25_000, line: true };
+export const LINE = { latencyMs: 40, kbps: 12_500, line: true };
 export const SETTLE_S = 6;
 /** The shipped pass may wait this share of the other's time; under LEAST_S there was nothing to win. */
 export const MOST = 0.5, LEAST_S = 6;
