@@ -90,7 +90,7 @@ build, the scenarios' author for the later ones):
 - **Counts, on 109ab2100:** s2237, s2238, the way back alone in s2239, the 39 good beats of s2058.
 - **Counts, on e3469d9bd:** s2239 with the killer leading, s2059, s1885, s2031.
 - **Counts, on cafd3f71b:** s2240, s2063. The three names play in nothing that passed there.
-- **Played on the head itself:** s1102 and s2057 (they play Mehra), PASS. To come: s2062, s2061, 2320 of s2235, s2058. The gate, the crowd runs and the matrix are played on the head itself.
+- **Played on the head itself:** s1102 and s2057 (they play Mehra), and 2320 of s2235, PASS. To come: s2062, s2061, s2058, s2066. The gate, the crowd runs and the matrix are played on the head itself.
 
 | Run (UTC) | Build | Seen right | Not right, or not judged | Log, line |
 |---|---|---|---|---|
@@ -116,6 +116,7 @@ build, the scenarios' author for the later ones):
 | s2063 again, 15:33, PASS, 532.6 s, 19 of 19 beats | cafd3f71b | **Hircine's Hunt by two friends to the last gate; 2468:** each holds one amulet of Strength after the aspect's death, also after a relog | by seams: the stages before the hunt. Not played, server test only: the aspects of Speed and of the Hunt, and a prize taken from the body by hand | `rc-cafd3f71/z0bm2b-on.out` 108 to 114, 140, 144 |
 | s1102 again, 15:37, PASS, 205.5 s, first try | **36aaf16f6** | 1990; 2465 as on e3469d9bd; Mehra stands in the Holding Cells for A alone, and B still has her in the library after a relog | as on e3469d9bd: the second player skips stage 10 | `rc-36aaf16f/z0mehra2-on.out` 113 to 130, 149 |
 | s2057, third time, 15:44, PASS, 451.1 s, 46 of 46 beats, first try | **36aaf16f6** | **acts 1 and 2 of the main quest by two friends**, whole, with Mehra's flight to Holamayan (beat 37) for both, kept after a relog | not looked at: whether she still stands in Holamayan after a login there (the two log in elsewhere). No old record was healed in either run | `rc-36aaf16f/z0act12b-on.out` 210 to 214, 268, 272 |
+| s2235, part 2320 alone, 15:47, PASS, 175.1 s, first try | **36aaf16f6** | **2320:** the aspect that was chosen stands there, though the line died in Hircine's last words and the page was loaded anew; red without the mend (65b8c54f, 12-24 morning) | `BM_WildHunt` 82 by hook. The barrier of Aesliip and the Puzzle Canal, the other two cases of 2320, are not played. Parts 2205 and 2211: to come | `rc-36aaf16f/z0hirc-on.out` 59 to 64 |
 
 **Seen on `60271e3a`, 12-23** (logs in `rc-60271e3a/`; WebGPU, classes on, 0 WebGPU errors). They show that the fixes work there and prove nothing for the
 release head. The scenario files of s2132 and s2193 were newer than the images.
@@ -187,7 +188,7 @@ first run of all: **2464 PASS, 2464105 PASS** (12-24 12:36 UTC, 236.7 s, engine 
 second time Krish, hostile at a first visit without the mend of 2463, had come 11 blows long after the player, and then stood 1,154 units from the place where the scenario puts A; his script opens the door
 within 512. The third try (s2235, 10:49 UTC, `n6krish3-on.out` 70 to 73 and 103) judged it. Second half red, as it should be: the player who left the hall by the scroll came back to the caverns and waited 60 s without Krish, who stood in
 the hall (`n6krish3-on-server.log` 903 to 949). First half **not** red: the friend at the door was in the hall right behind the first, so a pass of that half on the final build says little; its proof stays `krishdoor2211.test.ts`. The final build needs both halves of
-VERDICT 2211 green, but only the second counts as seen in a game. Their green runs belong to the release head: 2281 `____`, 2300 `____`, 2301 `____`, 2205 `____`, 2320 `____`, 2211 `____`.
+VERDICT 2211 green, but only the second counts as seen in a game. Their green runs belong to the release head: 2281 `____`, 2300 `____`, 2301 `____`, 2205 `____`, 2320 **PASS** (36aaf16f6, 12-24 15:47 UTC), 2211 `____`.
 
 The three decisions: OT3-2331 (urgent, 20 invite codes an hour for the whole server), OT3-2804 (sneaking forward is Ctrl+W),
 OT3-2032 (party members away from the leader do not share a world).

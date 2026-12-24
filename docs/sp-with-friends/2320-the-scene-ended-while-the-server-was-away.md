@@ -38,7 +38,10 @@ the journal shows by itself (OT3-676), the ogrim and the golden saints of Velas 
 
 `server/test/hunthall1458.test.ts`: the three retail scripts are played to their end, and what the server gives is the same as what the script showed or took away; not before the end, not twice,
 not for a dead aspect. Then on the real server: a stop, a new page, the kept number arrives, and the character's aspect is there (red without the mend). 56 of 56 with the
-neighbouring tests, type check clean. Not played in a browser. Server only.
+neighbouring tests, type check clean. Server only.
+
+Played for Hircine's last words: `s2235` VERDICT 2320, red without the fix on 65b8c54f (24 December, morning) and PASS with it on the release head 36aaf16f6 (15:47 UTC,
+`rc-36aaf16f/z0hirc-on.out` 61). The Puzzle Canal and Aesliip's barrier are not played.
 
 ## Not covered
 
