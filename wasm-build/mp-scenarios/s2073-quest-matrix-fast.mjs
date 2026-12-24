@@ -39,6 +39,7 @@ import { RENDERER_EXPR, rendererVerdict, requiredVendor, webgpuMode } from '../g
 import { lowGfx, offBake } from './_bakeswitch.mjs';
 import { BOOT, RETAIL, ROOT, partyUp } from './_phase.mjs';
 import { runCrew } from './_qmcrew.mjs';
+import { partyOrder } from './_qmorder.mjs';
 import { classOf, estimateFast, pack, pairBlock, parseAudit, priorityOf, readResults, report } from './_qmfast.mjs';
 import { NAMED_FILTERS, expandPresets, presetFilter, questFilter } from './_qmrun.mjs';
 import { PACE, loadPlans, serverRules as rules } from './s710-quest-matrix.mjs';
@@ -64,10 +65,11 @@ export function choose(plans, env, audit) {
   return { plans: mine, tierOf: (p) => tier.get(p.id) };
 }
 /** The order a mode plays its plans in. A pair begins with what only two can break (pairBlock), and plain talk (6, 7)
- *  fills up the bundles before it; what `solo` (readResults of the same folder) says stopped alone comes last. */
+ *  fills up the bundles before it; a party plays by worth (_qmorder.mjs), plain talk last and in no earlier bundle; what `solo` (readResults of the same folder) says stopped alone comes last. */
 export function orderFor(mode, foot, tierOf, solo = new Map()) {
   if (mode === 'solo') return { orderOf: tierOf, fill: [] };
   const stopped = (p) => ['defect', 'plan'].includes(classOf(p, solo.get(p.id)?.attempts).cls);
+  if (mode === 'party') return { orderOf: (p) => partyOrder(p, foot, stopped(p)), fill: [] };
   return { orderOf: (p) => pairBlock(p, foot, stopped(p)), fill: [6, 7] };
 }
 /** 'on' or 'off': what the server of this run is started with (mp-harness.mjs reads the same variable). */

@@ -12,6 +12,7 @@ import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PAIR_BLOCKS, estimateFast, leftOf, measuredPace, pack, readResults, report } from './_qmfast.mjs';
+import { partyOrderName } from './_qmorder.mjs';
 import { auditOf, choose, modelRows, orderFor } from './s2073-quest-matrix-fast.mjs';
 
 const TIER = { 1: 'never played, and its code changed since 2026-12-04', 2: 'never played', 3: 'played before, its code changed', 4: 'played before', 5: 'another way through a quest: its other endings' };
@@ -31,7 +32,7 @@ export function estimateText(mode, e, seats) {
   const h = (x) => x.toFixed(1);
   return [`${mode}, ${seats} browsers, ${e.pace ? `at the pace of ${e.pace.plans} plans played here (${e.pace.ratio.toFixed(2)} of the assumed step times)` : 'step times assumed, nothing measured yet'}`, '',
     `| ${mode === 'solo' ? 'tier' : 'block, in the order of play'} | plans | browser starts | done after, h |`, '|---|---|---|---|',
-    ...e.rows.map((r) => `| ${r.tier} ${(mode === 'solo' ? TIER : PAIR)[r.tier]} | ${r.n} | ${r.boots} | ${r.by.toFixed(2)} |`),
+    ...e.rows.map((r) => `| ${r.tier} ${mode === 'party' ? partyOrderName(r.tier) : (mode === 'solo' ? TIER : PAIR)[r.tier]} | ${r.n} | ${r.boots} | ${r.by.toFixed(2)} |`),
     `| all still to play | ${e.n} | ${e.boots} | ${h(e.hours)} (${e.slices} slices) |`, ''].join('\n');
 }
 
