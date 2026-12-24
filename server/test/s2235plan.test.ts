@@ -12,7 +12,7 @@ type P = { x: number; y: number; z: number };
 type Said = { ok?: string; fail?: string; skip?: string };
 interface Scen {
   ALMA: { quest: string; dome: string; out: string; body: string; her: string; band: string; herAt: P; a: P; aHears: P; b: P; SHOWS: number };
-  KRISH: { quest: string; cell: string; hall: string; rec: string; at: P; door: string; doorAt: P; troll: string; REACH: number; fort: string; fortVia: string; shrineAt: P; hallVia: string };
+  KRISH: { quest: string; cell: string; hall: string; rec: string; at: P; door: string; doorAt: P; troll: string; REACH: number; fort: string; fortVia: string; shrineAt: P; hallVia: string; start: string; startVia: string; dry: P; WATER: number };
   HUNT: { hall: string; he: string; heAt: P; giant: string; aspect: string; stage: number; LAST: number[]; OVER: number; CUT_AFTER_MS: number };
   TROLLS: number[][]; WAY: number[][]; LIMIT_MS: Record<string, number>; CLAIMS: Record<string, string>; PARTS: Record<string, unknown>; timeoutMs: number; managedPeer: boolean; serverRules: string;
   wantedOf(only?: string): number[]; judgeHunt(n: { cut: number; end: number; kept?: boolean; anew: number; stands: boolean; ended: boolean }): Said; cutLine(w: unknown): number;
@@ -83,6 +83,9 @@ test('s2235: Krish, the trolls, the way up and the door', { skip }, async () => 
   const trolls = placesOf(db, m.troll).filter((p) => p.cell === cell);
   assert.equal(trolls.length, 8);
   for (const t of trolls) assert.ok(s.TROLLS.some((p) => dist(t.pos!, at(p)) < 260), `nobody goes to the troll at ${t.pos}`);
+  // Where the two are put in: above the water (a player who starts in the cell stands at its entrance, 480 units under it, and drowns), and near nobody.
+  assert.ok(m.dry.z > m.WATER + 100 && far(m.dry, m.at) > 800 && trolls.every((t) => dist(t.pos!, m.dry) > 3_000), 'a dry place away from Krish and the trolls');
+  assert.ok(m.start.toLowerCase() !== cell && placesOf(db, m.startVia).some((p) => p.cell === m.start.toLowerCase()), 'they start elsewhere');
   assert.ok(placesOf(db, m.hallVia).some((p) => p.cell === m.hall.toLowerCase()));
   assert.ok(placesOf(db, m.fortVia).some((p) => p.cell === m.fort));
   const shrine = placesOf(db, 'divinemarker').filter((p) => p.cell === m.fort);

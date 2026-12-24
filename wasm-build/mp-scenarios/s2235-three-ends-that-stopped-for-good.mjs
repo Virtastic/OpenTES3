@@ -4,7 +4,7 @@
 // limit and a verdict line of its own; one that fails or hangs is closed and the next begins. S2235_ONLY=2211 (or 2205,2320) plays only those.
 //   2205. The Dome of Sotha Sil. A finds the body and hears Almalexia out; B stays more than 240 units from her. At 70 B sees her too; A kills her; both have
 //         100, each takes a Mazed Band from her body, and each leaves the city with it (its box: "Mournhold").
-//   2211. Castle Karstaag, BM_FrostGiant1. The eight trolls are dead, Krish greets both (80) and walks up with them. A goes through the castle door with him; B,
+//   2211. Castle Karstaag, BM_FrostGiant1. Both are put in above the water, the eight trolls die, Krish greets both (80) and walks up with them. A goes through the castle door with him; B,
 //         some steps behind, has him back in some seconds and goes through. Then A leaves by a scroll of Divine Intervention, comes back into the
 //         caverns, finds Krish there, walks up with him once more and goes through.
 //   2320. Hircine's hall, one player. A chooses Strength; in his last words the line dies (22 s after the answer: the page goes on, nothing it says gets out, and he ends before it notices); the page is
@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BOOT, SCRIPT_CLASSES_RULES, deadOrGoneExpr, hitUntil, partyUp, realTables, rowOf, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, STEP, countOf, dist, give, globalOf, reloadPage, toughen } from './_journey.mjs';
-import { keepFull, maxHp } from './_bm2.mjs';
+import { keepFull, maxHp, noDeath } from './_bm2.mjs';
 import { boxOf, slay, takeFrom } from './_daedric.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { cellOf, poseOf, snapTo, srvLines } from './_dayone.mjs';
@@ -53,7 +53,7 @@ export const wantedOf = (only) => {
 export const ALMA = { quest: 'tr_sothasil', dome: 'Sotha Sil, Dome of Sotha Sil', out: 'Mournhold Temple: High Chapel', body: 'in_sotha_sil00', her: 'almalexia_warrior', band: 'mazed_band_end',
   herAt: { x: 4048, y: 3358, z: 12287 }, a: { x: 4182, y: 4196, z: 12288 }, aHears: { x: 4168, y: 3458, z: 12287 }, b: { x: 4282, y: 3846, z: 12288 }, SHOWS: 240 };
 export const KRISH = { quest: 'bm_frostgiant1', cell: 'Solstheim, Castle Karstaag, Caverns of Karstaag', hall: 'Solstheim, Castle Karstaag, Banquet Hall', rec: 'bm_riekling_krish_uniqu', at: { x: -8583, y: 3852, z: -1112 },
-  door: 'bm_karstcav_door', doorAt: { x: 660, y: -32, z: -43 }, troll: 'bm_icetroll_fg_uni', REACH: 512, scroll: 'sc_divineintervention', fort: '-22,17', fortVia: 'ex_imp_kdoorframe_01', shrineAt: { x: -174584, y: 143875, z: 1174 }, hallVia: 'bm_ka_chandelier' };
+  door: 'bm_karstcav_door', doorAt: { x: 660, y: -32, z: -43 }, troll: 'bm_icetroll_fg_uni', REACH: 512, scroll: 'sc_divineintervention', fort: '-22,17', fortVia: 'ex_imp_kdoorframe_01', start: "Skaal Village, Shaman's Hut", startVia: 'furn_com_cauldron_02', dry: { x: -8670, y: 4864, z: -1364 }, WATER: -1520, shrineAt: { x: -174584, y: 143875, z: 1174 }, hallVia: 'bm_ka_chandelier' };
 /** The points of the caverns' own path grid nearest to each troll, and those from Krish up to the door. */
 export const TROLLS = [[-7080, 1507, -671], [-6158, -1045, -1158], [-4135, -1268, -865], [-2520, 54, -677], [-4299, 3042, -640], [-4716, 2106, -1200], [-5111, 42, -674], [-4446, 3960, -1188]];
 export const WAY = [[-8640, 3626, -1026], [-8673, 2959, -780], [-8651, 2143, -690], [-8383, 1616, -659], [-7660, 1548, -651], [-7168, 2085, -630], [-7173, 2632, -649], [-7184, 3187, -597], [-6975, 3912, -487], [-6472, 3907, -490],
@@ -210,14 +210,28 @@ export const PARTS = {
   async 2211(ctx, P) {
     const M = KRISH;
     let { a, b } = await P.setup('two friends in the caverns', async () => {
-      const p = await pair(ctx, 's35kri', M.cell);
+      // Not in the caverns themselves: their entrance is 480 units under water, and both drowned there before `toughen` came (65b8c54f, 24 December).
+      const p = await pair(ctx, 's35kri', M.start);
       P.on(p.a, p.b);
       for (const c of [p.a, p.b]) await stageByHook(ctx, c, M.quest, 75, "Krish's first talk");
       await partyUp(ctx, p.a, [[p.b, 's35kri-b']]);
       await Promise.all([p.a, p.b].map(async (c) => { maxHp[c.name] = await toughen(ctx, c, 6); P.stops.push(keepFull(ctx, c)); }));
+      for (const [c, dx] of [[p.a, 0], [p.b, 60]]) {
+        seam(ctx, c, `put into the caverns at ${M.dry.x + dx},${M.dry.y},${M.dry.z}, above the water`);
+        await goInto(ctx, c, M.startVia, M.cell, { ...M.dry, x: M.dry.x + dx });
+      }
       return p;
     });
+    /** Both alive so far and in the caverns: said at once, not found out a minute later. */
+    const here = async (when) => {
+      for (const c of [a, b]) {
+        noDeath(ctx, c.name, when);
+        assert.ok(await c.eval(inCell(M.cell)), `${c.name} is not in the caverns ${when}, but in "${await cellOf(c)}"`);
+      }
+    };
     await P.setup('the eight trolls', async () => {
+      await ctx.sleep(3_000);
+      await here('before the trolls');
       const dead = async () => Number(await globalOf(a, 'trollsdead')) || 0;
       for (const t of TROLLS) {
         const n = await dead();
@@ -228,6 +242,7 @@ export const PARTS = {
       }
       ctx.log(`   TrollsDead: A ${await dead()}, B ${await globalOf(b, 'trollsdead')}`);
       for (const c of [a, b]) if (Number(await globalOf(c, 'trollsdead')) !== TROLLS.length) await globalByHook(ctx, c, 'trollsdead', TROLLS.length, 'a kill was not counted for them');
+      await here('after the trolls');
     });
     await P.setup('Krish greets them', async () => { await greeted(ctx, a); await greeted(ctx, b); });
     [a, b] = await P.setup('the way up with Krish', () => lead(ctx, a, b, WAY)); // A: whom he follows
