@@ -14,4 +14,7 @@
   clan would send eight of Ashmelech's ten vampires at the visitor together (from the review); the simulator judges the clan itself.
 - **Left open:** until the mark, some seconds, he still has his record's Fight. StartCombat has the same hole, by reading; no run has shown harm from it.
 - **Related:** 2462 (orders that come before the sender's cell is known), 1444 (whose calm it is).
-- **Proof:** deferredorders.test.ts (host compiler and wiring). Not played: needs an engine rebake; s1885's verdict for the first visit on the final build.
+- **Seen without the fix** (s1885, 24 December, 09:45 UTC, 65b8c54f with the server parts of 1444 and 2462 laid over it): B walked in from the door on foot at 09:44:38; no order
+  of krishScript reached the server on that visit; Krish went for B at 09:45:29 and landed six blows by 09:45:44. In the same run his calm did reach the server on the second visit
+  (`world.hostile_calmed`, Fight 30, 09:51:40), and he struck nobody after it, before and after a relog. So the kept order has some 50 s to arrive in, and needs a few.
+- **Proof:** deferredorders.test.ts (host compiler and wiring). Not played with the fix: needs an engine rebake; s1885's verdict for the first visit on the final build.
