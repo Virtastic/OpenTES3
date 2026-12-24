@@ -20,7 +20,14 @@ report only at 30, so the quest stays at 20.
 whoever leads the running escort may send it to another place without a conversation. A stranger and a plain follow stay refused.
 
 **Proof:** Lua runner "finding 1463", fails without the fix. That the server passes the second destination on with classes on, and drops it
-with classes off, was tested on the server; `secondescort1463.test.ts` fails without the server's half. Not seen in a browser; the solo row `co_9a` had stage 30 set for it.
+with classes off, was tested on the server; `secondescort1463.test.ts` fails without the server's half. The solo row `co_9a` had stage 30 set for it.
+**Seen in a game** (24 December, 08:55 UTC, s2236 on 65b8c54f, WebGPU, classes on): at the first halt after 10 s, on by himself, within 63 units of the second place after 45 s, and 30
+written there. The release head: ____.
+
+**Left, not mended (OT3-3451, after Christmas):** once 30 is written he is back at the fort's gate, 4,744 units from the player, though his words still open. Seen once, in that run's last look; the cause is
+read in the code: at the second place his script says AiWander, which ends the escort, and `Escort.end` (`escort.ts`) keeps the place of an NPC only when the walk ended in another cell. The second
+place lies in his own, -22,17. The same is to be expected of any escort that ends in the outdoor cell where it began. By the retail file no step is lost: from stage 50 on his greeting gives the note
+wherever he stands. Stages 50 to 70 after such a walk have not been played.
 
 **Needs:** peer rebuild (Lua); server rebuild for its half.
 
