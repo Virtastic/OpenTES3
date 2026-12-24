@@ -5,13 +5,15 @@
 //   1. Both stand in the yard (-5,9): B sees A's wall and street door.
 //   2. VERDICT 2380  A goes in, B stays in the yard: for 15 s the wall and the door still stand for B. Without the mend they were gone 1.5 to 3.5 s
 //      after A was in. NOT JUDGED when B did not follow A's world before.
-//   3. A comes out. THE MEASURE: B falls from the height of the roof in the open yard, which nobody took from under them: that costs health. If it
-//      costs less than HURTS, falls are not to be seen in this run and 2381 is NOT JUDGED.
+//   3. A comes out. THE MEASURE: B is lifted DROP units straight up in the open yard (tpz:, which sets nobody down; Position and snapto: do, and such
+//      a "fall" costs nothing) and falls: that costs health. If it costs less than HURTS, falls are not to be seen in this run and 2381 is NOT JUDGED.
 //   4. B and the companion stand on the roof, where the hatch of Raram's House leads, for 14 s: a fall in the ten seconds after an arrival is free
 //      by the same mend, so that time must be over.
 //   5. A signs out. The house goes, B drops some 1,000 units.
-//      VERDICT 2381  that fall costs B nothing, and the next one, from the same height at once after it, costs what the measure did.
-//      VERDICT 2382  the companion, who fell with B, has the health he had. NOT JUDGED when he was not on the roof or did not fall.
+//      VERDICT 2381  that fall costs B nothing, and a later one, DROP units again, costs what the measure did. (That the first fall SPENDS the grace
+//      is roofgone2381.test.ts's; here the ten seconds may be over.) NOT JUDGED when the page never saw B between roof and ground: set down is not fallen.
+//      VERDICT 2382  the companion, who came down with B, has the health he had. NOT JUDGED when he was not on the roof or did not come down. Whether he
+//      fell or was set down the page cannot tell (his row is a second old): a PASS counts only because the build without the mend was red.
 // Whether something stands is asked of the engine (standing(), _house.mjs), never of GetDisabled's value (s2127 says why).
 // B's bars are the server's word (selfStats); the companion's are his holder's (actorProbe hp).
 // SEAMS (logged): A's rank, stage and global by hook; health; every trip by Position or PositionCell, also up to the roof: the hatch and the street
@@ -38,7 +40,7 @@ export const timeoutMs = 16 * 60_000;
 
 export const CLAIMS = {
   2380: "the leader is in, and the house and its door still stand for the friend in the yard",
-  2381: "the owner signs out, the roof goes from under the friend, and that one fall costs nothing",
+  2381: 'the owner signs out, the roof goes from under the friend, that fall costs nothing, and a later one costs again',
   2382: 'the hired companion on that roof does not pay for the fall either',
 };
 const TAVERN = { name: "Seyda Neen, Arrille's Tradehouse", via: 'arrille' };
@@ -49,13 +51,20 @@ export const ROOF = { x: -35894, y: 78466, z: 2850 };
 export const WALL = 'ex_r_pcfort_01', DOOR = 'ex_r_pcfort_d_01', GROUND = 'terrain_ashland_rock_11', HIM = 'saenus lusius';
 const HIRE = [10, 20, 30, 40].map((stage) => SMUG_A.find((s) => s.q === 'bm_smugglers' && s.stage === stage));
 /** The mend's grace after an arrival or a change of worlds is 10 s. A drop of FELL is the roof; HURTS: what the measure must cost at least. */
-export const GRACE_MS = 14_000, FELL = 600, HURTS = 10, NOTHING = 2;
+export const GRACE_MS = 14_000, DROP = 900, FELL = 600, HURTS = 10, NOTHING = 2;
+/** The heights the page showed, in order. A fall is seen between its top and its end; who is set down is up there and then down here. */
+export function fallOf(zs) {
+  const i = zs.reduce((m, z, k) => (z > zs[m] ? k : m), 0), top = zs[i], end = zs.at(-1);
+  return { top, end, drop: zs.length ? top - end : 0, between: zs.slice(i).filter((z) => z < top - 100 && z > end + 100).length };
+}
 
-/** 2381 from three falls of about the same height: `measure`, `roof`, `next` = health lost. */
-export function judgeFalls({ measure, roof, next }) {
+/** 2381 from three falls of about the same height: `measure`, `roof`, `next` = health lost; `between` = looks at B between roof and ground. */
+export function judgeFalls({ measure, roof, next, between }) {
   if (measure < HURTS) return ['skip', `the measure cost only ${measure} health: falls are not to be seen in this run`];
+  if (!(between > 0)) return ['skip', 'B was never seen between the roof and the ground: set down, not fallen'];
   if (roof > NOTHING) return ['bad', `the fall from the vanished roof cost ${roof} health (the same height in the open: ${measure})`];
   if (next < HURTS) return ['bad', `the fall after it cost only ${next} health (the measure: ${measure}): falling stays free`];
+  if (next > 1.5 * measure) return ['skip', `the next fall cost ${next}, far more than the measure (${measure}): the roof's loss may have come late and be in it`];
   return ['ok', `the roof ${roof}, the measure before it ${measure}, the next fall ${next}`];
 }
 /** 2382 from the companion's rows (actorProbe) on the roof and after the fall. */
@@ -80,21 +89,32 @@ export default async function run(ctx) {
   await v.play(async () => {
     let a, b, base;
     const toYard = async (c, via, dx) => { seam(ctx, c, 'to the yard by Position (the way is not played)'); await scriptMove(ctx, c, via, outside({ ...SITE, x: SITE.x + dx }), re(SITE.cell), 'to the yard'); };
-    /** B is put at `at`, high up, and falls. Health lost, by the server's bars 5 s after the landing; null: B did not fall. */
-    const fallFrom = async (at, what) => {
-      seam(ctx, b, `${what}: put at the height of the roof by Position`);
-      const before = await barsOf(b);
-      await scriptMove(ctx, b, GROUND, outside(at), re(SITE.cell), what);
-      return await landed(at.z, before, what);
+    /** From now on the page keeps every height it shows of B. */
+    const watch = () => b.eval(`(function(){var w=window;clearInterval(w.__zT);w.__zs=[];w.__zT=setInterval(function(){try{var p=JSON.parse(w.omw.state.pose||"null"),n=w.__zs.length;if(p&&n<3000&&w.__zs[n-1]!==p.z)w.__zs.push(p.z);}catch(e){}},40);return 1;})()`);
+    /** B comes down FELL units or more and lies still; then the bars have stood still for 8 s (15 s at most, s147's time). null: nobody came down. */
+    const landed = async (before, what) => {
+      let f = null;
+      for (const until = Date.now() + 30_000; Date.now() < until; await ctx.sleep(1_000)) {
+        const zs = JSON.parse(await b.eval('JSON.stringify(window.__zs||[])')), now = fallOf(zs);
+        if (now.drop >= FELL && f && Math.abs(f.end - now.end) < 2) break;
+        f = now;
+      }
+      if (!f || f.drop < FELL) return null;
+      let after = await barsOf(b);
+      for (let still = Date.now(), t0 = still; Date.now() - still < 8_000 && Date.now() - t0 < 15_000; await ctx.sleep(500)) {
+        const now = (await barsOf(b)) ?? after;
+        if (now.c !== after.c) { after = now; still = Date.now(); }
+      }
+      const lost = Math.round((before.c - after.c) * 10) / 10;
+      ctx.log(`FALL ${what}: from ${Math.round(f.top)} to ${Math.round(f.end)}, seen ${f.between} times in between, health ${before.c} -> ${after.c} of ${after.b}, lost ${lost}`);
+      return { lost, between: f.between };
     };
-    const landed = async (z, before, what) => {
-      let p = null;
-      for (const until = Date.now() + 25_000; Date.now() < until; await ctx.sleep(500)) if ((p = await poseOf(b)) && z - p.z >= FELL) break;
-      if (!p || z - p.z < FELL) return null;
-      await ctx.sleep(5_000);
-      const after = await barsOf(b), lost = Math.round((before.c - after.c) * 10) / 10;
-      ctx.log(`FALL ${what}: from ${Math.round(z)} to ${Math.round((await poseOf(b)).z)}, health ${before.c} -> ${after.c} of ${after.b}, lost ${lost}`);
-      return lost;
+    const fall = async (what) => {
+      seam(ctx, b, `${what}: ${DROP} units straight up (tpz:), and down`);
+      const before = await barsOf(b);
+      await watch();
+      await b.cmd(`tpz:${DROP}`);
+      return await landed(before, what);
     };
     const heal = async () => { await b.cmd(`sethp:${base}`); await b.waitFor(`parseFloat(window.omw.state.selfStats||"0") >= ${base - 1}`, STEP, 'B is healthy again'); };
 
@@ -142,11 +162,10 @@ export default async function run(ctx) {
       await b.waitFor(follows, STEP, "in the yard B does not follow A's world again");
       await comes(ctx, b, WALL, true);
     });
-    const high = { x: SITE.x + 60, y: SITE.y, z: ROOF.z };
     let measure = null, up = null, before = null;
     await v.need('the measure, and B on the roof', async () => {
       await ctx.sleep(GRACE_MS);
-      measure = await fallFrom(high, 'the measure');
+      measure = await fall('the measure');
       assert.ok(measure !== null, 'B did not fall in the open yard');
       await heal();
       seam(ctx, b, 'onto the roof by Position (the hatch is not played)');
@@ -156,15 +175,16 @@ export default async function run(ctx) {
       assert.ok(p.z > ROOF.z - FELL / 2, `B does not stand on the roof (height ${Math.round(p.z)}, the hatch leads to ${ROOF.z})`);
       up = await rowOf(b, HIM);
       before = await barsOf(b);
+      await watch();
       ctx.log(`ON THE ROOF: B at ${Math.round(p.z)}, ${before.c} of ${before.b}; the companion ${up ? `at ${Math.round(up.z)}, health ${up.hp}` : 'is not on the screen'}`);
     });
     seam(ctx, a, 'signs out: the page is closed');
     await a.close();
-    const roof = await landed(ROOF.z, before, 'the roof');
-    if (roof === null) { v.skip(2381, 'the roof did not go within 25 s of the sign-out'); v.skip(2382, 'the roof did not go'); } else {
+    const roof = await landed(before, 'the roof');
+    if (roof === null) { v.skip(2381, 'the roof did not go within 30 s of the sign-out'); v.skip(2382, 'the roof did not go'); } else {
       say(2382, judgeHim(up, await rowOf(b, HIM)));
-      const next = await fallFrom(high, 'the next fall');
-      say(2381, next === null ? ['skip', 'B did not fall a second time'] : judgeFalls({ measure, roof, next }));
+      const next = await fall('the next fall');
+      say(2381, next === null ? ['skip', 'B did not fall a second time'] : judgeFalls({ measure: measure.lost, roof: roof.lost, between: roof.between, next: next.lost }));
     }
     const errs = b.luaErrors();
     assert.equal(errs.length, 0, 'Lua errors:\n' + errs.slice(0, 5).join('\n'));
