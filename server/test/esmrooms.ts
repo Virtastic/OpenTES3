@@ -12,12 +12,14 @@ const xyz = (v: Buffer): P => ({ x: v.readFloatLE(0), y: v.readFloatLE(4), z: v.
 export const field = (r: Rec, k: string): Buffer => sub(r, k) as Buffer;
 export const text = (r: Rec, k: string): string => String(zstr(sub(r, k)) ?? '');
 
-/** `rooms`: cell -> its refs. `recs`: "TYPE:id" (lower case) -> the record, for the types asked for. */
+const gridOf = (r: Rec): string | null => { const d = r.type === 'CELL' ? sub(r, 'DATA') as Buffer | undefined : undefined; return d && !(d.readUInt32LE(0) & 1) ? `${d.readInt32LE(4)},${d.readInt32LE(8)}` : null; };
+/** `cells`: a room's name, or "x,y" for a cell outdoors. `rooms`: cell -> its refs. `recs`: "TYPE:id" (lower case) -> the record, for the types asked for. */
 export function readEsm(esm: string, cells: string[], types: string[] = []): { rooms: Map<string, Placed[]>; recs: Map<string, Rec> } {
   const rooms = new Map<string, Placed[]>(), recs = new Map<string, Rec>();
   for (const r of readRecords(esm) as Iterable<Rec>) {
     if (types.includes(r.type)) recs.set(`${r.type}:${text(r, 'NAME').toLowerCase()}`, r);
-    if (r.type !== 'CELL' || !cells.includes(text(r, 'NAME'))) continue;
+    const key = [text(r, 'NAME'), gridOf(r)].find((k) => k && cells.includes(k));
+    if (r.type !== 'CELL' || !key) continue;
     const refs: Placed[] = [];
     for (const [k, v] of r.subs) {
       const cur = refs[refs.length - 1];
@@ -27,7 +29,7 @@ export function readEsm(esm: string, cells: string[], types: string[] = []): { r
       else if (cur && k === 'DNAM') cur.cell = String(zstr(v));
       else if (cur && k === 'DATA' && v.length === 24) cur.at = xyz(v);
     }
-    rooms.set(text(r, 'NAME'), refs);
+    rooms.set(key, refs);
   }
   return { rooms, recs };
 }
