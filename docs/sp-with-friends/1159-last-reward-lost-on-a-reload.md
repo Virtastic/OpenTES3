@@ -18,4 +18,11 @@
 - **Not stored, on purpose:** what came out of a chest, off the ground or from a merchant. The source never heard of the take
   and still has the item, so storing it would make two.
 - **Left:** a page closed within a quarter of a second of the line, before the pack was looked at, still loses the item.
-- **Proof:** Lua runner: 9 checks failed before, 5559 pass after. Engine rebake. No run in a browser. OT3-2292.
+- **Left, second:** the reloaded page is right, but does not declare its pack: the restore marks it as declared with the line's
+  gives and takes already in it (`identity.lua`, `last.inventory` in `applyPhase2`). Until the pack next changes, the reward is
+  in the server's list of reported gains (written with the character, finding 557, before the page's copy is let go) and what
+  the line took is still in the record. The reward is not lost by a second closed page; what was handed in comes back.
+  Seen in s2036 on 65b8c54f (24 December): 0 belts and 5 shirts in the record while the page stayed in the world, belt and 5 shirts
+  at the next join, right 11 s later when a robe left the pack. The mend is in the client's Lua, for January.
+- **Proof:** Lua runner: 9 checks failed before, 5559 pass after. Engine rebake. In a browser: s2036 on 65b8c54f, the page right after the
+  reload, the server's record not (above), so its check 1159 is red. OT3-2292.
