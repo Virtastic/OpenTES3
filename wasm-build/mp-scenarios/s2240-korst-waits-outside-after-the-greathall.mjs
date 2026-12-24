@@ -7,12 +7,15 @@
 // so the server refuses the clients' own move ("position claim from afar") and only the script's effect can carry it.
 // s2062 on e3469d9b (24 December, 14:08) set BM_Draugr 100 by hook: he was still in his hut, and Position takes nobody out of
 // a house. This plays the way in its order, short: the line, the lake, the fight, his words outside, one login in between.
-// READ: "VERDICT Korst".
-// SEAMS: BM_Draugr 10 and 85, BM_SkaalAttack 25 (the siege is s2062) by quest:, the trips by PositionCell, the blows by hitn:.
-import { mirror, relogFresh } from './_journey.mjs';
+// On e3469d9b (24 December, 14:26) he stood there for both, and after B's login for A only: B's page had the village without him.
+// The seven werewolves of the siege, set to 25 by hook, were alive then and killed B again and again; now the siege is fought.
+// READ: "VERDICT Korst". "outside after the login" is the control, red on e3469d9b. Is it red, three more say what brings him back
+// for B: out of the cell and back, a second login beside him, a login in the Greathall and out into the village.
+// SEAMS: BM_Draugr 10 and 85, BM_SkaalAttack 10 and 25 by quest:, the trips by PositionCell, the blows by hitn:.
+import { mirror, relogFresh, toughen } from './_journey.mjs';
 import { BOOT } from './_phase.mjs';
 import { solSkip, tablesEnv } from './_solsplay.mjs';
-import { STORY_RULES, playStory } from './_story.mjs';
+import { STORY_RULES, engineHas, playStory, spot } from './_story.mjs';
 import { ANCHORS as BM1, STEPS as BM1_STEPS } from './s2062-story-bloodmoon-one-two-friends.mjs';
 
 export const managedPeer = true;
@@ -21,40 +24,60 @@ export const serverEnv = tablesEnv;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 
-const TAG = 'kw', KORST = 'korst wind-eye', HALL = 'Skaal Village, The Greathall', HUT = "Skaal Village, Shaman's Hut", LAKE = '-20,23', VILLAGE = '-20,25';
-const LAKE_AT = [-158513, 195175, 90], OUTSIDE_AT = [-159017, 212262, 2949];
-export const ANCHORS = Object.fromEntries([HALL.toLowerCase(), LAKE, VILLAGE].map((k) => [k, BM1[k]]));
+const TAG = 'kw', KORST = 'korst wind-eye', HALL = 'Skaal Village, The Greathall', HUT = "Skaal Village, Shaman's Hut", LAKE = '-20,23', VILLAGE = '-20,25', FAR = '-22,17';
+const LAKE_AT = [-158513, 195175, 90], FAR_AT = [-174937, 144676, 1050], HALL_AT = [0, 150, -240], OUTSIDE_AT = [-159017, 212262, 2949];
+export const ANCHORS = Object.fromEntries([HALL.toLowerCase(), LAKE, VILLAGE, FAR].map((k) => [k, BM1[k]]));
 const beat = (q, stage) => BM1_STEPS.find((s) => s.q === q && s.stage === stage);
 
-/** Each of `cs` sees Korst at `at` (300 units); the verdict says where each engine has him. */
-async function stands(S, cs, at, where) {
+/** Each of `cs` sees Korst at `at` (300 units); the verdict says where each engine has him. True when all do. */
+async function stands(S, cs, at, where, ms = 60_000) {
   const said = [];
   let good = true;
   for (const c of cs) {
-    const p = await S.sees(c, KORST).then(async () => (await mirror(c, 'actorProbe'))[KORST], () => null);
+    const t0 = Date.now(), p = await S.sees(c, KORST, ms).then(async () => (await mirror(c, 'actorProbe'))[KORST], () => null);
     const off = p ? Math.round(Math.hypot(p.x - at[0], p.y - at[1])) : null;
     if (off === null || off > 300) good = false;
-    said.push(`${c.name} ${p ? `has him at ${[p.x, p.y, p.z].map(Math.round).join(', ')}, ${off} units from it` : 'does not see him'}`);
+    const has = p ? null : await engineHas(c, KORST).then((h) => (h ? `its engine has him at ${[h.x, h.y, h.z].map(Math.round).join(', ')}` : 'its engine has nobody of that name switched on in its nine cells'), () => 'its engine gave no answer');
+    said.push(`${c.name} ${p ? `has him at ${[p.x, p.y, p.z].map(Math.round).join(', ')}, ${off} units from it, after ${((Date.now() - t0) / 1000).toFixed(1)} s` : `does not see him in ${ms / 1000} s: ${has}`}`);
   }
   S.log(`VERDICT Korst ${where} ${good ? 'PASS' : 'FAIL'}: ${said.join('; ')}`);
-  if (!good) throw new Error(`Korst does not stand ${where} for both: ${said.join('; ')}`);
+  return good ? null : `Korst does not stand ${where}: ${said.join('; ')}`;
+}
+const must = async (S, cs, at, where) => { const bad = await stands(S, cs, at, where); if (bad) throw new Error(bad); };
+
+/** B logs out and in where they stand. The record puts the health back to a newcomer's, so it is raised again, in the background. */
+async function login(S) {
+  S.b = await relogFresh(S.ctx, S.b, `${TAG}-b`, { ...BOOT, startCell: HALL });
+  toughen(S.ctx, S.b, 4).catch(() => {}); // a later login ends it
+}
+/** The control, and what brings him back when it is red. Each way is judged, whatever the one before it said. */
+async function afterLogin(S) {
+  await login(S);
+  await S.bothTo(VILLAGE, OUTSIDE_AT, S.b, 'beside Korst again');
+  const bad = await stands(S, S.both, OUTSIDE_AT, 'outside after the login');
+  if (!bad) { S.log('   he stands there after the login: no way out is needed'); return; }
+  S.find(bad);
+  const back = () => S.move(S.b, VILLAGE, spot(OUTSIDE_AT, 0), 'back into the village');
+  for (const [where, way] of [
+    ['for B who left the cell and came back', async () => { await S.move(S.b, FAR, spot(FAR_AT, 0), 'eight cells away'); await S.ctx.sleep(8_000); await back(); }],
+    ['for B after a second login beside him', () => login(S)],
+    ['for B after a login in the Greathall and the way out', async () => { await S.move(S.b, HALL, spot(HALL_AT, 0), 'into the Greathall'); await login(S); await back(); }],
+  ]) await way().then(() => stands(S, [S.b], OUTSIDE_AT, where, 30_000), (e) => S.find(`${where}: not judged: ${String(e?.message ?? e).split('\n')[0]}`));
 }
 
 export const STEPS = [
   { set: [['bm_draugr', 10]], why: 'the Test of Wisdom (s722) and what Tharsten says first' },
   beat('bm_draugr', 20),
-  { by: 'b', friend: 'free', name: 'Korst at the lake', cell: LAKE, at: LAKE_AT, run: (S) => stands(S, S.both, LAKE_AT, 'at the lake') },
+  { by: 'b', friend: 'free', name: 'Korst at the lake', cell: LAKE, at: LAKE_AT, run: (S) => must(S, S.both, LAKE_AT, 'at the lake') },
   { set: [['bm_draugr', 85]], why: 'Aesliip under Lake Fjalding' },
   beat('bm_draugr', 100),
-  { set: [['bm_skaalattack', 25]], why: 'the alarm, the siege and Engar (s2062)' },
-  { ...beat('bm_skaalattack', 30), preBoth: [{ gvar: ['SkaalAttack', 3], why: "the siege's own count" }] },
-  { by: 'b', friend: 'free', name: 'Korst outside', cell: VILLAGE, at: OUTSIDE_AT, run: (S) => stands(S, S.both, OUTSIDE_AT, 'outside in the village') },
+  { set: [['bm_skaalattack', 10]], why: 'the alarm (s2062)' },
+  beat('bm_skaalattack', 20),
+  { set: [['bm_skaalattack', 25]], why: 'Engar (s2062)' },
+  beat('bm_skaalattack', 30),
+  { by: 'b', friend: 'free', name: 'Korst outside', cell: VILLAGE, at: OUTSIDE_AT, run: (S) => must(S, S.both, OUTSIDE_AT, 'outside in the village') },
   beat('bm_skaalattack', 50),
-  { by: 'b', friend: 'free', name: 'b logs out and in', run: async (S) => {
-    S.b = await relogFresh(S.ctx, S.b, `${TAG}-b`, { ...BOOT, startCell: HALL });
-    await S.bothTo(VILLAGE, OUTSIDE_AT, S.b, 'beside Korst again');
-    await stands(S, S.both, OUTSIDE_AT, 'outside after the login');
-  } },
+  { by: 'b', friend: 'free', name: 'B logs out and in', run: afterLogin },
   BM1_STEPS.find((s) => s.name === 'the cure'),
   beat('bm_skaalattack', 100),
   beat('bm_ceremony1', 10),
