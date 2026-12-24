@@ -9,7 +9,7 @@
 //   4. The cure (what Divayth Fyr's potion ends with): +3 and nothing taken.
 //   5. The page is loaded anew: still +3. Before the fix 0: the gain was in no record.
 // NOT JUDGED: the disease never took hold, or three days did not make three worsenings.
-// SEAMS (logged): learnspell: for catching it, rest:24 for a day, Player->RemoveSpell for the potion.
+// SEAMS (logged): learnspell: for catching it, rest:24 for a day (after 31 days, OT3-3462), Player->RemoveSpell for the potion.
 // RETAIL DATA + managed peer + TEST_HOOKS. Engine and server with "CL (OT3-2955)", both steps. About 4 minutes after the boot, three boots.
 // Unrun at commit. The disease is pinned to the retail record by server/test/s2213plan.test.ts.
 import assert from 'node:assert/strict';
@@ -62,6 +62,10 @@ export default async function run(ctx) {
       c = await ctx.launchClient('corprus', '', BOOT);
       await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, 'the simulator holds Seyda Neen');
       await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, 'the character has settled');
+      // A new test world begins 31 days before the day DaysPassed counts from; until then it stays 1 and nothing worsens (OT3-3462, seen in s2061).
+      seam(ctx, c, "a rest of 31 days: the new test world begins a month before the game's first day");
+      await c.cmd('rest:744');
+      await ctx.sleep(6_000);
       before = await read();
       ctx.log(`before: ${JSON.stringify(before)}`);
       assert.ok(Object.values(before).every((n) => n > DAYS + 1), 'an attribute is too low to lose four');
