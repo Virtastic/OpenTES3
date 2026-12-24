@@ -34,7 +34,7 @@
 | Release commit | `109ab2100` |
 | Test images, engine hash (`TEST_HOOKS=1`; A to E run on these) | `morrowind:h109ab210`, `openmw-mp:h109ab210`, engine `25e4da2b500a`, ready 12-24 12:29 UTC (`final-build-109ab210.out`) |
 | Settings in force in every run that counts (read them in its log) | WebGPU, script classes ON, asset pack ON; message compression off (`[limits] compressMessages = false`), 30 people shown (`maxVisiblePlayers = 30`), contact shadows and ambient occlusion off (`[fx] off = ["contact", "ssao"]`). A run without them is "not as shipped" and says so: `____` |
-| Build tree and inputs read before the bake (the laptop has bad memory): every tracked file against git (`treecheck.sh`), the inputs git does not hold (`inputcheck.sh`) | tree `____`; inputs `____` |
+| Build tree and inputs read before the bake (the laptop has bad memory): every tracked file against git (`treecheck.sh`), the inputs git does not hold (`inputcheck.sh`) | tree, 12-24 12:16 UTC, right before the bake: 9916 files read against `109ab2100`, 0 not right. Inputs, 12:06 UTC, same folder, untouched since: 25030 files read through the cache and past it, no difference; 4 differ from the morning's list, all four changed by commits (`cbf15647a`: three shaders, `d41c7b6e5`: `local.lua`). Memory scan 11:54 to 12:05 UTC: 40 GB, 100 passes, 0 wrong words. Figures as the coordinator reported them |
 | Production images, engine hash (`TEST_HOOKS=0`; F, and what goes live) | `____`: another build of the same commit, so another hash |
 | Server suite and Lua runner on the commit | `____` pass, `____` fail; Lua `____` passed, `____` failed |
 
