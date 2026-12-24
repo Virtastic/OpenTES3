@@ -38,10 +38,25 @@
 | Production images, engine hash (`TEST_HOOKS=0`; F, and what goes live) | `____`: another build of the same commit, so another hash |
 | Server suite and Lua runner on the commit | **on the production commit, 12-25; this one counts for the go/no-go: `____`.** On `cafd3f71b`, 12-24 15:12 to 16:19 UTC: 10,936 tests, 10,685 pass, **1 fail**, 248 skipped (205 of them printouts on request), 2 marked `todo` (`suite-cafd3f71b.run`). The one is `questevening1849.test.ts`, twenty strangers one after another: the sixteenth reached for the body of Brerama Selas just as he was put back on his feet for that player's quest, and the take was refused (`suite-cafd3f71b-1849.out` 23888; he rises at 15:36:01.245 and stands at 15:36:06.304). By the log a matter of the moment: he stands there alive instead. Alone on `36aaf16f6` the same test passed (15:47 UTC, `again-questevening1849.out`). The head differs from it by the three names of 2467, and for those a second reader's run on f27b6cef2 gave 41 passed, 0 failed, `movedpeople2467.test.ts` 6 of 6 with the retail tables, `tsc` clean (as the coordinator reported it). On `36aaf16f6` itself, 16:07 to 16:11 UTC: upgrade rehearsal, old tabs and the tests of the mends, 88 pass, 0 fail, 0 skipped (`rehearsal-36aaf16f6.out`). On `e3469d9bd`, 12-24 13:14 to 14:23 UTC: 10,914 tests, 10,664 pass, 0 fail, 248 skipped (205 of them printouts on request), 2 marked `todo`. One of the two is red and stays red: `refuseddrop2168.test.ts`, the known fault 2168, which waits for January (OT3-3293). Upgrade rehearsal and old tabs 23 pass, 0 fail. Lua runner 7,171 passed, 0 failed; `tsc` clean. All in `suite-e3469d9bd.run` |
 
+**The nine lines for the deploy.** The coordinator deploys only if every line is green; the conditions are the coordinator's, 12-24, 18:42 UTC. A line is filled only from a log that the writer of this page has opened, never
+from a message. **Not judged, skipped, dropped from the list and passed on the retry are not green. A line that is unclear is not green.** One line not green: no deploy.
+
+| | Line | What must stand in the log | Log, line | Green? |
+|---|---|---|---|---|
+| 1 | Gate pair on `36aaf16f6` | twice in a row `==> 40 passed, 0 failed over 1 lane(s)` and `journey=0 s170=0 s241=0`, WebGPU, script classes 1, no retry | round 1 `____`; round 2 `____` | `____` |
+| 2 | s128 and o128 | mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash, 0 crossovers and nothing lost after the new login | s128 `____`; o128 `____` | `____` |
+| 3 | Every run placed before the production build | a whole PASS for each run of "The order of the night" below, as it stood in 592f61a7e at 12-24 18:35, when the conditions were written; each red row of the quest matrix looked at. A red by the scenario counts only after its mend has played green | the table below | `____` |
+| 4 | Rehearsal on a copy of the real data | the data opens in the release, nobody ends up worse off | `____` | `____` |
+| 5 | Script classes on | s1749, s1726, s723 and s2196 PASS, `scriptClasses = true` in each log | s1749 `____`; s1726 `____`; s723 `____`; s2196 `____` | `____` |
+| 6 | Production images | `build-prod: done`, no test hooks, phase tables with a stamp without `-dirty`; engine hash `____` known for the pin; **the game code of that commit is that of `36aaf16f6`**, or lines 1 to 5 do not speak for it | `____` | `____` |
+| 7 | Server suite on that commit | 0 failures in the first run, `tsc` 0, Lua runner 0 failures | `____` | `____` |
+| 8 | Dry run | host pre-flight ok, 0 errors in the config check, the pin is the hash of line 6, disk and memory enough | `____` | `____` |
+| 9 | The live server | healthy, backup possible, nothing changed since the dry run; a log with its hour | `____` | `____` |
+
+**Verdict of the second reader at 07:00 UTC, or when the last line is there: `____`.** It says what the logs show; the word to deploy is not given here.
+
 **The go/no-go table.** New aim (the maintainer, passed on by the coordinator on 12-24, 18:31 UTC): ready for the deploy on Christmas morning, go/no-go about 08:00 UTC on 12-25, announced at night.
 So this table and the last count are made at **07:00 UTC on 12-25**, from what has played on `36aaf16f6` by then.
-**The deploy waits for three things** (decided by the coordinator, 12-24): the server suite on the production commit, the production images with their check, and the dry run. None may be left for later:
-if one is not done by 07:00, the go/no-go moves, not the rule. Suite: `____`; images and check: `____`; dry run: `____`.
 **The last column is no evidence for the deploy.** What stands there is played only after it; a PASS that comes later is entered there with its hour and never moved to the left.
 
 | Point | Played by 07:00 UTC on 12-25: result | Not shown by then | Verdict at 07:00 | Played only AFTER the deploy (no evidence for it) |
