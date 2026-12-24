@@ -29,7 +29,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { adminApi } from './_gateway.mjs';
+import { adminApi, withRunConfig } from './_gateway.mjs';
 import { GW_PORT, OWNER, PLAY, bootGateway, onGamePage, shown, signUp, startIdp, waitHttp } from './s241-new-player-to-friend.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -70,12 +70,12 @@ export default async function run(ctx) {
     // --- the server: the operator's game files in place, the stub Discord, open sign-up with
     // the grant. No esmHashes (see the header).
     symlinkSync(mwdata, join(dataDir, 'gamedata'));
-    writeFileSync(join(dataDir, 'config.toml'), [
+    writeFileSync(join(dataDir, 'config.toml'), withRunConfig([
       '[auth.discord]', 'enabled = true', 'clientId = "s241-client"', 'clientSecret = "s241-secret"',
       `redirectUri = "${PLAY}/auth/discord/callback"`, `issuer = "http://127.0.0.1:${IDP_PORT}"`, '',
       '[locker]', `publicBase = "${PLAY}"`, '',
       '[content]', 'serveToAll = true', '',
-    ].join('\n'));
+    ].join('\n')));
     let gw = bootGateway(ctx, dataDir);
     assert.ok(await waitHttp(`${gwBase}/healthz`, 60_000), 'the gateway must come up');
     const api = adminApi(GW_PORT);

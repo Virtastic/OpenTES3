@@ -42,7 +42,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { adminApi } from './_gateway.mjs';
+import { adminApi, withRunConfig } from './_gateway.mjs';
 import { cellOf, leaveShip } from './_dayone.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -278,7 +278,7 @@ export default async function run(ctx) {
     // --- the server: the operator's game files in place (s170 proves the upload), the stub
     // Discord, the test-sized ESM hashes; then the wizard and its restart, as s170 runs them.
     symlinkSync(mwdata, join(dataDir, 'gamedata'));
-    writeFileSync(join(dataDir, 'config.toml'), [
+    writeFileSync(join(dataDir, 'config.toml'), withRunConfig([
       // No [auth] returnUrl: config refuses a loopback pin with SSO on (ac3ba2d4, it once sent
       // every public sign-in to 127.0.0.1) and the gateway never booted. The round trip names its
       // return per request instead (signUp's ?return=, same-origin, allowed by resolveReturn).
@@ -288,7 +288,7 @@ export default async function run(ctx) {
       // Finding 061: the scriptClasses proof run (HARNESS_SCRIPT_CLASSES=1) reaches this hand-written
       // config too, as production's would carry it (the wizard writes config.dashboard.toml only).
       ...(/^(1|true|on|yes)$/i.test(process.env.HARNESS_SCRIPT_CLASSES ?? '') ? ['[sharing]', 'scriptClasses = true', ''] : []),
-    ].join('\n'));
+    ].join('\n')));
     let gw = bootGateway(ctx, dataDir);
     assert.ok(await waitHttp(`${gwBase}/healthz`, 60_000), 'the gateway must come up');
     const api = adminApi(GW_PORT);

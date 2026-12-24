@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { adminApi, withScriptClasses } from './_gateway.mjs';
+import { adminApi, withRunConfig, withScriptClasses } from './_gateway.mjs';
 import { drown } from './_death.mjs';
 import { focus, swingUntil } from './_realfight.mjs';
 import { avatarRules } from './_probe.mjs';
@@ -414,10 +414,10 @@ export default async function run(ctx) {
   const code = await Promise.race([exited, new Promise((r) => setTimeout(() => r('hung'), 60_000))]);
   assert.equal(code, 0, `the gateway drains and exits cleanly on the restart request (exit ${code})`);
   assert.match(gwLog(), /gateway\.restart_requested/, 'the restart is in the log');
-  // What the release night does: one line in config.toml while the server is stopped.
-  if (CLASSES) {
-    const file = join(dataDir, 'config.toml');
-    writeFileSync(file, withScriptClasses(existsSync(file) ? readFileSync(file, 'utf8') : ''));
+  // What the release night does: a line or two in config.toml while the server is stopped.
+  if (CLASSES || process.env.HARNESS_EXTRA_CONFIG) {
+    const file = join(dataDir, 'config.toml'), before = withRunConfig(existsSync(file) ? readFileSync(file, 'utf8') : '');
+    writeFileSync(file, CLASSES ? withScriptClasses(before) : before);
   }
   gw = bootGateway(ctx, dataDir);
   assert.ok(await waitHttp(`${gwBase}/healthz`, 60_000), 'the gateway comes back');

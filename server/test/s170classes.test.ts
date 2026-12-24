@@ -31,7 +31,25 @@ test('withScriptClasses: on after it, whatever the file said before, and the res
 
 test('s170 sets the switch while the server is stopped and asks each client for the table it applied', { skip: gone }, () => {
   const s = readFileSync(join(DIR, 's170-fresh-install.mjs'), 'utf8');
-  const stopped = s.indexOf("'the restart is in the log');\n"), set = s.indexOf('withScriptClasses(existsSync'), up = s.indexOf('gw = bootGateway(ctx, dataDir);', stopped);
+  const stopped = s.indexOf("'the restart is in the log');\n"), set = s.indexOf('withScriptClasses(before)'), up = s.indexOf('gw = bootGateway(ctx, dataDir);', stopped);
   assert.ok(stopped > 0 && set > stopped && up > set, 'between the exit and the second start');
   assert.ok(s.indexOf('await waitClasses(client)') > 0, 'the client says it');
+});
+
+test('withRunConfig: the run\'s own settings reach the configs that s170, s241 and s243 write themselves (finding 1950)', { skip: gone }, async () => {
+  const { withRunConfig } = await import(join(DIR, '_gateway.mjs')) as { withRunConfig: (toml: string, extra?: string) => string };
+  const own = '[locker]\npublicBase = "http://127.0.0.1:8910"\n\n[limits]\nmaxConnsPerIp = 9\n';
+  assert.equal(withRunConfig(own, ''), own, 'nothing set: nothing changes');
+  const extra = '[limits]\\ncompressMessages = false\\nmaxConnsPerIp = 12\\n[sharing]\\nscriptClasses = true';
+  for (const before of ['', own]) {
+    const dir = mkdtempSync(join(tmpdir(), 'runconfig-'));
+    try {
+      writeFileSync(join(dir, 'config.toml'), withRunConfig(before, extra));
+      const c = loadConfig(dir);
+      assert.deepEqual([c.limits.compressMessages, c.limits.maxConnsPerIp, c.sharing.scriptClasses], [false, 12, true]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+  for (const n of ['s170-fresh-install', 's241-new-player-to-friend', 's243-open-beta-hosted-files']) {
+    assert.match(readFileSync(join(DIR, `${n}.mjs`), 'utf8'), /withRunConfig\((existsSync|\[)/, n);
+  }
 });
