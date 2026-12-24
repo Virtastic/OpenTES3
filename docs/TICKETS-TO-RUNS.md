@@ -50,7 +50,7 @@ one who writes it may choose a closer one.
 | OT3-2864 1534: a fine paid after more than two minutes in the arrest window was refused: gold and stolen goods gone, still ... | s1811: written, 67bffb791, unrun | a1d0646c2371c4d4e |
 | OT3-2649 1440: a fine paid on a line that died: gold and stolen goods gone, and still wanted | s1811: written, 67bffb791, unrun | a1d0646c2371c4d4e |
 | OT3-2882 1536: a thief arrested with more than 64 different stolen things found 64 of them in the evidence chest, the ... | s654: written, b9ad44e96, unrun | a1d0646c2371c4d4e |
-| OT3-2825 1505: a quest stage written after the line had dropped was forgotten while the page redialled, and the engine ... | s2175: written, af097ff0f, unrun | a547c3fed60da5031 |
+| OT3-2825 1505: a quest stage written after the line had dropped was forgotten while the page redialled, and the engine ... | s2175: 1505 passed on 65b8c54f, 12-24 10:44 UTC (`gap2175-on.out` 108) | a547c3fed60da5031 |
 | OT3-2818 1691: the second player to make the same spell under the same name lost it at the next login | s1335: written, 3b93f4ea5, unrun; needs a test engine with that commit | ae660afb79c994de7 |
 | OT3-2817 1690: a made Light or Night Eye spell with a range was refused and lost, its gold paid | s1335: written, 3b93f4ea5, unrun; needs a test engine with that commit | ae660afb79c994de7 |
 | OT3-2158 1120: a strong brewed potion (Night Eye, Light or Fortify Fatigue from Alchemy 21 up, any potion of an alchemy ... | s2022: written, unrun | ad0558f420e3eebcf |
@@ -134,7 +134,7 @@ The goal list is cut from its end, and `b3quests` (s1708 s1748 s1761 s1762 s1764
 | s2168 | never run | night of 12-23 | **OT3-2648** (urgent) 1431: somebody given to you by another speaker never follows (Rabinna, Corky the guar, Sosia Caristiana, Baladas' ... |
 | s2169 | PASS `60271e3a` | night of 12-23 | **OT3-2661** (urgent) 1460: a quest companion vanishes when his player comes back to where he was hired before he does |
 | s2171 s2176 | never run; never run | night of 12-23 | OT3-2676 1433: somebody who stands calm answers "in combat" for good: the page's copy holds a fight nobody ends |
-| s2175 | never run | night of 12-23 | OT3-2671 1443: what was done behind a door on a dead line was judged by the old cell: a thing put into a chest was in no ...<br>OT3-2662 1442: an NPC who agreed to come along as the connection stalled stood there for good, while the journal said they ... |
+| s2175 | FAIL on 65b8c54f, 12-24 10:44 UTC: 1441 1443 1505 pass, 1442 red (`gap2175-on.out` 105 to 108) | final build: ____ | OT3-2671 1443: what was done behind a door on a dead line was judged by the old cell: a thing put into a chest was in no ...<br>OT3-2662 1442: an NPC who agreed to come along as the connection stalled stood there for good, while the journal said they ... |
 | s2177 | never run | night of 12-23 | OT3-2693 1482: alone, an actor your quest had brought in (Feruren Oran, Almalexia) was told to stand up again on your ... |
 | s2178 | never run | night of 12-23 | OT3-2703 1450: after a new login the oil bridge of the Dome of Udok and the cave-ins of Bamz-Amschend block the way again, ... |
 | s2185 | never run | night of 12-23 | OT3-2707 1465: one death counted twice for a moment: the Skaal village was saved after one of its two werewolves |

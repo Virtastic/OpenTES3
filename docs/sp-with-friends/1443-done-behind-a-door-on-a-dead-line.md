@@ -17,7 +17,7 @@
   loading), so the server waits up to two minutes. If the line dies again meanwhile nothing was taken as said, and the page says it
   once more. (The first version, cb8666d7f, held everything, for 8 s: too short for a slow start, and a chat line waited too.)
 - **Proof:** `deadcell1443.test.ts` on the wire: a thing put into a chest where the line died and behind a door, on the old session and on a new login;
-  the line dying again; a page that needs nine seconds to its place, whose chat line is heard meanwhile; a death after the chest, repeated before the cell is known. Three of the first four fail on the old server. The page's order (cell after Ready) was read. Not played;
-  s2175 (unrun) goes there.
+  the line dying again; a page that needs nine seconds to its place, whose chat line is heard meanwhile; a death after the chest, repeated before the cell is known. Three of the first four fail on the old server. The page's order (cell after Ready) was read.
+  s2175 played it: passed on `65b8c54f`, 24 December, 10:44 UTC.
 - **Left:** after a new login, something done in the room before the last door is still judged by the room they stand in now.
 - **Needs:** a server rebuild.

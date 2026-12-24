@@ -20,7 +20,12 @@
   here", and that nobody is recruited without a talk or under another's id. The first two fail on the old server; "wait here" was lost by
   the page only. Lua runner, "finding 1442": both claims wait on the dead line and go out after it; fails on the old script. Second half: the same two
   wire tests ask for the mark (they failed before it) and a third that an ordinary yes has none; Lua runner: who starts at once and who does not. The C++ is
-  syntax-checked only. s2175 plays it; not run yet.
+  syntax-checked only. s2175 plays it.
+- **Played, red (s2175 on `65b8c54f`, 24 December, 10:44 UTC, WebGPU, script classes on):** Botrir was asked along on the dead line in 13,9 and the
+  player ran on into 13,8. The stage and the claim arrived: the server made him their follower at 10:41:28.662. He never moved and never came to 13,8.
+  The simulator had lost cell 13,9 at 10:41:28.585 and got it back at 10:41:30.495; at 10:41:30.919 it had the order with the player 2812 u away.
+  So the second half did not work here. **Cause (read, not proven):** the server's word `late` went out in the two seconds in which nobody
+  held the cell, and is not said again. He should start once the player comes back near him (read, not played).
 - **Left:** a player who went through a door in those seconds: the NPC is told to come, but does not follow through the door (read).
   A page reloaded or closed in those seconds (now 1446), a way back of more than two minutes (now 1445). An NPC told to attack the player on a dead line does not attack; left so on purpose.
 - **Needs:** an engine rebake, a server rebuild and the peer's C++ (second half).
