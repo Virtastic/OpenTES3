@@ -19,6 +19,14 @@ test('s2201: the judge', opts, async () => {
   assert.equal(p.stepOf(1, [1, 1, 3, 3]), 'one');
   assert.equal(p.stepOf(1, [1, 2, 3]), 'two');
   assert.equal(p.stepOf(1, [1, 2]), '1 -> 2');
+  for (const now of [0, 469, 470, 500, 501, 999, 1_766_600_000_123.4]) {
+    const at = (now + p.msToBlow(now)) % 1000;
+    assert.ok(p.msToBlow(now) >= 0 && p.msToBlow(now) < 1000 && Math.abs(at - 500) < 0.01, `${now}: the blow falls at ${at}`);
+  }
+  const shared = join(SCEN_DIR, '../../openmw/files/data/scripts/mp/shared.lua');
+  if (existsSync(shared)) assert.match(readFileSync(shared, 'utf8'), new RegExp(`diffs = \\{ 1, ${p.LOOK_AT} \\}`), 'the page looks once a second, then');
+  const log = '[mp] mpTestHit: BM_icetroll_fg_uni id=0x1 content=x\n[mp] mpTestHit: bm_icetroll_fg_uni id=0x1 c\n[mp] mpTestHit: rat id=0x3 c\n[mp] mpTestHit: bm_icetroll_fg_uni id=0x2 c';
+  assert.deepEqual(p.struckIn(log, 'bm_icetroll_fg_uni'), ['0x1', '0x2']);
   const pairs = p.PAIRS.flat() as number[];
   assert.equal(new Set(pairs).size, pairs.length, 'no troll twice');
   assert.equal(new Set(p.ALONE).size, 4, 'four tries, each with its own troll');

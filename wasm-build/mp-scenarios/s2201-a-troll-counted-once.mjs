@@ -12,8 +12,8 @@
 // NOT JUDGED (red): in four tries the count had moved before the reload, or it came right without the death being played again: the page's own late report, and
 // nothing was tested (15541); three pairs of trolls and never one step of two (15542).
 // SEAMS (logged): the quests before, the trips (PositionCell), toughen, level 2, health kept up, hitn: blows of 900.
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: a blow of 900 fells a troll; two that fall within a quarter of a second are read within the same second
-// in one of three tries (a creature may fall in different ways). About 10 minutes, estimated.
+// SEEN on 36aaf16f6: a blow of 900 fells a troll, the page's script has read the death 0.2 to 0.3 s after the blow, and the count goes out with the
+// page's next look (once a second). So every blow is struck just after a look (afterLook). NOT YET SEEN: two trolls in one look. About 10 minutes.
 // RETAIL DATA (with Bloodmoon) + phase tables + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { keepFull, maxHp, noDeath } from './_bm2.mjs';
@@ -51,6 +51,18 @@ export function comesAndStays(readings, want) {
   const off = readings.slice(i).find((v) => v !== want);
   assert.equal(off, undefined, `${COUNT} came to ${want} and then read ${off}`);
 }
+
+/** The page looks for changed globals once a second, always at this part of the second of its own clock (shared.lua BEATS diffs; core.getRealTime in
+ *  the browser is performance.timeOrigin + performance.now()). A blow just after a look leaves the page almost a second: long enough for the reload
+ *  to come before the count is told (15541), and for two trolls to fall before the next look (15542). Only WHEN the blow is struck is chosen. */
+export const LOOK_AT = 0.47, AFTER_LOOK_MS = 30;
+export const msToBlow = (nowMs) => { const d = (LOOK_AT * 1000 + AFTER_LOOK_MS - nowMs % 1000) % 1000; return d < 0 ? d + 1000 : d; };
+/** The bodies the blows of hitn: were given to, in the page's log. */
+export const struckIn = (log, rec) => [...new Set([...log.matchAll(/\[mp\] mpTestHit: (\S+) id=(\S+)/g)].filter((m) => m[1].toLowerCase() === rec).map((m) => m[2]))];
+/** Sends `cmds` in one go, all in the same frame, just after the page's look. */
+const afterLook = (c, ...cmds) => c.evalAsync(`new Promise(function(done){
+  setTimeout(function(){ Promise.all(${JSON.stringify(cmds)}.map(function(t){ return window.omw.send(t, 20000); })).then(function(){ done(1); }); },
+    (${msToBlow.toString().replaceAll('LOOK_AT', String(LOOK_AT)).replaceAll('AFTER_LOOK_MS', String(AFTER_LOOK_MS))})(performance.timeOrigin + performance.now())); })`);
 
 const spot = ([x, y, z], dx = 100) => ({ x: x + dx, y, z: z + 20 });
 
@@ -104,7 +116,7 @@ export default async function run(ctx) {
         // the kill, when the count was already on its way; the one that left after 0.6 s was in time.
         await stop();
         for (const until = Date.now() + 60_000; kills() === dead && Date.now() < until;) {
-          await a.cmd(`hitn:${TROLL}:900`);
+          await afterLook(a, `hitn:${TROLL}:900`);
           for (const next = Date.now() + 1_500; kills() === dead && Date.now() < next;) await ctx.sleep(50);
         }
         const lost = kills() === dead ? 'no troll fell in 60 s' : await count() !== base ? 'the count had moved before the page was gone' : '';
@@ -130,9 +142,12 @@ export default async function run(ctx) {
         await a.eval(`(function(){ window.__s2201 = []; clearInterval(window.__s2201t); window.__s2201t = setInterval(function(){
           var g = JSON.parse(window.omw.state.globalVars || '{}'); for (var k in g) if (k.toLowerCase() === '${COUNT}') window.__s2201.push(Number(g[k])); }, 50); return 1; })()`);
         const [x, y, z] = TROLLS[j].map(Math.round);
-        await a.cmd(`hitn:${TROLL}:900`);
-        await a.cmd(`snapto:${x + 100},${y},${z + 20}`);
-        await a.cmd(`hitn:${TROLL}:900`);
+        // The blow goes to the nearest one that lives. If the second still finds the first, it is sent again until another one has it.
+        const old = struckIn(a.logTail(4_000), TROLL), fresh = () => struckIn(a.logTail(4_000), TROLL).filter((id) => !old.includes(id));
+        await afterLook(a, `hitn:${TROLL}:900`, `snapto:${x + 100},${y},${z + 20}`);
+        const t0 = Date.now();
+        while (fresh().length < 2 && Date.now() < t0 + 1_500) { await a.cmd(`hitn:${TROLL}:900`); await ctx.sleep(30); }
+        ctx.log(`  ${fresh().length} trolls struck within ${Date.now() - t0} ms`);
         for (const until = Date.now() + 15_000; Date.now() < until && await count() < from + 2;) await ctx.sleep(100);
         const seen = JSON.parse(await a.eval('(function(){ clearInterval(window.__s2201t); return JSON.stringify(window.__s2201); })()'));
         const how = stepOf(from, seen);
