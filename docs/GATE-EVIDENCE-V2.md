@@ -123,7 +123,9 @@ s2035 and s2036 had never run; s2132 passed on `60271e3a` without 2060. They pro
 (s2234, `n6lever-on.out` 114 and 115), 2281 (s2234, `n6lever2-on.out` 77; its first try passed because the fault needs a click on door 6 first), 2205 (s2235, `n6ends-on.out` 136),
 2320 (s2235, `n6hunt2-on.out` 87). 2211 was not judged, twice (`n6krish-on.out` 79; `n6krish2-on.out` 96, 10:31 UTC): the
 second time Krish, hostile at a first visit without the mend of 2463, had come 11 blows long after the player, and then stood 1,154 units from the place where the scenario puts A; his script opens the door
-within 512. So 2211 has its server test only until the final build. Their green runs belong to the release head: 2281 `____`, 2300 `____`, 2301 `____`, 2205 `____`, 2320 `____`, 2211 `____`.
+within 512. The third try (s2235, 10:49 UTC, `n6krish3-on.out` 70 to 73 and 103) judged it. Second half red, as it should be: the player who left the hall by the scroll came back to the caverns and waited 60 s without Krish, who stood in
+the hall (`n6krish3-on-server.log` 903 to 949). First half **not** red: the friend at the door was in the hall right behind the first, so a pass of that half on the final build says little; its proof stays `krishdoor2211.test.ts`. The final build needs both halves of
+VERDICT 2211 green, but only the second counts as seen in a game. Their green runs belong to the release head: 2281 `____`, 2300 `____`, 2301 `____`, 2205 `____`, 2320 `____`, 2211 `____`.
 
 The three decisions: OT3-2331 (urgent, 20 invite codes an hour for the whole server), OT3-2804 (sneaking forward is Ctrl+W),
 OT3-2032 (party members away from the leader do not share a world).

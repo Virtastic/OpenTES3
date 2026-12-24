@@ -11,7 +11,10 @@
 - **Fix:** whoever has the quest and still stands before the door gets Krish back beside them after three seconds and goes through with him. That goes for the whole cavern: a friend still fighting
   at its entrance has him back where they last stood beside him, and walks up with him. Whoever is out
   again finds him where he was at first, in the caverns, and walks up with him once more.
-- **Proof:** `server/test/krishdoor2211.test.ts` on the real server, both orders, with another escort as the control (red before). Not played in a browser.
+- **Proof:** `server/test/krishdoor2211.test.ts` on the real server, both orders, with another escort as the control (red before). The mend is not played in a browser yet.
+- **Seen without the mend (s2235 on `65b8c54f`, 24 December, 10:49 UTC, WebGPU, script classes on):** two friends walked up with Krish and went through. The first left the hall by the scroll and came back to the caverns: no Krish
+  for 60 s. He stood in the hall, still ordered to follow the one who had left, and after 11 s the server gave him to the friend up there. The slower friend was **not** shut out in this run: they were in the hall
+  right behind the first. So s2235 can prove the second half on the final build; for the first half the server test stays the proof.
 - **Together with [2450](2450-a-friend-killed-the-one-you-must-talk-to.md) and strangers:** two parties at the door in the same moment each keep their own; a friend who kills
   the one at the door takes nothing from whoever is upstairs; a stranger who kills the one everybody shares takes nothing from either.
 - **If Krish is killed:** [2212](2212-krish-is-killed-and-the-castle-stays-shut.md).
