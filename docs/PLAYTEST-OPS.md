@@ -309,7 +309,7 @@ Trades have no limit a crowd shares: 12 different things in one trade, three peo
 | `omwmp_backpressure_dropped_total`, `omwmp_lossy_coalesced_total`, `omwmp_outbound_buffered_bytes` | drops (really lost poses) or coalesced (superseded poses) growing: a client or the box cannot keep up |
 | `omwmp_persist_flush_failed_total` | anything > 0: characters are not being saved |
 | `omwmp_event_loop_delay_max_seconds` | > 0.1 s again and again |
-| Blows, talk and doors answered seconds late while the line above is small | messages wait to be (un)compressed, ten at a time for the whole server (finding 1950; bots, from about 200 players on, never seen live). `[limits] compressMessages = false` and a restart of the server: nothing is compressed any more, to or from players; each player gets 1 to 2 % more bytes. Off from the start is recommended and waits for the maintainer |
+| Blows, talk and doors answered seconds late while the line above is small | messages wait to be (un)compressed, ten at a time for the whole server (finding 1950; bots, from about 200 players on, never seen live). `[limits] compressMessages = false` and a restart of the server: nothing is compressed any more, to or from players; each player gets 1 to 2 % more bytes. The maintainer has decided on off for the Christmas release (docs/RELEASE-2026-12-25.md), so look first whether the line is in the live file |
 
 ## Did a start stand still? (finding 1393)
 

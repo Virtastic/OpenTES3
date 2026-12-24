@@ -4,7 +4,8 @@
 - **Who is affected:** everybody on a server with about 200 players or more. Not seen live: never more than two players at a time in nine days.
 - **Severity:** high from about 200 players, none at 100 and 150.
 - **Ticket:** OT3-3019.
-- **Status:** a switch is in, `[limits] compressMessages`, on as before. Turning it off is **recommended and waits for the maintainer.**
+- **Status:** a switch is in, `[limits] compressMessages`, on as before. The maintainer has decided (24 December) that the live server
+  gets it off with the Christmas release.
 
 ## What
 
