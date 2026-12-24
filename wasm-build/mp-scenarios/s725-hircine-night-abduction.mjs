@@ -18,7 +18,11 @@
 //   3. A arrives in "Solstheim, Mortrag Glacier: Entry" and reads BM_WildHunt 20; B is still in the
 //      hut with no journal entry; the server flags no teleport, spawn or rubber-band refusal.
 //   4. The stored records agree; A relogs and is still in the glacier at 20.
-//   5. B takes the same plan and sleeps alone: B is carried off the same way, A untouched.
+//   5. B takes the same plan and sleeps alone: B is carried off the same way. A reads 20, or 30 if A's own Hircine
+//      is done by then (6).
+//   6. Hircine's speech (hircine1Script: Say, SayDone, Say, SayDone, then BM_WildHunt 30 and the controls back,
+//      about 65 s). B hears it from start to end: the walking keys do nothing during it and move B after 30. A
+//      signed in again in the middle of it: it goes on by itself, 30 comes, and the keys move A.
 // THE HOOKS, plainly: quest: for BM_WildHunt 10 (SEAM: the three signs are not played), sleep: for the
 // rest (s458), sethpbase:/sethp: so the woken sleeper survives the four wolves until the move (toughen).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
@@ -29,8 +33,10 @@
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { BOOT } from './_phase.mjs';
-import { LONG, STEP, relogFresh, srvMatching, toughen } from './_journey.mjs';
+import { LONG, STEP, dist, poseOf, relogFresh, srvMatching, toughen } from './_journey.mjs';
 import { stageOf } from './_dialogue.mjs';
+import { closeWindows } from './_dayone.mjs';
+import { S, W } from './_realfight.mjs';
 import { converse } from './_contract.mjs';
 import {
   noLuaErrors, pairIn, seamStage, skipWithoutBloodmoon, stageIs, storedOf, storedStage, tablesEnv,
@@ -43,6 +49,8 @@ export const timeoutMs = 45 * 60_000;
 const HUT = "Skaal Village, Shaman's Hut", KORST = 'korst wind-eye', HUNT = 'bm_wildhunt';
 const GLACIER = /^solstheim, mortrag glacier: entry$/i, NIGHTS = 12;
 const MARKS = [730, 731];
+const SPEECH = 180_000; // two lines of 31.5 and 32.4 s and 1.2 s more
+const KEYS = [W, S, { key: 'a', code: 'KeyA', keyCode: 65 }, { key: 'd', code: 'KeyD', keyCode: 68 }];
 const isHunter = (r) => /^bm_werewolf_wildhunt/i.test(String(r));
 const hunters = async (c) => Object.values(JSON.parse(await c.eval('window.omw.state.netObjects||"{}"'))).filter(isHunter).length;
 const cellOf = async (c) => String(await c.eval('window.omw.state.cell||""'));
@@ -72,6 +80,30 @@ async function sleepUntilTaken(ctx, sleeper, beside) {
     if ((await hunters(sleeper)) > 0 || GLACIER.test(await cellOf(sleeper))) return n;
   }
   throw new Error(`${sleeper.name}: ${NIGHTS} real sleeps at BM_WildHunt 15 brought no werewolves and no move (wildhuntStartScript: is it running? GetPCSleep inside sleep:? console: ${sleeper.logMatches(/wildhunt|PlaceAtPC|scriptspawn/i).slice(-3).join(' | ')})`);
+}
+
+/** How far the real walking keys take `c`: the longest of four strides, ending at the first real one (as s2036). */
+async function stride(ctx, c) {
+  await closeWindows(ctx, c);
+  await c.eval(`document.getElementById('canvas').focus()`);
+  let best = 0;
+  for (const key of KEYS) {
+    const p = await poseOf(c);
+    await c.keyHold(key, 900);
+    await ctx.sleep(600);
+    best = Math.max(best, dist(await poseOf(c), p));
+    if (best > 40) break;
+  }
+  return Math.round(best);
+}
+/** Hircine has finished: 30 by his own script, and the keys move `c` again. */
+async function spokenTo(ctx, c, what) {
+  await stageIs(c, HUNT, 30, `${what}: Hircine's speech did not end (hircine1Script)`, SPEECH);
+  await ctx.sleep(1_000);
+  let far = 0;
+  for (let i = 0; i < 3 && far <= 40; i++) far = await stride(ctx, c);
+  assert.ok(far > 40, `${c.name}: ${what}: BM_WildHunt reads 30 and no key moves them (${far} u)`);
+  ctx.log(`ok: ${c.name}: ${what}: BM_WildHunt 30, and the keys take them ${far} u`);
 }
 
 export default async function run(ctx) {
@@ -113,7 +145,16 @@ export default async function run(ctx) {
   await sleepUntilTaken(ctx, b, null);
   await b.waitFor(`${GLACIER}.test(String(window.omw.state.cell||""))`, 90_000, `B was not carried into the glacier (cell "${await cellOf(b)}")`);
   await stageIs(b, HUNT, 20, 'B woken in the glacier', LONG);
-  assert.equal(await stageOf(a, HUNT), 20, "B's abduction moved A's journal");
+  const atA = await stageOf(a, HUNT);
+  assert.ok(atA === 20 || atA === 30, `B's abduction moved A's journal (${atA})`);
+
+  // --- 6. his speech: whole for B, cut by a login for A.
+  await ctx.sleep(3_000);
+  const bound = await stride(ctx, b);
+  assert.equal(await stageOf(b, HUNT), 20, 'Hircine was done with B before the keys were tried');
+  assert.ok(bound <= 15, `the keys took B ${bound} u while Hircine speaks: nothing holds them`);
+  await spokenTo(ctx, a, 'a login in the middle of the speech');
+  await spokenTo(ctx, b, 'the whole speech');
   noLuaErrors(a, b);
-  ctx.log('PASS: the Bloodmoon sleep attack took only the sleeper on the hunt, into the glacier, each in turn');
+  ctx.log('PASS: the Bloodmoon sleep attack took only the sleeper on the hunt, into the glacier, each in turn; Hircine spoke to both and let them go');
 }
