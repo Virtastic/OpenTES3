@@ -152,3 +152,28 @@ int main() {
     assert.deepEqual([...lua.matchAll(/lap\.ended\(OMW::PhaseSplit::(\w+)\)/g)].map((m) => m[1]),
       ['LuaGc', 'LuaLists', 'LuaInbound', 'LuaTimers', 'LuaEvents', 'LuaEngine', 'LuaLocal', 'LuaGlobal', 'LuaSend']);
   });
+
+// Finding 2213: the simulator stood still for 67 s in one frame, and its log said only the worst time in 600 frames.
+test('engine (finding 2213): a frame of 2 s or more is said at once, with what held it',
+  existsSync(app) && cxx ? {} : { skip: 'needs openmw/ and g++' }, () => {
+    const dir = tmpDir('stoodstill-');
+    writeFileSync(join(dir, 't.cpp'), `
+#include "phasesplit.hpp"
+using namespace OMW::PhaseSplit;
+int main() {
+  SimFrame f;
+  for (int i = 0; i < 1300; ++i) {
+    add(Mechanics, 3); add(Lua, 4); add(Gc, 2); add(Physics, 0.5);
+    add(World, i == 40 ? 1990 : i == 700 ? 33570 : i == 1199 ? 2100 : 1);
+    const std::string line = f.end();
+    if (!f.stoodStill().empty()) std::printf("%d %s%s\\n", i, f.stoodStill().c_str(), line.empty() ? "" : " +line");
+  }
+}`);
+    execFileSync('g++', ['-std=c++20', '-Wall', '-Werror', '-I', app, join(dir, 't.cpp'), '-o', join(dir, 't')]);
+    assert.deepEqual(execFileSync(join(dir, 't')).toString().trim().split('\n'), [
+      '700 all=33577.50 lua=4.00 mech=3.00 world=33570.00 gc=2.00',
+      '1199 all=2107.50 lua=4.00 mech=3.00 world=2100.00 gc=2.00 +line',
+    ], 'not at 1997.5 ms, once each, also in the frame of the usual line');
+    srcMatch(readFileSync(join(app, 'engine.cpp'), 'utf8'),
+      /simFrame\.end\(\);[\s\S]{0,200}?if \(!simFrame\.stoodStill\(\)\.empty\(\)\)[^\n]*\s*Log\(Debug::Info\) << "\[mp\] sim stood still in one frame: "/);
+  });

@@ -679,6 +679,8 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         static PhaseSplit::SimFrame simFrame;
         if (const std::string line = simFrame.end(); !line.empty())
             Log(Debug::Info) << "[mp] sim frame: " << line;
+        if (!simFrame.stoodStill().empty()) // finding 2213
+            Log(Debug::Info) << "[mp] sim stood still in one frame: " << simFrame.stoodStill();
     }
 #endif
 

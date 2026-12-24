@@ -175,6 +175,8 @@ namespace OMW::PhaseSplit
     {
     public:
         static constexpr unsigned Every = 600;
+        // Finding 2213: everybody's NPCs stand still for such a frame, so it is said at once, with its parts.
+        static constexpr double StoodStillMs = 2000.0;
 
         std::string end()
         {
@@ -183,12 +185,18 @@ namespace OMW::PhaseSplit
             for (int i = 0; i < PhaseCount; ++i)
                 if (i != Gc)
                     frame += t.mMs[i];
-            mWorst = std::max(mWorst, frame - mLastFrame);
+            const double last = frame - mLastFrame;
+            mWorst = std::max(mWorst, last);
             mLastFrame = frame;
+            mStoodStill = last >= StoodStillMs ? "all=" + number(last) : std::string();
+            for (int i = 0; i < PhaseCount; ++i)
+            {
+                if (const double ms = t.mMs[i] - mLastMs[i]; !mStoodStill.empty() && ms >= 1.0)
+                    mStoodStill += std::string(" ") + phases[i] + "=" + number(ms);
+                mLastMs[i] = t.mMs[i];
+            }
             if (++mFrames < Every)
                 return {};
-            static constexpr const char* phases[PhaseCount]
-                = { "input", "sound", "lua", "script", "mech", "phys", "world", "gui", "update", "focus", "render", "gc" };
             static constexpr const char* parts[LuaPartCount]
                 = { "gc", "lists", "inbound", "timers", "events", "engine", "local", "global", "send" };
             std::string out = "all=" + number((frame - mFrameBefore) / mFrames) + " worst=" + number(mWorst);
@@ -210,7 +218,13 @@ namespace OMW::PhaseSplit
             return out;
         }
 
+        // The parts of the frame `end` was just called for, if it took StoodStillMs or more; else empty.
+        const std::string& stoodStill() const { return mStoodStill; }
+
     private:
+        static constexpr const char* phases[PhaseCount]
+            = { "input", "sound", "lua", "script", "mech", "phys", "world", "gui", "update", "focus", "render", "gc" };
+
         static std::string number(double ms)
         {
             char text[32];
@@ -221,6 +235,8 @@ namespace OMW::PhaseSplit
         unsigned mFrames = 0;
         double mWorst = 0.0;
         double mLastFrame = 0.0;
+        double mLastMs[PhaseCount] = {};
+        std::string mStoodStill;
         double mFrameBefore = 0.0;
         double mBefore[PhaseCount] = {};
         double mPartsBefore[LuaPartCount] = {};
