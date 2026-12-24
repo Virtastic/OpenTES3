@@ -26,8 +26,9 @@ type J = Record<string, unknown>;
 type Item = { id: string; n: number };
 type Thing = { id: string; type: string; key: string; cell: string; index: number; file: number; at: [number, number, number]; lock: number; trap: boolean; n: number; items: Item[]; hostile: boolean; slave: boolean };
 const cells = new Map<string, Thing[]>();
-/** Whom a quest sends them to, and the stage his death writes on the page of whoever killed him. */
-const TARGETS: Record<string, { quest: string; writes?: number }> = { 'dagoth gares': { quest: 'a2_2_6thhouse', writes: 50 }, 'nerer beneran': { quest: 'fg_beneranbounty' }, 'faves andas': { quest: 'hr_shishireport' },
+/** Whom a quest sends them to, and the stage his death writes on the page of whoever killed him. Brerama Selas: no stage, but the
+ *  report the quest is after is on him, so he stands up for them as well. */
+const TARGETS: Record<string, { quest: string; writes?: number }> = { 'dagoth gares': { quest: 'a2_2_6thhouse', writes: 50 }, 'nerer beneran': { quest: 'fg_beneranbounty' }, 'faves andas': { quest: 'hr_shishireport' }, 'brerama selas': { quest: 'hr_shishireport' },
   'dahrk mezalf': { quest: 'ht_dahrkmezalf' }, wraith_sul_senipul: { quest: 'a2_1_meetsulmatuul' }, 'dreveni hlaren': { quest: 'mg_staffmagnus' }, 'goblin_warchief1': { quest: 'tr_killgoblins' }, 'goblin_warchief2': { quest: 'tr_killgoblins', writes: 50 }, armion: { quest: 'tr_killgoblins', writes: 57 }, yarnar: { quest: 'tr_killgoblins', writes: 58 },
   'dandras vules': { quest: 'tr_dbhunt' }, lich_relvel: { quest: 'ms_crimsonplague', writes: 150 }, draugr_valbrandr: { quest: 'bm_ingmar' }, bm_draugr_bloodskal: { quest: 'bm_bloodskal01' }, bm_sk_champ_bloodskal01: { quest: 'bm_bloodskal01' }, bm_sk_champ_bloodskal02: { quest: 'bm_bloodskal01' } };
 /** Who lies there dead from the first day, with a quest's thing on them. */
@@ -198,7 +199,12 @@ test('finding 1849: twenty strangers one after another where a quest sends them:
           let is = isNow(s, t), waited = 0;
           if (target) s = await look(u, cell), is = isNow(s, t);
           await beside(u, t);
-          for (const from = performance.now(); wanted && is !== 'stands' && performance.now() - from < 12_000;) { await nap(250); await obey(); s = await look(u, cell); is = isNow(s, t); waited = Math.round((performance.now() - from) / 1000); }
+          // Until he stands, never sooner: he rises on the server's 2 s pass, and a body opened just before it is gone under their hands (`nostate`).
+          // The server answers a page that asks again every 2 s, so a round is two seconds. It counts for 2.5 at most: a loaded machine has its looks too.
+          for (let left = 12_000, from = performance.now(), last = from; wanted && is !== 'stands' && left > 0;) {
+            await nap(250); await obey(); s = await look(u, cell); is = isNow(s, t);
+            const now = performance.now(); left -= Math.min(now - last, 2500); last = now; waited = Math.round((now - from) / 1000);
+          }
           let how = '';
           if (is === 'stands') { how = await kill(u, t); if (how.length > 6) bad(`${what}: ${how}`); }
           else if (wanted) bad(`${what} is wanted and ${is} for 12 s`);
