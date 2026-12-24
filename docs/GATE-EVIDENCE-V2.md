@@ -43,8 +43,8 @@
 from a message. **Not judged, skipped, dropped from the list and passed on the retry are not green. A line that is unclear is not green.** One line not green: no deploy.
 **New head `4dbd5fc74`, 12-24 22:24 UTC: lines 1, 2, 3 and 5 begin again.** What stands in them from `36aaf16f6` is kept as history and is not green for the new head.
 **What of the runs on older heads still speaks for it** (the writer's rule, by the server logs): the changed code is reached only when an NPC's stay in another cell ends (`world.fact_delta_unrestorable`, `home`) or when a copy
-walks into another cell (`phase.variant_rehome`, `escort_crossed`, `rest_crossed`, `variant_left_cell`). A run with none of these lines stands. Of those looked at: s2167, s2234, s2240, s1102, s2156, s2239 and parts 2205 and 2320 of s2235 have none, nor have the kept logs of the gate, s128 and o128.
-**With such lines, so to be played again or marked "older server, touched":** 2211 in s2235, s2061, s2062, s2066, s2057, s2063, s2233, s2172, s1885, s2059, s2031, s2237, s2238, s2058. The pipelines and the memory hour measure the engine, which is the same.
+walks into another cell (`phase.variant_rehome` with two different cells, `escort_crossed`, `rest_crossed`, `variant_left_cell`). A run with none of these lines stands. Of those looked at: s2167, s2234, s2240, s1102, s2156, s2239, s2172, s1885, s2059, s2031 and parts 2205 and 2320 of s2235 have none (in the four from s2172 on only the copy's world changes, not its cell), nor have the kept logs of the gate, s128 and o128.
+**With such lines, so to be played again or marked "older server, touched":** 2211 in s2235, s2061, s2062, s2066, s2057, s2063, s2233, s2237, s2238; and s2058, which has never passed and plays behind the production build, as before. The pipelines and the memory hour measure the engine, which is the same.
 
 | | Line | What must stand in the log | Log, line | Green? |
 |---|---|---|---|---|
