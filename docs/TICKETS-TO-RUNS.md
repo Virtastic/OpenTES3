@@ -98,7 +98,7 @@ The goal list is cut from its end, and `b3quests` (s1708 s1748 s1761 s1762 s1764
 
 | Scenario | Seen before | Runs | Tickets |
 |---|---|---|---|
-| s184 s2156 | s184 PASS, s2156 FAIL and, with the second mend of 1361 laid over the build, PASS on `65b8c54f` (12-24, classes on; the table in [GATE-EVIDENCE-V2.md](GATE-EVIDENCE-V2.md), point A) | night of 12-23 | OT3-2597 1400: the ninth watcher and everybody after pulled the one shared Fargoth about again (finding 1360 keeps eight ... |
+| s184 s2156 | s184 PASS, s2156 FAIL and, with the second mend of 1361 laid over the build, PASS on `65b8c54f`, and s2156 PASS on the release head 36aaf16f6 (12-24, classes on; the table in [GATE-EVIDENCE-V2.md](GATE-EVIDENCE-V2.md), point A) | night of 12-23 | OT3-2597 1400: the ninth watcher and everybody after pulled the one shared Fargoth about again (finding 1360 keeps eight ... |
 | s630 | PASS `bada13b8` | night of 12-23 | OT3-2759 1585: when many leave the census office in one minute, some are put inside the office or over the courtyard wall |
 | s875 | PASS `bada13b8` | night of 12-23 | OT3-2971 1783: a Cure Common Disease did not end a vampire's or a werewolf's blood disease in its first three days |
 | s1420 | never run | night of 12-23 | OT3-2335 886: the Puzzle Canal closed again at the next login with script classes on (force field back, finished script ... |

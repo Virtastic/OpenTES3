@@ -32,7 +32,7 @@ alone came to 28 orders in a minute, by the simulator's log, two short of the li
 
 **Second mend** (63f55d636, server): the place in an order to stand still no longer counts, so its repeats are one order; and a repeated order to stand still is never answered "he is there" (a repeated order to walk still is, finding 1475).
 `fargothpause1361.test.ts`. **Played** (24 December, 06:54 UTC, s2156 on 65b8c54f with this mend laid over it): both strangers' Fargoths went to all seven places and home,
-no order dropped, VERDICT 1360 and 1361 PASS (`n0watch-on.out` lines 132 and 133). The final build plays it again.
+no order dropped, VERDICT 1360 and 1361 PASS (`n0watch-on.out` lines 132 and 133). The same on the release head 36aaf16f6 (16:13 UTC, `rc-36aaf16f/z0watch-on.out` 83 and 84).
 
 **Open, for January:** a walk that is said only once and falls into a full minute is still dropped, and its script then waits for good. No run has shown it with the
 second mend. Rolf (`trackerScript`, s2066) lost 38 orders for the rate in the run that passed on 65b8c54f, before this mend; the cause is probably the same, and it was not played with the mend.
