@@ -57,23 +57,23 @@ As planned on 12-23, for a release at 22:00 on 12-25: A gate and quiet loading y
 C speed and isolation yes, the rest no; D Chrome mostly, Firefox joining only, Edge no run; E the processor's half and memory yes; F yes, with the maintainer. The slots named below for 12-25
 are the old ones; this order replaces them.
 
-**The order of the night** (a992a486599a3b880, 12-24, 18:35 UTC; its estimates, they hang on the end of the crowds, about 21:13). All on 36aaf16f6, script classes on.
+**The order of the night** (a992a486599a3b880, 12-24, its second version; its estimates, they hang on the end of the crowds, about 21:13). All on 36aaf16f6, script classes on.
 
 | About (UTC) | What plays before the deploy | Ended, result |
 |---|---|---|
 | 18:25 | gate, two rounds; then s128, o128 | `____` |
 | 21:15 | pipelines in four settings, s2200, s2201, s2167, s2234, s2235 (2211 only), s2066 | `____` |
-| 22:00 | s2241 s2033 s2221 s2224 s1713 s1831 s1751 s1871 s2186 s1714 s1801 s2191 s2280 | `____` |
-| 23:15 | s1749, s1726 | `____` |
-| 23:25 | s2069, the memory hour | `____` |
-| 12-25 00:40 | the Firefox image, its two pipeline settings, s241 in Firefox | `____` |
-| 01:00 | on WebGL2: s118 s206 s207 s425, s1719, s2205 in clear weather; on WebGPU: s1011 | `____` |
-| 01:20 | s2032 s2196 s723 s2218 s2220 s2187 s2230 | `____` |
-| before 04:00, the hour is to come: `____` | s2061 (Tribunal, second half) and s2062 (Bloodmoon, first half), two friends (the coordinator, 12-24; their time comes from the matrix) | `____` |
-| 02:10 to 03:55, less the time of those two | quest matrix: front-party, front, party; the last party count before the build about 03:55 | `____` |
+| 22:00 | s2061 (Tribunal, second half) and s2062 (Bloodmoon, first half), two friends | `____` |
+| 22:35 | s2241 s2033 s2221 s2224 s1713 s1831 s1751 s1871 s2186 s1714 s1801 s2191 s2280 | `____` |
+| 23:50 | s1749, s1726 | `____` |
+| 12-25 00:00 | s2069, the memory hour | `____` |
+| 01:15 | the Firefox image, its two pipeline settings, s241 in Firefox | `____` |
+| 01:35 | on WebGL2: s118 s206 s207 s425, s1719, s2205 in clear weather; on WebGPU: s1011 | `____` |
+| 01:55 | s2032 s2196 s723 | `____` |
+| 02:20 to 03:55 | quest matrix: front-party, front, party, some 95 minutes, 10 fewer than first planned; the last party count before the build about 03:55 | `____` |
 | 04:00 | production images; then the suite on that commit and the dry run (the coordinator's plan) | `____` |
 
-**Behind the production build, so no evidence for the deploy unless the line has ended by 07:00:** the class proof's other scenarios (78 on its list; s1749, s1726 and s723 of them play in the night); s2060 s725 s2058 s2147 s1711 s2232 s2229
+**Behind the production build, so no evidence for the deploy unless the line has ended by 07:00:** first s2218 s2220 s2187 s2230 (the lines of the release notes that hang on the first three wait for them); the class proof's other scenarios (78 on its list; s1749, s1726 and s723 of them play in the night); s2060 s725 s2058 s2147 s1711 s2232 s2229
 s1983, s2093 as a loading test, s2094 s2223, s1719 on WebGPU, s1613 s1997 s1716 s2222; the ends of the three stories and the main quest's twelve; s2002 s1010; the guilds' first contracts; s1886 and the other named ones;
 s1313; Firefox with s98 and s80; the rest of the matrix and the gap list.
 
