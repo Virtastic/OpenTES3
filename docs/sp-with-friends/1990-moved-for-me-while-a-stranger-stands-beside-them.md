@@ -25,4 +25,4 @@
   (five with 256 bots, at most 102 round one town, two with 40) never refused a world and never asked for more than 12 in a cell. That says little: nearly
   all those bots stood at the first step of their quests, so they shared one world. What a crowd with different records needs is being counted (finding 1763).
 - **Proof:** `server/test/movedreach1990.test.ts` on a real server, both ways round, with the false claims that must stay refused, and the blow and the spell. `leaks1990.test.ts` goes through every line of
-  the retail tables that moves a person. Not played. Server rebuild only.
+  the retail tables that moves a person. Played: `s1102` VERDICT 1990 PASS on the release head 36aaf16f6, 24 December, 15:37 UTC (`rc-36aaf16f/z0mehra2-on.out` 125): asked 49 ms after she was on the screen, she talks.
