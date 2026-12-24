@@ -31,5 +31,7 @@
   Raven Rock (`CO_12`, `CO_12a`, `CO_13`, `Colony_Update`). With the fix two friends' reports give one fact under the right home for all of them, at every step, and a new login finds
   them (`movedpeople2467.test.ts`, test clients with the tables of the retail files). Not played.
 - **Proof:** `server/test/movedontwice2467.test.ts`, red without the fix except for its case on the healing function alone; `server/test/movedpeople2467.test.ts` for the others. A replay with the tables of the retail files gives one fact per
-  friend, whichever page reports first. `s2240` on e3469d9b shows the cause in play: the reports came 4 ms apart, two facts each, B's login without him. Not yet played with the fix.
+  friend, whichever page reports first. `s2240` on e3469d9b shows the cause in play: the reports came 4 ms apart, two facts each, B's login without him.
+- **Played with the fix:** `s2240` on cafd3f71b, 24 December, 15:24 UTC, PASS: after B's login he stands there for both, one move record per friend, and his lines go on to `BM_SkaalAttack` 100 and
+  `BM_Ceremony1` 20 (`rc-cafd3f71/z0korst3-on.out` 166 to 179). New characters only: the healing of old records did not run in it and is proven by tests alone.
 - **Needs:** a server (peer image) rebuild; no new table.
