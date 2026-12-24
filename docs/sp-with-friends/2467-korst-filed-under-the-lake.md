@@ -20,6 +20,15 @@
   healed as above. If the player was out already, the live version refused the report and only the prison is noted; then the login starts her script again
   ([1550](1550-the-stage-without-its-script.md)), and it moves her at the next change of cell. Both tried with test clients and the retail tables, not played. Garding (`HH_BeroSupport`)
   and Brallion (`TG_SS_GreedySlaver`) move by their own scripts, with the player beside them; both end at home. Besides Korst and Mehra nobody in a main quest has two scripted moves in a row.
+  In play (`s2057` on e3469d9b, one run) the pages reported her flight about 95 ms before the server heard of the change of cell, so the record with both steps is probably the usual one.
+- **Not shown:** the restart of `MoveMehra` in a real page. That the server asks for it at the login is tested, and so is what follows from the page's report, but the test sent that report itself.
+  No old record has been healed in play or on real data yet.
+- **Sinnammu Mirpal (`B2_AhemmusaSafe` 50, main quest) is not healed.** She walks to Ald Daedroth with the player, and a script sends her home after stage 50. An old record can leave her missing from
+  her yurt after every login, and with both steps noted also from the shrine. Who is hurt: whoever still has `MG_WiseWoman` (Mages Guild) open then; its stages 30 and 80 are her own lines.
+  - Read, not played: the main quest goes on. She has done her part in the shrine, and later lines ask only for the stage or whether she is dead.
+  - Tried with test clients and the retail tables: the second step on the live version's server code, both kinds of old record on the mended server, and a new character there, who is right. The end of
+    her walk was written into the record as the escort code files it, so the live version's code did not write that record whole; that is why she is not on the list.
+  - Staff: [PLAYTEST-OPS.md](../PLAYTEST-OPS.md), "Characters stuck since before the Christmas release".
 - **Who is not healed:** everybody else keeps the old record as it is, no better and no worse than in the live version. Of the people looked at these are Gidar Verothan, Gamin Girith,
   Sabinus Oranius and Apronia Alfena in Raven Rock: the live version never wrote down some of their steps, so the record does not always say where they belong. Staff: `/facts <player>`
   shows where the person was put last; `/facts <player> clear "<cell>" <ref> -- <reason>` takes a wrong entry away, and the person is then where the remaining one says, or at home.
