@@ -51,7 +51,7 @@
 
 | Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
 |---|---|---|---|---|
-| Gate, run 1 | `gate40.sh <worktree> <name>`; 12-24, begun `____` on 36aaf16f6, `gate-36aaf16f-1`; about 70 min | first line `renderer webgpu script classes 1`; `GATE <name> END ... journey=0 s170=0 s241=0`; `==> 40 passed, 0 failed over 1 lane(s)` | twice on `2dd6c723` (12-02). With classes ON on `fa9f1157`: 34 of 40 | `____` |
+| Gate, run 1 | `gate40.sh <worktree> <name>`; 12-24, begun 18:24:55 on 36aaf16f6, `gate-36aaf16f-1`; about 70 min | first line `renderer webgpu script classes 1`; `GATE <name> END ... journey=0 s170=0 s241=0`; `==> 40 passed, 0 failed over 1 lane(s)` | twice on `2dd6c723` (12-02). With classes ON on `fa9f1157`: 34 of 40 | `____` |
 | Gate, run 2 | the same, straight after, `gate-36aaf16f-2` | the same | the same | `____` |
 | s170 with classes ON | in both gates; it can switch them on since `c2a9eb0a2` | `script classes ON: [mp] script classes: ...` for each player | with classes ON never; PASS without on `fa9f1157`, 368.8 s | `____` |
 | s1246, stolen goods keep their owner | 12-24 14:15, alone, 5 min | `PASS  s1246-` | never run | `____` |
@@ -62,13 +62,13 @@
 | Loading in is quiet: no sound | s1831, 2 min; the same slot | `PASS  s1831-` | `0bc4bf81` (12-22) | `____` |
 
 **The gate pair on the release head is played with three scenario files that are newer than the head**, by the coordinator's word: `s207-private-fight.mjs` from d410cf2d3,
-`s432-upload-refusals.mjs` from f6d935d7c and `s241-new-player-to-friend.mjs` from 053b6de88. Engine, server and Lua are 36aaf16f6 (`overlay.txt` and the first lines of the gate's log say it). The pair begins only when s432 and s241 have each passed alone.
+`s432-upload-refusals.mjs` from f6d935d7c and `s241-new-player-to-friend.mjs` from 053b6de88. Engine, server and Lua are 36aaf16f6 (`overlay.txt` and the first lines of the gate's log say it). The pair began when s432 and s241 had each passed alone.
 **Two rounds before it are no gate rounds**, red in scenarios whose own question or stand-in was out of date:
 
 | Round, begun (12-24, UTC) | Result | The red one | The mend, scenario only | Alone with it |
 |---|---|---|---|---|
 | 16:22, stopped at 17:02 (`STOPPED-round-36aaf16f-1622-s207`) | 24 PASS, 1 FAIL | s207: "two characters with the same facts in -2,-9 hold 3 peer phases (they must share one)". It counted the whole region; since finding 1587 every character has facts of their own in the two cells next door as well | it asks for exactly 1 in the fullest cell; that both hold equally many facts there is still asked first | PASS, 142.2 s, 17:05, "omwmp_phase_max_per_cell = 1 (in the region: 3)" (`gate-36aaf16f-s207alone/journey.out` 69, 74) |
-| 17:05:57 (`NOT-A-GATE-36aaf16f-1705-s432`) | 39 PASS, 1 FAIL; s170 PASS (380.5 s), s241 FAIL (33.0 s) | s432: it waited for the file name "Bloodmoon.esm" in the upload page's note. The page's texts changed with findings 2159 and 1715 and name the expansion. s241: "Nothing this server needs is in that folder" (`notgate-s241.out` 56). The folder the scenario hands to the page lists no files, and since finding 2158 the page looks for the three files by listing the folder | it asks for the new texts: which expansion is not in the folder, and for a wrong file its name and how to get an unchanged copy. s241 hands the page a real folder of the browser's private storage, so the page's own search runs | s432 PASS, 55.7 s, 18:22 (`gate-36aaf16f-s432alone/journey.out` 53 to 68). s241 `____` |
+| 17:05:57 (`NOT-A-GATE-36aaf16f-1705-s432`) | 39 PASS, 1 FAIL; s170 PASS (380.5 s), s241 FAIL (33.0 s) | s432: it waited for the file name "Bloodmoon.esm" in the upload page's note. The page's texts changed with findings 2159 and 1715 and name the expansion. s241: "Nothing this server needs is in that folder" (`notgate-s241.out` 56). The folder the scenario hands to the page lists no files, and since finding 2158 the page looks for the three files by listing the folder | it asks for the new texts: which expansion is not in the folder, and for a wrong file its name and how to get an unchanged copy. s241 hands the page a real folder of the browser's private storage, so the page's own search runs | s432 PASS, 55.7 s, 18:22 (`gate-36aaf16f-s432alone/journey.out` 53 to 68). s241 PASS, 118.0 s, 18:24 (`gate-36aaf16f-s241alone/s241.out`). **The browser's own folder dialog is not covered by any run:** a headless browser cannot click it |
 
 Until 2026-12-23 06:33 `gate40.sh` set neither the renderer nor the classes, so it played WebGL2 without them. The older gates in this file
 are such gates unless they say otherwise. The rehearsal on `fa9f1157` took 94.7 min for the 40 scenarios on WebGPU (machine not idle) and
