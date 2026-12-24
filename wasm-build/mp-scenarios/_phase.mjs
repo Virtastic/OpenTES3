@@ -234,7 +234,7 @@ export const killedExpr = (rec) => `(function(){var k=${JSON.stringify(rec)};`
   + 'if(r&&r.dead===true)return true;if(r){s[k]=true;return false;}return s[k]===true;})()';
 /** The server-side marks a private kill's proof is read after (privateKillProof). */
 export const killMarks = (ctx) => ({ hidden: srvEvents(ctx, 'phase.private_corpse_hidden').length, paid: srvEvents(ctx, 'quest.corpse_loot').length,
-  copied: srvEvents(ctx, 'phase.phase_copy_death').length });
+  copied: srvEvents(ctx, 'phase.phase_copy_death').length, fell: srvEvents(ctx, 'phase.fork_killed').length, granted: srvEvents(ctx, 'quest.ondeath_grant').length });
 /** hitUntil to killedExpr, the page's memory of `rec` reset first. Returns { n, how, marks }: n the
  *  blows (-1 = never killed), how 'corpse' (seen dead) or 'gone' (seen alive, then absent), and
  *  the server marks taken before the first blow, for privateKillProof. */
@@ -264,7 +264,7 @@ export async function killUntil(ctx, c, rec, opts = {}) {
 /** A "gone" is a kill only with a witness: the server hid the private corpse from `c`
  *  (phase.private_corpse_hidden naming c), wrote the death of a copy only c's world holds as c's
  *  (phase.phase_copy_death naming c), paid `c` the body's quest loot (quest.corpse_loot
- *  naming c, `item` when given), or `item` is in c's pack. Resolves with what it found; throws
+ *  naming c, `item` when given), granted `c` the OnDeath of `rec`'s private death (quest.ondeath_grant), or `item` is in c's pack. Resolves with what it found; throws
  *  naming everything it looked at. */
 export async function privateKillProof(ctx, c, rec, marks, { item = null, timeoutMs = 30_000 } = {}) {
   const until = Date.now() + timeoutMs;
@@ -279,7 +279,11 @@ export async function privateKillProof(ctx, c, rec, marks, { item = null, timeou
     // probe tick that missed the corpse read 'gone' and waited 30 s for a line this path never writes.
     const copied = srvEvents(ctx, 'phase.phase_copy_death').slice(marks.copied ?? 0)
       .find((e) => String(e.recordId ?? '').toLowerCase() === rec.toLowerCase() && (e.names ?? []).includes(c.name));
-    if (hidden || paid || copied) return { hidden: hidden ?? null, paid: paid ?? null, ...(copied ? { copied } : {}) };
+    // Dagoth Ur's first form (s2059 on 109ab210, 24 December): his own OnDeath takes the body away within the second and it holds
+    // nothing, so neither line above is ever written. The fight's death of `rec`, and in the same cell the grant of its OnDeath to `c`.
+    const fell = srvEvents(ctx, 'phase.fork_killed').slice(marks.fell ?? Infinity).find((e) => String(e.refId ?? '').toLowerCase() === rec.toLowerCase());
+    const granted = fell && srvEvents(ctx, 'quest.ondeath_grant').slice(marks.granted ?? Infinity).find((e) => e.cellKey === fell.cellKey && Math.abs(Date.parse(e.ts) - Date.parse(fell.ts)) < 1_000 && (e.to ?? []).includes(c.name));
+    if (hidden || paid || copied || granted) return { hidden: hidden ?? null, paid: paid ?? null, ...(copied ? { copied } : {}), ...(granted ? { granted } : {}) };
     if (item) {
       await c.eval('window.omw.state.count = null; 1');
       await c.cmd(`count:${item}`);
