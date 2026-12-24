@@ -11,10 +11,15 @@
 // the way; that passed here. Judged by where he was seen and by the length of the way (walkWrong), for B; A's half is 1474's, and
 // is taken in when he walks it.
 //
+// A STAYS OUTSIDE THE MINE WHILE B WALKS. A leads the party, and a party that stands together sees its leader's world (finding 2270); in
+// A's, Uryn is gone from CO_6 70 on. On 65b8c54f (24 December, 06:21) A came in, B's copy of him was taken down, and he stood for 480 s.
+// S2065_LEADER=1 plays that by itself, short: B's walk alone; A comes in while he walks, and leaves again: does he go on for B, and after how
+// long? It is a look (LOOK 2270), no verdict, and turns nothing red.
+//
 // [sharing] scriptClasses is on: his walks arrive with it off too (docs/quest-audit/script-orders.md).
 // SEAMS: the sides (gvar:), the errands before the walk (CO_3 10, CO_5 70, CO_6 40, CO_6a 30), the ways between cells. The
 // place behind him is snapped to, on ground he has walked himself.
-import { LONG, STEP, hasExpr } from './_journey.mjs';
+import { LONG, STEP, hasExpr, mirror } from './_journey.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { SCRIPT_CLASSES_RULES } from './_phase.mjs';
 import { solSkip } from './_solsplay.mjs';
@@ -66,6 +71,40 @@ const follow = (q) => async (S, c) => {
   }
   await closeAll(c).catch(() => {});
 };
+
+/** A look, no verdict: B's walk; after 300 units the leader comes in for 20 s and leaves. How long until he goes on for B? */
+export const STAYS = 20_000, WAITS = 240_000;
+const leaderIn = async (S, c) => {
+  const a = S.other(c), where = async () => (await mirror(c, 'actorProbe'))[URYN] ?? null, d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+  const spotOf = (p) => (p ? `${Math.round(p.x)},${Math.round(p.y)}` : "nowhere on B's page");
+  let now = 'before', since = Date.now(), from = null, said = 'NOT JUDGED: he did not set out for B within 120 s';
+  const look = async () => {
+    const r = await where(), t = Date.now() - since;
+    if (await S.at(c, 'co_6a', 50, 500)) { if (now !== 'on') said = `he had walked to the end of his way before the look was over (${now})`; return true; }
+    if (now === 'before') {
+      from ??= r;
+      if (!r || !from || d(r, from) < 300) return t > 120_000;
+      await S.move(a, MINE, r, 'the leader comes in while he walks');
+      S.log(`   the leader is in the mine; Uryn was at ${spotOf(r)}`);
+      [now, since, from, said] = ['the leader inside', Date.now(), r, 'NOT JUDGED: the look ended with the leader inside'];
+    } else if (now === 'the leader inside') {
+      if (t < STAYS) return false;
+      S.log(`   20 s with the leader inside: Uryn is at ${spotOf(r)}${r ? `, ${Math.round(d(r, from))} units on` : ''}`);
+      await S.move(a, SHRINE, carnius.at, 'the leader leaves the mine');
+      [now, since, from] = ['the leader gone', Date.now(), await where()];
+    } else if (now === 'the leader gone') {
+      from ??= r;
+      if (r && d(r, from) > 150) { said = `he goes on for B, ${Math.round(t / 1000)} s after the leader left (from ${spotOf(from)})`; [now, since] = ['on', Date.now()]; }
+      else if (t > WAITS) { said = `he STILL STANDS for B ${WAITS / 1000} s after the leader left, at ${spotOf(r)}`; return true; }
+    } else if (t > 150_000) { said += `; the end of his way did not come within 150 s, he is at ${spotOf(r)}`; return true; }
+    return false;
+  };
+  try {
+    await S.sees(c, URYN);
+    await S.guarded('the walk with the leader coming in', () => S.trail(c, URYN, look, { gap: 200, ms: 720_000 }));
+  } finally { S.log(`LOOK 2270 (no verdict): ${said}`); }
+  await closeAll(c).catch(() => {});
+};
 const colony = async (S, c) => { if (!(await c.waitFor(hasExpr('globalVars', 'ColonyState', 9), STEP, 'x').then(() => true, () => false))) S.find(`${c.name}'s colony does not go on: ColonyState is not 9`); };
 
 export const STEPS = [
@@ -76,7 +115,7 @@ export const STEPS = [
   { by: 'a', friend: 'free', q: 'co_6', stage: 65, ...falco, talk: [['uryn maren', '295153071310868423']] },
   { by: 'a', friend: 'free', q: 'co_6', stage: 70, ...carnius, talk: [['explanation', '1528423784974317322']] },
   { by: 'a', friend: 'free', q: 'co_6', stage: 80, ...falco, talk: [['uryn maren', '7463639462227674']], gets: ['gold_001'], also: colony },
-  { by: 'b', friend: 'free', q: 'co_6a', stage: 40, npc: URYN, cell: MINE, at: [2438, 849, 12873], gets: [BOTTLE],
+  { by: 'b', friend: 'free', q: 'co_6a', stage: 40, npc: URYN, cell: MINE, at: [2438, 849, 12873], alone: true, gets: [BOTTLE],
     pre: [{ gvar: ['ColonySide', 2], why: 'B chose Carnius (s1141)' }, { quest: ['co_6a', 30], why: "Carnius's word and the five lumps of ebony" }], talk: [['distract the guard', '1551510542703230506']] },
   { by: 'b', friend: 'free', name: 'the watchman takes the bottle', npc: ALDAM, talk: [['boring', '13262352819572651'], [1, '1312622174627579'], [3, '47868462177818176']] },
   { by: 'b', friend: 'free', q: 'co_6a', stage: 50, name: "Uryn's way to the ore and back, B behind him", ms: LONG, run: follow('co_6a') },
@@ -90,4 +129,14 @@ export const SPEC = {
   pass: "Uryn went to his ore with Falco's man behind him and was caught, and went there and back for Carnius's man; each friend was paid by their own side, the colony goes on for both, both keep it after a relog, and a stranger meets neither of the two",
 };
 
-export default (ctx) => playStory(ctx, SPEC);
+/** S2065_LEADER=1: A's side is set by hook, B's walk is played up to the look. */
+export const LEADER = {
+  ...SPEC, what: 's2065 Uryn Maren, and the leader who comes in while he walks',
+  steps: [STEPS[0],
+    { by: 'a', friend: 'free', name: 'A has done his side', pre: [{ gvar: ['ColonySide', 1], why: 'A chose Falco (s1141)' }, { quest: ['co_6', 80], why: "A's half is the other run's" }] },
+    ...STEPS.filter((s) => s.stage === 40 || s.npc === ALDAM),
+    { by: 'b', friend: 'free', name: "Uryn's way, and the leader comes in and leaves", run: leaderIn }],
+  pass: 'the look was taken; what it showed stands in the line LOOK 2270',
+};
+
+export default (ctx) => (process.env.S2065_LEADER === '1' ? playStory(ctx, LEADER) : playStory(ctx, SPEC));

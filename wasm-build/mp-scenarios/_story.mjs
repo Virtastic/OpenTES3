@@ -20,6 +20,7 @@
 //   pre / preBoth    hooks before the beat for the player / for both: { item: [id, n] } { gvar: [name, v] }
 //                    { quest: [q, n] } { disp: [npc, at least] } { line: [rec, script line] } { cmd: 'hook:...' }
 //   gets, hands      items the player holds after the beat, items the credited friend holds after it
+//   alone            only the player of the beat goes to `cell`; the friend stays where they are
 //   mine             a loose thing the credited friend now takes for themselves (each character has their own copy)
 //   takes            items the player no longer holds
 //   also             async (S, w, m): what both must read once the beat and its credit are done
@@ -297,7 +298,8 @@ export class Story {
     const w = this[st.by ?? 'a'], m = this.other(w), how = st.friend ?? 'credit';
     await this.stir();
     if (st.set) { for (const [q, n] of st.set) await this.hook(this.both, q, n, st.why ?? 'plain talk'); return; }
-    if (st.cell) await this.bothTo(st.cell, st.at, w, st.why);
+    if (st.cell && st.alone) await this.move(w, st.cell, spot(st.at, 0), st.why);
+    else if (st.cell) await this.bothTo(st.cell, st.at, w, st.why);
     for (const p of st.preBoth ?? []) await Promise.all(this.both.map((c) => this.pre(c, p, st)));
     const had = Object.fromEntries(await Promise.all((st.hands ?? []).map(async (i) => [i, await countOf(m, i)])));
     if (how === 'own' && Number((await stageNow(m, st.q)) ?? -1) >= st.stage) this.find(`${label}: ${m.name} already reads ${await stageNow(m, st.q)} before the beat`);

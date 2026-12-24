@@ -44,3 +44,18 @@ test("s2065: the places are the script's, and nobody walks faster", { skip: gone
     if (r.type === 'GMST' && zstr(sub(r, 'NAME')) === 'fMaxWalkSpeed') max = sub(r, 'FLTV')!.readFloatLE(0);
   assert.equal(max, m.FASTEST);
 });
+
+// 24 December, 65b8c54f: the leader, for whom Uryn is gone, stood in the mine with B, and he never walked (finding 2270).
+test('s2065: the leader is not in the mine when Uryn walks for B, and the short look takes the same steps', { skip: gone }, async () => {
+  type St = { by?: string; cell?: string; alone?: boolean; stage?: number; q?: string; npc?: string; run?: unknown };
+  const { STEPS, LEADER, SPEC } = await scenarioExports(file!) as unknown as { STEPS: St[]; LEADER: { steps: St[] }; SPEC: { steps: St[] } };
+  assert.equal(SPEC.steps, STEPS);
+  const i = STEPS.findIndex((s) => s.q === 'co_6a' && s.stage === 40), end = STEPS.findIndex((s) => s.q === 'co_6a' && s.stage === 50);
+  assert.ok(i > 0 && end > i);
+  assert.equal(STEPS[i]!.alone, true, 'only B goes in');
+  assert.notEqual(STEPS.slice(0, i).filter((s) => s.cell).at(-1)!.cell, STEPS[i]!.cell, 'the leader stands elsewhere before');
+  for (const s of STEPS.slice(i + 1, end + 1)) assert.equal(s.cell, undefined, 'nobody is put anywhere until he has walked');
+  assert.deepEqual(LEADER.steps.slice(2, 4), STEPS.slice(i, i + 2));
+  assert.equal(LEADER.steps.length, 5);
+  assert.equal(typeof LEADER.steps[4]!.run, 'function');
+});
