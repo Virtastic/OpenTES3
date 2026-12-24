@@ -34,6 +34,10 @@
   record are named in the server (`HOSTILE_BY_RECORD`); their calm is filed at once, and is known to the simulator before the copy stands. The same for a
   friend whose script speaks while the party's copy stands already: it went to that copy only, and once the leader had left, the friend had no calm of their own. Server only; the
   new tests failed without it; not played yet. Not mended: Dagoth Uthol's lines of talk (a creature too, so the calm above does not reach him).
+- **Played, first half not shown** (24 December, 08:12, s1885 on 65b8c54f with the fix above laid over it): the calm came 29 ms before the page had said its new cell and was dropped, so nothing was on the record until the relog
+  (finding [2462](2462-a-rooms-script-speaks-a-frame-too-early.md), mended by itself). He struck nobody, by luck. When it goes on record beside a copy that stands already, the log now says so too (`world.hostile_calmed` with `copy`).
+- **When the calm counts:** the simulator reads it by the name of the actor's record, not from the copy's values. So a copy is calm from its first frame if the calm was there before it, although its own values are laid on
+  it only some 0.06 to 0.3 s later.
 - **Left:** with the script classes off his script's order is dropped (finding 184), and he strikes through the talk. A character whose script had already said
   its "Fight 30" before this fix does not say it again. Two party friends who chose different partners share the calm: whoever came with Gaea has
   to strike first.

@@ -3104,7 +3104,9 @@ export class WorldState {
   private calmOnRecord(p: Player, cellKey: string, ref: ObjRef, value: number, script: string): void {
     if (p.system === true || !HOSTILE_BY_RECORD.has(script.toLowerCase())) return;
     const recs = this.calmedRecs(p, cellKey, ref, script);
-    if (recs.length <= 8) for (const r of recs) this.ownCalm?.(p, r, value >= HOSTILE_ON_SIGHT ? undefined : value);
+    if (recs.length === 0 || recs.length > 8) return;
+    for (const r of recs) this.ownCalm?.(p, r, value >= HOSTILE_ON_SIGHT ? undefined : value);
+    log('info', 'world.hostile_calmed', { from: p.name, cellKey, key: ref.key, recs, fight: value, copy: true });
   }
   /** Finding 1444: AN ACTOR THAT ATTACKS EVERYBODY ON SIGHT, CALMED BY ONE CHARACTER'S STORY (Gualtierus Spurius and his four
    *  smugglers, Krish). Finding 188's view was drawn on that player's screen only, and the simulator's actor struck them all
