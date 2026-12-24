@@ -42,11 +42,14 @@ browser: s2158 leaves Karrod by Recall, death and reload, one verdict line each,
 - **Reload: passed.** The server gave the order again and Karrod attacked.
 - **Death: he stood calm.** A fell at 11:31:21.545 and was sent back at once, into the throne room itself. From then until 11:32:37 there was no
   order, no target and no blow. Then the scenario gave the order by a seam. Its verdict reads "not judged", because it waited for A outside the room.
-- **Recall: not judged,** the Recall never took; the cause was not looked for. **Won: not judged,** he was not beaten in time.
+- **Recall: not judged.** A cast 8 times while Karrod was striking; the last try cost the magicka (92 of 110) but brought no jump. A guess: each blow broke
+  off the cast. On the same build Recall worked in s2036, where nobody struck the caster. **Won: not judged,** he was not beaten in time.
 
 **Why, after a death (read, not proven by a test):** the server gives the order again only to somebody who was away from the opponent's cell
 (`calledout.ts`, `sweep`). The dead come back at the town's point. In Mournhold that is where they last came into a room, because every cell there is
 an interior and only an outdoor point is kept (`connection.ts`, `noteShrine`). So whoever falls to Karrod stands up in his room, was never away, and gets no fight.
 That should hold for a player who came in by the door as well (read); the scenario came in by a seam.
 
-**What helps the player meanwhile:** loading the page again (played: he attacks). Striking him first should do too (read), as before the fix.
+**What helps the player meanwhile:** loading the page again (played: he attacks), or striking him (played: he fights).
+
+**After a death in the same room: decided, January, OT3-3454.** The mend must also not make an endless death behind barred doors; the ticket says how.
