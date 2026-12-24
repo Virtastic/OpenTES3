@@ -25,7 +25,7 @@ export function walkProblems(looks) {
   return out;
 }
 
-async function walk(ctx, c, seconds) {
+export async function walk(ctx, c, seconds) {
   await c.waitFor(LOADING_CLEAR, 120_000, 'the loading screen cleared');
   const shown = Date.now();
   await c.dismissTour?.(2_000);
