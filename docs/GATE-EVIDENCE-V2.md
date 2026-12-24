@@ -55,8 +55,13 @@ from a message. **Not judged, skipped, dropped from the list and passed on the r
 
 **Verdict of the second reader at 07:00 UTC, or when the last line is there: `____`.** It says what the logs show; the word to deploy is not given here.
 
-**Open beside the nine lines:** six times the server's loop stood still for 2.0 to 3.8 s in the runs of 12-24 on this laptop (`server.loop_stalled`: s109 twice, s120, s405, s2069, and Bloodmoon's end, `z0last2`), three of the five runs from
-gate round 2. Those runs passed or were red for something else, and s128 and o128 have none. Nobody can read or write while it lasts. The cause is looked for: `____`
+**Beside the nine lines, no line of its own:** six times the server's loop stood still for 2.0 to 3.8 s in the runs of 12-24 on this laptop (`server.loop_stalled`: s109 twice, s120, s405, s2069, and Bloodmoon's end, `z0last2`), three of the five runs from
+gate round 2. Those runs passed or were red for something else, and s128 and o128 have none. Nobody can read or write while it lasts. **The cause, looked for on 12-24 (OT3-3495, January; `~/opentes3-work/logs/loop-stall-2026-12-24/`):**
+a seventh, in s2062 at 22:15:30, is **measured: this laptop's disk.** The server's main thread stood for 4.04 s with 0.03 s of CPU, in 98 of 99 looks waiting for the file system's journal (`watch.out` 7), and two test programs without any of
+our code, writing to the same disk, stood until the same moment, 4.3 and 4.5 s (`probe-disk.out` 17, `probe3.out` 9). For the six it is a **conclusion, not measured.** The disk was slow that whole day (mean wait 14 to 44 ms in the ten minutes of each stop,
+29 ms over the day, `sar`), so the mean alone proves nothing, and for s2069's, at 14 ms, it speaks for the disk least. The server writes on its main thread, on live as well; no such line in seven days of live logs and a much
+faster disk there are the coordinator's reading, no file of it seen here. Not known: what held the simulator for 2.66 s in the same stop. After the deploy: look for `server.loop_stalled` in the live log.
+(Lines of 13, 20 and 60 s in that folder's `stalls.txt` come from runs of the test suite, not from a game.)
 
 **The go/no-go table.** New aim (the maintainer, passed on by the coordinator on 12-24, 18:31 UTC): ready for the deploy on Christmas morning, go/no-go about 08:00 UTC on 12-25, announced at night.
 So this table and the last count are made at **07:00 UTC on 12-25**, from what has played on `36aaf16f6` by then.
