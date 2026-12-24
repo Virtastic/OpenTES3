@@ -752,6 +752,7 @@ async function reachScript(ctx, c, cells, step, done) {
 async function playStepHere(ctx, c, cells, plan, step, side) {
   const seams = [];
   const fail = (why) => { throw new Blocked(why); };
+  if (severalKinds(step)) await c.eval(COUNT_ALL).catch(() => {}); // a kill step, or a script that waits for them (bm_skaalattack 20)
   // A window the last step left up (a ForceGreeting on arrival, a conversation open across the
   // dead seam's trip: 80f43aa0's "window-open:Dialogue") goes before anything moves (OT3-872).
   await clearWindows(ctx, c, 'from the last step');
@@ -908,7 +909,6 @@ async function noteFollowers(c, plan, step) {
 /** A kill step's trip and blows (OT3-892: split out so a death travels again). Throws Blocked, or
  *  killThroughHolder's error ({ died: true } when the character died). */
 async function killStep(ctx, c, cells, step, side, seams, died0, todo = new Set()) {
-  if (severalKinds(step)) await c.eval(COUNT_ALL).catch(() => {});
   const apply = async (...when) => { for (const s of [...todo]) if (when.includes(killSeamWhen(s, step.seams))) { seams.push(await applySeam(ctx, c, cells, s, step)); todo.delete(s); } };
   const fail = (why) => { throw new Blocked(why); };
   // OT3-910: a follower still beside us (solo: the recruit's cell) is left only once it follows:

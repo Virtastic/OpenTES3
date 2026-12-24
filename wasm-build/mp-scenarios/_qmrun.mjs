@@ -480,7 +480,7 @@ export function seamWhen(s) {
 /** ... in a kill step. A global beside deaths to travel to is what brings the victims out (tr_mhattack 30: while
  *  FabAttack is 0 the fabricants' own script says Disable, and the first run waited 60 s for nobody): it goes first. */
 export const killSeamWhen = (s, seams) => (s?.k === 'global' && (seams ?? []).some((x) => x?.k === 'dead' && seamWhen(x) === 'trip') ? 'before' : seamWhen(s));
-/** Whether a kill step asks for more than one kind of victim: killCountOf names only the last record that died,
+/** Whether a step asks for more than one kind of victim: killCountOf names only the last record that died,
  *  and beside guards who fight too that is often the other kind. */
 export const severalKinds = (step) => new Set([step?.npc, ...(step?.seams ?? []).filter((s) => s.k === 'dead').map((s) => s.npc)].filter(Boolean).map((x) => String(x).toLowerCase())).size > 1;
 

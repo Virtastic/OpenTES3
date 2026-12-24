@@ -1634,6 +1634,17 @@ test('OT3-2599: what brings the victims out is set before they are looked for, a
   assert.match(bad.said, /^BLOCKED .*the journal of q stands at nothing/);
 });
 
+test('OT3-2599: a script that waits for several kinds of dead: a guard fells the next one right after the character\'s own kill, and both still count (bm_skaalattack 20)', { skip }, async () => {
+  const p = page({ cell: 'here', probe: { wolfa: body(), wolfb: body() }, on: (x, w) => {
+    const fall = (k: string): void => { if (!w.probe[k]) return; delete w.probe[k]; w.state['killCountOf'] = `${k}=1`; if (!w.probe['wolfa'] && !w.probe['wolfb']) w.set('q', 20); };
+    if (/^hitn?:wolfa/.test(x)) { fall('wolfa'); setTimeout(() => fall('wolfb'), 20); } // the page names only the last that died
+  } });
+  const dead = (npc: string): Row => ({ k: 'dead', npc, ...HERE });
+  const said = await play(p, { act: 'script', stage: 20, script: 'wolfscript', seams: [dead('wolfa'), dead('wolfb')] }).then((r) => r.join(' | '), (e: Error) => `BLOCKED ${e.message}`);
+  assert.ok(!said.startsWith('BLOCKED') && !/FELL BACK/.test(said), said);
+  assert.ok(!p.sent.some((x) => /^hitn?:wolfb/.test(x) || x.startsWith('quest:')), p.sent.join(' | '));
+});
+
 const beaten = async (to: number | undefined, after = 20) => {
   let blows = 0, shut = false;
   const p = page({ cell: 'here', probe: { hroldar: body() }, on: (x, w) => {
