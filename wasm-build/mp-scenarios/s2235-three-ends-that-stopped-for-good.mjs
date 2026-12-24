@@ -7,7 +7,7 @@
 //   2211. Castle Karstaag, BM_FrostGiant1. The eight trolls are dead, Krish greets both (80) and walks up with them. A goes through the castle door with him; B,
 //         some steps behind, has him back in some seconds and goes through. Then A leaves by a scroll of Divine Intervention, comes back into the
 //         caverns, finds Krish there, walks up with him once more and goes through.
-//   2320. Hircine's hall, one player. A chooses Strength; in his last words the line dies (the page goes on, nothing it says gets out); he ends, the page is
+//   2320. Hircine's hall, one player. A chooses Strength; in his last words the line dies (22 s after the answer: the page goes on, nothing it says gets out, and he ends before it notices); the page is
 //         loaded anew: the aspect stands there and the server's log says quest.scene_ended. The timing is read, not assumed: his script's `speech` must be
 //         11 to 13 after the cut, 16 before the reload and 16 on the new page, else NOT JUDGED.
 // FAIL: only what is judged. A setup that does not come about, a page that is gone, or the time limit is NOT JUDGED and says at what. After either it prints the
@@ -59,7 +59,7 @@ export const TROLLS = [[-7080, 1507, -671], [-6158, -1045, -1158], [-4135, -1268
 export const WAY = [[-8640, 3626, -1026], [-8673, 2959, -780], [-8651, 2143, -690], [-8383, 1616, -659], [-7660, 1548, -651], [-7168, 2085, -630], [-7173, 2632, -649], [-7184, 3187, -597], [-6975, 3912, -487], [-6472, 3907, -490],
   [-6119, 3497, -637], [-5368, 3308, -630], [-4864, 3072, -645], [-4299, 3042, -640], [-3779, 2998, -681], [-3006, 2930, -678], [-2729, 2363, -659], [-2561, 1582, -670], [-2560, 1024, -660], [-2560, 512, -695], [-2304, 0, -683],
   [-1680, 51, -539], [-980, -16, -241], [-246, 5, -112], [375, -130, -91]];
-export const HUNT = { quest: 'bm_wildhunt', hall: "Solstheim, Mortrag Glacier: Huntsman's Hall", he: 'bm_hircine2', heAt: { x: 330, y: 5616, z: -960 }, giant: 'bm_frost_giant', aspect: 'bm_hircine_straspect', stage: 87, LAST: [11, 13], OVER: 16 };
+export const HUNT = { quest: 'bm_wildhunt', hall: "Solstheim, Mortrag Glacier: Huntsman's Hall", he: 'bm_hircine2', heAt: { x: 330, y: 5616, z: -960 }, giant: 'bm_frost_giant', aspect: 'bm_hircine_straspect', stage: 87, LAST: [11, 13], OVER: 16, CUT_AFTER_MS: 22_000 };
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'harness-out', 's2235');
 const xyz = ([x, y, z]) => ({ x, y, z: z + 20 }), at = (p) => (p ? [p.x, p.y, p.z ?? 0].map(Math.round).join(',') : '?');
 const inCell = (cell) => `String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(cell.toLowerCase())}`;
@@ -84,10 +84,11 @@ export function cutLine(w) {
   return 1;
 }
 /** What 2320's numbers say: `cut`, `end`, `anew` his script's `speech` after the cut, before the reload and on the new page; `stands`, `ended` afterwards. */
-export function judgeHunt({ cut, end, anew, stands, ended }) {
+export function judgeHunt({ cut, end, kept = true, anew, stands, ended }) {
   const [from, to] = HUNT.LAST, said = `speech ${cut} at the cut, ${end} before the reload, ${anew} on the new page`;
   if (!(cut >= from && cut <= to)) return { skip: `the line was not cut in his last words (${said})` };
   if (!(end >= HUNT.OVER)) return { skip: `his scene did not end while the line was dead (${said})` };
+  if (!kept && !ended) return { skip: `the page noticed the dead line before it looked at his last number, so nothing was put by (${said}): not what 2320 is about` };
   if (stands && ended) return { ok: `${said}; the aspect stands there, by quest.scene_ended` };
   if (stands) return { skip: `the aspect stands there, but the server did not say quest.scene_ended: it came another way (${said})` };
   if (!(anew >= HUNT.OVER)) return { skip: `the new page did not keep his number (${said}): not what 2320 is about` };
@@ -271,7 +272,7 @@ export const PARTS = {
   async 2320(ctx, P) {
     const M = HUNT;
     const speech = async (c) => Number((await localsOf(c, M.he)).vars?.speech ?? NaN);
-    const { a, cut, end } = await P.setup('his last words on a dead line', async () => {
+    const { a, cut, end, kept } = await P.setup('his last words on a dead line', async () => {
       const a = await ctx.launchClient('s35hun-a', '', { ...BOOT, startCell: M.hall });
       P.on(a);
       await a.waitFor('window.omw.state.journalSynced === "true"', STEP, 'the journal is there');
@@ -284,21 +285,27 @@ export const PARTS = {
       assert.ok(await waitBox(ctx, a, { buttons: 3, ms: 120_000 }), 'he never asked');
       await pressBox(a, 0);
       await reaches(a, M.quest, M.stage, 'the answer (Strength)');
-      await ctx.sleep(1_500); // the answer is on the server
+      // His last words take 27.7 s, his 16 comes 1.2 s later. A page looks at his numbers only until it has noticed the dead line (12 s): cut 1.5 s after the
+      // answer (65b8c54f, 24 December) it had noticed long before the 16, and the new page played his end again by itself.
+      await ctx.sleep(M.CUT_AFTER_MS);
       await a.eval(`(${cutLine.toString()})(window)`);
       const cut = await speech(a);
       let end = cut;
-      for (const until = Date.now() + 75_000; end < M.OVER && Date.now() < until; await ctx.sleep(1_000)) end = await speech(a);
+      const t = Date.now();
+      for (; end < M.OVER && Date.now() < t + 75_000; await ctx.sleep(500)) end = await speech(a);
+      const after = Math.round((Date.now() - t) / 100) / 10;
+      await ctx.sleep(1_000); // his numbers are looked at once a second
+      const kept = await a.eval('window.omw.state.state === "Joined"') === true;
       await ctx.sleep(8_000); // the page has put his last number by
-      ctx.log(`   on the dead line: speech ${cut} to ${end}, the aspect ${(await a.eval(standingExpr(M.aspect))) ? 'stood' : 'did not stand'} there; kept back: ${JSON.stringify((await a.eval('window.__s2235.names')) ?? {})}`);
-      return { a, cut, end };
+      ctx.log(`   on the dead line: speech ${cut} to ${end} in ${after} s, the page had ${kept ? 'not yet' : 'already'} noticed; the aspect ${(await a.eval(standingExpr(M.aspect))) ? 'stood' : 'did not stand'} there; kept back: ${JSON.stringify((await a.eval('window.__s2235.names')) ?? {})}`);
+      return { a, cut, end, kept };
     });
     const t0 = Date.now();
     await P.setup('the page is loaded anew', () => reloadPage(a));
     const stands = await a.waitFor(standingExpr(M.aspect), LONG, 'the aspect').then(() => true, () => false);
     const anew = await P.setup("Hircine's number on the new page", () => speech(a));
     const ended = srvEvents(ctx, 'quest.scene_ended').some((e) => Date.parse(e.ts) >= t0 && e.script === 'hircine2script' && e.show === true);
-    const r = judgeHunt({ cut, end, anew, stands, ended });
+    const r = judgeHunt({ cut, end, kept, anew, stands, ended });
     if (r.skip) throw new Unjudged(r.skip);
     assert.ok(r.ok, r.fail);
     ctx.log(`   ${r.ok}`);

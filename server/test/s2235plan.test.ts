@@ -13,9 +13,9 @@ type Said = { ok?: string; fail?: string; skip?: string };
 interface Scen {
   ALMA: { quest: string; dome: string; out: string; body: string; her: string; band: string; herAt: P; a: P; aHears: P; b: P; SHOWS: number };
   KRISH: { quest: string; cell: string; hall: string; rec: string; at: P; door: string; doorAt: P; troll: string; REACH: number; fort: string; fortVia: string; shrineAt: P; hallVia: string };
-  HUNT: { hall: string; he: string; heAt: P; giant: string; aspect: string; stage: number; LAST: number[]; OVER: number };
+  HUNT: { hall: string; he: string; heAt: P; giant: string; aspect: string; stage: number; LAST: number[]; OVER: number; CUT_AFTER_MS: number };
   TROLLS: number[][]; WAY: number[][]; LIMIT_MS: Record<string, number>; CLAIMS: Record<string, string>; PARTS: Record<string, unknown>; timeoutMs: number; managedPeer: boolean; serverRules: string;
-  wantedOf(only?: string): number[]; judgeHunt(n: { cut: number; end: number; anew: number; stands: boolean; ended: boolean }): Said; cutLine(w: unknown): number;
+  wantedOf(only?: string): number[]; judgeHunt(n: { cut: number; end: number; kept?: boolean; anew: number; stands: boolean; ended: boolean }): Said; cutLine(w: unknown): number;
 }
 const file = scenarioFile('s2235'), gone = skipWithout(file);
 const skip = gone || (MW && existsSync(join(MW, 'Bloodmoon.esm')) && existsSync(join(MW, 'Tribunal.esm')) ? false : 'no retail expansions');
@@ -35,8 +35,10 @@ test('s2235: which parts are played, and what it says of the hunt', { skip: gone
   assert.match(m.judgeHunt(good).ok!, /scene_ended/);
   assert.match(m.judgeHunt({ ...good, stands: false, ended: false }).fail!, /nobody stands in the hall/, 'the fault itself');
   assert.match(m.judgeHunt({ ...good, stands: false }).fail!, /was logged/, 'the server says so and nobody comes');
-  for (const [why, x] of [['cut too late', { cut: 14 }], ['no number', { cut: NaN }], ['he never ended', { end: 13 }], ['came another way', { ended: false }], ['the number was not kept', { anew: 0, stands: false, ended: false }]] as const)
+  for (const [why, x] of [['cut too late', { cut: 14 }], ['no number', { cut: NaN }], ['he never ended', { end: 13 }], ['came another way', { ended: false }], ['noticed too early', { kept: false, ended: false }], ['noticed too early, nobody there', { kept: false, stands: false, ended: false }], ['the number was not kept', { anew: 0, stands: false, ended: false }]] as const)
     assert.ok(m.judgeHunt({ ...good, ...x }).skip, `${why}: neither a pass nor a fail`);
+  const over = 27_700 + 1_200, after = over - m.HUNT.CUT_AFTER_MS; // his voice (BM_wildhunt5) and the script's timer
+  assert.ok(after >= 4_000 && after + 1_000 <= 12_000 - 2_000, 'his 16 comes after the cut, and is looked at before the page notices the dead line (LIVENESS_SECONDS)');
   srcMatch(journeyText(), journeyRow('s2235'), 'JOURNEY.md has the row');
 });
 
