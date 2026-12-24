@@ -1,7 +1,9 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 2281: a lever of the Clockwork City keeps its door's way in the door's `state` (1 open, 0 shut) and shows it by playing
-// a group. After a new login the door is drawn shut; the 1 that came back made the first pull play the shutting.
+// a group. After a new login the door is drawn shut; the 1 that came back made the first pull play the shutting. It came back only for who
+// had clicked on the door itself in the six seconds before the pull: the doors' script (LocalState) is the world's, with script classes on as
+// well, and a page files its own scripts' objects and what was clicked on (the control run of s2234, 24 December: the levers alone file no door).
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync } from 'node:fs';
@@ -46,11 +48,11 @@ async function city(t: TestContext, o: { classes: boolean; poses: boolean }, dat
   const { scripts, placed, menu } = masters(), local: Record<string, Record<string, string>> = {}, poses: Menu = {};
   for (const n of REFS) {
     const [ref, p] = [...placed].find(([, x]) => x.id === idOf(n))!;
-    (local[p.cell] ??= {})[key(n, 0)] = n.startsWith('door') ? 'localstate' : `sotha${n}`;
+    if (!n.startsWith('door')) (local[p.cell] ??= {})[key(n, 0)] = `sotha${n}`;
     if (o.poses) (poses[p.cell] ??= {})[key(n, 0)] = menu[p.cell]?.[ref] ?? {};
   }
   const w = await groupWorld(t, { sharing: { scriptClasses: o.classes }, rules: { respawnDelaySeconds: 0 } }, { [GROUP_CELL]: { 'c:99:0': { id: 'other' } } }, {
-    'script-classes.json': Object.fromEntries(['sothalever1', 'sothalever3', 'sothalever6', 'localstate'].map((id) => [id, { run: 'client', analysis: { onActivate: id !== 'localstate' } }])),
+    'script-classes.json': Object.fromEntries(['sothalever1', 'sothalever3', 'sothalever6', 'localstate'].map((id) => [id, { run: id === 'localstate' ? 'world' : 'client', analysis: { onActivate: id !== 'localstate' } }])),
     'client-local-refs.json': local, 'menu-locals.json': poses, 'member-reads.json': { [cellOf('door6')]: { [key('door6', 0)]: ['state'] } } }, dataDir);
   /** A page that has just loaded: every door drawn shut, and what the server says of them. `touched`: the player has clicked on that door itself just before. */
   const page = (c: TestClient) => {
@@ -72,9 +74,9 @@ async function city(t: TestContext, o: { classes: boolean; poses: boolean }, dat
       const script = parse(`sotha${l}`, scripts.get(`sotha${l}`)!);
       world.log.length = 0; world.events.add('onactivate'); frame(script, own[l]!, world); frame(script, own[l]!, world);
       for (const line of world.log) { const g = /pre_door\d"?\s*->\s*playgroup,?\s*"?(idle[23])/i.exec(line)?.[1]; if (g) open[door] = g.toLowerCase() === 'idle2'; }
-      // What was clicked is filed with script classes on or off (quests.lua onActivate); the door only as an object of a page's own script.
+      // What was clicked is filed with script classes on or off (quests.lua onActivate); the door only when it was clicked on itself.
       for (const [k, v] of own[l]!) c.sendEvent('MemberVarUpdate', { ref: contentRef(index(l)), cellKey: cell, name: k, value: v });
-      if (o.classes || touched) c.sendEvent('MemberVarUpdate', { ref: contentRef(index(door)), cellKey: cell, name: 'state', value: world.inputs.get(`act_sotha_pre_${door}.state`)! });
+      if (touched) c.sendEvent('MemberVarUpdate', { ref: contentRef(index(door)), cellKey: cell, name: 'state', value: world.inputs.get(`act_sotha_pre_${door}.state`)! });
       await settle();
       return open[door] === true;
     };
@@ -106,11 +108,24 @@ test('finding 2281 on the retail masters: the levers of the Clockwork City and t
   }
 });
 
-const both = [true, true], WAY = async (p: { pull(l: Lever): Promise<boolean> }): Promise<boolean[]> => [await p.pull('lever1'), await p.pull('lever6')];
+type Pull = { pull(l: Lever, touched?: boolean): Promise<boolean> };
+const both = [true, true];
+/** Through the two halls: the levers alone, or with a click on the shut door 6 before its lever. */
+const PLAIN = async (p: Pull): Promise<boolean[]> => [await p.pull('lever1'), await p.pull('lever6')];
+const WAY = async (p: Pull): Promise<boolean[]> => [await p.pull('lever1'), await p.pull('lever6', true)];
 
-test('finding 2281: door 6 opened, dead further in, awake at the arrival spot, the page loaded anew: the first door opens', { skip }, async (t) => {
+test("finding 2281 on the retail masters: the levers' scripts are the character's, the doors' is the world's: no page files a door by its lever", { skip }, async () => {
+  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+  const classes = (sq as unknown as { scan: (f: string[]) => { scriptClasses: { scripts?: Record<string, { run: string }> } & Record<string, unknown> } }).scan(defaultContentList(MW!)).scriptClasses;
+  const run = (id: string): string | undefined => ((classes.scripts ?? classes) as Record<string, { run: string }>)[id]?.run;
+  for (const l of LEVERS) assert.equal(run(l), 'client', l);
+  assert.equal(run('localstate'), 'world');
+  assert.ok([...masters().attached].some(([sid, objs]) => sid === 'localstate' && objs.includes(idOf('door6')) && objs.includes(idOf('door1'))));
+});
+
+test('finding 2281: door 6 clicked on and opened, dead further in, awake at the arrival spot, the page loaded anew: the first door opens', { skip }, async (t) => {
   const { w, page, back, gone } = await city(t, { classes: true, poses: true }), a = await w.join('Avis'), p = page(a.c);
-  assert.deepEqual([await p.pull('lever3'), await p.pull('lever3'), await p.pull('lever3')], [true, false, true], 'open, shut, open');
+  assert.deepEqual([await p.pull('lever3'), await p.pull('lever3'), await p.pull('lever3', true)], [true, false, true], 'open, shut, open');
   assert.deepEqual(await WAY(p), both);
   w.server.playerStore.update(a.charId, (d) => { d.journal = { ...d.journal, tr_sothasil: 20 }; });
   a.c.sendCellChange('sotha sil, dome of udok', 0, 0, 0);
@@ -167,22 +182,24 @@ test('finding 2281: two friends: each one\'s doors are their own, on both pages'
   assert.equal(await p.pull('lever3'), true, 'the one who stayed: their third door is still their own');
 });
 
-test('finding 2281 with script classes off: the levers work the same with the table and without; only a door clicked on itself was ever filed', { skip }, async (t) => {
-  const seen: Record<string, unknown> = {};
-  for (const poses of [false, true]) {
-    const { w, page, back, gone } = await city(t, { classes: false, poses }), a = await w.join('Avis'), p = page(a.c);
-    const names = a.c.inbox.events.filter((e) => e.name === 'OwnScripts').flatMap((e) => Object.values((e.value as { ids?: Record<string, string> }).ids ?? {}));
-    assert.deepEqual(names.filter((n) => /^sothalever|^localstate/.test(n)), [], 'the server names none of them');
-    const first = [...await WAY(p), await p.pull('lever3')];
-    await gone(a.c);
-    let c = await back(), q = page(c);
-    const next = [...await WAY(q), await q.pull('lever3'), await q.pull('lever6', false), await q.pull('lever6', true)]; // the last: door 6 clicked on, then its lever
-    await gone(c);
-    c = await back(); q = page(c);
-    seen[String(poses)] = { first, next, third: [await q.pull('lever1'), await q.pull('lever1')] };
+test('finding 2281, script classes on or off: the levers alone never did any harm, with the table or without; door 6 clicked on and then opened did', { skip }, async (t) => {
+  for (const classes of [true, false]) {
+    const seen: Record<string, unknown> = {};
+    for (const poses of [false, true]) {
+      const { w, page, back, gone } = await city(t, { classes, poses }), a = await w.join('Avis'), p = page(a.c);
+      const names = a.c.inbox.events.filter((e) => e.name === 'OwnScripts').flatMap((e) => Object.values((e.value as { ids?: Record<string, string> }).ids ?? {}));
+      assert.deepEqual(names.filter((n) => /^sothalever|^localstate/.test(n)), [], 'the server names none of them');
+      const first = [...await PLAIN(p), await p.pull('lever3')];
+      await gone(a.c);
+      let c = await back(), q = page(c);
+      const next = [...await PLAIN(q), await q.pull('lever3'), await q.pull('lever6'), await q.pull('lever6', true)]; // the last: door 6 clicked on, then its lever
+      await gone(c);
+      c = await back(); q = page(c);
+      seen[String(poses)] = { first, next, third: [await q.pull('lever1'), await q.pull('lever1')] };
+    }
+    const usual = { first: [true, true, true], next: [true, true, true, false, true] };
+    assert.deepEqual(seen, { false: { ...usual, third: [false, false] }, true: { ...usual, third: [true, true] } }, `script classes ${classes ? 'on' : 'off'}`);
   }
-  const usual = { first: [true, true, true], next: [true, true, true, false, true] };
-  assert.deepEqual(seen, { false: { ...usual, third: [false, false] }, true: { ...usual, third: [true, true] } });
 });
 
 test('finding 2281: the fabricant machine lets everybody through after a new login, whatever it was doing', { skip }, () => {
