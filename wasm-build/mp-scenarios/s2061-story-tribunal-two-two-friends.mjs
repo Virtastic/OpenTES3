@@ -10,7 +10,7 @@
 // scenario had played; Azura, on two pages that were reloaded after her death and had been in the courtyard before
 // (finding 1410); Helseth's armour.
 //
-// SEAMS: the walks between cells, plain talk (set), the blade up to its flame (s1450), the way through the Clockwork
+// SEAMS: a rest of 31 days at the start (the new world's calendar), the walks between cells, plain talk (set), the blade up to its flame (s1450), the way through the Clockwork
 // City (s1556, s1577), Almalexia's enable in the chapel (s2060 plays it). A stranger finds the Dome without her.
 import assert from 'node:assert/strict';
 import { hitUntil } from './_phase.mjs';
@@ -47,6 +47,14 @@ export const ANCHORS = {
   'sotha sil, dome of sotha sil': 'in_sotha_pillars01',
   'mournhold, temple courtyard': 'ex_mh_wall_02',
 };
+
+/** A new world's clock starts 31 days before 16 Last Seed, the day DaysPassed counts from, and until then DaysPassed stays 1 (cellstore.ts emptyWorldM7State,
+ *  world.lua daysPassedOf). KarrodMovement and barAssScript wait for DaysPassed to rise, so both friends first go past that day. The live world is far past it.
+ *  (e3469d9b, 24 December, 13:52: a rest of 25 h and Karrod never came back.) */
+async function calendarStarts(S) {
+  for (const c of S.both) { seam(S.ctx, c, "a rest of 31 days: the new test world begins a month before the game's first day"); await c.cmd('rest:744'); }
+  await S.ctx.sleep(6_000); // two requests each (720 h at most), and their answers
+}
 
 /** The day's wait: Karrod goes to the Winged Guar when they leave the room, and is back a day later (KarrodMovement, each their own). */
 async function dayBefore(S, c) {
@@ -101,6 +109,7 @@ async function wayOut(S, c) {
 
 export const STEPS = [
   { set: [['tr_dbattack', 100], ['tr_dbhunt', 110], ['tr_killgoblins', 100], ['tr_shrinedead', 100], ['tr_mazedband', 100], ['tr_mhattack', 100], ['tr_bamz', 12]], why: 'the first half (s2060) and the talk after the attack' },
+  { by: 'a', friend: 'free', name: 'the calendar', run: calendarStarts },
   // B stays 570 units off: the watcher writes 50 within 200, so B's comes from A.
   { by: 'a', q: 'tr_bamz', stage: 50, name: 'the fight in the Hearthfire Hall', cell: HEARTH, at: [3012, 3759, 13376], ms: LONG,
     preBoth: [{ gvar: ['MournholdAttack', -1], why: 'the attack on Mournhold is over (s2060)' }],
