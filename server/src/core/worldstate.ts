@@ -3662,7 +3662,12 @@ export class WorldState {
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
       if (p.id === exceptId) return;
       if (p.system === true) { p.peer.sendEvent(name, body); return; }
-      if ((this.viewerPhaseKey(p, tagCell) ?? BASE_PHASE) !== vphase) return;
+      if ((this.viewerPhaseKey(p, tagCell) ?? BASE_PHASE) !== vphase) {
+        // Finding 2211: it comes in where they stand, and they see the world of its walker here (their party's leader's): in the room it left they
+        // are judged by their own. The friend up in the hall had Krish taken home when the leader came up, and the leader's never came in.
+        const c = tagCell === cellKey ? undefined : this.viewerOf(p, cellKey);
+        if (c === undefined || c === p.charId || this.playerPhaseKey?.(c, tagCell) !== vphase) return;
+      }
       p.peer.sendEvent(name, altPlain && alt!.to(p) ? altPlain : plain);
     });
   }

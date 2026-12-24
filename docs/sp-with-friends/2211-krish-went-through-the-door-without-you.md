@@ -21,7 +21,9 @@
   the test all of them had him in the hall. s2235 did not play the friend at the door, because both went through in the same second.
 - **Second fix:** the page is told `ObjectRelocate` with `home` (the message of finding 773, which the released pages know), wherever the player is at that moment. This covers every live change from "a quest has it in another cell" to
   "at home": a guest who leaves the party in the middle of a walk (1186), a walk that ends or goes stale away from home, a step that is taken back. Not when the NPC is dead or hidden there.
-- **Proof:** `server/test/krishpage2211.test.ts` follows where the page has him by what it is sent: the friend at the door, the leader at the door, back at once, back late, alone, a new login (red before, but for the login, which
+- **Third fix, a hole of its own, on the release head as well:** when the **leader** is the slower one and comes up with a second Krish, the friend up there loses theirs: they see the leader's world from then on, in which he
+  still stands at the door, so their page takes him home, and the leader's crossing was not told to them, because it was judged by how they see the caverns. Now it is judged by the world they see where they stand.
+- **Proof of both:** `server/test/krishpage2211.test.ts` follows where the page has him by what it is sent: the friend at the door, the leader at the door, back at once, back late, alone, a new login (red before, but for the login, which
   was right already); `wasm-build/lua-tests/run.lua` "Finding 2211" does the page's half in the real scripts. Not seen in a browser yet.
 - **He does not walk until you are near him:** in that run he stood still for 55 s with the player 597 units away. That is the game's own rule: a follower sets off once its leader has been within about 500 units and in sight.
 - **Together with [2450](2450-a-friend-killed-the-one-you-must-talk-to.md) and strangers:** two parties at the door in the same moment each keep their own; a friend who kills

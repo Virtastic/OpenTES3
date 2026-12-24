@@ -68,6 +68,21 @@ for (const first of [0, 1]) test(`2211: ${first ? 'the leader' : 'the friend'} w
   assert.ok(sees(w, a, HALL) && bodyOf(a).cell === HALL, `and up there he stays: ${page(w, a)}`);
 });
 
+for (const first of [0, 1]) test(`2211: then ${first ? 'the leader' : 'the friend'} goes up with him as well: he stands in the hall on both pages`, async (t) => {
+  const { w, fs } = await castle(t, ['Avis', 'Brannoc']);
+  const a = fs[first]!, b = fs[1 - first]!;
+  await w.walk(a, HALL);
+  await upstairs(w, live(w, CELL)[0]!.phase);
+  await until(() => sees(w, b, CELL)?.follow === b.id, page(w, b), 40_000);
+  await settle(300);
+  const second = sees(w, b, CELL)!.phase;
+  await w.walk(b, HALL);
+  await settle(300);
+  await upstairs(w, second);
+  await settle(4600);
+  for (const f of [a, b]) assert.ok(sees(w, f, HALL) && bodyOf(f).cell === HALL, `both have him in the hall: ${page(w, f)}`);
+});
+
 test('2211: out of the castle and back at once, a friend still up there', async (t) => {
   const { w, fs: [a, b] } = await castle(t, ['Avis', 'Brannoc']);
   for (const f of [a!, b!]) await w.walk(f, HALL);
