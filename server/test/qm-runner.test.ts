@@ -177,7 +177,7 @@ function page(o: { cell: string; off?: string[]; deaf?: string[]; door?: string;
     } };
   return { c, sent, logs, ctx: { log: () => {}, sleep: () => new Promise((r) => setTimeout(r, 1)), serverLogTail: () => server.join('\n'), serverLogSince: () => ({ text: server.join('\n'), mark: 0 }) }, w };
 }
-const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50, holds: 60, back: 50, forced: 200 }); return m; };
+const s710 = async () => { const m = await import(pathToFileURL(join(DIR, 's710-quest-matrix.mjs')).href); Object.assign(m.PACE, { states: false, move: 0, snap: 0, seam: 0, global: 1, poll: 1, wait: 50, holds: 60, back: 50, rise: 50, forced: 200 }); return m; };
 
 test('OT3-2599: a script line whose door is switched off for this character goes to the next ref at once (co_9 20 stood 90 s at the Raven Rock mine)', { skip }, async () => {
   const { goTo } = await s710();
@@ -470,6 +470,52 @@ test('OT3-2599: creatures that rise are killed as often as the script waits for,
   assert.equal(on.said, 'KILLED s1 3 times | KILLED s4 3 times');
   const off = await run(false);
   assert.match(off.said, /^KILLED s1 1 of 3 times: it did not stand up again \| .*SCRIPT sprig4 did not set 30/);
+  // With script classes on their script raises them: then it is a fault, and no hook calls the row passed.
+  const was = process.env.HARNESS_SCRIPT_CLASSES;
+  process.env.HARNESS_SCRIPT_CLASSES = '1';
+  try {
+    assert.equal((await run(true)).said, 'KILLED s1 3 times | KILLED s4 3 times');
+    await assert.rejects(run(false), /did not write 30 \(journal nothing\): KILLED s1 1 of 3 times.*no hook stands in/);
+  } finally { if (was === undefined) delete process.env.HARNESS_SCRIPT_CLASSES; else process.env.HARNESS_SCRIPT_CLASSES = was; }
+});
+
+test('OT3-2599: a character killed among creatures that rise travels again and goes on where the count stood (co_10 30 in a party: dead after one blow, both stopped)', { skip }, async () => {
+  const fight = async (deaths: number) => {
+    let n = 0, blows = 0;
+    const p = page({ cell: 'here', probe: { s1: body() }, on: (x, w) => {
+      if (x.startsWith('mwscript:') && /PositionCell/.test(x)) w.state['away'] = false;
+      if (!/^hitn:s1/.test(x) || w.probe['s1']!['dead'] || w.state['away']) return;
+      if (++blows >= 2 && blows < 2 + deaths) { w.server.push('{"event":"player.death","id":2,"name":"A"}'); w.state['away'] = true; w.state['cell'] = 'shrine'; return; } // the others struck first
+      n++; w.state['killCountOf'] = `s1=${n}`; w.probe['s1']!['dead'] = true;
+      if (n < 3) setTimeout(() => { w.probe['s1']!['dead'] = false; }, 5); else w.set('q', 30);
+    } });
+    const ctx = { ...p.ctx, sleep: () => p.ctx.sleep() };
+    const { playStep } = await s710();
+    const step = { act: 'script', stage: 30, script: 'sprig4', seams: [], falls: [{ npc: 's1', ...HERE, n: 3 }] };
+    const said = await playStep(ctx, p.c, {}, { id: 'q', steps: [step] }, step, 0).then((r: { seams: string[] }) => r.seams.join(' | '), (e: Error) => `STOPPED ${e.message}`) as string;
+    return { said, hooked: p.sent.some((x) => x.startsWith('quest:')) };
+  };
+  const once = await fight(1);
+  assert.match(once.said, /^DIED at s1, death 2 \(player\.death; respawned in "shrine"\): travelled again.*KILLED s1 3 times$/); assert.equal(once.hooked, false);
+  assert.match((await fight(9)).said, /^STOPPED .*the character died/, 'not for ever');
+});
+
+test('OT3-2599: a talk a fighting speaker has begun by script goes on; closed, it is a fight and no word more (a2_2_6thhouse 49, both friends)', { skip }, async () => {
+  const gares = async (fight: number) => {
+    const p = page({ cell: 'here', probe: { gares: { ...body(), fight } }, on: (x, w) => {
+      const lock = (granted: boolean): void => { w.state['dialogueLock'] = JSON.stringify(granted ? { ref: 'gares', granted } : { ref: 'gares', granted, reason: 'busy_combat' }); };
+      if (x === 'bot:close' || x === 'bot:goodbye') { w.state['uiMode'] = 'none'; lock(false); if (fight >= 80) w.state['angry'] = true; }
+      if (x === 'bot:topics') w.say(x, { topics: ['friendship'] });
+      if (x === 'bot:talk:gares' && !w.state['angry']) { lock(true); w.state['uiMode'] = 'Dialogue'; w.say(x, { info: 'hi', topics: ['friendship'] }); }
+      if (x === 'bot:topic:friendship') { w.say(x, { info: 'f' }); w.set('q', 49); }
+    } });
+    p.w.state['uiMode'] = 'Dialogue'; p.w.state['dialogueLock'] = '{"ref":"gares","granted":true}'; // his script, as they came near
+    await play(p, { act: 'talk', stage: 49, npc: 'gares', ...HERE, topic: 'friendship', expectInfo: 'f', choices: [], seams: [] });
+    return p.sent;
+  };
+  const sent = await gares(90);
+  assert.ok(sent.indexOf('bot:topic:friendship') >= 0 && !sent.slice(0, sent.indexOf('bot:topic:friendship')).some((x) => x === 'bot:close' || x === 'bot:goodbye' || x.startsWith('bot:talk')), sent.join(' | '));
+  assert.ok((await gares(30)).includes('bot:talk:gares'), 'a peaceful one is spoken to anew, as before');
 });
 
 test('OT3-2599: a spell the speaker\'s script asks for is given, never its local (bm_skaalattack 50)', { skip }, async () => {
@@ -687,7 +733,7 @@ test('OT3-872: s710 closes leftover windows, brings an unseen NPC, and says whic
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
   srcMatch(src, /await clearWindows\(ctx, c, 'from the last step'\)/);
   assert.equal((src.match(/seams\.push\(\.\.\.await bringNpc\(ctx, c, cells, step\)\)/g) ?? []).length, 4); // the kill step; the talk's trip again after a death at the Activate (OT3-889), in the conversation (OT3-898), and back to the speaker after the arrival (OT3-911)
-  srcMatch(src, /brought = await bringNpc\(ctx, c, cells, step\);/); // the talk step, retried after a death (OT3-884)
+  srcMatch(src, /brought = begun \? \[\] : await bringNpc\(ctx, c, cells, step\);/); // the talk step, retried after a death (OT3-884)
   srcMatch(src, /unseenAction\(\{ seen, dead, disabled: !!off\[step\.npc\]/);
   srcMatch(src, /greeting INFO \$\{r\.info/);
   srcNoMatch(src, /enableIfUnseen/);
@@ -958,7 +1004,7 @@ test('OT3-891: the greeting is the first response that is no voice bark; a first
   const dlg = readFileSync(join(DIR, '_dialogue.mjs'), 'utf8');
   srcMatch(dlg, /if \(adoptOpenTalk\(\{ mode: [^\n]*firstTalk: !!opts\.firstTalk, helloGreets: opts\.helloGreets \}\)\)/);
   const src = readFileSync(join(DIR, 's710-quest-matrix.mjs'), 'utf8');
-  srcMatch(src, /talkTo\(ctx, c, step\.npc, \{ side, firstTalk: !!step\.firstTalk, helloGreets: step\.helloGreets, stop: enough \}\)/);
+  srcMatch(src, /talkTo\(ctx, c, step\.npc, \{ side, firstTalk: !!step\.firstTalk \|\| await theirsAndHostile\(c, step\), helloGreets: step\.helloGreets, stop: enough \}\)/);
   srcMatch(src, /greeting INFO \$\{greetingInfo\(greet\)/);
 });
 

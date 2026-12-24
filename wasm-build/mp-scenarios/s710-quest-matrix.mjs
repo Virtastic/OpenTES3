@@ -126,7 +126,7 @@ const OUTDOOR = /^-?\d+,-?\d+$/;
 /** The waits no state answers. s2073 (the fast matrix, which plays these same steps) turns `states`
  *  on: `settle` then ends as soon as the cell's actors stand still in the probe, and a poll looks
  *  more often. This scenario keeps the times its recorded runs were measured with. */
-export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000, wait: 20_000, holds: 2_500, back: 20_000, forced: 6_000 };
+export const PACE = { states: false, move: 3_000, snap: 1_500, seam: 500, global: 1_500, poll: 1_000, wait: 20_000, holds: 2_500, back: 20_000, rise: 40_000, forced: 6_000 };
 async function settle(ctx, c, ms) {
   if (!PACE.states) return ctx.sleep(ms);
   const t0 = Date.now();
@@ -713,18 +713,33 @@ function keepAlive(ctx, c) {
   })();
   return async () => { st.on = false; wake(); await run; return keptAliveNote(st); };
 }
+/** Are the script classes on in this run (HARNESS_SCRIPT_CLASSES)? */
+const classesOn = (env) => /^(1|true|on|yes)$/i.test(env.HARNESS_SCRIPT_CLASSES ?? '');
 /** The victims of a step that rise again (the spriggans of Raven Rock: deathvar 3 each). A body whose script does
  *  not raise it (the script classes are off) is said so, and the step goes on to its hook. */
 async function fellAll(ctx, c, cells, step) {
   const said = [];
   for (const v of step.falls) {
-    await goTo(ctx, c, cells, v.cell, v.pos);
     let k = 0;
-    for (; k < v.n; k++) {
-      const up = await c.waitFor(standing(v.npc), k ? PACE.wait : 60_000, `${c.name}: ${v.npc} standing for death ${k + 1}`).then(() => true, () => false);
-      if (!up) break;
-      await killThroughHolder(ctx, c, v.npc, (await deadCount(c, v.npc)) + 1, `${step.script}: ${v.npc}, death ${k + 1}`);
-      await ctx.sleep(PACE.global);
+    for (let again = 0; ; again++) { // the others they fight beside can kill the character: once more, toughened, as at every other kill (OT3-889, 909)
+      const died0 = deathCount(ctx, c);
+      try {
+        await goTo(ctx, c, cells, v.cell, v.pos);
+        for (; k < v.n; k++) {
+          const up = await c.waitFor(standing(v.npc), k ? PACE.rise : 60_000, `${c.name}: ${v.npc} standing for death ${k + 1}`).then(() => true, () => false);
+          if (!up && diedSince(died0, deathCount(ctx, c))) throw Object.assign(new Error(`${c.name}: ${step.script}: the character died before ${v.npc} was seen`), { died: true });
+          if (!up) break;
+          await killThroughHolder(ctx, c, v.npc, (await deadCount(c, v.npc)) + 1, `${step.script}: ${v.npc}, death ${k + 1}`, died0);
+          await ctx.sleep(PACE.global);
+        }
+        break;
+      } catch (e) {
+        if (again >= 2 || !(e.died || diedSince(died0, deathCount(ctx, c)))) throw e;
+        await ctx.sleep(8_000); // the respawn teleport lands first
+        said.push(`DIED at ${v.npc}, death ${k + 1} (player.death; respawned in "${await cellNow(c)}"): travelled again`);
+        const tough = toughenSteps(String(await c.eval('window.omw.state.selfStats||""')), { keepAlive: KEEPALIVE });
+        if (tough > 0) said.push(`TOUGHENED to max ${await toughen(ctx, c, tough)} before the next try at ${v.npc}`);
+      }
     }
     said.push(k === v.n ? `KILLED ${v.npc} ${k} times` : `KILLED ${v.npc} ${k} of ${v.n} times: it did not stand up again`);
   }
@@ -759,13 +774,22 @@ async function reachScript(ctx, c, cells, step, done) {
   }
   return `${said.join(', ')}${await done() ? `: it wrote ${(step.oneOf ?? [step.stage]).join(' or ')}` : ''}`;
 }
+/** Has a speaker who fights (Fight >= 80) begun this step's talk by their own script? Dagoth Gares speaks to whoever comes near, and whoever
+ *  leaves that window is attacked, in the original too: a player goes on talking (a2_2_6thhouse 49, both friends, 24 December). */
+async function theirsAndHostile(c, step) {
+  if (step.act !== 'talk') return false;
+  if (!adoptOpenTalk({ mode: await c.eval('window.omw.state.uiMode||"none"'), lock: await lockNow(c), npc: step.npc, firstTalk: true })) return false;
+  return Number((await probeRow(c, step.npc).catch(() => null))?.fight) >= 80;
+}
 async function playStepHere(ctx, c, cells, plan, step, side) {
   const seams = [];
   const fail = (why) => { throw new Blocked(why); };
   if (severalKinds(step)) await c.eval(COUNT_ALL).catch(() => {}); // a kill step, or a script that waits for them (bm_skaalattack 20)
   // A window the last step left up (a ForceGreeting on arrival, a conversation open across the
   // dead seam's trip: 80f43aa0's "window-open:Dialogue") goes before anything moves (OT3-872).
-  await clearWindows(ctx, c, 'from the last step');
+  // Not the one the speaker of this very step has begun by script, when closing it means a fight (theirsAndHostile).
+  if (await theirsAndHostile(c, step)) ctx.log(`  (${c.name}: ${step.npc} has begun the talk of this step already: it goes on)`);
+  else await clearWindows(ctx, c, 'from the last step');
   // An earlier step's line set a later stage as well (OT3-865: b5_sarethihort 5 read 10): this
   // stage was passed through, not missed.
   const at = await stageOf(c, questOf(plan));
@@ -813,6 +837,10 @@ async function playStepHere(ctx, c, cells, plan, step, side) {
     else if (!(await done())) {
       // All dead by the server's word, and the script has written nothing: that is to be looked at, not set by a hook.
       if (seams.some((x) => x.includes('; CREDITED BY THE SERVER: '))) fail(`${step.script} did not write ${step.stage} (journal ${now ?? 'nothing'}) though the server credited every victim to this character: no hook stands in for that`);
+      // With script classes on her script raises her (finding 184): who never stood, or stayed down too soon, is the game's fault or the
+      // trial's, and a hook would call the row passed (co_10 in a party on 24 December: 0 of 3 for all four, "seams").
+      const down = seams.filter((x) => /^KILLED .* \d+ of \d+ times: it did not stand up again$/.test(x));
+      if (down.length && classesOn(process.env)) fail(`${step.script} did not write ${step.stage} (journal ${now ?? 'nothing'}): ${down.join('; ')}: no hook stands in for that with script classes on`);
       seams.push(`SCRIPT ${step.script} did not set ${step.stage}: set by quest:`);
       await c.cmd(`quest:${questOf(plan)}:${step.stage}`);
       await c.waitFor(reachedExpr(plan, step), 20_000, `${c.name}: hook ${plan.id} ${step.stage}`);
@@ -1067,10 +1095,11 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
       // They walk in together: whoever comes in alone is struck down in two seconds (Gualtierus Spurius and a level 1 character).
       // After a death the first look is without that fetch: a player walks back in, and whoever followed them is still there or is not.
       if (step.beside && !tries && await cellNow(c) !== step.cell) await runVia(ctx, c, cells, fetchLine(step.beside, cells[step.cell] ?? { name: step.cell, interior: !OUTDOOR.test(step.cell) }, step.pos)).catch(() => {});
-      await goTo(ctx, c, cells, step.cell, step.pos, side);
+      const begun = !step.beside && await theirsAndHostile(c, step); // they stand before each other
+      if (!begun) await goTo(ctx, c, cells, step.cell, step.pos, side);
       if (step.beside) seams.push(...await companion(ctx, c, cells, step));
       for (; inCell.length; inCell = inCell.slice(1)) seams.push(await applySeam(ctx, c, cells, inCell[0], step, held));
-      brought = await bringNpc(ctx, c, cells, step);
+      brought = begun ? [] : await bringNpc(ctx, c, cells, step);
       // Inside the tries: one blow of his can kill before he is calm, and the judging then went on from the respawn (bm_smugglers 90).
       if (step.beside) brought = [...brought, await calmed(ctx, c, step, () => deaths() > died)];
     } catch (e) { err = e; }
@@ -1248,7 +1277,7 @@ async function converse(ctx, c, cells, plan, step, side, seams, taughtEarly = fa
   // the warp beside her fell to the seabed) is fetched back to that spot, once.
   for (let again = 0, fetched = false, asked = false; ; again++) {
     const d0 = deathCount(ctx, c);
-    try { r = await talkTo(ctx, c, step.npc, { side, firstTalk: !!step.firstTalk, helloGreets: step.helloGreets, stop: enough }); break; } catch (e) {
+    try { r = await talkTo(ctx, c, step.npc, { side, firstTalk: !!step.firstTalk || await theirsAndHostile(c, step), helloGreets: step.helloGreets, stop: enough }); break; } catch (e) {
       if (enough()) throw new Blocked(notTalkableNote(step.npc, 'several', (await probeRow(c, step.npc).catch(() => null))?.fight)); // playTalk says how many
       if (again < 2 && deathCount(ctx, c) > d0) {
         await ctx.sleep(8_000); // the respawn teleport lands first
