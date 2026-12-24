@@ -124,6 +124,8 @@ export async function grandTour(ctx, renderer) {
     for (let i = 0; i < HOME_EVERY; i++) { await stop(PLACES[places % PLACES.length]); places++; }
     homes.push(await stop(HOME));
     ctx.log(homeLine(homes));
+    // All of the engine's counters as they are (navmesh cache, preloader and more; the stop's own line has only some): read behind the samples, reported only.
+    await c.eval('JSON.stringify(globalThis.__omwCensus || null)').then((s) => ctx.log(`CENSUS home ${homes.length}, minute ${minutes().toFixed(1)}: ${s}`)).catch(() => {});
   }
 
   const verdict = judgeTour(homes, rows, { budgetMb });
