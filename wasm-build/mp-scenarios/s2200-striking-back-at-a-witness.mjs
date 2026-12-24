@@ -8,11 +8,12 @@
 //   2. (1615) A steals and is attacked, then strikes back once, for 1 health. That opens A's private fight and A's bounty stays the theft's.
 //      Before: 40 gold more, an assault, reported by the witness who had begun it.
 // Both parts are run, and each gives its own verdict line. NOT JUDGED (red) when nobody attacks, or the scamp strikes nobody within two minutes.
-// HOOKS: takeowned (the hand's own take), learnspell / the cast key, sethp: (both kept alive), hitn: (A's one blow).
+// HOOKS: takeowned (the hand's own take), learnspell / the cast key, sethpbase: and sethp: (both kept alive), hitn: (A's one blow).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the scamp meets a witness and not only Arrille's summoned skeleton; a second owned item is in reach
 // for A. Retail data + managed peer (C++ and Lua of 1265986ec). Two clients, about 7 minutes, estimated. Unrun at commit time.
 import assert from 'node:assert/strict';
 import { aiProbe } from './_companion.mjs';
+import { toughen } from './_journey.mjs';
 import { RETAIL, STEP, peerLines, probeAll, srvEvents } from './_phase.mjs';
 import { pairIn } from './_solstheim.mjs';
 import { SUMMON_SCAMP, prepareCast } from './_spell.mjs';
@@ -46,6 +47,11 @@ export function judgeSelf({ forks, bounty, died = false }) {
   if (!forks) return { judged: false, why: 'A\'s blow opened no private fight' };
   return { judged: true, pass: bounty[1] === bounty[0], why: bounty[1] === bounty[0] ? '' : `A's bounty went from ${bounty[0]} to ${bounty[1]} for striking back` };
 }
+
+/** Did A die before the blow, or so close to it that nobody can say? The simulator knows a death first; the server's player.death followed it
+ *  by 130 ms on 36aaf16f6 (dead there at 45.151, the blow played at 45.157, the fight's note at 45.215, player.death at 45.281). */
+export const DEATH_LATE_MS = 1_000;
+export const diedBeforeBlow = (deaths, fork) => deaths.some((e) => !fork || Date.parse(e.ts) <= Date.parse(fork.ts) + DEATH_LATE_MS);
 
 const bountyOf = async (c) => Number(await c.eval('window.omw.state.bounty||"0"') || 0);
 
@@ -81,6 +87,8 @@ export default async function run(ctx) {
   assert.ok(aId > 0 && bId > 0, 'both have a player id');
   for (const c of [a, b]) assert.equal(await bountyOf(c), 0, `${c.name} starts clean`);
   await prepareCast(b, ctx, SUMMON_SCAMP, 'conjuration');
+  // Arrille reads Drathis' Winter Guest: its cold killed both within a second at 35 health (36aaf16f6), faster than keepAlive looks.
+  await Promise.all([a, b].map((c) => toughen(ctx, c, 4)));
   const stops = [keepAlive(ctx, a), keepAlive(ctx, b)];
   const verdicts = [];
   try {
@@ -125,7 +133,8 @@ export default async function run(ctx) {
       await a.cmd(`hitn:${back.who}:1`);
       for (const until = Date.now() + STEP; Date.now() < until && !forksOf(aId).length;) await ctx.sleep(500);
       const fork = forksOf(aId)[0];
-      died = deathsOf().slice(back.deaths).some((e) => !fork || Date.parse(e.ts) <= Date.parse(fork.ts));
+      if (fork) await ctx.sleep(DEATH_LATE_MS + 1_000); // a death of the same moment is told a little later
+      died = diedBeforeBlow(deathsOf().slice(back.deaths), fork);
       if (fork) break; // a second blow would strike the copy
     }
     await ctx.sleep(SETTLE_MS);

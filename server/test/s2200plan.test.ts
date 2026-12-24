@@ -25,6 +25,12 @@ test('s2200: passes on a good run, fails on each old fault', { skip: !existsSync
   assert.match(p.judgeSelf({ forks: 1, bounty: [9, 49] }).why, /from 9 to 49/);
   // The run on 60271e3a: A died, stood up, and then struck somebody at peace.
   assert.equal(p.judgeSelf({ forks: 1, bounty: [1, 41], died: true }).judged, false);
+  // The run on 36aaf16f6: dead in the simulator 6 ms before the blow, but the server told the death 66 ms after the fight had opened.
+  const at = (ts: string) => ({ ts: `2026-12-24T21:21:${ts}Z` });
+  assert.equal(p.diedBeforeBlow([at('45.281')], at('45.215')), true);
+  assert.equal(p.diedBeforeBlow([at('44.000')], at('45.215')), true);
+  assert.equal(p.diedBeforeBlow([at('49.000')], at('45.215')), false, 'a later death says nothing about the blow');
+  assert.equal(p.diedBeforeBlow([], at('45.215')), false);
   assert.deepEqual(readdirSync(SCEN_DIR).filter((f) => f.startsWith('s2200-')), [NAME]);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2200 | ${NAME} |`), 'a row in JOURNEY.md');
 });
