@@ -80,6 +80,20 @@ const NEW_DOC_SCRIPT = `(function(){
       location.replace(location.pathname + '?novid&skipintro=1' + location.hash);
       return;
     }
+    // Firefox has no folder handles: there the page opens its own folder input (#lkwiz-dir) and gets a list of every file with
+    // its path. That way is played there: the input's dialog is answered with such a list, with a file nobody asked for in it.
+    if (!window.showDirectoryPicker) {
+      var click = HTMLInputElement.prototype.click;
+      HTMLInputElement.prototype.click = function(){
+        if (this.id !== 'lkwiz-dir') return click.apply(this, arguments);
+        var list = Object.keys(ESM).concat('readme.txt').map(function(k){
+          var f = new File([new TextEncoder().encode(ESM[k] || 'not asked for')], k);
+          Object.defineProperty(f, 'webkitRelativePath', { value: 'Data Files/' + k }); return f; });
+        Object.defineProperty(this, 'files', { configurable: true, value: list });
+        this.dispatchEvent(new Event('change'));
+      };
+      return;
+    }
     // The folder pick: a Data Files folder holding the three test-sized ESMs and nothing else.
     // A real folder of the browser's own (its private storage), so that the page's search runs on real handles: it lists the
     // folder since finding 2158, and a made-up one with an empty list hid from it (gate round of 2026-12-24, 18:21).
@@ -190,6 +204,7 @@ async function uploadEsms(ctx, c) {
   await c.waitFor(shown('lkwiz'), 120_000, `${c.name}: the locker wizard asks for the Morrowind files (a new account owns nothing yet)`);
   for (const id of ['eula-own', 'eula-legal', 'eula-understand']) await c.click(`#${id}`);
   await c.waitFor("!document.getElementById('lkwiz-pick').disabled", 10_000, `${c.name}: the three ownership boxes unlock the folder pick`);
+  const way = await c.eval("window.showDirectoryPicker ? 'a real folder' : 'the list of the folder input'");
   await c.click('#lkwiz-pick');
   const note = "String((document.getElementById('lkwiz-note')||{}).textContent||'')";
   await c.waitFor(`/mwdata=1/.test(location.hash + ' ' + (window.__omwBootFrag || '')) || ${note}.length > 0 && /err/.test(document.getElementById('lkwiz-note').className)`, 120_000, `${c.name}: the upload finished or failed`);
@@ -202,7 +217,7 @@ async function uploadEsms(ctx, c) {
     if (i) await ctx.sleep(1_000);
     gone = await c.eval("(async function(){ try { var r = await navigator.storage.getDirectory(); await r.removeEntry('s241', { recursive: true }).catch(function(e){ if (e.name !== 'NotFoundError') throw e; }); return 'gone'; } catch (e) { return String(e && e.message || e); } })()").catch((e) => String(e?.message ?? e));
   }
-  ctx.log(`${c.name}: three ESMs picked from a real folder, uploaded and verified (the folder afterwards: ${gone})`);
+  ctx.log(`${c.name}: three ESMs picked from ${way}, uploaded and verified (the folder afterwards: ${gone})`);
 }
 
 // s183's helpers: a point inside a centred MyGUI window; open a chargen window by its UI mode;
