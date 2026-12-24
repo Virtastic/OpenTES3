@@ -34,5 +34,19 @@ Not covered, on purpose: a fight the player began with a blow or a taunt. That o
 ## Proof
 
 `server/test/questfightleft1378.test.ts`: leaving and coming back, a friend who fights on alone meanwhile, a reload, the script that writes its journal beside the
-order, and the three ways it ends. The first two failed before the fix ("he fights them again", "the duel goes on"). Not
-played in a browser yet: s2158 (unrun) leaves Karrod by Recall, death and reload, one verdict line each, and once beaten. Server only (peer image); it needs `[sharing] scriptClasses` on, as every script order does.
+order, and the three ways it ends. The first two failed before the fix ("he fights them again", "the duel goes on"). In a
+browser: s2158 leaves Karrod by Recall, death and reload, one verdict line each, and once beaten. Server only (peer image); it needs `[sharing] scriptClasses` on, as every script order does.
+
+## Played on `65b8c54f`, 24 December, 11:34 UTC (s2158, WebGPU, script classes on)
+
+- **Reload: passed.** The server gave the order again and Karrod attacked.
+- **Death: he stood calm.** A fell at 11:31:21.545 and was sent back at once, into the throne room itself. From then until 11:32:37 there was no
+  order, no target and no blow. Then the scenario gave the order by a seam. Its verdict reads "not judged", because it waited for A outside the room.
+- **Recall: not judged,** the Recall never took; the cause was not looked for. **Won: not judged,** he was not beaten in time.
+
+**Why, after a death (read, not proven by a test):** the server gives the order again only to somebody who was away from the opponent's cell
+(`calledout.ts`, `sweep`). The dead come back at the town's point. In Mournhold that is where they last came into a room, because every cell there is
+an interior and only an outdoor point is kept (`connection.ts`, `noteShrine`). So whoever falls to Karrod stands up in his room, was never away, and gets no fight.
+That should hold for a player who came in by the door as well (read); the scenario came in by a seam.
+
+**What helps the player meanwhile:** loading the page again (played: he attacks). Striking him first should do too (read), as before the fix.
