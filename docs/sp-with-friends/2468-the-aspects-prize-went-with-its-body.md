@@ -16,5 +16,6 @@
 - **Seen:** `s2063`, two friends, 24 December, 14:39 UTC, e3469d9b.
 - **Proof:** `server/test/aspectprize2468.test.ts` (the real server, a stand-in simulator; all three aspects, paid first and the body read later).
   Played with the fix: `s2063` on cafd3f71b, 24 December, 15:33 UTC, PASS: the aspect of Strength, one amulet for each friend, also after a relog
-  (`rc-cafd3f71/z0bm2b-on.out` 108 to 114). The aspects of Speed and of the Hunt are not played.
+  (`rc-cafd3f71/z0bm2b-on.out` 108 to 114). The aspects of Speed and of the Hunt are not played, and
+  neither is a player who takes the prize from the body by hand (the first friend reached for it at once and the answer was "no-corpse"): that no second one comes from the body rests on the server test.
 - **Related:** 1841 (what they were handed is off their copy of the body), 1722, 1389, 780.
