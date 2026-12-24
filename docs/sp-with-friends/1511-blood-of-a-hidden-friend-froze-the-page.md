@@ -21,7 +21,7 @@
   - a body that is not drawn does not bleed; its health falls as before;
   - `getBoundingBox` gives a script the object's own place, without a size, never the empty box;
   - no effect is put at a place that cannot be in the world, whoever asks; the log says `Refused, not a number: the effect ...`.
-- **Proof:** the Lua runner (`finding 1511`) gave -1.361e38 on the old code. `farthing1511.test.ts` runs OSG's own boxes, spheres
-  and matrices: the empty box gives the log's number digit for digit, and the shadow view is not a number. Not yet seen in a
-  browser: `s131` and `s1481` on the next build. A shorter way: a friend out of drawing range, in a loaded cell, loses health.
+- **Proof:** in a browser: s2188, passed on `65b8c54f`, 24 December, 11:27 UTC (6 sprays, all in the world). The Lua runner (`finding 1511`) gave -1.361e38 on the old code. `farthing1511.test.ts` runs OSG's own boxes, spheres
+  and matrices: the empty box gives the log's number digit for digit, and the shadow view is not a number. `s131` and `s1481` have
+  not run on such a build. A shorter way, which s2188 plays: a friend out of drawing range, in a loaded cell, loses health.
 - **Not shown:** that `s1481` (hotfix 12) was the same; that build has the blood, but its log has no such line left.

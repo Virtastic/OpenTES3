@@ -43,7 +43,8 @@
   once a minute for each camera, also when OSG's own lines are being dropped.
 - **OSG's messages:** at most 200 in 10 seconds, then one line that says how many were not written. Fatal ones always pass.
 - **Proof:** `viewnan1398.test.ts` with `wasm-build/nanview-hosttest` (the engine's own terrain files): 7 checks fail on the old
-  code. The guards of the cameras, bodies, shadow view and head are pinned in the source and passed the syntax gate; they have not run in an engine.
+  code. The guards of the cameras, bodies, shadow view and head are pinned in the source and passed the syntax gate; in a browser: s2188, passed on `65b8c54f`,
+  24 December, 11:27 UTC. No bad number came up there, so the guards themselves were not seen at work.
 - **`s131` names it too, also on an old build** (`_viewwatch.mjs`, `viewwatch1398.test.ts`): the page takes the engine's call stack at
   the first bad line, and the run prints it with function names, the host's samples and the 70 lines before. Not run in a browser yet.
 - **Needs:** an engine rebake and a peer rebuild. Then `s131` and `s1481`: search their client logs for `Refused, not a number`.

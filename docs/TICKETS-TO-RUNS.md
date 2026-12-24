@@ -71,7 +71,7 @@ The goal list is cut from its end, and `b3quests` (s1708 s1748 s1761 s1762 s1764
 
 | Scenario | Seen before | Runs | Tickets |
 |---|---|---|---|
-| s131 | PASS `1152f3dc` | gate | OT3-2601 SP-with-friends 1398: a view that is not a number freezes the page for good (the whole island is built in one ... |
+| s131 s2188 | PASS `1152f3dc`; PASS on 65b8c54f, 12-24 11:27 UTC (`n0nan.out` 75) | gate; final build: ____ | OT3-2601 SP-with-friends 1398: a view that is not a number freezes the page for good (the whole island is built in one ... |
 | none (s207 and s208 accept "dead or gone", so their PASS says nothing about it) | `grouploot1140.test.ts` and the Lua runner only | none | OT3-2276 1140: the body of a private fight, with its loot, was gone as soon as you left the room or reloaded |
 | s723 | FAIL `1152f3dc`, PASS `1152f3dc` | on a list for the release head | **OT3-2776** (urgent) 1570: with script classes on nobody hides the quest actors a fresh journal hides (Skaal werewolves, assassins, ... |
 | s1461 s1465 s1481 | never run; never run; PASS `1152f3dc` | on a list for the release head | OT3-1667 184: with [sharing] scriptClasses off (live), client-script orders to peer NPCs are dropped (212 retail scripts, ... |
