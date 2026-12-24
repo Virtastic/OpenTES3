@@ -13,7 +13,10 @@
   kill counts. Played: `s2239` on 109ab210, 24 December, five votes and then six. Party credit is no way: it never opens a quest the friend has not begun, and Aryon's line begins
   and ends `B7_TelvanniHort` at once.
 - **Fix (OT3-3460):** Gothren's death is never spared. A friend of the party who is there has it and the count at once, at whatever stage they are. It is one name, not a new rule.
-  Nobody loses anything by it: his lines only put people off, no line that gives something asks for him alive, and Aryon promotes a Telvanni once he is dead.
+  His lines only put people off, no line that gives something asks for him alive, and Aryon promotes a Telvanni once he is dead.
+- **What a friend can lose by it:** two optional errands of House Telvanni. `mallamRyonScript` disables Mallam Ryon at the next change of cell once Gothren is dead, and only he ends
+  `HT_SpyBaladas` (100) and gives and ends `HT_NchuleftKey` (10, 100). The killer loses the same in the original game, and in the live version of 2026-12-09 the friend does too. The
+  vote is the main quest, so it weighs more. Found by the second reader; the first version of this page and the comment in the code said that nobody loses anything.
 - **Who else is of that kind:** nobody, by reading the scripts of the three files. They count 146 people and creatures with `GetDeadCount`; 64 of them still have quest lines.
   The other Telvanni councillors (Aryon, Dratha, Neloth, Therana, Baladas) give their vote for a word too, so the friend who keeps them loses nothing. The five Redoran councillors in
   `CountMonopolyVotes` are counted as a failure when dead. For the rest the death writes a stage, which the tables know, or the script asks whether they are alive.
