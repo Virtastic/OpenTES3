@@ -77,7 +77,7 @@ are the old ones; this order replaces them.
 | About (UTC) | What plays before the deploy | Ended, result |
 |---|---|---|
 | 18:25 | gate, two rounds; then s128, o128 | both rounds green, 19:40 and 20:55; s128 PASS 21:02; o128 PASS 21:08 |
-| 21:15 | pipelines in four settings, s2200, s2201, s2167, s2234, s2235 (2211 only), s2066 | pipelines: the shipped list accepted in all four, 0 failed: high with HDR 241 of 241, low 134 of 134, high 231 of 231, igpu 150 of 150, 21:08 to 21:20, WebGPU errors 0, in Chrome on the Arc (`rc-36aaf16f/p1hdr.out`, `p2low.out`, `p3high.out`, `p4igpu.out`, line 58 each); s2200 **red**, once more: `____`; s2201 `____`; s2167 `____`; s2234 `____`; 2211 `____`; s2066 `____` |
+| 21:15 | pipelines in four settings, s2200, s2201, s2167, s2234, s2235 (2211 only), s2066 | pipelines: the shipped list accepted in all four, 0 failed: high with HDR 241 of 241, low 134 of 134, high 231 of 231, igpu 150 of 150, 21:08 to 21:20, WebGPU errors 0, in Chrome on the Arc (`rc-36aaf16f/p1hdr.out`, `p2low.out`, `p3high.out`, `p4igpu.out`, line 58 each); s2200 **red**, once more: `____`; s2201 **red**, 21:31, 564.0 s: 15541 passes, 15542 is not judged, the player stood in Seyda Neen (-2,-9) instead of the caverns and the next move there did not come through in 60 s; cause not known yet (`z0troll-on.out` 88, 90, 100, 101), once more: `____`; s2167 **PASS**, 21:34, 160.6 s, 3 of 3 verdicts (`z1kill-on.out` 73 to 76), its first whole pass; s2234 `____`; 2211 `____`; s2066 `____` |
 | 22:00 | s2061 (Tribunal, second half) and s2062 (Bloodmoon, first half), two friends | `____` |
 | 22:35 | s2241 s2033 s2221 s2224 s1713 s1831 s2186 s1801 s2191 s2280 (s1751, s1871 and s1714 taken out, line 3) | `____` |
 | 23:50 | s1749, s1726 | `____` |
