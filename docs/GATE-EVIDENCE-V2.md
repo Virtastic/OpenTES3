@@ -55,6 +55,9 @@ from a message. **Not judged, skipped, dropped from the list and passed on the r
 
 **Verdict of the second reader at 07:00 UTC, or when the last line is there: `____`.** It says what the logs show; the word to deploy is not given here.
 
+**Open beside the nine lines:** six times the server's loop stood still for 2.0 to 3.8 s in the runs of 12-24 on this laptop (`server.loop_stalled`: s109 twice, s120, s405, s2069, and Bloodmoon's end, `z0last2`), three of the five runs from
+gate round 2. Those runs passed or were red for something else, and s128 and o128 have none. Nobody can read or write while it lasts. The cause is looked for: `____`
+
 **The go/no-go table.** New aim (the maintainer, passed on by the coordinator on 12-24, 18:31 UTC): ready for the deploy on Christmas morning, go/no-go about 08:00 UTC on 12-25, announced at night.
 So this table and the last count are made at **07:00 UTC on 12-25**, from what has played on `36aaf16f6` by then.
 **The last column is no evidence for the deploy.** What stands there is played only after it; a PASS that comes later is entered there with its hour and never moved to the left.
@@ -81,7 +84,7 @@ are the old ones; this order replaces them.
 | 22:00 | s2061 (Tribunal, second half) and s2062 (Bloodmoon, first half), two friends | `____` |
 | 22:35 | s2241 s2033 s2221 s2224 s1713 s1831 s2186 s1801 s2191 s2280 (s1751, s1871 and s1714 taken out, line 3) | `____` |
 | 23:50 | s1749, s1726 | `____` |
-| 12-25 00:00 | s2069, the memory hour | `____` |
+| 12-25 00:00, asked for about 23:10 | s2069, the memory hour | the trial of ten minutes, 12-24 21:51, 699.7 s: **FAIL**, no reading of the graphics memory (the harness; mended in a18d29694, not seen working yet). The engine's memory at home rose 653, 653, 717, 717, 781 MB over 20 places, not level at the end; one more step of 64 MB is over the limit. Peak of the tab 1025 of 1100 MB, wasm heap 1536 MB throughout (`z0tour10-on.out` 61, 67, 74, 80, 87, 88, 91). The hour: `____` |
 | 01:15 | the Firefox image, its two pipeline settings, s241 in Firefox | `____` |
 | 01:35 | on WebGL2: s118 s206 s207 s425, s1719 (s2205 in clear weather taken out, line 3); on WebGPU: s1011 | `____` |
 | 01:55 | s2196 s723 (s2032 taken out, line 3) | `____` |
