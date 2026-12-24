@@ -12,10 +12,14 @@
   him loaded does not need the home; one that has just logged in looks for him there, finds nobody and gives up without a word.
 - **Fix (OT3-3463):** a move out of a cell the tables say a quest only brings the person to is filed under the cell they are placed in. The second report then says what is known already:
   no new fact, no new phase. Where the tables do not know the person or the cell, or the report names no other cell, all is as before.
-- **Who already has wrong facts:** the old records of seven people are healed at the next login, without a staff command (`phase.moves_refiled` in the log): Korst Wind-Eye, Carnius
-  Magius, Fons Beren, Sunel Hlas, Goval Ralen, Marena Gilnith and Karrod. For each it was shown on records the live version's own server code wrote. The steps of the way are followed
+- **Who already has wrong facts:** the old records of ten people are healed at the next login, without a staff command (`phase.moves_refiled` in the log): Korst Wind-Eye, Carnius
+  Magius, Fons Beren, Sunel Hlas, Goval Ralen, Marena Gilnith, Karrod, Mehra Milo, Garding and Brallion. For each it was shown on records the live version's own server code wrote. The steps of the way are followed
   from what the home says to the last one, and that goes under the home; so Korst ends in the village and not at the lake again. A walk or a fight still marked at the login, somebody
   hidden at home and a record whose steps do not hang together are left alone; the next login looks again.
+- **Mehra Milo (`A2_4_MiloGone`, main quest)** has two kinds of old record. If the move to Holamayan was reported while the player still stood in the Ministry, both steps are there and are
+  healed as above. If the player was out already, the live version refused the report and only the prison is noted; then the login starts her script again
+  ([1550](1550-the-stage-without-its-script.md)), and it moves her at the next change of cell. Both tried with test clients and the retail tables, not played. Garding (`HH_BeroSupport`)
+  and Brallion (`TG_SS_GreedySlaver`) move by their own scripts, with the player beside them; both end at home. Besides Korst and Mehra nobody in a main quest has two scripted moves in a row.
 - **Who is not healed:** everybody else keeps the old record as it is, no better and no worse than in the live version. Of the people looked at these are Gidar Verothan, Gamin Girith,
   Sabinus Oranius and Apronia Alfena in Raven Rock: the live version never wrote down some of their steps, so the record does not always say where they belong. Staff: `/facts <player>`
   shows where the person was put last; `/facts <player> clear "<cell>" <ref> -- <reason>` takes a wrong entry away, and the person is then where the remaining one says, or at home.

@@ -52,6 +52,11 @@ const GROUPS: Record<string, Person[]> = {
     { who: 'Marena Gilnith (by the trader)', ref: 'c:13786:1', id: 'marena gilnith', home: BAZAAR, brought: [GODS, TRADER], legs: [['ms_matchmaker', 118, BAZAAR, GODS, HERS], ['ms_matchmaker', 118, GODS, TRADER, [141.978, 343.881, -34.29]], ['ms_matchmaker', 118, TRADER, BAZAAR, BACK]] },
     { who: 'Karrod', ref: 'c:21611:1', id: 'karrod', home: THRONE, brought: [GUAR], legs: [['tr_champion', 20, THRONE, GUAR, [-37.431, 180.252, 134.399]], ['tr_champion', 20, GUAR, THRONE, [111.062, -76.603, -68.484]]] },
   ],
+  'A2_4_MiloGone, HH_BeroSupport, TG_SS_GreedySlaver': [
+    { who: 'Mehra Milo', ref: 'c:294923:0', id: 'mehra milo', home: 'vivec, library of vivec', brought: ['ministry of truth, holding cells','holamayan monastery'], legs: [['a2_4_milogone', 1, 'vivec, library of vivec', 'ministry of truth, holding cells', [-680,-363,88]], ['a2_4_milogone', 20, 'ministry of truth, holding cells', 'holamayan monastery', [1207,372,-592]]] },
+    { who: 'Garding', ref: 'c:241626:0', id: 'garding', home: 'vivec, st. olms haunted manor', brought: ['vivec, arena pit'], legs: [['hh_berosupport', 50, 'vivec, st. olms haunted manor', 'vivec, arena pit', [1,1,-325]], ['hh_berosupport', 70, 'vivec, arena pit', 'vivec, st. olms haunted manor', [8090,698,-500]]] },
+    { who: 'Brallion', ref: 'c:359946:0', id: 'brallion', home: '17,4', brought: ["sadrith mora, fara's hole in the wall"], legs: [['tg_ss_greedyslaver', 10, '17,4', "sadrith mora, fara's hole in the wall", [80,100,140]], ['tg_ss_greedyslaver', 50, "sadrith mora, fara's hole in the wall", '17,4', [145980.75,38996.141,911.657]]] },
+  ],
 };
 const M = [{ name: 'Morrowind.esm', size: 79837557, idx: 0 }, { name: 'Tribunal.esm', size: 4565686, idx: 1 }, { name: 'Bloodmoon.esm', size: 9631798, idx: 2 }];
 const PASS = 'peer-secret-1', settle = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -196,7 +201,11 @@ for (const [group, people] of Object.entries(GROUPS)) {
         const x = await settled(() => wrong(r, back, p, leg));
         if (x) bad.push(x);
       }
-      back.c.close();
+      back.c.close(); await settle(150);
+      if (p.asWas) continue;
+      const again = await r.join(f.name, true, leg[3]), y = await settled(() => wrong(r, again, p, leg));
+      if (y) bad.push(`second login: ${y}`);
+      again.c.close();
     }
     assert.deepEqual(bad, []);
   });

@@ -335,7 +335,8 @@ export interface RunningServer {
 /** Finding 1445: what an honest page is refused for when it says again, from where it stands by now, what it did on a dead line. */
 /** Finding 2467: whose old records are healed at the login (homeMoves): people for whom test/movedpeople2467.test.ts shows it on a record the
  *  live version of 9 December wrote itself. Everybody else's stays as it is. */
-const HEALED_MOVES = new Set(['korst wind-eye', 'carnius magius', 'fons beren', 'sunel hlas', 'goval ralen', 'marena gilnith', 'karrod']);
+const HEALED_MOVES = new Set(['korst wind-eye', 'carnius magius', 'fons beren', 'sunel hlas', 'goval ralen', 'marena gilnith', 'karrod',
+  'mehra milo', 'garding', 'brallion']);
 const REPLAY_NOTES = new Set(['follow_claim', 'object_reach', 'ref_cell', 'unowned_drop', 'unowned_put', 'actor_ref']);
 
 export async function startServer(opts: StartOptions): Promise<RunningServer> {

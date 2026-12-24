@@ -86,4 +86,16 @@ export const LIVE_RECORDS: Record<string, Record<string, CellFacts>[]> = {
     { "mournhold, royal palace throne room": { "c:21611:1": { t: 'moved', cell: "mournhold, the winged guar", pos: [-37.431, 180.252, 134.399], rot: [0, 0, 0] } } },
     { "mournhold, royal palace throne room": { "c:21611:1": { t: 'moved', cell: "mournhold, the winged guar", pos: [-37.431, 180.252, 134.399], rot: [0, 0, 0] } }, "mournhold, the winged guar": { "c:21611:1": { t: 'moved', cell: "mournhold, royal palace throne room", pos: [111.062, -76.603, -68.484], rot: [0, 0, 0] } } },
   ],
+  "Mehra Milo": [
+    { "vivec, library of vivec": { "c:294923:0": { t: 'moved', cell: "ministry of truth, holding cells", pos: [-680, -363, 88], rot: [0, 0, 0] } } },
+    { "vivec, library of vivec": { "c:294923:0": { t: 'moved', cell: "ministry of truth, holding cells", pos: [-680, -363, 88], rot: [0, 0, 0] } }, "ministry of truth, holding cells": { "c:294923:0": { t: 'moved', cell: "holamayan monastery", pos: [1207, 372, -592], rot: [0, 0, 0] } } },
+  ],
+  "Garding": [
+    { "vivec, st. olms haunted manor": { "c:241626:0": { t: 'moved', cell: "vivec, arena pit", pos: [1, 1, -325], rot: [0, 0, 0] } } },
+    { "vivec, st. olms haunted manor": { "c:241626:0": { t: 'moved', cell: "vivec, arena pit", pos: [1, 1, -325], rot: [0, 0, 0] } }, "vivec, arena pit": { "c:241626:0": { t: 'moved', cell: "vivec, st. olms haunted manor", pos: [8090, 698, -500], rot: [0, 0, 0] } } },
+  ],
+  "Brallion": [
+    { "17,4": { "c:359946:0": { t: 'moved', cell: "sadrith mora, fara's hole in the wall", pos: [80, 100, 140], rot: [0, 0, 0] } } },
+    { "17,4": { "c:359946:0": { t: 'moved', cell: "sadrith mora, fara's hole in the wall", pos: [80, 100, 140], rot: [0, 0, 0] } }, "sadrith mora, fara's hole in the wall": { "c:359946:0": { t: 'moved', cell: "17,4", pos: [145980.75, 38996.141, 911.657], rot: [0, 0, 0] } } },
+  ],
 };
