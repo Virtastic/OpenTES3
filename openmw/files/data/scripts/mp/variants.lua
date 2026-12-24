@@ -559,7 +559,9 @@ function variants.rehome(data)
     v.cellKey, v.phase = data.toCellKey, data.toPhase
     byCell[v.cellKey] = byCell[v.cellKey] or {}
     byCell[v.cellKey][slotOf(v.refKey, v.phase)] = v
-    if valid(v.obj) then pcall(mp.setRefPhases, v.obj, { v.phase }) end
+    -- Finding 1062: also in the frame of a teleport (count 0): whoever came through a door steps off the landing point in the very frame
+    -- this word may come in. With the old room's phase on it the body was streamed to nobody. One that is gone gets no tag.
+    if valid(v.obj) or inTheAir(v.obj) then pcall(mp.setRefPhases, v.obj, { v.phase }) end
     v.tracked, v.fileT, v.unnamed = {}, nil, nil
     print(string.format('[mp] variant %s re-homed to %s as %s', v.refKey, v.cellKey, v.phase))
 end

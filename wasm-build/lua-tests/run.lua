@@ -23602,6 +23602,42 @@ do
   check('said once per crossing', again == 0)
   variants.rehome({ ref = 'c:812:1', phase = 'E', toCellKey = '2,-9', toPhase = 'E2' })
   check('VariantRehome: new slot, retagged body', variants.dump('2,-9') == '2,-9: c:812:1|E2=ready' and tags[v.id] == 'E2')
+  -- Finding 1062: he stood on the landing point and is stepping aside (global.lua carrySpots) in the very frame the word comes:
+  -- a Lua teleport, so his count is 0 until the frame ends. His body kept the phase of the room he had left, whose set nobody
+  -- names in the new one, and not one more of his positions went out (bm_smugglers, 2026-12-24, two tries of three).
+  do
+    local ps = { sets = { E2 = 1, E9 = 2 } }
+    local function sentAs(at) -- the batches his position is in: tag-set id -> how many
+      local out = variants.broadcast('2,-9', 3, at, ps, false, function(o) return { x = o.position.x } end,
+        function(p, _, o) return p.sets[tags[o.id]] or false end, nil)
+      return out or {}
+    end
+    check('finding 1062: he is streamed under his phase', #(sentAs(3.2)[1] or {}) == 1)
+    v.count = 0
+    variants.rehome({ ref = 'c:812:1', phase = 'E2', toCellKey = '2,-9', toPhase = 'E9' })
+    v.count = 1 -- landed
+    check('finding 1062: re-homed in the frame of a teleport, his body has the new phase', tags[v.id] == 'E9', tostring(tags[v.id]))
+    check('finding 1062: ...and his positions go on, under it', #(sentAs(3.3)[2] or {}) == 1)
+    variants.rehome({ ref = 'c:812:1', phase = 'E9', toCellKey = '2,-9', toPhase = 'E2' }) -- as it was, for the checks below
+    local isValid = v.isValid
+    function v:isValid() return false end
+    tags[v.id] = 'old'
+    variants.rehome({ ref = 'c:812:1', phase = 'E2', toCellKey = '2,-9', toPhase = 'E9' })
+    check('finding 1062: a body that is gone is not tagged', tags[v.id] == 'old')
+    tags[v.id] = nil
+    v.isValid = isValid
+    variants.rehome({ ref = 'c:812:1', phase = 'E9', toCellKey = '2,-9', toPhase = 'E2' })
+    -- A row whose body does not stand yet (his home is not loaded here): filed under the new place, nothing tagged, nothing thrown.
+    variants.applyCellState('Vivec, Arena', { { ref = 'c:999:1', phase = 'P', follow = 5 } })
+    local before = 0
+    for _ in pairs(tags) do before = before + 1 end
+    local okP, errP = pcall(variants.rehome, { ref = 'c:999:1', phase = 'P', toCellKey = 'Hall', toPhase = 'P2' })
+    local after = 0
+    for _ in pairs(tags) do after = after + 1 end
+    check('finding 1062: a copy without a body yet is re-homed too', okP and variants.dump('Hall') == 'Hall: c:999:1|P2=pending' and before == after,
+      tostring(errP) .. ' ' .. variants.dump('Hall'))
+    variants.applyCellState('Hall', {})
+  end
   variants.applyCellState('2,-9', { { ref = 'c:812:1', phase = 'E2', from = 'Vivec, Arena', follow = 5 } })
   check('the new cell\'s row matches the body it already has (kept, not respawned)',
     variants.dump('2,-9') == '2,-9: c:812:1|E2=ready' and variants.resolve({ ref = orig, vphase = 'E2' }) == v)
