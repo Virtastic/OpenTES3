@@ -119,6 +119,22 @@ means the 772 were not all played. 17 plans have no steps.
 Of 88 plans played again on `1152f3dc`, 79 passed; still stopped: mv_traderabandoned, a2_2_6thhouse, tr_showpower,
 tr_sothasil, tr_blade, bm_lycanthropycure, bm_frostgiant1, and after other plans c2_sunder and bm_tymvaul.
 
+**The stopped rows of the class matrix of 12-23** (65b8c54f, script classes ON, solo, 48 plans, 0 leaks; agent a7fe290b9635e9133). 40 passed,
+two more on their replay alone, six did not get through. "Runner" means that the game was not at fault. Logs: `rc-65b8c54f/matrix-on-main-server.log`
+("main") and `matrix-on-rest-server.log` ("rest"). The mends of the runner and the plans are OT3-2599; none has been played yet, the six are in
+the line of 12-24, about 05:00 UTC.
+
+| Row | Whose fault | The line that says so |
+|---|---|---|
+| tr_mhattack 30 (twice) | runner; beside it finding 1061, in the game | main 22:35:34.027 to .035: all eight fabricants switched off for the character. The runner looked for them before it had begun the attack (`FabAttack` 1). Guards had killed three by 22:35:47 |
+| bm_beasts 40 (twice) | runner | the script writes 40 and, a frame later, 50; the runner waited for the journal to read 40 |
+| bm_skaalattack 25 | plan | main 22:33:03.578 `phase.capture` kill, `skaalwere6Script`: the quest itself kills the guard the plan wanted to talk to. Any living Skaal has the line |
+| ms_battlebots2 20 (twice) | plan | rest 22:52:11.656 and 22:54:23.200 `phase.capture` disable: IgnatiusScript keeps two of the eight centurions away until `BotFix`, which the quest before sets. The plan had skipped that quest's visits. By reading, the server stores `BotFix` for the character (findings 130, 131) |
+| co_2 50 | runner | page: "a Dialogue window was open after hroldar the strange gave up ...: closing it"; then rest 22:49:39.603 `busy_combat`. Hroldar begins this talk himself, and the runner shut it without looking at the stage. That the stage was written by then is inferred; no line shows it. The same again on 12-24 with 2213 (`p2213matrix-on.out` line 211) |
+| co_13a 40 | the simulator stood still | rest 22:50:51 to 22:51:23, 33.6 s in one frame; the blows on Audmund fell into it. No fault of the quest: with the mend of finding 2213 it passed alone at the first attempt (`p2213matrix-on.out` line 244, 12-24) |
+| mv_slavemule 101 (passed alone) | the simulator stood still | the same standstill: Rabinna died at 22:51:24.123, before the page had seen her follow, and her script counts only then. With the mend of 2213 it passed after two other plans (`p2213matrix-on.out` line 283) |
+| bm_smugglers 90 (stopped in three of four tries: 23 Dec 22:42, 24 Dec 01:36 and 01:37 UTC; passed 22:43) | runner; the game's part is open | the runner jumped twice within a second, onto Gualtierus Spurius; one blow of 65 killed the level 1 character (`player.death`), and the runner judged him from the armoury. No `world.hostile_calmed` before the blow: his script on the page had not spoken 1 to 2 seconds after the landing, though the simulator had Saenus Lusius beside them. Whether his copy was late on the page or the script stayed silent is in no log; the new runner writes it down. A player who dies there can go back: on the server Saenus follows again, at once and after the two minutes (`smugglersback.test.ts`; not played) |
+
 **What the matrix does not show:** the way there, a fight at its real length, prices, any stage a hook sets (`seams` on the row).
 
 **The lines by written two-player scenario.** Every PASS here is older than the code. "Planned" = on a list for the release head.
