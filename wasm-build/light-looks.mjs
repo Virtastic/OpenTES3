@@ -283,8 +283,12 @@ export function lightMinutes(plan) {
 }
 
 /** The settings.cfg a boot wrote ({ section: { key: value } }) against its `cfg`: problems. */
-export function cfgProblems(boot, settings) {
-  return Object.entries(boot.cfg).flatMap(([k, want]) => {
+export function cfgProblems(boot, settings, off = []) {
+  // What the server's config takes from everybody ([fx] off) and the boot's own address does not name: expected to be gone.
+  const gone = (n) => off.includes(n) && !new RegExp(`[?&]${n}=`).test(boot.query);
+  return Object.entries(boot.cfg).flatMap(([k, was]) => {
+    const want = k === 'Post Processing/chain' && gone('ssao') ? was.split(',').filter((t) => t !== 'ssao').join(',')
+      : k === 'Post Processing/web contact shadows' && gone('contact') ? null : was;
     const [section, key] = k.split('/'), got = settings?.[section]?.[key] ?? null;
     const ok = want instanceof RegExp ? want.test(got ?? '') : got === want;
     return ok ? [] : [`[${section}] ${key} is ${got}, expected ${want} (${boot.query})`];

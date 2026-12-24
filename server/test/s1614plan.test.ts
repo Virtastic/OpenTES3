@@ -18,7 +18,7 @@ const PAGE = join(ROOT, 'play', 'index.html');
 const skip = existsSync(DIR) ? false : 'wasm-build/ is not in this build context';
 const scen = async () => await import(pathToFileURL(FILE).href) as {
   IGPU_GL: string; IGPU_INFO: Record<string, string>; CAP: string; IGPU_SCRIPT: string;
-  capVerdict: (log: string, cfg: string, capped: boolean) => string[];
+  capVerdict: (log: string, cfg: string, capped: boolean, off?: string[]) => string[];
 };
 
 test('s1614: one scenario of that id, two legs, no forced ?tier=', { skip }, () => {
@@ -73,6 +73,9 @@ test('s1614: capVerdict accepts exactly the capped and the uncapped boots', { sk
   const cfg = (chain: string, fs = false) => `[Video]\nx = 1\n[Post Processing]\nenabled = true\nchain = ${chain}\n${fs ? 'web float scene = true\n' : ''}`;
   assert.deepEqual(capVerdict(`a\n${T} cap=${CAP}\nb`, cfg('adjustments'), true), []);
   assert.deepEqual(capVerdict(T, cfg('ssao,godrays,adjustments'), false), []);
+  assert.deepEqual(capVerdict(T, cfg('godrays,adjustments'), false, ['contact', 'ssao']), [], 'the server has switched it off');
+  assert.match(capVerdict(T, cfg('godrays,adjustments'), false).join(), /lacks ssao/);
+  assert.match(capVerdict(T, cfg('ssao,godrays,adjustments'), false, ['ssao']).join(), /has ssao/);
   assert.match(capVerdict(T, cfg('adjustments'), true).join(), /cap=\(none\)/);
   assert.match(capVerdict(`${T} cap=${CAP}`, cfg('ssao,adjustments'), true).join(), /ssao/);
   assert.match(capVerdict(`${T} cap=${CAP}`, cfg('godrays,adjustments'), true).join(), /godrays/);

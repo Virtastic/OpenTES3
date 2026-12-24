@@ -44,7 +44,8 @@ const JOIN = { joinTimeoutMs: 240_000 };
 const READ_CFG = "(function(){try{var fs=(typeof FS!=='undefined')?FS:(window.Module&&Module.FS);return fs?fs.readFile('/settings.cfg',{encoding:'utf8'}):''}catch(e){return ''}})()";
 
 /** The problems with one boot (empty = pass). log: the page log; cfg: /settings.cfg; capped: leg 1. */
-export function capVerdict(log, cfg, capped) {
+/** off: what the server's config takes from everybody ([fx] off); the uncapped chain is then without it. */
+export function capVerdict(log, cfg, capped, off = []) {
   const bad = [];
   const tier = String(log).split('\n').find((l) => l.startsWith('[tier] ')) || '';
   if (!tier) return ['no [tier] line in the page log'];
@@ -60,8 +61,9 @@ export function capVerdict(log, cfg, capped) {
     if (chain.includes('godrays')) bad.push(`capped chain has godrays: ${chain}`);
     if (/\nweb float scene = true/.test(String(cfg))) bad.push('capped boot writes web float scene = true');
   } else {
-    if (!chain.includes('ssao')) bad.push(`uncapped high chain lacks ssao: ${chain}`);
-    if (!chain.includes('godrays')) bad.push(`uncapped high chain lacks godrays: ${chain}`);
+    for (const t of ['ssao', 'godrays']) {
+      if (chain.includes(t) === off.includes(t)) bad.push(`uncapped high chain ${off.includes(t) ? 'has' : 'lacks'} ${t}: ${chain}`);
+    }
   }
   return bad;
 }
@@ -73,7 +75,8 @@ async function leg(ctx, name, extra, capped) {
   const cfg = String(await c.eval(READ_CFG));
   const tier = log.split('\n').find((l) => l.startsWith('[tier] ')) || '';
   ctx.log(`${name}: GL renderer read "${gl}"; ${tier}`);
-  const bad = capVerdict(log, cfg, capped);
+  const off = await c.eval('JSON.stringify((window.__omwFx && window.__omwFx.off) || [])').then(JSON.parse).catch(() => []);
+  const bad = capVerdict(log, cfg, capped, off);
   assert.equal(await c.eval('window.omw.state.state'), 'Joined', `${name}: did not join`);
   assert.deepEqual(bad, [], `${name}: ${bad.join('; ')}`);
   c.close();
@@ -84,6 +87,6 @@ export default async function run(ctx) {
   const t1 = await leg(ctx, 'igpu-capped', '', true);
   ctx.log(`leg 1 PASS: spoofed UHD 620 -> ${t1}; no ssao, no godrays, no float scene`);
   const t2 = await leg(ctx, 'igpu-uncapped', '&igpucap=0', false);
-  ctx.log(`leg 2 PASS: ?igpucap=0 -> ${t2}; ssao and godrays in the chain`);
+  ctx.log(`leg 2 PASS: ?igpucap=0 -> ${t2}; ssao and godrays in the chain, but for what the server has switched off`);
   ctx.log('PASS: iGPU cap (capped by default, off with ?igpucap=0)');
 }

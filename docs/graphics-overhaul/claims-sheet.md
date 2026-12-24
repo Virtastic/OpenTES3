@@ -52,7 +52,7 @@ Two traps in the comparison itself. **Water:** the creek changed twice since the
 | Colour of the creek and harbour | seen on high, `65b8c54f`, by day: grey-green harbour, creek murky with its banks showing through. Mid is missing |
 | Larger moons; more and smaller stars | a clear night with a moon in view; the stars are in the pictures, but nobody has set them beside the old sky |
 | Light on the bottom, foam in a storm, the view under water | light on the bottom was seen once (s2003 `webgpu-world`, `60271e3a`), in the turquoise creek that has since become murky again: a new picture of a shore in sun; then one in a storm and one from below |
-| Soft shade in corners | a pair with and without. **Shadows at feet and posts: judged, not to be claimed.** With and without look the same in two places on dry ground (0.1% of the picture changes) |
+| Soft shade in corners | **judged, not to be claimed:** with and without it the same in three places, high and mid (the runs of 24 December; the room 1 to 2 of 255 brighter without). **Shadows at feet and posts: judged, not to be claimed.** With and without look the same in two places on dry ground (0.1% of the picture changes) |
 | Smoother edges, calmer relief | a pair. **Fine grain: judged, not to be claimed.** Arrille's wall gets a fine tooth instead of a blur, but one has to know where to look |
 | Sun rays, wet ground in rain | a pose against the low sun; a street in rain |
 | People who stretch, look around and dance | s2571, not passed so far |

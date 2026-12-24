@@ -178,12 +178,14 @@ test('each boot writes the settings the plan expects of it', page, async () => {
   const { settingsSections } = await import(join(WB, 'drawup.mjs')) as Any;
   const html = readFileSync(join(ROOT, 'play', 'index.html'), 'utf8');
   const at = html.indexOf('var rW = (typeof window!=='), end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
-  for (const [name, b] of Object.entries<Any>(m.BOOTS)) {
-    const ctx: Any = { window: { __omwFxOff: [] }, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search: `?stream${b.query}` },
-      ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (s: string) => s }, OMW_FX_EFFECTS: [], OMW_HDR_TIER_DEFAULTS: true, omwGl: { renderer: 'ANGLE (Intel, Intel(R) Arc(tm) A750 Graphics)' } };
+  // The second round: the server's config has [fx] off = ["contact", "ssao"].
+  for (const off of [[], ['contact', 'ssao']]) for (const [name, b] of Object.entries<Any>(m.BOOTS)) {
+    const ctx: Any = { window: { __omwFxOff: off }, navigator: { deviceMemory: 8, hardwareConcurrency: 8 }, location: { search: `?stream${b.query}` },
+      ENV: { OPENMW_MP_URL: 'wss://x/w/vvardenfell' }, append: () => {}, StreamFS: { engineOpts: () => [], applySetting: (s: string) => s }, OMW_FX_EFFECTS: ['ssao', 'contact'], OMW_HDR_TIER_DEFAULTS: true, omwGl: { renderer: 'ANGLE (Intel, Intel(R) Arc(tm) A750 Graphics)' } };
     vm.runInNewContext(`${withPageFns(html, html.slice(at, end))}\nthis.__out = settingsCfg;`, ctx);
     const got = settingsSections(ctx.__out);
-    assert.deepEqual(m.cfgProblems(b, got), [], name);
+    assert.deepEqual(m.cfgProblems(b, got, off), [], `${name}, off: ${off}`);
+    if (off.length && name === 'highall') assert.equal(m.cfgProblems(b, got).length, 2, 'without the list both are missed');
   }
   assert.match(m.cfgProblems(m.BOOTS.room, {})[0], /web lamp ambient is null/);
 });

@@ -151,7 +151,9 @@ export default async function run(ctx) {
       pass.client(c);
       await c.dismissTour().catch(() => {});
       await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled').catch(() => {});
-      for (const p of cfgProblems(boot, settingsSections(await c.eval(READ_CFG).catch(() => '')))) fail(p);
+      const off = await c.eval('JSON.stringify((window.__omwFx && window.__omwFx.off) || [])').then(JSON.parse).catch(() => []);
+      if (off.length) ctx.log(`  ${boot.name}: the server has switched off ${off.join(', ')} ([fx] off)`);
+      for (const p of cfgProblems(boot, settingsSections(await c.eval(READ_CFG).catch(() => '')), off)) fail(p);
       await c.eval(HIDE_PAGE_NOTES).catch(() => {});
       await setupCamera(ctx, c);
       const start = placeNamed('seyda-street');

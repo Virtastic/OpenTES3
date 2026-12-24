@@ -3639,3 +3639,8 @@ drafted): the same wash guard for high's godrays interior branch. Notes only, no
 - **Rule of the maintainer:** on for low unless a quiet machine is slowed by it (limit: more than 1 ms in both pairs). Measured 22:56 to 23:02 UTC: 0.82 ms faster, 0.45 ms slower; the runs without wind differ by 1.25 ms, so a few tenths would not be seen.
 - **Who gets it:** everybody on low, so also built-in graphics with four processor threads or fewer, whatever their memory. Built-in graphics with more threads and 8 GB run high under its cap and stay without.
 - **Pipelines (read):** the shaders are the same, the vertex of a plant is not, so its pipelines are new. All of low share one part of the prepared list, and tonight's recording of low plays every leg with `rainlite` and `wind`.
+
+## 2026-12-24, 02:00 UTC: what all looks cost, with and without `contact` and `ssao`
+
+- Measured twice on a quiet machine (table in `release-look.md`, section 4). Without the two, high keeps its 2 ms of graphics time in all three places; mid is 0.1 to 0.2 ms over its 1 ms. No difference to be seen.
+- The question is with the maintainer. s2005 and s1614 now ask the page what the server has switched off (`[fx] off`), so they pass with either answer; with an empty list they check as before.

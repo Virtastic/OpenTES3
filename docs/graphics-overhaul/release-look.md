@@ -115,6 +115,21 @@ That build had neither the new edge smoothing nor the fine grain. So on high **t
 
 **One mend costs no look at all: the glow (OT3-3167, merged as `268a5f0ec` and `0058f774d`, so the figures above are from before it).** Its blur read the texture four times as often as its picture has detail, by count of reads about half of the effects after the scene; now less than a third of that. Largest change in the picture 0.4 of 255 steps (computed, not seen). Expected gain 0.4 to 0.7 ms on mid and high (estimate).
 
+### Measured on 24 December, 00:16 to 00:25 and 01:37 to 01:47 UTC (quiet machine, `65b8c54f`, WebGPU, 1920x1080)
+
+Graphics time that all new looks add to what the live page draws today, in ms a frame (limit: high 2.0, mid 1.0):
+
+| | hill over Seyda Neen | Balmora's street | Mages Guild |
+|---|---|---|---|
+| high, everything on | 2.12 | 2.27 | 1.61 |
+| high without `contact` and `ssao` | 1.62 | 1.76 | 1.24 |
+| mid, everything on | 1.70 | 1.82 | 1.48 |
+| mid without `contact` and `ssao` | 1.20 | 1.13 | 1.10 |
+
+- **What the two cost together:** 0.4 to 0.7 ms. **What one sees of them:** nothing in these three places (pictures compared, high and mid); the room is 1 to 2 of 255 brighter without them.
+- **Frame time (p50), the measure `perf-budget.md` names:** high +4.6, +3.4 and +1.5 ms, without the two +4.2, +2.9 and +1.4: outdoors over its limit either way. The view of 24,576 units makes the processor work about 3 ms longer there (1,272 draws instead of 806 on the hill). Mid +1.8, +1.6 and +0.5, without the two +1.7, +1.4 and +0.6.
+- **Not in it:** what the new engine saves against the live one, for both sides ran on the new engine; and the four looks that went on for everybody after `65b8c54f` (single pairs: 0 to 0.1 ms each).
+
 ### If it is too dear: what goes first
 
 Least seen for most cost. `[fx] off = ["contact"]` in the server's config takes a look from everybody at a restart, without a build; `?contact=0` for one page load. The milliseconds are **computed**: the measured 1.95 ms shared out by texture reads (`smaa` was not in that build and is scaled the same way).
