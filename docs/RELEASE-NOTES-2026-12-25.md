@@ -2,25 +2,26 @@
 FOR THE COORDINATOR, NOT FOR PLAYERS. OT3-2127. Published without block and marks:
     sed -E '/^<!--$/,/^-->$/d; /^ *<!--.*-->$/d; s/ *<!--.*-->//' docs/RELEASE-NOTES-2026-12-25.md
 
-Range: 8093645c (live) to 6c572f984.
+Range: 8093645c to 77ebcda58.
 
-TO DECIDE BY THE RUN ON THE FINAL BUILD: if not green there, the line (or the words named) goes out.
+TO DECIDE ON THE FINAL BUILD: not green there, the line (or the words named) goes out.
 - s2156 Fargoth. s2218,s2220 "also when the server starts again". s2031 (690) doors behind Dagoth Ur. s2233 a friend's house.
 - Krish: s1885 "comes back", "keeps the peace" (red on 65b8c54f); s2235 (2211) "through the castle door".
 - s2172 and the matrix's co_10 spriggans. s2167 leaves at once. s2032 (889) Bloodmoon's hunters. s2033 item 2.
-- s2221 item 6, last sentence: only with the files of that run. s100 (18:50 UTC) item 10: under 0.95, ask.
-- s1749 friends keep up. s1726 a question. s2200 self-defence. s2201 every kill, s2187 doors and gates: on no final list yet.
+- s2221 item 6, last sentence. s128,o128 item 10: under 0.95, ask.
+- s1749 friends keep up. s1726 a question. In the gap list: s2200 self-defence, s2201 every kill (15541 must pass), s2187 doors.
+- Only on the build mended for them: s2240 Korst (2467; live: shown on its server code with test clients), s2063 Hircine's
+  prize (2468; live: read only).
 
-The marks at the end of a line; bare numbers are findings:
-- FINAL sNNNN: see above. SEEN sNNNN: passed on 65b8c54f, 23 to 24 December, not yet on the final build.
-- run sNNNN: would show it, has not. UNPROVEN: no run. UNIT: unit tests only.
-- OLD sNNNN: passed, but the code changed since. PROVEN by, PARTLY sNNNN: passed on a build up to 60271e3a.
+Marks; bare numbers are findings:
+- FINAL sNNNN: see above. SEEN sNNNN: passed on 65b8c54f, not yet on the final build.
+- run: would show it, has not. UNPROVEN: no run. UNIT: unit tests only.
+- OLD: passed, code changed since. PROVEN by, PARTLY: passed on a build up to 60271e3a.
 - CLASSES: only with [sharing] scriptClasses on. sNNNN* turns them on by itself.
 
-Looks (claims-sheet.md): out until a picture shows it: light on the bottom, foam, sun rays, bigger
+Looks, out until a picture shows it: light on the bottom, foam, sun rays, bigger
 moons, clear ghosts, archers aiming (s2187), smoke at night, gestures (s2571), torches by place (s2170). Judged and out:
 smooth edges, sharp walls, more stars. Off: contact shadows, soft shade in corners. Repaired meshes wait for OT3-2480.
-Live config: maxPlayers 128, afkKickMin 30, maxVisiblePlayers 30, [fx] off = ["contact", "ssao"].
 -->
 
 # OpenTES3 update: Christmas night, 25 December 2026
@@ -44,15 +45,15 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
    read; most now come ahead of you. Some short stops remain. <!-- UNPROVEN: 826,827,922,924-929,1662-1664,1668,1766-1768; run s2027,s2028,s2093 -->
 6. **The game starts sooner:** a first visit waits for far less before it begins, the download starts as soon as you have
    signed in, and if you come back, no place is loaded first that you never see. In our tests at 25 Mbit/s a new player was
-   in the world after 69 seconds (129 the old way), somebody signing in on a new computer after 79 (107).
-   <!-- 1930,1931,924; SEEN s2221, one run each, old way = whole pieces, same build; FINAL s2221; run s2026 -->
+   in the world after 69 seconds, somebody signing in on a new computer after 79.
+   <!-- 1930,1931,924; SEEN s2221, one run each; FINAL s2221; run s2026 -->
 7. **People walk like people.** Townsfolk, companions and other players slide about, get stuck behind a crate or fall
    out of the world far less often. <!-- PARTLY s2166; 519-523,1231,1405-1407,1754,1917; run s2115,s2118 -->
 8. **Weapons do their full damage,** and the sound of a miss belongs to the right enemy. <!-- UNPROVEN: 429,1918 -->
 9. **A better picture:** green leaves in the shade for everybody and, except on low, shadows by moonlight. <!-- see "Looks" -->
 10. **Room for more:** up to 128 players at once, instead of 30.
     Whoever is idle for 30 minutes is signed out.
-    <!-- UNPROVEN: OT3-535,1020-1024,1027,1028,1030-1036,1040,1951; SEEN s100, o100; FINAL s100 -->
+    <!-- UNPROVEN: OT3-535,1020-1024,1027,1028,1030-1036,1040,1951; SEEN s100,o100; FINAL s128,o128 -->
 
 ## Quests and parties
 
@@ -92,6 +93,8 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
   Raven Rock, which grows in your own time. <!-- UNPROVEN: 465,468,633,636-639,808,889,1379,1458,1459,1555; SEEN s2066; run s2065,s1747,s1882 -->
 - **The spriggans of Raven Rock** rise again as their story wants it, so the quest goes on. <!-- CLASSES; FINAL s2172, co_10; 630 -->
 - **Bloodmoon's hunters** come even if the world was starting again when they were called. <!-- FINAL s2032; 889 -->
+- **Korst Wind-Eye** no longer goes missing from the Skaal village after a login. <!-- FINAL s2240; 2467 -->
+- **Hircine's prize** at the end of the hunt is no longer lost with the body. <!-- FINAL s2063; 2468 -->
 - **Krish of Castle Karstaag** comes back if somebody else killed him, keeps the peace he made with you, and takes each of
   you through the castle door. <!-- FINAL s1885 (1444,1605,2212), s2235 (2211) -->
 - **People in quests do what their story says:** the attack on Falco happens, freed slaves hand over their bracers, and
@@ -131,13 +134,13 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
   hand is in their pocket. <!-- PARTLY s2132; 1300,1301,1303,1525,1526,1536,2060; SEEN 1302,1303,2060 -->
 - **Self-defence** against a witness or a guild mate is no crime. <!-- FINAL s2200; 1615,1616 -->
 - **Ambushes** appear beside you, not under the floor, and nobody hurts you during a story movie, which holds the game and
-  ends with Esc. <!-- UNPROVEN: 518,1306,2106,2107,2109; SEEN s2134; run s2041 -->
+  ends with Esc. <!-- SEEN s2041 (518), s2134 (2106,2109); UNPROVEN: 1306,2107 -->
 
 ## The world and other players
 
 - **Other players move like themselves:** they run, jump, fly, swim, turn, sneak and cast as they really do, strike at
   their weapon's own speed, and arrive dressed. <!-- UNPROVEN: 380,382,456-458,571,572,576,577,579,1910,1911,1914-1916,1971-1973; run s2210,s1790,s2197 -->
-- **Friends in the distance** stay in sight, and one hurt far away no longer freezes your game. <!-- PARTLY s131; 1398,1511,1512; run s2188 -->
+- **Friends in the distance** stay in sight, and one hurt far away no longer freezes your game. <!-- PARTLY s131; SEEN s2188 (1398,1511); UNPROVEN: 1512 -->
 - **Nobody blocks a doorway:** friends, their companions and summons let you pass, and doors open past somebody who stands
   there. <!-- UNPROVEN: 578,688,1113,1146,1232,1233; SEEN s1935; run s1932,s2084,s2118 -->
 - **What is dead stays dead,** where it fell, and does not rise around your party. <!-- PARTLY s1936; 445,448,779,1490-1492; run s2187 -->
