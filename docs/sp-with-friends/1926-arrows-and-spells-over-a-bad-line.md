@@ -23,10 +23,4 @@ What was looked at besides, by reading only, and found right:
 - A summoning cast twice, because the first creature came late, leaves one creature: the engine keeps one for each effect and the second cast replaces the first, as in the original (finding 1522 for the way to the other screens). Both casts cost
   their magicka, as in the original.
 
-**A friend's heal that came just after your death. Mended (OT3-3149).**
-
-- **What was wrong:** the simulator put it on the dead body. The engine applies a spell to a body that is still falling, so the body had health and stayed dead. The server took the death for over; when the owner's page had told it twice more, 5 s
-  apart, it stood the owner up, and the body on the simulator went on lying there until the next respawn. Enemies left them alone and their blows did nothing.
-- **Who:** a player who dies as a friend's or a stranger's heal is on its way; the slower the line, the more often. Where a fallen player waits for help (`[rules] downed`), the server revives them by its own way and this did not come up for the party. **Severity:** medium.
-- **Now:** a player's dead body takes no spell and no blow, as any other dead body (OT3-1163). The death runs its course.
-- **How sure:** `wasm-build/lua-tests/run.lua` ("1926") runs the drop; without the mend the heal lands on the dead body. What the engine and the server then do is read from their code. Not seen in a running game. **Needs:** the peer image.
+A friend's heal that came just after your death was described here too, under the same number. It is finding [2470](2470-a-friends-heal-after-your-death.md) now.
