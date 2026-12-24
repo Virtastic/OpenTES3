@@ -18,7 +18,7 @@ as a party: 209 rooms, 558 machines, 18,392 moves, script classes on. *Run* = a 
 
 | machine | state | found |
 |---|---|---|
-| Clockwork City, lever doors | run | [2281](2281-the-first-door-of-the-clockwork-city-stayed-shut.md): the first door stayed shut for good |
+| Clockwork City, lever doors | run | [2281](2281-the-first-door-of-the-clockwork-city-stayed-shut.md): the first door stayed shut for good after a click on door 6 itself just before its lever |
 | Clockwork City, the fabricant machine | run, 32 states | may take a second pull after a login |
 | Clockwork City, oil lever and bridge | run | [1450](1450-bridge-and-cave-in-shut-again-after-a-login.md) |
 | Clockwork City, crushers and the burning bridge | run | [701](701-hazards-judged-by-the-peers-room.md) |

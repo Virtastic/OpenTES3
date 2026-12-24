@@ -14,7 +14,7 @@
   not touched: each has their own lever and their own rocks. Characters already stuck are free at their next login.
 - **All retail scripts that play a terminal group were read:** EndGame (186), these two, the Heart (hides itself, 887), Dagoth Ur's sparkles, corpses, and
   the rockslide in the Abandoned Crypt: it falls behind the player, so without it one way more is open, none less. The two-way
-  levers of Sotha Sil start shut and open at the next pull. (Wrong, and worse at the first one: [2281](2281-the-first-door-of-the-clockwork-city-stayed-shut.md).) The ice wall in the Halls of Penumbra stands again too, but nothing is needed behind it once
+  levers of Sotha Sil start shut and open at the next pull. (Not where the door itself was clicked on just before its lever, and then worse at the first one: [2281](2281-the-first-door-of-the-clockwork-city-stayed-shut.md).) The ice wall in the Halls of Penumbra stands again too, but nothing is needed behind it once
   the stage is written: looks only, left.
 - **Proof:** Lua runner, "finding 1450" (the bridge and the rocks: two of six checks need the fix), and `stageanims.test.ts` on the retail files. Not
   played: scenario s2178 (written, unrun) stands on the bridge before and after a relog; that the collision follows the held group is its question.
