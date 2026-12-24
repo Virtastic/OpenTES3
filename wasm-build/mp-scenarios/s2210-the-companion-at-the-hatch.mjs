@@ -15,12 +15,12 @@
 //      the finding, the change of stroke, is for people of Athletics below 25 only; she has 44: it is logged. About a minute.
 // NOT JUDGED instead of a verdict: the hatch did not take A down, or by 256 u or more (then any build carries her); she was not with A
 // before; the two spots are further apart than a follower is ever carried (800 u).
-// SEAMS (logged): PositionCell for the walks, snapto: inside the hall, follow: (her answer in the talk), learnspell:, setskill:, setmp:.
+// SEAMS (logged): the hatch's key given, PositionCell for the walks, snapto: inside the hall, follow: (her answer in the talk), learnspell:, setskill:, setmp:.
 // The hatch is used by the engine's own action (activate:, else the use key), never by a teleport of the script: only that is noted.
 // RETAIL DATA + managed peer + TEST_HOOKS. Engine and simulator with "CL (OT3-3010)" and "CL (OT3-2986)". 1972: engine and simulator with "CL (OT3-3134)".
-// About 5 minutes after the boot. Unrun at commit. The numbers are pinned to the retail master by server/test/s2210plan.test.ts.
+// About 5 minutes after the boot. Played on 65b8c54f (24 December): 1880 passed, the hatch was locked and she was not seen in the river. The numbers are pinned to the retail master by server/test/s2210plan.test.ts.
 import assert from 'node:assert/strict';
-import { cellOf, dist, poseOf, toughen } from './_journey.mjs';
+import { cellOf, dist, give, poseOf, toughen } from './_journey.mjs';
 import { BOOT, RETAIL, STEP, rowOf } from './_phase.mjs';
 import { prepareCast } from './_spell.mjs';
 import { runLine, seam } from './_trib.mjs';
@@ -38,7 +38,8 @@ export const CLAIMS = {
   1972: 'a companion who swims after you is drawn where she is, no further behind than on land',
 };
 export const HALL = 'Balmora, Guild of Fighters', SHOP = 'Balmora, Nalcarya of White Haven: Fine Alchemist', HER = 'flaenia amiulusus';
-export const HATCH = 'ex_h_trapdoor_01';
+/** Locked (100); the key is its owner's. */
+export const HATCH = 'ex_h_trapdoor_01', KEY = 'key_hasphat_antabolis';
 /** Beside the hatch in the lower hall; before the hall's street door; before the shop's lower door. */
 export const AT_HATCH = { x: 1230, y: 490, z: -370 }, HALL_DOOR = { x: 320, y: 300, z: -100 }, SHOP_DOOR = { x: 0, y: 300, z: 20 };
 /** player.lua SNAP_DIST: a longer move was always announced. global.lua FOLLOW_RANGE: nobody further off is carried. */
@@ -173,6 +174,7 @@ export default async function run(ctx) {
     if (above) {
       const { me: before, she } = above;
       const down = async (ms) => { for (const until = Date.now() + ms; Date.now() < until; await ctx.sleep(200)) { const p = await poseOf(a); if (p && before.z - p.z > 120) return p; } return null; };
+      await give(ctx, a, KEY).catch((e) => ctx.log(`  no key: ${e.message}`)); // on 65b8c54f it stayed shut without
       await a.cmd(`activate:${HATCH}`);
       let after = await down(6_000);
       if (!after) {
@@ -263,7 +265,10 @@ export default async function run(ctx) {
         for (const k of Object.keys(swum)) swum[k] = Array.isArray(swum[k]) ? swum[k].concat(t[k]) : swum[k] + t[k];
       }
       ready = true;
-    } catch (e) { v.skip(1972, String(e?.message ?? e).split('\n')[0]); }
+    } catch (e) {
+      ctx.log(`  the swim stopped with A at ${say(await poseOf(a).catch(() => null))} in ${await cellOf(a).catch(() => '?')}, she ${say(await her().catch(() => null))} on the page`);
+      v.skip(1972, String(e?.message ?? e).split('\n')[0]);
+    }
     if (ready) {
       const [verdict, why] = judgeTrail(swum);
       if (verdict === 'skip') v.skip(1972, why);

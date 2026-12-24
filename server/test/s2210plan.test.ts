@@ -12,7 +12,7 @@ import { landOf } from './landof';
 
 const NAME = 's2210-the-companion-at-the-hatch.mjs', FILE = join(SCEN_DIR, NAME);
 interface P { x: number; y: number; z: number }
-interface Plan { CLAIMS: Record<string, string>; HALL: string; SHOP: string; HER: string; HATCH: string; AT_HATCH: P; HALL_DOOR: P; SHOP_DOOR: P; ANNOUNCED: number; CARRIED: number;
+interface Plan { CLAIMS: Record<string, string>; HALL: string; SHOP: string; HER: string; HATCH: string; KEY: string; AT_HATCH: P; HALL_DOOR: P; SHOP_DOOR: P; ANNOUNCED: number; CARRIED: number;
   SWIM: { from: P; to: P }; SWIM_MS: number; trail: (w: unknown, rec: string, key: string, ms: number) => string; judgeTrail: (t: Trail) => [string, string];
   noDescent: (s: { before: P; after: P; her: P | null }) => string | null; dist3: (a: P, b: P) => number; withMe: (me: P, her: P | null) => boolean }
 interface Trail { lags: number[]; off: number; slow: number; frames: number; ms: number; strokes: number }
@@ -38,6 +38,7 @@ test('s2210: the hatch, the doors and Flaenia, in the master', { skip: !existsSy
   assert.equal(hatches.length, 1);
   const hatch = hatches[0]!;
   assert.equal(hatch.cell, p.HALL, 'it leads on in the same room');
+  assert.ok(readFileSync(join(MW!, 'Morrowind.esm'), 'latin1').includes(`KNAM\x16\0\0\0${p.KEY}\0`), 'the key A is given opens a lock');
   assert.ok(p.dist3(p.AT_HATCH, hatch.at!) < 100, 'A stands within reach of it');
   assert.ok(p.dist3(p.AT_HATCH, hatch.to!) < p.ANNOUNCED - 30 && p.AT_HATCH.z - hatch.to!.z > 150);
   const up = hall.find((r) => r.id === 'in_h_trapdoor_01')!; // why not the way up
