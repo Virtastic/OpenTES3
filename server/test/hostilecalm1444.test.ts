@@ -154,6 +154,24 @@ for (const [name, index, script, rec] of [['Krish', KRISH, 'krishScript', 'bm_ri
   });
 }
 
+test('1444: a friend whose script says its calm while the party\'s copy stands has it on their own record: with the leader gone he is still calm toward them', async (t) => {
+  const w = await groupWorld(t, { sharing: { scriptClasses: true } }, REFS, TABLES);
+  const [a, b] = [await w.join('Avis'), await w.join('Brannoc')], rec = 'bm_riekling_krish_uniqu';
+  w.party(a, b);
+  setFight(a, KRISH, 'krishScript');
+  await until(() => calms(w)[a.id]?.[rec] === 30, 'calm toward the leader', 4000);
+  effect(a, KRISH, 'krishScript', 'ai', { package: 'follow', target: 'player' });
+  await until(() => w.server.world.variantRouteFor(b.me, CELL, `c:${KRISH}:1`) !== undefined, 'the friend is with the copy that follows the leader', 4000);
+  setFight(b, KRISH, 'krishScript');
+  await until(() => orders(w, 'aisetting').some((o) => o['by'] === b.id && o['vphase'] !== undefined), 'the copy hears it as before', 4000);
+  assert.equal(w.server.playerStore.getCached(b.charId)?.calms?.[rec], 30, 'on the friend\'s own record');
+  a.c.close();
+  await until(() => calms(w)[a.id] === undefined, 'the leader is gone', 8000);
+  assert.equal(calms(w)[b.id]?.[rec], 30, 'and he is calm toward the friend');
+  setFight(b, KRISH, 'krishScript', 90);
+  await until(() => calms(w)[b.id]?.[rec] === undefined, 'until their story turns him on them', 4000);
+});
+
 test('1444: krishScript turns him on them (the other side of the quest): the shared order, and no calm', async (t) => {
   const { w, a } = await cave(t);
   setFight(a, KRISH, 'krishScript', 90);

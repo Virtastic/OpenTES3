@@ -2901,6 +2901,7 @@ export class WorldState {
     talkedToByOther: (p, refKey) => this.talkedToByOther?.(refKey, p.id) === true,
     storyConflict: (p, cellKey, refKey, script, stages) => this.orderStoryConflict?.(p, cellKey, refKey, script, stages),
     privateAi: (p, cellKey, ref, setting, value, script) => this.privateAiOrder(p, cellKey, ref, setting, value, script), // finding 188
+    calmOnRecord: (p, cellKey, ref, value, script) => this.calmOnRecord(p, cellKey, ref, value, script), // finding 1444
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
     sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
@@ -3093,15 +3094,25 @@ export class WorldState {
     return true;
   }
 
+  private calmedRecs(p: Player, cellKey: string, ref: ObjRef, script?: string): readonly string[] {
+    const rec = this.contentRefId?.(this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key)?.toLowerCase();
+    // Who carries the script, when no table names this one (Mandas' guards): each of them says the same of itself.
+    return rec !== undefined ? [rec] : script !== undefined ? this.scriptCarriers?.(script) ?? [] : [];
+  }
+  /** Finding 1444, from the review: a friend's script says its calm while the party's one copy stands, and once only. It went to that copy
+   *  alone: with the leader gone, the friend's next copy had its record's Fight again and struck the one it followed. */
+  private calmOnRecord(p: Player, cellKey: string, ref: ObjRef, value: number, script: string): void {
+    if (p.system === true || !HOSTILE_BY_RECORD.has(script.toLowerCase())) return;
+    const recs = this.calmedRecs(p, cellKey, ref, script);
+    if (recs.length <= 8) for (const r of recs) this.ownCalm?.(p, r, value >= HOSTILE_ON_SIGHT ? undefined : value);
+  }
   /** Finding 1444: AN ACTOR THAT ATTACKS EVERYBODY ON SIGHT, CALMED BY ONE CHARACTER'S STORY (Gualtierus Spurius and his four
    *  smugglers, Krish). Finding 188's view was drawn on that player's screen only, and the simulator's actor struck them all
    *  the same; in a fight, or by a line of a talk, the shared actor went calm for everybody. The calm is the character's own,
    *  as finding 620's from afar, and their party's. Handled = nothing about the shared actor changes. */
   private calmHostile(p: Player, cellKey: string, ref: ObjRef, value: number, script?: string): boolean {
     const shared = this.sharedAi.get(ref.key)?.fight ?? (script !== undefined && HOSTILE_BY_RECORD.has(script.toLowerCase()) ? HOSTILE_ON_SIGHT : undefined);
-    const rec = this.contentRefId?.(this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key)?.toLowerCase();
-    // Who carries the script, when no table names this one (Mandas' guards): each of them says the same of itself.
-    const recs = rec !== undefined ? [rec] : script !== undefined ? this.scriptCarriers?.(script) ?? [] : [];
+    const recs = this.calmedRecs(p, cellKey, ref, script);
     if (shared === undefined || shared < HOSTILE_ON_SIGHT || recs.length === 0 || recs.length > 8 || !this.ownCalm) return false;
     const views = this.privateAi.get(ref.key);
     if (value >= HOSTILE_ON_SIGHT) { // the story turned him on them again

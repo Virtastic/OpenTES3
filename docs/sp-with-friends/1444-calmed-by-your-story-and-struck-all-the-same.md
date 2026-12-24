@@ -31,7 +31,8 @@
   went to the shared one, and the player's own copy, which stands up when he follows them, stood there for 0.3 s with the value of his record (90): when its
   first look for an enemy fell into that time, it struck them, ten times in the run; in two solo runs it did not. The same could happen to Spurius, his four
   and Mandas' seven when a player's script spoke before the simulator had said anything of them. **Fix:** the five scripts that calm somebody hostile by
-  record are named in the server (`HOSTILE_BY_RECORD`); their calm is filed at once, and is known to the simulator before the copy stands. Server only; the
+  record are named in the server (`HOSTILE_BY_RECORD`); their calm is filed at once, and is known to the simulator before the copy stands. The same for a
+  friend whose script speaks while the party's copy stands already: it went to that copy only, and once the leader had left, the friend had no calm of their own. Server only; the
   new tests failed without it; not played yet. Not mended: Dagoth Uthol's lines of talk (a creature too, so the calm above does not reach him).
 - **Left:** with the script classes off his script's order is dropped (finding 184), and he strikes through the talk. A character whose script had already said
   its "Fight 30" before this fix does not say it again. Two party friends who chose different partners share the calm: whoever came with Gaea has

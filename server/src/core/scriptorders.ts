@@ -264,6 +264,8 @@ export interface ScriptOrderDeps {
   /** Finding 188: keep an absolute Fight / Alarm order as `p`'s own view of the shared actor
    *  (worldstate.ts privateAiOrder). True = kept there, never forwarded. */
   privateAi?(p: Player, cellKey: string, ref: ObjRef, setting: string, value: number, script: string): boolean;
+  /** Finding 1444: said of a copy: it goes there as ever, and a hostile one's calm is on `p`'s own record too. */
+  calmOnRecord?(p: Player, cellKey: string, ref: ObjRef, value: number, script: string): void;
   /** Finding 054: `p`'s script ordered actor `refKey` to fight the actor of record `target`. */
   orderedFight?(p: Player, refKey: string, target: string): void;
   /** Finding 1378: `p`'s script set him on them, or called him off (core/calledout.ts). */
@@ -498,6 +500,9 @@ export class ScriptOrders {
       && this.deps.privateAi?.(player, cellKey, ref, args.setting, args.value, o.script) === true) {
       log('info', 'world.script_order', { from: player.name, kind, cellKey, key: ref.key, script: o.script, private: String(args.setting) });
       return this.count(kind, 'private');
+    }
+    if (kind === 'aisetting' && args.op === 'set' && args.setting === 'fight' && vphase !== undefined && o.script !== undefined && typeof args.value === 'number') {
+      this.deps.calmOnRecord?.(player, cellKey, ref, args.value, o.script); // finding 1444
     }
     if (kind === 'ai') {
       const pkg = args.package;
