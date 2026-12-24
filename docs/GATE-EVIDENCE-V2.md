@@ -42,7 +42,7 @@
 |---|---|---|
 | A | gate and quiet loading: yes. The full sweep and the waiting tickets: no | **open, sweep from 26 December** |
 | B | solo and party: if they fit their slots. Two strangers: 234 of 772 plans. Coverage: **no** | `____` |
-| C | speed and isolation: yes. Quests in a crowd, blockers and killers: a run is written, for the server's part, never run. Thieves: **no run** | `____` |
+| C | **no.** 128 players tonight, the live limit from Christmas on; 200, which the goal asks for, is not measured on this build. Isolation: in the 128 runs. Quests in a crowd, blockers and killers: a run is written, for the server's part, never run. Thieves: **no run** | **open** |
 | D | Chrome: mostly. Firefox: joining only. Edge: **no run** | `____` |
 | E | processor's half and memory: yes. Integrated graphics: **no machine** | `____` |
 | F | yes, with the maintainer | `____` |
@@ -61,14 +61,14 @@
 | Loading in is quiet: no fight | s1713, 2 min; 12-25 08:30, first in `rc-final-goal.txt` | `PASS  s1713-quiet-join` | `2e333f58` (12-22) | `____` |
 | Loading in is quiet: no sound | s1831, 2 min; the same slot | `PASS  s1831-` | `0bc4bf81` (12-22) | `____` |
 
-**The gate pair on the release head is played with scenario files that are newer than the head**, by the coordinator's word: `s207-private-fight.mjs` from d410cf2d3 and
-`s432-upload-refusals.mjs` from f6d935d7c; a mend of s241 is to come: `____`. Engine, server and Lua are 36aaf16f6 (`overlay.txt` and the first lines of the gate's log say it). The pair begins only when s432 and s241 have each passed alone.
+**The gate pair on the release head is played with three scenario files that are newer than the head**, by the coordinator's word: `s207-private-fight.mjs` from d410cf2d3,
+`s432-upload-refusals.mjs` from f6d935d7c and `s241-new-player-to-friend.mjs` from 053b6de88. Engine, server and Lua are 36aaf16f6 (`overlay.txt` and the first lines of the gate's log say it). The pair begins only when s432 and s241 have each passed alone.
 **Two rounds before it are no gate rounds**, red in scenarios whose own question or stand-in was out of date:
 
 | Round, begun (12-24, UTC) | Result | The red one | The mend, scenario only | Alone with it |
 |---|---|---|---|---|
 | 16:22, stopped at 17:02 (`STOPPED-round-36aaf16f-1622-s207`) | 24 PASS, 1 FAIL | s207: "two characters with the same facts in -2,-9 hold 3 peer phases (they must share one)". It counted the whole region; since finding 1587 every character has facts of their own in the two cells next door as well | it asks for exactly 1 in the fullest cell; that both hold equally many facts there is still asked first | PASS, 142.2 s, 17:05, "omwmp_phase_max_per_cell = 1 (in the region: 3)" (`gate-36aaf16f-s207alone/journey.out` 69, 74) |
-| 17:05:57 (`NOT-A-GATE-36aaf16f-1705-s432`) | 39 PASS, 1 FAIL; s170 PASS (380.5 s), s241 FAIL (33.0 s) | s432: it waited for the file name "Bloodmoon.esm" in the upload page's note. The page's texts changed with findings 2159 and 1715 and name the expansion. s241: "Nothing this server needs is in that folder" (`notgate-s241.out` 56). The folder the scenario hands to the page lists no files, and since finding 2158 the page looks for the three files by listing the folder | it asks for the new texts: which expansion is not in the folder, and for a wrong file its name and how to get an unchanged copy. s241: `____` | s432 PASS, 55.7 s, 18:22 (`gate-36aaf16f-s432alone/journey.out` 53 to 68). s241 `____` |
+| 17:05:57 (`NOT-A-GATE-36aaf16f-1705-s432`) | 39 PASS, 1 FAIL; s170 PASS (380.5 s), s241 FAIL (33.0 s) | s432: it waited for the file name "Bloodmoon.esm" in the upload page's note. The page's texts changed with findings 2159 and 1715 and name the expansion. s241: "Nothing this server needs is in that folder" (`notgate-s241.out` 56). The folder the scenario hands to the page lists no files, and since finding 2158 the page looks for the three files by listing the folder | it asks for the new texts: which expansion is not in the folder, and for a wrong file its name and how to get an unchanged copy. s241 hands the page a real folder of the browser's private storage, so the page's own search runs | s432 PASS, 55.7 s, 18:22 (`gate-36aaf16f-s432alone/journey.out` 53 to 68). s241 `____` |
 
 Until 2026-12-23 06:33 `gate40.sh` set neither the renderer nor the classes, so it played WebGL2 without them. The older gates in this file
 are such gates unless they say otherwise. The rehearsal on `fa9f1157` took 94.7 min for the 40 scenarios on WebGPU (machine not idle) and
@@ -323,14 +323,23 @@ main quest, the first contracts. Rows with "no scenario" at the end can be prove
 |---|---|---|---|---|
 | **128, the number the release opens with** (the maintainer, 12-24; before that 256, then 100) | `s128` and `o128`; tonight after the gate, first in the crowd slot | these two carry the rule: mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash | never | s128 `____`; o128 `____` |
 | 256 in the towns | soak `--profile xmas --only t256`; 12-24 17:50 | `VERDICT:` line and `[peer] N=256 ... simReal= ... loopP99=` | never with a real simulator | `____` |
-| 100 and 200, the first hour | `s100`, `s200`, behind s128 and o128. If one of those two is under 0.95 or gives no number, s100 runs next whatever the hour and s200 falls out. If both hold, s200 runs and then s100, each only if it starts by 20:15 UTC | the same for `N=100` and `N=200`: mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash | never | `____` |
-| 100 and 200 in the towns | `--only t100,t200`; the town runs step out for 128 (the coordinator's notes, 12-24 14:24) | the same | never | `____` |
+| 200, the first hour | `s200`: **not played on this build**, neither tonight nor on 12-25 (the coordinator, 12-24: it could start until 20:15 UTC only, and the gate had to begin afresh); planned after the release | mean sim/real 0.95 or more, never under 0.8 for 30 s, loop p99 under 100 ms, no crash | FAIL three times on `65b8c54f`, 12-23, below | **not measured; open** |
+| 100, the first hour | `s100`: only if s128 or o128 is under 0.95 or gives no number, then tonight at any hour | the same | PASS on `65b8c54f`, 12-24, below | `____` |
+| 100 and 200 in the towns | `--only t100,t200`: not played on this build, they stepped out for 128 | the same | never | not measured |
 | Nobody's quest state on another, 19 quests of all factions | in each of these runs; a line for each quest since `d84d63625` | `[iso] ... crossovers=0 persistence=0`; `[iso] quest <id>: bots n ..., read back after the new login n of n, crossovers 0` | OT3-306, 2026-11-17 | `____` |
 | 30 spread out | `spread30`; only 12-23 18:15, on the noon build | `[peer] N=30 frameP99=... simReal=...` | 0.61 on 2026-11-16 | does not count here |
 | Quests of every faction still complete (the server's part) | `server/bots/questcrowd.ts`; written, **never run, no slot yet**. 100 and 200 bots, each solo and with two strangers on the same quest; up to 34 plans: the first ten of the main quest, two of each of 12 lines (three Houses, three guilds, Morag Tong, Temple, Cult, Legion, Blades, East Empire Company) | four lines `QUESTCROWD ... PASS`, and the printed list of plans. `NOT A RESULT` = the machine was too full | never run | `____` |
 | Strangers cannot block, kill or advance | the same run: four rivals hold the speaker in talk, write the same quest to its end for themselves, remove the speaker from their own world, or kill the step's victim | the same lines | never run | `____` |
 | Strangers cannot steal | `server/bots/questthieves.ts`, 12-23: four strangers, real server, **stand-in simulator**, not in a crowd; table below | `THIEVES` lines; a `BLOCKED` line is named and explained below | no quest that ends alone was stopped by strangers | not at 100 or 200, not in a game |
 | The player count measured | from the lines above | the highest N that kept 0.95 | 30 in one town (2026-11-16) | `____` |
+
+**Point C is open and is not to be read as passed.** The goal asks for 100 and then 200 players. On this build the crowd runs are played with 128, the number the live server allows from Christmas on:
+s128 `____`, o128 `____`. 200 is not measured on it and is planned after the release.
+
+**200 on an older build, `65b8c54f`, 12-23, 23:14 to 23:28 UTC: FAIL three times.** Mean sim/real over the window (asked: 0.95): 0.945 with script classes on (`s200-on`), 0.843 with them
+off (`s200-off`), 0.896 with the mend of 2213 laid over (`s200-2213`; all under `~/opentes3-work/soak-xmas/`, `verdict.txt`). All 200 bots were in the world to the end.
+Speed was not the only red line. The first two also report 2,856 and 2,775 crossovers between characters: by 1b5b1fed1 the bench's own fault, which called what the game hides from everybody a leak (read, not
+played again with 200). The third reports 0. In the second and third a bot that signed in again to be read back was refused with SERVER_FULL, so that check is unfinished there.
 
 **Seen on `65b8c54f`, 12-24, 11:11 to 11:17 UTC: s100, 100 bots, PASS.** Server image `openmw-mp:h65b8c54f-2213-1062` (the mends of 2213 and 1062 laid over), the new
 bench, script classes on. **Not the final build: point C stands on that build's s128 and o128.** The run is in `~/opentes3-work/soak-xmas/s100-newbench/` (`verdict.txt`, `run.out`, `census.txt`).
