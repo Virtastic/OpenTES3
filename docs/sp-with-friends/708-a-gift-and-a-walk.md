@@ -22,5 +22,12 @@
   An NPC the quest itself brought in (Falura Llervu) is still followed as the shared one, as before.
 - **Proof:** `server/test/escortgift.test.ts`, five tests on a real server. Three failed on the merged head; the pack test failed with
   the pack's part of the fix taken out; the two strangers' test came with the fix. The restart test passes on the code before finding 686,
-  so that one is new. The escort, companion and 760 tests pass. Needs a peer rebuild (server). Not played.
+  so that one is new. The escort, companion and 760 tests pass. Needs a peer rebuild (server). Played: see below.
 - **Ticket:** OT3-2255.
+- **Played on 2026-12-24 (s2035 on 65b8c54f):** after the door and the login Falura has the shirt and walks with her player (the simulator, and
+  `phase.escort_resumed`). s2035 still says FAIL: it asks the page's own copy, which wanders.
+  - **What is left:** the server does not tell the page of a walk it takes up again. "Wait here" then changes nothing on the page, so nothing is
+    reported, and she keeps following. Way round, read, not played: ask her to come along again, then to wait.
+  - **No quest stops by it:** the scripts that ask `GetCurrentAiPackage` get the simulator's answer (OT3-356), and none asks for a companion who waits.
+  - **For January:** one message to the walker's page when the walk is taken up. It must carry the copy's tag, or the page's answer counts as
+    a forged claim.
