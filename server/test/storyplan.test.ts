@@ -47,3 +47,45 @@ test('a walk along a cell edge: the two friends stand on either side of it, else
   assert.deepEqual([0, 1].map((i) => borderSpot({ x: -169000, y: 193000 }, i, true).x), [-169000, -168955]);
   assert.equal(borderSpot({ x: 10, y: 10 }, 0, false).x, 10, 'indoors there is no edge');
 });
+
+// 24 December, 04:59: Rolf went over the edge as the second way began. The list of actors knows the page's own cell only, the trail had no place for him, and
+// both friends stood for four minutes while he waited for them, as his script says. Here he walks only while a friend is within 500 units, like him.
+test('a walk that begins over the edge of a cell: the friends go after him, and the engine next door is asked', { skip: skipWithout(scenarioFile('s2066')) }, async () => {
+  const { Story, poseSaid } = await import(pathToFileURL(join(dirname(scenarioFile('s2066')!), '_story.mjs')).href) as { Story: new (ctx: object, spec: object, f: object) => { a: object; b: object; trail: (c: object[], rec: string, done: () => Promise<boolean>, o?: object) => Promise<{ at: { y: number } }> };
+    poseSaid: (p: string, on: string, rec: string) => object | null };
+  assert.deepEqual(poseSaid('rolf|0|0|0|1|2|3', 'true', 'Rolf'), { x: 1, y: 2, z: 3 });
+  assert.equal(poseSaid('rolf|0|0|0|1|2|3', 'false', 'rolf'), null, 'switched off is not there');
+  assert.equal(poseSaid('none', '', 'rolf'), null);
+  const real = Date.now;
+  const play = async (knows: boolean, o = {}) => {
+    let now = 1_000_000; const rolf = { x: -172050, y: 195000, z: 800 }, said: string[] = [], found: string[] = [];
+    const cellOf = (p: { x: number; y: number }) => `${Math.floor(p.x / 8192)},${Math.floor(p.y / 8192)}`;
+    const friend = (name: string, x: number) => {
+      const pose = { x, y: 194860, z: 790 }, state: Record<string, unknown> = {}, window = { omw: { state } };
+      const show = () => { state.pose = JSON.stringify(pose); state.cell = cellOf(pose); state.actorProbe = JSON.stringify(cellOf(rolf) === cellOf(pose) ? { rolf } : {}); };
+      return { name, pose, keyHold: async () => {}, waitFor: async () => {}, eval: async (e: string) => { show(); return new Function('window', 'e', 'return eval(e)')(window, e) as unknown; },
+        cmd: async (c: string) => { const m = /^snapto:(.+),(.+),(.+)$/.exec(c); if (m) Object.assign(pose, { x: Number(m[1]), y: Number(m[2]) });
+          if (c === 'objpose:rolf') { state.objPose = knows ? `rolf|0|0|0|${rolf.x}|${rolf.y}|${rolf.z}` : 'none'; state.objOn = 'true'; } } };
+    };
+    const a = friend('a', -171960), b = friend('b', -171915), near = () => [a, b].some((c) => Math.hypot(c.pose.x - rolf.x, c.pose.y - rolf.y) <= 500);
+    const ctx = { log: (m: string) => said.push(m), sleep: async (ms: number) => { now += ms; if (near() && rolf.y > 193469) rolf.y -= ms / 10; } };
+    const S = new Story(ctx, {}, { add: (m: string) => found.push(m) }); S.a = a; S.b = b;
+    Date.now = () => now;
+    try { await S.trail([a, b], 'rolf', async () => rolf.y <= 193469, { ms: 120_000, ...o }); } finally { Date.now = real; }
+    return { secs: (now - 1_000_000) / 1000, said: said.join('\n'), found };
+  };
+  const there = await play(true);
+  assert.ok(there.secs < 40, `${there.secs} s`);
+  assert.match(there.said, /NEXT DOOR: b had him [1-9]\d* times from the next cell, [1-9]\d* times at a new place/);
+  assert.deepEqual(there.found, []);
+  const gone = await play(false, { from: { x: -172008, y: 195049, z: 802 } });
+  assert.match(gone.found.join(), /in the next cell and less than 1,500 units away, does not have him/, 'an engine that does not have him is a finding');
+});
+test('s2066 measures the hunters from the goals of their own script', { skip: skipWithout(scenarioFile('s2066')) || storySkip() }, async () => {
+  const { STOPS } = await scenarioExports(scenarioFile('s2066')!) as { STOPS: Record<string, number[]> };
+  const { MW, factsOf } = await import('./esmfacts');
+  if (!MW) return;
+  const body = [...(await factsOf(join(MW, 'Bloodmoon.esm'))).scripts].find(([k]) => k.toLowerCase() === 'trackerscript')?.[1] ?? '';
+  const goals = [...body.matchAll(/AiTravel\s+(-?[\d.]+)\s+(-?[\d.]+)/gi)].map((m) => `${Math.round(Number(m[1]))},${Math.round(Number(m[2]))}`);
+  for (const [n, p] of Object.entries(STOPS)) assert.ok(goals.includes(p.join()) || goals.some((g) => { const [x, y] = g.split(',').map(Number); return Math.hypot(x! - p[0]!, y! - p[1]!) < 3; }), `${n} ${p} is no goal of trackerScript (${goals.join(' | ')})`);
+});

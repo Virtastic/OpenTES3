@@ -65,8 +65,23 @@ export function borderSpot(p, i, outside) {
   return { x: p.x + 45 * i, y: p.y };
 }
 
+/** objpose:'s answer ("<rec>|rx|ry|rz|x|y|z", objOn) as a place, or null: this engine has nobody of that record switched on in its nine cells. */
+export function poseSaid(pose, on, rec) {
+  const p = String(pose ?? '').split('|');
+  if (p.length !== 7 || p[0].toLowerCase() !== rec.toLowerCase() || String(on) !== 'true') return null;
+  const [x, y, z] = p.slice(4).map(Number);
+  return [x, y, z].every(Number.isFinite) ? { x, y, z } : null;
+}
+/** Where `c`'s own engine has `rec`, in its cell or in the next (the list of actors, actorProbe, knows the own cell only). */
+export async function engineHas(c, rec) {
+  await c.eval("window.omw.state.objPose = ''; window.omw.state.objOn = ''; 1");
+  await c.cmd(`objpose:${rec}`);
+  await c.waitFor('String(window.omw.state.objPose||"") !== ""', 10_000, `${c.name}: objpose:${rec} was answered`);
+  return poseSaid(await c.eval('window.omw.state.objPose'), await c.eval('window.omw.state.objOn'), rec);
+}
+
 /** The two friends and everything a beat's `run` uses. */
-class Story {
+export class Story {
   constructor(ctx, spec, f) { Object.assign(this, { ctx, spec, f, last: { a: {}, b: {} }, stirred: 0, seen: new Set() }); }
   key(c) { return c === this.a ? 'a' : 'b'; }
   other(c) { return c === this.a ? this.b : this.a; }
@@ -151,14 +166,32 @@ class Story {
    *  Returns where it was seen on the way and the seconds that took.
    *  actorProbe holds only the actors of the player's OWN cell: missing in it means "not in my cell", never "gone" (s2066 on 65b8c54f: he stood
    *  there, drawn, on the friend's screen). So both pages are read, near a border the friends stand on either side of it, and where nobody
-   *  has him they are put there. The same trap lies in every wait for somebody "seen" across a cell's edge. */
-  async trail(cs, rec, done, { gap = 200, far = gap + 230, ms = 600_000, beside = [] } = {}) {
+   *  has him they are put there. The same trap lies in every wait for somebody "seen" across a cell's edge.
+   *  `from`: where he stood when he set out. Without it a walk that begins over an edge had no place at all, and nobody was moved: Rolf waited four
+   *  minutes for his friends, as his script tells him to (24 December, 04:59).
+   *  Every 3 s a friend in whose cell he is not is asked for his engine's own word (engineHas). Whom that engine does not have, three times in a row,
+   *  while he is near, a player beside him would not see: a finding. */
+  async trail(cs, rec, done, { gap = 200, far = gap + 230, ms = 600_000, beside = [], from = null } = {}) {
     const who = [cs].flat(), path = [], t0 = Date.now(), d = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
-    let at = null, told = 0, seenAt = Date.now();
-    const outside = isExt(await this.cell(who[0])), probes = async () => Object.assign({}, ...(await Promise.all(who.map((c) => mirror(c, 'actorProbe')))).reverse());
+    let at = from, told = 0, seenAt = Date.now(), askedAt = 0;
+    const door = who.map(() => ({ seen: 0, moved: 0, last: null, miss: 0 }));
+    const outside = isExt(await this.cell(who[0]));
     const beside2 = (p, i) => borderSpot(p, i, outside && who.length > 1);
     for (; !(await done()); await this.ctx.sleep(700)) {
-      const probe = await probes(), r = probe[rec];
+      const own = await Promise.all(who.map((c) => mirror(c, 'actorProbe'))), probe = Object.assign({}, ...[...own].reverse());
+      let r = probe[rec];
+      if (outside && Date.now() - askedAt > 3_000) {
+        askedAt = Date.now();
+        for (const [i, c] of who.entries()) {
+          if (own[i][rec]) { door[i].miss = 0; continue; }
+          const has = await engineHas(c, rec).catch(() => undefined), w = door[i]; // undefined: no answer, which says nothing
+          if (has) { w.seen++; w.miss = 0; if (w.last && d(w.last, has) > 20) w.moved++; w.last = has; r ??= has; } else if (has === null && at) {
+            const me = JSON.parse(await c.eval('window.omw.state.pose||"null"'));
+            w.miss = me && d(me, at) < 1_500 ? w.miss + 1 : 0;
+            if (w.miss === 3) this.find(`${rec}: ${c.name}, in the next cell and less than 1,500 units away, does not have him: a player there would not see him`);
+          }
+        }
+      }
       if (r) { at = r; seenAt = Date.now(); if (!path.length || d(path.at(-1), r) > 40) path.push({ x: r.x, y: r.y, z: r.z }); }
       if (Date.now() - t0 > ms) throw new Error(`${rec} walked ${path.length} steps in ${ms / 1000} s and stands at ${JSON.stringify(at && [at.x, at.y, at.z].map(Math.round))}`);
       const poses = await Promise.all(who.map(async (c) => JSON.parse(await c.eval('window.omw.state.pose||"null"'))));
@@ -180,6 +213,7 @@ class Story {
     }
     const secs = (Date.now() - t0) / 1000;
     this.log(`   ${rec} took ${Math.round(secs)} s over this way`);
+    for (const [i, w] of door.entries()) if (w.seen || w.miss) this.log(`   NEXT DOOR: ${who[i].name} had him ${w.seen} times from the next cell, ${w.moved} times at a new place${w.miss ? `, and lately not, ${w.miss} times` : ''}`);
     return { path, secs, at };
   }
   /** `c` through the load door beside `at`, into a cell whose name fits `re`. */

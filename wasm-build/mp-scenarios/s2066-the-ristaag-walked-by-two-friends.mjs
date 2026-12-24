@@ -31,26 +31,34 @@ export const ANCHORS = { [WOODS]: 'terrain_rock_bm_23', [DEN]: 'terrain_rock_bm_
 
 const shut = (S) => Promise.all(S.both.map((c) => closeAll(c).catch(() => {})));
 /** Both behind Rolf until he halts and speaks: his own line writes `stage`; `stop` is where trackerScript sends him, and he must have walked there. */
-const leg = (stage, stop) => async (S, c) => {
-  const { at } = await S.trail([c, S.other(c)], ROLF, () => S.at(c, Q, stage, 500), { beside: ['sattir the bold', 'grerid axe-wife'] });
+const leg = (stage, stop, from = null) => async (S, c) => {
+  const { at } = await S.trail([c, S.other(c)], ROLF, () => S.at(c, Q, stage, 500), { beside: ['sattir the bold', 'grerid axe-wife'], from });
   const off = at ? Math.round(Math.hypot(at.x - stop[0], at.y - stop[1])) : null;
   S.ctx.log(`   ${ROLF} spoke at ${at ? [at.x, at.y, at.z].map(Math.round) : '(not seen)'}, ${off} units from the stop of this way`);
   if (!(off <= 400)) S.find(`${stage}: ${ROLF} spoke ${off} units from the stop he was sent to: he did not walk this way`);
   await shut(S);
 };
-/** Both beside the body (their scripts look for it only when they are away from Rolf, and within 200 units of it). */
-const body = (rec, at) => async (S) => {
+/** A walk ends within 64 units plus half the walker's height of its goal (aitravel.cpp, endTolerance): some 130 for a Nord. */
+export const REACH = 64 + 70;
+/** trackerScript's own goals (AiTravel): Rolf's two stops, and where the others go to be found. */
+export const STOPS = { first: [-172008, 195049], second: [-172090, 193469], sattir: [-173941, 194911], grerid: [-169822, 193691] };
+/** Both beside the body: the script looks for it only when they are away from Rolf, and within 200 units of it, wherever it lies. `at`: where the friends
+ *  begin to look; `goal`: where trackerScript sends the hunter, and he must have got there. */
+const body = (rec, at, goal) => async (S) => {
   await S.stand(S.both, at);
   await S.ctx.sleep(2_500); // the page's list of actors is a second old
-  const r = Object.assign({}, ...(await Promise.all(S.both.map((c) => mirror(c, 'actorProbe')))))[rec], off = r ? Math.round(Math.hypot(r.x - at.x, r.y - at.y)) : null;
-  S.ctx.log(`   ${rec}: ${r ? `${r.dead ? 'dead' : 'ALIVE'} at ${[r.x, r.y, r.z].map(Math.round)}, ${off} units from the friends` : 'in nobody\'s cell'}`);
+  const r = Object.assign({}, ...(await Promise.all(S.both.map((c) => mirror(c, 'actorProbe')))))[rec] ?? null, off = r && Math.round(Math.hypot(r.x - goal[0], r.y - goal[1]));
+  S.ctx.log(`   ${rec}: ${r ? `${r.dead ? 'dead' : 'ALIVE'} at ${[r.x, r.y, r.z].map(Math.round)}, ${off} units from where his or her script sends them` : 'in nobody\'s cell'}`);
   if (r?.dead !== true) S.find(`${rec} does not lie dead where the hunters were sent`);
-  else if (off > 150) { S.find(`${rec} lies ${off} units from the place he or she was sent to`); await S.stand(S.both, r); }
+  else {
+    if (off > REACH) S.find(`${rec} lies ${off} units from the goal of the walk: more than a walk ends short of it (${REACH})`);
+    await S.stand(S.both, r);
+  }
 };
 const back = (at) => async (S) => { await S.stand(S.both, at); await shut(S); };
 
 async function wolves(S, c) {
-  await S.trail([c, S.other(c)], ROLF, async () => { const seen = (await Promise.all(S.both.map((x) => mirror(x, 'actorProbe')))).some((p) => p[WOLF] && p[WOLF].dead !== true); return seen || S.at(c, Q, 70, 300); }, { ms: 420_000 });
+  await S.trail([c, S.other(c)], ROLF, async () => { const seen = (await Promise.all(S.both.map((x) => mirror(x, 'actorProbe')))).some((p) => p[WOLF] && p[WOLF].dead !== true); return seen || S.at(c, Q, 70, 300); }, { ms: 420_000, from: { x: STOPS.second[0], y: STOPS.second[1], z: 442 } });
   await S.fell(c, [WOLF], { dmg: 900, budgetMs: 240_000, done: () => S.at(c, Q, 70, 300) });
 }
 
@@ -61,12 +69,12 @@ export const STEPS = [
     also: async (S) => { await Promise.all(S.both.map((c) => S.restTo(c, 21.5))); } },
   // One conversation: from 20 on his greeting is a goodbye again.
   { by: 'a', q: Q, stage: 25, ...rolf, talk: [['ristaag', '26117263882304727628'], ['ensure our success', '33121380253777860']] },
-  { by: 'a', q: Q, stage: 30, name: 'the first way, to the first scream', ms: LONG, run: leg(30, [-172008, 195049]) },
-  { by: 'b', q: Q, stage: 40, name: 'Sattir', ms: LONG, dead: ['sattir the bold'], run: body('sattir the bold', { x: -173845, y: 194816, z: 640 }) },
+  { by: 'a', q: Q, stage: 30, name: 'the first way, to the first scream', ms: LONG, run: leg(30, STOPS.first) },
+  { by: 'b', q: Q, stage: 40, name: 'Sattir', ms: LONG, dead: ['sattir the bold'], run: body('sattir the bold', { x: -173845, y: 194816, z: 640 }, STOPS.sattir) },
   { by: 'a', friend: 'free', name: 'back to Rolf', run: back({ x: -171960, y: 194860, z: 790 }) },
   { by: 'a', q: Q, stage: 45, npc: ROLF, talk: [['greets', '4845265142190616165']] },
-  { by: 'b', q: Q, stage: 50, name: 'the second way, to the second scream', ms: LONG, run: leg(50, [-172090, 193469]) },
-  { by: 'a', q: Q, stage: 55, name: 'Grerid', ms: LONG, dead: ['grerid axe-wife'], run: body('grerid axe-wife', { x: -169816, y: 193590, z: 150 }) },
+  { by: 'b', q: Q, stage: 50, name: 'the second way, to the second scream', ms: LONG, run: leg(50, STOPS.second, { x: STOPS.first[0], y: STOPS.first[1], z: 802 }) },
+  { by: 'a', q: Q, stage: 55, name: 'Grerid', ms: LONG, dead: ['grerid axe-wife'], run: body('grerid axe-wife', { x: -169816, y: 193590, z: 150 }, STOPS.grerid) },
   { by: 'b', friend: 'free', name: 'back to Rolf again', run: back({ x: -172200, y: 193600, z: 490 }) },
   { by: 'b', q: Q, stage: 60, npc: ROLF, talk: [['greets', '2481581481971429807']] },
   { by: 'a', q: Q, stage: 70, name: 'the werewolves', ms: LONG, dead: [WOLF], run: wolves },
