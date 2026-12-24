@@ -46,16 +46,39 @@ if one is not done by 07:00, the go/no-go moves, not the rule. Suite: `____`; im
 
 | Point | Played by 07:00 UTC on 12-25: result | Not shown by then | Verdict at 07:00 | Played only AFTER the deploy (no evidence for it) |
 |---|---|---|---|---|
-| A gameplay | gate, two rounds: `____`; quiet loading (s1713, s1831): `____`; suite on the production commit: `____` | `____` | `____`; the full sweep and the waiting tickets keep the point **open** in any case | full sweep, from 12-26: `____` |
-| B every quest | party quests played and passed: `____`; solo: `____`; two strangers: `____` | coverage: 30 of 81 rows had no run on 12-23: `____` | `____` | `____` |
+| A gameplay | gate, two rounds: `____`; s2057 (main quest, acts 1 and 2, two friends) PASS; quiet loading (s1713, s1831): `____`; suite on the production commit: `____` | `____` | `____`; the full sweep and the waiting tickets keep the point **open** in any case | class proof: `____`; gap list: `____`; full sweep, from 12-26: `____` |
+| B every quest | party quests played and passed: `____`; solo: `____`; two strangers: `____` | coverage: 30 of 81 rows had no run on 12-23: `____`; act 3 (s2058), Tribunal's second half (s2061), Bloodmoon's first half (s2062); the guilds' first contracts | `____` | s2058 s2060 s2061 s2062, the ends of the three stories, the main quest's twelve, the rest of the matrix: `____` |
 | C crowds | s128 `____`, o128 `____`, isolation in both: `____` | 200 players, which the goal asks for; quests finished in a crowd; blockers, killers and thieves in a game | **open**, whatever the 128 runs say | 200 players: `____` |
-| D browsers | Chrome: `____`; Firefox, joining only: `____` | Edge; the browser's own folder dialog (nobody but a person can click it) | `____` | `____` |
+| D browsers | Chrome: `____`; Firefox, joining only: `____` | Edge; the browser's own folder dialog (nobody but a person can click it) | `____` | Firefox with s98 and s80: `____` |
 | E speed | processor's half and memory: `____` | integrated graphics: no machine | `____` | `____` |
 | F release | production images checked: `____`; dry run: `____`; rehearsal on the real copy: `____` | `____` | `____` | the live check after the deploy: `____` |
 
 As planned on 12-23, for a release at 22:00 on 12-25: A gate and quiet loading yes, sweep and waiting tickets no; B solo and party if they fit their slots, two strangers 234 of 772 plans, coverage no;
 C speed and isolation yes, the rest no; D Chrome mostly, Firefox joining only, Edge no run; E the processor's half and memory yes; F yes, with the maintainer. The slots named below for 12-25
-are the old ones where they lie after 08:00; the new order replaces them: `____`.
+are the old ones; this order replaces them.
+
+**The order of the night** (a992a486599a3b880, 12-24, 18:35 UTC; its estimates, they hang on the end of the crowds, about 21:13). All on 36aaf16f6, script classes on.
+
+| About (UTC) | What plays before the deploy | Ended, result |
+|---|---|---|
+| 18:25 | gate, two rounds; then s128, o128 | `____` |
+| 21:15 | pipelines in four settings, s2200, s2201, s2167, s2234, s2235 (2211 only), s2066 | `____` |
+| 22:00 | s2241 s2033 s2221 s2224 s1713 s1831 s1751 s1871 s2186 s1714 s1801 s2191 s2280 | `____` |
+| 23:15 | s1749, s1726 | `____` |
+| 23:25 | s2069, the memory hour | `____` |
+| 12-25 00:40 | the Firefox image, its two pipeline settings, s241 in Firefox | `____` |
+| 01:00 | on WebGL2: s118 s206 s207 s425, s1719, s2205 in clear weather; on WebGPU: s1011 | `____` |
+| 01:20 | s2032 s2196 s723 s2218 s2220 s2187 s2230 | `____` |
+| 02:10 to 03:55 | quest matrix: front-party, front, party; the last party count before the build about 03:55 | `____` |
+| 04:00 | production images; then the suite on that commit and the dry run (the coordinator's plan) | `____` |
+
+**Behind the production build, so no evidence for the deploy unless the line has ended by 07:00:** the class proof's other scenarios (78 on its list; s1749, s1726 and s723 of them play in the night); s2060 s725 s2058 s2147 s1711 s2232 s2229
+s1983, s2093 as a loading test, s2094 s2223, s1719 on WebGPU, s1613 s1997 s1716 s2222; the ends of the three stories and the main quest's twelve; s2002 s1010; the guilds' first contracts; s1886 and the other named ones; s2061 s2062
+s1313; Firefox with s98 and s80; the rest of the matrix and the gap list.
+
+**What that leaves of the three stories by 07:00, two friends:** acts 1 and 2 (s2057, on the head), Red Mountain and the end (s2059, on e3469d9bd) and Hircine's Hunt to the last gate (s2063, on cafd3f71b) have passed on builds
+that count. Three were each red once and are not played again before the deploy: act 3 (s2058, 39 of 40 beats; the red one, Gothren's vote, has since passed in s2239), the second half of Tribunal
+(s2061, 24 of 29) and the first half of Bloodmoon (s2062, 28 of 40; Korst's part has since passed in s2240). So Tribunal's second half and Bloodmoon's first are the largest pieces of story without a whole pass.
 
 ### A. Gameplay
 
