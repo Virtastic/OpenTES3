@@ -21,5 +21,6 @@
   The other Telvanni councillors (Aryon, Dratha, Neloth, Therana, Baladas) give their vote for a word too, so the friend who keeps them loses nothing. The five Redoran councillors in
   `CountMonopolyVotes` are counted as a failure when dead. For the rest the death writes a stage, which the tables know, or the script asks whether they are alive.
 - **Proof:** `server/test/gothren2466.test.ts` (the real server, a stand-in simulator): three cases at three stages, red without the fix; Neloth stays with the friend as before; and
-  over the retail files, that his lines give nothing. The tests of 1180 are unchanged and green. Not played with the fix.
+  over the retail files, that his lines give nothing. The tests of 1180 are unchanged and green. Played with the fix: `s2239`, the killer leads and
+  stands beside, on e3469d9b, 24 December: the friend has six votes at the first visit.
 - **Needs:** a server (peer image) rebuild; no new table.
