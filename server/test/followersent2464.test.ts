@@ -104,3 +104,55 @@ test('finding 2464: "stay here" still only ends the following', async (t) => {
   await settle(2500);
   assert.equal(w.orders().length, 0);
 });
+
+/** Rigmor's way: fetched in his hut, out of the door with both, and sent on there, to a place in that same cell. */
+test('finding 2464: Rigmor and two friends: out of the hut, then to the pen, whoever says it first, and the slower one hears of each arrival', async (t) => {
+  const HUT = 'a skaal hut', PEN = [{ x: 4900, y: 4300, z: 0 }, { x: 5300, y: 4500, z: 0 }] as const;
+  const w = await groupWorld(t, { sharing: { scriptClasses: true } }, { [HUT]: { 'c:50:0': { id: 'rigmor halfhand' } } });
+  w.server.world.acceptScriptOrders = true;
+  const a = await w.join('Avis'), b = await w.join('Bera');
+  w.party(a, b);
+  for (const f of [a, b]) await w.walk(f, HUT);
+  w.peer.sendCellChange(HUT, 0, 0, 0);
+  const hut = ((await w.peer.waitEvent('ActorAuthorityGrant', (v) => (v as Body)['cellKey'] === HUT)).value as { epoch: number }).epoch;
+  const copies = (cell: string) => w.server.world.variants.inCell(cell).filter((v) => v.refKey === X);
+  const order = (f: Friend, cellKey: string, args: Body) =>
+    f.c.sendEvent('ScriptEffect', { kind: 'ai', cellKey, ref: contentRef(50), script: 'rigmorscript', args: { ...args, order: true } as never });
+  const orders = () => eventsOf(w.peer, 'ScriptOrder').filter((o) => o['kind'] === 'ai' && (o['args'] as Body)['package'] === 'travel');
+  const told = (f: Friend) => eventsOf(f.c, 'ActorAI').filter((e) => e['done'] === true).length;
+  order(a, HUT, { package: 'follow', target: 'player' });
+  await until(() => copies(HUT).length === 1, 'he follows');
+  const vphase = copies(HUT)[0]!.phase;
+  for (const f of [a, b]) await w.walk(f, HOME);
+  w.peer.sendCellChange(HOME, 4096, 4096, 0);
+  let epoch = 0; // the grant of now, not the one from before the hut
+  await until(() => { const g = eventsOf(w.peer, 'ActorAuthorityGrant').filter((v) => v['cellKey'] === HOME).at(-1); epoch = Number(g?.['epoch'] ?? 0); return epoch > 0; }, 'outside is held');
+  w.peer.sendEvent('ActorCellChange', { cellKey: HUT, epoch: hut, ref: contentRef(50), vphase, toCellKey: HOME, x: 4100, y: 4100, z: 0, rotZ: 0 });
+  await until(() => copies(HOME).length === 1, 'he came out with them');
+  await settle(150);
+  // As the engine: every walk it is told of ends, one to where he stands already at once.
+  let answered = orders().length;
+  const answer = () => {
+    for (const o of orders().slice(answered)) {
+      answered++;
+      assert.equal(o['cellKey'], HOME);
+      assert.equal(o['vphase'], copies(HOME)[0]?.phase, 'for the copy they share, never for the one everybody sees');
+      w.peer.sendEvent('ActorAI', { cellKey: HOME, epoch, ref: contentRef(50), done: true, vphase: o['vphase'] as string });
+    }
+  };
+  for (const [i, leg] of PEN.entries()) {
+    const [quick, slow] = i === 0 ? [b, a] : [a, b]; // the first word is the friend's he does not follow
+    const n = orders().length, q = told(quick);
+    order(quick, HOME, { package: 'travel', ...leg });
+    await until(() => orders().length > n, `leg ${i + 1} reaches the simulator`, 8000);
+    assert.equal((orders().at(-1)!['args'] as Body)['x'], leg.x);
+    answer();
+    await until(() => told(quick) > q, `arrival ${i + 1} is told`, 4000);
+    await settle(300);
+    const m = told(slow); // their script is behind: its order clears what the page has heard
+    order(slow, HOME, { package: 'travel', ...leg });
+    await until(() => { answer(); return told(slow) > m; }, `the slower one hears of arrival ${i + 1} after their own order`, 4000);
+  }
+  assert.equal(copies(HOME).length, 1);
+  assert.equal(copies(HOME)[0]!.follow, undefined);
+});
