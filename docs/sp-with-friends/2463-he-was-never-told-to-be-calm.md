@@ -17,4 +17,5 @@
 - **Seen without the fix** (s1885, 24 December, 09:45 UTC, 65b8c54f with the server parts of 1444 and 2462 laid over it): B walked in from the door on foot at 09:44:38; no order
   of krishScript reached the server on that visit; Krish went for B at 09:45:29 and landed six blows by 09:45:44. In the same run his calm did reach the server on the second visit
   (`world.hostile_calmed`, Fight 30, 09:51:40), and he struck nobody after it, before and after a relog. So the kept order has some 50 s to arrive in, and needs a few.
-- **Proof:** deferredorders.test.ts (host compiler and wiring). Not played with the fix: needs an engine rebake; s1885's verdict for the first visit on the final build.
+- **Proof:** deferredorders.test.ts (host compiler and wiring). Played with the fix: s1885 on e3469d9b, 24 December, 15:06 UTC, PASS:
+  the script's order came from B's page at the first visit and was on record at 14:57:06.170 (Fight 30); he struck nobody (`z0peace-on-server.log` 684 to 687).

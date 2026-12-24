@@ -15,5 +15,6 @@
 - **Fix:** a copy's swing without a "hit" key strikes nobody, like the others.
 - **Found while asking** whether a disease can pass twice in one shared fight. It cannot: these creatures carry none, and every other copy never lands a blow.
 - **Proof:** Lua runner (a check on the engine's source that failed before), the syntax gate in both modes, and the count above. Read, not seen in a game:
-  s1885 prints `VERDICT 1784` at its first ice troll (PASS on 65b8c54f, 24 December: four blows of the simulator, 66.1 health, none by the page itself; `n0twice-on.out` line 72).
+  s1885 prints `VERDICT 1784` at its first ice troll (PASS on 65b8c54f, 24 December: four blows of the simulator, 66.1 health, none by the page itself; `n0twice-on.out` line 72;
+  again on the release build e3469d9b, 15:06 UTC: four blows, 51.4 health, none by the page; `z0peace-on.out` line 77).
 - **Needs:** engine rebake.

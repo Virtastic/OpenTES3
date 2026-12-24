@@ -38,7 +38,9 @@
   (finding [2462](2462-a-rooms-script-speaks-a-frame-too-early.md), mended by itself). He struck nobody, by luck. When it goes on record beside a copy that stands already, the log now says so too (`world.hostile_calmed` with `copy`).
 - **Played, the second visit shown** (24 December, 09:42 UTC, s1885 on 65b8c54f with the server's files up to ad73e9a03): B came back to Krish through the door. His peace was on record 0.2 s later
   (`world.hostile_calmed`, Fight 30, 09:51:40.150), and he struck nobody after that, before the relog or after it. **The first visit was red:** six blows on B from 09:45:31.876 to 09:45:44.226, with no
-  calm said at all. That is finding [2463](2463-he-was-never-told-to-be-calm.md), an engine fix this build does not have: unproven until the final build.
+  calm said at all. That is finding [2463](2463-he-was-never-told-to-be-calm.md), an engine fix this build does not have.
+- **Played, both visits** (24 December, 15:06 UTC, s1885 on e3469d9b, script classes on, first try): peace on record at the first visit (14:57:06.170) and at the second (15:04:16.235), and no
+  blow on B, before the relog or after it (`rc-e3469d9b/z0peace-on.out` 116).
 - **From which stage Krish is calm at all:** `krishScript` says "Fight 30" from `BM_FrostGiant1` 10 on, and "Fight 90" from `BM_FrostGiant2` 10 on if the other quest has not begun. Before either he has his record's 90 and
   strikes anybody, as in the original: no fault.
 - **When the calm counts:** the simulator reads it by the name of the actor's record, not from the copy's values. So a copy is calm from its first frame if the calm was there before it, although its own values are laid on
