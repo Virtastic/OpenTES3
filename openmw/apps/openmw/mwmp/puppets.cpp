@@ -2204,7 +2204,7 @@ namespace MWMP
             ref.hasContentFile() && target.getClass().isActor(), isPuppet(ref), isPlayerPuppet(ref) || isAvatar(ref));
     }
 
-    void deferOrder(ScriptNote note)
+    void deferOrder(ScriptNote note, bool latestOnly)
     {
         note.mOrder = true;
         // Stamped now: the flush runs inside whatever Lua call marks the puppet.
@@ -2213,7 +2213,12 @@ namespace MWMP
         if (note.mBy == 0)
             note.mBy = currentCauser();
         const ESM::RefNum ref = note.mRef;
-        deferredOrders().add(ref, std::move(note));
+        if (latestOnly)
+            deferredOrders().addLatest(ref, std::move(note), [](const ScriptNote& a, const ScriptNote& b) {
+                return a.mKind == b.mKind && a.mRecordId == b.mRecordId;
+            });
+        else
+            deferredOrders().add(ref, std::move(note));
     }
 
     void flushDeferredOrders(ESM::RefNum ref)

@@ -761,7 +761,7 @@ namespace MWMP
      *  hands its note to deferOrder, which records it as an order when setPuppet marks the
      *  actor (flushDeferredOrders). */
     bool defersOrder(const MWWorld::Ptr& target);
-    void deferOrder(ScriptNote note);
+    void deferOrder(ScriptNote note, bool latestOnly = false); // latestOnly: an absolute setting, the last value counts
     void flushDeferredOrders(ESM::RefNum ref);
     /** Finding 055: a DIALOGUE RESULT that sets one NPC on another ("Therana->StartCombat
      *  \"Ra'Zahr\"", Hlormar's StartCombat "Sosia Caristiana", Sterdecan->StartCombat Tul, the
