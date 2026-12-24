@@ -95,8 +95,9 @@ export const SPREAD200 = 'seyda:48,balmora:42,vivecfq:30,spread25:80';
 export const QUEST30 = 'seyda:15,questcells:15';
 export const QUEST100 = 'seyda:40,balmora:30,questcells:30';
 export const QUEST200 = 'seyda:70,balmora:60,vivecfq:40,questcells:30';
-/** The quests with refs in Seyda Neen and the quest cells: left to itself soak.ts picks three, and one cell has none. */
-const QUEST_IDS = 'ms_fargothring,da_boethiah,bm_smugglers,c3_destroydagoth,co_6,bm_skaalattack';
+/** The quests with refs in Seyda Neen and the quest cells: left to itself soak.ts picks three, and one cell has none.
+ *  ms_nuccius hides somebody everybody else sees (Vodunius Nuccius, Seyda Neen); da_boethiah shows four whom nobody else does. */
+const QUEST_IDS = 'ms_fargothring,ms_nuccius,da_boethiah,bm_smugglers,c3_destroydagoth,co_6,bm_skaalattack';
 const quests = (name: string, spec: string, n: number, m: number): SoakStep =>
   ({ name, kind: 'isolation', bots: n, args: ['--isolation', '--iso-quests', QUEST_IDS, '--groups', spec, '--layout', 'cluster', '--bots', String(n), '--minutes', String(m), '--no-join-probe', '--admin-token', 'auto'] });
 

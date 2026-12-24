@@ -475,7 +475,7 @@ test('xmas (OT3-2245): the groups add up, the live cap and valve, a quest of eve
   assert.deepEqual([placesOf('s100'), placesOf('s200'), placesOf('o200')], [['seyda', 'balmora', 'storycells'], ['seyda', 'balmora', 'storycells'], ['seyda']]);
   for (const n of ['s100', 's200']) {
     const args = steps.find((s) => s.name === n)!.args;
-    for (const q of ['da_boethiah', 'co_6', 'bm_skaalattack']) assert.ok(args[args.indexOf('--iso-quests') + 1]!.split(',').includes(q), `${n} plays ${q}`);
+    for (const q of ['ms_nuccius', 'da_boethiah', 'co_6', 'bm_skaalattack']) assert.ok(args[args.indexOf('--iso-quests') + 1]!.split(',').includes(q), `${n} plays ${q}`);
   }
   const c = getProfile('xmas').overrides!;
   assert.deepEqual([c['server']!['maxPlayers'], c['simPeer']!['admitHeldCellsPerPeer'], c['simPeer']!['admitMinSimReal']], [256, 72, 0.9]);

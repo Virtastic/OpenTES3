@@ -28,6 +28,8 @@
 //     live      every event the server sends the bot (its own ws listener): a JournalEntry or
 //               story GlobalVarUpdate of an iso quest that is not its own, or an object event on
 //               an iso ref that its own progress does not explain;
+//     (start    before all that: one visitor per iso cell reads the base. With a sim peer it stays until the
+//               peer has the cell and nothing there changes any more, see `settleMs`)
 //     snapshot  ResyncRequest -> WorldCellState after each of its turns: every iso ref of the
 //               cell must read as the base (what a fresh observer saw before anyone acted) unless
 //               its own plan changes it, and then exactly as its plan says;
@@ -62,15 +64,17 @@ import { MANIFEST, TestClient } from '../test/helpers';
 
 // ---------------------------------------------------------------- the table
 
-export type IsoOp = 'disable' | 'kill' | 'lock' | 'unlock' | 'additem';
-export const ISO_OPS: readonly IsoOp[] = ['disable', 'kill', 'lock', 'unlock', 'additem'];
+export type IsoOp = 'disable' | 'enable' | 'kill' | 'lock' | 'unlock' | 'additem';
+export const ISO_OPS: readonly IsoOp[] = ['disable', 'enable', 'kill', 'lock', 'unlock', 'additem'];
 // TWO KEY SPACES (OT3-265/278). `scanKey` is the scanner's "c:<refnum>:<file>" (file 0 = the first
 // file of phase-load-order.json, Morrowind.esm): what the table on disk says and the server re-keys
 // by name into the world's content list (ContentTable.adoptContentList). `refKey` is that same ref
 // in WIRE space, the contentFile index in the content list the world and the bots actually use
 // (`IsoTable.content`): what the bots send and what every check compares. Never mixed: a table is
 // built for one content list, and IsoSession refuses bots whose manifest is a different one.
-export interface IsoRef { cellKey: string; scanKey: string; refKey: string; id: string; op: IsoOp; quest: string; stage: number }
+export interface IsoRef { cellKey: string; scanKey: string; refKey: string; id: string; op: IsoOp; quest: string; stage: number;
+  /** The stage's script hides AND shows it (the workers at Boethiah's shrine come and go): the one that changes something is played, read off the start (baseline). */
+  both?: true }
 export interface IsoQuest { id: string; stages: number[] }
 export interface IsoTable {
   source: 'synthetic' | 'phase-tables';
@@ -98,19 +102,19 @@ const refnum = (refKey: string) => {
   return { __refnum: { index: Number(m[1]), contentFile: Number(m[2]) } };
 };
 
-/** Two quests x three stages; per cell and quest one ref per op, each changed by one stage. */
+/** Two quests x three stages; per cell and quest one ref per op, each changed by one stage, and one the stage hides and shows. */
 export function syntheticIsoTable(cellKeys: readonly string[], content: readonly string[] | undefined, quests = 2): IsoTable {
   const names = needContent(content, 'synthetic iso table');
   const file = scanIndexMap(SYNTH_SCAN_ORDER, names).get(0);
   if (file === undefined) throw new Error(`synthetic iso table: the content list [${names.join(', ')}] has no Morrowind.esm, which its refs belong to`);
   const qs: IsoQuest[] = Array.from({ length: quests }, (_, q) => ({ id: `isoq_${String.fromCharCode(97 + q)}`, stages: [10, 20, 30] }));
-  const opStage: [IsoOp, number][] = [['disable', 10], ['additem', 10], ['lock', 20], ['kill', 30], ['unlock', 30]];
+  const opStage: [IsoOp, number, true?][] = [['disable', 10], ['additem', 10], ['lock', 20], ['kill', 30], ['unlock', 30], ['disable', 20, true]];
   const refs: IsoRef[] = [];
-  cellKeys.forEach((cellKey, c) => qs.forEach((q, qi) => opStage.forEach(([op, stage], k) => {
+  cellKeys.forEach((cellKey, c) => qs.forEach((q, qi) => opStage.forEach(([op, stage, both], k) => {
     // Disjoint from soak.ts's synthetic refs (300, 1000+) and the chest/drop ops.
     const index = 60000 + c * 100 + qi * 10 + k;
     // unlock and lock on different refs: one ref holds one fact.
-    refs.push({ cellKey, scanKey: `c:${index}:0`, refKey: `c:${index}:${file}`, id: `${q.id}_${op}_${c}`, op, quest: q.id, stage });
+    refs.push({ cellKey, scanKey: `c:${index}:0`, refKey: `c:${index}:${file}`, id: `${q.id}_${both ? 'both' : op}_${c}`, op, quest: q.id, stage, ...(both ? { both } : {}) });
   })));
   return { source: 'synthetic', quests: qs, refs, content: names, scanOrder: SYNTH_SCAN_ORDER };
 }
@@ -121,9 +125,10 @@ export function writeIsoTableDir(dir: string, t: IsoTable): string {
   mkdirSync(dir, { recursive: true });
   const refs: Record<string, Record<string, { id: string; ops: string[]; stages: string[] }>> = {};
   const stages: Record<string, { op: string; target: string }[]> = {};
+  const opsOf = (r: IsoRef): string[] => r.both ? ['disable', 'enable'] : [r.op];
   for (const r of t.refs) {
-    (refs[r.cellKey] ??= {})[r.scanKey] = { id: r.id, ops: [r.op], stages: [`${r.quest}:${r.stage}`] };
-    (stages[`${r.quest}:${r.stage}`] ??= []).push({ op: r.op, target: r.id });
+    (refs[r.cellKey] ??= {})[r.scanKey] = { id: r.id, ops: opsOf(r), stages: [`${r.quest}:${r.stage}`] };
+    (stages[`${r.quest}:${r.stage}`] ??= []).push(...opsOf(r).map((op) => ({ op, target: r.id })));
   }
   writeFileSync(join(dir, 'phase-refs.json'), JSON.stringify(refs));
   writeFileSync(join(dir, 'phase-ref-effects.json'), JSON.stringify({ stages, unattributed: [] }));
@@ -170,11 +175,14 @@ export function isoTableFromPhaseDir(dir: string, cellKeys: readonly string[], c
       const stage = row.stages![0]!.toLowerCase();
       const at = stage.lastIndexOf(':');
       const quest = stage.slice(0, at);
-      const ops = [...(opsAt.get(`${stage}|${id}`) ?? [])].filter((o): o is IsoOp => (ISO_OPS as readonly string[]).includes(o));
+      const all = opsAt.get(`${stage}|${id}`) ?? new Set<string>();
+      // What a stage only shows is left out (the werewolves of the Greathall would fight the bots).
+      const ops = [...all].filter((o): o is IsoOp => o !== 'enable' && (ISO_OPS as readonly string[]).includes(o));
       if (ops.length !== 1) continue; // ambiguous which fact the stage leaves
       let a = byQuest.get(quest);
       if (!a) byQuest.set(quest, (a = []));
-      a.push({ cellKey, scanKey, refKey: `c:${m[1]}:${file}`, id, op: ops[0]!, quest, stage: Number(stage.slice(at + 1)) });
+      a.push({ cellKey, scanKey, refKey: `c:${m[1]}:${file}`, id, op: ops[0]!, quest, stage: Number(stage.slice(at + 1)),
+        ...(ops[0] === 'disable' && all.has('enable') ? { both: true as const } : {}) });
     }
   }
   const picked = want.length ? want.map((q) => q.toLowerCase()).filter((q) => byQuest.has(q))
@@ -214,15 +222,29 @@ export interface IsoPlan {
   itemCount: number;
 }
 
+const questsIn = (t: IsoTable, cellKey: string): IsoQuest[] => t.quests.filter((q) => t.refs.some((r) => r.quest === q.id && r.cellKey.toLowerCase() === cellKey.toLowerCase()));
+/** The quests without a thing in any of the cells (withJournalQuests): journal and story global only. */
+const paperQuests = (t: IsoTable): IsoQuest[] => t.quests.filter((q) => !t.refs.some((r) => r.quest === q.id));
+
+/** Whether the next bot of a cell takes a quest without things: always where the cell has none itself, else every other one, once each
+ *  stage of the cell's own quests has four bots. By the bot number alone six of 19 had no bot past the start among 100 (2026-12-24),
+ *  and with everybody in Seyda Neen none had any. `own`, `paper`: the cell's bots so far. */
+export function takesPaper(t: IsoTable, cellKey: string, own: number, paper: number): boolean {
+  if (!paperQuests(t).length) return false;
+  const here = questsIn(t, cellKey), enough = 4 * here.reduce((a, q) => a + q.stages.length + 1, 0);
+  return !here.length || own - enough > paper;
+}
+
 /** Bot i's plan. `home`: the cell it starts in and how many bots started there before it. A bot whose
  *  cell has quest refs gets a quest it can act on there, and every such cell gets every cohort; by the
  *  bot number alone, 100 bots over towns and quest cells sent 12 effects between them. */
-export function isoPlan(i: number, t: IsoTable, home?: { cellKey: string; nth: number }): IsoPlan {
-  const here = home ? t.quests.filter((q) => t.refs.some((r) => r.quest === q.id && r.cellKey.toLowerCase() === home.cellKey.toLowerCase())) : [];
+export function isoPlan(i: number, t: IsoTable, home?: { cellKey: string; nth: number }, paper?: number): IsoPlan {
+  const here = home ? questsIn(t, home.cellKey) : [], onPaper = paper === undefined ? [] : paperQuests(t);
   const [quests, n] = here.length ? [here, home!.nth] : [t.quests, i];
-  const q = quests[Math.floor(n / (quests[0]!.stages.length + 1)) % quests.length]!;
+  // The `paper`-th bot on a quest without things: every quest once at its last stage first, then once not started, then the stages between.
+  const q = onPaper.length ? onPaper[paper! % onPaper.length]! : quests[Math.floor(n / (quests[0]!.stages.length + 1)) % quests.length]!;
   const cohorts = q.stages.length + 1;
-  const cohort = n % cohorts;
+  const cohort = onPaper.length ? (cohorts - 1 + Math.floor(paper! / onPaper.length)) % cohorts : n % cohorts;
   const journal = q.stages.slice(0, cohort);
   return {
     index: i, quest: q.id, cohort, stage: journal[journal.length - 1] ?? 0, journal,
@@ -239,6 +261,7 @@ export function ownView(p: IsoPlan, r: IsoRef, base: RefView): RefView | undefin
   if (r.quest !== p.quest || r.stage > p.stage) return undefined;
   switch (r.op) {
     case 'disable': return { ...base, hidden: true };
+    case 'enable': return { ...base, hidden: false };
     case 'kill': return base.hidden ? base : { ...base, dead: true }; // finding 1490: a script's kill leaves the body
     case 'lock': return { ...base, lock: p.lockLevel };
     case 'unlock': return { ...base, lock: 0 };
@@ -254,6 +277,7 @@ export function ownFact(p: IsoPlan, r: IsoRef, base?: RefView): Record<string, u
   if (r.quest !== p.quest || r.stage > p.stage) return undefined;
   switch (r.op) {
     case 'disable': return base?.hidden ? undefined : { t: 'disabled' };
+    case 'enable': return base?.hidden ? { t: 'enabled' } : undefined;
     case 'kill': return base?.hidden ? { t: 'dead' } : { t: 'dead', lies: {} };
     case 'lock': return { t: 'lock', level: p.lockLevel };
     case 'unlock': return { t: 'lock', level: 0 };
@@ -331,6 +355,12 @@ export interface IsoSessionOpts {
   table: IsoTable;
   manifest?: ManifestEntry[];
   password?: string;
+  /** With a sim peer: the first look of a cell counts once the peer has the cell and nothing on its iso refs has changed for
+   *  this long. The peer sends what a new world's start scripts hide at 20 a second, 140 of them, so a look in the first seconds
+   *  sees the rest still standing (2026-12-23: 2,856 false crossovers). Absent = one look, for a server without a peer. */
+  settleMs?: number;
+  /** The longest a cell may take for that (60 s); then the run fails with the cell's name. */
+  settleMaxMs?: number;
   /** Bearer token of the server's [metrics]; absent = no metric checks. */
   metricsToken?: string;
   /** Admin API bearer token; 'auto' = create the first-run owner (a fresh standalone server). */
@@ -357,7 +387,8 @@ export class IsoSession {
   private refAt = new Map<string, IsoRef>(); // "cell|ref"
   private isoQuests: Set<string>;
   private isoGlobals: Set<string>;
-  private startedIn = new Map<string, number>(); // lowercased cell -> bots that started there
+  private startedIn = new Map<string, { own: number; paper: number }>(); // lowercased cell -> bots that started there, on its own quests and on others
+  private onPaper = 0;
   private t0 = Date.now();
   private seen = new Set<string>(); // dedupe identical violations
   private m0: Record<string, number> | null = null;
@@ -385,26 +416,58 @@ export class IsoSession {
   private say(s: string): void { (this.o.log ?? console.log)(`[iso] ${s}`); }
   get cells(): string[] { return [...new Set(this.o.table.refs.map((r) => r.cellKey))]; }
 
-  /** BASELINE: a throwaway character that never acts reads every iso cell before anyone acts. */
+  /** BASELINE: throwaway characters that never act, one in each iso cell, read it before anyone acts. */
   async baseline(): Promise<void> {
+    const stamp = Date.now().toString(36);
+    await Promise.all(this.cells.map((cellKey, k) => this.look(cellKey, `isobase${stamp}${k}`)));
+    // What a stage both hides and shows: the bot does what changes something here, or it is not looked at at all.
+    for (const r of this.o.table.refs) if (r.both && this.baseOf(r.cellKey, r.refKey).hidden) r.op = 'enable';
+    if (this.o.metricsToken) this.m0 = await this.scrape().catch(() => null);
+  }
+
+  private async look(cellKey: string, name: string): Promise<void> {
+    const refs = this.refsIn.get(cellKey.toLowerCase()) ?? [], from = Date.now(), settle = this.o.settleMs ?? 0, most = this.o.settleMaxMs ?? 60_000;
     const c = await TestClient.connect(this.o.port);
     try {
       c.simulatesActors = false;
-      await c.joinAsNew(`isobase${Date.now().toString(36)}`, this.o.password ?? 'hunter22', this.o.manifest);
-      for (const cellKey of this.cells) {
-        c.sendCellChange(cellKey, 0, 0, 0);
-        const ws = await c.waitEvent('WorldCellState', (v) => (v as { cellKey?: string }).cellKey === cellKey, 15_000);
-        for (const r of this.refsIn.get(cellKey.toLowerCase()) ?? []) this.base.set(`${cellKey.toLowerCase()}|${r.refKey}`, readView(ws.value as Record<string, unknown>, r.refKey));
+      await c.joinAsNew(name, this.o.password ?? 'hunter22', this.o.manifest);
+      const here = (v: unknown) => (v as { cellKey?: string }).cellKey === cellKey;
+      const read = async (): Promise<Map<string, string>> => {
+        const body = (await c.waitEvent('WorldCellState', here, 15_000)).value as Record<string, unknown>;
+        return new Map(refs.map((r) => {
+          const v = readView(body, r.refKey);
+          this.base.set(`${cellKey.toLowerCase()}|${r.refKey}`, v);
+          return [r.refKey, viewKey(v)];
+        }));
+      };
+      const at = /^(-?\d+),(-?\d+)$/.exec(cellKey);
+      c.sendCellChange(cellKey, at ? (Number(at[1]) + 0.5) * 8192 : 0, at ? (Number(at[2]) + 0.5) * 8192 : 0, 0);
+      let was = await read(), held = false, last = Date.now(), changed: string[] = [];
+      while (settle > 0 && !(held && Date.now() - last >= settle)) {
+        if (Date.now() - from > most) {
+          this.failures.push(`the start of ${cellKey} is not known after ${Math.round(most / 1000)} s: ${held ? `still changing (${changed.slice(0, 5).join(', ')})` : 'no sim peer took the cell'}; what the bots saw there is judged against a start that may be wrong`);
+          break;
+        }
+        await sleep(Math.min(500, settle));
+        if (!held && c.inbox.events.some((e) => e.name === 'ActorAuthorityInfo' && here(e.value) && (e.value as { holderId?: number }).holderId !== undefined)) { held = true; last = Date.now(); }
+        c.sendEvent('ResyncRequest', { cellKey });
+        const now = await read(), diff = [...now].filter(([k, v]) => was.get(k) !== v).map(([k]) => k);
+        if (diff.length) { changed = diff; last = Date.now(); }
+        was = now;
       }
+      const off = refs.filter((r) => this.baseOf(cellKey, r.refKey).hidden).length;
+      this.say(`start of ${cellKey}: ${refs.length} refs, ${off} hidden, after ${((Date.now() - from) / 1000).toFixed(1)} s`);
     } finally { c.close(); }
-    if (this.o.metricsToken) this.m0 = await this.scrape().catch(() => null);
   }
 
   add(index: number, name: string, client: TestClient, cellKey: () => string, playerId?: number): IsoBot {
     const cell = cellKey();
-    const nth = this.startedIn.get(cell.toLowerCase()) ?? 0;
-    this.startedIn.set(cell.toLowerCase(), nth + 1);
-    const b: IsoBot = { index, name, playerId, plan: isoPlan(index, this.o.table, { cellKey: cell, nth }), client, cellKey, actedIn: new Set(), addedItem: new Set(), busy: false };
+    const n = this.startedIn.get(cell.toLowerCase()) ?? { own: 0, paper: 0 };
+    this.startedIn.set(cell.toLowerCase(), n);
+    const paper = takesPaper(this.o.table, cell, n.own, n.paper);
+    const plan = isoPlan(index, this.o.table, { cellKey: cell, nth: n.own }, paper ? this.onPaper : undefined);
+    if (paper) { n.paper++; this.onPaper++; } else n.own++;
+    const b: IsoBot = { index, name, playerId, plan, client, cellKey, actedIn: new Set(), addedItem: new Set(), busy: false };
     this.bots[index] = b;
     this.listen(b, client);
     return b;
@@ -490,6 +553,7 @@ export class IsoSession {
       // its own world; anything else on an iso ref is somebody else's quest reaching it.
       const consistent = mine !== undefined && (
         (name === 'ObjectEnabled' && value['enabled'] === !mine.hidden)
+        || (name === 'ObjectMove' && r.op === 'enable') // its own copy of a person, who walks
         || (name === 'ObjectLock' && Number(value['lockLevel'] ?? 0) === (mine.lock ?? 0))
         || (name === 'ScriptEffect' && String(value['kind']) === r.op));
       if (consistent) return;
@@ -554,7 +618,7 @@ export class IsoSession {
           if (r.quest !== p.quest || r.stage > p.stage) continue;
           const ref = refnum(r.refKey);
           const script = `@dialogue:${r.id}`;
-          if (r.op === 'disable') c.sendEvent('ObjectEnabled', { ref, cellKey, enabled: false, script });
+          if (r.op === 'disable' || r.op === 'enable') c.sendEvent('ObjectEnabled', { ref, cellKey, enabled: r.op === 'enable', script });
           else if (r.op === 'kill') c.sendEvent('ScriptEffect', { ref, cellKey, kind: 'kill', args: {}, script });
           else if (r.op === 'lock') c.sendEvent('ScriptEffect', { ref, cellKey, kind: 'lock', args: { level: p.lockLevel }, script });
           else if (r.op === 'unlock') c.sendEvent('ScriptEffect', { ref, cellKey, kind: 'unlock', args: { level: 0 }, script });
@@ -565,7 +629,9 @@ export class IsoSession {
             b.addedItem.add(k);
           }
           this.stats.effects++;
-          this.kinds[r.op]++;
+          // Hiding what the world does not show anyway changes nothing: whoever else saw it would not be seen.
+          const base = this.baseOf(cellKey, r.refKey);
+          if (viewKey(ownView(p, r, base)!) !== viewKey(base)) this.kinds[r.op]++;
         }
         b.actedIn.add(cellKey);
       }
@@ -639,7 +705,7 @@ export class IsoSession {
     const persistence = this.violations.length - crossovers;
     const idle = ISO_OPS.filter((op) => this.kinds[op] === 0);
     const limits = [
-      ...(idle.length ? [`no bot made an effect of the kind ${idle.join(', ')}: the quests' refs in these cells have none, so a leak of that kind would not show in this run`] : []),
+      ...(idle.length ? [`no bot made an effect of the kind ${idle.join(', ')} that changes anything: the quests' refs in these cells have none, so a leak of that kind would not show in this run`] : []),
       'kills are quest-script kills (ScriptEffect kill); combat deaths (OT3-270) and private-fight forks (OT3-269) need the sim peer to resolve blows and are not exercised',
       ...(this.o.metricsToken ? [] : ['no --metrics-token: S7 unexpected-effect, capture and peer story-drop counters not read']),
       ...(token ? [] : ['no admin token: the staff facts listing (GET /admin/api/facts) not read']),

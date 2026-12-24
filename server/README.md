@@ -577,7 +577,8 @@ Rock) is what the per-cell cap (8) is for.
 `--mixed`, `--json`) puts bots at DIFFERENT stages of the same quests into shared cells: bot i is
 on quest `floor(i/C) % Q` at cohort `i % C` (cohort 0 = not started). Each turn a bot writes its
 journal stages (plus a stale one), a story global `<quest>_iso` = 10000+i, and the quest effects
-of its reached stages on the cell's phase-relevant refs (ObjectEnabled disable, ScriptEffect
+of its reached stages on the cell's phase-relevant refs (ObjectEnabled disable, or enable where the
+stage does both and the world starts with it hidden, ScriptEffect
 kill / lock{1+i%100} / unlock / additem{1+i%50, once}), then resyncs the cell. The run FAILS on
 any crossover, seen by the bot itself (live events, WorldCellState after each turn, JournalSync /
 GlobalVarSync / WorldCellState after relog) or by staff (`GET /admin/api/facts?who=` after
@@ -599,6 +600,10 @@ npx tsx bots/soak.ts --isolation --bots 24 --cells 4 --minutes 5 --json iso.json
 npx tsx bots/soak.ts $A --isolation --iso-tables <phase-tables> --cellkeys spread20 --bots 40 \
   --minutes 5 --admin-token <owner token> --prefix iso_ --json iso.jsonl
 ```
+
+What everybody must see is read before the first bot acts, by one visitor per quest cell. With `--attach` it stays until the
+sim peer has the cell and nothing there has changed for `--iso-settle` seconds (15): a new world's start scripts hide 140
+things, which the peer reports at 20 a second. A cell that does not come to rest in 60 s fails the run by name.
 
 What it does NOT prove: kills are quest-script kills (ScriptEffect kill), not combat. Per-character
 combat deaths (OT3-270) and private-fight forks (OT3-269) need the sim peer to resolve a blow, a

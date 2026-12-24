@@ -9,20 +9,31 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { startServer } from '../src/server';
-import { MANIFEST, tmpDataDir } from './helpers';
-import { ISO_OPS, IsoSession, isoPlan, isoTableFromPhaseDir, ownFact, runIsoSoak, syntheticIsoTable, writeIsoTableDir, type IsoReport } from '../bots/isolation';
+import { MANIFEST, TestClient, tmpDataDir } from './helpers';
+import { ISO_OPS, IsoSession, isoPlan, isoTableFromPhaseDir, ownFact, runIsoSoak, syntheticIsoTable, writeIsoTableDir, type IsoRef, type IsoReport, type IsoTable } from '../bots/isolation';
 
 const CELL = '0,0';
 const NAMES = MANIFEST.map((m) => m.name);
 const TOKEN = 'iso-metrics';
+const PEER_PASS = 'iso-peer-password';
 
-async function world(t: test.TestContext, withTable = true) {
-  const table = syntheticIsoTable([CELL], NAMES);
+const both = (t: IsoTable): IsoRef[] => t.refs.filter((x) => x.both);
+const wire = (x: IsoRef) => { const [, index, contentFile] = x.refKey.split(':').map(Number); return { __refnum: { index: index!, contentFile: contentFile! } }; };
+/** What a new world's start script does, as the sim peer reports it: the ref is hidden for everybody. */
+const startHides = (peer: TestClient, x: IsoRef): void => peer.sendEvent('ObjectEnabled', { ref: wire(x), cellKey: x.cellKey, enabled: false, script: 'Startup' });
+async function simPeer(t: test.TestContext, port: number): Promise<TestClient> {
+  const peer = await TestClient.simPeer(port, PEER_PASS);
+  peer.sendCellChange(CELL, 0, 0, 0);
+  t.after(() => peer.close());
+  return peer;
+}
+
+async function world(t: test.TestContext, withTable = true, table = syntheticIsoTable([CELL], NAMES)) {
   const prev = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = withTable ? writeIsoTableDir(join(tmpDataDir(), 'phase-tables'), table) : join(tmpDataDir(), 'none');
   const server = await startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { metrics: { enabled: true, token: TOKEN }, sharing: { questEffectCheck: 'enforce' },
+    configOverride: { server: { password: PEER_PASS }, metrics: { enabled: true, token: TOKEN }, sharing: { questEffectCheck: 'enforce' },
       limits: { maxConnsPerIp: 200, loginPerMinPerIp: 10_000 } },
   });
   if (prev === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = prev;
@@ -65,6 +76,36 @@ test('a bot starts on a quest it can act on in its cell, and every such cell has
   assert.deepEqual(isoPlan(7, t, { cellKey: '9,9', nth: 0 }), isoPlan(7, t), 'no quest ref in the cell: by bot number, as before');
 });
 
+// s100 of 2026-12-24: six of the 19 quests without things had no bot past the start, and the clean step was red for it.
+test('every quest without things is played, with 100 bots in two towns and with all of them in one cell that has quests of its own', () => {
+  const base = syntheticIsoTable(['0,0'], NAMES);
+  const paper = Array.from({ length: 19 }, (_, k) => ({ id: `paper${k}`, stages: [1, 5, 10, 15] }));
+  const t = { ...base, quests: [...base.quests, ...paper] };
+  for (const [town, own] of [[35, 65], [0, 100]] as const) {
+    const bots: { plan: ReturnType<typeof isoPlan> }[] = [];
+    const s = new IsoSession({ port: 1, table: t, log: () => {} });
+    const quiet = { ws: { on: () => {} } } as unknown as TestClient;
+    for (let i = 0; i < own + town; i++) bots.push({ plan: s.add(i, `b${i}`, quiet, () => (i < own ? '0,0' : '7,7')).plan });
+    const of = (q: string) => bots.filter((b) => b.plan.quest === q).map((b) => b.plan.stage);
+    for (const q of paper) assert.ok(of(q.id).includes(15), `${q.id} at its last stage with ${town} bots elsewhere: ${of(q.id)}`);
+    for (const q of base.quests) for (const stage of [0, 10, 20, 30]) assert.ok(of(q.id).filter((x) => x === stage).length >= 4, `${q.id}@${stage}: ${of(q.id)}`);
+  }
+});
+
+// The step o100: 100 bots, all in Seyda Neen, which has quests of its own. Until 2026-12-24 nobody there got any other quest.
+test('everybody in one cell with quests of its own: a clean run passes, a quest nobody plays turns it red', async (t) => {
+  const paper = Array.from({ length: 3 }, (_, k) => ({ id: `paper${k}`, stages: [1, 5] }));
+  const run = async (bots: number, prefix: string) => {
+    const { server, table } = await world(t);
+    return runIsoSoak({ ...opts(server.port, { ...table, quests: [...table.quests, ...paper] }, prefix), bots, everyQuest: true });
+  };
+  const r = await run(40, 'isoo');
+  assert.deepEqual([r.crossovers, r.persistence, r.failures], [0, 0, []], brief(r));
+  assert.ok(r.quests.every((q) => q.readBack > 0), JSON.stringify(r.quests));
+  const few = await run(36, 'isof');
+  assert.deepEqual(few.failures, ['--isolation: quest paper2 was not looked at: no bot played it'], 'too few bots for the third');
+});
+
 test('retail-shaped tables: single-stage refs with one supported op, re-keyed into the world list', () => {
   const dir = join(tmpDataDir(), 'pt');
   mkdirSync(dir, { recursive: true });
@@ -101,7 +142,9 @@ test('key spaces: the synthetic table is scanner-keyed on disk and wire-keyed fo
 
 test('clean: bots at different stages share a cell, act, and nothing crosses (S7 enforce)', async (t) => {
   const { server, table } = await world(t);
-  const r = await runIsoSoak(opts(server.port, table, 'isoc'));
+  const peer = await simPeer(t, server.port);
+  for (const x of both(table)) startHides(peer, x);
+  const r = await runIsoSoak({ ...opts(server.port, table, 'isoc'), settleMs: 300 });
   assert.equal(r.crossovers, 0, brief(r));
   assert.equal(r.persistence, 0, brief(r));
   assert.deepEqual(r.failures, [], brief(r));
@@ -126,13 +169,15 @@ test('a quest nobody played fails the run when every quest is asked for', async 
 // shape (finding 1490: a script's kill leaves a body instead of hiding him) this fails if the soak no longer sees it cross.
 test('injected: every kind of effect on the wrong character and a foreign journal entry are caught and attributed', async (t) => {
   const { server, table } = await world(t);
+  const peer = await simPeer(t, server.port);
+  for (const x of both(table)) startHides(peer, x);
   const refs = table.refs.filter((x) => x.quest === 'isoq_a');
-  assert.deepEqual(refs.map((x) => x.op).sort(), [...ISO_OPS].sort(), 'one of each kind');
   const r = await runIsoSoak({
-    ...opts(server.port, table, 'isox'),
+    ...opts(server.port, table, 'isox'), settleMs: 300,
     minRounds: 3,
     afterRound: async (round) => {
       if (round !== 1) return;
+      assert.deepEqual(refs.map((x) => x.op).sort(), [...ISO_OPS].sort(), 'one of each kind: one shown at the start and hidden, one hidden and shown');
       // isox0 is on isoq_a and has NOT started it; isox3 (isoq_a@30) is the one who does it all.
       const of = (name: string) => server.roster.inWorld().find((p) => p.name === name)!;
       const theirs = server.playerStore.getCached(of('isox3').charId)?.facts?.[CELL] ?? {};
@@ -164,4 +209,46 @@ test('control: a server WITHOUT the table shares the refs, and the soak says so 
   assert.ok(r.failures.some((f) => f.includes('no quest effect was captured')), brief(r));
   const live = r.violations.find((v) => v.source === 'live' && v.seer === 'ison0');
   assert.ok(live && ['ison1', 'ison2', 'ison3'].includes(live.causers[0]!), `the relay's byId names the causer first: ${brief(r)}`);
+});
+
+// The crowd run of 2026-12-23: the sim peer reports what the start scripts hide at 20 a second, the first look fell in the middle
+// of it, and each later "hidden", right for everybody, was a crossover: 2,856 of them.
+test('a start the peer reports late: one early look calls it a leak, the settled look does not', async (t) => {
+  for (const [settleMs, prefix] of [[0, 'isoe'], [1500, 'isol']] as const) {
+    const { server, table } = await world(t);
+    const peer = await simPeer(t, server.port);
+    const s = runIsoSoak({ ...opts(server.port, table, prefix), minRounds: 4, settleMs, log: (l) => {
+      if (settleMs === 0 && l.includes('start of')) for (const x of both(table)) startHides(peer, x);
+    } });
+    if (settleMs) { await new Promise((r) => setTimeout(r, 800)); for (const x of both(table)) startHides(peer, x); }
+    const r = await s;
+    if (settleMs === 0) { assert.ok(r.crossovers > 0, brief(r)); continue; }
+    assert.deepEqual([r.crossovers, r.persistence, r.failures], [0, 0, []], brief(r));
+    assert.ok(r.actions.kinds.enable > 0 && r.actions.kinds.disable > 0, brief(r));
+  }
+});
+
+// Not one character's fact on another, but a quest effect in the SHARED world: everybody sees it, whoever did it.
+test('injected: somebody hidden for all, and somebody shown to all, are both red', async (t) => {
+  for (const [op, enabled] of [['disable', false], ['enable', true]] as const) {
+    const { server, table } = await world(t);
+    const peer = await simPeer(t, server.port);
+    for (const x of both(table)) startHides(peer, x);
+    let ref: IsoRef | undefined;
+    const r = await runIsoSoak({ ...opts(server.port, table, `isos${enabled ? 1 : 0}`), settleMs: 300, minRounds: 3, afterRound: async (round) => {
+      if (round !== 1) return;
+      ref = table.refs.find((x) => x.op === op)!;
+      // No script name: nothing says whose quest it was. The peer's own word on a phase ref is held back, so the row is written.
+      const doc = await server.world['cells'].get(CELL);
+      (doc.enabled ??= {})[ref.refKey] = enabled;
+    } });
+    const seen = r.violations.filter((v) => v.kind === 'crossover' && v.key === `${CELL}|${ref!.refKey}`);
+    assert.ok(seen.some((v) => v.seer.endsWith('0') && v.seerPlan.includes('not started')), `${op}: whoever has not started sees it: ${brief(r)}`);
+  }
+});
+
+test('a cell whose start does not come to rest, or that no peer takes, fails the run by name', async (t) => {
+  const { server, table } = await world(t);
+  const none = await runIsoSoak({ ...opts(server.port, table, 'ison'), bots: 2, settleMs: 200, settleMaxMs: 1000 });
+  assert.ok(none.failures.some((f) => f.includes(`the start of ${CELL} is not known`) && f.includes('no sim peer took the cell')), brief(none));
 });

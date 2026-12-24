@@ -49,6 +49,8 @@
 //                        --attach (a server without the table shares the refs).
 //   --iso-quests a,b     quest ids to use from --iso-tables (default: the 3 with most refs here).
 //   --iso-journal a,b    more quests, journal and story global only, for bots whose cell has no quest refs.
+//   --iso-settle s       how long nothing may change in a quest cell before its start counts (default 15 with
+//                        --attach, 0 without: no sim peer there). Before the fleet joins, so before the window.
 //   --dressed            (needs a server with retail data) each bot has a race, a face and clothes or armour, as a player has.
 //                        Without it a browser draws the bare template body: fewer parts, so a crowd looks cheaper than it is.
 //   --admin-token <t>    admin API bearer token for the facts listing under --attach
@@ -294,6 +296,7 @@ const JOIN_BATCH = Math.max(1, Math.floor(arg('join-batch', 8)));
 const ISOLATION = flag('isolation');
 const ISO_TABLES = strArg('iso-tables');
 const ISO_JOURNAL = strArg('iso-journal') ? strArg('iso-journal').split(',').map((q) => q.trim()).filter(Boolean) : [];
+const ISO_SETTLE_S = arg('iso-settle', arg('attach', 0) ? 15 : 0);
 const ISO_QUESTS = strArg('iso-quests') ? strArg('iso-quests').split(',').map((q) => q.trim()).filter(Boolean) : [];
 const ADMIN_TOKEN = strArg('admin-token');
 const CELLS = ONECELL ? 1 : CELL_KEYS.length || arg('cells', 4);
@@ -758,7 +761,7 @@ async function main(): Promise<void> {
     if (isoTable) {
       iso = new IsoSession({
         everyQuest: ISO_JOURNAL.length > 0,
-        port, table: isoTable, manifest: CONTENT_MANIFEST,
+        port, table: isoTable, manifest: CONTENT_MANIFEST, settleMs: ISO_SETTLE_S * 1000,
         metricsToken: ATTACH ? (SCRAPE_TOKEN_ARG || undefined) : METRICS_TOKEN,
         adminToken: ATTACH ? (ADMIN_TOKEN || undefined) : 'auto',
       });
