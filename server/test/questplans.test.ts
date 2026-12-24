@@ -432,7 +432,7 @@ test('OT3-888: the hour a script leaves a local at, and a local that follows its
 test('OT3-871: s710\'s dead seam waits for the victim and holds only on this client\'s GetDeadCount; speaker seams wait for the speaker', { skip: existsSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs')) ? false : 'wasm-build/ is not in this build context' }, () => {
   const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'wasm-build', 'mp-scenarios', 's710-quest-matrix.mjs'), 'utf8');
   const dead = src.slice(src.indexOf("case 'dead': {"), src.indexOf("default: break; // unsupported"));
-  srcMatch(dead, /waitFor\(standing\(s\.npc\)/);
+  srcMatch(dead, /waitFor\([^\n]*\(\$\{standing\(s\.npc\)\}\)[^\n]*: standing\(s\.npc\), 60_000/); // or the stage its script wrote meanwhile
   srcMatch(dead, /killThroughHolder\(ctx, c, s\.npc, k \+ 1,/); // OT3-881: through the peer, held on GetDeadCount (qm-runner.test.ts)
   srcNoMatch(dead, /deadOrGoneExpr/, 'a victim merely out of the probe is not a kill');
   const talk = src.slice(src.indexOf('const ordered = seamOrder(step.seams);'));
