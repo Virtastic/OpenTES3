@@ -37,7 +37,7 @@
 // RETAIL DATA (all three masters) + managed peer + script classes + TEST_HOOKS. Unrun at commit time. s2035plan.test.ts holds
 // the lines, places, doors, scripts and tables to the retail files.
 import assert from 'node:assert/strict';
-import { SCRIPT_CLASSES_RULES, factsOf, acctName, hasFact, ownerToken, partyUp, realTables, rowOf, scriptClassesEnv, standingExpr, waitClasses } from './_phase.mjs';
+import { SCRIPT_CLASSES_RULES, factsOf, acctName, hasFact, ownerToken, partyUp, realTables, rowOf, scriptClassesEnv, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
 import { GOLD, STEP, countUntil, give, globalOf, hasExpr, mirror, relogFresh, toughen } from './_journey.mjs';
 import { aiProbeUntil } from './_companion.mjs';
 import { closeAll, choose, pickTopic, stageExpr, stageOf } from './_dialogue.mjs';
@@ -209,6 +209,7 @@ export default async function run(ctx) {
       await runLine(ctx, b, SAVILE, `Player->AddItem ${GOLD} ${PRICE + 100}`);
       const had = await countUntil(ctx, b, GOLD, (n) => n >= PRICE + 100);
       assert.ok(had >= PRICE + 100, `SCENARIO ASSUMPTION: B can pay (${had})`);
+      const walks0 = srvEvents(ctx, 'phase.escort').length;
       await converse(ctx, b, SAVILE, [says('saleAsk'), picks(CHOICE.buy, 'sale')], { side: Math.PI });
       assert.equal(await countUntil(ctx, b, GOLD, (n) => n === had - PRICE), had - PRICE, 'B paid');
       await through(ctx, b, AT.outside, PIT, 'into the pit');
@@ -216,6 +217,12 @@ export default async function run(ctx) {
       const r = await rowOf(b, SLAVE);
       await b.cmd(`snapto:${Math.round(r.x)},${Math.round(r.y - 90)},${Math.round(r.z + 8)}`);
       await followsMe(ctx, b, SLAVE);
+      // The page alone proves nothing: on 24 December it showed him following while the server had refused his order, and he stayed in the pit.
+      const id = Number(await b.eval('window.omw.state.playerId||0')), mine = (e) => Number(e.player ?? e.follow) === id;
+      let walk; // B walks with nobody else by now, so any walk of B's begun since the sale is his
+      for (const until = Date.now() + 20_000; !(walk = srvEvents(ctx, 'phase.escort').slice(walks0).find(mine)) && Date.now() < until;) await ctx.sleep(1_000);
+      const no = srvEvents(ctx, 'actor.dropped').filter((e) => e.name === 'ActorAI' && mine(e)).at(-1);
+      assert.ok(walk, `he follows on B's page only, the server has no walk of his${no ? ` (it refused his order: "${no.why}", ${no.key})` : ''}`);
     });
 
     // --- the party: A waits in the market, B walks the slave out to A.
