@@ -4,19 +4,20 @@
 // limit and a verdict line of its own; one that fails or hangs is closed and the next begins. S2235_ONLY=2211 (or 2205,2320) plays only those.
 //   2205. The Dome of Sotha Sil. A finds the body and hears Almalexia out; B stays more than 240 units from her. At 70 B sees her too; A kills her; both have
 //         100, each takes a Mazed Band from her body, and each leaves the city with it (its box: "Mournhold").
-//   2211. Castle Karstaag, BM_FrostGiant1. Both are put in above the water, the eight trolls die, Krish greets both (80) and walks up with them. A goes through the castle door with him; B,
-//         some steps behind, has him back in some seconds and goes through. Then A leaves by a scroll of Divine Intervention, comes back into the
-//         caverns, finds Krish there, walks up with him once more and goes through.
+//   2211. Castle Karstaag, BM_FrostGiant1. Both are put in above the water, the eight trolls die, Krish greets both (80) and walks up with them; A goes through
+//         the castle door with him. Three questions, an ANSWER line each (is Krish on their page, does the door open): 1 B, who stays behind for 20 s; 2 A, who
+//         leaves by a scroll of Divine Intervention, waits until the server has parted them and 15 s more, and comes back; 3 A, who leaves and is back at once.
 //   2320. Hircine's hall, one player. A chooses Strength; in his last words the line dies (22 s after the answer: the page goes on, nothing it says gets out, and he ends before it notices); the page is
 //         loaded anew: the aspect stands there and the server's log says quest.scene_ended. The timing is read, not assumed: his script's `speech` must be
 //         11 to 13 after the cut, 16 before the reload and 16 on the new page, else NOT JUDGED.
 // FAIL: only what is judged. A setup that does not come about, a page that is gone, or the time limit is NOT JUDGED and says at what. After either it prints the
-// journal, who stands where, and the server's lines. In 2211 a dead door for B is a FAIL and A's second way up is played after it all the same.
+// journal, who stands where, and the server's lines. In 2211 every question is asked whatever the one before said;
+// a door that opens only after the way out and in again, or after a new page, is a FAIL, and the line names that way round.
 // SEAMS (logged): the stages before each scene, more health, blows by hitn:, the trips (snapto, PositionCell), TrollsDead when a kill was not counted. The way
 // up with Krish is made in short jumps, each when he has caught up; doors, boxes, the band and the scroll are used as a player does.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Krish finds his way up the caverns (16,000 units); the scroll is not interrupted (else A is put outside, logged).
 // Pinned to the retail files by server/test/s2235plan.test.ts. RETAIL DATA with Tribunal and Bloodmoon + phase tables + managed peer + TEST_HOOKS.
-// About 18 minutes, a guess: 5, 9 and 4. Unrun at commit time.
+// About 5, 10 to 20 and 4 minutes, a guess; 2211's three questions were unrun at commit time.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -42,8 +43,8 @@ export const CLAIMS = {
   2320: "the aspect that was chosen stands there when the line died in Hircine's last words and the page was loaded anew",
 };
 /** The most a part may take, starts included; the scenario's own limit is above their sum. */
-export const LIMIT_MS = { 2205: 8 * 60_000, 2211: 15 * 60_000, 2320: 7 * 60_000 };
-export const timeoutMs = 34 * 60_000;
+export const LIMIT_MS = { 2205: 8 * 60_000, 2211: 23 * 60_000, 2320: 7 * 60_000 };
+export const timeoutMs = 42 * 60_000;
 export const wantedOf = (only) => {
   const all = Object.keys(CLAIMS).map(Number), some = String(only ?? '').split(/[\s,]+/).filter(Boolean).map(Number);
   assert.ok(some.every((n) => all.includes(n)), `S2235_ONLY=${only}: one or more of ${all.join(', ')}`);
@@ -53,7 +54,7 @@ export const wantedOf = (only) => {
 export const ALMA = { quest: 'tr_sothasil', dome: 'Sotha Sil, Dome of Sotha Sil', out: 'Mournhold Temple: High Chapel', body: 'in_sotha_sil00', her: 'almalexia_warrior', band: 'mazed_band_end',
   herAt: { x: 4048, y: 3358, z: 12287 }, a: { x: 4182, y: 4196, z: 12288 }, aHears: { x: 4168, y: 3458, z: 12287 }, b: { x: 4282, y: 3846, z: 12288 }, SHOWS: 240 };
 export const KRISH = { quest: 'bm_frostgiant1', cell: 'Solstheim, Castle Karstaag, Caverns of Karstaag', hall: 'Solstheim, Castle Karstaag, Banquet Hall', rec: 'bm_riekling_krish_uniqu', at: { x: -8583, y: 3852, z: -1112 },
-  door: 'bm_karstcav_door', doorAt: { x: 660, y: -32, z: -43 }, troll: 'bm_icetroll_fg_uni', REACH: 512, scroll: 'sc_divineintervention', fort: '-22,17', fortVia: 'ex_imp_kdoorframe_01', start: "Skaal Village, Shaman's Hut", startVia: 'furn_com_cauldron_02', dry: { x: -8670, y: 4864, z: -1364 }, WATER: -1520, shrineAt: { x: -174584, y: 143875, z: 1174 }, hallVia: 'bm_ka_chandelier' };
+  door: 'bm_karstcav_door', doorAt: { x: 660, y: -32, z: -43 }, troll: 'bm_icetroll_fg_uni', REACH: 512, scroll: 'sc_divineintervention', fort: '-22,17', fortVia: 'ex_imp_kdoorframe_01', start: "Skaal Village, Shaman's Hut", startVia: 'furn_com_cauldron_02', dry: { x: -8670, y: 4864, z: -1364 }, WATER: -1520, shrineAt: { x: -174584, y: 143875, z: 1174 }, hallVia: 'bm_ka_chandelier', cavesVia: 'bm_ic_end' };
 /** The points of the caverns' own path grid nearest to each troll, and those from Krish up to the door. */
 export const TROLLS = [[-7080, 1507, -671], [-6158, -1045, -1158], [-4135, -1268, -865], [-2520, 54, -677], [-4299, 3042, -640], [-4716, 2106, -1200], [-5111, 42, -674], [-4446, 3960, -1188]];
 export const WAY = [[-8640, 3626, -1026], [-8673, 2959, -780], [-8651, 2143, -690], [-8383, 1616, -659], [-7660, 1548, -651], [-7168, 2085, -630], [-7173, 2632, -649], [-7184, 3187, -597], [-6975, 3912, -487], [-6472, 3907, -490],
@@ -196,6 +197,92 @@ async function greeted(ctx, c) {
   throw new Error(`${c.name} was not let in by Krish: ${KRISH.quest} ${await stageNow(c, KRISH.quest)}, TrollsDead ${await globalOf(c, 'trollsdead')}, his numbers ${JSON.stringify(l.vars ?? null)}, he is ${row ? `at ${at(row)}${row.dead ? ', dead' : ''}` : 'not there'}, ${d ?? '?'} units from them`);
 }
 
+/** 2211's three questions, `a` in the hall with Krish and `b` a point before the door. Each has a line of its own: is Krish on their page, does the door open. What
+ *  needs the way out or a new page to work is a fault all the same, and the line names the way round. A question whose setup fails is said and the next is asked. */
+async function theDoor(ctx, P, a, b) {
+  const M = KRISH, open = [], yn = (x) => (x ? 'yes' : 'no');
+  const stands = (c, ms) => c.waitFor(standingExpr(M.rec), ms, 'Krish').then(() => true, () => false);
+  /** `c` looks for him, walks up with him and tries the door: { there, opens, why }. With him or without: the door is tried where he is on their page. */
+  const tryIt = async (c, ms) => {
+    if (!(await stands(c, ms))) return { there: false, opens: false, why: 'he is not on their page' };
+    const k = await rowOf(c, M.rec);
+    ctx.log(`   ${c.name}: Krish stands at ${at(k)}`);
+    let why = '';
+    await lead(ctx, c, null, wayFrom(k)).catch((e) => { why = `${first(e)}; `; });
+    await c.cmd(`snapto:${WAY.at(-1)[0]},${WAY.at(-1)[1]},${WAY.at(-1)[2] + 20}`);
+    const r = await upstairs(ctx, c, 45_000);
+    return { there: true, opens: r.secs !== null, why: why + (r.why ?? '') };
+  };
+  const say = (r) => `Krish is there: ${yn(r.there)}, the door opens: ${yn(r.opens)}${r.opens ? '' : ` (${r.why})`}`;
+  const ask = async (n, what, fn) => {
+    ctx.log(`--- 2211.${n} ${what}`);
+    try { await fn((line, ok, fault) => { ctx.log(`   ANSWER 2211.${n} ${what}: ${line}`); if (!ok) P.fault(`${n} ${what}: ${fault ?? line}`); }); } catch (e) { open.push(`${n} (${first(e)})`); ctx.log(`   ANSWER 2211.${n} ${what}: NOT ANSWERED, ${first(e)}`); }
+  };
+  const inside = (c) => goInto(ctx, c, M.fortVia, M.cell, xyz(WAY[0]));
+  const leave = async (c) => { // by the scroll, out of the hall
+    assert.ok(await c.eval(inCell(M.hall)), `${c.name} is not in the hall but in "${await cellOf(c)}"`);
+    await give(ctx, c, M.scroll);
+    await c.cmd(`selectench:${M.scroll}`);
+    await ctx.sleep(1_000);
+    for (let i = 0; i < 2 && (await c.eval(inCell(M.hall))); i++) {
+      await c.cmd('stance:spell');
+      await ctx.sleep(700);
+      await c.cmd('press:400');
+      await c.waitFor(`!(${inCell(M.hall)})`, 20_000, 'out').catch(() => {});
+    }
+    if (await c.eval(inCell(M.hall))) {
+      seam(ctx, c, 'the scroll did not work in two tries: put outside at the same shrine');
+      await goOut(ctx, c, M.hallVia, M.shrineAt, M.fort);
+    } else ctx.log(`   ${c.name} read the scroll and is at "${await cellOf(c)}"`);
+    await c.waitFor(inCell(M.fort), LONG, `${c.name} by the fort`);
+  };
+  /** A new page for `c`, who stands in the caverns without him. */
+  const anew = async (c) => {
+    const t0 = Date.now();
+    await reloadPage(c);
+    ctx.log(`   ${c.name}'s page is loaded anew after ${Math.round((Date.now() - t0) / 1000)} s, in "${await cellOf(c)}" at ${at(await poseOf(c))}`);
+    return tryIt(c, LONG);
+  };
+
+  await ask(1, 'the slower friend', async (answer) => {
+    await ctx.sleep(20_000);
+    const seen = await stands(b, 1_000), me = await poseOf(b);
+    await b.cmd(`snapto:${WAY.at(-1)[0]},${WAY.at(-1)[1]},${WAY.at(-1)[2] + 20}`);
+    const r = await upstairs(ctx, b, 45_000), now = { there: seen, opens: r.secs !== null, why: r.why };
+    if (now.opens) return answer(`20 s behind, from ${at(me)}: ${say(now)}`, true);
+    seam(ctx, b, 'out of the caverns: put outside at the fort instead of the swim out by the lower door');
+    await goOut(ctx, b, M.cavesVia, M.shrineAt, M.fort);
+    await ctx.sleep(15_000);
+    await inside(b);
+    const then = await tryIt(b, LONG);
+    return answer(`20 s behind: ${say(now)}. Out of the caverns, 15 s, and in again: ${say(then)}`, false);
+  });
+
+  await ask(2, "who left the castle, at a player's pace", async (answer) => {
+    const t0 = Date.now();
+    await leave(a);
+    let e = null;
+    for (const until = Date.now() + 150_000; !e && Date.now() < until; await ctx.sleep(1_000)) e = ['phase.escort_parted', 'phase.escort_end'].flatMap((ev) => srvEvents(ctx, ev)).find((x) => Date.parse(x.ts) >= t0) ?? null;
+    const said = e ? `${e.event} after ${Math.round((Date.parse(e.ts) - t0) / 1000)} s` : 'the server said no escort_parted in 150 s';
+    ctx.log(`   ${said}; 15 s more outside`);
+    await ctx.sleep(15_000);
+    await inside(a);
+    const r = await tryIt(a, LONG);
+    if (r.opens) return answer(`${said}, in again 15 s later: ${say(r)}`, true);
+    return answer(`${said}, in again 15 s later: ${say(r)}. After a reload of the page: ${say(await anew(a))}`, false);
+  });
+
+  await ask(3, 'who left and is back at once', async (answer) => {
+    await leave(a);
+    await ctx.sleep(4_000);
+    await inside(a);
+    const r = await tryIt(a, LONG);
+    if (r.opens) return answer(`in again at once: ${say(r)}`, true);
+    return answer(`in again at once: ${say(r)}. After a reload of the page: ${say(await anew(a))}`, false);
+  });
+  if (open.length) throw new Unjudged(`not answered: ${open.join(' | ')}`);
+}
+
 export const PARTS = {
   /** 2205 */
   async 2205(ctx, P) {
@@ -286,36 +373,8 @@ export const PARTS = {
       assert.ok(r.secs !== null, `the door stays shut for A as well: ${r.why}`);
       return r;
     });
-    ctx.log(`   A is in the hall after ${Math.round(up.secs)} s; B stands at ${at(await poseOf(b))}`);
-    await b.cmd(`snapto:${WAY.at(-1)[0]},${WAY.at(-1)[1]},${WAY.at(-1)[2] + 20}`);
-    const r = await upstairs(ctx, b, 45_000);
-    if (r.secs === null) P.fault(`B stands before a dead door: ${r.why}`); // and on: the second half is judged all the same
-    else ctx.log(`   B is in the hall after ${Math.round(r.secs)} s, Krish beside them after ${r.beside === null ? '?' : Math.round(r.beside)} s`);
-
-    await P.setup('A leaves the castle', async () => {
-      await give(ctx, a, M.scroll);
-      await a.cmd(`selectench:${M.scroll}`);
-      await ctx.sleep(1_000);
-      for (let i = 0; i < 2 && (await a.eval(inCell(M.hall))); i++) {
-        await a.cmd('stance:spell');
-        await ctx.sleep(700);
-        await a.cmd('press:400');
-        await a.waitFor(`!(${inCell(M.hall)})`, 20_000, 'out').catch(() => {});
-      }
-      if (await a.eval(inCell(M.hall))) {
-        seam(ctx, a, 'the scroll did not work in two tries: put outside at the same shrine');
-        await goOut(ctx, a, M.hallVia, M.shrineAt, M.fort);
-      } else ctx.log(`   A read the scroll and is at "${await cellOf(a)}"`);
-      await a.waitFor(inCell(M.fort), LONG, 'A by the fort');
-      await ctx.sleep(4_000);
-      await goInto(ctx, a, M.fortVia, M.cell, xyz(WAY[0]));
-    });
-    await a.waitFor(standingExpr(M.rec), LONG, 'A is back in the caverns and Krish is not there');
-    const k = await rowOf(a, M.rec);
-    ctx.log(`   A is back in the caverns; Krish stands at ${at(k)}`);
-    await lead(ctx, a, null, wayFrom(k));
-    const again = await upstairs(ctx, a, STEP);
-    assert.ok(again.secs !== null, `the door stays shut for A, who had left the castle: ${again.why}`);
+    ctx.log(`   A is in the hall after ${Math.round(up.secs)} s; B stands at ${at(await poseOf(b))} and touches nothing for 20 s`);
+    await theDoor(ctx, P, a, b);
   },
   /** 2320 */
   async 2320(ctx, P) {
