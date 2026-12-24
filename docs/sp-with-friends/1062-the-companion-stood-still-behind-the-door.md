@@ -19,9 +19,11 @@
   | 24 Dec, try 3 | 02:48:41.206 / .242 | through to 100 |
   | 23 Dec | 22:43:43.927 / .972 | through |
   | 23 Dec; 24 Dec, two runs | 22:42:42.969 / .969; 01:36:04.323 / .323; 01:37:07.172 / .172 | stopped; the character died within three seconds, so these prove little |
-- **Fix:** the body is tagged while a teleport is under way too. One that is gone gets no tag.
+- **Fix:** the body is tagged while a teleport is under way too. One that is gone gets no tag. The tag it had before stays in the table until the
+  simulator's process ends or its number is tagged anew; numbers start again only when a world is loaded anew in the same process. That was so
+  before this fix, and it corrects the message of 024ea69c3, which says the old tag goes with the session.
 - **Proof:** the Lua runner (`wasm-build/lua-tests/run.lua`, "finding 1062"): re-homed at count 0 the body carries the new phase and its position
-  goes out under it; both fail without the fix. Not played yet: s2232 (doors until both lines fall into one frame) is planned.
+  goes out under it; both fail without the fix. A second reader ran the same and agreed. Not played yet: s2232 (doors until both lines fall into one frame) is planned.
 - **What heals it without the fix** (by reading, not tested): the next door, unless the same chance strikes again; leaving the room without the
   companion, or logging out while nobody else is in or beside the room, once the simulator has let the room go. With another player still
   there a relog does not.
