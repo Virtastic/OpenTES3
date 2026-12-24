@@ -7,7 +7,7 @@
 - **How to reproduce:** kill the aspect and do not touch the body for two seconds.
 - **Root cause:** `aspect1Script` to `aspect3Script` disable the body 1.5 s after the player has `key_hircine3`. In the original the key comes from that body, so the prize lies in the
   same open window. The server pays the key to each who is credited at the death itself (OT3-799), so the script counts from there.
-- **Fix:** the prize is paid together with the key, for these three bodies only, by the same record (once per character and body). The body is given to its killers without either of
+- **Fix (OT3-3464):** the prize is paid together with the key, for these three bodies only, by the same record (once per character and body). The body is given to its killers without either of
   them, whenever the simulator's answer comes. A prize taken by hand from a body everybody shares is noted, so it is not paid again. Who had the key already, from an earlier version
   or by hand, is paid no prize: a take of it was not noted until now.
 - **Characters who lost it before:** nothing is mended by itself. Staff can put the item back on a character with the restitution command, after a look at whether they have it.
