@@ -249,6 +249,13 @@ const DEFAULT_NOTABLE_ITEMS = [
   'dagger_fang_unique', 'bloodworm_helm_unique', 'claymore_iceblade_unique',
   'spell_breaker_unique', 'dragonbone_cuirass_unique',
 ];
+/** Finding 2468: actor -> [the quest item it carries, what is paid with it]. aspect1Script to aspect3Script take the body away 1.5 s after
+ *  the player has the key: in the original it comes from that body, and the prize is in the same open window. The server pays the
+ *  key at the death. No other body's own script does this (all scripts of the three masters looked through). */
+const PAID_WITH: Readonly<Record<string, readonly [key: string, prize: string]>> = {
+  bm_hircine_straspect: ['key_hircine3', 'bm_amulstr1'], bm_hircine_spdaspect: ['key_hircine3', 'bm_amulspd1'], bm_hircine_huntaspect: ['key_hircine3', 'bm_hunterspear_unique'],
+};
+export const PAID_PRIZES: ReadonlySet<string> = new Set(Object.values(PAID_WITH).map(([, prize]) => prize));
 // OT3-445 (decision OT3-410): quest-reward artifacts bind to the character at once (no loot
 // window: binding.ts). The generator derives the full list from the data (quest-items.mjs
 // rewardArtifacts); these Daedric shrine and main-quest rewards are always in it.
@@ -1898,7 +1905,14 @@ export class ContentTable {
   }
   questItemsCarriedBy(recordId: string): string[] {
     const list = this.doc.questCarriers?.[recordId.toLowerCase()];
-    return Array.isArray(list) ? list.filter((i) => typeof i === 'string').map((i) => i.toLowerCase()) : [];
+    const own = Array.isArray(list) ? list.filter((i) => typeof i === 'string').map((i) => i.toLowerCase()) : [];
+    const more = PAID_WITH[recordId.toLowerCase()]; // finding 2468: after its key
+    return more && own.includes(more[0]) && !own.includes(more[1]) ? [...own, more[1]] : own;
+  }
+  /** Finding 2468: the item this one is paid together with, or undefined: it is paid for itself. */
+  paidWith(recordId: string, item: string): string | undefined {
+    const more = PAID_WITH[recordId.toLowerCase()];
+    return more?.[1] === item.toLowerCase() ? more[0] : undefined;
   }
 
   /** Finding 1849: does a quest this character has begun still ask for a thing this actor carries, and they have none? */

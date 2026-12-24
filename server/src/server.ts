@@ -17,7 +17,7 @@ import { logProfileCheck } from './configcheck';
 import { ownersWithoutTotp } from './net/admin/totp-store';
 import { AccountStore, setReservedNpcNames, roleAtLeast, nameHeldInCreation } from './core/accounts';
 import { raiseOfEffects } from './core/brewlimit';
-import { ContentTable, guildStashMember, ownLocalScriptIds, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
+import { ContentTable, guildStashMember, ownLocalScriptIds, PAID_PRIZES, peerOnlyScriptClasses, type ScriptClassLists } from './core/content-table';
 import { groundGone } from './core/groundgone';
 import { ownedHomeAt, siteAt, strongholdAt } from './plugins/builtin/strongholds'; // OT3-1063 finding 330
 import { rollContainer, claimedRoll, seedLevStock, restockLevelled } from './core/organic-loot'; // OT3-1607, OT3-1608
@@ -4155,6 +4155,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     enabled: () => config.sharing.questCorpseLoot,
     graceMs: () => config.sharing.questCorpseLootSeconds * 1000,
     items: (rid) => contentTable.questItemsCarriedBy(rid),
+    paidWith: (rid, item) => contentTable.paidWith(rid, item),
     doc: (charId) => playerStore.getCached(charId),
     update: (charId, fn) => playerStore.update(charId, fn),
     online: (charId) => roster.inWorld().find((h) => h.system !== true && h.charId === charId),
@@ -4580,7 +4581,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     }).map((p) => p.charId);
   };
   world.onQuestItemTaken = (p, cellKey, refKey, itemId) => questLoot.noteTaken(p.charId, cellKey, refKey, itemId);
-  world.isArtifact = (id) => contentTable.notableItems.has(id.toLowerCase()) || contentTable.rewardArtifacts.has(id.toLowerCase()); // finding 1722
+  world.isArtifact = (id) => contentTable.notableItems.has(id.toLowerCase()) || contentTable.rewardArtifacts.has(id.toLowerCase()) || PAID_PRIZES.has(id.toLowerCase()); // findings 1722, 2468
   world.onlyOne = (id) => world.isArtifact!(id) || contentTable.loneItems.has(id.toLowerCase()); // finding 1840
   world.artifactTaken = (charId, cellKey, refKey, itemId) => world.isArtifact!(itemId) && questLoot.hasTaken(charId, cellKey, refKey, itemId);
   world.onArtifactReturned = (charId, cellKey, refKey, itemId) => questLoot.forgetTaken(charId, cellKey, refKey, itemId);

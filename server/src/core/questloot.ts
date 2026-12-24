@@ -32,6 +32,8 @@ export interface QuestLootDeps<P> {
   give(p: P, cellKey: string, refKey: string, item: string): void;
   /** Finding 1389: this character had the item from that actor in talk before: the body has none for them. */
   hadInTalk?(charId: string, recordId: string, item: string): boolean;
+  /** Finding 2468: this item is only paid together with that one (the prize of Hircine's aspects with their key). */
+  paidWith?(recordId: string, item: string): string | undefined;
   metric(result: 'granted' | 'owed' | 'offline' | 'had'): void;
   schedule(fn: () => void, ms: number): void;
   now(): number;
@@ -138,9 +140,14 @@ export class QuestLoot<P> {
     const p = this.d.online(charId);
     if (!p) { this.d.metric('offline'); return; } // kept: paid at their next join
     for (const o of due) {
+      // Finding 2468: who had the key before (from the body, or paid by an earlier version, when a take of the prize was not noted) is
+      // paid no prize for it.
+      const before = new Set(o.items.filter((i) => this.has(charId, `${o.cell}|${o.ref}|${i}`)));
       for (const item of o.items) {
         const key = `${o.cell}|${o.ref}|${item}`;
         if (this.has(charId, key)) continue; // looted it themselves, or already given
+        const lead = o.rec === undefined ? undefined : this.d.paidWith?.(o.rec, item);
+        if (lead !== undefined && before.has(lead)) continue;
         this.note(charId, key);
         if (o.rec !== undefined && this.d.hadInTalk?.(charId, o.rec, item) === true) { this.d.metric('had'); continue; } // finding 1389
         this.d.give(p, o.cell, o.ref, item);
