@@ -196,6 +196,9 @@ test('gpu-memory: DRM fdinfo per client (i915/xe regions, amdgpu legacy keys), t
     assert.equal(r.pid, 103); assert.equal(r.rssMb, 300); assert.equal(r.source, 'drm-fdinfo');
     assert.equal(r.drm.driver, 'i915'); assert.equal(r.drm.clients, 1); assert.equal(r.drm.localMb, 1024);
     assert.equal(r.drm.regions.local0.residentMb, 512);
+    // Chrome's children write their title over the command line: one string, spaces, no NUL between (Chrome in the harness image, 2026-12-24).
+    writeFileSync(join(proc, '103', 'cmdline'), '/opt/chrome --type=gpu-process --use-angle=gl-egl --field-trial-handle=3\0');
+    assert.equal(g.gpuProcessMemory(100, { procRoot: proc }).drm?.localMb, 1024, 'found by its rewritten title');
     srcMatch(g.gpuProcessMemory(102, { procRoot: proc }).error, /no --type=gpu-process below pid 102/);
     srcMatch(g.gpuProcessMemory(1, { procRoot: join(proc, 'nope') }).error, /ENOENT/);
   } finally { rmSync(proc, { recursive: true, force: true }); }
