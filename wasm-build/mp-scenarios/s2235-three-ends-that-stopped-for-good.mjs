@@ -11,7 +11,7 @@
 //         loaded anew: the aspect stands there and the server's log says quest.scene_ended. The timing is read, not assumed: his script's `speech` must be
 //         11 to 13 after the cut, 16 before the reload and 16 on the new page, else NOT JUDGED.
 // FAIL: only what is judged. A setup that does not come about, a page that is gone, or the time limit is NOT JUDGED and says at what. After either it prints the
-// journal, who stands where, and the server's lines.
+// journal, who stands where, and the server's lines. In 2211 a dead door for B is a FAIL and A's second way up is played after it all the same.
 // SEAMS (logged): the stages before each scene, more health, blows by hitn:, the trips (snapto, PositionCell), TrollsDead when a kill was not counted. The way
 // up with Krish is made in short jumps, each when he has caught up; doors, boxes, the band and the scroll are used as a player does.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Krish finds his way up the caverns (16,000 units); the scroll is not interrupted (else A is put outside, logged).
@@ -114,9 +114,11 @@ async function lead(ctx, c, b, way) {
     }
   };
   for (let i = 0; i < last; i++) {
+    const t = Date.now();
     await jump(c, i);
     if (b && i > 0) await jump(b, i - 1);
     await comes(b ? [c, b] : [c], i, 40_000);
+    if (Date.now() - t > 10_000) ctx.log(`   point ${i + 1} of ${way.length} (${way[i].join(',')}): Krish took ${Math.round((Date.now() - t) / 1000)} s`);
   }
   let pair = b ? [c, b] : [c];
   await jump(c, last);
@@ -236,8 +238,8 @@ export const PARTS = {
     ctx.log(`   A is in the hall after ${Math.round(up.secs)} s; B stands at ${at(await poseOf(b))}`);
     await b.cmd(`snapto:${WAY.at(-1)[0]},${WAY.at(-1)[1]},${WAY.at(-1)[2] + 20}`);
     const r = await upstairs(ctx, b, 45_000);
-    assert.ok(r.secs !== null, `B stands before a dead door: ${r.why}`);
-    ctx.log(`   B is in the hall after ${Math.round(r.secs)} s, Krish beside them after ${r.beside === null ? '?' : Math.round(r.beside)} s`);
+    if (r.secs === null) P.fault(`B stands before a dead door: ${r.why}`); // and on: the second half is judged all the same
+    else ctx.log(`   B is in the hall after ${Math.round(r.secs)} s, Krish beside them after ${r.beside === null ? '?' : Math.round(r.beside)} s`);
 
     await P.setup('A leaves the castle', async () => {
       await give(ctx, a, M.scroll);
@@ -310,15 +312,17 @@ const LOOKS = {
 
 /** One finding: its own players, its own limit; what goes wrong in it stays in it. */
 async function part(ctx, v, n) {
-  const clients = [], stops = [], t0 = Date.now(), within = (p, ms) => Promise.race([p, ctx.sleep(ms).then(() => null)]).catch(() => null);
+  const clients = [], stops = [], faults = [], t0 = Date.now(), within = (p, ms) => Promise.race([p, ctx.sleep(ms).then(() => null)]).catch(() => null);
   let step = 'the start', timer;
-  const P = { stops, on: (...cs) => clients.push(...cs),
+  /** fault: a check that failed and does not end the part. Whatever comes later, the verdict is FAIL. */
+  const P = { stops, fault: (msg) => { faults.push(msg); ctx.log(`   FAULT ${n}: ${msg}`); }, on: (...cs) => clients.push(...cs),
     setup: async (what, fn) => { step = what; try { const r = await fn(); step = `after "${what}"`; return r; } catch (e) { throw e instanceof Unjudged ? e : new Unjudged(`${what}: ${first(e)}`, { cause: e }); } } };
   ctx.log(`--- ${n}: ${CLAIMS[n]}`);
   try {
     const work = PARTS[n](ctx, P);
     work.catch(() => {}); // after the limit nobody waits for it
     await Promise.race([work, new Promise((_, no) => { timer = setTimeout(() => no(new Unjudged(`not done in ${LIMIT_MS[n] / 60_000} min, at: ${step}`)), LIMIT_MS[n]); })]);
+    if (faults.length) throw new Error('the rest of it held');
     v.ok(n, `in ${Math.round((Date.now() - t0) / 1000)} s`);
   } catch (e) {
     const [quest, recs, re] = LOOKS[n];
@@ -332,7 +336,7 @@ async function part(ctx, v, n) {
       await within(c.screenshot(join(OUT, `${n}-${c.name.split('-')[1]}.png`)), 15_000);
     }
     ctx.log(`the server's lines:\n${srvLines(ctx, re, 25) || '  (none)'}`);
-    if (e instanceof Unjudged || gone(e)) v.skip(n, first(e)); else v.fail(n, first(e));
+    if (faults.length) v.fail(n, `${faults.join(' | ')}; then: ${first(e)}`); else if (e instanceof Unjudged || gone(e)) v.skip(n, first(e)); else v.fail(n, first(e));
   } finally {
     clearTimeout(timer);
     await within(Promise.all(stops.map((s) => s())), 10_000);
