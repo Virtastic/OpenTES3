@@ -20,7 +20,7 @@ The marks at the end of a line; bare numbers are findings:
 Looks (claims-sheet.md): out until a picture shows it: light on the bottom, foam, sun rays, bigger
 moons, clear ghosts, archers aiming (s2187), smoke at night, gestures (s2571), torches by place (s2170). Judged and out:
 smooth edges, sharp walls, more stars. Off: contact shadows, soft shade in corners. Repaired meshes wait for OT3-2480.
-Live config: maxPlayers 100, afkKickMin 30, maxVisiblePlayers 30, [fx] off = ["contact", "ssao"].
+Live config: maxPlayers 128, afkKickMin 30, maxVisiblePlayers 30, [fx] off = ["contact", "ssao"].
 -->
 
 # OpenTES3 update: Christmas night, 25 December 2026
@@ -50,7 +50,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
    out of the world far less often. <!-- PARTLY s2166; 519-523,1231,1405-1407,1754,1917; run s2115,s2118 -->
 8. **Weapons do their full damage,** and the sound of a miss belongs to the right enemy. <!-- UNPROVEN: 429,1918 -->
 9. **A better picture:** green leaves in the shade for everybody and, except on low, shadows by moonlight. <!-- see "Looks" -->
-10. **Room for more:** up to 100 players at once at first, instead of 30, and more as long as the world stays fast.
+10. **Room for more:** up to 128 players at once, instead of 30.
     Whoever is idle for 30 minutes is signed out.
     <!-- UNPROVEN: OT3-535,1020-1024,1027,1028,1030-1036,1040,1951; SEEN s100, o100; FINAL s100 -->
 
