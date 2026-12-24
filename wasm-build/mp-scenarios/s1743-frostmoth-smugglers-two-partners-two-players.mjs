@@ -8,7 +8,7 @@
 //   - The deal in Gandrung Caverns: smugcheckscript writes 80 when the player stands by its marker. Gualtierus Spurius talks only
 //     to who comes with Saenus (spuriousScript: Fight 100 until Saenus is within 512 and luciuschosen is 1): A makes the deal (90,
 //     93, the silver axe). With Gaea there is no deal in the game, so B only has to find him standing after A's, and leaves.
-//   - BM_Morale 10 and 20 for both.
+//   - BM_Morale 10 first and 20 last for both.
 // Every step is pinned to the retail masters by server/test/s1741plan.test.ts. After every step the idle character's
 // journal, the two partner globals and weather are unchanged; both relog; players.db agrees.
 // THE HOOKS (SEAMS): PositionCell between cells (Saenus to the deal too), Zeno's disposition, toughen. NOT PLAYED: the walk
@@ -40,8 +40,10 @@ const HEAD = [
   { ...CARIUS, q: 'bm_morale', stage: 10, talk: [['edgy', '2110454261754829984']] },
   { ...CARIUS, q: 'bm_smugglers', stage: 10, talk: [[SMUG, '14175157721824729733']] },
   { ...CARIUS, q: 'bm_smugglers', stage: 20, talk: [['bit of help', '1231127201388311321']] },
-  { ...CARIUS, q: 'bm_morale', stage: 20, talk: [['morale has been low', '167471798754637703']] },
 ];
+// Last: with BM_Morale at 20 every guard of the fort, Zeno too, has only a goodbye for who brings no drink (GREETING 1
+// 4929342116069897, as in the original; seen on 65b8c54f, 24 December). It also brings each out of the caverns.
+const MORALE_20 = { ...CARIUS, q: 'bm_morale', stage: 20, talk: [['morale has been low', '167471798754637703']] };
 export const SMUG_A = [
   ...HEAD,
   { ...SAENUS, q: 'bm_smugglers', stage: 30, talk: [['assist you', '29269206844150370'], [1, '1379215723152159737']] },
@@ -50,7 +52,7 @@ export const SMUG_A = [
   MARKER,
   { ...SPURIUS, q: 'bm_smugglers', stage: 90, talk: [['make a deal', '14337273261010026742']], pre: [WITH_SAENUS] },
   { ...SPURIUS, q: 'bm_smugglers', stage: 93, talk: [['make a deal', '143901736224822775'], [1, '1016716040111612897']], gets: [AXE] },
-  CARIUS, // no line: out of the caverns while B plays
+  MORALE_20, // out of the caverns while B plays
 ];
 export const SMUG_B = [
   ...HEAD,
@@ -59,7 +61,7 @@ export const SMUG_B = [
   { ...ZENO, q: 'bm_smugglers', stage: 65, talk: [[SMUG, '3253516254219556980']] },
   MARKER,
   SPURIUS, // no line: he must stand there on B's screen after A's deal
-  CARIUS,
+  MORALE_20,
 ];
 
 export default async function run(ctx) {

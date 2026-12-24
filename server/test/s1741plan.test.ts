@@ -163,6 +163,11 @@ test('s1741, s1743-s1746: nobody is sent among hostiles as a level 1 character, 
   assert.ok(Math.hypot(with_.bring![2] - deal.at![0]!, with_.bring![3] - deal.at![1]!, with_.bring![4] - deal.at![2]!) < 512);
   assert.equal(placesOf(db, with_.via!).filter((p) => p.cell === deal.cell).length, 1, 'the ref the line runs on');
   assert.ok(!S['SMUG_B']!.some((s) => s.npc === 'gualtierus spurius' && s.talk), 'B, who chose Gaea, is offered no deal');
+  // BM_Morale 20 to 29: a guard of the fort without a greeting of his own (Zeno) only says goodbye to who brings no drink.
+  for (const n of ['SMUG_A', 'SMUG_B']) {
+    const at = (f: (s: Step) => boolean) => S[n]!.findIndex(f);
+    assert.ok(at((s) => s.npc === 'zeno faustus') < at((s) => s.q === 'bm_morale' && s.stage === 20), `${n}: Zeno before BM_Morale 20`);
+  }
 });
 
 const near = (p: number[] | undefined, q: { x: number; y: number }, d: number) => !!p && Math.hypot(p[0]! - q.x, p[1]! - q.y) < d;
