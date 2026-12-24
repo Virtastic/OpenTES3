@@ -34,7 +34,7 @@
   answered. The friend gets that answer's ending and its things, not their own choice. To leave such a question to each means that a friend
   who only came along must answer it too before the quest goes on for them. That changes how a party plays, two days before a release.
 - **Proof:** `server/test/ownanswer2300.test.ts` on the retail files through the server's credit code (failed before): the word stays with the
-  writer, the friend goes their own road to its end, and the right steps and every yes are still shared. Not played in a browser.
+  writer, the friend goes their own road to its end, and the right steps and every yes are still shared. Played: `s2234` on 36aaf16f6, 24 December, 21:39 UTC, VERDICT 2300 PASS for the stolen goblet (`rc-36aaf16f/z0way-on.out` 110); the other quests by the test alone.
 - **Ships with:** a peer image build (the tables are made in it; no server code changed). No engine rebake.
 - **Since when:** not live. The live build refuses these as a gap (each skips a listed stage). Finding
   [471](471-gap-measured-off-the-stage-list.md), new with the Christmas build, credits a friend who stands where the writer stood.
