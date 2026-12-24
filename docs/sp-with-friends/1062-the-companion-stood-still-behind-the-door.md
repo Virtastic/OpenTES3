@@ -33,6 +33,8 @@
 
   Two more doors without the fix fell into one frame and were not judged. When he was frozen the page got none of his places. The player was
   moved between the rooms by a script line, not by a hand on a door.
+- **`bm_smugglers` with the fix** (alone, the same build): through to 100 three times of three, Spurius calmed each time. In the first run both lines
+  fell into one frame at the cave door (04:40:41.934 / .934), the case that had stopped the quest every time before; in the others 38 and 22 ms.
 - **Proof, Lua runner** (`wasm-build/lua-tests/run.lua`, "finding 1062"): re-homed at count 0 the body carries the new phase and its position goes out
   under it; both fail without the fix. A second reader ran the same and agreed.
 - **Not played:** a party, and a companion led over an outdoor cell border.
