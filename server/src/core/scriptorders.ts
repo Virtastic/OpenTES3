@@ -574,7 +574,11 @@ export class ScriptOrders {
     const appliedKey = slot === undefined ? undefined : `${holder.id}|${vphase ?? ''}|${ref.key}|${slot}`;
     const anyKey = playerRelative ? undefined : `w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`;
     const repeat = (why: 'duplicate' | 'idempotent'): OrderResult => {
-      if (kind === 'ai') { this.deps.aiKept?.(player, o); this.deps.aiRepeated?.(player, ref, vphase, cellKey, sig); }
+      if (kind === 'ai') {
+        this.deps.aiKept?.(player, o);
+        // Finding 1361: nobody waits for a wander to arrive. "He is there", said for the pause, could meet the script's next walk.
+        if (args.package !== 'wander') this.deps.aiRepeated?.(player, ref, vphase, cellKey, sig);
+      }
       return drop(why);
     };
     if (!settledReturn) {
@@ -858,9 +862,12 @@ export function stateSlot(kind: string, args: Record<string, JsLike>): string | 
   return kind === 'aisetting' && args.op === 'set' ? `aisetting:${String(args.setting)}` : undefined;
 }
 
-/** Order args as a stable string (numbers to the unit: a re-issued AiTravel recomputes floats). */
+/** Order args as a stable string (numbers to the unit: a re-issued AiTravel recomputes floats).
+ *  Finding 1361: AiWander names no place. The one in the order is where the page saw the actor stand (OpAiWander), and the
+ *  simulator does not use it. Counted, `AiWander 0`, said in every frame of a pause, was a new order for each last step. */
 export function argSig(args: Record<string, JsLike>): string {
-  return Object.keys(args).sort().map((k) => {
+  const keys = args.package === 'wander' ? Object.keys(args).filter((k) => k !== 'x' && k !== 'y' && k !== 'z') : Object.keys(args);
+  return keys.sort().map((k) => {
     const v = args[k];
     return `${k}=${typeof v === 'number' ? Math.round(v) : typeof v === 'string' ? v.toLowerCase() : JSON.stringify(v)}`;
   }).join(',');
