@@ -24,7 +24,7 @@
 // SEAMS (logged): stages by hook, the ways by PositionCell, A's and B's killing blows by hitn:, health kept up by sethp:.
 // LEFT OUT: a death in Hircine's maze (the same rule, questplace692.test.ts), the statues of 887 (hiddenonce887.test.ts).
 // NEEDS: Morrowind.esm + Tribunal.esm, the managed peer, TEST_HOOKS=1, a peer image with the phase tables of finding 887.
-// Unrun at commit time. server/test/s2031plan.test.ts reads every id, place and script line used here from the masters.
+// Run on 65b8c54f (24 December): 692 693 694 PASS, 690 red as it must be there, 887 not judged (A was weak again after the relog; mended since, unrun). server/test/s2031plan.test.ts reads every id, place and script line used here from the masters.
 import assert from 'node:assert/strict';
 import { SCRIPT_CLASSES_RULES, disabledExpr, killUntil, partyUp, probeAll, scriptClassesEnv, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
 import { LONG, STEP, barsOf, cellOf, partySizeExpr, relogFresh, storedDocs, toughen } from './_journey.mjs';
@@ -228,6 +228,9 @@ export default async function run(ctx) {
       maxHp[b.name] = await toughen(ctx, b, 10);
     })(), (async () => {
       if (felled) {
+        // The relog put A's health back to what their level can have (players.bases_repaired: 635 -> 90), and dagoth_ur_2 killed them at the Heart
+        // (65b8c54f, 24 December). The attributes stayed.
+        maxHp[a.name] = await toughen(ctx, a, 10);
         await snapTo(ctx, a, AT.chamberDoor, { what: 'the door to the chamber' });
         await throughDoor(ctx, a, /akulakhan/i, CHAMBER).catch(async (e) => {
           ctx.log(`  A: ${e.message.split('\n')[0]}; PositionCell instead`);
