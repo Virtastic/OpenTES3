@@ -40,6 +40,8 @@
 
 **The go/no-go table.** New aim (the maintainer, passed on by the coordinator on 12-24, 18:31 UTC): ready for the deploy on Christmas morning, go/no-go about 08:00 UTC on 12-25, announced at night.
 So this table and the last count are made at **07:00 UTC on 12-25**, from what has played on `36aaf16f6` by then.
+**The deploy waits for three things** (decided by the coordinator, 12-24): the server suite on the production commit, the production images with their check, and the dry run. None may be left for later:
+if one is not done by 07:00, the go/no-go moves, not the rule. Suite: `____`; images and check: `____`; dry run: `____`.
 **The last column is no evidence for the deploy.** What stands there is played only after it; a PASS that comes later is entered there with its hour and never moved to the left.
 
 | Point | Played by 07:00 UTC on 12-25: result | Not shown by then | Verdict at 07:00 | Played only AFTER the deploy (no evidence for it) |
@@ -66,8 +68,8 @@ are the old ones where they lie after 08:00; the new order replaces them: `____`
 | Full sweep | on the released commit from 12-26 (the coordinator, 12-23); one lane needs days | `==> n passed, m failed over ...`, and a reason beside every FAIL | `2cdbf4ea` (12-02): 392 passed, 75 failed, from 40 scenarios | `____` |
 | No urgent or high defect open under OT3-1063 | Plane count on the day | open = every state but Merged, Shipped, Cancelled | 12-23 06:35: 358 awaiting a run, 6 in progress, 3 waiting for a decision | `____` |
 | Urgent defects that need a run of their own | s1719 (OT3-1842), s2033 (OT3-1908), s723 (OT3-2776), party rows eb_pest co_10 tr_shrinedead (OT3-2872), `swarm.ts` with 100 bots (OT3-2244); on the release list (12-25 08:30, `rc-final-goal.txt`); s723 in the class proof; the rows on 12-24 20:45; `swarm.ts` after the crowd slot of 12-24 | their PASS; `KILLS <plan> <record> A <a> B <b> of <n>` for the rows (being written; without it a green row does not show it); `swarm.ts`: main thread at most 110 % of a core with the fixed probe at most 2,000 us, `onRivalBusiness` under 5 % | s1719 PASS `2e333f58`; s2033 5 of 6 verdicts on `60271e3a`, 550 and 652 among them, and 6 of 6 on `65b8c54f` (12-24 11:42), and it stays on the release list: 550 and 652 are played on the release head on 12-25, s2033 there: `____`; s723 FAIL with classes on, PASS off, `1152f3dc` | `____` |
-| Loading in is quiet: no fight | s1713, 2 min; 12-25 08:30, first in `rc-final-goal.txt` | `PASS  s1713-quiet-join` | `2e333f58` (12-22) | `____` |
-| Loading in is quiet: no sound | s1831, 2 min; the same slot | `PASS  s1831-` | `0bc4bf81` (12-22) | `____` |
+| Loading in is quiet: no fight | s1713, 2 min; night of 12-24 | `PASS  s1713-quiet-join` | `2e333f58` (12-22) | `____` |
+| Loading in is quiet: no sound | s1831, 2 min; night of 12-24 | `PASS  s1831-` | `0bc4bf81` (12-22) | `____` |
 
 **The gate pair on the release head is played with three scenario files that are newer than the head**, by the coordinator's word: `s207-private-fight.mjs` from d410cf2d3,
 `s432-upload-refusals.mjs` from f6d935d7c and `s241-new-player-to-friend.mjs` from 053b6de88. Engine, server and Lua are 36aaf16f6 (`overlay.txt` and the first lines of the gate's log say it). The pair began when s432 and s241 had each passed alone.
@@ -444,8 +446,8 @@ about 5 s and the worst frame, not p95: someone has to say what is accepted in i
 | Part | Run, slot (UTC), length | The line that counts | Seen before | Result |
 |---|---|---|---|---|
 | Upgrade rehearsal with the live version's code | runbook section 3; 12-24, after the suite; 2 to 5 min | `pass 5`, `skipped 0` | not looked up | `____` |
-| Production images | `deploy/build-prod.sh`; 12-25, by 19:00; 35 to 60 min | `ok   no omw_debug_* exports, no testHooks flag ...`, `ok   WebGPU: <n> baked shader files`, `ok   tables stamp: schema 3 ... tool <commit>` without `-dirty`, `build-prod: done` | hotfix 13, engine `541aa95e601e` (live) | `____` |
-| Dry run | `deploy-compose.sh ... --set-pin --dry-run`; straight after; 1 min | `ok   host pre-flight`, `--set-pin: [engine] pin 541aa95e601e -> <hash>`, `0 error(s)` | not for this release | `____` |
+| Production images | `deploy/build-prod.sh`; before the go/no-go of 12-25, which waits for it; 35 to 60 min | `ok   no omw_debug_* exports, no testHooks flag ...`, `ok   WebGPU: <n> baked shader files`, `ok   tables stamp: schema 3 ... tool <commit>` without `-dirty`, `build-prod: done` | hotfix 13, engine `541aa95e601e` (live) | `____` |
+| Dry run | `deploy-compose.sh ... --set-pin --dry-run`; straight after, and the go/no-go waits for it; 1 min | `ok   host pre-flight`, `--set-pin: [engine] pin 541aa95e601e -> <hash>`, `0 error(s)` | not for this release | `____` |
 | Room on the server | the maintainer clears it (runbook 1.1) | `disk ... need ... + floor 5 GiB` with room | 6.47 GiB free, 6.01 needed (12-23) | `____` |
 | Go or no-go | the maintainer, 12-25, about 08:00 UTC | their words and the hour | | `____` |
 | It is live | runbook 5.5 | `__ENGINE_VER` = the production hash above | | `____` |
