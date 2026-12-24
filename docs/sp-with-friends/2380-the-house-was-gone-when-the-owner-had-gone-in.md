@@ -23,6 +23,8 @@
   mine entrance and Factor's Estate. Those cells are indoors. Nobody is shut out for good: the way opens with the friend's own quest (the ladder shows itself from TR_Bamz 10 on, which Fedris Hler or Tienius Delitian gives), or beside the leader.
 - **Proof:** `ownerwentin2380.test.ts` on the real server: red on the old code for a stronghold and for Raven Rock, green now; a shop in town is unchanged. `leaderout2380.test.ts`: the friend's private fight with the leader beside them,
   staying in, coming out in the middle and coming out after the kill, each with and without a third friend indoors, and a step from a talk: whose record has him dead, who may open the body, whose quest goes on. All ten
-  cases give the same with and without this mend. Not played in a running game.
+  cases give the same with and without this mend.
+- **Played:** s2233, red on 65b8c54f without the mend, PASS on the release head 36aaf16f6 (24 December, 16:09 UTC): a Redoran stronghold, the leader indoors, the friend in the yard. Raven Rock and the
+  tombs of Solstheim are not played.
 - **As before, for January:** the leader comes out after the friend has killed somebody alone: the friend follows the leader again, for whom he lives, and he stands there before the friend once more. Their own record keeps him dead.
 - **Ships with:** a server rebuild. No engine rebake, no table.

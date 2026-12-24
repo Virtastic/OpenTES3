@@ -11,3 +11,5 @@
   costs no health and does not knock them down. The next one hurts again. Who loses the connection in the air and is back within a minute has that one fall left.
 - **Not changed:** they still drop to the ground, and the buildings still go at once. Holding the building until the friend has left was the other way; it needs a world that belongs to nobody present.
 - **Not reached:** while no simulator holds the place, the page takes a fall off the bars itself and the rule does nothing.
+- **Played:** s2233, red on 65b8c54f without the mend, PASS on the release head 36aaf16f6 (24 December, 16:09 UTC): the owner signs out, the friend falls 1,037 units from the vanished roof
+  and loses nothing, and a later fall costs what the measured one did (28 of 155). An owner who walks away is not played.

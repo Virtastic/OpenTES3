@@ -12,3 +12,5 @@
     has dropped, and falls when the ten seconds are over.
   - The mend for both (summons too, 45 seconds) is ready on the branch `ot3-fan-mp-places-january`; syntax check and Lua runner green, not run in a game.
 - **Side effect:** the simulator is told of a new world also when a player walks from a place their quests have changed into one they have not. A follower's first fall in the ten seconds after that is free too.
+- **Played:** s2233, red on 65b8c54f without the mend, PASS on the release head 36aaf16f6 (24 December, 16:09 UTC): the owner signs out, the hired companion on the roof falls 1,040 units and
+  loses nothing. An owner who walks or teleports away, and summons, are not in it.
