@@ -20,5 +20,10 @@
 - **Left open** (from the review): an earlier check still drops such an order at once when nobody has loaded the room since the server started and the actor is in none of the tables (`object.out_of_reach`). Of the scripts above that is
   only `mandasGuards`: whoever comes first to Mandas' seven guards in Milk is not left alone by them. The logs above had no such case.
 - **Proof:** `server/test/earlyorder2462.test.ts`, a real server with a stand-in simulator: the calm 29 ms before the cell; five orders around the change, in order, once each; from afar and into another room: dropped; a flood; a player who leaves and comes back;
-  two friends who arrive beside Krish together, with both pages or only the leader's saying the calm: the simulator has him calm toward both. Of the first five, three are red without the fix, the other two guard the limits. **Not played yet.**
+  two friends who arrive beside Krish together, with both pages or only the leader's saying the calm: the simulator has him calm toward both. Of the first five, three are red without the fix, the other two guard the limits.
+- **Seen in a game** on 65b8c54f with the server mend laid over it (24 December, 09:58 UTC, `bm_skaalattack`, two friends, script classes on, `rc-65b8c54f/n6early-on-server.log`): `wereskaalScript` told both
+  wolves in the Greathall to change and to attack 112 to 114 ms before the server knew the player was in the hall. The four orders waited (`werewolf.early` 2, `combat.early` 2), were given 2 to 5 ms after the
+  cell, once each and in order, and both wolves went for the player 0.2 s later. The friend came in at 10:04:22 with the same four: the change was already made, the attack was given, and a wolf struck
+  them. No order was dropped as out of reach in the whole run. The quest itself was not played to its end: the runner's plan waited for somebody whom the quest had killed, and it was stopped by
+  hand. Not shown by it: the Arena, and Krish, whose calm came in time by itself (finding 1444). The release head: ____.
 - **Needs:** a server rebuild.

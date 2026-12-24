@@ -113,6 +113,7 @@ s2035 and s2036 had never run; s2132 passed on `60271e3a` without 2060. They pro
 | s448, 08:35 UTC, FAIL, 196.6 s | 1837 2070 | 1832 not judged: the scenario's gateway had no owner (mended, not played since); it passed in s2147 on this build | `n0shared-on.out` 72 to 74 |
 | s2210, 08:24 UTC, FAIL, 160.8 s | 1880 | 1881 (locked hatch) and 1972 not judged | `n0hatch-on.out` 64 to 66 |
 | s1102, 08:27 UTC, PASS, 223.9 s | 1990 | none | `n0mehra-on.out` 75 |
+| matrix rows `bm_skaalattack` and `hr_attackrethan`, party, 09:56 UTC, stopped by hand at 10:23, no verdict; with the server's files up to ad73e9a03 | 2462, by the server's log: four orders said too early were held and given once each, in order, for the player and again for the friend; none dropped | `bm_skaalattack` has no result: its plan waited for somebody the quest had killed. The Arena is not shown | `n6early-on-server.log`, 09:58:40.964 to 09:58:41.250 and 10:04:22.713 to 10:04:22.964 |
 
 **Red on purpose, 12-24, 09:00 to 09:20 UTC:** five faults whose mends are newer than `65b8c54f` were played there, to see that the scenarios notice them. Seen: 2300 and 2301
 (s2234, `n6lever-on.out` 114 and 115), 2281 (s2234, `n6lever2-on.out` 77; its first try passed because the fault needs a click on door 6 first), 2205 (s2235, `n6ends-on.out` 136),
