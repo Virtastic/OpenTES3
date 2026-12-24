@@ -38,14 +38,22 @@
 | Production images, engine hash (`TEST_HOOKS=0`; F, and what goes live) | `____`: another build of the same commit, so another hash |
 | Server suite and Lua runner on the commit | **on the production commit, 12-25; this one counts for the go/no-go: `____`.** On `cafd3f71b`, 12-24 15:12 to 16:19 UTC: 10,936 tests, 10,685 pass, **1 fail**, 248 skipped (205 of them printouts on request), 2 marked `todo` (`suite-cafd3f71b.run`). The one is `questevening1849.test.ts`, twenty strangers one after another: the sixteenth reached for the body of Brerama Selas just as he was put back on his feet for that player's quest, and the take was refused (`suite-cafd3f71b-1849.out` 23888; he rises at 15:36:01.245 and stands at 15:36:06.304). By the log a matter of the moment: he stands there alive instead. Alone on `36aaf16f6` the same test passed (15:47 UTC, `again-questevening1849.out`). The head differs from it by the three names of 2467, and for those a second reader's run on f27b6cef2 gave 41 passed, 0 failed, `movedpeople2467.test.ts` 6 of 6 with the retail tables, `tsc` clean (as the coordinator reported it). On `36aaf16f6` itself, 16:07 to 16:11 UTC: upgrade rehearsal, old tabs and the tests of the mends, 88 pass, 0 fail, 0 skipped (`rehearsal-36aaf16f6.out`). On `e3469d9bd`, 12-24 13:14 to 14:23 UTC: 10,914 tests, 10,664 pass, 0 fail, 248 skipped (205 of them printouts on request), 2 marked `todo`. One of the two is red and stays red: `refuseddrop2168.test.ts`, the known fault 2168, which waits for January (OT3-3293). Upgrade rehearsal and old tabs 23 pass, 0 fail. Lua runner 7,171 passed, 0 failed; `tsc` clean. All in `suite-e3469d9bd.run` |
 
-| Point | Can it be met by 12-25 22:00 as planned on 12-23? | Verdict |
-|---|---|---|
-| A | gate and quiet loading: yes. The full sweep and the waiting tickets: no | **open, sweep from 26 December** |
-| B | solo and party: if they fit their slots. Two strangers: 234 of 772 plans. Coverage: **no** | `____` |
-| C | **no.** 128 players tonight, the live limit from Christmas on; 200, which the goal asks for, is not measured on this build. Isolation: in the 128 runs. Quests in a crowd, blockers and killers: a run is written, for the server's part, never run. Thieves: **no run** | **open** |
-| D | Chrome: mostly. Firefox: joining only. Edge: **no run** | `____` |
-| E | processor's half and memory: yes. Integrated graphics: **no machine** | `____` |
-| F | yes, with the maintainer | `____` |
+**The go/no-go table.** New aim (the maintainer, passed on by the coordinator on 12-24, 18:31 UTC): ready for the deploy on Christmas morning, go/no-go about 08:00 UTC on 12-25, announced at night.
+So this table and the last count are made at **07:00 UTC on 12-25**, from what has played on `36aaf16f6` by then.
+**The last column is no evidence for the deploy.** What stands there is played only after it; a PASS that comes later is entered there with its hour and never moved to the left.
+
+| Point | Played by 07:00 UTC on 12-25: result | Not shown by then | Verdict at 07:00 | Played only AFTER the deploy (no evidence for it) |
+|---|---|---|---|---|
+| A gameplay | gate, two rounds: `____`; quiet loading (s1713, s1831): `____`; suite on the production commit: `____` | `____` | `____`; the full sweep and the waiting tickets keep the point **open** in any case | full sweep, from 12-26: `____` |
+| B every quest | party quests played and passed: `____`; solo: `____`; two strangers: `____` | coverage: 30 of 81 rows had no run on 12-23: `____` | `____` | `____` |
+| C crowds | s128 `____`, o128 `____`, isolation in both: `____` | 200 players, which the goal asks for; quests finished in a crowd; blockers, killers and thieves in a game | **open**, whatever the 128 runs say | 200 players: `____` |
+| D browsers | Chrome: `____`; Firefox, joining only: `____` | Edge; the browser's own folder dialog (nobody but a person can click it) | `____` | `____` |
+| E speed | processor's half and memory: `____` | integrated graphics: no machine | `____` | `____` |
+| F release | production images checked: `____`; dry run: `____`; rehearsal on the real copy: `____` | `____` | `____` | the live check after the deploy: `____` |
+
+As planned on 12-23, for a release at 22:00 on 12-25: A gate and quiet loading yes, sweep and waiting tickets no; B solo and party if they fit their slots, two strangers 234 of 772 plans, coverage no;
+C speed and isolation yes, the rest no; D Chrome mostly, Firefox joining only, Edge no run; E the processor's half and memory yes; F yes, with the maintainer. The slots named below for 12-25
+are the old ones where they lie after 08:00; the new order replaces them: `____`.
 
 ### A. Gameplay
 
@@ -216,7 +224,7 @@ VERDICT 2211 green, but only the second counts as seen in a game. Their green ru
 The three decisions: OT3-2331 (urgent, 20 invite codes an hour for the whole server), OT3-2804 (sneaking forward is Ctrl+W),
 OT3-2032 (party members away from the leader do not share a world).
 
-**How much of what was mended has been played** (counted 12-24, 07:21 UTC; the last count comes on 12-25 after the last run). 484 findings are rated high or worse,
+**How much of what was mended has been played** (counted 12-24, 07:21 UTC; the last count comes on 12-25 at 07:00 UTC, for the go/no-go). 484 findings are rated high or worse,
 476 of them have a fix on the tip. The count is made by script from the findings' index, the scenarios, the logs and the lists; the titles were read, the pages were not.
 
 | Of the 476 | |
@@ -439,7 +447,7 @@ about 5 s and the worst frame, not p95: someone has to say what is accepted in i
 | Production images | `deploy/build-prod.sh`; 12-25, by 19:00; 35 to 60 min | `ok   no omw_debug_* exports, no testHooks flag ...`, `ok   WebGPU: <n> baked shader files`, `ok   tables stamp: schema 3 ... tool <commit>` without `-dirty`, `build-prod: done` | hotfix 13, engine `541aa95e601e` (live) | `____` |
 | Dry run | `deploy-compose.sh ... --set-pin --dry-run`; straight after; 1 min | `ok   host pre-flight`, `--set-pin: [engine] pin 541aa95e601e -> <hash>`, `0 error(s)` | not for this release | `____` |
 | Room on the server | the maintainer clears it (runbook 1.1) | `disk ... need ... + floor 5 GiB` with room | 6.47 GiB free, 6.01 needed (12-23) | `____` |
-| Go or no-go | the maintainer, 12-25, before 22:00 | their words and the hour | | `____` |
+| Go or no-go | the maintainer, 12-25, about 08:00 UTC | their words and the hour | | `____` |
 | It is live | runbook 5.5 | `__ENGINE_VER` = the production hash above | | `____` |
 
 ### Still planned by nobody (2026-12-23)
