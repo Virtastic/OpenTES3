@@ -36,7 +36,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 
 1. **A friend's quest no longer breaks yours.** Whom they kill, send away or fail stays their story; what you do together
    counts for both. <!-- UNPROVEN: 1180-1187,1273,1284-1290,1851; run s1604,s1749; SEEN s1886 -->
-2. **A lost connection or a closed page** no longer costs you quest steps, rewards or loot. <!-- OLD s1706,s1801; 312,404,554-557,915,987,1156,1159,1381,1440,1443,1446,1501,1502,1505,1535,1556,1890; SEEN s2085; FINAL s2033 -->
+2. **A lost connection or a closed page** costs you far less: quest steps, rewards and loot are kept where they used to disappear. <!-- OLD s1706,s1801; 312,404,554-557,915,987,1156,1159,1381,1440,1443,1446,1501,1502,1505,1535,1556,1890; SEEN s2085; FINAL s2033 -->
 3. **Stuck quests move again.** If an old fault left your character stuck, the game mends it at your next login wherever
    your journal shows what is missing. <!-- UNPROVEN: 942,1260,1464,1494,1550,1551,1553 -->
 4. Things you lay on the ground now stay there, and your friends, or anybody else, can pick them up: arrows, gold,
