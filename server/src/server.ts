@@ -5229,7 +5229,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   }, ['simPeer']), 2_000);
   // A peer finishing its hello should not wait up to a full tick to be put to work —
   // that is 5s of the player holding a loading screen for no reason.
-  ctx.onPeerJoined = (mover?: Player) => { if (mover) { escorts.returned(mover.charId); forks.returned(mover.charId); } /* findings 741, 772 */ refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(mover); pushPvpPairs(mover); }; // OT3-164: the actor list at once
+  ctx.onPeerJoined = (mover?: Player) => { if (mover) { escorts.returned(mover.charId); forks.returned(mover.charId); } /* findings 741, 772 */ refreshParty(mover); syncPhases(mover); simPeerPass(); pushStoryLicence(mover); pushPvpPairs(mover); if (mover) world.ordersArrived(mover); }; // OT3-164: the actor list at once
   // The joiner's row goes out at once, not at the next beat: the world it may have left a
   // session in evicts that session on ITS next beat, and the write is what it keys on.
   ctx.onPlayerJoined = (p) => {

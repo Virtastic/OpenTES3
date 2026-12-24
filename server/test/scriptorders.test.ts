@@ -94,7 +94,8 @@ test('ScriptOrders: reach, holder, phase, peer and unknown kinds are refused and
   const b0 = { far: before('cast', 'out_of_reach'), unk: before('unknown', 'unknown'), ph: before('ai', 'absent_in_phase') };
   const r = rig({ absent: new Set(['char-Brannoc|c:4242:0']) });
   const far = r.add(8, 'Faraway', '20,20');
-  assert.equal(await r.orders.handle(far, o('cast', { spell: 'fireball', target: 'player' })), 'out_of_reach');
+  assert.equal(await r.orders.handle(far, o('cast', { spell: 'fireball', target: 'player' })), 'early', 'finding 2462: the page may say its cell a frame later');
+  assert.equal(await r.orders.handle(far, o('cast', { spell: 'fireball', target: 'player' }), false, true), 'out_of_reach', 'it did not');
   const a = r.add(7, 'Avis');
   assert.equal(await r.orders.handle(a, o('teleport', {})), 'unknown');
   const b = r.add(9, 'Brannoc');

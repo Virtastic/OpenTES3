@@ -8367,10 +8367,16 @@ export class WorldState {
    *  gave the order to an actor that was still switched off. What the simulator is owed of this cell is sent first. Orders
    *  run one at a time, so they keep their own order. */
   private async giveOrder(p: Player, o: OrderInput, settledReturn?: boolean): Promise<OrderResult> {
+    await this.giveHeld(p); // theirs that waited for this cell were said before this one
     const holder = this.roster.get(this.authority.holderOf(o.cellKey) ?? -1);
     if (holder?.system === true && this.stateOwed.has(`${holder.id}|${o.cellKey}`)) await this.sendCellStateNow(holder, o.cellKey);
     return this.scriptOrders.handle(p, o, settledReturn);
   }
+  private async giveHeld(p: Player): Promise<void> {
+    for (const o of this.scriptOrders.takeArrived(p)) await this.giveOrder(p, o);
+  }
+  /** Finding 2462 (server.ts): `p` is in a new cell: what its scripts ordered a frame too early (scriptorders.ts). */
+  ordersArrived(p: Player): void { this.enqueue(() => this.giveHeld(p)); }
   /** `<player id>|<cell>`: a cell state asked for (sendCellState) and not begun yet. Simulators only. */
   private readonly stateOwed = new Set<string>();
 

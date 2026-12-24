@@ -182,7 +182,7 @@ function namesPlayerBody(target: string): boolean {
 }
 
 export type OrderResult =
-  | 'forwarded' | 'peer' | 'unknown' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
+  | 'forwarded' | 'peer' | 'unknown' | 'early' | 'out_of_reach' | 'no_holder' | 'own_holder' | 'absent_in_phase'
   | 'target' | 'bounds' | 'duplicate' | 'idempotent' | 'rate' | 'follower_owned' | 'follower_cap'
   | 'escort_forked' | 'escort_already' | 'escort_capped' | 'escort_refused' | 'escort_ended' | 'fork_refused'
   | 'relocated' | 'deferred' | 'story_mismatch' | 'server_computed' | 'mod_applied' | 'private';
@@ -434,8 +434,39 @@ export class ScriptOrders {
     arm();
   }
 
-  /** One order from `player`. Returns what became of it (counted in omwmp_script_orders_total). */
-  async handle(player: Player, o: OrderInput, settledReturn = false): Promise<OrderResult> {
+  /** Finding 2462: A ROOM'S SCRIPT SPEAKS BEFORE ITS PLAYER IS SAID TO BE THERE. The scripts of a room run in the frame it
+   *  has loaded, the page names its new cell a frame later (22 to 116 ms), and krishScript says its calm once. So an order that
+   *  only the cell stands against waits for the page's next cell and is then judged like any other, by every rule; the line of
+   *  the drop comes when the wait is over. Player id -> theirs, in the order they were said. */
+  static CELL_WAIT_MS = 2_000;
+  /** Seven spells for each of a lair's ten vampires are one frame (finding 1326); what is over it is judged at once. */
+  static readonly MAX_CELL_WAIT = 80;
+  private readonly early = new Map<number, { player: Player; orders: { o: OrderInput; until: number }[]; timer?: NodeJS.Timeout }>();
+
+  /** The orders of `player` whose cell they are in by now, each handed out once (worldstate.ts giveHeld). */
+  takeArrived(player: Player): OrderInput[] {
+    const e = this.early.get(player.id);
+    if (!e) return [];
+    const there = e.orders.filter((x) => cellsVisible(player.cellKey, x.o.cellKey));
+    if (there.length > 0) this.keepEarly(e, e.orders.filter((x) => !there.includes(x)));
+    return there.map((x) => x.o);
+  }
+  private keepEarly(e: { player: Player; orders: { o: OrderInput; until: number }[]; timer?: NodeJS.Timeout }, orders: { o: OrderInput; until: number }[]): void {
+    clearTimeout(e.timer);
+    e.orders = orders;
+    if (orders.length === 0) { this.early.delete(e.player.id); return; }
+    this.early.set(e.player.id, e);
+    e.timer = guardedTimeout('script_order_cell', () => {
+      const at = this.now(), over = e.orders.filter((x) => x.until <= at);
+      this.keepEarly(e, e.orders.filter((x) => x.until > at));
+      if (this.deps.player(e.player.id) !== e.player) return; // gone meanwhile
+      for (const x of over) this.handle(e.player, x.o, false, true).catch((err) => log('error', 'world.script_order_cell_failed', { from: e.player.name, key: x.o.ref.key, error: String(err) }));
+    }, Math.max(1, orders[0]!.until - this.now()));
+    e.timer.unref?.();
+  }
+
+  /** One order from `player`. Returns what became of it (counted in omwmp_script_orders_total). `waited`: for its cell, in vain. */
+  async handle(player: Player, o: OrderInput, settledReturn = false, waited = false): Promise<OrderResult> {
     const { kind, cellKey, ref } = o;
     const args: Record<string, JsLike> = { ...o.args };
     delete args.order;
@@ -453,7 +484,12 @@ export class ScriptOrders {
     if (kind === 'combat' && args.on === false && (typeof args.target !== 'string' || args.target.toLowerCase() === 'player')) this.deps.fightOver?.(player, ref.key);
     // OT3-900: ashvampire's ModHealth on Dagoth Ur is the server's, from the character's facts.
     if (o.script !== undefined && this.deps.serverComputed?.(o.script) === true) return drop('server_computed');
-    if (!cellsVisible(player.cellKey, cellKey)) return drop('out_of_reach');
+    if (!cellsVisible(player.cellKey, cellKey)) {
+      const e = this.early.get(player.id) ?? { player, orders: [] };
+      if (settledReturn || waited || e.orders.length >= ScriptOrders.MAX_CELL_WAIT) return drop('out_of_reach');
+      this.keepEarly(e, [...e.orders, { o, until: this.now() + ScriptOrders.CELL_WAIT_MS }]);
+      return this.count(kind, 'early');
+    }
     // Before every check that is about the one body: another's same order, or nobody there to carry it out, leaves theirs as it is.
     if (!settledReturn && ref.kind === 'ref') this.deps.made?.(player, { ...o, args }); // finding 2260
     const holderId = this.deps.holderOf(cellKey);

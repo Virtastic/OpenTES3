@@ -1,0 +1,22 @@
+# 2462: a room's script spoke a frame before its player was said to be there, and its order was dropped
+
+- **Where:** the server: `server/src/core/scriptorders.ts` (`handle`, the check of the cell), `server/src/core/worldstate.ts` (`giveOrder`).
+- **What the player notices:** in the Arena the opponent of a duel does not attack. Krish strikes the player who has sided with him. The Skaal of the attack on the village
+  do not become werewolves and do not fight.
+- **Who:** everybody with the script classes on, alone or with friends. With them off, as on the live server until now, these orders are not taken at all, so the live log cannot show it.
+- **Severity:** high: the orders of a quest's fight are lost, and most of these scripts say them once.
+- **Root cause:** the page's frame runs in this order: the player's script says which cell they are in; the door is carried out; the scripts of the new room run; what they ordered is sent. The new
+  cell is said in the next frame. So behind **every** door, and after every other change of place, the orders of a room's first frame arrive before the cell, and the server refused them as
+  "out of reach". It is no distance: a room is in reach as a whole, outdoors the cell and its neighbours are, where the same can happen to a row of cells that has just loaded.
+- **Measured** (server logs of 23 and 24 December, build 65b8c54f, script classes on, 41 runs): 98 orders dropped as out of reach, 39 of them with the sender put into that very cell within 2 s, mostly 22 to 116 ms later, 226 at
+  most. These are the runner's trips, not doors; that a door does the same is read in the code.
+- **Whose orders are said once:** `vivecArenaScript` (Fight 100 and the attack, only in the frame of the change), `wereskaalScript` (the change and the attack), `krishScript`, `treesprigScript`, `mandasGuards`,
+  `smugScript` (their calm), `PlagueAthelyn` (the disease taken away), `PlagueOrdBasement` (the ordinator lies stunned), and the "stop fighting" of `rothisScript`, `nartiseGuards` and `BILL_MT_WritBaladas`. Said again by themselves: the attacks of `drenSlaveOwners`
+  and `nartiseGuards`, but the page repeats the same order only after a while.
+- **Fix (OT3-3446):** an order that only the cell stands against waits for the page's next cell, 2 seconds at most, and is then judged like any other: reach, phase, repeats, the limits of the minute. The orders of one
+  player keep their order, and what waited goes before what is said in the room. At most 80 wait for one player (a lair's ten vampires are given seven spells each in one frame); what is over that is dropped at once. If no such cell comes, the order is dropped with the same line as before, 2 seconds later.
+  Who leaves meanwhile takes theirs along.
+- **Not touched:** what a script did to the world (`world.script_effect`, `phase.capture`) is taken before this check, once, and was not lost. No message about an object was refused too early in those logs.
+- **Proof:** `server/test/earlyorder2462.test.ts`, a real server with a stand-in simulator: the calm 29 ms before the cell; five orders around the change, in order, once each; from afar and into another room: dropped; a flood; a player who leaves and comes back.
+  Three of the five are red without the fix, the other two guard the limits. **Not played yet.**
+- **Needs:** a server rebuild.
