@@ -298,6 +298,8 @@ export class Story {
     const w = this[st.by ?? 'a'], m = this.other(w), how = st.friend ?? 'credit';
     await this.stir();
     if (st.set) { for (const [q, n] of st.set) await this.hook(this.both, q, n, st.why ?? 'plain talk'); return; }
+    // Nobody leaves the first room, which is a safe one, before their health is up: both came to Arkngthand as new characters and stood in Balmora again when it was (s2057 on 65b8c54f).
+    if (st.cell && low(st.cell) !== low(this.spec.start)) await this.ready();
     if (st.cell && st.alone) await this.move(w, st.cell, spot(st.at, 0), st.why);
     else if (st.cell) await this.bothTo(st.cell, st.at, w, st.why);
     for (const p of st.preBoth ?? []) await Promise.all(this.both.map((c) => this.pre(c, p, st)));

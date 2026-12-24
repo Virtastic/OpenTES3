@@ -60,7 +60,13 @@ async function mehrasWalk(S, c) {
   if (await S.at(c, 'a1_10_mehramilo', 20, 3_000)) return; // she stands there already: the friend's visit was a minute ago
   const there = `(function(){var p=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(MEHRA)}];return !!p&&p.y>1650;})()`;
   await c.waitFor(there, 90_000, `${c.name}: Mehra walks to the back of the library (greeting ${r.info})`);
-  await greet(S.ctx, c, MEHRA, ['21168250872981731791'], { side });
+  // Her script hears of the arrival a step later (y 1730, or the package's end); until then she only says to follow her. As a player would: asked again.
+  for (const until = Date.now() + 60_000; ; await S.ctx.sleep(3_000)) {
+    const g = await greet(S.ctx, c, MEHRA, ['21168250872981731791', '4429145741529722521'], { side });
+    if (String(g.info) === '21168250872981731791') return;
+    if (Date.now() > until) throw new Error(`${c.name}: Mehra stands at the back of the library and still says "follow me" after a minute (travelDone 0)`);
+    S.log(`   (${MEHRA} is still on her way for ${c.name}: asked again)`);
+  }
 }
 
 /** One night in Balmora: the Sleepers script wakes the sleeper with a dream and a box. */

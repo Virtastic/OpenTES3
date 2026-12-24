@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict';
 import { STEP, barsOf, hasExpr, pick } from './_journey.mjs';
 import { closeWindows, escapeWindows } from './_dayone.mjs';
-import { ARRIVAL, CELL as CHAMBER, HEART, QUEST, destroyHeart, toughened } from './_heart.mjs';
+import { ARRIVAL, CELL as CHAMBER, HEART, PREP_CELL, QUEST, destroyHeart, toughened } from './_heart.mjs';
 import { takeFrom } from './_daedric.mjs';
 import { STORY_RULES, playStory, storyEnv } from './_story.mjs';
 
@@ -31,6 +31,7 @@ const BY_DOOR = { x: 4740, y: 3776, z: 14210 }; // beside door_dwrv_double00, pa
 const SPIRIT = { x: 4037, y: 5302, z: 14208 };
 
 export const ANCHORS = {
+  "seyda neen, arrille's tradehouse": 'in_c_door_arched',
   'odrosal, dwemer training academy': 'in_dwrv_hall4_01',
   'odrosal, tower': 'in_dwr_tower_int00',
   'vemynal, hall of torque': 'furn_6th_ashaltar',
@@ -95,7 +96,8 @@ export const STEPS = [
 ];
 
 export const SPEC = {
-  tag: 'st4', start: ACADEMY, peer: ACADEMY, anchors: ANCHORS, steps: STEPS,
+  tag: 'st4', start: PREP_CELL, peer: ACADEMY, // they get strong before they go in: Odrosal kills a new character within the minute that takes
+  anchors: ANCHORS, steps: STEPS,
   tough: async (ctx, c) => { await toughened(ctx, c, c.name); return (await barsOf(c)).b; },
   quests: ['b8_meetvivec', 'c0_act_c', QUEST, AWAKE],
   globals: ['HeartDestroyed', 'DestroyBlight'],
