@@ -13,7 +13,7 @@ For each fault mended in the morning of 12-23 that a player can notice: the line
 
 | Finding | Severity | Line | When | Result |
 |---|---|---|---|---|
-| 1923 life and magicka at a login | high | s2085 VERDICT 1121, 1126 | night of 12-23 | ____ |
+| 1923 life and magicka at a login | high | s2085 VERDICT 1121, 1126 | night of 12-23 | PASS on 65b8c54f (12-24 04:57 UTC, WebGPU, classes on, message compression off, `rc-65b8c54f/n0bars-on.out` lines 157 and 162); fatigue at a login is in no verdict (34 points less there); the release head ____ |
 | 1955 the place of Hroldar beside a friend | medium | s2123 VERDICT 1273 (failed on 60271e3a) | night | ____ |
 | 1970 the dancers of Suran | medium | s2571 VERDICT 7 and 2 | night | ____ |
 | 1474 an order before the copy is there | high | s2065, the walk for A; s184; s2156 | night | ____ |
@@ -42,7 +42,7 @@ For each fault mended in the morning of 12-23 that a player can notice: the line
 | 1472 an enemy drawn off by a stranger | high | s2177 VERDICT 1472 (new), a netch bull | night | ____ |
 | 1856 moved onto the writer's other road | high | s2123 VERDICT 1856 (new), one of 40 quests | night | ____ |
 | 1857 the friend's lie about Ranis | medium | s2123 VERDICT 1857 (new) | night | ____ |
-| 1786 an enemy's magic taken off twice | high | s2085 VERDICT 1786 (new): Absorb Magicka in a duel. The death on the page alone is not covered | night | ____ |
+| 1786 an enemy's magic taken off twice | high | s2085 VERDICT 1786 (new): Absorb Magicka in a duel. The death on the page alone is not covered | night | PASS on 65b8c54f (12-24 04:57 UTC, WebGPU, classes on, `rc-65b8c54f/n0bars-on.out` line 166); the release head ____ |
 | 1990 a moved NPC would not talk for a moment | high | s1102 VERDICT 1990 (new). The old fault lasted about a second, so a PASS is weaker than a FAIL | night, first to go | ____ |
 
 ## 2. No run would notice
