@@ -125,13 +125,16 @@ two more on their replay alone, six did not get through. "Runner" means that the
 
 **Played again with the mends** (12-24, 04:46 to 04:52 UTC, 65b8c54f with 2213 and 1062, script classes ON, solo, `n0rows-on.out`; tables: the new
 ones of finding 1061, both fabricants 4, `bm_werewolf_skaal2a` 2). Six of seven got through: tr_mhattack 110, bm_beasts 100, co_2 100, co_13a 60,
-ms_battlebots2 20, bm_smugglers 100. **bm_skaalattack stopped at 20 twice and is open:** the runner's fault. The page's mirror of the count names only the
+ms_battlebots2 20, bm_smugglers 100. **bm_skaalattack stopped at 20 twice:** the runner's fault. The page's mirror of the count names only the
 record that died last; the guards felled another werewolf 0.24 to 2.3 s later, and the runner read 0 for the one before (server: `world.kill`
 `bm_werewolf_skaal1d3` 1 at 04:47:47.125, `..1g3` at 04:47:49.432; `..1c3` at 04:48:46.402, `..1g3` at .645). The same stop on 12-24 at 01:25. In the
 first try the journal went on to 20 by itself. Played twice more on 12-24: 05:06 past 20, then stopped at 25 by an old
 plan (`n0skaal-on`); 05:33 stopped at 20 (`n0skaal2-on`): two werewolves fell 0.39 s apart (05:34:42.649 and 05:34:43.042), the mirror never named the
-first, and the runner waited 339 s for a body the server had credited to the character, with the journal at 20 all the while. The two
-werewolves of stage 30 have therefore not been played with the new table. In tr_mhattack
+first, and the runner waited 339 s for a body the server had credited to the character, with the journal at 20 all the while.
+**Then through from 20 to 95** (06:18 UTC, `n0skaal3-on`, runner of 154e535ec, 55 s): 10 and 20 set by hook, `skaalattack` 3 by seam; both
+werewolves of stage 30 counted for the character (06:18:02.173 and 06:18:06.493) and the script wrote 30. The siege's seven were still alive there,
+because 20 was hooked, and struck the character outside (27 refills). Not shown: the whole quest in one run, and the mended case itself (two dead within
+one write of the mirror) in the game; the evening's matrix plays the quest whole. In tr_mhattack
 all eight fabricants counted for the character, none was dead before the attack began, so the case of finding 1061 did not come up; stages 10, 20
 and 25 were set by hook.
 
