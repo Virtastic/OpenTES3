@@ -38299,6 +38299,39 @@ for _, order in ipairs({ 'the next cell was held already', 'the next cell is gra
 end
 
 
+-- OT3-1063: GetDeadCount and the Dead lines ask the engine's own number. Every record the server has given a number for is put right
+-- again at every mirror beat, not only the last one named (which is all the scenarios' mirror shows), whatever the engine made of it.
+print('MP_WorldKillCount -- the page keeps the number of every record, not only of the last one named (OT3-1063)')
+do
+  for _, m in ipairs({ 'scripts.mp.actors', 'scripts.mp.variants', 'scripts.mp.retry' }) do package.loaded[m] = nil end
+  local env = stubs.install({})
+  env.types.Player.objectIsInstance = function() return false end
+  local dead, queued = {}, {} -- the engine's: a number set from Lua is there after the frame (addAction)
+  env.mp.setDeadCount = function(id, n) queued[#queued + 1] = { id, n } end
+  env.mp.getDeadCount = function(id) return dead[id] or 0 end
+  local function frame() for _, q in ipairs(queued) do dead[q[1]] = q[2] end; queued = {} end
+  local actors = require('scripts.mp.actors')
+  actors.init({ ownIdFn = function() return 1 end, netIdOf = function() return nil end, playerIdOf = function() return nil end,
+    isMpPuppetFn = function() return false end, ownCellKeyFn = function() return '0,0' end })
+  local now = env.now()
+  local function beat() now = now + 5; env.advance(5); actors.tick(now); frame() end
+  local function has(a, b, c) return dead.wolf_a == a and dead.wolf_b == b and dead.wolf_c == c end
+  local function said() return tostring(dead.wolf_a) .. ' ' .. tostring(dead.wolf_b) .. ' ' .. tostring(dead.wolf_c) end
+  local credit = actors.handlers.MP_WorldKillCount
+  credit({ refId = 'wolf_a', count = 1 }); credit({ refId = 'wolf_b', count = 1 }); credit({ refId = 'wolf_c', count = 2 })
+  frame()
+  check('three numbers in one frame: all three are there', has(1, 1, 2), said())
+  dead = {}
+  beat()
+  check('the engine lost its numbers (a page that loads): all three are back at the next beat', has(1, 1, 2), said())
+  dead.wolf_a, dead.wolf_b = 2, 0
+  beat()
+  check('one too many and one too few, neither the last one named: both put right', has(1, 1, 2), said())
+  credit({ refId = 'wolf_a', count = 2 }); credit({ refId = 'wolf_a', count = 3 })
+  frame(); beat()
+  check('two of one name in one frame: the later number stays', has(3, 1, 2), said())
+end
+
 -- Finding 2104: A HIRED COMPANION OF A PLAYER WHO IS ALONE WAS LOST AT THE FIRST DOOR. He is the player's own copy (variants.lua);
 -- nobody else is in the place, so the simulator lets it go as the player's body walks out, and the copies of a place that is not
 -- held were torn down: his was in the middle of the same door. The body went on without its row: a public one, and nobody's.
