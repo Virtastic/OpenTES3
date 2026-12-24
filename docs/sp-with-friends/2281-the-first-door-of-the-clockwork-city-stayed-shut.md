@@ -29,5 +29,7 @@
   arrival spot, the page loaded anew; the same after a restart of the server; a record with the old numbers; two friends; the levers alone, which did no harm without the mend either;
   and the fabricant machine in 32 states. How a door is drawn is a model there. The test had `LocalState` as a script of the character until 24 December, and so saw the wide case.
 - **In the game:** s2234 on 65b8c54f (24 December, 08:56 UTC, script classes on, without this fix) pulled the levers without the click: the server's record held both levers' numbers
-  and none of a door, both doors read 0 after the reload, and the first pull of lever 1 opened door 1. That is the wide case, and it is no fault. The case with the click is in s2234 since a4d34036f: not played yet.
+  and none of a door, both doors read 0 after the reload, and the first pull of lever 1 opened door 1. That is the wide case, and it is no fault.
+  With the click on door 6 (same build, 09:13 UTC) the fault is there: door 6 is on record with 1 and reads 1 after the reload, and the first pull of lever 1 leaves door 1 shut
+  (VERDICT 2281 FAIL). One pull was played; that no later one opens it is read from the script. With this fix: not played yet.
 - **Needs:** a peer rebuild (tables). No engine rebake. Plane OT3-3365.
