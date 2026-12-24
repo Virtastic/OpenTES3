@@ -65,7 +65,7 @@ export interface CheckOptions {
  *  sim peer. Nothing with the peer in the loop has been measured on an idle machine yet. */
 export const SOAK_TESTED_PLAYERS = 24;
 /** The maintainer's player limit for the live world (2026-12-22). */
-const DECIDED_PLAYERS = 256;
+const DECIDED_PLAYERS = 128;
 
 /** Environment switches config.ts honours that weaken production checks (same list as
  *  deploy/deploy-compose.sh TEST_ONLY_ENV). */
@@ -381,7 +381,7 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
 
   // ---- capacity (config.ts effectiveMaxPlayers) -----------------------------------------------
   const measured = cfg.server.measuredCapacityPerRegion ?? 0;
-  // The maintainer's number is 256 (2026-12-22, DECISIONS-V2 OT3-535 decision 9). It was raised to 100 on
+  // The maintainer's number is 128 (2026-12-24, before that 256; DECISIONS-V2 OT3-535 decision 9). It was raised to 100 on
   // 2026-11-16 and the live file was back at 30 a month later without anybody deciding that, so a lower one is said.
   if (cfg.server.maxPlayers < DECIDED_PLAYERS && measured === 0) add('server.capacity', '[server] maxPlayers', 'WARN',
     `${cfg.server.maxPlayers}: the decided number is ${DECIDED_PLAYERS} (DECISIONS-V2 OT3-535 decision 9), so the world turns people away early`,

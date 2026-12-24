@@ -133,11 +133,11 @@ dashboardToken = ""
 # requireTotp = false            # = default
 
 [server]
-# 256: the maintainer's decision for the release (2026-12-22; 30 before). It counts heads; what keeps the world
+# 128: the maintainer's decision for the release (2026-12-24; 256 and 30 before). It counts heads; what keeps the world
 # at real speed is the admission valve below: when the sim peer is full, somebody who would open a NEW area waits
 # in the queue, entries into areas already held and reconnects always get in. Measured so far
-# (docs/CAPACITY-2026-11-16.md): 100 players in shared towns ran at full speed on one peer; 256 is not measured yet.
-maxPlayers = 256
+# (docs/CAPACITY-2026-11-16.md): 100 players in shared towns ran at full speed on one peer; 128 is not measured yet (s128 and o128, 24 December).
+maxPlayers = 128
 # Finding 1038: newcomers wait in line, before they make a character, while the world runs under 95 % of real time for
 # 30 s; nobody inside is touched. The valve below never judges a new character. Off until the maintainer switches it on.
 # holdJoinsSimReal = 0.95

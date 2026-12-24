@@ -188,9 +188,10 @@ test('OT3-308: the admission valve off is a WARN; either knob on is OK (release 
   assert.deepEqual(sev(run({ simPeer: { admitHeldCellsPerPeer: '0' } }).findings, 'simpeer.admit'), ['OK']);
 });
 
-test('maxPlayers: 256 is the decided number; less is said, and so is 256 without the admission valve', () => {
+test('maxPlayers: 128 is the decided number; less is said, and so is a full world without the admission valve', () => {
   const cap = (t: Parameters<typeof run>[0], profile?: 'production') => sev(run(t, profile).findings, 'server.capacity');
-  assert.deepEqual(cap({ server: { maxPlayers: '256' } }), ['INFO']);
+  assert.deepEqual(cap({ server: { maxPlayers: '128' } }), ['INFO']);
+  assert.deepEqual(cap({ server: { maxPlayers: '127' } }), ['WARN']);
   assert.deepEqual(cap({ server: { maxPlayers: '30' } }), ['WARN']);
   assert.deepEqual(cap({ server: { maxPlayers: '30' } }, 'production'), ['WARN']);
   assert.deepEqual(cap({ simPeer: { admitHeldCellsPerPeer: '0', admitMinSimReal: '0' } }), ['WARN']);
