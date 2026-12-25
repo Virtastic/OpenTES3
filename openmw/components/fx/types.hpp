@@ -142,6 +142,11 @@ namespace Fx
 
                         if constexpr (std::is_same_v<T, U>)
                         {
+                            // The web page sets its brightness values again every frame, and every assignment below leaves
+                            // a YAML node behind that the shader settings keep until they go away: 6 MB a minute.
+                            if (arg.mValue == value)
+                                return;
+
                             arg.mValue = value;
 
                             Settings::ShaderManager::get().setValue(mTechniqueName, mName, value);
