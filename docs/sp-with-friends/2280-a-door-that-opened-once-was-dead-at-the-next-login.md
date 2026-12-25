@@ -22,9 +22,17 @@
   mark (285 instead of 262), no other row changes.
 - **What goes out:** a character with every such object in the three games used once gets 760 objects, 2,122 values, 40 KB (before the fix:
   724, 2,033 and 38 KB). The bound is 4,096 values.
-- **Not covered:** a page that is reloaded (not a new login) inside the very room of the door. The state of that room follows right
-  after the login's answer, and the scripts wait for the answer. In 245 of about 256 logins of our played runs the state was there
-  first; in the other order the old fault is possible until the next login. By reading and counting only.
+- **Not covered (OT3-3549, first update after Christmas):** a page that is reloaded inside the very room of the script.
+  - **Safe:** every new login, in any room. The memory goes out before the scripts are let go.
+  - **The race:** F5, a browser crash or a lost GPU. The session goes on, the server leaves the player's own room out of what goes with the login, and sends
+    the room's state while the page still waits in the boot room, where it drops it. The state comes again once the page is home. If the scripts there have run by
+    then, they started from nothing. A new login heals the dead click.
+  - **How often:** not known. `s2243` measures it.
+  - **What else it can do:** Taren Andoren (MS_Adulterer 20) and Ignatius Flaccus's two machines (MS_BattleBots1) hide while their scripts' memory says they were
+    shown. The next login brings them back, and a bet placed meanwhile still gets its result (real server, the game's own scripts, page and simulator
+    stand-ins; not played). That holds while the world has no stored "hidden" row of its own for them. For Taren this is older ([1457](1457-taren-andoren-gone-after-a-login.md)); for the machines
+    it is new with script classes on, by reading. A few gifts are handed out twice, as with script classes off.
+  - **Mend:** the resumed login brings the own room's memory too, as a new one does; written with its test (`ownroom2280.test.ts`), not in this release.
 - **Proof:** `deadclick2280.test.ts`. The rule; every script of the three games that calls `Activate`, played with the engine's rule for the
   click; and on the real server, for 21 scripts: the first evening, a friend beside them for the first time, a new login, a restart of the server,
   a second character of the same account, the two quest doors shut before their stage on every page, and somebody who went through
