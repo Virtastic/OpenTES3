@@ -42,8 +42,9 @@ for (const how of ['both stop for the evening', 'the friend leaves the party and
       const goes = how.startsWith('the friend') ? b : a;
       w.server.social.partyLeave(goes.me.accountKey);
       await w.walk(goes, FAR);
-      await settle(goes === b ? 11_000 : 500);
-      if (goes === b) await w.walk(b, CELL);
+      // Parted 8 s after they were first seen away, looked at every 2 s: about 9 s or about 11 s after they went. Back before that they are still in the walk (finding 1186), so wait for the parting, not the clock.
+      if (goes === b) { await until(() => w.server.playerStore.getCached(b.charId)?.facts?.[CELL]?.[X] === undefined, 'the walk is no longer theirs', 30_000); await w.walk(b, CELL); }
+      else await settle(500);
     }
     await until(() => live(w).some((v) => v.follow === b.id && v.phase === w.server.world.avatarPhaseKey(b.me, CELL)), 'he follows the friend', 60_000);
   });
