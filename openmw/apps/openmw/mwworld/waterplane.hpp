@@ -165,6 +165,17 @@ namespace MWWorld
         return out;
     }
 
+    // MP: A SHOT IS FIRED UNDER WATER WHERE THE SHOOTER STANDS (finding 2655, OT3-3602).
+    //
+    // World::launchProjectile throws a shot away that starts under water, and vanilla asks the player's cell. The sim
+    // peer's own player stands outdoors, where there is always water, at about 0. Many interiors lie lower: every
+    // arrow, bolt and thrown weapon fired in them was "under water" and hit nothing. On the peer it is the shooter's cell.
+    template <class CellT>
+    inline const CellT* shotWaterCell(bool simPeer, const CellT* shooterCell, const CellT* playerCell)
+    {
+        return simPeer && shooterCell != nullptr ? shooterCell : playerCell;
+    }
+
     // MP: A SCRIPTED WATER LEVEL IS THE CHARACTER'S (OT3-943; DECISIONS-V2 OT3-943).
     //
     // GetWaterLevel / SetWaterLevel / ModWaterLevel act on a cell. Vanilla takes the player's
