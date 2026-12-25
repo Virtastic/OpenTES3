@@ -7,11 +7,14 @@
 //   2. In the temple's Reception Area the chapel's door refuses A while TR_MazedBand is 0, and lets A in at 90.
 //   3. A relogs INSIDE the chapel (a room of the relog itself has its memory before its scripts run: it would prove nothing).
 //   4. The same door, then the same book, once more, from the same spots: the chapel, and the open book.
+//      The new page opens in no room of its own (startCell ''), as a returning player's does. With the manor as its start room the engine
+//      ran the book's script there before the login, a case no real page has: the book was dead on 98b03052f, 2026-12-25, for that reason
+//      by reading. A book that stays dead now is the game's fault.
 // Two verdict lines, "VERDICT 2280 ... the door ..." and "... the book ...". FAIL only for a click after the relog that reached the thing
 // and moved nothing. Whatever comes before the relog, and every fault of the scenario's own standing, is NOT JUDGED.
 // THE HOOKS: quest: (TR_MazedBand 90), jump (PositionCell to a clear spot of the room), activate: (the engine's own activation by the player).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: nobody stands on the two spots. RED without 700a4d661 in the checkout (the harness builds the
-// tables from it). RETAIL DATA (Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
+// tables from it). RETAIL DATA (Tribunal) + managed peer + TEST_HOOKS. Played on 98b03052f: the door green, the book red as said above; the mended relog unrun.
 import assert from 'node:assert/strict';
 import { BOOT, STEP, SCRIPT_CLASSES_RULES, realTables, relog } from './_phase.mjs';
 import { closeWindows, poseOf, uiModeOf } from './_dayone.mjs';
@@ -53,8 +56,9 @@ export async function journey(ctx) {
   };
   /** One click. True: the thing did what it does. Throws when the click never reached the thing, or the client is gone. */
   const click = async (o, done, ms = 20_000) => {
-    const got = await activateAnswer(ctx, a, o.rec);
+    const got = await activateAnswer(ctx, a, o.rec), p = await poseOf(a);
     assert.ok(!got.missed, `no ${o.rec} near A`);
+    ctx.log(`the click on ${o.rec}: A at ${p ? `${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}, ${Math.round(Math.hypot(p.x - o.at.x, p.y - o.at.y, p.z - o.at.z))} units from it` : 'no pose'}; the hook: ${String(got.ran).trim()}`);
     const did = await a.waitFor(done, ms, `${o.rec} answered`).then(() => true, () => false);
     if (!did) assert.equal(await a.eval('"here"'), 'here', 'the client is gone');
     return did;
@@ -93,7 +97,7 @@ export async function journey(ctx) {
     got = await enters();
     assert.ok(got.ok, `the door does not open the FIRST time (${got.saw})`);
 
-    a = await relog(ctx, a, 'cd-a', opts, { puppets: false });
+    a = await relog(ctx, a, 'cd-a', { ...opts, startCell: '' }, { puppets: false });
     await a.waitFor(cellIs(DOOR.to), 180_000, 'A wakes in the High Chapel');
     await a.waitFor(stageExpr('tr_mazedband', 90), STEP, 'A\'s journal is back');
     await a.waitFor('String(window.omw.state.restoreHold||"") !== "1"', 20_000, 'the hold on the logged-out spot is over'); // a jump inside it is undone

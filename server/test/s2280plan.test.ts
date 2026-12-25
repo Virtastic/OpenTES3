@@ -24,7 +24,7 @@ test('s2280: the chapel\'s door and the yearbook, as the masters place them', { 
 
 /** A client that is only what the scenario asks of one: moves, clicks and the book's window. `dead`: a click after the relog does nothing. */
 function game(o: { dead: boolean; early?: boolean; lost?: boolean }) {
-  const said: string[] = [], lines: string[] = [];
+  const said: string[] = [], lines: string[] = [], boots: string[] = [];
   let cell = '', stage = 0, logins = 0;
   const client = () => {
     const state: Record<string, string> = { journalSynced: 'true', restored: '1', cell, uiMode: 'none', journalEngine: JSON.stringify({ tr_mazedband: stage }), pose: '{}' };
@@ -45,8 +45,8 @@ function game(o: { dead: boolean; early?: boolean; lost?: boolean }) {
       },
     };
   };
-  const ctx = { runId: 'x', log: (l: string) => said.push(l), sleep: async () => {}, launchClient: async (_l: string, _q: string, boot: { startCell: string }) => { cell ||= boot.startCell; return client(); } };
-  return { ctx, verdict: () => said.filter((l) => l.startsWith('VERDICT 2280')) };
+  const ctx = { runId: 'x', log: (l: string) => said.push(l), sleep: async () => {}, launchClient: async (_l: string, _q: string, boot: { startCell: string }) => { boots.push(boot.startCell); cell ||= boot.startCell; return client(); } };
+  return { ctx, boots, said, verdict: () => said.filter((l) => l.startsWith('VERDICT 2280')) };
 }
 
 test('s2280: a dead click after the relog is a FAIL of its own thing, everything else is NOT JUDGED', { skip: retailSkip(file) }, async () => {
@@ -56,4 +56,13 @@ test('s2280: a dead click after the relog is a FAIL of its own thing, everything
   srcMatch(await play({ dead: true }), /^threw\nVERDICT 2280 FAIL: the door does not answer.*\nVERDICT 2280 FAIL: the book does not answer/);
   srcMatch(await play({ dead: true, early: true }), /^threw\nVERDICT 2280 NOT JUDGED:.*the door: before the relog.*\nVERDICT 2280 NOT JUDGED:.*the book: before the relog/);
   srcMatch(await play({ dead: true, lost: true }), /^threw\nVERDICT 2280 NOT JUDGED: the door: no ex_mh.*\nVERDICT 2280 NOT JUDGED: the book: no bk_/);
+});
+
+test('s2280: the page after the relog has no start room of its own, and every click says where A stood and what the hook answered', { skip: retailSkip(file) }, async () => {
+  const { BOOK, journey } = (await import(file!)) as { BOOK: Thing; journey: (ctx: unknown) => Promise<void> }, g = game({ dead: false });
+  await journey(g.ctx);
+  assert.deepEqual(g.boots, [BOOK.cell, '']);
+  const clicks = g.said.filter((l) => l.startsWith(`the click on ${BOOK.rec}: `));
+  assert.equal(clicks.length, 2);
+  for (const l of clicks) srcMatch(l, /A at 240,-240,527, 138 units from it; the hook: .*mpTestActivate: bk_yellowbook426 id=1$/);
 });
