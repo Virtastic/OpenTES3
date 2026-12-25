@@ -13415,6 +13415,90 @@ do
   check('a sign that the game itself does not save says nothing', sent('timer') == 0, tostring(sent('timer')) .. ' sent')
 end
 
+print("finding 2650 quests.lua -- outdoors, what a script does while its player stands in the next cell is filed too")
+do
+  local e, q = questEnv()
+  local cells, version, walks, looks = {}, {}, {}, 0
+  local function cellAt(x, y)
+    local key = x .. ',' .. y
+    if not cells[key] then
+      local c = { isExterior = true, gridX = x, gridY = y, objs = {} }
+      c.getAll = function() walks[key] = (walks[key] or 0) + 1; return c.objs end
+      cells[key], version[c] = c, 1
+    end
+    return cells[key]
+  end
+  e.world.getExteriorCell = cellAt
+  local town, tower = cellAt(-2, -9), cellAt(-2, -10)
+  local player = { id = 'player', cell = town }
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return '-2,-9' end })
+  e.mp.cellWatch = function(c, own)
+    if c ~= player.cell then looks = looks + 1 end
+    return own and version[c] or nil
+  end
+  local scripts = {}
+  local function add(cell, id, script, vars)
+    cell.objs[#cell.objs + 1] = { id = id, recordId = id, contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+    scripts[id] = { recordId = script, variables = vars }
+  end
+  for i = 1, 20 do add(tower, 'tree' .. i, 'treeScript', { doonce = 0 }) end
+  add(tower, 'marker', 'lookoutScript', { walkstate = 0, timer = 0 })
+  add(tower, 'thing', 'worldScript', { state = 0 })
+  local far = cellAt(-3, -8)
+  add(far, 'unloaded', 'lookoutScript', { walkstate = 5 })
+  version[far] = nil -- the engine does not hold it
+  e.world.mwscript.getLocalScript = function(o) return scripts[o.id] end
+  q.handlers.MP_ScriptClasses({ world = { 'worldscript' }, client = { 'treescript', 'lookoutscript' }, both = {} })
+  local function sent(name, value)
+    local n, body = 0, nil
+    for _, c in ipairs(e.calls.events) do
+      if c.name == 'MemberVarUpdate' and c.body.name == name and (value == nil or c.body.value == value) then n, body = n + 1, c.body end
+    end
+    return n, body
+  end
+  local function pass(seconds) for _ = 1, seconds * 4 do e.advance(0.25); q.tick(e.now()) end end
+  q.cellStateHere('-2,-9')
+  scripts.marker.variables.walkstate = 7
+  pass(12)
+  check('not before the state of that cell is here: ours could go out over what it brings', sent('walkstate') == 0, tostring(sent('walkstate')))
+  q.cellStateHere('-2,-10')
+  pass(12)
+  local n, body = sent('walkstate', 7)
+  check('the marker one cell away: its step is filed, once, under its own cell', n == 1 and body.cellKey == '-2,-10', n .. ' ' .. tostring(body and body.cellKey))
+  scripts.marker.variables.walkstate = -1
+  pass(3)
+  check('...and the end of the walk within three seconds', sent('walkstate', -1) == 1, tostring(sent('walkstate', -1)))
+  for i = 1, 20 do scripts['tree' .. i].variables.doonce = 1 end
+  scripts.thing.variables.state = 3
+  pass(12)
+  check('of twenty trees no more than the seven places the marker leaves', sent('doonce') == 7, tostring(sent('doonce')))
+  check('a script of the simulator is not ours to file', sent('state') == 0)
+  check('a cell the engine does not hold is not walked through: that would load it', walks['-3,-8'] == nil and sent('walkstate', 5) == 0)
+  -- What it costs: a quiet minute asks nobody for a script; with somebody coming and going all the time, a cell is walked through twice.
+  local had = walks['-2,-10']
+  q.cellStateHere('-2,-9')
+  pass(60)
+  check('a quiet minute walks through no cell again', walks['-2,-10'] == had, had .. ' -> ' .. walks['-2,-10'])
+  for _ = 1, 60 do version[tower] = version[tower] + 1; pass(1) end
+  check('a restless one at most every half minute', walks['-2,-10'] - had <= 2 and walks['-2,-10'] > had, tostring(walks['-2,-10'] - had))
+  -- Into the marker's cell: asked every second from then on, and nothing is said twice.
+  local all = sent('walkstate')
+  player.cell = tower
+  pass(12)
+  check('stepping into that cell says nothing again', sent('walkstate') == all, all .. ' -> ' .. sent('walkstate'))
+  player.cell = { isExterior = false, name = 'Seyda Neen, Arrille\'s Tradehouse', getAll = function() return {} end }
+  pass(25)
+  scripts.marker.variables.walkstate = 9
+  pass(12)
+  check('indoors nothing out there is watched', sent('walkstate', 9) == 0)
+  -- Out again: the server may still have us indoors, and what it refuses would never be said again.
+  player.cell, looks = town, 0
+  pass(1.75)
+  check('just outside, the cells around are left alone for two seconds', looks == 0 and sent('walkstate', 9) == 0, looks .. ' looks')
+  pass(12)
+  check('...and then what happened there is filed', sent('walkstate', 9) == 1, tostring(sent('walkstate', 9)))
+end
+
 print("OT3-2781 quests.lua -- the objects of a cell are asked for their scripts when the cell changes, not every five seconds")
 do
   -- One minute in a town of 650 objects, 20 of them with a script of ours. stamps: the engine has mp.cellWatch

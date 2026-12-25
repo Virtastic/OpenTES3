@@ -51,7 +51,7 @@ local function isOwnScript(rid)
 end
 local function applyScriptClasses(classes)
     worldScripts = {}
-    clientScripts, ownWalk = {}, {}
+    clientScripts, ownWalk, quests.near = {}, {}, nil
     for _, id in ipairs(type(classes.world) == 'table' and classes.world or {}) do
         if type(id) == 'string' then worldScripts[string.lower(id)] = true end
     end
@@ -1124,6 +1124,12 @@ local function ownScripted(cell, cellKey)
     local okw, stamp = pcall(function() return mp.cellWatch and mp.cellWatch(cell, true) end)
     if not okw or type(stamp) ~= 'number' then stamp = nil end
     if stamp and ownWalk.stamp == stamp and ownWalk.cellKey == cellKey then return ownWalk.mine end
+    local mine, keep = quests.walkOwnScripted(cell, OWN_WATCH_MAX)
+    ownWalk = keep and stamp and { stamp = stamp, cellKey = cellKey, mine = mine } or {}
+    return mine
+end
+-- The walk itself: the list, the rarest scripts first where there are more than `most`; and whether it may be kept.
+function quests.walkOwnScripted(cell, most)
     local okc, list = pcall(function() return cell:getAll() end)
     local mine, carried, keep = {}, {}, okc
     for _, obj in ipairs(okc and list or {}) do
@@ -1146,24 +1152,17 @@ local function ownScripted(cell, cellKey)
     end
     -- Finding 1455: a cell with more of them than there are watches (94 live and 94 dead trees before the Temple in
     -- Mournhold) watches the rarest scripts first: people and quest things stand there once, scenery by the dozen.
-    if #mine > OWN_WATCH_MAX then
+    if #mine > most then
         table.sort(mine, function(a, b)
             if carried[a.rid] ~= carried[b.rid] then return carried[a.rid] < carried[b.rid] end
             return a.at < b.at
         end)
     end
-    ownWalk = keep and stamp and { stamp = stamp, cellKey = cellKey, mine = mine } or {}
-    return mine
+    return mine, keep
 end
-local function armOwnCellWatches(now)
-    if now < ownScanAt or mp.isSystem() or not (next(clientScripts) or next(namedOwnScripts)) then return end
-    ownScanAt = now + SCRIPTED_SCAN_INTERVAL
-    local player = playerObj()
-    local okp, cell = pcall(function() return player and player.cell end)
-    if not (okp and cell) then return end
-    local cellKey = cellKeyOf(cell)
-    local mine = ownScripted(cell, cellKey)
-    for i = 1, math.min(#mine, OWN_WATCH_MAX) do
+-- Watch the first `most` of `mine`, all of one cell, for `last` seconds from now on.
+local function watchOwnScripted(mine, cellKey, now, most, poll, last)
+    for i = 1, math.min(#mine, most) do
         local obj, script = mine[i].obj, mine[i].script
         -- Finding 1280: an object the server's cell state named no locals for holds none there: every local
         -- a script has starts at 0, so what its first frames set (the ring that counts the days of an
@@ -1180,20 +1179,77 @@ local function armOwnCellWatches(now)
                 ownKnown[obj.id] = own
             end
             if not watch then
-                local last = {}
-                for k, v in pairs(own) do last[k] = v end
+                local seen = {}
+                for k, v in pairs(own) do seen[k] = v end
                 memberWatch[obj.id] = {
-                    obj = obj, script = script, last = last, cellKey = cellKey, own = own,
-                    nextPoll = now, poll = HELD_WATCH_POLL, until_ = now + 2 * SCRIPTED_SCAN_INTERVAL,
+                    obj = obj, script = script, last = seen, cellKey = cellKey, own = own,
+                    nextPoll = now, poll = poll, until_ = now + last,
                 }
             else
                 watch.own = own
+                if watch.poll and watch.poll > poll then watch.poll = poll end -- finding 2650: seen from the next cell before
                 if watch.until_ ~= math.huge then
-                    watch.until_ = math.max(watch.until_, now + 2 * SCRIPTED_SCAN_INTERVAL)
+                    watch.until_ = math.max(watch.until_, now + last)
                 end
             end
         end
     end
+end
+local function armOwnCellWatches(now)
+    if now < ownScanAt or mp.isSystem() or not (next(clientScripts) or next(namedOwnScripts)) then return end
+    ownScanAt = now + SCRIPTED_SCAN_INTERVAL
+    local player = playerObj()
+    local okp, cell = pcall(function() return player and player.cell end)
+    if not (okp and cell) then return end
+    local cellKey = cellKeyOf(cell)
+    watchOwnScripted(ownScripted(cell, cellKey), cellKey, now, OWN_WATCH_MAX, HELD_WATCH_POLL, 2 * SCRIPTED_SCAN_INTERVAL)
+end
+
+-- Finding 2650: OUTDOORS A SCRIPT GOES ON WHILE ITS PLAYER STANDS IN THE NEXT CELL, and nothing it did there was filed: the engine
+-- runs the scripts of all nine cells around us. Fargoth's night walk is led by a marker at the lighthouse, one cell from the stump
+-- it ends at: whoever followed him and signed in again had the walk begin anew. So the eight cells around ours are looked at too, one
+-- a second, and what stands there is asked every other second (not seldomer: quests.ts MOVING_MS knows a timer by that). Only a cell the engine holds (mp.cellWatch): asking one that it
+-- does not would load it. A cell whose objects changed is walked through again at most every NEAR_WALK_KEEP seconds.
+local NEAR_WATCH_MAX = 8 -- for each cell, the rarest scripts first; in all eight no place of the three games has more than 18 that are not scenery
+local NEAR_WALK_KEEP = 30
+local function armNearCellWatches(now)
+    if mp.isSystem() or not mp.cellWatch or not (next(clientScripts) or next(namedOwnScripts)) then return end
+    local near = quests.near
+    if not near then
+        near = { at = 0, turn = 0, walks = {} }
+        quests.near = near
+    end
+    if now < near.at then return end
+    near.at = now + 1
+    local player = playerObj()
+    local okp, cell = pcall(function() return player and player.cell end)
+    if not (okp and cell) then return end
+    -- Just come here: the server may not know it yet, and what it refuses from too far away counts as filed with us (flushMemberVars).
+    local here = cellKeyOf(cell)
+    if near.cell ~= here then
+        near.cell, near.at = here, now + 2
+        return
+    end
+    if not (cell.isExterior and cell.gridX and cell.gridY) then return end
+    near.turn = near.turn % 8 + 1
+    local i = near.turn < 5 and near.turn - 1 or near.turn -- 0..8 without the middle one
+    local okc, beside = pcall(world.getExteriorCell, cell.gridX + i % 3 - 1, cell.gridY + math.floor(i / 3) - 1)
+    if not (okc and beside) then return end
+    local stamp = mp.cellWatch(beside, true)
+    if type(stamp) ~= 'number' then return end
+    local cellKey = cellKeyOf(beside)
+    local walk = near.walks[cellKey]
+    if not walk or (walk.stamp ~= stamp and now >= walk.at + NEAR_WALK_KEEP) then
+        local mine, keep = quests.walkOwnScripted(beside, NEAR_WATCH_MAX)
+        walk = { stamp = keep and stamp or nil, at = now, mine = mine }
+        if not near.walks[cellKey] then
+            near.kept = (near.kept or 0) + 1
+            if near.kept > 40 then near.walks, near.kept = {}, 1 end -- a long way behind us
+        end
+        near.walks[cellKey] = walk
+    end
+    -- Two rounds and a bit: a watch must not run out between two looks at its cell.
+    watchOwnScripted(walk.mine, cellKey, now, NEAR_WATCH_MAX, 2 * HELD_WATCH_POLL, 20)
 end
 
 -- Finding 1280: objects.lua, once a WorldCellState (its locals included) is applied.
@@ -1257,6 +1313,7 @@ end
 local function tickMemberVars(now)
     guard.step('quests.armHeldWatches', armHeldWatches, now)
     guard.step('quests.armOwnCellWatches', armOwnCellWatches, now)
+    guard.step('quests.armNearCellWatches', armNearCellWatches, now) -- finding 2650
     guard.step('quests.armCrossWatches', armCrossWatches, now) -- finding 130 (OT3-1594)
     -- Finding 172: NO LOCAL IS FILED WHILE A SCRIPT'S MESSAGE BOX WAITS FOR ITS ANSWER. An activator
     -- that asks (WolfDoorScript's riddle at Hrothmund's Barrow, cavein_script's satchel, a crawl
@@ -2166,7 +2223,7 @@ end
 -- OT3-153: the class table is off, so the engine runs everything; these client-class ids (the inn
 -- publicans' rent scripts, [sharing] ownLocalScripts) are still filed outside a conversation.
 handlers.MP_OwnScripts = function(data)
-    namedOwnScripts, ownWalk = {}, {}
+    namedOwnScripts, ownWalk, quests.near = {}, {}, nil
     local n = 0
     for _, id in ipairs(type(data.ids) == 'table' and data.ids or {}) do
         if type(id) == 'string' and id ~= '' then
@@ -3030,7 +3087,7 @@ function quests.reset()
     cellStateAt = {}
     ownStage = {}
     ownReplayed = {}
-    namedOwnScripts, ownWalk = {}, {}
+    namedOwnScripts, ownWalk, quests.near = {}, {}, nil
     ownScanAt = 0
     lockPending = nil
     lockHeld = nil
