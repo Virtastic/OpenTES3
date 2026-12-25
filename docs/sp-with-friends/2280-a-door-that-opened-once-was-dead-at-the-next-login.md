@@ -32,7 +32,7 @@
   - **What else it can do:** Taren Andoren (MS_Adulterer 20) and Ignatius Flaccus's two machines (MS_BattleBots1) hide while their scripts' memory says they were
     shown. The next login brings them back, and a bet placed meanwhile still gets its result (real server, the game's own scripts, page and simulator
     stand-ins; not played). That holds while the world has no stored "hidden" row of its own for them. For Taren this is older ([1457](1457-taren-andoren-gone-after-a-login.md)); for the machines
-    it is new with script classes on, by reading. A few gifts are handed out twice, as with script classes off.
+    it is new with script classes on, by reading.
   - **Mend:** the resumed login brings the own room's memory too, as a new one does; written with its test (`ownroom2280.test.ts`), not in this release.
 - **Proof:** `deadclick2280.test.ts`. The rule; every script of the three games that calls `Activate`, played with the engine's rule for the
   click; and on the real server, for 21 scripts: the first evening, a friend beside them for the first time, a new login, a restart of the server,
