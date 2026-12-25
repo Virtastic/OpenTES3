@@ -1,14 +1,17 @@
 # OpenTES3
 
-**One seamless public Morrowind world, in your browser.** The OpenMW engine, compiled to
-WebAssembly, with a server that owns the world. By [Virtastic](https://virtastic.app).
+**Morrowind in your browser: alone, or together in one shared world.** The OpenMW engine compiled to
+WebAssembly, drawn with WebGPU, with a server that runs the world for everybody in it. By
+[Virtastic](https://virtastic.app).
 
 <p align="center">
-  <a href="https://play.opentes3.com"><img src="docs/hero-seyda-neen.jpg" alt="Morrowind running in a desktop Chrome tab: the opening town of Seyda Neen, with the Census office, a silt strider, and the player on the dock" width="850"></a>
+  <a href="https://play.opentes3.com"><img src="docs/img/readme/hero-seyda-neen.jpg" alt="A swampy coast at noon under a cloudy sky: tall trees hung with moss, a river, thatched stone and timber houses on the far bank, and a mudcrab on the near shore" width="900"></a>
+  <br><sub>Seyda Neen, the village where the game begins. OpenTES3 on WebGPU, low settings, December 2026.</sub>
 </p>
 
 <p>
-  <a href="https://play.opentes3.com"><b>▶ Play at play.opentes3.com</b></a> ·
+  <a href="https://play.opentes3.com"><b>Play at play.opentes3.com</b></a> ·
+  <a href="docs/RELEASE-NOTES-2026-12-25.md"><b>What is new (25 December 2026)</b></a> ·
   <a href="https://discord.gg/PzFfDkbSue">Discord</a> ·
   <a href="https://www.youtube.com/@Virtastic-Apps">YouTube</a> ·
   <a href="https://github.com/Virtastic/OpenTES3/issues">Issues</a> ·
@@ -23,99 +26,59 @@ WebAssembly, with a server that owns the world. By [Virtastic](https://virtastic
 ![License: GPL-3.0-or-later, server AGPL-3.0-or-later](https://img.shields.io/badge/license-GPLv3%20%2B%20AGPLv3-blue)
 ![Platform: Chrome, Edge, or Firefox desktop](https://img.shields.io/badge/browser-Chrome%20%2F%20Edge%20%2F%20Firefox-brightgreen)
 
-> **openmw-web is now OpenTES3.** This repository was renamed from `openmw-web` on 2026-12-01
-> for the 2.0 release: a massive overhaul from a browser port into one shared Morrowind world.
-> Old links, clones and forks of `Virtastic/openmw-web` redirect here. `main` is OpenTES3 (v2);
-> the original openmw-web (v1) is kept on the `v1` branch and the `v1-final` tag.
+**Contents:** [At a glance](#at-a-glance) · [Playing](#playing) · [The shared world](#the-shared-world) ·
+[WebGPU](#webgpu) · [Graphics](#graphics) · [Compared with OpenMW and TES3MP](#how-it-differs-from-openmw-and-tes3mp) ·
+[Known problems](#known-problems) · [How it is tested](#how-it-is-tested) · [For developers](#for-developers) ·
+[License](#license-and-use) · [Credits](#credits)
 
-OpenTES3 (formerly openmw-web) is a WebAssembly build of
-[OpenMW](https://openmw.org/), the open-source reimplementation of *The Elder Scrolls III:
-Morrowind*, joined to one shared world that everyone plays in. The engine runs client-side in a
-desktop browser - no plugins, no streaming service, and no game data included: you prove you
-own Morrowind once and the server does the rest.
+## At a glance
 
-v1 (the single-player and self-hosted openmw-web that ran at morrowind.virtastic.app, which now
-redirects to play.opentes3.com) is frozen on the `v1` branch and the `v1-final` tag.
+| | |
+|---|---|
+| **Runs in the browser** | 64-bit WebAssembly with real threads. No plugin and no video stream: the game runs on your own computer. The engine is a 15 MB download. |
+| **Two games** | Single player, entirely in your browser, and one shared online world. |
+| **Your own story, in company** | Every character has their own journal and their own state of the quests. Friends in a party share quest steps. |
+| **A server that runs the world** | A full copy of the engine on the server moves the townspeople and creatures, fights their battles and decides the loot. |
+| **WebGPU** | The default renderer, with WebGL2 as the fallback. |
+| **Up to 128 players** | Measured with bots on the server we ship, at full simulation speed. |
 
-## Running the world (v2)
+<table>
+<tr>
+<td width="50%"><img src="docs/img/readme/ship-at-the-dock.jpg" alt="A wooden pier with rope railings leads to a sailing ship with one mast, a figure standing on deck, calm blue sea and a clear sky"><br><sub>The ship that brings you to Morrowind</sub></td>
+<td width="50%"><img src="docs/img/readme/seyda-neen-street.jpg" alt="A dirt street between stone and plaster houses with thatched roofs, two villagers and two guards in armour on it, blue sky above"><br><sub>Morning in Seyda Neen</sub></td>
+</tr>
+</table>
 
-v2 is one hosted public world, play.opentes3.com, deployed by us; there is no self-host
-installer, setup wizard or published server image (CL12). Production is two containers on one
-host, each its own compose project in its own directory: `opentes3` (the engine image: the front
-page, the game and its Caddy, [`deploy/Caddyfile`](deploy/Caddyfile)) and `opentes3-mp` (the
-gateway, the one world and the sim peer, from `server/Dockerfile.simpeer`), behind an edge Caddy
-and a CDN.
-
-1. **Build** both images locally: `MWDATA_DIR=<Data Files> deploy/build-prod.sh` (`--dry-run`
-   first). It builds the engine without test hooks and the peer with the phase tables, and
-   refuses images that fail `deploy/lib/verify-images.sh`.
-2. **Ship** with [`deploy/deploy-compose.sh`](deploy/deploy-compose.sh) (`--dry-run` first): it
-   tags the running images `:prev`, backs up the data directory, loads the new images over ssh,
-   starts both projects and runs the gates, rolling the images back on a failure. Rollback is
-   images only; restoring data is manual ([`docs/OPS-RECOVERY.md`](docs/OPS-RECOVERY.md)).
-3. **Edge**: CDN, origin certificate, trusted proxies and OAuth redirect URIs are in
-   [`deploy/edge/README.md`](deploy/edge/README.md); the config template is
-   [`deploy/config.playtest.example.toml`](deploy/config.playtest.example.toml).
-
-The full procedure, and the rule that every deploy needs the maintainer's go-ahead, is in
-[`AGENTS.md`](AGENTS.md) ("Where things run"). The root
-[`docker-compose.yml`](docker-compose.yml) is only a local example of the same two-container
-layout, for running locally built images on `localhost`. Stuck? Ask in
-[Discord](https://discord.gg/PzFfDkbSue).
-
-### One deployment, both games (OT3-293)
-
-Every deployment serves single player as well as the online world. The front page `/` is a
-chooser: **Morrowind** (single player, runs entirely in the browser) and **Morrowind Online**
-(the sign-in page at `/play`, then `/join`). The engine container serves `/`, the game page
-and the engine files itself and proxies only the gateway's paths, so **single player keeps
-working while the gateway restarts or is in a maintenance window**; only the Online card says
-the world is unavailable. `[setup] singlePlayer = false` offers Online only.
-
-Single player has three data routes, picked on the chooser's Morrowind step:
-
-1. **the free demo** (`index.html?nomw`): the OpenMW example content baked into the engine
-   data, no account, no retail files;
-2. **your own `Data Files` folder** (`?src=local`): read by the browser from your disk, never
-   uploaded;
-3. **the hosted copy**: the server's `/mwdata`, only for a signed-in account whose `.esm`
-   files passed the ownership check (during the invite-only closed test, also for invited
-   testers: `[content] serveToInvited`). Retail data is never served to an anonymous or
-   uninvited, unverified visitor (see [`docs/LEGAL.md`](docs/LEGAL.md); `server/test/singleplayer.test.ts`
-   pins it, and the deploy gate `ci/jenkins/sp-gate.sh` checks it on every deploy).
-
-Without the engine container in front (the gateway or world server publishing its own port
-with the player app mounted at `/client`), the Node server serves the same front page; a
-gateway with no player app keeps the sign-in page at `/`.
+> **openmw-web is now OpenTES3.** This repository was renamed on 2026-12-01 for the 2.0 release. Old links,
+> clones and forks of `Virtastic/openmw-web` lead here. `main` is OpenTES3 (v2). The original openmw-web (v1) is
+> frozen on the `v1` branch and the `v1-final` tag, and morrowind.virtastic.app now sends you to play.opentes3.com.
 
 ## Playing
 
-Open [play.opentes3.com](https://play.opentes3.com) in desktop Chrome, Edge or Firefox, pick **Morrowind Online**
-and sign in with Google or Discord - those are the only sign-ins, and accounts are keyed on the provider's stable ID,
-never your email. The first time, upload `Morrowind.esm`, `Tribunal.esm` and `Bloodmoon.esm` as proof
-that you own the game (Game of the Year edition); after that the server streams the game data to your browser, on any machine. Create a
-character and you are in the world with everyone else.
+You need a desktop or laptop computer with **Chrome or Edge 133 or newer, or Firefox 134 or newer**. Safari, phones
+and tablets are not supported.
 
-Settings and keybindings persist in the browser; your character and progress live on the
-server. In-game, **Options → Video** has a resolution-scale setting - drop it a notch on
-lighter hardware.
+### Single player
 
-### Troubleshooting
+Open [play.opentes3.com](https://play.opentes3.com) and pick **Morrowind**. It runs entirely in your browser and
+keeps working when the online world is down.
 
-- **The ownership check refuses my file.** Upload the three `.esm` files from your own
-  install's `Data Files` folder (Steam, GOG or disc); mods and edited masters are refused.
-- **Stuck on loading.** Check the browser requirement below; Safari and mobile do
-  not work.
+- **The free demo world:** no account and no game files needed.
+- **Your own `Data Files` folder:** read on your computer, never uploaded, no account needed. In Firefox the folder
+  goes through a file selection ([playing in Firefox](docs/FIREFOX.md)).
+- **The server's copy:** only for signed-in accounts that were invited or have proven that they own the game.
 
-More help: [Discord](https://discord.gg/PzFfDkbSue).
+Saves and mods stay in your browser. You can download your saves and import them on another computer. A single-player
+character never appears online.
 
-## Two games, one deployment
+### Online
 
-The front page offers **Morrowind** (single player: it runs entirely in your browser, with its
-own saves and mods, and keeps working when the server is down) and **Morrowind Online** (the
-shared world). Single player can use the free demo world with no account, your own Data Files
-folder (read in the browser, nothing uploaded), or, once you have passed the ownership check, the
-server's copy.
+Pick **Morrowind Online** and sign in with Google or Discord. **The online world is in a closed test: a new account
+needs an invitation.** With an invitation you play from the server's copy of the game, with nothing to install or
+upload. You must be 13 or older and own Morrowind.
+
+Your character and progress are kept on the server, your settings and key bindings in the browser. The game picks low,
+medium or high quality by itself. On weaker machines, lower **Resolution** in Options, Video.
 
 ### Mods in single player
 
@@ -133,53 +96,171 @@ If a mod stops the game from starting, the next visit offers **safe mode** (or o
 `/?play=sp&safe=1`): it starts without your mods, so you can switch the bad one off. Removing
 a mod or deleting a save is refused while that game is open in another tab; close it first.
 
-## The world
+## The shared world
 
-There is one online world and everyone is in it: no instances, no private servers, no world to
-create. You can group up with friends, whisper, mute, block and report in-game. What your
-character has done (a quest NPC you killed, a door your quest locked) is yours. Other players
-see their own version of those things ([`server/docs/WORLD-MODEL.md`](server/docs/WORLD-MODEL.md)).
+There is one online world and everybody is in it.
 
-The server owns the world: NPCs, combat resolution and loot are simulated server-side by a
-headless copy of the engine, so a modified client cannot author what an NPC did.
+- **The server runs the world.** A full copy of the engine, without a picture, runs on the server. It moves the
+  townspeople and creatures, fights their side of a battle, and decides loot, containers and locks. Your browser draws
+  what it says and sends what you do; the server checks what it receives.
+- **Your story is your own.** What your quests change belongs to your character: your journal, your reputation, your
+  bounty, who is dead, where people have gone, which doors are open. Somebody else in the same room sees the state
+  their own story has reached.
+- **Play the quests with friends.** Up to six people form a party and play in the leader's story. When a friend beside
+  you finishes a step, your quest moves too, if you are on the same quest and at the same point. If you are further
+  behind, you catch up first: let whoever is less far along lead.
+- **You are not alone.** You see everybody else in the world, and you can talk, whisper, trade, send letters and become
+  friends. The world is built so that a stranger cannot finish, spoil or take your quest. What you lay on the ground,
+  others can pick up.
 
-## What's in this repo
+A few things differ from the original on purpose, because it was made for one player:
+[`docs/KNOWN-LIMITS-V2.md`](docs/KNOWN-LIMITS-V2.md).
 
-A code-only repo - game assets, dependency caches and build outputs are gitignored.
+## WebGPU
+
+WebGPU is the default in every supported browser that offers it. If the browser or the graphics card cannot do it, or
+it fails while you play, the page reloads on WebGL2 and you go on in the same game.
+
+- **OpenMW's shaders stay the source.** When we build the engine, every variant the game uses is translated from GLSL
+  to WGSL and validated: **1,428 shader modules**. Nothing is translated on your computer.
+- **756 recorded pipelines** ship with the engine, so a first visit can prepare them instead of meeting them one by one.
+- **OpenSceneGraph still organises the scene.** Our bridge, about 27,700 lines of C++, turns its draws into WebGPU
+  draws. An object that did not change is drawn again from its record.
+- **One engine file carries both renderers.** Which one runs is decided when the page starts.
+
+**Is it faster than WebGL2? Not yet.** In our December tests on one Intel Arc A750, a WebGPU frame took about 6 to 16
+percent longer than a WebGL2 frame, down from about 50 percent at the end of November. The time goes into the
+processor's work for each draw, not into the graphics card. We have not measured other cards.
+
+| Browser | The game | WebGPU |
+|---|---|---|
+| Chrome, Edge | 133 or newer | Windows and macOS; on Linux it depends on the card and driver |
+| Firefox | 134 or newer | Windows from 141, Apple chips from 145 or 147 depending on macOS; WebGL2 elsewhere |
+| Safari, phones, tablets | not supported | - |
+
+Firefox works; expect a few more short hitches than in Chrome.
+
+## Graphics
+
+<table>
+<tr>
+<td width="50%"><img src="docs/img/readme/ascadian-isles-clear.jpg" alt="Green hills with giant mushrooms and leafy trees under a blue sky, a small fenced field, a two-legged guar on the path, red berry bushes in front"><br><sub>The Ascadian Isles on a clear day</sub></td>
+<td width="50%"><img src="docs/img/readme/ascadian-isles-thunderstorm.jpg" alt="The same field, mushrooms and guar under a dark grey sky in heavy rain"><br><sub>The same place in a thunderstorm</sub></td>
+</tr>
+</table>
+
+The look is built on **Morrowind's own textures**: nothing upscaled, nothing redrawn. The work goes into light, water,
+air and distance. On medium and high the game adds:
+
+- shadows by day, and by night shadows that fall away from the moon;
+- haze over distant land, instead of a wall of fog;
+- water that takes its colour from the place and its depth, and a rough sea in ash storms;
+- on separate graphics cards, metal that catches the lamplight and ground that gets wet in the rain.
+
+On low settings leaves and reeds move in the wind, and the view stays shorter to keep the frame rate up. OpenMW has
+shadows, distant land and shader water too; here they are on by default and tuned for the browser.
+
+Two community packs, Morrowind Optimization Patch and Project Atlas, make many models cheaper to draw.
+
+<table>
+<tr>
+<td width="33%"><img src="docs/img/readme/shop-by-candlelight.jpg" alt="A dim wooden shop lit by candles: a high elf trader behind a counter, shelves of pots on the left, a tapestry behind him"><br><sub>A shop by candlelight</sub></td>
+<td width="33%"><img src="docs/img/readme/character-with-torch.jpg" alt="Seen from behind, a character in a horned helmet and a black and gold tunic holds a burning torch at a riverbank; a stone house and hazy trees beyond"><br><sub>A character with a torch by the river</sub></td>
+<td width="33%"><img src="docs/img/readme/skaal-village-snow.jpg" alt="A large dark timber hall with a steep roof and carved posts in the snow, snowy firs behind it, a blue painted house on the right"><br><sub>The Skaal village on Solstheim</sub></td>
+</tr>
+</table>
+
+<sub>All pictures are uncorrected captures from our own test runs in December 2026, on WebGPU, most of them on low
+settings. They were taken shortly before the release of 25 December; its daylight colours are a little stronger.</sub>
+
+## How it differs from OpenMW and TES3MP
+
+OpenTES3 stands on [OpenMW](https://openmw.org/). The engine, years of work by the OpenMW team, is what makes Morrowind
+run at all. We carried it into the browser, wrote a WebGPU renderer for it and built one shared world on top.
+[TES3MP](https://github.com/TES3MP/TES3MP) brought multiplayer to OpenMW years before us.
+
+| | OpenMW | TES3MP | OpenTES3 |
+|---|---|---|---|
+| **What it is** | open-source engine for Morrowind, with its own editor | multiplayer for OpenMW | OpenMW in the browser: single player and one shared world |
+| **Runs on** | Windows, macOS, Linux | Windows, Linux | desktop Chrome, Edge and Firefox, nothing to install |
+| **Players** | one | several on one server | alone, or up to 128 in one world |
+| **Servers** | none needed | anybody can host their own | one world, hosted by us |
+| **Who moves the townspeople** | your computer | one of the players' computers | a copy of the engine on the server |
+| **Quests** | your own | shared across the server by default, can be switched off | each character has their own; a party shares steps |
+| **Drawing** | OpenGL | OpenGL | WebGPU, with WebGL2 as the fallback |
+| **Shaders** | GLSL, compiled on your machine | GLSL, compiled on your machine | the same GLSL plus ours, translated to WGSL when we build |
+| **Program** | native | native | 64-bit WebAssembly, 8 worker threads |
+| **Game files** | read from your disk | read from your disk | streamed as you need them, or read from your folder |
+| **Mods** | wide support | yes, set by the server | your own in single player; online only the server's list |
+| **License** | GPLv3 | GPLv3 with additional terms | GPLv3 or later; our server AGPLv3 or later |
+
+**Which one is for you?** For the best desktop single player with many mods, use OpenMW. For your own server with your
+own rules, look at TES3MP. For Morrowind in a browser tab, alone or with everybody else in one world, you are in the
+right place.
+
+<sub>Compared on 25 December 2026 with OpenMW 0.52.0 and TES3MP 0.8.1, from their own pages.</sub>
+
+### What we changed, in numbers
+
+- **6,322 commits** since work on the shared world began on 27 October 2026.
+- About **116,000 lines added** to OpenMW's own tree (engine, scripts and data), and 1,600 removed. The WebGPU
+  renderer, the server and the web pages come on top.
+- **More than 1,400 faults** found, written down one by one and mended in the code
+  ([the log](docs/sp-with-friends/INDEX.md)). Most came from the same question: what does Morrowind do when there is more
+  than one player?
+
+## Known problems
+
+- **Long journeys get slower.** In our test on low settings the picture fell from about 65 to 47 frames a second in
+  Seyda Neen after some 25 minutes of travelling. We are working on it.
+- **Tribunal, the Imperfect in the Clockwork City:** wait until he has woken up and comes at you before you strike. If he
+  dies before that, the door behind him can stay shut for you and your party.
+- **Raven Rock, "Drastic Measures" on Carnius's side:** a friend who joins late and leaves before the end can find the
+  camp empty. Play it with the same party from start to finish.
+- **If your connection breaks at a bad moment,** a thing or a few coins can, rarely, still be lost.
+- **Some very new phone chips** cannot start WebGPU yet and fall back to WebGL2. Phones are not supported.
+
+The full list is in the [release notes](docs/RELEASE-NOTES-2026-12-25.md). Found something else? Tell us on
+[Discord](https://discord.gg/PzFfDkbSue) or open an [issue](https://github.com/Virtastic/OpenTES3/issues).
+
+## How it is tested
+
+This release went through 10,743 passing server tests and 7,175 checks of the game's own scripts. Then real browsers,
+steered by scripts, played 40 journeys against a real server, and all 40 passed. Two such players in a party also ran 134 of the
+772 quest plans we made from the three games; 132 went through, some with a step set by the test itself. **The other plans
+have not been played on this build**, so there will be quests with faults we have not met.
+
+The evidence, with everything that was not green, is in [`docs/GATE-EVIDENCE-V2.md`](docs/GATE-EVIDENCE-V2.md).
+
+## For developers
+
+This is a code-only repository: game files, dependency caches and build outputs are not in it.
 
 | Path | Purpose |
 |------|---------|
-| `openmw/` | OpenMW engine source (upstream plus local WASM changes) |
-| `play/` | Browser front-end: the chooser and `/join` (launcher.html), game page, dev server |
-| `server/` | The server (TypeScript/Node): the world, SSO, the ownership check, admin |
-| `wasm-build/` | Build scripts, patches and tooling for the WASM engine |
-| `deploy/` | Container and reverse-proxy config |
+| `openmw/` | the engine: OpenMW with our changes; the multiplayer scripts are in `openmw/files/data/scripts/mp/` |
+| `server/` | the server (TypeScript, Node 22): the world, sign-in, saves, dashboard, and its tests |
+| `play/` | the web pages: front page, game page, mods, saves |
+| `wasm-build/` | building the engine for the browser, the WebGPU renderer (`webgpu/`), the browser tests (`mp-harness.mjs`, `mp-scenarios/`) |
+| `deploy/`, `ci/` | containers, proxy and deploy scripts; test runners |
+| `docs/` | decisions, known limits, evidence, release notes, the log of findings |
+| `fsroot/` | what is packed into the engine's data; no Bethesda files |
 
-The `openmw/` tree tracks upstream at the commit recorded in
-[`.openmw-base-commit.txt`](.openmw-base-commit.txt); how the desktop engine was made to run
-in a browser tab is written up in [`WASM_ADAPTATIONS.md`](WASM_ADAPTATIONS.md).
+- **Server tests:** `cd server && npm ci && npm test` (Node 22; the whole suite takes a while). One file:
+  `npx tsx --test test/<name>.test.ts`.
+- **Script tests:** `bash wasm-build/lua-tests/run.sh` (needs Docker).
+- **Browser tests:** `ci/jenkins/run-harness.sh`; it needs both images built and your own game files. See
+  [`CLAUDE.md`](CLAUDE.md).
+- **Building the engine:** Emscripten 6.0.1, the dependencies and the known traps are in
+  [`docs/BUILDING.md`](docs/BUILDING.md). [`docs/WEBGPU.md`](docs/WEBGPU.md) describes the renderer, and
+  [`WASM_ADAPTATIONS.md`](WASM_ADAPTATIONS.md) how the desktop engine first came into a browser tab; both have older
+  parts from before WebGPU became the default.
+- **Upstream:** `openmw/` started from the OpenMW commit in [`.openmw-base-commit.txt`](.openmw-base-commit.txt).
+- **Hosting:** OpenTES3 is one world, run by us, and there is no installer for a server of your own. How we build and
+  deploy it is in [`AGENTS.md`](AGENTS.md); [`docker-compose.yml`](docker-compose.yml) is a local example for images you
+  built yourself.
 
-## Testing
-
-- Server: `cd server && npm test` (TypeScript check plus the unit suite).
-- Lua: `bash wasm-build/lua-tests/run.sh` (needs Docker).
-- End to end: the multiplayer browser harness (`ci/jenkins/run-harness.sh`, with
-  `server/bots/`). It runs locally in Docker; Jenkins is retired. See [`CLAUDE.md`](CLAUDE.md).
-
-See [`CHANGELOG.md`](CHANGELOG.md) for what changed.
-
-## Building from source
-
-Only needed if you are changing the engine itself. The
-toolchain (Emscripten 6.0.1), the dependency stack, the wasm64 story and every hard-won
-gotcha live in [`docs/BUILDING.md`](docs/BUILDING.md). Questions:
-[Discord](https://discord.gg/PzFfDkbSue).
-
-### Browser requirement
-
-Desktop Chrome or Chromium with MEMORY64 (Chrome/Edge 133+): the engine needs
-SharedArrayBuffer + threads, WebGL2 via ANGLE, `EXT_clip_control`, and the File System
-Access API (Firefox 134+ also runs it, without the folder picker: own-data folders go through a file input; [playing in Firefox](docs/FIREFOX.md)). Safari and mobile are not supported.
+Pull requests are welcome: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License and use
 
@@ -248,8 +329,12 @@ Nothing is behind a paywall: every mode is free to everyone, and no tier buys a 
 
 ## Credits
 
-- WASM port, tooling, and hosting: © 2025–2026 [Virtastic](https://virtastic.app). See
-  [`NOTICE`](NOTICE) and [`AUTHORS.md`](AUTHORS.md).
-- OpenMW: the engine this is built on, by the [OpenMW team](https://openmw.org/).
-- Demo world: the OpenMW Example Suite (CC-BY / CC-BY-SA) by DestinedToDie and contributors,
-  plus the OpenMW template data files.
+- **OpenMW,** the engine this is built on, by the [OpenMW team](https://openmw.org/).
+- **TES3MP,** by [its team](https://github.com/TES3MP/TES3MP), which showed the way for multiplayer in Morrowind.
+- **Morrowind Optimization Patch** by Greatness7, Melchior Dahrk, Remiros and many others, and **Project Atlas** by
+  Melchior Dahrk and the Project Atlas team; the full list of names is in
+  [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md).
+- **The demo world:** the OpenMW Example Suite (CC-BY / CC-BY-SA) by DestinedToDie and contributors, plus the OpenMW
+  template data files.
+- **Browser port, WebGPU renderer, shared world, tooling and hosting:** © 2025–2026
+  [Virtastic](https://virtastic.app). See [`NOTICE`](NOTICE) and [`AUTHORS.md`](AUTHORS.md).
