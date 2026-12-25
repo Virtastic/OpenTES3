@@ -19,6 +19,9 @@ test('finding 2653: the engine answers by the original\'s own check, for a page\
   srcMatch(body, /if \(!isClient\(\)/); // never the simulator, never single player: they judge every frame
   srcMatch(body, /!isPuppet\(id\) \|\| isPlayerPuppet\(id\)/);
   srcMatch(body, /isInCombat\(player\)\)\s*return false;/); // a line's own StartCombat, or a fight the simulator has said: no second one
+  // Whoever goes with a player is left out: a friend's companion by bodyMaster, which is 0 for one of ours it was not told of, and
+  // ours by the set, which knows no friend's. Both are needed.
+  srcMatch(body, /if \(MWMechanics::bodyMaster\(ptr\) != 0\)\s*return false;/);
   srcMatch(body, /getActorsSidingWith\(player, ours\);\s*return !ours\.contains\(ptr\) && MWMechanics::isAggressive\(ptr, player\);/);
   assert.doesNotMatch(body, /startCombat|\.stack\(/);
   // Finding 1433 stands: a copy still judges nothing by itself.

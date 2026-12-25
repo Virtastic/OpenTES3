@@ -1039,7 +1039,8 @@ namespace MWMP
         };
         // Finding 2653: a talk that is over has raised this actor's Fight (a taunt, a line's SetFight or ModFight). Does it go
         // for our player now, by the original's rule (Actors::engageCombat)? Its copy never judges that itself (finding 1433).
-        // False when it fights us already, and for whoever goes with us. A page's only.
+        // False when it fights us already, and for whoever goes with a player, ours or a friend's: the original's followers and
+        // escorts never start on the player or on each other. A page's only.
         api["wouldFightUs"] = [](const sol::object& obj) -> bool {
             if (!isClient() || !obj.is<MWLua::Object>())
                 return false;
@@ -1051,6 +1052,9 @@ namespace MWMP
             const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
             if (stats.isDead() || player.getClass().getCreatureStats(player).isDead()
                 || stats.getAiSequence().isInCombat(player))
+                return false;
+            // A friend's: bodyMaster. Ours: it says 0 for a companion the simulator has not named as ours (actorutil.hpp).
+            if (MWMechanics::bodyMaster(ptr) != 0)
                 return false;
             std::set<MWWorld::Ptr> ours;
             MWBase::Environment::get().getMechanicsManager()->getActorsSidingWith(player, ours);
