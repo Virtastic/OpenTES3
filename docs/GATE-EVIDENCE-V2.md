@@ -55,7 +55,7 @@ To be played on the new engine: ten minutes of the tour, s1010, s2061, s2062, s2
 (c) The pair of OT3-1601 is right for the first time: ssim 0.9419 and 0.965.
 s1010 asks for the new bloom since `403413750`, written before its next run: a plain noon sky moves by 3 at most, and strong bloom must light the ground by 4 or more, on each renderer.
 **New head `58edf8bd4`, engine `be12f705c669`, 01:36 UTC: lines 1, 2, 3 and 5 begin again.** The runs named above still speak for it, for the same reason; the ten-minute tour speaks for the leak's mend, which is unchanged. **The next whole s1010, 01:51 to 02:03: PASS, first try, 735.0 s, its first PASS in any log here:** 12 of 12 pairs right (lowest ssim 0.9429), every switch drew and every way back gave the first picture, bloom moved the sky by 0.14 (WebGL2) and 0.86 (WebGPU) and lit the ground by 10.92 and 11.14, 0 WebGPU errors (`rc-58edf8bd/k1010-on.out` 116 to 148; two of the pairs looked at). With it the mends of OT3-1601 (msaa pairs 0.9652 and 0.97) and OT3-3505 have played.
-**The block of quest runs on `58edf8bd4`, engine `be12f705c669`, 25 December, up to 03:13 UTC** (WebGPU, script classes on, asset pack on, each on its first try, 0 WebGPU errors; `rc-58edf8bd/`):
+**The block of quest runs on `58edf8bd4`, engine `be12f705c669`, 25 December, 02:21 to 03:17 UTC** (WebGPU, script classes on, asset pack on, each on its first try, 0 WebGPU errors; `rc-58edf8bd/`):
 
 | Run | Result | Log |
 |---|---|---|
@@ -66,7 +66,7 @@ s1010 asks for the new bloom since `403413750`, written before its next run: a p
 | s2063 | PASS, 523.8 s | `k2063-on.out` 112 to 144 |
 | s2057 | PASS, 457.1 s | `k2057-on.out` 269, 273 |
 | **s2066** | **FAIL, 322.0 s, 2 findings, by the game** | `k2066-on.out` 139 to 143 |
-| s2233 | `____` | |
+| s2233 | PASS, 213.5 s, 3 of 3 (2380, 2381, 2382) | `k2233-on.out` 80 to 93 |
 
 **s2066, what happened.** Friend a got stage 45 at 03:11:19.250 and it was credited to b. The simulator had a's order for Rolf's second walk at 19.265. At 19.357 b's page wrote stage 50, and its trackerScript ended Grerid's life (`night/k2066-on-s2066-server.log` 896 to 903). The script does that only when both Rolf and Grerid are said to have arrived, so b's page was told so for both within a tenth of a second. Rolf spoke 1582 units before his stop and Grerid lies 1676 units from her goal. The quest went on to 100: a walk is skipped, nothing stops. It looks like finding 1475 (an old arrival meets the next order), **but which path told it is not proven**: the server log does not carry dropped repeats. The two files the engine mend touched have nothing to do with walks (read). The same scenario passed on 65b8c54f and on 36aaf16f6, so it comes and goes; how often is not known. A green replay alone would be a pass on the second try, and will be written as that. Note on OT3-3047.
 
