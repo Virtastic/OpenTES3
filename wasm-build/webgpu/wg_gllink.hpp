@@ -24,6 +24,8 @@
 
 #pragma once
 
+#include "wg_glquiet.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -275,6 +277,9 @@ namespace omw::wg::gllink
                         add(linked, name, next);
                 s.programs[program] = std::move(linked);
                 ++counts().linksSkipped;
+                // OSG emptied the program's applied list for this link, and the bridge holds addresses in it until the
+                // count of links moves. The counter may sit inside these entry points, where it sees no skipped link.
+                glquiet::LinkCounter<Ext>::bump();
                 return;
             }
             // A real link: the shaders held back are compiled now (WebGL has their source).

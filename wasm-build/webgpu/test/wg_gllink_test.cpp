@@ -6,12 +6,15 @@
 // compiled and linked as before: a shader the bake lacks, a program that mixes the two, a loud context.
 
 #include "../wg_gllink.hpp"
+#include "../wg_leaf.hpp"
+#include "../wg_perf.hpp"
 #include "check.hpp"
 
 #include <cstring>
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace omw::wg::gllink;
@@ -118,6 +121,7 @@ namespace fakegl
         void (*glValidateProgram)(unsigned) = &validateProgram;
         void (*glDeleteProgram)(unsigned) = &deleteProgram;
         void (*glUseProgram)(unsigned) = &useProgram;
+        void (*glProgramBinary)(unsigned, unsigned, const void*, int) = nullptr; // WebGL2 has none
     };
 
     void reset()
@@ -332,11 +336,83 @@ static void namesTheWgslReads()
     CHECK(ids.read("bumpMapMatrix")); // the translator renamed it: nobody can tell, so it is asked
 }
 
+// The bridge keeps, per program, the address of each entry in OSG's applied list until the count of links
+// moves (OwnerSlots, applyThrough). OSG empties that list at every link, so a skipped one has to count too:
+// after one that did not, a write went into freed memory (s1010: a Lua table read as a boolean, then a trap).
+static void skippedLinkStartsTheSlotsOver(bool counterFirst)
+{
+    struct Uniform
+    {
+        unsigned getModifiedCount() const { return 1; }
+    };
+    struct Pointer
+    {
+        const Uniform* p = nullptr;
+        const Uniform* get() const { return p; }
+        Pointer& operator=(const Uniform* u)
+        {
+            p = u;
+            return *this;
+        }
+    };
+    using Entry = std::pair<Pointer, unsigned>;
+
+    fakegl::reset();
+    fakegl::Extensions e;
+    Programs<fakegl::Extensions> p;
+    omw::wg::glquiet::LinkCounter<fakegl::Extensions> counter;
+    if (counterFirst) // the bridge: counted from the first recorded frame on, quiet one frame later
+        CHECK(counter.install(e));
+    CHECK(p.install(e, &baked));
+    p.quiet(true);
+    if (!counterFirst)
+        CHECK(counter.install(e));
+    CHECK(osgCompile(e, 1, "vertex"));
+    CHECK(osgCompile(e, 2, "fragment"));
+    CHECK(osgCompile(e, 3, "not baked"));
+    fakegl::attached[10] = { 1, 2 };
+    fakegl::attached[11] = { 1, 3 };
+
+    std::map<unsigned, Entry> applied; // PerContextProgram::_lastAppliedUniformList
+    std::map<std::string, int> at;
+    omw::wg::perf::OwnerSlots<omw::wg::leaf::AppliedSlot<Entry>> slots;
+    const Uniform first, second;
+    const auto link = [&](unsigned program) {
+        const std::uint64_t before = counter.links();
+        applied.clear();
+        CHECK(osgLink(e, program, at));
+        CHECK(counter.links() != before);
+    };
+    const auto apply = [&](const Uniform& u) {
+        bool fresh = false;
+        auto& slot = slots.at(&applied, 3, counter.links(), fresh);
+        CHECK(fresh); // else slot.entry is an address in the list the link emptied
+        if (!fresh)
+            return;
+        omw::wg::leaf::applyThrough(
+            slot, fresh, u, [] { return 7; }, [&](int l) -> Entry& { return applied[static_cast<unsigned>(l)]; },
+            [](int) {});
+        CHECK(applied.size() == 1 && applied[7].first.get() == &u);
+    };
+    const Counts before = counts();
+    link(10);
+    apply(first);
+    link(10); // the same program again (a light setting), or another at its address (a post pass)
+    apply(second);
+    CHECK(counts().linksSkipped - before.linksSkipped == 2);
+    CHECK(fakegl::links == 0);
+    link(11); // a real link counts as it did
+    apply(first);
+    CHECK(fakegl::links == 1);
+}
+
 int main()
 {
     bakedProgramIsNotCompiled();
     unbakedShaderIsCompiledAsBefore();
     loudContextAndHandles();
     namesTheWgslReads();
+    skippedLinkStartsTheSlotsOver(true);
+    skippedLinkStartsTheSlotsOver(false);
     return CHECK_DONE();
 }
