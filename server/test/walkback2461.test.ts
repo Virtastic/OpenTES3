@@ -51,7 +51,7 @@ async function first(t: Parameters<typeof groupWorld>[0], names: string[]): Prom
   await settle(300);
   for (const f of fs) send(f, HOME, FIRST);
   await sees(() => live(w, OVER).length === 1 && own(w, fs[0]!)?.cell === OVER, () => `he stands at the first stop: ${said(w, fs)}`);
-  // In the played run each friend had him there by their own script (the second one's asked again); here the second one's order is a repeat.
+  // In the played run each friend had him there by their own script (the second one's asked again); here the second one's order was a repeat until finding 2536; now each has him there already.
   for (const f of fs.slice(1)) if (!own(w, f)) assert.ok(w.server.world.writeFact!(f.charId, HOME, ROLF, { ...own(w, fs[0]!) } as never));
   return { w, fs, phase: live(w, OVER)[0]!.phase };
 }
