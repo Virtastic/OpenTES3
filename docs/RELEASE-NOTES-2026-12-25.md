@@ -2,16 +2,13 @@
 FOR THE COORDINATOR, NOT FOR PLAYERS. OT3-2127. Published without block and marks:
     sed -E '/^<!--$/,/^-->$/d; /^ *<!--.*-->$/d; s/ *<!--.*-->//' docs/RELEASE-NOTES-2026-12-25.md
 
-Range: 8093645c to 77ebcda58.
+Range: 8093645c to the release commit.
 
-TO DECIDE ON THE FINAL BUILD: not green there, the line (or the words named) goes out.
-- s2156 Fargoth. s2218,s2220 "also when the server starts again". s2031 (690) doors behind Dagoth Ur. s2233 a friend's house.
-- Krish: s1885 "comes back", "keeps the peace" (red on 65b8c54f); s2235 (2211) "through the castle door".
-- s2172 and the matrix's co_10 spriggans. s2167 leaves at once. s2032 (889) Bloodmoon's hunters. s2033 item 2.
-- s2221 item 6, last sentence. s128,o128 item 10: under 0.95, ask.
-- s1749 friends keep up. s1726 a question. In the gap list: s2200 self-defence, s2201 every kill (15541 must pass), s2187 doors.
-- Only on the build mended for them: s2240 Korst (2467; live: shown on its server code with test clients), s2063 Hircine's
-  prize (2468; live: read only).
+TO DECIDE BY 17:00, 12-25; not green, the line (or the words named) goes out. State 05:50 UTC.
+- Green, stay: s2156 s2172 s2233 s2167 s2240 s2063 s2031 (690) s1885 s2235 s2066 s2242. The matrix's co_10 is open.
+- Open: s128,o128; s1749; s1726; s2033 item 2; s2221 item 6, last sentence; s2069 "needs less memory"; s2218,s2220
+  "also when the server starts again"; s2187 doors. Red so far: s2200 self-defence, s2201 every kill.
+- Out: Bloodmoon's hunters (s2032 plays after the go-live), 826.
 
 Marks; bare numbers are findings:
 - FINAL sNNNN: see above. SEEN sNNNN: passed on 65b8c54f, not yet on the final build.
@@ -42,7 +39,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 4. Things you lay on the ground now stay there, and your friends, or anybody else, can pick them up: arrows, gold,
    things you found, and things dropped from a height. <!-- PARTLY s2193; 1527-1530; run s2193 -->
 5. **Far fewer stops.** Doors, new places, new armour, first spells and sounds held the picture while files were
-   read; most now come ahead of you. Some short stops remain. <!-- UNPROVEN: 826,827,922,924-929,1662-1664,1668,1766-1768; run s2027,s2028,s2093 -->
+   read; most now come ahead of you. Some short stops remain. <!-- UNPROVEN: 827,922,924-929,1662-1664,1668,1766-1768; run s2027,s2028,s2093 -->
 6. **The game starts sooner:** a first visit waits for far less before it begins, the download starts as soon as you have
    signed in, and if you come back, no place is loaded first that you never see. In our tests at 25 Mbit/s a new player was
    in the world after 69 seconds, somebody signing in on a new computer after 79.
@@ -92,7 +89,10 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - **Bloodmoon** can be finished together: the Skaal stones, the hunts, the battle for the village, Hircine's maze and
   Raven Rock, which grows in your own time. <!-- UNPROVEN: 465,468,633,636-639,808,889,1379,1458,1459,1555; SEEN s2066; run s2065,s1747,s1882 -->
 - **The spriggans of Raven Rock** rise again as their story wants it, so the quest goes on. <!-- CLASSES; FINAL s2172, co_10; 630 -->
-- **Bloodmoon's hunters** come even if the world was starting again when they were called. <!-- FINAL s2032; 889 -->
+- **The Ristaag, the hunt of the Skaal:** Rolf Long-Tooth, who leads it, walks on as he should. If you and a friend part,
+  whoever is left behind can sign in again and finish it alone. <!-- SEEN s2066 (6fdbbb6f9), s2242 (98b03052f); 2126,OT3-3047,OT3-3506 -->
+- **Somebody your quest has led over the border of an area** talks to you again from across it.
+  <!-- SEEN s2066,s2242; OT3-3528 -->
 - **Korst Wind-Eye** no longer goes missing from the Skaal village after a login. <!-- FINAL s2240; 2467 -->
 - **Hircine's prize** at the end of the hunt is no longer lost with the body. <!-- FINAL s2063; 2468 -->
 - **Krish of Castle Karstaag** comes back if somebody else killed him, keeps the peace he made with you, and takes each of
@@ -174,7 +174,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
   appears a few at a time. <!-- UNIT: 920,921,1519 -->
 - **Small and older computers:** the game picks a quality that fits, lowers it by itself, and needs less memory. The land no
   longer draws in again after every shop. In a big crowd it shows the people nearest to you, to help slow computers keep
-  up. <!-- PARTLY s2148; OT3-1820,OT3-1837,OT3-3220,1210,1349,1661,1665,1666; run s1999 -->
+  up. <!-- memory: FINAL s2069; PARTLY s2148; OT3-1820,OT3-1837,OT3-3220,1210,1349,1661,1665,1666; run s1999 -->
 - Firefox: if your graphics card or its driver restarts while you play, the game now comes back by itself within seconds
   instead of showing a frozen picture until you close the tab. <!-- UNPROVEN: 1773 -->
 - **Other browsers too** come back after a graphics fault, on the better graphics system. <!-- 820,821,823,825,1310-1316,1319,1515,1774; PARTLY s2137; run s1997,s1998,s2135 -->
