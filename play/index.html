@@ -8639,6 +8639,9 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
            window.__mwRootFiles = rootFiles;
            window.__noMovies = !hasVideo || /[?&]novid\b/.test(location.search);
            var lo = buildLoadOrder(rootFiles);
+           // OT3-3574: __spModCfg makes no list for a folder where an official .bsa is missing, and this one, by name, goes to the engine: masters first here too. Single player only: online, the server's order counts.
+           if (!window.__omwMPEnabled && window.OmwSpMods && window.OmwSpMods.looseOrder && window.__omwSpMods)
+             lo.content = window.OmwSpMods.looseOrder(window.__omwSpMods.modlib, lo.content, window.__mwLoosePlugins);
            var pack = await mountAssetPack();
            await window.__omwSpModsReady;   // OT3-293: the player's own mods, mounted (single player only)
            (function waitCfg(){
@@ -8659,7 +8662,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              if (window.__omwSpFinishCfg) cfg = window.__omwSpFinishCfg(cfg, { dataDir: '/mwdata', pack: pack }); // OT3-293 SP
              FS.writeFile('/openmw.cfg', cfg.join('\n'));
              omwTextsCfgWritten(); // OT3-2657
-             append('[local] READY -> ' + lo.content.join(' + ') + ' (your files)');
+             append('[local] READY -> ' + cfg.filter(function(l){ return /^content=/.test(l); }).map(function(l){ return l.slice(8); }).join(' + ') + ' (your files)');
              removeRunDependency('mw-local');
            })();
          }
