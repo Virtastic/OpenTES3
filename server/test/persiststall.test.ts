@@ -29,7 +29,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { PlayerStore, readFullDoc, type PlayerDoc } from '../src/persist/playerstore';
 import { CellStore } from '../src/persist/cellstore';
 import { Atomic } from '../src/persist/atomic';
-import { checkpointSoon, openDb, syncDbs, syncDbsNow } from '../src/persist/sqlite';
+import { CHECKPOINT_BYTES, checkpointSoon, openDb, syncDbs, syncDbsNow } from '../src/persist/sqlite';
 import { onLog } from '../src/log';
 import { tmpDataDir } from './helpers';
 
@@ -239,6 +239,26 @@ test('the disk worker checkpoints a database opened on the loop; the loop never 
   assert.ok(r && r.log > 0 && r.checkpointed === r.log && r.busy === 0, `every frame folded back, off the loop: ${JSON.stringify(r)}`);
   ins.run('after'); // the loop keeps writing (the WAL restarts)
   assert.equal((db.prepare('SELECT count(*) AS n FROM t').get() as { n: number }).n, 51);
+  db.close();
+});
+
+test('one checkpoint per CHECKPOINT_BYTES written, not one per flush for ever after the -wal has once reached that size (OT3-3571)', async () => {
+  // SQLite starts the -wal over after a complete checkpoint and never shortens the file (journal_size_limit is 64 MB), so the
+  // file's size says how long it once was. Each needless checkpoint costs the event loop a sync: the new WAL header.
+  const dir = tmpDataDir();
+  const db = openDb(join(dir, 'x.db'), [{ name: '001', up: (d) => { d.exec('CREATE TABLE t (v TEXT)'); } }]);
+  const ins = db.prepare('INSERT INTO t VALUES (?)');
+  const fill = (): void => { db.exec('BEGIN'); for (let i = 0; i < 1200; i++) ins.run('y'.repeat(4000)); db.exec('COMMIT'); };
+  fill();
+  const first = await checkpointSoon(db);
+  assert.ok(first && first.checkpointed === first.log && first.size > CHECKPOINT_BYTES, `over the size: folded back: ${JSON.stringify(first)}`);
+  let again = 0;
+  for (let i = 0; i < 5; i++) { ins.run('one small save'); if (await checkpointSoon(db)) again++; }
+  assert.equal(again, 0, 'five small saves on the -wal that was started over: left alone');
+  fill();
+  const next = await checkpointSoon(db);
+  assert.ok(next && next.checkpointed === next.log && next.log > 1000, `the next CHECKPOINT_BYTES of writes are folded back: ${JSON.stringify(next)}`);
+  assert.equal((db.prepare('SELECT count(*) AS n FROM t').get() as { n: number }).n, 2405);
   db.close();
 });
 

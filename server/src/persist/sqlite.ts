@@ -263,10 +263,21 @@ const datasyncDb = (file) => {
   if (!h || h.ino !== ino) { h = { fd: fs.openSync(file, 'r'), ino }; held.set(file, h); }
   fs.fdatasyncSync(h.fd);
 };
+// OT3-3571: are workerData.bytes or more of the -wal in use? Not the file's size: SQLite starts the -wal over after a complete
+// checkpoint and leaves the file as long as it was. A frame belongs to the run in use if it carries the header's salts.
+const grown = (wal) => {
+  const fd = fs.openSync(wal, 'r');
+  try {
+    const head = Buffer.alloc(32), salts = Buffer.alloc(8);
+    if (fs.readSync(fd, head, 0, 32, 0) < 32) return false;
+    const frame = 24 + head.readUInt32BE(8), at = 32 + (Math.ceil(workerData.bytes / frame) - 1) * frame;
+    return fs.readSync(fd, salts, 0, 8, at + 8) === 8 && salts.equals(head.subarray(16, 24));
+  } finally { fs.closeSync(fd); }
+};
 const checkpoint = (path, force) => {
   let size;
   try { size = fs.statSync(path + '-wal').size; } catch { if (!fs.existsSync(path)) watched.delete(path); return undefined; }
-  if (size === 0 || (!force && size < workerData.bytes)) return undefined;
+  if (size === 0 || (!force && (size < workerData.bytes || !grown(path + '-wal')))) return undefined;
   if (!fs.existsSync(path)) { watched.delete(path); return undefined; }
   const db = new DatabaseSync(path);
   try {
