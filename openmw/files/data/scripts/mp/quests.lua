@@ -1430,6 +1430,27 @@ function quests.takesAiOf(obj, ai)
     return true
 end
 
+-- Finding 2653: WHOM THE TALK ITSELF HAS SET ON US ATTACKS WHEN IT ENDS. A taunt, or a line with SetFight or ModFight and no
+-- StartCombat (Foryn Gilnith), leaves that to the engine's aggression check, and a page's copy has none (finding 1433). So the
+-- check is asked once, here, about nobody else: a Fight the talk has not raised is the simulator's business. The fight goes on
+-- the copy as one the simulator says (MP_ActorAI), and companion.lua claims it like a line's StartCombat.
+quests.angry = {} -- obj.id -> the Fight a talk has left them with on this page
+function quests.angered(obj, why)
+    local ai = deps and deps.aiSettingsFn and obj:isValid() and deps.aiSettingsFn(obj) or nil
+    if not ai or type(ai.fight) ~= 'number' then return end
+    if lockAi and type(lockAi.fight) == 'number' and ai.fight > lockAi.fight then quests.angry[obj.id] = ai.fight end
+    local left = quests.angry[obj.id]
+    if not left then return end
+    if ai.fight < left then quests.angry[obj.id] = nil; return end -- calmed since: a line, or the simulator's word
+    if (why ~= 'windowclosed' and why ~= 'idle') or not mp.wouldFightUs then return end -- we fell, or are somewhere else
+    local player = playerObj()
+    local ok, fights = pcall(mp.wouldFightUs, obj)
+    if player and ok and fights == true then
+        print('[mp] the talk has set ' .. tostring(obj.recordId) .. ' on us')
+        pcall(function() obj:sendEvent('StartAIPackage', { type = 'Combat', target = player }) end)
+    end
+end
+
 function quests.releaseLock(why)
     lockGrantedAt = nil
     local obj = lockHeld
@@ -1455,6 +1476,7 @@ function quests.releaseLock(why)
             deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition, mc)
         end
     end
+    quests.angered(obj, why) -- finding 2653
     lockDisposition = nil
     lockAi, lockMc = nil, nil
     -- Their script locals too: the last diff, then the watch runs out like any other.
@@ -3080,6 +3102,7 @@ function quests.reset()
     reportedScripts = nil -- the next world hears the full running list again
     lastScriptVars = {} -- finding 986: and their locals; what went into a dead link was never heard
     quests.tailVars = {}
+    quests.angry = {}
     stageWritten = false
     quests.itemVarsReset() -- finding 594
     bounty = nil

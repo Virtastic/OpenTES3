@@ -12982,6 +12982,43 @@ do
     check('refused: the fight is real and stays', #order == 0, table.concat(order, ','))
     mpQ.endFightWithUs, yagrum.activateBy = was, run
   end
+  -- Finding 2653: a taunt, or a line with SetFight and no StartCombat, raises the Fight on the page's copy, and only the engine's
+  -- check makes them attack, which a copy does not have (1433). At the end of the talk it is asked once, about whom the talk raised.
+  do
+    local mpQ, fight, would, asked, sent = package.loaded['openmw.mp'], 30, true, 0, {}
+    local was = mpQ.wouldFightUs
+    q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'Corprusarium' end,
+      aiSettingsFn = function() return { fight = fight, flee = 30, alarm = 0 } end })
+    mpQ.wouldFightUs = function() asked = asked + 1; return would end
+    yagrum.sendEvent = function(_, name, d) sent[#sent + 1] = name .. ':' .. tostring(d.type) .. ':' .. tostring(d.target and d.target.id) end
+    local function talk(before, during, why, says)
+      q.releaseLock('windowclosed')
+      e.advance(10); q.tick(e.now())
+      fight, would, asked, sent = before, says ~= false, 0, {}
+      creaH(yagrum, player)
+      q.handlers.MP_DialogueLockResult({ ref = yagrum, granted = true })
+      q.onLockWindowOpened(yagrum)
+      fight = during
+      q.releaseLock(why or 'windowclosed')
+      return #sent
+    end
+    check('finding 2653: a talk that raised nothing asks nothing, whatever the check would say', talk(90, 90) == 0 and asked == 0)
+    check('finding 2653: raised, and by the original\'s rule not enough: nobody attacks', talk(30, 50, nil, false) == 0 and asked == 1)
+    check('finding 2653: raised, and enough: the copy fights us when the window closes', talk(30, 100) == 1 and sent[1] == 'StartAIPackage:Combat:player', table.concat(sent, ' '))
+    check('finding 2653: ...once', asked == 1)
+    check('finding 2653: the next talk: they still hate us', talk(100, 100) == 1)
+    check('finding 2653: the simulator has put the Fight back since: not ours any more', talk(30, 30) == 0 and asked == 0)
+    check('finding 2653: ...nor when it is high again without a talk', talk(100, 100) == 0 and asked == 0)
+    check('finding 2653: a line that calms them ends it', talk(30, 100) == 1 and talk(100, 30) == 0 and talk(30, 30) == 0)
+    for _, why in ipairs({ 'dead', 'cellchange', 'noopen' }) do
+      check('finding 2653: a talk ended by "' .. why .. '" starts no fight', talk(30, 100, why) == 0 and asked == 0)
+    end
+    mpQ.wouldFightUs = nil
+    check('finding 2653: an engine without the binding: as before', talk(30, 100) == 0)
+    mpQ.wouldFightUs, yagrum.sendEvent = was, nil
+    q.releaseLock('windowclosed')
+    q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'Corprusarium' end })
+  end
   -- Finding 2373: a guard's arrest takes no lock, and his death closes its window all the same.
   do
     local told = {}
