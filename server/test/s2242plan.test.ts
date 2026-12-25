@@ -5,9 +5,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { srcMatch } from './srcassert';
-import { MW, journeyRow, journeyText, retail, scenarioExports, scenarioFile, skipWithout } from './sideplan';
+import { MW, journeyRow, journeyText, placesOf, retail, scenarioExports, scenarioFile, skipWithout } from './sideplan';
 
-interface Scen { trackerOf(d: unknown): Record<string, number> | null; sceneOf(v: Record<string, number> | null): number | null; behind(stage: number, scene: number | null): boolean; night(h: number): boolean; ready(x: { hp: number; deaths: number; off: number | null }): boolean; managedPeer: boolean; serverRules: string }
+interface Scen { trackerOf(d: unknown): Record<string, number> | null; sceneOf(v: Record<string, number> | null): number | null; behind(stage: number, scene: number | null): boolean; night(h: number): boolean; ready(x: { hp: number; deaths: number; place: string | null }): boolean; placeOf(p: { x: number; y: number } | null): string | null; PLACES: Record<string, number[]>; managedPeer: boolean; serverRules: string }
 const file = scenarioFile('s2242'), gone = skipWithout(file);
 const load = async () => await scenarioExports(file!) as unknown as Scen;
 const doc = (vars: Record<string, number>) => ({ memberVars: { '-22,23': { 'c:1:3': { doonce: 1 }, 'c:2:3': vars } } });
@@ -34,9 +34,17 @@ test('s2242: the hunt lasts from 21 to 6', { skip: gone }, async () => {
 
 test('s2242: B goes on alone with the health of before the login, or nothing is judged', { skip: gone }, async () => {
   const m = await load();
-  for (const x of [{ hp: 515, deaths: 0, off: 20 }, { hp: 515, deaths: 0, off: null }]) assert.ok(m.ready(x), JSON.stringify(x));
-  for (const x of [{ hp: 30, deaths: 0, off: 20 }, { hp: 515, deaths: 1, off: 20 }, { hp: 515, deaths: 0, off: 1500 }]) assert.ok(!m.ready(x), JSON.stringify(x));
+  // As played: 6fdbbb6f9 (he went on from the second stop), 583dfd775 (3,104 units from it), and the end of the third way.
+  assert.deepEqual([{ x: -172091, y: 193469 }, { x: -172119, y: 193565 }, { x: -172076, y: 196573 }, { x: -172008, y: 195049 }, { x: -172855, y: 191164 }, null].map((p) => m.placeOf(p)),
+    ['the second stop', 'the second stop', 'his first place', null, null, null]);
+  for (const place of Object.keys(m.PLACES)) assert.ok(m.ready({ hp: 510, deaths: 0, place }), place);
+  for (const x of [{ hp: 30, deaths: 0, place: 'his first place' }, { hp: 510, deaths: 1, place: 'his first place' }, { hp: 510, deaths: 0, place: null }]) assert.ok(!m.ready(x), JSON.stringify(x));
   srcMatch(readFileSync(file!, 'utf8'), /const c = await joinFresh\(ctx, 'par-b', boot\)[\s\S]*maxHp\[c\.name\] = await toughen\(ctx, c, 8\)[\s\S]*'the third walk/); // not ||=: the name is the one of the first login
+});
+
+test('s2242: his first place is where the files put him', { skip: gone || (MW ? false : 'no retail data') }, async () => {
+  const [home] = placesOf((await retail()).db, 'rolf long-tooth'), [x, y] = (await load()).PLACES['his first place'] as [number, number];
+  assert.ok(home && Math.hypot(home.pos![0]! - x, home.pos![1]! - y) < 60, `${home?.cell} ${JSON.stringify(home?.pos)}`);
 });
 
 test('s2242: trackerScript is as the scenario reads it: it asks for exactly 45 and 60, and halts into statereset', { skip: gone || (MW ? false : 'no retail data') }, async () => {

@@ -41,8 +41,12 @@ export const sceneOf = (v) => (v ? ((v.state ?? 0) === -1 ? v.statereset ?? 0 : 
 export const behind = (stage, scene) => scene !== null && ((stage > 45 && stage < 100 && scene <= 20) || (stage > 60 && stage < 100 && scene <= 50));
 
 /** rolfScript ends the hunt (105) in the first daylight: the clock must stay in the night, also over the logout. */
-/** May B's part begin: the health given again, nobody fell meanwhile, and Rolf (null: not in B's cell) has not gone the third way without B? */
-export const ready = ({ hp, deaths, off }) => hp >= 500 && deaths === 0 && (off === null || off < 500);
+/** Where Rolf stands for B after the login. Both are the game's (583dfd775 and 6fdbbb6f9): the second stop when B's own record has his walk, the place
+ *  where the hunt began when only A's has it. Null: not seen, or elsewhere, as on the third way without B. */
+export const PLACES = { 'the second stop': STOPS.second, 'his first place': [-172076, 196573] };
+export const placeOf = (p) => (p ? Object.keys(PLACES).find((k) => Math.hypot(p.x - PLACES[k][0], p.y - PLACES[k][1]) < 500) ?? null : null);
+/** May B's part begin: the health given again, nobody fell meanwhile, and Rolf in one of the two places? */
+export const ready = ({ hp, deaths, place }) => hp >= 500 && deaths === 0 && place !== null;
 export const night = (h) => h >= 21 || h < 6;
 
 const stageOfDoc = (d) => Number(Object.entries(d?.journal ?? {}).find(([k]) => k.toLowerCase() === Q)?.[1] ?? -1);
@@ -102,9 +106,11 @@ export default async function run(ctx) {
   // 515 to 30). Given again here, or three werewolves and the bear each kill a character of 30 (6fdbbb6f9, 25 December).
   const fell = () => srvEvents(ctx, 'player.death').filter((e) => e.name === c.name).length, fell0 = fell();
   maxHp[c.name] = await toughen(ctx, c, 8);
-  const rolf = (await mirror(c, 'actorProbe'))[ROLF], off = rolf ? Math.round(Math.hypot(rolf.x - STOPS.second[0], rolf.y - STOPS.second[1])) : null;
-  say(`HELP OF THE TEST: B, level 1, is given ${maxHp[c.name]} health again after the login, as before it; Rolf stands ${off ?? '?'} units from the second stop, B's clock reads ${(await hourOf(c)).toFixed(1)}`);
-  assert.ok(ready({ hp: maxHp[c.name], deaths: fell() - fell0, off }), `NOT JUDGED: B is not as before the login (health ${maxHp[c.name]}, ${fell() - fell0} deaths meanwhile, Rolf ${off} units from the second stop)`);
+  let rolf = null;
+  for (const until = Date.now() + 15_000; !rolf && Date.now() < until; await ctx.sleep(1_000)) rolf = (await mirror(c, 'actorProbe'))[ROLF] ?? null;
+  const place = placeOf(rolf), stands = rolf ? `${place ?? 'neither place'}, ${[rolf.x, rolf.y].map(Math.round)}` : 'not in B\'s cell';
+  say(`HELP OF THE TEST: B, level 1, is given ${maxHp[c.name]} health again after the login, as before it. ROLF STANDS AT: ${stands}. B's clock reads ${(await hourOf(c)).toFixed(1)}`);
+  assert.ok(ready({ hp: maxHp[c.name], deaths: fell() - fell0, place }), `NOT JUDGED: B's part cannot begin (health ${maxHp[c.name]}, ${fell() - fell0} deaths meanwhile, Rolf: ${stands})`);
   /** Daylight is the scenario's fault, not the game's: said so, and no verdict on the mend. */
   const dark = async (when) => { const h = await hourOf(c), j = Number(await stageNow(c, Q)); assert.ok(night(h) && j !== 105, `NOT JUDGED: ${when} B's clock reads ${h.toFixed(1)} and the journal ${j}: by day Rolf's script ends the hunt`); };
   await dark('after the login');
@@ -124,8 +130,8 @@ export default async function run(ctx) {
   const heart = step(75), thanks = step(100);
   await by({ q: Q, stage: 70, ms: LONG, run: async () => {
     const seen = async () => { const p = (await mirror(c, 'actorProbe'))[WOLF]; return (p && p.dead !== true) || S.at(c, Q, 70, 300); };
-    // Four minutes: the whole third way takes 20 to 41 s.
-    await S.trail([c], ROLF, seen, { ms: 240_000, from: { x: STOPS.second[0], y: STOPS.second[1], z: 442 } });
+    // Five minutes: the third way takes 20 to 41 s from the second stop; from his first place it is 5,500 units, all three ways in one (57 s in s2066).
+    await S.trail([c], ROLF, seen, { ms: 300_000, from: rolf });
     await S.fell(c, [WOLF], { dmg: 900, budgetMs: 240_000, done: () => S.at(c, Q, 70, 300) });
   } }, 'the third walk and the werewolves');
   await dark('after the werewolves');
