@@ -13,5 +13,6 @@
 - **Two of them:** possible (put it into a chest, log in again), before this as well as now. It is worth nothing, and Caius takes one, once.
   If the page closes between his taking it and the answer (finding 436), the question is asked again and the new one stays in the pack.
 - **Proof:** the Lua runner, "finding 2067": once at 1, 2, 5, 10 and 11, not to somebody who has it, not at 0, 12, 14 or 22; four of
-  them fail without the fix. The stages and Caius's lines were read from the game's data. No game ran.
+  them fail without the fix. The stages and Caius's lines were read from the game's data.
+  **Played: PASS** (`s2241`, 98b03052f, 25 December, 11:43): the package laid down is back at the next login, once, and Caius takes it.
 - **Ships with:** the engine image (client Lua).

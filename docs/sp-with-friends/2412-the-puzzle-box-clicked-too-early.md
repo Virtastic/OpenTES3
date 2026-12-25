@@ -25,7 +25,7 @@
   after and at the same moment; characters of the old build; a pickup with a window open. The server parts failed while the rule was not reached.
 - **Played (`s2241`, 98b03052f, 25 December, not judged):** clicked too early, the page loaded anew: the box was there, and once sent the player had one, with stage 7.
   The run then stopped at the scenario's own mistake: it laid the box down, and the server lets nobody lay a quest thing down (OT3-178, `world.bound_drop_refused`).
-- **Judged from now on (mended, not played yet):** two friends click it too early, and one of them once more on its shelf in the other's party: nobody has it. Whoever is
+- **Played: PASS** (`s2241`, 98b03052f, 25 December, 11:43), with what follows: two friends click it too early, and one of them once more on its shelf in the other's party: nobody has it. Whoever is
   sent first gets one, and keeps it, one, at stage 7, when the server refuses to let them lay it down. The friend, out of the party and sent later, gets one too.
 - **Not judged in the game:** a box on the floor and a friend's click on it. No player can bring that about today; the rule for it stays, for boxes that lie
   there from before, and only the server test has it. So "Through a friend" above cannot happen by laying the box down.

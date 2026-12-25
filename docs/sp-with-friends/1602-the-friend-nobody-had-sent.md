@@ -26,5 +26,6 @@
 - **Proof:** `unsent1602.test.ts` (on the retail masters: red first at A1_1 18, now the friend plays the line to the end, and kills a Gares of their own).
   Found by the late-friend walks (`latejoin2757.test.ts`).
   Played once (`s2241`, 98b03052f, 25 December) and not judged: the scenario shut the window that Gares opens himself, and by then he fought the friend and
-  talked to nobody (`busy_combat`, as in the original). Mended to ask in his own window; not played yet.
+  talked to nobody (`busy_combat`, as in the original). Mended to ask in his own window.
+  **Played: PASS** (`s2241`, 98b03052f, 25 December, 11:43): he answered in that window, his 40 was put aside for the friend, and Caius gave the first orders.
 - **Ships with:** a peer image build (server only). No engine rebake, no new tables. OT3-2902.
