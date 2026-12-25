@@ -4,14 +4,14 @@ FOR THE COORDINATOR, NOT FOR PLAYERS. OT3-2127. Published without block and mark
 
 Range: 8093645c to the release commit.
 
-TO DECIDE BY 17:00, 12-25; not green, the line (or the words named) goes out. State 05:50 UTC.
-- Green, stay: s2156 s2172 s2233 s2167 s2240 s2063 s2031 (690) s1885 s2235 s2066 s2242. The matrix's co_10 is open.
-- Open: s128,o128; s1749; s1726; s2033 item 2; s2221 item 6, last sentence; s2069 "needs less memory"; s2218,s2220
-  "also when the server starts again"; s2187 doors. Red so far: s2200 self-defence, s2201 every kill.
-- Out: Bloodmoon's hunters (s2032 plays after the go-live), 826.
+STATE 25 December, 13:05 UTC, live as 40fbfa0f6, engine 39084345aa81. Nothing is left to decide.
+- The runs named FINAL are green, on 98b03052f or on an earlier head that counts for it; the crowds ran on the shipped image.
+- Out, not green: doors, gates and walls (s2187), "also when the server starts again" (s2218, s2220), Bloodmoon's hunters
+  (s2032), and what hangs on s1751, s1871, s1714 and s2205 in clear weather. 826 is not counted.
+- s2069 is red as a whole: its memory is level, its frame time is not (Known problems).
 
 Marks; bare numbers are findings:
-- FINAL sNNNN: see above. SEEN sNNNN: passed on 65b8c54f, not yet on the final build.
+- FINAL sNNNN: passed, see above. SEEN sNNNN: passed on 65b8c54f, not yet on the final build.
 - run: would show it, has not. UNPROVEN: no run. UNIT: unit tests only.
 - OLD: passed, code changed since. PROVEN by, PARTLY: passed on a build up to 60271e3a.
 - CLASSES: only with [sharing] scriptClasses on. sNNNN* turns them on by itself.
@@ -23,16 +23,16 @@ smooth edges, sharp walls, more stars. Off: contact shadows, soft shade in corne
 
 # OpenTES3 update: Christmas night, 25 December 2026
 
-This is the biggest update since the playtest began. It is about playing Morrowind from start to
-finish, alone or with friends, without the online part getting in your way.
+This is the biggest update since the playtest began. It is about playing Morrowind's stories, alone
+or with friends, without the online part getting in your way.
 
-**If you have the game open when the update arrives,** the page reloads itself once and you are back in. If a box says
+**If you had the game open when the update arrived,** the page reloads itself once and you are back in. If a box says
 that you cannot join, press **F5**. Your character and what you carry are kept. <!-- UNPROVEN: 584,1497 -->
 
 ## The ten things you will notice first
 
 1. **A friend's quest no longer breaks yours.** Whom they kill, send away or fail stays their story; what you do together
-   counts for both. <!-- UNPROVEN: 1180-1187,1273,1284-1290,1851; run s1604,s1749; SEEN s1886 -->
+   counts for both. <!-- UNPROVEN: 1180-1187,1273,1284-1290,1851; run s1604; FINAL s1749; SEEN s1886 -->
 2. **A lost connection or a closed page** costs you far less: quest steps, rewards and loot are kept where they used to disappear. <!-- OLD s1706,s1801; 312,404,554-557,915,987,1156,1159,1381,1440,1443,1446,1501,1502,1505,1535,1556,1890; SEEN s2085; FINAL s2033 -->
 3. **Stuck quests move again.** If an old fault left your character stuck, the game mends it at your next login wherever
    your journal shows what is missing. <!-- UNPROVEN: 942,1260,1464,1494,1550,1551,1553 -->
@@ -68,8 +68,8 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
   opponent. <!-- UNIT; fuller if s1604 passes: 682,689,693,771,1480 -->
 - **People your quest has calmed** are calm for you and your party, and your game no longer says that they are in combat.
   <!-- UNIT: 676,1433,1434,1444 -->
-- **People who walk for a quest** go their whole way, for everybody who watches, also when the server starts
-  again. <!-- UNPROVEN: 910,1400,1463,1475,2062; SEEN s184 (1474); FINAL s2218,s2220 (2001,1476) -->
+- **People who walk for a quest** go their whole way, for everybody who watches.
+  <!-- UNPROVEN: 910,1400,1463,1475,2062; SEEN s184 (1474) -->
 - **Fargoth** makes his whole walk at night, to his stump and home, and takes no gold of yours. <!-- FINAL s2156; 1360,1361 -->
 - **Companions, escorts and pack animals** stay with you through doors, hatches, trips, reloads and new party leaders, fight
   beside you, wear what you give them and keep what they carry. They no longer freeze when you walk through a door with
@@ -81,14 +81,16 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - **Bodies wait for you.** A quest enemy's body stays six hours for everybody who won the fight, and two weeks if it holds
   something that exists only once. <!-- UNIT: 482,645,735,780,790,1140,1142,1143,1483,1720-1723,1840 -->
 - **The main quest:** Dagoth Gares speaks only to whom Caius sent, the package for Caius is back at your
-  next login if you lose it, Nibani Maesa's answers count in any order, and Azura speaks
-  also if you had left before. <!-- SEEN s1108; 559,1410,1602,2067 -->
+  next login if you lose it, the Dwemer puzzle box is still there if you clicked it too early, Nibani Maesa's answers
+  count in any order, and Azura speaks also if you had left before. <!-- FINAL s2241 (1602,2067,2412); SEEN s1108; 559,1410 -->
+- **Later in the main quest,** the escorts, duels and fights of the third act, Vivec's gift, and the ending under Red Mountain
+  work for two friends in a party. <!-- FINAL s2058,s2059: most votes and talks were set by hook, so not "the whole act" -->
 - **The doors behind Dagoth Ur** that open when he first falls stay open, also after you sign in again. <!-- FINAL s2031; 690 -->
 - **Tribunal** can be finished together: Almalexia comes for both of you, bridges and cave-ins stay as you left them, and
   death in the Clockwork City does not put you out of it. <!-- SEEN s1941; PARTLY s2178; 692,696,885,1001-1003,1450,1452,1453,1557 -->
-- **Bloodmoon** can be finished together: the Skaal stones, the hunts, the battle for the village, Hircine's maze and
-  Raven Rock, which grows in your own time. <!-- UNPROVEN: 465,468,633,636-639,808,889,1379,1458,1459,1555; SEEN s2066; run s2065,s1747,s1882 -->
-- **The spriggans of Raven Rock** rise again as their story wants it, so the quest goes on. <!-- CLASSES; FINAL s2172, co_10; 630 -->
+- **Bloodmoon** can be finished together: the Skaal stones, the Ristaag, the battle for the village, Hircine's maze and
+  Raven Rock, which grows in your own time. <!-- UNPROVEN: 465,468,633,636-639,808,889,1379,1458,1459,1555; SEEN s2062,s2063,s2066; run s1747,s1882 -->
+- **The spriggans of Raven Rock** rise again as their story wants it. <!-- CLASSES; FINAL s2172; 630; see Known problems -->
 - **The Ristaag, the hunt of the Skaal:** Rolf Long-Tooth, who leads it, walks on as he should. If you and a friend part,
   whoever is left behind can sign in again and finish it alone. <!-- SEEN s2066 (6fdbbb6f9), s2242 (98b03052f); 2126,OT3-3047,OT3-3506 -->
 - **Somebody your quest has led over the border of an area** talks to you again from across it.
@@ -98,7 +100,7 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
 - **Krish of Castle Karstaag** comes back if somebody else killed him, keeps the peace he made with you, and takes each of
   you through the castle door. <!-- FINAL s1885 (1444,1605,2212), s2235 (2211) -->
 - **People in quests do what their story says:** the attack on Falco happens, freed slaves hand over their bracers, and
-  arguments turn into fights. <!-- CLASSES; UNPROVEN: 055,056,061,176,177,183,184,1570; SEEN s723; run s1341*,s1575*,s1576* -->
+  arguments turn into fights. <!-- CLASSES; UNPROVEN: 055,056,061,176,177,183,184,1570; FINAL s723; run s1341*,s1575*,s1576* -->
 - **Guilds:** the Mages Guild takes you back, writs are honoured, reputation earned before joining is kept, and several
   promotions in one talk all count. <!-- PARTLY s2126; 190,621,1160,1280,1538; run s1598 -->
 - **A slave you freed** stays free, and only in your world. <!-- UNIT: 641,726,941,1922 -->
@@ -145,13 +147,12 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
   there. <!-- UNPROVEN: 578,688,1113,1146,1232,1233; SEEN s1935; run s1932,s2084,s2118 -->
 - **What is dead stays dead,** where it fell, and does not rise around your party. <!-- PARTLY s1936; 445,448,779,1490-1492; run s2187 -->
 - **Busy places fill up again,** and whoever comes back stands at their own place. <!-- UNPROVEN: 529,880,882; run s2017,s2116 -->
-- **Doors, gates and walls** stay as you left them, for you and your friends. <!-- FINAL s2187; UNPROVEN: 452,526,819,886,1185,1414; run s2043 -->
 - **Hazards** hurt you only where you see them. <!-- PROVEN by s1951* with script classes on; 701 -->
 - **People remember you:** those you have won over still like you after a login, also in a long game. <!-- UNPROVEN: 730,909,1503,1504,1533; UNIT: 1958 -->
 - **Chests and plants** give what they show. What you put into a chest is yours alone, even a crate in the street. What you
   lay on the floor, others can take, except in your own stronghold. <!-- PARTLY s1703; OLD s1709; chest and floor played on the real server, no browser; 330,417,451,653,1558,1843,2360; run s1740 -->
-- **Trade:** the window keeps what you type, nobody loses a payment, and what you sold by mistake stays with the merchant
-  longer. <!-- UNPROVEN: 392,652,917,1102,1106,1116,1163,1693 -->
+- **Trade:** the window keeps what you type, payments are lost far less often, and what you sold by mistake stays with
+  the merchant longer. <!-- UNPROVEN: 392,652,917,1102,1106,1116,1163,1693 -->
 - **You come back where you were,** and sold clothes stay sold. <!-- PARTLY s1713; OLD s1705; 402,540,801,811,1241,1441 -->
 - **Making a character:** after a reload the windows open with the answers you gave, and nobody is set down inside the walls
   of the census office. <!-- UNIT: 552,553,588,1213,1585 -->
@@ -167,14 +168,15 @@ that you cannot join, press **F5**. Your character and what you carry are kept. 
   on your characters' page, and an unfinished first character starts only when you press Play. <!-- UNPROVEN: 1250,1251,1253,1254,1711-1715,1717-1719,1832,2045,2070; run s448 -->
 - **Your game files** are only checked at the upload and not kept. The terms now say so. <!-- read in locker.ts; 2059 -->
 - **A full world** gives you a place in line that you keep, and lets you back in first after a lost connection. <!-- UNPROVEN: 551,658,659,1025,1257,1258; run s2120 -->
-- **The first visit no longer freezes** on the loading screen, and the loading screen is quiet. <!-- PROVEN by s1719 (WebGL2: red),s1831; 400,455,580 -->
+- **The first visit no longer freezes** on the loading screen, and the loading screen is quiet. <!-- PROVEN by s1719 (WebGL2 too),s1831; 400,455,580 -->
 - **The download** keeps what it has, does not hang at "100%", and copes with a slow line, where
   "New Game" in single player loads faster too. <!-- UNPROVEN: 660,661,666-668,883,1343,1393,1539,1543; 1347,1348 (one run each) -->
 - **Loading in smaller pieces:** the game goes on while a voice or the music of a fight loads, and a crowd of players
   appears a few at a time. <!-- UNIT: 920,921,1519 -->
-- **Small and older computers:** the game picks a quality that fits, lowers it by itself, and needs less memory. The land no
-  longer draws in again after every shop. In a big crowd it shows the people nearest to you, to help slow computers keep
-  up. <!-- memory: FINAL s2069; PARTLY s2148; OT3-1820,OT3-1837,OT3-3220,1210,1349,1661,1665,1666; run s1999 -->
+- **Small and older computers:** the game picks a quality that fits and lowers it by itself. The land no longer draws in again
+  after every shop. In a big crowd it shows the people nearest to you, to help slow computers keep up. <!-- PARTLY s2148; OT3-1820,OT3-1837,OT3-3220,1210,1349,1661,1665,1666; run s1999 -->
+- **Memory:** the game no longer takes more and more of it the longer you play. In our test of an hour it rose at first and
+  then stayed level. <!-- s2069 on 98b03052f: 589 MB, 717 from minute 13 to 61; the run is red for its frame time -->
 - Firefox: if your graphics card or its driver restarts while you play, the game now comes back by itself within seconds
   instead of showing a frozen picture until you close the tab. <!-- UNPROVEN: 1773 -->
 - **Other browsers too** come back after a graphics fault, on the better graphics system. <!-- 820,821,823,825,1310-1316,1319,1515,1774; PARTLY s2137; run s1997,s1998,s2135 -->
@@ -206,7 +208,7 @@ The game chooses the quality. Low is for 6 GB of memory or less, and for small l
   for play.opentes3.com to get the full picture. <!-- UNIT: OT3-3356 -->
 - **Magic is shown on others too:** glowing hands, the flash of a summons, fire, poison and shields, and enchanted armour.
   <!-- UNIT: 906,1374,OT3-2680,OT3-2681,OT3-2684 -->
-- **Your own figure** stands in the inventory window again, complete and in its own race. <!-- PARTLY s1911; 669,OT3-2056,OT3-3074; s1011: figure right, red for something else, mended -->
+- **Your own figure** stands in the inventory window again, complete and in its own race. <!-- PARTLY s1911; 669,OT3-2056,OT3-3074; FINAL s1011 -->
 - **The world map** remembers where you were, and up to 768 of your notes instead of 256. <!-- UNIT: 1959; PARTLY s2003; 558,723,OT3-2081,OT3-2084 -->
 - **On Solstheim** snow clouds are grey, no longer bright pink. <!-- seen on 65b8c54f, high; OT3-2652 -->
 - **Bad weather on the older graphics system** no longer hides the whole land. <!-- seen on 65b8c54f; 1678 -->
@@ -223,5 +225,19 @@ The game chooses the quality. Low is for 6 GB of memory or less, and for small l
 - **Copy and paste** work in the game's own fields, and the mouse's side buttons no longer leave the page. <!-- PARTLY s1851; 601,602 -->
 - **The red flash** when you are hit stays off if your computer is set to reduce motion. <!-- UNIT: OT3-3070 -->
 - **Quick clicks count** on a trackpad, "How many?" is about the stack you clicked, and the free camera works again. <!-- UNPROVEN: 420,428,605 -->
+
+## Known problems
+
+- **On long journeys the picture gets slower.** In our test it went from about 65 to about 47 pictures a second after some
+  25 minutes of travelling. We are working on it. <!-- s2069 -->
+- **Tribunal, the Imperfect in the Clockwork City:** wait until he has woken up and comes at you before you strike or shoot.
+  If he dies before that, the door behind him stays shut for you and your party. A mend is written and comes with the next
+  update; it also opens the door for whoever is stuck there. <!-- 2625,OT3-3551 -->
+- **Raven Rock, "Drastic Measures" on Carnius's side:** a friend who joins your party only after the Nords have come to the
+  camp, and leaves it again before the end, can find the camp empty later. Play this quest with the same party from start to
+  finish. A mend is written for this too. <!-- 2587,OT3-3509 -->
+- **Raven Rock's spriggans** can need more kills than the three each that their story asks for. <!-- 2627,OT3-3562 -->
+- **The Ristaag:** if two of you reach Rolf Long-Tooth at the same moment, he can stand still. Walk a little away and come back.
+- **If your connection breaks at a bad moment,** a thing or a few coins can, rarely, still be lost. <!-- 1542,1890,2168 -->
 
 Thank you for playing, for every report, and for your patience. A good Christmas from Vvardenfell!
