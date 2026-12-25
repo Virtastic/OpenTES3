@@ -5,24 +5,29 @@
 //   2067. South Wall Cornerclub. B asks Bacola the way to Caius (stage 10) and lays the package for him down; A picks it up. B logs in anew: the package
 //         is in the pack, and Caius takes it (14). Page log: "[mp] chargen repair: re-granting the package for Caius".
 //         Red: the pack has none after the login, or Caius does not take B on.
-//   2412. Arkngthand. A clicks the puzzle box before anybody sent them: nothing happens. 15 s later A gets a torch (a click is written down for good with the
-//         first list of the pack 10 s after it, finding 915) and the page is loaded anew: the box is there, and once sent for it A takes it, one, with stage 7.
-//         Then A lays it down and B, a friend who is not on the quest, clicks it: it stays, B has none, and A takes it back. Server log: nothing for the click,
-//         by design ("world.kept_clicks_returned" would mean that it had been written down and was given back at the door; that is printed).
-//         Red: the box is not there after the reload, or not to be had once A is sent; it is gone after B's click, or A cannot take it back.
-//   1602. Ilunibi, Soul's Rattle. A is sent to Dagoth Gares (A2_2_6thHouse 5), B in A's party is not, sees him all the same and asks him about Dagoth Ur (40).
+//   2412. Arkngthand. A and B click the puzzle box before anybody sent them: nothing happens. 15 s later each gets a torch (a click is written down for good
+//         with the first list of the pack 10 s after it, finding 915) and A's page is loaded anew: the box is there. B, now in A's party and not on the quest,
+//         clicks it once more on its shelf: B has none, and it is there for A, who is sent for it and takes it, one, with stage 7. A lays it down: the server
+//         refuses that for a quest thing (OT3-178, world.bound_drop_refused), and A has it still, one, at 7, in the pack and in the server's record. Then B's own
+//         later game: B leaves the party, the page is loaded anew, Caius sends B too, and B gets one with stage 7. Server log: nothing for the early clicks, by
+//         design ("world.kept_clicks_returned" would mean that one had been written down and was given back at the door; that is printed).
+//         Red: the box is not there after a reload, or not to be had once sent; a click before that gives one; a refused drop loses or doubles it.
+//         Not judged any more: a box on the floor and a friend's click on it. No player can lay one down (keptclicks2411.test.ts has that rule).
+//   1602. Ilunibi, Soul's Rattle. A is sent to Dagoth Gares (A2_2_6thHouse 5), B in A's party is not, sees him all the same. He speaks first to whoever comes
+//         within 1000 units, and B asks him about Dagoth Ur (40) in that window: closed and asked anew he is in a fight and talks to nobody (the run of 12-25).
 //         That is not B's yet, nor is his death by A's hand. Then B brings Caius the package and asks for "orders": the first of the five (stage 18).
 //         Server log: quest.talk_journal_corrected with refused 40. Red: B's A2_2_6thHouse is set, or Caius gives another answer.
+//         He may strike B during the talk: a fight goes before a hold, and a menu protects nobody (DECISIONS-V2 OT3-535, decision 4). Logged, not judged.
 // PLAYED as a player does: the talks (Bacola, Gares, Caius) through the dialogue window, the clicks on the box and the package by the hand's own activation
 // (takeref:, takenet:), the book's Take button, the reload, the new login, the party.
 // HOOKED (logged as SEAM): the stages before each scene (quest:), Gares switched on for A as the line that writes 5 does (setenabled:), the package and a torch given,
 // more health, blows by hitn: (Boss Crito beside the box, Gares), the trips, and the laying down: the package by drop:, the box by the script command
-// Player->Drop (drop: refuses a thing that came off a shelf). A topic that is not offered yet is taught and logged.
-// NOT JUDGED: a setup that did not come about, a click that never left the page (its ObjectTakeRequest is counted), a line of Gares's that did not write, a page
-// that is gone, or the time limit; it says at what. After anything but a PASS it prints the journal, the places and the server's lines.
+// Player->Drop (drop: refuses a thing that came off a shelf). A topic that is not offered yet is taught and logged; Gares's before B comes near him.
+// NOT JUDGED: a setup that did not come about, a click that never left the page (its ObjectTakeRequest is counted), a drop the server never heard of, Gares not
+// speaking first, a line of his that did not write, a page that is gone, or the time limit; it says at what. After anything but a PASS it prints the journal, the places and the server's lines.
 // NOT PLAYED: the box picked up with a window open, characters of the build before, the restart of the server (keptclicks2411.test.ts); Gares's later lines.
 // Pinned to the retail files by server/test/s2241plan.test.ts. RETAIL DATA + phase tables + managed peer + TEST_HOOKS.
-// About 8 minutes, a guess from the steps of s2057, s2193 and s445; 14 at the most. Unrun at commit time.
+// 5 minutes on 98b03052f, where 2067 passed and the other two asked for what no player can do; about 8 since, a guess, 15 at the most. The mended parts are unrun at commit time.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -30,7 +35,7 @@ import { fileURLToPath } from 'node:url';
 import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, deadOrGoneExpr, hitUntil, killUntil, partyUp, realTables, rowOf, srvEvents, standingExpr } from './_phase.mjs';
 import { LONG, STEP, countOf, countUntil, docByGlobal, give, hasExpr, pick, relogFresh, reloadPage, toughen } from './_journey.mjs';
 import { keepFull, maxHp, noDeath } from './_bm2.mjs';
-import { bot } from './_dialogue.mjs';
+import { bot, goodbye, pickTopic, teachTopic } from './_dialogue.mjs';
 import { cellOf, closeWindows, poseOf, snapTo, srvLines } from './_dayone.mjs';
 import { BLADES_JOIN, CAIUS, CAIUS_HOUSE, PACKAGE, goTo } from './_mq.mjs';
 import { engineHas } from './_story.mjs';
@@ -50,8 +55,8 @@ export const CLAIMS = {
 /** In the order they are played. */
 export const ORDER = [2067, 2412, 1602];
 /** The most a part may take, starts included; the scenario's own limit is above their sum. */
-export const LIMIT_MS = { 2067: 4 * 60_000, 2412: 5 * 60_000, 1602: 5 * 60_000 };
-export const timeoutMs = 17 * 60_000;
+export const LIMIT_MS = { 2067: 4 * 60_000, 2412: 6 * 60_000, 1602: 5 * 60_000 };
+export const timeoutMs = 18 * 60_000;
 export const wantedOf = (only) => {
   const some = String(only ?? '').split(/[\s,]+/).filter(Boolean).map(Number);
   assert.ok(some.every((n) => ORDER.includes(n)), `S2241_ONLY=${only}: one or more of ${ORDER.join(', ')}`);
@@ -62,7 +67,8 @@ export const FIRST = { quest: 'a1_1_findspymaster', given: 1, asked: 10, joined:
 export const WAY = { cell: 'Balmora, South Wall Cornerclub', via: 'in_hlaalu_room_door1', who: 'bacola closcius', topic: 'caius cosades', info: '3186332121516221787' };
 export const CUBE = { quest: 'a1_2_antabolisinformant', sent: 1, took: 7, cell: 'Arkngthand, Cells of Hollow Hand', via: 'furn_dwrv_stool10', rec: 'misc_dwrv_ark_cube00', at: { x: 3519, y: 2779, z: 14726 },
   guard: 'boss crito', guardAt: { x: 3352, y: 2706, z: 14694 }, other: 'torch', FINAL_MS: 15_000 };
-export const GARES = { quest: 'a2_2_6thhouse', sent: 5, says: 40, topic: 'dagoth ur', info: '14148643117627102', cell: "Ilunibi, Soul's Rattle", via: 'furn_6th_bells', rec: 'dagoth gares', at: { x: 4159, y: 4786, z: 12223 } };
+export const GARES = { quest: 'a2_2_6thhouse', sent: 5, says: 40, topic: 'dagoth ur', info: '14148643117627102', cell: "Ilunibi, Soul's Rattle", via: 'furn_6th_bells', rec: 'dagoth gares', at: { x: 4159, y: 4786, z: 12223 },
+  far: { x: 2388, y: 3032, z: 12420 } }; // out of his sight's 2000 units, within the 4096 in which the simulator holds him for a talk
 const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'harness-out', 's2241');
 const at = (p) => (p ? [p.x, p.y, p.z ?? 0].map(Math.round).join(',') : '?');
 const first = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
@@ -115,6 +121,23 @@ async function reach(c, rec) {
   await c.waitFor('(window.omw.state.takeRef||"") !== ""', STEP, `${c.name} reaches for ${rec}`);
   return JSON.parse(await c.eval('window.omw.state.takeRef'));
 }
+/** The simulator's lines about this from `since` on (the server's time stamps). */
+const peerSaid = (ctx, re, since) => srvEvents(ctx, 'simpeer.output').filter((e) => e.ts >= since && re.test(String(e.text)));
+/** Clicks the box where it stands. It has to be there, and the click has to leave the page. */
+async function clickBox(ctx, c, what) {
+  await watch(c);
+  const r = await reach(c, CUBE.rec);
+  assert.ok(r.id && !r.none, `${c.name} finds no box to click (${what}): ${JSON.stringify(r)}`);
+  assert.ok(await until(ctx, () => asked(c), 8_000), `${c.name}'s click never left the page (${what})`);
+}
+/** Sent for the box: one in the pack, and the stage its script writes with it. */
+async function fetchBox(ctx, c, who) {
+  const r = await reach(c, CUBE.rec);
+  assert.ok(r.id && !r.none, `${who} was sent for the box and finds none: ${JSON.stringify(r)}`);
+  assert.equal(await countUntil(ctx, c, CUBE.rec, (n) => n >= 1, 20_000), 1, `boxes in ${who}'s pack after the click`);
+  assert.ok(await stageWithin(c, CUBE.quest, CUBE.took, STEP), `${who} took the box and the journal is not at ${CUBE.took} (${await stageNow(c, CUBE.quest)})`);
+  ctx.log(`   ${who} has the box, one, and stage ${CUBE.took}`);
+}
 const stored = async (ctx, c, mark, quest) => Number(pick((await docByGlobal(ctx, MARK, mark))?.journal ?? {}, quest) ?? 0);
 
 export const PARTS = {
@@ -164,63 +187,74 @@ export const PARTS = {
     const M = CUBE;
     const { a, b, stop } = await P.setup('two friends in Arkngthand, nobody sent for the box', async () => {
       const p = await two(ctx, P, 's41box', M.cell);
-      const [stop] = await strong(ctx, P, [p.a, p.b], 2);
+      const stop = await strong(ctx, P, [p.a, p.b], 2);
       await snapTo(ctx, p.a, { ...M.guardAt, x: M.guardAt.x + 100, z: M.guardAt.z + 20 }, { cell: M.cell, within: 400, what: 'A beside the box' });
       seam(ctx, p.a, `${M.guard} killed by hitn: blows (he stands beside the box)`);
       assert.ok(await hitUntil(ctx, p.a, M.guard, deadOrGoneExpr(M.guard), { dmg: 900, every: 1_000, budgetMs: 45_000 }) >= 0, `${M.guard} never died`);
       return { ...p, stop };
     });
-    await P.setup('A clicks the box too early', async () => {
-      await watch(a);
-      const r = await reach(a, M.rec);
-      assert.ok(r.id && !r.none, `A finds no box to click: ${JSON.stringify(r)}`);
-      assert.ok(await until(ctx, () => asked(a), 8_000), 'the click never left the page');
-    });
+    const none = async (c, who, when) => {
+      assert.equal(await countOf(c, M.rec), 0, `${who} has the box ${when}`);
+      const n = await stageNow(c, M.quest);
+      assert.ok(!n, `${who}'s click wrote ${M.quest} ${n} (${when})`);
+    };
+    const anew = async (c, i) => { noDeath(ctx, c.name, 'before the reload'); await stop[i](); await reloadPage(c); await strong(ctx, P, [c], 2); }; // a login gives a level 1 character its own health back (OT3-848)
+    const there = async (c, who) => {
+      const at0 = await until(ctx, () => engineHas(c, M.rec), 30_000, 1_000), back = srvEvents(ctx, 'world.kept_clicks_returned');
+      if (back.length) ctx.log(`   NOTE: an early click had been written down and was given back at the entry: ${JSON.stringify(back.slice(-1))}`);
+      assert.ok(at0, `the box is not there any more for ${who}, who clicked it too early (in "${await cellOf(c)}")`);
+      ctx.log(`   the box is where it was for ${who}: ${at(at0)}`);
+    };
+    await P.setup('A and B click the box too early', async () => { await clickBox(ctx, a, 'too early'); await clickBox(ctx, b, 'too early'); });
     await ctx.sleep(M.FINAL_MS);
-    await P.setup('A picks something up', async () => { // a click is final with the first list of the pack that comes 10 s after it; without one the reload would undo it
-      seam(ctx, a, `a ${M.other} given: the page sends its list of the pack`);
-      await give(ctx, a, M.other);
+    await P.setup('each picks something up', async () => { // a click is final with the first list of the pack that comes 10 s after it; without one the reload would undo it
+      for (const c of [a, b]) { seam(ctx, c, `a ${M.other} given: the page sends its list of the pack`); await give(ctx, c, M.other); }
       await ctx.sleep(3_000);
     });
-    assert.equal(await countOf(a, M.rec), 0, 'A has the box before anybody sent them for it');
-    const early = await stageNow(a, M.quest);
-    assert.ok(!early, `the early click wrote ${M.quest} ${early}`);
-    await P.setup('the page is loaded anew', async () => { noDeath(ctx, a.name, 'before the reload'); await stop(); await reloadPage(a); full(ctx, P, a); });
-    const there = await until(ctx, () => engineHas(a, M.rec), 30_000, 1_000);
-    const back = srvEvents(ctx, 'world.kept_clicks_returned');
-    if (back.length) ctx.log(`   NOTE: the early click had been written down and was given back at the entry: ${JSON.stringify(back.slice(-1))}`);
-    assert.ok(there, `the box is not there any more for A, who clicked it once too early (in "${await cellOf(a)}")`);
-    ctx.log(`   the box is where it was: ${at(there)}`);
+    await none(a, 'A', 'before anybody sent them for it');
+    await none(b, 'B', 'before anybody sent them for it');
+    await P.setup("A's page is loaded anew", () => anew(a, 0));
+    await there(a, 'A');
+
+    await P.setup("B comes into A's party", async () => {
+      await partyUp(ctx, a, [[b, 's41box-b']]);
+      await ctx.sleep(3_000); // B sees A's world from here on
+    });
+    await P.setup("B, who is not on the quest, clicks A's box on its shelf", () => clickBox(ctx, b, "in A's party"));
+    await ctx.sleep(5_000);
+    await none(b, 'B', "after the click in A's party");
     await P.setup('Caius sends A for it', () => stageByHook(ctx, a, M.quest, M.sent, "Caius's orders are played in s2057"));
     await ctx.sleep(2_000);
-    const r = await reach(a, M.rec);
-    assert.ok(r.id && !r.none, `A was sent for the box and finds none: ${JSON.stringify(r)}`);
-    assert.equal(await countUntil(ctx, a, M.rec, (n) => n >= 1, 20_000), 1, 'boxes in A\'s pack after the click');
-    assert.ok(await stageWithin(a, M.quest, M.took, STEP), `the box is taken and the journal is not at ${M.took} (${await stageNow(a, M.quest)})`);
-    ctx.log('   A has the box, one, and stage 7');
+    await fetchBox(ctx, a, 'A');
 
-    const net = await P.setup('A lays the box down beside a friend who is not on the quest', async () => {
-      await partyUp(ctx, a, [[b, 's41box-b']]);
-      assert.ok(!(await stageNow(b, M.quest)), `B is on the quest (${await stageNow(b, M.quest)})`);
-      await snapTo(ctx, b, await poseOf(a), { cell: M.cell, within: 250, what: 'B beside A' });
-      const before = await lying(b, M.rec);
+    const mine = () => srvEvents(ctx, 'world.bound_drop_refused').filter((e) => e.player === a.name && low(e.recordId) === M.rec).length, before = mine();
+    await P.setup('A tries to lay the box down', async () => {
       seam(ctx, a, 'the box laid down with Player->Drop');
       await a.cmd(`mwscript:${M.via}:Player->Drop "${M.rec}" 1`);
-      const n = await until(ctx, async () => (await lying(b, M.rec)).find((x) => !before.includes(x)), 15_000);
-      assert.ok(n, 'B never saw the box on the floor');
-      assert.equal(await countUntil(ctx, a, M.rec, (x) => x === 0, 10_000), 0, 'A still has it');
-      await watch(b);
-      await b.cmd(`takenet:${n}`);
-      assert.ok(await until(ctx, () => asked(b), 8_000), "B's click never left the page");
-      return n;
+      if (await until(ctx, () => mine() > before, 15_000)) return;
+      assert.fail(`the server never refused it (on the floor for A ${(await lying(a, M.rec)).length}, for B ${(await lying(b, M.rec)).length}; A has ${await countOf(a, M.rec)})`);
     });
+    await ctx.sleep(3_000); // the refusal has to come back to the page, and the thing into the pack
+    assert.equal(await countUntil(ctx, a, M.rec, (n) => n === 1, 15_000), 1, 'boxes in A\'s pack after the refused drop');
     await ctx.sleep(5_000);
-    if (await stageNow(b, M.quest)) throw new Unjudged(`B came to be on the quest meanwhile (${await stageNow(b, M.quest)})`);
-    const [bHas, onA, onB] = [await countOf(b, M.rec), (await lying(a, M.rec)).includes(net), (await lying(b, M.rec)).includes(net)];
-    assert.ok(onA && onB && bHas === 0, `after the click of a friend who is not on the quest: the box lies there for A ${onA}, for B ${onB}; B has ${bHas}`);
-    await a.cmd(`takenet:${net}`);
-    assert.equal(await countUntil(ctx, a, M.rec, (n) => n >= 1, 20_000), 1, 'A cannot take the box back');
-    ctx.log("   it stayed at B's click, and A has it back");
+    assert.equal(await countOf(a, M.rec), 1, 'boxes in A\'s pack 5 s later');
+    assert.equal(await stageNow(a, M.quest), M.took, "A's stage after the refused drop");
+    assert.deepEqual([(await lying(a, M.rec)).length, (await lying(b, M.rec)).length], [0, 0], 'boxes on the floor for A and for B');
+    const one = async () => { const d = await docByGlobal(ctx, MARK, MARKS.a); return d ? invCount(d, M.rec) : -1; };
+    assert.ok(await until(ctx, async () => await one() === 1, 20_000, 1_000), `the server's record of A has ${await one()} boxes, not one`);
+    await none(b, 'B', "after A's drop");
+    ctx.log('   the drop was refused and A has the box still, one, at 7, in the server\'s record too');
+
+    await P.setup("B leaves A's party", async () => {
+      await b.cmd('social:PartyLeave:');
+      await b.waitFor("(JSON.parse(window.omw.state.party||'{}').members||[]).length === 0", STEP, `${b.name} is out of the party`);
+    });
+    await P.setup("B's page is loaded anew", () => anew(b, 1));
+    await there(b, 'B');
+    await P.setup('Caius sends B for it, later', () => stageByHook(ctx, b, M.quest, M.sent, "Caius's orders are played in s2057"));
+    await ctx.sleep(2_000);
+    await fetchBox(ctx, b, 'B');
+    assert.equal(await countOf(a, M.rec), 1, 'boxes in A\'s pack after B took one');
   },
   async 1602(ctx, P) {
     const M = GARES, F = FIRST;
@@ -239,12 +273,25 @@ export const PARTS = {
       return p;
     });
     const set = async () => Math.max(Number(await stageNow(b, M.quest)) || 0, await stored(ctx, b, MARKS.b, M.quest));
-    await P.setup('B asks Gares about Dagoth Ur', async () => {
-      await snapTo(ctx, b, { x: M.at.x - 250, y: M.at.y, z: M.at.z + 10 }, { cell: M.cell, within: 700, what: 'before Gares' });
+    await P.setup('Gares speaks to B, who asks him about Dagoth Ur', async () => {
+      seam(ctx, b, `the topic "${M.topic}" is known before (topic:)`);
+      await teachTopic(b, M.topic);
+      // Two steps: he speaks the moment B is near, and the simulator holds him only for somebody whose body it already has within 4096 units of him.
+      await snapTo(ctx, b, M.far, { cell: M.cell, within: 300, what: 'some way off Gares' });
       await b.waitFor(standingExpr(M.rec), LONG, 'B sees Gares, who stands there for A');
-      await ctx.sleep(2_000);
-      await closeWindows(ctx, b).catch((e) => ctx.log(`  (${first(e)})`)); // he speaks first to whoever comes near
-      await converse(ctx, b, M.rec, [{ topic: M.topic, expectInfo: M.info }]);
+      await ctx.sleep(4_000);
+      const mode = await b.eval('window.omw.state.uiMode||"none"');
+      if (mode !== 'none') { ctx.log(`   a ${mode} window is open before B is near Gares: closed`); await closeWindows(ctx, b); }
+      const since = srvEvents(ctx, 'simpeer.output').at(-1)?.ts ?? '';
+      await snapTo(ctx, b, { x: M.at.x - 250, y: M.at.y, z: M.at.z + 10 }, { cell: M.cell, within: 700, what: 'before Gares' });
+      await b.waitFor(`(function(){var l=JSON.parse(window.omw.state.dialogueLock||"{}");return window.omw.state.uiMode==="Dialogue"&&l.granted===true&&String(l.ref||"").toLowerCase()===${JSON.stringify(M.rec)};})()`,
+        30_000, 'Gares speaks to B first');
+      await bot(b, 'topics', { what: "Gares's window" });
+      await pickTopic(b, M.topic, { expectInfo: M.info });
+      const held = peerSaid(ctx, /dialogue hold ON on dagoth gares/i, since).at(-1), blows = held ? peerSaid(ctx, /hit on peer: .* by dagoth gares ok=true/i, held.ts) : [];
+      ctx.log(`   he answered in the window he opened himself; the simulator ${held ? 'held him' : 'did not hold him'} for the talk`);
+      if (blows.length) ctx.log(`   he hit B ${blows.length} time(s) during the talk: a fight goes before a hold, and a menu protects nobody (DECISIONS-V2 OT3-535, decision 4)`);
+      await goodbye(b).catch(() => {});
     });
     await ctx.sleep(4_000);
     const refused = srvEvents(ctx, 'quest.talk_journal_corrected').filter((e) => low(e.questId) === M.quest && Number(e.refused) === M.says && e.from === b.name);

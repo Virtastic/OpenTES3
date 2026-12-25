@@ -12,7 +12,7 @@ interface Scen {
   FIRST: { quest: string; given: number; asked: number; joined: number; ordered: number; orders: string };
   WAY: { cell: string; via: string; who: string; topic: string; info: string };
   CUBE: { quest: string; sent: number; took: number; cell: string; via: string; rec: string; at: P; guard: string; guardAt: P; other: string; FINAL_MS: number };
-  GARES: { quest: string; sent: number; says: number; topic: string; info: string; cell: string; via: string; rec: string; at: P };
+  GARES: { quest: string; sent: number; says: number; topic: string; info: string; cell: string; via: string; rec: string; at: P; far: P };
   ORDER: number[]; CLAIMS: Record<string, string>; LIMIT_MS: Record<string, number>; PARTS: Record<string, unknown>; timeoutMs: number; managedPeer: boolean; serverRules: string;
   wantedOf(only?: string): number[]; countSends(w: unknown): number;
 }
@@ -68,6 +68,7 @@ test('s2241: the lines and scripts it plays', { skip }, async () => {
   line('orders', F.orders, 'caius cosades', journal(F.quest, F.ordered));
   line(G.topic, G.info, G.rec, journal(G.quest, G.says));
   srcMatch(code(scriptOn(db, G.rec).text), /OnDeath == 1[\s\S]*Journal A2_2_6thHouse 50/i);
-  srcMatch(code(scriptOn(db, G.rec).text), /GetDistance Player < 1000[\s\S]*ForceGreeting/i, 'he speaks first: the window is closed before he is asked');
+  srcMatch(code(scriptOn(db, G.rec).text), /GetDistance Player < 1000[\s\S]*ForceGreeting/i, 'he speaks first, and is asked in that window');
+  assert.ok(dist([G.far.x, G.far.y, G.far.z], G.at) > 2_000 && dist([G.far.x, G.far.y, G.far.z], G.at) < 4_096, 'the first stop: too far for his greeting and his eyes, near enough for the simulator to hold him');
   srcMatch(code(scriptOn(db, C.rec).text), new RegExp(`GetJournalIndex ${C.quest} >= ${C.sent} \\)\\s*journal ${C.quest} ${C.took}\\s*set doOnce to 1\\s*Activate`, 'i'));
 });

@@ -24,5 +24,7 @@
 - **Known, decided, no loss:** Gares may attack whoever is talking to him: an open window protects nobody from an NPC (OT3-535 decision 4). His lines write 40 to 49 and nothing in
   the game asks for those; his death writes 50, which Caius asks for.
 - **Proof:** `unsent1602.test.ts` (on the retail masters: red first at A1_1 18, now the friend plays the line to the end, and kills a Gares of their own).
-  Found by the late-friend walks (`latejoin2757.test.ts`). Not played in the harness.
+  Found by the late-friend walks (`latejoin2757.test.ts`).
+  Played once (`s2241`, 98b03052f, 25 December) and not judged: the scenario shut the window that Gares opens himself, and by then he fought the friend and
+  talked to nobody (`busy_combat`, as in the original). Mended to ask in his own window; not played yet.
 - **Ships with:** a peer image build (server only). No engine rebake, no new tables. OT3-2902.
