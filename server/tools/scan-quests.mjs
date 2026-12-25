@@ -3984,6 +3984,11 @@ export function scan(files, opts = {}) {
   // has finished MG_KillTelvanni gives nothing, and took the 20 from everybody). No faction argument means the speaker's (ONAM's faction, else the
   // INFO's speaker-faction filter); a script writer with none named is left out of the reward.
   const standingRows = new Map(), standingFrom = new Map();
+  const own504 = (quest, index) => { // this stage stays the member's own to take (phase-quests.json `pick`, below)
+    const row = (quests[quest].pick ??= []);
+    if (!row.includes(Number(index))) row.push(Number(index));
+    row.sort((x, y) => x - y);
+  };
   for (const s of liveSources) {
     const own = s.from.startsWith('info:') ? ((s.actor && db.npcFaction?.get(s.actor)) || s.faction || null) : null;
     for (const st of s.parsed.standing ?? []) {
@@ -4005,6 +4010,10 @@ export function scan(files, opts = {}) {
     const at = key.lastIndexOf(':');
     const quest = key.slice(0, at), index = key.slice(at + 1);
     const rows = memberRows(standingFrom.get(key), quest, Number(index), all);
+    // Finding 2684: an ending where one line gives standing and another none (Athyn Sarethi makes a Redoran his man, with a rank, and only
+    // thanks a stranger): the least is nothing, and past the ending the line is gone. It is the member's own, as with things (504).
+    const some = (r) => r.raise.length > 0 || Object.values(r.rep).some((n) => n > 0);
+    if (quests[quest].branches.includes(Number(index)) && standingFrom.get(key).every((s) => s.from.startsWith('info:')) && rows.some(some) && !rows.every(some)) own504(quest, index);
     const rep = {};
     for (const f of new Set(rows.flatMap((r) => Object.keys(r.rep)))) {
       const n = Math.min(...rows.map((r) => r.rep[f] ?? 0));
@@ -4060,9 +4069,7 @@ export function scan(files, opts = {}) {
   // hand on neither, and past the stage the line is gone, so it stays the member's own.
   const picks = (quest, index, ids) => {
     if (ids.every((r) => r.length === ids[0].length && r.every((id) => ids[0].includes(id)))) return;
-    const row = (quests[quest].pick ??= []);
-    if (!row.includes(Number(index))) row.push(Number(index));
-    row.sort((x, y) => x - y);
+    own504(quest, index);
   };
   // OT3-1063 (finding 095): stage -> the items its writer hands the player with it (phase-quests.json
   // `items`: { "<index>": { item: n } }). B8_MeetVivec 50's Wraithguard, A1_4_MuzgobInformant 55's
