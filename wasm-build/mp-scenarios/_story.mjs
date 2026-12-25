@@ -348,7 +348,7 @@ const labelOf = (st) => (st.set ? `set ${st.set.map((x) => x.join(' ')).join(', 
 /**
  * @param spec { tag, start, peer: a cell for the sim peer, needs?: master files, anchors: cell -> a static, tough: steps, or async (ctx, c) => its health,
  *   quests: string[], globals?: string[], steps: Step[] | (S) => Step[], opening?(S), items?: { a, b, both }, spells?: { both, neither },
- *   finale?(S), stranger: { cell, at?, stands?: rec[], hidden?: rec[] }, what, pass }
+ *   finale?(S), short?: true (the end is left out: steps, findings, over), stranger: { cell, at?, stands?: rec[], hidden?: rec[] }, what, pass }
  */
 export async function playStory(ctx, spec) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -381,6 +381,12 @@ export async function playStory(ctx, spec) {
     ctx.log(`   ${((Date.now() - t1) / 1000).toFixed(0)} s`);
   }
   await S.ready().catch(() => {});
+  if (spec.short) { // only the first beats, played often: no stranger, no relog
+    if (errsOf().length) S.find(`Lua errors: ${[...new Set(errsOf())].slice(0, 5).join(' | ')}`);
+    f.check(`${spec.what}, SHORT`);
+    ctx.log(`PASS, SHORT FORM ONLY: ${spec.steps.length} beats in ${mins()} min; the rest of the story was not played`);
+    return;
+  }
   if (spec.finale) await spec.finale(S).catch((e) => S.find(`the end: ${first(e)}`));
   await Promise.all(S.both.map((c) => closeAll(c).catch(() => {})));
 

@@ -85,8 +85,12 @@ export const STEPS = [
   { by: 'b', q: Q, stage: 100, ...korst, talk: [['ristaag', '402925034215549759']], takes: [HEART] },
 ];
 
+/** S2066_SHORT=1: the same way from the start to stage 50 and no further, to play the moment between 45 and 50 often (OT3-3047). Nothing before it is left
+ *  out: the first walk and the halt after it are what the friends' pages remember when the second walk is ordered. Its PASS says nothing of the hunt. */
+const SHORT = process.env.S2066_SHORT === '1';
+
 export const SPEC = {
-  tag: 'str', start: HUT, peer: WOODS, anchors: ANCHORS, steps: STEPS, tough: 8, skip: solSkip(WOODS), quests: [Q], globals: ['wereBdead', 'trackerpause'],
+  short: SHORT, tag: 'str', start: HUT, peer: WOODS, anchors: ANCHORS, steps: SHORT ? STEPS.slice(0, STEPS.findIndex((s) => s.stage === 50) + 1) : STEPS, tough: 8, skip: solSkip(WOODS), quests: [Q], globals: ['wereBdead', 'trackerpause'],
   spells: { both: ['bm_summonbear'] },
   stranger: { cell: WOODS, hidden: [ROLF, 'sattir the bold', 'grerid axe-wife', WOLF] },
   what: 's2066 the Ristaag walked by two friends',
