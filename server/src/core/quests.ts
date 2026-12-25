@@ -25,6 +25,7 @@ import { partyNear } from '../phase/partyphase';
 import { cellMapFull, MAX_KEYS_PER_CELL, type CellStore, type FactionState } from '../persist/cellstore';
 import type { OpenMenu, PlayerDoc, PlayerStore } from '../persist/playerstore';
 import { calendarAfter, daysPassed } from './worldtime';
+import { FIVE_HOURS, asTheyLeftIt } from './fivehours';
 import { guardedTimeout } from './beat';
 import { log } from '../log';
 import { cureCheck } from './curecheck';
@@ -1468,13 +1469,19 @@ export class Quests {
     // OT3-278: and their locals, restored as soon as each script is running again.
     const saved = player.system === true ? undefined : this.ctx.players.getCached(player.charId)?.scriptVars;
     const vars: Record<string, Record<string, number>> = {};
-    for (const s of running) if (saved?.[s] && Object.keys(saved[s]!).length > 0) vars[s] = { ...saved[s]! };
+    for (const s of running) if (saved?.[s] && Object.keys(saved[s]!).length > 0) vars[s] = s === FIVE_HOURS ? asTheyLeftIt(saved[s]!, this.hourOf(doc)) : { ...saved[s]! }; // finding 2652
     // Finding 469: and the NPC each was started on (its orders without a ref mean that NPC).
     const on = player.system === true ? undefined : this.ctx.players.getCached(player.charId)?.scriptTargets;
     const targets: Record<string, string> = {};
     for (const s of running) if (on?.[s]) targets[s] = on[s]!;
     player.peer.sendEvent('GlobalScriptsSync', { running: [...running], ...(Object.keys(vars).length > 0 ? { vars } : {}),
       ...(Object.keys(targets).length > 0 ? { targets } : {}), ...(anyItems ? { items } : {}) });
+  }
+
+  /** The hour on a character's own clock. */
+  private hourOf(doc: { timeOffsetHours?: number } | undefined): number {
+    const h = this.ctx.cells.worldM7().time.gameHour + (this.ctx.clockOffsetOf?.(doc?.timeOffsetHours ?? 0) ?? 0);
+    return ((h % 24) + 24) % 24;
   }
 
   // OT3-541 / OT3-543: THE WORLD'S NEW GAME (core/worldsetup.ts). Vanilla's Startup, Tribunal's
