@@ -1469,7 +1469,13 @@ export class Quests {
     // OT3-278: and their locals, restored as soon as each script is running again.
     const saved = player.system === true ? undefined : this.ctx.players.getCached(player.charId)?.scriptVars;
     const vars: Record<string, Record<string, number>> = {};
-    for (const s of running) if (saved?.[s] && Object.keys(saved[s]!).length > 0) vars[s] = s === FIVE_HOURS ? asTheyLeftIt(saved[s]!, this.hourOf(doc)) : { ...saved[s]! }; // finding 2652
+    for (const s of running) if (saved?.[s] && Object.keys(saved[s]!).length > 0) vars[s] = { ...saved[s]! };
+    // Finding 2652: written down too. The page files only what differs from what it was told: the new start never would be.
+    const five = vars[FIVE_HOURS];
+    if (five) {
+      const mine = (vars[FIVE_HOURS] = asTheyLeftIt(five, this.hourOf(doc)));
+      this.ctx.players.update(player.charId, (d) => { (d.scriptVars ??= {})[FIVE_HOURS] = { ...mine }; });
+    }
     // Finding 469: and the NPC each was started on (its orders without a ref mean that NPC).
     const on = player.system === true ? undefined : this.ctx.players.getCached(player.charId)?.scriptTargets;
     const targets: Record<string, string> = {};

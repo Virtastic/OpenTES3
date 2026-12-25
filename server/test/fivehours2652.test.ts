@@ -22,6 +22,11 @@ test('finding 2652: at the login as much of the five hours has passed as when th
   near(at(14, 16, 3)['starthour'], 25, 'back at night: the script counts 3 as 27');
   near(at(23, 27, 12)['starthour'], 8, 'four hours over midnight, back at noon');
   near(at(14, 0, 20)['starthour'], 20, 'taken a moment before: nothing has passed');
+  assert.equal(at(14, 0, 20)['currenthour'], 0, 'and it still has not looked');
+  for (const [first, then] of [[23, 12], [3, 9.5], [12, 23]] as const) { // two logins, the second before the page has filed a thing
+    const once = asTheyLeftIt({ initialized: 1, starthour: 14, currenthour: 16 }, first), twice = asTheyLeftIt(once, then);
+    near(twice['currenthour']! - twice['starthour']!, 2, `back at ${first}, again at ${then}`);
+  }
   assert.deepEqual({ ...at(14, 16, 16) }, { initialized: 1, starthour: 14, currenthour: 16, timer: 120, carniusloc: 2 }, 'the same hour: nothing changes, and never anything else');
   for (const v of [{}, { initialized: 0, starthour: 14, currenthour: 16 }, { initialized: 2, starthour: 14, currenthour: 16 }, { initialized: 1 }]) assert.deepEqual(asTheyLeftIt(v, 5), v, 'not begun, or over');
 });
@@ -48,6 +53,16 @@ test('finding 2652, on the server: the page is told the start by its own clock, 
   };
   const back = await relog();
   near(back['colonyreporttimer']!['starthour'], hour(0) - 2, 'two hours have passed');
+  // The page files what differs from what it was told (diffScriptVars): the hour and the seconds, never the start.
+  const file = async (timer: number): Promise<void> => {
+    a.c.sendEvent('GlobalScriptVars', { id: 'ColonyReportTimer', vars: { currenthour: hour(0), timer } });
+    await until(() => w.server.playerStore.getCached(a.charId)?.scriptVars?.['colonyreporttimer']?.['timer'] === timer, 'filed');
+  };
+  await file(210);
+  const again = (await relog())['colonyreporttimer']!;
+  near(again['starthour'], hour(0) - 2, 'the second login: still two hours');
+  near((await relog())['colonyreporttimer']!['starthour'], hour(0) - 2, 'the third, after a page that was gone before its first look');
+  await file(220);
   assert.equal(back['colonyreporttimer']!['timer'], 200);
   assert.deepEqual(back['sleepers'], { starthour: 7, initialized: 1, currenthour: 12 }, 'no other script\'s number is touched');
   // Their own clock is ahead by what they rested.
