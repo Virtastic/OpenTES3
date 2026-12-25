@@ -129,6 +129,22 @@ test('pure: a licensed first blow forks: fact for the attacker, a variant in the
   assert.equal(h.forks.request(req(99)), 'no_player');
 });
 
+// Finding 2653: a taunted NPC's fight is claimed as the talk ends, and the player strikes in the same second, before the simulator has shown
+// them their copy: the blow is held back on the shared one and asks for a fork that is there. No first strike, so no assault.
+test('finding 2653 pure: a blow after the claim of a talk begins nothing; one before it is the first strike', () => {
+  const at = (h: ReturnType<typeof harness>): Record<string, unknown> => h.variants.get(`${CELL}|${X}|${h.keyOf('B')!}`)! as never;
+  const talked = harness();
+  assert.equal(talked.forks.request({ cellKey: CELL, refKey: X, playerId: 1 }), 'forked', 'the claim (onCombatOrderFork)');
+  assert.equal(talked.forks.request(req(1, { blow: true })), 'already');
+  assert.equal(at(talked)['combat'], 1);
+  assert.equal(at(talked)['struck'], undefined);
+  assert.equal(at(talked)['crime'], undefined);
+  const struck = harness();
+  assert.equal(struck.forks.request(req(1, { blow: true })), 'forked');
+  assert.equal(at(struck)['struck'], 1);
+  assert.equal(at(struck)['crime'], true, 'without the claim it is an assault');
+});
+
 // OT3-644: the main quest's back path. With [phases] storyUnlicensedFork an unlicensed blow on a
 // story actor forks into the attacker's own world (Vivec dies for them alone) instead of being
 // refused; off, the OT3-164 rule stands.

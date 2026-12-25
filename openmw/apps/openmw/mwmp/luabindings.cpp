@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <set>
 #include <tuple>
 #include <vector>
 
@@ -110,6 +111,7 @@
 #include "../mwmechanics/aicast.hpp"
 #include "../mwmechanics/aisequence.hpp"
 #include "../mwmechanics/aiwander.hpp" // mp.wanderHome
+#include "../mwmechanics/combat.hpp" // finding 2653
 #include "../mwmechanics/spellcasting.hpp"
 #include "../mwmechanics/spelleffects.hpp" // finding 916
 #include <components/esm3/loadspel.hpp>
@@ -1034,6 +1036,29 @@ namespace MWMP
                 return package->getTypeId() == MWMechanics::AiPackageTypeId::Combat && package->targetIs(player);
             });
             return true;
+        };
+        // Finding 2653: a talk that is over has raised this actor's Fight (a taunt, a line's SetFight or ModFight). Does it go
+        // for our player now, by the original's rule (Actors::engageCombat)? Its copy never judges that itself (finding 1433).
+        // False when it fights us already, and for whoever goes with a player, ours or a friend's: the original's followers and
+        // escorts never start on the player or on each other. A page's only.
+        api["wouldFightUs"] = [](const sol::object& obj) -> bool {
+            if (!isClient() || !obj.is<MWLua::Object>())
+                return false;
+            const ESM::RefNum id = obj.as<MWLua::Object>().id();
+            const MWWorld::Ptr ptr = obj.as<MWLua::Object>().ptrOrEmpty();
+            if (ptr.isEmpty() || !ptr.getClass().isActor() || !isPuppet(id) || isPlayerPuppet(id))
+                return false;
+            const MWWorld::Ptr player = MWMechanics::getPlayer();
+            const MWMechanics::CreatureStats& stats = ptr.getClass().getCreatureStats(ptr);
+            if (stats.isDead() || player.getClass().getCreatureStats(player).isDead()
+                || stats.getAiSequence().isInCombat(player))
+                return false;
+            // A friend's: bodyMaster. Ours: it says 0 for a companion the simulator has not named as ours (actorutil.hpp).
+            if (MWMechanics::bodyMaster(ptr) != 0)
+                return false;
+            std::set<MWWorld::Ptr> ours;
+            MWBase::Environment::get().getMechanicsManager()->getActorsSidingWith(player, ours);
+            return !ours.contains(ptr) && MWMechanics::isAggressive(ptr, player);
         };
         // OT3-1082: how much faster than its formula speed a creature's gait carries it (run: the run
         // animation's velocity over the walk's, for a non-flier; mwmp/puppetgait.hpp). puppet.lua

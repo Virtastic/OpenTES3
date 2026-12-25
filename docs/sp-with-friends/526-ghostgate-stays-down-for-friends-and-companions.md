@@ -25,3 +25,5 @@
   companion on foot stays behind a shut one.
 - **Proof:** `server/test/ghostgates526.test.ts` on the retail files, failed before. Scenario s2043, unrun.
 - **Needs:** peer rebuild (tables); `[sharing] scriptClasses = true`, as the config template has it. OT3-2362.
+- **Later:** the server saved the scripts' "the gate is moving" for the next sim peer, so a restart of the simulator while a gate was up left its
+  switches dead for everybody: [2626](2626-the-ghostgate-after-a-restart.md) (OT3-3555).

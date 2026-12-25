@@ -71,6 +71,11 @@
    "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
    "textHash": "b27c4578321a4173"
   },
+  "sothaimperfectdoor": {
+   "run": "client",
+   "reason": "OT3-1063 finding 2625 (OT3-3551): the door behind the Imperfect opens for whoever has killed it (GetDeadCount). On the sim peer that is the world's count. He has Fight 0 until his own script wakes him, so a player who strikes first has him in a private fight: he is dead for that character for good, the world has lost nobody, and the one way on through the Clockwork City stayed shut. On the character's own client the door asks the character's own count, as with script classes off.",
+   "textHash": "c2778034094adc7a"
+  },
   "stalsteamscript": {
    "run": "client",
    "reason": "OT3-1063 finding 816: the six steam vents of the Chamber of Song (BM_Earth). The character's own scripts (stalloopScript, stal1-3Script) Enable a vent for each note; this script on the vent Disables it after 1.2 s. On the sim peer the vent was never on, so on the player's screen every vent went on steaming and the order of the notes could not be seen. It runs on the character's client with the scripts that show the steam.",

@@ -112,6 +112,10 @@ namespace MWWorld
             // launchCosmeticProjectile). mCosmeticTtl: seconds left before it is removed.
             bool mCosmetic = false;
             float mCosmeticTtl = 0.f;
+
+            // Finding 2656: where it began and how long it flies, for the simulator (mwmp/shotlife.hpp).
+            osg::Vec3f mStart;
+            float mSeconds = 0.f;
         };
 
         struct MagicBoltState : public State

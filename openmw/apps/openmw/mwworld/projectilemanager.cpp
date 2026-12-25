@@ -69,6 +69,7 @@
 #include "../mwmp/cosmetichit.hpp"
 #include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/shotlife.hpp"
 
 namespace
 {
@@ -320,6 +321,7 @@ namespace MWWorld
         state.mNode->setNodeMask(MWRender::Mask_Effect);
         state.mNode->setPosition(pos);
         state.mNode->setAttitude(orient);
+        state.mStart = pos;
 
         osg::Group* attachTo = state.mNode;
 
@@ -684,12 +686,17 @@ namespace MWWorld
         mCleanupTimer -= dt;
         if (mCleanupTimer <= 0.0f)
         {
-            mCleanupTimer = 2.0f;
+            constexpr float interval = 2.0f;
+            mCleanupTimer = interval;
 
-            auto isCleanable = [](const ProjectileManager::State& state) -> bool {
-                const float farawayThreshold = 72000.0f;
-                osg::Vec3 playerPos = MWMechanics::getPlayer().getRefData().getPosition().asVec3();
-                return (state.mNode->getPosition() - playerPos).length2() >= farawayThreshold * farawayThreshold;
+            // Finding 2656: on the sim peer not by its own player (mwmp/shotlife.hpp).
+            const bool simPeer = MWMP::isSimPeer();
+            const osg::Vec3f playerPos = MWMechanics::getPlayer().getRefData().getPosition().asVec3();
+            const auto isCleanable = [&](ProjectileManager::State& state) -> bool {
+                state.mSeconds += interval;
+                const osg::Vec3f pos(state.mNode->getPosition());
+                return MWMP::shotIsGone(
+                    simPeer, (pos - playerPos).length2(), (pos - state.mStart).length2(), state.mSeconds);
             };
 
             for (auto& projectileState : mProjectiles)

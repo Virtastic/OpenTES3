@@ -370,7 +370,9 @@ case "$1" in
     case "$FAKE_MODE" in
       setup) echo '{"event":"server.setup_mode"}' ;;
       slow) echo '{"event":"server.boot"}' ;;
-      *) echo '{"event":"simpeer.ready_to_spawn"}' ;;
+      nosim) echo '{"event":"simpeer.ready_to_spawn"}'; echo '{"event":"simpeer.spawned"}' ;;
+      simdead) echo '{"event":"simpeer.ready_to_spawn"}'; echo '{"event":"simpeer.crashed"}' ;;
+      *) echo '{"event":"simpeer.ready_to_spawn"}'; echo '{"event":"simpeer.ready","startupMs":2959}' ;;
     esac; exit 0 ;;
   exec)
     case "$*" in
@@ -450,7 +452,21 @@ test('smoke host script: setup mode fails the smoke and still cleans up', skip, 
 test('smoke host script: a candidate that never gets ready fails at the timeout', skip, () => {
   const r = runSmoke('slow', { timeout: '0' });
   assert.equal(r.status, 1);
-  srcMatch(r.stderr, /not ready after 0s \(ready_to_spawn=0 healthz=0/);
+  srcMatch(r.stderr, /not ready after 0s \(ready_to_spawn=0 simulator=0 healthz=0/);
+  assertCleanedUp(r.calls);
+});
+
+test('OT3-3661: a simulator that never says hello fails the smoke, though everything else is up', skip, () => {
+  const r = runSmoke('nosim', { timeout: '0' });
+  assert.equal(r.status, 1);
+  srcMatch(r.stderr, /ready_to_spawn=1 simulator=0 healthz=1/);
+  assertCleanedUp(r.calls);
+});
+
+test('OT3-3661: a simulator that dies at its start fails the smoke at once, by name', skip, () => {
+  const r = runSmoke('simdead');
+  assert.equal(r.status, 1);
+  srcMatch(r.stderr, /simulator did not start: "event":"simpeer\.crashed"/);
   assertCleanedUp(r.calls);
 });
 

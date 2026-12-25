@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { deflateRawSync, crc32 } from 'node:zlib';
 import vm from 'node:vm';
 import * as modlib from '../src/modlib/index';
+import { pageFn } from './pagecut';
 
 const PLAY = join(import.meta.dirname, '..', '..', 'play');
 const SRC = join(PLAY, 'spmods.js');
@@ -367,6 +368,101 @@ test('OT3-1495: the local folder page checks the masters before it builds the lo
   const body = html.slice(html.indexOf('async function mountAll(files, skip)'));
   assert.ok(body.indexOf('looseGaps(files)') > 0 && body.indexOf('looseGaps(files)') < body.indexOf('buildLoadOrder(rootFiles)'));
   srcMatch(html, /blob: function\(\)\{ return f\.handle\.getFile\(\); \}/);
+});
+
+// OT3-3574: live, 2026-12-25: a folder with Better Heads stopped at the start, because by name the
+// Bloodmoon part comes before the master it needs.
+test('OT3-3574: a plugin of the folder loads after every master it declares, the rest keeps its place', opts, () => {
+  const S = load();
+  const byName = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm', 'Better Heads Bloodmoon.esm', 'Better Heads Tribunal.esm',
+    'Better Heads.esm', 'Patch.esm', 'a.esp', 'b.esp'];
+  const plugins = [
+    { file: 'Better Heads Bloodmoon.esm', masters: ['Morrowind.esm', 'Bloodmoon.esm', 'Better Heads.esm'] },
+    { file: 'Better Heads Tribunal.esm', masters: ['Morrowind.esm', 'Tribunal.esm', 'better heads.ESM'] },
+    { file: 'Better Heads.esm', masters: ['Morrowind.esm'] },
+    { file: 'Patch.esm', masters: ['Morrowind.esm'] },
+    { file: 'a.esp', masters: ['Morrowind.esm', 'b.esp'] },
+    { file: 'b.esp', masters: ['Morrowind.esm'] },
+  ];
+  const order = [...S.looseOrder(modlib, byName, plugins)];
+  assert.deepEqual(order.slice(0, 3), byName.slice(0, 3));
+  for (const p of plugins) for (const m of p.masters) {
+    const at = order.findIndex((f) => f.toLowerCase() === m.toLowerCase());
+    assert.ok(at >= 0 && at < order.indexOf(p.file), `${p.file} after ${m}: ${order.join(', ')}`);
+  }
+  assert.equal(order.length, byName.length);
+  const fine = ['Morrowind.esm', 'x.esm', 'y.esp'];
+  assert.deepEqual([...S.looseOrder(modlib, fine, [{ file: 'y.esp', masters: ['x.esm'] }])], fine);
+  assert.deepEqual([...S.looseOrder(null, byName, plugins)], byName);
+  // The lines the engine gets: __spModCfg throws the page's own list away and builds it from the names again, so
+  // the order has to be made there (a first mend sorted the other list, and the game still stopped).
+  const html = readFileSync(join(PLAY, 'index.html'), 'utf8');
+  const fn = html.slice(html.indexOf('function __spModCfg(lines, o){'));
+  srcMatch(fn.slice(0, 1600), /content: S\.looseOrder\(M\.modlib, rb\.content, window\.__mwLoosePlugins\)/);
+  srcMatch(html, /window\.__mwLoosePlugins = plugins;/);
+  const names = [...byName].reverse().concat('Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa');
+  const base = S.retailBase(modlib, names, []);
+  const lines = S.buildCfg(modlib, ['content=old.esm'], { base: { dataDir: '/mwdata', content: S.looseOrder(modlib, base.content, plugins), archives: base.archives },
+    operatorMods: [], operator: {}, playerMods: [], playerRoot: '/omwspmods' }).lines.filter((l: string) => l.startsWith('content='));
+  const pos = (f: string) => lines.findIndex((l: string) => l.toLowerCase() === `content=${f.toLowerCase()}`);
+  assert.ok(pos('Better Heads.esm') > 0 && pos('Better Heads.esm') < pos('Better Heads Bloodmoon.esm') && pos('Better Heads.esm') < pos('Better Heads Tribunal.esm'), lines.join(' '));
+});
+
+/** The page's own steps from the list by name to the file the engine reads (/openmw.cfg), with a file system that only holds that file. */
+async function localCfg(names: string[], plugins: { file: string; masters: string[] }[], o: { noOrder?: boolean; mods?: Any[]; disabled?: string[]; online?: boolean } = {}): Promise<{ content: string[]; ready: string; errs: string[] }> {
+  const html = readFileSync(join(PLAY, 'index.html'), 'utf8'), S = { ...load() }, body = html.slice(html.indexOf('async function mountAll(files, skip)'));
+  const from = body.indexOf('var lo = buildLoadOrder(rootFiles);'), to = body.indexOf('})();', body.indexOf("removeRunDependency('mw-local');", from)) + 5;
+  assert.ok(from > 0 && to > from, 'the steps are where they were');
+  if (o.noOrder) delete S.looseOrder; // an old spmods.js out of a cache
+  const said: [string, string?][] = [];
+  let file = 'data=/gamedata\ncontent=builtin.esm\nfallback=X,1';
+  const window: Any = { OmwSpMods: S, __mwLoosePlugins: plugins, __mwRootFiles: new Map(names.map((n) => [n.toLowerCase(), n])), __mwDisabled: o.disabled ?? [], __noMovies: true, __omwSpModsReady: Promise.resolve(),
+    __omwMPEnabled: !!o.online, __omwSpSource: o.online ? '' : 'local', __omwSpMods: { modlib, profile: { id: 'p', name: 'P', operator: {} }, playerMods: o.mods ?? [], safe: false } };
+  await new Promise<void>((done, fail) => {
+    const g: Any = { window, Map, Set, Array, JSON, Promise, setTimeout, location: { search: '' }, rootFiles: window.__mwRootFiles,
+      append: (t: string, c?: string) => { said.push([t, c]); }, mountAssetPack: async () => null, omwLookCfgLines: () => [], omwTextsCfgWritten() {}, removeRunDependency: () => done(),
+      FS: { analyzePath: () => ({ exists: true }), readFile: () => file, writeFile: (_: string, t: string) => { file = t; } } };
+    vm.runInNewContext([pageFn(html, 'buildLoadOrder'), pageFn(html, '__spModCfg'),
+      'if (window.__omwSpSource) window.__omwSpFinishCfg = function(l, o){ return __spModCfg(l, o || {}); };',
+      `var run = async function(){ ${body.slice(from, to)} };`].join('\n'), g);
+    g.run().catch(fail);
+  });
+  return { content: file.split('\n').filter((l) => l.startsWith('content=')).map((l) => l.slice(8)), ready: said.map(([t]) => t).find((t) => t.startsWith('[local] READY')) ?? '',
+    errs: said.filter(([, c]) => c === 'err').map(([t]) => t) };
+}
+
+test('OT3-3574: the file the engine reads has every plugin of the folder after its masters, and the line in the log says the same', opts, async () => {
+  const game = ['Morrowind.esm', 'Morrowind.bsa', 'Tribunal.esm', 'Tribunal.bsa', 'Bloodmoon.esm', 'Bloodmoon.bsa'], official = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'];
+  const heads = [{ file: 'Better Heads Bloodmoon.esm', masters: ['Morrowind.esm', 'Bloodmoon.esm', 'Better Heads.esm'] }, { file: 'Better Heads Tribunal.esm', masters: ['Morrowind.esm', 'Tribunal.esm', 'better heads.ESM'] },
+    { file: 'Better Heads.esm', masters: ['Morrowind.esm'] }];
+  const all = [...game, ...heads.map((p) => p.file)];
+  const r = await localCfg(all, heads);
+  assert.deepEqual(r.errs, []);
+  assert.deepEqual(r.content, [...official, 'Better Heads.esm', 'Better Heads Bloodmoon.esm', 'Better Heads Tribunal.esm']);
+  assert.equal(r.ready, `[local] READY -> ${r.content.join(' + ')} (your files)`);
+
+  // An expansion without its .bsa: __spModCfg makes no list then, and the page's own goes to the engine.
+  const noBsa = await localCfg(all.filter((n) => n !== 'Tribunal.bsa'), heads);
+  assert.deepEqual([noBsa.content, noBsa.ready], [r.content, r.ready]);
+
+  // An .esp that needs another .esp; a folder that is in order already does not move.
+  const esp = [{ file: 'a.esp', masters: ['Morrowind.esm', 'b.esp'] }, { file: 'b.esp', masters: ['Morrowind.esm'] }, { file: 'c.esp', masters: ['b.esp'] }, { file: 'x.esm', masters: ['Morrowind.esm'] }];
+  assert.deepEqual((await localCfg([...game, 'a.esp', 'b.esp', 'c.esp', 'x.esm'], esp)).content, [...official, 'x.esm', 'b.esp', 'a.esp', 'c.esp']);
+  const fine = [{ file: 'x.esm', masters: ['Morrowind.esm'] }, { file: 'y.esm', masters: ['x.esm'] }, { file: 'z.esp', masters: ['y.esm'] }];
+  assert.deepEqual((await localCfg([...game, 'z.esp', 'y.esm', 'x.esm'], fine)).content, [...official, 'x.esm', 'y.esm', 'z.esp']);
+  assert.deepEqual((await localCfg(game, [])).content, official);
+
+  // An expansion switched off is not brought back by a plugin that names it; a master that is not in the folder (it sits in the player's mods) moves nothing.
+  assert.deepEqual((await localCfg(all, heads, { disabled: ['Tribunal.esm'] })).content, ['Morrowind.esm', 'Bloodmoon.esm', 'Better Heads.esm', 'Better Heads Bloodmoon.esm', 'Better Heads Tribunal.esm']);
+  assert.deepEqual((await localCfg([...game, 'a.esp', 'b.esp'], [{ file: 'a.esp', masters: ['In My Mods.esm'] }, { file: 'b.esp', masters: [] }])).content, [...official, 'a.esp', 'b.esp']);
+
+  // The player's own mods stay behind the folder, in the order they were given.
+  const mod = (slug: string, file: string) => ({ slug, name: slug, archive: '', source: '', installedAt: '', enabled: true, archives: [], files: 1, bytes: 1, plugins: [{ file, enabled: true, masters: ['Morrowind.esm'] }] });
+  assert.deepEqual((await localCfg(all, heads, { mods: [mod('second', 'Z Mine.esp'), mod('first', 'A Mine.esp')] })).content, [...r.content, 'Z Mine.esp', 'A Mine.esp']);
+
+  // Online the server's order counts; an old spmods.js out of a cache starts the game as before.
+  assert.deepEqual((await localCfg(all, heads, { online: true })).content, [...official, ...heads.map((p) => p.file)]);
+  assert.deepEqual((await localCfg(all, heads, { noOrder: true })).content, [...official, ...heads.map((p) => p.file)]);
 });
 
 // OT3-1496: live 'Security error when calling GetDirectory' (Firefox's words when a window has no

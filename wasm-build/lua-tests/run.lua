@@ -6505,6 +6505,19 @@ do
   actors.noteCombat(rat, me)
   actors.noteTravel(rat, { x = 1, y = 2, z = 3 }, true)
   check('...and a taunt or AITravel from our own conversation still is', claims() == 3, 'claims=' .. claims())
+  -- Finding 2653: claimed as the talk ends, and not again a second later, when companion.lua sees the same fight.
+  do
+    local before, kept = claims(), #env.calls.events
+    actors.claimTalkFight(rat, me)
+    check('finding 2653: the end of a talk claims the fight at once', claims() == before + 1, 'claims=' .. claims())
+    env.advance(1); actors.noteCombat(rat, me)
+    check('finding 2653: ...companion.lua\'s look after it is the same claim', claims() == before + 1, 'claims=' .. claims())
+    actors.claimTalkFight(rat, me)
+    check('finding 2653: ...the next talk claims anew', claims() == before + 2, 'claims=' .. claims())
+    env.advance(4); actors.noteCombat(rat, me)
+    check('finding 2653: ...and nothing later is swallowed', claims() == before + 3, 'claims=' .. claims())
+    while #env.calls.events > kept do table.remove(env.calls.events) end -- the counts below are of before
+  end
   -- #77: the holder parks the NPC someone is talking to; companion.lua does the parking.
   local sent = {}
   rat.sendEvent = function(_, name, data) sent[#sent + 1] = name .. '=' .. tostring(data and data.on) end
@@ -12982,6 +12995,58 @@ do
     check('refused: the fight is real and stays', #order == 0, table.concat(order, ','))
     mpQ.endFightWithUs, yagrum.activateBy = was, run
   end
+  -- Finding 2653: a taunt, or a line with SetFight and no StartCombat, raises the Fight on the page's copy, and only the engine's
+  -- check makes them attack, which a copy does not have (1433). At the end of the talk it is asked once, about whom the talk raised.
+  do
+    local mpQ, fight, would, asked, sent = package.loaded['openmw.mp'], 30, true, 0, {}
+    local was = mpQ.wouldFightUs
+    local claimed
+    q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'Corprusarium' end,
+      aiSettingsFn = function() return { fight = fight, flee = 30, alarm = 0 } end,
+      talkFightFn = function(o, p) -- how many locks were let go by then: the claim must be there first
+        local n = 0
+        for _, c in ipairs(e.calls.events) do if c.name == 'DialogueLock' and c.body.want == false then n = n + 1 end end
+        claimed = { id = o.id, on = p.id, letGo = n, mayClaim = q.isTalkingTo(o) }
+      end })
+    mpQ.wouldFightUs = function() asked = asked + 1; return would end
+    yagrum.sendEvent = function(_, name, d) sent[#sent + 1] = name .. ':' .. tostring(d.type) .. ':' .. tostring(d.target and d.target.id) end
+    local function talk(before, during, why, says)
+      q.releaseLock('windowclosed')
+      e.advance(10); q.tick(e.now())
+      fight, would, asked, sent = before, says ~= false, 0, {}
+      creaH(yagrum, player)
+      q.handlers.MP_DialogueLockResult({ ref = yagrum, granted = true })
+      q.onLockWindowOpened(yagrum)
+      claimed = nil
+      fight = during
+      q.releaseLock(why or 'windowclosed')
+      return #sent
+    end
+    check('finding 2653: a talk that raised nothing asks nothing, whatever the check would say', talk(90, 90) == 0 and asked == 0)
+    check('finding 2653: raised, and by the original\'s rule not enough: nobody attacks', talk(30, 50, nil, false) == 0 and asked == 1)
+    check('finding 2653: raised, and enough: the copy fights us when the window closes', talk(30, 100) == 1 and sent[1] == 'StartAIPackage:Combat:player', table.concat(sent, ' '))
+    check('finding 2653: ...once', asked == 1)
+    do
+      local n = 0
+      for _, c in ipairs(e.calls.events) do if c.name == 'DialogueLock' and c.body.want == false then n = n + 1 end end
+      check('finding 2653: ...and is claimed in that moment, before the talk is let go', claimed and claimed.id == yagrum.id and claimed.on == 'player'
+        and claimed.mayClaim == true and claimed.letGo == n - 1, claimed and (tostring(claimed.letGo) .. ' of ' .. n) or 'no claim')
+    end
+    check('finding 2653: no claim for a taunt that is not enough', talk(100, 30) == 0 and talk(30, 50, nil, false) == 0 and claimed == nil)
+    talk(30, 100)
+    check('finding 2653: the next talk: they still hate us', talk(100, 100) == 1)
+    check('finding 2653: the simulator has put the Fight back since: not ours any more', talk(30, 30) == 0 and asked == 0)
+    check('finding 2653: ...nor when it is high again without a talk', talk(100, 100) == 0 and asked == 0)
+    check('finding 2653: a line that calms them ends it', talk(30, 100) == 1 and talk(100, 30) == 0 and talk(30, 30) == 0)
+    for _, why in ipairs({ 'dead', 'cellchange', 'noopen' }) do
+      check('finding 2653: a talk ended by "' .. why .. '" starts no fight', talk(30, 100, why) == 0 and asked == 0)
+    end
+    mpQ.wouldFightUs = nil
+    check('finding 2653: an engine without the binding: as before', talk(30, 100) == 0)
+    mpQ.wouldFightUs, yagrum.sendEvent = was, nil
+    q.releaseLock('windowclosed')
+    q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'Corprusarium' end })
+  end
   -- Finding 2373: a guard's arrest takes no lock, and his death closes its window all the same.
   do
     local told = {}
@@ -13413,6 +13478,94 @@ do
   check('Taren has hidden once and walks: both are filed', select(2, sent('doonce')) == 1 and select(2, sent('walkstate')) == 4,
     tostring(select(2, sent('doonce'))) .. ' ' .. tostring(select(2, sent('walkstate'))))
   check('a sign that the game itself does not save says nothing', sent('timer') == 0, tostring(sent('timer')) .. ' sent')
+end
+
+print("finding 2650 quests.lua -- outdoors, what a script does while its player stands in the next cell is filed too")
+do
+  local e, q = questEnv()
+  local cells, version, walks, looks = {}, {}, {}, 0
+  local function cellAt(x, y)
+    local key = x .. ',' .. y
+    if not cells[key] then
+      local c = { isExterior = true, gridX = x, gridY = y, objs = {} }
+      c.getAll = function() walks[key] = (walks[key] or 0) + 1; return c.objs end
+      cells[key], version[c] = c, 1
+    end
+    return cells[key]
+  end
+  e.world.getExteriorCell = cellAt
+  local town, tower = cellAt(-2, -9), cellAt(-2, -10)
+  local player = { id = 'player', cell = town }
+  q.init({ playerFn = function() return player end, ownCellKeyFn = function() return '-2,-9' end })
+  e.mp.cellWatch = function(c, own)
+    if c ~= player.cell then looks = looks + 1 end
+    return own and version[c] or nil
+  end
+  local scripts = {}
+  local function add(cell, id, script, vars)
+    cell.objs[#cell.objs + 1] = { id = id, recordId = id, contentFile = 'morrowind.esm', isValid = function() return true end, cell = cell }
+    scripts[id] = { recordId = script, variables = vars }
+  end
+  for i = 1, 20 do add(tower, 'tree' .. i, 'treeScript', { doonce = 0 }) end
+  add(tower, 'marker', 'lookoutScript', { walkstate = 0, timer = 0 })
+  add(tower, 'thing', 'worldScript', { state = 0 })
+  add(tower, 'rolf', 'rolfScript', { rolftime = 0 })
+  local far = cellAt(-3, -8)
+  add(far, 'unloaded', 'lookoutScript', { walkstate = 5 })
+  version[far] = nil -- the engine does not hold it
+  e.world.mwscript.getLocalScript = function(o) return scripts[o.id] end
+  q.handlers.MP_ScriptClasses({ world = { 'worldscript' }, client = { 'treescript', 'lookoutscript', 'rolfscript' }, both = {} })
+  local function sent(name, value)
+    local n, body = 0, nil
+    for _, c in ipairs(e.calls.events) do
+      if c.name == 'MemberVarUpdate' and c.body.name == name and (value == nil or c.body.value == value) then n, body = n + 1, c.body end
+    end
+    return n, body
+  end
+  local function pass(seconds) for _ = 1, seconds * 4 do e.advance(0.25); q.tick(e.now()) end end
+  q.cellStateHere('-2,-9')
+  scripts.marker.variables.walkstate = 7
+  pass(12)
+  check('not before the state of that cell is here: ours could go out over what it brings', sent('walkstate') == 0, tostring(sent('walkstate')))
+  q.cellStateHere('-2,-10')
+  pass(12)
+  local n, body = sent('walkstate', 7)
+  check('the marker one cell away: its step is filed, once, under its own cell', n == 1 and body.cellKey == '-2,-10', n .. ' ' .. tostring(body and body.cellKey))
+  scripts.marker.variables.walkstate = -1
+  scripts.rolf.variables.rolftime = 1
+  pass(3)
+  check('...and the end of the walk within three seconds', sent('walkstate', -1) == 1, tostring(sent('walkstate', -1)))
+  for i = 1, 20 do scripts['tree' .. i].variables.doonce = 1 end
+  scripts.thing.variables.state = 3
+  pass(12)
+  check('of twenty trees no more than the seven places the marker leaves', sent('doonce') == 7, tostring(sent('doonce')))
+  check('a script of the simulator is not ours to file', sent('state') == 0)
+  check('a cell the engine does not hold is not walked through: that would load it', walks['-3,-8'] == nil and sent('walkstate', 5) == 0)
+  -- What it costs: a quiet minute asks nobody for a script; with somebody coming and going all the time, a cell is walked through twice.
+  local had = walks['-2,-10']
+  q.cellStateHere('-2,-9')
+  pass(60)
+  check('a quiet minute walks through no cell again', walks['-2,-10'] == had, had .. ' -> ' .. walks['-2,-10'])
+  for _ = 1, 60 do version[tower] = version[tower] + 1; pass(1) end
+  check('a restless one at most every half minute', walks['-2,-10'] - had <= 2 and walks['-2,-10'] > had, tostring(walks['-2,-10'] - had))
+  check('the hour Rolf remembers is not filed from next door', sent('rolftime') == 0, tostring(sent('rolftime')))
+  -- Into the marker's cell: asked every second from then on, and nothing is said twice.
+  local all = sent('walkstate')
+  player.cell = tower
+  pass(12)
+  check('...but in his own cell, as before', sent('rolftime', 1) == 1, tostring(sent('rolftime', 1)))
+  check('stepping into that cell says nothing again', sent('walkstate') == all, all .. ' -> ' .. sent('walkstate'))
+  player.cell = { isExterior = false, name = 'Seyda Neen, Arrille\'s Tradehouse', getAll = function() return {} end }
+  pass(25)
+  scripts.marker.variables.walkstate = 9
+  pass(12)
+  check('indoors nothing out there is watched', sent('walkstate', 9) == 0)
+  -- Out again: the server may still have us indoors, and what it refuses would never be said again.
+  player.cell, looks = town, 0
+  pass(1.75)
+  check('just outside, the cells around are left alone for two seconds', looks == 0 and sent('walkstate', 9) == 0, looks .. ' looks')
+  pass(12)
+  check('...and then what happened there is filed', sent('walkstate', 9) == 1, tostring(sent('walkstate', 9)))
 end
 
 print("OT3-2781 quests.lua -- the objects of a cell are asked for their scripts when the cell changes, not every five seconds")
@@ -30876,6 +31029,50 @@ do
     for _, id in ipairs(started) do if id == 'strong_build1_h' then again = true end end
     check('finding 1158: a script that ended while the link was down is not started again, and is told', not again
       and su[#su].stopped[1] == 'strong_build1_h', tostring(again) .. '/' .. tostring(su[#su] and su[#su].stopped[1]))
+    -- s2191 (98b03052f): BETWEEN THE SYNC AND THE FIRST LOOK. A script writes a global after the server's values came and
+    -- before the next beat of the globals: it went into the cache unqueued, and the look saw nothing new.
+    do
+      local function told(name)
+        local v
+        for _, e in ipairs(s.events('GlobalVarUpdate')) do if e.name == name then v = e.value end end
+        return v
+      end
+      local function back(rejoin)
+        store = {}
+        s, q = boot()
+        if rejoin then
+          q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:' })
+          globals.storystep = 1
+          q.tick(100.1)
+          s.net.onClose()
+          q.reset()
+          s.welcome(5)
+        end
+        globals.storystep = 1
+        q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:', oseq = 5 })
+        q.handlers.MP_GlobalVarSync({ globals = { storystep = 1 }, oseq = 5 })
+      end
+      for _, how in ipairs({ { 'a rejoin', true }, { 'a login', false } }) do
+        for _, hook in ipairs({ true, false }) do
+          back(how[2])
+          globals.storystep = 2
+          if hook then q.onGlobalWritten('storystep', 2) end
+          q.tick(120.1)
+          q.tick(121.2)
+          check('s2191: a global written right after the sync of ' .. how[1] .. ' is told' .. (hook and '' or ' (no engine report)'), told('storystep') == 2, tostring(told('storystep')))
+          q.onQuestUpdate('some_quest', 10)
+          q.tick(122.3)
+          q.tick(127.4)
+          print('  later, with a stage: ' .. tostring(told('storystep')))
+          s.net.onClose()
+          q.reset()
+          s.welcome(5)
+          q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:', oseq = 5 })
+          q.handlers.MP_GlobalVarSync({ globals = { storystep = told('storystep') or 1 }, oseq = 5 })
+          check('s2191: ...and stands after the next dropped line', globals.storystep == 2, tostring(globals.storystep))
+        end
+      end
+    end
     -- Finding 986: THE LOCALS OF A QUEST SCRIPT BELONG TO THE STAGE IT WRITES. WereChangeScript writes
     -- BM_Ceremony2 10 and `dreamcount 1` in one run, and only dreamcount 1 ever leads to stage 100, so a character
     -- at stage 10 with dreamcount 0 has no further dream: the werewolf half of Bloodmoon is over. The stage

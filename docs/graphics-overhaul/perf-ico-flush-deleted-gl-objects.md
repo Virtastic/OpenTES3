@@ -83,3 +83,24 @@ per-frame main-thread costs found in the same profiles). Ticket: OT3-1505 (new).
 
 The OSG-side change here (FL1 / SG2 / UA1 option b) is specified, with the one-go staging into `deps/wasm64` and
 `openmw-builder64:1`, in `perf-osg-patch-bundle-fl1-sg2-ua1b.md`.
+
+## Written on 25 December 2026 (OT3-1505): a list of the sets with orphans, instead of FL1
+
+- **Measured** (single player, WebGPU, Arc, 30 minutes of walking, release engine `39084345aa81`,
+  `logs/tour-rc-compare.out`): the sizes known grow from 1,858 to 4,594 and level off, the walk from 0.42 to 1.33 ms a frame
+  with them, 0.9 of the 1.1 ms the frame grew by. A page opened again is back at 0.45 ms.
+  The engine before it (`541aa95e601e`, `logs/tour-compare.out`) does the same: 1,871 to 4,320 sizes, 0.50 to 1.44 ms.
+- **The patch** (`wasm-build/patches/osg-emscripten.patch`, `include/osg/BufferObject`, `src/osg/BufferObject.cpp`):
+  `GLBufferObjectSet::orphan()` puts its set on the manager's list, once; `flushDeletedGLObjects()` visits the listed sets, in
+  the order of the map, and puts back those it did not reach or empty. FL1's flag would have saved only the frames in which no
+  buffer is let go; one released buffer would still have cost the whole walk.
+- **Empty sets stay in the map.** `GLBufferObject::_set` and the list are plain pointers to them, the same meshes and so the
+  same sizes come back at the next visit, and an unvisited set costs a few hundred bytes and no time.
+- **Not changed:** `flushAll`, `discardAll`, `deleteAll` and `makeSpace` walk the whole map (level changes and shutdown); a set
+  they emptied is visited once more and leaves the list. The texture manager has the same loop over few sets (0.03 ms).
+- **Test:** `server/test/osgbufferwalk.test.ts` drives OSG's file as shipped and as patched through the same 3,000 frames: the
+  same buffers go in the same frames and order; with 5,000 sizes known an idle flush locks 1 mutex instead of 5,000.
+- **Build:** new OSG (`git -C deps/src/osg checkout -- .`, `fetch-deps.sh osg`, `build-deps.sh osg`), then `openmw-builder64:1`,
+  then the engine. Two classes of a public header change their layout, so the engine is compiled again, never only linked.
+  The other libraries and the peer (Ubuntu's OSG) stay. `build-osg.sh` refuses a tree with the older patch.
+- **Open:** the gain in the browser, by the same tour.

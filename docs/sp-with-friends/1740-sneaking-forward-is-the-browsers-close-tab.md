@@ -10,6 +10,7 @@
   full screen from the browser's menu in Chrome and Edge (there the page gets Ctrl+W). F11 does not go to full screen,
   because the game takes the key (it hides the HUD, as on the desktop).
 - **How found:** by reading the browsers' sources; a headless browser has no such shortcuts, so it was not seen live.
-- **Open (OT3-2804), a decision for the maintainer.** Possible: (a) Toggle Sneak on by default in the browser on Windows and
-  Linux, for players who never set it: Ctrl is then tapped, not held (recommended); (b) F11 left to the browser while the
-  page is not full screen; the HUD key would then need another place; (c) leave it as it is.
+- **Mended for everybody (OT3-2804, the maintainer, 2026-12-24, who lost a game to it; page only, tests not run, not played):** the page
+  puts Sneak on C in the stored keys before the engine reads them, once (`omwSneakOnC`; the file `sneak_on_c` is the mark), unless C
+  does something else for that player. Whoever puts it back on Ctrl in Options keeps it. `sneakkey1740.test.ts`.
+- **Left for the next engine build (4ca70ee17 on ot3-january):** "Reset Controls" still gives Ctrl, and the text of Toggle Sneak says so.

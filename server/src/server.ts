@@ -1948,7 +1948,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const doc = playerStore.getCached(p.charId);
     const skip = (ck: string): boolean => isChargenCell(ck) || cellsVisible(p.cellKey, ck);
     // Finding 117 (OT3-1580): + the character's own locals a client script reads across cells.
-    const members = memberReplay(doc?.memberVars, (rk) => contentTable.memberRestoreOf(rk), skip, contentTable.isMenuWait.bind(contentTable)); // + finding 130's member-writes; finding 171
+    // Finding 2280: those of the room they stand in too. A resumed page (F5, a crash, a lost GPU) gets that room's state while it still waits in the
+    // boot room, and drops it; the next comes when the room's scripts have run already, from nothing.
+    const members = memberReplay(doc?.memberVars, (rk) => contentTable.memberRestoreOf(rk), isChargenCell, contentTable.isMenuWait.bind(contentTable)); // + finding 130's member-writes; finding 171
     const nm = Object.keys(members).length;
     if (contentTable.enableTargets().size === 0 && nm === 0) return; // no tables: nothing a script enables
     const cells = contentTable.enableTargets().size === 0 ? {} : mirrorFor(viewMirror, doc?.facts, skip);
@@ -2164,6 +2166,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     harness: config.limits.harness,
     storyGlobals: () => (config.sharing.scriptClasses || config.sharing.peerWorldSeedOnly ? contentTable.storyGlobals : undefined),
     peerStoryWrites: () => (config.sharing.scriptClasses || config.sharing.peerStoryIsolation ? contentTable.storyGlobals : undefined),
+    worldRunGlobals: () => (config.sharing.scriptClasses ? contentTable.worldRunGlobals : undefined), // finding 2626
+    worldRunScript: (id) => config.sharing.scriptClasses && contentTable.worldRunScripts.has(id.toLowerCase()), // finding 2626
     actorStoryGlobals: (rid) => contentTable.actorStoryGlobals.get(rid), // OT3-670
     storyFighters: (lower) => { // OT3-670: who fights, in their own fork, an actor whose script reads it
       const out: Player[] = [];
@@ -2277,6 +2281,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     allSent: (p) => WorldState.allSent(p),
     doesMore: (rec) => contentTable.deathDoesMore(rec), // finding 1554
     debts: (charId) => world.uncountedOf(charId),
+    reading: (cellKey, ref, until) => world.noteReading(cellKey, ref, until), // finding 1555
+    counter: (charId, rec) => {
+      const g = contentTable.deathCounterOf(rec), now = g === undefined ? undefined : world.countOf?.(charId, g);
+      return g !== undefined && now !== undefined ? { g, now } : undefined;
+    },
     owe: (cellKey, ref, on) => { if (on) world.oweCountedKill(cellKey, ref, true); else world.forgiveCountedKill(cellKey, ref); }, // finding 1555
     does: (rec, kind, what) => (kind === 'global' ? contentTable.countsDeathOf(rec, what) : contentTable.isKillEffect(rec, kind as 'item' | 'faction' | 'topic')),
     deadIn: (charId, cellKey) => Object.entries(playerStore.getCached(charId)?.facts?.[cellKey] ?? {}).flatMap(([ref, f]) => {
@@ -2295,6 +2304,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   world.spawnUncounted = (refKey) => deathScenes.spawnUncounted(refKey);
   world.stoodAgain = (refKey) => deathScenes.stoodAgain(refKey);
+  world.countOf = (charId, g) => {
+    const doc = playerStore.getCached(charId);
+    if (!doc) return undefined; // not read yet
+    return Object.entries(doc.globals ?? {}).find(([k]) => k.toLowerCase() === g)?.[1] ?? contentTable.globalDefaults?.get(g) ?? 0;
+  };
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
   const dreamDeath = (rec: string): boolean => [...contentTable.deathStagesOf(rec)?.quests ?? []].some(([q, at]) => [...at].some((i) => contentTable.effectTables?.dreamStages?.get(q)?.has(i) === true));
   const dreamDeathRead = (charId: string, rec: string): boolean => Object.entries(playerStore.getCached(charId)?.journal ?? {})

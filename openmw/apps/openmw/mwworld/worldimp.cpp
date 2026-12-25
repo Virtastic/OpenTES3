@@ -3259,8 +3259,11 @@ namespace MWWorld
             return;
         }
 
-        // Bail out if the launch position is underwater
-        if (isUnderwater(MWMechanics::getPlayer().getCell(), worldPos))
+        // Bail out if the launch position is underwater. Finding 2655: on the sim peer in the shooter's cell
+        // (waterplane.hpp shotWaterCell); its own player stands outdoors, whoever shoots.
+        const CellStore* const shooterCell = !actor.isEmpty() && actor.isInCell() ? actor.getCell() : nullptr;
+        const CellStore* const playerCell = MWMechanics::getPlayer().getCell();
+        if (isUnderwater(shotWaterCell(MWMP::isSimPeer(), shooterCell, playerCell), worldPos))
         {
             MWMechanics::projectileHit(actor, Ptr(), bow, projectile, worldPos, attackStrength);
             mRendering->emitWaterRipple(worldPos);

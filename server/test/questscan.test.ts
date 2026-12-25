@@ -403,6 +403,22 @@ test('credit rows ask only the writers that can run, not an abandoned twin (find
   assert.equal(both.spells, undefined); assert.equal(both.items, undefined);
 });
 
+// OT3-1063 finding 2684: an ending where one line raises the rank and another only says thanks. Credited, the friend had neither.
+test('quest table: an ending with standing on one line and none on another is the member\'s own (finding 2684)', () => {
+  const t = run([[
+    ...['Q_SON', 'Q_SUM', 'Q_STEP', 'Q_BOTH'].flatMap((q) => [dial(q, 4), info({ id: `${q}1`, index: 10 }), info({ id: `${q}2`, index: 50, finished: q !== 'Q_STEP' })]),
+    dial('talk', 0), ...['Q_SON', 'Q_SUM', 'Q_STEP', 'Q_BOTH'].map((q) => info({ id: `s${q}`, result: `Journal ${q} 10` })),
+    info({ id: 'n1', result: 'Journal Q_SON 50\nModPCFacRep 5 "Redoran"\nPCRaiseRank "Redoran"' }), info({ id: 'n2', result: 'Journal Q_SON 50\nModDisposition 20' }),
+    info({ id: 'm1', result: 'Journal Q_SUM 50\nModPCFacRep 5 "Redoran"' }), info({ id: 'm2', result: 'Journal Q_SUM 50\nModPCFacRep 3 "Redoran"' }),
+    info({ id: 't1', result: 'Journal Q_STEP 50\nModPCFacRep 5 "Redoran"' }), info({ id: 't2', result: 'Journal Q_STEP 50' }),
+    info({ id: 'b1', result: 'Journal Q_BOTH 50' }), info({ id: 'b2', result: 'Journal Q_BOTH 50\nModPCFacRep -5 "Redoran"' }),
+  ]]);
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { pick?: number[]; standing?: unknown }>).map(([k, v]) => [k.toLowerCase(), v]));
+  assert.deepEqual([q.q_son!.pick, q.q_son!.standing], [[50], undefined]);
+  assert.deepEqual([q.q_sum!.pick, q.q_sum!.standing], [undefined, { 50: { rep: { redoran: 3 } } }], 'more or less of it: the least goes with the credit, as before');
+  assert.deepEqual([q.q_step!.pick, q.q_both!.pick], [undefined, undefined], 'a step on the way, and an ending that only takes away');
+});
+
 // OT3-1063 finding 504: what a stage gives is judged by the lines a member already on the quest can get, and a stage
 // whose lines give different things (by answer, by skill) is the member's own to take.
 test('quest table: a gift only a stranger to the quest misses is handed on, one that differs is `pick` (finding 504)', () => {

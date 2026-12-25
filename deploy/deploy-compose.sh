@@ -119,7 +119,7 @@
 # holds only a COPY of the config (CONFIG_PATH, default $DATA_DIR/config.toml; the live data dir
 # is never mounted) and the live peer's other mounts (game data, ...) read-only, capped at
 # SMOKE_PEER_MEM (default 3g) and refused unless the host has SMOKE_MIN_FREE_MB (default 3584)
-# available. It must log simpeer.ready_to_spawn without setup mode, answer /healthz ok, and the
+# available. It must log simpeer.ready_to_spawn and the simulator's own simpeer.ready, no setup mode, answer /healthz ok, and the
 # candidate engine must serve /index.html with COOP/COEP and proxy /worlds to it (vvardenfell)
 # within SMOKE_TIMEOUT (default 300 s). Then all of it is removed (trap, on every path).
 # GAMEDATA_DIR: host game data for the smoke when the live peer has no /data/gamedata mount

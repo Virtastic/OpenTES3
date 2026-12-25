@@ -37,7 +37,7 @@ test('s2132: Arrille does not look at the thief from the start, and the angles a
 const BOTH: Record<string, { takes: string[]; drops: string[]; given: RegExp[] }> = {
   's1030-item-states-honest-paths.mjs': { takes: ['${CONTENT_GEM.id}'], drops: ['${id}'], given: [/await give\(ctx, a, GEM, 1\)/, /await give\(ctx, a, CUIRASS, 1/, /await give\(ctx, a, ROBE, 1/] },
   // the captain's package is given to B and laid down; the box comes off its place and is laid down by Player->Drop
-  's2241-the-first-steps-with-a-friend.mjs': { takes: ['${rec}', 'reach M.rec'], drops: ['${PACKAGE}'],
+  's2241-the-first-steps-with-a-friend.mjs': { takes: ['${rec}', 'reach CUBE.rec'], drops: ['${PACKAGE}'],
     given: [/await give\(ctx, p\.b, PACKAGE\);[\s\S]*`drop:\$\{PACKAGE\}`/, /rec: 'misc_dwrv_ark_cube00'[\s\S]*Player->Drop "\$\{M\.rec\}" 1`/] },
 };
 test('a scenario that takes a thing off a shelf does not lay it down with drop:', { skip: !existsSync(FILE) }, () => {

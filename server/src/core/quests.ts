@@ -25,6 +25,7 @@ import { partyNear } from '../phase/partyphase';
 import { cellMapFull, MAX_KEYS_PER_CELL, type CellStore, type FactionState } from '../persist/cellstore';
 import type { OpenMenu, PlayerDoc, PlayerStore } from '../persist/playerstore';
 import { calendarAfter, daysPassed } from './worldtime';
+import { FIVE_HOURS, asTheyLeftIt } from './fivehours';
 import { guardedTimeout } from './beat';
 import { log } from '../log';
 import { cureCheck } from './curecheck';
@@ -419,6 +420,10 @@ export interface QuestCtx {
   // causer; the peer's seed and its hearing of human writes stay as storyGlobals decides.
   // undefined = no table or [sharing] peerStoryIsolation off.
   peerStoryWrites?(): ReadonlySet<string> | undefined;
+  /** Finding 2626: the globals only world-run scripts use (content-table worldRunGlobals), lowercased; undefined = classes off or no table. */
+  worldRunGlobals?(): ReadonlySet<string> | undefined;
+  /** Finding 2626: does this script write one of them (content-table worldRunScripts)? Never with the classes off. */
+  worldRunScript?(id: string): boolean;
   /** OT3-670: the story globals a script attached to this actor record reads or writes
    *  (content-table actorStoryGlobals), lowercased; undefined = none or no table. */
   actorStoryGlobals?(recordId: string): ReadonlySet<string> | undefined;
@@ -1469,12 +1474,24 @@ export class Quests {
     const saved = player.system === true ? undefined : this.ctx.players.getCached(player.charId)?.scriptVars;
     const vars: Record<string, Record<string, number>> = {};
     for (const s of running) if (saved?.[s] && Object.keys(saved[s]!).length > 0) vars[s] = { ...saved[s]! };
+    // Finding 2652: written down too. The page files only what differs from what it was told: the new start never would be.
+    const five = vars[FIVE_HOURS];
+    if (five) {
+      const mine = (vars[FIVE_HOURS] = asTheyLeftIt(five, this.hourOf(doc)));
+      this.ctx.players.update(player.charId, (d) => { (d.scriptVars ??= {})[FIVE_HOURS] = { ...mine }; });
+    }
     // Finding 469: and the NPC each was started on (its orders without a ref mean that NPC).
     const on = player.system === true ? undefined : this.ctx.players.getCached(player.charId)?.scriptTargets;
     const targets: Record<string, string> = {};
     for (const s of running) if (on?.[s]) targets[s] = on[s]!;
     player.peer.sendEvent('GlobalScriptsSync', { running: [...running], ...(Object.keys(vars).length > 0 ? { vars } : {}),
       ...(Object.keys(targets).length > 0 ? { targets } : {}), ...(anyItems ? { items } : {}) });
+  }
+
+  /** The hour on a character's own clock. */
+  private hourOf(doc: { timeOffsetHours?: number } | undefined): number {
+    const h = this.ctx.cells.worldM7().time.gameHour + (this.ctx.clockOffsetOf?.(doc?.timeOffsetHours ?? 0) ?? 0);
+    return ((h % 24) + 24) % 24;
   }
 
   // OT3-541 / OT3-543: THE WORLD'S NEW GAME (core/worldsetup.ts). Vanilla's Startup, Tribunal's
@@ -2682,6 +2699,13 @@ export class Quests {
       log('debug', 'quest.client_global_dropped', { name, from: player.name });
       return;
     }
+    if (this.isWorldRunGlobal(lower)) {
+      // Finding 2626: how far a script on the simulator is just now (a gate of the Ghostgate is moving). It ends with that simulator, as
+      // the script's own locals and the gate's pose do: kept, the next one was told that the gate still moves, and no switch worked again.
+      // So it is nobody's record, no seed and no other simulator's business, and a page, which does not run the script, has no say in it.
+      log(player.system === true ? 'info' : 'debug', 'quest.world_run_global', { name, value, from: player.name });
+      return;
+    }
     if (CHARACTER_GLOBALS.has(lower)) {
       // One body's state: the writer's own doc, nobody else's, and nobody told. The peer's
       // dummy and a bot have no character to keep it for.
@@ -2935,6 +2959,11 @@ export class Quests {
     return set !== undefined && set.has(lowerName) && !this.isWorldGlobal(lowerName);
   }
 
+  // Finding 2626: a global that is only the running memory of a script on the simulator.
+  private isWorldRunGlobal(lowerName: string): boolean {
+    return this.ctx.worldRunGlobals?.()?.has(lowerName) === true && !this.isWorldGlobal(lowerName);
+  }
+
   private isWorldGlobal(lowerName: string): boolean {
     if (WORLD_GLOBALS.has(lowerName)) return true;
     return (this.ctx.worldGlobals ?? []).some((g) => g.toLowerCase() === lowerName);
@@ -2963,6 +2992,8 @@ export class Quests {
     for (const k of Object.keys(globals)) {
       const l = k.toLowerCase();
       if (CLIENT_GLOBALS.has(l) || CHARACTER_GLOBALS.has(l)) delete globals[k];
+      // Finding 2626: a seed and a character saved before it may hold the 10 of a gate that was moving as the simulator ended.
+      else if (this.isWorldRunGlobal(l)) delete globals[k];
       // OT3-284: the peer runs world scripts only; a campaign map from before the split may
       // still hold story values, last writer's, which are nobody's to seed it with.
       // OT3-278: with script classes off too (peerStoryIsolation): the peer starts neutral,
@@ -3057,6 +3088,15 @@ export class Quests {
     }
     const memberKey = `${cellKey}|${ref.key}|${name}`;
     const nowMs = Date.now();
+    // Finding 2626: THE LOCALS OF A SCRIPT THAT KEEPS A RUNNING GLOBAL (the Ghostgate's switches: `state` 10, 20, 0) are how far it is just now,
+    // like that global (globalVar). Filed, the 0 of the last run was given back to the simulator that read the cell's record again in the middle
+    // of the next one: the run stopped, the global stayed 10, and the switches were dead for everybody. So none is filed or sent on, and what
+    // the record still holds of that object goes. The simulator names the script with each local, once a second at most.
+    const runs = player.system === true ? str(body.get('script'), 64) : undefined;
+    if (runs !== undefined && this.ctx.worldRunScript?.(runs) === true) {
+      void this.forgetMemberVars(cellKey, ref);
+      return;
+    }
     // OT3-340: THE PEER'S COPY OF A CLIENT-CLASS SCRIPT. With script classes off every engine runs
     // every script, the peer's copy against its dummy: GetJournalIndex 0, GetPCCell wherever the
     // dummy is parked, SayDone at once true, GetButtonPressed -1, its own Random rolls. The
@@ -3375,6 +3415,18 @@ export class Quests {
   private storeMemberVar(cellKey: string, ref: ObjRef, name: string, value: number, by: string): Promise<void> {
     if (this.isMenuWait(cellKey, ref, name, value)) return Promise.resolve(); // finding 171
     const work = (): Promise<void> => this.storeMemberVarNow(cellKey, ref, name, value, by);
+    return this.ctx.inQueue ? this.ctx.inQueue(work) : work();
+  }
+
+  /** Finding 2626: nothing in the cell's record speaks for this object's script any more. */
+  private forgetMemberVars(cellKey: string, ref: ObjRef): Promise<void> {
+    const work = async (): Promise<void> => {
+      const vars = (await this.ctx.cells.get(cellKey)).memberVars;
+      if (vars?.[ref.key] === undefined) return;
+      delete vars[ref.key];
+      this.ctx.cells.markDirty(cellKey);
+      log('info', 'quest.world_run_locals_forgotten', { cellKey, ref: ref.key });
+    };
     return this.ctx.inQueue ? this.ctx.inQueue(work) : work();
   }
 

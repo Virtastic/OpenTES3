@@ -91,5 +91,5 @@ test('1710: the panel uses them', { skip }, () => {
   const at = html.indexOf('function renderSocial(force){'), body = html.slice(at, html.indexOf('FEATURE TOUR', at));
   assert.ok(/!force && hand\.held\(/.test(body) && /omwRowsSync\(rosterBox/.test(body) && /if \(!force\) hand\.changing\(buttonsNow\(\)/.test(body));
   assert.ok(/hand\.refuses\(/.test(html));
-  assert.ok(/socialOpen = true; rosterHeld = \[\]; hand\.fresh\(\);/.test(html) && /if \(t\[0\] === 'players'\) rosterHeld = \[\]; hand\.fresh\(\);/.test(html), 'in order again when opened');
+  assert.ok(/socialOpen = true; (?:omwPromptSeen\(\); )?rosterHeld = \[\]; hand\.fresh\(\);/.test(html) && /if \(t\[0\] === 'players'\) rosterHeld = \[\]; hand\.fresh\(\);/.test(html), 'in order again when opened');
 });

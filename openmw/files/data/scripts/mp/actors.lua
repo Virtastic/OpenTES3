@@ -2494,6 +2494,14 @@ function actors.fightsWithUsOver()
     fightsSaidOfUs = {}
 end
 
+-- Finding 2653: the talk that ends here has set `obj` on us: claimed at once. The player strikes as soon as the window is closed, and
+-- a blow that is there before the claim is an assault; one that comes after it finds the fight running (fork.ts 'already').
+function actors.claimTalkFight(obj, player)
+    actors.talkClaim = nil
+    actors.noteCombat(obj, player)
+    actors.talkClaim = { id = obj.id, at = core.getRealTime() }
+end
+
 -- OT3-1063 (finding 536): THE FIGHTS WE HOLD, FOR WHOEVER COMES LATER. The report below goes out
 -- when the foe changes and never again, so a player who walked in, came through the door or logged
 -- back in during the fight had no Combat package on their copy: no battle music, and an enemy
@@ -2551,6 +2559,8 @@ function actors.noteCombat(obj, target, again, others)
         -- MP_ActorAI and stacks a Combat package on it; companion.lua then read that package
         -- back and claimed it as ours -- refused by the server, every time a creature engaged.
         if not talkingTo(obj) then return end
+        local c = actors.talkClaim -- claimed as the talk ended: companion.lua's look a second later is the same fight
+        if c and c.id == obj.id and core.getRealTime() - c.at < 3 then actors.talkClaim = nil; return end
     end
     local body = { cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = foeId or false, again = again == true or nil }
     if target ~= nil and mp.isSystem() then

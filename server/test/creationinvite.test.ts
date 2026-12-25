@@ -106,7 +106,7 @@ test('589: the prompt a new player gets on the way out names who is waiting', ht
   const T = (c: string, a: Record<string, string> = {}) => STRINGS.en[c]!.replace(/\{(\w+)\}/g, (_, k: string) => a[k]!);
   const text = new Function('pj', 'pageT', `${m[0]}\nreturn omwFinderText;`)((s: string) => (s ? JSON.parse(s) : null), T) as (m: Record<string, string>) => string;
   const who = (name: string) => JSON.stringify([{ acct: 'x', name }]);
-  assert.equal(text({}), STRINGS.en['page.prompt.finder']);
+  assert.equal(text({}), '', 'nobody waits: nothing is said (finding 2571)');
   assert.match(text({ friendRequests: who('Ann') }), /Ann.*friend request/);
   assert.match(text({ friendRequests: who('Ann'), partyInvites: who('Bo') }), /Bo.*party/);
 });

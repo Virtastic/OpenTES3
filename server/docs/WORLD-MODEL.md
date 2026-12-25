@@ -234,7 +234,9 @@ rows, `ContentTable.storyGlobals`). Then:
   written to `campaignGlobals`;
 - a peer story-global write or `JournalEntry` without a causer (`charId`, from `by`) is counted in
   `omwmp_peer_story_dropped_total{kind=global|journal}` and dropped: no fallback credit. With a
-  causer it reaches that character alone.
+  causer it reaches that character alone;
+- a global that only world-class scripts use is the running memory of a script on the peer
+  (`ContentTable.worldRunGlobals`, finding 2626): never saved, never sent on, never taken from a page.
 
 With script classes off (or no table) the peer still runs quest scripts, so all of the above is
 as before: one shared campaign seed, last writer wins, and the journal fallback credit.

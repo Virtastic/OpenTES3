@@ -192,6 +192,7 @@ interface PlacedObject {
     summon?: true; // finding 903: conjured by a private spawn; ends with the engine that ran the spell
     owed?: true; // finding 890: a counted spawn killed while its character was away stands again for them
     uncounted?: true; // finding 1555: owed because their page left first; its late report may still say it was counted
+    reading?: { g: string; n: number }; // finding 1555: it fell a moment ago; counted once this global of theirs has come to `n`. Judged after a restart
     pet?: true; // finding 746: it follows, or has followed, the character it was made for
     stays?: number }; // finding 1756: when it was told to stay (ms); only a talk with it takes it along again
   /** OT3-805: a sim peer's summon of a phase-tagged actor: the summoner's phase keys. Listed and

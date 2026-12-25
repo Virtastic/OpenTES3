@@ -32,7 +32,9 @@
 #     never the live SQLite stores (two servers on one store is how stores get corrupted)
 #   - a memory cap, and a teardown as soon as the checks pass: it is not left to simulate the
 #     whole world beside the live peer
-# Passes when, before TIMEOUT_SEC: the world process logged simpeer.ready_to_spawn and no
+# Passes when, before TIMEOUT_SEC: the world process logged simpeer.ready_to_spawn (written before
+# anything is spawned) AND simpeer.ready (the simulator's own hello; the default region's one starts
+# at boot, with nobody in the world), none of simpeer.spawn_failed / start_timeout / crashed, and no
 # server.setup_mode, the gateway's /healthz says ok, and the candidate engine's Caddy serves
 # /index.html with COOP same-origin and COEP require-corp and proxies /worlds to the candidate
 # gateway, which lists vvardenfell. Everything is removed on every exit path (trap).
@@ -133,7 +135,7 @@ docker run -d --name "$PC" --label "$LABEL" --network "$NET" --restart no \
 docker run -d --name "$EC" --label "$LABEL" --network "$NET" --restart no --memory 512m \
   -e "MP_UPSTREAM=$PC:8080" "$ENG" >/dev/null || fail "docker run $ENG"
 
-ready=0 health=0 page=0 worlds=0
+ready=0 sim=0 health=0 page=0 worlds=0
 deadline=$((SECONDS + TIMEOUT))
 while :; do
   [ "$(docker inspect -f '{{.State.Running}}' "$PC" 2>/dev/null)" = true ] || fail "the candidate peer exited"
@@ -144,6 +146,14 @@ while :; do
   fi
   if [ "$ready" = 0 ] && printf '%s' "$logs" | grep -q 'simpeer.ready_to_spawn'; then
     ready=1; echo "ok   world logged simpeer.ready_to_spawn"
+  fi
+  # With the closing quote: "simpeer.ready" alone is a prefix of ready_to_spawn.
+  if [ "$sim" = 0 ]; then
+    bad="$(printf '%s\n' "$logs" | grep -oE '"event":"simpeer\.(spawn_failed|start_timeout|crashed|crash_loop|no_binary)"' | sort -u | tr '\n' ' ')"
+    [ -z "$bad" ] || fail "the candidate's simulator did not start: $bad"
+    if printf '%s\n' "$logs" | grep -q '"event":"simpeer\.ready"'; then
+      sim=1; echo "ok   the simulator is up: simpeer.ready"
+    fi
   fi
   if [ "$health" = 0 ]; then
     h="$(docker exec "$PC" wget -qO- -T 5 http://127.0.0.1:8080/healthz 2>/dev/null)"
@@ -161,12 +171,12 @@ while :; do
     w="$(docker exec "$EC" wget -qO- -T 5 http://127.0.0.1:8080/worlds 2>/dev/null)"
     case "$w" in *'"vvardenfell"'*) worlds=1; echo "ok   engine proxies /worlds to the candidate gateway: vvardenfell listed" ;; esac
   fi
-  if [ "$ready" = 1 ] && [ "$health" = 1 ] && [ "$page" = 1 ] && [ "$worlds" = 1 ]; then
+  if [ "$ready" = 1 ] && [ "$sim" = 1 ] && [ "$health" = 1 ] && [ "$page" = 1 ] && [ "$worlds" = 1 ]; then
     echo "ok   smoke passed"
     exit 0
   fi
   if [ "$SECONDS" -ge "$deadline" ]; then
-    fail "not ready after ${TIMEOUT}s (ready_to_spawn=$ready healthz=$health index.html=$page worlds=$worlds)"
+    fail "not ready after ${TIMEOUT}s (ready_to_spawn=$ready simulator=$sim healthz=$health index.html=$page worlds=$worlds)"
   fi
   sleep "$POLL"
 done
