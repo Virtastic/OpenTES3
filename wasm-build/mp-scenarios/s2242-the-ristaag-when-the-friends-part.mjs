@@ -8,7 +8,7 @@
 // able to finish alone: the third walk, the werewolves (70), the bear (75), the heart (80) and Korst (100), none of it by a hook.
 //
 // First B's record must SHOW the case (journal 50 or more, script still at the scene of 40); without that the run is NOT JUDGED, which is no PASS.
-// SEAMS: those of s2066, and B is put beside Rolf after the login.
+// SEAMS: those of s2066, B is put beside Rolf after the login, and is given the hook's health again there.
 import assert from 'node:assert/strict';
 import { RETAIL, SCRIPT_CLASSES_RULES, acctName, partyUp, realTables, srvEvents } from './_phase.mjs';
 import { LONG, docByGlobal, joinFresh, mirror, toughen } from './_journey.mjs';
@@ -41,6 +41,8 @@ export const sceneOf = (v) => (v ? ((v.state ?? 0) === -1 ? v.statereset ?? 0 : 
 export const behind = (stage, scene) => scene !== null && ((stage > 45 && stage < 100 && scene <= 20) || (stage > 60 && stage < 100 && scene <= 50));
 
 /** rolfScript ends the hunt (105) in the first daylight: the clock must stay in the night, also over the logout. */
+/** May B's part begin: the health given again, nobody fell meanwhile, and Rolf (null: not in B's cell) has not gone the third way without B? */
+export const ready = ({ hp, deaths, off }) => hp >= 500 && deaths === 0 && (off === null || off < 500);
 export const night = (h) => h >= 21 || h < 6;
 
 const stageOfDoc = (d) => Number(Object.entries(d?.journal ?? {}).find(([k]) => k.toLowerCase() === Q)?.[1] ?? -1);
@@ -96,7 +98,13 @@ export default async function run(ctx) {
   const c = await joinFresh(ctx, 'par-b', boot);
   S.b = c; Object.defineProperty(S, 'both', { get: () => [c] });
   say(`B is back in "${await S.cell(c)}" with ${Q} at ${await stageNow(c, Q)}; repairs at the login: ${JSON.stringify(srvEvents(ctx, 'players.stuck_repair').slice(mended))}`);
-  maxHp[c.name] ||= await toughen(ctx, c, 8);
+  // The hook's health is gone with the login, and rightly: the server gives a level 1 record the health of its attributes back (OT3-848, players.bases_repaired:
+  // 515 to 30). Given again here, or three werewolves and the bear each kill a character of 30 (6fdbbb6f9, 25 December).
+  const fell = () => srvEvents(ctx, 'player.death').filter((e) => e.name === c.name).length, fell0 = fell();
+  maxHp[c.name] = await toughen(ctx, c, 8);
+  const rolf = (await mirror(c, 'actorProbe'))[ROLF], off = rolf ? Math.round(Math.hypot(rolf.x - STOPS.second[0], rolf.y - STOPS.second[1])) : null;
+  say(`HELP OF THE TEST: B, level 1, is given ${maxHp[c.name]} health again after the login, as before it; Rolf stands ${off ?? '?'} units from the second stop, B's clock reads ${(await hourOf(c)).toFixed(1)}`);
+  assert.ok(ready({ hp: maxHp[c.name], deaths: fell() - fell0, off }), `NOT JUDGED: B is not as before the login (health ${maxHp[c.name]}, ${fell() - fell0} deaths meanwhile, Rolf ${off} units from the second stop)`);
   /** Daylight is the scenario's fault, not the game's: said so, and no verdict on the mend. */
   const dark = async (when) => { const h = await hourOf(c), j = Number(await stageNow(c, Q)); assert.ok(night(h) && j !== 105, `NOT JUDGED: ${when} B's clock reads ${h.toFixed(1)} and the journal ${j}: by day Rolf's script ends the hunt`); };
   await dark('after the login');
