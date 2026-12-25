@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { MW } from './esmfacts';
 import { TestClient } from './helpers';
-import { contentRef, groupWorld, settle, until, GROUP_CELL as CELL, type Body } from './partygroup';
+import { contentRef, groupWorld, settle, until, GROUP_CELL as HOME, type Body } from './partygroup';
 import { frame, newWorld, parse } from './scriptplay';
 // @ts-ignore -- a plain .mjs tool, no types
 import * as sq from '../tools/scan-quests.mjs';
@@ -32,9 +32,10 @@ endif
 endif
 endif`;
 
-test('finding 2651: the night beside Rolf is neither given back at the login nor filed', async (t) => {
+// He walks: for half of the hunt he stands in the next cell, and the page names what it files by the cell he stands in.
+for (const [CELL, x, where] of [[HOME, 4096, 'where the files put him'], ['1,0', 8300, 'in the next cell, where he has walked']] as const) test(`finding 2651: the night beside Rolf is neither given back at the login nor filed, ${where}`, async (t) => {
   const menu = (sq.menuLocals as (s: string) => Record<string, unknown>)(NIGHT);
-  const w = await groupWorld(t, {}, { [CELL]: { 'c:60:0': { id: 'rolf' } } }, { 'menu-locals.json': { [CELL]: { 'c:60:0': menu } } });
+  const w = await groupWorld(t, {}, { [HOME]: { 'c:60:0': { id: 'rolf' } } }, { 'menu-locals.json': { [HOME]: { 'c:60:0': menu } } });
   const a = await w.join('Avis');
   a.c.sendEvent('ChargenComplete', {});
   await settle();
@@ -45,7 +46,7 @@ test('finding 2651: the night beside Rolf is neither given back at the login nor
   const c = await TestClient.connect(w.server.port);
   t.after(() => c.close());
   await c.joinExisting('Avis');
-  c.sendCellChange(CELL, 4096, 4096, 0);
+  c.sendCellChange(CELL, x, 4096, 0);
   const st = (await c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === CELL, 6000)).value as { memberVars?: Record<string, Record<string, number>> };
   assert.deepEqual(st.memberVars?.[X], { rolfstate: 10 }, 'his state comes back, the night does not');
   c.sendEvent('MemberVarUpdate', { ref: contentRef(60), cellKey: CELL, name: 'rolfstate', value: 20 });

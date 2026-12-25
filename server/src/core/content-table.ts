@@ -1141,9 +1141,10 @@ export class ContentTable {
    *  scan-quests.mjs menuLocals: a shrine's QuestionState 10/20). Never filed, never replayed. */
   private rawMenuLocals: Record<string, Record<string, unknown>> | undefined = undefined;
   private menuLocalWaits = new Map<string, Map<string, Set<number> | 'all'>>();
+  private menuLocalWaitsOf = new Map<string, Map<string, Set<number> | 'all'>>(); // the same by the ref alone
   setMenuLocals(table: Record<string, Record<string, unknown>>): void {
     this.rawMenuLocals = table;
-    const out = new Map<string, Map<string, Set<number> | 'all'>>();
+    const out = new Map<string, Map<string, Set<number> | 'all'>>(), of: typeof out = new Map();
     for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
       if (!refs || typeof refs !== 'object') continue;
       for (const [r, v] of Object.entries(refs)) {
@@ -1156,14 +1157,16 @@ export class ContentTable {
           const set = new Set(vals.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x !== 0).slice(0, 16));
           if (set.size > 0) names.set(name.toLowerCase(), set);
         }
-        if (names.size > 0) out.set(`${cell.toLowerCase()}|${r}`, names);
+        if (names.size > 0) { out.set(`${cell.toLowerCase()}|${r}`, names); of.set(r, names); }
       }
     }
     this.menuLocalWaits = out;
+    this.menuLocalWaitsOf = of;
   }
-  /** finding 171: this value of this content ref's local only means "a MessageBox is waiting". */
+  /** finding 171: this value of this content ref's local only means "a MessageBox is waiting". Finding 2651: the table names the cell
+   *  the files put it in, a page the one it stands in: whoever walked (Rolf, a cell east for half the hunt) is known by the ref alone. */
   isMenuWait(cellKey: string, refKey: string, name: string, value: number): boolean {
-    const w = this.menuLocalWaits.get(`${cellKey.toLowerCase()}|${refKey}`)?.get(name.toLowerCase());
+    const w = (this.menuLocalWaits.get(`${cellKey.toLowerCase()}|${refKey}`) ?? this.menuLocalWaitsOf.get(refKey))?.get(name.toLowerCase());
     return w === 'all' || w?.has(value) === true;
   }
   get menuLocalRefCount(): number { return this.menuLocalWaits.size; }

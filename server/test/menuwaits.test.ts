@@ -58,6 +58,8 @@ test('menu-wait values are neither replayed nor kept by the content table', () =
   const ck = 'Fort Frostmoth, Imperial Cult Shrine';
   assert.equal(ct.isMenuWait(ck, '1:5', 'QuestionState', 10), true);
   assert.equal(ct.isMenuWait(ck, '1:5', 'QuestionState', 0), false);
+  assert.equal(ct.isMenuWait('Fort Frostmoth', '1:5', 'QuestionState', 10), true, 'finding 2651: the same object, standing elsewhere');
+  assert.equal(ct.isMenuWait('Fort Frostmoth', '1:6', 'QuestionState', 10), false, 'another object');
   const stuck = { '1:5': { QuestionState: 10, other: 3 } };
   assert.deepEqual(withoutMenuWaits(ck, stuck, ct.isMenuWait.bind(ct)), { '1:5': { other: 3 } });
   const r = memberReplay({ [ck]: stuck }, () => new Set(['questionstate', 'other']), () => false, ct.isMenuWait.bind(ct));
