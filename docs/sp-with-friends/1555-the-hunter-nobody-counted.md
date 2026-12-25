@@ -19,6 +19,7 @@
   is gone. Never on a guess: the hunt ends at a count of zero only, so one hunter too many would be as final as one too few. Of all whom a script of the game places, this touches the hunters, the three trackers and the werewolf of the bear hunt.
 - **The first stop does not gain from it.** The mark is written at a death, by a server that has the mend. When the server that is to be replaced by it stops, a hunter felled in its last seconds and not yet
   counted is lost as before. The hunters still standing are kept (636). From then on every stop is covered. So: no hunt in the tombs or against the trackers should be under way at that one stop.
+  Going back to the old image is such a stop too: the old server does not read the mark.
 - **A hunt that already stands still** (by the scripts, not played) does not come free by leaving and coming back, dying or signing in again. The scripts place somebody only while the count is below 3 and fewer than 12
   (trackers: 10) are dead, the hunters' stage is written only by a hunter's own script at a count of zero, and nothing sets the count back. The recount of [2125](2125-hunters-that-were-taken-away-are-waited-for.md) runs
   once for a character, at their first login on this build, so it does not come again. Staff can free them with `/quest set`, as below.

@@ -9,6 +9,7 @@ import { cpSync } from 'node:fs';
 import { groupWorld, settle, until, eventsOf, GROUP_CELL as CELL, type Friend, type GroupWorld } from './partygroup';
 import { tmpDataDir } from './helpers';
 import { WorldState } from '../src/core/worldstate';
+import { DeathScenes } from '../src/core/deathscene';
 
 const REC = 'skaal_hunter';
 const CONFIG = { sharing: { scriptClasses: true } };
@@ -87,4 +88,22 @@ test('finding 1555: ... the page counted it while there was no server, and its n
   await counts(me, 1, -1);
   WorldState.UNSENT_MS = 0;
   assert.deepEqual(await comeAgain(next), []);
+});
+
+test('finding 1555: ... a hunter whose count never came is not waited for with the next one: that one\'s count is the next number', (t) => {
+  const was = DeathScenes.KEEP_MS;
+  t.after(() => { DeathScenes.KEEP_MS = was; });
+  const late: (() => void)[] = [], marks: [string, number | undefined][] = [];
+  const d = new DeathScenes<{ id: number; charId: string }>({ doc: () => undefined, update: () => {}, sees: () => true, near: () => true, at: () => undefined, stagesOf: () => undefined, does: () => true,
+    counter: () => ({ g: 'huntersdead', now: 4 }), reading: (_c, ref, until) => { marks.push([ref, until?.n]); }, deadIn: () => [], finished: () => false,
+    dead: () => true, play: () => true, schedule: (fn) => { late.push(fn); }, showMs: () => 0 });
+  const p = { id: 1, charId: 'x' };
+  d.onSpawnDeath(p, CELL, 'n:1', REC);
+  d.onSpawnDeath(p, CELL, 'n:2', REC);
+  assert.deepEqual(marks, [['n:1', 5], ['n:2', 6]], 'two at once');
+  for (const f of late.splice(0)) f(); // both were on the screen long enough
+  DeathScenes.KEEP_MS = 0; // and that is a while ago
+  marks.length = 0;
+  d.onSpawnDeath(p, CELL, 'n:3', REC);
+  assert.deepEqual(marks, [['n:3', 5]]);
 });
