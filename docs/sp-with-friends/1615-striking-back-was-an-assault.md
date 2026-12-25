@@ -30,10 +30,12 @@
 - **Left as it is:** a witness's copy that has to be built a second time in one fight
   (the place was unloaded) forgets the crime it saw, and its death is no murder then.
 - **Proof:** the Lua runner's "finding 1615" checks, `server/test/phasefork.test.ts`, `stewardcrowd.test.ts` (all fail without the fix),
-  `playersides.test.ts` (whose fight counts), `friendlymatrix.test.ts` (the engine half, read in the source only). Not proven in a game: s2200
+  `playersides.test.ts` (whose fight counts), `friendlymatrix.test.ts` (the engine half, read in the source only). In a game: s2200
+  passed on 98b03052f (25 December, first try, script classes on): the thief struck back at Arrille, a private fight opened, the bounty stayed
+  at 1. Of the second step's cases (a guard on the way to arrest, a spell in the first second, an animal's fight) none was played. Before that s2200
   ran on 60271e3a and said FAIL, but its thief had died 1.6 s before the blow. It now strikes only in a live fight and does not judge a
   blow after a death. On 36aaf16f6 (24 December, s2200) it said FAIL again, bounty 1 to 41, and again it was no verdict: Arrille's scroll of
   cold killed the thief in the simulator 6 ms before the blow was played there, and the server reported the death only after it. The scenario
-  now gives both players 240 more health and does not judge a blow within a second of a death. Finding 1616 passed in that run.
+  now gives both players 240 more health and does not judge a blow within a second of a death. Finding 1616 passed in all three runs.
 - **Known and left:** whoever dies in the same instant in which their own blow is on its way pays for an assault (40 gold).
 - **Needs:** peer rebuild (Lua and C++), server; the same Lua is in the engine image. **Ticket:** OT3-2810.
