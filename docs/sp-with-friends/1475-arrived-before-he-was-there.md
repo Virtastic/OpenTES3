@@ -26,5 +26,5 @@
 - **Seen again, 25 December, 03:11 UTC, on 58edf8bd4 (s2066, two friends):** the second friend's page was told that Rolf and Grerid had arrived 0.1 s after the first friend's order sent them off. The walk is skipped,
   the quest goes on to its end. The scenario had passed on 65b8c54f and 36aaf16f6. **Cause and mend (c67dfdd5e):** it was no arrival at all. The script goes on in the next cell, where the page files
   nothing; back in the first cell the server sent the page the numbers of the first walk again. What a login filed itself for such a script is not sent back to it now. Proof: `server/test/ownlocals3047.test.ts`;
-  the played proof is s2066 on c67dfdd5e, still to come. Left: a connection that drops and comes back in the same page, and a page closed in the next cell.
+  played: s2066 on c67dfdd5e, six of six rounds green, two of them whole. Left: a connection that drops and comes back in the same page, and a page closed in the next cell.
 - **Ticket:** OT3-3047.
