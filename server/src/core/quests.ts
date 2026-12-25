@@ -420,6 +420,8 @@ export interface QuestCtx {
   // causer; the peer's seed and its hearing of human writes stay as storyGlobals decides.
   // undefined = no table or [sharing] peerStoryIsolation off.
   peerStoryWrites?(): ReadonlySet<string> | undefined;
+  /** Finding 2626: the globals only world-run scripts use (content-table worldRunGlobals), lowercased; undefined = classes off or no table. */
+  worldRunGlobals?(): ReadonlySet<string> | undefined;
   /** OT3-670: the story globals a script attached to this actor record reads or writes
    *  (content-table actorStoryGlobals), lowercased; undefined = none or no table. */
   actorStoryGlobals?(recordId: string): ReadonlySet<string> | undefined;
@@ -2695,6 +2697,13 @@ export class Quests {
       log('debug', 'quest.client_global_dropped', { name, from: player.name });
       return;
     }
+    if (this.isWorldRunGlobal(lower)) {
+      // Finding 2626: how far a script on the simulator is just now (a gate of the Ghostgate is moving). It ends with that simulator, as
+      // the script's own locals and the gate's pose do: kept, the next one was told that the gate still moves, and no switch worked again.
+      // So it is nobody's record, no seed and no other simulator's business, and a page, which does not run the script, has no say in it.
+      log(player.system === true ? 'info' : 'debug', 'quest.world_run_global', { name, value, from: player.name });
+      return;
+    }
     if (CHARACTER_GLOBALS.has(lower)) {
       // One body's state: the writer's own doc, nobody else's, and nobody told. The peer's
       // dummy and a bot have no character to keep it for.
@@ -2948,6 +2957,11 @@ export class Quests {
     return set !== undefined && set.has(lowerName) && !this.isWorldGlobal(lowerName);
   }
 
+  // Finding 2626: a global that is only the running memory of a script on the simulator.
+  private isWorldRunGlobal(lowerName: string): boolean {
+    return this.ctx.worldRunGlobals?.()?.has(lowerName) === true && !this.isWorldGlobal(lowerName);
+  }
+
   private isWorldGlobal(lowerName: string): boolean {
     if (WORLD_GLOBALS.has(lowerName)) return true;
     return (this.ctx.worldGlobals ?? []).some((g) => g.toLowerCase() === lowerName);
@@ -2976,6 +2990,8 @@ export class Quests {
     for (const k of Object.keys(globals)) {
       const l = k.toLowerCase();
       if (CLIENT_GLOBALS.has(l) || CHARACTER_GLOBALS.has(l)) delete globals[k];
+      // Finding 2626: a seed and a character saved before it may hold the 10 of a gate that was moving as the simulator ended.
+      else if (this.isWorldRunGlobal(l)) delete globals[k];
       // OT3-284: the peer runs world scripts only; a campaign map from before the split may
       // still hold story values, last writer's, which are nobody's to seed it with.
       // OT3-278: with script classes off too (peerStoryIsolation): the peer starts neutral,
