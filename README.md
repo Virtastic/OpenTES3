@@ -160,8 +160,6 @@ air and distance. On medium and high the game adds:
 On low settings leaves and reeds move in the wind, and the view stays shorter to keep the frame rate up. OpenMW has
 shadows, distant land and shader water too; here they are on by default and tuned for the browser.
 
-Two community packs, Morrowind Optimization Patch and Project Atlas, make many models cheaper to draw.
-
 <table>
 <tr>
 <td width="33%"><img src="docs/img/readme/shop-by-candlelight.jpg" alt="A dim wooden shop lit by candles: a high elf trader behind a counter, shelves of pots on the left, a tapestry behind him"><br><sub>A shop by candlelight</sub></td>
@@ -331,9 +329,6 @@ Nothing is behind a paywall: every mode is free to everyone, and no tier buys a 
 
 - **OpenMW,** the engine this is built on, by the [OpenMW team](https://openmw.org/).
 - **TES3MP,** by [its team](https://github.com/TES3MP/TES3MP), which showed the way for multiplayer in Morrowind.
-- **Morrowind Optimization Patch** by Greatness7, Melchior Dahrk, Remiros and many others, and **Project Atlas** by
-  Melchior Dahrk and the Project Atlas team; the full list of names is in
-  [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md).
 - **The demo world:** the OpenMW Example Suite (CC-BY / CC-BY-SA) by DestinedToDie and contributors, plus the OpenMW
   template data files.
 - **Browser port, WebGPU renderer, shared world, tooling and hosting:** © 2025–2026
