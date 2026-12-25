@@ -240,6 +240,8 @@ export interface QuestCtx {
   // OT3-269: the variant (its phase key) a human naming `refKey` is routed to (worldstate.ts
   // variantRouteFor); undefined = the original. A conversation parks the copy it is held with.
   variantRoute?(player: Player, cellKey: string, refKey: string): string | undefined;
+  /** OT3-3528: the cell next door in which this player's own copy of `refKey` stands (worldstate.ts ownCopyNextDoor). */
+  ownCopyNextDoor?(player: Player, cellKey: string, refKey: string): string | undefined;
   /** Finding 1992: the copy of theirs that does not run yet; null = there will be none (worldstate.ts comingCopy). */
   comingCopy?(player: Player, cellKey: string, refKey: string): string | null | undefined;
   /** Finding 1504: is the actor everybody shares, in `cellKey`, the one `player` sees (no copy of their own, not taken elsewhere)? */
@@ -556,7 +558,8 @@ export class Quests {
   // `at`: the talker's last quest activity (OT3-168: a stalled talker stops parking the NPC).
   // OT3-269: `vphase` = the talker spoke to the variant of that phase (a fork), not the original:
   // the hold parks the copy they see, and the original is let go when ITS last talker leaves.
-  private dialogueLocks = new Map<string, Map<number, { cellKey: string; ref: ObjRef; at: number; vphase?: string; parked?: boolean }>>();
+  // `asked`: the cell the page named, when the one talked to stands in the next (OT3-3528); leaving either ends the talk.
+  private dialogueLocks = new Map<string, Map<number, { cellKey: string; ref: ObjRef; at: number; vphase?: string; parked?: boolean; asked?: string }>>();
   // OT3-446: recentKey(ref, player) -> when that conversation began and this character's stored
   // modifier over the shared base then (0 when none is stored): a persuasion claim is bounded
   // from it. Kept past the release (the claim and the Goodbye race), until the next grant.
@@ -710,6 +713,7 @@ export class Quests {
       return true;
     }
     if (!player.system) this.touchDialogue(player.id, Date.now());
+    const asked = name === 'DialogueLock' ? this.talkNextDoor(player, body) : undefined;
     if (this.refusedAcrossPhase(player, name, body)) return true; // OT3-267
     if ((name === 'ObjectActivated' || name === 'ScriptActivate') && !player.system && this.ctx.ghostEngage) { // OT3-274: a pulse
       const r = parseObjRef(body);
@@ -727,7 +731,7 @@ export class Quests {
       case 'TopicsLearned': this.topics(player, body); break;
       case 'DialogueMenu': this.dialogueMenu(player, body); break;
       case 'FactionReactions': this.factionReactions(player, body); break;
-      case 'DialogueLock': this.dialogueLock(player, body); break;
+      case 'DialogueLock': this.dialogueLock(player, body, asked); break;
       case 'GlobalScriptsUpdate': this.scripts(player, body); break;
       case 'GlobalScriptVars': this.scriptVars(player, body); break;
       case 'ItemScriptVars': this.itemScriptVars(player, body); break;
@@ -3772,7 +3776,7 @@ export class Quests {
   // OT3-155: any number of players may converse with one NPC at once. Each conversation runs
   // on its talker's own client against their own character, so nothing is contended; the
   // grant still gates the actor facts a talker may state (worldstate.ts) and parks the NPC.
-  private dialogueLock(player: Player, body: LTable): void {
+  private dialogueLock(player: Player, body: LTable, asked?: string): void {
     const ref = parseObjRef(body);
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     const want = body.get('want');
@@ -3849,7 +3853,7 @@ export class Quests {
     if (!map) this.dialogueLocks.set(ref.key, (map = new Map()));
     const now = Date.now();
     const park = busy === undefined && coming !== null && this.parkAllowed(ref.key, player.id, now);
-    map.set(player.id, { cellKey, ref, at: now, ...(vphase !== undefined ? { vphase } : {}), parked: park });
+    map.set(player.id, { cellKey, ref, at: now, ...(vphase !== undefined ? { vphase } : {}), parked: park, ...(asked !== undefined ? { asked } : {}) });
     if (!player.system) {
       for (const [k, v] of this.talkStarts) if (now - v.since > Quests.TALK_START_MS) this.talkStarts.delete(k);
       const stored = this.ctx.players?.getCached(player.charId)?.dispositions?.[ref.key];
@@ -3865,6 +3869,19 @@ export class Quests {
     // knows it (cureCheck.speakerOf); never the client's `rid`.
     if (!player.system) cureCheck.noteTalk(player, cureCheck.speakerOf?.(cellKey, ref.key) ?? '');
     player.peer.sendEvent('DialogueLockResult', { ref: refBody(ref), granted: true });
+  }
+
+  /** OT3-3528: a talk asked for over the line of a cell is held in the cell where the player's own copy stands: the check of their world,
+   *  the reach, the hold and its end all take that one. Returns the cell the page named, when it was another. */
+  private talkNextDoor(player: Player, body: LTable): string | undefined {
+    if (player.system || body.get('want') !== true || !this.ctx.ownCopyNextDoor) return undefined;
+    const ref = parseObjRef(body), cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    if (ref?.kind !== 'ref' || !cellKey) return undefined;
+    const near = this.ctx.ownCopyNextDoor(player, cellKey, ref.key);
+    if (near === undefined) return undefined;
+    body.set('cellKey', near);
+    log('info', 'quests.talk_next_door', { from: player.name, ref: ref.key, asked: cellKey, cellKey: near });
+    return cellKey;
   }
 
   // OT3-267: talking to, or activating, an actor or object that is absent from the requester's
@@ -3983,7 +4000,7 @@ export class Quests {
     for (const [key, talkers] of [...this.dialogueLocks]) {
       const mine = talkers.get(playerId);
       if (!mine) continue;
-      if (onlyCellKey !== undefined && mine.cellKey !== onlyCellKey) continue;
+      if (onlyCellKey !== undefined && mine.cellKey !== onlyCellKey && mine.asked !== onlyCellKey) continue;
       this.endTalk(key, playerId);
       // A CELL CHANGE gets the same grace as a Goodbye: a travel service moves the player (this
       // release) and its fare lands a frame later (worldstate.ts merchantGold isDialogueHolder).

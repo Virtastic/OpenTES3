@@ -3670,6 +3670,24 @@ export class WorldState {
     return key === undefined || key === BASE_PHASE ? null : key;
   }
 
+  /** OT3-3528 (s2242): THE ONE ACROSS THE LINE. A page names its player's own cell when it asks for a talk (quests.lua requestLock). Rolf Long-Tooth
+   *  stands 72 units over the edge of a cell: to whoever came from the other side he was "not here in the story you are in", at every click.
+   *  The outdoor cell next to `cellKey` in which `p`'s own world has `refKey`: their living copy runs there, or a quest of theirs put it
+   *  there. Undefined: it is in the named cell, or they have none next door, and the named cell answers as ever. */
+  ownCopyNextDoor(p: Player, cellKey: string, refKey: string): string | undefined {
+    const at = p.system === true ? undefined : parseExterior(cellKey);
+    if (!at || this.variantRouteFor(p, cellKey, refKey) !== undefined || this.refHome(p, cellKey, refKey) !== undefined) return undefined;
+    let sent: string | undefined;
+    for (let x = at.x - 1; x <= at.x + 1; x++) for (let y = at.y - 1; y <= at.y + 1; y++) {
+      const near = `${x},${y}`;
+      if (near === cellKey || !cellsVisible(p.cellKey, near)) continue;
+      const v = this.variantRouteFor(p, near, refKey);
+      if (v !== undefined && this.variants.get(near, refKey, v)?.state === 'live') return near;
+      if (v === undefined && this.refHome(p, near, refKey) !== undefined) sent = near;
+    }
+    return sent;
+  }
+
   /** An event about a variant: to the system peers as is, to the humans in its phase without the
    *  variant's name, to nobody else. Discrete and low-rate (the poses ride the K-tagged batch). */
   private relayVariant(cellKey: string, exceptId: number, name: string, body: Record<string, JsLike>, vphase: string, tagCell: string,
