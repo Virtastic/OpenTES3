@@ -13,4 +13,8 @@
 - **Fix:** a person whom this player's own facts have moved into the cell is there for what the server answers itself (talk, activation,
   containers). What goes on to the simulator is finding [1992](1992-orders-before-the-copy-stands.md).
 - **Proof:** `server/test/nextdoor1991.test.ts`: the third story was refused before. The first two passed before as well; they guard
-  the stranger's talk at home, and that the player does not find them in both cells. Not played. Server rebuild only.
+  the stranger's talk at home, and that the player never gets the one who stands there. Not played. Server rebuild only.
+- **Since OT3-3528 (2026-12-25):** a page names its player's own cell when it asks for a talk. So a player who stands in the old cell and names
+  it is no longer refused, as this test used to say: they get the talk with their own copy next door, and that copy is the one held. The one
+  at home is not held for them, and a stranger can talk to him at the same moment. If the quest's place is not next door, the talk is refused
+  as before. The test now shows all of this.
