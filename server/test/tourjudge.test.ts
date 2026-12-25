@@ -83,3 +83,15 @@ test('every stop says the heap, the graphics memory and the cells so far; every 
   const tour = readFileSync(join(dirname(FILE), 'mp-scenarios', '_grandtour.mjs'), 'utf8');
   assert.ok(tour.includes('ctx.log(tourLine(row)') && tour.includes('ctx.log(homeLine(homes))'), 'the tour prints both as it goes');
 });
+
+test('the JS heap at home is judged behind the collected garbage, the peak as the tab held it', { skip }, async () => {
+  const { judgeTour } = await import(pathToFileURL(FILE).href), { keptAtHome } = await import(pathToFileURL(join(dirname(FILE), 'mp-scenarios', '_grandtour.mjs')).href);
+  const home = (places: number, js: number, more = {}) => ({ stop: 'home', min: places, places, frameMs: 9, draws: 400, used: 653, js, gpu: 700, ...more });
+  const judge = (homes: object[]) => judgeTour(keptAtHome(homes), homes, { budgetMb: 1100 });
+  // the hour of 24 December: 157 and 278 as read, with garbage in it
+  const swing = judge([home(4, 157, { jsKept: 130 }), home(60, 339, { jsKept: 135 }), home(116, 278, { jsKept: 141 })]);
+  assert.deepEqual([swing.failures, swing.growth.js.first, swing.growth.js.last, swing.peakMb], [[], 130, 141, 653 + 339]);
+  assert.match(judge([home(4, 157, { jsKept: 130 }), home(60, 339, { jsKept: 135 }), home(116, 278, { jsKept: 262 })]).failures.join(), /^js: 130 -> 262 MB/, 'what the page keeps still fails');
+  assert.match(judge([home(4, 157, { jsKept: 130 }), home(60, 339, { jsKept: 135 }), home(116, 278, { jsKept: NaN })]).failures.join(), /^js: no reading/, 'no collection, no verdict');
+  assert.match(judge([home(4, 157, { jsKept: 130 }), home(60, 460, { jsKept: 135 }), home(116, 278, { jsKept: 141 })]).failures.join(), /^the tab held 1113 MB/, 'a peak with garbage in it is a peak');
+});

@@ -4,7 +4,11 @@
 // One retail client on the low tier at 1920x1080 goes round the island: to a town, a run of 12 s out of
 // it, on to the next. After every four places it comes home to the same spot in Seyda Neen. At every
 // stop: the engine's allocator, the JS heap, the GPU process's memory (kernel counters, gpu-memory.mjs),
-// engine ms a frame and draws. The garbage collector is never forced: what waits for it is part of the test.
+// engine ms a frame and draws. EVERY TIME AT HOME, the first and the last alike, the browser collects its garbage (HeapProfiler.collectGarbage) behind
+// the usual readings and the JS heap is read once more: THAT reading is judged, the one before it is printed beside it. Decided on 25 December, before the
+// run it is for: in the hour of 24 December the JS heap at home swung between 157 and 339 MB with the browser's own collections, and the limit
+// judges two single readings. The limits are the same. The engine's memory, the GPU's, the frame and the peak are read before the collection. What it
+// can still change: the garbage of a whole hour no longer piles up between two times home, so the peak may come out lower than in a player's tab.
 // One line a stop (two a minute), with the places and cells visited so far, and a GROWTH line every time home: a run that dies half way
 // still shows how it grew. Reported, not judged, for each walk: its longest frame (finding 1660 lets a left town go during it) and the pieces of
 // files the game stood still for (finding 1662 names what comes into view ahead of the player; a run with ?pfwalk=0 is not made here).
@@ -67,6 +71,9 @@ const LOOK = `(function(){ var f = globalThis.__omwLong || null; globalThis.__om
 
 const WAITS = `(function(){ var s = window.StreamFS && StreamFS.stats ? StreamFS.stats() : null; return JSON.stringify(s ? { n: s.misses, ms: s.stallMs } : null); })()`;
 
+/** The homes as they are judged: the JS heap behind the collection. The rows, which give the peak, stay as read. */
+export const keptAtHome = (homes) => homes.map((h) => (h.jsKept === undefined ? h : { ...h, js: h.jsKept }));
+
 export async function grandTour(ctx, renderer) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer(HOME.cell)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
@@ -80,7 +87,7 @@ export async function grandTour(ctx, renderer) {
 
   const rows = [], homes = [], seen = new Set();
   const t0 = Date.now(), minutes = () => (Date.now() - t0) / 60_000;
-  let places = 0, budgetMb = 0, growFailed = 0;
+  let places = 0, budgetMb = 0, growFailed = 0, done = false;
   const stop = async (at) => {
     await goTo(ctx, c, {}, at.cell, at.pos);
     let long = null, waits = null;
@@ -112,15 +119,27 @@ export async function grandTour(ctx, renderer) {
       await ctx.sleep(1_500);
     }
     if (samples.at(-1).cell) seen.add(samples.at(-1).cell);
+    // Judged at home: what the page keeps, not what waits for the collector. Twice, because what a finalizer lets go falls only in the next round.
+    let jsKept;
+    if (at === HOME) {
+      done = homes.length >= 2 && minutes() >= TOUR_MIN;
+      const kept = [];
+      try {
+        for (let i = 0; i < 2; i++) { await c.cdp('HeapProfiler.collectGarbage'); await ctx.sleep(1_500); }
+        for (let i = 0; i < 3; i++) { kept.push(JSON.parse(await c.eval(SAMPLE))); await ctx.sleep(500); }
+      } catch (e) { ctx.log(`the garbage was not collected: ${e.message}`); }
+      jsKept = kept.length ? tourRow('', 0, 0, kept).js : NaN; // no reading: judgeTour fails for it
+    }
     const holds = JSON.parse(await c.eval(HOLDS).catch(() => '{}'));
     const back = (await c.cdp('Runtime.getHeapUsage').catch(() => null))?.backingStorageSize; // Chrome 136 and later
     if (back) holds.back = Math.round(back / 1048576);
-    const row = { ...tourRow(at.name, +minutes().toFixed(1), places, samples), cell: samples.at(-1).cell, heap: samples.at(-1).heapMb, cells: seen.size, long, waits, census: samples.at(-1).census || '', holds };
+    const row = { ...tourRow(at.name, +minutes().toFixed(1), places, samples), cell: samples.at(-1).cell, heap: samples.at(-1).heapMb, ...(jsKept === undefined ? {} : { jsKept }), cells: seen.size, long, waits, census: samples.at(-1).census || '', holds };
     rows.push(row);
     ctx.log(tourLine(row) + (row.census ? `;${row.census}` : '') + ` | holds ${Object.entries(holds).map(([k, v]) => `${k} ${v}`).join(', ')}`); // OT3-2819: what the engine's memory is made of
+    if (jsKept !== undefined) ctx.log(`JS HEAP at home, minute ${row.min}: ${row.js} MB as it was, ${jsKept} MB after the browser was made to collect its garbage (this one is judged)`);
     return row;
   };
-  while (homes.length < 3 || minutes() < TOUR_MIN) {
+  while (!done) { // three times home at least, and TOUR_MIN
     for (let i = 0; i < HOME_EVERY; i++) { await stop(PLACES[places % PLACES.length]); places++; }
     homes.push(await stop(HOME));
     ctx.log(homeLine(homes));
@@ -128,13 +147,14 @@ export async function grandTour(ctx, renderer) {
     await c.eval('JSON.stringify(globalThis.__omwCensus || null)').then((s) => ctx.log(`CENSUS home ${homes.length}, minute ${minutes().toFixed(1)}: ${s}`)).catch(() => {});
   }
 
-  const verdict = judgeTour(homes, rows, { budgetMb });
+  const verdict = judgeTour(keptAtHome(homes), rows, { budgetMb });
   if (growFailed) verdict.failures.push(`${growFailed} memory growths were refused`);
   const trouble = [...new Set(c.logMatches(TROUBLE))].slice(0, 8);
   if (trouble.length) verdict.failures.push(`the client said: ${trouble.join(' | ')}`);
   verdict.pass = verdict.failures.length === 0;
   const file = writeResult(`grand-tour-${renderer}-${TIER}`, { measure: 'grand-tour', ticket: 'OT3-2239', renderer, tier: TIER,
     throttle: THROTTLE, minutes: TOUR_MIN, gl: process.env.SMOKE_GL ?? 'default', budgetMb, cells: [...seen], verdict, rows });
+  ctx.log(`JS heap judged behind collected garbage; without it: ${homes[0].js} -> ${homes.at(-1).js} MB at home`);
   ctx.log(`RESULT: ${verdict.pass ? 'PASS' : 'FAIL'}: ${places} places, ${seen.size} cells, ${JSON.stringify(verdict.growth)}, peak ${verdict.peakMb} of ${budgetMb} MB -> ${file}`);
   assert.ok(verdict.pass, verdict.failures.join('; '));
 }
