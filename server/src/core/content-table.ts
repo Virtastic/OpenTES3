@@ -413,6 +413,8 @@ export class ContentTable {
    *  Ghostgate's gg_gate1_state: "the gate is moving"). Such a script's memory while it runs, the simulator's alone. A count of
    *  deaths (onDeath) is to last and is none of these. undefined = no table. */
   worldRunGlobals: ReadonlySet<string> | undefined = undefined;
+  /** And the scripts that write one, lowercased: their own locals are the rest of the same memory (quests.ts memberVar). */
+  worldRunScripts: ReadonlySet<string> = new Set();
   /** OT3-670: actor record id -> the story globals a client-run local script attached to it reads
    *  or writes (heart_akulakhan -> heartdestroyed), lowercased. The peer's copy of that script
    *  runs for whoever fights the actor, so its copy of these globals is then theirs (quests.ts). */
@@ -540,7 +542,7 @@ export class ContentTable {
     const onActivate: string[] = [];
     const story = new Set<string>();
     const worldWritten = new Set<string>();
-    const worldRun = new Set<string>(), usedElsewhere = new Set<string>(); // finding 2626
+    const worldRun = new Set<string>(), usedElsewhere = new Set<string>(), writersOf = new Map<string, string[]>(); // finding 2626
     const moves = new Set<string>();
     const census = new Map<string, CensusClass>();
     const actorGlobals = new Map<string, Set<string>>();
@@ -622,7 +624,10 @@ export class ContentTable {
       for (const list of [row?.analysis?.globalsRead, row?.analysis?.globalsWritten]) { // finding 2626
         if (Array.isArray(list)) for (const g of list) if (typeof g === 'string') {
           if (run !== 'world' || row?.analysis?.onDeath === true) usedElsewhere.add(g.toLowerCase());
-          else if (list === row?.analysis?.globalsWritten) worldRun.add(g.toLowerCase());
+          else if (list === row?.analysis?.globalsWritten) {
+            worldRun.add(g.toLowerCase());
+            writersOf.set(g.toLowerCase(), [...(writersOf.get(g.toLowerCase()) ?? []), id.toLowerCase()]);
+          }
         }
       }
       // A global a world-run script writes is the world's, whoever reads it: it stays shared.
@@ -688,6 +693,7 @@ export class ContentTable {
     this.storyGlobals = this.scriptClasses ? story : undefined;
     for (const g of usedElsewhere) worldRun.delete(g);
     this.worldRunGlobals = this.scriptClasses ? worldRun : undefined;
+    this.worldRunScripts = new Set([...(this.worldRunGlobals ?? [])].flatMap((g) => writersOf.get(g) ?? []));
     this.actorStoryGlobals = new Map();
     if (this.scriptClasses) for (const [a, set] of actorGlobals) {
       for (const g of worldWritten) set.delete(g);

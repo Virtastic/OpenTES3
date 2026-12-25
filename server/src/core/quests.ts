@@ -422,6 +422,8 @@ export interface QuestCtx {
   peerStoryWrites?(): ReadonlySet<string> | undefined;
   /** Finding 2626: the globals only world-run scripts use (content-table worldRunGlobals), lowercased; undefined = classes off or no table. */
   worldRunGlobals?(): ReadonlySet<string> | undefined;
+  /** Finding 2626: does this script write one of them (content-table worldRunScripts)? Never with the classes off. */
+  worldRunScript?(id: string): boolean;
   /** OT3-670: the story globals a script attached to this actor record reads or writes
    *  (content-table actorStoryGlobals), lowercased; undefined = none or no table. */
   actorStoryGlobals?(recordId: string): ReadonlySet<string> | undefined;
@@ -3086,6 +3088,15 @@ export class Quests {
     }
     const memberKey = `${cellKey}|${ref.key}|${name}`;
     const nowMs = Date.now();
+    // Finding 2626: THE LOCALS OF A SCRIPT THAT KEEPS A RUNNING GLOBAL (the Ghostgate's switches: `state` 10, 20, 0) are how far it is just now,
+    // like that global (globalVar). Filed, the 0 of the last run was given back to the simulator that read the cell's record again in the middle
+    // of the next one: the run stopped, the global stayed 10, and the switches were dead for everybody. So none is filed or sent on, and what
+    // the record still holds of that object goes. The simulator names the script with each local, once a second at most.
+    const runs = player.system === true ? str(body.get('script'), 64) : undefined;
+    if (runs !== undefined && this.ctx.worldRunScript?.(runs) === true) {
+      void this.forgetMemberVars(cellKey, ref);
+      return;
+    }
     // OT3-340: THE PEER'S COPY OF A CLIENT-CLASS SCRIPT. With script classes off every engine runs
     // every script, the peer's copy against its dummy: GetJournalIndex 0, GetPCCell wherever the
     // dummy is parked, SayDone at once true, GetButtonPressed -1, its own Random rolls. The
@@ -3404,6 +3415,18 @@ export class Quests {
   private storeMemberVar(cellKey: string, ref: ObjRef, name: string, value: number, by: string): Promise<void> {
     if (this.isMenuWait(cellKey, ref, name, value)) return Promise.resolve(); // finding 171
     const work = (): Promise<void> => this.storeMemberVarNow(cellKey, ref, name, value, by);
+    return this.ctx.inQueue ? this.ctx.inQueue(work) : work();
+  }
+
+  /** Finding 2626: nothing in the cell's record speaks for this object's script any more. */
+  private forgetMemberVars(cellKey: string, ref: ObjRef): Promise<void> {
+    const work = async (): Promise<void> => {
+      const vars = (await this.ctx.cells.get(cellKey)).memberVars;
+      if (vars?.[ref.key] === undefined) return;
+      delete vars[ref.key];
+      this.ctx.cells.markDirty(cellKey);
+      log('info', 'quest.world_run_locals_forgotten', { cellKey, ref: ref.key });
+    };
     return this.ctx.inQueue ? this.ctx.inQueue(work) : work();
   }
 

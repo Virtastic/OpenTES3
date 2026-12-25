@@ -2167,6 +2167,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     storyGlobals: () => (config.sharing.scriptClasses || config.sharing.peerWorldSeedOnly ? contentTable.storyGlobals : undefined),
     peerStoryWrites: () => (config.sharing.scriptClasses || config.sharing.peerStoryIsolation ? contentTable.storyGlobals : undefined),
     worldRunGlobals: () => (config.sharing.scriptClasses ? contentTable.worldRunGlobals : undefined), // finding 2626
+    worldRunScript: (id) => config.sharing.scriptClasses && contentTable.worldRunScripts.has(id.toLowerCase()), // finding 2626
     actorStoryGlobals: (rid) => contentTable.actorStoryGlobals.get(rid), // OT3-670
     storyFighters: (lower) => { // OT3-670: who fights, in their own fork, an actor whose script reads it
       const out: Player[] = [];

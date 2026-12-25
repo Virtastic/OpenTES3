@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-3555 finding 2626: THE SIMULATOR ENDS WHILE A GATE OF THE GHOSTGATE IS UP. The switches keep "it is moving" in a
 // global of their own. The server saved it and told it to the next simulator, whose switches then waited for a gate
-// that nobody was moving any more: shut for everybody, over every restart.
+// that nobody was moving any more: shut for everybody, over every restart. And without any restart: the switch's own
+// `state` was saved at rest, and a cell record read again in the middle of a run put that 0 into the running script.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -14,7 +15,7 @@ import { Quests } from '../src/core/quests';
 import type { Player, Roster } from '../src/core/players';
 import { tmpDir } from './tmpdirs';
 import { TestClient } from './helpers';
-import { PEER_PASS, evs, questWorld, settle } from './questmpworld';
+import { CELL, K, PEER_PASS, R, evs, questWorld, settle } from './questmpworld';
 
 const MW = process.env.OMW_MWDATA ?? fileURLToPath(new URL('../../play/mwdata', import.meta.url));
 const TOOL = fileURLToPath(new URL('../tools/scan-quests.mjs', import.meta.url));
@@ -33,8 +34,10 @@ test('finding 2626: which globals are only the running memory of a script on the
     tally: { run: 'world', attachedTo: ['rat'], analysis: { onDeath: true, globalsRead: [], globalsWritten: ['rats_dead'] } },
   } as never);
   assert.deepEqual([...(ct.worldRunGlobals ?? [])], ['gg_gate1_state']);
+  assert.deepEqual([...ct.worldRunScripts], ['gg_opengate1'], 'and the scripts whose locals go with them');
   ct.setScriptClasses({});
   assert.equal(ct.worldRunGlobals, undefined, 'no table, no rule');
+  assert.equal(ct.worldRunScripts.size, 0);
 });
 
 test('finding 2626, retail: the two gates of the Ghostgate and nothing else', { skip: existsSync(join(MW, 'Tribunal.esm')) ? false : 'retail data absent' }, () => {
@@ -43,6 +46,7 @@ test('finding 2626, retail: the two gates of the Ghostgate and nothing else', { 
   const ct = ContentTable.defaults();
   ct.setScriptClasses(JSON.parse(readFileSync(join(out, 'script-classes.json'), 'utf8')) as never);
   assert.deepEqual([...(ct.worldRunGlobals ?? [])].sort(), ['gg_gate1_state', 'gg_gate2_state']);
+  assert.deepEqual([...ct.worldRunScripts].sort(), ['gg_opengate1', 'gg_opengate2']);
 });
 
 type World = Awaited<ReturnType<typeof questWorld>>;
@@ -101,6 +105,28 @@ test('finding 2626 wired: a world and a character that hold the 10 already heal 
   await settle();
   assert.deepEqual([told(w2.peer, GATE), told(w2.peer, LASTING)], [[], [4]], 'the simulator: a gate at rest, all else as saved');
   assert.deepEqual([told(back.c, GATE), told(back.c, LASTING)], [[], [4]], 'and the page of whoever pressed');
+});
+
+for (const classes of [true, false]) test(`finding 2626 wired: a cell record read again in the middle of a run, script classes ${classes ? 'on: the run goes on' : 'off: as before'}`, async (t) => {
+  const w = await start(t, classes), SWITCH = 90, OTHER = 91; // two objects of the cell
+  const a = await w.join('Ada');
+  const cells = (w.server.world as unknown as { cells: { get(k: string): Promise<{ memberVars?: Record<string, Record<string, number>> }> } }).cells;
+  // What a world from before this fix holds after one full run: both at rest.
+  Object.assign((await cells.get(CELL)).memberVars ??= {}, { [K(SWITCH)]: { state: 0 }, [K(OTHER)]: { state: 0 } });
+  const says = (index: number, script: string, value: number) => w.peer.sendEvent('MemberVarUpdate', { ref: R(index), cellKey: CELL, name: 'state', value, script });
+  const given = async () => {
+    const vars = (await w.reread())?.['memberVars'] as Record<string, Record<string, number>> | undefined;
+    return [SWITCH, OTHER].map((i) => vars?.[K(i)]?.['state']);
+  };
+  assert.deepEqual(await given(), [0, 0], 'the scene: the record holds both');
+  says(SWITCH, 'GG_OpenGate1', 20);
+  says(OTHER, 'another_script', 5);
+  await settle(300);
+  assert.deepEqual(await given(), classes ? [undefined, 5] : [20, 5]);
+  says(SWITCH, 'GG_OpenGate1', 0);
+  await settle(300);
+  assert.deepEqual(await given(), classes ? [undefined, 5] : [0, 5], 'nor is the 0 at the end of the run filed for the next one');
+  if (classes) assert.deepEqual(evs(a.c, 'MemberVarUpdate').filter((b) => Number(b['value']) !== 5), [], 'and no page is told');
 });
 
 test('finding 2626: with several simulators each has its own gate', () => {
