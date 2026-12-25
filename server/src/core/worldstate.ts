@@ -1588,6 +1588,18 @@ export class WorldState {
   onHolderGained?: (cellKey: string) => void;
   /** OT3-113: a character's own NPC locals in one cell (refKey -> name -> value). */
   charMemberVars?: (charId: string, cellKey: string) => Record<string, Record<string, number>> | undefined;
+  /** OT3-3047 (server.ts): is this local of a script that players' pages alone run what this very login filed (quests.ts filedByPage)? */
+  filedByPage?: (player: Player, refKey: string, name: string, value: number) => boolean;
+  private withoutOwnFiled(player: Player, body: Record<string, JsLike>, own: Record<string, Record<string, number>>): Record<string, JsLike> {
+    let mv: Record<string, Record<string, number>> | undefined;
+    for (const [ref, vars] of Object.entries(own)) for (const [name, value] of Object.entries(vars)) {
+      if (!this.filedByPage!(player, ref, name, value)) continue;
+      mv ??= { ...(body['memberVars'] as Record<string, Record<string, number>>) };
+      const { [name]: _, ...rest } = mv[ref] ?? {};
+      if (Object.keys(rest).length > 0) mv[ref] = rest; else delete mv[ref];
+    }
+    return mv ? { ...body, memberVars: mv } : body;
+  }
   /** OT3-1063 (finding 185): true for a ref whose shared-record locals are stale peer residue (its
    *  script is client class and peer writes of it are no longer filed). Unset = none. */
   staleSharedLocal?: (refKey: string) => boolean;
@@ -10509,6 +10521,7 @@ export class WorldState {
       let body = !player.system && this.shareCellBase && opened.length === 0 && viewerFree(doc, rows, withMv ? ownMv : undefined, facts, arrivals)
         ? this.sharedCellBase(cellKey, doc, deaths, withMv)
         : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseFor(player, doc, cellKey), opened, this.staleSharedLocal, this.sharedWaits);
+      if (ownMv && withMv && this.filedByPage) body = this.withoutOwnFiled(player, body, ownMv); // OT3-3047 (s2066)
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
       else {
         const hold = this.holdsFor(player, cellKey, doc); // finding 812 (a copy: the base is everybody's)

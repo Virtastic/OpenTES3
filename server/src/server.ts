@@ -1224,6 +1224,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   world.sharedWaits = (cellKey, mv) => withoutMenuWaits(cellKey, mv, contentTable.isMenuWait.bind(contentTable)); // finding 818
   world.hidByOwnScript = (cellKey, refKey, vars) => contentTable.hidByOwnScript(cellKey, refKey, vars); // finding 887
   world.charMemberVars = (charId, cellKey) => withoutMenuWaits(cellKey, playerStore.getCached(charId)?.memberVars?.[cellKey], contentTable.isMenuWait.bind(contentTable));
+  world.filedByPage = (p, refKey, name, value) => { // OT3-3047: what the page takes for its own is what quests.ts sendScriptClasses told it
+    const script = contentTable.clientLocalScriptOf(refKey);
+    if (script === undefined || !(config.sharing.scriptClasses ? clientScriptSet().has(script) : ownLocalScripts()?.includes(script) === true)) return false;
+    return quests.filedByPage(p, refKey, name, value);
+  };
   world.asleepIn = (cellKey, vars) => contentTable.asleepIn(cellKey, vars); // finding 1410
   world.wakesByItself = (refKey) => contentTable.wakesByItself(refKey);
   world.keepWays = (charId, cellKey) => { // finding 886: a fact written before the guard in capture.ts

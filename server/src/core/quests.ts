@@ -2556,7 +2556,7 @@ export class Quests {
    *  when the cell loads) and sent at once when they can see the cell. */
   private mirrorLocal(m: Player, cellKey: string, ref: ObjRef, name: string, value: number, body: JsLike): void {
     if (m.bot === true) return;
-    if (this.ownMemberVar(m.charId, cellKey, ref.key, name) === value) return;
+    if (this.ownMemberVar(m.charId, cellKey, ref.key, name) === value) { this.noteFiled(m.charId, ref, name, value); return; }
     this.storeCharMemberVar(m.charId, cellKey, ref, name, value, m.name);
     if (m.inWorld && m.inChargen !== true && cellsVisible(m.cellKey, cellKey)) m.peer.sendEvent('MemberVarUpdate', { ...(body as Record<string, JsLike>) });
     log('info', 'quest.party_credit_local', { to: m.name, cellKey, ref: ref.key, name, value });
@@ -3136,7 +3136,7 @@ export class Quests {
     // progress. The PEER's writes (the NPC's own world state: AI timers, animations) stay
     // cell-scoped and shared.
     if (player.system !== true) {
-      if (player.bot !== true) this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name);
+      if (player.bot !== true) this.storeCharMemberVar(player.charId, cellKey, ref, name, value, player.name, player);
       this.noteMemberTouch(player, cellKey, ref.key, nowMs);
       if (player.bot !== true) this.noteOwnLocal(player, cellKey, ref, name, value, lToJs(body) as JsLike, nowMs); // OT3-1063 finding 096
       if (isolate) {
@@ -3252,7 +3252,34 @@ export class Quests {
   private localsFiled = 0;
   takeLocalsFiled(): number { const n = this.localsFiled; this.localsFiled = 0; return n; }
 
-  private storeCharMemberVar(charId: string, cellKey: string, ref: ObjRef, name: string, value: number, by: string): void {
+  /** OT3-3047 (s2066): A PAGE IS NOT TOLD ITS OWN NUMBERS. It files a script's locals only while its player stands in the object's cell and up to ten
+   *  seconds after, but the script runs on in the cells around. Back in the cell, the cell state brought what the page had filed before that, and
+   *  the page takes the first replay of each local in a login: trackerScript heard again that Rolf and Grerid had arrived, skipped their second
+   *  walk and killed her. So what a login filed itself is not sent back to it, until somebody else writes that local (a friend's credit, staff,
+   *  the simulator). Its engine keeps the locals for as long as the page is open; a new login, resumed or not, is another one and gets them all.
+   *  charId -> the login (the Player and its JournalSync), and `${refKey}|${name}` -> the value it filed last. */
+  private readonly filedHere = new Map<string, { player: Player; join: number | undefined; vals: Map<string, number> }>();
+  static readonly MAX_FILED_HERE = 4096;
+  private noteFiled(charId: string, ref: ObjRef, name: string, value: number, own?: Player): void {
+    const k = `${ref.key}|${name}`, was = this.filedHere.get(charId);
+    if (!own) { was?.vals.delete(k); return; }
+    const mine = was && was.player === own && was.join === own.journalSyncAt ? was : { player: own, join: own.journalSyncAt, vals: new Map<string, number>() };
+    if (mine !== was) {
+      if (this.filedHere.size > 1024) for (const [c, f] of this.filedHere) if (this.ctx.roster.get(f.player.id) !== f.player) this.filedHere.delete(c);
+      this.filedHere.set(charId, mine);
+    }
+    if (mine.vals.size >= Quests.MAX_FILED_HERE && !mine.vals.has(k)) mine.vals.delete(mine.vals.keys().next().value!);
+    mine.vals.set(k, value);
+  }
+  /** Did this very login file `value` for the local, and nobody anything since? Then its engine has that or something newer. */
+  filedByPage(player: Player, refKey: string, name: string, value: number): boolean {
+    const f = this.filedHere.get(player.charId);
+    return f !== undefined && f.player === player && f.join === player.journalSyncAt && f.vals.get(`${refKey}|${name}`) === value;
+  }
+
+  /** `own`: the login whose page files it; none: anybody else's word. */
+  private storeCharMemberVar(charId: string, cellKey: string, ref: ObjRef, name: string, value: number, by: string, own?: Player): void {
+    this.noteFiled(charId, ref, name, value, own);
     if (this.isMenuWait(cellKey, ref, name, value)) return; // finding 171
     const now = this.ctx.players.getCached(charId);
     const at = now?.facts?.[cellKey]?.[ref.key];
