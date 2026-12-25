@@ -179,3 +179,13 @@ test('finding 2461: a new simulator while he is on his way, after the edge: it i
   await until(() => walks(w).length > 0, 'and is told of the walk', 12_000);
   assert.deepEqual([walks(w)[0]!['cellKey'], walks(w)[0]!['vphase']], [HOME, now], said(w, [a!]));
 });
+
+test('finding 2461: two strangers whose scripts send him over the edge at the same time: he is there for each of them', async (t) => {
+  const w = await ristaag(t), a = await w.join('Avis'), b = await w.join('Brannoc');
+  await hold(w);
+  await settle(300);
+  send(a, HOME, FIRST);
+  await sees(() => own(w, a)?.cell === OVER, () => said(w, [a, b]));
+  send(b, HOME, FIRST);
+  await sees(() => own(w, b)?.cell === OVER, () => `for the second one, too: ${said(w, [a, b])}`, 3000);
+});

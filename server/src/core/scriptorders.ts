@@ -613,7 +613,11 @@ export class ScriptOrders {
     // own copy of the NPC (`vphase`): without it in anyKey the second copy was never ordered.
     const slot = stateSlot(kind, args);
     const appliedKey = slot === undefined ? undefined : `${holder.id}|${vphase ?? ''}|${ref.key}|${slot}`;
-    const anyKey = playerRelative ? undefined : `w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`;
+    // Finding 2461: a walk out of the cell puts the NPC there for whoever's script orders it, and for nobody else. A stranger at the same step
+    // within ten seconds had their own order dropped as this one said again, and the NPC stayed where it was for them.
+    const putsForThem = kind === 'ai' && args.package === 'travel' && vphase === undefined && leavesCell(cellKey, args)
+      && this.deps.phaseRelevant?.(player, cellKey, ref.key) === true;
+    const anyKey = playerRelative || putsForThem ? undefined : `w|${vphase ?? ''}|${ref.key}|${kind}|${sig}`;
     const repeat = (why: 'duplicate' | 'idempotent'): OrderResult => {
       if (kind === 'ai') {
         this.deps.aiKept?.(player, o);

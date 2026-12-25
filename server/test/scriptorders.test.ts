@@ -480,6 +480,29 @@ test('wired: a client ScriptEffect with order=true reaches the holder as ScriptO
   assert.equal(doc.follows?.['c:4242:0']?.charId !== undefined, true, 'the scripted escort is stored like a recruit');
 });
 
+test('ScriptOrders: finding 2536: a second character\'s same walk out of the cell puts him there for them too; the same one\'s is a repeat', async () => {
+  const moved: string[] = [], waits: string[] = [];
+  const r = rig({ extra: {
+    phaseRelevant: (_p, _c, refKey) => refKey === REF.key,
+    relocateForOrder: (p, _ref, _cell, dest) => { moved.push(`${p.name} ${dest.cellKey}`); return true; },
+    aiRepeated: (p) => { waits.push(p.name); },
+  } });
+  const a = r.add(7, 'Avis'), b = r.add(8, 'Bo'), out = (ref = REF): OrderInput => o('ai', { package: 'travel', x: 9000, y: 100, z: 0 }, ref);
+  assert.equal(await r.orders.handle(a, out()), 'relocated');
+  r.tick(90);
+  assert.equal(await r.orders.handle(b, out()), 'relocated', 'not Avis\'s order said again');
+  assert.deepEqual(moved, ['Avis 1,0', 'Bo 1,0']);
+  r.tick(90);
+  for (const p of [a, b]) assert.equal(await r.orders.handle(p, out()), 'duplicate', p.name);
+  assert.deepEqual([moved.length, waits], [2, ['Avis', 'Bo']]);
+  // One body for both: somebody no quest moves, and a walk inside the cell. One order goes out, as before.
+  assert.equal(await r.orders.handle(a, out(REF2)), 'forwarded');
+  assert.equal(await r.orders.handle(b, out(REF2)), 'idempotent');
+  assert.equal(await r.orders.handle(a, o('ai', { package: 'travel', x: 500, y: 600, z: 0 })), 'forwarded');
+  assert.equal(await r.orders.handle(b, o('ai', { package: 'travel', x: 500, y: 600, z: 0 })), 'idempotent');
+  assert.equal(r.toPeer().length, 2);
+});
+
 test('ScriptOrders: OT3-357 travel to another cell relocates a phase-listed NPC for the character; the shared one stays', async () => {
   const moved: { charId: string; dest: string }[] = [];
   const r = rig({ extra: {
