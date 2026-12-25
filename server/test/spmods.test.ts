@@ -369,6 +369,44 @@ test('OT3-1495: the local folder page checks the masters before it builds the lo
   srcMatch(html, /blob: function\(\)\{ return f\.handle\.getFile\(\); \}/);
 });
 
+// OT3-3574: live, 2026-12-25: a folder with Better Heads stopped at the start, because by name the
+// Bloodmoon part comes before the master it needs.
+test('OT3-3574: a plugin of the folder loads after every master it declares, the rest keeps its place', opts, () => {
+  const S = load();
+  const byName = ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm', 'Better Heads Bloodmoon.esm', 'Better Heads Tribunal.esm',
+    'Better Heads.esm', 'Patch.esm', 'a.esp', 'b.esp'];
+  const plugins = [
+    { file: 'Better Heads Bloodmoon.esm', masters: ['Morrowind.esm', 'Bloodmoon.esm', 'Better Heads.esm'] },
+    { file: 'Better Heads Tribunal.esm', masters: ['Morrowind.esm', 'Tribunal.esm', 'better heads.ESM'] },
+    { file: 'Better Heads.esm', masters: ['Morrowind.esm'] },
+    { file: 'Patch.esm', masters: ['Morrowind.esm'] },
+    { file: 'a.esp', masters: ['Morrowind.esm', 'b.esp'] },
+    { file: 'b.esp', masters: ['Morrowind.esm'] },
+  ];
+  const order = [...S.looseOrder(modlib, byName, plugins)];
+  assert.deepEqual(order.slice(0, 3), byName.slice(0, 3));
+  for (const p of plugins) for (const m of p.masters) {
+    const at = order.findIndex((f) => f.toLowerCase() === m.toLowerCase());
+    assert.ok(at >= 0 && at < order.indexOf(p.file), `${p.file} after ${m}: ${order.join(', ')}`);
+  }
+  assert.equal(order.length, byName.length);
+  const fine = ['Morrowind.esm', 'x.esm', 'y.esp'];
+  assert.deepEqual([...S.looseOrder(modlib, fine, [{ file: 'y.esp', masters: ['x.esm'] }])], fine);
+  assert.deepEqual([...S.looseOrder(null, byName, plugins)], byName);
+  // The lines the engine gets: __spModCfg throws the page's own list away and builds it from the names again, so
+  // the order has to be made there (a first mend sorted the other list, and the game still stopped).
+  const html = readFileSync(join(PLAY, 'index.html'), 'utf8');
+  const fn = html.slice(html.indexOf('function __spModCfg(lines, o){'));
+  srcMatch(fn.slice(0, 1600), /content: S\.looseOrder\(M\.modlib, rb\.content, window\.__mwLoosePlugins\)/);
+  srcMatch(html, /window\.__mwLoosePlugins = plugins;/);
+  const names = [...byName].reverse().concat('Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa');
+  const base = S.retailBase(modlib, names, []);
+  const lines = S.buildCfg(modlib, ['content=old.esm'], { base: { dataDir: '/mwdata', content: S.looseOrder(modlib, base.content, plugins), archives: base.archives },
+    operatorMods: [], operator: {}, playerMods: [], playerRoot: '/omwspmods' }).lines.filter((l: string) => l.startsWith('content='));
+  const pos = (f: string) => lines.findIndex((l: string) => l.toLowerCase() === `content=${f.toLowerCase()}`);
+  assert.ok(pos('Better Heads.esm') > 0 && pos('Better Heads.esm') < pos('Better Heads Bloodmoon.esm') && pos('Better Heads.esm') < pos('Better Heads Tribunal.esm'), lines.join(' '));
+});
+
 // OT3-1496: live 'Security error when calling GetDirectory' (Firefox's words when a window has no
 // site storage): told apart from a real failure, explained on the mods page.
 test('OT3-1496: storeBlocked knows a window without site storage', opts, () => {

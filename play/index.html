@@ -6943,7 +6943,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              archives: lines.filter(function(l){ return /^fallback-archive=/.test(l); }).map(function(l){ return l.slice(17); }) };
            else {
              var rb = S.retailBase(M.modlib, Array.from((window.__mwRootFiles || new Map()).values()), window.__mwDisabled);
-             if (rb) base = { dataDir: o.dataDir || '/mwdata', content: rb.content, archives: rb.archives };
+             // OT3-3574: this list is the one that counts in single player: masters first, not only by name.
+             if (rb) base = { dataDir: o.dataDir || '/mwdata', content: S.looseOrder(M.modlib, rb.content, window.__mwLoosePlugins), archives: rb.archives };
            }
            if (!base) return lines;
            var ops = ((window.__serverMods || {}).perMod) || [];
@@ -8485,6 +8486,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
              if (!/\.(esm|esp|omwaddon|omwgame)$/i.test(f.rel) || /^(morrowind|tribunal|bloodmoon)\.esm$/i.test(f.rel) || !f.blob) continue;
              plugins.push({ file: f.rel, masters: await modlib.readPluginMasters(mfs, f.rel) });
            }
+           window.__mwLoosePlugins = plugins;   // for the load order in __spModCfg (OT3-3574)
            return S.looseMasterGaps(plugins, top.map(function(f){ return f.rel; }));
          }
          async function mountAll(files, skip){

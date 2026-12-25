@@ -324,6 +324,14 @@
     return (plugins || []).filter(function(p){ return out.has(String(p.file).toLowerCase()); })
       .map(function(p){ return out.get(String(p.file).toLowerCase()); });
   }
+  // OT3-3574: a plugin of the folder after every master it declares. By name alone 'Better Heads
+  // Bloodmoon.esm' came before the 'Better Heads.esm' it needs, and the engine stopped with a fatal
+  // error (live, 2026-12-25). Nothing else moves; without the shared module the order stays as it was.
+  function looseOrder(modlib, content, plugins){
+    if (!modlib || !modlib.orderByMasters || !plugins || !plugins.length) return content;
+    return modlib.orderByMasters(content, new Map(plugins.map(function(p){
+      return [String(p.file).toLowerCase(), (p.masters || []).map(function(m){ return String(m).toLowerCase(); })]; })));
+  }
   // The words the folder page shows for those gaps.
   function looseMasterMessage(gaps){
     return gaps.map(function(g){ return g.file + ' needs ' + g.missing.join(' and ') + ', which ' + (g.missing.length > 1 ? 'are' : 'is') + ' not in this folder'; }).join('; ') + '.';
@@ -632,7 +640,7 @@
     activeProfile: activeProfile, reconcile: reconcile, duplicateProfile: duplicateProfile, deleteProfile: deleteProfile,
     switchProfile: switchProfile, moveMod: moveMod, movePlugin: movePlugin, migrateProfiles: migrateProfiles,
     PROFILES_VERSION: PROFILES_VERSION, stackDoc: stackDoc, buildCfg: buildCfg, retailBase: retailBase,
-    looseMasterGaps: looseMasterGaps, storeBlocked: storeBlocked, STORE_BLOCKED_TEXT: STORE_BLOCKED_TEXT, looseMasterMessage: looseMasterMessage,
+    looseMasterGaps: looseMasterGaps, looseOrder: looseOrder, storeBlocked: storeBlocked, STORE_BLOCKED_TEXT: STORE_BLOCKED_TEXT, looseMasterMessage: looseMasterMessage,
     listHash: listHash, bootRecord: bootRecord, safeModeDecision: safeModeDecision, recordSaves: recordSaves,
     saveMismatch: saveMismatch, mismatchLabel: mismatchLabel, mismatchDetail: mismatchDetail, sizeWarning: sizeWarning,
     listInstalled: listInstalled, loadProfiles: loadProfiles, saveProfiles: saveProfiles, state: state,
