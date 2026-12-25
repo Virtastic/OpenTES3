@@ -30,7 +30,7 @@ export class AiWaits {
   /** charId -> `${refKey}|${vphase}` -> the last order they gave that actor. */
   private readonly byChar = new Map<string, Map<string, Wait>>();
   /** `${refKey}|${vphase}` -> the last order that body was given, by whomever, where it carried it out, and the orders before. */
-  private readonly walks = new Map<string, { sig: string; doneIn?: string; before: string[]; walk?: Walk }>();
+  private readonly walks = new Map<string, { sig: string; at: number; doneIn?: string; before: string[]; walk?: Walk }>();
 
   /** `charId`'s script gave the actor an AI package: whatever it finished before is not this one. */
   ordered(charId: string, ref: ObjRef, vphase: string | undefined, sig?: string, walk?: Walk): void {
@@ -40,7 +40,7 @@ export class AiWaits {
     const last = this.walks.get(k);
     this.walks.delete(k);
     if (this.walks.size >= AiWaits.MAX_WALKS) this.walks.delete(this.walks.keys().next().value!);
-    this.walks.set(k, { sig, before: last ? [last.sig, ...last.before].filter((x) => x !== sig).slice(0, 8) : [], ...(walk ? { walk } : {}) });
+    this.walks.set(k, { sig, at: Date.now(), before: last ? [last.sig, ...last.before].filter((x) => x !== sig).slice(0, 8) : [], ...(walk ? { walk } : {}) });
   }
 
   /** So often a walk is offered to the simulator that does not take it (the copy is gone, somebody talks to it). */
@@ -79,6 +79,13 @@ export class AiWaits {
     for (const old of m.keys()) if (old.startsWith(`${ref.key}|`)) m.delete(old);
     if (m.size >= AiWaits.MAX_PER_CHAR) m.delete(m.keys().next().value!);
     m.set(k, w);
+  }
+
+  /** For the log (OT3-3047): the order `charId` waits for, and the last one the body was given, how long ago, and whether it is over. */
+  about(charId: string | undefined, refKey: string, vphase: string | undefined): Record<string, string | number | boolean | null> {
+    const k = `${refKey}|${vphase ?? ''}`, w = charId === undefined ? undefined : this.byChar.get(charId)?.get(k), body = this.walks.get(k);
+    return { ...(charId === undefined ? {} : { waits: w === undefined ? null : w.sig ?? 'unnamed', waitsDone: w?.doneIn !== undefined }),
+      order: body?.sig ?? null, orderDone: body?.doneIn !== undefined, orderAgeMs: body ? Date.now() - body.at : null };
   }
 
   /** The holder says the actor's package is done, in this cell. */
@@ -162,6 +169,12 @@ export class AiWaits {
   /** Finding 1476: the walk of this actor that `charId` waits for; undefined = this process has never heard of one. */
   stateOf(charId: string, refKey: string): 'out' | 'done' | undefined {
     for (const [k, w] of this.byChar.get(charId) ?? []) if (k.startsWith(`${refKey}|`)) return w.doneIn !== undefined ? 'done' : 'out';
+    return undefined;
+  }
+
+  /** The copy (phase) of this actor that `charId` waits for, for the log. */
+  waitOf(charId: string, refKey: string): string | undefined {
+    for (const [k, w] of this.byChar.get(charId) ?? []) if (k.startsWith(`${refKey}|`)) return w.vphase;
     return undefined;
   }
 

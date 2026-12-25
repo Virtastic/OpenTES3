@@ -2938,11 +2938,15 @@ export class WorldState {
     aiOrdered: (p, ref, vphase, cellKey, home, sig, walk) => { // finding 703
       if (p.system || !p.charId) return;
       this.aiWaits.ordered(p.charId, ref, vphase, sig, walk);
+      log('info', 'npc.walk_ordered', { player: p.id, cellKey, key: ref.key, phase: vphase ?? null, order: sig });
       if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase, home); // finding 1360
     },
     aiKept: (p, o) => this.walkOrders?.ordered(p, o), // finding 1476
     aiRepeated: (p, ref, vphase, cellKey, sig) => { // finding 1475
-      if (p.system || !p.charId || !this.aiWaits.repeated(p.charId, ref, vphase, sig, cellKey)) return;
+      if (p.system || !p.charId) return;
+      const before = this.aiWaits.about(p.charId, ref.key, vphase), over = this.aiWaits.repeated(p.charId, ref, vphase, sig, cellKey);
+      if (over || before['waits'] !== sig) this.logArrived(over ? 'repeat' : 'repeat_waits', p, cellKey, ref.key, vphase, { asked: sig, ...before });
+      if (!over) return;
       p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
       this.aiWaits.toldNow(p.charId, p.id, ref.key, vphase);
     },
@@ -3054,6 +3058,7 @@ export class WorldState {
       this.aiWaits.arrivedFor(charId, ref.key, cellKey);
       const p = this.roster.inWorld().find((x) => x.charId === charId);
       if (!p || !this.hears(p, cellKey)) return;
+      this.logArrived('queue', p, cellKey, ref.key, undefined);
       p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
       this.aiWaits.toldNow(charId, p.id, ref.key, undefined);
     },
@@ -3886,6 +3891,7 @@ export class WorldState {
       const waiting = new Set(this.aiWaits.lost(refKey, phase, cellKey)), ref = parseRefKey(refKey);
       if (ref && waiting.size > 0) for (const p of this.roster.inWorld()) {
         if (!p.charId || !waiting.has(p.charId) || !this.hears(p, cellKey)) continue;
+        this.logArrived('copy_gone', p, cellKey, refKey, undefined, { copy: phase, why });
         p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
         this.aiWaits.toldNow(p.charId, p.id, refKey, undefined);
       }
@@ -3956,17 +3962,26 @@ export class WorldState {
 
   /** The holder says a walk is over: noted, and that the relay which follows tells whoever hears the cell (finding 1475). */
   private walkDone(refKey: string, vphase: string | undefined, cellKey: string): void {
+    const before = this.aiWaits.about(undefined, refKey, vphase), told: number[] = [];
     this.aiWaits.finished(refKey, vphase, cellKey);
     for (const p of this.roster.inWorld()) {
       if (p.system === true || !p.charId || !this.hears(p, cellKey)) continue;
-      if (vphase === undefined || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === vphase) this.aiWaits.toldNow(p.charId, p.id, refKey, vphase);
+      if (vphase === undefined || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === vphase) { this.aiWaits.toldNow(p.charId, p.id, refKey, vphase); told.push(p.id); }
     }
+    // Every guard's and trader's walk ends here too: only one that a script ordered is worth a line.
+    if (before['order'] !== null) log('info', 'npc.arrived', { why: 'simulator', players: told.slice(0, 16), cellKey, key: refKey, phase: vphase ?? null, ...before });
+  }
+  /** OT3-3047: one page alone hears "arrived", or a friend's same order is told to wait: the order it asked for, the one it answers. */
+  private logArrived(why: string, p: Player, cellKey: string, refKey: string, vphase: string | undefined, more: Record<string, unknown> = {}): void {
+    log('info', 'npc.arrived', { why, player: p.id, cellKey, key: refKey, phase: vphase ?? null, ...this.aiWaits.about(p.charId, refKey, vphase), ...more });
   }
   /** Finding 703: the actors here that finished what this character's script told them to do. */
   private sayArrived(p: Player, cellKey: string): void {
     if (!p.charId) return;
     this.walkOrders?.restored(p.charId); // finding 1476
     for (const ref of this.aiWaits.arrived(p.charId, cellKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE, p.id)) {
+      const mine = this.aiWaits.waitOf(p.charId, ref.key);
+      this.logArrived('cell', p, cellKey, ref.key, mine);
       p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
     }
   }
