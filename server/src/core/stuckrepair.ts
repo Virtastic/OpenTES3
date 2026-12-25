@@ -426,13 +426,18 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     out.push({ finding: 2125, what: `${w.count} ${count ?? 0} -> ${count2}, ${w.dead} ${dead} -> ${dead2}` });
   }
   // Finding 2126: the Ristaag. The marker's script leads all of it by its `state`, and an empty memory begins with the walk of three who are dead by now.
+  // OT3-3506: or its state is of a scene the journal has left behind. The script goes on at 45 and at 60 exactly, and a friend's step can carry the journal past
+  // them. Alone each stage is written in the scene of its state or after it: 30 from state 20 on, 50 from 50 on, 70 at 90. So a state below that is a friend's
+  // doing, or a page died after its journal was filed and before its state was (the locals follow some seconds later): then this is where they
+  // were. `statereset` is the state while the hunters wait for the player. From 60 on the third walk ends by itself.
   const ristaag = stage('bm_bearhunt1'), hunt1 = ristaag >= 30 && ristaag < 80 ? memory('trackerscript') : undefined;
-  if (hunt1 && hunt1.get('state') === 0) {
+  const scene = hunt1 && (hunt1.get('state') === -1 ? hunt1.get('statereset') : hunt1.get('state'));
+  if (hunt1 && scene !== undefined && (hunt1.get('state') === 0 || (scene < (ristaag >= 70 ? 60 : ristaag >= 50 ? 50 : 20) && stage('bm_bearhunt2') < 10))) {
     const state = ristaag >= 70 ? 90 : ristaag >= 60 ? 60 : ristaag >= 50 ? 50 : 20;
     hunt1.set({ state, moving: 0, statereset: 0, movingreset: 0, paused: 0, sattirdone: 1, greriddone: state >= 50 ? 1 : 0, rolfdone: 0, ...(state === 60 ? { wolfcount: 128 } : {}) });
     putDocGlobal((doc.globals ??= {}), 'trackerpause', 0);
     if (state === 60) putDocGlobal(doc.globals, 'werebdead', 0);
-    out.push({ finding: 2126, what: `the ristaag goes on at ${state}` });
+    out.push({ finding: 2126, what: `the ristaag goes on at ${state}${scene > 0 ? `, was at ${scene}` : ''}` });
   }
   // Finding 2124: a friend was given the beginning of a ritual, and not that their stone had spoken.
   for (const [quest, script] of Object.entries(STONE_OF)) {

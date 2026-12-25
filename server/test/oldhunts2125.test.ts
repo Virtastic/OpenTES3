@@ -126,40 +126,91 @@ test('2125: the trackers of the spirit bear: who stands is who the place has of 
   assert.ok(!repairStuck({ ...T, phaseRefsOf: () => [] }, unknown, 1).some((r) => r.finding === 2125), 'a place the tables do not know');
 });
 
+/** Rolf walks and talks, his friends are dead from the scene on in which they die, three werewolves come and are killed, the bear has its heart.
+ *  `slow`: a walk and a fight take some frames, and now and then, from another frame on for each number, the player falls behind. `seen`: the record after each frame, as it is filed. */
+const ristaag = (s: Script, doc: PlayerDoc, slow?: number, seen?: (d: PlayerDoc) => void): number => {
+  const w: World = newWorld(Object.entries(doc.globals ?? {}).map(([k, v]) => [k.toLowerCase(), v])), own = new Map(Object.entries(doc.memberVars?.[LAKE]?.['c:25978:2'] ?? {}));
+  w.journal.set('bm_bearhunt1', doc.journal!.bm_bearhunt1!);
+  let wolves = 0;
+  for (let i = 0; i < 400 && w.journal.get('bm_bearhunt1')! < 80; i++) {
+    const j = w.journal.get('bm_bearhunt1')!, there = slow === undefined || i % 6 === 5;
+    w.inputs.set('player -> getdistance rolf long-tooth', slow !== undefined && (i + slow) % 13 > 10 ? 900 : 100);
+    // Who is dead arrives nowhere.
+    w.inputs.set('sattir the bold -> getaipackagedone', Number(there && j < 30)); w.inputs.set('grerid axe-wife -> getaipackagedone', Number(there && j < 50));
+    w.inputs.set('rolf long-tooth -> getaipackagedone', Number(there));
+    if (j >= 70) w.inputs.set('player -> getitemcount bm_bearheart_unique', 1);
+    w.log.length = 0;
+    frame(s, own, w);
+    if (w.log.some((l) => /placeatpc/i.test(l))) wolves++;
+    if (wolves > 0 && there) wolves--, w.globals.set('werebdead', (w.globals.get('werebdead') ?? 0) + 1);
+    const now = w.journal.get('bm_bearhunt1')!; // the lines Rolf says
+    if (now === 25 && own.get('state') === 20) w.journal.set('bm_bearhunt1', 30);
+    else if ((now === 30 || now === 40) && i % 5 === 4) w.journal.set('bm_bearhunt1', now === 30 ? 40 : 45);
+    else if (now === 45 && own.get('state') === 50) w.journal.set('bm_bearhunt1', 50);
+    else if (((now === 50 && own.get('state') === 50) || now === 55) && i % 5 === 4) w.journal.set('bm_bearhunt1', now === 50 ? 55 : 60); // 55 is the script's own, beside Grerid
+    seen?.({ journal: { bm_bearhunt1: w.journal.get('bm_bearhunt1')! }, globals: Object.fromEntries(w.globals), memberVars: { [LAKE]: { 'c:25978:2': Object.fromEntries(own) } } });
+  }
+  return w.journal.get('bm_bearhunt1')!;
+};
+
 test('2126: the Ristaag goes on where the journal says, with nobody who is dead asked to walk', { skip }, async () => {
   const s = await script('trackerscript');
-  /** Rolf walks and talks, his friends are dead from the scene on in which they die, three werewolves come and are killed, the bear has its heart. */
-  const ristaag = (doc: PlayerDoc): number => {
-    const w: World = newWorld(Object.entries(doc.globals ?? {}).map(([k, v]) => [k.toLowerCase(), v])), own = new Map(Object.entries(doc.memberVars?.[LAKE]?.['c:25978:2'] ?? {}));
-    const start = doc.journal!.bm_bearhunt1!;
-    w.journal.set('bm_bearhunt1', start);
-    w.inputs.set('player -> getdistance rolf long-tooth', 100);
-    for (let i = 0; i < 400 && w.journal.get('bm_bearhunt1')! < 80; i++) {
-      const j = w.journal.get('bm_bearhunt1')!;
-      // Who is dead arrives nowhere.
-      w.inputs.set('sattir the bold -> getaipackagedone', Number(j < 30)); w.inputs.set('grerid axe-wife -> getaipackagedone', Number(j < 50));
-      if (j >= 70) w.inputs.set('player -> getitemcount bm_bearheart_unique', 1);
-      w.log.length = 0;
-      frame(s, own, w);
-      if (w.log.some((l) => /placeatpc/i.test(l))) w.globals.set('werebdead', (w.globals.get('werebdead') ?? 0) + 1);
-      const now = w.journal.get('bm_bearhunt1')!; // the lines Rolf says
-      if (now === 25 && own.get('state') === 20) w.journal.set('bm_bearhunt1', 30);
-      else if ((now === 30 || now === 40) && i % 5 === 4) w.journal.set('bm_bearhunt1', now === 30 ? 40 : 45);
-      else if (now === 45 && own.get('state') === 50) w.journal.set('bm_bearhunt1', 50);
-      else if ((now === 50 || now === 55) && i % 5 === 4) w.journal.set('bm_bearhunt1', now === 50 ? 55 : 60);
-    }
-    return w.journal.get('bm_bearhunt1')!;
-  };
-  assert.equal(ristaag(old({ bm_bearhunt1: 25 })), 80, 'nobody signed out');
+  assert.equal(ristaag(s, old({ bm_bearhunt1: 25 })), 80, 'nobody signed out');
   for (const stage of [30, 40, 45, 50, 55, 60, 70]) {
     const d = old({ bm_bearhunt1: stage }, stage === 60 ? { werebdead: 2, trackerpause: 1 } : {});
-    assert.ok(ristaag(structuredClone(d)) < 80, `${stage}: as it was, it never ends`);
+    assert.ok(ristaag(s, structuredClone(d)) < 80, `${stage}: as it was, it never ends`);
     assert.deepEqual(login(d), [2126]);
-    assert.equal(ristaag(d), 80, `${stage}`);
+    assert.equal(ristaag(s, d), 80, `${stage}`);
     assert.deepEqual(login(d), [], 'once');
   }
   for (const stage of [10, 25, 80, 100]) assert.deepEqual(login(old({ bm_bearhunt1: stage })), [], `${stage}: nothing to do`);
   assert.deepEqual(login(old({ bm_bearhunt1: 60 }, {}, { memberVars: { [LAKE]: { 'c:25978:2': { state: 80, moving: 10 } } } })), [], 'it is under way');
+});
+
+/** A record of the Ristaag: the journal, the state of the script that leads it (`waits`: the player is more than 500 units from Rolf), and what else it knows. */
+const inHunt = (journal: number, state: number, waits = false, more: Record<string, number> = {}, side: Record<string, number> = {}): PlayerDoc => old({ bm_bearhunt1: journal, ...side }, { trackerpause: waits ? 1 : 0 },
+  { huntsSeen: true, memberVars: { [LAKE]: { 'c:25978:2': { ...(waits ? { state: -1, statereset: state, paused: 1 } : { state }), ...more } } } });
+
+test('OT3-3506: a friend\'s step carried the journal past the scene of the own script: it goes on where the journal says', { skip }, async () => {
+  const s = await script('trackerscript');
+  for (const waits of [false, true]) for (const [journal, state, more, goesOn] of [[50, 20, {}, 50], [55, 20, {}, 50], [60, 20, {}, 60], [50, 30, { moving: 10, sattirdone: 1 }, 50], [60, 30, { moving: 10, sattirdone: 1 }, 60], [70, 20, {}, 90], [70, 50, {}, 90], [75, 30, {}, 90]] as const) {
+    const d = inHunt(journal, state, waits, more), what = `${journal} at ${state}${waits ? ', waiting' : ''}`;
+    assert.ok(ristaag(s, structuredClone(d)) < 80, `${what}: as it was, the script never ends it`);
+    assert.deepEqual(login(structuredClone(d), {}, 'report'), [2126], what);
+    assert.deepEqual(login(d), [2126], what);
+    assert.deepEqual([d.memberVars![LAKE]!['c:25978:2']!['state'], d.globals!.trackerpause, d.journal!.bm_bearhunt1], [goesOn, 0, journal], what);
+    assert.equal(ristaag(s, structuredClone(d)), 80, `${what}: to its end`);
+    assert.deepEqual(login(d), [], `${what}: once`);
+  }
+});
+
+test('OT3-3506: alone nobody is ever moved, whenever they sign in: on a walk, in a scene, far behind Rolf', { skip }, async () => {
+  const s = await script('trackerscript'), met = new Set<string>();
+  let n = 0;
+  for (let slow = 0; slow < 13; slow++) assert.equal(ristaag(s, old({ bm_bearhunt1: 25 }), slow, (d) => {
+    const m = d.memberVars![LAKE]!['c:25978:2']!;
+    met.add(`${d.journal!.bm_bearhunt1}/${m['state'] ?? 0}${m['state'] === -1 ? `/${m['statereset']}` : ''}`); n++;
+    const was = JSON.stringify([d.journal, d.globals, d.memberVars]);
+    assert.deepEqual(login({ ...d, huntsSeen: true }), [], `${d.journal!.bm_bearhunt1} ${JSON.stringify(m)}`);
+    assert.equal(JSON.stringify([d.journal, d.globals, d.memberVars]), was);
+  }), 80);
+  for (const at of ['25/0', '25/-1/0', '45/30', '45/-1/30', '55/-1/50', '60/60', '60/-1/60', '60/80']) assert.ok(met.has(at), `${at} was not among the ${n} records: ${[...met].join(' ')}`);
+});
+
+test('OT3-3506: friends in the same scene, and whoever is on the other side of the hunt, are left alone', () => {
+  // Together: the journal is the friend's step, the own script is in that scene or still on the way through it.
+  for (const waits of [false, true]) for (const [journal, state] of [[30, 20], [40, 20], [45, 20], [45, 30], [50, 50], [55, 50], [60, 50], [60, 60], [60, 80], [70, 60], [70, 80], [70, 90], [75, 90]] as const) {
+    if (waits && state >= 80) continue; // Rolf follows from there on
+    const d = inHunt(journal, state, waits, { moving: 10 }), was = JSON.stringify(d);
+    assert.deepEqual(login(d), [], `${journal} at ${state}`);
+    assert.equal(JSON.stringify(d), was);
+  }
+  // With the werewolves: the same record, and BM_BearHunt2 under way; or the Skaal's hunt over (100) or lost (105).
+  for (const d of [inHunt(50, 20, false, {}, { bm_bearhunt2: 10 }), inHunt(60, 30, true, {}, { bm_bearhunt2: 30 }), inHunt(100, 20), inHunt(105, 20), inHunt(20, 0), inHunt(25, 0), inHunt(25, 0, true)]) {
+    const was = JSON.stringify(d);
+    assert.deepEqual(login(d), []);
+    assert.equal(JSON.stringify(d), was);
+  }
 });
 
 test('2127: rolled back and released again: the hunters the old build took away meanwhile are counted anew', async (t) => {
