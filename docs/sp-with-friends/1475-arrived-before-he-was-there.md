@@ -23,4 +23,6 @@
 - **Proof:** `server/test/strangerwalk1360.test.ts`, six cases "finding 1475"; `server/test/twofriendswalk1475.test.ts`, two friends over ten legs, taking turns, and with a door
   in between. The cases of the review failed on 4ca7a01b3. Not played. Server only.
 - **A restart during a walk** (named in finding 703) is finding 1476.
+- **Seen again, 25 December, 03:11 UTC, on 58edf8bd4 (s2066, two friends):** the second friend's page was told that Rolf and Grerid had arrived 0.1 s after the first friend's order sent them off. The walk is skipped,
+  the quest goes on to its end. Which path told it is not proven; the scenario had passed on 65b8c54f and 36aaf16f6. Open.
 - **Ticket:** OT3-3047.
