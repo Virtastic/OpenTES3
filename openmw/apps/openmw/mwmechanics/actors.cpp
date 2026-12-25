@@ -2349,6 +2349,11 @@ namespace MWMechanics
                                 // (mechanicsmanagerimp.cpp actorAttacked) had the same blind
                                 // spot and is fixed beside this. See mwmp/puppets.hpp.
                                 const MWWorld::Ptr& other = otherActor.getPtr();
+                                // Finding 2658: the simulator's own idle body is nobody to fall upon. It is never
+                                // hidden and nobody likes it, and companion.lua turned each such fight on the
+                                // nearest player up to 8192 units away, seen or not.
+                                if (other == player && MWMP::isSimPeer())
+                                    continue;
                                 // Finding 613: engageCombat does nothing past this distance, and on
                                 // the peer nearly every pair is past it; asked before the lookups.
                                 if (beyondEngageRange(actor.getPtr(), other))
