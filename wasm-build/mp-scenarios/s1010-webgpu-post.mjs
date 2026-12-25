@@ -41,6 +41,7 @@
 //   S1010_ONLY=webgpu-live   the WebGPU client's live boot alone, as in the whole run: its shots, toggles and faults
 //   S1010_TOGGLES=40         one WebGPU client at inland: adjustments off and on 40 times, 1 to 2 s after every switch; it says how many came
 //                            through. FAILS on a switch that does not read back, a client that is gone, an engine trap, a WebGPU fault, a last picture that is no scene
+//   S1010_QUERY=wgrealgl=1   with either: this goes on the page's address too (every shader really linked in the hidden WebGL2: the comparison, OT3-2219)
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -63,6 +64,7 @@ export const timeoutMs = 80 * 60_000; // 4 boots of ~12 min, one at a time
 export const serverRules = SERVER_RULES; // the clock frozen, a rest kept whole (OT3-979)
 
 const ONLY = process.env.S1010_ONLY || '', TOGGLES = Number(process.env.S1010_TOGGLES || 0);
+const EXTRA = process.env.S1010_QUERY ? `&${process.env.S1010_QUERY}` : '';
 const TRAP = /frame threw|RuntimeError|memory access out of bounds|engine crashed|attempt to index a boolean value/i;
 
 /** S1010_TOGGLES: the chain switched on and off again and again in one client, nothing else. */
@@ -70,7 +72,7 @@ async function toggleMany(ctx, times) {
   const problems = [], boot = POST_PLAN.live, t0 = Date.now();
   let c = null, on = 0, off = 0;
   try {
-    c = await bootClient(ctx, 'webgpu', 'pp-many', boot.query);
+    c = await bootClient(ctx, 'webgpu', 'pp-many', boot.query + EXTRA);
     problems.push(...await sameWorld(ctx, c, { hour: HOUR, regions: SEYDA_REGIONS, weather: CLEAR }));
     await atPose(ctx, c, viewOf('inland'), { snap: true });
     for (let i = 0; i < times; i++) {
@@ -95,14 +97,14 @@ async function toggleMany(ctx, times) {
   }
   for (const p of problems) ctx.log(`FAIL: ${p}`);
   ctx.log(`SWITCHED: adjustments off ${off} and on ${on} of ${times} times on WebGPU`);
-  ctx.log(`RESULT: ${problems.length || on !== times ? 'FAIL' : 'PASS'}: the short form S1010_TOGGLES=${times}, no pairs`);
+  ctx.log(`RESULT: ${problems.length || on !== times ? 'FAIL' : 'PASS'}: the short form S1010_TOGGLES=${times}, no pairs${EXTRA ? `, with ${EXTRA}` : ''}`);
   assert.equal(problems.length, 0, problems.join('; '));
   assert.equal(on, times, 'not every switch was made');
 }
 
 /** S1010_ONLY=webgpu-live: this boot alone, its toggles against each other. No pair, no verdict on the other renderer. */
 async function webgpuLive(ctx) {
-  const run = await runBoot(ctx, 'webgpu', POST_PLAN.live), failures = run.problems.map((p) => `webgpu live: ${p}`), steps = POST_PLAN.live.steps;
+  const run = await runBoot(ctx, 'webgpu', { ...POST_PLAN.live, query: POST_PLAN.live.query + EXTRA }), failures = run.problems.map((p) => `webgpu live: ${p}`), steps = POST_PLAN.live.steps;
   const file = (shot, view) => run.shots.find((s) => s.shot === shot && s.view === view)?.file;
   for (const view of POST_PLAN.views) {
     for (let i = 1; i < steps.length; i++) {
@@ -115,7 +117,7 @@ async function webgpuLive(ctx) {
     }
   }
   for (const f of failures) ctx.log(`FAIL: ${f}`);
-  ctx.log(`RESULT: ${failures.length ? 'FAIL' : 'PASS'}: the short form S1010_ONLY=webgpu-live, ${run.shots.length} shots, no pairs`);
+  ctx.log(`RESULT: ${failures.length ? 'FAIL' : 'PASS'}: the short form S1010_ONLY=webgpu-live, ${run.shots.length} shots, no pairs${EXTRA ? `, with ${EXTRA}` : ''}`);
   assert.equal(failures.length, 0, failures.join('; '));
 }
 
@@ -180,6 +182,7 @@ export default async function run(ctx) {
   if (skip) { ctx.log(`SKIP: ${skip}`); return; }
   mkdirSync(OUT, { recursive: true });
   assert.ok(!ONLY || ONLY === 'webgpu-live', `S1010_ONLY=${ONLY}: only webgpu-live is known`);
+  assert.ok(!EXTRA || ONLY || TOGGLES > 0, 'S1010_QUERY goes with S1010_ONLY or S1010_TOGGLES, not with the whole run');
   if (TOGGLES > 0) return toggleMany(ctx, TOGGLES);
   if (ONLY) return webgpuLive(ctx);
   ctx.log(`boots ${BOOTS.map((b) => `${b.name} (${b.query})`).join(', ')}; views ${POST_PLAN.views.join(', ')}; renderers ${RENDERERS.join(', ')}; budget ${timeoutMs / 60_000} min`);
