@@ -21,6 +21,8 @@
   the speaker on counts. (2) Somebody the friend had let go of within five seconds counted as the speaker, also when they already talked to somebody else.
   Nothing was lost for good in either case: alone, the friend could hear the line again.
 - **Left:** what else a refused line does stays done on the page. Gualtierus Spurius's deal (BM_Smugglers 93) gives a silver axe with it, and can be asked for again.
+- **Known, decided, no loss:** Gares may attack whoever is talking to him: an open window protects nobody from an NPC (OT3-535 decision 4). His lines write 40 to 49 and nothing in
+  the game asks for those; his death writes 50, which Caius asks for.
 - **Proof:** `unsent1602.test.ts` (on the retail masters: red first at A1_1 18, now the friend plays the line to the end, and kills a Gares of their own).
   Found by the late-friend walks (`latejoin2757.test.ts`). Not played in the harness.
 - **Ships with:** a peer image build (server only). No engine rebake, no new tables. OT3-2902.
