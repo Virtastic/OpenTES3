@@ -66,6 +66,18 @@ test('firefox: a thrown error, a console line, an uncaught error and the leave q
   assert.deepEqual(c.events[0].params.args.map((a: any) => a.value), ['a', 1]);
 });
 
+test('firefox: the game\'s own socket refused is a line in the log with its time, as in Chrome; everything else that is an error still is', { skip }, async () => {
+  const c = await client(() => ({})), no = 'Firefox can\u2019t establish a connection to the server at ';
+  const err = (text: string) => { c.events.length = 0; c.event('log.entryAdded', { type: 'javascript', level: 'error', text, timestamp: Date.UTC(2026, 11, 25, 8, 28, 58, 776), source: { context: 'T' } }); return c.events.map((e) => e.method).join(); };
+  assert.equal(err(`${no}ws://127.0.0.1:8910/w/vvardenfell.`), 'Runtime.exceptionThrown', 'no page yet: nothing is let through');
+  await c.send('Page.navigate', { url: 'http://127.0.0.1:8910/?mp=ws%3A%2F%2F127.0.0.1%3A19200%2Fws' });
+  assert.equal(err(`${no}ws://127.0.0.1:8910/w/vvardenfell.`), 'Log.entryAdded', 'the page\'s own host');
+  assert.equal(c.events[0].params.entry.text, `${no}ws://127.0.0.1:8910/w/vvardenfell. [08:28:58.776]`);
+  assert.equal(err(`${no}ws://127.0.0.1:19200/w/vvardenfell.`), 'Log.entryAdded', 'the server the page was given');
+  for (const real of ['TypeError: boom', `${no}ws://127.0.0.1:1920/w/x.`, `${no}wss://elsewhere.test/x.`, `Error: ${no}ws://127.0.0.1:8910/w/x.`, `${no}ws://127.0.0.1:8910/w/x. TypeError: boom`,
+    'The connection to ws://127.0.0.1:8910/w/x was interrupted while the page was loading.']) assert.equal(err(real), 'Runtime.exceptionThrown', real);
+});
+
 test('firefox: keys and the mouse are the browser\'s own, in order', { skip }, async () => {
   const c = await client(() => ({}));
   await Promise.all([c.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'w', code: 'KeyW' }), c.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'w', code: 'KeyW' }),

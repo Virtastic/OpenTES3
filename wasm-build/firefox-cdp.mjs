@@ -140,6 +140,17 @@ export const NO_MOUSE = `
   Document.prototype.exitPointerLock = function () { if (on) { on = null; told('pointerlockchange'); } };`;
 
 /** The BiDi socket at `url` as the CDP socket mp-harness.mjs speaks to. */
+// Firefox reports a WebSocket that cannot connect as an error of type "javascript". Nothing threw: the page gets its close event
+// and dials again. Chrome says the same in Log.entryAdded ("WebSocket connection to 'ws://...' failed: ..."), and so do we, with
+// the time; as an exception it failed a run whose own server stops before its pages do (s241, 2026-12-25). Only this message, whole,
+// and only for the game's own address: the host the page came from, or one its address names (?mp=ws://...). All else stays as it was.
+export function refusedSocket(text, pageUrl) {
+  const m = /^Firefox can[\u2019']t establish a connection to the server at wss?:\/\/([^/\s]+)\/\S*$/.exec(text || '');
+  if (!m || !pageUrl) return false;
+  let host = '', plain = String(pageUrl); try { host = new URL(pageUrl).host; plain = decodeURIComponent(plain); } catch { /* as it is */ }
+  return m[1] === host || new RegExp(`wss?://${m[1].replace(/[^\w]/g, '\\$&')}(?![\\w.:-])`).test(plain);
+}
+
 export async function bidiAsCdp(url, { width = 640, height = 360, WS = WebSocket } = {}) {
   const ws = new WS(url);
   await new Promise((res, rej) => { ws.addEventListener('open', res, { once: true }); ws.addEventListener('error', () => rej(new Error('BiDi ws error')), { once: true }); });
@@ -149,6 +160,7 @@ export async function bidiAsCdp(url, { width = 640, height = 360, WS = WebSocket
   const bidi = (method, params = {}) => new Promise((res, rej) => { const n = id++; asked.set(n, { res, rej, method }); ws.send(JSON.stringify({ id: n, method, params })); });
   const sid = (ctx) => 'ff:' + ctx, ctxOf = (s) => String(s || '').slice(3);
   const seen = new Set(); // the tabs somebody attached to
+  const at = new Map(); // tab -> the address it was sent to
   ws.addEventListener('close', () => { for (const a of asked.values()) a.rej(new Error('the browser is gone')); asked.clear(); });
   ws.addEventListener('message', (ev) => {
     const m = JSON.parse(ev.data);
@@ -158,8 +170,8 @@ export async function bidiAsCdp(url, { width = 640, height = 360, WS = WebSocket
     const say = (method, params) => emit({ method, params, sessionId: sid(ctx) });
     if (m.method === 'log.entryAdded') {
       if (p.type === 'console') say('Runtime.consoleAPICalled', { type: p.method === 'warn' ? 'warning' : p.method, args: (p.args || []).map((a) => (a.type === 'error' ? { type: 'error', description: p.text } : words(a))) });
-      else if (p.type === 'javascript' && p.level === 'error') say('Runtime.exceptionThrown', { exceptionDetails: { text: p.text, exception: { description: p.text + stackOf(p.stackTrace) } } });
-      else say('Log.entryAdded', { entry: { level: p.level, text: p.text } });
+      else if (p.type === 'javascript' && p.level === 'error' && !refusedSocket(p.text, at.get(ctx))) say('Runtime.exceptionThrown', { exceptionDetails: { text: p.text, exception: { description: p.text + stackOf(p.stackTrace) } } });
+      else say('Log.entryAdded', { entry: { level: p.level, text: p.type === 'javascript' && p.level === 'error' ? `${p.text} [${new Date(p.timestamp || Date.now()).toISOString().slice(11, 23)}]` : p.text } });
     } else if (m.method === 'browsingContext.load') say('Page.loadEventFired', { timestamp: p.timestamp });
     else if (m.method === 'browsingContext.userPromptOpened') say('Page.javascriptDialogOpening', { type: p.type, message: p.message });
   });
@@ -181,13 +193,14 @@ export async function bidiAsCdp(url, { width = 640, height = 360, WS = WebSocket
       const { context } = await bidi('browsingContext.create', { type: 'tab' });
       await bidi('browsingContext.setViewport', { context, viewport: { width, height } });
       await bidi('browsingContext.activate', { context }); // a tab without the focus gets no mouse lock
+      if (u && u !== 'about:blank') at.set(context, u);
       if (u && u !== 'about:blank') await bidi('browsingContext.navigate', { context, url: u, wait: 'none' });
       return { targetId: context };
     },
     'Target.attachToTarget': async ({ targetId }) => { seen.add(targetId); return { sessionId: sid(targetId) }; },
     'Target.closeTarget': async ({ targetId }) => { await bidi('browsingContext.close', { context: targetId, promptUnload: false }); return { success: true }; },
     'Runtime.evaluate': (p, ctx) => evaluate(ctx, p),
-    'Page.navigate': async ({ url: u }, ctx) => { await bidi('browsingContext.navigate', { context: ctx, url: u, wait: 'interactive' }); return { frameId: ctx }; },
+    'Page.navigate': async ({ url: u }, ctx) => { at.set(ctx, u); await bidi('browsingContext.navigate', { context: ctx, url: u, wait: 'interactive' }); return { frameId: ctx }; },
     'Page.reload': (p, ctx) => { bidi('browsingContext.reload', { context: ctx, wait: 'none' }).catch(() => {}); return Promise.resolve({}); }, // its answer waits for the leave question
     'Page.bringToFront': (p, ctx) => bidi('browsingContext.activate', { context: ctx }),
     'Page.handleJavaScriptDialog': (p, ctx) => bidi('browsingContext.handleUserPrompt', { context: ctx, accept: p.accept !== false, ...(p.promptText !== undefined ? { userText: p.promptText } : {}) }),
