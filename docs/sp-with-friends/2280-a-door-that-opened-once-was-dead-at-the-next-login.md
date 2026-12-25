@@ -27,7 +27,8 @@
   - **The race:** F5, a browser crash or a lost GPU. The session goes on, the server leaves the player's own room out of what goes with the login, and sends
     the room's state while the page still waits in the boot room, where it drops it. The state comes again once the page is home. If the scripts there have run by
     then, they started from nothing. A new login heals the dead click.
-  - **How often:** not known. `s2243` measures it.
+  - **How often:** not once in five reloads beside the yearbook (`s2243` on 98b03052f, 25 December, WebGPU, script classes on): the room's state was there 377 to
+    406 ms before the scripts were let go, and the book opened each time. One browser on the server's own machine; a slow line or a busy server was not measured.
   - **What else it can do:** Taren Andoren (MS_Adulterer 20) and Ignatius Flaccus's two machines (MS_BattleBots1) hide while their scripts' memory says they were
     shown. The next login brings them back, and a bet placed meanwhile still gets its result (real server, the game's own scripts, page and simulator
     stand-ins; not played). That holds while the world has no stored "hidden" row of its own for them. For Taren this is older ([1457](1457-taren-andoren-gone-after-a-login.md)); for the machines
