@@ -205,12 +205,15 @@ test('retail: every actor and object a script shows for more than a stage is lef
   const was = names(before), is = names(now);
   assert.deepEqual([...was].filter((x) => !is.has(x) && !listed.has(x)), [], 'left to the client, but not on the list');
   assert.deepEqual([...listed].filter((x) => !was.has(x)), [], 'on the list, but no script shows it at a stage');
-  assert.deepEqual([...listed].filter((x) => is.has(x)), [], 'still derived from the journal alone');
+  // Finding 2587: six of them are the server's once the journal is PAST that stage (their script never shows them there); at the stage itself none is.
+  const past = ['alfbrand', 'audmund', 'bryngrim', 'ormvard', 'toralf', 'valgeir'];
+  assert.deepEqual([...listed].filter((x) => is.has(x)).sort(), past.map((x) => `colony${x}>${x}`), 'still derived from the journal alone');
   for (const x of ['ajirareports>bk_ajira1', 'fortenablescript>act_bm_well_02', 'colonyuryn>uryn maren', 'skaalwere1script>bm_werewolf_skaal1a3', 'barassscript>light_bar1_unique']) {
     assert.ok(is.has(x), `${x} is the journal's alone and stays the server's`);
   }
   // the journal's own half: Alusannah is away from 80 to 99, J'Saddha from 70 on
   const gate = (q: string, target: string, at: number) => (now.gatedEnables.get(q) ?? []).some((g) => g.target === target && journalHolds(g.when, { [q]: at }));
+  for (const who of past) assert.deepEqual([0, 5, 10, 20].map((i) => gate('co_13a', who, i)), [false, false, false, true], `${who} waits for the evening`);
   assert.deepEqual([80, 85, 90, 100].map((i) => gate('tr_assassins', 'alusannah', i)), [false, false, false, true]);
   assert.deepEqual([10, 60, 70, 90].map((i) => gate('hh_twinlamps1', 'j_saddha', i)), [true, true, false, false]);
 });

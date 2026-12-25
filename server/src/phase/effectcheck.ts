@@ -264,6 +264,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const selfEnable = new Set<string>();
   const selfDisableLater = new Map<string, JournalCond[]>(); // finding 1001: the same script's Disables past a later stage
   const lineEnabled = new Set<string>(); // finding 1001: records a dialogue line outside every stage enables
+  const metAt = new Map<string, JournalCond>(); // finding 2587: a script shows its object at exactly this stage, and asks for more than the journal
   const stageEnables = new Map<string, string[]>();
   const stageEnableSources = new Map<string, Map<string, Set<string>>>();
   const stageWriters = new Map<string, string[]>();
@@ -346,6 +347,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
       const m = SITE_SCRIPT.exec(e.site);
       const own = m ? journalGate(e.when) : undefined;
       const also = own && journalAlso(e.also); // OT3-2004: only when the journal is all the script asks
+      if (m && own?.length === 1 && own[0]!.cmp === 'eq' && !also && e.implicit === true) metAt.set(`${m[1]!.toLowerCase()}|${e.target.toLowerCase()}`, own[0]!);
       if (m && own && also) {
         const gate = [...own, ...also];
         const g: GatedEnable = { target: e.target.toLowerCase(), stage: `${l.quest}:${l.index}`, script: m[1]!.toLowerCase(), when: gate, ...(e.implicit === true ? { own: true as const } : {}) };
@@ -445,6 +447,19 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     gatedSeen.add(key);
     const a = gatedEnables.get(c.quest);
     if (!a) gatedEnables.set(c.quest, [g]); else a.push(g);
+  }
+  // FINDING 2587: SHOWN AT EXACTLY ONE STAGE, AND AT AN HOUR. Toralf and his five men hide below CO_13a 10 and show themselves at 10 between eight
+  // and ten in the evening, never at 20. Whoever writes 20 has met them; a friend credited with it may not have, and they were hidden in that
+  // world for good: nobody to arm, to question or to fight. At the stage itself the hour is still the script's (764). Past it they are the
+  // character's, until the stage their own script writes (40, all six dead).
+  for (const [k, at] of metAt) {
+    const gate = selfDisableGate.get(k), [script, target] = [k.slice(0, k.indexOf('|')), k.slice(k.indexOf('|') + 1)];
+    if (gate?.length !== 1 || gate[0]!.quest !== at.quest || gate[0]!.value > at.value) continue;
+    const own = [...stageWriters].filter(([s, by]) => s.startsWith(`${at.quest}:`) && by.includes(`script:${script}`)).map(([s]) => Number(s.slice(at.quest.length + 1)));
+    const until = Math.min(...own.filter((i) => i > at.value));
+    const g: GatedEnable = { target, stage: `${at.quest}:${at.value}`, script, selfBase: true,
+      when: [{ quest: at.quest, cmp: 'gt', value: at.value }, ...(Number.isFinite(until) ? [{ quest: at.quest, cmp: 'lt' as const, value: until }] : [])] };
+    gatedEnables.set(at.quest, [...(gatedEnables.get(at.quest) ?? []), g]);
   }
   // FINDING 2205: ALMALEXIA IN THE CLOCKWORK CITY SHOWS HERSELF ONLY TO WHO COMES WITHIN 240 UNITS BELOW TR_SothaSil 70, and 70 is written as
   // her speech ends. A friend who stood further off is credited with it, and their own Sotha_Alma returns at 70: she was hidden in their

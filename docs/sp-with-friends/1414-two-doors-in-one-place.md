@@ -28,7 +28,7 @@ object the server shows at a stage were played both ways, found hidden and found
 | lairdoor | harmless: it does both halves in every frame; the server now writes both too |
 | boethiabuildscript | on no object in the game |
 | assantusscript, drarelandusscript, fedristharenscript, almascript | harmless: a line of talk shows them on purpose, and their script only waits |
-| colonyalfbrand, colonyaudmund, colonybryngrim, colonyormvard, colonytoralf, colonyvalgeir, colonyequipbag, fortloreboozecarn 2 and 3 | not written by the server: the script asks for more than the journal |
+| colonyalfbrand, colonyaudmund, colonybryngrim, colonyormvard, colonytoralf, colonyvalgeir, colonyequipbag, fortloreboozecarn 2 and 3 | not written by the server: the script asks for more than the journal (the six men past stage 10: finding 2587) |
 | 76 other pairs of script and stage | the same both ways |
 
 **Proof:** `server/test/rigmordoor1414.test.ts`: a server with the retail rows, a relogin after the stage, and a character stored as

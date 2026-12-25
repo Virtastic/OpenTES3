@@ -21,6 +21,7 @@
   hidden", a cell change, menu mode, the player's cell, and the script's own variables while its first run passes them. The server
   makes the `Enable` only when the journal answers all of it. The rest is left to the player's own game, which has been able to report
   it since OT3-723. The two journal tests above are now part of the gate.
+  One gap was left by that, for Toralf and his men past stage 10: finding [2587](2587-the-nords-came-while-i-was-away.md).
 - **Proof:** `server/test/alsoasked764.test.ts`: the scanner's marks, the rule, a wired case (two players at the stage: no partner
   stands; each gets their own when their game shows one) and the retail list of all of them, which fails when a script is added to it or
   leaves it. All fail without the fix. Server rebuild (it regenerates the tables), no engine rebake. Not run in a browser.
