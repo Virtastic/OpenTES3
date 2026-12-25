@@ -13,7 +13,7 @@ import assert from 'node:assert/strict';
 import { RETAIL, SCRIPT_CLASSES_RULES, acctName, partyUp, realTables, srvEvents } from './_phase.mjs';
 import { LONG, docByGlobal, joinFresh, mirror, toughen } from './_journey.mjs';
 import { closeAll } from './_dialogue.mjs';
-import { maxHp } from './_bm2.mjs';
+import { hourOf, maxHp } from './_bm2.mjs';
 import { solSkip } from './_solsplay.mjs';
 import { STORY_RULES, Story, spot, stageNow, storyEnv } from './_story.mjs';
 import { MARK, MARKS, findings, pair } from './_trib.mjs';
@@ -39,6 +39,9 @@ export function trackerOf(doc) {
 export const sceneOf = (v) => (v ? ((v.state ?? 0) === -1 ? v.statereset ?? 0 : v.state ?? 0) : null);
 /** Is this the case of OT3-3506: the journal has passed a stage the script still waits for? */
 export const behind = (stage, scene) => scene !== null && ((stage > 45 && stage < 100 && scene <= 20) || (stage > 60 && stage < 100 && scene <= 50));
+
+/** rolfScript ends the hunt (105) in the first daylight: the clock must stay in the night, also over the logout. */
+export const night = (h) => h >= 21 || h < 6;
 
 const stageOfDoc = (d) => Number(Object.entries(d?.journal ?? {}).find(([k]) => k.toLowerCase() === Q)?.[1] ?? -1);
 const step = (stage) => STEPS.find((s) => s.stage === stage);
@@ -94,6 +97,9 @@ export default async function run(ctx) {
   S.b = c; Object.defineProperty(S, 'both', { get: () => [c] });
   say(`B is back in "${await S.cell(c)}" with ${Q} at ${await stageNow(c, Q)}; repairs at the login: ${JSON.stringify(srvEvents(ctx, 'players.stuck_repair').slice(mended))}`);
   maxHp[c.name] ||= await toughen(ctx, c, 8);
+  /** Daylight is the scenario's fault, not the game's: said so, and no verdict on the mend. */
+  const dark = async (when) => { const h = await hourOf(c), j = Number(await stageNow(c, Q)); assert.ok(night(h) && j !== 105, `NOT JUDGED: ${when} B's clock reads ${h.toFixed(1)} and the journal ${j}: by day Rolf's script ends the hunt`); };
+  await dark('after the login');
 
   /** One beat of B alone, through the same act() as in the stories; `where` says what the player met. */
   const by = async (st, where) => {
@@ -102,6 +108,7 @@ export default async function run(ctx) {
       if (st.cell) await S.move(c, st.cell, spot(st.at, 0));
       await S.act(st, c, true);
     } catch (e) {
+      await dark(`at ${where}`);
       const now = await docByGlobal(ctx, MARK, MARKS.b).catch(() => null);
       assert.fail(`B, a scene behind when the friends parted, cannot finish the Ristaag alone: stuck at ${where} (journal ${await stageNow(c, Q)}, trackerScript ${JSON.stringify(trackerOf(now))}): ${String(e?.message ?? e).slice(0, 400)}`);
     }
@@ -113,6 +120,9 @@ export default async function run(ctx) {
     await S.trail([c], ROLF, seen, { ms: 240_000, from: { x: STOPS.second[0], y: STOPS.second[1], z: 442 } });
     await S.fell(c, [WOLF], { dmg: 900, budgetMs: 240_000, done: () => S.at(c, Q, 70, 300) });
   } }, 'the third walk and the werewolves');
+  await dark('after the werewolves');
+  // 70 and 80 are the proof (B's own third walk and three werewolves; 80 comes from the scene after them). 75 and 100 a character who is a scene behind gets as well.
+  assert.equal(Number(await stageNow(c, Q)), 70, 'B\'s own werewolves wrote 70');
   await by({ ...heart, run: async () => { await S.stand([c], { x: -171540, y: 189016, z: 950 }); await S.kill(c, 'bm_bear_spr_unique', { dmg: 900, item: 'bm_bearheart_unique' }); } }, 'the Spirit Bear');
   await by({ q: Q, stage: 80, ms: LONG }, 'the heart in the pack');
   await by(thanks, 'Korst');

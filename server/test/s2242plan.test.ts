@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
 import { MW, journeyRow, journeyText, retail, scenarioExports, scenarioFile, skipWithout } from './sideplan';
 
-interface Scen { trackerOf(d: unknown): Record<string, number> | null; sceneOf(v: Record<string, number> | null): number | null; behind(stage: number, scene: number | null): boolean; managedPeer: boolean; serverRules: string }
+interface Scen { trackerOf(d: unknown): Record<string, number> | null; sceneOf(v: Record<string, number> | null): number | null; behind(stage: number, scene: number | null): boolean; night(h: number): boolean; managedPeer: boolean; serverRules: string }
 const file = scenarioFile('s2242'), gone = skipWithout(file);
 const load = async () => await scenarioExports(file!) as unknown as Scen;
 const doc = (vars: Record<string, number>) => ({ memberVars: { '-22,23': { 'c:1:3': { doonce: 1 }, 'c:2:3': vars } } });
@@ -24,6 +24,11 @@ test('s2242: behind = the journal has passed the stage the script still asks for
   const m = await load();
   for (const [stage, scene] of [[50, 20], [55, 20], [60, 20], [70, 50], [80, 20]] as const) assert.ok(m.behind(stage, scene), `${stage} at scene ${scene}`);
   for (const [stage, scene] of [[45, 20], [60, 50], [60, 60], [70, 80], [100, 20], [60, null]] as const) assert.ok(!m.behind(stage, scene), `${stage} at scene ${scene}`);
+});
+
+test('s2242: the hunt lasts from 21 to 6', { skip: gone }, async () => {
+  const m = await load();
+  assert.deepEqual([20.9, 21, 23.9, 0, 5.9, 6, 12].map((h) => m.night(h)), [false, true, true, true, true, false, false]);
 });
 
 test('s2242: trackerScript is as the scenario reads it: it asks for exactly 45 and 60, and halts into statereset', { skip: gone || (MW ? false : 'no retail data') }, async () => {
