@@ -2992,9 +2992,15 @@ function omwStateDump(s){
  // card some work under water's edge; without it the engine takes the .vert.wgsl of the same shader, and the fragment
  // shader, which is the same one either way, drops what is cut off, as on WebGL2. So the page does not let the
  // engine see the feature on a phone's graphics chip, whatever the system (the chip's maker as Chrome names it), on
- // any Android, and on a card whose driver has refused such a shader before (opentes3.gpuNoClip = the card's name).
+ // any Android, and on a card whose driver has refused such a shader before (opentes3.gpuNoClip = { card, at }; after
+ // OMW_NOCLIP_KEEP_MS, or when the player picks a renderer, it is asked again: the fault may have been ours, or mended).
  // ?wgclip=0 leaves it out anywhere (tests), ?wgclip=1 takes it anywhere (support: has the driver learnt it?).
  // Returns why it is left out, or ''. info: the adapter's (vendor, architecture); null = not known yet.
+ var OMW_NOCLIP_KEEP_MS = 90 * 24 * 3600 * 1000;
+ function omwGpuNoClipCard(raw, now){
+   var r = null; try { r = JSON.parse(String(raw || 'null')); } catch (e) {}
+   return r && typeof r.card === 'string' && now - r.at >= 0 && now - r.at < OMW_NOCLIP_KEEP_MS ? r.card : '';
+ }
  var OMW_NOCLIP_VENDOR = /^(qualcomm|arm|img-tec|imgtec|imagination|samsung|broadcom)\b/i;
  function omwGpuNoClip(info, ua, search, refused){
    var m = /[?&]wgclip=([01])(?:&|#|$)/.exec(String(search || ''));
@@ -4211,7 +4217,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var engineVer = function(){ return typeof __ENGINE_VER === 'string' ? __ENGINE_VER : ''; }; // finding 821
    // OT3-3573: why this start goes without clip-distances ('' = with them), known when the engine has its adapter; clipCard: that adapter's name.
    var NOCLIP_KEY = 'opentes3.gpuNoClip', noClip = '', clipCard = '', clipGpu = null;
-   var noClipFor = function(info){ return omwGpuNoClip(info, navigator.userAgent, location.search, store('get', NOCLIP_KEY) || ''); };
+   var refusedCard = function(){ return omwGpuNoClipCard(store('get', NOCLIP_KEY), Date.now()); };
+   var noClipFor = function(info){ return omwGpuNoClip(info, navigator.userAgent, location.search, refusedCard()); };
    // The engine asks the browser itself (navigator.gpu.requestAdapter, again after a refused start), so the answer is changed on its way.
    var clipGuard = function(){
      var gpu = clipGpu = navigator.gpu; // held: an object nobody holds may lose what was hung on it
@@ -4229,7 +4236,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                omwGpuWithout(a, 'clip-distances');
                append('[gpu] clip-distances left out: ' + noClip);
              }
-           } catch (e) { noClip = ''; append('[gpu] clip-distances could not be left out: ' + e, 'err'); }
+           } catch (e) { noClip = clipCard = ''; append('[gpu] clip-distances could not be left out: ' + e, 'err'); }
            return a;
          });
        };
@@ -4242,7 +4249,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    window.omwSetRenderer = function(r){
      if (r === 'webgpu' || r === 'webgl2') store('set', 'opentes3.renderer', r); else store('del', 'opentes3.renderer');
      sess('del', 'opentes3.gpuLost'); sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); sess('del', 'opentes3.gpuPlain'); store('del', 'opentes3.gpuFailed'); store('del', 'opentes3.gpuLostStrike'); store('del', 'opentes3.gpuRtRung');
-     sess('del', 'opentes3.gpuRetry'); store('del', 'opentes3.canvasSnap'); store('del', LIST_KEY);
+     sess('del', 'opentes3.gpuRetry'); store('del', 'opentes3.canvasSnap'); store('del', LIST_KEY); store('del', NOCLIP_KEY);
      pendingClear(); store('del', PENDING_KEY);
      try { if (window.__omwSync) window.__omwSync(); } catch (e) {}
      location.reload();
@@ -4486,11 +4493,13 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (r.source === 'policy') {
        // OT3-1063 finding 267: only a hang-like or repeated loss is the machine's (omwGpuFailVerdict).
        var nowMs = Date.now(), strike = null;
+       // OT3-3573: also when it is another card that refused: the next boot does not know yet which of them it gets.
+       var clipless = noClip || (refusedCard() && refusedCard() !== clipCard) ? 1 : undefined;
        try { strike = JSON.parse(store('get', 'opentes3.gpuLostStrike') || 'null'); } catch (e) { strike = null; }
        if (strike && String(strike.ver || '') !== engineVer()) strike = null;
        var verdict = omwGpuFailVerdict(why, { message: detail, runMs: typeof r.at === 'number' ? nowMs - r.at : -1,
          hidden: gpuAway(nowMs), strikeAt: strike && strike.at, now: nowMs });
-       if (verdict === 'remember') { store('set', 'opentes3.gpuFailed', JSON.stringify({ why: why, at: nowMs, ver: engineVer(), noClip: noClip ? 1 : undefined })); store('del', 'opentes3.gpuLostStrike'); }
+       if (verdict === 'remember') { store('set', 'opentes3.gpuFailed', JSON.stringify({ why: why, at: nowMs, ver: engineVer(), noClip: clipless })); store('del', 'opentes3.gpuLostStrike'); }
        else if (verdict === 'strike') store('set', 'opentes3.gpuLostStrike', JSON.stringify({ at: nowMs, ver: engineVer() }));
      }
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
@@ -4710,8 +4719,8 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      r.gpuErr = (r.gpuErr | 0) + 1;
      if (type === 3) gpuFull(String(message || '').slice(0, 160));
      // Only in a start that had the feature, and only when the next one will know: without storage it would go round.
-     else if (!noClip && !/[?&]wgclip=1(?:&|#|$)/.test(location.search) && clipCard && omwGpuClipRefused(type, message)
-         && (store('set', NOCLIP_KEY, clipCard), store('get', NOCLIP_KEY) === clipCard))
+     else if (!failing && !noClip && !/[?&]wgclip=1(?:&|#|$)/.test(location.search) && clipCard && omwGpuClipRefused(type, message)
+         && (store('set', NOCLIP_KEY, JSON.stringify({ card: clipCard, at: Date.now() })), refusedCard() === clipCard))
        gpuBroken('gpu-errors-pipeline', 'type=' + type + ': ' + String(message || '').slice(0, 160), false, ', without clip-distances');
      else if (omwGpuErrorFatal(type, message))
        gpuBroken('gpu-errors-pipeline', 'type=' + type + ': ' + String(message || '').slice(0, 160));

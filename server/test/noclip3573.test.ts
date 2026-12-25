@@ -24,9 +24,10 @@ const dflt = { webgpu: 'default', webgpuFor: ['chrome-desktop', 'chrome-android'
 
 /** One page load on a card. start(): what the engine does at _omw_webgpu_start: it asks the browser for its adapter,
  *  wants every feature that adapter shows, and gets a device; returns those features (null = no WebGPU start). */
-async function page(o: { info?: Any; ua?: string; search?: string; ls?: Map<string, string>; ss?: Map<string, string>; has?: string[] } = {}) {
+async function page(o: { info?: Any; ua?: string; search?: string; ls?: Map<string, string>; ss?: Map<string, string>; has?: string[]; frozen?: boolean } = {}) {
   const card: Any = adapter(o.has ?? HAS, o.info ?? ARC), wanted: string[][] = [], asked: Any[] = [];
   card.requestDevice = async function (this: Any, d: Any) { assert.equal(this, card, 'the browser takes its own adapter only'); wanted.push(d?.requiredFeatures ?? []); return { lost: new Promise(() => {}), destroy() {} }; };
+  if (o.frozen) Object.freeze(card);
   const g: Any = { requestAdapter(this: Any, a: Any) { assert.equal(this, g, 'called as the browser wants it'); asked.push(a); return Promise.resolve(card); } };
   const nav = { userAgent: o.ua ?? DESK_UA, gpu: g };
   const b = bootPage(o.search ?? '', { policy: dflt, gpu: g, worlds: async () => ({ renderer: dflt }), ls: o.ls, ss: o.ss, globals: { navigator: nav } });
@@ -105,6 +106,7 @@ test('a driver nobody knew refuses the shader: one reload, on WebGPU, and never 
 
 test('it is WebGPU again even when this tab has used up its fresh start, but it does not go round', opts, async () => {
   const ss = new Map([['opentes3.gpuRetry', JSON.stringify({ n: 1, at: Date.now() - 60_000, lighter: true })]]);
+  const used = new Map(ss);
   const a = await page({ ss }); await a.start(); a.g.omwWebGpuError(4, REFUSED);
   assert.equal(a.ss.has('opentes3.gpuFallback'), false); assert.equal(a.reloaded(), 1);
   // The next start goes without and a pipeline fails all the same: that is the card, as before.
@@ -113,10 +115,16 @@ test('it is WebGPU again even when this tab has used up its fresh start, but it 
   assert.equal(b.ss.get('opentes3.gpuFallback'), 'gpu-errors-pipeline');
   assert.equal(JSON.parse(b.ls.get('opentes3.gpuFailed')!).noClip, 1);
   // A browser that keeps nothing cannot tell the next start: the ladder there was.
-  const c = await page({ ss: new Map(ss) });
-  await c.start(); c.g.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
+  const c = await page({ ss: used });
+  assert.deepEqual(await c.start(), HAS); c.g.localStorage.setItem = () => { throw new Error('QuotaExceededError'); };
   c.g.omwWebGpuError(4, DRAW);
   assert.equal(c.ss.get('opentes3.gpuFallback'), 'gpu-errors-pipeline');
+  // A browser that does not let the page change what a card shows: the same.
+  const e = await page({ frozen: true, ls: new Map([['opentes3.gpuNoClip', JSON.stringify({ card: 'intel/gen-12hp', at: Date.now() - 1000 })]]) });
+  assert.deepEqual(await e.start(), HAS); assert.match(said(e)[0]!, /could not be left out/);
+  e.g.omwWebGpuError(4, DRAW); assert.equal(e.reloaded(), 1);
+  const f = await page({ frozen: true, ls: e.ls, ss: e.ss }); await f.start(); f.g.omwWebGpuError(4, DRAW);
+  assert.equal(f.ss.get('opentes3.gpuFallback'), 'gpu-errors-pipeline', 'once anew, then WebGL2');
   // Support asked for the feature: no answer of ours changes that.
   const d = await page({ search: '?wgclip=1' }); await d.start(); d.g.omwWebGpuError(2, DRAW);
   assert.equal(d.ls.has('opentes3.gpuNoClip'), false);
@@ -128,4 +136,25 @@ test('a phone that was sent to WebGL2 for two weeks by these shaders is asked ag
   assert.equal((await page({ info: ADRENO, ua: PHONE_UA, ls: rec({ noClip: 1 }) })).r.chosen, 'webgl2', 'it failed without them too');
   assert.equal((await page({ info: ADRENO, ua: PHONE_UA, ls: rec({ why: 'device-lost' }) })).r.chosen, 'webgl2');
   assert.equal((await page({ ls: rec() })).r.chosen, 'webgl2', 'a desktop card: as it was');
+});
+
+test('the card is marked for a refusal only, for 90 days, and until the player picks a renderer', opts, async () => {
+  const a = await page(); await a.start();
+  a.g.omwWebGpuError(3, 'Out of memory'); a.g.omwWebGpuError(2, DRAW); // no room for the pipeline: every draw then names it
+  assert.equal(a.reloaded(), 1); assert.equal(a.ls.has('opentes3.gpuNoClip'), false, 'the driver refused nothing');
+  const DAY = 24 * 3600_000, mark = (days: number) => new Map([['opentes3.gpuNoClip', JSON.stringify({ card: 'intel/gen-12hp', at: Date.now() - days * DAY })]]);
+  assert.deepEqual(await (await page({ ls: mark(89) })).start(), REST);
+  assert.deepEqual(await (await page({ ls: mark(91) })).start(), HAS);
+  const b = await page({ ls: mark(1) }); b.g.omwSetRenderer('webgpu');
+  assert.equal(b.ls.has('opentes3.gpuNoClip'), false);
+});
+
+test('two cards in one computer: what one refused does not make the page forget that the other failed', opts, async () => {
+  const ls = new Map([['opentes3.gpuNoClip', JSON.stringify({ card: 'intel/gen-12hp', at: Date.now() - 1000 })]]);
+  const ss = new Map([['opentes3.gpuRetry', JSON.stringify({ n: 1, at: Date.now() - 60_000, lighter: true })]]);
+  const other = { vendor: 'nvidia', architecture: 'ampere' };
+  const a = await page({ ls, ss, info: other }); assert.deepEqual(await a.start(), HAS);
+  a.g.omwWebGpuError(2, DRAW.replace('.clip', ''));
+  assert.equal(JSON.parse(a.ls.get('opentes3.gpuFailed')!).why, 'gpu-errors-pipeline');
+  assert.equal((await page({ ls: a.ls, info: other })).r.chosen, 'webgl2');
 });

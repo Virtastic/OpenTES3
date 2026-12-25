@@ -18,8 +18,10 @@
   on its way and leaves `clip-distances` out
   - on the chips of Qualcomm, ARM, Imagination, Samsung and Broadcom, and on any Android whose browser hides the chip;
   - on any other card whose driver has refused such a shader once: remembered under the card's name
-    (`opentes3.gpuNoClip`), so that costs one reload, on WebGPU, instead of two and WebGL2.
-  A phone that was put on WebGL2 for 14 days by a refused pipeline is asked again at once.
+    (`opentes3.gpuNoClip`) for 90 days or until the player picks a renderer. That costs one reload, on WebGPU, instead of
+    two and WebGL2.
+  A phone that was put on WebGL2 for 14 days by a refused pipeline is asked again at once. Not one that asks for desktop
+  sites: its browser does not say that it is a phone, and the chip is not known before the card is asked. It waits them out.
 - **Cost:** the graphics card draws and then drops the part of the reflection beyond the water, as WebGL2 always does. Not
   measured. Laptops with a Snapdragon go without as well.
 - **Switches:** `?wgclip=0` leaves the feature out on any card (tests), `?wgclip=1` takes it on any card (to see whether a

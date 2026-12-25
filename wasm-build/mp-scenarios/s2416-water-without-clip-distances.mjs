@@ -80,6 +80,8 @@ export default async function run(ctx) {
 
     await v.beat([2640], 'the driver refused a clip shader', async () => {
       await loads('after the refusal', () => c.eval(`String((window.omwWebGpuError(4, ${JSON.stringify(REFUSED)}), 1))`));
+      // The first start's own list of prepared pipelines names clip shaders: refused quietly, never an error.
+      ctx.log(`prepared pipelines of the start before: ${(await pageLines(c)).filter((l) => /^\[gpu\] prewarm: /.test(l)).join(' | ') || 'no line'}`);
       await without('after the refusal', 'without', errors);
     });
     await v.beat([2640], 'the next visit', async () => {
