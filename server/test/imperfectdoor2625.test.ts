@@ -33,14 +33,14 @@ async function tables(asBefore: boolean): Promise<string> {
 }
 
 test('finding 2625: the override puts the Imperfect\'s door on the character\'s page', () => {
-  const o = JSON.parse(readFileSync(join(ROOT, 'server', 'tools', 'script-class-overrides.json'), 'utf8')) as { overrides: Record<string, { run: string; textHash?: string }> };
+  const o = JSON.parse(readFileSync(new URL('../tools/script-class-overrides.json', import.meta.url), 'utf8')) as { overrides: Record<string, { run: string; textHash?: string }> };
   assert.equal(o.overrides[DOOR]?.run, 'client');
 });
 
 test('finding 2625: retail: the text it was written for, one door, and no other script on a placed thing the peer runs lets anybody through for a death', { skip }, async () => {
   const s = (await retail()).scriptClasses, row = s[DOOR]!;
   assert.deepEqual([row.run, row.why?.includes('override'), row.attachedTo], ['client', true, ['door_sotha_imp_door']]);
-  const o = JSON.parse(readFileSync(join(ROOT, 'server', 'tools', 'script-class-overrides.json'), 'utf8')) as { overrides: Record<string, { textHash?: string }> };
+  const o = JSON.parse(readFileSync(new URL('../tools/script-class-overrides.json', import.meta.url), 'utf8')) as { overrides: Record<string, { textHash?: string }> };
   assert.equal(row.textHash, o.overrides[DOOR]?.textHash);
   assert.deepEqual([row.analysis?.onActivate, row.analysis?.deadCounts], [true, ['imperfect']], 'what finding 694 reads: a stranger\'s kill still leaves him standing for the next one');
   const others = Object.entries(s).filter(([, r]) => r.run !== 'client' && r.attachedTo?.length && r.analysis?.onActivate && r.analysis.deadCounts?.length).map(([id]) => id);

@@ -59,18 +59,20 @@ test('finding 637 wired: a hunter counts for the friend whose script placed it; 
     return Object.values(await doc()).map((p) => p.netId).find((n) => !had.has(n));
   };
   const onDeaths = (x: typeof a) => x.c.inbox.events.filter((e) => e.name === 'ActorOnDeath').length;
-  const kill = async (net: number, recordId: string) => {
+  const kill = async (net: number, recordId: string, want: [number, number]) => {
     const was = [onDeaths(a), onDeaths(b)];
     peer.sendEvent('ActorDeath', { net, cellKey: CELL, epoch: (grant.value as { epoch: number }).epoch, deathNo: 1, killedRecordId: recordId, killerPlayerId: b.me.id, hitters: [a.me.id, b.me.id] });
+    // told when it is told (a fixed wait was too short with twelve files at once), then a moment more for one too many
+    for (const end = Date.now() + 5000; (onDeaths(a) - was[0]! < want[0] || onDeaths(b) - was[1]! < want[1]) && Date.now() < end;) await settle(50);
     await settle();
-    return [onDeaths(a) - was[0]!, onDeaths(b) - was[1]!];
+    assert.deepEqual([onDeaths(a) - was[0]!, onDeaths(b) - was[1]!], want, recordId);
   };
   const ofA = await place(a, 'skaal_hunter'), ofB = await place(b, 'skaal_hunter');
   assert.ok(ofA !== undefined && ofB !== undefined, 'each script gets the hunter it counts, however close together');
-  assert.deepEqual(await kill(ofA, 'skaal_hunter'), [1, 0], 'A\'s hunter is taken off A\'s count');
-  assert.deepEqual(await kill(ofB, 'skaal_hunter'), [0, 1], 'and B\'s off B\'s, though B sees A\'s world');
+  await kill(ofA, 'skaal_hunter', [1, 0]); // A's hunter is taken off A's count
+  await kill(ofB, 'skaal_hunter', [0, 1]); // and B's off B's, though B sees A's world
   const ambusher = await place(a, 'ambusher');
   assert.ok(ambusher !== undefined);
-  assert.deepEqual(await kill(ambusher, 'ambusher'), [1, 1], 'what no quest counts is shared as before');
+  await kill(ambusher, 'ambusher', [1, 1]); // what no quest counts is shared as before
   assert.equal(await place(b, 'ambusher'), undefined, 'and one summon of it in the party\'s world stays one');
 });
