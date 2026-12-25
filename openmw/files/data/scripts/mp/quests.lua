@@ -1129,7 +1129,9 @@ local function ownScripted(cell, cellKey)
     return mine
 end
 -- The walk itself: the list, the rarest scripts first where there are more than `most`; and whether it may be kept.
-function quests.walkOwnScripted(cell, most)
+-- From next door (finding 2650) without rolfScript: the calendar runs on while its player is away, and a night that was
+-- filed and is over at the next login ends the Ristaag as failed. Forgotten, as it always was from there, it does no harm.
+function quests.walkOwnScripted(cell, most, nextDoor)
     local okc, list = pcall(function() return cell:getAll() end)
     local mine, carried, keep = {}, {}, okc
     for _, obj in ipairs(okc and list or {}) do
@@ -1140,7 +1142,7 @@ function quests.walkOwnScripted(cell, most)
             local okr, rid = pcall(function() return script.recordId end)
             if not okr then
                 keep = false
-            elseif isOwnScript(rid) and not hasNothingToFile(rid) then
+            elseif isOwnScript(rid) and not hasNothingToFile(rid) and not (nextDoor and string.lower(rid) == 'rolfscript') then
                 if npcAddr(obj) then
                     carried[rid] = (carried[rid] or 0) + 1
                     mine[#mine + 1] = { obj = obj, script = script, rid = rid, at = #mine }
@@ -1240,7 +1242,7 @@ local function armNearCellWatches(now)
     local cellKey = cellKeyOf(beside)
     local walk = near.walks[cellKey]
     if not walk or (walk.stamp ~= stamp and now >= walk.at + NEAR_WALK_KEEP) then
-        local mine, keep = quests.walkOwnScripted(beside, NEAR_WATCH_MAX)
+        local mine, keep = quests.walkOwnScripted(beside, NEAR_WATCH_MAX, true)
         walk = { stamp = keep and stamp or nil, at = now, mine = mine }
         if not near.walks[cellKey] then
             near.kept = (near.kept or 0) + 1

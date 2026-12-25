@@ -13444,11 +13444,12 @@ do
   for i = 1, 20 do add(tower, 'tree' .. i, 'treeScript', { doonce = 0 }) end
   add(tower, 'marker', 'lookoutScript', { walkstate = 0, timer = 0 })
   add(tower, 'thing', 'worldScript', { state = 0 })
+  add(tower, 'rolf', 'rolfScript', { rolftime = 0 })
   local far = cellAt(-3, -8)
   add(far, 'unloaded', 'lookoutScript', { walkstate = 5 })
   version[far] = nil -- the engine does not hold it
   e.world.mwscript.getLocalScript = function(o) return scripts[o.id] end
-  q.handlers.MP_ScriptClasses({ world = { 'worldscript' }, client = { 'treescript', 'lookoutscript' }, both = {} })
+  q.handlers.MP_ScriptClasses({ world = { 'worldscript' }, client = { 'treescript', 'lookoutscript', 'rolfscript' }, both = {} })
   local function sent(name, value)
     local n, body = 0, nil
     for _, c in ipairs(e.calls.events) do
@@ -13466,6 +13467,7 @@ do
   local n, body = sent('walkstate', 7)
   check('the marker one cell away: its step is filed, once, under its own cell', n == 1 and body.cellKey == '-2,-10', n .. ' ' .. tostring(body and body.cellKey))
   scripts.marker.variables.walkstate = -1
+  scripts.rolf.variables.rolftime = 1
   pass(3)
   check('...and the end of the walk within three seconds', sent('walkstate', -1) == 1, tostring(sent('walkstate', -1)))
   for i = 1, 20 do scripts['tree' .. i].variables.doonce = 1 end
@@ -13481,10 +13483,12 @@ do
   check('a quiet minute walks through no cell again', walks['-2,-10'] == had, had .. ' -> ' .. walks['-2,-10'])
   for _ = 1, 60 do version[tower] = version[tower] + 1; pass(1) end
   check('a restless one at most every half minute', walks['-2,-10'] - had <= 2 and walks['-2,-10'] > had, tostring(walks['-2,-10'] - had))
+  check('the hour Rolf remembers is not filed from next door', sent('rolftime') == 0, tostring(sent('rolftime')))
   -- Into the marker's cell: asked every second from then on, and nothing is said twice.
   local all = sent('walkstate')
   player.cell = tower
   pass(12)
+  check('...but in his own cell, as before', sent('rolftime', 1) == 1, tostring(sent('rolftime', 1)))
   check('stepping into that cell says nothing again', sent('walkstate') == all, all .. ' -> ' .. sent('walkstate'))
   player.cell = { isExterior = false, name = 'Seyda Neen, Arrille\'s Tradehouse', getAll = function() return {} end }
   pass(25)
