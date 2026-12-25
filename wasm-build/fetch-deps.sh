@@ -114,8 +114,13 @@ if want osg && [ -d "$SRC/osg/.git" ]; then
   if git -C "$SRC/osg" apply --check "$ROOT/wasm-build/patches/osg-emscripten.patch" 2>/dev/null; then
     git -C "$SRC/osg" apply "$ROOT/wasm-build/patches/osg-emscripten.patch"
     echo "  applied"
+  elif git -C "$SRC/osg" apply -R --check "$ROOT/wasm-build/patches/osg-emscripten.patch" 2>/dev/null; then
+    echo "  already applied"
   else
-    echo "  already applied (or does not apply cleanly) — leaving the tree alone"
+    # An older version of the patch in the tree (OT3-1505): saying "already applied" here left the new part out.
+    echo "FATAL: $SRC/osg carries another version of the patch. Put the tree back and run this again:" >&2
+    echo "       git -C $SRC/osg checkout -- . && $0 osg" >&2
+    exit 1
   fi
 fi
 

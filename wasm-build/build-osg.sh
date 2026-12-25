@@ -11,8 +11,10 @@
 # (GL_COLOR_ATTACHMENT0 vs GL_NONE — do NOT lose this, it un-blanks every RTT camera),
 # GLExtensions.cpp (S3TC + packed-depth-stencil forced on), State.cpp (force VBO+VAO),
 # Texture.cpp (skip LOD-bias/anisotropy/border-color/swizzle enums invalid on WebGL2),
-# tristripper graph_array.h (mem_fun_ref -> lambda; file is latin1-encoded), and the
-# fixed-function-emulation touch-ups in Fog/Light/Material/PolygonMode/TexMat.
+# tristripper graph_array.h (mem_fun_ref -> lambda; file is latin1-encoded), the
+# fixed-function-emulation touch-ups in Fog/Light/Material/PolygonMode/TexMat, and BufferObject
+# (OT3-1505: the per-frame flush visits only buffer sets with orphans; it changes the layout of
+# GLBufferObjectSet and GLBufferObjectManager, so the engine must be compiled against these headers).
 #
 # Key configure facts:
 # - -fwasm-exceptions is REQUIRED (throw in a static initializer compiles to
@@ -56,6 +58,12 @@ SYSROOT_LIBGL="$EM_LIBEXEC/cache/sysroot/lib/$WASM_ARCH-emscripten/libGL-getproc
 SRC="$ROOT/deps/src/osg"
 BUILD="$SRC/$BUILD_DIR"
 mkdir -p "$DW/lib" "$DW/include"
+# OT3-1505: a source tree patched before 2026-12-25 builds without a word, and without the flush list.
+if ! grep -q '_setsToFlush' "$SRC/include/osg/BufferObject" || ! grep -q 'listSetToFlush' "$SRC/src/osg/BufferObject.cpp"; then
+  echo "FATAL: $SRC does not carry today's wasm-build/patches/osg-emscripten.patch (OT3-1505)." >&2
+  echo "       git -C $SRC checkout -- . && git -C $SRC apply $ROOT/wasm-build/patches/osg-emscripten.patch" >&2
+  exit 1
+fi
 
 mkdir -p "$BUILD" && cd "$BUILD"
 

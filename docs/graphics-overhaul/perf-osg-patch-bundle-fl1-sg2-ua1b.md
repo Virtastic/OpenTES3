@@ -47,6 +47,9 @@ Area: performance (OSG). Tickets: OT3-1505 (FL1), OT3-1513 (SG2, after SG1), OT3
 
 ## FL1 (OT3-1505): skip the flush walk when nothing is orphaned
 
+> **Replaced on 25 December 2026** by a list of the sets with orphans, now in the patch file:
+> `perf-ico-flush-deleted-gl-objects.md`, last section. Do not append the draft below.
+
 - `src/osg/BufferObject.cpp` `GLBufferObjectSet::orphan` (`:785-798`): after `push_back`, set a manager flag
   `_parent->_pendingFlush = true` (an `OpenThreads::Atomic` or `std::atomic<bool>` member added to
   `GLBufferObjectManager` in `include/osg/BufferObject` beside `_numOrphanedGLBufferObjects` `:390`).

@@ -744,3 +744,144 @@ index 472179b..3a715bb 100644
  }
  
  void GLObjectsVisitor::apply(osg::Node& node)
+diff --git a/include/osg/BufferObject b/include/osg/BufferObject
+index 3ec3655..2e21594 100644
+--- a/include/osg/BufferObject
++++ b/include/osg/BufferObject
+@@ -25,6 +25,7 @@
+ #include <iosfwd>
+ #include <list>
+ #include <map>
++#include <vector>
+ 
+ #ifndef GL_ARB_vertex_buffer_object
+     #define GL_ARRAY_BUFFER_ARB               0x8892
+@@ -326,6 +327,10 @@ class OSG_EXPORT GLBufferObjectSet : public Referenced
+ 
+         GLBufferObject*         _head;
+         GLBufferObject*         _tail;
++
++        // OT3-1505: true while this set is in its manager's _setsToFlush, guarded by the manager's _setsToFlushMutex.
++        friend class GLBufferObjectManager;
++        bool                    _listedToFlush;
+ };
+ 
+ class OSG_EXPORT GLBufferObjectManager : public GraphicsObjectManager
+@@ -363,6 +368,10 @@ class OSG_EXPORT GLBufferObjectManager : public GraphicsObjectManager
+ 
+         GLBufferObjectSet* getGLBufferObjectSet(const BufferObjectProfile& profile);
+ 
++        /** OT3-1505: have the next flushDeletedGLObjects() visit this set. Called from any thread, and with the set's
++          * own mutex held (orphan()), so nothing here or below may take a set's mutex while holding _setsToFlushMutex.*/
++        void listSetToFlush(GLBufferObjectSet* set);
++
+         void newFrame(osg::FrameStamp* fs);
+         void resetStats();
+         void reportStats(std::ostream& out);
+@@ -386,6 +395,15 @@ class OSG_EXPORT GLBufferObjectManager : public GraphicsObjectManager
+ 
+         typedef std::map< BufferObjectProfile, osg::ref_ptr<GLBufferObjectSet> > GLBufferObjectSetMap;
+ 
++        // OT3-1505: the sets that may hold orphans, each at most once. There is one set for every buffer size ever used,
++        // thousands after a walk through the world, and flushDeletedGLObjects() runs every frame: it visits these and not
++        // all of _glBufferObjectSetMap. Plain pointers: a set is never taken out of the map. Declared before the map, so
++        // that they are still there while the map's sets are destroyed.
++        typedef std::vector<GLBufferObjectSet*> GLBufferObjectSetList;
++        OpenThreads::Mutex      _setsToFlushMutex;
++        GLBufferObjectSetList   _setsToFlush;
++        GLBufferObjectSetList   _setsBeingFlushed;  // only flushDeletedGLObjects() uses it; kept for its capacity
++
+         unsigned int            _numActiveGLBufferObjects;
+         unsigned int            _numOrphanedGLBufferObjects;
+         unsigned int            _currGLBufferObjectPoolSize;
+diff --git a/src/osg/BufferObject.cpp b/src/osg/BufferObject.cpp
+index e14231c..707c898 100644
+--- a/src/osg/BufferObject.cpp
++++ b/src/osg/BufferObject.cpp
+@@ -14,6 +14,7 @@
+ #include <stdio.h>
+ #include <math.h>
+ #include <float.h>
++#include <algorithm>
+ 
+ #include <osg/BufferObject>
+ #include <osg/Notify>
+@@ -284,7 +285,8 @@ GLBufferObjectSet::GLBufferObjectSet(GLBufferObjectManager* parent, const Buffer
+     _profile(profile),
+     _numOfGLBufferObjects(0),
+     _head(0),
+-    _tail(0)
++    _tail(0),
++    _listedToFlush(false)
+ {
+     OSG_INFO<<"GLBufferObjectSet::GLBufferObjectSet _profile._size="<<_profile._size<<std::endl;
+ }
+@@ -795,6 +797,9 @@ void GLBufferObjectSet::orphan(GLBufferObject* to)
+     // list.  This double buffered approach to handling orphaned TO's is used
+     // to avoid having to mutex the process of appling active TO's.
+     _pendingOrphanedGLBufferObjects.push_back(to);
++
++    // OT3-1505: this is the only way into the pending list, so a set with orphans is always listed.
++    _parent->listSetToFlush(this);
+ }
+ 
+ void GLBufferObjectSet::remove(GLBufferObject* to)
+@@ -975,16 +980,55 @@ void GLBufferObjectManager::discardAllDeletedGLObjects()
+     }
+ }
+ 
++void GLBufferObjectManager::listSetToFlush(GLBufferObjectSet* set)
++{
++    OpenThreads::ScopedLock<OpenThreads::Mutex> lock(_setsToFlushMutex);
++    if (set->_listedToFlush) return;
++    set->_listedToFlush = true;
++    _setsToFlush.push_back(set);
++}
++
++static bool lessBufferObjectSetProfile(const GLBufferObjectSet* lhs, const GLBufferObjectSet* rhs)
++{
++    return lhs->getProfile() < rhs->getProfile();
++}
++
+ void GLBufferObjectManager::flushDeletedGLObjects(double currentTime, double& availableTime)
+ {
++    if (availableTime <= 0.0) return;
++
++    // OT3-1505: visit only the sets that were given an orphan since their last visit or still hold one, not one set for
++    // every buffer size ever used. The visit itself is unchanged. A set is taken off the list before its visit, so an
++    // orphan that another thread adds from here on lists it again.
++    {
++        OpenThreads::ScopedLock<OpenThreads::Mutex> lock(_setsToFlushMutex);
++        if (_setsToFlush.empty()) return;
++        _setsBeingFlushed.swap(_setsToFlush);
++        for(GLBufferObjectSetList::iterator itr = _setsBeingFlushed.begin();
++            itr != _setsBeingFlushed.end();
++            ++itr)
++        {
++            (*itr)->_listedToFlush = false;
++        }
++    }
++
+     ElapsedTime elapsedTime(&(getDeleteTime()));
+ 
+-    for(GLBufferObjectSetMap::iterator itr = _glBufferObjectSetMap.begin();
+-        (itr != _glBufferObjectSetMap.end()) && (availableTime > 0.0);
++    // the order of _glBufferObjectSetMap, which decides who comes first when the time or the pool limit ends the work.
++    std::sort(_setsBeingFlushed.begin(), _setsBeingFlushed.end(), lessBufferObjectSetProfile);
++
++    for(GLBufferObjectSetList::iterator itr = _setsBeingFlushed.begin();
++        itr != _setsBeingFlushed.end();
+         ++itr)
+     {
+-        (*itr).second->flushDeletedGLBufferObjects(currentTime, availableTime);
++        bool visit = availableTime > 0.0;
++        if (visit) (*itr)->flushDeletedGLBufferObjects(currentTime, availableTime);
++
++        // not reached, or not emptied (out of time, or kept because the pool has space): the next frame goes on with it.
++        if (!visit || (*itr)->getNumOrphans() != 0) listSetToFlush(*itr);
+     }
++
++    _setsBeingFlushed.clear();
+ }
+ 
+ void GLBufferObjectManager::newFrame(osg::FrameStamp* fs)
