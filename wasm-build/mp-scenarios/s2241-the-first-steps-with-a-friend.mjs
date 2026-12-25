@@ -93,12 +93,17 @@ export function countSends(w) {
 const watch = (c) => c.eval(`(${countSends.toString()})(window)`);
 const asked = async (c) => Number(await c.eval('(window.__s2241||{}).ObjectTakeRequest||0'));
 
+/** Marks of its own for each part: the parts share one server and one store, and docByGlobal gives a record only when exactly one has the mark (12-25: the
+ *  second part found the first part's as well, and read "-1 boxes" though A had the box). */
+const TAGS = ['s41way', 's41box', 's41gar'];
+export const marksOf = (tag) => { const k = TAGS.indexOf(tag); assert.ok(k >= 0, `no marks for "${tag}"`); return { a: MARKS.a + 10 * k, b: MARKS.b + 10 * k }; };
+
 /** Two characters in `cell` at the same time, their stored records marked. */
 async function two(ctx, P, tag, cell) {
   const boot = { ...BOOT, startCell: cell };
   const cs = await Promise.all(['a', 'b'].map((x) => ctx.launchClient(`${tag}-${x}`, '', boot).then((c) => { P.on(c); return c; })));
   await Promise.all(cs.map(async (c, i) => {
-    const m = i ? MARKS.b : MARKS.a;
+    const m = i ? marksOf(tag).b : marksOf(tag).a;
     await c.waitFor('window.omw.state.journalSynced === "true"', STEP, `${c.name}: the journal is there`);
     await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(low(cell))}`, 120_000, `${c.name} starts in "${cell}"`);
     await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 120_000, `${c.name} sees the people of "${cell}"`);
@@ -167,7 +172,7 @@ export const PARTS = {
       ctx.log(`   A has ${has} of B's package${has ? '' : ': it lies on the floor, as good as lost'}`);
       await closeWindows(ctx, a).catch(() => {});
       assert.equal(await countOf(b, PACKAGE), 0, 'B still has one');
-      const written = await until(ctx, async () => { const d = await docByGlobal(ctx, MARK, MARKS.b); return !!d && invCount(d, PACKAGE) === 0; }, 20_000, 1_000); // written in batches
+      const written = await until(ctx, async () => { const d = await docByGlobal(ctx, MARK, marksOf('s41way').b); return !!d && invCount(d, PACKAGE) === 0; }, 20_000, 1_000); // written in batches
       assert.ok(written, "the server's record of B still has one after 20 s");
       assert.equal(await stageNow(b, M.quest), M.asked, "B's stage");
     });
@@ -240,7 +245,7 @@ export const PARTS = {
     assert.equal(await countOf(a, M.rec), 1, 'boxes in A\'s pack 5 s later');
     assert.equal(await stageNow(a, M.quest), M.took, "A's stage after the refused drop");
     assert.deepEqual([(await lying(a, M.rec)).length, (await lying(b, M.rec)).length], [0, 0], 'boxes on the floor for A and for B');
-    const one = async () => { const d = await docByGlobal(ctx, MARK, MARKS.a); return d ? invCount(d, M.rec) : -1; };
+    const one = async () => { const d = await docByGlobal(ctx, MARK, marksOf('s41box').a); return d ? invCount(d, M.rec) : 'no record found, so no number of'; };
     assert.ok(await until(ctx, async () => await one() === 1, 20_000, 1_000), `the server's record of A has ${await one()} boxes, not one`);
     await none(b, 'B', "after A's drop");
     ctx.log('   the drop was refused and A has the box still, one, at 7, in the server\'s record too');
@@ -272,7 +277,7 @@ export const PARTS = {
       assert.ok(!(await stageNow(p.b, M.quest)), `B was sent as well (${await stageNow(p.b, M.quest)})`);
       return p;
     });
-    const set = async () => Math.max(Number(await stageNow(b, M.quest)) || 0, await stored(ctx, b, MARKS.b, M.quest));
+    const set = async () => Math.max(Number(await stageNow(b, M.quest)) || 0, await stored(ctx, b, marksOf('s41gar').b, M.quest));
     await P.setup('Gares speaks to B, who asks him about Dagoth Ur', async () => {
       seam(ctx, b, `the topic "${M.topic}" is known before (topic:)`);
       await teachTopic(b, M.topic);

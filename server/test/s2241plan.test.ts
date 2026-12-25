@@ -14,7 +14,7 @@ interface Scen {
   CUBE: { quest: string; sent: number; took: number; cell: string; via: string; rec: string; at: P; guard: string; guardAt: P; other: string; FINAL_MS: number };
   GARES: { quest: string; sent: number; says: number; topic: string; info: string; cell: string; via: string; rec: string; at: P; far: P };
   ORDER: number[]; CLAIMS: Record<string, string>; LIMIT_MS: Record<string, number>; PARTS: Record<string, unknown>; timeoutMs: number; managedPeer: boolean; serverRules: string;
-  wantedOf(only?: string): number[]; countSends(w: unknown): number;
+  wantedOf(only?: string): number[]; countSends(w: unknown): number; marksOf(tag: string): { a: number; b: number };
 }
 const file = scenarioFile('s2241'), gone = skipWithout(file), skip = gone || (MW ? false : 'no retail data');
 const load = async () => await scenarioExports(file!) as unknown as Scen;
@@ -25,6 +25,9 @@ test('s2241: which parts are played, and for how long', { skip: gone }, async ()
   assert.throws(() => m.wantedOf('2068'), /one or more of/);
   for (const o of [m.CLAIMS, m.LIMIT_MS, m.PARTS]) assert.deepEqual(Object.keys(o).map(Number).sort(), [...m.ORDER].sort());
   assert.ok(m.managedPeer && Object.values(m.LIMIT_MS).reduce((a, b) => a + b, 0) < m.timeoutMs, 'no part takes the time of the next');
+  const marks = ['s41way', 's41box', 's41gar'].flatMap((t) => Object.values(m.marksOf(t)));
+  assert.equal(new Set(marks).size, 6, 'one store for all parts: docByGlobal gives a record only when nobody else has its mark');
+  assert.throws(() => m.marksOf('s41'), /no marks/);
   srcMatch(m.serverRules, /scriptClasses = true[\s\S]*partyCredit = "adjacent"/);
   srcMatch(journeyText(), journeyRow('s2241'), 'JOURNEY.md has the row');
 });
