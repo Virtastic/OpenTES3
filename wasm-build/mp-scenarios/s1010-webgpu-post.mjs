@@ -19,8 +19,8 @@
 // depthViewProblems); a chain that does not read back as asked; per renderer, a toggle that did not
 // change the picture (webgpu-accept.mjs toggleChanged) or a return to adjustments that is not the
 // first picture (toggleSame: the toggle undid itself, judged on the picture's tone so a walking
-// NPC or drifting clouds do not count); per renderer, bloomlinear that does not light the sky
-// band at the horizon (bloomSkyLift: a chain that ran and added nothing); per shot, the WebGL2/WebGPU pair outside
+// NPC or drifting clouds do not count); per renderer, bloomlinear that moves the plain noon sky
+// (OT3-2522) or adds no light to the ground when it is strong (bloomVerdict: a chain that ran and added nothing); per shot, the WebGL2/WebGPU pair outside
 // ssim >= 0.80 and <= 10 % differ (PAIR, provisional: s989's) or the two clients more than 64 u
 // apart; on WebGPU, no "[gpu] post: the scene renders into the post targets", post targets not at
 // samples=1 (live) / samples=4 (msaa), any "[gpu] post: an omwfx pass has no WGSL module" (the
@@ -48,7 +48,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodePng } from '../image-diff.mjs';
 import { SERVER_RULES } from '../look-ab.mjs';
-import { CHAINS, CLEAR, HOUR, PAIR, POST_PLAN, SEYDA_REGIONS, bloomSkyLift, depthViewProblems, depthViewStats, postProblems, shotFile, toggleChanged, toggleSame,
+import { CHAINS, CLEAR, HOUR, PAIR, POST_PLAN, SEYDA_REGIONS, BLOOM, bloomVerdict, depthViewProblems, depthViewStats, postProblems, shotFile, toggleChanged, toggleSame,
   viewOf } from '../webgpu-accept.mjs';
 import { RENDERERS, acceptSkip, apart, atPose, bootClient, chainNow, comparePngs, errMsg, faultLines, pairRow, poseHolds, sameWorld, setChain,
   shoot, TOGGLE_S, writeReport } from './_abrun.mjs';
@@ -70,16 +70,24 @@ const TRAP = /frame threw|RuntimeError|memory access out of bounds|engine crashe
 /** S1010_TOGGLES: the chain switched on and off again and again in one client, nothing else. */
 async function toggleMany(ctx, times) {
   const problems = [], boot = POST_PLAN.live, t0 = Date.now();
-  let c = null, on = 0, off = 0;
+  let c = null, on = 0, off = 0, other = 0, sized = 0;
+  const size = (width, height) => c.cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false, screenWidth: width, screenHeight: height });
   try {
     c = await bootClient(ctx, 'webgpu', 'pp-many', boot.query + EXTRA);
     problems.push(...await sameWorld(ctx, c, { hour: HOUR, regions: SEYDA_REGIONS, weather: CLEAR }));
     await atPose(ctx, c, viewOf('inland'), { snap: true });
+    const home = JSON.parse(String(await c.eval('JSON.stringify([innerWidth, innerHeight])')));
     for (let i = 0; i < times; i++) {
-      for (const want of ['none', 'adjustments']) {
+      // every fourth round bloom's four passes come and go too; every fifth the window changes its size while the chain is on (both build the passes anew)
+      for (const want of i % 4 === 3 ? ['none', 'bloom', 'adjustments'] : ['none', 'adjustments']) {
         await setChain(ctx, c, CHAINS[want]); // throws when the chain does not read back, or nobody answers
-        if (want === 'none') off++; else on++;
+        if (want === 'none') off++; else if (want === 'adjustments') on++; else other++;
         await ctx.sleep(1_000 + (i * 370) % 1_000); // not always at the same place of the engine's own rhythms
+      }
+      if (i % 5 === 4) {
+        await size(...(sized % 2 ? home : [1100, 700]));
+        sized++;
+        await ctx.sleep(1_500);
       }
       const trap = c.logMatches(TRAP);
       if (trap.length) { problems.push(`an engine trap after ${off} off, ${on} on: ${trap[0].trim().slice(0, 300)}`); break; }
@@ -96,7 +104,7 @@ async function toggleMany(ctx, times) {
     await c?.close?.();
   }
   for (const p of problems) ctx.log(`FAIL: ${p}`);
-  ctx.log(`SWITCHED: adjustments off ${off} and on ${on} of ${times} times on WebGPU`);
+  ctx.log(`SWITCHED: adjustments off ${off} and on ${on} of ${times} times on WebGPU; bloom in between ${other} times, the window resized ${sized} times`);
   ctx.log(`RESULT: ${problems.length || on !== times ? 'FAIL' : 'PASS'}: the short form S1010_TOGGLES=${times}, no pairs${EXTRA ? `, with ${EXTRA}` : ''}`);
   assert.equal(problems.length, 0, problems.join('; '));
   assert.equal(on, times, 'not every switch was made');
@@ -119,6 +127,15 @@ async function webgpuLive(ctx) {
   for (const f of failures) ctx.log(`FAIL: ${f}`);
   ctx.log(`RESULT: ${failures.length ? 'FAIL' : 'PASS'}: the short form S1010_ONLY=webgpu-live, ${run.shots.length} shots, no pairs${EXTRA ? `, with ${EXTRA}` : ''}`);
   assert.equal(failures.length, 0, failures.join('; '));
+}
+
+/** bloomlinear's own values, through the test hook (they stay for the session, so they are put back). */
+async function bloomValues(c, values) {
+  for (const [k, v] of Object.entries(values)) {
+    await c.cmd(`pp:float:bloomlinear:${k}:${v}`);
+    const res = JSON.parse(String(await c.eval('window.omw.state.ppResult||"null"')) || 'null');
+    assert.ok(res?.ok, `${c.name}: bloomlinear ${k} = ${v} failed: ${res?.err ?? 'no ppResult'}`);
+  }
 }
 
 async function runBoot(ctx, renderer, boot) {
@@ -157,6 +174,15 @@ async function runBoot(ctx, renderer, boot) {
           } else if (!stats.scene) out.problems.push(`${name} ${step.shot}: not a rendered scene (${stats.colours} colours, ${Math.round(stats.dominant * 100)}% one colour, lum ${stats.meanLum})`);
           out.shots.push(shot);
           ctx.log(`  ${c.name} ${name} ${step.shot}: chain ${JSON.stringify(ch.to)} (${ch.commands.join(' ') || 'as it was'}, ${ch.ms} ms), ${stats.colours} colours lum ${stats.meanLum}${shot.depth ? `, far ${Math.round(shot.depth.farShare * 1000) / 10}% bottom ${shot.depth.bottomLum}` : ''} -> ${file}`);
+          // Once more with every lit surface glowing at full strength (bloomVerdict): a picture for the numbers, in no pair and no toggle.
+          if (boot.name === 'live' && step.shot === 'bloom' && name === POST_PLAN.bloomView) {
+            await bloomValues(c, BLOOM.strong);
+            await ctx.sleep(TOGGLE_S * 1000);
+            const strong = shotFile(renderer, boot.name, 'bloom-strong', name);
+            const s2 = await shoot(c, join(OUT, strong));
+            await bloomValues(c, BLOOM.shipped);
+            out.shots.push({ view: name, shot: 'bloom-strong', chain: step.chain, file: strong, stats: s2, pose: at.pose });
+          }
         } catch (e) {
           out.problems.push(`${name} ${step.shot}: ${errMsg(e)}`);
         }
@@ -213,13 +239,12 @@ export default async function run(ctx) {
       }
     }
   }
-  // bloomlinear lights the sky at the horizon on each renderer (it ran and added light).
+  // bloomlinear: the plain sky stays as it is (OT3-2522), and the pass does add light (it ran and reached the picture).
   for (const r of RENDERERS) {
-    const a = find(r, 'live', 'adjustments', POST_PLAN.bloomView), b = find(r, 'live', 'bloom', POST_PLAN.bloomView);
-    if (!a || !b) continue;
-    const lift = bloomSkyLift(decodePng(readFileSync(join(OUT, a.file))), decodePng(readFileSync(join(OUT, b.file))));
-    ctx.log(`bloom ${r} ${POST_PLAN.bloomView}: the sky band's median rose ${lift.lift}${lift.ok ? '' : ' NOT LIT'}`);
-    if (!lift.ok) failures.push(`${r} ${POST_PLAN.bloomView}: ${lift.reason}`);
+    const img = (shot) => { const s = find(r, 'live', shot, POST_PLAN.bloomView); return s ? decodePng(readFileSync(join(OUT, s.file))) : null; };
+    const v = bloomVerdict(img('adjustments'), img('bloom'), img('bloom-strong'));
+    ctx.log(`bloom ${r} ${POST_PLAN.bloomView}: the sky band's median moved ${v.sky}, strong bloom lifted the ground by ${v.ground}${v.ok ? '' : ' NOT RIGHT'}`);
+    if (!v.ok) failures.push(`${r} ${POST_PLAN.bloomView}: ${v.reason}`);
   }
   // Each shot side by side.
   for (const boot of BOOTS) {

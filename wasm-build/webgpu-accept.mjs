@@ -474,6 +474,25 @@ export function bloomSkyLift(base, bloom) {
   return { lift, ok, reason: ok ? null : `bloomlinear lifted the sky band by ${lift} (median luminance), wanted >= ${BLOOM.minSkyLift}: the bloom adds no light` };
 }
 
+/**
+ * s1010, since OT3-2522 (6e1aae74f, 22 December): a plain sky must NOT glow. The sky shines only where it is brighter than its own colour
+ * (the sun, the moons), because all of it glowing laid a grey veil over trunks and leaves by day; so the noon sky band stays as it was.
+ * BLOOM.maxSkyMove lies between what clouds move it by themselves (1.4) and what the old glow gave it (6.65).
+ * That a chain runs and adds NOTHING (webgpu-b7c6786) is caught on the ground instead: with every lit surface let through and at full strength
+ * (BLOOM.strong) the pass adds up to half of the light again, about a fifth of the value on the screen; the two lowest fifths of the picture must
+ * rise by BLOOM.minGroundLift. `off`, `bloom`, `strong`: the shots of one view on one renderer without bloom, with it as shipped, with it strong.
+ */
+Object.assign(BLOOM, { maxSkyMove: 3, minGroundLift: 4, strong: { uThreshold: 0, uStrength: 1 }, shipped: { uThreshold: 0.35, uStrength: 0.25 } });
+export function bloomVerdict(off, bloom, strong) {
+  const h = off?.height ?? 0, sky = bandShift(off, bloom, 0, Math.max(1, Math.round(h / 5))), ground = bandShift(off, strong, Math.round(h * 3 / 5), h), reasons = [];
+  if (!Number.isFinite(sky) || !Number.isFinite(ground)) reasons.push('not compared: a shot is missing or the sizes differ');
+  else {
+    if (Math.abs(sky) > BLOOM.maxSkyMove) reasons.push(`bloom moved the plain noon sky by ${sky} (median luminance), wanted at most ${BLOOM.maxSkyMove}: the grey veil of OT3-2522`);
+    if (ground < BLOOM.minGroundLift) reasons.push(`strong bloom lifted the ground by ${ground} (median luminance), wanted >= ${BLOOM.minGroundLift}: the bloom adds no light`);
+  }
+  return { sky, ground, ok: reasons.length === 0, reason: reasons.join('; ') || null };
+}
+
 /** The two renderers' depth views agree on how much of the frame is sky (within `tol`). */
 export function skyAgree(a, b, tol = 0.05) {
   if (!a || !b) return { agree: false, reason: 'a depth view is missing' };

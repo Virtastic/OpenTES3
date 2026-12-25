@@ -167,6 +167,25 @@ test('OT3-252/OT3-962: bloomlinear must light the sky band (median, not mean: cl
   srcMatch(viewOf(POST_PLAN.bloomView).what, /horizon|sky/i);
 });
 
+test('OT3-2522: s1010 wants a plain noon sky left alone by bloom, and still catches a bloom that adds nothing', opts, async () => {
+  const { BLOOM, bloomVerdict } = await lib();
+  const img = (sky: number, ground: number) => {
+    const W = 20, H = 20, data = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) data.fill(y < 8 ? sky : ground, (y * W + x) * 4, (y * W + x) * 4 + 4);
+    return { width: W, height: H, data };
+  };
+  const off = img(170, 85);
+  assert.equal(bloomVerdict(off, img(169, 86), img(170, 102)).ok, true, 'as shipped: the sky as it was, the ground lit when bloom is strong');
+  srcMatch(bloomVerdict(off, img(177, 86), img(177, 102)).reason, /grey veil/, 'the sky glowing as before OT3-2522 (+6.65)');
+  srcMatch(bloomVerdict(off, off, off).reason, /adds no light/, 'webgpu-b7c6786: the chain ran and added nothing');
+  assert.equal(bloomVerdict(off, off, null).ok, false, 'a missing shot is not green');
+  // The values put back are the shader's own defaults, and a flat surface at full strength rises by a fifth.
+  if (existsSync(join(ROOT, 'openmw/files/data/shaders/bloomlinear.omwfx'))) {
+    const fx = read('openmw/files/data/shaders/bloomlinear.omwfx');
+    for (const [k, v] of Object.entries(BLOOM.shipped)) srcMatch(fx, new RegExp(`uniform_float ${k} \\{\\s*default = ${v};`));
+  }
+});
+
 test('OT3-252: the WebGPU post lines are the ones wg_post.cpp and the bridge print', opts, async () => {
   const { POST_TARGETS_RE, POST_NO_MODULE_RE, POST_SCENE_RE, postTargets, postProblems } = await lib();
   const fmt = cString('wasm-build/webgpu/wg_post.cpp', '[gpu] post targets');
@@ -216,7 +235,7 @@ test('OT3-252: s1010 is wired: skips off WebGPU, both renderers, the live chain 
   assert.ok(s.includes('if (step.depthView) {') && s.includes('depthViewProblems(shot.depth)'), 'the debug step is judged by depthViewProblems');
   assert.ok(POST.live.steps.find((x: Any) => x.shot === 'debug').depthView, 'the debug step is a depth view');
   assert.equal(POST.live.steps.filter((x: Any) => x.depthView).length, 1);
-  assert.ok(s.includes('bloomSkyLift(decodePng(readFileSync(join(OUT, a.file))), decodePng(readFileSync(join(OUT, b.file))))'), 'the bloom lift is judged');
+  assert.ok(s.includes("bloomVerdict(img('adjustments'), img('bloom'), img('bloom-strong'))"), 'the bloom is judged on each renderer');
   assert.ok(run.includes('lumShift: cmp.lumShift'), 'comparePngs hands toggleSame the tone');
   assert.ok(s.includes('ENGINE_TAG=morrowind:webgpu-<tag>') && s.includes('HARNESS_RENDERER=webgpu') && s.includes('SCENARIOS="s1010"'), 'the run command is in the header');
   const doc = read('docs/WEBGPU.md');
