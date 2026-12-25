@@ -96,6 +96,9 @@ test('retail: Fort Frostmoth altar and the temple shrines are found', { skip: !e
   // finding 1452: a lever that floods its room starts over with the water (DECISIONS OT3-943)
   assert.deepEqual(menuLocals(texts.get('torch_lever')), { state: [1], direction: [1], waterlift: ['*'], newwaterlevel: ['*'] });
   assert.deepEqual(menuLocals(texts.get('changewater_-550_400')).changelevel, [1]);
+  // finding 2651: Rolf's "it was night" is the hour's, not the character's; no other script of the three files has such a number
+  const byHour = [...texts].filter(([, t]) => /gamehour/i.test(t)).filter(([, t]) => JSON.stringify(menuLocals(t)) !== JSON.stringify(menuLocals(t.replace(/gamehour/ig, 'SomeGlobal'))));
+  assert.deepEqual(byHour.map(([id]) => [id, menuLocals(texts.get(id))]), [['rolfscript', { rolftime: ['*'] }]]);
   // pose scripts with a lasting effect are left alone (the plague rock's global)
   assert.deepEqual(menuLocals(texts.get('plaguerock1')), {});
 });
@@ -129,4 +132,15 @@ test('menuLocals (finding 175): a local reset by CellChanged is per visit; one s
   assert.deepEqual(menuLocals(t), { doonce: [1, 2] });
   // a reset in another block (not the CellChanged one) does not count
   assert.deepEqual(menuLocals('short d\nif ( x == 1 )\nset d to 0\nendif\nset d to 1'), {});
+});
+
+test('menuLocals (finding 2651): a number that only says which half of the day it was is not kept', () => {
+  const rolf = 'short night\nshort other\nif ( night == 0 )\n\tif ( GameHour >= 21 )\n\t\tset night to 1\n\telseif ( GameHour <= 6 )\n\t\tset night to 1\n\tendif\nelseif ( night == 1 )\n\tif ( GameHour < 21 )\n\t\tif ( GameHour > 6 )\n\t\t\tset night to 0\n\t\tendif\n\tendif\nendif';
+  assert.deepEqual(menuLocals(rolf), { night: ['*'] });
+  // set once and for all (Taren Andoren is there from a night on), set by anything else too, or to a number that is counted: kept
+  assert.deepEqual(menuLocals(rolf.replace('set night to 0', 'set other to 0')), {});
+  assert.deepEqual(menuLocals(`${rolf}\nif ( OnActivate == 1 )\n\tset night to 1\nendif`), {});
+  assert.deepEqual(menuLocals(`${rolf}\nset night to 0`), {});
+  assert.deepEqual(menuLocals(rolf.replace('elseif ( GameHour <= 6 )', 'else')), {});
+  assert.deepEqual(menuLocals(rolf.replace('set night to 0', 'set night to ( night - 1 )')), {});
 });

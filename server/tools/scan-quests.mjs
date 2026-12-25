@@ -2551,7 +2551,7 @@ export function menuLocals(text) {
   const locals = new Set();
   for (const l of lines) { const m = /^\s*(short|long|float)\s+(\w+)/i.exec(l); if (m) locals.add(m[2].toLowerCase()); }
   const out = visitLocals(lines, locals);
-  for (const [n, vs] of Object.entries({ ...waterLocals(lines, locals), ...poseLocals(lines, locals) })) for (const v of vs) if (!(out[n] ?? []).includes(v)) (out[n] ??= []).push(v);
+  for (const [n, vs] of Object.entries({ ...waterLocals(lines, locals), ...poseLocals(lines, locals), ...hourLocals(lines, locals) })) for (const v of vs) if (!(out[n] ?? []).includes(v)) (out[n] ??= []).push(v);
   if (!/getbuttonpressed/i.test(text)) return out;
   const waits = (name, v) => {
     const head = new RegExp(`^\\s*(?:else)?if\\s*\\(?\\s*${name}\\s*==\\s*${v}\\s*\\)?\\s*$`, 'i');
@@ -2658,6 +2658,25 @@ function poseLocals(lines, locals) {
   if (!lines.some((l) => POSE_MOVES.test(l))) return {};
   const body = withoutHidingWhatItMoved(lines.filter((l) => !/^\s*(short|long|float|begin|end)\b/i.test(l)));
   return body.some((l) => POSE_LASTING.test(l)) ? {} : writtenLocals(body, locals);
+}
+/** OT3-3583 (finding 2651): A NUMBER THAT ONLY SAYS WHICH HALF OF THE DAY IT WAS. rolfScript sets rolftime to 1 by night and to 0 by day, and a
+ *  1 by day is a morning that has come: BM_BearHunt1 105, the Ristaag is lost. The clock runs on while the player is signed out, so a night
+ *  that was kept met a day at the next login and the hunt was lost without a morning. Not kept, the script finds the hour again in its first
+ *  frame. Only a local that every one of its writes sets, to a plain number, right under a question about GameHour, both to 0 and to more. */
+const BY_THE_HOUR = /^\s*(?:else)?if\s*\(?\s*gamehour\s*(?:[<>]=?|==)\s*[\d.]+\s*\)?\s*$/i;
+function hourLocals(lines, locals) {
+  const asked = [], wrote = new Map(); // the innermost question around a line; local -> its values, NaN = not by the hour
+  for (const l of lines) {
+    if (/^\s*if\b/i.test(l)) asked.push(l);
+    else if (/^\s*else(?:if)?\b/i.test(l)) asked[asked.length - 1] = l;
+    else if (/^\s*endif\b/i.test(l)) asked.pop();
+    const m = /^\s*set\s+(\w+)\s+to\s+(.+?)\s*$/i.exec(l), n = m?.[1].toLowerCase();
+    if (!m || !locals.has(n)) continue;
+    wrote.set(n, [...(wrote.get(n) ?? []), BY_THE_HOUR.test(asked.at(-1) ?? '') ? Number(m[2]) : NaN]);
+  }
+  const out = {};
+  for (const [n, vs] of wrote) if (vs.includes(0) && vs.some((v) => v !== 0) && !vs.some(Number.isNaN)) out[n] = ['*'];
+  return out;
 }
 /** Every non-zero value a script gives its own locals ('*' = a computed one); {} when it writes anything else. */
 function writtenLocals(body, locals) {
