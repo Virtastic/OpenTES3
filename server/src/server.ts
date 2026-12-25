@@ -1948,7 +1948,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const doc = playerStore.getCached(p.charId);
     const skip = (ck: string): boolean => isChargenCell(ck) || cellsVisible(p.cellKey, ck);
     // Finding 117 (OT3-1580): + the character's own locals a client script reads across cells.
-    const members = memberReplay(doc?.memberVars, (rk) => contentTable.memberRestoreOf(rk), skip, contentTable.isMenuWait.bind(contentTable)); // + finding 130's member-writes; finding 171
+    // Finding 2280: those of the room they stand in too. A resumed page (F5, a crash, a lost GPU) gets that room's state while it still waits in the
+    // boot room, and drops it; the next comes when the room's scripts have run already, from nothing.
+    const members = memberReplay(doc?.memberVars, (rk) => contentTable.memberRestoreOf(rk), isChargenCell, contentTable.isMenuWait.bind(contentTable)); // + finding 130's member-writes; finding 171
     const nm = Object.keys(members).length;
     if (contentTable.enableTargets().size === 0 && nm === 0) return; // no tables: nothing a script enables
     const cells = contentTable.enableTargets().size === 0 ? {} : mirrorFor(viewMirror, doc?.facts, skip);
