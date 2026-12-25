@@ -28,7 +28,7 @@ test('finding 2652: at the login as much of the five hours has passed as when th
     near(twice['currenthour']! - twice['starthour']!, 2, `back at ${first}, again at ${then}`);
   }
   assert.deepEqual({ ...at(14, 16, 16) }, { initialized: 1, starthour: 14, currenthour: 16, timer: 120, carniusloc: 2 }, 'the same hour: nothing changes, and never anything else');
-  for (const v of [{}, { initialized: 0, starthour: 14, currenthour: 16 }, { initialized: 2, starthour: 14, currenthour: 16 }, { initialized: 1 }]) assert.deepEqual(asTheyLeftIt(v, 5), v, 'not begun, or over');
+  for (const v of [{}, { initialized: 0, starthour: 14, currenthour: 16 }, { initialized: 2, starthour: 14, currenthour: 16 }, { initialized: 1 }] as Record<string, number>[]) assert.deepEqual(asTheyLeftIt(v, 5), v, 'not begun, or over');
 });
 
 test('finding 2652, on the server: the page is told the start by its own clock, rests counted', async (t) => {
