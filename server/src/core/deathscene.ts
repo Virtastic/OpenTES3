@@ -54,6 +54,10 @@ export interface DeathSceneDeps<P extends Who> {
   finished(quest: string, index: number): boolean;
   /** Finding 1555: a counted one that a script had placed is to stand again for its character (`on`), or no longer. */
   owe?(cell: string, ref: string, on: boolean): void;
+  /** ... it fell just now: kept with its row, in case the server stops before the page has counted it. undefined: that is over. */
+  reading?(cell: string, ref: string, until: { g: string; n: number } | undefined): void;
+  /** ... the global that proves it was counted, and what it is for this character now. */
+  counter?(charId: string, rec: string): { g: string; now: number } | undefined;
   /** ... and those that stand to be placed again now, also from before a restart. */
   debts?(charId: string): { cell: string; ref: string; rec: string }[];
   /** Is it still dead for them? undefined: the fight it fell in goes on, ask again. */
@@ -192,12 +196,15 @@ export class DeathScenes<P extends Who> {
   onSpawnDeath(p: P, cell: string, ref: string, recordId: string): void {
     const row: { charId: string; owed?: true } = { charId: p.charId };
     this.uncounted.set(ref, row);
+    const c = this.d.counter?.(p.charId, recordId); // those on the screen before it are counted first
+    if (c) this.d.reading?.(cell, ref, { g: c.g, n: c.now + 1 + (this.unread.get(p.charId) ?? []).filter((e) => e.shown && e.ref !== ref
+      && !e.got.has(`global:${c.g}`) && this.d.does?.(e.rec, 'global', c.g) === true).length });
     this.toRead(p.charId, cell, ref, recordId.toLowerCase());
     let left = Math.ceil(this.d.showMs() / DeathScenes.TICK_MS);
     const tick = (): void => {
       if (this.uncounted.get(ref) !== row) return;
       if (this.d.sees(p, cell)) {
-        if (--left > 0) this.d.schedule(tick, DeathScenes.TICK_MS); else this.uncounted.delete(ref);
+        if (--left > 0) this.d.schedule(tick, DeathScenes.TICK_MS); else { this.uncounted.delete(ref); this.d.reading?.(cell, ref, undefined); }
         return;
       }
       row.owed = true;

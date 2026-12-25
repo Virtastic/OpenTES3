@@ -1659,6 +1659,10 @@ export class ContentTable {
     const set = this.onDeathGlobals.get(actor.toLowerCase()), n = name.toLowerCase();
     return set?.has(n) === true && (!this.otherGlobals.has(n) || [...set].every((g) => this.otherGlobals.has(g)));
   }
+  /** Finding 1555: the global that only goes up with such deaths, one for each (`huntersdead`): it proves that one was read. */
+  deathCounterOf(actor: string): string | undefined {
+    return [...this.onDeathGlobals.get(actor.toLowerCase()) ?? []].find((g) => !this.otherGlobals.has(g));
+  }
   /** Finding 1554: does `actor`'s own OnDeath do something for one character, and write no stage the scan sees? */
   deathDoesMore(actor: string): boolean {
     return this.deathStagesOf(actor) === undefined && (this.countsForCharacter(actor) || this.ownDeathStory.has(actor.toLowerCase()));

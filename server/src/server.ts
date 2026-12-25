@@ -2277,6 +2277,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     allSent: (p) => WorldState.allSent(p),
     doesMore: (rec) => contentTable.deathDoesMore(rec), // finding 1554
     debts: (charId) => world.uncountedOf(charId),
+    reading: (cellKey, ref, until) => world.noteReading(cellKey, ref, until), // finding 1555
+    counter: (charId, rec) => {
+      const g = contentTable.deathCounterOf(rec), now = g === undefined ? undefined : world.countOf?.(charId, g);
+      return g !== undefined && now !== undefined ? { g, now } : undefined;
+    },
     owe: (cellKey, ref, on) => { if (on) world.oweCountedKill(cellKey, ref, true); else world.forgiveCountedKill(cellKey, ref); }, // finding 1555
     does: (rec, kind, what) => (kind === 'global' ? contentTable.countsDeathOf(rec, what) : contentTable.isKillEffect(rec, kind as 'item' | 'faction' | 'topic')),
     deadIn: (charId, cellKey) => Object.entries(playerStore.getCached(charId)?.facts?.[cellKey] ?? {}).flatMap(([ref, f]) => {
@@ -2295,6 +2300,11 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   });
   world.spawnUncounted = (refKey) => deathScenes.spawnUncounted(refKey);
   world.stoodAgain = (refKey) => deathScenes.stoodAgain(refKey);
+  world.countOf = (charId, g) => {
+    const doc = playerStore.getCached(charId);
+    if (!doc) return undefined; // not read yet
+    return Object.entries(doc.globals ?? {}).find(([k]) => k.toLowerCase() === g)?.[1] ?? contentTable.globalDefaults?.get(g) ?? 0;
+  };
   // OT3-292: OnDeath is the killer's and the party's sharing it, not every witness's.
   const dreamDeath = (rec: string): boolean => [...contentTable.deathStagesOf(rec)?.quests ?? []].some(([q, at]) => [...at].some((i) => contentTable.effectTables?.dreamStages?.get(q)?.has(i) === true));
   const dreamDeathRead = (charId: string, rec: string): boolean => Object.entries(playerStore.getCached(charId)?.journal ?? {})
