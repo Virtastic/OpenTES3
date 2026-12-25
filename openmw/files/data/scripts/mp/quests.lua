@@ -1916,6 +1916,7 @@ handlers.MP_GlobalVarSync = function(data)
         end
         globalsSeeded = true
     end
+    nextDiffAt = 0 -- and what is written next is told at the next look, not up to a second later
 end
 
 -- Phase 4: a one-shot scripted encounter this character was owed. Morrowind fires these
