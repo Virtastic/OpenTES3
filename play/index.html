@@ -3120,6 +3120,22 @@ function omwSavedChain(txt, off){
   });
   return { txt: out.join('\n'), was: was };
 }
+function omwSneakOnC(txt){
+  // Finding 1740: Ctrl + W, sneaking forward, closes the tab on Windows and Linux, and no page can stop it. So Sneak goes from the
+  // left Ctrl (SDL 224) to C (6) in the stored keys, once (__mountUserStore keeps the mark). Without stored keys: the engine's own
+  // empty controls 0 to 24 (it finds a control by its place in this file) with only Sneak's key; it fills in every other default.
+  if (txt === null) {
+    var all = '';
+    for (var i = 0; i <= 24; i++) all += '    <Control name="' + i + '" autoChangeDirectionOnLimitsAfterStop="false" autoReverseToInitialValue="true" initialValue="0" stepSize="MAX" stepsPerSeconds="MAX">\n'
+      + (i === 24 ? '        <KeyBinder key="6" direction="INCREASE" />\n' : '')
+      + '        <Channel number="' + i + '" direction="DIRECT" percentage="1" />\n    </Control>\n';
+    return '<?xml version="1.0" ?>\n<Controller>\n' + all + '</Controller>\n';
+  }
+  if (/<KeyBinder key="6" /.test(txt)) return txt; // C does something else for this player
+  return txt.replace(/<Control name="24" [^>]*>(?:(?!<\/Control>)[\s\S])*<\/Control>/, function(c){
+    return c.replace('<KeyBinder key="224" direction="INCREASE"', '<KeyBinder key="6" direction="INCREASE"');
+  });
+}
 function omwNoAutosave(txt){ // finding 2080: without the player's own [Saves] autosave, online
   var section = '';
   return String(txt || '').split('\n').filter(function(line){
@@ -7247,6 +7263,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
                    }
                  }
                } catch(e){ append('[cfg pin err] '+e,'err'); }
+               // Finding 1740: before the engine reads the keys, and only in a store that could be read. With the mark there nothing is touched:
+               // whoever puts Sneak back on Ctrl keeps it. input_v2.xml: the engine copies it first, so it is the next start's turn.
+               try {
+                 var kDir = __userRoot + '/config/openmw/', has = function(n){ return FS.analyzePath(kDir + n).exists; };
+                 if (!stored.failed && !stored.unread.length && !has('sneak_on_c') && (has('input_v3.xml') || !has('input_v2.xml'))) {
+                   var kWas = has('input_v3.xml') ? FS.readFile(kDir + 'input_v3.xml', {encoding:'utf8'}) : null, kNow = omwSneakOnC(kWas);
+                   if (kNow !== kWas) { FS.writeFile(kDir + 'input_v3.xml', kNow); append('[cfg] Sneak is on C'); }
+                   FS.writeFile(kDir + 'sneak_on_c', '1\n');
+                 }
+               } catch(e){ append('[cfg sneak err] '+e,'err'); }
                // Finding 2080: online the server keeps the save, so a saved "autosave when resting" only brought a refusal at
                // every Rest. The page's own autosave = false stands again.
                try {
