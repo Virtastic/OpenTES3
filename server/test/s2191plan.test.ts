@@ -38,6 +38,12 @@ test('s2191: passes on a good run, fails on each fault', opts, async () => {
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2191 | ${NAME} |`), 'a row in JOURNEY.md');
 });
 
+test('s2191: after a resume nothing is judged before the page has looked at its globals', opts, () => {
+  const s = readFileSync(FILE, 'utf8'), back = s.indexOf('the line is back ('), look = s.indexOf('await looked();');
+  assert.ok(back > 0 && look > back && look < s.indexOf("if (path !== 'resume')"), 'the wait stands in the resume itself, so both dead lines have it');
+  assert.ok(s.indexOf('known = await globalsShown();') < s.indexOf('await cut();'), 'counted before the first dead line');
+});
+
 type Rec = { type: string; subs: [string, Buffer][] };
 test('s2191 on the retail master', { skip: opts.skip || !MW }, async () => {
   const p = await plan(), f = await morrowind();

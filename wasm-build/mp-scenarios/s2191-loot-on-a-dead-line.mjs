@@ -12,10 +12,13 @@
 // NOT JUDGED instead of a verdict: the page never reported the move (its outbox stayed empty); no frame was lost; the server's chest changed
 // while the line was dead (a weak check: the row in world.db can be 45 s old, the mute is what keeps the server from hearing A); the page did
 // not resume its session.
+// NOT COVERED: a story global written right after a resume that took less than a second is a known gap of the game (quests.lua: written after
+// the server's values, before the page's next look at its globals; never told; live has it too). On 98b03052f the mark below fell into it
+// and 1502 was not judged. So after a resume the mark waits until the page has looked. The ring and the amulet are judged as before.
 // SEAMS (logged): the ways by PositionCell and Position; chesttake: and chest:put: move the thing as the window does, and the page's own
 // watch reports it; gvar: has the record written now. No theft: the seam commits none, though the closet is hers.
 // RETAIL DATA + managed peer + TEST_HOOKS. Engine with 4a5838f8a, 57c850ac0 and 5a4e955eb, server with the last two. One client, under five
-// minutes after the boot. Unrun. Pinned to the retail master by server/test/s2191plan.test.ts.
+// minutes after the boot. Both green on 65b8c54f; 1501 green on 98b03052f; the wait unrun. Pinned to the retail master by server/test/s2191plan.test.ts.
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { scriptMove } from './_contract.mjs';
@@ -88,7 +91,14 @@ export default async function run(ctx) {
         return r ? JSON.parse(r.doc) : null;
       } finally { db.close(); }
     };
-    let mark = 0;
+    let mark = 0, known = 0;
+    const globalsShown = async () => Object.keys(JSON.parse(await a.eval('window.omw.state.globalVars||"{}"'))).length;
+    /** The page has looked at its globals in this session: it shows them all, and not only those the server sent. */
+    const looked = async () => {
+      await a.eval('window.omw.state.globalVars = null; 1');
+      await a.waitFor(`Object.keys(JSON.parse(window.omw.state.globalVars||"{}")).length >= ${known}`, 15_000, 'the page has looked at its globals');
+      ctx.log(`the page has looked at its globals (${await globalsShown()} of ${known}): from here on it tells what is written`);
+    };
     /** The server's record of `id`, both places, written after now. */
     const onDisk = async (id) => {
       await a.cmd(`gvar:${STORY}:${++mark}`);
@@ -130,6 +140,7 @@ export default async function run(ctx) {
       await a.waitFor(`window.omw.state.state === "Joined" && Number(window.omw.state.playerId||0) > 0 && Number(window.omw.state.playerId) !== ${pid}`, 90_000, 'A is back in the world on a new session');
       const path = await a.eval('window.omw.state.authPath');
       ctx.log(`the line is back (${path}); ${lost} frames were lost; the server's chest had ${before} ${id} while it was dead`);
+      await looked();
       if (path !== 'resume') return `the page came back by "${path}", not on its session`;
       if (lost === 0) return 'no frame was lost: the line was not dead';
       return before !== chest ? `the server's chest went from ${chest} to ${before} ${id} on the dead line: it heard A` : null;
@@ -155,6 +166,8 @@ export default async function run(ctx) {
     await v.need('the chest, and the ring out of it', async () => {
       ctx.log('SEAM: beside the chest by PositionCell');
       await scriptMove(ctx, a, KEEPER, `Player->PositionCell ${BESIDE.x} ${BESIDE.y} ${BESIDE.z} 0 "${HOUSE}"`, /canodia/i, 'beside the chest');
+      known = await globalsShown();
+      assert.ok(known >= 50, `SETUP, not a verdict: the page shows ${known} globals: no sign to wait for after a resume`);
       await openChest();
       for (const id of [RING, AMULET]) assert.deepEqual(await onPage(id), { pack: 0, chest: 1 }, `SETUP, not a verdict: ${id} at the start`);
       await take(RING);
