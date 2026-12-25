@@ -33,13 +33,29 @@ test('s2132: Arrille does not look at the thief from the start, and the angles a
 
 // drop: moves the thing itself, and one that was taken off a shelf keeps the shelf's number: the page passes over it and
 // tells nobody (s2132 on 60271e3a). The game lays a new object down (finding 1530), and so does Player->Drop.
+// Two do both with different things. For them: all they take off a shelf, all they lay down with drop:, and what gives them that.
+const BOTH: Record<string, { takes: string[]; drops: string[]; given: RegExp[] }> = {
+  's1030-item-states-honest-paths.mjs': { takes: ['${CONTENT_GEM.id}'], drops: ['${id}'], given: [/await give\(ctx, a, GEM, 1\)/, /await give\(ctx, a, CUIRASS, 1/, /await give\(ctx, a, ROBE, 1/] },
+  // the captain's package is given to B and laid down; the box comes off its place and is laid down by Player->Drop
+  's2241-the-first-steps-with-a-friend.mjs': { takes: ['${rec}', 'reach M.rec'], drops: ['${PACKAGE}'],
+    given: [/await give\(ctx, p\.b, PACKAGE\);[\s\S]*`drop:\$\{PACKAGE\}`/, /rec: 'misc_dwrv_ark_cube00'[\s\S]*Player->Drop "\$\{M\.rec\}" 1`/] },
+};
 test('a scenario that takes a thing off a shelf does not lay it down with drop:', { skip: !existsSync(FILE) }, () => {
-  const GIVEN = ['s1030-item-states-honest-paths.mjs']; // what it drops it was given; the thing it takes it keeps
-  const wrong = readdirSync(SCEN_DIR).filter((f) => f.endsWith('.mjs') && !GIVEN.includes(f)).filter((f) => {
+  const both: string[] = [];
+  for (const f of readdirSync(SCEN_DIR).filter((f) => f.endsWith('.mjs'))) {
     const code = readFileSync(join(SCEN_DIR, f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
-    return /[`'"](takeref:|takeowned)/.test(code) && /[`'"]drop:/.test(code);
-  });
-  assert.deepEqual(wrong, []);
+    const all = (re: RegExp) => [...new Set([...code.matchAll(re)].map((m) => m[1]!))];
+    const takes = all(/[`'"](?:takeref:|(?=takeowned))([^`'"]*)/g), drops = all(/[`'"]drop:([^`'"]*)/g);
+    if (!takes.length || !drops.length) continue;
+    both.push(f);
+    const w = BOTH[f];
+    assert.ok(w, `${f} takes ${takes} off a shelf and lays ${drops} down with drop:`);
+    const by = all(/(?<!function )\breach\(\w+, ([^)]*)\)/g).map((x) => `reach ${x}`); // s2241's hand
+    assert.deepEqual([...takes, ...by], w.takes, `${f}: what it takes off a shelf`);
+    assert.deepEqual(drops, w.drops, `${f}: what it lays down with drop:`);
+    for (const g of w.given) assert.ok(g.test(code), `${f}: ${g}`);
+  }
+  assert.deepEqual(both.sort(), Object.keys(BOTH).sort());
 });
 
 // Finding 2060. mechanicsmanagerimp.cpp awarenessCheck: noticed when a roll of 0..99 is at least `x - y`.
