@@ -1,5 +1,7 @@
 # Water: the sky-only reflection is drawn and blurred like a full one (pass 251)
 
+> **Rebuild (pass 328): cheaper, step 2.** Houses and banks in the water (`?mirror=1`) then cost graphics time and hardly any main-thread time. Judge the picture now, turn it on then.
+
 OT3-1065 note, notes only. Read at head `6bdda0ca6` (2026-12-09).
 
 ## What we have now

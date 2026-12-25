@@ -682,7 +682,7 @@ namespace MWGui
         return MyGUI::utility::parseInt(mPriceLabel->getCaption());
     }
 
-    bool EffectEditorBase::testAddKnownEffect(const ESM::RefId& effectId, int magnitude, int duration)
+    bool EffectEditorBase::testAddKnownEffect(const ESM::RefId& effectId, int magnitude, int duration, int least)
     {
         // Only what the window lists (startEditing: the effects of the player's own spells that
         // allow spellmaking or enchanting), as a click can only pick one of those.
@@ -706,7 +706,8 @@ namespace MWGui
         params.mArea = 0;
         const bool noMagnitude = (effect->mData.mFlags & ESM::MagicEffect::NoMagnitude) != 0;
         const bool noDuration = (effect->mData.mFlags & ESM::MagicEffect::NoDuration) != 0;
-        params.mMagnMin = params.mMagnMax = noMagnitude ? 0 : std::max(1, magnitude);
+        params.mMagnMax = noMagnitude ? 0 : std::max(1, magnitude);
+        params.mMagnMin = least > 0 ? std::min(least, params.mMagnMax) : params.mMagnMax;
         params.mDuration = noDuration ? 0 : std::max(1, duration);
         onEffectAdded(params); // updateEffectsView -> notifyEffectsChanged: the cost and price
         return true;

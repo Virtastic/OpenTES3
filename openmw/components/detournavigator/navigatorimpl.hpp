@@ -32,6 +32,10 @@ namespace DetourNavigator
 
         void setSimAnchorGrids(std::vector<CellGridBounds> grids) override;
 
+        void setSimPlayers(const std::vector<osg::Vec3f>& positions) override;
+
+        void setBuilding(bool building) override;
+
         void addObject(const ObjectId id, const ObjectShapes& shapes, const btTransform& transform,
             const UpdateGuard* guard) override;
 
@@ -68,6 +72,8 @@ namespace DetourNavigator
         bool hasPendingTiles(
             const AgentBounds& agentBounds, const osg::Vec3f& start, const osg::Vec3f& end) const override;
 
+        bool hasTile(const AgentBounds& agentBounds, const osg::Vec3f& position) const override;
+
         std::map<AgentBounds, SharedNavMeshCacheItem> getNavMeshes() const override;
 
         const Settings& getSettings() const override;
@@ -85,6 +91,7 @@ namespace DetourNavigator
         std::map<AgentBounds, std::size_t> mAgents;
         std::unordered_map<ObjectId, ObjectId> mAvoidIds;
         std::unordered_map<ObjectId, ObjectId> mWaterIds;
+        bool mBuilding = true;
 
         inline bool addObjectImpl(
             const ObjectId id, const ObjectShapes& shapes, const btTransform& transform, const UpdateGuard* guard);

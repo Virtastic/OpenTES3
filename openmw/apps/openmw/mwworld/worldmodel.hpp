@@ -77,6 +77,10 @@ namespace MWWorld
 
         std::size_t getPtrRegistryRevision() const { return mPtrRegistry.getRevision(); }
 
+        /// Every object of every cell visited so far, and the cells: none of them is ever let go of (OT3-2819).
+        std::size_t getPtrCount() const { return mPtrRegistry.getSize(); }
+        std::size_t getCellCount() const { return mCells.size(); }
+
         void registerPtr(const Ptr& ptr);
 
         void deregisterLiveCellRef(LiveCellRefBase& ref) noexcept;
@@ -89,11 +93,6 @@ namespace MWWorld
             for (auto& [_, store] : mCells)
                 fn(store);
         }
-
-        /// Get all Ptrs referencing \a name in exterior cells
-        /// @note Due to the current implementation of getPtr this only supports one Ptr per cell.
-        /// @note name must be lower case
-        void getExteriorPtrs(const ESM::RefId& name, std::vector<MWWorld::Ptr>& out);
 
         std::vector<MWWorld::Ptr> getAll(const ESM::RefId& id);
 

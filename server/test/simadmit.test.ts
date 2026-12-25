@@ -47,6 +47,15 @@ test('hysteresis: busy until held cells drop under 90 % of the budget', () => {
   assert.equal(q(95), true); // not busy again until the budget itself is reached
 });
 
+test('finding 1039: a world at a crawl is not taken for one with too few readings', () => {
+  const v = new SimAdmission({ heldCellsPerPeer: 0, minSimReal: 0.9, windowMs: 30_000 });
+  const q = (sr: number, frames: number) => v.admit({ cellKey: '1,1', held: false, rank: 0, region: 'world', loads: [load('world', 60, sr, frames)] }).ok;
+  assert.equal(q(0.136, 82), false, 'measured in November: 82 frames are the whole half minute');
+  assert.equal(q(0.136, 82), false, 'and it stays shut while that lasts');
+  assert.equal(new SimAdmission({ heldCellsPerPeer: 0, minSimReal: 0.9, windowMs: 30_000 }).admit({ cellKey: '1,1', held: false, rank: 0, region: 'world',
+    loads: [load('world', 60, 0.136, 30)] }).ok, true, 'a simulator that has just started has covered 11 s of it');
+});
+
 test('sim/real floor: needs enough frames, clears at floor + 0.05', () => {
   const v = valve(0, 0.9);
   const q = (sr: number, frames = MIN_FRAMES) => v.admit({ cellKey: '1,1', held: false, rank: 0, region: 'world', loads: [load('world', 10, sr, frames)] });
@@ -58,6 +67,17 @@ test('sim/real floor: needs enough frames, clears at floor + 0.05', () => {
   assert.equal(q(0.95).ok, true);
   // No sample at all: never refused on sim/real.
   assert.equal(v.admit({ cellKey: '1,1', held: false, rank: 0, region: 'world', loads: [load('world', 10)] }).ok, true);
+});
+
+// OT3-1063 finding 659: live, the only player of an empty world was told it was at capacity ("cells":0,
+// sim/real 0.79): the slow half minute was the load of the city they had just left.
+test('finding 659: a peer that holds nothing is never busy, whatever its last half minute was like', () => {
+  const v = valve(72, 0.9);
+  const q = (cells: number, sr: number) => v.admit({ cellKey: '-3,-2', held: false, rank: 0, region: 'world', loads: [load('world', cells, sr)] }).ok;
+  assert.equal(q(0, 0.79), true);
+  assert.equal(q(9, 0.79), false, 'with somebody in it, it is protected as before');
+  assert.equal(q(0, 0.79), true, 'they left: free at once, no hysteresis');
+  assert.deepEqual(v.busyRegions(), []);
 });
 
 test('static regions judge the cell\'s region; a cluster (no region) is refused only when every slot is busy', () => {
@@ -220,4 +240,33 @@ test('on the wire: a burst of newcomers placing in separate far cells is held at
   again.sendCellChange('-30,-30', -30 * 8192 + 4096, -30 * 8192 + 4096, 0);
   await again.waitDisconnect('SERVER_FULL', 5_000);
   for (const c of admitted) assert.ok(!c.inbox.json.some((m) => m.t === 'SessionDisconnect'), 'an admitted player was disconnected');
+});
+
+// OT3-1063 finding 1025: whoever the valve sent away was taken for a player who dropped, whose place in a full world is kept
+// for two minutes (finding 1257), and every dial of the wait renewed it.
+test('finding 1025: who waits at the valve takes no place from somebody who could come in', async (t) => {
+  const PASS = 'peer-secret-seat';
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PASS, maxPlayers: 2 }, limits: { maxConnsPerIp: 16, loginPerMinPerIp: 1000 }, simPeer: { admitHeldCellsPerPeer: 9 } } });
+  t.after(() => server.close());
+  server.config.simPeer.enabled = true;
+  const peer = await TestClient.simPeer(server.port, PASS);
+  t.after(() => peer.close());
+  const come = async (name: string, at: [number, number]): Promise<TestClient> => {
+    const c = await TestClient.connect(server.port); t.after(() => c.close());
+    await c.joinAsNew(name);
+    c.sendCellChange(`${at[0]},${at[1]}`, at[0] * 8192 + 4096, at[1] * 8192 + 4096, 0);
+    return c;
+  };
+  await come('Pioneer', [5, 0]);
+  const end = Date.now() + 15_000;
+  while (server.world.peerHolds?.('6,1') !== true) { if (Date.now() > end) assert.fail('the 3x3 around 5,0 was never held'); await new Promise((r) => setTimeout(r, 50)); }
+  const far = await come('Latecomer', [20, 20]);
+  await far.waitDisconnect('SERVER_FULL', 10_000);
+  await far.closed;
+  assert.equal(server.roster.humanCount, 1, 'one of two places is free');
+  const friend = await come('Friend', [5, 0]); // before: "The world is full (2 players)", with one player in it
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!friend.inbox.json.some((m) => m.t === 'SessionDisconnect'), JSON.stringify(friend.inbox.json.find((m) => m.t === 'SessionDisconnect')));
+  assert.equal(server.roster.humanCount, 2);
 });

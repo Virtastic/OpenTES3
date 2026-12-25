@@ -46,6 +46,10 @@ namespace MWGui
 
         void setVisible(bool visible) override;
 
+        // OT3-1792: once per frame; ends a loading screen held for the wgpu pipeline prewarm.
+        void updatePrewarmHold();
+        bool isHeld() const { return mPrewarmHold; }
+
         double getTargetFrameRate() const;
 
     private:
@@ -53,6 +57,7 @@ namespace MWGui
         bool needToDrawLoadingScreen();
 
         void setupCopyFramebufferToTextureCallback();
+        void finishLoadingOff();
 
         Resource::ResourceSystem* mResourceSystem;
         osg::ref_ptr<osgViewer::Viewer> mViewer;
@@ -71,6 +76,8 @@ namespace MWGui
         size_t mProgress;
 
         bool mShowWallpaper;
+        bool mPrewarmHold = false; // OT3-1792
+        double mPrewarmHoldStart = 0.0;
         double mOldIcoMin = 0.0;
         unsigned int mOldIcoMax = 0;
 

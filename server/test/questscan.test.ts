@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { buildEffectTables } from '../src/phase/effectcheck';
 
 const TOOL = join(dirname(fileURLToPath(import.meta.url)), '..', 'tools', 'scan-quests.mjs');
 
@@ -70,7 +71,7 @@ function run(files: Buffer[][], overrides?: object, masters: string[][] = []) {
     const r = spawnSync(process.execPath, [TOOL, '--out-dir', out, '--overrides', ov, ...paths], { encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr + r.stdout);
     const j = (f: string) => JSON.parse(readFileSync(join(out, f), 'utf8'));
-    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
+    return { stdout: r.stdout, cells: j('phase-cells.json'), quests: j('phase-quests.json'), stages: j('phase-stages.json'), classes: j('script-classes.json'), storyKills: j('story-kills.json'), talk: j('story-talk.json') as Record<string, [string, number, number][]>, refs: j('phase-refs.json'), refEffects: j('phase-ref-effects.json'), locks: j('phase-locks.json'), report: j('phase-scan-report.json'), globalDefaults: j('global-defaults.json') as Record<string, number>, memberReads: j('member-reads.json') as Record<string, Record<string, string[]>>, memberWrites: (existsSync(join(out, 'member-writes.json')) ? j('member-writes.json') : undefined) as Record<string, Record<string, Record<string, string[]>>> | undefined, containerReads: (existsSync(join(out, 'container-reads.json')) ? j('container-reads.json') : undefined) as Record<string, Record<string, string[]>> | undefined, organicLoot: (existsSync(join(out, 'organic-loot.json')) ? j('organic-loot.json') : undefined) as { lists: Record<string, { cn: number; fl: number; e: [string, number][] }>; conts: Record<string, [number, string][]>; refs: Record<string, Record<string, string>> } | undefined };
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -219,6 +220,284 @@ test('story kills: Dead filters, GetDeadCount conditions and OnDeath blocks that
   assert.deepEqual(k['nibani maesa']?.map((x) => [x.quest, x.index]), [['q_fail', 1]], "OnDeath in the actor's own script");
 });
 
+// OT3-1063 finding 1181: an OnDeath block that asks for a stage (aeslipscript: BM_Draugr >= 40) is worth nothing to who is not
+// there yet. The row says from where on (`from`); a count anybody can read later (GetDeadCount, a Dead filter) has none.
+test('story kills: from which stage on an OnDeath block writes', () => {
+  const t = run([[
+    dial('Q_Hunt', 4), info({ id: 'j10', index: 10 }), info({ id: 'j40', index: 40 }), info({ id: 'j90', index: 90 }), info({ id: 'j95', index: 95 }),
+    dial('some topic', 0), info({ id: 't1', result: 'Journal "Q_Hunt" 95', conds: [['16003draugr', 1]] }),
+    scpt('draugrscript', 'begin draugrscript\nif ( OnDeath == 1 )\n  if ( GetJournalIndex Q_Hunt < 90 )\n    if ( GetJournalIndex "Q_Hunt" >= 40 )\n      Journal Q_Hunt 90\n    endif\n  endif\n  if ( GetJournalIndex Q_Hunt > 10 )\n    Journal Q_Hunt 95\n  endif\nendif\nend'),
+    record('CREA', [['NAME', z('draugr')], ['SCRI', z('draugrscript')]]),
+    scpt('bearscript', 'begin bearscript\nif ( GetJournalIndex Q_Hunt == 40 )\n  if ( OnDeath == 1 )\n    Journal Q_Hunt 90\n  endif\nelse\n  if ( OnDeath == 1 )\n    Journal Q_Hunt 95\n  endif\nendif\nend'),
+    record('CREA', [['NAME', z('bear')], ['SCRI', z('bearscript')]]),
+    scpt('watcher2', 'begin watcher2\nif ( GetJournalIndex Q_Hunt >= 40 )\n  if ( GetDeadCount "wolf" >= 1 )\n    Journal Q_Hunt 90\n  endif\nendif\nend'),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; from?: number }[]>;
+  const rows = (a: string) => k[a]?.map((x) => [x.index, x.from]);
+  assert.deepEqual(rows('draugr'), [[90, 40], [95, undefined]], 'the filter of another road to 95 asks for no stage');
+  assert.deepEqual(rows('bear'), [[90, 40], [95, undefined]], 'a stage before the OnDeath counts, its else does not');
+  assert.deepEqual(rows('wolf'), [[90, undefined]], 'a dead count is still there later');
+});
+
+// Finding 1619: da_forkScript is on the Fork, not on the netch, and asks for the death by name.
+test('story kills: a death that the script of a thing in the hand watches', () => {
+  const t = run([[
+    dial('Q_Hunt', 4), info({ id: 'j10', index: 10 }), info({ id: 'j55', index: 55 }), info({ id: 'j60', index: 60 }),
+    scpt('forkscript', 'begin forkscript\nshort OnPCEquip\nif ( GetJournalIndex Q_Hunt < 10 )\n  return\nendif\nif ( "big netch"->OnDeath == 1 )\n  if ( OnPCEquip == 1 )\n    Journal Q_Hunt 60\n  elseif ( OnPCEquip != 1 )\n    Journal Q_Hunt 55\n  endif\nendif\nend'),
+    record('WEAP', [['NAME', z('fork')], ['SCRI', z('forkscript')]]),
+    record('CREA', [['NAME', z('big netch')]]),
+    scpt('nobodys', 'begin nobodys\nif ( "small netch"->OnDeath == 1 )\n  Journal Q_Hunt 60\nendif\nend'),
+  ]]);
+  const k = t.storyKills as Record<string, { index: number; from?: number; by?: string }[]>;
+  assert.deepEqual(k['big netch']?.map((x) => [x.index, x.from, x.by]), [[55, 10, 'fork'], [60, 10, 'fork']]);
+  assert.equal(k['small netch'], undefined, 'a script nothing carries never runs');
+});
+
+// Finding 1852: ondresNeranoScript returns at its top unless HR_HonorChallenge is 50, so his death counts at 50 only.
+test('story kills: the one stage at which a script does not return at its top', () => {
+  const t = run([[
+    dial('Q_Hunt', 4), info({ id: 'j10', index: 10 }), info({ id: 'j40', index: 40 }), info({ id: 'j90', index: 90 }),
+    scpt('duelscript', 'begin duelscript\nif ( GetJournalIndex Q_Hunt != 40 )\n  Return\nendif\nif ( OnDeath == 1 )\n  Journal Q_Hunt 90\nendif\nend'),
+    record('CREA', [['NAME', z('duellist')], ['SCRI', z('duelscript')]]),
+    scpt('openscript', 'begin openscript\nif ( GetJournalIndex Q_Hunt != 40 )\n  set x to 1\nendif\nif ( OnDeath == 1 )\n  Journal Q_Hunt 90\nendif\nend'),
+    record('CREA', [['NAME', z('passer')], ['SCRI', z('openscript')]]),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; from?: number }[]>;
+  assert.deepEqual(k['duellist']?.map((x) => [x.index, x.from]), [[90, 40]]);
+  assert.deepEqual(k['passer']?.map((x) => [x.index, x.from]), [[90, undefined]], 'no Return, no condition');
+});
+
+// Finding 567: treboniusScript asks the other way round: below MG_Guildmaster 50 it returns, before anything else.
+test('story kills: a stage below which the script returns at its top', () => {
+  const t = run([[
+    dial('Q_Hunt', 4), info({ id: 'j10', index: 10 }), info({ id: 'j40', index: 40 }), info({ id: 'j90', index: 90 }),
+    scpt('masterscript', 'begin masterscript\nshort doOnce\nif ( doOnce == 1 )\n  Return\nendif\nif ( GetJournalIndex Q_Hunt < 40 )\n  Return\nendif\nif ( OnDeath == 1 )\n  Journal Q_Hunt 90\nendif\nend'),
+    record('CREA', [['NAME', z('master')], ['SCRI', z('masterscript')]]),
+    scpt('gladiatorscript', 'begin gladiatorscript\nif ( GetPCCell "Pit" == 0 )\n  if ( GetJournalIndex Q_Hunt <= 10 )\n    Return\n  endif\n  if ( GetJournalIndex Q_Hunt < 40 )\n    set x to 1\n  endif\nendif\nif ( OnDeath == 1 )\n  Journal Q_Hunt 90\nendif\nend'),
+    record('CREA', [['NAME', z('gladiator')], ['SCRI', z('gladiatorscript')]]),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; from?: number }[]>;
+  assert.deepEqual(k['master']?.map((x) => [x.index, x.from]), [[90, 40]]);
+  assert.deepEqual(k['gladiator']?.map((x) => [x.index, x.from]), [[90, undefined]], 'only for as long as the test it stands in holds');
+});
+
+// Finding 1008: a duel's stage is written only for a player who stands in the arena; the same death anywhere else writes nothing, or a failure.
+test('story kills: the place a player must stand in for the stage', () => {
+  const t = run([[
+    dial('Q_Duel', 4), info({ id: 'j10', index: 10 }), info({ id: 'j70', index: 70 }), info({ id: 'j80', index: 80 }), info({ id: 'j90', index: 90 }),
+    scpt('masterscript', 'begin masterscript\nif ( GetPCCell "Vivec, Arena" == 0 )\n  Return\nendif\nif ( OnDeath == 1 )\n  Journal Q_Duel 70\nendif\nend'),
+    record('CREA', [['NAME', z('master')], ['SCRI', z('masterscript')]]),
+    scpt('rivalscript', 'begin rivalscript\nif ( GetPCCell "The Pit" == 1 )\n  if ( OnDeath == 1 )\n    Journal Q_Duel 80\n  endif\nelse\n  if ( OnDeath == 1 )\n    Journal Q_Duel 90\n  endif\nendif\nend'),
+    record('CREA', [['NAME', z('rival')], ['SCRI', z('rivalscript')]]),
+    scpt('loosescript', 'begin loosescript\nif ( GetPCCell "The Pit" == 0 )\n  if ( OnDeath == 1 )\n    MessageBox "gone"\n  endif\nendif\nif ( OnDeath == 1 )\n  Journal Q_Duel 70\nendif\nend'),
+    record('CREA', [['NAME', z('loose')], ['SCRI', z('loosescript')]]),
+  ]]);
+  const k = t.storyKills as Record<string, { index: number; place?: string }[]>;
+  assert.deepEqual(k['master']?.map((x) => [x.index, x.place]), [[70, 'vivec, arena']]);
+  assert.deepEqual(k['rival']?.map((x) => [x.index, x.place]), [[80, 'the pit'], [90, undefined]]);
+  assert.deepEqual(k['loose']?.map((x) => [x.index, x.place]), [[70, undefined]], 'a test that does not return says nothing about the rest');
+});
+
+// OT3-1063 finding 1273: Carnius asks after Hroldar's death from CO_9a 50 on. The row says so (`asks`), apart from `from`: the
+// death itself is still there later. The easiest line counts.
+test('story kills: from which stage on somebody asks after the death', () => {
+  const t = run([[
+    dial('Q_Hunt', 4), info({ id: 'j10', index: 10 }), info({ id: 'j90', index: 90 }), info({ id: 'j95', index: 95 }),
+    dial('some topic', 0),
+    info({ id: 't1', result: 'Journal "Q_Hunt" 90', conds: [['16003hroldar', 1], ['14JX3Q_Hunt', 50]] }),
+    info({ id: 't2', result: 'Journal "Q_Hunt" 95', conds: [['16003hroldar', 1], ['14JX2Q_Hunt', 50]] }),
+    info({ id: 't3', result: 'Journal "Q_Hunt" 95', conds: [['16003hroldar', 1], ['14JX3Q_Hunt', 20]] }),
+    info({ id: 't4', result: 'Journal "Q_Hunt" 90', conds: [['16003foryn', 1], ['14JX4Q_Hunt', 50]] }),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; from?: number; asks?: number }[]>;
+  assert.deepEqual(k['hroldar']?.map((x) => [x.index, x.asks, x.from]), [[90, 50, undefined], [95, 20, undefined]]);
+  assert.deepEqual(k['foryn']?.map((x) => [x.index, x.asks]), [[90, undefined]], 'before a stage is from the first on');
+});
+
+// OT3-1063 finding 230: a Dead-gated INFO that sets no stage itself but offers a Choice: the
+// answers (same topic, same speaker, Choice filter) set the stage (HR_GuardGuarHerds: Drulene Falen's
+// "trouble with bandits" needs both hrggh bandits dead and asks "Accept some Hackle-lo?", and either
+// answer writes 50). Missed, the bandits were open-world mobs: a friend found them dead for 72 h.
+test('story kills: a Dead-gated Choice reaches its answers\' stages', () => {
+  const t = run([[
+    dial('Q_Herd', 4), info({ id: 'j50', index: 50 }),
+    dial('trouble', 0),
+    info({ id: 'ask', actor: 'drulene', result: 'ModDisposition 15\nChoice "Accept." 1 "No thanks." 2', conds: [['46DX3bandit_a', 1], ['56DX3bandit_b', 1]] }),
+    info({ id: 'yes', actor: 'drulene', result: 'Journal Q_Herd 50\nPlayer->AddItem leaf 2', conds: [['01500', 1]] }),
+    info({ id: 'no', actor: 'drulene', result: 'Journal Q_Herd 50', conds: [['01500', 2]] }),
+    info({ id: 'other', actor: 'someone else', result: 'Journal Q_Herd 60', conds: [['01500', 1]] }),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number; source: string }[]>;
+  for (const b of ['bandit_a', 'bandit_b']) assert.deepEqual(k[b]?.map((x) => [x.quest, x.index]), [['q_herd', 50]], `${b}: the answers' stage, not another speaker's`);
+});
+
+// OT3-1712: in a big topic (`greeting 5`) every quest's Choice answers share the values 1/2. A
+// Dead-gated question credits only the answers of its own quests (its Journal filters or stage
+// writes): Kaye's ancestor_guardian_heler line (IC16) no longer picks up IC15/IC17-19 stages.
+test('story kills: a Dead-gated Choice credits only its own quest\'s answers', () => {
+  const t = run([[
+    dial('IC16_Haunting', 4), info({ id: 'h50', index: 50 }),
+    dial('IC15_Missing', 4), info({ id: 'm50', index: 50 }),
+    dial('Q_Herd', 4), info({ id: 'j50', index: 50 }),
+    dial('greeting 5', 1),
+    info({ id: 'ask', actor: 'kaye', result: 'Choice "Yes." 1 "No." 2', conds: [['46DX3heler', 1], ['14JX0ic16_haunting', 1]] }),
+    info({ id: 'a16', actor: 'kaye', result: 'Journal IC16_Haunting 50', conds: [['01500', 1], ['14JX0ic16_haunting', 1]] }),
+    info({ id: 'a15', actor: 'kaye', result: 'Journal IC15_Missing 50', conds: [['01500', 1], ['14JX0ic15_missing', 1]] }),
+    dial('trouble', 0),
+    info({ id: 'q', actor: 'drulene', result: 'Choice "Accept." 1 "No thanks." 2', conds: [['46DX3bandit_a', 1], ['14JX0q_herd', 0]] }),
+    info({ id: 'y', actor: 'drulene', result: 'Journal Q_Herd 50', conds: [['01500', 1]] }),
+  ]]);
+  const k = t.storyKills as Record<string, { quest: string; index: number }[]>;
+  assert.deepEqual(k.heler?.map((x) => [x.quest, x.index]), [['ic16_haunting', 50]], 'heler: IC16 only, not IC15');
+  assert.deepEqual(k.bandit_a?.map((x) => [x.quest, x.index]), [['q_herd', 50]], 'HR_GuardGuarHerds-like: still credited');
+});
+
+// OT3-1063 finding 500: a kill can be worth something without a stage: the Koal Cave shrine hands its cuirass
+// only to a pilgrim whose own dead count holds the Dreugh Warlord (`if ( GetDeadCount x >= 1 ) ...
+// Player->AddItem`, the Journal after the endif). Its row names the reward and no quest.
+test('story kills: a GetDeadCount that gates an item for the player is a row without a stage', () => {
+  const t = run([[
+    dial('TT_Shrine', 4), info({ id: 'j100', index: 100 }),
+    scpt('shrine', 'begin shrine\nif ( button == 0 )\n  if ( GetDeadCount "Warlord" >= 1 )\n    Player->AddItem "Dreugh_Cuirass" 1\n  endif\n  if ( GetDeadCount "crab" == 0 )\n    Player->AddItem "pearl" 1\n  endif\n  if ( GetDeadCount "guard" >= 1 )\n    AddItem "key" 1\n  endif\n  Journal TT_Shrine 100\nendif\nend'),
+    record('ACTI', [['NAME', z('altar')], ['SCRI', z('shrine')]]),
+  ]]);
+  const k = t.storyKills as Record<string, { quest?: string; index?: number; reward?: string }[]>;
+  assert.deepEqual(k.warlord, [{ reward: 'dreugh_cuirass', source: 'script:shrine' }]);
+  assert.equal(k.crab, undefined, 'alive is not a kill');
+  assert.equal(k.guard, undefined, 'the script\'s own object is given the item, not the player');
+});
+
+// OT3-1063 finding 501: the Temple's vow of silence. TT_SanctusShrine 20 is a promise the pilgrim makes, and
+// from it to 50 the greeting of anybody at all writes the failure (70). Credited to a friend beside them, the
+// friend was under a vow they had not made, and lost the quest with their next word to anyone.
+test('journey: a stage that makes anybody\'s greeting write a failure is the member\'s own to take (finding 501)', () => {
+  const t = run([[
+    dial('TT_Vow', 4), ...[10, 20, 50, 70, 100].map((n) => info({ id: `j${n}`, index: n })),
+    dial('greeting 1', 1),
+    info({ id: 'broken', result: 'Journal TT_Vow 70\nGoodbye', conds: [['14JX3tt_vow', 20], ['24JX4tt_vow', 50]] }),
+    info({ id: 'guard', actor: 'endryn', result: 'Journal TT_Vow 71', conds: [['14JX3tt_vow', 10], ['24JX4tt_vow', 20]] }),
+    dial('sanctus shrine', 0),
+    info({ id: 'vow', actor: 'endryn', result: 'Journal TT_Vow 20', conds: [['01500', 1]] }),
+    info({ id: 'ask', actor: 'endryn', result: 'Journal TT_Vow 10\nChoice "Take vow of silence" 1 "Wait" 2' }),
+  ]]);
+  const row = Object.entries(t.quests as Record<string, { journey?: number[] }>).find(([q]) => q.toLowerCase() === 'tt_vow')?.[1];
+  assert.deepEqual(row?.journey, [20]);
+});
+
+// OT3-1063 finding 502: the game data keeps abandoned twins of live scripts, attached to nothing and started by
+// nothing. Shrine_BalUr's twin writes TT_BalUr 100 bare, so the stage "every writer" of which gives the blessing
+// had none, and a credited friend went without. Only a writer that can run is asked.
+test('credit rows ask only the writers that can run, not an abandoned twin (finding 502)', () => {
+  const live = 'begin altar\nif ( OnActivate == 1 )\n  Player->AddSpell "Blessing"\n  Player->AddItem "relic" 1\n  Journal TT_Bal 100\nendif\nend';
+  const gate = 'begin gate\nif ( OnActivate == 1 )\n  Player->PositionCell 1 2 3 0 "Elsewhere"\n  Journal TT_Bal 50\nendif\nend';
+  const twin = (id: string, n: number) => scpt(id, `begin ${id}\nif ( OnActivate == 1 )\n  Journal TT_Bal ${n}\nendif\nend`);
+  const rowOf = (recs: Buffer[]) => Object.entries(run([[dial('TT_Bal', 4), ...[10, 50, 100].map((n) => info({ id: `j${n}`, index: n })), ...recs]])
+    .quests as Record<string, Record<string, unknown>>).find(([q]) => q.toLowerCase() === 'tt_bal')![1];
+  const placed = [scpt('altar', live), acti('stone', 'altar'), scpt('gate', gate), acti('door', 'gate')];
+  const row = rowOf([...placed, twin('old_altar', 100), twin('old_gate', 50)]);
+  assert.deepEqual(row.spells, { 100: { add: ['blessing'] } });
+  assert.deepEqual(row.items, { 100: { relic: 1 } });
+  assert.deepEqual(row.journey, [50]);
+  // The same twin attached to something runs: the stage does not always give the blessing.
+  const both = rowOf([...placed, twin('old_altar', 100), acti('slab', 'old_altar')]);
+  assert.equal(both.spells, undefined); assert.equal(both.items, undefined);
+});
+
+// OT3-1063 finding 504: what a stage gives is judged by the lines a member already on the quest can get, and a stage
+// whose lines give different things (by answer, by skill) is the member's own to take.
+test('quest table: a gift only a stranger to the quest misses is handed on, one that differs is `pick` (finding 504)', () => {
+  const on = (q: string, cmp: number, value: number): [string, number] => [`04JX${cmp}${q}`, value];
+  const t = run([[
+    ...['Q_WRIT', 'Q_HAMMER', 'Q_SPELL', 'Q_SAME'].flatMap((q) => [dial(q, 4), info({ id: `${q}1`, index: 10 }), info({ id: `${q}2`, index: 50 })]),
+    dial('talk', 0), ...['Q_WRIT', 'Q_HAMMER', 'Q_SPELL', 'Q_SAME'].map((q) => info({ id: `s${q}`, result: `Journal ${q} 10` })),
+    info({ id: 'w0', conds: [on('Q_WRIT', 0, 0)], result: 'Journal Q_WRIT 50' }), // killed before he was asked to
+    info({ id: 'w1', conds: [on('Q_WRIT', 3, 10)], result: 'Journal Q_WRIT 50\nPlayer->AddItem "Gold_001" 500\nPlayer->AddItem deed 1\nModPCFacRep 5 "Morag Tong"\nPlayer->ModReputation 1' }),
+    info({ id: 'w2', conds: [on('Q_WRIT', 3, 50)], result: 'Journal Q_WRIT 50' }), // said again to who has finished it (Trebonius, MG_KillTelvanni 100)
+    info({ id: 'h1', conds: [on('Q_HAMMER', 3, 10)], result: 'Journal Q_HAMMER 50\nplayer->additem foe-grinder 1' }),
+    info({ id: 'h2', conds: [on('Q_HAMMER', 3, 10)], result: 'Journal Q_HAMMER 50\nplayer->additem foe-quern 1' }),
+    info({ id: 'p1', result: 'player->addspell "lucky"\nJournal Q_SPELL 50' }), info({ id: 'p2', result: 'player->addspell "quick"\nJournal Q_SPELL 50' }),
+    info({ id: 'a1', result: 'Journal Q_SAME 50\nplayer->additem ring 1' }), info({ id: 'a2', result: 'Journal Q_SAME 50\nplayer->additem ring 2' }),
+  ]]);
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { items?: unknown; pick?: number[]; standing?: unknown; raises?: unknown }>).map(([k, v]) => [k.toLowerCase(), v]));
+  assert.deepEqual([q.q_writ!.standing, q.q_writ!.raises], [{ 50: { rep: { 'morag tong': 5 } } }, { 50: { reputation: 1 } }], 'nor for the standing (finding 1855)');
+  assert.deepEqual([q.q_writ!.items, q.q_writ!.pick], [{ 50: { deed: 1 } }, undefined], 'the line for somebody never on the quest is not one a member can get');
+  assert.deepEqual([q.q_hammer!.items, q.q_hammer!.pick], [undefined, [50]]);
+  assert.deepEqual(q.q_spell!.pick, [50]);
+  assert.deepEqual([q.q_same!.items, q.q_same!.pick], [{ 50: { ring: 1 } }, undefined], 'the same thing, more or less of it, is still handed on');
+});
+
+// OT3-1063 finding 505: an ending every line of which needs somebody dead, past an ending that does not (TT_CuringTouch
+// 200, Lette died; 100, she is cured), is told by the one in whose world they died.
+test('quest table: `byDeath` lists the endings that hinge on a death a lower ending does not need (finding 505)', () => {
+  const dead = (who: string): [string, number] => [`16003${who}`, 1];
+  const t = run([[
+    dial('Q_CURE', 4), info({ id: 'c10', index: 10 }), info({ id: 'c100', index: 100, finished: true }), info({ id: 'c200', index: 200, finished: true }),
+    dial('Q_KILL', 4), info({ id: 'k10', index: 10 }), info({ id: 'k100', index: 100, finished: true }), info({ id: 'k110', index: 110, finished: true }),
+    dial('talk', 0), info({ id: 's1', result: 'Journal Q_CURE 10' }), info({ id: 's2', result: 'Journal Q_CURE 100' }),
+    info({ id: 's3', conds: [dead('lette')], result: 'Journal Q_CURE 200' }),
+    // finding 1853: either of two people dead, a line for each (Hrundi, of Novor Drethan or Teres Arothan)
+    dial('Q_MINE', 4), info({ id: 'm10', index: 10 }), info({ id: 'm100', index: 100, finished: true }), info({ id: 'm110', index: 110, finished: true }), info({ id: 'm120', index: 120, finished: true }),
+    dial('mine', 0), info({ id: 's7', result: 'Journal Q_MINE 10' }), info({ id: 's8', result: 'Journal Q_MINE 100' }),
+    info({ id: 's9', conds: [dead('novor')], result: 'Journal Q_MINE 110' }), info({ id: 's10', conds: [dead('teres')], result: 'Journal Q_MINE 110' }),
+    info({ id: 's11', conds: [dead('novor')], result: 'Journal Q_MINE 120' }), info({ id: 's12', result: 'Journal Q_MINE 120' }), // one line of it needs nobody dead
+    dial('talk', 0), info({ id: 's4', result: 'Journal Q_KILL 10' }), info({ id: 's5', conds: [dead('orc')], result: 'Journal Q_KILL 100' }),
+    info({ id: 's6', conds: [dead('orc'), ['26003witness', 0]], result: 'Journal Q_KILL 110' }), // >= 0: not a death
+  ]]);
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { byDeath?: number[] }>).map(([k, v]) => [k.toLowerCase(), v.byDeath]));
+  assert.deepEqual(q.q_cure, [200]);
+  assert.equal(q.q_kill, undefined, 'both endings want the same death: it is the quest');
+  assert.deepEqual(q.q_mine, [110], 'finding 1853');
+});
+
+// Finding 1180: who still has a line that moves whose quest on, read when a friend's quest kills them.
+test('story talk: per actor the stages at which a line of theirs moves a quest on (finding 1180)', () => {
+  const t = run([[
+    dial('Q_JOB', 4), ...[1, 10, 50].map((n) => info({ id: `j${n}`, index: n })), info({ id: 'j100', index: 100, finished: true }), info({ id: 'j120', index: 120, finished: true }),
+    dial('talk', 0), info({ id: 't1', actor: 'Boss', result: 'Journal Q_JOB 10' }),
+    info({ id: 't2', actor: 'boss', conds: [['04JX3Q_JOB', 50], ['14JX4Q_JOB', 100]], result: 'Journal Q_JOB 100' }), // >= 50, < 100
+    info({ id: 't3', actor: 'rival', conds: [['04JX2Q_JOB', 10]], result: 'Journal Q_JOB 120' }), // > 10, and no way back from 100
+    info({ id: 't4', actor: 'late', conds: [['04JX0Q_JOB', 100]], result: 'Journal Q_JOB 120' }), // asks for the ending itself
+    info({ id: 't5', actor: 'asker', conds: [['04JX0Q_JOB', 10]], result: 'Choice "Yes" 1 "No" 2' }),
+    info({ id: 't6', actor: 'asker', conds: [['01500', 1]], result: 'Journal Q_JOB 50' }),
+    info({ id: 't7', actor: 'chatter', result: 'Goodbye' }),
+    info({ id: 't8', faction: 'Guild', result: 'Journal Q_JOB 10' }), // anybody of the guild
+    dial('greeting 9', 2), info({ id: 'g1', actor: 'door', conds: [['04JX5Q_JOB', 9]], result: 'Journal Q_JOB 10' }), // <= 9
+  ]]);
+  assert.deepEqual(t.talk.boss, [['q_job', 0, 9], ['q_job', 50, 99]]);
+  assert.deepEqual(t.talk.rival, [['q_job', 11, 99], ['q_job', 101, 119]]);
+  assert.deepEqual(t.talk.late, [['q_job', 100, 100]]);
+  assert.ok(t.talk.asker?.some(([q, lo, hi]) => q === 'q_job' && lo <= 10 && hi >= 10));
+  assert.deepEqual(t.talk.door, [['q_job', 0, 9]]);
+  assert.deepEqual(Object.keys(t.talk).sort(), ['asker', 'boss', 'door', 'late', 'rival']);
+});
+
+// Finding 1009: somebody escorted has no line left; their own script ends the walk where they arrive.
+test('story talk: whoever is on the way, until their own script has them arrive', () => {
+  const walk = 'if ( OnDeath == 1 )\n  Journal Q_WALK 90\nendif\nif ( GetJournalIndex Q_WALK >= 70 )\n  Return\nendif\nif ( GetJournalIndex Q_WALK < 50 )\n  Return\nendif\nif ( GetDistance "home" < 512 )\n  Journal Q_WALK 70\nendif\nend';
+  const t = run([[
+    dial('Q_WALK', 4), ...[1, 50, 70, 90].map((n) => info({ id: `j${n}`, index: n })),
+    scpt('walkscript', `begin walkscript\n${walk}`),
+    record('CREA', [['NAME', z('guest')], ['SCRI', z('walkscript')]]), record('CREA', [['NAME', z('dumb')], ['SCRI', z('walkscript')]]),
+    dial('talk', 0), info({ id: 't1', actor: 'guest', result: 'Journal Q_WALK 50' }),
+  ]]);
+  assert.deepEqual(t.talk.guest, [['q_walk', 0, 49], ['q_walk', 50, 69]]);
+  assert.equal(t.talk.dumb, undefined, 'a beast with the same script has no story to go on with');
+});
+
+// OT3-1063 finding 503: the journal stages no line and no running script writes.
+test('quest table: `unwritten` lists the stages nothing that runs can write (finding 503)', () => {
+  const t = run([[
+    dial('Q_A', 4), ...[1, 5, 30, 50, 60].map((n) => info({ id: `a${n}`, index: n })), info({ id: 'a55', index: 55, finished: true }),
+    dial('Q_B', 4), info({ id: 'b10', index: 10 }), // nothing writes any of it: no row to judge
+    dial('talk', 0), info({ id: 't1', result: 'Journal Q_A 1' }), info({ id: 't2', result: 'SetJournalIndex "Q_A" 50' }),
+    scpt('live', 'begin live\nPlayer->Journal, "Q_A", 60\nend'), npc('x', 'live'),
+    scpt('dead', 'begin dead\nJournal Q_A 30\nend'),
+  ]]);
+  const q = Object.fromEntries(Object.entries(t.quests as Record<string, { unwritten?: number[] }>).map(([k, v]) => [k.toLowerCase(), v.unwritten]));
+  assert.deepEqual(q.q_a, [5, 30, 55], 'an unwritten ending too (IC5_CorkBulb 5, "I could not bring it")');
+  assert.equal(q.q_b, undefined);
+});
+
 // OT3-279: every script gets one engine run class (world / client / both) with a reason.
 const glob = (id: string, v = 0) => record('GLOB', [['NAME', z(id)], ['FNAM', raw('s')], ['FLTV', Buffer.from(new Float32Array([v]).buffer)]]);
 const npc = (id: string, script: string) => record('NPC_', [['NAME', z(id)], ['SCRI', z(script)]]);
@@ -243,7 +522,9 @@ const runRecs = () => [
   scpt('drip', 'Begin Drip\nif ( CellChanged == 0 )\n  if ( GetSoundPlaying "Cave Drip" == 0 )\n    PlayLoopSound3DVP "Cave Drip", 1.0, 1.0\n  endif\nendif\nEnd'), acti('drip00', 'Drip'),
   scpt('banner', 'Begin Banner\nshort ran\nif ( MenuMode == 0 )\n  set ran to random 100\n  if ( ran < 30 )\n    PlayGroup, Idle2\n  endif\nendif\nEnd'), acti('flag', 'Banner'),
   scpt('hotlava', 'Begin HotLava\nif ( GetSoundPlaying "lava layer" == 0 )\n  PlayLoopSound3DVP "lava layer", 1.0, 1.0\nendif\nHurtStandingActor, 20.0\nEnd'), acti('lava00', 'HotLava'),
+  scpt('oiltrap', 'Begin OilTrap\nshort on\nif ( OnActivate == 1 )\n  set on to 1\nendif\nif ( on == 1 )\n  HurtStandingActor, 20.0\nendif\nEnd'), acti('oil00', 'OilTrap'),
   scpt('flies', 'Begin Flies\nif ( GetSoundPlaying "Flies" == 0 )\n  PlayLoopSound3DVP "Flies", 0.5, 1.0\nendif\nEnd'), npc('corpse', 'Flies'),
+  scpt('dance', 'Begin Dance\nif ( MenuMode == 0 )\n  PlaySound3D "Flies"\n  LoopGroup, Idle9, 5\nendif\nEnd'), npc('dancer', 'Dance'),
   scpt('creak', 'Begin Creak\nif ( OnActivate == 1 )\n  PlaySound3D "Door Creaky Open"\nendif\nEnd'), acti('gate', 'Creak'),
   scpt('steam', 'Begin Steam\nif ( machine.state == 1 )\n  PlayGroup Idle2\nendif\nEnd'), acti('steam00', 'Steam'),
   scpt('blocked', 'Begin Blocked\nif ( GetCollidingPC == 1 )\n  MessageBox "You may not leave."\nendif\nEnd'), acti('wall', 'Blocked'),
@@ -305,10 +586,14 @@ test('run classes: a sound / animation group on its own object and nothing else 
   const c = run([runRecs()]).classes;
   assert.deepEqual([c.drip.run, c.drip.why, c.drip.analysis.cosmetic], ['both', ['ambient'], ['playloopsound3dvp']]);
   assert.deepEqual([c.banner.run, c.banner.why, c.banner.analysis.cosmetic], ['both', ['ambient'], ['playgroup']]);
-  // HurtStandingActor hurts whoever stands there: run twice it would hurt twice.
-  assert.deepEqual([c.hotlava.run, c.hotlava.why], ['world', ['world-only']]);
-  // carried by an actor: the peer animates it, a client copy is a puppet
-  assert.deepEqual([c.flies.run, c.flies.why], ['world', ['world-only']]);
+  // Finding 701: each engine judges its own bodies (mwmp/hazard.hpp), so nobody is hurt twice.
+  assert.deepEqual([c.hotlava.run, c.hotlava.why, c.hotlava.analysis.hazard], ['both', ['hazard'], true]);
+  // ...but not one that does more: a switch that turns it on is the peer's.
+  assert.deepEqual([c.oiltrap.run, c.oiltrap.why], ['world', ['world-only', 'on-activate']]);
+  // finding 725: a sound on an actor is ambience too (the flies on a corpse)...
+  assert.deepEqual([c.flies.run, c.flies.why], ['both', ['ambient']]);
+  // ...an animation is not: the peer animates the actor, a client copy is a puppet
+  assert.deepEqual([c.dance.run, c.dance.why], ['world', ['world-only']]);
   // an activation is forwarded for one player; the sound travels as a ScriptNote instead
   assert.deepEqual([c.creak.run, c.creak.why], ['world', ['world-only', 'on-activate']]);
   // reads another ref's script state, which only the peer's copy keeps
@@ -360,7 +645,7 @@ test('run classes: every script has exactly one of world/client/both, and the re
     counts[t.classes[id].run] = (counts[t.classes[id].run] ?? 0) + 1;
   }
   assert.deepEqual(t.report.scriptRun.counts, counts);
-  assert.equal(t.report.scriptRun.reasons.unreferenced + (t.report.scriptRun.reasons.ambient ?? 0), counts.both);
+  assert.equal(t.report.scriptRun.reasons.unreferenced + (t.report.scriptRun.reasons.ambient ?? 0) + (t.report.scriptRun.reasons.hazard ?? 0) + (t.report.scriptRun.reasons.swing ?? 0), counts.both);
   srcMatch(t.stdout, /Run classes: world \d+, client \d+, both \d+; reasons: /);
 });
 
@@ -795,8 +1080,60 @@ test('finding 097: a writer\'s statements after a nested if keep its stage; the 
     scpt('all_count', 'Begin All_Count\nif ( GetJournalIndex q_star >= 50 )\n\tif ( GetJournalIndex q_star >= 29 )\n\t\tJournal q_named 50\n\t\tStopScript All_Count\n\tendif\nendif\nEnd'),
     scpt('mover', 'Begin Mover\nif ( GetJournalIndex q_star >= 50 )\n\tPlayer->PositionCell 0 0 0 0 "Somewhere"\n\tStopScript Mover\nendif\nEnd'),
   ]]);
-  assert.deepEqual(t.quests.q_star.topics?.['50'], ['house hortator'], 'the AddTopic after the nested if is the stage\'s');
+  assert.deepEqual(t.quests.q_star.topics?.['50'], ['house hortator', 'the ring'], 'the AddTopic after the nested if is the stage\'s (and the line\'s own topic, finding 470)');
   assert.deepEqual(t.quests.q_star.scripts?.['50'], ['all_count'],  'the journal-only driver is listed; a script that moves the player never is');
+});
+
+// OT3-1911 (finding 470): the engine teaches a player every topic the line's TEXT links and its speaker can answer
+// (DialogueManager::addTopicsFromText), and they already know the topic it stands under. TR_Blade 45's line is the only one
+// in the game that links the topic TR_Blade 50 is asked by: a friend credited 45 could never ask it.
+test('finding 470: a stage lists the topic its line stands under and the topics its text links, by the engine\'s rule', () => {
+  const t = run([[
+    dial('q_blade', 4),
+    info({ id: 'n', name: true, text: 'The Blade' }),
+    info({ id: 's40', index: 40, text: 'Asked.' }),
+    info({ id: 's45', index: 45, text: 'Got it.' }),
+    info({ id: 's50', index: 50, text: 'Done.', finished: true }),
+    dial('thief', 1), // a voice topic: it can match, it is never learned
+    info({ id: 'v1', text: 'Stop!' }),
+    dial('shield', 0),
+    info({ id: 'sh', text: 'A shield.' }),
+    dial('battle shield', 0),
+    info({ id: 'bs', actor: 'smith', text: 'I know that work.' }),
+    info({ id: 'bs2', actor: 'curator', text: 'It is old.' }),
+    dial('smith guild', 0),
+    info({ id: 'sg', actor: 'smith', text: 'We forge.' }), // the curator has nothing to say about it
+    dial('forge', 0),
+    info({ id: 'fo', text: 'Hot.' }),
+    dial('old tale', 0),
+    info({ id: 'ot', text: 'Long ago.' }),
+    dial('payment', 0),
+    info({ id: 'p1', actor: 'curator', text: 'Will you hear the old tale first?', result: 'Choice "Yes" 1 "No" 2' }),
+    info({ id: 'p2', actor: 'curator', conds: [['01500', 1]], text: 'Take this Battle Shields-maker\'s work, thief. The smith guild (forge it) and the reforge know more.', result: 'Journal q_blade 45' }),
+    info({ id: 'p3', actor: 'curator', conds: [['01500', 2]], text: 'Then no.', result: 'Journal q_blade 40' }),
+  ]]);
+  // "battle shield" beats "shield" (the longest overlap) and needs no word end; "forge" starts after "(", not inside "reforge".
+  assert.deepEqual(t.quests.q_blade.topics?.['45'], ['battle shield', 'forge', 'old tale', 'payment']);
+  assert.deepEqual(t.quests.q_blade.topics?.['40'], ['old tale', 'payment'], 'the question before the choice was read too');
+});
+
+// OT3-2198 (finding 942): who stands on a stage and knows none of the topics its lines are asked under never heard one.
+test('finding 942: a stage lists the topics it is asked under, only when nothing else can write it', () => {
+  const t = run([[
+    dial('q_ask', 4),
+    info({ id: 'n', name: true, text: 'Asked' }),
+    ...[10, 20, 30, 40].map((i) => info({ id: `s${i}`, index: i, text: 'So.', finished: i === 40 })),
+    dial('duties', 0),
+    info({ id: 'd1', text: 'Go.', result: 'Journal q_ask 10' }),
+    info({ id: 'd2', text: 'Well.', result: 'Journal q_ask 20' }),
+    info({ id: 'd3', text: 'Hm.', result: 'Journal q_ask 30' }),
+    dial('orders', 0),
+    info({ id: 'o1', text: 'Go.', result: 'Journal q_ask 10' }),
+    dial('greeting 1', 2),
+    info({ id: 'g1', text: 'You are back.', result: 'Journal q_ask 20' }),
+    scpt('askscript', 'Begin askscript\nJournal q_ask 30\nJournal q_ask 40\nEnd'),
+  ]]);
+  assert.deepEqual(t.quests.q_ask.asked, { 10: ['duties', 'orders'] }, '20 has a greeting, 30 and 40 a script');
 });
 
 // OT3-1593 (finding 129): a container's script that counts its own contents runs on the character's
@@ -865,6 +1202,128 @@ test('finding 131: member-writes lists a dialogue-started global script\'s objec
   ]]);
   assert.equal(t.classes.therdoncellcheck.run, 'client');
   assert.deepEqual(t.memberWrites, { 'script:therdoncellcheck': { 'mournhold, the winged guar': { 'c:7:0': ['change'] } } }, JSON.stringify(t.memberWrites));
+});
+
+// OT3-1957 (finding 640): a DIALOGUE RESULT that sets another object's local in a cell the player is not in (Savile
+// Imayn, by the slave market, sells a slave who stands in the pit: `set "ciralinde".slaveStatus to 2`), and
+// one that first sends the object there (S'Bakha stands beside Savile and is put in the pit). A result that
+// writes an object of the speaker's own cell, or the speaker, is covered by the conversation's watch.
+test('finding 640: member-writes lists the cross-cell object locals a dialogue result sets', () => {
+  const t = run([[
+    glob('gamehour'),
+    scpt('slavescript', 'begin slaveScript\nshort slaveStatus\nend slaveScript'),
+    npc('savile', 'savileScript'), npc('ciralinde', 'slaveScript'), npc("s'bakha", 'slaveScript'), npc('neighbour', 'slaveScript'),
+    dial('ciralinde', 0), info({ id: 'd1', actor: 'savile', result: '"Ciralinde"->PositionCell 1030 -2660 180 180 "Tel Aruhn, Underground"\nSet "Ciralinde".slaveStatus to 2' }),
+    dial("s'bakha", 0), info({ id: 'd2', actor: 'savile', result: '"S\'Bakha"->PositionCell 1030 -2660 180 180 "Tel Aruhn, Underground"\nSet "S\'Bakha".slaveStatus to 2' }),
+    dial('background', 0), info({ id: 'd3', actor: 'savile', result: 'set neighbour.slaveStatus to 1' }),
+    cellRefs('Slave Market', [[1, 'savile'], [2, "s'bakha"], [3, 'neighbour']]),
+    cellRefs('Tel Aruhn, Underground', [[4, 'ciralinde']]),
+  ]]);
+  assert.deepEqual(t.memberWrites, { 'slave market': { 'tel aruhn, underground': { 'c:4:0': ['slavestatus'], 'c:2:0': ['slavestatus'] } } }, JSON.stringify(t.memberWrites));
+});
+
+// OT3-1959 (finding 641): a freed slave Disables itself on the character's client (slaveScript, slaveStatus 3, set by
+// "go free"). The ref was in no phase table, so the server took the Disable as the shared world's: one
+// player's freed slave was gone for everybody. The object is the character's (a phase ref); the class of the
+// script does not change. A gate only the script itself sets is no dialogue gate.
+test('finding 641: an object that hides behind a local a dialogue result sets is a phase ref', () => {
+  const t = run([[
+    glob('gamehour'),
+    scpt('slavescript', 'begin slaveScript\nshort slaveStatus\nshort doOnce\nif ( slaveStatus == 2 )\n\tif ( doOnce == 0 )\n\t\tAIFollow Player 0 0 0 0 0\n\t\tset doOnce to 1\n\tendif\n\treturn\nendif\nif ( slaveStatus == 3 )\n\tif ( CellChanged == 1 )\n\t\tDisable\n\tendif\nendif\nend slaveScript'),
+    scpt('ghostscript', 'begin ghostScript\nshort seen\nif ( GetDistance Player < 200 )\n\tset seen to 1\nendif\nif ( seen == 1 )\n\tDisable\nendif\nend ghostScript'),
+    npc("s'vandra", 'slaveScript'), npc('ghost', 'ghostScript'),
+    dial('go free', 0), info({ id: 'd1', result: 'Set slaveStatus to 3\nModDisposition 50' }),
+    cellRefs('Hlormaren, Dome', [[1, "s'vandra"], [2, 'ghost']]),
+  ]]);
+  assert.equal(t.classes.slavescript.run, 'client');
+  assert.ok(t.refs['hlormaren, dome']?.['c:1:0']?.ops.includes('disable'), JSON.stringify(t.refs));
+  assert.equal(t.refs['hlormaren, dome']?.['c:2:0'], undefined, 'no dialogue sets its gate');
+});
+
+// Finding 726: the prisoners of the Legion forts, the Ministry and the jails leave on a local that a line with
+// NO speaker sets ("get me out", filtered by cell and key). Only a line of the object's own speaker was
+// counted, so prisonerScript stayed the peer's, and the first player's word freed the prisoner for everybody.
+test('finding 726: a prisoner freed by a line that names no speaker leaves the one who freed him, not the world', () => {
+  const body = (name: string) => `Begin ${name}\nshort prisonerFreed\nshort doOnce\nshort NoLore\nif ( prisonerFreed == 0 )\n\tReturn\nendif\nif ( doOnce == 1 )\n\tReturn\nendif\nif ( CellChanged == 1 )\n\tSet doOnce to 1\n\tDisable\nendif\nEnd`;
+  const t = run([[
+    glob('gamehour'),
+    scpt('prisonerscript', body('prisonerScript')), npc('eldil bradyn', 'prisonerScript'),
+    // the twin's gate is set by a line of somebody else alone: nobody's word about the twin
+    scpt('twinscript', body('twinScript').replace(/prisonerFreed/g, 'twinFreed')), npc('twin', 'twinScript'), npc('warden', 'none'),
+    dial('get me out', 0), info({ id: 'p1', result: 'Set prisonerFreed to 1\nModDisposition 25' }),
+    info({ id: 'p2', actor: 'warden', result: 'Set twinFreed to 1' }),
+    cellRefs('Fort Prison', [[1, 'eldil bradyn'], [2, 'twin'], [3, 'warden']]),
+  ]]);
+  assert.deepEqual([t.classes.prisonerscript.run, t.classes.prisonerscript.analysis.readsPlayer], ['client', ['member-gate']]);
+  assert.deepEqual(t.refs['fort prison']?.['c:1:0']?.ops, ['disable'], JSON.stringify(t.refs));
+  assert.equal(t.classes.twinscript.run, 'world');
+  assert.equal(t.refs['fort prison']?.['c:2:0'], undefined);
+});
+
+// OT3-1997 (finding 643): an ambush. The script that shows an actor which then fights the player runs on the
+// client of the one who sprang it; the sim peer holds the cell, so the server refused that Enable as a stale
+// copy of the peer's own. The actor is a phase ref. An actor shown without a fight is not one (Tarhiel).
+test('finding 643: an actor a script shows to fight the player is a phase ref, whichever script orders the fight', () => {
+  const book = (id: string, script: string) => record('BOOK', [['NAME', z(id)], ['SCRI', z(script)]]);
+  const t = run([[
+    glob('gamehour'),
+    scpt('startup', 'Begin Startup\n"hunger"->Disable\n"champion"->Disable\n"faller"->Disable\nEnd'),
+    scpt('clientscript', 'Begin clientScript\nshort state\nif ( state == -1 )\n\treturn\nendif\nif ( Player->GetItemCount "bk_list" > 0 )\n\t"hunger"->Enable\n\t"hunger"->StartCombat Player\n\tset state to -1\nendif\nEnd'),
+    scpt('cursedchest', 'Begin cursedChest\nif ( OnActivate == 1 )\n\t"corpse"->Disable\n\t"champion"->Enable\nendif\nEnd'),
+    scpt('guardianscript', 'Begin guardianScript\nif ( GetTarget "Player" == 0 )\n\tStartCombat Player\nendif\nEnd'),
+    scpt('fallingscript', 'Begin fallingScript\nif ( GetDistance Player <= 2000 )\n\t"faller"->Enable\nendif\nEnd'),
+    book('bk_list', 'clientScript'), book('bk_fall', 'fallingScript'), acti('chest', 'cursedChest'), acti('corpse', 'none'),
+    npc('hunger', 'none'), npc('champion', 'guardianScript'), npc('faller', 'none'),
+    cellRefs('Tomb', [[1, 'chest'], [2, 'champion'], [3, 'corpse'], [4, 'hunger'], [5, 'faller'], [6, 'bk_list'], [7, 'bk_fall']]),
+  ]]);
+  const ops = (n: number) => t.refs.tomb?.[`c:${n}:0`]?.ops ?? [];
+  assert.ok(ops(4).includes('enable'), 'the script that shows it orders the fight');
+  assert.ok(ops(2).includes('enable'), "the actor's own script does");
+  assert.ok(ops(3).includes('disable'), 'and the corpse it replaces');
+  assert.equal(t.classes.cursedchest.run, 'client');
+  assert.equal(t.refs.tomb?.['c:5:0'], undefined, 'no fight, no ambush');
+});
+
+// OT3-1052: the Puzzle Canal. One character's drowning shows the bridges and takes the force field and the
+// script's own stairs away; the peer-held room refused all of it, and after a relog the field was back for good.
+test('OT3-1052: what a script opens once for its player (bridges shown, force field and its own object gone) is a phase ref', () => {
+  const t = run([[
+    glob('gamehour'),
+    scpt('canal', 'Begin canal\nshort state\nif ( state == 0 )\n\t"bridge a"->disable\n\tset state to 10\nelseif ( state == 10 )\n\tif ( Player->GetHealth <= 10 )\n\t\t"bridge a"->enable\n\t\t"field"->disable\n\t\tset state to 100\n\t\tdisable\t;the stairs\n\tendif\nendif\nEnd'),
+    scpt('steam', 'Begin steam\nif ( Player->GetHealth <= 10 )\n\t"jet"->Enable\nelse\n\t"jet"->Disable\nendif\nEnd'),
+    acti('stairs', 'canal'), acti('bridge a', 'none'), acti('field', 'none'), acti('valve', 'steam'), acti('jet', 'none'),
+    cellRefs('Canal', [[1, 'stairs'], [2, 'bridge a'], [3, 'field'], [4, 'valve'], [5, 'jet']]),
+  ]]);
+  const ops = (n: number) => [...(t.refs.canal?.[`c:${n}:0`]?.ops ?? [])].sort();
+  assert.equal(t.classes.canal.run, 'client');
+  assert.deepEqual([ops(1), ops(2), ops(3)], [['disable'], ['disable', 'enable'], ['disable']]);
+  assert.equal(t.refs.canal?.['c:5:0'], undefined, 'a jet that comes and goes stays as it was');
+});
+
+// OT3-1882 (finding 498): a chest a client-class script counts from ANOTHER cell (boneScript, a
+// dialogue-started global, wherever the player is; staceyScript in Vivec for a chest in Ghostgate).
+// The character's own copy of it reaches their engine only with that cell's state, so after a relog
+// the count is the content default. container-reads.json lists cell -> ref -> items; a chest in the
+// reader's own cell, a script's own container, a world script and an actor are not listed.
+test('finding 498: container-reads lists the chests a client-class script counts from another cell', () => {
+  const cont = (id: string, script?: string) => record('CONT', [['NAME', z(id)], ...(script ? [['SCRI', z(script)] as [string, Buffer]] : []), ['FLAG', i32(8)]]);
+  const t = run([[
+    glob('gamehour'),
+    dial('eb_bone', 4), info({ id: 'j1', result: '' }),
+    scpt('bonescript', 'Begin boneScript\nif ( GetJournalIndex eb_bone == 80 )\n\tif ( "bone_chest"->GetItemCount "bone" == 0 )\n\t\tJournal eb_bone 100\n\tendif\nendif\nEnd'),
+    scpt('staceyscript', 'Begin staceyScript\nshort inChest\nif ( GetJournalIndex eb_bone >= 100 )\n\treturn\nendif\nif ( far_chest->GetItemCount "dagger" >= 1 )\n\tset inChest to 1\nendif\nif ( near_chest->GetItemCount "dagger" >= 1 )\n\tset inChest to 1\nendif\nif ( stacey->GetItemCount "dagger" >= 1 )\n\tset inChest to 2\nendif\nif ( Player->GetItemCount "dagger" >= 1 )\n\tset inChest to 3\nendif\nEnd'),
+    scpt('worldreader', 'Begin worldReader\nif ( world_chest->GetItemCount "dagger" >= 1 )\n\tDisable\nendif\nEnd'),
+    npc('stacey', 'staceyScript'), npc('lone', 'worldReader'),
+    cont('bone_chest'), cont('far_chest'), cont('near_chest'), cont('world_chest'),
+    dial('luck', 0), info({ id: 'd1', actor: 'lone', result: 'StartScript boneScript' }),
+    cellRefs('Trader', [[1, 'bone_chest']]),
+    cellRefs('Vivec', [[2, 'stacey'], [3, 'near_chest'], [5, 'lone']]),
+    cellRefs('Ghostgate', [[4, 'far_chest'], [6, 'world_chest']]),
+  ]]);
+  assert.equal(t.classes.bonescript.run, 'client');
+  assert.equal(t.classes.staceyscript.run, 'client');
+  assert.equal(t.classes.worldreader.run, 'world');
+  assert.deepEqual(t.containerReads, { ghostgate: { 'c:4:0': ['dagger'] }, trader: { 'c:1:0': ['bone'] } }, JSON.stringify(t.containerReads));
 });
 
 // OT3-1607 (finding 137): a plant (Organic/Respawn CONT) whose entry is a levelled list is written
@@ -941,6 +1400,46 @@ test('finding 164: a kill tally of actors a client script toggles (IgnatiusScrip
   assert.equal(c.twintally.run, 'world', 'a tally of actors only a world script toggles stays world');
 });
 
+// OT3-2003 (finding 472): Ignatius's script counts his robots' deaths into WinLose, which his payout line filters on. The twin
+// counts a death a stage needs (its own Dead-gated journal line): that one stays a kill the party shares.
+test('finding 472: a death a speaker\'s script counts for its own journal line is listed; a stage\'s kill is not', () => {
+  const count = (name: string, a: string) => `Begin ${name}\nshort WinLose\nif ( GetDeadCount "${a}" == 1 )\n\tset WinLose to 1\nendif\nEnd`;
+  const t = run([[
+    scpt('ignatiusscript', count('IgnatiusScript', 'sphere_bot')), npc('ignatius', 'IgnatiusScript'), npc('sphere_bot', ''),
+    scpt('twinscript', count('TwinScript', 'wanted_man')), npc('twin', 'TwinScript'), npc('wanted_man', ''),
+    dial('Q_Bots', 4), info({ id: 'b1', name: true, text: 'Warbots' }), info({ id: 'b80', index: 80, text: 'won' }),
+    dial('Q_Hunt', 4), info({ id: 'h1', name: true, text: 'Hunt' }), info({ id: 'h50', index: 50, text: 'dead' }), info({ id: 'h60', index: 60, text: 'told' }),
+    dial('greeting 1', 2),
+    info({ id: 'g1', actor: 'ignatius', text: 'You won.', conds: [['03sX0WinLose', 1]], result: 'Journal "Q_Bots" 80' }),
+    info({ id: 'g2', actor: 'twin', text: 'So he is dead.', conds: [['06DX3wanted_man', 1]], result: 'Journal "Q_Hunt" 50' }),
+    info({ id: 'g3', actor: 'twin', text: 'Well done.', conds: [['03sX0WinLose', 1]], result: 'Journal "Q_Hunt" 60' }),
+  ]]);
+  assert.deepEqual(t.quests.q_bots?.ownDeaths, ['sphere_bot']);
+  assert.equal(t.quests.q_hunt?.ownDeaths, undefined, 'its death is the quest\'s own step');
+  assert.deepEqual([...(buildEffectTables(t.refEffects, t.quests).ownDeaths ?? [])], ['sphere_bot']);
+});
+
+// OT3-2036 (finding 473): "a wager?" -> no (the end), or yes -> how much? (another end). The two endings are answers of one
+// question though no single Choice writes both. A refusal that is no ending, and another speaker's answers, are not listed.
+test('finding 473: the endings behind nested questions are one group; `choices` keeps to a single question', () => {
+  const end = (id: string, index: number) => info({ id, index, finished: true, text: id });
+  const t = run([[
+    npc('ignatius', ''), npc('other', ''),
+    dial('Q_Bet', 4), info({ id: 'n', name: true, text: 'Bet' }), info({ id: 's20', index: 20, text: 'asked' }), info({ id: 's30', index: 30, text: 'not now' }), end('s60', 60), end('s90', 90), end('s95', 95),
+    dial('wager', 0),
+    info({ id: 'q1', actor: 'ignatius', text: 'A wager?', conds: [['04JX0Q_Bet', 20]], result: 'Choice "Yes" 1 "No" 2 "Later" 3' }),
+    info({ id: 'a1', actor: 'ignatius', text: 'How much?', conds: [['01500', 1]], result: 'Choice "50" 5 "250" 6' }),
+    info({ id: 'a2', actor: 'ignatius', text: 'Pity.', conds: [['01500', 2]], result: 'Journal "Q_Bet" 90' }),
+    info({ id: 'a3', actor: 'ignatius', text: 'Later.', conds: [['01500', 3]], result: 'Journal "Q_Bet" 30' }),
+    info({ id: 'a5', actor: 'ignatius', text: 'Done.', conds: [['01500', 5]], result: 'Journal "Q_Bet" 60' }),
+    info({ id: 'a6', actor: 'ignatius', text: 'Done!', conds: [['01500', 6]], result: 'Journal "Q_Bet" 60' }),
+    info({ id: 'x2', actor: 'other', text: 'Mine.', conds: [['01500', 2]], result: 'Journal "Q_Bet" 95' }),
+  ]]);
+  assert.deepEqual(t.quests.q_bet?.endings, [[60, 90]]);
+  assert.equal(t.quests.q_bet?.choices?.some((g: number[]) => g.includes(60)) ?? false, false, 'no single question writes 60 beside another stage');
+  assert.deepEqual(buildEffectTables(t.refEffects, t.quests).endingGroups?.get('q_bet'), [[60, 90]]);
+});
+
 // OT3-1639 (finding 165): Drulene Falen's druleneScript sets her own corkyFollow to 1 once Corky
 // (guar_llovyn_unique) follows within 1000 units, and her "Corky" sale line reads that local.
 // Llovyn Andus's dialogue orders Corky to AiFollow the player, which on the peer forks him into a
@@ -960,4 +1459,34 @@ test('finding 165: a watch of a follower dialogue orders to follow the player (d
   const c = t.classes;
   assert.deepEqual([c.drulenescript.run, c.drulenescript.analysis.readsPlayer], ['client', ['follow-watch']]);
   assert.equal(c.twinwatch.run, 'world', 'a watch of a guar that follows an NPC, not the player, stays world');
+});
+
+// OT3-1063 (finding 495): EB_Unrequited's gadaynScript sets Gadayn's own eraldilhere / glathelhere
+// once the love interest stands within 512 units, and his last greeting (95 -> 100) reads that local.
+// eraldilScript / glathelScript, started from dialogue, PositionCell them into his shop after ten days:
+// a per-character `moved` fact. The peer's world-class copy measured to the untouched originals, so
+// the local never came and nobody could end the quest. The watch is the character's: client class.
+// A twin watching an NPC only a world script moves, or one nobody moves, stays world.
+test('finding 495: a watch of an NPC a dialogue-started script PositionCells (gadaynScript) is client class', () => {
+  const watch = (name: string, who: string) => `Begin ${name}\nshort here\nshort doonce\nif ( doonce == -1 )\n\treturn\nendif\nif ( GetDistance ${who} <= 512 )\n\tset here to 1\n\tset doonce to -1\nendif\nEnd`;
+  const move = (name: string, who: string) => `Begin ${name}\nshort n\nif ( n == 0 )\n\t"${who}"->PositionCell, 175, -134, -157, 270, "Shop"\n\tset n to 1\nendif\nEnd`;
+  const t = run([[
+    scpt('suitorscript', move('SuitorScript', 'suitor')),
+    scpt('shopwatch', watch('ShopWatch', 'suitor')), npc('shopkeeper', 'ShopWatch'),
+    scpt('resultwatch', watch('ResultWatch', 'placed_npc')), npc('waiter', 'ResultWatch'),
+    scpt('worldmover', move('WorldMover', 'wanderer')), npc('mover', 'WorldMover'),
+    scpt('twinwatch', watch('TwinWatch', 'wanderer')), npc('twin_npc', 'TwinWatch'),
+    scpt('stillwatch', watch('StillWatch', 'stayer')), npc('still_npc', 'StillWatch'),
+    npc('suitor', ''), npc('placed_npc', ''), npc('wanderer', ''), npc('stayer', ''),
+    dial('backup plan', 0), info({ id: '1', actor: 'suitor', text: 'I will come.', result: 'StartScript suitorScript' }),
+    info({ id: '2', actor: 'waiter', text: 'Over here.', result: '"placed_npc"->Position 1 2 3 0' }),
+    cellRefs('Shop', ['shopkeeper', 'waiter', 'mover', 'twin_npc', 'still_npc', 'suitor', 'placed_npc', 'wanderer', 'stayer'].map((id, k): [number, string] => [k + 1, id])),
+  ]]);
+  const c = t.classes;
+  assert.equal(c.suitorscript.run, 'client', 'the mover is dialogue-started');
+  assert.deepEqual([c.shopwatch.run, c.shopwatch.analysis.readsPlayer], ['client', ['follow-watch']]);
+  assert.equal(c.resultwatch.run, 'client', 'moved straight from a dialogue result');
+  assert.equal(c.worldmover.run, 'world');
+  assert.equal(c.twinwatch.run, 'world', 'a watch of an NPC only a world script moves stays world');
+  assert.equal(c.stillwatch.run, 'world', 'a watch of an NPC nobody moves stays world');
 });

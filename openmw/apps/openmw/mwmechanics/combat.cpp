@@ -2,6 +2,7 @@
 #include "combat.hpp"
 
 #include <array>
+#include <optional>
 #include <vector>
 #include <cstdlib>
 
@@ -82,6 +83,11 @@ namespace MWMechanics
         float damage, float attackStrength)
     {
         if (!blocker.getClass().hasInventoryStore(blocker))
+            return false;
+
+        // Finding 1978: NOT FROM THIS ENGINE'S OWN DICE ON A COPY. The simulator rolls the block that counts; this one
+        // raised the shield and rang on it for a blow that had landed there. The real one comes with the bars.
+        if (MWMP::isHurtElsewhere(blocker))
             return false;
 
         MWMechanics::CreatureStats& blockerStats = blocker.getClass().getCreatureStats(blocker);
@@ -323,7 +329,11 @@ namespace MWMechanics
             {
                 static const float fCombatKODamageMult = gmst.find("fCombatKODamageMult")->mValue.getFloat();
                 damage *= fCombatKODamageMult;
-                if (!knockedDown)
+                // Finding 2061: an arrow has the sound without the words (Npc::hit).
+                if (!knockedDown && MWMP::isAvatar(attacker.getCellRef().getRefNum()))
+                    MWMP::noteCriticalBlow(attacker.getCellRef().getRefNum(), victim.getCellRef().getRefNum(),
+                        MWMP::Critical_Sound);
+                if (!knockedDown && !(attacker == getPlayer() && MWMP::isHurtElsewhere(victim)))
                     MWBase::Environment::get().getSoundManager()->playSound3D(
                         victim, ESM::RefId::stringRefId("critical damage"), 1.0f, 1.0f);
             }
@@ -347,7 +357,16 @@ namespace MWMechanics
                 static const float fProjectileThrownStoreChance
                     = gmst.find("fProjectileThrownStoreChance")->mValue.getFloat();
                 if (Misc::Rng::rollProbability(world->getPrng()) < fProjectileThrownStoreChance / 100.f)
-                    victim.getClass().getContainerStore(victim).add(projectile, 1);
+                {
+                    // OT3-1063 finding 294: on the sim peer an avatar's arrow is its player's, not the
+                    // shared actor's (stored, every character's copy of the corpse held it): the
+                    // server keeps it for the shooter's own copy (avatars.lua, PeerArrowStuck).
+                    if (MWMP::isAvatar(attacker.getCellRef().getRefNum()))
+                        MWMP::recordStuckArrow(attacker.getCellRef().getRefNum(), victim.getCellRef().getRefNum(),
+                            projectile.getCellRef().getRefId().serializeText());
+                    else
+                        victim.getClass().getContainerStore(victim).add(projectile, 1);
+                }
             }
 
             MWBase::Environment::get().getLuaManager()->onHit(attacker, victim, weapon, projectile, 0, attackStrength,
@@ -420,6 +439,8 @@ namespace MWMechanics
 
             if (!magnitude)
                 continue;
+            if (backfireForks(attacker, victim)) // finding 1617: he would have died of it for everybody
+                return;
 
             CreatureStats& attackerStats = attacker.getClass().getCreatureStats(attacker);
             float saveTerm = attacker.getClass().getSkill(attacker, ESM::Skill::Destruction)
@@ -475,6 +496,12 @@ namespace MWMechanics
     void reduceWeaponCondition(float damage, bool hit, MWWorld::Ptr& weapon, const MWWorld::Ptr& attacker)
     {
         if (weapon.isEmpty())
+            return;
+
+        // Finding 1788: the body on the simulator strikes the same blow and wears the same weapon, and its figure comes
+        // back every two seconds. Worn here as well, a weapon near its end broke on the page some strokes early and was
+        // put away, on both bodies.
+        if (attacker == getPlayer() && MWMP::isClient() && MWMP::peerRulesBody())
             return;
 
         if (!hit)
@@ -563,7 +590,13 @@ namespace MWMechanics
         {
             healthdmg = true;
             // GLOB instead of GMST because it gets updated during a quest
-            damage *= MWBase::Environment::get().getWorld()->getGlobalFloat(MWWorld::Globals::sWerewolfClawMult);
+            // Finding 596: on the sim peer that global is nobody's; the quest's value is the
+            // character's. An avatar strikes with its owner's claws, and a werewolf NPC strikes an
+            // avatar as hard as it would in that player's own game.
+            const MWWorld::Ptr& whose = MWMP::isAvatar(attacker.getCellRef().getRefNum()) ? attacker : victim;
+            const std::optional<float> own = MWMP::avatarClawMult(whose.getCellRef().getRefNum());
+            damage *= own ? *own
+                          : MWBase::Environment::get().getWorld()->getGlobalFloat(MWWorld::Globals::sWerewolfClawMult);
         }
         if (healthdmg)
         {
@@ -622,12 +655,26 @@ namespace MWMechanics
     int getFightTerm(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
     {
         const auto mechanicsManager = MWBase::Environment::get().getMechanicsManager();
+        // Finding 1434: on a page the player's own calms count for the player, as the avatar's on the peer.
+        const bool ownPage = MWMP::isClient() && target == getPlayer();
         // Backlog 145: toward the avatar itself when the target is one, not the peer's dummy.
         const bool avatar = target.getClass().isNpc() && MWMP::isAvatar(target.getCellRef().getRefNum());
         int disposition = actor.getClass().isNpc()
             ? mechanicsManager->getDerivedDisposition(actor, avatar ? target : MWWorld::Ptr())
             : 50;
-        int fight = actor.getClass().getCreatureStats(actor).getAiSetting(AiSetting::Fight).getModified()
+        const MWMechanics::Stat<int> setting = actor.getClass().getCreatureStats(actor).getAiSetting(AiSetting::Fight);
+        int base = setting.getBase();
+        // Finding 620: this avatar's character calmed the actor from afar (mwmp/puppets.hpp avatarCalm).
+        // Finding 1444: and whoever goes with that character is left alone with them (Saenus Lusius beside
+        // Gualtierus Spurius).
+        const MWWorld::Ptr calmer = avatar || ownPage ? target
+            : MWMP::isSimPeer()                       ? getPlayerLeader(target)
+                                                      : MWWorld::Ptr();
+        if (!calmer.isEmpty())
+            if (const auto calm
+                = MWMP::avatarCalm(calmer.getCellRef().getRefNum(), actor.getCellRef().getRefId()))
+                base = std::min(base, *calm);
+        int fight = base + (setting.getModified() - setting.getBase())
             + static_cast<int>(
                 getFightDistanceBias(actor, target) + getFightDispositionBias(static_cast<float>(disposition)));
         // MP: a crime this avatar committed in front of the actor (kept per character, not on
@@ -703,16 +750,21 @@ namespace MWMechanics
         if (!isAggressionCapable(actor))
             return false;
 
-        // OT3-1454: a clan vampire spares an avatar of its clan (mwmp/clanlair.hpp). Vanilla's
-        // Vampire_<Clan> reads the peer's own player, so the shared Fight says 90 for everyone.
-        if (target != getPlayer() && MWMP::isAvatar(target.getCellRef().getRefNum()))
+        // OT3-1454: a clan vampire spares an avatar of its clan, and Marara any vampire (finding 980;
+        // mwmp/clanlair.hpp). Their scripts read the peer's own player, so the shared Fight says 90.
+        // Finding 1434: and on a page the player themselves: the peer's shared 90 is laid on its copies.
+        const bool ownPage = MWMP::isClient() && target == getPlayer();
+        if (ownPage || (target != getPlayer() && MWMP::isAvatar(target.getCellRef().getRefNum())))
         {
             const ESM::RefId script = actor.getClass().getScript(actor);
-            const std::string_view specials
-                = script.is<ESM::StringRefId>() ? MWMP::clanSpecialsFor(script.getRefIdString()) : std::string_view{};
-            if (!specials.empty()
-                && target.getClass().getCreatureStats(target).getSpells().hasSpell(
-                    ESM::RefId::stringRefId(specials)))
+            // Finding 982: the clan has cast this character out (server clanout.ts): attacked on sight.
+            const std::optional<int> clan = MWMP::avatarCalm(target.getCellRef().getRefNum(), script);
+            if (clan && *clan >= 100)
+                return true;
+            const auto& spells = target.getClass().getCreatureStats(target).getSpells();
+            if (script.is<ESM::StringRefId>()
+                && MWMP::vampireSpares(script.getRefIdString(),
+                    [&](std::string_view id) { return spells.hasSpell(ESM::RefId::stringRefId(id)); }))
                 return false;
         }
 
@@ -842,13 +894,17 @@ namespace MWMechanics
             // Untagged actors meet everyone, so an unphased world is unchanged.
             if (!MWMP::phasesMeet(actor.getCellRef().getRefNum(), target.getCellRef().getRefNum()))
             {
-                reject(target, "phase", 0.f);
+                // The real distance: 0 made every body of another phase in range the nearest one, and the
+                // empty swing was blamed on it (combatstats.ts whiffReason).
+                if (whyNot)
+                    reject(target, "phase", getDistanceToBounds(actor, target));
                 continue;
             }
             // OT3-875: nor is a body in another held interior standing at the same coordinates.
             if (!MWMP::roomsMeet(actor, target))
             {
-                reject(target, "room", 0.f);
+                if (whyNot)
+                    reject(target, "room", getDistanceToBounds(actor, target));
                 continue;
             }
 
@@ -882,6 +938,14 @@ namespace MWMechanics
                         fCombatAngleXY, slack)))
             {
                 reject(target, behind ? "behind" : "angleXY", dist);
+                continue;
+            }
+
+            // Finding 961: a friend or a stranger in the way (or their summon) is not who the player
+            // swings at, and the blow would be refused: it goes to whoever stands behind.
+            if (whyNot && strikePassesBy(actor, target))
+            {
+                reject(target, "spared", dist);
                 continue;
             }
 
@@ -993,20 +1057,21 @@ namespace MWMechanics
         const MWMP::FriendlyBy by = MWMP::friendlyBy(leads, attackerParty, leaderParties);
         if (by == MWMP::FriendlyBy::None)
             return false;
+        // Finding 525: two party members in a duel are opponents, and so are their followers; and a
+        // follower that turned on its own leader is no friend of the leader's party.
+        if (by == MWMP::FriendlyBy::Party && playerSidesMayFight(target, attacker))
+            return false;
 
         MWMechanics::CreatureStats& statsTarget = target.getClass().getCreatureStats(target);
         if (statsTarget.getAiSequence().isInCombat())
             return true;
-        int hits = 0;
+        // The leader's own 4th blow turns it, as vanilla. A friend's never does (finding 525).
         if (by == MWMP::FriendlyBy::Leader)
         {
             statsTarget.friendlyHit();
-            hits = statsTarget.getFriendlyHits();
+            if (statsTarget.getFriendlyHits() >= 4)
+                return false;
         }
-        else
-            hits = statsTarget.friendlyHitBy(attacker.getCellRef().getRefNum());
-        if (hits >= 4)
-            return false;
 
         if (complain)
             MWBase::Environment::get().getDialogueManager()->say(target, ESM::RefId::stringRefId("hit"));

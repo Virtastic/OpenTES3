@@ -107,6 +107,8 @@ export interface GhostDeps {
   near(cellKey: string, fn: (p: Player) => void): void;
   /** Is the ref (a variant when vphase is set) in the phase `v` sees the cell in? */
   present(v: Player, cellKey: string, refKey: string, vphase: string | undefined): boolean;
+  /** Finding 1035: is the ref (no variant) in everybody's phase? Then nobody near it is asked. Absent = everybody is. */
+  forAll?(cellKey: string, refKey: string): boolean;
   /** The tag-set id the actor's poses ride in this cell; undefined = untagged (never a ghost). */
   setIdOf(cellKey: string, refKey: string, vphase: string | undefined): number | undefined;
   /** Is the actor (a variant when vphase is set) a corpse? */
@@ -252,7 +254,7 @@ export class Ghosts {
       const a = this.deps.get(aId);
       if (!a || !a.inWorld) continue;
       for (const e of mine.values()) {
-        if (e.until <= now) continue;
+        if (e.until <= now || (e.vphase === undefined && this.deps.forAll?.(e.cellKey, e.refKey) === true)) continue;
         const setId = e.actor ? this.deps.setIdOf(e.cellKey, e.refKey, e.vphase) : undefined;
         this.deps.near(e.cellKey, (v) => {
           if (v.id === aId || v.system === true || !v.inWorld) return;

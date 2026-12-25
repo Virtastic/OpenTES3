@@ -14,6 +14,8 @@
 //   0. DOWNED (OT3-174): with a party member online, nobody respawns at once. They lie where
 //      they fell for DOWNED_MS while the party is told; a party member's Restore Health
 //      (spell or scroll) stands them up in place. Unrevived, they respawn by the order below.
+//   0''. SENT THERE ONCE (finding 692): dead in the Clockwork City or in Hircine's maze with that
+//      quest open, they come back at the place's own arrival spot: no door leads back in.
 //   1. The last town with a temple or chapel this character visited (entered a building of):
 //      outside the door they used. All items kept. Ahead of even the configured point.
 //   1b. The operator's configured respawn point, if they set one.
@@ -35,6 +37,8 @@
 import type { Plugin, PluginApi, PluginPlayer } from '../api';
 import { msg } from '../../l10n';
 import { serverLine } from '../../core/chat';
+import { questPlaceEntry } from '../../core/questplace';
+import { guardedTimeout } from '../../core/beat';
 
 export const DOWNED_MS = 30_000;
 const REVIVE_HP_FRACTION = 0.25;
@@ -104,6 +108,8 @@ export function respawnNow(api: PluginApi, player: PluginPlayer) {
   // to the next choice when the cell has none. The operator's configured point is untouched.
   const dry = <P extends { cellKey: string; x: number; y: number; z: number }>(p: P | undefined): P | undefined =>
     p && api.dryPoint ? api.dryPoint(p) : p;
+  const entry = questPlaceEntry(whereTheyFell?.cellKey, api.journalOf?.(player.id)); // finding 692: ahead of every other
+  const questPlace = dry(entry) ?? entry;
   const town = api.settlementOf?.(player.id); // ahead of even the configured point
   const settlement = dry(town ? { cellKey: town.cellKey, x: town.x, y: town.y, z: town.z } : undefined);
   const shrine = configured || settlement ? undefined : dry(nearestShrine(api, player.id, whereTheyFell));
@@ -111,7 +117,7 @@ export function respawnNow(api: PluginApi, player: PluginPlayer) {
     ? { ...whereTheyFell, z: 32 }
     : undefined;
   const fellDry = dry(whereTheyFell);
-  const dest = settlement ?? configured ?? shrine ?? surfaced ?? fellDry ?? whereTheyFell;
+  const dest = questPlace ?? settlement ?? configured ?? shrine ?? surfaced ?? fellDry ?? whereTheyFell;
   if (!dest) {
     // No configured point, and no pose yet (died before ever moving). Nothing to send
     // — the client keeps its own position rather than being teleported into the void.
@@ -125,7 +131,7 @@ export function respawnNow(api: PluginApi, player: PluginPlayer) {
   if (weak) api.chat(player.id, serverLine(msg('srv.respawn.weakened')));
   api.log('info', 'respawn.sent', {
     id: player.id, cellKey: dest.cellKey,
-    via: settlement ? `settlement:${town!.name}` : configured ? 'configured' : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
+    via: questPlace ? 'quest_place' : settlement ? `settlement:${town!.name}` : configured ? 'configured' : shrine ? 'shrine' : surfaced ? 'surfaced' : 'where_they_fell', weakened: weak,
     ...(town && !settlement ? { skipped: 'settlement_underwater' } : {}),
     ...(whereTheyFell && dest === whereTheyFell && !fellDry ? { underwater: true } : {}),
   });
@@ -192,7 +198,7 @@ export const respawn: Plugin = {
       return;
     }
     if (party.length === 0) { respawnNow(api, player); return; }
-    const timer = setTimeout(() => { downed.delete(player.id); respawnNow(api, player); }, DOWNED_MS);
+    const timer = guardedTimeout('respawn', () => { downed.delete(player.id); respawnNow(api, player); }, DOWNED_MS);
     timer.unref?.();
     downed.set(player.id, timer);
     const secs = Math.round(DOWNED_MS / 1000);

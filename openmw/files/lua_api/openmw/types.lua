@@ -1126,6 +1126,7 @@
 -- @function [parent=#NPC] setWerewolf
 -- @param openmw.core#GameObject actor The NPC or player to transform
 -- @param #boolean werewolf True to transform into werewolf, false to transform back to normal
+-- @param #boolean restored (optional) True when a stored form is put back: nobody witnesses a transformation
 -- @usage -- Transform player into werewolf in a global script
 -- player.type.setWerewolf(player, true)
 -- @usage -- Transform self back to normal in a local script

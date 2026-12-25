@@ -5,31 +5,42 @@
 // id, sender included, mirroring PlayerCellChange; dynamic stats -> VISIBLE only;
 // attributes/skills/level/spellbook/inventory -> store only; death -> plugin hooks).
 
+import { fallIsFree } from './groundgone';
+import { msSince } from './clock';
 import { msg, type Msg, type MsgCode } from '../l10n';
 import { CombatLinger } from './combatlinger';
 import { tbl, finite, type LValue, type LTable, type JsLike } from '../proto/lser';
 import type { Player, Roster } from './players';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS } from './players';
 import { noteUnpaidFee, packGoldFell, unpaidFee } from './feepair';
-import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc } from '../persist/playerstore';
-import { WEREWOLF_HEALTH_MULT } from '../persist/playerstore';
+import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc, WornNth, WornRoll } from '../persist/playerstore';
+import { WEREWOLF_HEALTH_MULT, settledBar, settledBars } from '../persist/playerstore';
 import { cellsVisible } from './movement';
-import { parseObjRef } from '../proto/ref';
+import { objRefToJs, parseObjRef } from '../proto/ref';
 import { log } from '../log';
-import { serverWhisper } from './chat';
+import { sanitizeChatText, serverWhisper } from './chat';
 import { isPlaceholderCharacterName } from './accounts';
 import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
-import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell } from './economy';
+import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell, spendPickup } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
-import { settleOwedGives } from './owedgives';
+import { owedArrived, settleOwedGives } from './owedgives';
+import { crossing, noteRose } from './stageraises'; // finding 736
+import { settleStandings } from './standinggifts'; // finding 1385
+import { savedTakes, takeArrived, takesDeclared } from './opentakes'; // OT3-1063 finding 915
 import { takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
-import { alignToRecord, judgeStaleStates, soulStaysInPack, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
+import { alignToRecord, CHARGE_DRIFT, judgeStaleStates, pageHas, soulStaysInPack, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
 import { takesInFlight, noteDeclaredAhead } from './takesinflight';
 import { checkRecordStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
+import { fortifiedBy } from './brewlimit';
+import { TokenBucket } from '../net/ratelimit';
+import type { MagickaRaise } from './content-table';
+import { bookSettled, bookTaken } from './bookgone'; // finding 1383
+import { editBook, movePoints, vampireBook } from './stuckrepair';
 import { cureCheck, EFFECT, type Eff } from './curecheck';
+import { barsNews, besides } from './farbars';
 import { blessings } from './blessings';
 import { statRaises } from './statraises';
 import { dialogueSales } from './dialoguesales';
@@ -37,7 +48,8 @@ import { castCheck } from './castcheck';
 import { progressCheck, INCREASES_PER_LEVEL, PROGRESS_STEP } from './progresscheck';
 import { refusals } from './refusals';
 import { triageLevel } from './triage';
-import { noteUnstolen, parseStolen } from './stolen';
+import { MAX_STOLEN, noteUnstolen, parseStolen } from './stolen';
+import { guardedTimeout } from './beat';
 
 const MAX_RECORD_ID = 64;
 // A DoS BOUND, NOT A GAMEPLAY BOUND -- and the difference is the whole point. This was 512
@@ -76,6 +88,14 @@ const MAX_STAT_KEY = 32;
 // is out of bound, and since OT3-589 ONLY that key is (see parseNumberMap); refusing the whole map
 // left every harness bot's 26 other skills unsaved. Damage keys ("<id>_damage") share the map.
 const MAX_STAT_VALUE = 110;
+// OT3-1063 finding 360: ...but a STORED character's base passes 110 by retail means: vampirism
+// puts +30 on eight skills and +20 on three attributes (Sneak 90 -> 120), the Bittercup +20 on the
+// top attribute (100 -> 120), a birthsign ability +25 (The Lover's Agility), the scripts' Mod* +3.
+// Clamped to 110, the next login restored 110 and the cure took 20/30 off a value that had
+// already lost them. A budgeted map (a stored character; the raise budget and the stat_raise
+// judge pace every climb) takes up to 100 + 25 + 20 + 20 + 3 + headroom; a first declaration
+// (chargen, the harness template's Acrobatics 125) keeps MAX_STAT_VALUE.
+const MAX_STORED_STAT_VALUE = 200;
 // OT3-589: an over-bound key is logged once per player, key and value, not on every 1 s diff.
 const statRefusalSeen = new WeakMap<Player, Set<string>>();
 const LEVEL_STEP_MS = 10_000;
@@ -135,9 +155,14 @@ export interface StateCtx {
   // Anti-cheat telemetry, same contract movement uses: the client authors its own character,
   // so this is the SIGNAL moderation acts on, never a rejection.
   noteAnomaly?(accountKey: string, kind: string): void;
+  /** OT3-1063 finding 222: the pack's gold moved while talking (a trainer, a spell, a repair, a
+   *  barter): the conversation is going on (quests.touchTalk on the last-talked NPC). */
+  touchTalk?(refKey: string, playerId: number): void;
+  /** Finding 884: the pack this player declared is in the record (quests.packDeclared). */
+  packDeclared?(player: Player): void;
   // #359: a custom record's body (m7 RecordStore), so an active-effect add can be budgeted by
   // the magnitude it actually carries. Absent = every effect is priced at the nominal value.
-  recordOf?(id: string): { data: unknown; byAccount?: string } | undefined;
+  recordOf?(id: string): { data: unknown; byAccount?: string; kind?: string } | undefined;
   // P4: the content's item records (ContentTable.isKnownItem). Absent = every id passes.
   isKnownItem?(id: string): boolean;
   // OT3-9: the content's spell records (ContentTable.isKnownSpell). Absent = every id passes.
@@ -147,6 +172,8 @@ export interface StateCtx {
   knownClass?(id: string): boolean | undefined;
   // OT3-322: the SPEL record's type (ContentTable.spellType). Absent/undefined = unknown.
   spellType?(id: string): number | undefined;
+  /** Finding 989: the largest magnitude of a content spell's effects (ContentTable.spellBounds). Absent = unknown. */
+  spellMag?(id: string): number | undefined;
   // OT3-322 (M1): an item's true maximum condition (h) and enchantment charge (ch) from the
   // content table (ContentTable.itemMax). Absent/undefined = the sanity bound only.
   itemMax?(id: string): { h?: number; ch?: number } | undefined;
@@ -159,6 +186,12 @@ export interface StateCtx {
   ownKind?(id: string): string | undefined | 'unchecked';
   // OT3-322 (M2): Downed.respawnOwed. Absent = no downed rules.
   respawnOwed?(player: Player): boolean;
+  /** Finding 916: the ranges (by effect index) of a player-made item's constant enchantment. Absent = not known here. */
+  constantRanges?(id: string): readonly (readonly [number, number])[] | undefined;
+  /** Finding 1870: what an item or a running effect's record adds to the magicka maximum. Absent = not known here. */
+  magickaRaise?(id: string): MagickaRaise | undefined;
+  // Finding 722: DeathWait.adoptResumed.
+  adoptResumedDeath?(player: Player): boolean;
   // OT3-9: the most base attributes/skills chargen can give this pick (ContentTable). Absent or
   // undefined = unchecked.
   chargenCeiling?(appearance: PlayerAppearanceDoc): { attributes: Record<string, number>; skills: Record<string, number> } | undefined;
@@ -172,6 +205,8 @@ export interface StateCtx {
   clientAuthority?: boolean;
   // Who simulates a cell (core/authority.ts). Absent = every report is taken (unit ctxs).
   holderOf?(cellKey: string): number | undefined;
+  /** Finding 2290: one player's blow struck another: each is shown the other in any crowd. */
+  fought?(a: Player, b: Player): void;
 }
 
 function recordId(v: LValue | undefined): string | undefined {
@@ -194,7 +229,11 @@ export function sendLooks(store: PlayerStore, to: Player, of: Player): void {
   const doc = store.getCached(of.charId);
   if (doc?.appearance) to.peer.sendEvent('PlayerAppearance', { id: of.id, ...doc.appearance });
   const eq = (of.inWorld && of.equipRelayed) || doc?.equipment; // OT3-629: a live conjured blade too
-  if (eq) to.peer.sendEvent('PlayerEquipment', { id: of.id, slots: equipmentToL(eq) });
+  if (eq) {
+    const rolls = of.inWorld && of.equipRelayed ? of.rollsRelayed : doc?.wornRolls; // finding 916
+    const nth = of.inWorld && of.equipRelayed ? of.nthRelayed : doc?.wornNth; // finding 1523
+    to.peer.sendEvent('PlayerEquipment', { id: of.id, slots: equipmentToL(eq), ...(rolls ? { rolls } : {}), ...(nth ? { nth } : {}) });
+  }
   // OT3-1063 (finding 013): ...AND WHAT THEY ARE UNDER. An active-spell op goes only to those in
   // view of its owner (OT3-509), so a friend who drank Invisibility, cast Light or Levitate, or
   // raised a Shield in another cell walked into view solid, dark, falling under their streamed
@@ -202,9 +241,22 @@ export function sendLooks(store: PlayerStore, to: Player, of: Player): void {
   // (a join, either one's cell change) is handed what that player is under, as a resync: the
   // copy applies it without the landing burst (global.lua MP_AvatarActiveSpells). The peer gets
   // its own from each owner's resyncActive.
-  if (to.system !== true && of.system !== true && of.actives && of.actives.size > 0) { // OT3-569: at most MAX_LIVE_ACTIVES
+  // Finding 2288: ...AND THAT THEY ARE UNDER NOTHING ANY MORE. What ended while they were apart was told to nobody
+  // here, and a set sent only when it held something left the copy as it was last seen: a friend whose Invisibility
+  // a door had ended stayed unseen on this screen. Who never had an effect this session has no map: nothing to take back.
+  if (to.system !== true && of.system !== true && of.actives) { // OT3-569: at most MAX_LIVE_ACTIVES
     to.peer.sendEvent('AvatarActiveSpells', { id: of.id, add: [...of.actives.values()], remove: [], resync: true });
   }
+}
+
+/** Finding 2289: the bars of `of` as they are now, BEFORE `to` is told where they stand. A client builds the copy with
+ *  the bars it heard last: of a friend it had seen die, that was 0, so they fell down dead at every return and stood up
+ *  with the simulator's next report, up to 3 s later. A 0 is told only of somebody who is dead now. */
+export function sendBars(store: PlayerStore, to: Player, of: Player): void {
+  if (to.system === true || of.system === true) return; // the peer owns them
+  const stats = store.getCached(of.charId)?.stats, d = stats?.dynamic;
+  if (!d || (d.hp.c <= 0 && of.avatarDead !== true)) return;
+  to.peer.sendEvent('PlayerStatsDynamic', { id: of.id, hp: d.hp, mp: d.mp, ft: d.ft, speed: stats?.attributes?.speed });
 }
 
 // ------------------------------------------------------- per-message handlers
@@ -222,7 +274,13 @@ function classSpecOf(v: LValue | undefined): PlayerAppearanceDoc['classSpec'] | 
     for (let i = 1; i <= n; i++) { const id = recordId(l.get(i)); if (!id) return undefined; out.push(id); }
     return out;
   };
-  const name = t.get('name'), desc = t.get('description'), spec = t.get('specialization');
+  // Finding 322: the name and description are the player's own text and reach every other
+  // player (PlayerAppearance, inspect): the chat text rule, the name one line, the description
+  // keeping its line breaks (as a letter's body, mail.ts).
+  const rawName = t.get('name'), rawDesc = t.get('description'), spec = t.get('specialization');
+  const name = typeof rawName === 'string' ? sanitizeChatText(rawName).trim() : rawName;
+  const desc = typeof rawDesc === 'string'
+    ? rawDesc.slice(0, 4096).split(/\r\n|[\r\n\u2028\u2029]/).map((l) => sanitizeChatText(l).trim()).join('\n').trim() : rawDesc;
   const attributes = ids(t.get('attributes'), 2), majorSkills = ids(t.get('majorSkills'), 5), minorSkills = ids(t.get('minorSkills'), 5);
   if (typeof name !== 'string' || name.length === 0 || name.length > 64) return undefined;
   if (typeof spec !== 'string' || !['combat', 'magic', 'stealth'].includes(spec)) return undefined;
@@ -298,7 +356,7 @@ function freezeAppearance(ctx: StateCtx, player: Player, a: PlayerAppearanceDoc)
       log('info', 'state.werewolf_form', { from: player.name, isWerewolf: a.isWerewolf === true });
       // OT3-328: the change of form clears attribute damage (the engine's setWerewolf, on the
       // avatar too): a cure cause, for a character the game made a lycanthrope.
-      if (doc && isLycanthrope(doc)) cureCheck.noteCause(player, 'transform');
+      if (doc && canTurnWolf(doc)) cureCheck.noteCause(player, 'transform');
     }
   }
   if (a.vampireSpell !== undefined && !(doc?.spells ?? []).includes(a.vampireSpell)) {
@@ -363,7 +421,17 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
     appearance.name = player.name;
     serverWhisper(player, msg('srv.name.refused_in_world', { why: refused, name: player.name }));
   }
-  ctx.store.update(player.charId, (doc) => (doc.appearance = appearance));
+  // OT3-1063 (finding 590): A NEW NIGHT STARTS WITH NO KILLS, as the engine's own count does at
+  // every change into the wolf (NpcStats::setWerewolf). The highest count ever kept went back with
+  // each bar report, and WereChangeScript reads any count as fed: one kill ended the hunger for good.
+  // A relog as a wolf is the same night (the stored look is a wolf's already), so its count stays.
+  const nightfall = appearance.isWerewolf === true && ctx.store.getCached(player.charId)?.appearance?.isWerewolf !== true;
+  if (nightfall) player.wolfTurnedAt = Date.now();
+  ctx.store.update(player.charId, (doc) => {
+    if (doc.appearance === undefined) doc.huntsSeen = true; // a new character: nothing of theirs is from before (finding 2125)
+    doc.appearance = appearance;
+    if (nightfall && doc.stats) delete doc.stats.werewolfKills;
+  });
   ctx.onCharacterNamed?.(player, appearance.name);
   relayToViewers(ctx.roster, player, 'PlayerAppearance', { id: player.id, ...appearance });
   return true;
@@ -377,6 +445,45 @@ function parseEquipment(body: LTable): Record<number, string> | undefined {
     const id = recordId(v);
     if (typeof k !== 'number' || !Number.isInteger(k) || k < 0 || k > MAX_EQUIPMENT_SLOT || !id) return undefined;
     out[k] = id;
+  }
+  return out;
+}
+
+// Finding 916: ONE ROLL PER WEARING. A constant effect of a range (Fortify Strength 1 to 25) is rolled by the owner's
+// engine when the item is put on, and the sim peer's body rolled its own. The owner's rolls travel with the worn
+// items: { s: slot, e: effect index, m: size }. One outside its enchantment's range is left out (the body then rolls
+// by itself); a content item's range is not known here, and the sim peer's own record bounds that one.
+const MAX_WORN_ROLLS = 64;
+function parseWornRolls(ctx: StateCtx, slots: Record<number, string>, v: LValue | undefined): WornRoll[] {
+  const out: WornRoll[] = [];
+  for (const r of tbl(v)?.values() ?? []) {
+    if (out.length >= MAX_WORN_ROLLS) break;
+    const t = tbl(r), s = finite(t?.get('s')), e = finite(t?.get('e')), m = finite(t?.get('m'));
+    if (s === undefined || e === undefined || m === undefined || !Number.isInteger(e) || e < 0 || e > 7 || !Number.isInteger(m) || m < 0 || m > 1_000) continue;
+    const id = slots[s];
+    if (id === undefined || out.some((o) => o.s === s && o.e === e)) continue;
+    const ranges = ctx.constantRanges?.(id);
+    const range = ranges?.[e];
+    if (ranges && !(range && m >= range[0] && m <= range[1])) {
+      metrics.wireChecks.inc({ check: 'worn_roll', result: 'refused' });
+      continue;
+    }
+    out.push({ s, e, m });
+  }
+  return out;
+}
+
+// Finding 1523: WHICH OF TWO OF ONE KIND. A slot names a record; a pack with a good sword and a broken one of it needs
+// more: { s: slot, k: the worn one is the k-th best of them }. The sim peer's body picks by it. It chooses among the
+// player's own things and nothing else, so its shape is all there is to check.
+function parseWornNth(slots: Record<number, string>, v: LValue | undefined): WornNth[] {
+  const out: WornNth[] = [];
+  for (const r of tbl(v)?.values() ?? []) {
+    if (out.length >= MAX_WORN_ROLLS) break;
+    const t = tbl(r), s = finite(t?.get('s')), k = finite(t?.get('k'));
+    if (s === undefined || k === undefined || !Number.isInteger(k) || k < 1 || k > MAX_COUNT) continue;
+    if (slots[s] === undefined || out.some((o) => o.s === s)) continue;
+    out.push({ s, k });
   }
   return out;
 }
@@ -439,7 +546,7 @@ function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
   }
   if (missing.length > 0 && !final) {
     if (!claim.timer) {
-      claim.timer = setTimeout(() => { claim.timer = undefined; if (player.equipClaim === claim) applyEquipment(ctx, player, true); }, EQUIP_RECHECK_MS);
+      claim.timer = guardedTimeout('equip_recheck', () => { claim.timer = undefined; if (player.equipClaim === claim) applyEquipment(ctx, player, true); }, EQUIP_RECHECK_MS);
       claim.timer.unref?.();
     }
     // Wear what it does hold now; the rest follows when the pack shows it.
@@ -451,17 +558,32 @@ function applyEquipment(ctx: StateCtx, player: Player, final: boolean): void {
   const stripped = missing.length;
   if (stripped === 0 && claim.timer) { clearTimeout(claim.timer); claim.timer = undefined; }
   claim.stripped = stripped;
-  ctx.store.update(player.charId, (doc) => (doc.equipment = stored), 'debounced');
+  const rollsIn = (worn: Record<number, string>): WornRoll[] | undefined => { // finding 916
+    const list = claim.rolls?.filter((r) => worn[r.s] !== undefined && worn[r.s] === claim.slots[r.s]);
+    return list?.length ? list : undefined;
+  };
+  const nthIn = (worn: Record<number, string>): WornNth[] | undefined => { // finding 1523
+    const list = claim.nth?.filter((r) => worn[r.s] !== undefined && worn[r.s] === claim.slots[r.s]);
+    return list?.length ? list : undefined;
+  };
+  const storedRolls = rollsIn(stored), storedNth = nthIn(stored);
+  ctx.store.update(player.charId, (doc) => {
+    doc.equipment = stored;
+    if (storedRolls) doc.wornRolls = storedRolls; else delete doc.wornRolls;
+    if (storedNth) doc.wornNth = storedNth; else delete doc.wornNth;
+  }, 'debounced');
   player.equipRelayed = kept;
+  player.rollsRelayed = rollsIn(kept);
+  player.nthRelayed = nthIn(kept);
   cureCheck.noteEquipped(player, Object.values(kept)); // OT3-946: a worn constant Restore is a cure cause
-  relayToViewers(ctx.roster, player, 'PlayerEquipment', { id: player.id, slots: equipmentToL(kept) });
+  relayToViewers(ctx.roster, player, 'PlayerEquipment', { id: player.id, slots: equipmentToL(kept), ...(player.rollsRelayed ? { rolls: player.rollsRelayed } : {}), ...(player.nthRelayed ? { nth: player.nthRelayed } : {}) });
 }
 
 function handleEquipment(ctx: StateCtx, player: Player, body: LTable): boolean {
   const slots = parseEquipment(body);
   if (!slots) return false;
   if (player.equipClaim?.timer) clearTimeout(player.equipClaim.timer);
-  player.equipClaim = { slots, stripped: 0 };
+  player.equipClaim = { slots, rolls: parseWornRolls(ctx, slots, body.get('rolls')), nth: parseWornNth(slots, body.get('nth')), stripped: 0 };
   applyEquipment(ctx, player, false);
   return true;
 }
@@ -477,7 +599,26 @@ function parseDynamicStat(v: LValue | undefined): DynamicStatDoc | undefined {
   const t = tbl(v);
   const c = t ? finite(t.get('c')) : undefined;
   const b = t ? finite(t.get('b')) : undefined;
-  return c !== undefined && b !== undefined ? { c, b } : undefined;
+  if (c === undefined || b === undefined) return undefined;
+  const e = finite(t!.get('e')); // finding 1126: what a running Fortify (+) or Drain (-) holds of `c`
+  return e !== undefined && e !== 0 && Math.abs(e) <= PEER_MAX_CEILING ? { c, b, e } : { c, b };
+}
+
+/** Finding 1870: the most that the content's running effects and the constant enchantments in the pack add to the magicka
+ *  maximum. In the pack, not worn: the page says the maximum up to half a second before it says what is worn. Two of a
+ *  kind at most (rings). */
+function magickaRaises(ctx: StateCtx, player: Player): { int: number; mult: number } {
+  const out = { int: 0, mult: 0 };
+  if (!ctx.magickaRaise) return out;
+  const add = (id: string, n: number, worn: boolean): void => {
+    const r = ctx.magickaRaise!(id);
+    if (r && r.worn === worn) { out.int += r.int * n; out.mult += r.mult * n; }
+  };
+  for (const a of player.actives?.values() ?? []) add(a.id, 1, false);
+  const held = new Map((ctx.store.getCached(player.charId)?.inventory ?? []).map((i) => [i.id, i.n]));
+  for (const [id, n] of player.pendingAcquired ?? []) held.set(id, (held.get(id) ?? 0) + n);
+  for (const [id, n] of held) if (n > 0) add(id, Math.min(n, 2), true);
+  return out;
 }
 
 function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolean {
@@ -517,14 +658,14 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // the claim: a player who levelled mid-session kept the old maximum on the avatar, the
     // body that actually fights, until they relogged. Accepted within a plausible step; a
     // jump beyond it is the modified-client shape and is refused, loudly.
-    // A level in Morrowind adds at most a few dozen points, minutes apart; the budget is one
-    // step of that size per stat per window, so ramping the maximum 50 points a tick to
+    // A level in Morrowind adds a few points, a few dozen at most; the budget is that many
+    // points per stat per window, so ramping the maximum 50 points a tick to
     // 2000 and "healing" to it is refused at the second step.
     const MAX_BASE = 2000, MAX_BASE_STEP = 60, BASE_STEP_WINDOW_MS = 10_000;
     // MAGICKA IS INTELLIGENCE TIMES A MULTIPLIER, and the multiplier jumps: a Breton Atronach is
     // 3.5x, a High Elf Atronach 4.5x, and the client reports the bare 1x for a moment after a
     // cell change, before the race and birthsign abilities are back on. Both edges were refused
-    // as implausible (prod 2026-10-20, GoldFish: 50 -> 175 refused, then 175 -> 50 twice), and
+    // as implausible (prod 2026-10-20: 50 -> 175 refused, then 175 -> 50 twice), and
     // the avatar -- the body that casts -- kept the wrong maximum. Anything up to 5x intelligence
     // is a real character; the step rule still guards the range above it.
     const intel = ctx.store.getCached(player.charId)?.stats?.attributes?.intelligence;
@@ -536,16 +677,39 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // "werewolf blood" OUT of the spellbook on the first transformation, so the disease alone named
     // a lycanthrope for one night only. The character's own werewolf global (PCWerewolf = 1, kept on
     // the character: quests.ts CHARACTER_GLOBALS) says it from then on.
+    // Finding 595: and the Ring of Hircine, for a lycanthrope (PCWerewolf -2 while it works) or anyone else.
     const lycanDoc = ctx.store.getCached(player.charId);
-    const lycanthrope = (lycanDoc?.spells ?? []).some((sp) => String(sp).toLowerCase() === LYCANTHROPY)
-      || Object.entries(lycanDoc?.globals ?? {}).some(([g, v]) => g.toLowerCase() === 'pcwerewolf' && v === 1);
+    const lycanthrope = canTurnWolf(lycanDoc);
+    const intelSapped = (): boolean => {
+      const dmg = attrs?.['intelligence_damage'];
+      if (typeof intel === 'number' && typeof dmg === 'number' && dmg >= intel) return true;
+      for (const a of player.actives?.values() ?? []) {
+        const fx = cureCheck.effectsOf?.(a.id);
+        if (fx && a.effects?.some((i) => { const e = fx[i]; return e !== undefined && SAP_ATTRIBUTE_EFFECTS.has(e[0]) && e[1] === INTELLIGENCE; })) return true;
+      }
+      return false;
+    };
     const newBase = (k: 'hp' | 'mp' | 'ft', v: DynamicStatDoc): number | undefined => {
       const have = cur?.[k]; if (have === undefined) return undefined;
       if (Math.abs(v.b - have.b) < 0.5) return undefined;
       const nowMs = Date.now();
       const steps = (player.baseStepAt ??= {});
+      // Finding 1124: the budget is the POINTS moved in the window, not one step whatever its size: two
+      // level-ups seconds apart are honest (finding 039), and the second one's 4 health was refused.
+      const step = Math.abs(v.b - have.b), last = steps[k];
+      const moved = last !== undefined && nowMs - last.at < BASE_STEP_WINDOW_MS ? last : { at: nowMs, sum: 0 };
       const racialMagicka = k === 'mp' && typeof intel === 'number' && v.b >= 1 && v.b <= Math.min(MAX_BASE, intel * MP_MULT_MAX);
       if (racialMagicka) return v.b;
+      // OT3-2158 (finding 1120): and the MODIFIED Intelligence: a brewed Fortify Intelligence of
+      // hundreds (an alchemy loop) raises the maximum past five times the stored one. The records of
+      // the running potions say how much; without one this is the step rule's, as before.
+      if (k === 'mp' && typeof intel === 'number' && v.b >= 1) {
+        // Finding 1870: and the gear's: a Fortify Intelligence ring on a High Elf Atronach (4.5 times), the Mantle
+        // of Woe (5 times on top). The simulator's own body still says the maximum a moment later.
+        const gear = magickaRaises(ctx, player);
+        const fortified = fortifiedBy(player, ctx.recordOf, 'fortifyattribute', 'intelligence') + gear.int;
+        if ((fortified > 0 || gear.mult > 0) && v.b <= (intel + fortified) * (MP_MULT_MAX + gear.mult)) return v.b;
+      }
       // OT3-733 (s431 step 4): FATIGUE IS STRENGTH + WILLPOWER + AGILITY + ENDURANCE, each MODIFIED
       // (creaturestats.cpp setAttribute), so a Damage Strength lowers the base at once and every
       // Restore potion raises it 10 a drink. A 50-point drain was refused as one implausible step
@@ -580,6 +744,16 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
         log('info', 'state.werewolf_magicka', { from: player.name, before: Math.round(have.b) });
         return 0;
       }
+      // OT3-1063 finding 401 (live 2026-12-13: "base_step mp 20 -> 0" four times, 11 s apart):
+      // AND AN INTELLIGENCE TAKEN TO 0. Magicka is Intelligence times the multiplier, so a Drain
+      // Intelligence (Skooma on a low-Intelligence character) or a Damage Intelligence that takes it
+      // all makes the owner's maximum 0. Accepted with the evidence the server holds: the stored
+      // intelligence_damage covering the stored Intelligence, or an active Drain/Damage/Absorb
+      // Attribute effect. Lowering one's own maximum buys nothing; the way back is the racial rule.
+      if (k === 'mp' && Math.abs(v.b) < 0.5 && intelSapped()) {
+        log('info', 'state.magicka_sapped', { from: player.name, before: Math.round(have.b) });
+        return 0;
+      }
       // OT3-835 (s660 on cac7cf57): THE WRAITHGUARD'S SHOCK. ouch_wraithguard, the item script of
       // wraithguard_jury_rig, runs `player->ModHealth -200 - Random 25` on the first equip, and
       // that lands on the BASE (client 330 -> 128): refused as an implausible step on every claim,
@@ -596,7 +770,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
           return v.b;
         }
       }
-      // OT3-1090 (live 2026-12-01 03:40:14, zackns: "base_step hp 35 -> 40" half a second after
+      // OT3-1090 (live 2026-12-01: "base_step hp 35 -> 40" half a second after
       // ChargenComplete): CREATION SETS THE HEALTH MAXIMUM SEVERAL TIMES IN A FEW SECONDS -- the
       // race, the class, the sign and its abilities each change Strength or Endurance, and the
       // engine derives the maximum from them -- so the second change fell inside the step window
@@ -604,15 +778,14 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // for CHARGEN_SETTLE_MS after its edge, a maximum up to what creation can make (half of the
       // ceiling's Strength plus Endurance, OpenMW's level-1 health) is the character's.
       if (k === 'hp' && creationHealth(ctx, player, nowMs, v.b)) {
-        steps[k] = nowMs;
+        steps[k] = { at: moved.at, sum: moved.sum + step };
         return v.b;
       }
-      if (v.b < 1 || v.b > MAX_BASE || Math.abs(v.b - have.b) > MAX_BASE_STEP
-        || (steps[k] !== undefined && nowMs - steps[k] < BASE_STEP_WINDOW_MS)) {
+      if (v.b < 1 || v.b > MAX_BASE || moved.sum + step > MAX_BASE_STEP) {
         noteGain(ctx, player, 'base_step', { stat: k, from: have.b, to: v.b });
         return undefined;
       }
-      steps[k] = nowMs;
+      steps[k] = { at: moved.at, sum: moved.sum + step };
       return v.b;
     };
     // A REST THAT WAS REFUSED HEALED NOBODY. The guest's engine restored their body for the
@@ -644,6 +817,15 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const b = newBase(k, v) ?? have.b;
       return b !== have.b ? { c: Math.min(have.c, b), b } : undefined;
     };
+    // OT3-1063 (finding 245): A FORTIFIED BAR'S CEILING. A Fortify Health/Magicka/Fatigue (the
+    // player's own, or a friend's put on the avatar by the peer) lifts the bar above its base; the
+    // peer reports that modified maximum as `m` (avatars.lua avatarStatsTick). Capped at the base,
+    // a cast from a fortified pool came out as no change at all (free) and a potion under the
+    // fortified maximum stopped at the base. The ceiling is the PEER's word, never the client's.
+    const capOf = (k: 'hp' | 'mp' | 'ft', b: number): number => {
+      const m = player.peerMax?.[k];
+      return m !== undefined && m > b && Math.abs(b - (cur?.[k]?.b ?? b)) < 0.5 ? m : b;
+    };
     const raise = (k: 'hp' | 'mp' | 'ft', v: DynamicStatDoc) => {
       if (respawnGrace) return baseOnly(k, v);
       // `have.b` (or a plausibly stepped new base), NEVER `v.b` outright: `v` is the client's
@@ -670,8 +852,9 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       }
       const b = newBase(k, v) ?? have.b;
       const d = gainOf(k);
-      const want = Math.min(d !== undefined ? have.c + Math.max(0, d) : v.c, b);
-      if (want > have.c + 0.5 || b !== have.b) return { c: Math.max(want, Math.min(have.c, b)), b };
+      const top = capOf(k, b);
+      const want = Math.min(d !== undefined ? have.c + Math.max(0, d) : v.c, top);
+      if (want > have.c + 0.5 || b !== have.b) return { c: Math.max(want, Math.min(have.c, top)), b };
       return undefined;
     };
     // MAGICKA IS THE CLIENT'S IN BOTH DIRECTIONS. The avatar never casts (avatar.lua maps the
@@ -691,17 +874,20 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // OT3-322: a spend is a cast: its effects are those of the spells pressed cast on just before
       // (CombatCast); none pressed = a spend that cures nothing (a table that knows effects).
       if (d !== undefined && d < -0.5) noteMagickaSpend(player);
-      const want = Math.max(0, Math.min(d !== undefined ? have.c + d : v.c, b));
+      const want = Math.max(0, Math.min(d !== undefined ? have.c + d : v.c, capOf('mp', b)));
       return (Math.abs(want - have.c) > 0.5 || b !== have.b) ? { c: want, b } : undefined;
     };
     const r = { hp: hp && raise('hp', hp), mp: mp && spend(mp), ft: ft && raise('ft', ft) };
     // A FALL THE OWNER'S ENGINE MEASURED (identity.lua fallWatch). Under the WoW model the avatar
     // never falls by itself, so without this a long fall cost nothing. A LOSS only, capped at
     // the bar: the one thing a modified client can do with it is hurt itself.
-    const fallLoss = ctx.clientAuthority ? finite(tbl(body.get('hp'))?.get('fall')) : undefined;
+    const fell = ctx.clientAuthority ? tbl(body.get('hp')) : undefined;
+    // Finding 2381: the floor went with somebody else's world: that fall is nobody's fault and costs nothing.
+    const free = (finite(fell?.get('fall')) !== undefined || fell?.get('kd') === true) && fallIsFree(player);
+    const fallLoss = free ? undefined : finite(fell?.get('fall'));
     // ...and the fall knocked the owner down: lay the avatar down too (a fact about the owner's
     // own body, harmless to forge). Its own event: it may come with no bar change at all.
-    if (ctx.clientAuthority && tbl(body.get('hp'))?.get('kd') === true && player.avatarDead !== true) {
+    if (!free && fell?.get('kd') === true && player.avatarDead !== true) {
       ctx.peerFor(player.cellKey)?.peer.sendEvent('AvatarRestore', { id: player.id, kd: true });
     }
     if (fallLoss !== undefined && fallLoss > 0 && cur?.hp && !(player.avatarDead === true && cur.hp.c <= 0)) {
@@ -738,7 +924,13 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
         player.restoreMpInWindow = 0;
       }
       const field = k === 'hp' ? 'restoreInWindow' : 'restoreMpInWindow';
-      const budget = (cur?.[k]?.b ?? 100) * RESTORE_BUDGET_MULT;
+      // OT3-1063 finding 418 (live 2026-12-17, twice at the Balmora Temple altar): counted from the
+      // maximum this claim is allowed, not only the one before it. A cured Intelligence takes the
+      // maximum from 60 back to 260 and the bar with it: 4 x 60 refused the whole claim, new
+      // maximum included, so the altar did nothing for the avatar. newBase and the peer's `m`
+      // bound that maximum (capOf), never the client's word alone.
+      const most = Math.max(cur?.[k]?.b ?? 100, r[k] ? capOf(k, r[k].b) : 0);
+      const budget = most * RESTORE_BUDGET_MULT;
       if ((player[field] ?? 0) + gained > budget) {
         noteGain(ctx, player, k === 'hp' ? 'restore_budget' : 'restore_budget_mp', {
           gained: Math.round(gained), inWindow: Math.round(player[field] ?? 0), budget });
@@ -758,12 +950,13 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     const changeOf = (k: 'hp' | 'mp' | 'ft') => {
       const v = r[k]; if (!v) return undefined;
       const had = cur?.[k]?.c ?? v.c;
-      return v.c - Math.min(had, v.b);
+      return v.c - Math.min(had, capOf(k, v.b));
     };
     const gains = { hp: changeOf('hp'), mp: changeOf('mp'), ft: changeOf('ft') };
     ctx.store.update(player.charId, (doc) => {
       const d = doc.stats?.dynamic; if (!d) return;
-      if (r.hp) d.hp = r.hp; if (r.mp) d.mp = r.mp; if (r.ft) d.ft = r.ft;
+      // The effect's points stay in the bar whatever else is spent or healed (finding 1126).
+      for (const k of ['hp', 'mp', 'ft'] as const) { const v = r[k]; if (v) d[k] = d[k]?.e ? { ...v, e: d[k].e } : v; }
     }, 'sweep');
     const worldPeer = ctx.peerFor(player.cellKey);
     // THE CHANGE RIDES ALONG AS `g`, and the avatar ADDS it. An absolute `c` raced the peer's
@@ -779,7 +972,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const seeded = doc?.stats?.dynamic?.hp;
       if (worldPeer && doc && seeded) {
         worldPeer.peer.sendEvent('AvatarState', { ...(avatarStateBody(player.id, doc, player.bounty, JOIN_SEED, player) as Record<string, JsLike>), handover: true });
-        player.barsReseed = { at: Date.now(), hp: seeded.c, b: seeded.b };
+        player.barsReseed = { at: Date.now(), hp: settledBar('hp', seeded).c, b: seeded.b };
       }
       return true;
     }
@@ -830,6 +1023,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
   const msg = { id: player.id, hp, mp, ft, speed: baseSpeed(ctx, player) };
   // OT3-509: the 1 Hz bar report reaches the 3x3 from the interest index, not a roster walk.
   if (player.cellKey !== undefined) { const ck = player.cellKey; fanOut(msg, (m) => ctx.roster.interest.near(ck, (p) => p.peer.sendEvent('PlayerStatsDynamic', m))); }
+  player.farBars = undefined; // finding 1023: the peer's next report is news to everybody
   return true;
 }
 
@@ -858,16 +1052,17 @@ function parseNumberMap(body: LTable, player: Player, name: string, clampOver = 
     const n = finite(v);
     if (typeof k !== 'string' || k.length === 0 || k.length > MAX_STAT_KEY || n === undefined) return refuse('shape', k, v);
     if (n < 0) return refuse('negative', k, v);
-    if (n > MAX_STAT_VALUE) {
+    const bound = clampOver ? MAX_STORED_STAT_VALUE : MAX_STAT_VALUE;
+    if (n > bound) {
       let seen = statRefusalSeen.get(player);
       if (!seen) statRefusalSeen.set(player, seen = new Set());
       const sig = `${name}:${k}=${n}`;
       if (!seen.has(sig) && seen.size < MAX_STAT_ENTRIES * 2) {
         seen.add(sig);
         log('warn', clampOver ? 'state.stat_clamped' : 'state.stat_refused',
-          { from: player.name, name, why: 'over_bound', key: k, value: String(n), bound: MAX_STAT_VALUE });
+          { from: player.name, name, why: 'over_bound', key: k, value: String(n), bound });
       }
-      if (clampOver) out[k] = MAX_STAT_VALUE;
+      if (clampOver) out[k] = bound;
       else if (keep?.[k] !== undefined) out[k] = keep[k];
       continue;
     }
@@ -1003,7 +1198,7 @@ function bucketTokens(player: Player, key: string, nowMs: number): number {
   const b = (player.statBucket ??= {});
   const cur = b[key];
   if (!cur) return STAT_BUCKET_CAP;
-  return Math.min(STAT_BUCKET_CAP, cur.tokens + ((nowMs - cur.at) / 1000) * STAT_BUCKET_REFILL_PER_S);
+  return Math.min(STAT_BUCKET_CAP, cur.tokens + (msSince(cur.at, nowMs) / 1000) * STAT_BUCKET_REFILL_PER_S);
 }
 
 // Grants up to `want` whole points from the key's bucket; returns what was granted.
@@ -1073,13 +1268,34 @@ export function judgeHeldStatRaises(ctx: StateCtx, player: Player, all = false, 
 }
 
 function noteAbilitiesLearned(ctx: StateCtx, player: Player, ids: readonly string[], nowMs: number): void {
+  let learned = false;
   for (const id of ids) {
-    for (const k of abilityFortifies(ctx, id)) {
+    const stats = new Set(abilityFortifies(ctx, id));
+    const seen = (player.abilitiesPaid ??= new Set()), low = id.toLowerCase();
+    const points = stats.size === 0 || seen.has(low) ? 0 : ctx.spellMag?.(id) ?? 0;
+    if (points > 0) seen.add(low);
+    for (const k of stats) {
+      learned = true;
       (player.abilityFortAt ??= {})[k] = nowMs;
+      if (points > 0) (player.abilityPoints ??= {})[k] = (player.abilityPoints[k] ?? 0) + points;
       if (k.startsWith('attributes:')) progressCheck.explainAttr(player, k.slice('attributes:'.length));
     }
   }
   if (player.abilityFortAt) judgeHeldStatRaises(ctx, player, false, nowMs);
+  if (learned && player.statPending) settlePendingStats(ctx, player); // the numbers came a frame earlier
+}
+
+/** FINDING 989: AN ABILITY'S POINTS ARE NOT A CLIMB. The book holds the ability at once, so the record's numbers must
+ *  hold its points at once too: the next login takes them off the stored numbers and lets the ability bring them again
+ *  (identity.abilityRestoreShift). Paced like a gain, a vampire who left within a minute of the change lost up to 35
+ *  points of a skill for good. Returns how many of `want` a fresh ability pays for: never more than its magnitude,
+ *  each ability once a session. The rest is the bucket's. */
+function abilityGrant(player: Player, field: 'attributes' | 'skills', key: string, want: number, nowMs: number): number {
+  if (want <= 0 || !abilityExplains(player, field, key, nowMs)) return 0;
+  const k = `${field}:${key}`, used = (player.abilityPointsUsed ??= {});
+  const grant = Math.max(0, Math.min(want, (player.abilityPoints?.[field === 'skills' ? 'skills:*' : k] ?? 0) - (used[k] ?? 0)));
+  if (grant > 0) used[k] = (used[k] ?? 0) + grant;
+  return grant;
 }
 
 function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'attributes' | 'skills'): boolean {
@@ -1088,10 +1304,11 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   // ...and chargen keeps being chargen after that first declaration: a page reloaded mid-
   // creation reopens the baseline on the race step, and the class pick in the census office
   // (+10 favoured attributes, +15..25 major skills) is a raise no window allows. Refused, it
-  // never landed: prod Arf/Kovroi kept race-only stats and lost the class on the next login.
+  // never landed: two characters on prod kept race-only stats and lost the class on the next login.
   const budgeted = !!had && !ctx.harness && player.inChargen !== true;
   const map = parseNumberMap(body, player, field, budgeted, had);
   if (!map) return false;
+  for (const k of Object.keys(map)) if (!k.endsWith('_damage')) map[k] = crossing(player, `${field}:${k}`, map[k]!); // finding 736
   if (budgeted) {
     const nowMs = Date.now();
     const declared = (player.statDeclared ??= {})[field] ?? had;
@@ -1100,7 +1317,7 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
       // #393: a key the previous declaration omitted is a raise FROM ZERO, not a free pass --
       // dropping Long Blade and re-adding it at 100 was measured against nothing.
       // A "<id>_damage" key is a DRAIN (Damage Attribute, a disease, ash chill): a bigger value
-      // LOWERS the stat, so it is never a gain to budget (prod 2026-11-06, Polnedra). It is
+      // LOWERS the stat, so it is never a gain to budget (prod 2026-11-06). It is
       // still bounded by MAX_STAT_VALUE and non-negative in parseNumberMap.
       if (k.endsWith('_damage')) continue;
       const from = had![k] ?? 0;
@@ -1114,7 +1331,8 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
         else holdStatRaise(ctx, player, field, k, declared[k] ?? 0, v, nowMs);
       }
       if (v <= from) continue;
-      const grant = spendBucket(player, `${field}:${k}`, v - from, nowMs);
+      const own = abilityGrant(player, field, k, v - from, nowMs); // finding 989
+      const grant = own + spendBucket(player, `${field}:${k}`, v - from - own, nowMs);
       if (grant < v - from) {
         map[k] = from + grant;
         pending[k] = v;
@@ -1171,6 +1389,7 @@ function handleNumberMap(ctx: StateCtx, player: Player, body: LTable, field: 'at
   // OT3-278 (F13): a RAISE is progress a world-process crash should not cost (the 45 s sweep
   // lost it); debounced, so a burst of gains is one write. Damage-only and unchanged maps sweep.
   const rose = !!had && Object.entries(map).some(([k, v]) => !k.endsWith('_damage') && v > (had[k] ?? 0));
+  if (had) for (const [k, v] of Object.entries(map)) if (!k.endsWith('_damage')) noteRose(player, `${field}:${k}`, v - (had[k] ?? 0)); // finding 736
   ctx.store.update(player.charId, (doc) => {
     doc.stats = { ...doc.stats, [field]: map };
   }, rose ? 'debounced' : 'sweep');
@@ -1203,11 +1422,12 @@ export function settlePendingStats(ctx: StateCtx, player: Player): boolean {
     for (const [k, v] of Object.entries(want)) {
       const from = next[k] ?? 0;
       if (v <= from) continue;
-      const grant = spendBucket(player, `${field}:${k}`, v - from, nowMs);
+      const own = abilityGrant(player, field, k, v - from, nowMs); // finding 989
+      const grant = own + spendBucket(player, `${field}:${k}`, v - from - own, nowMs);
       if (grant > 0) {
         next[k] = from + grant; changed = true;
         if (field === 'skills') progressCheck.noteSkillRise(player, Math.floor(from + grant) - Math.floor(from));
-        else progressCheck.noteAttrRise(player, k, cureCheck.causes(player));
+        else progressCheck.noteAttrRise(player, k, abilityExplains(player, field, k, nowMs) ? ['ability'] : cureCheck.causes(player));
       }
       if (from + grant < v) left = true;
     }
@@ -1288,7 +1508,7 @@ function handleMark(ctx: StateCtx, player: Player, body: LTable): boolean {
 
 // Backlog 230: the NPCs this character has spoken to (TalkedToPc), as content refs; the
 // welcome record hands them back (connection.ts) and the client re-flags each NPC it meets.
-const MAX_TALKED_TO = 2048;
+const MAX_TALKED_TO = 4096; // finding 1958: 3,441 people are placed
 function handleTalkedTo(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = body.get('list');
   if (!(list instanceof Map) || list.size === 0 || list.size > 64) return false;
@@ -1300,7 +1520,7 @@ function handleTalkedTo(ctx: StateCtx, player: Player, body: LTable): boolean {
   }
   ctx.store.update(player.charId, (doc) => {
     const set = new Set(doc.talkedTo ?? []);
-    for (const k of keys) set.add(k);
+    for (const k of keys) if (doc.unheard?.[k] === undefined) set.add(k); // finding 2272
     doc.talkedTo = [...set].slice(-MAX_TALKED_TO);
   });
   return true;
@@ -1352,19 +1572,23 @@ function handlePowers(ctx: StateCtx, player: Player, body: LTable): boolean {
 // OT3-1598 (finding 134): the Corprus worsenings, a snapshot on change (mp.corprusState):
 // {w=count, next=absolute game hours}, or {} when no Corprus disease runs (clears). Only the owner's
 // engine reads it back; bounds only (a forged count can only change the sender's own disease).
+// Finding 1782: k = worsenings of a disease that ended, whose Strength and Endurance stay; with w and next, or alone.
 export const MAX_CORPRUS_WORSENINGS = 10000;
 function handleCorprus(ctx: StateCtx, player: Player, body: LTable): boolean {
   const wRaw = body.get('w');
   const nRaw = body.get('next');
+  const count = (v: number | undefined): v is number => v !== undefined && Number.isInteger(v) && v >= 0 && v <= MAX_CORPRUS_WORSENINGS;
+  const k = body.get('k') === undefined ? 0 : finite(body.get('k'));
+  if (!count(k)) return false;
+  const kept = k > 0 ? { k } : {};
   if (wRaw === undefined && nRaw === undefined) {
-    ctx.store.update(player.charId, (doc) => { delete doc.corprus; });
+    ctx.store.update(player.charId, (doc) => { if (k > 0) doc.corprus = kept; else delete doc.corprus; });
     return true;
   }
   const w = finite(wRaw);
   const next = finite(nRaw);
-  if (w === undefined || next === undefined || !Number.isInteger(w) || w < 0 || w > MAX_CORPRUS_WORSENINGS
-    || next < 0 || next > MAX_POWER_HOURS) return false;
-  ctx.store.update(player.charId, (doc) => { doc.corprus = { w, next }; });
+  if (!count(w) || next === undefined || next < 0 || next > MAX_POWER_HOURS) return false;
+  ctx.store.update(player.charId, (doc) => { doc.corprus = { w, next, ...kept }; });
   return true;
 }
 
@@ -1374,6 +1598,7 @@ function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (!list) return false;
   ctx.store.update(player.charId, (doc) => {
     noteUnstolen((player.unstolenAt ??= new Map()), doc.stolen, list); // OT3-574
+    if (Math.max(list.length, doc.stolen?.length ?? 0) >= MAX_STOLEN) player.stolenFullAt = Date.now(); // finding 1957
     if (list.length) doc.stolen = list; else delete doc.stolen;
   });
   return true;
@@ -1382,8 +1607,11 @@ function handleStolen(ctx: StateCtx, player: Player, body: LTable): boolean {
 // OT3-469: the quick keys (nine, mp.getQuickKeys) and the custom map notes (mp.getMapNotes), whole
 // snapshots on change. A save game carried both and MP uses none. Stored for the owner alone and
 // handed back in the join record; nothing else reads them, so the checks are bounds only.
-export const MAX_MAP_NOTES = 256;
-const MAX_NOTE_LEN = 256;
+export const MAX_MAP_NOTES = 768; // finding 1959: it was 256
+// Finding 628: 1024 a note, and all of them together what 256 notes of the old 256 were plus 32 KB: the
+// list is one message (maxMsgBytes 256 KB). identity.lua (NOTE) cuts to the same limits, in bytes.
+const MAX_NOTE_LEN = 1024;
+const MAX_NOTES_TEXT = 256 * 256 + 32_768;
 const MAX_NOTE_CELL = 128;
 function handleQuickKeys(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = body.get('list');
@@ -1409,12 +1637,13 @@ function handleMapNotes(ctx: StateCtx, player: Player, body: LTable): boolean {
   const list = body.get('list');
   if (!(list instanceof Map) || list.size > MAX_MAP_NOTES) return false;
   const notes: NonNullable<PlayerDoc['mapNotes']> = [];
+  let text = 0;
   for (const [, v] of list) {
     const e = tbl(v);
     const cell = e?.get('cell'), note = e?.get('note') ?? '';
     const x = e ? finite(e.get('x')) : undefined, y = e ? finite(e.get('y')) : undefined;
     if (typeof cell !== 'string' || cell.length === 0 || cell.length > MAX_NOTE_CELL
-      || typeof note !== 'string' || note.length > MAX_NOTE_LEN || x === undefined || y === undefined) return false;
+      || typeof note !== 'string' || note.length > MAX_NOTE_LEN || (text += note.length) > MAX_NOTES_TEXT || x === undefined || y === undefined) return false;
     notes.push({ cell, x, y, note });
   }
   ctx.store.update(player.charId, (doc) => {
@@ -1428,8 +1657,9 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (level === undefined || !Number.isInteger(level) || level < 1 || level > 255) return false;
   // Reputation rides along (backlog 223): a uint8 in the engine, 0..255 or refused.
   const repRaw = body.get('reputation');
-  const reputation = repRaw === undefined ? undefined : finite(repRaw);
+  let reputation = repRaw === undefined ? undefined : finite(repRaw);
   if (repRaw !== undefined && (reputation === undefined || !Number.isInteger(reputation) || reputation < 0 || reputation > 255)) return false;
+  if (reputation !== undefined) reputation = crossing(player, 'reputation', reputation); // finding 736
   // A level moves by ONE at a time in Morrowind. Several at once is not a fast player, it is
   // a declaration — same absurd-only bar as the movement envelope, same non-rejecting answer.
   const hadStats = ctx.store.getCached(player.charId)?.stats;
@@ -1441,6 +1671,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     if (!ctx.harness && player.levelStepAt !== undefined && nowMs - player.levelStepAt < LEVEL_STEP_MS
       && !earnedQuickStep(hadStats?.levelProgress?.progress, level - had, parseLevelProgress(body)?.progress)) {
       noteGain(ctx, player, 'level_rate', { from: had, to: level });
+      noteRefusedStep(player, had, level);
       return no('level_rate');
     }
     // #369: stamped only for an ACCEPTED step -- a refused jump used to start the window too,
@@ -1448,9 +1679,24 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     if (level - had < LEVEL_JUMP_LIMIT) {
       player.levelStepAt = nowMs; cureCheck.noteCause(player, 'level');
       progressCheck.seed(player, hadStats?.levelProgress?.progress);
-      progressCheck.noteLevelUp(player, had, level, nowMs);
+      progressCheck.noteLevelUp(player, had, level, nowMs, parseLevelProgress(body)?.progress);
     }
   }
+  // OT3-1063 (finding 361): a claim one above a step the server itself refused for its rate is
+  // the client that kept that level (nothing corrects it) levelling again, not a jump. One level
+  // lands (this window's step), the rest is refused as level_rate and the client says it again.
+  if (had !== undefined && level - had >= LEVEL_JUMP_LIMIT && player.levelRefused !== undefined
+    && player.levelRefused > had && level <= player.levelRefused + 1) {
+    noteGain(ctx, player, 'level_rate', { from: had, to: level });
+    noteRefusedStep(player, had, level);
+    player.levelStepAt = nowMs; cureCheck.noteCause(player, 'level');
+    progressCheck.seed(player, hadStats?.levelProgress?.progress);
+    progressCheck.noteLevelUp(player, had, had + 1, nowMs,
+      (parseLevelProgress(body)?.progress ?? 0) + (level - had - 1) * INCREASES_PER_LEVEL); // the levels still to land are paid
+    ctx.store.update(player.charId, (doc) => (doc.stats = { ...doc.stats, level: had + 1 }), 'now');
+    return no('level_rate');
+  }
+  if (player.levelRefused !== undefined && (had === undefined || level >= player.levelRefused)) delete player.levelRefused;
   if (had !== undefined && level - had >= LEVEL_JUMP_LIMIT) {
     // REFUSED, not merely counted. A level moves by one at a time in Morrowind: there is no
     // legitimate path that produces a jump this size, so unlike the inventory bar below there
@@ -1492,6 +1738,7 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (levelProgress && hadStats?.levelProgress && had === level) progressCheck.noteProgress(player, levelProgress.progress - hadStats.levelProgress.progress);
   // Level-up is a specced flush point. A declaration that only moved the progress counter is
   // not: it happens on every skill gain, and the sweep (or the disconnect) persists it.
+  if (repStored !== undefined && hadStats?.reputation !== undefined) noteRose(player, 'reputation', repStored - hadStats.reputation); // finding 736
   const progressOnly = had === level && (repStored === undefined || repStored === hadStats?.reputation);
   ctx.store.update(player.charId, (doc) => (doc.stats = {
     ...doc.stats, level,
@@ -1500,6 +1747,14 @@ function handleLevel(ctx: StateCtx, player: Player, body: LTable): boolean {
     ...(skillProgress ? { skillProgress } : {}),
   }), progressOnly ? 'sweep' : 'now');
   return true;
+}
+
+/** OT3-1063 (finding 361): remember a level-up refused for its rate. Only a claim one above the
+ *  stored level (or one above the last refused claim) counts, so the allowance grows one level per
+ *  refused honest step and never by a declared jump; each level still lands one window apart. */
+function noteRefusedStep(player: Player, had: number, level: number): void {
+  const top = player.levelRefused !== undefined && player.levelRefused > had ? player.levelRefused : had;
+  if (level === top + 1) player.levelRefused = level;
 }
 
 /** OT3-1063 (finding 039): a level-up inside LEVEL_STEP_MS of the last one is honest when the
@@ -1664,6 +1919,8 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
     const kept = new Set(doc.spells);
     for (const id of Object.keys(src)) if (!kept.has(id)) delete src[id];
     doc.spellSrc = { ...src };
+    bookSettled(doc, [...add, ...remove]);
+    bookTaken(doc, refused);
   });
   // OT3-278 (wire F5): the vampire spell an appearance named before the book held it.
   const vamp = player.vampireClaim;
@@ -1677,6 +1934,21 @@ function handleSpellbook(ctx: StateCtx, player: Player, body: LTable): boolean {
   if (refused.length > 0) player.peer.sendEvent('SelfSpells', { remove: refused, quiet: true }); // OT3-616
   if (cured.length > 0) sendSpellCure(ctx, player, cured);
   return true;
+}
+/** FINDING 1261: A TRANSFORMATION IS STORED IN ONE STEP. Vampire_<Clan>_PC and Vampire_Cure_PC write PCVampire in the frame
+ *  they give or take the spells, but the page tells the spells and the numbers up to three frames later. Whoever was cut
+ *  off in between was stored half changed. The record takes all of it with the global; the page's own report then changes
+ *  nothing. Called after PCVampire or VampClan was stored (the caller leaves a login's replay to the login's repair). */
+export function vampireChanged(ctx: StateCtx, player: Player): void {
+  const doc = ctx.store.getCached(player.charId), change = doc && vampireBook(doc);
+  if (!change) return;
+  const held = change.drop.filter((id) => doc.spells!.some((s) => s.toLowerCase() === id));
+  noteAbilitiesLearned(ctx, player, change.add, Date.now()); // numbers that cross this on the way are explained
+  ctx.store.update(player.charId, (d) => { editBook(d, change.add, change.drop); }, 'now');
+  for (const numbers of [player.statDeclared, player.statPending]) if (numbers) movePoints(numbers, change.add, change.drop);
+  player.peer.sendEvent('SelfSpells', { add: change.add, remove: held, quiet: true });
+  if (held.length > 0) sendSpellCure(ctx, player, held);
+  log('info', 'state.vampire_changed', { charId: player.charId, added: change.add.length, removed: held.length });
 }
 function sendSpellCure(ctx: StateCtx, player: Player, cured: string[]): void {
   const now = Date.now();
@@ -1708,7 +1980,7 @@ export const CURE_RACE_MS = 5_000;
 
 // OT3-322 (H2): what a bare PlayerSpellbook removal may take out of the record. SPDT types
 // (gen-content-table.mjs): 0 spell, 1 ability, 2 blight, 3 disease, 4 curse, 5 power.
-// PROTECTED (abilities, curses, vampirism, lycanthropy, corprus): never by a bare declaration,
+// PROTECTED (abilities, curses, vampirism and lycanthropy once broken out, corprus): never by a bare declaration,
 // whoever added it -- only right after a journal write (the vampire/werewolf/corprus cures are
 // quest dialogue results that write the journal in the same exchange; curecheck 'quest').
 // OT3-328: ...or the retail transformation scripts, which write no journal (transformationRemoval).
@@ -1717,11 +1989,16 @@ export const CURE_RACE_MS = 5_000;
 // (curecheck.spell: observe lets an unmatched one through, enforce refuses it).
 // Anything else (an ordinary spell or power): the client's own book to manage.
 const PROTECTED_SPELL_ID = /^(vampire|werewolf|lycanthrop)|corprus|^bm_(wolf|were)/i;
+const BLOOD_DISEASE = /^(vampire blood .+|werewolf blood)$/i; // without the table's types
 const SPELL_ABILITY = 1, SPELL_BLIGHT = 2, SPELL_DISEASE = 3, SPELL_CURSE = 4;
 export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: 'c' | 'p' | undefined,
   adding: readonly string[] = []): boolean | 'curable' {
   const t = ctx.spellType?.(id);
-  const isProtected = t === SPELL_ABILITY || t === SPELL_CURSE || PROTECTED_SPELL_ID.test(id);
+  // Finding 1783: a vampire's or a werewolf's BLOOD is a common disease until it breaks out, and a Cure Common Disease ends
+  // it, as in the game. Protected by its name, it was handed back whatever had cured it: only the change itself took it.
+  const blood = t !== undefined ? t === SPELL_DISEASE : BLOOD_DISEASE.test(id);
+  if (blood && transformationRemoval(ctx.store?.getCached(player.charId), id, src, adding)) return true;
+  const isProtected = t === SPELL_ABILITY || t === SPELL_CURSE || (!blood && PROTECTED_SPELL_ID.test(id));
   if (isProtected) {
     // OT3-1509 (finding 075): CHARACTER CREATION SWAPS ABILITIES. A race or birthsign changed
     // (the review dialog in the Census and Excise Office, or going back a step) takes the old
@@ -1757,7 +2034,13 @@ export function spellRemovable(ctx: StateCtx, player: Player, id: string, src: '
 //       removed at each dawn by WereChangeScript / WereChange2Script / HircineRingScript: the
 //       client added them itself (`c`), or the character is a lycanthrope. Removing a werewolf
 //       form's own gifts helps nobody, so this is no cure a cheat can buy.
+// Finding 987: ...and a cure told LATE. The page closed in the second after it: the journal and PCVampire were heard
+// then, the spells come from the next page's storage, past the journal's window. Handed back, the character was
+// cured on paper and a vampire (or a corprus carrier) for good. The cure on the character's record is the cause:
+//   "vampire ..." spells: PCVampire -1 (Vampire_Cure_PC sets it as it takes them; no way back to vampirism).
+//   "corprus": A2_3_CorprusCure 50 (Fyr's potion; its result gives the immunity too).
 const VAMPIRE_BLOOD = /^vampire blood /;
+const VAMPIRE_SPELL = /^vampire (attributes|skills|immunities|sun damage|touch|(aundae|berne|quarra) specials)$/;
 const VAMPIRE_ATTRIBUTES = 'vampire attributes';
 const WEREWOLF_FORM = new Set(['werewolf vision', 'werewolf regeneration', 'werewolf resists']);
 function transformationRemoval(doc: PlayerDoc | undefined, id: string, src: 'c' | 'p' | undefined, adding: readonly string[]): boolean {
@@ -1766,6 +2049,8 @@ function transformationRemoval(doc: PlayerDoc | undefined, id: string, src: 'c' 
     const has = (list: readonly string[] | undefined) => (list ?? []).some((sp) => String(sp).toLowerCase() === VAMPIRE_ATTRIBUTES);
     return has(adding) || has(doc?.spells) || charGlobal(doc, 'pcvampire') === 1;
   }
+  if (VAMPIRE_SPELL.test(lc)) return charGlobal(doc, 'pcvampire') === -1;
+  if (lc === 'corprus') return charStage(doc, 'a2_3_corpruscure') >= 50;
   if (lc === LYCANTHROPY) return charGlobal(doc, 'pcwerewolf') === 1;
   if (WEREWOLF_FORM.has(lc)) return src === 'c' || isLycanthrope(doc);
   return false;
@@ -1823,7 +2108,7 @@ function invSpend(player: Player, key: string, want: number, nowMs: number): num
     const r = invRule(k);
     return e.tokens + ((nowMs - e.at) / 1000) * r.perS >= r.cap;
   })) return 0;
-  const have = cur ? Math.min(cap, cur.tokens + ((nowMs - cur.at) / 1000) * perS) : cap;
+  const have = cur ? Math.min(cap, cur.tokens + (msSince(cur.at, nowMs) / 1000) * perS) : cap;
   const grant = Math.min(want, Math.floor(have));
   if (have - grant >= cap) bucketDrop(b, key);
   else bucketPut(b, key, { tokens: have - grant, at: nowMs });
@@ -1895,7 +2180,10 @@ function budgetInventory(ctx: StateCtx, player: Player, before: ReadonlyMap<stri
     const outB = id !== GOLD && unexplained - bought > 0 ? departures.outstanding(player, id, nowMs) : 0;
     const brewed = outB > 0 && itemSources.clientCredit(player, id, nowMs, 'alchemy')
       ? spendBrewFell(player, id, Math.min(unexplained - bought, outB), nowMs) : 0;
-    const refused = departures.judge(player, id, unexplained - bought - brewed, basis, nowMs, judged);
+    // Finding 2066: the part they picked up from the world, a thing the server gave them that once.
+    const outP = id !== GOLD && unexplained - bought - brewed > 0 ? departures.outstanding(player, id, nowMs) : 0;
+    const picked = outP > 0 ? spendPickup(player, id, Math.min(unexplained - bought - brewed, outP), ctx.itemValue?.(id), nowMs) : 0;
+    const refused = departures.judge(player, id, unexplained - bought - brewed - picked, basis, nowMs, judged);
     const want = n - refused - deferred;
     if (refused > 0) {
       unexplained -= refused;
@@ -2014,7 +2302,7 @@ export function settleHeldInventory(ctx: StateCtx, player: Player): boolean {
 // and a drop or put debits it first (server.ts), so it funds at most one transfer and only one
 // that lands within the window. A count that comes back in a later declaration is taken off it.
 export const LEFT_GRACE_MS = 5_000;
-const MAX_LEFT_IDS = 256;
+const MAX_LEFT_IDS = MAX_INVENTORY; // finding 1957: an arrest or a full bag set down takes off as many kinds as a pack holds
 
 function noteLeft(player: Player, before: ReadonlyMap<string, number>, out: readonly { id: string; n: number }[], nowMs: number,
   held: ReadonlyMap<string, number> = before): void {
@@ -2096,6 +2384,9 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // OT3-629: a conjured bound item is the effect's, never a possession (identity.lua leaves it
     // out): dropped here too, so no client can store a permanent one.
     if (isConjuredBound(id)) continue;
+    // Finding 913: an item under its page's private number names something else on the next page, and on
+    // the sim peer. The client says it again under the server's id as soon as it has one.
+    if (/^(\$|generated:)/i.test(id)) continue;
     // P4: an id no content file defines is an invented item. Drop that entry only: a stale
     // whitelist then costs one modded item, never the whole inventory sync.
     if (ctx.isKnownItem && !ctx.isKnownItem(id)) {
@@ -2137,6 +2428,10 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const goldBefore = before.get(GOLD) ?? 0;
   let goldAfter = 0;
   for (const i of out) if (i.id === GOLD) goldAfter += i.n;
+  // OT3-1063 finding 222: a fee paid at a service window, or a sale's gold, is that conversation's activity.
+  if (goldAfter !== goldBefore && !player.system && player.lastTalkKey !== undefined) ctx.touchTalk?.(player.lastTalkKey, player.id);
+  player.packsTold = (player.packsTold ?? 0) + 1;
+  player.goldTold = { by: goldAfter - goldBefore, at: Date.now() };
   if (goldAfter < goldBefore) {
     const now = Date.now();
     const recent = player.goldPeak && now - player.goldPeak.at <= GOLD_PEAK_MS ? player.goldPeak.n : 0;
@@ -2158,12 +2453,17 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   // snapshot. Absent from an older client: its claims are taken as before.
   const seenRaw = finite(body.get('statesSeen'));
   const statesSeen = seenRaw !== undefined && Number.isInteger(seenRaw) && seenRaw >= 0 ? seenRaw : undefined;
+  player.statesDeclared = states; // finding 1700
   observeItemRestore(player, ctx.store.getCached(player.charId)?.itemStates, states, before, out, Date.now(), statesSeen); // OT3-322 M1, OT3-328
+  takesDeclared(player, out, !player.invDeclared); // finding 915
   player.invDeclared = true; // OT3-673: this session has declared its pack (handleItemAcquired)
   ctx.store.update(player.charId, (doc) => {
     const storedStates = doc.itemStates ?? {};
     doc.inventory = out;
+    if (doc.openTakes) { const open = savedTakes(player); if (open) doc.openTakes = open; else delete doc.openTakes; } // finding 915
     delete doc.invSrv; // OT3-278: the client has spoken since; nothing is the server's alone now
+    delete doc.gives; delete doc.raises; // finding 1381: it came back, and has them
+    settleStandings(doc); // finding 1385
     // Phase 4D one-writer rule for item STATE: while the peer reports the avatar's wear /
     // charge / soul (it swings the weapon now -- 4C -- so it is where wear happens), the
     // client's own states are ignored; COUNTS above still land, those stay client/M3-owned.
@@ -2216,7 +2516,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
         // OT3-278: a snapshot taken before this client applied the peer's latest change to a
         // stack (wear, a drain) is not a claim about it: the record's stack stands.
         stalePeer: (rid, i) => stalePeerChange(player, rid, i, statesSeen),
-        mode: 'fresh',
+        mode: 'fresh', sawPeer: statesSeen !== undefined,
         parked: parkedOf, countBefore: before,
       });
       noteStaleJudgement(ctx, player, judged, 'fresh');
@@ -2240,7 +2540,9 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // a weapon picked up mid-session has to be IN the avatar's hands for 4C to compute the
     // right damage. Same AvatarState the join sends; applyAvatarDoc reconciles shortfall,
     // surplus and states without duplicating what the body already holds.
-    sendAvatarRefresh(ctx, player, doc);
+    // Finding 2030: NOT WHEN IT ONLY REPEATS THE SIMULATOR. The wear and the charge its own body reported come back with the
+    // page's next declaration, every two seconds of a fight; the pack is the one it was last sent and nothing in it is the page's.
+    if (player.sheetStatesDue !== false || packLine(out) !== player.sheetPack || Date.now() - (player.sheetSentAt ?? 0) >= SHEET_AGAIN_MS) sendAvatarRefresh(ctx, player, doc);
   });
   noteLeft(player, before, out, Date.now(), held); // OT3-591; OT3-666: credits that never reached a declaration too
   // The snapshot now accounts for everything credited since the last one, so the credit is
@@ -2249,6 +2551,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   player.pendingAcquired?.clear();
   player.serverCredited?.clear(); // OT3-278
   { const sum = new Map<string, number>(); for (const i of out) sum.set(i.id, (sum.get(i.id) ?? 0) + i.n); settleOwedGives(player, sum); } // OT3-1063 (finding 098)
+  ctx.packDeclared?.(player); // finding 884
   // OT3-278 (wire F4): a slot left out for want of the item gets its answer now.
   if (player.equipClaim && (player.equipClaim.stripped > 0 || player.equipClaim.deferred)) applyEquipment(ctx, player, player.equipClaim.timer === undefined && !player.equipClaim.deferred);
   return true;
@@ -2267,6 +2570,8 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   // OT3-629: a conjured bound item is no acquisition. Credited, it was folded into the doc by a
   // logout before the next snapshot: a permanent Bound Dagger on relog.
   if (isConjuredBound(id)) return true;
+  if (body.get('script') !== true) player.itemsReported = (player.itemsReported ?? 0) + 1; // finding 1899
+  takeArrived(player, id, n); // finding 915
   // OT3-278: what the server already credited into the doc is not credited twice.
   // (OT3-673: a trade's ids are the offer's, lowercase; a report may spell the record its own way.)
   const sid = player.serverCredited?.has(id) ? id : id.toLowerCase();
@@ -2275,7 +2580,7 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
     const use = Math.min(pre, n);
     if (pre > use) player.serverCredited!.set(sid, pre - use); else player.serverCredited!.delete(sid);
     if (n === use) return true;
-    return handleItemAcquired(ctx, player, new Map<unknown, unknown>([['id', id], ['n', n - use]]) as LTable);
+    return handleItemAcquired(ctx, player, new Map<unknown, unknown>([['id', id], ['n', n - use], ['script', body.get('script')]]) as LTable);
   }
   // OT3-673: THE SAME DOUBLE CREDIT ACROSS A SESSION BREAK. The note above lives in the session;
   // a report the dead connection swallowed is replayed from the client's outbox into the next
@@ -2284,10 +2589,13 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   // (doc.invSrv: a trade, a take, a put, written with that change) is not a credit: on a resume
   // the record's count wins for exactly those ids, both ways (PROTOCOL.md "Warm-resume
   // inventory"), and the client is setting its pack to it.
-  if (!player.invDeclared && ctx.store.getCached(player.charId)?.invSrv?.includes(id.toLowerCase())) {
+  // Finding 1384: except what a quest line gave (`script`). It is no copy of what the server moved, and what the record
+  // counts of it already is absorbed above (creditListed).
+  if (!player.invDeclared && body.get('script') !== true && ctx.store.getCached(player.charId)?.invSrv?.includes(id.toLowerCase())) {
     log('info', 'state.acquired_replay_ignored', { player: player.name, item: id, n, note: 'the server changed this id itself (invSrv); its record stands until the first declaration' });
     return true;
   }
+  owedArrived(player, id, n, undefined, body.get('script') === true); // finding 735
   const led = (player.pendingAcquired ??= new Map<string, number>());
   // Bounded by the same breadth limit the snapshot uses, so a client cannot grow this map
   // without bound between snapshots.
@@ -2300,8 +2608,15 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
 // client PlayerStatsDynamic (doc + relay + death flush) and additionally hands the OWNER
 // their own bars as MP_SelfStats -- the client renders what the peer simulated.
 const PEER_STATS_FRESH_MS = INPUT_DRIVING_MS; // one predicate everywhere (players.ts)
+// Finding 590: how long after a change into the wolf the peer's kill count may still be last night's
+// (the look travels to the peer and its next bar report back; normally well under a second).
+const WOLF_TURN_GRACE_MS = 10_000;
 // OT3-772: Bloodmoon's lycanthropy (the disease spell) and its GMST fWereWolfHealth.
 const LYCANTHROPY = 'werewolf blood';
+// Finding 401: Drain Attribute (17), Damage Attribute (22), Absorb Attribute (85) -- ESM magic effect
+// indices -- on Intelligence (attribute index 1).
+const SAP_ATTRIBUTE_EFFECTS = new Set([17, 22, 85]);
+const INTELLIGENCE = 1;
 const WEREWOLF_HEALTH = WEREWOLF_HEALTH_MULT; // OT3-899: one number with repairBases
 // OT3-835: ouch_wraithguard's ModHealth is -200 - Random 25 (200..224); a little slack either side.
 const WRAITH_SHOCK_MIN = 195, WRAITH_SHOCK_MAX = 230;
@@ -2326,7 +2641,9 @@ const RESTORE_BUDGET_MULT = 4; // x the player's max health per window: a level-
 // that peer's actors are rolled THERE, with that body's weapon and skills: the join-time ones (a
 // sword picked up since was not in its hands). It is also the body that becomes canonical when
 // the player steps across. Bases and counts only (MID_SESSION), so no body's own bars move.
-function sendAvatarRefresh(ctx: StateCtx, player: Player, doc: PlayerDoc | undefined = ctx.store.getCached(player.charId)): void {
+export const SHEET_AGAIN_MS = 60_000; // finding 1879
+const packLine = (inv: PlayerDoc['inventory']): string => (inv ?? []).map((i) => `${i.id}\t${i.n}`).join('\n');
+export function sendAvatarRefresh(ctx: StateCtx, player: Player, doc: PlayerDoc | undefined = ctx.store.getCached(player.charId)): void {
   if (!doc) return;
   const owner = ctx.peerFor(player.cellKey);
   const peers = ctx.peersNear?.(player.cellKey) ?? (owner ? [owner] : []);
@@ -2341,6 +2658,9 @@ function sendAvatarRefresh(ctx: StateCtx, player: Player, doc: PlayerDoc | undef
 function avatarOwner(ctx: StateCtx, sender: Player, p: Player): boolean {
   return ctx.peerFor(p.cellKey) === sender;
 }
+
+// OT3-1063 (finding 245): the highest fortified maximum a peer report is believed for (a bound, not a rule).
+const PEER_MAX_CEILING = 10_000;
 
 export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LValue | undefined): void {
   if (sender.system !== true || !ctx.isPeer(sender)) return; // forgery / second peer: only THE world peer reports avatars
@@ -2418,7 +2738,7 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
       const seeded = doc?.stats?.dynamic?.hp;
       if (doc && seeded && seeded.c > 0) {
         sender.peer.sendEvent('AvatarState', { ...(avatarStateBody(p.id, doc, p.bounty, JOIN_SEED, p) as Record<string, JsLike>), handover: true });
-        p.barsReseed = { at: now, hp: seeded.c, b: seeded.b };
+        p.barsReseed = { at: now, hp: settledBar('hp', seeded).c, b: seeded.b }; // without effects on both sides (1126)
         log('info', 'simpeer.avatar_bars_reseeded', { id: p.id, hp: Math.round(seeded.c), max: Math.round(seeded.b), body: `${Math.round(hp.c)}/${Math.round(hp.b)}` });
         continue;
       }
@@ -2426,13 +2746,19 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     }
     if (p.barsReseed) {
       const r = p.barsReseed;
-      if (now - r.at < 5_000 && !(Math.abs(hp.c - r.hp) <= 1 && Math.abs(hp.b - r.b) <= 1)) continue;
+      if (now - r.at < 5_000 && !(Math.abs(settledBar('hp', hp).c - r.hp) <= 1 && Math.abs(hp.b - r.b) <= 1)) continue;
       p.barsReseed = undefined;
       p.barsClientRuled = false;
     }
     p.statsDropLogged = false;
     p.peerStatsAt = now;
     p.peerBars = { at: now, hp, mp, ft }; // OT3-323: staff /inventory
+    // OT3-1063 (finding 245): the modified maxima (a Fortify on the avatar), for the claim caps.
+    const maxOf = (k: 'hp' | 'mp' | 'ft', bar: DynamicStatDoc): number | undefined => {
+      const m = finite(tbl(e.get(k))?.get('m'));
+      return m !== undefined && m > bar.b && m <= PEER_MAX_CEILING ? m : undefined;
+    };
+    p.peerMax = { hp: maxOf('hp', hp), mp: maxOf('mp', mp), ft: maxOf('ft', ft) };
     // 'now' on the dead TRANSITION only (backlog 346): a dead idle avatar reports hp 0 at
     // 1 Hz, and every report flushed sync SQLite.
     const died = hp.c <= 0;
@@ -2444,25 +2770,46 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     // #314: werewolf kills counted on the avatar. A count, never lowered by a report (a fresh
     // avatar body reports 0 until it restores), bounded like the other whole-number counts.
     const wkRaw = finite(e.get('wk'));
-    const wk = wkRaw !== undefined && Number.isInteger(wkRaw) && wkRaw > 0 && wkRaw <= MAX_LEVEL_PROGRESS
+    let wk = wkRaw !== undefined && Number.isInteger(wkRaw) && wkRaw > 0 && wkRaw <= MAX_LEVEL_PROGRESS
       ? wkRaw : undefined;
+    // Finding 590: until the avatar has changed too, its reports still carry last night's count.
+    if (p.wolfTurnedAt !== undefined) {
+      if (wk === undefined || now - p.wolfTurnedAt > WOLF_TURN_GRACE_MS) p.wolfTurnedAt = undefined;
+      else wk = undefined;
+    }
     ctx.store.update(p.charId, (doc) => {
       const keep = Math.max(wk ?? 0, doc.stats?.werewolfKills ?? 0);
       doc.stats = { ...doc.stats, dynamic: { hp, mp, ft }, ...(keep > 0 ? { werewolfKills: keep } : {}) };
     }, transition ? 'now' : 'sweep');
-    const wkOut = ctx.store.getCached(p.charId)?.stats?.werewolfKills;
-    const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p) };
+    // Finding 590: only to a wolf. A man's count is last night's, and the owner's engine begins the
+    // next night at 0 before this server hears of the change.
+    const wolfDoc = ctx.store.getCached(p.charId);
+    const wkOut = wolfDoc?.appearance?.isWerewolf === true ? wolfDoc.stats?.werewolfKills : undefined;
+    // OT3-1063 finding 382: the body's knockdown (`kdb`, not the paralysis `kd` also covers) goes to
+    // the watchers too, or a friend floored by a blow stood upright on every other screen.
+    // Backlog 312: the shield sound of a block made on the peer, played by the owner -- and finding 575:
+    // by everyone near, on the blocker's copy, which raises its shield for it.
+    const blkRaw = e.get('blk');
+    const blk = typeof blkRaw === 'string' && /^(Light|Medium|Heavy) Armor Hit$/.test(blkRaw) ? { blk: blkRaw } : {};
+    const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p), ...(e.get('kdb') === true ? { kd: true } : {}), ...blk };
     // OT3-509: per player per peer report (N reports a second): the 3x3 from the interest index.
-    if (p.cellKey !== undefined) { const ck = p.cellKey; fanOut(msg, (m) => ctx.roster.interest.near(ck, (other) => { if (other.id !== p.id) other.peer.sendEvent('PlayerStatsDynamic', m); })); }
+    // Finding 1023: the drift of fatigue and magicka goes to those beside them; the others are told once a second, and
+    // at once of anything that shows. Somebody who has just come has heard nothing yet and is told everything.
+    if (p.cellKey !== undefined) {
+      const ck = p.cellKey, last = p.farBars?.cellKey === ck ? p.farBars : undefined, news = barsNews(last, now, msg);
+      if (news) p.farBars = { ...news, cellKey: ck };
+      fanOut(msg, (m) => ctx.roster.interest.near(ck, (other) => {
+        if (other.id !== p.id && (news || !last || (other.cellStateBurstAt ?? 0) >= last.at || besides(p.pose, other.pose))) other.peer.sendEvent('PlayerStatsDynamic', m);
+      }));
+    }
     // BARE NAME: the engine prefixes MP_ on arrival (mwmp/netmanager.cpp), so sending
     // 'MP_SelfStats' made the client look for a handler named MP_MP_SelfStats and the bars
     // never reached a real player. The unit tests read raw wire names, so they passed.
     // Backlog 73: knocked down on the peer -> the owner holds still (player.lua MP_SelfStats).
-    // Backlog 312: the shield sound of a block made on the peer, played by the owner.
-    const blk = e.get('blk');
+    const rs = e.get('rs'); // finding 1373: a spell of theirs, or one cast at them, was fully resisted on the peer
     p.peer.sendEvent('SelfStats', { hp, mp, ft, kd: e.get('kd') === true,
       ...(wkOut !== undefined && wkOut > 0 ? { wk: wkOut } : {}),
-      ...(typeof blk === 'string' && /^(Light|Medium|Heavy) Armor Hit$/.test(blk) ? { blk } : {}) });
+      ...blk, ...(rs === 'self' || rs === 'target' || rs === 'both' ? { rs } : {}) });
   }
 }
 
@@ -2491,7 +2838,10 @@ export function handleAvatarSkillUse(ctx: StateCtx, sender: Player, value: LValu
   const useType = finite(e.get('useType'));
   if (id === undefined || typeof skill !== 'string') return;
   if (useType === undefined || !Number.isInteger(useType) || useType < 0 || useType > 3) return;
-  if (!SKILL_USE_SKILLS.has(skill) && !(SKILL_USE_WEAPON.has(skill) && useType === 0)) return;
+  // OT3-1063 finding 412: and a Cast-on-Strike weapon's Enchant use (3): the avatar's landed blow
+  // casts the enchantment (spellcasting.cpp), the owner's strike on a puppet counts nothing.
+  if (!SKILL_USE_SKILLS.has(skill) && !(SKILL_USE_WEAPON.has(skill) && useType === 0)
+    && !(skill === 'enchant' && useType === 3)) return;
   const p = ctx.roster.get(id);
   if (!p || p.system === true || !p.inWorld || !avatarOwner(ctx, sender, p)) return;
   const now = Date.now();
@@ -2505,7 +2855,7 @@ export function handleAvatarSkillUse(ctx: StateCtx, sender: Player, value: LValu
 // peer-held actor used to be rolled twice: the owner's engine against its puppet (cosmetic, and
 // with hit prediction on it played a connect) and the avatar on the peer (the one that lands).
 // The peer now says how its roll went for each of an avatar's blows that met a body
-// (companion.lua -> global.lua AvatarBlow {id, ok}); the owner's client plays vanilla's miss cue
+// (companion.lua -> global.lua AvatarBlow {id, ok, and whom: ref, net or pid}); the owner's client plays vanilla's miss cue
 // on a miss (SelfBlow {ok}). World peer only, the avatar's own owner only, bounded like the
 // skill uses: a blow a second or two is play, 10/s is the ceiling.
 const BLOW_WINDOW_MS = 1_000;
@@ -2525,7 +2875,15 @@ export function handleAvatarBlow(ctx: StateCtx, sender: Player, value: LValue | 
   const w = blowWindow.get(p);
   if (!w || now - w.at >= BLOW_WINDOW_MS) blowWindow.set(p, { at: now, n: 1 });
   else if (++w.n > BLOWS_PER_WINDOW) return;
-  p.peer.sendEvent('SelfBlow', { ok });
+  // Finding 1918: whom the blow struck, so that the cue goes to that body and not to whoever the
+  // owner's swing met last. A verdict without it (an actor nobody has named yet) is passed on as it is.
+  const struck = parseObjRef(e);
+  const pid = finite(e.get('pid'));
+  const foe = ok && pid !== undefined ? ctx.roster.get(pid) : undefined;
+  if (foe && foe.system !== true) ctx.fought?.(p, foe); // finding 2290
+  // Finding 2061: a critical blow: 1 the original's words, 2 its sound, 3 both.
+  const crit = finite(e.get('crit'));
+  p.peer.sendEvent('SelfBlow', { ok, ...(ok && (crit === 1 || crit === 2 || crit === 3) ? { crit } : {}), ...(pid !== undefined ? (ctx.roster.get(pid) ? { pid } : {}) : struck ? objRefToJs(struck) : {}) });
 }
 
 // Phase 4D: the peer's avatar item-state reports (wear, enchantment charge, soul) -- the
@@ -2545,7 +2903,22 @@ function clampState(v: number, max: number | undefined, kind: string): number {
 const SERVICE_MS = 120_000;
 const SERVICE_REPORT_CAP = 6;
 const SERVICE_REPORT_WINDOW_MS = 10_000;
-const repairServiceSeen = new WeakMap<Player, { at: number; reports: number; windowAt: number }>();
+const repairServiceSeen = new WeakMap<Player, { at: number; reports: number; windowAt: number; key?: string }>();
+// OT3-1063 finding 221: the repair window stays open as long as the conversation under it. The cause
+// used to last SERVICE_MS from the window's OPENING only, so a player who browsed the list (or waited
+// for a friend, or repaired a whole kit item by item) for over two minutes had every later repair
+// judged unexplained: the record kept the worn condition (paid for, lost at the next relog) and the
+// claim was noted. The smith the player was talking to when the window opened (lastTalkKey) explains
+// repairs for as long as the server still holds that conversation for the player (quests.ts dialogue
+// lock: released at the window's close, the goodbye, or DIALOGUE_IDLE_MS of silence).
+let repairTalkProbe: ((refKey: string, playerId: number) => boolean) | undefined;
+export function setRepairTalkProbe(fn: ((refKey: string, playerId: number) => boolean) | undefined): void { repairTalkProbe = fn; }
+function repairWindowLive(player: Player, now: number): boolean {
+  const r = repairServiceSeen.get(player);
+  if (!r || r.at <= 0) return false;
+  if (now - r.at <= SERVICE_MS) return true;
+  return r.key !== undefined && r.key === player.lastTalkKey && repairTalkProbe?.(r.key, player.id) === true;
+}
 function handleServiceOpen(_ctx: StateCtx, player: Player, body: LTable): boolean {
   const mode = body.get('mode');
   if (typeof mode !== 'string' || mode.length > 32) return false;
@@ -2555,11 +2928,12 @@ function handleServiceOpen(_ctx: StateCtx, player: Player, body: LTable): boolea
   if (now - r.windowAt > SERVICE_REPORT_WINDOW_MS) { r.windowAt = now; r.reports = 0; }
   if (++r.reports > SERVICE_REPORT_CAP) { metrics.cureRefused.inc({ kind: 'cause_capped' }); repairServiceSeen.set(player, r); return true; }
   r.at = now;
+  r.key = player.lastTalkKey;
   repairServiceSeen.set(player, r);
   return true;
 }
-export function noteRepairService(player: Player, at = Date.now()): void {
-  repairServiceSeen.set(player, { at, reports: 0, windowAt: at });
+export function noteRepairService(player: Player, at = Date.now(), key: string | undefined = player.lastTalkKey): void {
+  repairServiceSeen.set(player, { at, reports: 0, windowAt: at, ...(key !== undefined ? { key } : {}) });
 }
 
 // OT3-968: the causes a stale-report declaration may raise an item state on (core/stalestates.ts).
@@ -2592,9 +2966,8 @@ function staleCauses(player: Player, stored: Record<string, ItemStateDoc[]>, cla
   return { repairs, recharges, naturalCharge: naturalChargeSince(player, now) };
 }
 function smithRepairSeen(player: Player, goldFell: boolean, now: number): boolean {
-  const serviceAt = repairServiceSeen.get(player)?.at;
   const goldGone = goldFell || (player.goldPeak !== undefined && now - player.goldPeak.at <= SERVICE_MS);
-  return serviceAt !== undefined && now - serviceAt <= SERVICE_MS && goldGone;
+  return repairWindowLive(player, now) && goldGone;
 }
 /** Natural recharge since the client's last declaration (markItemStates): wall time, and the
  *  rests and waits the server moved this character's clock for (World::advanceTime recharges those). */
@@ -2709,7 +3082,7 @@ export function observeItemRestore(player: Player, stored: Record<string, ItemSt
   const fell = (id: string) => (after.get(id) ?? 0) < (before.get(id) ?? 0);
   // A smith's repair: gold fell with the repair window open recently (ServiceOpen). There is no
   // recharge service in the game: charge rises need a soul gem or time.
-  const service = fell(GOLD) && now - (repairServiceSeen.get(player)?.at ?? -Infinity) <= SERVICE_MS;
+  const service = fell(GOLD) && repairWindowLive(player, now);
   let repair = false, recharge = false;
   for (const id of before.keys()) if (/soul ?gem/i.test(id) && fell(id)) recharge = true;
   for (const [recId, had] of Object.entries(stored)) {
@@ -2839,7 +3212,8 @@ export function stampItemStates(p: Player, before: Record<string, ItemStateDoc[]
     const b = before[rid] ?? [], a = after[rid] ?? [];
     const old: ({ v?: number; pv?: number } | undefined)[] = [];
     for (let i = 0; i < Math.max(a.length, b.length); i++) old[i] = stamps.get(stampKey(rid, i));
-    if (!old.some((x) => x !== undefined) && !a.some(statefulOf)) continue; // nothing stamped, nothing to stamp
+    // Nothing stamped, nothing to stamp. Finding 1697: a state that went (Azura's Star, emptied) is a change too.
+    if (!old.some((x) => x !== undefined) && !a.some(statefulOf) && !(a.length > 0 && b.some(statefulOf))) continue;
     const used = new Set<number>(); // old indexes whose stamp has a home
     const kept = new Set<number>(); // new indexes already resolved
     const next: ({ v?: number; pv?: number } | undefined)[] = [];
@@ -2853,6 +3227,7 @@ export function stampItemStates(p: Player, before: Record<string, ItemStateDoc[]
       if (!statefulOf(st) && old[i] === undefined) return;
       if (stamps.size >= MAX_STAMPS && old[i] === undefined) stamps.clear(); // bounded; a cleared stamp is "as before"
       const seq = (p.itemStateSeq = (p.itemStateSeq ?? 0) + 1);
+      if (who === 'v') p.sheetStatesDue = true; // finding 2030
       next[i] = { ...old[i], [who]: seq };
     });
     for (let i = 0; i < old.length; i++) stamps.delete(stampKey(rid, i));
@@ -2942,6 +3317,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     }
     if (mismatched.size > 0) {
       metrics.avatarItemLayoutSkipped.inc({}, mismatched.size);
+      p.sheetStatesDue = true; // finding 2030: the body is out of step with the pack; the next declaration tells it again
       log('debug', 'state.avatar_layout_mismatch', { player: p.name, records: [...mismatched].slice(0, 8) });
     }
     if (unheld.length > 0) log('debug', 'state.avatar_unheld_states', { player: p.name, records: unheld.slice(0, 8) });
@@ -2969,7 +3345,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
         // (the owner's), never the body's: see alignToRecord.
         const units = bucket.reduce((sum, st) => sum + Math.max(1, st.n ?? 1), 0);
         merged[rid] = alignToRecord(bucket, have[rid] ?? [], held.get(rid) ?? units, (theirs, mine, i) => {
-          if (i >= 0 && staleClientChange(p, rid, i, vSeen)) return { ...mine };
+          if (i >= 0 && staleClientChange(p, rid, i, vSeen)) { p.sheetStatesDue = true; return { ...mine }; } // finding 2030: it has not taken the page's change yet
           const out: ItemStateDoc = { ...theirs };
           // OT3-1475: the peer fills gems (a trap resolves in the avatar's gem) but never empties
           // one the pack keeps (soulStaysInPack): a body that reads a filled gem empty has lost
@@ -2986,7 +3362,9 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
           const maxOf = ctx.itemMax?.(rid);
           const strikes = maxOf === undefined || maxOf.h !== undefined;
           if (!strikes && mine.charge !== undefined) out.charge = mine.charge;
-          else if (theirs.charge !== undefined && mine.charge !== undefined) out.charge = Math.min(theirs.charge, mine.charge);
+          // Finding 1700: a body a hair behind has cast nothing. Taken, it was stamped as the body's newer word, and a
+          // soul-gem recharge the page declared at that moment was thrown out as made before it.
+          else if (theirs.charge !== undefined && mine.charge !== undefined) out.charge = mine.charge - theirs.charge < CHARGE_DRIFT ? mine.charge : theirs.charge;
           // `own` (#233): the avatar never uses a lockpick or burns a torch, so its copy's
           // condition is the untouched original -- the doc's (the client's) stands.
           if (mine.own) {
@@ -3030,7 +3408,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
       else delete doc.itemStates;
     }, 'sweep');
     const wire: Record<string, JsLike[]> = {};
-    for (const [rid, bucket] of Object.entries(merged)) wire[rid] = bucket as JsLike[];
+    for (const [rid, bucket] of Object.entries(merged)) if (!pageHas(p.statesDeclared?.[rid], bucket)) wire[rid] = bucket as JsLike[];
     // `seq` (OT3-278): the client echoes it as PlayerInventory.statesSeen once applied.
     p.peer.sendEvent('SelfItemStates', { itemStates: wire, seq: p.itemStateSeq ?? 0 }); // bare name; the engine adds MP_
     if (soulsKept.size > 0) {
@@ -3048,9 +3426,11 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
 // The owner's temporary active effects, for the avatar (identity.lua snapActive). Nothing is
 // stored: an effect is as long-lived as its duration, and the avatar re-derives nothing from
 // the doc. Validated for shape and bounded, then forwarded to the world peer verbatim.
-const MAX_ACTIVE_SPELL_OPS = 32;
-const ACTIVE_OPS_WINDOW_MS = 5_000;
-const ACTIVE_OPS_BUDGET = 40; // adds+removes per window; a potion binge is a handful
+const MAX_ACTIVE_SPELL_OPS = 32; // in one entry of the simulator's report
+// Finding 1872: what the owner may say at once is what a body can have on it (MAX_LIVE_ACTIVES): the pack stands the game
+// still, so forty potions drunk in it start in one frame and come in one message, and so does everything still running
+// at a login or on a new simulator. 32 a message and 40 in five seconds dropped the lot. The rate stays 40 in five seconds.
+const ACTIVE_OPS_PER_SEC = 8; // adds and removes, on top of one full body
 const MAX_EFFECT_INDEXES = 8; // ESM spells carry at most 8 effects
 // #359: the avatar receives the WHOLE effect of every add, so adds are budgeted by the
 // magnitude they carry, per 10 s: a custom record's own magnitudeMax per effect index (the
@@ -3065,18 +3445,27 @@ const MAX_EFFECT_INDEXES = 8; // ESM spells carry at most 8 effects
 const ACTIVE_MAG_WINDOW_MS = 10_000;
 const ACTIVE_MAG_BUDGET = 4_000;
 const NOMINAL_EFFECT_MAG = 50;
+// OT3-2158 (finding 1120): ...and a potion past 100 was judged when it was brewed (brewlimit.ts), so it
+// is charged as the 100 this budget was sized for: two strong potions in ten seconds spent it, and the
+// avatar (the body that fights) got the third one weakened.
+const CHARGED_EFFECT_MAG = 100;
+// Finding 1872: ...and a brewed potion is not charged at all: its strength was judged at the brewing, one is used up for each,
+// and the count above bounds them. Forty of them passed the 4,000 and the last ones reached that body as nothing.
 function effectMagnitudes(ctx: StateCtx, op: ActiveOp): number[] {
-  const data = ctx.recordOf?.(op.id)?.data as { effects?: { magnitudeMax?: unknown }[] } | undefined;
+  const rec = ctx.recordOf?.(op.id);
+  if (rec?.kind === 'potion') return (op.effects ?? []).map(() => 0);
+  const data = rec?.data as { effects?: { magnitudeMax?: unknown }[] } | undefined;
   const fx = Array.isArray(data?.effects) ? data.effects : undefined;
   return (op.effects ?? []).map((i) => {
     const m = fx?.[i]?.magnitudeMax;
-    return typeof m === 'number' && Number.isFinite(m) ? Math.max(0, m) : NOMINAL_EFFECT_MAG;
+    return typeof m === 'number' && Number.isFinite(m) ? Math.min(CHARGED_EFFECT_MAG, Math.max(0, m)) : NOMINAL_EFFECT_MAG;
   });
 }
 function effectMagnitude(ctx: StateCtx, op: ActiveOp): number {
   return effectMagnitudes(ctx, op).reduce((a, b) => a + b, 0);
 }
-type ActiveOp = { key: string; id: string; effects?: number[]; mags?: number[] };
+// once (finding 2041): over in the frame it lands. own (2040, on a remove): the owner's own instance, dispelled or cured.
+type ActiveOp = { key: string; id: string; effects?: number[]; mags?: number[]; once?: true; own?: true };
 // The sender's ROLLED magnitude per effect (identity.lua snapActive / global.lua
 // avatarEffectsTick), parallel to `effects`, -1 = none: the other body applies exactly that
 // instead of re-rolling a ranged effect into a different speed. Optional (older clients send
@@ -3126,7 +3515,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   const list = (v: LValue | undefined, withEffects: boolean): ActiveOp[] | undefined => {
     const t = tbl(v);
     if (!t) return [];
-    if (t.size > MAX_ACTIVE_SPELL_OPS) return undefined;
+    if (t.size > MAX_LIVE_ACTIVES) return undefined;
     const out: ActiveOp[] = [];
     for (const [, ev] of t) {
       const e = tbl(ev);
@@ -3152,27 +3541,43 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   const add = list(body.get('add'), true);
   const remove = list(body.get('remove'), false);
   if (!add || !remove) return false;
-  // THE PEER PAYS FOR EVERY ADD. An honest client diffs at 0.5 s and a potion is one entry;
+  // Finding 1860: `shown`: Invisibility ended (a door, a taken cup) while the spell's other effects run on.
+  // What is left of each such instance; the peer and those in view take the Invisibility off.
+  const shown: { key: string; effects: number[] }[] = [];
+  const rawShown = tbl(body.get('shown'));
+  if (rawShown && rawShown.size > MAX_ACTIVE_SPELL_OPS) return false;
+  for (const [, ev] of rawShown ?? []) {
+    const e = tbl(ev);
+    const kv = e?.get('key');
+    const key = typeof kv === 'string' && kv.length <= 32 ? kv : undefined;
+    const fx = [...(tbl(e?.get('effects'))?.values() ?? [])].map((i) => finite(i));
+    if (!key || fx.length === 0 || fx.length > MAX_EFFECT_INDEXES || !fx.every((i): i is number => i !== undefined && Number.isInteger(i) && i >= 0 && i < MAX_EFFECT_INDEXES)) return false;
+    shown.push({ key, effects: fx });
+  }
+  // THE PEER PAYS FOR EVERY ADD. An honest client diffs ten times a second and a potion is one entry;
   // 60 messages a second of 32 adds each is a way to make the world's one simulator spend
   // its frame on activeSpells:add. Budgeted per player, and over budget is dropped and
   // counted -- the same "signal, never an action" shape as the movement envelope.
   const nowMs = Date.now();
-  if (player.activeOpsWindowAt === undefined || nowMs - player.activeOpsWindowAt > ACTIVE_OPS_WINDOW_MS) {
-    player.activeOpsWindowAt = nowMs;
-    player.activeOpsInWindow = 0;
-  }
   // integration (state F1 x false-positives F7): THE JOIN RESTORE IS NOT A BINGE. The effects the
   // record carried over (doc.actives, up to 64) are re-added by the client's restore and mirrored
-  // here in one diff; they were budgeted when first applied. Each such id is exempt from the op
-  // and magnitude budgets ONCE per session (the set is taken at the first diff after the join).
-  player.restoredActives ??= new Set((ctx.store.getCached(player.charId)?.actives ?? []).map((a) => a.id));
-  const restoredOps = new Set(add.filter((op) => player.restoredActives!.delete(op.id)));
-  player.activeOpsInWindow = (player.activeOpsInWindow ?? 0) + add.length - restoredOps.size + remove.length;
-  if (player.activeOpsInWindow > ACTIVE_OPS_BUDGET) {
-    noteGain(ctx, player, 'active_spell_flood', { inWindow: player.activeOpsInWindow });
+  // here in one diff; they were budgeted when first applied. Each such effect is exempt from the
+  // op and magnitude budgets ONCE per session (counted at the first diff after the join: 1872, two of a kind are two).
+  if (!player.restoredActives) {
+    player.restoredActives = new Map();
+    for (const a of ctx.store.getCached(player.charId)?.actives ?? []) player.restoredActives.set(a.id, (player.restoredActives.get(a.id) ?? 0) + 1);
+  }
+  const restoredOps = new Set(add.filter((op) => {
+    const left = player.restoredActives!.get(op.id) ?? 0;
+    if (left > 0) player.restoredActives!.set(op.id, left - 1);
+    return left > 0;
+  }));
+  const ops = add.length - restoredOps.size + remove.length + shown.length;
+  if (!(player.activeOps ??= new TokenBucket(ACTIVE_OPS_PER_SEC, MAX_LIVE_ACTIVES)).take(ops)) {
+    noteGain(ctx, player, 'active_spell_flood', { ops });
     return true; // consumed, not forwarded
   }
-  if (add.length === 0 && remove.length === 0) return true;
+  if (add.length === 0 && remove.length === 0 && shown.length === 0) return true;
   // #359: EVERY ADD NEEDS A SOURCE THE PLAYER HAS -- a spell in their book or an item (a
   // potion, a scroll) in their inventory, the same test CombatSpellHit applies. A retail
   // NPC-only spell or a stranger's custom record applied to one's own avatar is refused.
@@ -3213,7 +3618,7 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
     noteGain(ctx, player, 'active_spell_unknown', { id: op.id });
     add.splice(k--, 1);
   }
-  if (add.length === 0 && remove.length === 0) return true; // consumed, nothing to forward
+  if (add.length === 0 && remove.length === 0 && shown.length === 0) return true; // consumed, nothing to forward
   if (blessed.size > 0) {
     blessings.take(player, blessed);
     log('info', 'state.blessing', { from: player.name, spells: [...blessed.keys()].slice(0, 8) });
@@ -3247,7 +3652,10 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   // OT3-322: relayed to the peer below; the cause carries the record's effects at the indexes.
   if (add.length > 0) cureCheck.noteCause(player, 'effect', activeEffects(add));
   player.actives ??= new Map();
-  for (const op of remove) { player.actives.delete(op.key); cureCheck.dropActive(player, op.key); }
+  for (const op of remove) {
+    if (!player.actives.delete(op.key)) dropWorldEffect(player, op.id); // the world's, over on the owner's body (865)
+    cureCheck.dropActive(player, op.key);
+  }
   // OT3-569: an add never removed stayed for the session, and every joiner got the whole map of
   // every player: invented keys grew it without bound. Past MAX_LIVE_ACTIVES a NEW key is dropped
   // (not relayed either); an honest character is under a few dozen effects.
@@ -3258,10 +3666,18 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
       add.splice(k--, 1);
       continue;
     }
+    castAt.set(op, nowMs);
     player.actives.set(op.key, op);
     cureCheck.noteActive(player, op.key, activeEffects([op])); // OT3-328: a cause while it runs
   }
-  if (add.length === 0 && remove.length === 0) return true;
+  for (const s of shown) { // in place: castAt knows the op by identity
+    const op = player.actives.get(s.key) as ActiveOp | undefined;
+    if (!op?.effects) continue;
+    const keep = op.effects.map((i) => s.effects.includes(i));
+    if (op.mags) op.mags = op.mags.filter((_, n) => keep[n]);
+    op.effects = op.effects.filter((_, n) => keep[n]);
+  }
+  if (add.length === 0 && remove.length === 0 && shown.length === 0) return true;
   // The peer applies the whole effect to the avatar; every other client gets the same op and
   // keeps only what is VISIBLE on a puppet (invisibility, chameleon, light -- global.lua),
   // so a friend who drank an invisibility potion fades on your screen too.
@@ -3269,10 +3685,87 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
   // has no puppet of), and the peer. It went to the whole world: a potion in Balmora was a
   // message to everyone in Vvardenfell, and a roster walk per diff.
   // OT3-452: one body, encoded once for every recipient.
-  fanOut({ id: player.id, add, remove }, (op) => ctx.roster.viewersAndPeers(player.cellKey, (other) => {
+  fanOut({ id: player.id, add, remove, ...(shown.length > 0 ? { shown } : {}) }, (op) => ctx.roster.viewersAndPeers(player.cellKey, (other) => {
     if (other.id !== player.id) other.peer.sendEvent('AvatarActiveSpells', op);
   }));
   return true;
+}
+
+// OT3-1063 (finding 264): an AvatarEffectsBatch entry's `absorb` (combat.lua absorbReport), or
+// undefined when it is absent or malformed. `levels` (with lv) replaces the owner's set of Absorb
+// Attribute/Skill gains; `dyn` adds Absorb Health/Magicka/Fatigue transferred since the last one.
+const ABSORB_STAT = /^(attr|skill):[a-z]{2,24}$/;
+const ABSORB_DYN = new Set(['health', 'magicka', 'fatigue']);
+const MAX_ABSORB_LEVELS = 32;
+const MAX_ABSORB_MAG = 1000;
+export function absorbReportOf(v: LValue | undefined): { lv?: true; levels?: { stat: string; mag: number }[]; dyn?: { stat: string; amt: number }[] } | undefined {
+  const t = tbl(v);
+  if (!t) return undefined;
+  const out: { lv?: true; levels?: { stat: string; mag: number }[]; dyn?: { stat: string; amt: number }[] } = {};
+  if (t.get('lv') === true) {
+    const levels: { stat: string; mag: number }[] = [];
+    const raw = tbl(t.get('levels'));
+    if (raw) {
+      if (raw.size > MAX_ABSORB_LEVELS) return undefined;
+      for (const [, lv] of raw) {
+        const l = tbl(lv); const stat = l?.get('stat'); const mag = l ? finite(l.get('mag')) : undefined;
+        if (typeof stat !== 'string' || !ABSORB_STAT.test(stat) || mag === undefined || mag < 0 || mag > MAX_ABSORB_MAG) return undefined;
+        levels.push({ stat, mag: Math.round(mag) });
+      }
+    }
+    out.lv = true; out.levels = levels;
+  }
+  const rawDyn = tbl(t.get('dyn'));
+  if (rawDyn) {
+    if (rawDyn.size > 3) return undefined;
+    const dyn: { stat: string; amt: number }[] = [];
+    for (const [, dv] of rawDyn) {
+      const d = tbl(dv); const stat = d?.get('stat'); const amt = d ? finite(d.get('amt')) : undefined;
+      if (typeof stat !== 'string' || !ABSORB_DYN.has(stat) || amt === undefined || amt <= 0 || amt > MAX_ABSORB_MAG) return undefined;
+      dyn.push({ stat, amt: Math.round(amt) });
+    }
+    if (dyn.length > 0) out.dyn = dyn;
+  }
+  return out.lv || out.dyn ? out : undefined;
+}
+
+// Finding 865: WHAT RUNS ON A PLAYER IS KNOWN HERE, NOT ONLY ON ONE PEER'S BODY OF THEM. The world's effects were
+// told to the owner's screen and to nobody else: after a restart of the peer, or on the next peer's ground, the
+// player saw a friend's Shield or an enemy's Paralyze running that the body in the fight did not have.
+const castAt = new WeakMap<ActiveOp, number>(); // the owner's own (player.actives), for a peer that joins later
+const agedOp = (op: ActiveOp, at: number, now: number) => ({ ...op, elapsed: Math.max(0, Math.round((now - at) / 100) / 10) });
+/** What `p` is under that `peer`'s body of them lacks. `own`: the player's own effects too (a peer that just joined;
+ *  every other one heard them as they began). */
+export function sendEffectsToPeer(p: Player, peer: Player, own = false): void {
+  const now = Date.now();
+  const add = own ? [...(p.actives?.values() ?? [])].map((op) => agedOp(op, castAt.get(op) ?? now, now)) : [];
+  for (const w of p.worldEffects ?? []) {
+    if (w.on.has(peer.id)) continue;
+    w.on.add(peer.id);
+    add.push(agedOp(w.op, w.at, now));
+  }
+  if (add.length > 0) peer.peer.sendEvent('AvatarActiveSpells', { id: p.id, add, remove: [] });
+}
+function noteWorldEffects(ctx: StateCtx, p: Player, from: Player, add: readonly ActiveOp[], remove: readonly ActiveOp[]): void {
+  const list = (p.worldEffects ??= []);
+  for (const op of remove) {
+    const w = dropWorldEffect(p, op.id);
+    for (const id of w?.on ?? []) {
+      const peer = id === from.id ? undefined : ctx.roster.get(id);
+      if (peer?.system === true) peer.peer.sendEvent('AvatarActiveSpells', { id: p.id, add: [], remove: [{ key: w!.op.key, id: op.id }] });
+    }
+  }
+  for (const op of add) {
+    if (list.length >= MAX_LIVE_ACTIVES) list.shift();
+    p.worldEffectNo = (p.worldEffectNo ?? 0) + 1;
+    list.push({ op: { ...op, key: `w:${p.worldEffectNo}` }, at: Date.now(), on: new Set([from.id]) });
+  }
+  if (add.length > 0) for (const peer of ctx.peersNear?.(p.cellKey) ?? []) sendEffectsToPeer(p, peer);
+}
+/** One instance of `id` that the world put on `p` is over; the oldest, as the bodies drop them. */
+function dropWorldEffect(p: Player, id: string): NonNullable<Player['worldEffects']>[number] | undefined {
+  const i = p.worldEffects?.findIndex((w) => w.op.id === id) ?? -1;
+  return i < 0 ? undefined : p.worldEffects!.splice(i, 1)[0];
 }
 
 // WHAT THE WORLD DID TO THE AVATAR, from the peer (global.lua avatarEffectsTick): spells the
@@ -3280,11 +3773,14 @@ function handleActiveSpells(ctx: StateCtx, player: Player, body: LTable): boolea
 // Silence from a hostile caster). Spells are persisted -- a disease is a fact about the
 // character -- and both halves go to the owner's client, which applies them to the body the
 // player is actually looking at. World peer only: a client saying this would be cursing others.
+// Finding 1873: an entry a player with news. The simulator says a thing once, so a report cut off is news lost: 32 was from
+// before a world held hundreds. A bound on a message, not a rule.
+const MAX_BATCH_PLAYERS = 1024;
 export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: LValue | undefined): void {
   if (sender.system !== true || !ctx.isPeer(sender)) return;
   const body = tbl(value);
   const entries = body ? tbl(body.get('entries')) : undefined;
-  if (!entries || entries.size > MAX_ACTIVE_SPELL_OPS) return;
+  if (!entries || entries.size > MAX_BATCH_PLAYERS) return;
   for (const [, ev] of entries) {
     const e = tbl(ev);
     if (!e) continue;
@@ -3303,39 +3799,54 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
       for (const [, ov] of t) {
         const o = tbl(ov); const rid = o ? recordId(o.get('id')) : undefined;
         if (!o || !rid) return [];
-        if (!withEffects) { out.push({ key: rid, id: rid }); continue; }
+        if (!withEffects) { out.push({ key: rid, id: rid, ...(o.get('own') === true ? { own: true as const } : {}) }); continue; }
         const fx = tbl(o.get('effects')); const effects: number[] = [];
         if (!fx || fx.size === 0 || fx.size > MAX_EFFECT_INDEXES) return [];
         for (const [, iv] of fx) { const i = finite(iv); if (i === undefined || !Number.isInteger(i) || i < 0 || i >= MAX_EFFECT_INDEXES) return []; effects.push(i); }
         const mags = magsOf(o, effects.length);
         if (mags === null) return [];
-        out.push(mags ? { key: rid, id: rid, effects, mags } : { key: rid, id: rid, effects });
+        out.push({ key: rid, id: rid, effects, ...(mags ? { mags } : {}), ...(o.get('once') === true ? { once: true as const } : {}) });
       }
       return out;
     };
+    // OT3-1063 (finding 260): a disease or blight the WORLD cured on the avatar -- a friend's Cure
+    // Common Disease Other (touch) lands on the driving player's avatar, not their own body, and
+    // the cure is instant, so no effect is ever relayed. Out of the record and off the owner's book.
+    const spellsRemove: string[] = [];
+    const rawCured = tbl(e.get('spellsRemove'));
+    if (rawCured && rawCured.size <= MAX_ACTIVE_SPELL_OPS) {
+      for (const [, sv] of rawCured) { const sid = recordId(sv); if (!sid) { spellsRemove.length = 0; break; } spellsRemove.push(sid); }
+    }
     const add = ops(e.get('effectsAdd'), true);
     const remove = ops(e.get('effectsRemove'), false);
+    // What stands on the body until it is told gone: not what was over at once, and the owner's own ends are the owner's.
+    const lasting = add.filter((o) => !o.once), ended = remove.filter((o) => !o.own);
     if (add.length > 0 || spellsAdd.length > 0) cureCheck.noteHit(p); // OT3-322: the world did something to the avatar
     // OT3-328: ...and what it landed is a cause, like the owner's own relayed add: a companion's,
     // a healer's or another player's Restore / Cure on the avatar reaches the owner's body, whose
     // damage then falls. Seen by the peer, so it stands until the peer reports it gone.
     if (add.length > 0) {
       cureCheck.noteCause(p, 'effect', activeEffects(add));
-      for (const op of add) cureCheck.noteActive(p, `w:${op.id}`, activeEffects([op]));
+      for (const op of lasting) cureCheck.noteActive(p, `w:${op.id}`, activeEffects([op]));
     }
-    for (const op of remove) cureCheck.dropActive(p, `w:${op.id}`);
+    for (const op of ended) cureCheck.dropActive(p, `w:${op.id}`);
     // OT3-825: what the world put on whom, by name. An area blast from another phase's caster (s718:
     // Almalexia's Wrath on B) left no line in the log, so the cause could only be inferred.
     if (add.length > 0 || spellsAdd.length > 0) log('info', 'state.peer_effects', { player: p.name, add: add.map((o) => o.id).slice(0, 8), spells: spellsAdd.slice(0, 8), remove: remove.length });
     // OT3-300: a report taken before the owner's cure reached the body (spellCuredAt) is stale.
+    // Finding 988: ...or a new catch (cured in the middle of the fight, bitten again). The peer says a spell once, so
+    // a dropped report left the disease on the body that fights, under a healthy sheet. The body goes with the sheet;
+    // for a stale report the cure is already on its way and a second one changes nothing.
     const nowMs = Date.now();
+    const stale: string[] = [];
     for (let i = spellsAdd.length - 1; i >= 0; i--) {
       const t = p.spellCuredAt?.get(spellsAdd[i]!);
       if (t !== undefined && nowMs - t <= CURE_RACE_MS) {
         log('info', 'state.peer_spell_after_cure', { player: p.name, spell: spellsAdd[i], msAgo: nowMs - t });
-        spellsAdd.splice(i, 1);
+        stale.push(...spellsAdd.splice(i, 1));
       }
     }
+    if (stale.length > 0) sender.peer.sendEvent('AvatarRestore', { id: p.id, cure: stale });
     if (spellsAdd.length > 0) {
       ctx.store.update(p.charId, (doc) => {
         const have = new Set(doc.spells ?? []);
@@ -3343,9 +3854,30 @@ export function handleAvatarEffectsBatch(ctx: StateCtx, sender: Player, value: L
         for (const sid of spellsAdd) { have.add(sid); src[sid] = 'p'; } // OT3-322: the world gave it
         doc.spells = [...have].slice(0, MAX_SPELLS);
         doc.spellSrc = src;
+        bookSettled(doc, spellsAdd);
       }, 'now');
       p.peer.sendEvent('SelfSpells', { add: spellsAdd });
     }
+    const held = new Set(ctx.store.getCached(p.charId)?.spells ?? []);
+    const cured = spellsRemove.filter((sid) => held.has(sid) && !spellsAdd.includes(sid));
+    if (cured.length > 0) {
+      ctx.store.update(p.charId, (doc) => {
+        doc.spells = (doc.spells ?? []).filter((s) => !cured.includes(s));
+        if (doc.spellSrc) { const src = { ...doc.spellSrc }; for (const sid of cured) delete src[sid]; doc.spellSrc = src; }
+        bookTaken(doc, cured);
+      }, 'now');
+      const at = (p.spellCuredAt ??= new Map());
+      for (const sid of cured) at.set(sid, nowMs);
+      log('info', 'state.peer_spell_cured', { player: p.name, spells: cured.slice(0, 8) });
+      p.peer.sendEvent('SelfSpells', { remove: cured, cured: true });
+    }
+    // OT3-1063 (finding 264): the caster's half of this player's Absorb hits, as the peer's
+    // instances hold it. The peer applies a forwarded Absorb with the AVATAR as caster, so the gain
+    // sat on the avatar; the owner's body is the one the player plays. Shape-checked and bounded,
+    // never stored (a stat modifier is not saved; a relog starts at zero and the peer reports again).
+    const absorb = absorbReportOf(e.get('absorb'));
+    if (absorb) p.peer.sendEvent('SelfAbsorb', absorb);
+    noteWorldEffects(ctx, p, sender, lasting, ended);
     if (add.length > 0) { p.peerActiveIds ??= new Set(); for (const op of add) if (p.peerActiveIds.size < 256) p.peerActiveIds.add(op.id); }
     if (add.length > 0 || remove.length > 0) p.peer.sendEvent('SelfActiveSpells', { add, remove });
   }
@@ -3526,6 +4058,8 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
       const n = tbl(value)?.get('n');
       player.deathSeq = typeof n === 'number' && Number.isInteger(n) ? n : undefined;
     }
+    // Finding 722: the body a relog laid down, reported after its respawn: the death already waited out.
+    if (ctx.adoptResumedDeath?.(player) === true) player.deathTakenSeq = player.deathSeq;
     // A death the peer does not confirm is not a death. The peer rules this player's bars,
     // and the raise-only path already refuses a client's hp claim -- but the death EVENT
     // used to be taken on faith, and a respawn is a free full heal and a teleport.
@@ -3539,6 +4073,14 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
         // refilled the body (live: hp 55 one second after respawn.sent). Nothing to confirm, refuse
         // or stand up: dropped quietly, never counted against the player.
         log('debug', 'state.death_resend_after_respawn', { from: player.name, n: player.deathSeq, hp });
+        // Finding 722: the client repeats it every 5 s only while its body lies there, so the next one
+        // means the respawn did not stand it up: up where it lies, as a refused death below.
+        const since = player.deathResentAt === undefined ? Infinity : Date.now() - player.deathResentAt;
+        if (since > 15000) player.deathResentAt = Date.now();
+        else if (since >= 4000) {
+          player.peer.sendEvent('PlayerResurrect', { restoreHp: false, standUp: true, hp });
+          player.deathResentAt = undefined;
+        }
         return true;
       }
       if (hp !== undefined && hp > 0) {
@@ -3566,6 +4108,8 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   if (!handler) return false;
   const body = tbl(value);
   refusedWhy = undefined;
+  const before = name === 'PlayerLevel' ? ctx.store.getCached(player.charId)?.stats : undefined;
+  const levelWas = before?.level, repWas = before?.reputation;
   const ok = body ? handler(ctx, player, body) : false;
   if (!ok) {
     const why = refusedWhy ?? 'shape';
@@ -3597,6 +4141,11 @@ export function handleStateEvent(ctx: StateCtx, player: Player, name: string, va
   if (ok && (name === 'PlayerAttributes' || name === 'PlayerSkills' || name === 'PlayerLevel' || name === 'PlayerSpellbook')) {
     const worldPeer = ctx.peerFor(player.cellKey);
     const doc = ctx.store.getCached(player.charId);
+    // Finding 1879: how far a skill is on its way to the next point moves every second of a run or a fight, and no body fights
+    // with it: the whole sheet, pack and spells went to the simulator for it, which went through all of it again.
+    // Once a minute all the same: a sheet the simulator gave up on (its third error in a row) has no other second try.
+    if (name === 'PlayerLevel' && doc?.stats?.level === levelWas && doc?.stats?.reputation === repWas
+      && Date.now() - (player.sheetSentAt ?? player.joinedWorldAt ?? 0) < SHEET_AGAIN_MS) return true;
     sendAvatarRefresh(ctx, player);
     // OT3-278 (s118/s128): the peer rolled hits at Long Blade 5 after a setskill:longblade:100.
     // Diff-bounded (a skill map changes rarely), so one line per change.
@@ -3657,7 +4206,8 @@ export function pushAvatarsToPeer(ctx: StateCtx, peer: Player): void {
   for (const other of ctx.roster.inWorld()) {
     if (other.system === true) continue;
     const doc = ctx.store.getCached(other.charId);
-    if (doc) peer.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED, other));
+    // Finding 1878: one that took over as it logged in gets them with the login, not twice over.
+    if (doc && peer.sheetsWithLogin !== true) peer.peer.sendEvent('AvatarState', avatarStateBody(other.id, doc, other.bounty, JOIN_SEED, other));
     // The first pose the NEW peer streams for each player goes on record too (s69 #132: a
     // watcher ended up at the world origin after a restart, and the log had no first pose).
     other.avatarPoseLogged = false;
@@ -3683,9 +4233,15 @@ export function pushAvatarsToPeer(ctx: StateCtx, peer: Player): void {
 const MID_SESSION = { bars: false } as const;
 const JOIN_SEED = { bars: true } as const;
 /** A character global by name, any case (doc.globals keeps the script's spelling). */
-function charGlobal(doc: PlayerDoc | undefined, name: string): number | undefined {
+export function charGlobal(doc: PlayerDoc | undefined, name: string): number | undefined {
   for (const [k, v] of Object.entries(doc?.globals ?? {})) if (k.toLowerCase() === name) return typeof v === 'number' ? v : undefined;
   return undefined;
+}
+/** A character's stage of a quest, any case; -1 for none. */
+export function charStage(doc: PlayerDoc | undefined, quest: string): number {
+  let at = -1;
+  for (const [k, v] of Object.entries(doc?.journal ?? {})) if (typeof v === 'number' && k.toLowerCase() === quest) at = Math.max(at, v);
+  return at;
 }
 /** OT3-328: the game made this character a lycanthrope: the disease, or PCWerewolf 1 (-2: Hircine's Ring). */
 export function isLycanthrope(doc: PlayerDoc | undefined): boolean {
@@ -3693,10 +4249,28 @@ export function isLycanthrope(doc: PlayerDoc | undefined): boolean {
   return g === 1 || g === -2 || (doc?.spells ?? []).some((sp) => String(sp).toLowerCase() === LYCANTHROPY);
 }
 
+/** Finding 595: may this character take the wolf's form at all: a lycanthrope, or whoever carries the
+ *  Ring of Hircine (hircineRingScript: BecomeWereWolf for its wearer, six hours). The ring stays in the
+ *  pack while it works: a wolf's inventory is shut. */
+const HIRCINE_RING = 'bm_ring_hircine';
+export function canTurnWolf(doc: PlayerDoc | undefined): boolean {
+  return isLycanthrope(doc) || (doc?.inventory ?? []).some((i) => String(i.id).toLowerCase() === HIRCINE_RING);
+}
+
 /** OT3-348: is this character a known werewolf (their PCKnownWerewolf global, any case)? */
 export function knownWerewolf(doc: PlayerDoc): boolean {
   for (const [k, v] of Object.entries(doc.globals ?? {})) if (k.toLowerCase() === 'pcknownwerewolf' && v !== 0) return true;
   return false;
+}
+
+/** Finding 596: the claws of this character's werewolf form (their WerewolfClawMult), undefined when
+ *  no dream ever set it (the game's own 25). The client says it, so never more than the most the
+ *  game gives: 35, by the two scripts that write it. */
+const WOLF_CLAWS_MAX = 35;
+export const boundedClaws = (v: number): number => Math.min(WOLF_CLAWS_MAX, Math.max(0, v));
+export function wolfClaws(doc: PlayerDoc): number | undefined {
+  for (const [k, v] of Object.entries(doc.globals ?? {})) if (k.toLowerCase() === 'werewolfclawmult') return boundedClaws(v);
+  return undefined;
 }
 
 /** OT3-1076: the doc holds a death wait not yet ended by its respawn (deathwait.ts clears the
@@ -3708,6 +4282,8 @@ function deathWaitPending(doc: PlayerDoc): boolean {
 }
 
 export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number, opts: { bars: boolean } = { bars: true }, player?: Player): JsLike {
+  // Findings 1879 and 2030: every sheet that goes out is built here, a login's as well as a refresh.
+  if (player) { player.sheetSentAt = Date.now(); player.sheetPack = packLine(doc.inventory); player.sheetStatesDue = false; }
   const bounty = liveBounty ?? doc.bounty;
   // NEVER BUILD A CORPSE. Death is a flush point, so a character who died and left has hp 0
   // on record; an avatar built from that is dead on arrival and its first bar report kills
@@ -3721,7 +4297,7 @@ export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number,
   // "You have died." 3.5 s after the relog (s1300 on d302fd67). The two copies agree on a
   // corpse; the wait's respawn stands both up (PlayerResurrect -> AvatarResurrect), and the
   // client's death reports meanwhile are the wait's resends, never a new death.
-  let stats = doc.stats;
+  let stats = settledBars(doc.stats); // finding 1126: the body puts its effects on by itself
   const hp = stats?.dynamic?.hp;
   if (stats && hp && hp.c <= 0 && !deathWaitPending(doc)) {
     stats = { ...stats, dynamic: { ...stats.dynamic!, hp: { c: Math.max(1, Math.floor(hp.b * 0.1)), b: hp.b } } };
@@ -3759,6 +4335,7 @@ export function avatarStateBody(id: number, doc: PlayerDoc, liveBounty?: number,
     // OT3-348: the character's PCKnownWerewolf (a CHARACTER global the peer never has): the
     // peer's NPCs add iWerewolfFightMod against this body.
     ...(knownWerewolf(doc) ? { kw: 1 } : {}),
+    ...(wolfClaws(doc) !== undefined ? { claw: wolfClaws(doc) } : {}), // finding 596
     // crime-law F2: the character key the peer files this body's crime marks under.
     ...(typeof player?.charId === 'string' && player.charId.length > 0 ? { ck: player.charId } : {}),
   } as unknown as JsLike;

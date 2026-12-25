@@ -40,6 +40,15 @@ function seriesKey(labels: Labels): string {
     .join('');
 }
 
+/** Finding 1022: seriesKey for the right labels when there are none or one, without the arrays (some counters move
+ *  for every message sent); \x1e is its separator. Undefined: more labels, or not the right ones; the long way decides. */
+function quickKey(names: readonly string[], labels: Labels): string | undefined {
+  if (names.length > 1) return undefined;
+  let n = 0;
+  for (const k in labels) if (++n > names.length || k !== names[0]) return undefined;
+  return n !== names.length ? undefined : n === 0 ? '' : `${names[0]}\x1e${labels[names[0]!]}`;
+}
+
 // A metric with the wrong label set is a coding bug, but this server has been bitten by
 // silent failures often enough that it warns loudly and drops rather than throwing on a
 // hot path (or, worse, minting a junk series).
@@ -75,12 +84,13 @@ export class Counter extends Metric {
   private series = new Map<string, Series>();
 
   inc(labels: Labels = {}, by = 1): void {
-    if (!checkLabels(this.name, this.labelNames, labels)) return;
+    const quick = quickKey(this.labelNames, labels);
+    if (quick === undefined && !checkLabels(this.name, this.labelNames, labels)) return;
     if (!Number.isFinite(by) || by < 0) {
       log('warn', 'metrics.bad_value', { metric: this.name, value: String(by) });
       return;
     }
-    const key = seriesKey(labels);
+    const key = quick ?? seriesKey(labels);
     const s = this.series.get(key);
     if (s) s.value += by;
     else this.series.set(key, { labels: { ...labels }, value: by });
@@ -119,12 +129,13 @@ export class Histogram extends Metric {
   }
 
   observe(labels: Labels, value: number): void {
-    if (!checkLabels(this.name, this.labelNames, labels)) return;
+    const quick = quickKey(this.labelNames, labels);
+    if (quick === undefined && !checkLabels(this.name, this.labelNames, labels)) return;
     if (!Number.isFinite(value) || value < 0) {
       log('warn', 'metrics.bad_value', { metric: this.name, value: String(value) });
       return;
     }
-    const key = seriesKey(labels);
+    const key = quick ?? seriesKey(labels);
     let s = this.series.get(key);
     if (!s) {
       s = { labels: { ...labels }, counts: new Array<number>(this.buckets.length).fill(0), sum: 0, count: 0 };
@@ -720,7 +731,7 @@ export const metrics = {
   actorRespawns: reg(new Counter('opentes3_actor_respawns_total', 'Shared actor deaths the world forgot (the actor may stand again), by kind and pace.', ['kind', 'pace'])),
   // OT3-664: levelled lists the holder re-rolled on the server's word (a forgotten list spawn's death).
   levelledRerolls: reg(new Counter('opentes3_levelled_rerolls_total', 'Levelled creature lists the holder re-rolled when the server forgot their spawn\'s death.', [])),
-  actorRespawnHeld: reg(new Counter('opentes3_actor_respawn_held_total', 'Due respawns that waited because a character that fought the actor was still in the cell.', [])),
+  actorRespawnHeld: reg(new Counter('opentes3_actor_respawn_held_total', 'Due respawns that waited because a character that fought the actor was still in the cell, or somebody stood beside the body.', [])),
   // OT3-640: units of a merchant's fixed (non-restocking) stock minted back by its per-item timer.
   merchantFixedRestocked: reg(
     new Counter('opentes3_merchant_fixed_restocked_total', 'Units of fixed merchant stock returned by the per-item restock timer.', [])),
@@ -835,9 +846,11 @@ export const metrics = {
   bytesOut: reg(new Counter('opentes3_bytes_out_total', 'Bytes written to player sockets (divide rate() by opentes3_sessions_in_world for bytes/session).', [])),
   bytesIn: reg(new Counter('opentes3_bytes_in_total', 'Bytes read from player sockets.', [])),
   serverCrashes: reg(new Counter('opentes3_server_crashes_total', 'Process-level crashes caught by the last-gasp handler.', ['kind'])),
+  beatFailures: reg(new Counter('opentes3_beat_failures_total', 'Timers and sweeps that threw (core/beat.ts, server.beat_failed names it); the world went on.', ['pass'])),
   accountsCreated: reg(new Counter('opentes3_accounts_created_total', 'Accounts created (password and SSO).', [])),
   clientErrors: reg(new Counter('opentes3_client_errors_total', 'Error-level lines the page and engine posted to /clientlog.', [])),
   // OT3-586: /clientlog lines past the per-address or whole-endpoint byte budget (not logged).
+  clientLogThinned: reg(new Counter('opentes3_client_log_thinned_total', 'Renderer counters in /clientlog left out: one a minute from each page is kept (finding 1029).', [])),
   clientLogDropped: reg(new Counter('opentes3_client_log_dropped_total', '/clientlog lines dropped by the byte budget.', [])),
   // OT3-278: other players' puppets on a client vs their newest received pose (drift.lua), one
   // observation per client 10 s window and quantile; delay = the interpolation delay in use.
@@ -857,12 +870,26 @@ export const metrics = {
   clientDraws: reg(new Histogram('opentes3_client_draws_per_frame', 'Per-client 5 s telemetry window: draw calls per frame, by renderer and quality tier.', ['renderer', 'tier'], [250, 500, 750, 1000, 1250, 1500, 1750, 2000, 2500, 3000, 4000])),
   // OT3-1108: the actors' share of those draws (telemetry actorDraws= / actorShadowDraws=, the engine's own count).
   clientActorDraws: reg(new Histogram('opentes3_client_actor_draws_per_frame', 'Per-client 5 s telemetry window: the draws per frame of the actors (NPCs, creatures, players), by pass (main view or shadow maps) and quality tier.', ['pass', 'tier'], [0, 25, 50, 100, 200, 300, 400, 600, 800, 1000, 1500])),
+  // OT3-1499 IG4: the page's frame time by adapter class (telemetry gpu=, play/index.html omwGpuClass) and tier.
+  clientFrameMsByGpu: reg(new Histogram('opentes3_client_frame_ms_by_gpu', 'Per-client 5 s telemetry window: mean frame ms (frameMs=), by adapter class (igpu, dgpu, apple, sw, unknown) and quality tier.', ['gpu', 'tier'], [8, 12, 16, 20, 25, 33, 50, 75, 100, 200, 500, 1000, 2000])),
   // OT3-1340 (U6): the share of the window's frames spent under water (telemetry uw=), by quality tier.
   clientUnderwater: reg(new Histogram('opentes3_client_underwater_share', 'Per-client 5 s telemetry window: the share of engine frames spent under water, by quality tier.', ['tier'], [0, 0.01, 0.05, 0.1, 0.25, 0.5, 0.9, 1])),
-  clientGpuMs: reg(new Histogram('opentes3_client_gpu_frame_ms', 'Per-client 5 s telemetry window: GPU ms per frame (WebGL2, where the browser has the timer query), by quality tier.', ['tier'], [1, 2, 4, 6, 8, 12, 16, 20, 25, 33, 50, 100])),
+  clientGpuMs: reg(new Histogram('opentes3_client_gpu_frame_ms', 'Per-client 5 s telemetry window: GPU ms per frame (where the browser has the timer query), by renderer and quality tier.', ['renderer', 'tier'], [1, 2, 4, 6, 8, 12, 16, 20, 25, 33, 50, 100])),
+  // OT3-1793: WebGPU [telemetry] windows that carry the health fields (kind="all") and those with a miss.
+  clientRenderHealthWindows: reg(new Counter('opentes3_client_render_health_windows_total', 'Per-client 5 s telemetry windows carrying the renderer health fields (kind=all), and those with missTextures>0, missModules>0, skippedDraws>0, texSkipped>0 or asyncFail>0, by renderer.', ['renderer', 'kind'])),
   clientMemoryEvents: reg(new Counter('opentes3_client_memory_events_total', 'Client memory events: warn (past the tier budget), critical (1.5x or a failed growth), oom (growth failed or the engine aborted out of memory).', ['kind'])),
+  clientFileStops: reg(new Histogram('opentes3_client_file_stop_seconds', 'Finding 1769: times a client\'s game stood still 0.3 s or more for a file (the three longest of each 5 s), by moment (start, cell, place), kind of the longest file, whether it had been asked for early and whether it came over the line or from the device.', ['when', 'file', 'asked', 'from'], [0.3, 0.5, 1, 2, 5, 10, 30])),
+  clientFileWaits: reg(new Counter('opentes3_client_file_wait_seconds_total', 'Finding 1769: seconds clients\' games stood still for files, by part of the page\'s life (start, screen, play) and kind of file.', ['part', 'kind'])),
+  // Finding 1211: how each page's last run ended, said at its next start (play/index.html LASTRUN).
+  clientLastRuns: reg(new Counter('opentes3_client_last_runs_total', 'How a page\'s last run ended (end: killed, discarded, player, page, exit, gpu), what it was doing and whether it was hidden, told at the next start.', ['end', 'doing', 'hidden'])),
+  // Finding 1393: starts that stood still, told by the page (play/index.html BOOTWATCH).
+  clientBootStuck: reg(new Counter('opentes3_client_boot_stuck_total', 'Starts in which nothing moved any more, by stage (workers, files, compile, download) and what the page did: again (started again by itself), button (gave up and said so), replaced (one engine worker made again, the start went on).', ['stage', 'act'])),
+  // Finding 1397: which renderer each page started on, each step down from WebGPU, and why.
+  clientRenderer: reg(new Counter('opentes3_client_renderer_total', 'Page starts (what=boot), steps down while running (what=step) and players in the world again after one (what=back), by where to (webgpu, webgl2, lighter, panel) and why.', ['what', 'to', 'why'])),
+  // Finding 1212: why the browser says a page died (its own crash reports on /clientlog; Chrome and Edge).
+  clientCrashReports: reg(new Counter('opentes3_client_crash_reports_total', 'The browser\'s own crash reports: oom, unresponsive (the player closed a page that did not answer) or crash, and whether the page was hidden.', ['reason', 'hidden'])),
   // ---- OT3-275: the phase budget (phase/budget.ts). Collectors wired in server.ts.
-  phaseActive: reg(new LabeledGauge('opentes3_phase_active_peer_phases', 'Distinct peer phase keys the region\'s peer holds (engine mask: 64; cap [phases] maxActivePerRegion).', ['region'])),
+  phaseActive: reg(new LabeledGauge('opentes3_phase_active_peer_phases', 'Distinct peer phase keys the region\'s peer holds (engine mask: 256; cap [phases] maxActivePerRegion).', ['region'])),
   phaseMaxPerCell: reg(new LabeledGauge('opentes3_phase_max_per_cell', 'Most peer phases admitted in one cell of the region (cap [phases] maxActivePerCell).', ['region'])),
   phaseMaxDemandPerCell: reg(new LabeledGauge('opentes3_phase_max_demand_per_cell', 'Most peer phases DEMANDED (admitted + capped) in one cell of the region.', ['region'])),
   phaseCellsOverAlert: reg(new LabeledGauge('opentes3_phase_cells_over_alert', 'Cells demanding more than [phases] alertActivePerCell peer phases (alert on > 0).', ['region'])),

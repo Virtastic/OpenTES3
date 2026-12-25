@@ -73,7 +73,7 @@ function setup(opts: { online?: string[]; allow?: boolean; editThrows?: boolean 
       staffRespawn: () => { fx.edits.push('respawn'); return 'down'; }, staffUnprotect: () => true },
     questRepair: { inspect: () => ({ journal: {}, globals: {} }), setStage: () => true, clearSpawnCooldowns: () => {} },
     facts: {
-      clear: async (c: string) => { fx.cleared.push(c); return { removed: [], kept: [], failed: [], online: false }; },
+      clear: async (c: string) => { fx.cleared.push(c); return { removed: [], kept: [], failed: [], waits: [], online: false }; },
       list: async (c: string) => ({ charId: c, online: false, total: 0, cellCount: 0, limits: { perCell: 1, cells: 1 }, maxInCell: 0, cells: [], quests: [] }),
     },
     chars: {

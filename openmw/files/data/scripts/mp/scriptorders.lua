@@ -17,24 +17,39 @@
 -- goes to companion.lua as MP_ScriptOrderSelf. A cast uses mp.castSpell, a resurrect
 -- mp.resurrect, a werewolf mp.setWerewolf (OT3-1652), a drop mp.dropItem (OT3-1659),
 -- an arm mp.armItem (OT3-1665).
+local core = require('openmw.core')
+local types = require('openmw.types')
 local world = require('openmw.world')
 local mp = require('openmw.mp')
 
 local actors = require('scripts.mp.actors')
 local combat = require('scripts.mp.combat')
+local shared = require('scripts.mp.shared')
 
 local scriptorders = { handlers = {} }
 
 -- The actor a script names by record id ("AiFollow gidar", "StartCombat skaal_guard_a1"), on
 -- this engine: the active actor with that record nearest the ordered one. Bounded by the
 -- active-actor list (the cells around the players), never a world scan.
-local function nearestByRecord(recordId, near)
+-- Finding 623: and one the ordered actor and the reporter (`avatar`) both see. Each character may
+-- have a copy of the named actor (two escorts of J'Saddha on one road), and the nearest was
+-- another character's: the hunters fell on B's slave for A's quest.
+local function phaseTags(obj)
+    local ok, tags = pcall(mp.refPhases, obj)
+    return ok and tags or nil
+end
+local function nearestByRecord(recordId, near, avatar)
     local want = string.lower(tostring(recordId or ''))
     if want == '' then return nil end
     local best, bestD = nil, math.huge
+    local nearTags, avatarTags = phaseTags(near), avatar and phaseTags(avatar) or nil
+    local function seen(a)
+        local t = phaseTags(a)
+        return shared.phasesMeet(nearTags, t) and shared.phasesMeet(avatarTags, t)
+    end
     for _, a in ipairs(world.activeActors) do
         local ok, rid = pcall(function() return a.recordId end)
-        if ok and rid and string.lower(rid) == want and a ~= near then
+        if ok and rid and string.lower(rid) == want and a ~= near and shared.oneSpace(a, near) and seen(a) then
             local okd, d = pcall(function() return (a.position - near.position):length() end)
             if okd and d < bestD then best, bestD = a, d end
         end
@@ -60,13 +75,82 @@ end
 -- What was done with the last order, for the scenarios (s-numbered harness checks read it).
 local function mirror(s) pcall(function() mp.set('scriptOrder', s) end) end
 
+-- Finding 630: ORDERS TO A COPY STILL BEING BUILT WAIT FOR IT. A fight a script orders makes the
+-- character's own copy (OT3-358), and the script's next lines in the same frame (ModHealth,
+-- BecomeWerewolf, SetFight) name that copy before it stands: they were dropped as `no-actor`, or
+-- undone when the copy took its original's bars. In order, at most HELD_S, bounded.
+local held, HELD_S, HELD_MAX = {}, 10, 64
+-- Finding 1476: given again after a restart (`again`): this simulator may still be loading the place, and everybody's come at once.
+-- They have places of their own: the server thinks them told, and nobody says them a third time.
+local HELD_AGAIN_S, HELD_AGAIN_MAX = 60, 256
+local function sameCopy(a, b)
+    local ok, same = pcall(function() return a.vphase == b.vphase and a.net == b.net and (a.ref and a.ref.id) == (b.ref and b.ref.id) end)
+    return ok and same
+end
+-- Finding 1474: ...and so does an order that comes before the simulator is told of the copy: the first leg of every walk
+-- that makes one (Uryn Maren, Fargoth) was dropped, and the script waited for good for him to arrive.
+function actors.copyToCome(data, now)
+    -- Finding 2001: nor is anybody here while a simulator that has just started loads the cell.
+    if data.vphase == nil then return not actors.standsHere(data) end
+    local variants = require('scripts.mp.variants')
+    return variants.building(data, now) or variants.unknown(data)
+end
+local function holdOrder(data)
+    if data.vphase ~= nil and type(data.vphase) ~= 'string' then return false end
+    -- Finding 2001: HELD_MAX for copies and as many for the rest, so that who never comes takes no copy's place.
+    local wait, n, again, till = false, 0, data.again == true, 0
+    for _, h in ipairs(held) do
+        if (h.data.again == true) == again and (again or (h.data.vphase == nil) == (data.vphase == nil)) then n = n + 1 end
+        if sameCopy(h.data, data) then wait, till = true, math.max(till, h.untilT) end -- whoever waits behind another waits as long
+    end
+    if n >= (again and HELD_AGAIN_MAX or HELD_MAX) then return false end
+    local now = core.getRealTime()
+    if not wait and not actors.copyToCome(data, now) then return false end
+    held[#held + 1] = { data = data, untilT = math.max(till, now + (again and HELD_AGAIN_S or HELD_S)) }
+    return true
+end
+scriptorders.heldCount = function() return #held end -- test handle
+local applyOrder
+-- Each look goes through all copies the simulator holds: 256 waiting cost 8 to 34 ms (measured), so many are looked at four times
+-- a second. All together: a new order must not overtake an older one to the same person.
+local nextLook, FEW, LOOK_S = 0, 32, 0.25
+actors.heldOrdersTick = function()
+    if not held[1] then return end
+    local now, keep, go = core.getRealTime(), {}, {}
+    if #held > FEW and now < nextLook and nextLook - now <= LOOK_S then return end
+    nextLook = now + LOOK_S
+    for _, h in ipairs(held) do
+        if now <= h.untilT and actors.copyToCome(h.data, now) then keep[#keep + 1] = h else go[#go + 1] = h end
+    end
+    held = keep
+    for _, h in ipairs(go) do
+        pcall(h.walk and actors.handlers.MP_ActorAI or applyOrder, h.data)
+    end
+end
+-- The same walk with script classes off, or from a line of dialogue: the page's claim, relayed as ActorAI (actors.lua).
+function actors.holdWalk(data)
+    if data.waited == true or not holdOrder(data) then return false end
+    local again = { waited = true }
+    for k, v in pairs(data) do again[k] = v end
+    held[#held].data, held[#held].walk = again, true
+    return true
+end
+
 scriptorders.handlers.MP_ScriptOrder = function(data)
     if not mp.isSystem() then return end -- only a holder (the peer) carries orders out
+    if holdOrder(data) then mirror(tostring(data.kind) .. ':held'); return end
+    applyOrder(data)
+end
+applyOrder = function(data)
     local obj = actors.actorOf(data)
     local kind, a, by = data.kind, type(data.args) == 'table' and data.args or {}, data.by
-    if not obj then mirror(tostring(kind) .. ':no-actor'); return end
+    if not obj then
+        mirror(tostring(kind) .. ':no-actor')
+        if data.vphase ~= nil or data.again then print(string.format('[mp] script order %s dropped: no copy %s here (%s)', tostring(kind), tostring(data.vphase), tostring(data.script))) end
+        return
+    end
     local avatar = by ~= nil and actors.playerObjOf(by) or nil
-    local addr = { ref = data.ref, net = data.net, cellKey = data.cellKey, vphase = data.vphase } -- OT3-271: a variant's
+    local addr = { ref = data.ref, net = data.net, cellKey = data.cellKey, vphase = data.vphase, waited = true } -- OT3-271: a variant's
     local function with(t) for k, v in pairs(addr) do t[k] = v end; return t end
     local rid = tostring(obj.recordId)
     print(string.format('[mp] script order %s on %s by player %s (%s)', tostring(kind), rid, tostring(by), tostring(data.script)))
@@ -78,10 +162,12 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
         mirror(tostring(kind) .. ':not-the-line'); return
     end
 
+    -- Finding 2062: a scripted walk says whether it is a sneaking one; whatever is ordered next ends it.
+    if actors.setCreeping and (kind == 'ai' or kind == 'combat' and a.on == true) then actors.setCreeping(obj, kind == 'ai' and a.sneak == true) end
     if kind == 'ai' then
         local pkg = a.package
         if pkg == 'travel' and type(a.x) == 'number' then
-            actors.handlers.MP_ActorAI(with({ travel = { x = a.x, y = a.y or 0, z = a.z or 0 } }))
+            actors.handlers.MP_ActorAI(with({ travel = { x = a.x, y = a.y or 0, z = a.z or 0, sneak = a.sneak == true or nil } }))
         elseif pkg == 'wander' then
             toSelf(obj, { kind = 'wander', range = tonumber(a.range) or 0, duration = tonumber(a.duration) or 0 })
         elseif pkg == 'follow' or pkg == 'escort' then
@@ -94,7 +180,7 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
                 if not avatar then mirror('follow:no-avatar'); return end
                 actors.handlers.MP_ActorAI(with({ follow = by, escort = escort }))
             else
-                local t = nearestByRecord(a.target, obj)
+                local t = nearestByRecord(a.target, obj, avatar)
                 if not t then mirror('follow:no-target'); return end
                 pcall(function()
                     obj:sendEvent('StartAIPackage', escort and { type = 'Escort', target = t,
@@ -109,7 +195,7 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
                 if not avatar then mirror('combat:no-avatar'); return end
                 actors.handlers.MP_ActorAI(with({ combat = by }))
             else
-                local t = nearestByRecord(a.target, obj)
+                local t = nearestByRecord(a.target, obj, avatar)
                 if not t then mirror('combat:no-target'); return end
                 -- An order never makes a story actor a victim the reporter may not hurt (OT3-164):
                 -- the licence that stops their blows stops their script's fight too.
@@ -121,6 +207,7 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
             -- whose script set this original on another NPC forked it: their fight goes on with
             -- their copy, so the original leaves the ordered fight and its target leaves the
             -- original. Nothing else of either actor's fights is touched.
+            -- (No avatar in the search: the orderer's phase no longer holds these two.)
             local t = nearestByRecord(a.standDown, obj)
             toSelf(obj, { kind = 'stopcombat', target = t })
             if t then toSelf(t, { kind = 'stopcombat', target = obj }) end
@@ -150,6 +237,9 @@ scriptorders.handlers.MP_ScriptOrder = function(data)
         if type(a.spell) ~= 'string' or not mp.castSpell then return end
         pcall(mp.castSpell, obj, a.spell, target)
     elseif kind == 'resurrect' then
+        -- Finding 630: said on the revive edge, so the clients keep the script's variables.
+        local okD, isDead = pcall(types.Actor.isDead, obj)
+        if okD and isDead and data.vphase == nil and actors.scriptRise then actors.scriptRise(obj) end
         pcall(mp.resurrect, obj)
     elseif kind == 'werewolf' then
         -- OT3-1652 (finding 176): BecomeWerewolf / UndoWerewolf from a client-class script

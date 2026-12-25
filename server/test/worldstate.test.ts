@@ -240,8 +240,10 @@ test('world objects and containers end to end', async (t) => {
   await t.test('tombstones: delete of placed removes entry, idempotent re-delete', async () => {
     a.sendEvent('ObjectDelete', { net: barrelNetId, cellKey: '0,0' });
     await a.waitEvent('ObjectDelete', (v) => (v as { net?: number }).net === barrelNetId);
-    a.sendEvent('ObjectDelete', { net: barrelNetId, cellKey: '0,0' }); // idempotent
-    await a.waitEvent('ObjectDelete', (v) => (v as { net?: number }).net === barrelNetId);
+    a.inbox.events.length = 0;
+    a.sendEvent('ObjectDelete', { net: barrelNetId, cellKey: '0,0' }); // again: a no-op (finding 650: said to nobody)
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(a.inbox.events.some((e) => e.name === 'ObjectDelete'), false);
     a.inbox.events.length = 0; // entry sent the 3x3's records; only the answer to THIS request counts
     a.sendEvent('ResyncRequest', { cellKey: '0,0' });
     const state = (await a.waitEvent('WorldCellState')).value as { placed: unknown[]; deleted: string[] };
@@ -745,7 +747,7 @@ test('ActorDisposition cm: bounded from the holder, stripped from a talker (OT3-
   assert.deepEqual(got.cm, { fh: 4, att: true, al: false }, 'three bounded fields, nothing else');
 
   // OT3-1063 (finding 015): `alp`, who the witness is alarmed ABOUT, relays as positive player ids
-  // (at most 32); an empty list stays a list (alarmed about nobody, not the shared flag).
+  // (at most 1024, finding 1876; it was 32); an empty list stays a list (alarmed about nobody, not the shared flag).
   bob.inbox.events.length = 0;
   peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 52, cm: { fh: 0, att: false, al: true, alp: [7, 0, -3, 2.5, 'x', 9] } });
   assert.deepEqual(((await bob.waitEvent('ActorDisposition')).value as { cm?: unknown }).cm, { fh: 0, att: false, al: true, alp: [7, 9] },
@@ -754,8 +756,8 @@ test('ActorDisposition cm: bounded from the holder, stripped from a talker (OT3-
   peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 53, cm: { fh: 0, att: false, al: true, alp: [] } });
   assert.deepEqual(((await bob.waitEvent('ActorDisposition')).value as { cm?: unknown }).cm, { fh: 0, att: false, al: true, alp: [] });
   bob.inbox.events.length = 0;
-  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 54, cm: { fh: 0, att: false, al: true, alp: Array.from({ length: 40 }, (_, i) => i + 1) } });
-  assert.equal((((await bob.waitEvent('ActorDisposition')).value as { cm: { alp: number[] } }).cm.alp).length, 32, 'bounded');
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 54, cm: { fh: 0, att: false, al: true, alp: Array.from({ length: 1100 }, (_, i) => i + 1) } });
+  assert.equal((((await bob.waitEvent('ActorDisposition')).value as { cm: { alp: number[] } }).cm.alp).length, 1024, 'bounded, but not below a full world (finding 1876)');
 
   bob.inbox.events.length = 0;
   peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 51, cm: 'nope' });
@@ -800,10 +802,10 @@ test('a followed actor: its follow package and done reach only the owner; others
   await peer.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === ownerId);
 
   owner.inbox.events.length = 0; by.inbox.events.length = 0;
-  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ap: { t: 3 } });
-  assert.deepEqual(((await owner.waitEvent('ActorDisposition')).value as { ap?: unknown }).ap, { t: 3 }, 'the owner reads follow');
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ap: { t: 3, w: true } });
+  assert.deepEqual(((await owner.waitEvent('ActorDisposition')).value as { ap?: unknown }).ap, { t: 3, w: true }, 'the owner reads follow');
   const seen = (await by.waitEvent('ActorDisposition')).value as { ap?: unknown; disposition?: unknown };
-  assert.deepEqual(seen.ap, { t: -1 }, 'a bystander reads none');
+  assert.deepEqual(seen.ap, { t: -1, w: true }, 'a bystander reads none, and that it stops nobody (finding 1233)');
   assert.equal(seen.disposition, 50, 'the rest of the beat is unchanged');
 
   peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 51, ap: { t: 5, tp: ownerId } });
@@ -894,6 +896,26 @@ test('ActorDisposition ai: bounded from a talker, relayed without their disposit
   assert.deepEqual(fromHolder.ai, { fight: 90 }, "the holder's beat carries the AI settings too");
 });
 
+// Finding 983: "Get away from me, vampire!" ends with ModFlee 100. Relayed, it made the NPC run from
+// every fight, whoever it was with. It is told to the holder as what the NPC feels toward that player.
+test('a Flee the talker raised is theirs alone; a lowered one is shared (finding 983)', async (t) => {
+  const { bob, peer, epoch, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  assert.equal(((await alice.waitEvent('DialogueLockResult')).value as { granted: boolean }).granted, true);
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 30, flee: 20, alarm: 100 } });
+  await bob.waitEvent('ActorDisposition');
+  bob.inbox.events.length = peer.inbox.events.length = 0;
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 0, ai: { fight: 30, flee: 100, alarm: 100 } });
+  type Told = { personalFor?: number; flee?: number; ai?: Record<string, number> };
+  const told = (await peer.waitEvent('ActorDisposition', (v) => (v as Told).flee !== undefined)).value as Told;
+  assert.deepEqual([told.personalFor, told.flee, told.ai], [aliceId, 100, undefined]);
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 0, ai: { flee: 10 } });
+  await bob.waitEvent('ActorDisposition', (v) => (v as Told).ai?.['flee'] === 10);
+  const seen = [...bob.inbox.events, ...peer.inbox.events].filter((e) => e.name === 'ActorDisposition').map((e) => (e.value as Told).ai?.['flee']);
+  assert.ok(!seen.includes(100), `the shared NPC never flees everybody: ${seen}`);
+});
+
 // OT3-278 (dialogue F1): the holder's disposition is the SHARED base; a talker's persuasion
 // is their own MODIFIER over it. The holder's re-broadcast (every time someone enters the
 // cell) carries only the base, the modifier is replayed per character on entry (and after a
@@ -965,6 +987,40 @@ test('personal disposition: a modifier over the shared base, never overwritten b
   back.sendCellChange('0,0', 0, 0, 0);
   const relog = (await back.waitEvent('ActorDisposition', (v) => (v as { own?: number }).own !== undefined)).value as Record<string, unknown>;
   assert.equal(relog['personal'], 40, 'the bribe survives a relog');
+});
+
+// Finding 564: a player usually walks into a room nobody is simulating yet (the peer takes it up to 2 s
+// later), so the modifier told on entry had no holder to go to. The holder's first word about the NPC
+// is the moment it can use it.
+test('finding 564: a holder that arrives after the player still hears how the NPC feels about them', async (t) => {
+  const { server, peer, epoch, human } = await heldCell(t);
+  const { c: alice, playerId: aliceId } = await human('Alice');
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 40 });
+  await alice.waitEvent('ActorDisposition', (v) => (v as { disposition?: number }).disposition === 40);
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: true });
+  await alice.waitEvent('DialogueLockResult');
+  alice.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: 0, disposition: 80, mod: 40 });
+  await peer.waitEvent('ActorDisposition', (v) => (v as { personalFor?: number }).personalFor === aliceId);
+  alice.sendEvent('DialogueLock', { ref: NPC, cellKey: '0,0', want: false });
+
+  peer.close(); // nobody simulates the room now
+  await peer.closed;
+  alice.sendCellChange('5,5', 0, 0, 0);
+  await new Promise((r) => setTimeout(r, 100));
+  alice.inbox.events.length = 0;
+  alice.sendCellChange('0,0', 0, 0, 0);
+  await alice.waitEvent('ActorDisposition', (v) => (v as { personal?: number }).personal === 40);
+
+  const next = await TestClient.simPeer(server.port, 'peer-secret-1', 'simpeer-world-2'); // the first one's account exists
+  t.after(() => next.close());
+  next.sendCellChange('0,0', 0, 0, 0);
+  const again = ((await next.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === '0,0')).value as { epoch: number }).epoch;
+  next.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch: again, disposition: 40 });
+  const told = (await next.waitEvent('ActorDisposition', (v) => (v as { personalFor?: number }).personalFor !== undefined)).value as Record<string, unknown>;
+  assert.equal(told['personalFor'], aliceId);
+  assert.equal(told['personal'], 40);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(next.inbox.events.filter((e) => e.name === 'ActorDisposition').length, 0, 'nothing about bob, who never moved him');
 });
 
 // OT3-278 (dialogue F6) / OT3-790: as vanilla, an NPC refuses a talk with the one it is fighting;
@@ -1086,11 +1142,17 @@ test('a second follow claim on an owned NPC forks a private copy, or is refused 
     await c.waitEvent('DialogueLockResult', (v) => (v as { granted: boolean }).granted);
   };
   const forks: number[] = [];
-  // Bob's claim takes the shared original (escort.ts starts nothing for him: say no phase slot).
   let outcome: 'forked' | 'not_relevant' | 'capped' = 'capped';
   server.world.onEscortOrder = (p) => { forks.push(p.id); return outcome; };
 
   await talk(bob);
+  // Finding 515: a quest NPC with no phase slot left for bob's own copy is refused; the shared
+  // original is not walked away from everyone else.
+  bob.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: bobId });
+  assert.equal(((await bob.waitEvent('ScriptOrderRefused')).value as { why?: string }).why, 'escort_capped');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorAI' && (e.value as { follow?: number }).follow === bobId).length, 0);
+  // Bob's claim takes the shared original (escort.ts starts nothing for him: not phase-relevant).
+  outcome = 'not_relevant';
   bob.sendEvent('ActorAI', { cellKey: '0,0', epoch: 0, ref: NPC, follow: bobId, escort: { x: 1, y: 2, z: 3, duration: 0 } });
   await peer.waitEvent('ActorAI', (v) => (v as { follow?: number }).follow === bobId);
   forks.length = 0;
@@ -1494,6 +1556,25 @@ test('OT3-795: a talker\'s combat claim on a hostile-by-default NPC still reache
   assert.equal(claim.combat, alicePid, 'the holder starts the fight with the taunter only');
   const aliceChar = server.roster.inWorld().find((p) => p.name === 'Alice')!.charId!;
   assert.equal(server.phases.wantedKeyOf(aliceChar, '0,0'), undefined, 'no fork');
+});
+// Finding 1305: with a second guard at the player's side the server took HIM for the arresting one, and the first,
+// whose window was on the screen, was an ordinary talker: resisting him became a private fight.
+test('finding 1305: a second guard who arrives does not make the first one\'s arrest a private fight', async (t) => {
+  const { server, bob, peer, epoch, human } = await heldCell(t);
+  const { c: alice, playerId: alicePid } = await human('Alice');
+  const guard2 = { __refnum: { index: 778, contentFile: 0 } };
+  let forks = 0;
+  server.world.onCombatOrderFork = () => { forks++; return 'forked'; };
+  peer.sendEvent('ActorDisposition', { ref: NPC, cellKey: '0,0', epoch, disposition: 50, ai: { fight: 30, flee: 0, alarm: 100 } });
+  await bob.waitEvent('ActorDisposition');
+  server.roster.get(alicePid)!.bounty = 40; // finding 1864: an arrest is for somebody who owes
+  for (const guard of [NPC, guard2]) peer.sendEvent('PlayerArrest', { id: alicePid, guard });
+  await alice.waitEvent('PlayerArrest', (v) => (v as { guard: { __refnum: { index: number } } }).guard.__refnum.index === 778);
+  peer.inbox.events.length = 0;
+  alice.sendEvent('ActorAI', { ref: NPC, cellKey: '0,0', epoch: 0, combat: alicePid }); // "Then pay with your blood, outlaw!"
+  const claim = (await peer.waitEvent('ActorAI', (v) => (v as { combat?: number }).combat !== undefined, 4000)).value as { combat?: number };
+  assert.equal(claim.combat, alicePid, 'the guard who spoke fights in everybody\'s world');
+  assert.equal(forks, 0, 'no private copy of him');
 });
 const settleMs = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

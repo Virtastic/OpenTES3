@@ -17,6 +17,7 @@ import { MSG_PLAYER_INPUT, MSG_PLAYER_STATE_BATCH, MSG_AVATAR_MOVE_BATCH, packIn
 // concurrently, so a busy machine can take seconds to answer a register/login. Real
 // failures still surface via the assertions; this only bounds a genuine hang.
 const DEFAULT_TIMEOUT_MS = 20_000;
+const realTimeout = setTimeout; // a test with mocked timers keeps these limits
 
 // H2 probation would refuse every fresh test account's drops and slow its chat; the tests
 // model established players. test/probation.test.ts clears this to exercise probation itself.
@@ -61,7 +62,11 @@ export class TestClient {
   ackPhaseSets = true;
 
   readonly inbox: Inbox = { json: [], events: [], batches: [], actorBatches: [], stateBatches: [], inputForwards: [] };
-  readonly closed: Promise<{ code: number; reason: string }>;
+  // No wait without a limit (helperlimits.test.ts): one that never ended held up the whole suite and the image build.
+  static OPEN_LIMIT_MS = 30_000;
+  static CLOSE_LIMIT_MS = 60_000;
+  /** The close, whenever it comes: for a watcher over a whole run (bots). A test awaits `closed`. */
+  readonly whenClosed: Promise<{ code: number; reason: string }>;
   isClosed = false;
   closeInfo = ''; // "1008 IP_CAP", plus the SessionDisconnect code if one arrived: a wait that dies on close says WHY
   private seq = 0;
@@ -95,7 +100,7 @@ export class TestClient {
       }
       this.wake();
     });
-    this.closed = new Promise((resolve) => {
+    this.whenClosed = new Promise((resolve) => {
       ws.on('close', (code, reason) => {
         this.isClosed = true;
         const dc = this.inbox.json.find((m) => m.t === 'SessionDisconnect');
@@ -105,6 +110,21 @@ export class TestClient {
       });
     });
     ws.on('error', () => {}); // surfaced via closed/connect rejection instead
+  }
+
+  /** The close, or an error after CLOSE_LIMIT_MS from asking. */
+  get closed(): Promise<{ code: number; reason: string }> {
+    const ms = TestClient.CLOSE_LIMIT_MS, asked = new Error('asked here');
+    return new Promise((resolve, reject) => {
+      const timer = realTimeout(() => reject(new Error(this.gaveUp('the server to close the connection', ms), { cause: asked })), ms);
+      timer.unref();
+      void this.whenClosed.then((info) => { clearTimeout(timer); resolve(info); });
+    });
+  }
+
+  private gaveUp(what: string, ms: number): string {
+    const had = this.inbox.json.slice(-3).map((m) => m.t).concat(this.inbox.events.slice(-3).map((e) => e.name));
+    return `timeout after ${ms} ms waiting for ${what} (unread last: ${had.join(', ') || 'nothing'})`;
   }
 
   private wake(): void {
@@ -122,13 +142,14 @@ export class TestClient {
     subprotocol: string | null = 'omw-mp.2',
     path = '/ws',
     headers: Record<string, string> = {},
+    /** The native engine offers no extensions (mwmp/websocket.cpp): nothing on a simulator's connection is compressed. */
+    peer = false,
   ): Promise<TestClient> {
     return new Promise((resolve, reject) => {
-      const ws = subprotocol
-        ? new WebSocket(`ws://127.0.0.1:${port}${path}`, subprotocol, { headers })
-        : new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers });
+      const url = `ws://127.0.0.1:${port}${path}`, ms = TestClient.OPEN_LIMIT_MS, opts = { headers, handshakeTimeout: ms, ...(peer ? { perMessageDeflate: false } : {}) };
+      const ws = subprotocol ? new WebSocket(url, subprotocol, opts) : new WebSocket(url, opts);
       ws.once('open', () => resolve(new TestClient(ws)));
-      ws.once('error', reject);
+      ws.once('error', (e) => reject(/timed out/.test(e.message) ? new Error(`${url}: ${e.message} after ${ms} ms`) : e));
     });
   }
 
@@ -211,7 +232,7 @@ export class TestClient {
       if (found !== undefined) return found;
       if (this.isClosed) throw new Error(`socket closed while waiting for ${what} (${this.closeInfo})`);
       const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error(`timeout waiting for ${what}`);
+      if (remaining <= 0) throw new Error(this.gaveUp(what, timeoutMs));
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, remaining);
         this.waiters.push(() => {
@@ -312,8 +333,8 @@ export class TestClient {
 
   // Log in to an account that already exists — the cross-world identity case: a player who
   // registered in one world arriving at another that has never seen them.
-  async joinExisting(account: string, password = 'hunter22'): Promise<JsonMsg> {
-    this.hello();
+  async joinExisting(account: string, password = 'hunter22', manifest: ManifestEntry[] = MANIFEST): Promise<JsonMsg> {
+    this.hello(manifest);
     await this.waitJson('SessionHelloOk');
     this.login(account, password);
     const w = await this.waitJson('SessionWelcome');

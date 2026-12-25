@@ -30,14 +30,16 @@ test('OT3-1157: the generator host test passes (classes, gain to the class targe
   const dir = tmpDir('normalgen-');
   const exe = join(dir, 'normalgen');
   execFileSync('g++', ['-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', '-I', join(ROOT, 'openmw'),
-    join(ROOT, 'wasm-build', 'normalgen-hosttest', 'test.cpp'), join(ROOT, ...RES, 'normalgen.cpp'), join(ROOT, ...RES, 's3tcdecode.cpp'), '-o', exe],
+    join(ROOT, 'wasm-build', 'normalgen-hosttest', 'test.cpp'), join(ROOT, ...RES, 'normalgen.cpp'), join(ROOT, ...RES, 'normalgenold.cpp'), join(ROOT, ...RES, 's3tcdecode.cpp'), '-o', exe],
   { stdio: ['ignore', 'pipe', 'pipe'] });
   const run = spawnSync(exe, [], { encoding: 'utf8', maxBuffer: 1 << 20 });
   const out = String(run.stdout ?? '');
   assert.equal(run.status, 0, `normalgen host test failed:\n${out.split('\n').filter((l) => l.startsWith('FAIL')).join('\n') || out.slice(-2000)}`);
   srcMatch(out, /^0 failure\(s\)$/m);
   for (const line of ['median tilt hits the stone target', 'no seam ridge', 'the cut edge is no cliff', 'relief fades down the chain',
-    'a 256 px DXT1 decodes', 'a flat image gets no map', 'heads are off', 'Toksvig']) {
+    'a 256 px DXT1 decodes', 'a flat image gets no map', 'heads are off', 'Toksvig',
+    'a smooth wall stays smooth', 'the joints carry the relief, not the grain', 'a light joint of the list lies in the wall too',
+    'a painted edge of another colour is no cliff', 'no metal slope passes 18 deg', 'the old relief has its cliff']) {
     srcMatch(out, new RegExp(`^ok {3}${line}`, 'm'), line);
   }
 });
@@ -61,7 +63,7 @@ test('OT3-1157: the auto-use lookups take a generated map only where no real one
   srcMatch(st, /if \(generatedPending\)\s*return info;\s*mLayerInfoMap\.emplace_hint\(it, texture, info\);/);
   // The atlas keeps a generatable diffuse out (the visitor finds its map by the file name).
   srcMatch(read(...RES, 'scenemanager.cpp'), /\|\| \(mAutoUseNormalMaps && generated != nullptr && generated->mayGenerate\(fileName\)\)/);
-  srcMatch(read('openmw', 'components', 'CMakeLists.txt'), / s3tcdecode normalgen generatedmaps( materials materialsvfs)?\n/);
+  srcMatch(read('openmw', 'components', 'CMakeLists.txt'), / s3tcdecode normalgen normalgenold generatedmaps( materials materialsvfs)?\n/);
 });
 
 test('OT3-1157: the store generates one map a frame at most, on frames under the target, within a memory cap', engine, () => {
@@ -72,11 +74,31 @@ test('OT3-1157: the store generates one map a frame at most, on frames under the
   srcMatch(upd, /mCooldown = cooldownFrames\(ms\);/, 'rests after a costly map: the average added frame time stays under kAverageMs');
   srcMatch(read(...RES, 'generatedmaps.hpp'), /static constexpr double kAverageMs = 2\.0;/);
   srcMatch(g, /options\.mDownscale = mConfig\.mLevel >= 2 \? 1 : 2;\s*options\.mMaxSize = mConfig\.mLevel >= 2 \? 256 : 128;\s*options\.mGloss = mConfig\.mLevel >= 2;/);
+  // OT3-2512: in PBR-lite the gloss map's shininess replaces the roughness uniform, so both come from one number.
+  srcMatch(g, /options\.mRoughness = effectiveRoughness\(material, mConfig\.mPainted\);\s*options\.mLightIsLow = material\.mLightJoints;/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /config\.mPainted = Settings::shaders\(\)\.mPbrPainted;/);
   srcMatch(g, /if \(mBytes \+ bytes > mConfig\.mBudgetBytes\)\s*evictTo\(/);
   srcMatch(g, /e\.mNormal->referenceCount\(\) <= 1/, 'only maps no texture holds are dropped');
   srcMatch(g, /makeImage\(result\.mNormal, GL_RG8, GL_RG,/, 'RG8: the visitor sets reconstructNormalZ');
   // OT3-1181: the class comes from materials.yaml's normal: field, else the name heuristic.
   srcMatch(g, /if \(normalClassOf\(diffuse\) == NormalGen::MaterialClass::Off\)\s*return State::None;/);
+});
+
+test('OT3-2511: ?relief=old is one boot with the generator and the material table before: both are in the engine, and one setting picks both', engine, () => {
+  const g = read(...RES, 'generatedmaps.cpp');
+  srcMatch(g, /generate = mConfig\.mOldRelief \? &NormalGen::Old::generate : &NormalGen::generate;/);
+  srcMatch(g, /if \(mConfig\.mOldRelief\)\s*options\.mRoughness = material\.mMatched \? std::optional\(material\.mRoughness\) : std::nullopt;/);
+  srcMatch(g, /\|\| !generate\(rgba\.data\(\)/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), /config\.mOldRelief = !Settings::shaders\(\)\.mWebNewRelief;/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'engine.cpp'), /sharedMaterials\(mVFS\.get\(\),\s*Settings::shaders\(\)\.mWebNewRelief \? "materials\/materials\.yaml" : "materials\/materials-old\.yaml"\);/);
+  srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb new relief = true\n/);
+  // the web build packs only what the link script copies
+  srcMatch(read('wasm-build', 'link-openmw.sh'), /cp "\$ROOT\/openmw\/files\/data\/materials\/materials-old\.yaml" "\$ROOT\/fsroot\/resources\/vfs\/materials\/materials-old\.yaml"/);
+  const old = read('openmw', 'files', 'data', 'materials', 'materials-old.yaml'), now = read('openmw', 'files', 'data', 'materials', 'materials.yaml');
+  assert.ok(!old.includes('\nlight-joints:') && now.includes('\nlight-joints:'));
+  // the grain up close is another look: its list is the same in both
+  const grain = (s: string) => /\ngrain:\n((?: {2}- \S+\n)+)/.exec(s)?.[1];
+  assert.ok(grain(now) && grain(now) === grain(old), 'one grain list');
 });
 
 test('OT3-1157: created on the web build only, with the setting on and auto-use on; pumped every frame; terrain gets it', engine, () => {
@@ -124,16 +146,20 @@ function pageShaders(search: string): Map<string, string> {
   return out;
 }
 
-test('OT3-1157: the page writes nothing by default (off until the look call); ?gennormals= and ?genmaps= switch it per tier', page, () => {
-  for (const tier of ['low', 'mid', 'high']) assert.equal(pageShaders(`?tier=${tier}`).has('web generated normal maps'), false, tier);
+test('OT3-1157: on by default at the tier\'s level (maintainer 2026-12-10, row 34: low none, mid 1, high 2); ?gennormals=, ?genmaps= and [fx] off switch it', page, () => {
   const g = (q: string) => { const s = pageShaders(q); return [s.get('web generated normal maps'), s.get('web generated maps budget'), s.get('web generated maps frame ms')]; };
+  assert.equal(pageShaders('?tier=low').has('web generated normal maps'), false, 'low: none by default');
+  assert.deepEqual(g('?tier=mid'), ['1', '48', '20'], 'mid: level 1 by default');
+  assert.deepEqual(g('?tier=high'), ['2', '96', '18'], 'high: level 2 by default');
+  // [fx] off "gennormals" (OT3-1743) is ?gennormals=0; an explicit ?gennormals= / ?genmaps=1 still wins.
+  assert.equal(pageShaders('?tier=high&gennormals=0&x=1').has('web generated normal maps'), false);
   assert.deepEqual(g('?tier=high&gennormals=2'), ['2', '96', '18']);
   assert.deepEqual(g('?tier=mid&gennormals=1'), ['1', '48', '20']);
   assert.deepEqual(g('?tier=low&gennormals=1'), ['1', '16', '25'], 'low: a 16 MB cap');
   assert.deepEqual(g('?tier=high&genmaps=1'), ['2', '96', '18'], '?genmaps=1: the tier\'s level');
   assert.deepEqual(g('?tier=mid&genmaps=1'), ['1', '48', '20']);
   assert.deepEqual(g('?tier=low&genmaps=1'), ['1', '16', '25'], 'at least 1 when asked for');
-  for (const q of ['?tier=high&gennormals=0', '?tier=high&genmaps=0', '?gennormals=3', '?genmaps=2']) assert.equal(pageShaders(q).has('web generated normal maps'), false, q);
+  for (const q of ['?tier=high&gennormals=0', '?tier=high&genmaps=0', '?tier=low&gennormals=3', '?tier=low&genmaps=2']) assert.equal(pageShaders(q).has('web generated normal maps'), false, q);
   // They ride on the auto-use lookups: ?nomaps=1 drops those (and the engine creates no store then).
   const nomaps = pageShaders('?tier=high&gennormals=2&nomaps=1');
   assert.equal(nomaps.has('auto use object normal maps'), false);
@@ -149,8 +175,9 @@ test('OT3-1157 CM3: the terrain normal map fades out before the composite border
 
 test('OT3-1157: the WebGPU corpus has the RG normal map permutations a generated map makes', engine, async () => {
   const m = await import(join(ROOT, 'wasm-build', 'webgpu', 'permutations.mjs'));
-  assert.deepEqual(m.OBJECT_MATERIALS['diffuse+normal(rg)+specular'], { maps: { diffuseMap: 0, normalMap: 0, specularMap: 0 }, reconstructNormalZ: true });
-  assert.equal(m.OBJECT_MATERIALS['alpha-tested+normal(rg)'].reconstructNormalZ, true);
+  // OT3-1834: the added maps are on the units after the diffuse (one unit holds one map)
+  assert.deepEqual(m.OBJECT_MATERIALS['diffuse+generated normal1+gloss2'], { maps: { diffuseMap: 0, normalMap: 1, specularMap: 2 }, reconstructNormalZ: true });
+  assert.equal(m.OBJECT_MATERIALS['alpha-tested+generated normal1'].reconstructNormalZ, true);
   const keys = new Set(m.permutations().map(([t, d]: [string, Record<string, string>]) => m.permutationKey(t, d)));
   const terrain = (d: Record<string, boolean>) => m.permutationKey('terrain.frag', m.terrainDefines(d));
   assert.ok(keys.has(terrain({ normalMap: true, reconstructNormalZ: true })), 'one-layer terrain chunk with a generated map');

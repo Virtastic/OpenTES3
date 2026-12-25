@@ -8,7 +8,7 @@ import type { Player } from '../src/core/players';
 
 type Sent = { to: number; event: string; body: Record<string, unknown> };
 
-function world(n: number, seed = 1) {
+function world(n: number, seed = 1, blocked: (a: Player, b: Player) => boolean = () => false) {
   let s = seed;
   const rnd = (k: number) => { s = (s * 1103515245 + 12345) % 2 ** 31; return s % k; };
   const players: Player[] = [];
@@ -29,6 +29,7 @@ function world(n: number, seed = 1) {
     send: (p, event, body) => sent.push({ to: p.id, event, body }),
     ledger: (e) => ledger.push(e),
     now: () => 0,
+    blocked,
   });
   const ev = (p: Player, name: string, body: Record<string, string> = {}) =>
     trades.handleEvent(p, name, new Map(Object.entries(body)));
@@ -90,7 +91,7 @@ test('1,000 scripted trades: nothing duplicated or lost, disconnects mid-trade i
       const inv = w.client.get(s.to)!;
       for (const r of s.body.remove as Item[]) inv.set(r.id, (inv.get(r.id) ?? 0) - r.n);
       for (const r of s.body.add as Item[]) inv.set(r.id, (inv.get(r.id) ?? 0) + r.n);
-      w.trades.handleEvent(w.players[s.to - 1]!, 'TradeApplied', new Map());
+      w.trades.handleEvent(w.players[s.to - 1]!, 'TradeApplied', new Map([['id', s.body.id as number]])); // as global.lua does
     }
   };
   for (let i = 0; i < 1000; i++) {
@@ -184,4 +185,38 @@ test('OT3-941: an offer refused inside an open trade is told as open, the state 
   assert.deepEqual(ends, [a!.id, b!.id]);
   assert.equal(w.sent.filter((x) => x.event === 'TradeEnd' && x.body.why === 'cancelled').every((x) => x.body.open === undefined), true,
     'a real end carries no open flag');
+});
+
+// Finding 1107: two friends who both press Trade each got the other's question. The first to accept opened it, and
+// the second was told "One of you is busy (already trading ...)".
+test('1107: asking somebody who has just asked you opens the trade', () => {
+  const w = world(3);
+  const [a, b, c] = w.players;
+  w.ev(a!, 'TradeRequest', { name: 'P2' });
+  w.ev(b!, 'TradeRequest', { name: 'P1' });
+  const open = (id: number) => w.sent.filter((x) => x.event === 'TradeState' && x.to === id).length;
+  assert.deepEqual([open(1), open(2)], [1, 1]);
+  assert.equal(w.sent.filter((x) => x.event === 'TradeAsk' && x.to === 1).length, 0, 'and asks nothing back');
+  w.ev(a!, 'TradeOffer', { payload: JSON.stringify([{ id: 'gold_001', n: 1 }]) });
+  assert.equal(open(2), 2, 'it is a trade like any other');
+  w.ev(a!, 'TradeCancel');
+  w.ev(b!, 'TradeRequest', { name: 'P1' }); // the first question was used up: this one is new
+  assert.equal(w.sent.filter((x) => x.event === 'TradeAsk' && x.to === 1).length, 1);
+  w.ev(c!, 'TradeRequest', { name: 'P2' });
+  assert.equal(w.sent.filter((x) => x.event === 'TradeAsk' && x.to === 2 && x.body.fromName === 'P3').length, 1, 'somebody else still asks');
+});
+
+// Finding 1115: every other invite is gone once one of the two blocks the other; the trade question still stood.
+test('1115: a trade question is void once either side has blocked the other', () => {
+  let block = false;
+  const w = world(2, 1, () => block);
+  const [a, b] = w.players;
+  w.ev(a!, 'TradeRequest', { name: 'P2' });
+  block = true; // within the half minute the question is good for
+  w.ev(b!, 'TradeAccept', { name: 'P1' });
+  assert.equal(w.sent.filter((x) => x.event === 'TradeState').length, 0, 'no trade opens');
+  assert.deepEqual(w.sent.at(-1), { to: 2, event: 'TradeEnd', body: { ok: false, why: 'no_request' } }, 'told as an expired question: a block is not announced');
+  block = false;
+  w.ev(b!, 'TradeAccept', { name: 'P1' });
+  assert.equal(w.sent.filter((x) => x.event === 'TradeState').length, 0, 'and it does not come back with the block lifted');
 });

@@ -1,6 +1,11 @@
 # Low tier: NPCs pop in and out 43 m away (actors processing range 3072) (OT3-1065, pass 58)
 
+> **Rebuild (pass 328): cheaper, step 3.** AP1's price is 20 to 25 draws a person. With everybody in a few draws (part people) low can show people as far away as mid does. Their bones still move on the CPU.
+
 **Priority: P2** (AP1), **P3** (AP2). Look track, next tier after the top 10. Notes only, no run.
+
+**Counted in pass 333** (retail file, walls ignored, standing places chosen by hand): of the people within 7,168 units low leaves out 9 of 15 at Balmora's silt strider, 11 of 16 by
+the river, 9 of 12 in the high town, and 3 or 4 of 13 in Seyda Neen.
 
 ## What we have now
 
@@ -8,7 +13,8 @@
   server uses 4096 instead of 7168 (`:3437`). The page comment (`:3248`) says what matters for the look: the engine's
   `actors processing range` also decides which actors are **drawn**. Player puppets are exempt (`actors.cpp`), NPCs
   are not.
-- So on low an NPC or creature appears from nothing about 43 m away (3072 units, under half a cell) and vanishes again
+- **Corrected in pass 348:** they fade in over the last tenth of the range, 2,765 to 3,072 units (`Actors::updateVisibility`), so they do not pop. They still come late.
+- So on low an NPC or creature appears about 43 m away (3072 units, under half a cell) and vanishes again
   when the player walks off, in full daylight, while the land, statics and paged objects run to vd 8192. In a town
   (Balmora, Vivec) that is a crowd blinking in and out at the edge of a street; on open ground a cliff racer appearing
   in mid-air. The server streams NPCs at mid LOD out to `lodMidRadius = 8192` (`server/config.default.toml:942`), so

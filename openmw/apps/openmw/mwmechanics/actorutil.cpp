@@ -14,7 +14,11 @@
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
 #include "../mwworld/simanchorgrid.hpp"
+#include "../mwworld/worldmodel.hpp"
+#include "../mwmp/bodypass.hpp"
+#include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/strikehold.hpp"
 
 #include <components/settings/values.hpp>
 
@@ -24,8 +28,10 @@
 #include "../mwmechanics/npcstats.hpp"
 #include "../mwmechanics/magiceffects.hpp"
 
+#include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadmgef.hpp>
+#include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadskil.hpp>
 
 namespace MWMechanics
@@ -102,6 +108,202 @@ namespace MWMechanics
         return MWWorld::Ptr();
     }
 
+    namespace
+    {
+        // The bodies `actor` serves (playerSide). A summon serves its summoner whatever its packages
+        // say. A follower that is fighting its own leader has turned on it: it is on nobody's side,
+        // so the leader's friends may fight it and it them.
+        std::vector<MWWorld::Ptr> mastersOf(const MWWorld::Ptr& actor)
+        {
+            std::vector<MWWorld::Ptr> masters;
+            if (actor.isEmpty() || !actor.getClass().isActor())
+                return masters;
+            const ESM::RefNum summoner = MWMP::summonerOf(actor.getCellRef().getRefNum());
+            if (summoner.isSet())
+            {
+                const MWWorld::Ptr master = MWBase::Environment::get().getWorldModel()->getPtr(summoner);
+                if (!master.isEmpty())
+                    masters.push_back(master);
+                return masters;
+            }
+            const AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
+            for (const auto& package : ai)
+            {
+                if (!package->sideWithTarget())
+                    continue;
+                const MWWorld::Ptr target = package->getTarget();
+                if (!target.isEmpty() && !ai.isInCombat(target))
+                    masters.push_back(target);
+            }
+            return masters;
+        }
+
+        // The part of forkrule.lua the engine can read (mwmp/strikehold.hpp). `target` is an actor.
+        MWMP::StrikeVictim strikeVictimOf(const MWWorld::Ptr& target)
+        {
+            MWMP::StrikeVictim victim;
+            victim.placed = target.getCellRef().getRefNum().hasContentFile();
+            const CreatureStats& stats = target.getClass().getCreatureStats(target);
+            victim.dead = stats.isDead();
+            victim.respawning = target.getClass().isNpc()
+                ? (target.get<ESM::NPC>()->mBase->mFlags & ESM::NPC::Respawn) != 0
+                : (target.get<ESM::Creature>()->mBase->mFlags & ESM::Creature::Respawn) != 0;
+            victim.fight = static_cast<int>(stats.getAiSetting(AiSetting::Fight).getModified());
+            return victim;
+        }
+    }
+
+    int playerSide(const MWWorld::Ptr& actor)
+    {
+        if (!MWMP::isSimPeer() || actor.isEmpty())
+            return 0;
+        return MWMP::playerSideOf(
+            actor, [](const MWWorld::Ptr& body) { return MWMP::avatarPlayer(body.getCellRef().getRefNum()); },
+            [](const MWWorld::Ptr& body) { return mastersOf(body); });
+    }
+
+    int bodyMaster(const MWWorld::Ptr& actor)
+    {
+        if (!MWMP::isClient())
+            return playerSide(actor);
+        if (actor.isEmpty())
+            return 0;
+        if (actor == getPlayer())
+            return MWMP::kOwnMaster;
+        const ESM::RefNum ref = actor.getCellRef().getRefNum();
+        if (MWMP::isPlayerPuppet(ref))
+            return MWMP::playerOfPuppet(ref);
+        // What the simulator said (actors.lua ActorEquip `serves`). Its copy here knows no summoner and holds no package.
+        if (const int player = MWMP::servedPlayer(ref); player > 0)
+            return player == MWMP::localPlayer() ? MWMP::kOwnMaster : player;
+        // Else the follow a player claimed stands on the copy (scripts/mp/actors.lua MP_ActorAI).
+        return MWMP::playerSideOf(
+            actor, [](const MWWorld::Ptr& body) { return MWMP::playerOfPuppet(body.getCellRef().getRefNum()); },
+            [](const MWWorld::Ptr& body) { return mastersOf(body); });
+    }
+
+    bool walksWithPlayer(const MWWorld::Ptr& actor)
+    {
+        if (!MWMP::isSimPeer() || actor.isEmpty() || !actor.getClass().isNpc())
+            return false;
+        const AiSequence& ai = actor.getClass().getCreatureStats(actor).getAiSequence();
+        const AiPackageTypeId running = ai.getLastRunTypeId();
+        if (running != AiPackageTypeId::Follow && running != AiPackageTypeId::Escort)
+            return false;
+        for (const auto& package : ai)
+            if (package->getTypeId() == running)
+            {
+                const MWWorld::Ptr target = package->getTarget();
+                return !target.isEmpty() && MWMP::isAvatar(target.getCellRef().getRefNum());
+            }
+        return false;
+    }
+
+    bool playerSidesMayFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
+    {
+        const int actorSide = playerSide(actor);
+        if (actorSide <= 0)
+            return true;
+        const int targetSide = playerSide(target);
+        return MWMP::playerSidesMayFight(actorSide, targetSide, MWMP::pvpPairAllowed(actorSide, targetSide));
+    }
+
+    namespace
+    {
+        bool sameParty(const MWWorld::Ptr& a, const MWWorld::Ptr& b)
+        {
+            const int party = MWMP::partyOfPlayer(playerSide(a));
+            return party > 0 && party == MWMP::partyOfPlayer(playerSide(b));
+        }
+
+        // Does `caster` fight `target`, or `target` anybody on the side of player `side`?
+        bool fightsSide(const MWWorld::Ptr& caster, const MWWorld::Ptr& target, int side)
+        {
+            if (caster.getClass().getCreatureStats(caster).getAiSequence().isInCombat(target))
+                return true;
+            std::vector<MWWorld::Ptr> foes;
+            target.getClass().getCreatureStats(target).getAiSequence().getCombatTargets(foes);
+            return std::any_of(
+                foes.begin(), foes.end(), [side](const MWWorld::Ptr& foe) { return playerSide(foe) == side; });
+        }
+    }
+
+    bool foughtBySideOf(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker)
+    {
+        const int side = playerSide(attacker);
+        std::vector<MWWorld::Ptr> foes;
+        target.getClass().getCreatureStats(target).getAiSequence().getCombatTargets(foes);
+        return std::any_of(foes.begin(), foes.end(), [&](const MWWorld::Ptr& foe) {
+            return !foe.isEmpty()
+                && MWMP::fightExcusesBlow(side, playerSide(foe), foe.getClass().isNpc(), sameParty(attacker, foe));
+        });
+    }
+
+    bool finePaidFor(const MWWorld::Ptr& payer, const MWWorld::Ptr& leader)
+    {
+        return MWMP::fineEndsFight(playerSide(payer), playerSide(leader), sameParty(payer, leader),
+            MWMP::avatarBounty(leader.getCellRef().getRefNum()));
+    }
+
+    bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target)
+    {
+        if (!MWMP::isSimPeer() || attacker.isEmpty() || target.isEmpty())
+            return false;
+        if (playerSidesMayFight(attacker, target))
+            return false;
+        const ESM::RefNum body = target.getCellRef().getRefNum();
+        const bool copy = !MWMP::isAvatar(body) && !MWMP::summonerOf(body).isSet() && forksForStriker(target);
+        return MWMP::strikePassesBy(false, copy, sameParty(attacker, target));
+    }
+
+    bool magicRefused(const MWWorld::Ptr& caster, const MWWorld::Ptr& target, bool harmful, bool takesAway)
+    {
+        if (!harmful && !takesAway)
+            return false;
+        return MWMP::magicRefused(playerSidesMayFight(caster, target), harmful, takesAway, sameParty(caster, target));
+    }
+
+    bool strayMagicSpares(const MWWorld::Ptr& caster, const MWWorld::Ptr& target)
+    {
+        if (!MWMP::isSimPeer() || caster.isEmpty() || !caster.getClass().isActor() || target.isEmpty()
+            || !target.getClass().isActor() || MWMP::isAvatar(caster.getCellRef().getRefNum()))
+            return false;
+        const int side = playerSide(caster);
+        if (side <= 0)
+            return false;
+        const MWMP::StrikeVictim victim = strikeVictimOf(target);
+        const bool peaceful = victim.placed && !victim.dead && victim.fight < MWMP::kHostileFight;
+        return MWMP::strayMagicSpares(side, false, playerSide(target), peaceful, fightsSide(caster, target, side));
+    }
+
+    int creatureForksFor(const MWWorld::Ptr& caster, const MWWorld::Ptr& target)
+    {
+        if (!MWMP::isSimPeer() || caster.isEmpty() || !caster.getClass().isActor() || caster == target
+            || MWMP::isAvatar(caster.getCellRef().getRefNum()) || !forksForStriker(target))
+            return 0;
+        const int side = playerSide(caster);
+        return MWMP::creatureForks(side, false, playerSide(target), true) && fightsSide(caster, target, side) ? side : 0;
+    }
+
+    bool backfireForks(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim)
+    {
+        if (!MWMP::isSimPeer() || victim.isEmpty() || attacker == victim || !forksForStriker(attacker))
+            return false;
+        const int side = playerSide(victim);
+        if (!MWMP::creatureForks(side, false, playerSide(attacker), true))
+            return false;
+        MWMP::recordHeldStrike(
+            MWMP::avatarOfPlayer(side), MWMP::HeldStrike{ attacker.getCellRef().getRefNum(), {}, {}, true, true });
+        return true;
+    }
+
+    bool forksForStriker(const MWWorld::Ptr& target)
+    {
+        if (target.isEmpty() || !target.getClass().isActor())
+            return false;
+        return MWMP::holdsStrike(true, true, strikeVictimOf(target));
+    }
+
     MWWorld::Ptr nearestAvatarTo(const MWWorld::Ptr& ptr)
     {
         static const bool simPeer = std::getenv("OPENMW_MP_SYSTEM") != nullptr;
@@ -110,8 +312,9 @@ namespace MWMechanics
         const MWWorld::CellStore* here = ptr.getCell();
         const osg::Vec3f pos = ptr.getRefData().getPosition().asVec3();
         std::vector<MWWorld::Ptr> actors;
-        // Every actor the peer processes (a radius no world reaches): avatars are a handful.
-        MWBase::Environment::get().getMechanicsManager()->getActorsInRange(pos, 1e7f, actors);
+        // Finding 613: the players' bodies only. This copied every actor of every held cell, for each
+        // script that asked for the player's distance, each frame.
+        MWBase::Environment::get().getMechanicsManager()->getAvatarBodies(actors);
         MWWorld::Ptr best;
         float bestDist2 = std::numeric_limits<float>::max();
         // OT3-341: a script run FOR a player (its causer: the activator, the killer, the hitter,
@@ -119,7 +322,7 @@ namespace MWMechanics
         const int causer = MWMP::currentCauser();
         for (const MWWorld::Ptr& body : actors)
         {
-            if (body == ptr || !MWMP::isAvatar(body.getCellRef().getRefNum()))
+            if (body == ptr)
                 continue;
             // Interior coordinates mean nothing across a door: same room, or both outdoors.
             const MWWorld::CellStore* there = body.getCell();
@@ -143,13 +346,10 @@ namespace MWMechanics
         const int causer = MWMP::currentCauser();
         if (!simPeer || causer <= 0)
             return MWWorld::Ptr();
-        const MWWorld::Ptr player = getPlayer();
         std::vector<MWWorld::Ptr> actors;
-        MWBase::Environment::get().getMechanicsManager()->getActorsInRange(
-            player.getRefData().getPosition().asVec3(), 1e7f, actors);
+        MWBase::Environment::get().getMechanicsManager()->getAvatarBodies(actors);
         for (const MWWorld::Ptr& body : actors)
-            if (body.getCell() != nullptr && MWMP::isAvatar(body.getCellRef().getRefNum())
-                && MWMP::avatarPlayer(body.getCellRef().getRefNum()) == causer)
+            if (body.getCell() != nullptr && MWMP::avatarPlayer(body.getCellRef().getRefNum()) == causer)
                 return body;
         return MWWorld::Ptr();
     }

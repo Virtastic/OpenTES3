@@ -17,6 +17,7 @@
 #include <components/misc/constants.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/sceneutil/clusteredlighting.hpp>
+#include <components/sceneutil/lampaim.hpp>
 #include <components/sceneutil/lightcut.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 
@@ -111,6 +112,10 @@ namespace SceneUtil
 
         float mActorFade;
 
+        osg::Vec4f mOwnAmbient;
+
+        float mLampStrength = 0.f;
+
         size_t mLastAppliedFrame;
 
         bool mEmpty = false;
@@ -123,6 +128,11 @@ namespace SceneUtil
         LightSource(const LightSource& copy, const osg::CopyOp& copyop);
 
         float getRadius() const { return mRadius; }
+
+        // OT3-1178: how much this light counts for where an interior's shadows fall (lampaim.hpp); 0 = not at all.
+        // Set once, so a flame's flicker does not move a shadow.
+        void setLampStrength(float strength) { mLampStrength = strength; }
+        float getLampStrength() const { return mLampStrength; }
 
         /// The LightSource will affect objects within this radius.
         void setRadius(float radius) { mRadius = radius; }
@@ -148,7 +158,12 @@ namespace SceneUtil
         {
             mLight[0] = light;
             mLight[1] = new osg::Light(*light);
+            mOwnAmbient = light->getAmbient();
         }
+
+        // OT3-2059: the ambient setLight was given. The distance fade scales this one: no controller writes a light's
+        // ambient again each frame, as LightController does the diffuse.
+        const osg::Vec4f& getOwnAmbient() const { return mOwnAmbient; }
 
         /// Get the unique ID for this light source.
         int getId() const { return mId; }
@@ -167,6 +182,12 @@ namespace SceneUtil
         float mLightRadiusMultiplier = 1;
         osg::Vec3i mClusteredGridSize = { 16, 8, 24 };
         int mClusteredWorkGroupSize = 512;
+        // OT3-1513 (SG1): keep the light-list StateSets across frames ([Shaders] web stable light sets).
+        // Off here so the editor and the unit tests keep the per-frame cache; the game passes the setting.
+        bool mStableLightSets = false;
+        // OT3-2413 (finding 1320): one StateSet for the sun, above the whole scene, instead of two that take turns
+        // ([Shaders] web stable scene state). Only without a draw thread; per-object lighting only.
+        bool mSingleBuffered = false;
     };
 
     class LightManagerCullCallback;
@@ -215,15 +236,25 @@ namespace SceneUtil
         const std::vector<LightSourceViewBound>& getLightsInViewSpace(
             osgUtil::CullVisitor* cv, const osg::RefMatrix* viewMatrix, size_t frameNum);
 
-        osg::ref_ptr<osg::StateSet> getLightListStateSet(
-            const LightList& lightList, size_t frameNum, const osg::RefMatrix* viewMatrix);
+        osg::ref_ptr<osg::StateSet> getLightListStateSet(const LightList& lightList, size_t frameNum,
+            const osg::RefMatrix* viewMatrix, const osg::Camera* camera = nullptr);
+
+        // OT3-1178: the lamps as seen from a point, summed while the update traversal hands them over (each light is
+        // alive then). Read it before the next traversal, and set the point for that one.
+        const LampAim::Sum& getLampSum() const { return mLampSum; }
+        void setLampPoint(const osg::Vec3f& at) { mLampPoint = at; }
 
         void setSunlight(osg::ref_ptr<osg::Light> sun);
         osg::ref_ptr<osg::Light> getSunlight();
 
         bool getClusteredLighting() const;
 
+        bool isSingleBuffered() const { return mSingleBuffered; } // OT3-2413
+
         int getMaxLights() const;
+
+        /// The most lights a shader of this machine can hold (finding 1679); a higher setting works as this many.
+        static void setLightsThatFit(int value) { sLightsThatFit = value; }
 
         bool isClusteredSupported() { return mSupportsClustered; }
 
@@ -257,9 +288,15 @@ namespace SceneUtil
 
         void setMaxLights(int value);
 
+        // OT3-1513: the index of `view` among the views `camera` was culled with this frame (0 for the first).
+        int viewSlot(const osg::Camera* camera, const osg::Matrix& view);
+
         Resource::ResourceSystem* mResourceSystem;
 
         std::vector<LightSourceTransform> mLights;
+
+        LampAim::Sum mLampSum;
+        osg::Vec3f mLampPoint;
 
         using LightSourceViewBoundCollection = std::vector<LightSourceViewBound>;
         std::map<osg::observer_ptr<osg::Camera>, LightSourceViewBoundCollection> mLightsInViewSpace;
@@ -271,7 +308,22 @@ namespace SceneUtil
         // never skip the 1KB re-upload either. Objects in one room overwhelmingly share a light
         // list, so a hit here removes both costs at once. Keyed on the light-source ids, which
         // are what actually determine the contents. Cleared every frame in update().
-        std::map<std::vector<int>, osg::ref_ptr<osg::StateSet>> mLightListStateSetCache;
+        // OT3-1513 (SG1): with mStableLightSets the key is (camera, view slot, light ids) instead and an entry
+        // lives across frames: its first use in a frame rewrites the uniforms in place (mBuiltFrame), so the
+        // StateSet's address, and the cull's StateGraph subtree under it, stay put. Dropped after 8 unused frames.
+        struct LightSetEntry
+        {
+            osg::ref_ptr<osg::StateSet> mStateSet;
+            osg::ref_ptr<osg::Uniform> mData, mCount;
+            size_t mBuiltFrame = ~size_t(0);
+            size_t mLastUsed = 0;
+        };
+        std::map<std::vector<int>, LightSetEntry> mLightListStateSetCache;
+        bool mStableLightSets = false;
+        bool mSingleBuffered = false; // OT3-2413
+        // OT3-1513: this frame's (camera, view) pairs in cull order, for viewSlot(). Cleared in update().
+        std::vector<std::pair<const osg::Camera*, osg::Matrix>> mViewSlots;
+        size_t mLightSetsNew = 0; // StateSets allocated since the last __omwLightStats publish
 
         size_t mLightingMask;
 
@@ -284,6 +336,7 @@ namespace SceneUtil
         float mPointLightFadeStart;
 
         int mMaxLights;
+        static inline int sLightsThatFit = 64;
 
         bool mSupportsClustered;
 
@@ -383,6 +436,18 @@ namespace SceneUtil
         int mode = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 
     void configureSunAmbientOverride(const osg::Vec4f& ambient, osg::StateSet* stateset);
+
+    /// OT3-2749: a spell effect is never drawn brighter than its texture, as in the original. The web build does that for
+    /// particles by itself (OT3-1188); this does it for the flat shapes of the same effects. Same switch.
+    void capEffectLight(osg::StateSet* stateset);
+
+    /// OT3-2871: [Shaders] web people cap: the lamps' light on a person or creature rolls off below 1 indoors too, so a held
+    /// torch does not burn out its holder. For the node an actor stands on in the world (not a preview's); one uniform is
+    /// shared by all. Nothing with the setting off, not even an empty state set: bodies share branches of the draw graph.
+    void capActorLight(osg::Node& body);
+
+    /// The scene root's webDayCap changed: gives the actors theirs (WebClamps::actorCapLevel).
+    void setActorLightCap(float sceneLevel);
 }
 
 #endif

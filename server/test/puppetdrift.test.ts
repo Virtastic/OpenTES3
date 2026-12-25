@@ -10,7 +10,7 @@ import { metrics, renderMetrics } from '../src/metrics';
 
 test('a telemetry line with puppetDrift is filed into the histograms', () => {
   metrics.puppetDrift.reset();
-  const line = '[telemetry] fps=60.0 puppeted=3 puppetDrift p50=12 p95=80 max=300 n=50 delayMs=110 late=4 resets=1 puppets=2 npcGap p50=1';
+  const line = '[telemetry] fps=60.0 puppeted=3 puppetDrift p50=12 p95=80 max=300 n=50 delayMs=110 late=4 resets=1 puppets=2 back=1:12:9:0 npcBack=3:35:13:1 lag=1 npcGap p50=1';
   assert.equal(observePuppetDrift(line), true);
   const out = renderMetrics();
   srcMatch(out, /omwmp_client_puppet_drift_units_bucket\{q="p95",le="128"\} 1/);

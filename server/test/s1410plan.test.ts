@@ -14,7 +14,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { DIR, checkBeside, firstLine, hasMaster, retailDb, skipRetail, skipShape } from './fullgameplan';
+import { DIR, MW, checkBeside, firstLine, hasMaster, retailDb, skipRetail, skipShape } from './fullgameplan';
 
 type Step = { talk?: string; topic?: string; expectInfo?: string | string[]; greets?: string; choices?: { n: number; expectInfo?: string }[]; reaches?: [string, number]; gets?: [string, number][]; takes?: [string, number][]; b?: Step; seam?: string; quest?: string; stage?: number };
 type Spec = { quests: string[]; steps: Step[]; places?: Record<string, { npc: string; cell: string; x: number; y: number; of?: string }>; joins?: { steps?: { expectInfo?: string }[] }[] };
@@ -115,4 +115,36 @@ test('s1413: Kaye answers by the journal of the one she speaks to', { skip: skip
   assert.equal(await firstLine('greeting 5', 'kaye', st({})), '72299549489932063');
   assert.equal(await firstLine('greeting 5', 'kaye', st({ ic15_missing_limeware: 1 }, { misc_lw_bowl_chapel: 1 })), '1192621886197472006');
   assert.equal(await firstLine('greeting 5', 'kaye', st({ ic15_missing_limeware: 50 })), '287052387491320769');
+});
+
+// forkrule.lua HOSTILE_FIGHT (OT3-270): a blow on an actor whose AI Fight is 80 or more forks nothing, and its body lies
+// there for both players. s1413 kills the ancestor guardian (Fight 90) twice and called the first kill's world.kill a leak.
+test('every kill of the chain scenarios is `shared` exactly when the victim is hostile by default', { skip: skipRetail(FILES.s1418!) || (hasMaster('Bloodmoon.esm') ? false : 'no Bloodmoon.esm') }, async () => {
+  type Rec = { type: string };
+  const { readRecords, sub, zstr } = await import('../tools/esm-reader.mjs' as string) as {
+    readRecords: (f: string) => Iterable<Rec>; sub: (r: Rec, k: string) => Buffer; zstr: (b: Buffer) => string };
+  const kills: { id: string; npc: string; shared: boolean }[] = [];
+  for (const [id, file] of Object.entries(FILES)) {
+    for (const s of (await load(file)).steps as { kill?: string; shared?: boolean }[]) if (s.kill) kills.push({ id, npc: s.kill.toLowerCase(), shared: s.shared === true });
+  }
+  assert.ok(kills.length >= 7, `${kills.length} kill steps`);
+  const fight = new Map<string, number>();
+  for (const m of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) {
+    if (!hasMaster(m)) continue;
+    for (const r of readRecords(join(MW!, m))) {
+      if (r.type !== 'NPC_' && r.type !== 'CREA') continue;
+      const npc = zstr(sub(r, 'NAME')).toLowerCase();
+      if (kills.some((k) => k.npc === npc)) fight.set(npc, sub(r, 'AIDT')[2]!);
+    }
+  }
+  for (const k of kills) assert.equal(k.shared, (fight.get(k.npc) ?? -1) >= 80, `${k.id}: ${k.npc} has Fight ${fight.get(k.npc)}`);
+});
+
+// talosTraitorScript (Oritius Maro, Arius Rulician): SetFight 100 for whoever holds bk_talostreason near them.
+test('s1412: nobody is given the letter in the barracks', { skip: skipShape(FILES.s1412!) }, async () => {
+  let at = '';
+  for (const s of (await load(FILES.s1412!)).steps as { move?: string; seam?: string; id?: string }[]) {
+    if (s.move) at = s.move;
+    if (s.seam === 'item' && s.id === 'bk_talostreason') assert.equal(at, 'darius');
+  }
 });

@@ -19,7 +19,7 @@
 
 ## What happened live (release 6, 2026-12-01, `docker logs opentes3-mp`)
 
-SaintJiub (account outlander-67b21b, invited 16:17) finished creation at 16:24:47 (`character.created`). At 16:24:47.670
+Player J (invited 16:17) finished creation at 16:24:47 (`character.created`). At 16:24:47.670
 `item.unexplained_increase misc_imp_silverware_bowl delta 2` and at 16:24:58 `bk_firmament delta 1`, both declared at
 -2,-9 (just outside the office), the only recent credits the census officer's gold grant and the Directions to Caius
 Cosades. Later the same player's 13-item sale at Arrille's was refused (`contain.put_refused`: probation, finding
@@ -57,11 +57,11 @@ were unexplained too. Neither was a chargen or a corpse-credit problem; each is 
 - the bread was a drop refused by probation and put back into the pack, with no credit for the return (finding 059,
   fixed by bbe69704f: peer).
 
-The same log's second new character (WHEEZYOUTTAHERE, 16:48) shows 058's own case again: 4 bread from the census
+The same log's second new character (Player W, 16:48) shows 058's own case again: 4 bread from the census
 office declared at -2,-9 seconds after the door, `item.unexplained_increase` on release 6 (likely with 60ec12da7).
 
 The rest of that log (pass 25, 16:20-16:53 UTC), read for the hunt: the two new characters dueled (`pvp.duel_start`
-16:51:31); a blow of WHEEZYOUTTAHERE's landed on an Imperial Guard standing in the fight (16:52:47, assault +40), the
+16:51:31); a blow of Player W's landed on an Imperial Guard standing in the fight (16:52:47, assault +40), the
 guard arrested them and the census-office silverware, bread and one petty soul gem went to the evidence chest
 (`world.confiscated`, 16:53:16). That is vanilla: a blow on a guard is assault, and the arrest confiscates what the
 engine marked stolen (OT3-505's registry); no defect. Nothing else new.

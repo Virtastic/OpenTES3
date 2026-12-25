@@ -69,7 +69,8 @@ moons are down, the direction stays at the last moon's position (or straight ove
 base strength applies. Transitions over 10 minutes of game time so a moonrise never pops. This is OT3-1142 made
 concrete, plus the direction.
 
-**N2 (P2). A moon path on the water.** Nothing to add once N1 is in: the water's specular (`water.frag:188-199`) and
+**N2 (P2). A moon path on the water.** (Pass 322: not so. The glint is multiplied by `glareFade`, 0 at night, so there is none today and N1 alone
+adds none; [`../night-light-from-masser.md`](../night-light-from-masser.md).) Nothing to add once N1 is in: the water's specular (`water.frag:188-199`) and
 scattering already follow the directional light, so the glint moves under Masser and the bright path on the sea
 points at the moon. Under today's code it sits under the invisible second sun. (Scale the night specular by
 `moonIndex` too, so a moonless sea has no glint.)

@@ -29,11 +29,10 @@
 //   4. both donate two artifacts for real (MuseumDonations 2 each, never 4 for one); both relog and
 //      keep stage 100, the flame blade, and players.db agrees.
 // THE HOOKS (every one a logged SEAM): TR_MissingHand_02 100 and TR_Champion 100 (other quests),
-// the two artifacts and the story globals their scripts set on pickup (ringphynaster,
-// staffhasedoki 1), BladeFix 2 (the two-day wait), the Pyroil Tar. The Radac steps are `soft`: a
+// the two artifacts (Torasa's own MuseumScript sets the local her menu reads, ringphynaster or
+// staffhasedoki, once the item is in the pack), BladeFix 2 (the two-day wait), the Pyroil Tar. The Radac steps are `soft`: a
 // creature speaker the harness cannot open is logged UNPLAYED and set by the quest: hook.
-// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: the pickup scripts of the two artifacts set the globals
-// the museum's menus read; Radac's ghost answers the bot's talk; the 40-stage compensation line
+// ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: Torasa's script sees the two artifacts; Radac's ghost answers the bot's talk; the 40-stage compensation line
 // still answers after the donations were made at 40.
 // RETAIL DATA (Morrowind + Tribunal) + managed peer + TEST_HOOKS. Unrun at commit time.
 import { realTables } from './_phase.mjs';
@@ -56,9 +55,9 @@ export const BLADE = [
   { q: QUEST, stage: 35, npc: 'karrod', cell: THRONE, at: [-188, -49, -93], talk: [['pieces of the blade', '3022328870691630643']], gets: ['bladepiece_01'] },
   { q: QUEST, stage: 40, npc: 'torasa aram', cell: MUSEUM, at: [1, 311, -110], talk: [['compensation', '1690280142105732407']] },
   { npc: 'torasa aram', cell: MUSEUM, at: [1, 311, -110], talk: [['ring of phynaster', '1065281441673720930'], [3, '22001669616515827']],
-    pre: [{ item: ['ring_phynaster_unique', 1], why: 'an artifact from elsewhere' }, { gvar: ['ringphynaster', 1], why: "the ring's pickup script" }] },
+    pre: [{ item: ['ring_phynaster_unique', 1], why: 'an artifact from elsewhere' }] },
   { npc: 'torasa aram', cell: MUSEUM, at: [1, 311, -110], talk: [['staff of hasedoki', '9911230473036018388'], [3, '216564781641718722']],
-    pre: [{ item: ['staff_hasedoki_unique', 1], why: 'an artifact from elsewhere' }, { gvar: ['staffhasedoki', 1], why: "the staff's pickup script" }] },
+    pre: [{ item: ['staff_hasedoki_unique', 1], why: 'an artifact from elsewhere' }] },
   { q: QUEST, stage: 45, npc: 'torasa aram', cell: MUSEUM, at: [1, 311, -110], talk: [['compensation', '21445224882320713163']], gets: ['dwemer_shield_battle_unique'] },
   { q: QUEST, stage: 50, npc: 'alds baro', cell: MAAR, at: [-219, -1238, -128], talk: [['dwemer battle shield', '1860927287954315624']], gets: ['bladepiece_03'] },
   { q: QUEST, stage: 60, npc: 'yagak gro-gluk', cell: HALL, at: [-11, 1525, -119], talk: [['forge the blade', '223891965526824559']] },
@@ -75,7 +74,7 @@ export const BLADE = [
 export default async function run(ctx) {
   await playTwo(ctx, {
     tag: 'blade', start: START,
-    quests: [QUEST, 'tr_champion', 'tr_missinghand_02'], globals: ['museumdonations', 'kgaveblade', 'bladefix', 'ringphynaster', 'staffhasedoki'],
+    quests: [QUEST, 'tr_champion', 'tr_missinghand_02'], globals: ['museumdonations', 'kgaveblade', 'bladefix'],
     rounds: [{ a: BLADE, b: BLADE }],
     expect: { a: { globals: { museumdonations: 2 }, items: ['nerevarblade_01_flame'] }, b: { globals: { museumdonations: 2 }, items: ['nerevarblade_01_flame'] } },
     what: 'The Blade of Nerevar for two players',

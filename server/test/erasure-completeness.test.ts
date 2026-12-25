@@ -12,6 +12,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { AccountStore } from '../src/core/accounts';
 import { PlayerStore } from '../src/persist/playerstore';
+import { putMapTiles, TILE_CHARS } from '../src/core/maptiles';
 import { BanStore } from '../src/persist/banstore';
 import { IdentityStore, LockerSessionStore, LoginTicketStore } from '../src/auth/identities';
 import { ChatLog, ReportStore, RecordTextStore } from '../src/core/moderation';
@@ -36,6 +37,7 @@ test('deleting an account leaves no trace in any database', async (t) => {
   const players = new PlayerStore(dir);
   players.update(char.id, (d) => { d.inventory = [{ id: 'gold_001', n: 9 }]; }, 'now');
   await players.flushAll();
+  putMapTiles(players.database, char.id, [{ cellKey: '1,1', px: 'A'.repeat(TILE_CHARS) }]); // finding 723
 
   const bans = new BanStore(dir);
   bans.banAccount('Victim', 'admin', 'test');

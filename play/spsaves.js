@@ -213,13 +213,14 @@
   async function migrate(storage){
     var ls = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
     try { if (ls && ls.getItem(MIGRATED_KEY)) return { moved: 0, skipped: true }; } catch (e) {}
-    var moved = 0;
+    var moved = 0, unread = 0;
     await withDb(LEGACY, async function(legacyDb){
       if (!legacyDb) return;
       var all = (await keys(legacyDb)).filter(function(k){ return LEGACY_SAVES.test(k); });
       var legacy = [];
       for (var i = 0; i < all.length; i++) {
-        var v = await get(legacyDb, all[i]);
+        var v;
+        try { v = await get(legacyDb, all[i]); } catch (e) { unread++; continue; }   // finding 1081: it stays, and is tried again next time
         if (!v || !v.contents) { legacy.push({ key: all[i], isDir: true }); continue; }
         var info = parseSave(v.contents);
         legacy.push({ key: all[i], isDir: false, source: info.ok ? sourceOfSave(info) : undefined, value: v });
@@ -238,11 +239,11 @@
         });
       }
       // Copies committed: now, and only now, the legacy files (and their emptied folders) go.
-      var emptied = all.filter(function(k){ return byKey.get(k).isDir; });
+      var emptied = unread ? [] : all.filter(function(k){ return byKey.get(k).isDir; });
       await del(legacyDb, plan.deletes.concat(emptied));
       moved = plan.copies.length;
     }, true);
-    try { if (ls) ls.setItem(MIGRATED_KEY, String(Date.now())); } catch (e) {}
+    try { if (ls && !unread) ls.setItem(MIGRATED_KEY, String(Date.now())); } catch (e) {}
     return { moved: moved, skipped: false };
   }
   async function seed(source, storage){
@@ -272,7 +273,8 @@
       var out = [];
       var ks = (await keys(db)).filter(function(k){ return k.indexOf(p.saves + '/') === 0 && /\.omwsave$/i.test(k); });
       for (var k of ks) {
-        var v = await get(db, k);
+        var v;
+        try { v = await get(db, k); } catch (e) { continue; }   // finding 1081: one unreadable save hides only itself
         if (!v || !v.contents) continue;
         var info = parseSave(v.contents);
         out.push({ key: k, source: source, file: k.slice(k.lastIndexOf('/') + 1),
@@ -299,12 +301,16 @@
   function locksApi(){ return root.navigator && root.navigator.locks ? root.navigator.locks : null; }
   // Game tab: resolves (true) once the lock is held, false where Web Locks do not exist. Held
   // until the tab goes away.
-  function holdRunning(source, locks){
+  // Finding 1080: another tab that already runs this game makes this one wait, for as long as it is
+  // open. onWait is called once when the wait has lasted a second (an import holds the lock for less).
+  function holdRunning(source, locks, onWait){
     locks = locks || locksApi();
     if (!locks) return Promise.resolve(false);
     return new Promise(function(granted){
-      locks.request(runningLock(source), function(){ granted(true); return new Promise(function(){}); })
-        .catch(function(){ granted(false); });
+      var tell = onWait ? setTimeout(onWait, 1000) : 0;
+      var done = function(v){ if (tell) clearTimeout(tell); granted(v); };
+      locks.request(runningLock(source), function(){ done(true); return new Promise(function(){}); })
+        .catch(function(){ done(false); });
     });
   }
   // The decision, given whether the lock could be taken now (lock: null when a game holds it)
@@ -440,13 +446,27 @@
   }
 
   // ---- durable storage ----------------------------------------------------------------------
+  // Finding 1341: FIREFOX SHOWS A QUESTION for this, at the address bar, and gives no page the mouse until it is
+  // answered. So nothing asks it inside the game (`playing`): the front page does, before the game starts, and the
+  // question is gone with that page. Chrome and Safari decide without a question and are asked as ever.
+  function asksPlayer(){ return typeof navigator !== 'undefined' && /\bFirefox\//.test(navigator.userAgent || ''); }
+  // On the way from the front page into the game: null (nothing to ask, go on now) or a promise that ends with the
+  // answer, after `ms` at the latest. Asked at every start until it is answered for good, as the game did.
+  function askBeforePlay(ms){
+    if (!asksPlayer() || !navigator.storage || !navigator.storage.persist || !navigator.permissions) return null;
+    return new Promise(function(done){
+      setTimeout(done, ms);
+      navigator.permissions.query({ name: 'persistent-storage' })
+        .then(function(p){ return p.state === 'prompt' ? navigator.storage.persist() : null; }).then(done, done);
+    });
+  }
   // Asked on the first save or import (a browser may prompt), remembered so it is asked once.
-  async function askPersist(storage){
+  async function askPersist(storage, playing){
     var ls = storage || (typeof localStorage !== 'undefined' ? localStorage : null), r = { persisted: null, asked: false };
     if (typeof navigator === 'undefined' || !navigator.storage) return r;
     try { r.persisted = navigator.storage.persisted ? await navigator.storage.persisted() : null; } catch (e) {}
     if (r.persisted) return r;
-    try { if (navigator.storage.persist) { r.persisted = await navigator.storage.persist(); r.asked = true; } } catch (e) {}
+    try { if (navigator.storage.persist && !(playing && asksPlayer())) { r.persisted = await navigator.storage.persist(); r.asked = true; } } catch (e) {}
     var warn = false;
     try { if (!r.persisted && ls && !ls.getItem('opentes3.sp.persistWarned')) { ls.setItem('opentes3.sp.persistWarned', '1'); warn = true; } } catch (e) {}
     r.warnOnce = warn;
@@ -469,7 +489,7 @@
     parseSave: parseSave, sourceOfSave: sourceOfSave, uniqueName: uniqueName, importTarget: importTarget,
     planMigration: planMigration, planSeed: planSeed, crc32: crc32, zipStore: zipStore, fmtBytes: fmtBytes,
     migrate: migrate, seed: seed, listSaves: listSaves, readSave: readSave, importSave: importSave,
-    deleteSave: deleteSave, newestInFs: newestInFs, exportFromFs: exportFromFs, askPersist: askPersist, usage: usage,
+    deleteSave: deleteSave, newestInFs: newestInFs, exportFromFs: exportFromFs, askPersist: askPersist, askBeforePlay: askBeforePlay, asksPlayer: asksPlayer, usage: usage,
     runningLock: runningLock, holdRunning: holdRunning, whenNotRunning: whenNotRunning, importDecision: importDecision,
   };
 })(typeof window !== 'undefined' ? window : globalThis);

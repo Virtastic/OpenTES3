@@ -38,6 +38,7 @@ varying float passClipDist; // water reflection/refraction clip (see objects.ver
 #endif
 
 uniform vec2 screenRes;
+uniform float selfGrain; // OT3-2213: 1 = an even material (terrain/material.cpp), 0 at the scene root
 uniform float far;
 
 #include "lib/core/fragment.h.glsl"
@@ -51,6 +52,7 @@ varying vec3 passPbrUp; // world up in view space (terrain.vert)
 #endif
 
 #include "vertexcolors.glsl"
+#include "lib/material/grain.glsl"
 #include "shadows_fragment.glsl"
 
 #include "lib/material/parallax.glsl"
@@ -71,7 +73,7 @@ void main()
     adjustedUV += getParallaxOffset(transpose(normalToViewMatrix) * normalize(-passViewPos), height);
 #endif
     vec4 diffuseTex = texture2D(diffuseMap, adjustedUV);
-    gl_FragData[0] = vec4(diffuseTex.xyz, 1.0);
+    gl_FragData[0] = vec4(diffuseTex.xyz * selfGrainScale(diffuseMap, adjustedUV, fwidth(adjustedUV), selfGrain), 1.0);
 
     vec4 diffuseColor = getDiffuseColor();
     gl_FragData[0].a *= diffuseColor.a;

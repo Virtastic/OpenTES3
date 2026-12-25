@@ -44,7 +44,8 @@
 //   GET  /admin/api/worldmap           [moderator] the live map's background image (land records)
 //   GET  /admin/api/economy            [moderator] gold sources/sinks, top item movers (OT3-192)
 //   GET  /admin/api/itemsources        [moderator] characters with unexplained item increases (OT3-278)
-//   GET  /admin/api/signups?days=      [moderator] new accounts, probation, limiter, shared IPs, bans (OT3-192)
+//   GET  /admin/api/signups?days=      [moderator] new accounts, probation, shared IPs, bans (OT3-192)
+//   GET  /admin/api/signups/refused    [moderator] sign-ups refused by this process, by reason (finding 2131)
 //   GET  /admin/api/accounts           [moderator]
 //   POST /admin/api/accounts/role      [owner]
 //   POST /admin/api/accounts/invited   [owner]     OT3-700: mark/unmark an account invited
@@ -67,6 +68,7 @@ import type { AdminSessionStore } from '../../auth/identities';
 import type { IpRateLimiter } from '../ratelimit';
 import { clientIp, isPrivateAddress, redirect, type HttpRoute } from '../http';
 import { log, logWindow } from '../../log';
+import { metrics } from '../../metrics';
 import { json, readJson } from './util';
 import { gate, passwordLogin, passwordProblem, resolveAuth, totpFailureWindows, type LoginDeps } from './auth';
 import { serveWebFile } from './static';
@@ -90,6 +92,7 @@ import { engineStatus, resolveLatestRelease, startEngineUpdate } from './update-
 import { listSaves, saveDownload, saveUploadUrl, saveUploaded, type SavesDeps } from './api-saves';
 import type { LogEntry } from '../../log';
 import { readCharacterCards } from '../../persist/playerstore';
+import { guardedTimeout } from '../../core/beat';
 
 export interface AdminDeps {
   dataDir: string;
@@ -151,6 +154,8 @@ export interface AdminDeps {
   itemSourceWorst?(): unknown;
   /** The live map's background: the world drawn from the game's land records, or undefined. */
   worldMap?(): { png: Buffer; x0: number; y0: number; x1: number; y1: number; px: number } | undefined;
+  /** Finding 2071: the account keys in bans.db now, for the Accounts page. */
+  bannedAccounts?: () => string[] | Promise<string[]>;
   /** OT3-192: the Signups & abuse page (recent accounts, probation, limiter, shared IPs, bans). */
   signups?(days: number): unknown;
   gameDataDir: string;
@@ -195,7 +200,7 @@ const SSO_PROVIDERS = ['discord', 'google', 'microsoft'];
  * are moderator-shaped by nature. resetCell wipes a cell's contents and is owner-only -
  * it has no command equivalent, so nothing else was gating it at all.
  */
-const ACTION_ROLE: Record<string, DashboardRole> = {
+export const ACTION_ROLE: Record<string, DashboardRole> = {
   kick: 'moderator',
   mute: 'moderator',
   unmute: 'moderator',
@@ -1121,7 +1126,7 @@ export function adminRoutes(deps: AdminDeps) {
       }
       if (since !== undefined || until !== undefined || q('text') !== '') {
         const max = Math.min(Math.max(1, Number(q('limit') || 5000)), 20_000);
-        json(res, 200, { entries: logWindow({ ...(since !== undefined ? { since } : {}), ...(until !== undefined ? { until } : {}),
+        json(res, 200, { entries: await logWindow({ ...(since !== undefined ? { since } : {}), ...(until !== undefined ? { until } : {}),
           filter: q('filter'), text: q('text').slice(0, 200), limit: max }) });
         return true;
       }
@@ -1158,6 +1163,15 @@ export function adminRoutes(deps: AdminDeps) {
       return true;
     }
 
+    // Finding 2131: sign-ups are refused where people sign in, which on the live server is the front door and not the
+    // world. So this one is asked of the process the page came from, and it is no part of the world's answer above.
+    if (method === 'GET' && path === '/admin/api/signups/refused') {
+      if (!await gate(req, res, auth, 'moderator')) return true;
+      json(res, 200, { since: new Date(Date.now() - process.uptime() * 1000).toISOString(), refused: Object.fromEntries(
+        ['invite_required', 'invite_locked', 'signup_limited', 'email_unverified', 'registration_disabled'].map((reason) => [reason, metrics.signupRefused.get({ reason }) ?? 0])) });
+      return true;
+    }
+
     // --- accounts -------------------------------------------------------------------------------
     if (method === 'GET' && path === '/admin/api/accounts') {
       if (!await gate(req, res, auth, 'moderator')) return true;
@@ -1173,12 +1187,13 @@ export function adminRoutes(deps: AdminDeps) {
         .sort((x, y) => (y.lastPlayedAt ?? '').localeCompare(x.lastPlayedAt ?? '')).slice(0, 20));
       const cards = readCharacterCards(deps.sharedDir ?? deps.dataDir, listed.flat().map((c) => c.id));
       const enrolled = twoFactorKeys();
+      const bannedNow = new Set(await deps.bannedAccounts?.());
       const out = all.map((a, i) => ({
           name: a.name,
           username: a.username ?? null,
           rank: a.rank,
           dashboardRole: a.dashboardRole ?? null,
-          banned: !!a.banned,
+          banned: !!a.banned || bannedNow.has(a.name.toLowerCase()), // finding 2071: a ban with an end leaves no mark on the account
           twoFactor: enrolled.has(a.name.toLowerCase()) || !!a.totpSecret,
           invited: a.invitedAt !== undefined, // OT3-700
           createdAt: a.createdAt,
@@ -1446,7 +1461,7 @@ export function adminRoutes(deps: AdminDeps) {
       // Answer BEFORE going down, or the page sees a dropped socket and reports a failure
       // for something that actually worked.
       json(res, 200, { ok: true });
-      setTimeout(() => deps.restart(`admin dashboard (${ctx.accountKey})`), 250).unref();
+      guardedTimeout('admin_restart', () => deps.restart(`admin dashboard (${ctx.accountKey})`), 250).unref();
       return true;
     }
     if (method === 'POST' && path === '/admin/api/peers/rolling-restart' && deps.rollingRestartPeers) {

@@ -7,9 +7,10 @@
 //   - THE WHOLE SESSION'S WRITES REPLAYED THROUGH THE SERVER'S OWN Quests + HelperRewards (wired as
 //     server.ts wires them, playtest.test.ts's way) agree with the scenario's expectation
 //     (playtest.mjs expectWrite) write by write, and the per-role outcome matrix is pinned: m1's
-//     behind member is a GAP at Caius's 14 and, after delivering its own package, is CREDITED 18;
-//     m2's behind member is CREDITED 14 and 18 (never a Blade), takes A1_2 1 itself and is then
-//     CREDITED 5; nobody who never started is ever moved, only paid;
+//     behind member, in step with its leader, is CREDITED 14 (a Blade) and 18 (finding 471), takes A1_2 1
+//     itself and is CREDITED 5; m2's behind member told Caius "No" (12), so 14 stays its OWN answer
+//     and at 18 it is really behind: a GAP, paid and told to catch up; nobody who never started is
+//     ever moved, only paid;
 //   - every conversation's INFO is what Morrowind.esm says it is (topic, speaker, the journal stage
 //     its result writes, what it hands the writer), when the retail data is on the box;
 //   - the scenario's wiring: a handler for every beat, the PLAYTEST_ON skip, the GPU guard, its id.
@@ -20,13 +21,10 @@ import { srcMatch } from './srcassert';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Quests } from '../src/core/quests';
-import { HelperRewards, HELPER_GOLD, HELPER_DAILY_CAP } from '../src/core/helperrewards';
+import { HELPER_GOLD, HELPER_DAILY_CAP } from '../src/core/helperrewards';
 import { buildEffectTables } from '../src/phase/effectcheck';
-import { PlayerStore } from '../src/persist/playerstore';
-import { CellStore } from '../src/persist/cellstore';
-import type { Player, Roster } from '../src/core/players';
-import { tmpDataDir } from './helpers';
+import { creditServer } from './creditserver';
+import { infoOrder } from './infoorder';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const WB = join(ROOT, 'wasm-build');
@@ -34,7 +32,7 @@ const LIB = join(WB, 'playtest-mq.mjs');
 const PT = join(WB, 'playtest.mjs');
 const SCENARIO = join(WB, 'mp-scenarios', 's996-playtest-main-quest-parties.mjs');
 const opts = existsSync(LIB) ? {} : { skip: 'wasm-build/ is not part of the server image' };
-const MWDATA = process.env.MWDATA_DIR ?? join(ROOT, 'play', 'mwdata');
+const MWDATA = process.env.MWDATA_DIR ?? process.env.OMW_MWDATA ?? join(ROOT, 'play', 'mwdata');
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
@@ -72,9 +70,9 @@ test('s996 plan: the beats, in order, and a party of two keeps only what its rol
   const { planMq } = await lib();
   const [m1, m2] = planMq({});
   assert.equal(m1.script.map((s: Any) => s.beat).join(' '),
-    'setup party kill captain report catch-up orders orders2 hasphat mg-hall mg-join mg-take mg-hand mg-outside-takes');
+    'setup party kill captain report orders orders2 catch-up hasphat mg-hall mg-join mg-take mg-hand mg-outside-takes');
   assert.equal(m2.script.map((s: Any) => s.beat).join(' '),
-    'setup party mg-join mg-take mg-hand mg-fresh-takes mg-outside-takes relog report orders orders2 catch-up hasphat');
+    'setup party mg-join mg-take mg-hand mg-fresh-takes mg-outside-takes relog report orders catch-up orders2 hasphat');
   const beats = new Set([...m1.script, ...m2.script].map((s: Any) => s.beat));
   for (const p of [m1, m2]) {
     for (const s of p.script) for (const n of s.needs ?? []) assert.ok(p.script.findIndex((x: Any) => x.beat === n) < p.script.indexOf(s), `${p.id} ${s.beat} needs ${n}, which comes later or never`);
@@ -87,85 +85,55 @@ test('s996 plan: the beats, in order, and a party of two keeps only what its rol
 });
 
 // ---------------------------------------------------------------- the session, replayed
-/** A party wired as server.ts wires Quests + HelperRewards with the tables loaded. */
-function world(labels: string[], stagesByQuest: Record<string, number[]>) {
-  const dir = tmpDataDir();
-  const players = new PlayerStore(dir, 'w1');
-  const cells = new CellStore(dir);
-  const list: Player[] = [];
-  for (const acct of labels) {
-    list.push({ id: list.length + 1, name: acct, accountKey: acct, charId: acct, rank: 0, inWorld: true, cellKey: "balmora, caius cosades' house",
-      lastInputAt: Date.now(), peer: { sendEvent: () => undefined } } as unknown as Player);
-  }
-  const gold: Record<string, number> = Object.fromEntries(labels.map((l) => [l, 0]));
-  const helper = new HelperRewards({
-    now: () => Date.now(), levelOf: () => 1, mentorOk: () => true,
-    give: (p, n) => { gold[p.name] = (gold[p.name] ?? 0) + n; }, ledger: () => undefined,
-  });
-  const stages = buildEffectTables({ stages: {} }, Object.fromEntries(Object.entries(stagesByQuest).map(([q, s]) => [q, { stages: s }]))).questStages;
-  const quests = new Quests({
-    roster: { inWorld: () => list, activeForAccount: (k: string) => list.find((p) => p.accountKey === k) } as unknown as Roster,
-    cells, players, regressAllowed: () => false,
-    partyMembers: () => labels,
-    partyCreditRule: () => 'adjacent',
-    helperReward: (w, h, q, i) => void helper.reward(w, h, q, i),
-    questStages: (q) => stages.get(q) ?? [],
-  });
-  const entry = (questId: string, index: number) => new Map<string, unknown>([['questId', questId], ['index', index]]) as never;
-  return {
-    gold,
-    setJournal: (acct: string, q: string, idx: number) => players.update(acct, (d) => { (d.journal ??= {})[q] = idx; }),
-    stageOf: (acct: string, q: string) => players.getCached(acct)?.journal?.[q] as number | undefined,
-    write(writer: string, q: string, idx: number) {
-      const g0 = { ...gold };
-      quests.handleEvent(list.find((p) => p.name === writer)!, 'JournalEntry', entry(q, idx));
-      return Object.fromEntries(labels.map((l) => [l, { stage: players.getCached(l)?.journal?.[q], goldDelta: gold[l]! - g0[l]!, told: false }]));
-    },
-    close: async () => { await players.close(); await cells.close(); },
-  };
-}
-
 /** The kinds per write, by role: "beat quest@idx: writer=role, role:kind, ...". */
 const matrix = (steps: Any[]) => steps.map((s: Any) => `${s.beat} ${s.quest}@${s.idx}: `
-  + s.rows.map((r: Any) => `${r.label.split('-')[1]}:${r.kind}${r.gold ? `+${r.gold}` : ''}`).join(' '));
+  + s.rows.map((r: Any) => `${r.label.split('-')[1]}:${r.kind}${r.gold ? `+${r.gold}` : ''}${r.told ? ' told' : ''}`).join(' '));
 
 test('s996 plan: every write of both parties is credited, paid and refused as the server does', opts, async () => {
-  const { planMq, simulate, MQ_QUESTS } = await lib();
+  const { planMq, simulate, MQ_QUESTS, MAGES } = await lib();
   const { createLedger, expectWrite, judgeWrite } = await pt();
-  const STAGES = Object.fromEntries(Object.entries(MQ_QUESTS).map(([q, d]: Any) => [q, d.stages]));
   const plan = planMq({});
   const sim = simulate(plan);
   for (const p of plan) {
     const L = p.members.map((m: Any) => m.label);
-    const w = world(L, STAGES);
-    for (const m of p.members) for (const [q, idx] of Object.entries(m.journal)) w.setJournal(m.label, q, idx as number);
+    const w = creditServer(L, buildEffectTables({ stages: {} }, MQ_QUESTS), { cell: "balmora, caius cosades' house" });
+    for (const m of p.members) {
+      for (const [q, idx] of Object.entries(m.journal)) w.setJournal(m.label, q, idx as number);
+      for (const f of m.factions) w.join(m.label, f);
+    }
     const ledger = createLedger();
-    for (const s of p.script.filter((x: Any) => x.write)) {
+    for (const s of p.script.filter((x: Any) => x.write || x.joinsLead)) {
+      if (s.joinsLead) { w.join(L[0], MAGES); continue; }
       const writer = p.members.find((m: Any) => m.role === s.write.by).label;
+      if (s.joinFirst) w.join(writer, s.joinFirst);
       const { quest, idx } = s.write;
-      const members = L.map((l: string) => ({ label: l, cell: "balmora, caius cosades' house", stage: w.stageOf(l, quest), level: 1 }));
-      const rows = expectWrite({ quest, idx, stages: STAGES[quest], writer: members.find((m: Any) => m.label === writer), members, ledger });
+      const members = L.map((l: string) => ({ label: l, cell: "balmora, caius cosades' house", stage: w.stageOf(l, quest), factions: w.factionsOf(l), level: 1 }));
+      const rows = expectWrite({ quest, idx, row: MQ_QUESTS[quest], writer: members.find((m: Any) => m.label === writer), members, ledger });
       const observed = w.write(writer, quest, idx);
-      for (const r of rows) if (r.told) observed[r.label]!.told = true; // the chat line: the gap rows' own assertion below
       for (const c of judgeWrite(quest, idx, rows, observed)) assert.ok(c.ok, `${p.id} ${s.beat}: ${c.id}: ${c.why}`);
+      // What the credit brings, and that nobody else gets anything from it (the scenario's faction, reputation and pack checks).
+      for (const r of rows.filter((x: Any) => x.label !== writer)) {
+        const o = observed[r.label]!, was = members.find((m: Any) => m.label === r.label)!.factions;
+        assert.deepEqual([o.items, o.factions.filter((f) => !was.includes(f)), o.rep], [r.gives?.items ?? {}, r.gives?.join ?? [], r.gives?.rep ?? {}], `${p.id} ${s.beat} ${r.label}: items, factions joined, reputation`);
+      }
+      if (s.joins) w.join(writer, s.joins);
       const simStep = sim.steps.find((x: Any) => x.party === p.id && x.beat === s.beat && x.quest === quest && x.idx === idx);
       assert.deepEqual(simStep.rows.map((r: Any) => [r.label, r.kind, r.gold]), rows.map((r: Any) => [r.label, r.kind, r.gold]), `${p.id} ${s.beat}: simulate() is the scenario's expectation`);
     }
     for (const m of p.members) {
-      for (const q of Object.keys(STAGES)) assert.equal(w.stageOf(m.label, q), sim.journal[m.label][q], `${m.label}: the server ends ${q} at ${w.stageOf(m.label, q)}`);
+      for (const q of Object.keys(MQ_QUESTS)) assert.equal(w.stageOf(m.label, q), sim.journal[m.label][q], `${m.label}: the server ends ${q} at ${w.stageOf(m.label, q)}`);
       assert.equal(w.gold[m.label], sim.gold[m.label], `${m.label}: the server paid ${w.gold[m.label]} helper gold`);
       assert.ok(w.gold[m.label]! <= HELPER_DAILY_CAP, `${m.label} stays under the daily cap: the session never tests the cap by accident`);
     }
-    await w.close();
   }
 
   assert.deepEqual(matrix(sim.steps.filter((s: Any) => s.party === 'm1')), [
     'captain a1_1_findspymaster@1: lead:writer ahead:helper+40 behind:helper+40 outside:helper+40',
-    'report a1_1_findspymaster@14: lead:writer ahead:helper+40 behind:gap+40 outside:helper+40',
-    'catch-up a1_1_findspymaster@14: behind:writer lead:helper+40 ahead:helper+40 outside:helper+40',
+    'report a1_1_findspymaster@14: lead:writer ahead:helper+40 behind:credit outside:helper+40',
     'orders a1_1_findspymaster@18: lead:writer ahead:helper+40 behind:credit outside:helper+40',
     'orders2 a1_2_antabolisinformant@1: lead:writer ahead:helper+40 behind:helper+40 outside:helper+40',
-    'hasphat a1_2_antabolisinformant@5: lead:writer ahead:helper+40 behind:helper+40 outside:helper+40',
+    'catch-up a1_2_antabolisinformant@1: behind:writer lead:helper+40 ahead:helper+40 outside:helper+40',
+    'hasphat a1_2_antabolisinformant@5: lead:writer ahead:helper+40 behind:credit outside:helper+40',
     'mg-take mg_bcshrooms@10: lead:writer ahead:helper+40 behind:helper+40 outside:helper+40',
     'mg-hand mg_bcshrooms@100: lead:writer ahead:helper+40 behind:credit outside:helper+40',
     'mg-outside-takes mg_bcshrooms@10: outside:writer lead:helper+40 ahead:helper+40 behind:helper+40',
@@ -175,22 +143,22 @@ test('s996 plan: every write of both parties is credited, paid and refused as th
     'mg-hand mg_bcshrooms@100: lead:writer behind:credit fresh:helper+40 outside:helper+40',
     'mg-fresh-takes mg_bcshrooms@10: fresh:writer lead:helper+40 behind:helper+40 outside:helper+40',
     'mg-outside-takes mg_bcshrooms@10: outside:writer lead:helper+40 behind:helper+40 fresh:helper+40',
-    'report a1_1_findspymaster@14: lead:writer behind:credit fresh:helper+40 outside:helper+40',
-    'orders a1_1_findspymaster@18: lead:writer behind:credit fresh:helper+40 outside:helper+40',
+    'report a1_1_findspymaster@14: lead:writer behind:own+40 fresh:helper+40 outside:helper+40',
+    'orders a1_1_findspymaster@18: lead:writer behind:gap+40 told fresh:helper+40 outside:helper+40',
+    'catch-up a1_1_findspymaster@14: behind:writer lead:helper+40 fresh:helper+40 outside:helper+40',
     'orders2 a1_2_antabolisinformant@1: lead:writer behind:helper+40 fresh:helper+40 outside:helper+40',
-    'catch-up a1_2_antabolisinformant@1: behind:writer lead:helper+40 fresh:helper+40 outside:helper+40',
-    'hasphat a1_2_antabolisinformant@5: lead:writer behind:credit fresh:helper+40 outside:helper+40',
+    'hasphat a1_2_antabolisinformant@5: lead:writer behind:helper+40 fresh:helper+40 outside:helper+40',
   ]);
-  const gap = sim.steps.find((s: Any) => s.party === 'm1' && s.beat === 'report').rows.find((r: Any) => r.kind === 'gap');
-  assert.deepEqual([gap.label, gap.told, gap.gold], ['m1-behind', true, HELPER_GOLD], 'm1-behind is told to catch up and paid, not moved');
+  const gaps = sim.steps.flatMap((s: Any) => s.rows.filter((r: Any) => r.kind === 'gap').map((r: Any) => [s.beat, r.label, r.stageAfter, r.told, r.gold]));
+  assert.deepEqual(gaps, [['orders', 'm2-behind', 12, true, HELPER_GOLD]], 'one member really is behind: told to catch up and paid, not moved');
 
   // Where everyone ends: nobody who never started a line is on it, and only a writer of 14 is a Blade.
   assert.deepEqual(sim.journal['m1-outside'], { mg_bcshrooms: 10 }, 'the outside member is on the contract it took itself, never on the main quest');
   assert.deepEqual(sim.journal['m2-fresh'], { mg_bcshrooms: 10 });
-  assert.deepEqual(sim.journal['m1-behind'], { a1_1_findspymaster: 18, mg_bcshrooms: 100 }, 'credited 18 and 100, never on A1_2');
-  assert.deepEqual(sim.journal['m2-behind'], { a1_1_findspymaster: 18, a1_2_antabolisinformant: 5, mg_bcshrooms: 100 });
+  assert.deepEqual(sim.journal['m1-behind'], { a1_1_findspymaster: 18, a1_2_antabolisinformant: 5, mg_bcshrooms: 100 });
+  assert.deepEqual(sim.journal['m2-behind'], { a1_1_findspymaster: 14, mg_bcshrooms: 100 }, 'its own "Yes", never on A1_2');
   assert.deepEqual(Object.entries(sim.factions).filter(([, f]: Any) => f.includes('blades')).map(([l]) => l).sort(),
-    ['m1-ahead', 'm1-behind', 'm1-lead', 'm2-lead'], 'm2-behind was credited 14 but never joined the Blades');
+    ['m1-ahead', 'm1-behind', 'm1-lead', 'm2-behind', 'm2-lead'], 'a Blade: everyone at Caius\'s 14, by their own word or credited (finding 088)');
 });
 
 test('s996 plan: the writer\'s own rewards are judged exactly, and nobody else\'s pack may move', opts, async () => {
@@ -212,6 +180,12 @@ test('s996 plan: the writer\'s own rewards are judged exactly, and nobody else\'
   const after = { 'm1-lead': { [ITEMS.package]: 0, [ITEMS.gold]: 0 }, 'm1-behind': { [ITEMS.package]: 0, [ITEMS.gold]: 0 } };
   const r = judgeRewards(report, 'm1-lead', ['m1-lead', 'm1-behind'], before, after);
   assert.deepEqual(r.filter((c: Any) => !c.ok).map((c: Any) => c.id), [`reward report ${ITEMS.package} m1-behind`], 'Caius takes the speaker\'s package, never a party member\'s');
+  // A credited member gets the line's items (never what it takes), and exactly those.
+  const hand = m1.script.find((s: Any) => s.beat === 'mg-hand');
+  const pot = (lead: number, behind: number) => ({ 'm1-lead': { [ITEMS.potion]: lead }, 'm1-behind': { [ITEMS.potion]: behind } });
+  const credited = [{ label: 'm1-behind', kind: 'credit', gives: { items: { [ITEMS.potion]: 4 } } }];
+  const bad = (after: Any) => judgeRewards({ ...hand, takes: {} }, 'm1-lead', ['m1-lead', 'm1-behind'], pot(0, 0), after, credited).filter((c: Any) => !c.ok).map((c: Any) => c.id);
+  assert.deepEqual([bad(pot(4, 4)), bad(pot(4, 0)), bad(pot(4, 8))], [[], [`reward mg-hand ${ITEMS.potion} m1-behind`], [`reward mg-hand ${ITEMS.potion} m1-behind`]]);
   const { inFaction } = await lib();
   assert.equal(inFaction({ Blades: '0|0|false' }, 'blades'), true);
   assert.equal(inFaction({ Blades: '' }, 'blades'), false);
@@ -265,6 +239,27 @@ test('s996 plan: the INFOs are Morrowind.esm\'s', existsSync(join(MWDATA, 'Morro
   // Caius takes the package in the choice-1 INFO, before the join (the leader's pack loses it).
   const take = db.dials.get('report to caius cosades')!.infos.get(TALK.report.removedBefore.info)!;
   srcMatch(flat(take.result), new RegExp(`removeitem ${ITEMS.package} 1`));
+});
+
+test('s996 plan: Caius answers each catch-up as its beat clicks it (the first INFO whose filters hold)', existsSync(join(MWDATA, 'Morrowind.esm')) && existsSync(LIB) ? {} : { skip: 'no retail data (play/mwdata or MWDATA_DIR)' }, async () => {
+  const { simulate, planMq, TALK, FIND, ANTABOLIS } = await lib();
+  const { first } = await infoOrder(MWDATA);
+  const sim = simulate(planMq({}));
+  const journalAt = (party: string, label: string): Record<string, number> => { // the member's journal as the catch-up beat finds it
+    const j: Record<string, number> = { ...planMq({}).find((p: Any) => p.id === party).members.find((m: Any) => m.label === label).journal };
+    for (const s of sim.steps.filter((x: Any) => x.party === party)) {
+      if (s.beat === 'catch-up') break;
+      const r = s.rows.find((x: Any) => x.label === label);
+      if (typeof r.stageAfter === 'number') j[s.quest] = r.stageAfter;
+    }
+    return j;
+  };
+  const asks = (t: Any, journal: Record<string, number>, member: Record<string, number>): Any[] => t.steps.map((s: Any) =>
+    first(t.topic, { npc: t.npc, cell: "balmora, caius cosades' house", member, journal, disposition: 50, ...(s.choice ? { choice: s.choice } : {}) })?.id);
+  const m2 = journalAt('m2', 'm2-behind'), m1 = journalAt('m1', 'm1-behind');
+  assert.deepEqual([m2[FIND], m2[ANTABOLIS], m1[FIND], m1[ANTABOLIS]], [12, undefined, 18, undefined]);
+  assert.deepEqual(asks(TALK.agree, m2, { 'mages guild': 0 }), TALK.agree.steps.map((s: Any) => s.expectInfo), 'm2-behind, who said No, is asked again and may say Yes');
+  assert.deepEqual(asks(TALK.orders2, m1, { 'mages guild': 0, blades: 0 }), TALK.orders2.steps.map((s: Any) => s.expectInfo), 'm1-behind, credited 14 and 18, gets its own orders');
 });
 
 test('s996: skips without PLAYTEST_ON, retail world, its own ceiling, a handler for every beat; the id is unique', existsSync(SCENARIO) ? {} : { skip: 'wasm-build/ is not part of the server image' }, async () => {

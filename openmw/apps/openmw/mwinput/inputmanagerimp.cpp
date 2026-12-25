@@ -291,4 +291,9 @@ namespace MWInput
     {
         mBindingsManager->saveBindings();
     }
+
+    bool InputManager::isChoosingBinding() const
+    {
+        return mBindingsManager->isDetectingBindingState();
+    }
 }

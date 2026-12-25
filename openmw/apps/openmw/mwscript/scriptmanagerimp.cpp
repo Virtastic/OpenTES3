@@ -8,6 +8,8 @@
 #include <components/debug/debuglog.hpp>
 
 #include <components/esm/refid.hpp>
+#include <components/esm3/loadacti.hpp>
+#include <components/esm3/loaddoor.hpp>
 #include <components/esm3/loadscpt.hpp>
 
 #include <components/misc/strings/lower.hpp>
@@ -17,11 +19,15 @@
 #include <components/compiler/quickfileparser.hpp>
 #include <components/compiler/scanner.hpp>
 
+#include "../mwbase/environment.hpp"
+#include "../mwbase/journal.hpp"
+#include "../mwbase/world.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwworld/esmstore.hpp"
 
 #include "extensions.hpp"
 #include "interpretercontext.hpp"
+#include "selfstate.hpp"
 
 namespace MWScript
 {
@@ -215,6 +221,44 @@ namespace MWScript
         }
 
         throw std::logic_error("script " + name.toDebugString() + " does not exist");
+    }
+
+    std::map<ESM::RefId, bool> ScriptManager::getSelfStates()
+    {
+        if (!mSelfHiding)
+        {
+            std::set<ESM::RefId> scripts;
+            for (const ESM::Activator& activator : mStore.get<ESM::Activator>())
+                scripts.insert(activator.mScript);
+            for (const ESM::Door& door : mStore.get<ESM::Door>())
+                scripts.insert(door.mScript);
+            mSelfHiding.emplace();
+            for (const ESM::RefId& id : scripts)
+            {
+                const ESM::Script* script = id.empty() ? nullptr : mStore.get<ESM::Script>().search(id);
+                if (script == nullptr || !mayHideItself(script->mScriptText))
+                    continue;
+                if (!mScripts.contains(id) && !compile(id))
+                    mScripts.emplace(id, CompiledScript({}, Compiler::Locals())); // as run() does
+                mSelfHiding->push_back(id);
+            }
+        }
+
+        const MWBase::World& world = *MWBase::Environment::get().getWorld();
+        const MWBase::Journal& journal = *MWBase::Environment::get().getJournal();
+        const SelfStateFacts facts{ [&](std::string_view name) { return world.getGlobalFloat(name); },
+            [&](std::string_view quest) { return journal.getJournalIndex(ESM::RefId::stringRefId(quest)); } };
+        std::map<ESM::RefId, bool> result;
+        for (const ESM::RefId& id : *mSelfHiding)
+        {
+            const auto script = mScripts.find(id);
+            if (script == mScripts.end() || script->second.mProgram.mInstructions.empty())
+                continue;
+            const SelfState state = judgeSelfState(script->second.mProgram, facts);
+            if (state != SelfState::Unsettled)
+                result.emplace(id, state == SelfState::Hidden);
+        }
+        return result;
     }
 
     GlobalScripts& ScriptManager::getGlobalScripts()

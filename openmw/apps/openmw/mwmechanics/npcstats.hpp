@@ -118,6 +118,7 @@ namespace MWMechanics
 
         bool hasBeenUsed(const ESM::RefId& id) const;
         const std::set<ESM::RefId>& getUsedIds() const { return mUsedIds; }
+        void clearUsedIds() { mUsedIds.clear(); } // finding 411: a character switch in one tab
         ///< @note Id must be lower-case
 
         int getBounty() const;

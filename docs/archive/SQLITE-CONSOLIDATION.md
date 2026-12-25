@@ -146,7 +146,7 @@ rewriting those assertions to query the DB. That is the bulk of the work, not th
 
 **Finding that changes step 6.** `accountKey` is `account.name.toLowerCase()` — for an SSO
 account that is the person's REAL NAME, and it is used as a FILENAME
-(`accounts/michael stavridis.json`, and it seeded world ids until that was fixed). 264
+(`accounts/<name>.json`, and it seeded world ids until that was fixed). 264
 references across 23 files, so renaming the key in the JSON layout is a wide, risky change.
 Moving accounts into SQLite dissolves it instead: rows have no filenames, so the account can
 key on the user-chosen `username` (or an opaque id) with the display name as an ordinary

@@ -1,0 +1,32 @@
+// What components/fx/types.hpp and components/serialization/osgyaml.hpp use of OSG, for the host test only.
+#pragma once
+#include <array>
+#include <type_traits>
+#include <vector>
+namespace osg
+{
+    template <int N>
+    struct Vec
+    {
+        using value_type = float;
+        static constexpr int num_components = N;
+        std::array<float, N> v;
+        template <class... A> Vec(A... a) : v{ static_cast<float>(a)... } {}
+        float& operator[](int i) { return v[i]; }
+        float operator[](int i) const { return v[i]; }
+        bool operator==(const Vec&) const = default;
+    };
+    using Vec2f = Vec<2>;
+    using Vec3f = Vec<3>;
+    using Vec4f = Vec<4>;
+    struct Uniform
+    {
+        enum Type { FLOAT, INT, BOOL, FLOAT_VEC2, FLOAT_VEC3, FLOAT_VEC4 };
+        Type mType = FLOAT;
+        float mFloat = 0.f;
+        Type getType() const { return mType; }
+        void dirty() {}
+        template <class T> void set(const T& value) { if constexpr (std::is_same_v<T, float>) mFloat = value; }
+        template <class T> void setElement(unsigned, const T&) {}
+    };
+}

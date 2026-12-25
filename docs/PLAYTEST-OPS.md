@@ -1,9 +1,54 @@
+# Tonight, on one page: somebody reports X, do Y
+
+Dashboard, page **Players**. Lines in `this type` go into "Anything else" (bottom right), without a slash; a name with a space in double quotes.
+The answer appears under "Output", on top. Every press is in **Audit**. Each line was pressed on a test server or has a test; none in the real game.
+**(now)** = only until the Christmas release is live. **(new)** = only after it.
+
+| Somebody says | Do |
+|---|---|
+| "I am stuck" (wall, closed room, under the floor) | `send <name> @respawn stuck`, or `send <name> <friend> stuck`. They stay in the game. Did not arrive, or loads for ever: `unstick <name> stuck` sends them away, and they come back at the respawn point |
+| "I am dead and do not get up" | `respawn <name>`. Lies there and friends are near: `downed revive <name>` |
+| "My quest thing is gone" | `inventory <name>`, then `restoreitem <name> <thing> 1 live lost`. Theirs only |
+| "My quest does not go on" | `quest <name>` first and write the stage down. Then `quest set <name> <quest> <stage> live`. It changes their journal, nobody else's. No idea which stage: leave it and note it |
+| "Somebody is dead or gone who should be there" | `facts <name>`: gone for them alone, `facts <name> clear "<cell>" <ref> -- why`. Gone for everybody: `refstate "<cell>" <ref>` |
+| "Korst is not in the Skaal village" (after the siege) | **(now)** into the Shaman's Hut and out again, then he stands outside; the same after each login. After the release a login mends it (2467) |
+| "He insults, blocks, follows us" | **Reports**: **(new)** place and the chat before it, find, take, close. **(now)** `reports` shows them, `triage <number> close` closes. More chat: `chatlog <name> 60`. Then, one after the other: **mute**, **kick**, **ban** |
+| "He is back with another account" | `logins <name>`: accounts from the same address. Ban that one too. IP-ban also shuts out the whole household |
+| "The world is full" | They wait in line with a number, and come in by themselves. More room: `live maxPlayers <n>`, until the next restart |
+| "It says the world is busy, for ages" | **(new)** `live` shows who waits, where and how long. `live admitMaxWaitMin 15` ends it: "When a limit bites", first line |
+| "It lags" | **Map**: `sim/real` 0.9 or more is good. Under it: `live maxPlayers <those here now>`. Nobody is sent away, newcomers wait. Then docs/RELEASE-2026-12-25.md 5.7 |
+| Somebody stands about for hours | Leave them; nobody is sent away for it. Is the world full: **kick**, they can come back |
+| Everybody must know something | **Broadcasts & maintenance**, Send to everyone. It stands in everybody's chat |
+| "What happened to me at nine?" | **(new)** **Logs**, "the world", the name, Enter. **(now)** the page shows only the front door; the world's log is on the server: `ssh ovh-vps`, then `sudo grep <name> /opt/opentes3-mp/data/worlds/vvardenfell/logs/server.log` |
+
+**The live desk until the release** (all mended in it):
+- The red **ban** button does nothing. Type `ban <name> 1d <reason>` (`1h`, `7d`, `perm`).
+- **Unban** only on the Players page, card "Bans", with the account's name. The button on the Accounts page says it worked and it did not.
+- **Your sign-in name is told to the player.** With **kick** and **mute** give a reason and it is not: `kick <name> <reason>`, `mute <name> 30 <reason>`.
+  With `send`, `unstick`, `restoreitem`, `quest set`, `handle` and `restart ... cancel` it goes out whatever you type; the last tells everybody.
+
+**What the player sees.** Kick: "The server ended your session." and your reason. Ban: that they are banned, and your reason. Mute: one line with the reason;
+after that they still see their own lines and nobody else does. A reason is shown as you typed it.
+
+**Their party** keeps its shape. Whoever is kicked, banned or moved is shown as away and is in it again when they come back; a leader too.
+
+| Wrong press | Way back |
+|---|---|
+| kick, unstick | none needed, they sign in again |
+| mute, ban | unmute; Bans, Unban. Both also hold over a restart of the server |
+| `send` | `send` them back to a friend |
+| `quest set` | `quest set` with the stage you wrote down |
+| `restoreitem`, `give` | `takeitem <name> <thing> 1 mistake` (sends them away once) |
+| `live maxPlayers` | the same with the old number |
+| `restart 5 -- why` | `restart cancel`, as long as it counts |
+| `facts ... clear`, Reset a cell, respawn here, `restore`, erase an account | **none. Not tonight, unless you are sure** |
+
 # Playtest incident card (staff)
 
 Written for the 2026-11-16 mixed-progress party session (PLAYTEST.md section 14). It came out
 of a dry run of each incident against the code (OT3-159).
 
-**Where commands go.** Admin dashboard, **Console** page: type the line exactly as shown. There
+**Where commands go.** Admin dashboard, **Players** page, "Anything else": type the line as shown, without the slash. There
 is no chat command path: `/x` typed in game chat is plain chat. The same line also works as
 `POST /admin/api/command {"line":"/list"}` with a dashboard session. A name or cell with
 spaces goes in double quotes (`"Seyda Neen, Arrille's Tradehouse"`). A dashboard
@@ -28,6 +73,11 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 | Who is online, where, with whom | `/list`: id, name, (account charKey), rank, cell, `party: …`, `DOWNED`, `fork <id>`, `SIM PEER` | Use the **name** or **charKey** in every command below. **T** |
 | Map, region, mute state per player | Dashboard Overview (`GET /admin/api/overview`): players with cell, region, pos, muted, anomalies; `sim` | **R** |
 
+Somebody cannot get in: [What a player sees before the world](BEFORE-THE-WORLD.md) lists every
+message up to the first picture of the game, and what the person can do.
+
+Too dark, too loud, too slow, or an option that does nothing: [The Options menu in the browser](OPTIONS-MENU.md).
+
 ## Incidents
 
 | # | Incident | Command / route (rank) | What it does | Check after | |
@@ -44,7 +94,7 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 | 3 | Quest NPC dead or disabled for **everyone** | `/refstate "<cellKey>" <refKey>` (1) | Shows the shared death (unique: back in 2 h; open-world: 72 h, sooner in a busy cell (`[respawn]`, OT3-641); or stays dead) and shared disable, and the last 5 writes: who sent each (usually the sim peer) and the killer. Kept in memory since this process started. | Older history: logs with `text=<refKey>` (row 10). | **T** |
 | 3 | Clear it | `/refstate "<cellKey>" <refKey> clear -- <reason>` (2) | Drops the shared death and disable (a script's stored *enable* stays). Live `ObjectEnabled` to everyone in range **except** players whose own fact governs that ref. | The NPC stands for the others **and on the sim peer**: the peer holding the cell is sent the same `ObjectEnabled` with `revive` and resurrects its own copy in place (it is simulated again; its revive is then relayed as `ActorRevive`). No cell reset needed. The whole-cell hammer is `resetCell` (owner, dashboard action). | **T** (staff-drill.test.ts; Lua runner OT3-323) |
 | 4 | Private fight never ends, player is a ghost to others, original looks dead to them | `/forks` or `/forks <player\|cellKey>` (1), then `/forks end <id> -- <reason>` (1) | Retires the fork's live copies on the peer and clears the `forked` facts live. A copy that already died stays dead for the members, as at a normal end. | `/list` no longer shows `fork <id>`. Log `phase.fork_staff_end`. | **T** |
-| 4 | Escorted NPC stuck, lost or following the wrong way (a private escort) | `/forks` lists it as `<id> ESCORT <refKey> (home <cell>) @<cell> …` (also by its home cell), then `/forks end <id> -- <reason>` (NPC back at its own place for the members) or `/forks end <id> here -- <reason>` (it stays where the server last placed it) (1) | Retires the escort copy on the peer and rewrites the members' fact live. Whether the quest re-issues the escort depends on its script (not checked); for a stuck quest stage use row 2. | `/list` no longer shows `fork <id>`. Log `phase.escort_staff_end`. | **T** (escort.test.ts, staff-drill.test.ts) |
+| 4 | Escorted NPC stuck, lost or following the wrong way (a private escort) | `/forks` lists it as `<id> ESCORT <refKey> (home <cell>) @<cell> …` (also by its home cell), then `/forks end <id> -- <reason>` (NPC back at its own place for the members) or `/forks end <id> here -- <reason>` (it stays where the server last placed it) (1) | Retires the escort copy on the peer and rewrites the members' fact live. This ends the follow for good, and 28 retail speakers have at least one start whose dialogue never orders it again (finding 414 lists them): for those, or a stuck quest stage, use row 2. An escort merely left behind needs no staff: it waits and follows again when its player is back beside it (log `phase.escort_resumed`). | `/list` no longer shows `fork <id>`. Log `phase.escort_staff_end`. | **T** (escort.test.ts, staff-drill.test.ts) |
 | 5 | Stuck downed | `/downed` (list, including parked downs of offline characters and owed respawns), then `/downed revive <player>` (1) | Stands them up where they lie, with the normal HP fraction and protection window, and no helper reward. | Log `downed.revived` with method `staff`. | **T** |
 | 5 | Dead and never respawns, or should respawn instead | `/respawn <player\|charKey> [reason]` (1) | Downed on: ends a live down (as if they gave up), drops a parked down or owed respawn, then respawns. Downed off: the plain respawn. Offline with a parked down: dropped, and the next login is ordinary. | The player is at the respawn point. | **T** |
 | 5 | Keeps dying on respawn | `/downed unprotect <player>` lifts protection early (rarely what you want). `/send <player> @respawn` gets them away from the killer. Check `/refstate` on the killer. | | | **T** |
@@ -53,7 +103,7 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 | 6 | Duplicated item | `/takeitem <player> <recordId> <count\|all> <reason>` (2) | Disconnects, removes from the saved doc, ledgers it. There is no live take: the client has no server-sent remove (it would need a new client handler and an engine rebake). | The reply gives the count removed. "holds no …" means nothing changed. | **T** |
 | 7 | Chat abuse | `/mute <account> <minutes\|perm> [reason]`, `/unmute <account>` (1). `/chatlog <player> [minutes]` (1) for evidence. | | | **T** (existing) |
 | 7 | Remove from session | `/kick <player> [reason]` (1). `/ban <account> [30m\|12h\|7d\|perm] <reason>` (2) bans the **account** (OAuth sign-ins map to their account). `/ipban <player\|ip> …` (2) only when `[limits] trustedProxies` is set behind the proxy. `/logins <account>` (2) lists alts. | | | **T** (existing) |
-| 7 | Duel or PvP harassment | `/pvpoff <player> [reason]` (1) | Ends their duel and drops their PvP flag, which stays off for 5 min. The arena pit is PvP by standing in it: `/send` them out. | | **T** |
+| 7 | Duel or PvP harassment | `/pvpoff <player> [reason]` (1) | Ends their duel and drops their PvP flag, which stays off for 5 min. In the arena pit players can hurt each other without a duel only while `[rules] pvp` is on (it ships off): then `/send` them out. | | **T** |
 | 7 | Offensive **handle** (the name over their head and in chat) | `/handle <player\|account> <NewHandle> -- <reason>` or `/handle <player\|account> @reset -- <reason>` (1) | **No disconnect.** Same rules as the player's own change (3-20 letters and digits, reserved words, unique). Everyone sees the new name now. `@reset` picks `Wanderer<5 digits>`. The player cannot change their handle for `[admin] handleLockDays` (default 30). The old handle is held so nobody else can take it. | The reply says how many live sessions were renamed. Audit has old and new. | **T** (staff-handle.test.ts) |
 | 7 | Offensive **character** name | `/rename <player> <new name> -- <reason>` (1) | Renames the **character** and disconnects the player. Others see the new name when they rejoin. | | **T** (existing) |
 | 7 | Reports | `/reports [n]`, `/triage <#> claim\|close\|open` (1), dashboard Reports page | | | **T** (existing) |
@@ -66,9 +116,54 @@ server test that runs it; `/facts … clearquest` was the one without, now in fa
 | 9 | Broadcast | Dashboard broadcast action (`POST /admin/api/action {"kind":"broadcast","detail":"…"}`) (moderator), or `/motd <text>` (2, also sets the MOTD) | | | **R** |
 | 9 | Cap players, close registration, probation, mid-session | `/live` (show), `/live maxPlayers 40`, `/live registration closed`, `/live probationHours 0` (owner). Downed: the next row. | In memory until the next restart, so save it in Settings too. maxPlayers: players already in stay. Probation: each player's next login. Registration: sign-up inside the game connection. A gateway front door uses its own config. | | **T** |
 | 9 | `[rules] downed` on/off mid-session | `/live rules.downed off` / `/live rules.downed on` (owner) | **Off:** every downed player is stood up where they lie (as `/downed revive`: usual HP and protection window). Parked downs of offline characters and owed respawns are dropped, so their next login is ordinary. Later deaths are plain respawns. **On:** only when downed was on at boot **and** every player in the world joined while it was on. A client that joined while it was off has no revive screen, so the reply names those players: they rejoin first, or you restart. Nobody is downed by the switch; it applies from the next death. Also save it in Settings, or the restart puts config.toml's value back. | The reply lists who was stood up. Log `downed.resolved_all`. | **T** (staff-drill.test.ts) |
-| 10 | Logs for a bug report | `GET /admin/api/logs?since=2026-11-16T18:00Z&until=2026-11-16T18:30Z&text=<charKey or name or cell>[&filter=phase.]` (moderator) | Reads the current file and all 5 rotations (about 40 MB), oldest first, up to 20 000 lines. | | **T** |
+| 10 | Logs for a bug report | Dashboard Logs, "the world", a name, Enter (from the Christmas release; finding 2112), or `GET /admin/api/world/logs?since=2026-11-16T18:00Z&until=2026-11-16T18:30Z&text=<charKey or name or cell>[&filter=phase.]` (moderator). Without `/world` it is the front door's log, in which no player is named by the game. By hand: `ssh ovh-vps`, `sudo grep <name> /opt/opentes3-mp/data/worlds/vvardenfell/logs/server.log` | Reads the current file and all 5 rotations (about 40 MB), up to 20 000 lines, the newest, for at most 10 seconds. | | **T** |
 | 10 | Snapshot / backup now | `GET /admin/api/export` (owner): tar of the data dir, checkpointed | | Keep it with the session notes. | **R** |
 | 10 | Per-character state | `/inventory`, `/facts`, `/quest … globals` per character in the bug list. A full doc: the export above (`players.db`). | | | **R** |
+
+## Characters stuck since before the Christmas release (finding 942)
+
+The server repairs what a record proves, at the player's next login (`players.stuck_repair` in the log names the findings:
+465, 466, 467, 469, 470, 481, 497, 640, 642, 987, 1432, 1457, 1458, 1459, 1550, 1551, 1553, 1850, 2292), and shows hidden freed slaves again (941). Ask the player to log in once
+first. The cases below look the same as healthy play in the record, so they need the player's own account of what happened.
+Look first (`/quest <player> <questId>`, `/facts <player>`), then act. `/quest set` without `live` disconnects the player. A
+`/restore` reaches back 7 days, and takes back everything since. All rows are **R**: stages and commands checked, not played.
+
+| What the player says (finding) | What to do |
+|---|---|
+| Caius took the package and never asked (436) | `/restoreitem <player> bk_a1_1_caiuspackage 1 live <reason>`: he takes it and asks again |
+| Aldam Berendus never builds the Factor's Estate, CO_Estate 40 (467) | `/quest set <player> CO_Estate 30`, then ask him about the estate |
+| Cured by a friend's ritual on paper, still a werewolf, BM_WolfGiver 110 (467) | `/quest set <player> BM_WolfGiver 105`, then the altar again |
+| Calvus will not hire on, Merc_Calvus 11 and never hired (467) | `/quest clear <player> Merc_Calvus` |
+| "It is already done" and no reward, after a friend's hand-in (504) | `/quest set <player> <questId> <the stage before>` and do the hand-in, or `/restoreitem` for the one item |
+| Failed by a friend: the vow of silence, TT_SanctusShrine 70 (501); an escort or patient who died (505); somebody else's ending (473); seen by Jeanne with the bone, EB_Bone 50, 55 or 70, or the wrong lie to Arnsa Thendas, MS_EstateSale 25 (2294) | `/quest set <player> <questId> <the stage before>` (the vow: 10; the bone: 20, or 40 when it was in the chest; the lie: 20) |
+| A quest giver is gone from the road after a friend's escort (496); a boss or guard is dead only for them and still needed (484, 693) | `/facts <player> clear "<cellKey>" <refKey> -- <reason>` |
+| The orders, armor or miner of a House quest never reached the NPC (622) | `/quest set <player> HH_DisguisedArmor 10 effects`, `/quest set <player> HH_Stronghold 150 effects` |
+| The hunters are dead and the hunt does not end (636, 637, 1459; the first login after the release mends characters from before, 2125) | `/quest set <player> BM_Ceremony2 50` or `/quest set <player> BM_BearHunt2 30` |
+| Out of the Clockwork City or Hircine's maze with the quest open (692) | `/send <player> <a player or staff character who is inside>` |
+| Werewolves attack beside Korst Wind-Eye though the siege is over, BM_SkaalAttack 30 to 50 (2469; two friends, one of them missed part of the fight; new cases too, until January) | no command. They come back in the party of the friend who fought, that friend leading and close by: then no wolves stand there. Or they kill them. Whoever dies there wakes up in the last temple town they visited (else at a shrine, else on the same spot) |
+| Krish is dead and Castle Karstaag shut, BM_FrostGiant1 30 to 85 (2212): he is back after two game hours; only if he is not | `/quest set <player> BM_FrostGiant1 90 live`, then the report to Korst Wind-Eye |
+| Urvel Dulni says only goodbye at the shrine, TR_ShrineDead 50, all five Profane dead (2464; from before the release) | talk to him once and wait a minute; if he stays, `/quest set <player> TR_ShrineDead 60 live`, then the report to Gavas Drin |
+| Rigmor stands still after "feed him to the wolves", BM_Trial 105, and Tharsten says only goodbye (2464; from before the release) | `/quest set <player> BM_Trial 100 live` (it becomes exile; the helmet is theirs already), then Tharsten again. Never below 100: the verdict would give a second helmet |
+| Sinnammu Mirpal is not in her yurt in the Ahemmusa camp, B2_AhemmusaSafe 50, and MG_WiseWoman (Mages Guild) still needs her (2467; from before the release) | `/facts <player>` first. Only if she stands there as `moved to ald daedroth, inner shrine`: `/facts <player> clear "ahemmusa camp, wise woman's yurt" c:131035:0 -- <reason>`. If a second line names her under the shrine, the same with `"ald daedroth, inner shrine"`. Then a new login: she is at home. The main quest does not need her any more. Command tried with a test client, not played |
+| The people of Shishi or Odirniran attack on sight (620) | have the line that calmed them said again; staff cannot set a calm |
+| A friend lacks a kill the leader has (631) | they still have the actor in their own world: party off, kill it there |
+| Things handed to Calvus or the bear are gone (740); made gear lost after a dropped connection (554) | `/restoreitem <player> <recordId> <count> live <reason>` |
+| Skills or attributes dropped after they became a vampire or were cured (989) | `/restore` to before the logout, within 7 days. Else search the log for `state.stat_deferred` with their name: the last line before the logout holds the numbers they had. Give back only the difference, once: `/console <player> Player->ModMysticism 35` (a base stops at 100). They stay in the game two minutes: the record takes big rises slowly |
+| Cured by Molag Bal in the journal, MS_VampireCure 50, and still a vampire (110, 987) | first a new login. No change: `/quest set <player> MS_VampireCure 40`, then activate Molag Bal's statue in Bal Ur again |
+| A companion died before the release, with everything they had been given (743, 1142) | the record does not say who gave what, so go by the player's own list. `/facts <player>`: the companion must stand there as `dead`. Then `/restoreitem <player> <recordId> <count> live <reason>` for each thing. Do not clear the `dead` fact for this: the companion would live again |
+| Still a wolf after the Ring of Hircine (594); half the health since then (595); a stat above 110 cut (360) | `/restore` to before it, within 7 days. After that nothing puts it back |
+| The colony moved past an open job (468); a creature merchant was led away (881) | no command. Write it down for the maintainer |
+
+## Quests that stop with `[sharing] scriptClasses` off (OT3-2531)
+
+With the switch off the server refuses to let a quest script raise the dead. Two quests stop:
+- the spriggans' grove at Raven Rock (`CO_10`, both sides) stays at 10 or 20;
+- the Rite of the Wolf Giver (`BM_WolfGiver`) stays at 110, and the werewolf is not cured.
+
+In some other quests a companion does not come along or two people do not fight each other, but the quest can still end; `CO_8`, `CO_12`, `CO_12a` and
+`HR_CowardDisgrace` then need the player to strike somebody. Quest by quest: [script-orders.md](quest-audit/script-orders.md).
+People whom a script sends walking do walk with the switch off (Uryn Maren, Rolf Long-Tooth, Urvel Dulni, Taren Andoren). An earlier version of this
+card said the opposite. All of this is from tests on the server and from reading, not played with the switch off.
 
 ## Checks: observe or enforce for the 2026-11-16 playtest (OT3-389)
 
@@ -93,7 +188,7 @@ only after the session data below says so.
 | Same-cell jump over 1024 u (`[limits] sameCellJump`) | observe (default enforce) | counted, never snapped back | `omwmp_refused_total{check="same_cell_jump"}` | no honest jumps counted (trapdoors, Icarian Flight) |
 | Cell change to a cell the origin has no door to (`[limits] doorLinkCheck`, door-links.json) | observe | counted, never refused | `omwmp_refused_total{check="door_link"}` | no honest door, travel or script teleport counted |
 | Region holder says a weather its region never rolls (`[limits] regionWeatherCheck`, weather-regions.json; OT3-582) | observe | counted, relayed | `omwmp_protocol_errors_total{kind="region_weather_implausible"}` | no honest holder counted (an expired personal override is the known edge) |
-| Reach for content refs (`[limits] reachCheck`) | observe | counted past 800 u | `omwmp_wire_checks_total{check="reach"}` | no honest reaches past 3000 u |
+| Reach for content refs (`[limits] reachCheck`) | observe | counted past 800 u | `omwmp_wire_checks_total{check="reach"}` | a build with finding 901 is live (a purchase from a merchant's far crate, OT3-1860, no longer counts; the live build 8093645c still counts it), then no honest reaches past 3000 u |
 | Fine paid outside an arrest (`[rules] fineGuardCheck`) | observe | counted, logged | log `quest.crime_drop_nonguard` | guards resolve reliably |
 | NPC position claims (`[limits] positionClaimCheck`) | observe (OT3-421) | a claim with no cause is counted and applied | `omwmp_wire_checks_total{check="position"}` | after a playtest whose counters show no false refusals |
 | Pickpocket detection rolled by the peer (`[limits] pickpocketCheck`, OT3-386) | observe | take goes through, verdict counted; log `world.pickpocket_tally` per character (takes vs expected successes) | `omwmp_pickpocket_checks_total{result}` | a session's tallies show honest thieves near their expected count; a repeat quest-item pickpocket (`quest_repeat_refused`) is refused in every mode |
@@ -107,6 +202,99 @@ only after the session data below says so.
 
 Hit damage stays capped by `[limits] maxHitDamage`; skill and attribute claims are shape-checked
 only. Both are recorded as follow-ups under OT3-389.
+
+## Every check that can mark, refuse or disconnect, and the honest scene closest to it (OT3-3080, 2026-12-23)
+
+For the release with script classes on and up to 256 people. A **mark** is a line on the account's page for staff; nothing happens by itself, except after
+`level_jump` (quarantine for a day). Scenes are counted from the scripts, dialogue and placements of the three game files unless it says "played" (on a real
+server without an engine) or "estimate". Where nothing else is said the count is per player, so friends on the same screen and a crowd change nothing.
+"The page" is our own client: where it holds itself back below the limit, only a modified one gets there.
+
+### 1. What refuses and can cost something
+
+| Check | Limit | What a refusal costs | The closest honest scene |
+|---|---|---|---|
+| Merchant's purse (`merchantGoldCheck`, enforce) | 30 a minute; only in a talk with them; a fall only for a sale | nothing to the player: the merchant keeps the money. Mark (not for the rate) | one per closed window: selling one thing at a time, about 15 to 20 a minute (estimate). Played 2026-12-23: 100 players at one merchant, three sales, three purchases and three fees each: no mark, nobody thrown out, nothing refused but what was sold out |
+| Selling or handing over what the server does not see in the pack (`refuseUnownedPuts`) | none | the sale; the thing comes back. Mark | a reward sold in the same talk. Played, one player and four: sold every time, while a sword nobody had was refused. The page tells the server of a gain within a quarter of a second (read). A chest of one's own only counts |
+| Trade, drop and shared chest of an account in quarantine (`containTrade`) | only after a level jump of two or more | the trade | none: no retail script changes the player's level, and a rest gives one |
+| More in the pack than the server can explain | 40,000 gold, 9,000 of one thing, 250 new kinds at once, all full again after a minute | nothing: the rest is held and paid later. Mark for much more | the museum of Mournhold, 30,000 for one artifact (the server knows those sales, finding 193); 20 of one thing |
+| What a script orders an actor (classes on) | 6 a minute per actor and kind, 30 for walks; 60 a minute in all, spells 120 | the order: an actor who does not greet, walk or calm down. Log only | **over it until finding 1760**: a follower's `SetHello` (7 of 6), Ashmelech (60 of 60, and one more); both played for 75 s, one player and four. Next: the 28 orders at Ald Daedroth, once |
+| Private worlds at one place (`[phases]`) | 24 a cell, 12 of them for who only misses somebody | a quest enemy who stands still, until somebody leaves. Log `phase.capped` | **until finding 1763** also the quest person and the quest item. Counted: 9 of 256 players wait in Seyda Neen if 40 of 100 have killed townspeople; quests alone 23 of 256 in Thirsk, nobody at 100 |
+| First open of a container while the simulator is silent | 100 of one thing, 50,000 gold | the stock is cut, the purse lost, for everybody. Mark | **over it until finding 1762**: 19 records, up to 500 arrows |
+| Moving a person / sending one on a walk without a talk (`ActorAI`) | 5 / 12 a minute | a person stands in the wrong place | seven at once in Raven Rock, mended in finding 1758, table there |
+| "This one follows me" without a talk | 16 followers | the follower. Mark | the horker of `BM_Water`, mended in finding 1759 |
+| Actors a script places | 10 a minute, 10 at once | the enemy or helper | 4 to 5 at once (the assassins, the wild hunt), 6 for all lines of Rerlas Mon |
+| Things put on the ground | 120 a minute; 100 an account and 500 all together in a cell, then the oldest goes | the oldest thing | crowd of 100 in one place: five things each |
+| Far doors and people switched by a script | 128 cells a session; 256 switched off, then 12 a minute. Mark for the second | a quest person who does not appear | Bloodmoon's start: 37 in 17 cells. All page scripts and dialogue together: 95 cells |
+| Bounty lowered (`crime_drop`) | only in a talk or an arrest | the bounty stands. Mark | the Thieves Guild's people, seen as a talk (`crime_drop_nonguard` is a mark only) |
+| Confiscated goods | 64 messages a minute, 128 stacks each | the evidence chest lacks some | one message an arrest (finding 1536) |
+| Cell changes | 8 new rooms in 10 s | a moment: it is taken as soon as there is room. Mark. More than 30 refused in a minute: disconnected | a chain of doors with cached rooms, about one in two seconds (estimate) |
+| Speed of a move | 12,000 units a second, 25,000 up or down | a step back. Mark for three in 10 s | Icarian Flight, 8,000 (measured 2026-10-20) |
+| Attributes and skills | 15 at once, then one in 2 s | nothing: the rest follows | the Bittercup, +20 (known to the server, finding 192) |
+| Reputation | 10 in 10 s | nothing: the rest follows. Mark past it | the end of the main quest, exactly 10 |
+| Level | one in 10 s | nothing: it is said again. Mark | two rests in a row with 20 increases in store |
+| Effects on oneself | 8 a second, 128 at once; strength 4,000 in 10 s | the effect on the body that fights. Mark | three scrolls of Icarian Flight, 3,000 |
+| Hits, casts and spell hits | 8 a second, 20 at once; 64 targets of one cast count once | the blow. No mark | 22 people in the arena of Rotheran, the fullest room |
+| Disposition changed by a script | 20 a minute | the change | ten vampires of Ashmelech, once each |
+
+### 2. What only marks or counts
+
+| Mark | Limit | The closest honest scene |
+|---|---|---|
+| `unowned_drop` | placing what one does not hold | **over it until finding 1761**: the light rings of four Bloodmoon quests; with friends one mark for each |
+| `quest_event_rate` | a script's memory 20 a second, 200 at once; doors by script 4, talks 2 a second (over it the message is lost) | Old Mournhold, Forgotten Sewer with the water up: 54 values change every second on nine crates, 14 more on the mines. The page sends 20 a second, 30 at once: never over it (played: 20 a second for 75 s, one player and four: no mark). Everything else that page has to say waits up to about 3 s behind them (read, not played) |
+| `far_travel` | 6 a minute | silt striders and a Recall, outdoors to outdoors only: about 4 (estimate) |
+| `new_account_sales` | 50,000 gold of sales in the first day | selling to Creeper through a dozen rests; a note, nothing is refused |
+| `barter_over_value`, `merchant_gold_delta`, unpaid fee | a price no haggle without magic gives; a fee the pack never paid | a strongly fortified Mercantile |
+| `object_reach`, `ref_cell`, `actor_ref`, `not_owner` | reach | `reachCheck` observes; finding 1860 |
+| `faction_*`, item states, cures, `trade_short`, `death_unconfirmed`, `doc_size` | see the table above | nothing counted closer than the findings named there |
+
+### 3. What ends a connection
+
+| Reason | Limit | The closest honest scene |
+|---|---|---|
+| Messages (`msgsPerSec`) | 60 a second, 300 at once, and then for 3 s. Moves are left out, not counted | the page holds itself to 20 a second for what it must not lose, 20 for what scripts did, 10 for spell hits, 4 for shots. All of them full at once come to 54 |
+| Bytes (`bytesPerSec`) | 65,536 a second, 262,144 at once | not counted |
+| Reads too slowly (`BACKLOG`) | the outgoing buffer is full | a crowd makes more to read: only a running game can show it. Not looked at here |
+| Unreadable message, or an error of the server on one message | the first one | none known. A connection comes back by itself |
+| Same address | 8 connections; 5 sign-ins by password a minute, tickets apart | more than eight people in one household or café: the ninth is refused |
+| Idle (`afkKickMin`) | off by default; `30` minutes from the Christmas opening on (decided 2026-12-23) | somebody who leaves the game open and does nothing for half an hour. They sign in again and take their place in line if the world is full |
+
+## When a limit bites (2026-12-23)
+
+One line for each limit that a full world can reach. "Log" is the event's name in the world's log; `deploy/ops/night-watch.sh` counts most of them once a
+minute ("limits: 2 phase.fork_capped, 1 RATE"). How near a full night comes is counted or read from the code, not played, unless it says so.
+
+| Log | Limit, and how near | What it means for the one too many | Do |
+|---|---|---|---|
+| `sim.busy_refused` (once a minute), `sim.valve_waits` (**name, place**), `sim.valve_in` (how long) | 72 simulated cells, or speed under 0.9. **Reached on any full evening:** a player alone outdoors is 9 cells, so eight lonely places fill it | whoever comes back to a character where nobody stands waits before the world, "The world is busy right now", and dials again every 4 to 8 s. Nothing is lost. Who goes where somebody stands, a new character, staff, and for fifteen minutes after a restart whoever was inside before it (`sim.valve_back`, finding 2155): always in. People inside are never sent away, so it can last for hours (finding 2152) | `live` shows who waits, where and how long. Speed 0.95 or more: `live admitCells 100`. To end long waits at any speed: `live admitMaxWaitMin 15` (then one every 30 s comes in). Both until the next restart. `live admitCells 72`, `live admitMaxWaitMin 0` undo it. With several simulators (`[simPeer.cluster]`, not used here) `admitCells` changes only who is let in, not how places are shared out |
+| `world.minute` (`waiting`) | `maxPlayers`: 128 (maintainer, 2026-12-24) | a number in line, let in by themselves in the order they came; a dropped player's place is kept for two minutes | nothing, or `live maxPlayers <n>` |
+| `sim.joins_held` | only with `holdJoinsSimReal` or `holdJoinsLoopMs` on | newcomers get a number in line | nothing: it opens by itself |
+| `phase.capped` | 24 private worlds in a cell (12 for "somebody is dead for me", 18 for "my quest person stands here", 24 for fights and escorts). Seyda Neen with 256 people there and 40 of 100 killers: 9 wait; 100 people: 1. Balmora: nobody | their screen does not change. Somebody dead for them can be bumped into; a quest **enemy** only for them stands still. Ends when somebody leaves or logs out (about a second) | `phases` shows who waits. Ask them to wait or come back later. Not while they are in a fight |
+| `phase.capped` with `regionPhases` near 240 | 240 private worlds in all (160 / 200 / 240 by the same three kinds). Counted: 256 people spread over the world hold 21 on a first evening, 42 with long stories | the same | the same |
+| `phase.fork_capped` (`cell_full`, `budget`) | 16 private copies of people in a cell, fights and quest people together. Counted at most: 14 in Raven Rock if all 256 stand there with long stories; 2 to 5 on a first evening | the first blow on a townsperson does nothing, "Too many stories are unfolding here; try again shortly." The person is untouched, nothing is on their record | nothing: free as soon as one of the sixteen fights is over |
+| `phase.escort_capped` | the same 24 and 16 | "come with me" does not start, or waits; tried again by itself when a place is free | nothing |
+| `phase.variant_refused`, `relocated` | the same 16 | a quest person moved for them alone stands still and does not answer until a place is free (finding 2154) | ask them to wait, or to come back when it is emptier |
+| `phase.facts_full` | 2048 cells a character; 256 and more things in a cell. The whole game fills 1,050 | **a quest step is lost** | must not happen. Note the name and the line, call the **MAINTAINER** |
+| `world.cell_map_full`, `memberVars` | 2000 script values in a place. The fullest place of the game has 336 of its own; the rest are creatures | the next new value there is not kept: after a restart of the simulator that script begins from its start. Creatures that are gone make room by themselves (`world.cell_vars_swept`, finding 2153) | note the place. If a quest there stops: `quest <name>` |
+| `world.cell_vars_trimmed`, `world.cell_state_trimmed` | the same 2000; 60,000 parts in what is sent of a place | what does not fit is missing for whoever enters: loose things first | note the place; cleaning it up helps |
+| `quest.char_member_vars_full`, `quest.script_vars_full` | 4000 script values and 64 running scripts of one character. The whole game has 4,279 and 58, if every single one were set | the next new value of theirs is not kept over a login | note the name; call the **MAINTAINER** |
+| `world.litter_expired` | 100 dropped things an account and 500 in all in a cell. 100 people in one place: five things each | **one dropped thing goes**, first from whoever has the most there: the cheapest of theirs, the oldest of those (finding 2361). The owner is told if it was theirs by their own drop | tell people to use a chest or their own house. `restoreitem` if it was a quest thing |
+| `world.cell_full`, `object.place_rate` | 2000 things in a cell; 120 drops a minute a player | the drop is refused and stays in the pack, with a line that says why | nothing |
+| `world.container_full` | 512 different things in one chest or at one merchant | the thing stays in the pack; a sale is not paid. Merchants throw out what players sold after one to two game days | another merchant |
+| `object.actor_spawn_refused` | 10 creatures a script places in a minute, a player | the enemy or helper does not come | come back to the place; else note the quest |
+| `world.script_order_dropped`, `rate` | see the table above | an actor does not do what a script says | note script and name |
+| `quest.dropped`, `rate` | 20 script values a second, 200 at once; 4 door scripts, 2 talks a second | that one is lost; our page stays under it | the same name again and again: a modified page, look at the account |
+| `conn.disconnect`, `RATE` (`conn.byte_budget_exceeded`, `conn.cell_load_flood`) | 60 messages a second for 3 s; 64 KB a second, 256 KB at once; 30 refused rooms in a minute | thrown out with "The game sent too much at once"; reload brings them back where they were | one name now and then: nothing. Many names in one minute: the server stood still, look at the speed |
+| `conn.disconnect`, `BACKLOG` | 1 MB waiting for one player | their line or tab is too slow; comes back by itself | nothing |
+| `conn.ip_cap_refused` | 8 connections from one address | the ninth person of a household waits and is let in when one leaves | `[limits] maxConnsPerIp`, needs a restart |
+| `conn.auth_failed`, `RATE` | 5 sign-ins with a password a minute from one address; with Google or Discord 60 | "wait" and try again | nothing |
+| `auth.invite_locked` | 20 invite codes an hour for the whole server, right ones too (only with `requireInvite`) | cannot make an account until the hour moves on | open sign-up, or let them wait |
+| `chat.rate_limited` | 5 lines a second, 20 at once | told so; the line is not sent | nothing |
+| `conn.move_refused` | 12,000 units a second | a step back | the same name all the time: look at the account |
+| `records.dropped` | 1,000 self-made things an account, 50,000 in all; unused ones make room | the new potion or enchantment is refused | note the name |
+
+Trades have no limit a crowd shares: 12 different things in one trade, three people who ask the same person at once, the fourth is told so.
 
 ## Metrics to save at the end (`GET /metrics`, bearer `[metrics] token`; or `GET /admin/api/metrics`)
 
@@ -126,6 +314,126 @@ only. Both are recorded as follow-ups under OT3-389.
 | `omwmp_backpressure_dropped_total`, `omwmp_lossy_coalesced_total`, `omwmp_outbound_buffered_bytes` | drops (really lost poses) or coalesced (superseded poses) growing: a client or the box cannot keep up |
 | `omwmp_persist_flush_failed_total` | anything > 0: characters are not being saved |
 | `omwmp_event_loop_delay_max_seconds` | > 0.1 s again and again |
+| Blows, talk and doors answered seconds late while the line above is small | messages wait to be (un)compressed, ten at a time for the whole server (finding 1950; bots, from about 200 players on, never seen live). `[limits] compressMessages = false` and a restart of the server: nothing is compressed any more, to or from players; each player gets 1 to 2 % more bytes. The maintainer has decided on off for the Christmas release (docs/RELEASE-2026-12-25.md), so look first whether the line is in the live file |
+
+## Did a start stand still? (finding 1393)
+
+The page watches its own start (`play/index.html` BOOTWATCH; log event `client.log`, metric
+`opentes3_client_boot_stuck_total{stage,act}`):
+
+`[boot] worker replaced why=error try=1 at=1s workers=7/8 failed=0 replaced=1`
+`[boot] stuck stage=workers act=again secs=45 workers=7/8 failed=1 replaced=3 at=60s deps=2 waiting=loading-workers,ld-paint online=1 cores=8 memGb=8`
+
+- `replaced`: one engine worker did not come up and was made again; the player noticed nothing.
+- `again`: nothing moved any more and the page started again by itself, once in ten minutes. `button`: the second time, the
+  player got the panel.
+- `stage`: `workers`, `files`, `compile` or `download`; `waiting` names the start conditions still open.
+- `button` growing: people cannot get in. Look at `stage` first. `?bootwatch=0` switches the watch off for one page.
+
+## Was the tab closed, or killed? (finding 1211)
+
+A page says once, at its next start, how each of its runs ended, online and in single player
+(`play/index.html` LASTRUN; log event `client.log`, metric `omwmp_client_last_runs_total{end,doing,hidden}`):
+
+`[boot] last run end=killed doing=world hidden=0 ran=1840s ago=12s blockMs=3494 fps=41 usedMb=640 jsMb=455 gpuMb=930 renderer=webgpu tier=high online=1 crossings=22 cell=... engine=... tab=same`
+
+| `end` | what happened |
+|---|---|
+| `exit` | Exit in the game's menu |
+| `gpu` | the page reloaded itself after losing the graphics card |
+| `page` | another reload or way out of the page's own: an update, a renderer change, a retry, the button of an error panel |
+| `player` | the tab was closed, reloaded or sent elsewhere by the player |
+| `discarded` | the browser put a hidden tab out of memory (Chrome and Edge say so) |
+| `killed` | the page never got to say anything: out of memory, "page unresponsive" and closed, a crash of the browser or the graphics driver, or the computer switched off. `hidden=1`: mostly a phone or a sleeping tab |
+
+- `doing`: `start` (before the first frame), `loading` (the loading screen is up), `menu` (no cell entered yet), `crossing` (within 10 s
+  after a cell change), `world`, `stopped` (an error panel was up).
+- `blockMs`: the longest time the page stood still in its last 5 to 10 s. The numbers are at most 5 s old when the page ends; a
+  stand-still the page never came out of is not in them.
+- **Hung or sudden?** Online, take the `conn.close` of the same place at the time `now - ago`: `silentMs` over about 5000 means the page had
+  stopped before it went (unresponsive), a few ms means it went from full speed (memory, a crash).
+- Chrome and Edge also say why themselves (finding 1212), within a minute or so, also when the player never comes back:
+  `[crash] reason=oom hidden=0 ago=66s browser=Chrome/159`, metric `omwmp_client_crash_reports_total{reason,hidden}`. `oom`: the tab ran out of
+  memory; `unresponsive`: it hung and was closed; `crash`: anything else. No memory figures: those are in the `last run` line.
+- Not told by the `last run` line: a player who never comes back, private windows, a browser whose storage was cleared, `?clientlog=0`.
+
+## A page that stands still (finding 1765)
+
+`[freeze] warn: nothing drawn for 15 s page=held read=12s retries=1 frames=8123 cells=22 online=1 renderer=webgpu tier=low engine=...`,
+once in a page's life, posted by its file worker while the page itself does nothing (log event `client.log`, same `session` as the page's
+other lines).
+
+- `page=held`: the page's main thread is stuck. `page=alive`: it runs, but no frame is finished.
+- `read`: how long it has waited for a piece of a game file, 0 when it waits for none. `retries`: failed requests since the start.
+- `cells=0`: still in the menu. `frames`: how many were drawn before.
+- The page came back if the same session writes more lines; the next `[telemetry]` has the length in `long=`.
+
+## Which file did the game stand still for? (finding 1769)
+
+Every `[telemetry]` line (online, each 5 s) names the times in its window that the game stood still for a file for 0.3 s or more in one frame:
+
+`stops=2/1830:place74,1240,3,0,net,textures/tx_rock.dds;cell2,590,11,1,dev,sound/cr/rat/moan.wav`
+
+- `2/1830`: two stops, 1,830 ms together. Then the three longest, each as moment and seconds, ms, reads, asked for early, where from, file.
+- Moment: `start` = the first two minutes after the loading screen; `cell` = up to 10 s after a cell load began; `place` = later than that.
+- Asked for early: `1` = the page had named the piece before (it was on its way, or already put out of memory again), `0` = nobody had named it.
+- `net` = the read had to ask the line; `dev` = the piece was on the device, so the disk or the file worker was slow, not the line.
+- File: the longest read of the stop, by its place in the game's own data. An archive's own name: its directory had not been read yet.
+  `own`: a file of the player's own disk, never named. A stop with many short reads names only one of them.
+
+A page that is left writes `[sfs] last stops=...` for its last window, and these sums (single player too):
+`[sfs] waits part=start n=41 s=63.2 archive=33/52.1 content=0/0.0 sound=2/0.4 video=0/0.0 other=6/10.7 net=30/60.1`
+
+- `part=start`: up to the first picture; `screen`: from there until the loading screen goes; `play`: all after it. `left=1`: the player left
+  before the loading screen went. Each kind is reads/seconds. `net` is the share that asked the line, not a kind of its own.
+- Metrics: `opentes3_client_file_stop_seconds{when,file,asked,from}` (kinds of file only, at most three stops a window) and
+  `opentes3_client_file_wait_seconds_total{part,kind}`.
+
+The files that cost players the most, from a log on standard input (seconds, stops, moment, asked early, net or dev, file):
+
+```
+grep -o ' stops=[^ "]*' | sed 's/^[^:]*://' | tr ';' '\n' | awk -F, '{w=$1; sub(/[0-9]+$/,"",w); k=w" asked="$4" "$5" "$6; n[k]++; ms[k]+=$2}
+  END{for(k in n) printf "%7.1f s %4d x %s\n",ms[k]/1000,n[k],k}' | sort -rn | head -40
+```
+
+## What was a stop of a second or more? (finding 1980)
+
+A `[telemetry]` line whose 5 s window holds a gap of 1 s or more between two pictures has, for the longest one:
+
+`still=4800/eng:12,timer:4700,worker:260,ui=none>Interface,focus=1>0,in=Escape:180,by=event-listener:guard:4650,pause:4600`
+
+- `eng`: the longest frame of the engine in it, ms. Near the length of the stop: it was the engine, and `long=` and `stops=` say which part.
+- `timer`: how long the page's own 100 ms timer stood in the window. Near the length: the page was held. About 100: the page was free and the
+  browser drew nothing (a covered or dragged window, a busy graphics card).
+- `worker`: how long the clock of the file worker stood in the window. About 250: only the page was held. Near the length: the computer slept or was
+  starved, or the whole browser stood.
+- `ui`, `focus`: the game's open window and whether the page had the focus, before the stop and when the line was written.
+- `in`: the last input before it and how many ms earlier. Only Escape, Tab, Enter, Space and the F keys by name, else `key` or `mouse`.
+- `by`: Chromium's own word for it, kind, function and ms; `extension` for a browser extension, `browser` when no script ran. `pause`: ms in a
+  dialog of the browser or a blocking request. Firefox has none of this.
+
+`gpuWait=7`: the longest wait for one frame of the graphics card in the window, in whole seconds from 2 on. At 20 the page takes the card for hung (finding
+1319), at 60 while shaders are being made. The longest honest one decides whether 20 can be lowered.
+
+## Why is anybody on WebGL2? (finding 1397)
+
+Every page start and every step down from WebGPU writes one line: log event `client.log`, metric
+`omwmp_client_renderer_total{what,to,why}`; `deploy/mp-health.py` prints the table with the browser family (`fam`).
+
+- `[renderer] boot to=webgl2 why=no-adapter fam=firefox`: what a page started on. `to="webgpu"` is the rest of the players.
+- `[renderer] step to=webgpu why=gpu-stuck fam=chrome-desktop`: a fault while playing. `to`: `webgpu` started anew, `lighter`
+  in place, `webgl2` for this visit, `panel` the page waits for the player (four reloads in ten minutes).
+
+| `why` at a start on WebGL2 | what it means |
+|---|---|
+| `setting`, `url` | the player's own choice |
+| `default`, `disabled-by-server` | the server does not offer WebGPU to this browser, or has it switched off |
+| `no-navigator-gpu` | the browser has no WebGPU |
+| `no-adapter`, `no-device`, `request-*`, `missing-*`, `software-adapter` | the browser has it, this card or driver does not |
+| `failed-this-tab:<fault>` | the fault came again within 30 minutes, for a lost device after a start with lighter graphics too; WebGPU again at a page load 30 minutes later |
+| `failed-this-browser:<fault>` | remembered for 14 days or until the next engine version |
+
+A page counts at every start. The faults and their order: `docs/sp-with-friends/1311-one-refused-pipeline-was-webgl2.md`.
 
 ## `/admin` two-factor (OT3-638)
 
@@ -229,6 +537,8 @@ Only the owner, and only after deciding that everything since the archive may be
    archive's files in. `gamedata/`, `backups/` and `backup-status.json` stay where they are.
    Prints `restore ok: … the previous data (<k> entries) is in /data/pre-restore-<time>`.
    Nothing is deleted. **T** for the tool, **N** for the docker line.
+   With an image older than the Christmas release 2026 (the `:prev` image after a rollback too) the databases then belong to
+   root and the server cannot open them (finding 1815): `sudo chown -R 1001:1001 <DATA_DIR>/*.db <DATA_DIR>/*.sqlite <DATA_DIR>/worlds <DATA_DIR>/logs`.
 4. Start the container (`docker compose up -d`), sign in, check one known character. **N**
 5. Wrong archive: stop again, move the restored files out of `<DATA_DIR>` and the contents of
    `pre-restore-<time>/` back, start. Delete `pre-restore-<time>/` by hand once the restored

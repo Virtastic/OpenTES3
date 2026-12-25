@@ -222,7 +222,7 @@ pushing are not product decisions and still need the maintainer's explicit go-ah
 | 6 | Peer ignores a phase-tagged ref's own Enable/Disable (OT3-607) | **Accepted.** | The server's phase view decides who sees the ref; a self-toggle against the peer's dummy journal hid quest creatures. |
 | 7 | Levelled loot level (OT3-599) | **Lowest level among the avatars present**, the same rule as creatures (OT3-598). Per-opener level for per-character containers is a possible later refinement. | Consistent with creature spawns; no high-level player inflates a newcomer's loot. |
 | 8 | Soak gate "peer frame p99 < 50 ms" (OT3-587) | **100 ms.** | The peer is paced at exactly 50 ms a frame, so 50 ms can never pass; 100 ms still catches a struggling peer. |
-| 9 | `maxPlayers` and the capacity valve (OT3-308) | **100** (was 30 at the first deploy; raised 2026-11-16 19:05 UTC at the maintainer's objection, "30 is not good"), with `admitHeldCellsPerPeer = 72` and `admitMinSimReal = 0.8` **on**. One peer, cluster off. | Measured (docs/CAPACITY-2026-11-16.md): the wall is held AREAS, not players: ~0.0085 core per avatar vs ~0.008 core per held cell (a 3x3 area is 9 cells); 30 players in one town ran at sim/real 1.00, 30 on 20 separate areas at 0.61. The valve guards the cell budget (72 = ~8 separate areas) by queueing entries that would load a new area; entries into held cells always get in. So the player cap only bounds avatar cost: 100 avatars is ~0.6 core more than 30. Not measured above 30 players: watch sim/real and the valve's refusals on the dashboard; `/live maxPlayers <n>` changes it without a restart. |
+| 9 | `maxPlayers` and the capacity valve (OT3-308) | **128** with the Christmas release (maintainer, 2026-12-24: "xmas server should allow 128 people"); before that 256 (maintainer, 2026-12-22; the live file was found back at 30 that day, and the config check now warns below 256). Before: 100 (was 30 at the first deploy; raised 2026-11-16 19:05 UTC at the maintainer's objection, "30 is not good"), with `admitHeldCellsPerPeer = 72` and `admitMinSimReal = 0.8` **on**. One peer, cluster off. | Measured (docs/CAPACITY-2026-11-16.md): the wall is held AREAS, not players: ~0.0085 core per avatar vs ~0.008 core per held cell (a 3x3 area is 9 cells); 30 players in one town ran at sim/real 1.00, 30 on 20 separate areas at 0.61. The valve guards the cell budget (72 = ~8 separate areas) by queueing entries that would load a new area; entries into held cells always get in. So the player cap only bounds avatar cost: 100 avatars is ~0.6 core more than 30. Not measured above 30 players: watch sim/real and the valve's refusals on the dashboard; `/live maxPlayers <n>` changes it without a restart. |
 | 10 | Keep the setup-wizard step in the first-run gate (s170/s241) | **Keep.** | An empty data dir still needs the operator's first setup; the gate proves it. |
 | 11 | Ally aid on a fork (OT3-553) / a forked companion's follow (OT3-563) | **Vanilla ally aid on** (`[phases] forkAllies = true`); an abandoned fight does **not** restore the follow. | Vanilla behaviour in both cases. |
 | 12 | Phase tables in harness sweeps | **On for triage and for the formal gate** (`HARNESS_PHASE_TABLES=auto`). | Production always runs with tables; sweeps without them tested a different world (s472, s486). |
@@ -343,7 +343,9 @@ before the timer ends is not doubled. Three things never return:
 - anything players sold in (it is not first-seen stock; OT3-367 still expires it);
 - gold (the purse keeps its own per-character rule, OT3-411).
 
-The record's restocking entries keep vanilla's 24 game hours (OT3-126). `0` turns the rule off.
+The record's restocking entries come back after 24 game hours (OT3-126). That is this server's rule, not
+vanilla's: there only the merchant's gold waits 24 hours (`fBarterGoldResetDelay`), and a sale never uses up
+a restocking entry (`containeritemmodel.cpp`). `0` turns the fixed-stock rule off.
 
 **Why.** Vanilla sells fixed stock once because every player has a private world. Morrowind.esm has
 351 bartering NPCs, 236 of them with more than three fixed-count entries in their own pack (1,725
@@ -376,6 +378,8 @@ OT3-270 (what comes back at all), the delay now depends on how many characters u
 - Never on top of its killer: a due respawn waits while a character that landed a blow on the actor
   has not left the cell, for at most `killerHoldHours` (24) past its due time. A killer who left and
   comes back is an entrant like any other, as in vanilla.
+- Nor beside anybody else (finding 1145, 2026-12-22): a due respawn also waits while somebody who has been in the place for 10 s or
+  more stands within 1,500 units of the body or of the actor's own place, for at most `killerHoldHours` from the first time it had to wait.
 - When such a death is forgotten the server asks the sim peer to stand the actor up (the OT3-634
   path; for a Respawn-flagged actor only when it is forgotten before 72 hours, since the engine's
   own respawn waits the full 72 and at 72 it stays the engine's, as before).
@@ -1306,6 +1310,10 @@ talker's (a per-character hostility is OT3-358's fork).
 **Why.** It is what the class-table path already did; friends who go in together are not split; a stranger loses a
 fight, never a quest; a per-character calm would fork whole prisons into copies for a setting.
 
+**Finding 620 (2026-12-22):** a calm on an NPC of a cell the talker is not in is the character's own and their party's, not
+the shared NPC's. `ShishiOdirniranFights` calms one house's people and leaves the rival's hostile, so a shared calm would let
+one Telvanni pacify Shishi for every Redoran. An NPC in sight keeps the rule above.
+
 ## Finding 025 Recall and the Interventions leave the followers behind (2026-12-01, delegated)
 
 **Decision.** The vanilla rule. A teleport the engine makes without followers (Recall, Almsivi and Divine
@@ -1412,7 +1420,8 @@ have worked, but that changes authority for every cell, and this fix touches onl
 away. Its contents, minus the quest items already paid to the killers (OT3-337/758), become a corpse row that only the
 fork's members open, each from their own copy (OT3-82). Nobody else ever sees it; the original's own row is untouched.
 If the peer does not answer within 8 s, or nothing is left after the quest items, the body leaves the killers' screens as
-OT3-758 already did. The row lasts 6 h, at most 32 per cell (the body goes at their next load of the cell anyway).
+OT3-758 already did. The row lasts 6 h, at most 32 per cell. As long as it lasts the body lies where it fell whenever a
+member loads the cell (finding 1140, 2026-12-22; before that it went at their next load of the cell).
 **Why.** Three party members killed Thavere Vedrano in a private fight on release 7, and all 19 of their opens and
 takes of her body were refused "not here in the story you are in"
 (docs/sp-with-friends/069-forked-kill-corpse-unlootable.md). DECISIONS OT3-644 says the corpse of a private fight belongs
@@ -1452,3 +1461,22 @@ cell, so a relog or a restart serves the same, already-looted copy.
 **Unchanged.** A unique actor's death in the shared world (no fork: a guard, a fall, a creature) is still stripped for
 everyone (`ActorStripLoot`), and so is a relocated copy's corpse (OT3-678): neither is a character's story kill.
 **Proof.** `server/test/phasefork.test.ts` 'OT3-1103 wired' x2 (fail on the old code); scenario s1480 (Trebonius Artorius; OT3-1455: Vivec carries only the Wraithguard quest item, and no Muatra record exists).
+
+## Finding 1306 Nothing hurts a character while a story movie plays for them (2026-12-22, maintainer)
+
+**Context.** The original stops the world while a movie plays. Here it goes on, and an NPC could kill a character whose
+player was watching (worst: the werewolf change, outdoors at nightfall).
+**Decision.** The maintainer: "yes protect players while story movies play". Only movies a quest script starts, only out of
+combat, two minutes at most, over when the movie is over, skipped, or the page closes. Friends beside them are not
+protected, and nothing is shown on the screen.
+**Unchanged.** A window the player opens is still no protection (OT3-535 decision 4).
+**How.** The revive's protection, decided by the server: docs/sp-with-friends/1306-hurt-while-a-movie-plays.md.
+
+## Finding 184 Script classes ship ON with the Christmas release (2026-12-23, maintainer)
+
+**Decision.** `[sharing] scriptClasses = true` on play.opentes3.com from the release of 2026-12-25 on. This confirms finding 061's
+decision of 2026-12-01, whose proof run was never made. The condition stays: the release head passes its gate, the quest matrix
+and the crowd runs with it on; a failure that comes only with it on means the release ships with it off.
+**Why.** With it off, `CO_10`, `BM_WolfGiver` and `BM_Smugglers` stop (the first and the last were played on 1152f3dc on
+2026-12-23), and 212 player scripts give orders to people that go nowhere (docs/quest-audit/script-orders.md).
+**Way back.** One config line and a restart; nothing stored is read differently.

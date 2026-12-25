@@ -100,7 +100,7 @@ test('a fork\'s variant is told only to the players routed to that phase', () =>
   const routes = new Map<number, string | undefined>([[1, 'ph:a'], [2, undefined]]);
   const { q, peerP, a, b } = rig((p) => routes.get(p.id));
   q.handleEvent(peerP, 'ActorFought', ev({ ref: DANDRAS, cellKey: '0,0', vphase: 'ph:a', by: 1 }));
-  assert.deepEqual(sentOf(a, 'ForcedGreeting'), [{ ref: DANDRAS, cellKey: '0,0', vphase: 'ph:a', mine: true }]);
+  assert.deepEqual(sentOf(a, 'ForcedGreeting'), [{ ref: DANDRAS, cellKey: '0,0', mine: true }]);
   assert.deepEqual(sentOf(b, 'ForcedGreeting'), [], 'B sees the original, which nobody fought');
   q.replayForcedGreetings(b, '0,0');
   assert.deepEqual(sentOf(b, 'ForcedGreeting'), []);

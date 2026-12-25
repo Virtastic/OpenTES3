@@ -1,5 +1,7 @@
 # Underwater: what a diving player sees, and how to make it read as water
 
+> **Pass 340:** the 35 m wall and the night colour described here are mended in the code (OT3-1326, OT3-1335). No picture under water exists yet. See [`weather-against-the-original.md`](../weather-against-the-original.md).
+
 Pass 26 (2026-12-01), OT3-1065. Notes only. Code read on `OpenTES3` (`f202699ac`; the files named here are the same
 on the research branch) and the masters read with pure-Python scratch readers (nothing in the repo). **No underwater
 frame exists anywhere yet** (no scenario dives: s993 "shadow swim" is a shadow test on land), so every look claim

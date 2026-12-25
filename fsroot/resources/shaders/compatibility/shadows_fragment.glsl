@@ -3,6 +3,10 @@
 #if SHADOWS
     uniform float maximumShadowMapDistance;
     uniform float shadowFadeStart;
+    // OT3-1065 SW2 (r3): frame uniforms (FRAME_BLOCK), never defines: 4 = 4-tap PCF on cascade 0,
+    // anything else (1, or 0 when unset) one tap. shadowMapTexel = 1 / map resolution.
+    uniform float shadowPcfTaps;
+    uniform float shadowMapTexel;
     @foreach shadow_texture_unit_index @shadow_texture_unit_list
         uniform sampler2DShadow shadowTexture@shadow_texture_unit_index;
         varying vec4 shadowSpaceCoords@shadow_texture_unit_index;
@@ -45,6 +49,22 @@ float unshadowedLightRatio(float distance)
 #endif
             if (all(lessThan(shadowXYZ.xy, vec2(1.0, 1.0))) && all(greaterThan(shadowXYZ.xy, vec2(0.0, 0.0))))
             {
+#if @shadow_texture_unit_index == 0
+                // OT3-1065 SW2: cascade 0 only (the near band, where the stair-stepped edge is seen),
+                // four compare taps on a +-0.5 texel grid, each a hardware 2x2 bilinear compare: an
+                // effective 3x3 soft edge. Far cascades and low (pcf taps = 1) keep one tap. A uniform
+                // branch (shadowPcfTaps is the same for every pixel of the draw).
+                if (shadowPcfTaps > 3.5)
+                {
+                    float pcfOff = 0.5 * shadowMapTexel;
+                    lastSample = 0.25 * (
+                        shadow2D(shadowTexture@shadow_texture_unit_index, vec3(shadowXYZ.xy + vec2(-pcfOff, -pcfOff), shadowXYZ.z)).r
+                        + shadow2D(shadowTexture@shadow_texture_unit_index, vec3(shadowXYZ.xy + vec2(pcfOff, -pcfOff), shadowXYZ.z)).r
+                        + shadow2D(shadowTexture@shadow_texture_unit_index, vec3(shadowXYZ.xy + vec2(-pcfOff, pcfOff), shadowXYZ.z)).r
+                        + shadow2D(shadowTexture@shadow_texture_unit_index, vec3(shadowXYZ.xy + vec2(pcfOff, pcfOff), shadowXYZ.z)).r);
+                }
+                else
+#endif
                 lastSample = shadow2DProj(shadowTexture@shadow_texture_unit_index, shadowSpaceCoords@shadow_texture_unit_index).r;
 
                 vec2 edge2 = min(shadowXYZ.xy - vec2(0.05, 0.05), vec2(0.95, 0.95) - shadowXYZ.xy);

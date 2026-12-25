@@ -53,7 +53,8 @@ test('two physics bodies meet only in the same room, before any phase rule', { s
   const pc = block(f, 'inline bool phasesCollide(const btCollisionObject* me, const btCollisionObject* other)');
   const room = pc.indexOf('if (!sameRoom(me, other))');
   assert.ok(room > 0, 'phasesCollide refuses bodies of two rooms');
-  assert.ok(room < pc.indexOf('phaseMaskOf(me)'), 'the room test comes before the untagged fast path (mask 0 meets everything)');
+  const untagged = pc.indexOf('phasedHolderOf(me)'); // OT3-1858: null = no phase tag, which meets everything
+  assert.ok(untagged > 0 && room < untagged, 'the room test comes before the untagged fast path');
   // Every filter that asked about phases now asks about rooms too.
   srcMatch(block(f, 'inline bool bodiesCollide('), /phasesCollide\(me, other\)/, 'bodiesCollide goes through phasesCollide');
   srcMatch(src('actorconvexcallback.hpp'), /bodiesCollide\(mMe, proxy\)/, 'actor sweeps (movement, step, findGround)');
@@ -170,7 +171,7 @@ test('OT3-875: AI target picking, detection, hearing and crime witnesses stay in
     'commitCrime and reportCrime: witnesses only in the criminal\'s room');
   srcMatch(block(app('mwmechanics/aicombat.cpp'), 'bool AiCombat::execute('), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*return true;/, 'a combat target in another room ends the fight');
   srcMatch(block(app('mwmechanics/aipursue.cpp'), 'bool AiPursue::execute('), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*return true;/, 'and the pursuit');
-  srcMatch(app('mwmechanics/combat.cpp'), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*\{\s*reject\(target, "room", 0\.f\);/, 'a melee swing hits nobody in another room');
+  srcMatch(app('mwmechanics/combat.cpp'), /if \(!MWMP::roomsMeet\(actor, target\)\)\s*\{\s*if \(whyNot\)\s*reject\(target, "room", getDistanceToBounds\(actor, target\)\);\s*continue;/, 'a melee swing hits nobody in another room');
   srcMatch(app('mwmechanics/spellcasting.cpp'), /!MWMP::roomsMeet\(mCaster, affected\)/, 'area spells');
 });
 

@@ -13,6 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { landOf } from './landof';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const MW = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender');
@@ -60,17 +61,49 @@ test('OT3-1306: the water class by region -- the Bitter Coast is clear sea excep
   assert.equal(out[2], '0.25 24');
 });
 
-test('OT3-1335: the underwater light -- noon 1, midnight at the floor (>= 2x darker), overcast dimmer, interiors untouched', host, () => {
+test('OT3-2984: the ways out to sea are counted, and do not clear the water: land around does that alone', host, () => {
+  const out = runHost(`
+  // the rings at 4096, 8192 and 12288 units, 8 directions each, as the retail land has them
+  const int dirs = kEnclosureDirs, rings = kEnclosureRings;
+  for (int open = 0; open <= 4; ++open) {
+    bool land[24]; for (int i = 0; i < 24; ++i) land[i] = i % dirs >= open;
+    std::printf("%d %g ", openDirections(land, rings, dirs), swampAt(1.f, land, rings, dirs)); }
+  bool pond[24] = {}; for (int i = 0; i < 8; ++i) pond[i] = true; // land all round, water behind it
+  std::printf("%d %g", openDirections(pond, rings, dirs), swampAt(0.f, pond, rings, dirs));`);
+  assert.equal(out[0], '0 1 1 1 2 1 3 1 4 1 0 0');
+});
+
+const ESM = join(process.env['OMW_MWDATA'] ?? join(ROOT, 'play', 'mwdata'), 'Morrowind.esm');
+test('OT3-2984: Seyda Neen on the retail land: the murky green of the original at the start, as at Hla Oad', { skip: host.skip || (existsSync(ESM) ? false : 'needs the retail data') }, () => {
+  const { heightAt } = landOf(ESM);
+  const places: [string, number, number, number][] = [['start', -12288, -69632, 1], ['dock', -10200, -72000, 1], ['bank', -9568, -76312, 0.740741], ['lighthouse', -9000, -73500, 0.925926], ['Hla Oad', -45056, -36864, 1]];
+  const land = places.map(([, x, y]) => [4096, 8192, 12288].flatMap((r) => Array.from({ length: 8 }, (_, d) => (heightAt(x + r * Math.cos(d * Math.PI / 4), y + r * Math.sin(d * Math.PI / 4)) > 0 ? 1 : 0))));
+  const out = runHost(land.map((l) => `{ const bool l[24] = { ${l.join(',')} }; std::printf("%g ", swampAt(1.f, l, 3, 8)); }`).join('\n'));
+  assert.deepEqual(out[0]!.trim().split(' ').map(Number), places.map((p) => p[3]), places.map((p) => p[0]).join(', '));
+});
+
+test('OT3-2417: the mirror ends in haze: its fog is complete at the distance limit, and a storm keeps its own', host, () => {
+  const out = runHost(`
+  for (const auto& f : { std::pair{ 9000.f, 16384.f }, std::pair{ -300.f, 1180.f } }) {
+    float start = f.first, end = f.second; mirrorFog(start, end, 8192.f); std::printf("%g %g ", start, end); }`);
+  assert.equal(out[0]!.trim(), '4915.2 8192 -300 1180');
+  const cpp = readFileSync(join(MW, 'water.cpp'), 'utf8');
+  srcMatch(cpp, /if \(\*mMaxDistance > 0\.f\)[^\n]*\n\s+cv->getProjectionCullingStack\(\)\.back\(\)\.getFrustum\(\)\.add\(osg::Plane\(0\.0, 0\.0, 1\.0, \*mMaxDistance\)\);/);
+  srcMatch(cpp, /mClipCullNode->setMaxDistance\(mInterior \? 0\.f : mDistance\);/, 'rooms keep their whole reflection');
+  srcMatch(readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8'), /setFogColor\(fogColor\);\n\s+mWater->setSceneFog\(fogStart, fogEnd, fogColor\);/);
+});
+
+test('OT3-1335: the underwater light -- noon 1, midnight at the floor (>= 2x darker), less as the day fades, interiors untouched', host, () => {
   const out = runHost(`
   std::printf("%g %g %g %g %g\\n", underwaterLightScale(1.f, 1.f, false), underwaterLightScale(1.f, -0.6f, false),
     underwaterLightScale(0.f, 1.f, false), underwaterLightScale(0.f, -1.f, true), underwaterLightScale(0.6f, 1.f, false));`);
-  const [noon, midnight, overcast, interior, hazy] = out[0]!.split(' ').map(Number);
+  const [noon, midnight, masser, interior, fading] = out[0]!.split(' ').map(Number);
   assert.equal(noon, 1);
   assert.equal(midnight, 0.3, 'the night floor');
   assert.ok(noon! / midnight! >= 2, 'a night dive at least 2x darker than noon (the ticket\'s pass line)');
-  assert.equal(overcast, 0.3);
+  assert.equal(masser, 0.3, 'by night with Masser overhead, where the sun was: still night');
   assert.equal(interior, 1);
-  assert.ok(Math.abs(hazy! - 0.6) < 1e-6);
+  assert.ok(Math.abs(fading! - 0.6) < 1e-6);
 });
 
 test('OT3-1335 / OT3-1306: the region tint -- clear coast 1, swamp olive (G > B), each channel held in [0.35, 2]; borders ease over ~3 s', host, () => {
@@ -82,12 +115,93 @@ test('OT3-1335 / OT3-1306: the region tint -- clear coast 1, swamp olive (G > B)
   std::printf("%.4f %.4f %g %g\\n", approach(0.f, 1.f, 3.f), approach(0.f, 1.f, 1.f / 60.f), approach(0.3f, 1.f, 0.f), approach(0.f, 1.f, 1e6f));`);
   assert.equal(out[0], '1 1 1');
   const [sr, sg, sb] = out[1]!.split(' ').map(Number);
-  assert.equal(sr, 2, 'red clamped at 2 (0.07 / 0.02)');
+  assert.equal(sr, sg, 'red no stronger than green: 0.07 / 0.02 made the creek rust-brown under water');
   assert.ok(sg! > sb!, 'the swamp\'s underwater fog is olive: G > B');
   assert.equal(sb, 0.35, 'blue clamped at 0.35');
   const [nr, ng, nb] = out[2]!.split(' ').map(Number);
-  assert.ok(nr === 1 && ng! < 1 && nb! < 1, 'Solstheim slate: darker green and blue');
+  assert.ok(nr === ng && ng! < 1 && nb! < 1 && nb! > ng!, 'Solstheim slate: darker, blue least');
   assert.equal(out[3], '0.6321 0.0055 0.3 1', 'e-folding 3 s; a frame moves 0.55%; no time no change; a load jumps');
+});
+
+const CFG = join(ROOT, 'openmw', 'files', 'openmw.cfg');
+/** The original's colour under water (FogManager::getFogColor without the web's light and tint) at an hour of a weather. */
+function original() {
+  const cfg = readFileSync(CFG, 'utf8');
+  const nums = (k: string) => { const m = new RegExp(`^fallback=${k},(.*)$`, 'm').exec(cfg); assert.ok(m, k); return m[1]!.split(',').map(Number); };
+  const one = (k: string) => nums(k)[0]!;
+  const rise = one('Weather_Sunrise_Time'), dayStart = rise + one('Weather_Sunrise_Duration'), dayEnd = one('Weather_Sunset_Time'), night = dayEnd + one('Weather_Sunset_Duration');
+  const from = rise - one('Weather_Fog_Pre-Sunrise_Time'), to = dayStart + one('Weather_Fog_Post-Sunrise_Time');
+  const down = dayEnd - one('Weather_Fog_Pre-Sunset_Time'), dark = night + one('Weather_Fog_Post-Sunset_Time');
+  const water = nums('Water_UnderwaterColor'), weight = one('Water_UnderwaterColorWeight');
+  const mix = (a: number[], b: number[], t: number) => a.map((v, i) => v + (b[i]! - v) * t);
+  const weathers = [...cfg.matchAll(/^fallback=Weather_(\w+)_Fog_Day_Color,/gm)].map((m) => m[1]!);
+  const colour = (weather: string, hour: number) => { // TimeOfDayInterpolator::getValue
+    const [N, R, D, S] = ['Night', 'Sunrise', 'Day', 'Sunset'].map((k) => nums(`Weather_${weather}_Fog_${k}_Color`)) as [number[], number[], number[], number[]];
+    const leg = (a: number[], m: number[], b: number[], t: number) => (t <= 1 ? mix(a, m, t) : mix(m, b, t - 1));
+    const fog = hour < from || hour > dark ? N : hour <= to ? leg(N, R, D, 2 * (hour - from) / (to - from)) : hour < down ? D : leg(D, S, N, 2 * (hour - down) / (dark - down));
+    return fog.map((f, i) => water[i]! * weight + f * (1 - weight));
+  };
+  return { weathers, colour, times: [rise, dayStart, dayEnd, night] };
+}
+
+test('finding 2076 (OT3-3301): no water is brown or mauve for a diver, and none is brighter than the original, in every weather at every hour', host, () => {
+  const { weathers, colour } = original();
+  assert.equal(weathers.length, 10);
+  // every class, and the Bitter Coast's way from the clear coast to the swamp in tenths
+  const out = runHost(`
+  for (int c = 0; c < ClassCount; ++c) for (int i = 0; i <= (c == Clear ? 10 : 0); ++i) { const Mixed m = waterAt(c, i / 10.f);
+    std::printf("%d %d %.6f %.6f %.6f\\n", c, i, regionTint(m, 0), regionTint(m, 1), regionTint(m, 2)); }`);
+  assert.equal(out.length, 15);
+  for (const line of out) {
+    const [c, swamp, ...tint] = line.split(' ').map(Number);
+    for (const w of weathers)
+      for (let h = 0; h < 24; h += 0.5) {
+        const was = colour(w, h), [r, g, b] = was.map((v, i) => v * tint[i]!), what = `class ${c}, swamp ${swamp! / 10}, ${w} ${h}:00: ${[r, g, b].map((v) => Math.round(v!))}`;
+        assert.ok(r! * was[1]! <= g! * was[0]! + 1e-3, `${what}: redder than the original ${was.map(Math.round)}`);
+        if (w !== 'Blight') assert.ok(r! <= g!, `${what}: red over green`); // the original's own fog is red there
+        was.forEach((v, i) => assert.ok([r, g, b][i]! <= v + 1e-3, `${what}: brighter than the original ${was.map(Math.round)}`));
+        if (c === 0 && swamp === 0) assert.deepEqual(tint, [1, 1, 1], 'the clear coast is the original');
+      }
+  }
+});
+
+test('finding 2076 (OT3-3301): the light under water goes by the hour: the original\'s by day in every weather, the night as it was, never more', host, () => {
+  const weather = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwworld', 'weather.cpp'), 'utf8');
+  const body = /float WeatherManager::getSunPercentage\(float hour\) const\n( {4}\{[\s\S]*?\n {4}\})/.exec(weather)?.[1];
+  assert.ok(body, 'WeatherManager::getSunPercentage');
+  srcMatch(weather, /mRendering\.setWaterDaylight\(getSunPercentage\(time\.getHour\(\)\)\);/);
+  const rm = readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8');
+  srcMatch(rm, /underwaterLightScale\(mWaterDaylight, sunHeight, interior\)/);
+  assert.ok(!rm.includes('mWaterDaylight ='), 'the sun\'s colour and glare do not reach it');
+  const { weathers, colour, times: [rise, dayStart, dayEnd, night] } = original();
+  // every minute: the engine's share of daylight, the sun's height as RenderingManager::setSunDirection puts it, and the scale by day and
+  // with Masser straight overhead by night
+  const out = runHost(`
+  static const struct { float mNightEnd, mDayStart, mDayEnd, mNightStart; } mTimeSettings{ ${rise}.f, ${dayStart}.f, ${dayEnd}.f, ${night}.f };
+  static const float mSunriseDuration = ${dayStart! - rise!}.f, mSunsetDuration = ${night! - dayEnd!}.f;
+  struct S { static float share(float hour) ${body} };
+  for (int i = 0; i < 24 * 60; ++i) { const float h = i / 60.f, share = S::share(h), x = std::abs(400.f * (1.f - 2.f * (h - ${rise}.f) / ${night! - rise!}.f));
+    const bool day = h >= ${rise}.f && h <= ${night}.f;
+    const float height = day ? (400.f - x) / std::sqrt(x * x + 75.f * 75.f + (400.f - x) * (400.f - x)) : 1.f;
+    std::printf("%.5f ", underwaterLightScale(share, height, false)); }`);
+  const scale = out[0]!.trim().split(' ').map(Number);
+  assert.equal(scale.length, 1440);
+  scale.forEach((v, i) => {
+    const h = i / 60;
+    assert.ok(v >= 0.3 && v <= 1, `${h}: between the night's and the original's`);
+    if (h <= rise! || h >= night!) assert.equal(v, 0.3, `${h}: the night as it was`);
+    if (h >= 8.75 && h <= 17.25) assert.equal(v, 1, `${h}: the original's light`);
+    assert.ok(Math.abs(v - scale[(i + 1) % 1440]!) < 0.02, `${h}: no jump`);
+  });
+  for (const w of weathers) for (const h of [9, 13]) assert.deepEqual(colour(w, h).map((v) => v * scale[h * 60]!), colour(w, h), `${w} ${h}:00 on the clear coast: the original`);
+});
+
+test('finding 2076: the view from above keeps its colours: the tint reaches the fog of the diver alone', eng, () => {
+  const rm = readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8'), frag = readFileSync(FRAG[0]!, 'utf8');
+  srcMatch(rm, /look\.mDeep = osg::Vec3f\(mWaterDeep\[0\], mWaterDeep\[1\], mWaterDeep\[2\]\);/, 'from above: the deep colour, untinted');
+  assert.equal(rm.match(/regionTint\(/g)?.length, 3, 'one use, three channels');
+  assert.equal(frag.match(/underwaterColour/g)?.length, 2, 'declared, and read once');
+  srcMatch(frag, /if \(cameraPos\.z < 0\.0\)\s*reflection = underwaterColour;/, 'only with the camera below the surface');
 });
 
 test('OT3-1306: Beer-Lambert as the shader does it -- red half gone in 2.3 m, green in 11 m, blue in 23 m (clear coast)', host, () => {
@@ -150,7 +264,6 @@ test('OT3-1306/1335: the engine wiring -- define, uniforms, the fog colour and t
   const rm = readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8');
   const i = rm.indexOf('updateWaterLook(paused ? 0.f : dt, mCamera->getPosition());');
   assert.ok(i > 0 && i < rm.indexOf('osg::Vec4f fogColor = mFog->getFogColor(isUnderwater);'), 'the look is set before the frame reads the fog colour');
-  srcMatch(rm, /mWaterSunVis = sunVis;/);
   srcMatch(rm, /if \(colour >= 1\)\s*mFog->setUnderwaterLook\(WaterLook::underwaterLightScale/);
   srcMatch(rm, /look\.mAbsorb = osg::Vec3f\(mWaterK\[0\], mWaterK\[1\], mWaterK\[2\]\) \/ WaterLook::sUnitsPerMetre;/);
   const cfg = readFileSync(join(ROOT, 'openmw', 'files', 'settings-default.cfg'), 'utf8');
@@ -161,21 +274,25 @@ test('OT3-1306/1335: the engine wiring -- define, uniforms, the fog colour and t
 
 test('OT3-1306/1315/1147: the page -- TIER defaults as waterlook.hpp says, ?caustics ?uwcolor ?foam override', page, () => {
   const html = readFileSync(indexPath, 'utf8');
-  const tier = (t: string) => new RegExp(`${t}:\\s*\\{[^}]*caustics: (true|false), waterColour: (\\d), foam: (true|false) \\}`).exec(html)!.slice(1).join(' ');
+  const tier = (t: string) => new RegExp(`${t}:\\s*\\{[^}]*caustics: (true|false), waterColour: (\\d), foam: (true|false)\\b`).exec(html)!.slice(1).join(' ');
   assert.equal(tier('low'), 'false 1 false');
   assert.equal(tier('mid'), 'true 2 true');
   assert.equal(tier('high'), 'true 2 true');
   srcMatch(html, /'web caustics = ' \+ \(\/\[\?&\]caustics=\(\[01\]\)/);
-  srcMatch(html, /'web water colour = ' \+ \(\/\[\?&\]uwcolor=\(\[01\]\)\(\?:&\|\$\)\/\.test\(location\.search\) \? \(RegExp\.\$1 === '1' \? '2' : '0'\) : String\(REALWATER_TIER_DEFAULTS \? TIER\.waterColour : Math\.min\(TIER\.waterColour, 1\)\)\)/);
-  // OT3-1065 integration: the TIER table is held off until s990 measures it (only the free colour).
-  srcMatch(html, /var REALWATER_TIER_DEFAULTS = false;/);
+  srcMatch(html, /'web water colour = ' \+ \(\/\[\?&\]uwcolor=\(\[01\]\)\(\?:&\|\$\)\/\.test\(__fxQ\) \? \(RegExp\.\$1 === '1' \? '2' : '0'\) : __outdoor\('shore'\) \? '2' : String\(REALWATER_TIER_DEFAULTS \? TIER\.waterColour : Math\.min\(TIER\.waterColour, 1\)\)\)/);
+  // Maintainer 2026-12-09: the TIER table is on (mid and high real water, low only the free colour).
+  srcMatch(html, /var REALWATER_TIER_DEFAULTS = true;/);
   srcMatch(html, /'web shore foam = ' \+ \(\/\[\?&\]foam=\(\[01\]\)/);
 });
 
 test('OT3-1306: WebGPU -- every water program carries webWaterRealism, and the realistic pair exists', perm, async () => {
   const m = await import(permPath);
-  const water = m.permutations().filter((p: [string, Record<string, string>, string]) => p[0] === 'water.frag');
-  assert.equal(water.length, 4);
+  const all = m.permutations().filter((p: [string, Record<string, string>, string]) => p[0] === 'water.frag');
+  const water = all.filter((p: [string, Record<string, string>]) => p[1].rainRippleDetail === '2');
+  assert.equal(all.length - water.length, 8, 'low, plain and realistic, with two grids of drop rings (OT3-2503)');
+  // OT3-1692: each of the 8 also exists with the single-tap (sky-only) reflection, reflectionBlurEnabled 0.
+  assert.equal(water.length, 16, 'plain and realistic, mid/high at 1024 and low at 512 (OT3-1174, OT3-2489), each blurred and sky-only (OT3-1692)');
+  assert.equal(water.filter((p: [string, Record<string, string>]) => p[1].reflectionBlurEnabled === '0').length, 8);
   for (const p of water) assert.ok(p[1].webWaterRealism === '0' || p[1].webWaterRealism === '1', p[2]);
-  assert.deepEqual(water.map((p: [string, Record<string, string>]) => `${p[1].waterRefraction}${p[1].webWaterRealism}`).sort(), ['00', '01', '10', '11']);
+  assert.deepEqual(water.map((p: [string, Record<string, string>]) => `${p[1].waterRefraction}${p[1].webWaterRealism}`).sort(), ['00', '01', '10', '11'].flatMap((x) => [x, x, x, x]));
 });

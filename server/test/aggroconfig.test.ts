@@ -71,6 +71,7 @@ test('sim peer: [aggro] reaches the spawner as OPENMW_MP_AGGRO, every key, alway
 
 test('OT3-1077: the per-blow "aggro hit:" line is triage-only; switches, drops and resets are not', () => {
   assert.equal(isPeerTriageLine('[mp] aggro hit: mudcrab ref=0:341046 pid=3 +4 threat=19 target=pid=3'), true);
+  assert.equal(isPeerTriageLine('[mp] combat way: "nix-hound" navmesh at -24223,57791'), true, 'finding 1750: kept off a real server');
   assert.equal(isPeerTriageLine('[mp] aggro target: mudcrab ref=0:341046 -> pid=4 (25) over pid=3 (19) [pid=4:25.0* pid=3:19.0]'), false);
   assert.equal(isPeerTriageLine('[mp] aggro drop: mudcrab ref=0:341046 pid=4 (left)'), false);
   assert.equal(isPeerTriageLine('[mp] aggro reset: mudcrab ref=0:341046 fights=0 healed=1'), false);

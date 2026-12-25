@@ -15,8 +15,8 @@
 //
 // The client declares its region with `WorldRegionChange {region}`. OT3-582: with the content's
 // region table (weather-regions.json) the server checks the declaration: the region must exist and
-// be the region of the exterior cell the server has the player in (a declaration that arrives
-// before its cell change waits for it, PENDING_REGION_MS).
+// be the region of the cell (an exterior, or an interior with a sky) the server has the player in
+// (a declaration that arrives before its cell change waits for it, PENDING_REGION_MS).
 
 import type { LTable, LValue, JsLike } from '../proto/lser';
 import { Authority } from './authority';
@@ -68,6 +68,15 @@ interface WeatherCtx {
   regionTable?: () => RegionTable | undefined;
   // OT3-582: [limits] regionWeatherCheck (absent = 'observe').
   weatherCheck?: () => 'enforce' | 'observe' | 'off';
+}
+
+/** Finding 1000: a region's sky as a stage's script gives it (effectcheck.ts StageSky). */
+export interface SkyRow { readonly region: string; readonly chances?: readonly number[]; readonly current?: number }
+
+/** The key `name` already has in `map` under any spelling (a script writes "Red Mountain Region", the tables lowercase). */
+function sameKey(map: Record<string, unknown>, name: string): string {
+  const low = name.toLowerCase();
+  return Object.keys(map).find((k) => k.toLowerCase() === low) ?? name;
 }
 
 // OT3-278: a character's own sky overrides. Bounded per character (the shared MAX_REGIONS bound
@@ -374,10 +383,7 @@ export class WeatherRegions {
       return;
     }
     if (this.personal()) {
-      this.personalOverride(player, 'weather', name, (o) => {
-        (o.weather ??= {})[name] = { current, at: this.now() };
-        return true;
-      });
+      this.weatherOn(player, name, current);
       return;
     }
     this.enqueue(() => {
@@ -410,12 +416,7 @@ export class WeatherRegions {
       return;
     }
     if (this.personal()) {
-      this.personalOverride(player, 'modregion', name, (o) => {
-        const prev = o.modRegions?.[name];
-        if (prev && prev.length === list.length && prev.every((c, i) => c === list[i])) return false;
-        (o.modRegions ??= {})[name] = list;
-        return true;
-      });
+      this.modRegionOn(player, name, list);
       return;
     }
     const store = (this.ctx.modRegions ??= {});
@@ -466,6 +467,34 @@ export class WeatherRegions {
     for (const p of this.ctx.roster.inWorld()) {
       if (p.id !== player.id && p.system !== true && this.ctx.viewCharOf?.(p) === player.charId) this.sendOverridesTo(p);
     }
+  }
+
+  /** Finding 1000: party credit gives `player` the sky a stage's script gave its writer. Their own engine never ran the
+   *  script, so they are told as well as whoever sees their world. One sky for the world: the script's own report did it. */
+  creditSky(player: Player, rows: readonly SkyRow[]): void {
+    if (!this.personal()) return;
+    for (const r of rows) {
+      if (r.chances) this.modRegionOn(player, r.region, [...r.chances]);
+      if (r.current !== undefined) this.weatherOn(player, r.region, r.current);
+    }
+    if ((this.ctx.viewCharOf?.(player) ?? player.charId) === player.charId) this.sendOverridesTo(player);
+  }
+
+  private modRegionOn(player: Player, name: string, list: number[]): void {
+    this.personalOverride(player, 'modregion', name, (o) => {
+      const mods = (o.modRegions ??= {}), key = sameKey(mods, name), prev = mods[key];
+      if (prev && prev.length === list.length && prev.every((c, i) => c === list[i])) return false;
+      mods[key] = list;
+      return true;
+    });
+  }
+
+  private weatherOn(player: Player, name: string, current: number): void {
+    this.personalOverride(player, 'weather', name, (o) => {
+      const w = (o.weather ??= {});
+      w[sameKey(w, name)] = { current, at: this.now() };
+      return true;
+    });
   }
 
   private ownOverrides(charId: string): { modRegions?: Record<string, number[]>; weather?: Record<string, { current: number; at: number }> } {

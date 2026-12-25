@@ -85,5 +85,9 @@ test('s1164 on the retail masters: the lines, the scripts, the amulet, the spots
   const plan = (await plansOf(/^ms_whiteguar$/)).find((p) => p.id === 'ms_whiteguar')!;
   const at = (n: number) => plan.steps.find((x) => x.stage === n)?.expectInfo;
   assert.equal(at(10), m.INFO.greet); assert.equal(at(20), m.INFO.dreams);
-  assert.equal(at(70), m.INFO.guar65); assert.equal(at(80), m.INFO.amulet);
+  // ashamanuScript writes 60 with the guar beside her, else 65, both only at 50 or less: nobody ever reads both. The guar leads
+  // the way there, so the plan has 60, and Urshamusa's line of 60; her line of 65 counts too, and the scenario takes either.
+  assert.deepEqual(plan.steps.map((x) => x.stage), [10, 20, 30, 50, 60, 70, 80]);
+  assert.equal(at(70), m.INFO.guar60); assert.equal(at(80), m.INFO.amulet);
+  assert.ok(plan.steps.find((x) => x.stage === 70)!.sameInfo?.includes(m.INFO.guar65!));
 });

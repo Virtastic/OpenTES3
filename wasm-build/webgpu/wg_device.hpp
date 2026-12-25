@@ -27,6 +27,14 @@ namespace omw::wg
     // True when the device was created with this optional feature (kFeatures in omw_webgpu.cpp).
     bool hasFeature(WGPUFeatureName feature);
 
+    // OT3-1821: the device's maxBufferSize in bytes; 0 before it is up or when it did not say.
+    std::uint64_t maxBufferSize();
+
+    // OT3-1822: an uncaptured error for the page's count, from a scope that caught it by accident; and
+    // no canvas texture until the canvas changes size or a moment has passed (it could not be made).
+    void reportError(WGPUErrorType type, WGPUStringView message);
+    void holdSurface();
+
     // Per-frame hooks into the bring-up's frame (drawFrame in omw_webgpu.cpp). beforeSubmit runs
     // after the frame's passes are encoded and before the command buffer is finished, with the
     // surface texture of this frame (it has CopySrc, configure()); afterSubmit runs once the

@@ -18,8 +18,9 @@
 // server/dist and its own throwaway --user-data-dir (repo hard rule: the user's real Chrome must
 // be untouchable).
 import { spawn, execSync, spawnSync } from 'node:child_process';
-import { moveLines } from './harness-loglines.mjs';
+import { meshListErrors, moveLines, tellRefused } from './harness-loglines.mjs';
 import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
+import { stallEvidence } from './stall-evidence.mjs';
 import { imeStep, tabletEmulation, touchTracker } from './harness-input.mjs'; // OT3-326: a real IME composition; OT3-321: a tablet's fingers
 import { walkFailure, parseWalkReport, flatDist, WALK_MIRRORS_EXPR, nextHeading, headingText } from './harness-walk.mjs'; // OT3-997: a walk that went nowhere says who, where and why
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
@@ -29,8 +30,10 @@ import os, { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
-import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor } from './gpu-modes.mjs'; // OT3-256, OT3-960
-import { bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
+import { wantsFirefox, spawnFirefox, bidiUrl, bidiAsCdp } from './firefox-cdp.mjs';
+import { watchCensus } from './census-log.mjs';
+import { webgpuMode, withRenderer, RENDERER_EXPR, rendererVerdict, fallbackVerdict, rendererTag, rendererDetail, requiredVendor, smokeGlFor, gpuErrorNote, refusedDraws, pictureVerdict, flatRun, FLAT_PICTURES, PLAYER_POLICY, comesAsPlayer, fxOffOf, DRAWN_EXPR, drawnWatch } from './gpu-modes.mjs'; // OT3-256, OT3-960, OT3-2467
+import { anyoneJoined, bootsRetail } from './scenario-content.mjs'; // run-level phase tables only for retail worlds
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url))); // repo root
 const SCENARIO_DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
@@ -326,7 +329,7 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
       + 'talking to the wrong world.\nserver output:\n' + out.join(''));
   }
   return {
-    port, scriptClassesOn,
+    port, scriptClassesOn, retailWorld: opts.retailWorld,
     // The phase tables THIS world was given (the run's, or the scenario's own), so a scenario
     // that spawns its own gateway hands its worlds the same set (OT3-684, ctx.phaseTablesEnv).
     phaseTables: extraEnv.OMW_PHASE_TABLES,
@@ -339,6 +342,9 @@ async function startGameServer(extraRules = '', extraEnv = {}, opts = {}) {
     // the server's refusal (bad engine hash, content mismatch, full, banned) was sitting in a
     // buffer nobody printed. Every scenario failure now prints it.
     logTail: (n = 40) => out.join('').split('\n').slice(-n).join('\n'),
+    // The text since a mark, and the new mark: a run of hours that joins the whole log on every
+    // look spends more and more of its time there (s2073).
+    logSince: (mark = 0) => ({ text: out.slice(mark).join(''), mark: out.length }),
     // Abrupt death (no SessionDisconnect, no clean close) — for connection-lost scenarios.
     kill: () => killGroup(),
     // A SERVER RESTART, the world kept: TERM (drains and flushes, like a deploy) or KILL (a
@@ -493,6 +499,8 @@ function startSimPeer(port, password, cellKey, gameDataDir, watch) {
   writeFileSync(join(cfgDir, 'settings.cfg'),
     '[Video]' + NL + 'framerate limit = 20' + NL + 'vsync mode = 0' + NL
     + '[Shadows]' + NL + 'enable shadows = false' + NL
+    // OT3-1063 finding 292: walkers steer round who stands in the road, as in production.
+    + '[Game]' + NL + 'NPCs avoid collisions = true' + NL + 'NPCs give way = true' + NL
     );
   // THE PEER MUST RUN THE SCRIPTS UNDER TEST, not the ones baked into its image.
   //
@@ -542,7 +550,11 @@ function startSimPeer(port, password, cellKey, gameDataDir, watch) {
 let currentWindowSize = null; // a scenario's `export const windowSize = '1280,720'` (s162)
 // OT3-256: what this scenario's game clients really ran (rendererTag), for its verdict line.
 const scenarioRenderers = new Set();
-const rendererNote = () => (scenarioRenderers.size ? ` [renderer ${[...scenarioRenderers].sort().join(', ')}]` : '');
+// OT3-2467: and every browser it started (one whose boot failed too), whose console is counted for
+// WebGPU validation errors on that line.
+const scenarioConsoles = [];
+const rendererNote = () => (scenarioRenderers.size ? ` [renderer ${[...scenarioRenderers].sort().join(', ')}]` : '')
+  + gpuErrorNote(scenarioConsoles.map(({ handle, logs }) => ({ name: handle.name, renderer: handle.renderer, logs })));
 // OT3-248 (HARNESS_SHADERLOG=1): what smoke.mjs saves for one browser, per harness client. The
 // page's omwShaderDump() clicks a download link; the Blob is caught and the click suppressed (a
 // navigation would end the page).
@@ -687,10 +699,15 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     + `&mp=${encodeURIComponent(mpUrl)}${auth}`
     + extraParams + frag);
   // A WebGPU mode asks the game page for it (?renderer=webgpu); only the game page, never opts.url/rawPath.
+  // A rawPath page finds its renderer as a player's does: the play server answers /worlds with the live server's policy, and a page
+  // other than the front page is opened after it, which is where a player's browser learns the policy. opts.anyRenderer: it draws no
+  // game, or which renderer draws does not matter. opts.fallbackOk: only the first game is judged (the scenario takes the card away).
   const url = gpuMode && opts.rawPath === undefined && opts.url === undefined ? withRenderer(gameUrl, gpuMode) : gameUrl;
   // opts.chromeArgs (OT3-257 s989): extra Chrome switches for this client only, e.g. the
   // uncapped frame rate a renderer comparison needs (--disable-gpu-vsync --disable-frame-rate-limit).
-  const chrome = spawn(CHROME, [
+  // HARNESS_BROWSER=firefox (or opts.browser): this client in Firefox, driven through the same calls (firefox-cdp.mjs).
+  const fx = wantsFirefox(opts);
+  const chrome = fx ? await spawnFirefox({ profile, webgpu: !!gpuMode, prefs: opts.firefoxPrefs }) : spawn(CHROME, [
     '--headless=new', ...glArgs, ...(Array.isArray(opts.chromeArgs) ? opts.chromeArgs : []),
     // --no-sandbox only off the developer machine: Chrome's sandbox needs user namespaces
     // that a CI VM usually does not grant, and it fails to launch at all rather than warning.
@@ -732,6 +749,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   ], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
 
   const logs = [];
+  tellRefused(logs, (l) => console.log(`[harness] ${name}: ${l}`));
   const handle = {
     name,
     // OT3-257: the browser's pid (its GPU process is a descendant: gpu-memory.mjs) and profile.
@@ -790,12 +808,14 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       });
     },
   };
+  scenarioConsoles.push({ handle, logs });
   try {
     // --remote-debugging-port=0 -> Chrome prints the actual endpoint on stderr (no port race).
     let wsUrl = null;
     chrome.stderr.on('data', (d) => {
       const m = String(d).match(/DevTools listening on (ws:\/\/\S+)/);
       if (m) wsUrl = m[1];
+      if (fx) wsUrl ??= bidiUrl(d);
     });
     // 60s, not 15: with a retail client already resident (~1.5 GB) the machine is under
     // memory pressure, and Chrome's own startup — before it ever prints the DevTools
@@ -807,10 +827,11 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // failed launch leaked BOTH the stillborn Chrome and its profile dir — 62 of them had
     // piled up under /var/folders from this session alone, and each leaked browser makes the
     // next launch likelier to fail the same way.
-    if (!wsUrl) { handle.close(); throw new Error('Chrome CDP endpoint never came up (60s)'); }
+    if (!wsUrl) { handle.close(); throw new Error(`${fx ? 'Firefox BiDi' : 'Chrome CDP'} endpoint never came up (60s)`); }
 
-    const browser = new WebSocket(wsUrl);
-    await new Promise((res, rej) => {
+    const [winW, winH] = (process.env.OMW_HARNESS_WINDOW || currentWindowSize || '640,360').split(',').map(Number);
+    const browser = fx ? await bidiAsCdp(wsUrl, { width: winW, height: winH }) : new WebSocket(wsUrl);
+    if (!fx) await new Promise((res, rej) => {
       browser.addEventListener('open', res, { once: true });
       browser.addEventListener('error', () => rej(new Error('CDP ws error')), { once: true });
     });
@@ -916,6 +937,19 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // launcher never builds the game URL itself -- the launcher does, and navigates -- so this
     // is the only hook that can see that boot before index.html acts on it (s170).
     if (opts.newDocScript) await bsend('Page.addScriptToEvaluateOnNewDocument', { source: opts.newDocScript }, sessionId);
+    // [fx] off of the run's config: the page finds the list as if GET /worlds had told it; a gateway that answers beats it, as live.
+    const fxOff = fxOffOf(runExtraConfig());
+    if (fxOff.length) await bsend('Page.addScriptToEvaluateOnNewDocument', { source: `window.__omwFxOff = ${JSON.stringify(fxOff)};` }, sessionId);
+    // Every launch sets or clears it: a WebGL2 page that loads again must not find the policy an earlier client was given.
+    const player = comesAsPlayer(gpuMode, opts);
+    const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/__test/worlds${player ? `?renderer=${encodeURIComponent(JSON.stringify(PLAYER_POLICY))}${fxOff.length ? `&fx=${encodeURIComponent(JSON.stringify(fxOff))}` : ''}` : ''}`).catch(() => null);
+    if (player && !r?.ok) throw new Error(`[${name}] play server has no /__test/worlds (HTTP ${r?.status}): reused a server the harness did not start with OPENMW_TEST_SHAPING=1`);
+    if (player && new URL(url).pathname !== '/') {
+      await bsend('Page.navigate', { url: `http://127.0.0.1:${PLAY_PORT}/` }, sessionId);
+      let told = false;
+      for (const by = Date.now() + 30_000; !told && Date.now() < by; await sleep(200)) told = await bsend('Runtime.evaluate', { expression: "!!localStorage.getItem('opentes3.rendererPolicy')", returnByValue: true }, sessionId).then((r) => r.result?.value === true, () => false); // handle.eval comes below
+      if (!told) throw new Error(`[${name}] the front page kept no renderer policy from /worlds in 30 s`);
+    }
     await bsend('Page.navigate', { url }, sessionId);
 
     // F5. A page-script reload (`setTimeout(location.reload)`) races the next eval: a
@@ -944,7 +978,34 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     handle.screenshot = async (path) => {
       const shot = await bsend('Page.captureScreenshot', { format: 'png' }, sessionId);
       writeFileSync(path, Buffer.from(shot.data, 'base64'));
+      judgePicture(shot.data);
       return path;
+    };
+    // Finding 1771: is there a world in the picture (gpu-modes.mjs pictureVerdict)? Never throws and is not waited for here: the
+    // scenario's end judges (handle.judged).
+    handle.pictures = [];
+    handle.judged = Promise.resolve();
+    const judgePicture = (png) => {
+      const at = handle.pictures.push('loading') - 1, one = (async () => { try {
+        const v = await handle.evalAsync(`(async () => {
+          const s = (window.omw && window.omw.state) || {}, img = new Image();
+          img.src = 'data:image/png;base64,${png}';
+          await img.decode();
+          const w = Math.max(1, img.width >> 1), h = Math.max(1, img.height >> 1), cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+          const g = cv.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, w, h);
+          const x = Math.floor(w * 0.3), y = Math.floor(h * 0.3), d = g.getImageData(x, y, Math.max(1, Math.floor(w * 0.4)), Math.max(1, Math.floor(h * 0.4))).data;
+          let range = 0, lum = 0;
+          for (let c = 0; c < 3; c++) {
+            const n = new Uint32Array(256); for (let i = c; i < d.length; i += 4) { n[d[i]]++; lum += d[i]; }
+            const at = (q) => { let k = 0, sum = 0; while (k < 255 && (sum += n[k]) <= q * (d.length / 4 - 1)) k++; return k; };
+            range = Math.max(range, at(0.98) - at(0.02));
+          }
+          return { range, lum: lum / (d.length / 4 * 3), up: !!(window.__omwBoot && window.__omwBoot.released !== undefined),
+            state: { cell: s.cell, uiMode: s.uiMode, skyWeather: s.skyWeather, pose: s.pose } };
+        })()`);
+        handle.pictures[at] = pictureVerdict(v);
+      } catch { /* no picture to judge */ } })();
+      handle.judged = Promise.all([handle.judged, one]);
     };
     // WHAT A FRAME HOLDS, so a visual scenario can assert instead of only capturing. The page
     // decodes its own screenshot (no PNG library here) and returns, for a region given as
@@ -954,6 +1015,7 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     handle.frameStats = async (region = { x: 0, y: 0, w: 1, h: 1 }, path = null) => {
       const shot = await bsend('Page.captureScreenshot', { format: 'png' }, sessionId);
       if (path) writeFileSync(path, Buffer.from(shot.data, 'base64'));
+      judgePicture(shot.data);
       return handle.evalAsync(`(async () => {
         const img = new Image();
         img.src = 'data:image/png;base64,${shot.data}';
@@ -977,6 +1039,8 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       })()`);
     };
     handle.eval = async (expr) => {
+      // A tab this harness killed never answers: each later question waited 300 s and hid why (2026-12-23).
+      if (handle.stuck) throw new Error(`[${name}] eval(${String(expr).slice(0, 80)}): the tab was killed, its main thread was blocked\n--- last logs ---\n${handle.stuck}`);
       const r = await bsend('Runtime.evaluate', { expression: expr, returnByValue: true }, sessionId);
       if (r.exceptionDetails) throw new Error(`eval(${expr}): ` + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
       return r.result.value;
@@ -988,18 +1052,23 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // mainThreadBlocked for waitFor.
     const HARD_EVAL_SLACK_MS = 15_000;
     const evalBounded = (expr, ms) => {
-      let timer;
+      let timer, expired = false;
       const t0 = Date.now();
       const expiry = new Promise((_, reject) => {
-        timer = setTimeout(() => {
-          bsend('Runtime.terminateExecution', {}, sessionId).catch(() => {});
+        timer = setTimeout(async () => {
+          expired = true;
+          const waitedMs = Date.now() - t0;
+          // What it was doing, before the tab goes: this ends its script (Runtime.terminateExecution).
+          const why = await stallEvidence({ chromePid: chrome.pid, send: (m, params) => bsend(m, params, sessionId) });
+          handle.stuck = `${why}\n${handle.logTail()}`;
           bsend('Target.closeTarget', { targetId: t.targetId }).catch(() => {});
-          const err = new Error(`[${name}] eval(${String(expr).slice(0, 80)}): no answer in ${ms} ms (main thread blocked); tab killed`);
-          err.mainThreadBlocked = true; err.waitedMs = Date.now() - t0;
+          const err = new Error(`[${name}] eval(${String(expr).slice(0, 80)}): no answer in ${ms} ms (main thread blocked); tab killed\n${why}`);
+          err.mainThreadBlocked = true; err.waitedMs = waitedMs; err.why = why;
           reject(err);
         }, ms);
       });
-      const p = handle.eval(expr);
+      // An answer that comes once the wait is over (the script was ended) is not one: the tab goes.
+      const p = handle.eval(expr).then((v) => (expired ? expiry : v));
       p.catch(() => {});
       return Promise.race([p, expiry]).finally(() => clearTimeout(timer));
     };
@@ -1363,11 +1432,13 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       // outlives it fails the wait at once and kills the tab at the CDP level.
       const bounded = (e) => evalBounded(e, Math.max(1_000, deadline - Date.now()) + HARD_EVAL_SLACK_MS);
       while (Date.now() < deadline) {
+        if (handle.drawn?.bad()) throw new Error(`[${name}] ${handle.drawn.bad()}`);
         try { if (await bounded(expr)) return; evalOk = true; lastErr = null; }
         catch (e) {
           lastErr = e;
           if (e && e.mainThreadBlocked) throw new Error(`[${name}] timeout (${timeoutMs}ms) waiting for: ${what}`
             + `\n--- THE PAGE'S MAIN THREAD IS BLOCKED: one evaluate went unanswered for ${e.waitedMs} ms; the tab was killed (Runtime.terminateExecution + Target.closeTarget) ---`
+            + `\n${e.why ?? ''}`
             + `\n--- last logs ---\n${handle.logTail()}`);
           // OT3-774: Chrome's own error page (the play server did not answer) never recovers by
           // itself: say so now instead of waiting out a 420 s join timeout.
@@ -1399,16 +1470,20 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     handle.renderer = { asked: opts.renderer || (gpuMode ? 'webgpu' : 'webgl2'), smokeGl: smokeGl || null, chosen: null, tag: 'unknown' };
     const checkRenderer = async (what) => {
       if (opts.rawPath !== undefined || opts.url !== undefined) return;
-      if (gpuMode && url === gameUrl) return; // the scenario named its own ?renderer= (withRenderer kept it)
-      if (!gpuMode && what !== 'engine up') return;
+      // OT3-1065 pass 270 (s1613): opts.allowRendererFallback (a RegExp on the page's reason) is the
+      // one client that is MEANT to fall back to WebGL2; it is checked before the engine and once
+      // up, on any run. Every other client keeps the stop-on-fallback verdict.
+      const allowFb = opts.allowRendererFallback;
+      if (gpuMode && url === gameUrl && !allowFb) return; // the scenario named its own ?renderer= (withRenderer kept it)
+      if (!gpuMode && !allowFb && what !== 'engine up') return;
       let d = null;
-      for (let i = 0; i < (gpuMode ? 120 : 1) && !d; i++) {
+      for (let i = 0; i < (gpuMode || allowFb ? 120 : 1) && !d; i++) {
         try { d = JSON.parse((await handle.eval(RENDERER_EXPR)) || 'null'); } catch {}
-        if (!d && gpuMode) await new Promise((r) => setTimeout(r, 500));
+        if (!d && (gpuMode || allowFb)) await new Promise((r) => setTimeout(r, 500));
       }
       // OT3-960: a WebGPU client on a software adapter fails (except the SwiftShader mode), and
       // HARNESS_GPU=intel|nvidia (run-harness.sh HARNESS_GPU_VENDOR) requires that GPU's adapter.
-      const bad = rendererVerdict(gpuMode, d, { vendor: requiredVendor() });
+      const bad = allowFb ? fallbackVerdict(allowFb, d) : rendererVerdict(gpuMode, d, { vendor: fx ? null : requiredVendor() });
       if (bad) { handle.close(); throw new Error(`[${name}] ${what}: ${bad}\n--- last logs ---\n${handle.logTail()}`); }
       const tag = rendererTag(d);
       // OT3-960: the adapter per client (handle.renderer.adapterInfo), the engine's own once it has one.
@@ -1418,6 +1493,18 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
       console.log(`[harness] ${name}: renderer ${tag} asked=${handle.renderer.asked}${smokeGl ? ` SMOKE_GL=${smokeGl}` : ''}${rendererDetail(d)} (${what})`);
     };
     await checkRenderer('before the engine');
+    if (opts.rawPath !== undefined) {
+      handle.drawn = drawnWatch({ mode: gpuMode, vendor: fx ? null : requiredVendor(), any: !!opts.anyRenderer, fallbackOk: !!opts.fallbackOk, say: (d, n) => {
+        const tag = rendererTag(d);
+        Object.assign(handle.renderer, { chosen: d.chosen, adapter: d.adapter || null, reason: d.reason || null, tag, adapterInfo: d.engineAdapter || d.adapterInfo || null, software: !!d.software });
+        scenarioRenderers.add(tag);
+        console.log(`[harness] ${name}: renderer ${tag} asked=${opts.anyRenderer ? 'any' : handle.renderer.asked}${smokeGl ? ` SMOKE_GL=${smokeGl}` : ''}${rendererDetail(d)} (game page ${n}) (engine up)`);
+      } });
+      let asking = null;
+      handle.lookDrawn = () => asking ??= handle.eval(DRAWN_EXPR).then((s) => handle.drawn.see(JSON.parse(s || 'null'))).catch(() => {}).finally(() => { asking = null; });
+      const every = setInterval(() => { if (handle.stuck || chrome.exitCode !== null || chrome.signalCode !== null) clearInterval(every); else handle.lookDrawn(); }, 1_000);
+      every.unref?.();
+    }
     // Error-path scenarios pass their own terminal condition (e.g. state === "Failed").
     // OT3-597: the default join wait also ends on a refusal that can never turn into a join.
     // BAD_CONTENT / BAD_ENGINE are terminal in net.lua (no auto-retry: the same game data is
@@ -1594,19 +1681,23 @@ for (const file of files) {
   // handler says so. Otherwise a Lua error on either engine FAILS the scenario (it used to be
   // printed and forgotten; the last sweep carried one, s125's mpPuppetDetached).
   let luaErrorsAllowed = false;
+  // `export const allowGpuErrors` / `allowFlatPictures` = the reason: the scenario breaks the graphics, or looks at nothing, on purpose.
+  let gpuErrorsAllowed = false, flatAllowed = false;
   let rulesText = ''; // the scenario's serverRules, for the finally (OT3-278)
   const childLogs = []; // scenario-spawned processes (gateways), dumped on failure
   const peerBufs = []; // every sim peer's full stdout (ctx.peerLogTail)
   let ceilingTimer; // the per-scenario ceiling, cleared in the finally
   console.log(`\n=== scenario ${file} ===`);
   scenarioRenderers.clear();
+  scenarioConsoles.length = 0;
   try {
     // Import first: a scenario may declare server rules it needs (e.g. pvp = true).
-    const { default: run, serverRules, serverEnv, critical, managedPeer, diagnostic, allowLuaErrors, windowSize } = await import(pathToFileURL(join(SCENARIO_DIR, file)));
+    const { default: run, serverRules, serverEnv, critical, managedPeer, diagnostic, allowLuaErrors, allowGpuErrors, allowFlatPictures, windowSize } = await import(pathToFileURL(join(SCENARIO_DIR, file)));
     currentWindowSize = typeof windowSize === 'string' ? windowSize : null;
     isCritical = !!critical;
     isDiagnostic = !!diagnostic;
     luaErrorsAllowed = !!allowLuaErrors;
+    gpuErrorsAllowed = !!allowGpuErrors; flatAllowed = !!allowFlatPictures;
     rulesText = typeof serverRules === 'string' ? serverRules : '';
     const envForRun = typeof serverEnv === 'function' ? serverEnv(RUN_ID) : (serverEnv ?? {});
     server = await startGameServer(serverRules, envForRun, { managedPeer: !!managedPeer,
@@ -1650,10 +1741,11 @@ for (const file of files) {
       // answered so the scenario's skip-guard sees a peer, and nothing is spawned twice.
       // OT3-482 / OT3-648: shape the STREAMED GAME DATA (every Range read under /mwdata/, which is
       // what the streaming worker reads) at play/server.py: latencyMs before each answer, the body
-      // at kbps (0 = unlimited), for forMs (0 = until changed). {} = off. Returns the shape now in
+      // at kbps (0 = unlimited), for forMs (0 = until changed). line: every file of the play server shares
+      // kbps, as on a player's one line; the answer's `sent` and `log` ([[epoch ms, bytes], ...]): what it carried since the last call. {} = off. Returns the shape now in
       // force; throws when the play server is one the harness did not start (no shaping there).
-      shapeStreamedData: async ({ latencyMs = 0, kbps = 0, forMs = 0 } = {}) => {
-        const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/__test/shape?latencyMs=${latencyMs}&kbps=${kbps}&forMs=${forMs}`);
+      shapeStreamedData: async ({ latencyMs = 0, kbps = 0, forMs = 0, line = false } = {}) => {
+        const r = await fetch(`http://127.0.0.1:${PLAY_PORT}/__test/shape?latencyMs=${latencyMs}&kbps=${kbps}&forMs=${forMs}&line=${line ? 1 : 0}`);
         if (!r.ok) throw new Error(`play server has no /__test/shape (HTTP ${r.status}): reused a server the harness did not start with OPENMW_TEST_SHAPING=1`);
         return r.json();
       },
@@ -1697,6 +1789,7 @@ for (const file of files) {
       syncPeerScripts,
       // The server's own stdout: the one place a death is undeniable (respawn.sent).
       serverLogTail: (n = 400) => server.logTail(n),
+      serverLogSince: (mark = 0) => server.logSince(mark),
       serverKill: server.kill,
       serverRestart: server.restart,
       sleep,
@@ -1740,9 +1833,15 @@ for (const file of files) {
         // and leak a headless Chrome (each retail client pins ~1.5 GB) — close it here.
         if (torndown) { c.close(); return c; }
         clients.push(c);
+        watchCensus(c, file); // OT3-2889
         return c;
       },
     })]);
+    for (const c of clients) if (c.drawn) {
+      await Promise.race([c.lookDrawn(), sleep(5_000)]); // a closed tab does not answer
+      const why = c.drawn.end();
+      if (why && skipReason === null) throw new Error(`[${c.name}] ${why}`);
+    }
   } catch (e) {
     err = e;
   } finally {
@@ -1804,6 +1903,10 @@ for (const file of files) {
       console.error(`[harness] ${file}: ${peerLuaErrs.length} distinct LUA ERROR(s) on the SIM PEER during this scenario:`);
       for (const l of peerLuaErrs.slice(0, 5)) console.error('  ' + l.trim());
     }
+    // OT3-2480: an engine without the mesh fix list fails the scenario, whatever it tests.
+    const listErrs = meshListErrors([...clients.flatMap((c) => c.logMatches?.(/Mesh fix list /) ?? []), ...peerBufs.flatMap((b) => b.join('').split(NL)),
+      ...(server ? String(server.logTail(400_000)).split(NL).filter((l) => l.includes('"simpeer.output"')) : [])]);
+    if (!err && listErrs.length) err = new Error(`an engine ran without its mesh fix list: ${listErrs.slice(0, 3).join(' | ').slice(0, 600)}`);
     const luaErrs = [...new Set(clients.flatMap((c) => c.luaErrors?.() ?? []))];
     if (luaErrs.length) {
       console.error(`[harness] ${file}: ${luaErrs.length} distinct LUA ERROR(s) during this scenario —`
@@ -1816,6 +1919,18 @@ for (const file of files) {
       err = new Error(`${luaErrs.length} client + ${peerLuaErrs.length} peer Lua error(s) during the scenario`
         + ` (export allowLuaErrors = true to tolerate them knowingly):\n`
         + [...luaErrs, ...peerLuaErrs].slice(0, 5).map((l) => '  ' + l.trim()).join('\n'));
+    }
+    // Finding 1771: A DRAW THE BROWSER REFUSED IS A FAILURE, on both renderers: WebGL2 drew no ground, house or person in sunless weather,
+    // the browser said so 256 times in every run, and it was read by nobody. HARNESS_GPU_ERRORS=note only prints it.
+    const refused = refusedDraws(scenarioConsoles.map(({ handle, logs }) => ({ name: handle.name, renderer: handle.renderer, logs })));
+    await Promise.race([Promise.all(scenarioConsoles.map(({ handle }) => handle.judged)), sleep(5000)]);
+    const flat = scenarioConsoles.filter(({ handle }) => flatRun(handle.pictures ?? []) >= FLAT_PICTURES)
+      .map(({ handle }) => `${handle.name} ${flatRun(handle.pictures)} of ${handle.pictures.length}`).join(', ');
+    if (refused) console.error(`[harness] ${file}: DRAWS REFUSED: ${refused}`);
+    if (flat) console.error(`[harness] ${file}: FLAT PICTURES outdoors, one colour in the middle, in a row: ${flat}`);
+    if (!err && process.env.HARNESS_GPU_ERRORS !== 'note') {
+      if (refused && !gpuErrorsAllowed) err = new Error(`the graphics refused draws (export allowGpuErrors = '<why>' if that is meant): ${refused}`);
+      else if (flat && !flatAllowed) err = new Error(`${FLAT_PICTURES} or more outdoor pictures in a row show one flat colour (export allowFlatPictures = '<why>' if that is meant): ${flat}`);
     }
     // OT3-95: A SCRIPT THE CLASS TABLE DOES NOT NAME FAILS THE SCENARIO. Each engine prints
     // "[mp] UNCLASSIFIED SCRIPT <id>" once per id (quests.lua reportUnclassifiedScripts) as soon
@@ -1835,7 +1950,9 @@ for (const file of files) {
     // OT3-307: A RUN-LEVEL "CLASSES ON" PASS THAT NEVER APPLIED A TABLE TESTED NOTHING. With the
     // switch set for the whole run (HARNESS_SCRIPT_CLASSES / HARNESS_EXTRA_CONFIG), every client
     // that reached a world must have logged the table it applied ("[mp] script classes: ...").
-    if (!err && server?.scriptClassesOn && runExtraConfig().includes('scriptClasses')) {
+    // A ?nomw scenario gets no tables on purpose (see startServer), so it has none to apply.
+    // ...and where nobody ever joined (single player beside an idle server: s2148, 2026-12-23) there is no table to apply either.
+    if (!err && server?.scriptClassesOn && server.retailWorld !== false && runExtraConfig().includes('scriptClasses') && anyoneJoined(server.logTail(400_000))) {
       const blind = clients.filter((c) => c.logMatches && !c.logMatches(/\[mp\] script classes: \d+ world/).length);
       if (clients.length > 0 && blind.length === clients.length) {
         err = new Error(`scriptClasses is on for this run but no client applied a script-class table (${blind.map((c) => c.name).join(', ')}):`
@@ -1890,6 +2007,20 @@ for (const file of files) {
     spawnSync('pkill', ['-9', '-f', pat], { stdio: 'ignore' });
   }
   harnessLive = { chrome: 0, peers: 0 };
+  // The whole server log to a file. Of a failed run always: the tail printed below loses an early refusal that
+  // explains a late failure (s723 on 846a5381: A's blows dropped between server and peer). Of a passed run with
+  // HARNESS_KEEP_SERVER_LOG=1: what real pages order (world.script_order) shows in the runs that pass.
+  const keepServerLog = () => {
+    try {
+      const all = server?.logTail?.(2_000_000) ?? '';
+      if (!all) return;
+      const out = join(ROOT, 'wasm-build', 'harness-out', `${basename(file, '.mjs')}-a${process.env.HARNESS_ATTEMPT || '1'}-server.log`);
+      mkdirSync(dirname(out), { recursive: true });
+      writeFileSync(out, all);
+      console.error(`--- full server log: ${out} ---`);
+    } catch { /* a diagnostic, never a verdict */ }
+  };
+  if (!err && process.env.HARNESS_KEEP_SERVER_LOG === '1') keepServerLog();
   if (err) {
     console.error(`FAIL ${file} (${secs}s)${rendererNote()}:\n${err.stack || err}`);
     const srv = server?.logTail?.();
@@ -1901,17 +2032,7 @@ for (const file of files) {
       console.error(`--- SERVER: deaths, respawns, downs, refused moves, private corpses (whole run, last ${moves.length}) ---`
         + (moves.length ? `\n${moves.join('\n')}` : '\n(none)'));
     } catch { /* a diagnostic, never a verdict */ }
-    // The whole server log of a failed run, to a file: the tail above loses an early refusal that
-    // explains a late failure (s723 on 846a5381: A's blows dropped between server and peer).
-    try {
-      const all = server?.logTail?.(2_000_000) ?? '';
-      if (all) {
-        const out = join(ROOT, 'wasm-build', 'harness-out', `${basename(file, '.mjs')}-a${process.env.HARNESS_ATTEMPT || '1'}-server.log`);
-        mkdirSync(dirname(out), { recursive: true });
-        writeFileSync(out, all);
-        console.error(`--- full server log: ${out} ---`);
-      }
-    } catch { /* a diagnostic, never a verdict */ }
+    keepServerLog();
     for (const c of childLogs) {
       const t = c.tail();
       if (t.trim()) console.error(`--- ${c.label.toUpperCase()} LOG ---\n${t}`);

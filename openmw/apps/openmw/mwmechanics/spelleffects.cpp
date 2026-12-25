@@ -4,7 +4,10 @@
 
 // Unconditional: the native sim peer needs MWMP::isAvatarUnharmed (OT3-294); the other MWMP
 // uses below stay inside their __EMSCRIPTEN__ blocks.
+#include "../mwmp/ownbar.hpp"
+#include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/steadyroll.hpp"
 #include "threat.hpp" // OT3-1077: the sim peer's threat table
 
 #include <algorithm>
@@ -60,6 +63,42 @@ namespace
             + Misc::Rng::rollDice(static_cast<int>(effect.mMaxMagnitude - effect.mMinMagnitude + 1), prng);
     }
 
+    // The effects whose sum over their frames stays on a character when they are over (health, magicka and fatigue have
+    // the bar channel between a player's two engines).
+    bool staysOnTheSheet(const ESM::ActiveEffect& effect)
+    {
+        return effect.mEffectId == ESM::MagicEffect::DamageAttribute || effect.mEffectId == ESM::MagicEffect::DamageSkill
+            || effect.mEffectId == ESM::MagicEffect::RestoreAttribute
+            || effect.mEffectId == ESM::MagicEffect::RestoreSkill;
+    }
+
+    // Finding 1131: a disease of a player is on two engines, the owner's and the sim peer's. Each rolled its own drain,
+    // and again at every login; the character and the disease make the roll now. Nobody else's roll changes: outside a
+    // multiplayer session the player has no key, and an NPC never has one.
+    float rollFor(const MWWorld::Ptr& target, const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams,
+        const ESM::ActiveEffect& effect, const ESM::MagicEffect& magicEffect)
+    {
+        if (effect.mMinMagnitude != effect.mMaxMagnitude && spellParams.hasFlag(ESM::ActiveSpells::Flag_SpellStore)
+            && (magicEffect.mData.mFlags & ESM::MagicEffect::AppliedOnce))
+        {
+            const std::string character
+                = MWMP::characterOf(target.getCellRef().getRefNum(), target == MWMechanics::getPlayer());
+            if (!character.empty())
+                return MWMP::steadyRoll(character, spellParams.getSourceSpellId().toString(), effect.mEffectIndex,
+                    effect.mMinMagnitude, effect.mMaxMagnitude);
+        }
+        if (const auto told = MWMechanics::toldWornRoll(target, spellParams, effect)) // finding 916
+            return *told;
+        if (effect.mMinMagnitude != effect.mMaxMagnitude && staysOnTheSheet(effect)) // finding 1520
+        {
+            const bool player
+                = !MWMP::characterOf(target.getCellRef().getRefNum(), target == MWMechanics::getPlayer()).empty();
+            if (MWMP::keepsRoll(player, (effect.mFlags & ESM::ActiveEffect::Flag_Applied) != 0, effect.mMagnitude))
+                return effect.mMagnitude;
+        }
+        return roll(effect);
+    }
+
     ESM::ActiveEffect::Flags modifyAiSetting(const MWWorld::Ptr& target, const ESM::ActiveEffect& effect,
         ESM::RefId creatureEffect, MWMechanics::AiSetting setting, float magnitude)
     {
@@ -78,12 +117,99 @@ namespace
         return headless;
     }
 
+    // Findings 1786, 1787 (mwmp/ownbar.hpp): our own player, on a page, while the simulator rules the body.
+    bool simulatorsBars(const MWWorld::Ptr& target)
+    {
+        return MWMP::isClient() && MWMP::peerRulesBody() && target == MWMechanics::getPlayer();
+    }
+
+    MWMP::OwnBar ownBar(const MWWorld::Ptr& target,
+        const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams, const ESM::ActiveEffect& effect)
+    {
+        return MWMP::ownBar(
+            simulatorsBars(target), spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua), effect.mDuration);
+    }
+
     void adjustDynamicStat(const MWWorld::Ptr& target, int index, float magnitude, bool allowDecreaseBelowZero = false,
         bool allowIncreaseAboveModified = false)
     {
         auto& creatureStats = target.getClass().getCreatureStats(target);
         auto stat = creatureStats.getDynamic(index);
-        stat.setCurrent(stat.getCurrent() + magnitude, allowDecreaseBelowZero, allowIncreaseAboveModified);
+        float after = stat.getCurrent() + magnitude;
+        if (simulatorsBars(target))
+            after = MWMP::ownBarLeft(index, stat.getCurrent(), after);
+        stat.setCurrent(after, allowDecreaseBelowZero, allowIncreaseAboveModified);
+        creatureStats.setDynamic(index, stat);
+    }
+
+    // A blast that a script on both engines set off (Bloodmoon's rings, ExplodeSpell) meets the player's body on the
+    // simulator as well.
+    bool blastOfBoth(const MWWorld::Ptr& caster, const ESM::ActiveEffect& effect)
+    {
+        if (caster.isEmpty() || !(effect.mFlags & ESM::ActiveEffect::Flag_Ignore_Reflect)) // CastSpell::mScriptedSpell
+            return false;
+        const ESM::RefId& script = caster.getClass().getScript(caster);
+        if (script.empty())
+            return false;
+        const MWMP::ScriptClass runs = MWMP::scriptClassOf(script.getRefIdString());
+        return runs == MWMP::ScriptClass::Both || runs == MWMP::ScriptClass::World;
+    }
+
+    // Findings 1894, 2042: a page wears nobody's things while a simulator does. The body there has every Disintegrate that
+    // the page has, an enemy's and a trap's, and the state of each piece comes back.
+    bool wornElsewhere()
+    {
+        return MWMP::isClient() && MWMP::peerRulesBody();
+    }
+
+    // Findings 2040, 2041 (puppets.hpp MagicNews): on the simulator, for a player's body.
+    bool tellsOwner(const MWWorld::Ptr& target)
+    {
+        return MWMP::isSimPeer() && MWMP::isAvatar(target.getCellRef().getRefNum());
+    }
+
+    void noteTakenOff(const MWWorld::Ptr& target, const MWMechanics::ActiveSpells::ActiveSpellParams& params)
+    {
+        MWMP::noteAvatarMagic(target.getCellRef().getRefNum(),
+            { params.getSourceSpellId().serializeText(), params.getActiveSpellId().serializeText(), -1, 0.f });
+    }
+
+    // Cure Poison and Cure Paralyzation take single effects; the instance goes when it has no other.
+    void noteCured(const MWWorld::Ptr& target, const ESM::RefId& effectId)
+    {
+        if (!tellsOwner(target))
+            return;
+        for (const auto& params : target.getClass().getCreatureStats(target).getActiveSpells())
+        {
+            const auto& effects = params.getEffects();
+            if (params.hasFlag(ESM::ActiveSpells::Flag_Temporary) && !effects.empty()
+                && std::all_of(
+                    effects.begin(), effects.end(), [&](const auto& effect) { return effect.mEffectId == effectId; }))
+                noteTakenOff(target, params);
+        }
+    }
+
+    void noteWorn(const MWWorld::Ptr& target, const MWWorld::Ptr& caster,
+        const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams, const ESM::ActiveEffect& effect)
+    {
+        if (effect.mDuration == 0.f && caster != target && tellsOwner(target))
+            MWMP::noteAvatarMagic(target.getCellRef().getRefNum(),
+                { spellParams.getSourceSpellId().serializeText(), spellParams.getActiveSpellId().serializeText(),
+                    effect.mEffectIndex, effect.mMagnitude });
+    }
+
+    // Finding 1787: harm that is over in this frame, claimed as a script's loss is (statsextensions.cpp).
+    void claimHarm(const MWWorld::Ptr& target, int index, float magnitude)
+    {
+        auto& creatureStats = target.getClass().getCreatureStats(target);
+        auto stat = creatureStats.getDynamic(index);
+        const float current = stat.getCurrent();
+        if (current <= 0.f)
+            return;
+        const float shown = MWMP::claimOwnLoss(index, current, std::max(0.f, current - magnitude));
+        if (shown == current)
+            return;
+        stat.setCurrent(shown);
         creatureStats.setDynamic(index, stat);
     }
 
@@ -93,7 +219,8 @@ namespace
         auto stat = creatureStats.getDynamic(index);
         float current = stat.getCurrent();
         stat.setBase(std::max(0.f, stat.getBase() + magnitude));
-        stat.setCurrent(current + magnitude);
+        const float after = current + magnitude;
+        stat.setCurrent(simulatorsBars(target) ? MWMP::ownBarLeft(index, current, after) : after);
         creatureStats.setDynamic(index, stat);
     }
 
@@ -339,6 +466,20 @@ namespace
     {
         auto& stats = target.getClass().getCreatureStats(target);
         auto& magnitudes = stats.getMagicEffects();
+        const bool isHarmful = magicEffect->mData.mFlags & ESM::MagicEffect::Harmful;
+        // Finding 962: NO HARM BETWEEN TWO PLAYERS' SIDES THAT MAY NOT FIGHT (sim peer; a duel, two
+        // flagged players and the Arena may: mwmp/playersides.hpp). A blow is refused by the struck
+        // body's script, but magic never asks it: the blast of an enchanted blade or of a summoned
+        // creature's spell burned a friend for a frame, staggered them, and killed their summon or their
+        // companion. Before Reflect and Spell Absorption: what may not land is not sent back either.
+        // Finding 974: a stranger's Dispel and Levitate too, which the game does not flag as harmful.
+        const bool takesAway
+            = effect.mEffectId == ESM::MagicEffect::Dispel || effect.mEffectId == ESM::MagicEffect::Levitate;
+        if (target != caster && !caster.isEmpty() && MWMechanics::magicRefused(caster, target, isHarmful, takesAway))
+            return MWMechanics::MagicApplicationResult::Type::REMOVED;
+        // Finding 972: nor does a summon's or companion's area spell hurt a peaceful bystander everybody shares.
+        if (target != caster && isHarmful && MWMechanics::strayMagicSpares(caster, target))
+            return MWMechanics::MagicApplicationResult::Type::REMOVED;
         // Apply reflect and spell absorption
         if (target != caster && spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary))
         {
@@ -376,7 +517,6 @@ namespace
             }
         }
         // Notify the target actor they've been hit
-        bool isHarmful = magicEffect->mData.mFlags & ESM::MagicEffect::Harmful;
         if (target.getClass().isActor() && target != caster && !caster.isEmpty() && isHarmful)
             target.getClass().onHit(target, {}, {}, caster, true, MWMechanics::DamageSourceType::Magical);
         // Apply resistances
@@ -393,6 +533,8 @@ namespace
                     MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicPCResisted}");
                 else if (caster == MWMechanics::getPlayer())
                     MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicTargetResisted}");
+                else if (MWMP::isSimPeer() && target != caster && !caster.isEmpty())
+                    MWMP::noteResisted(target.getCellRef().getRefNum(), caster.getCellRef().getRefNum()); // finding 1373
                 return MWMechanics::MagicApplicationResult::Type::REMOVED;
             }
             else if (!(magicEffect->mData.mFlags & ESM::MagicEffect::NoMagnitude))
@@ -402,6 +544,32 @@ namespace
             }
         }
         return MWMechanics::MagicApplicationResult::Type::APPLIED;
+    }
+
+    // Finding 973 (sim peer): HARM ENDS WITH THE PERMISSION TO DO IT. applyProtections asks once, when an
+    // effect lands. A poison put on somebody, or on their summon or companion, in a duel went on after the
+    // duel was over, and killed. Asked again at every tick. The caster may be gone by then: logging out ends a duel.
+    bool harmOutlivedItsFight(const MWWorld::Ptr& target, const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams,
+        const ESM::ActiveEffect& effect)
+    {
+        if (!MWMP::isSimPeer() || !(effect.mFlags & ESM::ActiveEffect::Flag_Applied)
+            || !spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary) || target.isEmpty()
+            || !target.getClass().isActor() || spellParams.getCaster() == target.getCellRef().getRefNum())
+            return false;
+        const auto* record
+            = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().search(effect.mEffectId);
+        if (record == nullptr || !(record->mData.mFlags & ESM::MagicEffect::Harmful))
+            return false;
+        int side = MWMP::avatarPlayerOnce(spellParams.getCaster());
+        if (side <= 0)
+        {
+            const MWWorld::Ptr caster = MWBase::Environment::get().getWorldModel()->getPtr(spellParams.getCaster());
+            if (caster.isEmpty())
+                return false;
+            side = MWMechanics::playerSide(caster);
+        }
+        const int targetSide = side > 0 ? MWMechanics::playerSide(target) : 0;
+        return !MWMP::playerSidesMayFight(side, targetSide, MWMP::pvpPairAllowed(side, targetSide));
     }
 
     const std::unordered_map<ESM::RefId, std::string_view>& getBoundItemsMap()
@@ -461,22 +629,31 @@ namespace MWMechanics
                 target.getClass().getCreatureStats(target).getActiveSpells().purgeEffect(
                     target, ESM::MagicEffect::Corprus);
             else if (effect.mEffectId == ESM::MagicEffect::CurePoison)
+            {
+                noteCured(target, ESM::MagicEffect::Poison);
                 target.getClass().getCreatureStats(target).getActiveSpells().purgeEffect(
                     target, ESM::MagicEffect::Poison);
+            }
             else if (effect.mEffectId == ESM::MagicEffect::CureParalyzation)
+            {
+                noteCured(target, ESM::MagicEffect::Paralyze);
                 target.getClass().getCreatureStats(target).getActiveSpells().purgeEffect(
                     target, ESM::MagicEffect::Paralyze);
+            }
             else if (effect.mEffectId == ESM::MagicEffect::Dispel)
                 // Dispel removes entire spells at once
                 target.getClass().getCreatureStats(target).getActiveSpells().purge(
-                    [magnitude = effect.mMagnitude](const ActiveSpells::ActiveSpellParams& params) {
+                    [magnitude = effect.mMagnitude, target](const ActiveSpells::ActiveSpellParams& params) {
                         if (params.hasFlag(ESM::ActiveSpells::Flag_Temporary))
                         {
                             const ESM::Spell* spell = params.getSpell();
                             if (spell && spell->mData.mType == ESM::Spell::ST_Spell)
                             {
                                 auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-                                return Misc::Rng::roll0to99(prng) < magnitude;
+                                const bool off = Misc::Rng::roll0to99(prng) < magnitude;
+                                if (off && tellsOwner(target))
+                                    noteTakenOff(target, params);
+                                return off;
                             }
                         }
                         return false;
@@ -764,8 +941,15 @@ namespace MWMechanics
                         modDynamicStat(target, targetStat, -effect.mMagnitude);
                     else
                     {
-                        adjustDynamicStat(target, targetStat, -effect.mMagnitude,
-                            targetStat == Stats::Fatigue && Settings::game().mUncappedDamageFatigue);
+                        MWMP::OwnBar own = ownBar(target, spellParams, effect);
+                        if (own == MWMP::OwnBar::Claim && blastOfBoth(caster, effect))
+                            own = MWMP::OwnBar::Reported;
+                        // Magicka: what goes here is claimed as a spend already (identity.lua).
+                        if (own == MWMP::OwnBar::Claim && targetStat != Stats::Magicka)
+                            claimHarm(target, targetStat, effect.mMagnitude);
+                        else if (own != MWMP::OwnBar::Reported)
+                            adjustDynamicStat(target, targetStat, -effect.mMagnitude,
+                                targetStat == Stats::Fatigue && Settings::game().mUncappedDamageFatigue);
                         if (targetStat == Stats::Health)
                             receivedMagicDamage = affectedHealth = true;
                     }
@@ -774,7 +958,10 @@ namespace MWMechanics
             else if (effect.mEffectId == ESM::MagicEffect::DamageAttribute)
             {
                 if (!godmode)
+                {
                     damageAttribute(target, effect, effect.mMagnitude);
+                    noteWorn(target, caster, spellParams, effect);
+                }
             }
             else if (effect.mEffectId == ESM::MagicEffect::DamageSkill)
             {
@@ -789,7 +976,10 @@ namespace MWMechanics
                         skill.setBase(std::max(skill.getBase() - effect.mMagnitude, 0.f));
                     }
                     else
+                    {
                         damageSkill(target, effect, effect.mMagnitude);
+                        noteWorn(target, caster, spellParams, effect);
+                    }
                 }
             }
             else if (effect.mEffectId == ESM::MagicEffect::RestoreAttribute)
@@ -840,8 +1030,13 @@ namespace MWMechanics
                     const float sunRisen = world->getSunPercentage();
                     static float fMagicSunBlockedMult
                         = world->getStore().get<ESM::GameSetting>().find("fMagicSunBlockedMult")->mValue.getFloat();
+                    // Finding 597: the sky on screen is this engine's own player's. The sim peer's is parked in
+                    // one region and burns avatars in all of them, each under its own region's weather.
+                    const float sunVisible = target == getPlayer()
+                        ? world->getSunVisibility()
+                        : world->getSunVisibilityIn(target.getCell()->getCell()->getRegion());
                     const float damageScale = std::clamp(
-                        std::max(world->getSunVisibility() * sunRisen, fMagicSunBlockedMult * sunRisen), 0.f, 1.f);
+                        std::max(sunVisible * sunRisen, fMagicSunBlockedMult * sunRisen), 0.f, 1.f);
                     float damage = effect.mMagnitude * damageScale;
                     adjustDynamicStat(target, 0, -damage);
                     if (damage > 0.f)
@@ -949,7 +1144,8 @@ namespace MWMechanics
                     return ESM::ActiveEffect::Flag_Remove;
                 else
                 {
-                    adjustDynamicStat(target, Stats::Health, -effect.mMagnitude);
+                    if (ownBar(target, spellParams, effect) != MWMP::OwnBar::Reported) // finding 1786
+                        adjustDynamicStat(target, Stats::Health, -effect.mMagnitude);
                     if (!caster.isEmpty())
                     {
                         adjustDynamicStat(caster, Stats::Health, effect.mMagnitude);
@@ -963,7 +1159,8 @@ namespace MWMechanics
                     return ESM::ActiveEffect::Flag_Remove;
                 else
                 {
-                    adjustDynamicStat(target, Stats::Magicka, -effect.mMagnitude);
+                    if (ownBar(target, spellParams, effect) != MWMP::OwnBar::Reported) // finding 1786
+                        adjustDynamicStat(target, Stats::Magicka, -effect.mMagnitude);
                     if (!caster.isEmpty())
                         adjustDynamicStat(caster, Stats::Magicka, effect.mMagnitude);
                 }
@@ -974,7 +1171,8 @@ namespace MWMechanics
                     return ESM::ActiveEffect::Flag_Remove;
                 else
                 {
-                    adjustDynamicStat(target, Stats::Fatigue, -effect.mMagnitude);
+                    if (ownBar(target, spellParams, effect) != MWMP::OwnBar::Reported) // finding 1786
+                        adjustDynamicStat(target, Stats::Fatigue, -effect.mMagnitude);
                     if (!caster.isEmpty())
                         adjustDynamicStat(caster, Stats::Fatigue, effect.mMagnitude);
                 }
@@ -1006,7 +1204,7 @@ namespace MWMechanics
             {
                 if (!target.getClass().hasInventoryStore(target))
                     return ESM::ActiveEffect::Flag_Invalid;
-                if (!godmode)
+                if (!godmode && !wornElsewhere())
                 {
                     static const std::array<int, 9> priorities{
                         MWWorld::InventoryStore::Slot_CarriedLeft,
@@ -1030,7 +1228,7 @@ namespace MWMechanics
             {
                 if (!target.getClass().hasInventoryStore(target))
                     return ESM::ActiveEffect::Flag_Invalid;
-                if (!godmode)
+                if (!godmode && !wornElsewhere())
                     disintegrateSlot(target, MWWorld::InventoryStore::Slot_CarriedRight, effect.mMagnitude);
             }
             return ESM::ActiveEffect::Flag_Applied;
@@ -1324,7 +1522,7 @@ namespace MWMechanics
                 MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicCorprusWorsens}");
             return { MagicApplicationResult::Type::APPLIED, receivedMagicDamage, affectedHealth };
         }
-        else if (shouldRemoveEffect(target, effect))
+        else if (shouldRemoveEffect(target, effect) || harmOutlivedItsFight(target, spellParams, effect))
         {
             onMagicEffectRemoved(target, spellParams, effect);
             return { MagicApplicationResult::Type::REMOVED, receivedMagicDamage, affectedHealth };
@@ -1355,8 +1553,15 @@ namespace MWMechanics
         // add went to the server as a hit. So the test is any puppet, not only a player's.
         const bool ownerMirror = MWMP::isOwnerEffectMirror(MWMP::isPuppet(target.getCellRef().getRefNum()),
             !caster.isEmpty() && caster == target, spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua));
+        // OT3-2670: and a ghost's own paleness, an ability of its record, is its look (puppets.hpp).
+        const bool ownFade = MWMP::isOwnLastingFade(MWMP::isPuppet(target.getCellRef().getRefNum()),
+            !caster.isEmpty() && caster == target, spellParams.hasFlag(ESM::ActiveSpells::Flag_SpellStore),
+            effect.mEffectId == ESM::MagicEffect::Chameleon || effect.mEffectId == ESM::MagicEffect::Invisibility);
+        // Finding 1467: and our own player's spell on a body not marked yet (the first moment in a cell). It is kept like any
+        // other and goes out when puppet.lua comes onto the body. Only ours: what an NPC wears and is works on it natively.
         if (!(effect.mFlags & ESM::ActiveEffect::Flag_Remove) && target.getClass().isActor()
-            && MWMP::isPuppet(target.getCellRef().getRefNum()) && !ownerMirror)
+            && (caster == getPlayer() ? MWMP::isHurtElsewhere(target) : MWMP::isPuppet(target.getCellRef().getRefNum()))
+            && !ownFade && !ownerMirror)
         {
             // A WEAPON'S ON-STRIKE ENCHANTMENT IS THE AVATAR'S SWING. The avatar lands the blow
             // on the peer and casts the enchantment there natively; the owner's dead local
@@ -1388,6 +1593,22 @@ namespace MWMechanics
                         && MWMP::scriptClassOf(script.getRefIdString()) == MWMP::ScriptClass::Client)
                         target.getRefData().getLocals().setVarByInt(script, "onpchitme", 1);
                 }
+                // OT3-1063 (finding 480): THE PLAYER'S CURE ON AN NPC. The holder's copy is cured by the
+                // forwarded hit, but nothing sends its spell book back, and the script that waits for the
+                // cure (client class: it reads the player's journal) polls GetBlightDisease on this copy.
+                // Cure this one too, as the desktop path does (applyActorMagicEffect).
+                if (MWMP::curesOwnCopy(caster == getPlayer(), MWMP::isPlayerPuppet(target.getCellRef().getRefNum())))
+                {
+                    if (effect.mEffectId == ESM::MagicEffect::CureCommonDisease)
+                        purgePermanent(target, &Spells::purgeCommonDisease, ESM::Spell::ST_Disease);
+                    else if (effect.mEffectId == ESM::MagicEffect::CureBlightDisease)
+                        purgePermanent(target, &Spells::purgeBlightDisease, ESM::Spell::ST_Blight);
+                }
+                // Finding 1373: said here, as the desktop path below does: the peer's engine has another player.
+                if (effect.mEffectId == ESM::MagicEffect::Soultrap && caster == getPlayer()
+                    && target.getType() == ESM::Creature::sRecordId
+                    && target.get<ESM::Creature>()->mBase->mData.mSoul == 0)
+                    MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicInvalidTarget}");
                 // THE WEARER'S OWN CONSTANT-EFFECT GEAR IS NOT A HIT. Nobody cast it: the owner's
                 // copy wears the same item and applies it natively. Forwarded, every instance
                 // became a CombatSpellHit the server refused ("spell not known to the caster",
@@ -1406,6 +1627,11 @@ namespace MWMechanics
                 // bounced copy Ignore_Reflect; the owner must not bounce it back).
                 hit.mEffectIndex = effect.mEffectIndex;
                 hit.mReflected = (effect.mFlags & ESM::ActiveEffect::Flag_Ignore_Reflect) != 0;
+                // OT3-1063 (findings 262, 264): the caster's half of an Absorb is NOT kept here. The
+                // peer applies the forwarded hit with our avatar as caster and reports what its
+                // instance really holds (combat.lua absorbReport -> identity.applyAbsorb), so a
+                // refused, reflected or resisted hit gives nothing and the gain ends with the peer's
+                // instance, not with this local copy of the target.
                 if (!ownGear)
                     MWMP::recordMagicHit(hit);
                 effect.mFlags |= ESM::ActiveEffect::Flag_Applied;
@@ -1525,7 +1751,7 @@ namespace MWMechanics
                     && target.get<ESM::Creature>()->mBase->mData.mSoul == 0 && caster == getPlayer())
                     MWBase::Environment::get().getWindowManager()->messageBox("#{sMagicInvalidTarget}");
             }
-            float magnitude = roll(effect);
+            float magnitude = rollFor(target, spellParams, effect, *magicEffect);
             // Note that there's an early out for Flag_Applied AppliedOnce effects so we don't have to exclude them here
             effect.mMagnitude = magnitude;
             if (!(magicEffect->mData.mFlags
@@ -1601,4 +1827,57 @@ namespace MWMechanics
         }
     }
 
+
+    std::vector<ESM::RefId> getBoundItems(const ESM::RefId& effectId)
+    {
+        std::vector<std::string_view> settings;
+        if (effectId == ESM::MagicEffect::BoundGloves)
+            settings = { "sMagicBoundRightGauntletID", "sMagicBoundLeftGauntletID" };
+        else if (const auto found = getBoundItemsMap().find(effectId); found != getBoundItemsMap().end())
+            settings = { found->second };
+        std::vector<ESM::RefId> items;
+        for (const std::string_view setting : settings)
+            items.push_back(ESM::RefId::stringRefId(MWBase::Environment::get()
+                                                        .getESMStore()
+                                                        ->get<ESM::GameSetting>()
+                                                        .find(setting)
+                                                        ->mValue.getString()));
+        return items;
+    }
+
+    std::optional<float> toldWornRoll(const MWWorld::Ptr& target, const ActiveSpells::ActiveSpellParams& spellParams,
+        const ESM::ActiveEffect& effect)
+    {
+        if (effect.mMinMagnitude == effect.mMaxMagnitude || !spellParams.hasFlag(ESM::ActiveSpells::Flag_Equipment))
+            return std::nullopt;
+        const auto* told = MWMP::wornRollsOf(target.getCellRef().getRefNum());
+        if (told == nullptr || !target.getClass().hasInventoryStore(target))
+            return std::nullopt;
+        const MWWorld::InventoryStore& store = target.getClass().getInventoryStore(target);
+        for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+        {
+            const auto worn = store.getSlot(slot);
+            if (worn != store.end() && worn->getCellRef().getRefNum() == spellParams.getItem())
+                return MWMP::wornRoll(*told, slot, spellParams.getSourceSpellId().serializeText(), effect.mEffectIndex,
+                    effect.mMinMagnitude, effect.mMaxMagnitude);
+        }
+        return std::nullopt;
+    }
+
+    void applyWornRolls(const MWWorld::Ptr& target)
+    {
+        target.getClass().getCreatureStats(target).getActiveSpells().purge(
+            [target](const ActiveSpells::ActiveSpellParams& params) {
+                for (const ESM::ActiveEffect& effect : params.getEffects())
+                {
+                    if (!(effect.mFlags & ESM::ActiveEffect::Flag_Applied))
+                        continue;
+                    const auto told = toldWornRoll(target, params, effect);
+                    if (told && *told != effect.mMagnitude)
+                        return true;
+                }
+                return false;
+            },
+            target);
+    }
 }

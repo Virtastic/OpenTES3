@@ -63,6 +63,8 @@ export const SHARED_STAGES = new Set(['vert', 'frag']);
 // A member the stage does not declare (or declares with another type, which then stays in its own block) is
 // a pad of the same type (FRAME_PAD + name): never reflected, so never asked or written; the offsets of the
 // others are the same in every module. The matrices first, then the vec4s, so the layout has no holes.
+// FULL: 512 of 512 bytes. A 129th float makes every pass's slice 768 (offsets go in steps of 256). A value that one
+// object may set for itself does not belong here anyway: docs/webgpu-engine/limits.md.
 export const FRAME_BLOCK = {
   binding: 4, name: 'OmwFrameUniforms', members: [
     ['projectionMatrix', 'mat4'], ['osg_ViewMatrix', 'mat4'], ['osg_ViewMatrixInverse', 'mat4'],
@@ -74,6 +76,12 @@ export const FRAME_BLOCK = {
     ['osg_Fog_start', 'float'], ['osg_Fog_end', 'float'], ['osg_Fog_scale', 'float'], ['osg_Fog_density', 'float'],
     ['maximumShadowMapDistance', 'float'], ['shadowFadeStart', 'float'], ['osg_SimulationTime', 'float'],
     ['windSpeed', 'float'], ['rainIntensity', 'float'],
+    // OT3-1065 SW2 (r3): shadow PCF taps and texel size (shadow.cpp, on the shadowed scene): frame
+    // uniforms, not defines, so they add no WebGPU permutation. 500 -> 508 bytes, still one 512 block.
+    ['shadowPcfTaps', 'float'], ['shadowMapTexel', 'float'],
+    // OT3-1178: the lamp shadows' look-up in a room (shadow.cpp). The last free 4 of the 512 bytes: one more
+    // member makes two slices of it.
+    ['shadowLampBias', 'float'],
   ],
 };
 export const FRAME_PAD = 'omw_framePad_';
@@ -671,6 +679,8 @@ export function declaredVaryings(pre, stage) {
 // sharing a program): the sorted union of the group's FRAGMENT inputs. Every pairing then agrees,
 // and a vertex output no paired fragment reads gets no location (it stays a private).
 // programs: [[vertKey, fragKey]], inputsOf(fragKey) -> Set. Returns Map(key -> Map(name -> loc)).
+// FULL: the object shaders use all 16. A new varying there needs another one gone first; which one has room is in
+// docs/webgpu-engine/limits.md.
 export function pairLocations(programs, inputsOf, maxLocations = 16) {
   const parent = new Map();
   const find = (x) => { while (parent.get(x) !== x) { parent.set(x, parent.get(parent.get(x))); x = parent.get(x); } return x; };
@@ -687,7 +697,7 @@ export function pairLocations(programs, inputsOf, maxLocations = 16) {
   const out = new Map();
   for (const g of groups.values()) {
     const table = new Map([...g.names].sort().map((n, k) => [n, k]));
-    if (table.size > maxLocations) throw new Error(`a program group needs ${table.size} inter-stage locations (max ${maxLocations}): ${[...g.names].join(' ')}`);
+    if (table.size > maxLocations) throw new Error(`a program group needs ${table.size} inter-stage locations (max ${maxLocations}; docs/webgpu-engine/limits.md): ${[...g.names].join(' ')}`);
     for (const m of g.members) out.set(m, table);
   }
   return out;

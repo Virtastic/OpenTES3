@@ -18,6 +18,7 @@ local util = require('openmw.util')
 local mp = require('openmw.mp')
 local worldmp = require('scripts.mp.world')
 local variants = require('scripts.mp.variants') -- OT3-268: routed hits land on the variant
+local reconcile = require('scripts.mp.reconcile') -- OT3-1063 finding 264: absorbSum (pure)
 local forkrule = require('scripts.mp.forkrule') -- OT3-269: a licensed blow on an original forks
 
 local combat = {}
@@ -46,30 +47,111 @@ local lastHitTaken = nil -- diagnostic mirror for the scenarios
 -- conservative rule: on a SHARED actor a mind effect lands only when the actor fights nobody
 -- else -- it is not in combat with another player (its foe is the caster, or no player);
 -- Frenzy also never lands while another player stands within MIND_CLEAR_RANGE (the creature
--- would turn on them), and never on a guard. A private copy (a forked fight's variant) is the
+-- would turn on them), and never on a guard. Frenzy and Command never land on a peaceful creature the
+-- game placed (finding 881). A private copy (a forked fight's variant) is the
 -- caster's own: everything lands there. Returns the refusal reason, or nil.
 local MIND_GATED = { calmhumanoid = true, calmcreature = true, demoralizehumanoid = true, demoralizecreature = true,
-    rallyhumanoid = true, rallycreature = true, frenzycreature = true, commandcreature = true }
+    rallyhumanoid = true, rallycreature = true, frenzycreature = true, commandcreature = true,
+    turnundead = true } -- finding 1794: it raises Flee, as Demoralize does
 local MIND_CLEAR_RANGE = 2048
+-- OT3-1063 findings 962 and 964: ANOTHER PLAYER'S SUMMON, COMPANION OR COMMANDED CREATURE, on the peer:
+-- the body stands on the side of a player `attackerId` may not fight (the engine's one pair rule,
+-- mp.sidesMayFight). False for an actor of the world, one's own, and in a duel.
+function combat.anothers(victim, attackerId)
+    local body = attackerId ~= nil and deps and deps.puppetObjOf and deps.puppetObjOf(tonumber(attackerId)) or nil
+    if not (body and mp.sidesMayFight) then return false end
+    local ok, may = pcall(mp.sidesMayFight, body, victim)
+    return ok and may == false
+end
+local function sameParty(a, b)
+    a, b = tonumber(a), tonumber(b)
+    local ok, parties = pcall(function() return forkrule.partiesFrom(require('openmw.storage').globalSection('mpStory')) end)
+    if not (a and b and ok and type(parties) == 'table') then return false end
+    local mine = parties[string.format('%.0f', a)]
+    return mine ~= nil and mine == parties[string.format('%.0f', b)]
+end
+-- Finding 1790: KIND SPELLS IN SPITE. Invisibility, Chameleon, Levitate, Restore, Reflect and the like carry no
+-- Harmful flag, so nothing asked whom they were cast on: a stranger's Invisibility took a merchant or a quest
+-- person off everybody's screen for as long as the spell ran, and one who stood by could heal and shield the
+-- enemy somebody was fighting. On an actor everybody shares: nobody hides or lifts it, nobody but the party of the
+-- one who fights it helps it, and nobody makes a hostile one stronger before the others come. Cures always land
+-- (quests ask for them), and so does all of it on a private copy and on a companion of one's own or the
+-- party's. Returns the reason, or nil.
+local HIDES = idSet({ 'invisibility', 'chameleon', 'levitate' })
+local SHIELDS = idSet({ 'shield', 'fireshield', 'frostshield', 'lightningshield', 'reflect', 'spellabsorption', 'sanctuary' })
+-- The one person whose own script waits for such a spell (finding 2147).
+local WAITS_TO_BE_HIDDEN = require('scripts.mp.effectfx').WAITS_TO_BE_HIDDEN
+function combat.kindRefusal(victim, attackerId, effectId)
+    local id = string.lower(tostring(effectId))
+    local heals = id:sub(1, 7) == 'restore'
+    local strengthens = SHIELDS[id] or id:sub(1, 7) == 'fortify' or id:sub(1, 6) == 'resist'
+    if attackerId == nil or not (HIDES[id] or heals or strengthens) then return nil end
+    -- Finding 1549: a summon and a commanded creature are in no list of followers: the engine says whose they are.
+    local okS, side = pcall(function() return mp.playerSideOf and mp.playerSideOf(victim) end)
+    if okS and type(side) == 'number' and side > 0 and (side == tonumber(attackerId) or sameParty(side, attackerId)) then return nil end
+    if combat.friendlyLeaders(victim, attackerId) ~= nil then return nil end
+    if HIDES[id] and combat.anothers(victim, attackerId) then return 'another player\'s companion' end
+    if variants.isVariant(victim) then return nil end
+    local info = forkrule.actorInfo(victim, types)
+    if info.phaseOnly then return nil end
+    if HIDES[id] then
+        if WAITS_TO_BE_HIDDEN[string.lower(tostring(victim.recordId))] then return nil end
+        return 'everybody shares them'
+    end
+    local okA, actorsMod = pcall(require, 'scripts.mp.actors')
+    local foe = okA and actorsMod.combatFoeOf and actorsMod.combatFoeOf(victim) or nil
+    if foe ~= nil and tostring(foe) ~= tostring(attackerId) and not sameParty(foe, attackerId) then return 'fights another player' end
+    local okF, own = pcall(function() return types.Actor.stats.ai.fight(victim).base end)
+    if strengthens and (okF and tonumber(own) or 0) >= forkrule.HOSTILE_FIGHT then return 'an enemy of everybody' end
+    return nil
+end
 function combat.mindRefusal(victim, attackerId, effectId)
     local id = string.lower(tostring(effectId))
     if not MIND_GATED[id] or attackerId == nil then return nil end
+    -- Finding 964: none of these is flagged Harmful, so nothing else stopped them, and a stranger's Command
+    -- Creature led somebody's Golden Saint or pack animal away. Asked before the copies: a bought
+    -- animal is its owner's private one, and a party friend sees it. A friend's Calm, Demoralize
+    -- and Rally stay as they were (an area of theirs reaches the friend's companion too).
+    if combat.anothers(victim, attackerId) and (id == 'commandcreature' or id == 'frenzycreature'
+        or combat.friendlyLeaders(victim, attackerId) ~= 'party') then
+        return 'another player\'s companion'
+    end
     if variants.isVariant(victim) then return nil end
     local okA, actorsMod = pcall(require, 'scripts.mp.actors')
     local foe = okA and actorsMod.combatFoeOf and actorsMod.combatFoeOf(victim) or nil
-    if foe ~= nil and tostring(foe) ~= tostring(attackerId) then return 'fights another player' end
+    if foe ~= nil and tostring(foe) ~= tostring(attackerId) then
+        -- OT3-1063 (finding 413): a Calm or Demoralize on the actor fighting a PARTY friend is the
+        -- caster helping that friend (vanilla: calming a companion's attacker), not taking a
+        -- stranger's fight. Rally, Frenzy and Command stay refused: they turn the actor on the friend.
+        local helps = id == 'calmhumanoid' or id == 'calmcreature' or id == 'demoralizehumanoid' or id == 'demoralizecreature' or id == 'turnundead'
+        if not (helps and sameParty(attackerId, foe)) then return 'fights another player' end
+    end
     if id == 'frenzycreature' or id == 'commandcreature' then
         local okG, guard = pcall(function()
             return types.NPC.objectIsInstance(victim) and string.lower(types.NPC.record(victim).class or '') == 'guard'
         end)
         if okG and guard then return 'a guard' end
     end
+    -- OT3-1063 finding 881: A PEACEFUL CREATURE THE GAME PLACED IS EVERYBODY'S, as every humanoid is.
+    -- Creeper, the mudcrab merchant, Yagrum Bagarn, Krazzt and Vivec are creatures to the engine. A
+    -- Command made the shared one follow the caster and forget his own spot (AiFollow resets the
+    -- wander home), so he stayed where he was left, for everybody, through restarts; a Frenzy put
+    -- his Fight over 80 for a while and the next blow killed the shared one instead of a private
+    -- copy. Judged by his own (base) Fight. Hostile and levelled creatures are commanded as before,
+    -- and so is a copy only the caster's world has.
+    if id == 'frenzycreature' or id == 'commandcreature' then
+        local info = forkrule.actorInfo(victim, types)
+        local okF, own = pcall(function() return types.Actor.stats.ai.fight(victim).base end)
+        if info.content and not info.phaseOnly and (okF and tonumber(own) or 0) < forkrule.HOSTILE_FIGHT then
+            return 'a peaceful creature of the world'
+        end
+    end
     if id == 'frenzycreature' then
         local caster = deps and deps.puppetObjOf(tonumber(attackerId))
         local okN, near = pcall(function()
             for _, other in ipairs(require('openmw.world').activeActors) do
                 local pid = combat.avatarPlayerOf(other)
-                if pid and tostring(pid) ~= tostring(attackerId) and other ~= caster
+                if pid and tostring(pid) ~= tostring(attackerId) and other ~= caster and require('scripts.mp.shared').oneSpace(other, victim) -- finding 1883
                     and (other.position - victim.position):length() <= MIND_CLEAR_RANGE then return true end
             end
             return false
@@ -89,6 +171,10 @@ end
 -- went (AvatarBlow -> SelfBlow {ok}) and the body our swing met plays vanilla's miss cue on a miss
 -- (puppet.lua mpBlowMissed). The contact is the last puppet our own player's swing or arrow met;
 -- a verdict older than CONTACT_S after it answers nothing (that swing met nothing here).
+-- Finding 1918: that guess is for a verdict that does not say whom the blow struck. One contact is
+-- kept, so on a line slower than the blows follow each other the next swing took its place: the first
+-- verdict answered the second contact, the second none, and with two enemies the wrong body got it.
+-- The peer names the body (ref, net or pid) and the verdict goes there, whatever was met here since.
 combat.CONTACT_S = 1.5
 local contact = { obj = nil, at = 0, misses = 0 }
 function combat.noteContact(data, now)
@@ -98,13 +184,24 @@ end
 function combat.onSelfBlow(data, now)
     if type(data) ~= 'table' then return end
     now = now or core.getRealTime()
-    local obj = contact.obj
-    if not obj or now - contact.at > combat.CONTACT_S then contact.obj = nil; return end
-    contact.obj = nil -- one verdict answers one contact
+    -- Finding 2061: the words of a critical blow belong to the blow that landed, not to our own engine's roll.
+    local crit = data.ok ~= false and tonumber(data.crit) or 0
+    if crit % 2 == 1 then
+        pcall(function() deps.playerFn():sendEvent('MP_ScriptMessage', { text = core.getGMST('sTargetCriticalStrike') }) end)
+    end
+    local obj
+    if data.ref ~= nil or data.net ~= nil or data.pid ~= nil then -- finding 1918
+        obj = deps.struckBody and deps.struckBody(data) or nil
+        if not obj then return end -- not in view here: nobody else's body answers for it
+    else
+        obj = contact.obj
+        if not obj or now - contact.at > combat.CONTACT_S then contact.obj = nil; return end
+        contact.obj = nil -- one verdict answers one contact
+    end
     local okV, isValid = pcall(function() return obj:isValid() end)
     if not (okV and isValid) then return end
     if data.ok ~= false then -- OT3-1167: the peer's hit is the one HitOnMe follows
-        pcall(function() obj:sendEvent('mpBlowLanded', {}) end)
+        pcall(function() obj:sendEvent('mpBlowLanded', { critical = crit >= 2 or nil }) end)
         contact.hits = (contact.hits or 0) + 1
         return
     end
@@ -210,20 +307,37 @@ end
 -- the effect's duration (activeEffects:modify from this global script), and nobody else's does:
 -- per caster by construction. The peer still applies it (its own NPC), harmlessly.
 -- Returns the timer handle's undo (tests); nil when nothing was applied.
-function combat.localCharm(victim, magnitude, duration)
+-- Finding 2420: `key` names the spell and its effect. The same spell cast again takes the place of the one that
+-- runs, as in the engine (ActiveSpells::addToSpells); each cast was added to the last, and four Charms of 30 were 120.
+-- Finding 2421: and it does not run out in the middle of the talk it was cast for. The original stands still while two
+-- people talk, so a Charm of 5 seconds (Zenithar's Whisper) holds for the whole conversation; no menu stops time here.
+local CHARM_TALK_S = 0.5
+local charms = {} -- victim id .. '|' .. key -> undo of the Charm that runs
+function combat.localCharm(victim, magnitude, duration, key)
     if mp.isSystem() then return nil end
     local mag = math.floor((tonumber(magnitude) or 0) + 0.5)
     local dur = tonumber(duration) or 0
     if mag <= 0 or dur <= 0 or not (victim and types.NPC.objectIsInstance(victim)) then return nil end
+    local slot = key ~= nil and tostring(victim.id) .. '|' .. tostring(key) or nil
+    if slot and charms[slot] then charms[slot]() end
     local ok = pcall(function() types.Actor.activeEffects(victim):modify(mag, 'charm') end)
     if not ok then return nil end
     local undone = false
     local function undo()
         if undone then return end
         undone = true
+        if slot and charms[slot] == undo then charms[slot] = nil end
         pcall(function() if victim:isValid() then types.Actor.activeEffects(victim):modify(-mag, 'charm') end end)
     end
-    pcall(function() require('openmw.async'):newUnsavableSimulationTimer(dur, undo) end)
+    if slot then charms[slot] = undo end
+    local function runOut()
+        if undone then return end
+        local okT, talking = pcall(function() return require('scripts.mp.actors').inTalkWith(victim) end)
+        if okT and talking == true
+            and pcall(function() require('openmw.async'):newUnsavableSimulationTimer(CHARM_TALK_S, runOut) end) then return end
+        undo()
+    end
+    pcall(function() require('openmw.async'):newUnsavableSimulationTimer(dur, runOut) end)
     return undo
 end
 
@@ -252,6 +366,18 @@ local function spellFwdAllowed()
     return true
 end
 
+-- OT3-1063 (finding 263): the hits of a forwarded cast that can land on this kind of target
+-- (the never-tables above, keyed like the server's effectKey: lowercased, no '_').
+function combat.landableEffects(effects, toPlayer)
+    local never = toPlayer and NEVER_ON_PLAYERS or NEVER_ON_ACTORS
+    local kept = {}
+    for _, e in ipairs(effects or {}) do
+        local key = string.lower(tostring(e.id)):gsub('_', '')
+        if not never[key] then kept[#kept + 1] = e end
+    end
+    return kept, toPlayer
+end
+
 function combat.onPuppetSpellHit(data)
     local function note(why) pcall(function() mp.set('spellFwd', why) end) end
     local effects = data.effects or {}
@@ -266,19 +392,36 @@ function combat.onPuppetSpellHit(data)
         return
     end
     local beneficial = data.beneficial == true
+    -- OT3-1063 (finding 263): THE EFFECTS THAT NEVER LAND STAY HOME. The server drops the WHOLE
+    -- cast when one claimed effect is in its never-table for the target kind (combat.ts
+    -- EFFECTS_NEVER_ON_*), and the owner would refuse them anyway (MP_CombatSpellHit, below).
+    -- A friendly record with an Open or a Soultrap beside its heal (a custom spell, an
+    -- enchantment) lost the heal too, under PvP on or off. Send only what can land.
+    local kept, toPlayer = combat.landableEffects(effects, data.playerId ~= nil)
+    if #kept == 0 then note('never') return end
+    if #kept < #effects then
+        effects = kept
+        if not beneficial then
+            beneficial = true
+            for _, e in ipairs(effects) do if e.beneficial ~= true then beneficial = false end end
+        end
+    end
     local target
-    if data.playerId then
+    if toPlayer then
         -- PvP off stops players HARMING each other; a heal on a friend is help, and must go
         -- through. The veto is per EFFECT (spelleffects.cpp words each hit): a record that
         -- heals and burns loses the burn and keeps the heal. The server routes on the
         -- whole-cast word (combat.ts spellHit), so what goes out is all-beneficial or nothing.
-        -- ...unless duels are on: an accepted duel is consent with pvp off, and only the server
-        -- knows who duels (the pvp plugin judges the hit there).
-        if not deps.isPvpEnabled() and not (deps.duelsEnabled and deps.duelsEnabled()) and not beneficial then
-            local kept = {}
-            for _, e in ipairs(effects) do if e.beneficial == true then kept[#kept + 1] = e end end
-            if #kept == 0 then note('pvp-off') return end
-            effects, beneficial = kept, true
+        -- ...unless duels are on: an accepted duel is consent with pvp off, and the server judges
+        -- the hit (the pvp plugin). Finding 978: duels are on everywhere, so a spell that heals and
+        -- burns went out as harm and was refused whole. Whom our player may hurt the server has told
+        -- us (finding 977): anybody else gets the helpful half; pure harm is still the server's to judge.
+        if not beneficial and not (deps.mayHurt and deps.mayHurt(data.playerId)) then
+            local helps = {}
+            for _, e in ipairs(effects) do if e.beneficial == true then helps[#helps + 1] = e end end
+            local judged = deps.isPvpEnabled() or (deps.duelsEnabled and deps.duelsEnabled())
+            if #helps == 0 and not judged then note('pvp-off') return end
+            if #helps > 0 and (deps.mayHurt or not judged) then effects, beneficial = helps, true end
         end
         target = { playerId = data.playerId }
     elseif data.victim and data.victim:isValid() then
@@ -294,7 +437,7 @@ function combat.onPuppetSpellHit(data)
                     if not re then for _, x in ipairs(fx or {}) do if string.lower(tostring(x.id)) == 'charm' then re = x break end end end
                     dur = re and tonumber(re.duration) or 0
                 end) end
-                combat.localCharm(data.victim, e.magnitude, dur)
+                combat.localCharm(data.victim, e.magnitude, dur, tostring(data.spellId) .. '|' .. tostring(e.index))
             end
         end
         local netId = deps.netIdOf and deps.netIdOf(data.victim)
@@ -382,7 +525,13 @@ local function resolveVictim(data)
         -- Applied to the avatar it lands once, and travels back as AvatarStatsBatch.
         if mp.isSystem() then
             local obj = deps.puppetObjOf(target.playerId)
-            return (obj and obj:isValid()) and obj or nil
+            if not (obj and obj:isValid()) then return nil end
+            -- Finding 1926: a player's corpse too (OT3-1163, below). The engine puts a spell on a body that is still
+            -- falling: a friend's heal that came just after the death gave it health, the server took the death for
+            -- over, and the body stayed down here after its owner had stood up. Reviving has its own way (downed.ts).
+            local okD, dead = pcall(types.Actor.isDead, obj)
+            if okD and dead then return nil, 'dead' end
+            return obj
         end
         return target.playerId == deps.ownIdFn() and deps.playerFn() or nil
     end
@@ -470,6 +619,54 @@ local function sourceEffects(id)
 end
 
 combat.recordEffectsOf = sourceEffects
+
+-- OT3-1063 (finding 530): A SPELL WITHHELD FOR A FORK LANDS ONCE. The spell that starts a private
+-- fight was refused on the shared original and then forgotten: the magicka, scroll or charge was
+-- spent and the copy stood up at full health. It is held here instead, per victim and caster, and
+-- lands on the copy when that is ready (combat.tickHeldSpells), or on the original when the server
+-- says there is nothing to fork (MP_ActorForkResult, as OT3-808 does a blow). A capped or refused
+-- fork drops it, as it drops the blow.
+local HELD_SPELL_S, HELD_SPELL_MAX, SPELL_LAND_S = 10, 4, 60
+local heldSpells = {} -- [victim id .. '|' .. player id] = { actor, playerId, { at, data } ... }
+local spellLandFor = {} -- the same key -> until when that player's spells land on the original
+local function heldKey(actor, playerId)
+    return tostring(actor.id) .. '|' .. string.format('%.0f', tonumber(playerId) or 0)
+end
+local function holdSpell(victim, data)
+    local k, now = heldKey(victim, data.attackerId), core.getRealTime()
+    local h = heldSpells[k] or { actor = victim, playerId = tonumber(data.attackerId) }
+    while h[1] and now - h[1].at > HELD_SPELL_S do table.remove(h, 1) end
+    if #h < HELD_SPELL_MAX then h[#h + 1] = { at = now, data = data } end
+    heldSpells[k] = h
+end
+local landSpell, hitOrFork -- below: applies a spell hit to `victim`; asks whether it forks first
+local function landHeld(k, on)
+    local h, now = heldSpells[k], core.getRealTime()
+    heldSpells[k] = nil
+    if not h then return end
+    local okD, dead = pcall(types.Actor.isDead, on)
+    if okD and dead then return end
+    for _, s in ipairs(h) do
+        if now - s.at <= HELD_SPELL_S then
+            print(string.format('[mp] %s: the held spell %s from player %s lands on %s', tostring(on.recordId),
+                tostring(s.data.spellId), tostring(h.playerId), on == h.actor and 'the original' or 'the copy'))
+            landSpell(on, s.data)
+        end
+    end
+end
+-- Every frame on the peer (global.lua, after actors.tick stood the copies up).
+function combat.tickHeldSpells(now)
+    if next(heldSpells) == nil then return end
+    for k, h in pairs(heldSpells) do
+        local copy = variants.struckCopy and variants.struckCopy(h.actor, h.playerId, now)
+        if copy then
+            landHeld(k, copy)
+        elseif not h[1] or core.getRealTime() - h[#h].at > HELD_SPELL_S then
+            heldSpells[k] = nil
+        end
+    end
+end
+
 combat.handlers.MP_CombatSpellHit = function(data)
     local victim, why = resolveVictim(data)
     if why then -- OT3-607 / OT3-1163: a disabled body or a corpse takes no spell either
@@ -487,19 +684,33 @@ combat.handlers.MP_CombatSpellHit = function(data)
             tostring(data.spellId), tostring(t.net), tostring(select(2, pcall(function() return t.ref and t.ref.recordId end))), tostring(t.cellKey),
             victim and tostring(select(2, pcall(function() return victim.recordId end))) or 'NO', okh and tostring(hp) or '?'))
     end
-    if not victim then return end
-    if not combat.storyMayHurt(victim, data.attackerId) then
+    if victim then hitOrFork(victim, data) end
+end
+
+-- A player's spell reaches `victim`: it lands, or it waits for the private copy it asks for.
+-- Finding 967: with the licence `open` (OT3-644) the fork rule below judges a story actor, as for a blow.
+hitOrFork = function(victim, data)
+    if not story.open and not combat.storyMayHurt(victim, data.attackerId) then
         print(string.format('[mp] story actor %s spared a spell from player %s', tostring(victim.recordId), tostring(data.attackerId)))
         return
     end
     -- OT3-269: a player's spell on an original that forks is withheld; the fight forks and the
-    -- next cast from the attacker is routed to the variant by the server.
+    -- next cast from the attacker is routed to the variant by the server. This one is held and
+    -- lands on the copy (finding 530).
     -- OT3-550: only a cast that harms is an attack: a heal or a cure lands on the shared actor,
     -- as vanilla starts no fight over a spell with no harmful effect.
-    if combat.castHarms(data) and combat.forkGate(victim, data.attackerId) then
-        print(string.format('[mp] %s: spell from player %s withheld, fight forks', tostring(victim.recordId), tostring(data.attackerId)))
+    local held, spared = false, false
+    if combat.castHarms(data) then held, spared = combat.forkGate(victim, data.attackerId, data.indirect) end
+    if held then
+        print(string.format('[mp] %s: spell from player %s withheld, %s', tostring(victim.recordId), tostring(data.attackerId),
+            spared and 'a friend\'s companion' or 'fight forks'))
+        if not spared then holdSpell(victim, data) end -- finding 530; one at a friend's companion is dropped
         return
     end
+    landSpell(victim, data)
+end
+
+landSpell = function(victim, data)
     -- activeSpells:add wants INDEXES into the spell record's own effect list, while the wire
     -- carries rolled {id, magnitude, duration} triples. We therefore apply the record by the
     -- indexes the caster's engine says hit (all of them when it named none) and let the
@@ -507,6 +718,7 @@ combat.handlers.MP_CombatSpellHit = function(data)
     -- re-rolled within the record's range.
     local ok, err = pcall(function()
         local spellId = worldmp.toLocal(data.spellId)
+        if data.strike then spellId = data.spellId end -- finding 532: this engine's own record id
         local effects = sourceEffects(spellId)
         if not effects then return end
         -- ZERO-BASED. activeSpells:add indexes the spell record's own effect list from 0
@@ -538,10 +750,19 @@ combat.handlers.MP_CombatSpellHit = function(data)
         -- (server/src/core/combat.ts EFFECTS_NEVER_ON_*, same table).
         local never = (data.target and data.target.playerId ~= nil) and NEVER_ON_PLAYERS or NEVER_ON_ACTORS
         local allowed = {}
+        local others = data.target and data.target.playerId == nil and combat.anothers(victim, data.attackerId)
         for _, i in ipairs(indexes) do
             local e = effects[i + 1]
-            local mindWhy = e and data.target and data.target.playerId == nil and combat.mindRefusal(victim, data.attackerId, e.id)
-            if e and never[string.lower(tostring(e.id))] then
+            local mindWhy = e and data.target and data.target.playerId == nil and (combat.mindRefusal(victim, data.attackerId, e.id)
+                or combat.kindRefusal(victim, data.attackerId, e.id))
+            if others and (combat.effectHarms(e) or (string.lower(tostring(e.id)) == 'dispel'
+                and combat.friendlyLeaders(victim, data.attackerId) ~= 'party')) then
+                -- Finding 962: the engine refuses the harmful ones too (spelleffects.cpp), and says nothing.
+                -- Finding 965: a Dispel is not flagged harmful: a friend's lands (combat.ts FRIENDS_ONLY).
+                print(string.format('[mp] %s: %s of %s from player %s withheld, another player\'s companion',
+                    tostring(victim.recordId), tostring(e and e.id), tostring(spellId), tostring(data.attackerId)))
+            elseif e and never[string.lower(tostring(e.id))] and not (data.strike and variants.isVariant(victim)) then
+                -- (Finding 1891: a strike keeps these rules too. A private copy takes it whole, as the engine lands the next one.)
                 print(string.format('[mp] spell %s: effect %s refused on this target', tostring(spellId), tostring(e.id)))
             elseif mindWhy then
                 print(string.format('[mp] spell %s: mind effect %s from player %s refused on shared %s (%s)',
@@ -552,23 +773,42 @@ combat.handlers.MP_CombatSpellHit = function(data)
         end
         indexes = allowed
         if #indexes == 0 then return end
+        local casterObj = deps.puppetObjOf(data.attackerId)
         types.Actor.activeSpells(victim):add({
             id = spellId,
             effects = indexes,
-            caster = deps.puppetObjOf(data.attackerId),
+            caster = casterObj,
             ignoreResistances = false,
             -- Already a reflection: the caster's copy bounced it once (backlog 254).
             ignoreReflect = data.ignoreReflect == true,
         })
+        -- OT3-1063 (finding 264): an Absorb lands its caster's half on the AVATAR here; watch the
+        -- target so the owner gets what the instance really holds (combat.absorbReport).
+        for _, i in ipairs(indexes) do
+            local e = effects[i + 1]
+            local eid = e and string.lower(tostring(e.id))
+            if eid and (reconcile.ABSORB_LEVEL[eid] or reconcile.ABSORB_DYN[eid]) then
+                combat.noteAbsorbTarget(victim, data.attackerId, casterObj)
+                break
+            end
+        end
     end)
     if not ok then print('[mp] combat: spell apply failed: ' .. tostring(err)) end
 end
 
+-- Finding 1767: SOMEBODY ELSE'S CAST NAMES WHAT IT CALLS. The creature is on its way from the simulator while the arms are still
+-- up, and its files (4 to 14 MB) were first asked for by the frame that showed it. The page fetches them now, and keeps
+-- them; any other spell names nothing (Scene::prefetchBodies). ?bodywait=0 drops it.
+local function castAhead(spellId)
+    if mp.prefetchBody and not mp.isSystem() and spellId then pcall(mp.prefetchBody, 'cast', spellId, {}) end
+end
+
 -- Cosmetic only: mirror the caster's animation on their puppet.
 combat.handlers.MP_CombatCast = function(data)
+    castAhead(worldmp.toLocal(data.spellId))
     local caster = data.casterId and deps.puppetObjOf(data.casterId)
     if caster and caster:isValid() then
-        pcall(function() caster:sendEvent('MP_CastFx', { spellId = worldmp.toLocal(data.spellId) }) end)
+        pcall(function() caster:sendEvent('MP_CastFx', { spellId = worldmp.toLocal(data.spellId), kind = data.kind }) end)
     end
 end
 
@@ -607,6 +847,25 @@ end
 function combat.pollLaunches(now)
     local okT, list = pcall(mp.takeProjectileLaunches)
     if not okT or type(list) ~= 'table' then return end
+    -- Finding 537: on the sim peer these are its NPCs' and creatures' shots, each with its `actor`.
+    if mp.isSystem() then
+        for _, l in ipairs(list) do
+            if l.actor and l.kind == 'cast' and type(l.id) == 'string' and l.id ~= '' and #l.id <= MAX_LAUNCH_ID then
+                require('scripts.mp.actors').noteShot(l.actor, { spellId = worldmp.toNet(l.id) }, 'ActorCast') -- finding 538
+            elseif l.actor and LAUNCH_KINDS[l.kind] and type(l.id) == 'string' and l.id ~= '' and #l.id <= MAX_LAUNCH_ID
+                and finiteNum(l.speed) then
+                require('scripts.mp.actors').noteShot(l.actor, {
+                    kind = l.kind,
+                    from = { x = l.x, y = l.y, z = l.z },
+                    dir = { x = l.dx, y = l.dy, z = l.dz },
+                    speed = math.max(0, math.min(MAX_LAUNCH_SPEED, l.speed)),
+                    spellId = l.kind == 'magic' and worldmp.toNet(l.id) or nil,
+                    recordId = l.kind ~= 'magic' and worldmp.toNet(l.id) or nil,
+                })
+            end
+        end
+        return
+    end
     local id = deps and deps.ownIdFn()
     if not id then return end
     for _, l in ipairs(list) do
@@ -629,10 +888,9 @@ function combat.pollLaunches(now)
     end
 end
 
--- A friend's shot: fly it from THEIR puppet, found by the server's fromId (never the body's
--- casterId). Everything is checked again here; the engine binding checks it a third time.
-combat.handlers.MP_CombatProjectile = function(data)
-    if type(data) ~= 'table' or not LAUNCH_KINDS[data.kind] or mp.isSystem() then return end
+-- Fly the shot `data` describes from `caster`'s copy here, for the eye only. `key` names the
+-- shooter for the rate. Everything is checked again here; the engine binding checks it a third time.
+local function flyShot(data, caster, key)
     local from, dir = wireVec(data.from), wireVec(data.dir)
     local speed = data.speed
     local netId = data.recordId
@@ -641,8 +899,6 @@ combat.handlers.MP_CombatProjectile = function(data)
         or type(netId) ~= 'string' or netId == '' or #netId > MAX_LAUNCH_ID then
         return
     end
-    local fromId = tonumber(data.fromId)
-    local caster = fromId and deps and deps.puppetObjOf(fromId)
     if not caster then return end
     local okV, valid = pcall(function() return caster:isValid() end)
     if not okV or not valid then return end
@@ -651,7 +907,6 @@ combat.handlers.MP_CombatProjectile = function(data)
         local ddx, ddy, ddz = from.x - p.x, from.y - p.y, from.z - p.z
         if ddx * ddx + ddy * ddy + ddz * ddz > LAUNCH_FROM_RANGE * LAUNCH_FROM_RANGE then return end
     end
-    local key = string.format('%.0f', fromId)
     if not launchIn[key] then
         launchInCount = launchInCount + 1
         if launchInCount > 256 then launchIn, launchInCount = {}, 1 end -- ids come and go; keep it bounded
@@ -664,8 +919,38 @@ combat.handlers.MP_CombatProjectile = function(data)
     if err == true then
         launchFlown = launchFlown + 1
         pcall(mp.set, 'projFlown', tostring(launchFlown))
-        pcall(mp.set, 'projFlownLast', data.kind .. ':' .. netId .. ':' .. string.format('%.0f', fromId))
+        pcall(mp.set, 'projFlownLast', data.kind .. ':' .. netId .. ':' .. key)
     end
+end
+
+-- A friend's shot: from THEIR puppet, found by the server's fromId (never the body's casterId).
+combat.handlers.MP_CombatProjectile = function(data)
+    if type(data) ~= 'table' or not LAUNCH_KINDS[data.kind] or mp.isSystem() then return end
+    local fromId = tonumber(data.fromId)
+    if not fromId then return end
+    flyShot(data, deps and deps.puppetObjOf(fromId), string.format('%.0f', fromId))
+end
+
+-- OT3-1063 (finding 537): AN ENEMY'S SHOT. NPCs and creatures shoot and cast on the sim peer, whose
+-- engine alone flew the arrow or the fireball: on every player's screen the bow was drawn, nothing
+-- flew, and the hit came from nowhere. The hit stays the peer's; this is what it looks like.
+combat.handlers.MP_ActorProjectile = function(data)
+    if type(data) ~= 'table' or not LAUNCH_KINDS[data.kind] or mp.isSystem() then return end
+    local actorsMod = require('scripts.mp.actors')
+    local obj = actorsMod.actorOf(data)
+    if not (obj and actorsMod.isPuppetedActor(obj)) then return end
+    flyShot(data, obj, 'a' .. tostring(obj.id))
+end
+
+-- Finding 538: an NPC or creature starts a spell on the sim peer: its gesture, cast sound and glow,
+-- as a friend's (MP_CombatCast). Its pose carries only the use bit, which does not name the spell.
+combat.handlers.MP_ActorCast = function(data)
+    if type(data) ~= 'table' or type(data.spellId) ~= 'string' or data.spellId == '' or mp.isSystem() then return end
+    local actorsMod = require('scripts.mp.actors')
+    local obj = actorsMod.actorOf(data)
+    if not (obj and actorsMod.isPuppetedActor(obj)) then return end
+    castAhead(worldmp.toLocal(data.spellId))
+    pcall(function() obj:sendEvent('MP_CastFx', { spellId = worldmp.toLocal(data.spellId), kind = 'spell' }) end)
 end
 
 -- OT3-164. Server truth every 2 s; the avatar map rides it to companion.lua's melee veto.
@@ -739,7 +1024,11 @@ local forkSent, forkSentN = {}, 0
 local forkTokens, forkTokenN, forkTokenCount = {}, 0, 0
 -- OT3-553: `allyOf` = the victim this actor sides with: it joins that fork (never starts one).
 -- OT3-808: `attacker` (a withheld melee blow's avatar body) asks for an answer (the token).
-function combat.requestFork(actor, playerId, hp, allyOf, attacker)
+-- Finding 1615: `fought` = the actor was fighting already when it was struck, by the player ('self') or by a
+-- creature of theirs ('creature', finding 1616; also their elemental shield and Reflect, 1617). Vanilla (canCommitCrimeAgainst) calls
+-- that no assault; the copy stands up fresh, fighting nobody, and the replayed blow was one: a bounty, and out of the
+-- guild, for striking back at a member who had attacked first.
+function combat.requestFork(actor, playerId, hp, allyOf, attacker, fought)
     if not mp.isSystem() or not (actor and playerId) then return false end
     local okv, valid = pcall(function() return actor:isValid() end)
     if not (okv and valid) then return false end
@@ -756,10 +1045,19 @@ function combat.requestFork(actor, playerId, hp, allyOf, attacker)
         if forkTokenCount > 256 then forkTokens, forkTokenCount = {}, 0 end
         forkTokenN, forkTokenCount = forkTokenN + 1, forkTokenCount + 1
         token = forkTokenN
-        forkTokens[token] = { actor = actor, attacker = attacker }
+        forkTokens[token] = { actor = actor, attacker = attacker, playerId = playerId }
+    end
+    if not fought and allyOf == nil then -- a spell's: the engine knows it now, the actor's own script says it once a second
+        local okE, yes = false, nil
+        if mp.foughtAlready then okE, yes = pcall(mp.foughtAlready, actor, attacker) end
+        if not okE then
+            local okA, acts = pcall(require, 'scripts.mp.actors')
+            yes = okA and acts.inCombat ~= nil and acts.inCombat(actor)
+        end
+        if yes == true then fought = 'self' end
     end
     mp.sendEvent('ActorForkRequest', { cellKey = cellKey, epoch = deps.epochOf and deps.epochOf(cellKey) or 0,
-        ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp, allyOf = allyOf, token = token })
+        ref = actor, recordId = actor.recordId, playerId = playerId, hp = hp, allyOf = allyOf, token = token, fought = fought })
     return true
 end
 
@@ -770,11 +1068,23 @@ combat.handlers.MP_ActorForkResult = function(data)
     if not t then return end
     forkTokens[tonumber(data.token)] = nil
     forkTokenCount = math.max(0, forkTokenCount - 1)
-    if data.land ~= true then return end
+    local k = heldKey(t.actor, t.playerId)
+    if data.land ~= true then
+        -- Finding 530: granted (`forked`, or `already` standing): the held spell waits for the
+        -- copy. Anything else (capped, unlicensed, refused) drops it, as it drops the blow.
+        if data.why ~= 'forked' and data.why ~= 'already' then heldSpells[k] = nil end
+        return
+    end
     local okv, valid = pcall(function() return t.actor:isValid() end)
-    if not (okv and valid) then return end
+    if not (okv and valid) then heldSpells[k] = nil; return end
     print(string.format('[mp] fork refused for %s: the held blow lands (%s)', tostring(t.actor.recordId), tostring(data.why)))
     pcall(function() t.actor:sendEvent('mpForkLand', { attacker = t.attacker }) end)
+    if next(spellLandFor) ~= nil then
+        local now = core.getRealTime()
+        for key, till in pairs(spellLandFor) do if till <= now then spellLandFor[key] = nil end end
+    end
+    spellLandFor[k] = core.getRealTime() + SPELL_LAND_S
+    landHeld(k, t.actor)
 end
 
 -- OT3-553: THE VICTIM'S FRIENDS COME TO ITS AID. Vanilla actorAttacked pulls every actor siding
@@ -840,7 +1150,11 @@ end
 function combat.onForkHit(data)
     if not mp.isSystem() or type(data) ~= 'table' or not data.actor or not data.attacker then return end
     local okp, pid = pcall(function() return avatarBodies[data.attacker.id] end)
-    if not (okp and type(pid) == 'number') then return end
+    local body = data.attacker
+    if okp and pid == nil and type(data.player) == 'number' then -- finding 1616: a creature of this player struck
+        pid, body = data.player, deps and deps.puppetObjOf and deps.puppetObjOf(data.player) or nil
+    end
+    if not (okp and type(pid) == 'number' and body) then return end
     local hp = nil
     pcall(function()
         local h = types.Actor.stats.dynamic.health(data.actor)
@@ -848,7 +1162,12 @@ function combat.onForkHit(data)
         if data.successful and type(data.damage) == 'number' and data.damage > 0 then c = c - data.damage end
         hp = { c = math.max(1, math.floor(c + 0.5)), b = math.max(1, math.floor(h.base + 0.5)) }
     end)
-    if combat.requestFork(data.actor, pid, hp, nil, data.attacker) then combat.askSiders(data.actor, pid, data.leaders) end -- OT3-553, OT3-808
+    if combat.requestFork(data.actor, pid, hp, nil, body, data.fought) then combat.askSiders(data.actor, pid, data.leaders) end -- OT3-553, OT3-808
+end
+
+function combat.effectHarms(e) -- an effect nobody can read counts as harm
+    local okH, harmful = pcall(function() return core.magic.effects.records[e.id].harmful end)
+    return not okH or harmful ~= false
 end
 
 -- OT3-550: does this cast carry a harmful effect that would land (the record decides, as the
@@ -857,7 +1176,7 @@ end
 -- an effect whose record cannot be read counts as harmful (the fork stays the safe side).
 function combat.castHarms(data, effects)
     if type(data) ~= 'table' or data.beneficial == true then return false end
-    effects = effects or sourceEffects(worldmp.toLocal(data.spellId))
+    effects = effects or sourceEffects(data.strike and data.spellId or worldmp.toLocal(data.spellId))
     if type(effects) ~= 'table' then return true end
     local picked = {}
     if type(data.indexes) == 'table' and #data.indexes > 0 then
@@ -868,8 +1187,7 @@ function combat.castHarms(data, effects)
         for _, e in ipairs(effects) do picked[#picked + 1] = e end
     end
     for _, e in ipairs(picked) do
-        local okH, harmful = pcall(function() return core.magic.effects.records[e.id].harmful end)
-        if not okH or harmful ~= false then return true end
+        if combat.effectHarms(e) then return true end
     end
     return false
 end
@@ -907,30 +1225,99 @@ function combat.friendlyLeaders(victim, attackerId)
     end
     return forkrule.friendlyBy(leaders, a, parties)
 end
-local spellFriendly, spellFriendlyN = {}, 0 -- "<victim id>|<player id>" -> friendly spells so far
+local spellFriendly, spellFriendlyN = {}, 0 -- "spell|strike|<victim id>|<player id>" -> friendly ones so far
 
--- A player's spell on `victim`: true = withheld because the fight forks (the request is sent).
-function combat.forkGate(victim, attackerId)
-    if attackerId == nil or variants.isVariant(victim) then return false end
+-- What forkrule.decide needs to know about a blow or a spell of `attackerId` on `victim`.
+local function forkInfo(victim, attackerId)
     local okr, rid = pcall(function() return string.lower(victim.recordId) end)
-    if not okr then return false end
+    if not okr then return nil end
     local lic = story.byPlayer[pidKey(attackerId)]
     local info = forkrule.actorInfo(victim, types) -- OT3-270: content, Respawn flag, Fight
     info.story = story.actors[rid] == true
     info.licensed = lic ~= nil and lic[rid] == true
     info.open = story.open == true -- OT3-644
-    if combat.friendlyLeaders(victim, attackerId) ~= nil then -- OT3-1063 (finding 018)
-        local key = tostring(victim.id) .. '|' .. string.format('%.0f', tonumber(attackerId) or 0)
-        if spellFriendly[key] == nil then
-            if spellFriendlyN >= 512 then spellFriendly, spellFriendlyN = {}, 0 end
-            spellFriendlyN = spellFriendlyN + 1
-        end
-        spellFriendly[key] = (spellFriendly[key] or 0) + 1
-        info.follower, info.friendlyHits = true, spellFriendly[key]
+    return info
+end
+
+-- OT3-1063 (finding 018): one more friendly spell or enchanted strike of `attackerId` on a follower of
+-- theirs or of their party's: the count and the side the verdict needs. Strikes count apart from spells, as
+-- the victim counts blows (companion.lua friendlyHits): a strike never forks before its own blow does.
+local function noteFriendly(info, victim, attackerId, what)
+    local by = combat.friendlyLeaders(victim, attackerId)
+    if by == nil then return end
+    local body = deps.puppetObjOf and deps.puppetObjOf(attackerId)
+    info.party = by == 'party' and not (mp.sidesMayFight and body and mp.sidesMayFight(victim, body)) -- not in a duel
+    info.follower, info.friendlyHits = true, 1
+    -- Finding 968: while it fights somebody (and not the caster) all is forgiven, as companion.lua does.
+    local okA, acts = pcall(require, 'scripts.mp.actors')
+    if (by == 'leader' or info.party) and okA and acts.inCombat and acts.inCombat(victim)
+        and tostring(acts.combatFoeOf(victim)) ~= tostring(attackerId) then return end
+    local key = what .. '|' .. tostring(victim.id) .. '|' .. string.format('%.0f', tonumber(attackerId) or 0)
+    if spellFriendly[key] == nil then
+        if spellFriendlyN >= 512 then spellFriendly, spellFriendlyN = {}, 0 end
+        spellFriendlyN = spellFriendlyN + 1
     end
+    spellFriendly[key] = (spellFriendly[key] or 0) + 1
+    info.friendlyHits = spellFriendly[key]
+end
+-- Finding 968: a fight of `victim` began or ended (global.lua mpActorCombat): the old ones are forgotten.
+function combat.forgetFriendly(victim)
+    if next(spellFriendly) == nil or victim == nil then return end
+    local mid = '|' .. tostring(victim.id) .. '|'
+    for key in pairs(spellFriendly) do
+        if key:find(mid, 1, true) then spellFriendly[key] = nil; spellFriendlyN = spellFriendlyN - 1 end
+    end
+end
+
+-- OT3-1063 (finding 532): A WEAPON'S ENCHANTMENT GOES WHERE ITS BLOW WENT. An avatar's on-strike
+-- enchantment on an actor whose blow may be withheld for a fork (mwmp/strikehold.hpp) is recorded by
+-- the engine instead of landing (avatars.lua heldStrikeTick). The verdict is the blow's own
+-- (forkrule.lua, companion.lua): `fork` -> held for the copy like a spell (finding 530); `spare` ->
+-- nothing, as the blow does nothing; otherwise the blow landed here and so does the enchantment.
+-- The blow asks for the fork, with its damage; this never does. On a follower of the striker or of
+-- the striker's party the first three are friendly hits and land; a later one goes the way of the
+-- blow (finding 673: withheld from a friend, held for the copy of the leader's own fork).
+-- `splash` (finding 966): the victim only stood in the blast of an enchantment with an area. No blow
+-- touched it, so none asks for its fork: the blast is an area spell of the player's.
+-- `indirect`: not by the player's own hand, so no assault of theirs (finding 1616). Without an item (finding 1617) their
+-- elemental shield or Reflect turned on him: nothing is left to land, it only asks for the private fight.
+function combat.onHeldStrike(playerId, victim, item, indexes, splash, indirect)
+    local okv, valid = pcall(function() return victim:isValid() end)
+    if not (okv and valid) or type(item) ~= 'string' then return end
+    if item == '' then
+        if story.open or combat.storyMayHurt(victim, playerId) then combat.forkGate(victim, playerId, true) end
+        return
+    end
+    local data = { attackerId = playerId, spellId = item, indexes = indexes, strike = true, target = {}, indirect = indirect }
+    if splash then hitOrFork(victim, data); return end
+    local info = forkInfo(victim, playerId)
+    if not info then return end
+    noteFriendly(info, victim, playerId, 'strike')
     local verdict = forkrule.decide(info)
+    local till = spellLandFor[heldKey(victim, playerId)]
+    if verdict == 'fork' and not (till and till > core.getRealTime()) then
+        holdSpell(victim, data)
+    elseif verdict ~= 'spare' then
+        landSpell(victim, data)
+    end
+end
+
+-- A player's spell on `victim`: true = withheld because the fight forks (the request is sent), or
+-- (finding 525: true, true) because it is a friend's 4th or later on a party member's companion.
+function combat.forkGate(victim, attackerId, indirect)
+    if attackerId == nil or variants.isVariant(victim) then return false end
+    local info = forkInfo(victim, attackerId)
+    if not info then return false end
+    noteFriendly(info, victim, attackerId, 'spell')
+    local verdict = forkrule.decide(info)
+    if verdict == 'spare' and info.party then return true, true end
     if verdict ~= 'fork' then return false end
-    if combat.requestFork(victim, tonumber(attackerId), nil) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553
+    local till = spellLandFor[heldKey(victim, attackerId)]
+    if till and till > core.getRealTime() then return false end -- finding 530: refused a moment ago, it lands here
+    -- With the caster's body, so the server answers (OT3-808's token): a refused fork must not eat
+    -- the spell, nor every one after it.
+    local body = deps and deps.puppetObjOf and deps.puppetObjOf(attackerId) or nil
+    if combat.requestFork(victim, tonumber(attackerId), nil, nil, body, indirect and 'creature' or nil) then combat.askSiders(victim, tonumber(attackerId)) end -- OT3-553
     return true
 end
 
@@ -993,7 +1380,7 @@ function combat.tickStoryFights(now, actors)
                         pcall(function() a:sendEvent('MP_ScriptOrderSelf', { kind = 'aisetting', args = { op = 'set', setting = 'fight', value = calm } }) end)
                         pcall(function() a:sendEvent('RemoveAIPackages', 'Combat') end)
                         local pid = nearestAvatarPid(a, actors)
-                        local asked = pid ~= nil and combat.requestFork(a, pid) or false
+                        local asked = pid ~= nil and combat.requestFork(a, pid, nil, nil, nil, 'self') or false -- nobody struck (finding 1615)
                         print(string.format('[mp] story fight: %s turned hostile on the shared copy (Fight %s): calmed, fork %s for player %s',
                             rid, tostring(fight), asked and 'asked' or 'not asked', tostring(pid)))
                         n = n + 1
@@ -1004,6 +1391,110 @@ function combat.tickStoryFights(now, actors)
     end
     return n
 end
+
+-- OT3-1063 (finding 264): THE CASTER'S HALF OF AN ABSORB, PEER SIDE. Targets a player's Absorb
+-- landed on, per attacker: [attackerId] = { [victimId] = { obj, casterId, at } }. Read each
+-- avatarEffectsTick: the levels the instances hold (Absorb Attribute/Skill, a fortify while they
+-- run) and the per-second dynamic transfer (Absorb Health/Magicka/Fatigue) go to the owner, whose
+-- body is the one the player plays. Nothing lands at all (refused, reflected, absorbed by Spell
+-- Absorption, fully resisted) = no instance = no gain.
+local absorbTargets = {}
+local absorbLast = {} -- [attackerId] = { levels = fingerprint said (nil: none yet), at = t, carry = { health = frac } }
+local ABSORB_GRACE = 2 -- s: activeSpells:add is queued, the instance shows a frame later
+function combat.noteAbsorbTarget(victim, attackerId, casterObj)
+    local aid = tonumber(attackerId)
+    if not (aid and victim and casterObj) then return end
+    local t = absorbTargets[aid] or {}
+    local n = 0
+    for _ in pairs(t) do n = n + 1 end
+    if n >= 16 and not t[victim.id] then return end
+    t[victim.id] = { obj = victim, casterId = casterObj.id, at = core.getRealTime() }
+    absorbTargets[aid] = t
+end
+-- Finding 1896: WHAT A BLADE ABSORBS. A strike enchantment lands in the engine, not through MP_CombatSpellHit, so its target
+-- was never watched: the avatar held the Strength the mace took, the player who swung it got none. `with`: the record ids of
+-- the ammunition and the weapon (companion.lua, on the body that was struck).
+function combat.noteStrike(victim, attackerId, casterObj, with)
+    for _, id in ipairs(with or {}) do
+        for _, e in ipairs(type(id) == 'string' and sourceEffects(id) or {}) do
+            local eid = string.lower(tostring(e.id))
+            if reconcile.ABSORB_LEVEL[eid] or reconcile.ABSORB_DYN[eid] then
+                return combat.noteAbsorbTarget(victim, attackerId, casterObj)
+            end
+        end
+    end
+end
+local function absorbInstances(obj)
+    local out = {}
+    for _, sp in pairs(types.Actor.activeSpells(obj)) do
+        local cid; pcall(function() cid = sp.caster and sp.caster.id end)
+        local fx = {}
+        for _, e in ipairs(sp.effects or {}) do
+            fx[#fx + 1] = { id = e.id, affectedAttribute = e.affectedAttribute, affectedSkill = e.affectedSkill,
+                magnitudeThisFrame = e.magnitudeThisFrame }
+        end
+        out[#out + 1] = { casterId = cid, effects = fx }
+    end
+    return out
+end
+-- The `absorb` field of attacker `aid`'s AvatarEffectsBatch entry, or nil when nothing changed.
+-- { levels = { { stat = 'attr:strength', mag = 10 } }, lv = true } replaces the owner's whole set;
+-- dyn = { { stat = 'health', amt = 3 } } adds what was transferred since the last report.
+-- Finding 674: the FIRST report of a player says the set even when it is empty. A sim peer that started
+-- again knows none of the instances its predecessor reported, and the owner still wears their gain.
+function combat.absorbReport(aid, now)
+    local t = absorbTargets[aid]
+    local last = absorbLast[aid]
+    if not t and last and last.levels == '' then return nil end
+    last = last or { at = now, carry = {} }
+    absorbLast[aid] = last
+    local dt = math.max(0, math.min(5, now - (last.at or now)))
+    last.at = now
+    local levels, rates = {}, {}
+    for vid, w in pairs(t or {}) do
+        local alive = false
+        pcall(function() alive = w.obj:isValid() and not types.Actor.isDead(w.obj) end)
+        local ok, inst = false, nil
+        if alive then ok, inst = pcall(absorbInstances, w.obj) end
+        local lv, rt, any = {}, {}, false
+        if ok then lv, rt, any = reconcile.absorbSum(inst, w.casterId) end
+        if any then
+            for k, m in pairs(lv) do levels[k] = (levels[k] or 0) + m end
+            for k, m in pairs(rt) do rates[k] = (rates[k] or 0) + m end
+        elseif not alive or (core.getRealTime() - (w.at or 0)) > ABSORB_GRACE then
+            t[vid] = nil
+        end
+    end
+    if t and next(t) == nil then absorbTargets[aid] = nil end
+    local out, keys = {}, {}
+    for k in pairs(levels) do keys[#keys + 1] = k end
+    table.sort(keys)
+    local fp = {}
+    for _, k in ipairs(keys) do
+        local m = math.floor(levels[k] + 0.5)
+        out[#out + 1] = { stat = k, mag = m }
+        fp[#fp + 1] = k .. '=' .. m
+    end
+    local report = nil
+    local fps = table.concat(fp, ',')
+    if fps ~= last.levels then
+        last.levels = fps
+        report = { levels = out, lv = true }
+    end
+    for _, stat in ipairs({ 'health', 'magicka', 'fatigue' }) do
+        local amt = (last.carry[stat] or 0) + (rates[stat] or 0) * dt
+        local whole = math.floor(amt)
+        last.carry[stat] = (rates[stat] and amt - whole) or 0
+        if whole >= 1 then
+            report = report or {}
+            report.dyn = report.dyn or {}
+            report.dyn[#report.dyn + 1] = { stat = stat, amt = whole }
+        end
+    end
+    if not absorbTargets[aid] and fps == '' then last.carry = {} end
+    return report
+end
+function combat.forgetAbsorb(aid) absorbTargets[aid], absorbLast[aid] = nil, nil end -- left the world
 
 function combat.init(d)
     deps = d

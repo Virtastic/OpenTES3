@@ -1,5 +1,7 @@
 # Past the active grid: the lamps vanish, the banners and striders freeze (OT3-1065, pass 40)
 
+> **Rebuild (pass 328): cheaper, steps 2 and 3.** Lamp posts from afar (PL1) are ordinary parts in step 2; frozen banners and striders (PL3, PL4) are animated and wait for step 3.
+
 **Priority: P2** (PL1, PL2), **P3** (PL3, PL4). Realism track, night and distance. Next to
 `lights-exterior-lamps-day-night.md` (what the lamps light near the player), `windows-daylight-night-glow.md`,
 `smoke-steam-plumes-lit-wind-distance.md` (SM5: far plumes as cards), `water-falls-fountains-mist.md` (WF6),

@@ -77,7 +77,7 @@ run) plays it in the hall.
 
 No new kind of defect. `item.unexplained_increase` (census-office loot, bread, Tarhiel's journal) and
 `world.confiscated_refused not_stolen` are findings 058-060 and 062, fixed, unbaked. 117 `contain.put_refused` lines
-are one burst (SaintJiub, 16:27:13, 14 items in 30 ms): the same census-office loot put into a container; the server
+are one burst (Player J, 16:27:13, 14 items in 30 ms): the same census-office loot put into a container; the server
 holds no record of those items (058's unexplained increase), so the put is refused. 058's fix (60ec12da7) records the
 chargen cells' loot and with it the put. Watch for `contain.put_refused` after the next release.
 

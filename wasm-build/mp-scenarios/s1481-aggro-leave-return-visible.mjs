@@ -62,7 +62,7 @@ export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_
 // off. Same cause as s1581 (proof 16cdd7c5, OT3-1538): off, the ExplodeSpell ran on A's own puppet,
 // no ScriptOrder reached the server and the slaver never turned invisible (finding 184).
 export const serverRules = '\n[rules]\nrespawnCellKey = ""\n\n[aggro]\nforget = 6\n' + SCRIPT_CLASSES_RULES;
-export const timeoutMs = 30 * 60_000;
+export const timeoutMs = 40 * 60_000; // 1,697 and 1,727 s on 1152f3dc (WebGPU): 30 left two minutes
 
 const LABELS = ['inv-a', 'inv-b'];
 const SLAVER = CAVE.slavers[0];

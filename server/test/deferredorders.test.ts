@@ -62,6 +62,18 @@ int main()
     CHECK(d.add(9, "a") && d.add(9, "b") && d.add(10, "c") && d.add(10, "d"));
     CHECK(!d.add(11, "e")); // the store's cap
     CHECK(d.take(42).empty());
+
+    // OT3-3447: an absolute setting said every frame until the mark is one order, with its last value
+    MWMP::DeferredOrders<int, std::string, std::hash<int>, std::equal_to<int>> l(5, 3);
+    auto same = [](const std::string& a, const std::string& b) { return a.substr(0, 9) == b.substr(0, 9); };
+    for (int i = 0; i < 200; ++i)
+        CHECK(l.addLatest(7, "set:fight=" + std::to_string(i), same));
+    CHECK(l.add(7, "spell:x"));
+    CHECK(l.addLatest(7, "set:fight=30", same) && l.addLatest(8, "set:fight=90", same));
+    CHECK(l.size() == 3);
+    auto last = l.take(7);
+    CHECK(last.size() == 2 && last[0] == "set:fight=30" && last[1] == "spell:x");
+    CHECK(l.size() == 1 && l.take(8).size() == 1);
     std::printf("%d checks, %d failed\\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }
@@ -85,7 +97,7 @@ test('finding 147: setPuppet(on) flushes the kept orders; AddSpell and Set/Mod<S
   const p = readFileSync(PUPPETS, 'utf8');
   const setPuppet = p.slice(p.indexOf('void setPuppet(ESM::RefNum ref, bool on)'), p.indexOf('void setPuppetAiState('));
   srcMatch(setPuppet, /puppets\(\)\.insert\(ref\);\s*flushDeferredOrders\(ref\);/);
-  const defers = p.slice(p.indexOf('bool defersOrder(const MWWorld::Ptr& target)'), p.indexOf('void deferOrder(ScriptNote note)'));
+  const defers = p.slice(p.indexOf('bool defersOrder(const MWWorld::Ptr& target)'), p.indexOf('void deferOrder(ScriptNote note, bool latestOnly)'));
   srcMatch(defers, /defersOrderWhen\(isClient\(\)/);
   srcMatch(defers, /ref\.hasContentFile\(\) && target\.getClass\(\)\.isActor\(\), isPuppet\(ref\), isPlayerPuppet\(ref\) \|\| isAvatar\(ref\)/);
   const flush = p.slice(p.indexOf('void flushDeferredOrders(ESM::RefNum ref)'));
@@ -99,4 +111,15 @@ test('finding 147: setPuppet(on) flushes the kept orders; AddSpell and Set/Mod<S
     srcMatch(b, /if \(now\)\s*MWMP::recordScriptNote\(std::move\(note\)\);\s*else\s*MWMP::deferOrder\(std::move\(note\)\);/, fn);
   }
   srcNoMatch(body('bool orderDynamic('), /defersOrder/, 'a per-frame drain must not arrive summed');
+});
+
+test('OT3-3447: SetFight on an actor not marked yet is kept for the mark, its last value; the other settings and ModFight are not', srcOpts, () => {
+  const a = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'mwscript', 'aiextensions.cpp'), 'utf8');
+  const note = a.slice(a.indexOf('static void noteAiSettingOrder('), a.indexOf('// "Player" ON THE SIM PEER'));
+  srcMatch(note, /const bool now = far \|\| MWMP::ordersPuppet\(ptr\) \|\| MWMP::globalScriptOrdersPuppet\(ptr\);/);
+  srcMatch(note, /const bool keep = !now && index == MWMechanics::AiSetting::Fight && std::string_view\(op\) == "set:"\s*&& MWMP::defersOrder\(ptr\) && !clansman\(\);\s*if \(!now && !keep\)\s*return;/);
+  srcMatch(note, /clanSpecialsFor\(own\.getRefIdString\(\)\)\.empty\(\)/, "a lair's ten vampires must not all be sent at the visitor");
+  srcMatch(note, /if \(now\)\s*MWMP::recordScriptNote\(std::move\(note\)\);\s*else\s*MWMP::deferOrder\(std::move\(note\), true\);/);
+  const p = readFileSync(PUPPETS, 'utf8');
+  srcMatch(p, /if \(latestOnly\)\s*deferredOrders\(\)\.addLatest\(ref, std::move\(note\), \[\]\(const ScriptNote& a, const ScriptNote& b\) \{\s*return a\.mKind == b\.mKind && a\.mRecordId == b\.mRecordId;/);
 });

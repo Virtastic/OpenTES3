@@ -25,10 +25,14 @@ namespace MWMechanics
     private:
         MWWorld::Ptr mCaster; // May be empty
         MWWorld::Ptr mTarget; // May be empty
+        bool mStrike{ false }; // an item's Cast When Strikes enchantment
 
         void playSpellCastingEffects(const std::vector<ESM::IndexedENAMstruct>& effects) const;
 
         void explodeSpell(const ESM::EffectList& effects, const MWWorld::Ptr& ignore, ESM::RangeType rangeType) const;
+
+        /// Sim peer (mwmp/strikehold.hpp): \a victim does not take \a effects now; the scripts land them.
+        void holdStrike(const MWWorld::Ptr& victim, const ESM::EffectList& effects, bool splash) const;
 
         /// Launch a bolt with the given effects.
         void launchMagicBolt() const;

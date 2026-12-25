@@ -22,11 +22,14 @@
 // reach of Galasa; the peer holds the interior; B's partied view moves into A's fork in time for
 // B's blows to land on the copy (B is an owner of the death only as a fighter or witness).
 // RETAIL DATA + managed peer + TEST_HOOKS. Unrun at commit time (node --check only).
-import { RETAIL, STEP, hitUntil, killUntil, partyUp, srvEvents, standingExpr } from './_phase.mjs';
-import { partySizeExpr } from './_journey.mjs';
+import { RETAIL, SCRIPT_CLASSES_RULES, STEP, hitUntil, killUntil, partyUp, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
+import { partySizeExpr, toughen } from './_journey.mjs';
 import { MARKS, findings, pair, reaches, relogBoth, seam, stageByHook, stageNow, stored, storedStage } from './_trib.mjs';
 
 export const managedPeer = true;
+// The withheld OnDeath is the server's grant (quests.sendOnDeath), which exists only with the script
+// classes on; with them off every engine runs the script on its own copy.
+export const serverRules = SCRIPT_CLASSES_RULES;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
 export const CELL = 'Vivec, Hlaalu Treasury';
@@ -44,6 +47,9 @@ export default async function run(ctx) {
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, 'fw', CELL);
   for (const c of [a, b]) await c.waitFor(standingExpr(GALASA), 180_000, `${c.name} sees ${GALASA} in "${CELL}"`);
+
+  for (const c of [a, b]) await waitClasses(c);
+  await Promise.all([toughen(ctx, a, 4), toughen(ctx, b, 3)]); // she is level 17 and strikes back while the party forms
 
   // --- 1. the writ is B's only.
   await stageByHook(ctx, b, WRIT, 10, 'B holds the writ; s485 plays a real hand-out');

@@ -75,7 +75,7 @@ test('top clear: no strip (hidden, no party, no mirror) keeps the old 40px slot'
 });
 
 test('top clear: the poll sets it from the engine strip, and the hint, the pad note and the story toast use it', opts, () => {
-  srcMatch(html, /rs\.setProperty\('--omw-top-clear', omwTopClear\(\{ box: m\.hudCompassBox, scale: hl\.scale \}\) \+ 'px'\)/);
+  srcMatch(html, /rootVar\('--omw-top-clear', omwTopClear\(\{ box: compassBox\(m\.hudCompassBox \|\| null\), scale: hl\.scale \}\) \+ 'px'\)/);
   srcMatch(html, /hint\.style\.cssText = 'position:fixed;left:50%;top:max\(var\(--omw-top-clear, 40px\), calc\(env\(safe-area-inset-top, 0px\) \+ 12px\)\);'/);
   srcMatch(html, /n\.style\.top = 'calc\(var\(--omw-top-clear, 40px\) \+ 44px\)'/, 'the controller note, under the hint');
   srcMatch(html, /#omw-pw-toast\{ position:fixed; left:50%; top:var\(--omw-top-clear, 40px\);/, 'the party story toast');

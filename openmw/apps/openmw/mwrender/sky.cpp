@@ -2,7 +2,11 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "sky.hpp"
 
+#include <algorithm>
+
 #include <osg/Depth>
+#include <osg/Image>
+#include <osg/Texture2D>
 #include <osg/PositionAttitudeTransform>
 
 #include <osgParticle/BoxPlacer>
@@ -39,6 +43,7 @@
 
 #include "renderbin.hpp"
 #include "skyutil.hpp"
+#include "stormanchor.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
 
@@ -108,6 +113,58 @@ namespace
         osg::Vec3 mHalfWrapRange;
 
         osg::Vec3 getCameraPosition() { return mCamera->getInverseViewMatrix().getTrans(); }
+    };
+
+    /// OT3-1651: StormAnchor over a storm's particles. storm: the node the storm hangs on, turned with the wind.
+    class StormAnchorOperator : public osgParticle::Operator
+    {
+    public:
+        StormAnchorOperator(osg::Camera* camera, const osg::PositionAttitudeTransform* storm)
+            : mCamera(camera)
+            , mStorm(storm)
+            , mPreviousCameraPosition(getCameraPosition())
+        {
+        }
+
+        osg::Object* cloneType() const override { return nullptr; }
+        osg::Object* clone(const osg::CopyOp&) const override { return nullptr; }
+
+        void operate(osgParticle::Particle*, double) override {}
+
+        void operateParticles(osgParticle::ParticleSystem* ps, double) override
+        {
+            const osg::Vec3 position = getCameraPosition();
+            const osg::Vec3 moved = position - mPreviousCameraPosition;
+            mPreviousCameraPosition = position;
+
+            osg::Vec3 across = mStorm->getAttitude() * osg::Vec3(0, 1, 0);
+            across.z() = 0;
+            if (across.normalize() == 0)
+                return;
+
+            osg::Matrix toWorld, toLocal;
+            const osg::MatrixList worldMatrices = ps->getWorldMatrices();
+            if (!worldMatrices.empty())
+            {
+                toWorld = worldMatrices[0];
+                toLocal.invert(toWorld);
+            }
+
+            for (int i = 0; i < ps->numParticles(); ++i)
+            {
+                osgParticle::Particle* p = ps->getParticle(i);
+                osg::Vec3 place = toWorld.preMult(p->getPosition());
+                MWRender::StormAnchor::hold(place.x(), place.y(), moved.x(), moved.y(), across.x(), across.y());
+                p->setPosition(toLocal.preMult(place));
+            }
+        }
+
+    private:
+        osg::Vec3 getCameraPosition() { return mCamera->getInverseViewMatrix().getTrans(); }
+
+        osg::Camera* mCamera;
+        const osg::PositionAttitudeTransform* mStorm; // the programs are its children
+        osg::Vec3 mPreviousCameraPosition;
     };
 
     class WeatherAlphaOperator : public osgParticle::Operator
@@ -330,6 +387,16 @@ namespace MWRender
         mAtmosphereNightUpdater = new AtmosphereNightUpdater(mSceneManager->getImageManager());
         atmosphereNight->addUpdateCallback(mAtmosphereNightUpdater);
 
+        // OT3-2068: the star field, drawn right after the vanilla stars and turning with them (one draw a
+        // night view). Behind the moons and the clouds, which are drawn later.
+        if (Settings::shaders().mWebStarField)
+        {
+            osg::ref_ptr<osg::Node> stars = createStarDome();
+            mStarFieldUpdater = new AtmosphereNightUpdater(mSceneManager->getImageManager());
+            stars->addUpdateCallback(mStarFieldUpdater);
+            mAtmosphereNightNode->addChild(stars);
+        }
+
         mSun = std::make_unique<Sun>(mEarlyRenderBinRoot, *mSceneManager);
         mSun->setSunglare(mSunglareEnabled);
         mMasser = std::make_unique<Moon>(
@@ -375,6 +442,27 @@ namespace MWRender
 #endif
         auto program = mSceneManager->getShaderManager().getProgram("sky", defines);
         mEarlyRenderBinRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("pass", -1));
+        mEarlyRenderBinRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("starLayer", 0.f)); // OT3-2068
+#ifdef __EMSCRIPTEN__
+        {
+            // OT3-1788: sky.frag declares maskMap (the moon circle, read only by the moon pass), so every
+            // sky draw's program has it active. Only the moon statesets bound it (MoonUpdater: unit 1),
+            // so the clouds, the night atmosphere and the sun sampled whatever unit 1 held: in GL a dead
+            // branch, on WebGPU an imageless 0x0 texture counted every frame as missingTextures=12
+            // ("textures missing maskMap") in 55 of 64 live sessions, hiding any real miss. A 1x1 white
+            // default here (no OVERRIDE: the moon's own unit 1 wins) gives every sky draw a real texture;
+            // what is drawn does not change.
+            osg::ref_ptr<osg::Image> white = new osg::Image;
+            white->allocateImage(1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE);
+            white->setInternalTextureFormat(GL_RGBA);
+            std::fill_n(white->data(), 4, static_cast<unsigned char>(255));
+            osg::ref_ptr<osg::Texture2D> maskDefault = new osg::Texture2D(white);
+            maskDefault->setName("omw-sky-maskmap-default");
+            maskDefault->setUnRefImageDataAfterApply(false);
+            mEarlyRenderBinRoot->getOrCreateStateSet()->setTextureAttribute(1, maskDefault);
+            mEarlyRenderBinRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("maskMap", 1));
+        }
+#endif
         mEarlyRenderBinRoot->getOrCreateStateSet()->setAttributeAndModes(
             program, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 
@@ -427,6 +515,11 @@ namespace MWRender
         stateset->setRenderingHint(osg::StateSet::TRANSPARENT_BIN);
         stateset->setMode(GL_CULL_FACE, osg::StateAttribute::OFF);
         stateset->setMode(GL_BLEND, osg::StateAttribute::ON);
+        // OT3-2473: a drop is a see-through card, far wider than its streak. On the web the post effects read the whole
+        // scene's depth (PostProcessor::cull): in the depth, the cards shaded each other as grey rectangles on the sky.
+        osg::ref_ptr<osg::Depth> depth = new SceneUtil::AutoDepth;
+        depth->setWriteMask(false);
+        stateset->setAttributeAndModes(depth);
 
         osg::ref_ptr<osg::Material> mat = new osg::Material;
         mat->setAmbient(osg::Material::FRONT_AND_BACK, osg::Vec4f(1, 1, 1, 1));
@@ -748,6 +841,9 @@ namespace MWRender
                     osg::ref_ptr<osgParticle::ModularProgram> program = new osgParticle::ModularProgram;
                     if (occlusionEnabledForEffect)
                         program->addOperator(new WrapAroundOperator(mCamera, defaultWrapRange));
+                    else if (Settings::game().mWebBlizzardAnchor
+                        && mCurrentParticleEffect == Settings::models().mWeatherblizzard.get())
+                        program->addOperator(new StormAnchorOperator(mCamera, mParticleNode));
                     program->addOperator(new WeatherAlphaOperator(mPrecipitationAlpha, false));
                     program->setParticleSystem(ps);
                     mParticleNode->addChild(program);
@@ -805,6 +901,8 @@ namespace MWRender
                 = new osg::Texture2D(mSceneManager->getImageManager()->getImage(texture));
             cloudTex->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
             cloudTex->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
+            // OT3-1292: the game's anisotropic filter, as on every other picture; without it clouds near the horizon blur.
+            mSceneManager->applyFilterSettings(cloudTex);
 
             mCloudUpdater->setTexture(std::move(cloudTex));
         }
@@ -828,6 +926,7 @@ namespace MWRender
                     = new osg::Texture2D(mSceneManager->getImageManager()->getImage(texture));
                 cloudTex->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
                 cloudTex->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
+                mSceneManager->applyFilterSettings(cloudTex);
 
                 mNextCloudUpdater->setTexture(std::move(cloudTex));
                 mNextStormDirection = weather.mStormDirection;
@@ -883,6 +982,8 @@ namespace MWRender
             mStarsOpacity = nextStarsOpacity;
 
             mAtmosphereNightUpdater->setFade(mStarsOpacity);
+            if (mStarFieldUpdater)
+                mStarFieldUpdater->setFade(mStarsOpacity);
         }
 
         mAtmosphereNightNode->setNodeMask(weather.mNight ? ~0u : 0);

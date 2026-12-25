@@ -19,14 +19,16 @@
 //   4. B plays every step on its own copy of the world (the NPCs A killed or disabled stand for B,
 //      per spec.before/after), and A's stages must not move.
 //   5. Stored records: both final. Lua errors none. Findings collected, then failed together.
+// Optional: spec.start { cell, rec } (where both begin), spec.prepare(ctx, c), spec.afterRelog({ ctx, a, b, f }), and
+// step.more [{ topic, expectInfo }] (topics asked in the same conversation, after the choices).
 // A hook h = { ctx, who: 'a'|'b', c, other, step, f, i, first } is handed to spec.before(h) and
 // spec.after(h) around every step. Library, not a scenario (leading underscore).
 import assert from 'node:assert/strict';
 import { RETAIL, killUntil, standingExpr } from './_phase.mjs';
-import { STEP, countOf, factionOf, toughen } from './_journey.mjs';
+import { STEP, barsOf, countOf, factionOf, toughen } from './_journey.mjs';
 import { clearWindows, stageOf } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
-import { RESET_REAL_MS, SHARED_RESET_HOURS, fetchLine, viaFor } from './_qmrun.mjs';
+import { RESET_REAL_MS, SHARED_RESET_HOURS, besideSpot, fetchLine, viaFor } from './_qmrun.mjs';
 import { MARKS, findings, pair, relogBoth, sameAs, seam, snapshotOf, stored, storedStage } from './_trib.mjs';
 
 const lc = (s) => String(s ?? '').toLowerCase();
@@ -59,8 +61,7 @@ async function viaHere(c, cells) {
 
 /** Stand at `pos` in cell `key`: a snap inside one worldspace, else a script move (s710 goTo). */
 export async function goTo(ctx, c, cells, key, pos, side = 0) {
-  const [x0, y0, z] = pos;
-  const x = Math.round(x0 + 60 * Math.cos(side)), y = Math.round(y0 + 60 * Math.sin(side));
+  const z = pos[2], [x, y] = besideSpot(key, pos, side);
   const here = await cellNow(c);
   const target = cells[key] ?? { name: key, interior: !OUTDOOR.test(key) };
   if (here === key || (OUTDOOR.test(key) && OUTDOOR.test(here))) {
@@ -77,6 +78,19 @@ export async function goTo(ctx, c, cells, key, pos, side = 0) {
   await c.waitFor(`String(window.omw.state.cell||"").toLowerCase() === ${JSON.stringify(key)}`, 90_000, `${c.name} moved from "${here}" to "${key}"`)
     .catch((e) => { e.message += ` (mwscript:${via}:${line}; console: ${c.logMatches(/mpTestRunScript|nearestContentRef/).slice(-2).join(' | ')})`; throw e; });
   await ctx.sleep(3_000); // the cell's actors arrive in the probe
+}
+
+/** Kills every living `rec` around `c`: the hook strikes the nearest one and says when there is none left. */
+export async function clearOf(ctx, c, rec, max = 8) {
+  seam(ctx, c, `every ${rec} around ${c.name} killed by hitn:`);
+  const none = () => c.logMatches(/mpTestHit: no victim/).length;
+  for (let i = 0; i < max; i++) {
+    const n = none();
+    await c.cmd(`hitn:${rec}:400`);
+    await ctx.sleep(1_500);
+    if (none() > n) return;
+  }
+  ctx.log(`  (${c.name}: still a living ${rec} in the cell after ${max} blows)`);
 }
 
 /** Meet one plan seam with its hook; each is logged. */
@@ -105,6 +119,10 @@ export async function applySeam(ctx, c, spec, s, step, h = null) {
     case 'local':
       seam(ctx, c, `${s.npc ?? step.npc}'s local ${s.name} = ${s.value} by the mvar: hook`);
       await c.cmd(`mvar:${s.npc ?? step.npc}:${s.name}:${s.value}`); await ctx.sleep(1_500); return;
+    case 'disposition': // on the speaker, so in the speaker's cell (s710's applySeam)
+      await goTo(ctx, c, cells, step.cell, step.pos, h?.who === 'b' ? Math.PI : 0);
+      seam(ctx, c, `${s.npc ?? step.npc}'s disposition raised by ${s.value} (the persuasion is not played)`);
+      await c.cmd(`mwscript:${s.npc ?? step.npc}:ModDisposition ${s.value}`); await ctx.sleep(1_500); return;
     case 'item': {
       const had = await countOf(c, s.id);
       if (had >= s.n) return;
@@ -118,6 +136,10 @@ export async function applySeam(ctx, c, spec, s, step, h = null) {
     case 'dead': {
       seam(ctx, c, `${s.npc} killed by hitn: blows through the peer's holder (the fight is not played)`);
       const key = lc(s.cell);
+      // Before the way in, not beside the victim: a hostile one (Fight 90) and the others of its lair are on a new
+      // character's 40 health at once, and the ladder takes some 12 s a step.
+      // Measured, not remembered: the base lasts over a relog, and a second ladder out in the wild costs a minute there.
+      if (!((await barsOf(c))?.b >= 200)) await toughen(ctx, c, 4);
       await goTo(ctx, c, cells, key, s.pos);
       await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(s.npc)}]`, 90_000, `${c.name} sees ${s.npc} in "${s.cell}"`);
       let v = await view(c, s.npc);
@@ -128,11 +150,13 @@ export async function applySeam(ctx, c, spec, s, step, h = null) {
         if (kind === 'private') h.f.add(`${c.name} finds ${s.npc} lying dead in "${s.cell}": A's kill of a non-hostile quest NPC is shared, not A's own`);
         else {
           ctx.log(`  (${c.name}: ${s.npc} lies dead from A's kill: a shared reset death (OT3-933); waiting for the ${SHARED_RESET_HOURS} h reset by the game clock)`);
-          const abs0 = await gameAbs(c);
-          for (const until = Date.now() + RESET_REAL_MS; Date.now() < until && !((await gameAbs(c)) >= abs0 + SHARED_RESET_HOURS + 0.1);) await ctx.sleep(10_000);
+          // Waited out in another cell: the lair's other hostiles would have four minutes with this character, and the
+          // server forgets the death at the entry after the reset.
           const away = spec.steps.find((x) => x.cell && x.cell !== key);
           assert.ok(away, 'no other cell in the line to step out to');
           await goTo(ctx, c, cells, away.cell, away.pos);
+          const abs0 = await gameAbs(c);
+          for (const until = Date.now() + RESET_REAL_MS; Date.now() < until && !((await gameAbs(c)) >= abs0 + SHARED_RESET_HOURS + 0.1);) await ctx.sleep(10_000);
           await goTo(ctx, c, cells, key, s.pos);
           await c.waitFor(`!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(s.npc)}]`, 90_000, `${c.name} sees ${s.npc} again`);
           v = await view(c, s.npc);
@@ -140,7 +164,6 @@ export async function applySeam(ctx, c, spec, s, step, h = null) {
         }
       }
       if (v === 'dead') { ctx.log(`  (${c.name}: ${s.npc} is already dead here: no blow struck)`); return; }
-      if (!c.__toughened) { c.__toughened = true; await toughen(ctx, c, 2); }
       const k = await killUntil(ctx, c, s.npc, { dmg: 400, every: 1_500, budgetMs: 180_000 });
       assert.ok(k.n >= 0, `${c.name} could not kill ${s.npc} (${k.how}${k.why ? `: ${k.why}` : ''})`);
       await c.cmd('bounty:0');
@@ -171,6 +194,9 @@ async function playStep(ctx, h, spec) {
       await c.cmd(`quest:${step.quest}:${step.stage}`);
     }
     await c.waitFor(atLeast(step.quest, step.stage), STEP, `${c.name}: ${step.quest} ${step.stage}`);
+    // Some of these scripts end with a ForceGreeting (ulyneFollow): not left open over the next trip.
+    await ctx.sleep(2_000);
+    await clearWindows(ctx, c, `after ${step.script}`).catch(() => {});
     return;
   }
   await goTo(ctx, c, spec.cells, step.cell, step.pos, side);
@@ -187,6 +213,8 @@ async function playStep(ctx, h, spec) {
   const steps = [];
   if (step.topic) steps.push({ topic: step.topic, expectInfo: [step.expectInfo, ...(step.mayAnswerFirst ?? [])] });
   for (const ch of step.choices ?? []) steps.push({ choice: ch.n, expectInfo: ch.expectInfo });
+  // OT3-1039: topics asked in the SAME conversation, for a speaker who talks once (Sinyaramen: s1724).
+  for (const m of step.more ?? []) steps.push({ topic: m.topic, expectInfo: m.expectInfo });
   await converse(ctx, c, step.npc, steps, { side });
   await c.waitFor(atLeast(step.quest, step.stage), STEP, `${c.name}: ${step.npc}'s line did not write ${step.quest} ${step.stage} (journal ${JSON.stringify(await stageOf(c, step.quest))})`);
   await ctx.sleep(1_500);
@@ -210,10 +238,13 @@ export default async function playLine(ctx, spec) {
   if (!ctx.startSimPeer('-3,-2')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const f = findings(ctx);
   const first = spec.steps.find((s) => s.npc);
-  const startCell = spec.cells[first.cell]?.name ?? first.cell;
+  // spec.start { cell, rec }: a quiet room to begin in, when the line's first cell is no place for a new character
+  // (s1722-s1724: a vampire lair, before spec.prepare has made the character one of the clan).
+  const startCell = spec.start?.cell ?? spec.cells[first.cell]?.name ?? first.cell;
+  const startRec = spec.start?.rec ?? first.npc;
   let { a, b, boot } = await pair(ctx, spec.tag, startCell);
   for (const c of [a, b]) {
-    await c.waitFor(standingExpr(first.npc), 180_000, `${c.name} sees ${first.npc} in "${startCell}"`);
+    await c.waitFor(standingExpr(startRec), 180_000, `${c.name} sees ${startRec} in "${startCell}"`);
     for (const m of spec.members ?? []) await applySeam(ctx, c, spec, { k: 'faction', id: m.id, rank: m.rank ?? 1 }, { quest: 'membership', stage: 0, npc: first.npc });
     for (const q of spec.watch) assert.equal(await stageOf(c, q), undefined, `${c.name} already has ${q}`);
   }

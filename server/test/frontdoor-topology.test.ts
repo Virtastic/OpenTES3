@@ -172,7 +172,7 @@ test('engine container Caddy: "/" is the chooser, served statically; the gateway
   // Only the content-hashed engine dir, the demo package's dir (OT3-1072) and the data archives
   // are immutable; root scripts revalidate.
   srcMatch(c, /@immutable \{\n\s*path \/e\/\* \/demo\/\* \*\.bsa \*\.esm \*\.tar\n/);
-  srcMatch(c, /@html \{\n\s*path \/ \/join \/import-save \*\.html \*\.js \*\.mjs \/ui\/\*\n\s*not path \/e\/\* \/demo\/\* \/admin\/\* \/mwdata\/\*/, 'pages, stable-named scripts and the shared theme (/ui/*, OT3-689) revalidate');
+  srcMatch(c, /@html \{\n\s*path \/ \/join \/import-save \*\.html \*\.js \*\.mjs \/ui\/\* \/gpu-pipelines\.txt\n\s*not path \/e\/\* \/demo\/\* \/admin\/\* \/mwdata\/\*/, 'pages, stable-named scripts and the shared theme (/ui/*, OT3-689) revalidate');
 });
 
 const serverPy = join(repo, 'play', 'server.py');

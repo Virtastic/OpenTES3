@@ -28,10 +28,11 @@ local fallheal = require('scripts.mp.fallheal') -- OT3-916: the floor search's c
 -- PvP POLICY, pushed by avatars.lua (mpAvatarPolicy) on spawn, on every server PvpPairs and on
 -- a cadence. The peer resolves avatar-vs-avatar melee NATIVELY, so the server's pvp plugin
 -- never sees it: the server asks the plugin per pair and this body learns who may hurt it.
--- hands = {[object id] = player id} (avatar bodies and their followers); mayHitMe = {[player
+-- hands = {[object id] = player id} (avatar bodies and their followers), the same for every body and so kept
+-- once, in the mpPvp storage section (finding 1027; pvp.handOf); mayHitMe = {[player
 -- id] = true}; me = this body's player id. A blow from a hand not in mayHitMe is refused;
 -- an NPC's blow (not a hand) is untouched. Default deny: nothing pushed = no PvP.
-local pvp = { hands = {}, mayHitMe = {}, me = nil }
+local pvp = { hands = nil, mayHitMe = {}, me = nil } -- hands: only when an event brought them
 local placed = false -- the WoW model: global.lua stands this body on its owner's poses (mpAvatarPolicy)
 -- OT3-500: this peer drives this body but another region's peer owns the player's cell (mpAvatarPolicy
 -- `border`). A blow landing here is cancelled and sent on to that peer (avatars.lua mpAvatarBorderHit);
@@ -50,26 +51,95 @@ local placedFatigue = {}
 -- frame or two into it. Prod 2026-10-15..23: most avatar blows went out at strength 0 (16:00 on
 -- the 23rd, 84 of 155) whatever the owner held. So a press is kept until this body actually winds
 -- up, and the wind-up runs as long as the owner held the button (a tap stays a tap), capped.
-local strike = { down = false, pressAt = 0, holdS = 0, pending = false, windupAt = nil, deadline = 0 }
+local strike = { down = false, pressAt = 0, holdS = 0, pending = false, windupAt = nil, deadline = 0, spent = false, kind = 0 }
 strike.MAX_HOLD_S, strike.START_WAIT_S = 1.5, 2.0
-function strike.input(useBit, now)
+-- OT3-1063 finding 425: A DEATH ENDS THE SWING. The killing blow's stagger never ends on a corpse, so
+-- the use latch (kept while staggered) and the pending press lived through the whole death wait and the
+-- body swung by itself the moment it respawned, at whoever stood there. Whatever was held is spent: the
+-- next swing needs a new press.
+function strike.die(useBit)
+    strike.pending, strike.windupAt, strike.down, strike.spent = false, nil, useBit == true, useBit == true
+    strike.nxt, strike.gap, strike.aim, strike.shot = nil, false, nil, nil
+end
+-- OT3-1063 finding 429: THE ATTACK IS THE ONE THE PLAYER CHOSE. Input bits 6-7: 1 chop, 2 slash, 3 thrust.
+-- controls.use is the engine's AttackType (Any 1, Chop 2, Slash 3, Thrust 4), and Any on a body without AI
+-- is a random one (character.cpp getRandomAttackType). Kept past the release for a tap not yet started.
+function strike.use(on) return on and 1 + strike.kind or 0 end
+-- OT3-1063 finding 431: A PRESS IS A SWING ONLY WITH A WEAPON DRAWN (bit 4). The use bit is also the cast of
+-- a spell. The avatar never casts, so that press waited START_WAIT_S for a body that was not going to start,
+-- and a weapon drawn in the meantime swung by itself, at whoever stood there.
+function strike.pressed(d) return shared.bit(d.flags, 3) and shared.bit(d.flags, 4) end
+-- Finding 433: ...NOR IS A LOCKPICK'S OR A PROBE'S CLICK. Their use has no wind-up (character.cpp
+-- PickProbe), so it is never seen to start; queued, it went to the weapon taken in hand next.
+function strike.toolInHand()
+    local ok, tool = pcall(function()
+        local w = types.Actor.getEquipment(self, types.Actor.EQUIPMENT_SLOT.CarriedRight)
+        return w ~= nil and (types.Lockpick.objectIsInstance(w) or types.Probe.objectIsInstance(w))
+    end)
+    return ok and tool == true
+end
+-- Finding 1927: HOW LONG IS THE OWNER'S TIME, NOT THE LINE'S. A press and its release that a stalled line lets
+-- through together were a full blow of no strength (an arrow that fell short), and of two blows let through
+-- together the first was lost. `sim` = the seconds the owner's game ran since their last input (nil: an
+-- untimed one, then the clock here). A press that finds the last blow still under way waits for its turn in
+-- `nxt`, one at most, and only when the owner began it NEXT_S after the one before: clicks faster than any
+-- weapon strikes are one blow, as in their own game.
+-- `aim` = the input's { yaw, pitch }: a blow the line SQUEEZED (its release came LATE_S or more too soon after its
+-- press) is struck that much later than its release, and goes where the owner aimed then, not where they look by
+-- now (strike.aimFor). Never judged by when the body lets go: that has this simulator's own frames in it (20 a
+-- second, 10 to 15 in a full world), and most blows on a good line went where the owner had looked before.
+strike.NEXT_S, strike.AIM_S, strike.LATE_S = 0.5, 0.25, 0.2
+function strike.input(useBit, now, sim, kind, aim)
+    strike.clock = (strike.clock or 0) + (sim or 0)
+    if not useBit then strike.spent = false end
     if useBit and not strike.down then
-        strike.down, strike.pressAt, strike.pending, strike.windupAt = true, now, true, nil
-        strike.deadline = now + strike.START_WAIT_S
+        local tool = strike.toolInHand()
+        local apart = sim and strike.pressSim and strike.clock - strike.pressSim >= strike.NEXT_S
+        strike.down = true
+        if strike.pending and not tool and (apart or strike.nxt) then
+            strike.nxt = { pressAt = now, pressSim = strike.clock, deadline = now + strike.START_WAIT_S, kind = kind }
+        else
+            strike.pressAt, strike.pressSim, strike.pending, strike.windupAt = now, strike.clock, not tool, nil
+            strike.deadline, strike.nxt, strike.gap, strike.aim = now + strike.START_WAIT_S, nil, false, nil
+        end
     elseif not useBit and strike.down then
         strike.down = false
-        strike.holdS = math.min(strike.MAX_HOLD_S, now - strike.pressAt)
+        local n = strike.nxt or strike
+        n.holdS = math.min(strike.MAX_HOLD_S, sim and strike.clock - (n.pressSim or strike.clock) or now - n.pressAt)
+        n.aim = n.holdS - (now - n.pressAt) > strike.LATE_S and aim or nil
     end
+    if useBit and kind then (strike.nxt or strike).kind = kind end -- the attack the button is held for
+end
+-- Where the body aims while it strikes a blow whose release is past; nil = where the owner looks now.
+function strike.aimFor(now)
+    if strike.shot and now < strike.shot.till then return strike.shot.aim end
+    if strike.pending and not strike.gap and (strike.nxt or not strike.down) then return strike.aim end
 end
 -- `want` is what the raw input says this frame; returns whether use stays held.
 function strike.hold(want, body, now)
+    if strike.spent then return false end
     if not strike.pending then return want end
+    if strike.gap then -- finding 1927: the blow before this one has to leave the wind-up first
+        if body == 'windup' and now < strike.deadline then return false end
+        strike.gap = false
+        return false
+    end
     if body == 'windup' and not strike.windupAt then strike.windupAt = now end
-    if strike.down then return true end
+    if strike.down and not strike.nxt then return true end
     if not strike.windupAt then
         if now < strike.deadline then return true end -- not started yet: keep pressing
     elseif now - strike.windupAt < strike.holdS then
         return true -- wind up as long as the owner did
+    end
+    -- the arrow leaves, and the blade meets its mark, a moment after the hand lets go
+    strike.shot = strike.aim and { aim = strike.aim, till = now + strike.AIM_S } or nil
+    local n = strike.nxt
+    if n then
+        strike.nxt, strike.gap, strike.aim = nil, true, n.aim
+        strike.pressAt, strike.pressSim, strike.windupAt = n.pressAt, n.pressSim, nil
+        strike.deadline, strike.holdS, strike.kind = n.deadline, n.holdS or 0, n.kind or strike.kind
+        strike.pending = strike.down or now < n.deadline
+        return false
     end
     strike.pending = false
     return want
@@ -114,7 +184,7 @@ end
 -- flying, over-encumbered or on the floor -- the key alone is not a jump.
 function placedFatigue.jump(sneak)
     local okw, swim = pcall(types.Actor.isSwimming, self)
-    local okk, down = pcall(function() return mp.isKnockedDown(self.object) end)
+    local okk, down = pcall(function() return mp.isFloored(self.object) end)
     local enc, over = placedFatigue.encumbrance()
     if sneak or (okw and swim) or placedFatigue.flying() or over or (okk and down) then return end
     placedFatigue.spend(core.getGMST('fFatigueJumpBase') + enc * core.getGMST('fFatigueJumpMult'))
@@ -155,6 +225,7 @@ function dn.holdProtected()
         -- never raised: the resurrect's full bar can still read here the frame the revive's hp lands
         if dn.floorHp and hp.current < dn.floorHp then hp.current = dn.floorHp end
     end)
+    if dn.movie then return end -- finding 1306: the world only stands still: a poison is there after it
     pcall(function()
         local actives = types.Actor.activeSpells(self)
         local drop = {}
@@ -264,15 +335,22 @@ local hitHandlerRegistered = false
 -- Veto player-on-player damage the server's one rule does not allow (pvp-pairs.ts). An NPC's
 -- blow is untouched -- only a player's hand (their avatar, follower or summon) is judged.
 -- Whose hand is this object? A player id (string) or nil for the world's own actors.
+function pvp.handOf(id)
+    if pvp.me == nil then return nil end -- told nothing yet: not judged
+    if pvp.hands then return pvp.hands[id] end
+    local ok, hand = pcall(function() return require('openmw.storage').globalSection('mpPvp'):get('hands')[id] end)
+    return ok and hand or nil
+end
 function pvp.ownerOf(a)
     local ok, aid = pcall(function() return a and a.id end)
     if not (ok and aid) then return nil end
-    if pvp.hands[aid] then return pvp.hands[aid] end
+    local hand = pvp.handOf(aid)
+    if hand then return hand end
     -- A SUMMON IS ITS SUMMONER'S HAND. The peer summons for every player, and a summon attacks
     -- what its master engages; the engine records who summoned what.
     local okm, master = pcall(mp.summonerOf, a)
     local okid, mid = pcall(function() return master and master.id end)
-    if okm and okid and mid then return pvp.hands[mid] end
+    if okm and okid and mid then return pvp.handOf(mid) end
     return nil
 end
 -- May this object hurt this body? true for the world's actors and for the body's own hands.
@@ -284,12 +362,25 @@ end
 -- ON-STRIKE ENCHANTMENTS land before the Lua hit handler runs (npc.cpp/combat.cpp apply them
 -- first), so a refused blow could still burn with its weapon's enchantment. Each frame, an
 -- effect a refused player put on this body is taken off (at most one frame of it applies).
+-- Finding 960: ONLY HARM. A friend's heal or buff lands here with the friend's body as its caster
+-- (combat.lua landSpell), and friends are never in each other's list: a Restore Health over 5 s
+-- healed for one frame, and a Water Breathing or a Fortify was gone before anyone saw it.
+-- A spell whose effects cannot be read counts as harm.
+function pvp.harms(sp)
+    local any = false
+    for _, e in pairs(sp.effects or {}) do
+        local ok, rec = pcall(function() return core.magic.effects.records[e.id] end)
+        if not ok or not rec or rec.harmful then return true end
+        any = true
+    end
+    return not any
+end
 function pvp.sweep()
     pcall(function()
         local actives = types.Actor.activeSpells(self)
         local drop = {}
         for _, sp in pairs(actives) do
-            if sp.caster and not pvp.allows(sp.caster) then drop[#drop + 1] = sp.activeSpellId end
+            if sp.caster and not pvp.allows(sp.caster) and pvp.harms(sp) then drop[#drop + 1] = sp.activeSpellId end
         end
         for _, aid in ipairs(drop) do pcall(function() actives:remove(aid) end) end
     end)
@@ -337,17 +428,18 @@ end
 
 local bit, shortestArc = shared.bit, shared.shortestArc
 
-local function stop()
+local function stop(crouched)
     self.controls.movement = 0
     self.controls.sideMovement = 0
     self.controls.yawChange = 0
     self.controls.pitchChange = 0
     self.controls.jump = false
     self.controls.use = 0
-    -- Drop the modifiers too, or a coasting avatar keeps its sneak posture (and stealth)
-    -- after the owner's input stops, and a stale jump edge swallows the first jump on resume.
+    -- Drop the modifiers too: a stale jump edge swallows the first jump on resume.
     self.controls.run = false
-    self.controls.sneak = false
+    -- Finding 2060: BUT WHO CROUCHED STAYS CROUCHED. A line or a page that stood still for a second stood the
+    -- body up in front of the guard its owner was hiding from: with no Sneak in the sum everybody notices.
+    self.controls.sneak = crouched == true
     prevJump = false
 end
 
@@ -359,6 +451,7 @@ end
 -- Self-gated, so this is the only place it can land. Same retry as puppet.lua: the granted
 -- items land a frame or more after the event.
 local pendingEquip = nil
+local pendingNth, wornKeep = nil, {} -- finding 1523: which one of a kind
 local equipRetryUntil = 0
 -- THE QUIVER REFILLS ITSELF ON A PLAYER, NOT ON THIS BODY. This body spends its equipped stack,
 -- the slot empties, and the engine re-equips ammo for the player character only, so an archer
@@ -368,8 +461,8 @@ local equipRetryUntil = 0
 -- WHO SPENDS WHAT (OT3-300, read from the code): BOTH bodies loose every shot and each removes
 -- its own arrow. The owner's engine plays its own draw/release (character.cpp "shoot release" ->
 -- weaponanimation.cpp releaseArrow, not MWMP-gated: inv.remove(ammo, 1)); its projectile is
--- cosmetic -- a hit on a puppet is never forwarded (combat.lua) and a missed arrow it drops is
--- deleted (objects.lua, peerRules + isAmmo). This body looses the REAL one. The record follows
+-- cosmetic -- a hit on a puppet is never forwarded (combat.lua) and a missed one leaves nothing
+-- lying, on any engine (projectilemanager.cpp). This body looses the REAL one. The record follows
 -- the owner's PlayerInventory diff, so after N shots the owner, the record and this body all
 -- hold N fewer; a doc built between this body's shot and that diff does not re-grant it
 -- (reconcile.spendableWant: rise only by what the doc gained), and when one body looses a shot
@@ -386,7 +479,8 @@ local function rebindAmmo(now)
             if not (cur and (cur.count or 0) > 0) then
                 local best = nil
                 for _, item in ipairs(types.Actor.inventory(self):getAll()) do
-                    if item.recordId == rid and (not best or (item.count or 1) > (best.count or 1)) then best = item end
+                    if item.recordId == rid and (not best or (item.count or 1) > (best.count or 1))
+                        and not shared.isBroken(types, item) then best = item end -- finding 1523: not the one that just broke
                 end
                 if best then
                     if not eq then eq = {}; for s, it in pairs(types.Actor.getEquipment(self)) do eq[s] = it end end
@@ -399,8 +493,11 @@ local function rebindAmmo(now)
 end
 local function equipTick(now)
     rebindAmmo(now)
-    if pendingEquip and shared.equipWhenReady(types, self, pendingEquip, equipRetryUntil, now, 'avatar') then
-        pendingEquip = nil
+    local pending = pendingEquip
+    if not pending then return end
+    pendingEquip = nil -- first: a push that throws is said once (guard.step) and not tried again in every frame
+    if not shared.equipWhenReady(types, self, pending, equipRetryUntil, now, 'avatar', pendingNth, wornKeep) then
+        pendingEquip = pending
     end
 end
 
@@ -433,7 +530,10 @@ local function fallProbe()
 end
 
 local function forwardSkillUse(skillid, useType)
-    if not (SKILL_USE_FORWARDED[skillid] or (WEAPON_SKILL_HIT[skillid] and (useType or 0) == 0)) then return end
+    -- OT3-1063 finding 412: a Cast-on-Strike weapon's Enchant use too (useType 3): this body's blow
+    -- cast the enchantment (spellcasting.cpp); the owner's strike on a puppet counted nothing.
+    if not (SKILL_USE_FORWARDED[skillid] or (WEAPON_SKILL_HIT[skillid] and (useType or 0) == 0)
+        or (skillid == 'enchant' and useType == 3)) then return end
     core.sendGlobalEvent('mpAvatarSkillUse', { obj = self.object, skill = skillid, useType = useType or 0 })
 end
 
@@ -453,6 +553,9 @@ return guard.script({
             -- shop in front of a guard and be ignored, because the guard checked a bounty
             -- belonging to nobody. See mwmp/puppets.hpp.
             mp.setAvatar(self.object, true)
+            -- Finding 676: what avatars.lua told the engine about this body before now was dropped (the
+            -- body is active once its cell is loaded, seconds after the spawn at worst): it says it again.
+            core.sendGlobalEvent('mpAvatarActive', { obj = self.object })
         end,
         -- The policy outlives a script reload (puppet.lua onLoad): the engine unloads an
         -- inactive object's scripts and brings them back through onSave/onLoad, and the policy
@@ -466,7 +569,7 @@ return guard.script({
             if type(data) ~= 'table' then return end
             placed = data.placed == true
             if type(data.pvp) == 'table' then
-                pvp.hands = type(data.pvp.hands) == 'table' and data.pvp.hands or {}
+                pvp.hands = type(data.pvp.hands) == 'table' and data.pvp.hands or nil
                 pvp.mayHitMe = type(data.pvp.mayHitMe) == 'table' and data.pvp.mayHitMe or {}
                 pvp.me = data.pvp.me
             end
@@ -507,6 +610,7 @@ return guard.script({
                 else
                     dn.holdDowned()
                     segs, owed, jumpDue = {}, 0, nil
+                    useLatch, strike.pending, strike.nxt = false, false, nil -- finding 425: a tap while down is no swing at the revive
                     stop()
                     return
                 end
@@ -520,10 +624,10 @@ return guard.script({
                 -- stuttered: a minimum-strength shot for 2 damage no matter how long the
                 -- owner held the button (measured 1.6 per arrow from a long bow). A bow held
                 -- a moment longer harms nothing; keep it for a bounded while.
-                local keepUse = input and bit(input.flags, 3) and now - inputAt <= USE_HOLD_S
+                local keepUse = input and strike.pressed(input) and not strike.spent and now - inputAt <= USE_HOLD_S
                 segs, spendPrev, doneInPrev, owed, jumpDue = {}, 0, false, 0, nil
-                stop()
-                if keepUse and not dn.protectedNow() then self.controls.use = 1 end
+                stop(input ~= nil and bit(input.flags, 1))
+                if keepUse and not dn.protectedNow() then self.controls.use = strike.use(true) end
                 return
             end
             -- MOVE FOR AS LONG AS THE OWNER DID, WITH WHAT THE OWNER DID THEN. A timed input
@@ -582,8 +686,9 @@ return guard.script({
             end
             -- ONCE A SECOND while the owner moves: what this body did with it (#167 s172: one leg
             -- with the avatar nearly a run speed short of its owner). Speed, run flag, backlog,
-            -- owed: blocked, walking, or queued.
-            if (input.move or 0) ~= 0 or (input.side or 0) ~= 0 then
+            -- owed: blocked, walking, or queued. Finding 1028: not of a PLACED body, which does not walk: it said
+            -- speed=0 for every moving player every second, 200 lines a second in a full world.
+            if not placed and ((input.move or 0) ~= 0 or (input.side or 0) ~= 0) then
                 local nowS = core.getRealTime()
                 if nowS - (motionSaidAt or 0) >= 1 then
                     motionSaidAt = nowS
@@ -605,12 +710,13 @@ return guard.script({
             self.controls.movement = moveAxis
             self.controls.sideMovement = sideAxis
             local curYaw = self.rotation:getYaw()
-            self.controls.yawChange = shortestArc((ctl.yaw or curYaw) - curYaw)
+            local aim = strike.aimFor(core.getRealTime()) or ctl -- finding 1927
+            self.controls.yawChange = shortestArc((aim.yaw or curYaw) - curYaw)
             -- PITCH TOO. The input has always carried it (radians, same scale as the pose) and
             -- the avatar never applied it, so it aimed level: an arrow at a cliff-top archer, or
             -- a swing at a rat underfoot, went out flat no matter where the owner was looking.
             local curPitch = self.rotation:getPitch()
-            self.controls.pitchChange = (ctl.pitch or curPitch) - curPitch
+            self.controls.pitchChange = (aim.pitch or curPitch) - curPitch
             self.controls.run = bit(ctl.flags, 0)
             self.controls.sneak = bit(ctl.flags, 1)
             if placed then
@@ -637,7 +743,9 @@ return guard.script({
             -- compares a pose with where it stood when that seq left (player.lua posAt), so the
             -- false claim was a correction on every start, stop and turn: constant micro
             -- rubber-banding. Reported once per new seq; global.lua stamps the stream with it.
-            if input.seq and input.id then
+            -- Finding 2033: a PLACED body is nobody's correction, and an event per player and frame said this for a
+            -- stream that is not sent then (avatars.lua avatarStreamTick).
+            if input.seq and input.id and not placed then
                 if input.seq ~= appliedSeqSent then
                     appliedSeqSent = input.seq
                     appliedFrame = frameNo
@@ -666,12 +774,15 @@ return guard.script({
             -- now because combat.lua no longer forwards a real swing while the peer holds
             -- the cell -- so a blow lands exactly once, here.
             local body = mp.upperBody(self.object)
-            self.controls.use = strike.hold(useLatch or bit(input.flags, 3), body, core.getRealTime()) and 1 or 0
+            local okDead, isDead = pcall(types.Actor.isDead, self)
+            isDead = okDead and isDead == true
+            if isDead then useLatch = false; strike.die(strike.pressed(input)) end -- finding 425
+            self.controls.use = strike.use(strike.hold(useLatch or strike.pressed(input), body, core.getRealTime()))
             if dn.protectedNow() then self.controls.use = 0 end -- OT3-294: a protected body deals no blow
             -- WHAT THE BODY WAS DOING WHEN THE PRESS CAME, and a moment later (#159 s157: every
             -- press reached the controls, 1 of 113 swings reached the hit test). On each rising
             -- edge of use, and once ~0.3 s after it: attacking, staggered, stance, fatigue, weapon.
-            local useNow = self.controls.use == 1
+            local useNow = (self.controls.use or 0) ~= 0
             if useNow and not useWasOn then useProbeAt = core.getRealTime() + 0.3; useOnSince = core.getRealTime(); pressProbe('press') end
             if useProbeAt and core.getRealTime() >= useProbeAt then useProbeAt = nil; pressProbe('+0.3s') end
             -- THE FALLING EDGE, and a use held past 3 s (#178: NPC hp froze after ~10 landed blows;
@@ -861,15 +972,23 @@ return guard.script({
                         -- it landed right after the doc's own attributes had re-derived the right
                         -- one (s446: the endgame attributes never became fatigue). Only a SEEDING
                         -- doc (a new body, a handover) writes it; everything else, never.
-                        if d.b and not (k == 'ft' and not (stats.doc and docSeeds)) then stat.base = d.b end
+                        if d.b and not (k == 'ft' and not (stats.doc and docSeeds)) then
+                            -- Finding 1129: a new magicka maximum keeps the share of the bar, as this engine's
+                            -- own change of it does (recalculateMagicka), whichever of the two comes first.
+                            local was = stat.base
+                            stat.base = d.b
+                            if k == 'mp' and was ~= d.b then stat.current = shared.barScaled(stat.current, was, d.b) end
+                        end
                         -- A restore carries its change (`g`, playerstate.ts): added to what the
                         -- body holds NOW, so a bite or a report in between is not undone (s165).
-                        if d.g then stat.current = math.max(0, math.min(stat.base + (stat.modifier or 0), stat.current + d.g)) -- base + modifier: a Fortify raises the cap; capping at base cut a fortified bar on every spend (prod scan 2026-10-23)
-                        elseif d.c and docSeeds then stat.current = d.c end
+                        -- By the engine's rules (finding 1125): a Fortify's points stay on top.
+                        if d.g then stat.current = shared.barChanged(stat.current, stat.base, d.g)
+                        elseif d.c and docSeeds then stat.current = shared.barOnBody(types.Actor, self, statName, d.c, stat.base) end
                         -- A base that DROPS (chargen, a record edit) leaves current where it was;
                         -- the next bar report then hands the owner 50/30 magicka (prod 1.7.13).
-                        local cap = stat.base + (stat.modifier or 0)
-                        if stat.current > cap then stat.current = cap end
+                        if stat.current > stat.base then
+                            stat.current = math.min(stat.current, stat.base + shared.barEffects(types.Actor, self, statName))
+                        end
                     end
                 end
             end)
@@ -878,7 +997,9 @@ return guard.script({
         MP_Equip = function(data)
             local slots = {}
             for slot, id in pairs(data.slots or {}) do slots[tonumber(slot) or slot] = id end
-            pendingEquip = slots
+            local nth = nil
+            for slot, k in pairs(type(data.nth) == 'table' and data.nth or {}) do nth = nth or {}; nth[tonumber(slot) or slot] = tonumber(k) end
+            pendingEquip, pendingNth = slots, nth
             local said = {}
             for s, id in pairs(slots) do said[#said + 1] = tostring(s) .. '=' .. tostring(id) end
             -- OT3-1063 (live log read, pass 11): SAID ON CHANGE ONLY. Every MP_AvatarState re-applies
@@ -907,8 +1028,14 @@ return guard.script({
                 dn.holdDowned()
             elseif ev.kind == 'off' then
                 dn.on = false
+            elseif ev.kind == 'protect' then -- finding 1306: a story movie plays for them (said again while it does; 0 = over)
+                local left = (tonumber(ev.protectMs) or 0) / 1000
+                if left > 0 and not dn.protectedNow() then
+                    dn.movie, dn.floorHp = true, types.Actor.stats.dynamic.health(self).current
+                end
+                dn.protectUntil = left > 0 and now + math.min(left, dn.PROTECT_MAX_S) or 0
             elseif ev.kind == 'revive' then
-                dn.on = false
+                dn.on, dn.movie = false, nil
                 local okd, dead = pcall(types.Actor.isDead, self)
                 if okd and dead then
                     print('[mp] downed: revive reached a body still dead; bars left to the resurrect')
@@ -916,11 +1043,16 @@ return guard.script({
                     pcall(function()
                         local d = types.Actor.stats.dynamic
                         local hp, ft = d.health(self), d.fatigue(self)
-                        -- OT3-175: a repeat death within minutes: half of each base, as on the client.
-                        if ev.weakened then
-                            for _, s in ipairs({ hp, d.magicka(self), ft }) do s.current = math.max(1, math.floor(s.base / 2)) end
+                        -- Finding 426: every bar full. OT3-175: a repeat death within minutes: half of each
+                        -- base, as on the client. Finding 1128: under the effects back on this body by now.
+                        if ev.full or ev.weakened then
+                            for _, name in ipairs({ 'health', 'magicka', 'fatigue' }) do
+                                local s = d[name](self)
+                                local to = ev.weakened and math.max(1, math.floor(s.base / 2)) or s.base
+                                s.current = shared.barOnBody(types.Actor, self, name, to, s.base)
+                            end
                         end
-                        if ev.hp then hp.current = math.max(1, math.min(ev.hp, hp.base + (hp.modifier or 0))) end
+                        if ev.hp then hp.current = math.max(1, math.min(ev.hp, hp.base + shared.barEffects(types.Actor, self, 'health'))) end
                         if ev.fatigueFraction then ft.current = ft.base * math.max(0, math.min(1, ev.fatigueFraction)) end
                     end)
                 end
@@ -933,7 +1065,7 @@ return guard.script({
         end,
         mpAvatarPolicy = function(data)
             if data.placed ~= nil then placed = data.placed == true end
-            if type(data.hands) == 'table' then pvp.hands = data.hands end
+            if type(data.hands) == 'table' then pvp.hands = data.hands elseif data.me ~= nil then pvp.hands = nil end
             if type(data.mayHitMe) == 'table' then pvp.mayHitMe = data.mayHitMe end
             if data.me ~= nil then pvp.me = tostring(data.me) end
             if data.border ~= nil then border = data.border == true end
@@ -967,8 +1099,11 @@ return guard.script({
                 end
             end
             if bit(data.flags, 2) and not timed then jumpLatch = true end
-            if bit(data.flags, 3) then useLatch = true end
-            strike.input(bit(data.flags, 3), core.getRealTime())
+            local pressed = strike.pressed(data)
+            if pressed and not strike.spent then useLatch = true end
+            if strike.nxt and not bit(data.flags, 4) then strike.nxt, strike.down = nil, false end -- the weapon is away: no blow waits (finding 431)
+            strike.input(pressed, core.getRealTime(), timed and data.simMs / 1000 or nil, math.floor(data.flags / 64) % 4,
+                { yaw = data.yaw, pitch = data.pitch })
         end,
     },
 })

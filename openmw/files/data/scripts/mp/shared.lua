@@ -34,6 +34,18 @@ function shared.cellsVisible(a, b)
     return math.abs(tonumber(ax) - tonumber(bx)) <= 1 and math.abs(tonumber(ay) - tonumber(by)) <= 1
 end
 
+-- OT3-1063 finding 1883: CAN THE DISTANCE BETWEEN THESE TWO BE MEASURED? The sim peer holds every occupied room
+-- at once and each interior has its own coordinates round 0. The Lua twin of the engine's MWMP::roomsMeet: the same
+-- interior, or both in the open. A cell that cannot be read is no contradiction.
+function shared.oneSpace(a, b)
+    local function key(o)
+        local ok, k = pcall(function() return o.cell.isExterior and '' or shared.cellKeyOf(o.cell) end)
+        return ok and k or nil
+    end
+    local ka, kb = key(a), key(b)
+    return ka == nil or kb == nil or ka == kb
+end
+
 -- OT3-566: IS THIS OBJECT IN THE CELL A FORWARDED CLAIM NAMES? The wire resolves a RefNum to
 -- the object wherever this engine has it loaded, and the server reach-checks only the cell the
 -- client named, so a client naming its own cell and a far object's ref reached that object
@@ -73,6 +85,145 @@ end
 -- flags arrive as LSER doubles; pure-arithmetic bit test
 function shared.bit(flags, n)
     return math.floor((flags or 0) / 2 ^ n) % 2 == 1
+end
+
+-- OT3-1063 finding 429: WHICH ATTACK A PLAYER'S PRESS IS (1 chop, 2 slash, 3 thrust, 0 = the engine picks
+-- at random): mwmechanics/character.cpp getMovementBasedAttackType, or getBestAttack when "Always Use
+-- Best Attack" is on. The engine asks this of the player's own body only; the avatar has to be told.
+-- `rec` is the held weapon's record (nil = bare hands, which have no best attack).
+function shared.attackKind(move, side, best, rec)
+    if best then
+        if not rec then return 0 end
+        local chop = (rec.chopMinDamage or 0) + (rec.chopMaxDamage or 0)
+        local slash = (rec.slashMinDamage or 0) + (rec.slashMaxDamage or 0)
+        local thrust = (rec.thrustMinDamage or 0) + (rec.thrustMaxDamage or 0)
+        if slash == chop and slash == thrust then return 2 end
+        if thrust >= chop and thrust >= slash then return 3 end
+        return slash >= chop and 2 or 1
+    end
+    move, side = math.abs(move or 0), math.abs(side or 0)
+    if move > side + 0.2 then return 3 end
+    if side > move + 0.2 then return 2 end
+    return 1
+end
+
+-- The kind of the press our own body makes now. The engine modules are passed in (this file stays pure).
+function shared.pressKind(self, types, mp)
+    local okb, best = pcall(mp.bestAttack)
+    best = okb and best == true
+    local rec
+    if best then
+        local w = types.Actor.getEquipment(self, types.Actor.EQUIPMENT_SLOT.CarriedRight)
+        rec = w and types.Weapon.objectIsInstance(w) and types.Weapon.record(w) or nil
+    end
+    return shared.attackKind(self.controls.movement, self.controls.sideMovement, best, rec)
+end
+
+-- OT3-1063 finding 577: THE POSE OF A JUMP (bit 2) carries the take-off speed, u/s, in the byte that is the walk
+-- ratio in every other pose (0 to 2 in 256 steps, so 16 u/s a step up to 4096). Nothing reads the ratio of a jump.
+local HOP_UNIT = 2048
+function shared.hopCode(speed) return math.max(0, math.min(2, (tonumber(speed) or 0) / HOP_UNIT)) end
+function shared.hopSpeed(code) return (tonumber(code) or 0) * HOP_UNIT end
+
+-- Is there anything to say of how we stand (`p`, against `was`, the last pose sent)? A step, a turn, a swing or a drawn
+-- weapon while standing still, and (OT3-1063 finding 1913) the look up or down: a bow is drawn along it, and an archer
+-- who stood and raised it aimed at the ground on every other screen while the arrow flew upward. Only then (`aims`,
+-- asked when the look did change): a copy shows it for nothing else, and everybody who looks around in a town would send
+-- a pose for each look. Two steps of the wire (a byte for half a turn: 0.0123).
+function shared.poseChanged(p, was, aims)
+    return was == nil or (p.x - was.x) ^ 2 + (p.y - was.y) ^ 2 + (p.z - was.z) ^ 2 > 0.25
+        or math.abs(p.yaw - was.yaw) > 0.005 or p.flags ~= was.flags
+        or math.abs((p.pitch or 0) - (was.pitch or 0)) > 0.025 and aims ~= nil and aims() == true
+end
+-- A drawn bow, crossbow or throwing weapon: what the engine draws along the look (character.cpp setPitchFactor).
+function shared.aimsAlongLook(types, body)
+    local ok, yes = pcall(function()
+        if types.Actor.getStance(body) ~= types.Actor.STANCE.Weapon then return false end
+        local held = types.Actor.getEquipment(body, types.Actor.EQUIPMENT_SLOT.CarriedRight)
+        if not held or not types.Weapon.objectIsInstance(held) then return false end
+        local kind, T = types.Weapon.record(held).type, types.Weapon.TYPE
+        return kind == T.MarksmanBow or kind == T.MarksmanCrossbow or kind == T.MarksmanThrown
+    end)
+    return ok and yes == true
+end
+-- Finding 1913: does the jump key lift this body? Not in the air, and not with more than it can carry (its jump speed is
+-- 0 then): said as a jump all the same, the player's copy hopped on every other screen.
+function shared.leavesGround(types, body, mp)
+    local okG, ground = pcall(types.Actor.isOnGround, body)
+    local okW, swims = pcall(types.Actor.isSwimming, body)
+    if okG and ground == false and not (okW and swims) then return false end
+    local okJ, v = pcall(mp.jumpSpeed)
+    return not (okJ and v == 0)
+end
+
+-- OT3-1063 finding 578: A CLICK GOES PAST A FRIEND. Activate on a player's body does nothing (there is nobody to
+-- talk to in it), so one who stood in front of a door, a chest or a merchant took the click for good. Look
+-- again along the crosshair without the players' `bodies`, as far as the engine does (World::getFocusObject),
+-- and hand what is there to global.lua. `e`: the engine modules (this file stays pure).
+function shared.pressBehind(e, bodies)
+    local ignore = { e.self.object }
+    for _, b in ipairs(bodies or {}) do ignore[#ignore + 1] = b end
+    local from = e.camera.getPosition()
+    local dir = e.camera.viewportToWorldVector(e.util.vector2(0.5, 0.5)):normalize()
+    local reach = (tonumber(e.core.getGMST('iMaxActivateDist')) or 192) + (e.camera.getThirdPersonDistance() or 0)
+    e.nearby.asyncCastRenderingRay(e.async:callback(function(res)
+        if res and res.hit and res.hitObject then e.core.sendGlobalEvent('mpActivateBehind', { obj = res.hitObject }) end
+    end), from, from + dir * reach, { ignore = ignore })
+end
+
+-- THE STAGGER OF A BLOW: one of the five hit animations, as the engine plays it. OT3-1063 finding 573: it runs a
+-- second and stands over the walk on the legs, and a body moves by its legs' animation, so a body whose feet
+-- the blow does not hold (a player's: finding 427) plays it from the waist up while it moves, and gives the
+-- legs back when it sets off. `holds`: an NPC or a creature, whose real body stops for it on its holder.
+function shared.newFlinch(self)
+    local legs = nil -- the group that has our legs
+    local function moving() return math.abs(self.controls.movement or 0) > 0.01 or math.abs(self.controls.sideMovement or 0) > 0.01 end
+    local M = {}
+    function M.play(holds)
+        local okA, anim = pcall(require, 'openmw.animation')
+        if not okA then return end
+        local hits = {}
+        for i = 1, 5 do if anim.hasGroup(self, 'hit' .. i) then hits[#hits + 1] = 'hit' .. i end end
+        if #hits == 0 then return end
+        local group = hits[math.random(#hits)]
+        local upper = not holds and moving()
+        anim.playBlended(self, group, { priority = anim.PRIORITY.Hit, blendMask = upper and anim.BLEND_MASK.UpperBody or nil })
+        legs = not holds and not upper and group or nil
+    end
+    -- Finding 575: a shield block, as character.cpp refreshHitRecoilAnims plays it: the shield arm over all,
+    -- the legs under the walk.
+    function M.block()
+        local okA, anim = pcall(require, 'openmw.animation')
+        if not okA or not anim.hasGroup(self, 'shield') then return end
+        local P, G = anim.PRIORITY, anim.BONE_GROUP
+        anim.playBlended(self, 'shield', { startKey = 'block start', stopKey = 'block stop',
+            priority = { [G.LowerBody] = P.WeaponLowerBody, [G.Torso] = P.Hit, [G.LeftArm] = P.Block, [G.RightArm] = P.Hit } })
+    end
+    function M.tick() -- every frame, after the controls are set
+        if legs and moving() then
+            local group = legs
+            legs = nil
+            local okA, anim = pcall(require, 'openmw.animation')
+            if okA then pcall(anim.cancel, self, group) end
+        end
+    end
+    return M
+end
+
+-- Finding 712: WHAT RUNS ONCE A SECOND HAS ITS OWN MOMENT IN THE SECOND. Armed as "now + 1", whatever was
+-- once due in the same frame (the first frame, and any long one) stayed in one frame for the rest of
+-- the session, and that frame was the hitch a slow machine showed every second. On a grid each finds
+-- its own place again. The wait is never longer than the period.
+shared.BEATS = { -- name -> { period, moment } in seconds, two frames apart at 20 fps
+    poll = { 1, 0 }, mirror = { 0.5, 0.1 }, attach = { 1, 0.22 }, plates = { 0.5, 0.35 }, diffs = { 1, 0.47 },
+    scripts = { 5, 0.72 },
+    -- Finding 2025: the character's own looks, and the two long ones beside them, between those.
+    pack = { 2, 1.66 }, numbers = { 1, 0.92 }, look = { 1, 0.53 }, gear = { 0.5, 0.28 },
+    itemVars = { 5, 1.16 }, reactions = { 10, 3.41 },
+}
+function shared.nextBeat(now, name)
+    local period, moment = shared.BEATS[name][1], shared.BEATS[name][2]
+    return now + period - (now - moment) % period
 end
 
 function shared.shortestArc(a)
@@ -131,6 +282,84 @@ function shared.conjuredBoundRecords(core, activeSpells)
     return out
 end
 
+-- Finding 1523: WHICH OF TWO OF ONE KIND. A slot names a record, and a pack may hold a good sword and a worn or broken
+-- one of it. The better one first: by condition, then by charge.
+local function fill(types, item)
+    local ok, d = pcall(function() return types.Item.itemData(item) end)
+    if not ok or not d then return math.huge, math.huge end
+    return tonumber(d.condition) or math.huge, tonumber(d.enchantmentCharge) or math.huge
+end
+local function better(c1, e1, c2, e2) return c1 > c2 or (c1 == c2 and e1 > e2) end
+function shared.isBroken(types, item) return (fill(types, item)) == 0 end
+-- For each worn slot whose record the pack holds in different states: { s = slot, k = the worn one is the k-th best }.
+-- A place, not a condition: it changes when the other one is taken in hand and not with every blow. nil when none.
+function shared.wornNth(types, actor, worn)
+    local out = {}
+    pcall(function()
+        local inv = types.Actor.inventory(actor)
+        for slot, item in pairs(worn) do
+            if inv:countOf(item.recordId) > (item.count or 1) then
+                local c, e = fill(types, item)
+                local k, differ = 1, false
+                for _, o in ipairs(inv:findAll(item.recordId)) do
+                    local c2, e2 = fill(types, o)
+                    if c2 ~= c or e2 ~= e then differ = true end
+                    if better(c2, e2, c, e) then k = k + (o.count or 1) end
+                end
+                if differ then out[#out + 1] = { s = slot, k = k } end
+            end
+        end
+    end)
+    table.sort(out, function(x, y) return x.s < y.s end)
+    return #out > 0 and out or nil
+end
+function shared.nthMap(list)
+    local out = {}
+    for _, x in pairs(type(list) == 'table' and list or {}) do
+        if type(x) == 'table' and tonumber(x.s) and tonumber(x.k) then out[tonumber(x.s)] = tonumber(x.k) end
+    end
+    return next(out) and out or nil
+end
+-- The k-th best unit of `list` that `used` has not taken; `cur` wins between equals. nil when all are taken.
+local function kthBest(types, list, k, cur, used)
+    local by = {}
+    for i, it in ipairs(list) do
+        if (it.count or 1) > 0 and not used[it] then local c, e = fill(types, it); by[#by + 1] = { it = it, c = c, e = e, i = it == cur and 0 or i, n = it.count or 1 } end
+        if used[it] then local c, e = fill(types, it); by[#by + 1] = { c = c, e = e, i = i, n = it.count or 1 } end -- taken: it has its place, not the pick
+    end
+    if #by == 0 then return nil end -- none of the kind here: the slot keeps the record's name
+    table.sort(by, function(x, y)
+        if x.c ~= y.c or x.e ~= y.e then return better(x.c, x.e, y.c, y.e) end
+        return x.i < y.i
+    end)
+    local units, at = 0, #by
+    for i, x in ipairs(by) do units = units + x.n; if units >= k then at = i; break end end
+    for i = at, #by do if by[i].it then return by[i].it end end
+    for i = at - 1, 1, -1 do if by[i].it then return by[i].it end end
+    return nil
+end
+
+-- The login's half: `slots` with the item itself where `nth` names one of several, or nil while the pack does not show
+-- that many of them, or not yet their states (both land after the record does).
+function shared.nthSlots(types, actor, slots, nth)
+    local out, used = {}, {}
+    for slot, id in pairs(slots) do out[slot] = id end
+    for slot, k in pairs(nth) do
+        if slots[slot] then
+            local list, units, c0, e0, differ = types.Actor.inventory(actor):findAll(slots[slot]), 0, nil, nil, false
+            for _, it in ipairs(list) do
+                local c, e = fill(types, it)
+                if c0 and (c ~= c0 or e ~= e0) then differ = true end
+                c0, e0, units = c, e, units + (it.count or 1)
+            end
+            if units < k or not differ then return nil end
+            local pick = kthBest(types, list, k, nil, used)
+            if pick then used[pick] = true; out[slot] = pick end
+        end
+    end
+    return out
+end
+
 -- setEquipment only works once the granted items exist in the inventory (createObject+moveInto
 -- lands a frame or more later): wait until every pending record is there or the deadline
 -- passes, then equip. Returns true once it has tried, and the caller drops `pending`.
@@ -138,19 +367,68 @@ end
 -- hold two of the same record: the single item an equipment push fabricated before the
 -- inventory doc arrived, and the real stack the doc granted beside it. A quiver bound to the
 -- lone arrow loosed one shot with the other twenty-three still in the pack.
-function shared.equipWhenReady(types, actor, pending, deadline, now, tag)
-    local best = {}
+-- Finding 1523: never a broken one while there is another. `nth` (slot -> k, shared.wornNth) says which one the owner
+-- wears; `keep` (the caller's table) remembers what was put on for it: while the k and the other ones are the same, what
+-- is worn stays, for this body's own blows wear it down before the owner has heard of them.
+function shared.equipWhenReady(types, actor, pending, deadline, now, tag, nth, keep)
+    nth, keep = nth or {}, keep or {}
+    local stacks, units = {}, {}
     for _, item in ipairs(types.Actor.inventory(actor):getAll()) do
-        local b = best[item.recordId]
-        if not b or (item.count or 1) > (b.count or 1) then best[item.recordId] = item end
+        local l = stacks[item.recordId]
+        if not l then l = {}; stacks[item.recordId] = l end
+        l[#l + 1] = item
+        units[item.recordId] = (units[item.recordId] or 0) + (item.count or 1)
     end
     if now <= deadline then
         for _, id in pairs(pending) do
-            if not best[id] then return false end
+            if not stacks[id] then return false end
+        end
+        for slot, k in pairs(nth) do
+            local id = pending[slot]
+            if id and units[id] < k then -- the other one is on its way; a fresh push does not start the wait again
+                keep.since = keep.since or now
+                if now - keep.since < 3 then return false end
+            end
         end
     end
-    local slots = {}
-    for slot, id in pairs(pending) do slots[slot] = best[id] or id end
+    keep.since = nil
+    local okW, worn = pcall(function() return types.Actor.getEquipment(actor) end)
+    if not okW or type(worn) ~= 'table' then worn = {} end
+    local order, slots, used = {}, {}, {}
+    for slot in pairs(pending) do order[#order + 1] = slot end
+    table.sort(order, function(a, b) return (tonumber(a) or 0) < (tonumber(b) or 0) end)
+    for _, slot in ipairs(order) do
+        local id, k = pending[slot], nth[slot]
+        local list, cur, pick = stacks[id] or {}, nil, nil
+        for _, it in ipairs(list) do
+            if worn[slot] and (it == worn[slot] or (it.id ~= nil and it.id == worn[slot].id)) and not used[it] then cur = it end
+        end
+        local function others(but)
+            local t = {}
+            for i, it in ipairs(list) do if it ~= but then local c, e = fill(types, it); t[#t + 1] = tostring(it.id or i) .. ':' .. c .. ':' .. e end end
+            return table.concat(t, ' ')
+        end
+        if k then
+            local was = keep[slot]
+            if cur and was and was.id == id and was.k == k and was.others == others(cur) then pick = cur
+            else pick = kthBest(types, list, k, cur, used) end
+            keep[slot] = pick and { id = id, k = k, others = others(pick) } or nil
+        else
+            keep[slot] = nil
+            local pickBroken
+            for _, it in ipairs(list) do
+                if not used[it] then
+                    local broken = #list > 1 and shared.isBroken(types, it)
+                    local n, m = it.count or 1, pick and (pick.count or 1) or 0
+                    if not pick or (pickBroken and not broken) or (pickBroken == broken and (n > m or (n == m and it == cur))) then
+                        pick, pickBroken = it, broken
+                    end
+                end
+            end
+        end
+        if pick then used[pick] = true end
+        slots[slot] = pick or id -- a second one of the same stack: the engine splits it off by the record's name
+    end
     local ok, err = pcall(types.Actor.setEquipment, actor, slots)
     if not ok then print('[mp] ' .. tag .. ' equip failed: ' .. tostring(err)) end
     return true
@@ -243,20 +521,44 @@ end
 
 -- Finding 025: RECALL AND THE INTERVENTIONS LEAVE THE FOLLOWERS BEHIND, as vanilla does
 -- (ActionTeleport's teleportFollowers is false for them, true for a door and for travel). The
--- client's engine notes such a move of the player (mp.takeSelfLoneTeleport, with `at` = when it
+-- client's engine notes such a move of the player (mp.takeSelfTeleport, with `at` = when it
 -- was taken); it explains the jump it is declaring when it is recent (SCRIPT_MOVE_S), in the same
 -- cell and put the player within SNAP of where they now are. The jump's PlayerCellChange then
 -- says `alone`, and the peer does not carry the avatar's followers (shared.carriesFollowers).
 function shared.loneJump(lone, cellKey, x, y, z, now)
-    if type(lone) ~= 'table' or type(lone.at) ~= 'number' or now - lone.at > shared.SCRIPT_MOVE_S then return false end
+    if type(lone) ~= 'table' or lone.carries == true or type(lone.at) ~= 'number' or now - lone.at > shared.SCRIPT_MOVE_S then return false end
     if lone.cellKey ~= cellKey or type(lone.x) ~= 'number' or type(lone.y) ~= 'number' or type(lone.z) ~= 'number' then return false end
     local dx, dy, dz = x - lone.x, y - lone.y, z - lone.z
     return dx * dx + dy * dy + dz * dz <= 256 * 256
 end
 
+-- Finding 1881: A HATCH OR A LADDER INSIDE ONE ROOM IS A DOOR, HOWEVER SHORT. 36 load doors lead 130 to 500 u on in their
+-- own cell (the Balmora fighters' hall, houses in Pelagiad). A move under SNAP_DIST is announced to nobody, and the body on
+-- the peer follows our poses, so the followers were never carried: they stood a floor below with no way up. `move` is
+-- the engine's note of a teleport that brings followers; it is this frame's move when we stand where it put us.
+function shared.doorHop(move, cellKey, x, y, z, now)
+    if type(move) ~= 'table' or move.carries ~= true or type(move.at) ~= 'number' or now - move.at > shared.SCRIPT_MOVE_S then return false end
+    if move.cellKey ~= cellKey or type(move.x) ~= 'number' or type(move.y) ~= 'number' or type(move.z) ~= 'number' then return false end
+    local dx, dy, dz = x - move.x, y - move.y, z - move.z
+    return dx * dx + dy * dy + dz * dz <= 64 * 64
+end
+
 -- Does the peer carry a leader's followers along on this move? Not on a lone teleport (finding
 -- 025), not on a short open-world hop (OT3-1002); otherwise yes (a door, travel, a script's
 -- PositionCell of the leader).
+-- OT3-1063 finding 211: WHICH FOLLOWERS GO THROUGH THE DOOR. Vanilla's rule for the player
+-- (actionteleport.cpp executeImp: getFollowers(actor, followers, toExterior, includeHostiles=true)):
+-- every follower within 800 u comes, FIGHTING OR NOT, except one with `stayoutside == 1` standing
+-- in an exterior when the destination is an interior. The peer skipped any follower in combat, so
+-- a companion still fighting the mudcrab a friend was fighting stayed in the street when its
+-- leader went indoors (or boarded a strider/boat), and stood at the door after the fight, its
+-- leader a cell away. `dist` is from where the leader stood; `stayOutside` the local's value.
+function shared.followsThroughDoor(dist, stayOutside, fromExterior, toInterior)
+    if type(dist) ~= 'number' or dist > 800 then return false end
+    if toInterior and fromExterior and stayOutside == 1 then return false end
+    return true
+end
+
 function shared.carriesFollowers(prevCell, cellKey, from, to)
     if type(to) == 'table' and to.alone == true then return false end
     return not shared.followersWalkTo(prevCell, cellKey, from, to)
@@ -284,6 +586,16 @@ shared.CARRY_NAV_NEAR = 32 -- flat distance to the navmesh, when the leader's ow
 shared.CARRY_NEAR = 96 -- flat: a follower this close to the landing point (pushed off the overlap, not walked off) is moved
 shared.CARRY_ASK_S = 2 -- an answer later than this is stale: the followers stay where they are
 local CELL_SIZE = 8192
+
+-- OT3-1063 finding 803: the height a friend carried to another player's spot ends at. `asked` is that
+-- spot's z, `landed` where the engine's ground trace put us, `level` the cell's water level (nil = no
+-- water). Beside a swimmer or a diver at their depth, on the surface under one in the air over water;
+-- on the ground everywhere else. nil = the trace's answer stands.
+function shared.landingZ(asked, landed, level)
+    if type(level) ~= 'number' then return nil end
+    local float = math.min(asked, level)
+    return landed < float - 16 and float or nil
+end
 
 -- Where to look: { x, y, ring, angle, top, bottom } in order of preference (the nearer ring
 -- first, straight behind first in a ring). `yaw` is the leader's facing (MW: 0 = +Y, clockwise;
@@ -458,6 +770,16 @@ shared.BASE_SKILLS = { block = true, armorer = true, mediumarmor = true, heavyar
     illusion = true, conjuration = true, mysticism = true, restoration = true, alchemy = true, unarmored = true,
     security = true, sneak = true, acrobatics = true, lightarmor = true, shortblade = true, marksman = true,
     mercantile = true, speechcraft = true, handtohand = true }
+-- Finding 1572: a client-class script's ModResist<effect> (the spriggans, at each rising), carried out by the holder,
+-- where a spell lands. Returns the effect id and the change, nil for anything else.
+shared.RESISTS = { resistfire = true, resistfrost = true, resistshock = true, resistmagicka = true, resistpoison = true,
+    resistparalysis = true, resistnormalweapons = true, resistcommondisease = true, resistblightdisease = true,
+    resistcorprusdisease = true }
+function shared.resistOrder(stat, op, value)
+    local s, v = string.lower(tostring(stat or '')), tonumber(value)
+    if not shared.RESISTS[s] or op ~= 'mod' or not v or v ~= v or v == 0 or math.abs(v) > 100 then return nil end
+    return s, math.floor(v)
+end
 function shared.baseStatOrder(stat, op, value, base)
     local s = string.lower(tostring(stat or ''))
     local group = shared.BASE_ATTRIBUTES[s] and 'attributes' or (shared.BASE_SKILLS[s] and 'skills') or nil
@@ -528,6 +850,150 @@ function shared.escortPackageFor(forEach, targetId)
         if ok and hit then found = p end
     end)
     return found
+end
+
+-- OT3-1063 (finding 243, OT3-1709): END A CONVERSATION WITH EVERY SERVICE WINDOW ON IT. A
+-- removeMode('Dialogue') under an open Barter (Training, Travel, Companion...) left the stack
+-- {Barter}: the engine (uibindings _setUiModeStack) popped both and re-pushed Barter with no
+-- target, TradeWindow::setPtr threw ("Invalid argument") and the window closed through an engine
+-- error. Removed from the top down to the Dialogue, every stack the engine is handed is a pop.
+-- `UI` is I.UI (its `modes` is the live stack mirror).
+function shared.closeConversation(UI)
+    local snap = {}
+    for i = 1, #UI.modes do snap[i] = UI.modes[i] end
+    local bottom = nil
+    for i = 1, #snap do if snap[i] == 'Dialogue' then bottom = i; break end end
+    if not bottom then return end
+    for i = #snap, bottom, -1 do pcall(UI.removeMode, snap[i]) end
+end
+
+-- Finding 563: every window that belongs to an NPC or a container, closed from the top down to the
+-- lowest of them, before a guard's arrest opens over them. Vanilla's guard never arrives while a
+-- window is open (the game is paused); here the trade under the arrest came back with no target, so
+-- what was bought or sold in it then was reported to nobody.
+local OWNED_WINDOWS = { Dialogue = true, Container = true, Barter = true, Training = true, Travel = true,
+    SpellBuying = true, SpellCreation = true, Enchanting = true, MerchantRepair = true, Companion = true }
+-- Finding 804: `moved` = the server is taking us somewhere else. A book or scroll closes too then: it
+-- may lie on a table there, and its window has a Take button.
+function shared.closeOwnedWindows(UI, moved)
+    local snap, bottom = {}, nil
+    for i = 1, #UI.modes do snap[i] = UI.modes[i] end
+    for i = 1, #snap do
+        if OWNED_WINDOWS[snap[i]] or (moved and (snap[i] == 'Book' or snap[i] == 'Scroll')) then bottom = i; break end
+    end
+    if not bottom then return end
+    for i = #snap, bottom, -1 do pcall(UI.removeMode, snap[i]) end
+end
+
+-- OT3-1063 (finding 555): THE SESSION ENDED: CLOSE ITS WINDOWS, NOT THE ONES THE ENGINE MUST FINISH.
+-- The creation windows are drawn without their mode and only their own buttons remove them: with
+-- the mode popped they stayed up with no cursor, and the ship's scripts walked on without an answer.
+-- A jail term or a rest fades the screen back in only when its bar has run out: popped, black.
+-- `UI` is I.UI (its `modes` is the live stack mirror). What lies over such a window closes.
+local FINISHES = { Jail = true, Rest = true }
+function shared.closeSessionWindows(UI)
+    local snap = {}
+    for i = 1, #UI.modes do snap[i] = UI.modes[i] end
+    local keep = 0
+    for i = 1, #snap do if FINISHES[snap[i]] or string.sub(snap[i], 1, 7) == 'Chargen' then keep = i end end
+    if keep == 0 then
+        if #snap > 0 then UI.setMode() end
+        return
+    end
+    for i = #snap, keep + 1, -1 do UI.removeMode(snap[i]) end
+end
+
+-- OT3-1063 finding 381: THE USE BIT A FRIEND SEES. playercontrols leaves controls.use set when a menu
+-- opens with the key down (backlog 263), so a menu holds no swing; the harness's forced press is
+-- not a key and is kept. Both senders (the input tier and the fallback poses) use this one rule.
+function shared.useBit(use, inMenu, forced)
+    if forced then return true end
+    return use ~= nil and use ~= 0 and use ~= false and not inMenu
+end
+
+-- Finding 1140: WHERE AN ACTOR FELL rides its death report (`body`, returned): its killers find it there when
+-- they come back, as the server's record of a private fight has no other word on it.
+function shared.fell(obj, body)
+    pcall(function()
+        local p = obj.position
+        body.x, body.y, body.z = p.x, p.y, p.z
+        body.rotZ = obj.rotation:getYaw()
+    end)
+    -- Finding 1145: and its own place, where the world brings it back (actors.riseAtHome), when that is in this room or outdoors.
+    pcall(function()
+        local home, to = obj.startingCell, obj.startingPosition
+        if not obj.contentFile or not (home == obj.cell or (home.isExterior and obj.cell.isExterior)) then return end
+        body.home = { x = to.x, y = to.y, z = to.z }
+    end)
+    -- Finding 1975: and which of its falls it plays here, so that it falls the same way on every page.
+    pcall(function() body.fall = require('openmw.mp').deathFall(obj) end)
+    return body
+end
+
+-- Finding 1371: does a second use of `id` run BESIDE the first? A potion's and an ingredient's does
+-- (spellcasting.cpp Flag_Stackable); a spell, a power or an enchanted item cast again replaces itself.
+function shared.stacksOnBody(types, id)
+    for _, name in ipairs({ 'Potion', 'Ingredient' }) do
+        local T = types[name]
+        local ok, rec = pcall(function() return T and T.record(id) end)
+        if ok and type(rec) ~= 'nil' and rec ~= false then return true end
+    end
+    return false
+end
+
+-- OT3-2252 (finding 1125): WHAT A RUNNING FORTIFY OR DRAIN HOLDS OF A BAR ('health' | 'magicka' |
+-- 'fatigue'): the points of the Fortify, the points of the Drain. The engine moves only the bar's
+-- current for them (spelleffects.cpp adjustDynamicStat); the bar's `modifier` stays 0 for ever, so
+-- asking it saw no effect at all. An ability's Fortify moves the base instead and is not counted.
+function shared.barEffects(Actor, obj, stat)
+    local fort, drain = 0, 0
+    pcall(function()
+        local fx = Actor.activeEffects(obj)
+        local f, d = fx:getEffect('fortify' .. stat), fx:getEffect('drain' .. stat)
+        fort, drain = f and tonumber(f.magnitude) or 0, d and tonumber(d.magnitude) or 0
+        if fort > 0 then
+            for _, sp in pairs(Actor.activeSpells(obj)) do
+                if sp.affectsBaseValues then
+                    for _, e in ipairs(sp.effects or {}) do
+                        if e.id == 'fortify' .. stat then fort = fort - (tonumber(e.magnitudeThisFrame) or 0) end
+                    end
+                end
+            end
+        end
+    end)
+    return math.max(0, fort), math.max(0, drain)
+end
+-- Where a bar at `cur` stands once its effects went from (fort0, drain0) to (fort1, drain1), by the
+-- engine's rules (stat.cpp setCurrent): a Fortify goes over the base, its end and a Drain may go
+-- below zero, and a Drain's end gives back no more than the base has room for.
+function shared.barAfterEffects(cur, base, fort0, drain0, fort1, drain1)
+    cur = cur + (fort1 - fort0)
+    if drain1 > drain0 then return cur - (drain1 - drain0) end
+    if drain1 < drain0 and cur < base then return math.min(base, cur + (drain0 - drain1)) end
+    return cur
+end
+-- Magicka or fatigue at `cur` of `was` once the maximum is `base`: the same share of it (creaturestats.cpp
+-- setAttribute, recalculateMagicka; finding 1129).
+function shared.barScaled(cur, was, base)
+    if was == base then return cur end
+    return was > 0 and cur * base / was or 0
+end
+-- Finding 1126: a bar handed to a body has no effect's points in it (the server takes them out,
+-- playerstore.ts settledBar): this is where it stands on a body with what is running there now.
+function shared.barOnBody(Actor, obj, stat, c, base)
+    local fort, drain = shared.barEffects(Actor, obj, stat)
+    return shared.barAfterEffects(c, base, 0, 0, fort, drain)
+end
+-- ...and the other way round: this body's bar without them. `s`: the engine's dynamic stat.
+function shared.barWithout(Actor, obj, stat, s)
+    local fort, drain = shared.barEffects(Actor, obj, stat)
+    return shared.barAfterEffects(s.current, s.base, fort, drain, 0, 0)
+end
+-- A gain or a spend put on a bar, by the same rules: a gain fills up to the base and does nothing to
+-- a bar a Fortify holds above it; a spend stops at zero and does not lift a bar a Drain holds below.
+function shared.barChanged(cur, base, change)
+    if change > 0 then return cur >= base and cur or math.min(base, cur + change) end
+    return cur <= 0 and cur or math.max(0, cur + change)
 end
 
 return shared

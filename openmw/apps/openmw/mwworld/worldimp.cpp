@@ -3,6 +3,7 @@
 #include "worldimp.hpp"
 
 #include <charconv>
+#include <chrono>
 #include <vector>
 
 #ifdef __EMSCRIPTEN__
@@ -38,6 +39,7 @@
 #include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/mathutil.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
@@ -92,7 +94,14 @@
 
 #include "../mwclass/door.hpp"
 
+#include "../mwmp/nearestmarker.hpp"
+#include "../mwmp/bootroom.hpp"
+#include "../mwmp/hazard.hpp"
+#include "../mwmp/navrooms.hpp"
+#include "../mwmp/placespot.hpp"
+#include "../mwmp/onewayroom.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/torchlight.hpp"
 #include "waterplane.hpp"
 
 #include "../mwphysics/actor.hpp"
@@ -117,6 +126,22 @@
 
 namespace MWWorld
 {
+    // Finding 1398: a place or a turn that is not a number is refused, whoever asks: the old one stays.
+    static bool usableFor(const Ptr& ptr, const osg::Vec3f& v, std::string_view what)
+    {
+        if (Misc::usable3(v))
+            return true;
+        static Misc::SayRarely say;
+        if (say.due(Misc::steadySeconds()))
+        {
+            const ESM::Position& pos = ptr.getRefData().getPosition();
+            Log(Debug::Error) << "Refused, not a number: a " << what << " (" << v.x() << " " << v.y() << " " << v.z()
+                              << ") for " << ptr.getCellRef().getRefId() << " at (" << pos.pos[0] << " " << pos.pos[1]
+                              << " " << pos.pos[2] << "); seen " << say.count() << " times. It stays as it was.";
+        }
+        return false;
+    }
+
     namespace
     {
         std::vector<std::pair<GlobalVariableName, ESM::Variant>> generateDefaultGlobals()
@@ -293,6 +318,21 @@ namespace MWWorld
         mTimeManager->setup(mGlobalVariables);
     }
 
+    std::string World::startCellName()
+    {
+#ifdef __EMSCRIPTEN__
+        // OT3-2220: a returning online character waits for the server's record in a small room, not in the open at
+        // the default start (mwmp/bootroom.hpp). Asked for first: translated game files name their cells in their
+        // own language, and a start in a cell that is not there ends the game.
+        ESM::Position pos;
+        if (mStartCell.empty()
+            && EM_ASM_INT({ return (typeof window !== 'undefined' && window.__omwBootRoom) ? 1 : 0; }) != 0
+            && !findInteriorPosition(MWMP::kBootRoom, pos).empty())
+            return std::string(MWMP::kBootRoom);
+#endif
+        return mStartCell;
+    }
+
     void World::startNewGame(bool bypass)
     {
         mGoToJail = false;
@@ -324,10 +364,11 @@ namespace MWWorld
 
         MWBase::Environment::get().getLuaManager()->newGameStarted();
 
-        if (bypass && !mStartCell.empty())
+        const std::string startCell = bypass ? startCellName() : std::string();
+        if (!startCell.empty())
         {
             ESM::Position pos;
-            ESM::RefId cellId = findExteriorPosition(mStartCell, pos);
+            ESM::RefId cellId = findExteriorPosition(startCell, pos);
             if (!cellId.empty())
             {
                 changeToCell(cellId, pos, true);
@@ -335,8 +376,12 @@ namespace MWWorld
             }
             else
             {
-                findInteriorPosition(mStartCell, pos);
-                changeToInteriorCell(mStartCell, pos, true);
+                findInteriorPosition(startCell, pos);
+                changeToInteriorCell(startCell, pos, true);
+#ifdef __EMSCRIPTEN__
+                if (mStartCell.empty())
+                    mWorldScene->setBootRoom();
+#endif
             }
         }
         else
@@ -1059,6 +1104,9 @@ namespace MWWorld
     MWWorld::Ptr World::moveObject(
         const Ptr& ptr, CellStore* newCell, const osg::Vec3f& position, bool movePhysics, bool keepActive)
     {
+        if (!usableFor(ptr, position, "place"))
+            return ptr;
+
         ESM::Position pos = ptr.getRefData().getPosition();
         std::memcpy(pos.pos, &position, sizeof(osg::Vec3f));
         ptr.getRefData().setPosition(pos);
@@ -1177,6 +1225,9 @@ namespace MWWorld
 
     MWWorld::Ptr World::moveObject(const Ptr& ptr, const osg::Vec3f& position, bool movePhysics, bool moveToActive)
     {
+        if (!usableFor(ptr, position, "place")) // before it is made into a cell
+            return ptr;
+
         CellStore* cell = ptr.getCell();
         ESM::RefId worldspaceId
             = cell->isExterior() ? cell->getCell()->getWorldSpace() : ESM::Cell::sDefaultWorldspaceId;
@@ -1208,6 +1259,8 @@ namespace MWWorld
     {
         if (!force && scale == ptr.getCellRef().getScale())
             return;
+        if (!usableFor(ptr, osg::Vec3f(scale, scale, scale), "size")) // finding 1513
+            return;
         if (mPhysics->getActor(ptr))
             mNavigator->removeAgent(getPathfindingAgentBounds(ptr));
 
@@ -1230,6 +1283,9 @@ namespace MWWorld
 
     void World::rotateObject(const Ptr& ptr, const osg::Vec3f& rot, MWBase::RotationFlags flags)
     {
+        if (!usableFor(ptr, rot, "turn"))
+            return;
+
         ESM::Position pos = ptr.getRefData().getPosition();
         float* objRot = pos.rot;
         if (flags & MWBase::RotationFlag_adjust)
@@ -1375,44 +1431,45 @@ namespace MWWorld
         return copyObjectToCell(ptr, cell, pos, ptr.getCellRef().getCount(), false);
     }
 
+    osg::Vec3f World::spotBeside(const ConstPtr& reference, int direction, float distance) const
+    {
+        const ESM::Position& pos = reference.getRefData().getPosition();
+        const bool multiplayer = MWMP::isClient() || MWMP::isSimPeer();
+        // OT3-875: tested in the reference object's room (PhysicsSystem::castRay). Finding 1092: in single player
+        // the object itself is a wall like any other, as in the original.
+        const std::vector<ConstPtr> own = multiplayer ? std::vector<ConstPtr>{ reference } : std::vector<ConstPtr>{};
+        const auto wall = [&](const MWMP::SpotPoint& at, const MWMP::SpotPoint& to) {
+            const osg::Vec3f from(at.x, at.y, at.z);
+            if (mPhysics
+                    ->castRay(from, osg::Vec3f(to.x, to.y, to.z), own, {},
+                        MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door)
+                    .mHit)
+                return true;
+            // Past a gap between two wall pieces the way is free and there is nothing to stand on.
+            return multiplayer
+                && !mPhysics
+                        ->castRay(from, from - osg::Vec3f(0.f, 0.f, 8192.f), own, {},
+                            MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap)
+                        .mHit;
+        };
+        const MWMP::SpotPoint at = MWMP::actorSpotBeside(
+            { pos.pos[0], pos.pos[1], pos.pos[2] }, pos.rot[2], direction, distance, wall, multiplayer);
+        return osg::Vec3f(at.x, at.y, at.z);
+    }
+
     MWWorld::Ptr World::safePlaceObject(const ConstPtr& ptr, const ConstPtr& referenceObject,
         MWWorld::CellStore* referenceCell, int direction, float distance)
     {
         ESM::Position ipos = referenceObject.getRefData().getPosition();
-        osg::Vec3f pos(ipos.asVec3());
-        osg::Quat orientation(ipos.rot[2], osg::Vec3f(0, 0, -1));
-
-        int fallbackDirections[4] = { direction, (direction + 3) % 4, (direction + 2) % 4, (direction + 1) % 4 };
-
-        osg::Vec3f spawnPoint = pos;
-
-        for (int i = 0; i < 4; ++i)
+        osg::Vec3f spawnPoint;
+        if (ptr.getClass().isActor())
+            spawnPoint = spotBeside(referenceObject, direction, distance);
+        else
         {
-            direction = fallbackDirections[i];
-            if (direction == 0)
-                spawnPoint = pos + (orientation * osg::Vec3f(0, 1, 0)) * distance;
-            else if (direction == 1)
-                spawnPoint = pos - (orientation * osg::Vec3f(0, 1, 0)) * distance;
-            else if (direction == 2)
-                spawnPoint = pos - (orientation * osg::Vec3f(1, 0, 0)) * distance;
-            else if (direction == 3)
-                spawnPoint = pos + (orientation * osg::Vec3f(1, 0, 0)) * distance;
-
-            if (!ptr.getClass().isActor())
-                break;
-
-            // check if spawn point is safe, fall back to another direction if not
-            spawnPoint.z() += 30; // move up a little to account for slopes, will snap down later
-
-            // OT3-875: tested in the reference object's room (PhysicsSystem::castRay).
-            if (!mPhysics
-                     ->castRay(spawnPoint, osg::Vec3f(pos.x(), pos.y(), pos.z() + 20), { referenceObject }, {},
-                         MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door)
-                     .mHit)
-            {
-                // safe
-                break;
-            }
+            const osg::Quat orientation(ipos.rot[2], osg::Vec3f(0, 0, -1));
+            const osg::Vec3f axis = direction < 2 ? osg::Vec3f(0, 1, 0) : osg::Vec3f(1, 0, 0);
+            spawnPoint = ipos.asVec3()
+                + (orientation * axis) * (direction == 0 || direction == 3 ? distance : -distance);
         }
         ipos.pos[0] = spawnPoint.x();
         ipos.pos[1] = spawnPoint.y();
@@ -1485,6 +1542,21 @@ namespace MWWorld
         return mPhysics.get();
     }
 
+    namespace
+    {
+        // OT3-1063 finding 1113: PLAYERS DO NOT BLOCK PLAYERS, nor the doors for each other. We walk through
+        // another player's copy (mwphysics/phasefilter.hpp bodiesPass), but a door that opened towards
+        // one stopped on it on every screen but theirs, for as long as they stood there. Our own body still
+        // holds a door on our own screen, as in the original, and so does an NPC, who steps aside.
+        bool doorPassesPlayersCopy(const MWWorld::Ptr& ptr, const MWWorld::Ptr& player)
+        {
+            if (ptr == player || MWMP::playerCollision())
+                return false;
+            const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+            return MWMP::isAvatar(ref) || MWMP::isPlayerPuppet(ref);
+        }
+    }
+
     bool World::rotateDoor(const Ptr door, MWWorld::DoorState state, float duration)
     {
         const ESM::Position& objPos = door.getRefData().getPosition();
@@ -1509,6 +1581,9 @@ namespace MWWorld
 
             if (ptr.getClass().isActor())
             {
+                if (doorPassesPlayersCopy(ptr, getPlayerPtr()))
+                    continue;
+
                 auto localPoint = objPos.asVec3() - point;
                 osg::Vec3f direction = osg::Quat(diff, osg::Vec3f(0, 0, 1)) * localPoint - localPoint;
                 direction.normalize();
@@ -2041,6 +2116,8 @@ namespace MWWorld
     {
         if (!cell)
             throw std::runtime_error("copyObjectToCell(): cannot copy object to null cell");
+        if (!Misc::usable3(pos.asVec3())) // finding 1513: before it is made, so nothing is lost
+            throw std::runtime_error("copyObjectToCell(): Refused, not a number: the place");
         if (cell->isExterior())
         {
             const ESM::ExteriorCellLocation index
@@ -2059,6 +2136,8 @@ namespace MWWorld
     {
         if (!cell)
             throw std::runtime_error("moveObjectToCell(): cannot move object to null cell");
+        if (!Misc::usable3(pos.asVec3())) // finding 1513: before it leaves its owner, so nothing is lost
+            throw std::runtime_error("moveObjectToCell(): Refused, not a number: the place");
         if (cell->isExterior())
         {
             const ESM::ExteriorCellLocation index
@@ -2489,6 +2568,56 @@ namespace MWWorld
         mPhysics->getActorsCollidingWith(object, actors);
     }
 
+    namespace
+    {
+        // Shared by HurtStandingActor and HurtCollidingActor. Who pays: mwmp/hazard.hpp (finding 701).
+        void hurtActors(const std::vector<MWWorld::Ptr>& actors, const ConstPtr& object, float healthPerSecond,
+            MWPhysics::PhysicsSystem& physics, const Ptr& player, bool godMode)
+        {
+            for (const Ptr& actor : actors)
+            {
+                MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+                if (stats.isDead())
+                    continue;
+
+                const ESM::RefNum ref = actor.getCellRef().getRefNum();
+                // A script only the peer runs (world class) has nobody else to hurt the players with.
+                const bool placedAvatar = MWMP::isSimPeer() && MWMP::avatarsPlaced() && MWMP::isAvatar(ref)
+                    && !MWMP::worldScriptRunning();
+                const MWMP::HazardPays pays = MWMP::hazardPays(
+                    placedAvatar, MWMP::isClient(), actor == player, MWMP::peerRulesBody(), MWMP::isPuppet(ref));
+                if (pays == MWMP::HazardPays::No)
+                    continue;
+
+                physics.markAsNonSolid(object);
+
+                if (actor == player && godMode)
+                    continue;
+
+                MWMechanics::DynamicStat<float> health = stats.getHealth();
+                const float loss = healthPerSecond * MWBase::Environment::get().getFrameDuration();
+                if (pays == MWMP::HazardPays::Claim && loss > 0.f)
+                    // never more than is left: a crusher's 9999999 is one death, not a debt
+                    MWMP::recordFall(std::min(loss, std::max(health.getCurrent(), 0.f)));
+                else
+                {
+                    health.setCurrent(health.getCurrent() - loss);
+                    stats.setHealth(health);
+                }
+
+                if (healthPerSecond > 0.0f)
+                {
+                    if (actor == player)
+                        MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
+
+                    auto healthDamage = ESM::RefId::stringRefId("Health Damage");
+                    if (!MWBase::Environment::get().getSoundManager()->getSoundPlaying(actor, healthDamage))
+                        MWBase::Environment::get().getSoundManager()->playSound3D(actor, healthDamage, 1.0f, 1.0f);
+                }
+            }
+        }
+    }
+
     void World::hurtStandingActors(const ConstPtr& object, float healthPerSecond)
     {
         if (MWBase::Environment::get().getWindowManager()->isGuiMode())
@@ -2496,31 +2625,7 @@ namespace MWWorld
 
         std::vector<MWWorld::Ptr> actors;
         mPhysics->getActorsStandingOn(object, actors);
-        for (const Ptr& actor : actors)
-        {
-            MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
-            if (stats.isDead())
-                continue;
-
-            mPhysics->markAsNonSolid(object);
-
-            if (actor == getPlayerPtr() && mGodMode)
-                continue;
-
-            MWMechanics::DynamicStat<float> health = stats.getHealth();
-            health.setCurrent(health.getCurrent() - healthPerSecond * MWBase::Environment::get().getFrameDuration());
-            stats.setHealth(health);
-
-            if (healthPerSecond > 0.0f)
-            {
-                if (actor == getPlayerPtr())
-                    MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
-
-                auto healthDamage = ESM::RefId::stringRefId("Health Damage");
-                if (!MWBase::Environment::get().getSoundManager()->getSoundPlaying(actor, healthDamage))
-                    MWBase::Environment::get().getSoundManager()->playSound3D(actor, healthDamage, 1.0f, 1.0f);
-            }
-        }
+        hurtActors(actors, object, healthPerSecond, *mPhysics, getPlayerPtr(), mGodMode);
     }
 
     void World::hurtCollidingActors(const ConstPtr& object, float healthPerSecond)
@@ -2530,31 +2635,7 @@ namespace MWWorld
 
         std::vector<Ptr> actors;
         mPhysics->getActorsCollidingWith(object, actors);
-        for (const Ptr& actor : actors)
-        {
-            MWMechanics::CreatureStats& stats = actor.getClass().getCreatureStats(actor);
-            if (stats.isDead())
-                continue;
-
-            mPhysics->markAsNonSolid(object);
-
-            if (actor == getPlayerPtr() && mGodMode)
-                continue;
-
-            MWMechanics::DynamicStat<float> health = stats.getHealth();
-            health.setCurrent(health.getCurrent() - healthPerSecond * MWBase::Environment::get().getFrameDuration());
-            stats.setHealth(health);
-
-            if (healthPerSecond > 0.0f)
-            {
-                if (actor == getPlayerPtr())
-                    MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
-
-                auto healthDamage = ESM::RefId::stringRefId("Health Damage");
-                if (!MWBase::Environment::get().getSoundManager()->getSoundPlaying(actor, healthDamage))
-                    MWBase::Environment::get().getSoundManager()->playSound3D(actor, healthDamage, 1.0f, 1.0f);
-            }
-        }
+        hurtActors(actors, object, healthPerSecond, *mPhysics, getPlayerPtr(), mGodMode);
     }
 
     float World::getWindSpeed() const
@@ -2639,7 +2720,8 @@ namespace MWWorld
         return mPhysics->getLineOfSight(actor, targetActor);
     }
 
-    float World::getDistToNearestRayHit(const osg::Vec3f& from, const osg::Vec3f& dir, float maxDist, bool includeWater)
+    float World::getDistToNearestRayHit(const MWWorld::ConstPtr& caster, const osg::Vec3f& from,
+        const osg::Vec3f& dir, float maxDist, bool includeWater)
     {
         osg::Vec3f to(dir);
         to.normalize();
@@ -2652,7 +2734,7 @@ namespace MWWorld
             collisionTypes |= MWPhysics::CollisionType_Water;
         }
         MWPhysics::RayCastingResult result
-            = mPhysics->castRay(from, to, { MWWorld::Ptr() }, std::vector<MWWorld::Ptr>(), collisionTypes);
+            = mPhysics->castRay(from, to, { caster }, std::vector<MWWorld::Ptr>(), collisionTypes);
 
         if (!result.mHit)
             return maxDist;
@@ -2812,21 +2894,26 @@ namespace MWWorld
             physicActor->adjustPosition(offset);
     }
 
-    void World::phaseTagChanged(const MWWorld::Ptr& ptr, std::uint64_t mask)
+    void World::refreshBodyMaster(const MWWorld::Ptr& ptr)
+    {
+        mPhysics->refreshBodyMaster(ptr);
+    }
+
+    void World::phaseTagChanged(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask)
     {
         const MWPhysics::Object* object = mPhysics->getObject(ptr);
-        const bool wasTagged = object != nullptr && object->getPhaseMask() != 0;
+        const bool wasTagged = object != nullptr && object->isPhased();
         mPhysics->setPhaseMask(ptr, mask);
         // OT3-208: a phase-only object leaves the shared navmesh, and joins it again when it
         // goes back to base (the same rule Scene's addObject applies on load). Doors keep their
         // links; the door's own collision is still masked.
-        if (object == nullptr || ptr.getClass().isDoor() || wasTagged == (mask != 0)
+        if (object == nullptr || ptr.getClass().isDoor() || wasTagged == mask.any()
             || object->getShapeInstance()->mVisualCollisionType != Resource::VisualCollisionType::None)
             return;
         const DetourNavigator::ObjectId id(object);
-        if (mask != 0)
+        if (mask.any())
             mNavigator->removeObject(id, nullptr);
-        else
+        else if (MWMP::inNavmesh(MWMP::isSimPeer(), ptr.getCell()->getCell()->isExterior(), ptr.getCell())) // finding 1751
             mNavigator->addObject(id,
                 DetourNavigator::ObjectShapes(object->getShapeInstance(),
                     DetourNavigator::ObjectTransform{ ptr.getRefData().getPosition(), ptr.getCellRef().getScale() }),
@@ -2901,6 +2988,11 @@ namespace MWWorld
 
     bool World::isTeleportingEnabled() const
     {
+        // OT3-1063 finding 808: online, no Recall out of a place nothing leads back into.
+        const MWWorld::ConstPtr player = getPlayerConstPtr();
+        if (MWMP::isClient() && player.isInCell()
+            && MWMP::teleportStaysOff(player.getCell()->getCell()->getNameId(), !player.getCell()->isExterior()))
+            return false;
         return mTeleportEnabled;
     }
 
@@ -3237,24 +3329,29 @@ namespace MWWorld
         MWBase::Environment::get().getMechanicsManager()->updateMagicEffects(actor);
     }
 
+    static bool isRoomForTorches(const MWWorld::CellStore& cell)
+    {
+        // Interiors have no precipitation and no sun, so the ambient light decides. Pseudo-exteriors count as interiors.
+        const uint32_t ambient = cell.getCell()->getMood().mAmbiantColor;
+        return MWMP::torchesIndoors(
+            !cell.getCell()->noSleep(), ambient & 0xff, (ambient >> 8) & 0xff, (ambient >> 16) & 0xff);
+    }
+
     bool World::useTorches() const
     {
-        // If we are in exterior, check the weather manager.
-        // In interiors there are no precipitations and sun, so check the ambient
-        // Looks like pseudo-exteriors considered as interiors in this case
         MWWorld::CellStore* cell = mPlayer->getPlayer().getCell();
         if (cell->isExterior())
-        {
-            float hour = mTimeManager->getSkyTimeStamp().getHour(); // OT3-1096: the world's night
-            return mWeatherManager->useTorches(hour);
-        }
-        else
-        {
-            const MWWorld::Cell& cellVariant = *cell->getCell();
-            uint32_t ambient = cellVariant.getMood().mAmbiantColor;
-            int ambientTotal = (ambient & 0xff) + ((ambient >> 8) & 0xff) + ((ambient >> 16) & 0xff);
-            return !cell->getCell()->noSleep() && ambientTotal <= 201;
-        }
+            return mWeatherManager->useTorches(
+                mTimeManager->getSkyTimeStamp().getHour()); // OT3-1096: the world's night
+        return isRoomForTorches(*cell);
+    }
+
+    bool World::useTorchesIn(const MWWorld::CellStore& cell) const
+    {
+        if (cell.isExterior())
+            return mWeatherManager->useTorchesIn(
+                cell.getCell()->getRegion(), mTimeManager->getSkyTimeStamp().getHour());
+        return isRoomForTorches(cell);
     }
 
     const osg::Vec4f& World::getSunLightPosition() const
@@ -3265,6 +3362,11 @@ namespace MWWorld
     float World::getSunVisibility() const
     {
         return mWeatherManager->getSunVisibility();
+    }
+
+    float World::getSunVisibilityIn(const ESM::RefId& region) const
+    {
+        return mWeatherManager->getSunVisibilityIn(region);
     }
 
     float World::getSunPercentage() const
@@ -3325,11 +3427,12 @@ namespace MWWorld
         return false;
     }
 
-    MWWorld::ConstPtr World::getClosestMarker(const MWWorld::ConstPtr& ptr, const ESM::RefId& id)
+    std::optional<MWWorld::ConstPtr> World::getClosestMarker(
+        const MWWorld::ConstPtr& ptr, const ESM::RefId& id, const std::function<bool()>& outOfTime)
     {
         if (ptr.getCell()->isExterior())
         {
-            return getClosestMarkerFromExteriorPosition(mPlayer->getLastKnownExteriorPosition(), id);
+            return getClosestMarkerFromExteriorPosition(mPlayer->getLastKnownExteriorPosition(), id, outOfTime);
         }
 
         // Search for a 'nearest' marker, counting each cell between the starting
@@ -3347,6 +3450,8 @@ namespace MWWorld
             std::swap(currentCells, nextCells);
             for (const auto& cell : currentCells)
             {
+                if (outOfTime && mWorldModel.getCell(cell, false).getState() != CellStore::State_Loaded && outOfTime())
+                    return std::nullopt;
                 MWWorld::CellStore& next = mWorldModel.getCell(cell);
                 checkedCells.insert(cell);
 
@@ -3365,7 +3470,7 @@ namespace MWWorld
                     if (ref.mRef.getDestCell().is<ESM::ESM3ExteriorCellRefId>())
                     {
                         osg::Vec3f worldPos = ref.mRef.getDoorDest().asVec3();
-                        return getClosestMarkerFromExteriorPosition(worldPos, id);
+                        return getClosestMarkerFromExteriorPosition(worldPos, id, outOfTime);
                     }
                     else
                     {
@@ -3379,74 +3484,45 @@ namespace MWWorld
         return MWWorld::Ptr();
     }
 
-    MWWorld::ConstPtr World::getClosestMarkerFromExteriorPosition(const osg::Vec3f& worldPos, const ESM::RefId& id)
+    std::optional<MWWorld::ConstPtr> World::getClosestMarkerFromExteriorPosition(
+        const osg::Vec3f& worldPos, const ESM::RefId& id, const std::function<bool()>& outOfTime)
     {
-        const ESM::ExteriorCellLocation posIndex = ESM::positionToExteriorCellLocation(worldPos.x(), worldPos.y());
+        const ESM::ExteriorCellLocation centre = ESM::positionToExteriorCellLocation(worldPos.x(), worldPos.y());
+        const Store<ESM::Cell>& cells = mStore.get<ESM::Cell>();
+        int maxRing = 0;
+        for (auto cell = cells.extBegin(); cell != cells.extEnd(); ++cell)
+            maxRing = std::max({ maxRing, std::abs(cell->getGridX() - centre.mX), std::abs(cell->getGridY() - centre.mY) });
 
-        // Potential optimization: don't scan the entire world for markers and actually do the Todd spiral
-        std::vector<Ptr> markers;
-        mWorldModel.getExteriorPtrs(id, markers);
-
-        struct MarkerInfo
-        {
-            Ptr mPtr;
-            int mColumn, mRow; // Local coordinates in the valid marker grid
-        };
-        std::vector<MarkerInfo> validMarkers;
-        validMarkers.reserve(markers.size());
-
-        // The idea is to collect all markers that belong to the smallest possible square grid around worldPos
-        // They are grouped with their position on that grid's edge where the origin is the SW corner
-        int minGridSize = std::numeric_limits<int>::max();
-        for (const Ptr& marker : markers)
-        {
-            const osg::Vec3f markerPos = marker.getRefData().getPosition().asVec3();
-            const ESM::ExteriorCellLocation index = ESM::positionToExteriorCellLocation(markerPos.x(), markerPos.y());
-
-            const int deltaX = index.mX - posIndex.mX;
-            const int deltaY = index.mY - posIndex.mY;
-            const int gridSize = std::max(std::abs(deltaX), std::abs(deltaY)) * 2;
-            if (gridSize == 0)
-                return marker;
-
-            if (gridSize <= minGridSize)
+        // Finding 930: from the player outwards, not every exterior cell of the world (mwmp/nearestmarker.hpp).
+        const MWMP::MarkerSearch found = MWMP::nearestMarker(centre.mX, centre.mY, maxRing, [&](int x, int y) {
+            if (cells.search(x, y) == nullptr)
+                return MWMP::Marker::None;
+            CellStore& cell = mWorldModel.getExterior(ESM::ExteriorCellLocation(x, y, centre.mWorldspace), false);
+            if (cell.getState() == CellStore::State_Unloaded)
             {
-                if (gridSize < minGridSize)
-                {
-                    validMarkers.clear();
-                    minGridSize = gridSize;
-                }
-                validMarkers.push_back({ marker, gridSize / 2 + deltaX, gridSize / 2 + deltaY });
+                if (outOfTime && outOfTime())
+                    return MWMP::Marker::Later;
+                cell.preload();
             }
-        }
+            const bool here
+                = cell.getState() == CellStore::State_Loaded ? !cell.searchConst(id).isEmpty() : cell.hasId(id);
+            return here ? MWMP::Marker::Here : MWMP::Marker::None;
+        });
+        if (found.mUnfinished)
+            return std::nullopt;
+        if (!found.mCell)
+            return MWWorld::ConstPtr();
+        return MWWorld::ConstPtr(
+            mWorldModel.getExterior(ESM::ExteriorCellLocation(found.mCell->first, found.mCell->second, centre.mWorldspace))
+                .searchConst(id));
+    }
 
-        ConstPtr closestMarker;
-        if (validMarkers.empty())
-            return closestMarker;
-        if (validMarkers.size() == 1)
-            return validMarkers[0].mPtr;
-
-        // All the markers are on the edge of the grid
-        // Break ties by picking the earliest marker on SW -> SE -> NE -> NW -> SW path
-        int earliestDistance = std::numeric_limits<int>::max();
-        for (const MarkerInfo& marker : validMarkers)
-        {
-            int distance = 0;
-            if (marker.mRow == 0) // South edge (plus SW and SE corners)
-                distance = marker.mColumn;
-            else if (marker.mColumn == minGridSize) // East edge and NE corner
-                distance = minGridSize + marker.mRow;
-            else if (marker.mRow == minGridSize) // North edge and NW corner
-                distance = minGridSize * 3 - marker.mColumn;
-            else // West edge
-                distance = minGridSize * 4 - marker.mRow;
-            if (distance < earliestDistance)
-            {
-                closestMarker = marker.mPtr;
-                earliestDistance = distance;
-            }
-        }
-        return closestMarker;
+    std::optional<MWWorld::ConstPtr> World::findClosestMarker(const ESM::RefId& id, double budgetMs)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        return getClosestMarker(getPlayerConstPtr(), id, [&] {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() >= budgetMs;
+        });
     }
 
     void World::rest(double hours)
@@ -3472,7 +3548,7 @@ namespace MWWorld
 
     void World::teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id)
     {
-        MWWorld::ConstPtr closestMarker = getClosestMarker(ptr, id);
+        MWWorld::ConstPtr closestMarker = *getClosestMarker(ptr, id); // no time limit: always an answer
 
         if (closestMarker.isEmpty())
         {
@@ -3484,6 +3560,46 @@ namespace MWWorld
 
         MWWorld::ActionTeleport action(cellId, closestMarker.getRefData().getPosition(), false);
         action.execute(ptr);
+    }
+
+    void World::prefetchDestination(
+        [[maybe_unused]] const ESM::RefId& cellId, [[maybe_unused]] const osg::Vec3f& pos, [[maybe_unused]] bool whole)
+    {
+#ifdef __EMSCRIPTEN__
+        mWorldScene->prefetchDestination(cellId, pos, whole);
+#endif
+    }
+
+    void World::prefetchArrival([[maybe_unused]] const ESM::RefId& cellId, [[maybe_unused]] const osg::Vec3f& pos)
+    {
+#ifdef __EMSCRIPTEN__
+        mWorldScene->prefetchArrival(cellId, pos);
+#endif
+    }
+
+    void World::prefetchBodies([[maybe_unused]] const std::vector<ESM::RefId>& records,
+        [[maybe_unused]] const std::vector<ESM::RefId>& worn, [[maybe_unused]] const std::string& key)
+    {
+#ifdef __EMSCRIPTEN__
+        mWorldScene->prefetchBodies(records, worn, key);
+#endif
+    }
+
+    void World::prefetchShown([[maybe_unused]] const std::vector<ESM::RefId>& items)
+    {
+#ifdef __EMSCRIPTEN__
+        if (mWorldScene != nullptr)
+            mWorldScene->prefetchShown(items);
+#endif
+    }
+
+    bool World::playerKitHere()
+    {
+#ifdef __EMSCRIPTEN__
+        return mWorldScene == nullptr || mWorldScene->playerKitHere();
+#else
+        return true;
+#endif
     }
 
     void World::updateWeather(float duration, bool paused)
@@ -3666,7 +3782,7 @@ namespace MWWorld
 
     void World::confiscateStolenItems(const Ptr& ptr)
     {
-        MWWorld::ConstPtr prisonMarker = getClosestMarker(ptr, ESM::RefId::stringRefId("prisonmarker"));
+        MWWorld::ConstPtr prisonMarker = *getClosestMarker(ptr, ESM::RefId::stringRefId("prisonmarker"));
         if (prisonMarker.isEmpty())
         {
             Log(Debug::Warning) << "Failed to confiscate items: no closest prison marker found.";

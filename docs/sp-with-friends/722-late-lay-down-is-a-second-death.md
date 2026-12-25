@@ -1,0 +1,13 @@
+# 722: a death already waited out counted as a second death when its body lay down late
+
+- **Where:** `server/src/core/deathwait.ts` (`respawnNow`, `onDeathReport`), `server/src/core/playerstate.ts` `handleStateEvent` PlayerDeath.
+- **What:** a player dies, leaves, and comes back after the 60 s wait has run out. The join tells the client to lay its body down (`PlayerDeathWait` with `resume`), and the server respawns them 1.5 s later. A client that is still loading lays the body down after that, and the lay-down sends this page's first `PlayerDeath`. The wait was already over, and the server knew no number for it in this session, so finding 077's rule for resends did not match.
+  - With health 0 in the record, the report was a **new death**: a second full wait started ("You have died.", controls held) for a player the respawn had just stood up, and the death counted again for everything a death does.
+  - With the join's sliver of health in the record, it was `state.death_unconfirmed`, an anomaly against an honest player.
+- **Live:** 2026-12-22 16:04, a return 22 h after the death: `deathwait.resume` leftMs 0, `respawn.sent` 1.5 s later, `state.death_unconfirmed` hp 3 another 1.7 s later. This is the second form. The first form was not seen in the log; the server test makes it.
+- **How to reproduce:** die, close the tab, come back after more than a minute on a machine that loads slowly.
+- **Who:** anyone who leaves while dead, alone or with friends. **Severity:** medium.
+- **Fix (OT3-2083):** a resumed wait that respawns before any report remembers it. The first numbered report in the next 30 s is that old death (`DeathWait.adoptResumed`): it starts no wait and counts nothing. If the record already holds the body alive it is dropped quietly, and if the client still repeats it 5 s later (it does so only while the body lies there) the server stands the body up where it lies. The next number is a new death, judged as before.
+- **Proof:** `deathwait.test.ts`, two tests "finding 722" against a whole server (die, leave, wait, join, late report). Both failed before the fix (a second `PlayerDeathWait`; 2 anomalies) and pass after it. That the client sends the report late was read in `deathwait.lua`, `player.lua` and `identity.lua` and seen in the live log; it was not run in a browser. Server (peer image) rebuild only.
+- **The first form, seen live on 2026-12-23 17:35 UTC (build 8093645c):** a return 19 days after the death. `deathwait.resume` leftMs 0, `respawn.sent`
+  2 s later, `player.death` 10 s after that with no enemy near, and a full second wait of 60 s. It is inside the 30 seconds the fix looks at.

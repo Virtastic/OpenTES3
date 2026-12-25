@@ -50,7 +50,7 @@
 // SKIPS without Bloodmoon.esm or the phase tables. RETAIL DATA + managed peer + TEST_HOOKS.
 // Unrun at commit time.
 import assert from 'node:assert/strict';
-import { BOOT, ownerToken, probeAll, realTables } from './_phase.mjs';
+import { BOOT, ownerToken, peerLines, probeAll, realTables, waitSrv } from './_phase.mjs';
 import { relogFresh, toughen } from './_journey.mjs';
 import { goInto, goOut } from './_solstheim.mjs';
 import { keepFull, maxHp, noDeath, sleepDay, stage0 } from './_bm2.mjs';
@@ -71,8 +71,9 @@ const AT_CONSTANS = { x: 3411, y: 4300, z: 16407 }, AT_FALCO = { x: -197322, y: 
 export const TORCH = { 1: { x: -201400, y: 159678, z: 1134, cell: '-25,19' }, 2: { x: -193860, y: 161347, z: 1172, cell: '-24,19' }, 3: { x: -193420, y: 158615, z: 998, cell: '-24,19' } };
 const MARKS = [12280, 12281], SIDES = [0, Math.PI];
 export const START = {
-  a: { journal: { co_5: 100, co_13: 70 }, globals: { colonyside: 1, colonystate: 30 } },
-  b: { journal: { co_5: 100, co_13a: 60 }, globals: { colonyside: 2, colonystate: 30 } },
+  // co_9 10: ColonyConstans (Bloodmoon.esm) keeps Constans disabled below it (s1142, OT3-1459).
+  a: { journal: { co_5: 100, co_9: 10, co_13: 70 }, globals: { colonyside: 1, colonystate: 30 } },
+  b: { journal: { co_5: 100, co_9: 10, co_13a: 60 }, globals: { colonyside: 2, colonystate: 30 } },
 };
 const S = (who, journal = {}, extra = {}) => ({ journal: { ...START[who].journal, ...journal }, globals: START[who].globals, ...extra });
 const A = (j, e) => S('a', j, e), B = (j, e) => S('b', j, e);
@@ -147,6 +148,17 @@ async function aldamNear(ctx, c, what) {
   await c.waitFor(`(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(ALDAM)}];var p=JSON.parse(window.omw.state.pose||"null");return !!r&&!!p&&Math.hypot(r.x-p.x,r.y-p.y)<600;})()`,
     180_000, `${c.name}: Aldam never reached ${what} (he follows the player: Aldam on the screen ${JSON.stringify(await aldam(c))}, pose ${await c.eval('window.omw.state.pose||""')})`);
 }
+/** Holds `c` beside Aldam until his follow is known where he walks: the client reports it once a second (companion.lua
+ *  POLL), the server logs it, and the peer hangs him on the player's body, which alone carries him along on a scripted
+ *  move. A player moved off within that second would leave him in the mine. Said, not failed: aldamNear() judges it. */
+async function followKnown(ctx, c) {
+  const claim = await waitSrv(ctx, 'actor.follow_claim', (ev) => ev.findLast((e) => e.from === c.name && e.follow !== null && e.follow !== undefined), 30_000, "Aldam's follow").catch(() => null);
+  if (!claim) { ctx.log(`  (${c.name}: the server logged no actor.follow_claim for Aldam in 30 s; leading him off anyway)`); return; }
+  const aimed = () => peerLines(ctx).some((l) => l.toLowerCase().includes(`follow claim: ${ALDAM} -> player ${claim.follow} target=yes`));
+  for (const until = Date.now() + 20_000; Date.now() < until && !aimed(); await ctx.sleep(500));
+  if (!aimed()) ctx.log(`  (${c.name}: the peer never said Aldam follows player ${claim.follow} (claim ${JSON.stringify(claim)}))`);
+  await ctx.sleep(3_000);
+}
 const at = (t, dx = 0) => ({ x: t.x + dx, y: t.y, z: t.z });
 
 export default async function run(ctx) {
@@ -183,6 +195,7 @@ export default async function run(ctx) {
       await stageIs(c, 'co_estate', 20, "Aldam's explanation");
       await talkLines(ctx, c, ALDAM, { greeting: L(who, ALDAM, 'greeting', 1), side, steps: [{ topic: 'estate', info: L(who, ALDAM, 'estate', 1) }, { choice: 1, info: L(who, ALDAM, 1) }] });
       await stageIs(c, 'co_estate', 30, "Aldam follows (AiFollow)");
+      await followKnown(ctx, c);
     };
     await asked(a, 'a', SIDES[0], 'a');
     // --- 3a. A at torch 1: yes.

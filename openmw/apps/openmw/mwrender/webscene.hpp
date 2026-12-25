@@ -28,6 +28,20 @@ namespace MWRender::WebScene
     // linearised values with its toe off, E4 of docs/graphics-overhaul fog-exterior-aerial-weather,
     // and the exposure from the sun and ambient colours). Only on a float scene: on 8 bits nothing
     // exceeds 1, and the vanilla look stays exactly as it was.
+    /// OT3-2529: how strongly a scene lit above 1 is dimmed before the curve (adjustments' uKeyStrength): a clear noon to
+    /// 0.90, or to 0.96 with [Post Processing] web day colour. The sky is never lit above 1, and 0.90 greys it.
+    inline float keyStrength(bool dayColour)
+    {
+        return dayColour ? 0.1f : 0.3f;
+    }
+
+    /// OT3-2898: adjustments' uFilmic: 0 = no curve, 1 = the curve, 2 = the curve with lamplight gold and not pink
+    /// ([Post Processing] web lamp colour).
+    inline float filmicMode(bool curve, bool lampColour)
+    {
+        return !curve ? 0.0f : lampColour ? 2.0f : 1.0f;
+    }
+
     inline bool filmic(bool setting, bool floatSceneActive)
     {
         return setting && floatSceneActive;

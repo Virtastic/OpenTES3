@@ -1,6 +1,9 @@
 #include "meshfixes.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <format>
 #include <memory>
 #include <stdexcept>
@@ -204,12 +207,179 @@ namespace Nif
             return matched;
         }
 
-        bool applyOne(NIFFile& file, const MeshFix& fix)
+        // OT3-2480: before a drawn_only entry first changes a shape, the collision gets its own copy of
+        // the data. Every shape that draws the block gets the same copy.
+        void keepCollision(NIFFile& file, NiTriShape& shape)
+        {
+            if (shape.mCollisionData != nullptr)
+                return;
+            const Record* const drawn = shape.mData.getPtr();
+            auto copy = std::make_unique<NiTriShapeData>(static_cast<const NiTriShapeData&>(*shape.mData.getPtr()));
+            copy->mRecordIndex = static_cast<unsigned>(file.mRecords.size());
+            for (const auto& rec : file.mRecords)
+                if (rec && rec->mRecordType == RC_NiTriShape)
+                {
+                    auto& other = static_cast<NiTriShape&>(*rec);
+                    if (!other.mData.empty() && other.mData.getPtr() == drawn)
+                        other.mCollisionData = copy.get();
+                }
+            file.mRecords.push_back(std::move(copy));
+        }
+
+        // OT3-2480: a copy of vertex `v` at the end of every per-vertex list.
+        bool copyVertex(NiTriShapeData& data, std::size_t v)
+        {
+            const std::size_t count = data.mVertices.size();
+            const auto covers = [&](const auto& list) { return list.empty() || list.size() == count; };
+            if (v >= count || count >= 65535 || !covers(data.mNormals) || !covers(data.mColors)
+                || !covers(data.mTangents) || !covers(data.mBitangents)
+                || !std::all_of(data.mUVList.begin(), data.mUVList.end(), covers))
+                return false;
+            const auto extend = [v](auto& list) {
+                if (!list.empty())
+                {
+                    const auto value = list[v];
+                    list.push_back(value);
+                }
+            };
+            extend(data.mVertices);
+            extend(data.mNormals);
+            extend(data.mColors);
+            extend(data.mTangents);
+            extend(data.mBitangents);
+            for (auto& uvs : data.mUVList)
+                extend(uvs);
+            data.mNumVertices = static_cast<uint16_t>(count + 1);
+            return true;
+        }
+
+        bool applyStep(NiTriShapeData& data, const MeshPatchStep& step)
+        {
+            using Kind = MeshPatchStep::Kind;
+            const auto& at = step.mIndex;
+            const auto setUV = [&](std::size_t v) {
+                if (data.mUVList.empty() || v >= data.mUVList[0].size())
+                    return false;
+                data.mUVList[0][v] = step.mUV;
+                return true;
+            };
+            const auto known = [&](std::size_t first) {
+                return at[first] < data.mVertices.size() && at[first + 1] < data.mVertices.size()
+                    && at[first + 2] < data.mVertices.size();
+            };
+            const std::size_t triangle = static_cast<std::size_t>(at[0]) * 3;
+            switch (step.mKind)
+            {
+                case Kind::Uv:
+                    return setUV(at[0]);
+                case Kind::Copy:
+                    return (!step.mHasUV || !data.mUVList.empty()) && copyVertex(data, at[0])
+                        && (!step.mHasUV || setUV(data.mVertices.size() - 1));
+                case Kind::Back:
+                    if (!copyVertex(data, at[0]))
+                        return false;
+                    if (!data.mNormals.empty())
+                        data.mNormals.back() = -data.mNormals.back();
+                    return true;
+                case Kind::Triangle:
+                    if (triangle + 3 > data.mTriangles.size() || !known(1))
+                        return false;
+                    std::copy(at.begin() + 1, at.end(), data.mTriangles.begin() + triangle);
+                    return true;
+                case Kind::Add:
+                    if (data.mTriangles.size() / 3 >= 65535 || !known(0))
+                        return false;
+                    data.mTriangles.insert(data.mTriangles.end(), at.begin(), at.begin() + 3);
+                    break;
+                case Kind::Drop:
+                    if (triangle + 3 > data.mTriangles.size())
+                        return false;
+                    data.mTriangles.erase(data.mTriangles.begin() + triangle, data.mTriangles.begin() + triangle + 3);
+                    break;
+            }
+            data.mNumTriangles = static_cast<uint16_t>(data.mTriangles.size() / 3);
+            return true;
+        }
+
+        // OT3-2480: "uv 3 0.5 0.25; copy 7; ..." -> steps. Throws on anything else.
+        std::vector<MeshPatchStep> readPatch(std::string_view text, bool drawnOnly, const std::string& where)
+        {
+            using Kind = MeshPatchStep::Kind;
+            struct Word
+            {
+                std::string_view mName;
+                Kind mKind;
+                int mIndices;
+            };
+            static constexpr Word words[] = { { "uv", Kind::Uv, 1 }, { "copy", Kind::Copy, 1 },
+                { "back", Kind::Back, 1 }, { "tri", Kind::Triangle, 4 }, { "add", Kind::Add, 3 },
+                { "drop", Kind::Drop, 1 } };
+            std::vector<MeshPatchStep> out;
+            out.reserve(static_cast<std::size_t>(std::count(text.begin(), text.end(), ';')) + 1);
+            while (!text.empty())
+            {
+                const std::size_t end = text.find(';');
+                std::string_view rest = text.substr(0, end);
+                const std::string_view whole = rest;
+                text = end == std::string_view::npos ? std::string_view() : text.substr(end + 1);
+                const auto next = [&rest] {
+                    rest.remove_prefix(std::min(rest.find_first_not_of(' '), rest.size()));
+                    const std::string_view token = rest.substr(0, rest.find(' '));
+                    rest.remove_prefix(token.size());
+                    return token;
+                };
+                const auto fail = [&](const char* why) {
+                    throw std::runtime_error(std::format("{}: patch step \"{}\": {}", where, whole, why));
+                };
+                const auto number = [&](std::string_view token, std::uint16_t& value) {
+                    const auto [stop, error] = std::from_chars(token.data(), token.data() + token.size(), value);
+                    if (error != std::errc() || stop != token.data() + token.size())
+                        fail("not a number");
+                };
+                // Not std::from_chars: the browser build's libc++ has none for float.
+                const auto real = [&](std::string_view token, float& value) {
+                    const std::string copy(token);
+                    char* stop = nullptr;
+                    value = std::strtof(copy.c_str(), &stop);
+                    if (copy.empty() || stop != copy.c_str() + copy.size() || !std::isfinite(value))
+                        fail("not a number");
+                };
+                const std::string_view name = next();
+                const auto word = std::find_if(std::begin(words), std::end(words), [&](const Word& w) { return w.mName == name; });
+                if (word == std::end(words))
+                    fail("uv, copy, back, tri, add or drop");
+                if (word->mKind != Kind::Uv && !drawnOnly)
+                    fail("needs drawn_only: true on the mesh");
+                MeshPatchStep step;
+                step.mKind = word->mKind;
+                for (int i = 0; i < word->mIndices; ++i)
+                    number(next(), step.mIndex[i]);
+                std::string_view token = next();
+                if (word->mKind == Kind::Uv || (word->mKind == Kind::Copy && !token.empty()))
+                {
+                    step.mHasUV = true;
+                    real(token, step.mUV.x());
+                    real(next(), step.mUV.y());
+                    token = next();
+                }
+                if (!token.empty())
+                    fail("too many numbers");
+                out.push_back(step);
+            }
+            return out;
+        }
+
+        bool applyOne(NIFFile& file, const MeshFix& fix, bool drawnOnly)
         {
             NiTriShape* shape = findShape(file, fix.mShape);
             if (shape == nullptr || shape->mData.empty() || shape->mData->mRecordType != RC_NiTriShapeData)
                 return false;
             auto& data = static_cast<NiTriShapeData&>(shape->mData.get());
+            if (drawnOnly)
+                keepCollision(file, *shape);
+            if (!fix.mPatch.empty())
+                return std::all_of(fix.mPatch.begin(), fix.mPatch.end(),
+                    [&](const MeshPatchStep& step) { return applyStep(data, step); });
             if (fix.mDropTriangle)
             {
                 const std::size_t at = static_cast<std::size_t>(*fix.mDropTriangle) * 3;
@@ -304,6 +474,8 @@ namespace Nif
             const YAML::Node fixes = m["fixes"];
             if (!fixes || !fixes.IsSequence())
                 throw std::runtime_error(where + ": fixes must be a list");
+            // OT3-2480
+            entry.mDrawnOnly = m["drawn_only"] && m["drawn_only"].as<bool>();
             for (std::size_t j = 0; j < fixes.size(); ++j)
             {
                 const YAML::Node f = fixes[j];
@@ -370,7 +542,15 @@ namespace Nif
                 if (!f["shape"])
                     throw std::runtime_error(fwhere + ": missing shape");
                 fix.mShape = f["shape"].as<std::string>();
-                if (f["drop_triangle"])
+                if (f["patch"])
+                {
+                    if (f.size() != 2)
+                        throw std::runtime_error(fwhere + ": a patch takes only shape and patch");
+                    fix.mPatch = readPatch(f["patch"].as<std::string>(), entry.mDrawnOnly, fwhere);
+                    if (fix.mPatch.empty())
+                        throw std::runtime_error(fwhere + ": empty patch");
+                }
+                else if (f["drop_triangle"])
                 {
                     if (f["vertex"])
                         throw std::runtime_error(fwhere + ": vertex and drop_triangle are separate fixes");
@@ -469,7 +649,7 @@ namespace Nif
                 return a->mDropTriangle.value_or(0) > b->mDropTriangle.value_or(0);
             });
             for (const MeshFix* fix : order)
-                ++(applyOne(file, *fix) ? stats.mApplied : stats.mSkipped);
+                ++(applyOne(file, *fix, entry.mDrawnOnly) ? stats.mApplied : stats.mSkipped);
         }
         return stats;
     }

@@ -262,6 +262,44 @@ static void testPlayerIds()
     CHECK(reg.playerOf(A, 0) == 4);
 }
 
+// OT3-1063 finding 531: the reset ("everyone left: forgive and heal to full") is for a fight that
+// was fought. An actor that takes a blow and does not fight back (Fight 0 with an OnPCHitMe local:
+// vampire cattle, Hroldar) is out of combat on its next AI frame with the attacker still in its table:
+// it was healed to full after every blow and could not be killed. Live 2026-12-18: a dead player's
+// spark enchantment re-entered the bear's table each frame, 15 resets in a row.
+static bool leaves(Registry& reg, Key actor)
+{
+    return reg.endFight(actor, false, false, [](Key) { return true; }) == End::Left;
+}
+
+static void testIdleReset()
+{
+    Tunables t;
+    Registry reg;
+    // Struck, never in combat: no reset, however often it is struck.
+    for (int blow = 0; blow < 3; ++blow)
+    {
+        reg.get(NPC).hit(A, 100.f, t);
+        reg.get(NPC).damage(A, 8.f, false, t);
+        CHECK(!leaves(reg, NPC));
+        CHECK(reg.find(NPC) == nullptr);
+    }
+    // A fight that ended under the table (its last target vanished) still resets, once.
+    reg.get(NPC).hit(A, 100.f, t);
+    reg.get(NPC).noteFight();
+    CHECK(leaves(reg, NPC));
+    CHECK(!leaves(reg, NPC));
+    // An effect over time that outlives the reset pulls again, and heals nothing.
+    reg.get(NPC).damage(A, 0.4f, true, t);
+    CHECK(!leaves(reg, NPC));
+    // A fought table that emptied on its own was reset where it emptied (chooseTarget).
+    reg.get(NPC).hit(A, 100.f, t);
+    reg.get(NPC).noteFight();
+    reg.get(NPC).remove(A);
+    CHECK(!leaves(reg, NPC));
+    CHECK(!leaves(reg, 0));
+}
+
 static void testParse()
 {
     Tunables t;
@@ -281,8 +319,243 @@ static void testParse()
     CHECK(back.enabled && back.resetHeal);
 }
 
+// Finding 1144: six in a corridor. The most hated is no target while it cannot be got at.
+static Presence probe(float d, bool fightable, bool inReach)
+{
+    Presence p = here(d);
+    p.probed = true;
+    p.fightable = fightable;
+    p.inReach = inReach;
+    return p;
+}
+
+static void testReach()
+{
+    Tunables t;
+    const auto fight = [&](Table& tab) {
+        tab.hit(A, 100.f, t); // the fighter in front
+        tab.damage(A, 10.f, false, t); // 21
+        tab.hit(B, 900.f, t); // the archer behind
+        tab.damage(B, 60.f, false, t); // 66
+    };
+    // The archer swims (floats, stands on a ledge right overhead): vanilla's canFight says no. It fights A at once.
+    {
+        Table tab;
+        fight(tab);
+        CHECK(tab.pick(any, t) == B);
+        const auto swim = [&](Key k) { return k == B ? probe(900.f, false, false) : probe(100.f, true, true); };
+        tab.tick(0.1f, swim, t);
+        CHECK(tab.pick(any, t) == A);
+        // An unprobed frame changes nothing; back on the ground B, who earned it, is the target again.
+        tab.tick(0.1f, [&](Key k) { return here(k == B ? 900.f : 100.f); }, t);
+        CHECK(tab.pick(any, t) == A);
+        tab.tick(0.1f, [&](Key k) { return probe(k == B ? 900.f : 100.f, true, k == A); }, t);
+        CHECK(tab.pick(any, t) == B);
+        // Nobody can be fought: the table's order stands (vanilla then flees).
+        tab.tick(0.1f, [&](Key) { return probe(900.f, false, false); }, t);
+        CHECK(tab.pick(any, t) == B);
+    }
+    // The archer stands behind the fighter who fills the corridor: canFight says yes, but no blow ever falls.
+    {
+        Table tab;
+        fight(tab);
+        tab.hit(C, 1000.f, t);
+        tab.damage(C, 50.f, false, t); // a second one behind, more hated than A too
+        const auto behind = [&](Key k) { return probe(k == A ? 100.f : 900.f, true, k == A); };
+        float onA = 0.f, firstA = -1.f;
+        for (int i = 0; i < 300; ++i) // 30 s
+        {
+            tab.tick(0.1f, behind, t);
+            if (tab.pick(any, t) == A)
+            {
+                tab.noteActs(); // A is in reach: it swings
+                onA += 0.1f;
+                if (firstA < 0.f)
+                    firstA = i * 0.1f;
+            }
+        }
+        CHECK(firstA > 2.5f && firstA < 3.5f);
+        CHECK(onA > 15.f); // more than half the time, and it still tries for the archer in between
+        CHECK(onA < 27.f);
+        // The archer comes within reach: passed over no longer.
+        for (int i = 0; i < 100 && tab.pick(any, t) != A; ++i)
+            tab.tick(0.1f, behind, t);
+        tab.tick(0.1f, [&](Key k) { return probe(100.f, true, k != C); }, t);
+        CHECK(tab.pick(any, t) == B);
+    }
+    // An actor that lands blows on its target (an archer, a mage) keeps it, whoever stands beside it.
+    {
+        Table tab;
+        fight(tab);
+        for (int i = 0; i < 100; ++i)
+        {
+            if (i % 20 == 0)
+                tab.noteActs(); // a shot every 2 s
+            tab.tick(0.1f, [&](Key k) { return probe(k == A ? 100.f : 900.f, true, k == A); }, t);
+            CHECK(tab.pick(any, t) == B);
+        }
+    }
+    // Nobody in reach (it runs after them): it keeps after the most hated.
+    {
+        Table tab;
+        fight(tab);
+        for (int i = 0; i < 100; ++i)
+        {
+            tab.tick(0.1f, [&](Key k) { return probe(k == A ? 600.f : 900.f, true, false); }, t);
+            CHECK(tab.pick(any, t) == B);
+        }
+    }
+    // One player: never probed, nothing changes.
+    {
+        Table tab;
+        tab.hit(A, 100.f, t);
+        CHECK(!tab.probeDue(1.f));
+        tab.hit(B, 100.f, t);
+        CHECK(tab.probeDue(1.f));
+        CHECK(!tab.probeDue(0.1f));
+        CHECK(tab.probeDue(0.2f));
+    }
+}
+
+// Finding 2250: the player is invisible, a creature of theirs fights on.
+static Presence near0()
+{
+    Presence p;
+    p.distance = 100.f;
+    return p;
+}
+// Finding 2251: a Calm or a Command ends the fight: no healing while one of its players is there, and all of it once
+// nobody is, as after any other fight.
+static void testSpellEndedFight()
+{
+    const Tunables t;
+    Registry reg;
+    std::vector<Key> here{ A, B };
+    const auto stays = [&](Key k) { return std::find(here.begin(), here.end(), k) != here.end(); };
+    const auto idle = [&](bool calmed, bool led) { return reg.endFight(NPC, calmed, led, stays); };
+    const auto fight = [&] {
+        reg.get(NPC).hit(A, 100.f, t);
+        reg.get(NPC).hit(B, 100.f, t);
+        reg.get(NPC).noteFight();
+    };
+    // B calms it while A still fights: forgiven once, never healed, not when the Calm runs out either.
+    fight();
+    CHECK(idle(true, false) == End::Spell);
+    CHECK(idle(true, false) == End::None);
+    CHECK(idle(false, false) == End::None);
+    // It fights on and is calmed again, and again: the same each time.
+    for (int i = 0; i < 3; ++i)
+    {
+        fight();
+        CHECK(idle(true, false) == End::Spell);
+        CHECK(idle(false, false) == End::None);
+    }
+    // One goes, one stays; then nobody is left: it heals, once, with the Calm still on or not.
+    here = { B };
+    CHECK(idle(false, false) == End::None);
+    here.clear();
+    CHECK(idle(true, false) == End::Left);
+    CHECK(idle(true, false) == End::None);
+    CHECK(reg.find(NPC) == nullptr);
+    // Commanded: it follows a player, and does not heal for as long as it does, whoever has gone.
+    fight();
+    CHECK(idle(false, true) == End::Spell);
+    CHECK(idle(false, true) == End::None);
+    CHECK(idle(false, false) == End::Left);
+    // Struck and never fighting back (finding 531): a Calm changes nothing.
+    reg.get(NPC).hit(A, 100.f, t);
+    CHECK(idle(true, false) == End::None);
+    CHECK(reg.find(NPC) == nullptr);
+}
+
+static void testPetGoesOn()
+{
+    const Tunables t;
+    // A blow of the creature every `blowEvery` seconds (0: none falls); the creature `petFar` off.
+    const auto run = [&](Presence owner, bool petFights, float seconds, float blowEvery = 2.f, float petFar = 150.f) {
+        Table tab;
+        tab.hit(A, 100.f, t);
+        tab.damage(A, 20.f, false, t);
+        tab.setCurrent(A);
+        float held = 0.f, next = blowEvery;
+        for (float at = 0.f; at < seconds && !tab.empty(); at += 0.1f)
+        {
+            if (blowEvery > 0.f && at >= next)
+            {
+                tab.hit(A, petFar, t);
+                next += blowEvery;
+            }
+            tab.tick(0.1f, [&](Key) { return withPet(owner, petFights, petFar); }, t);
+            if (tab.pick([](Key) { return true; }, t) == A)
+                held += 0.1f;
+        }
+        return std::make_pair(tab.empty(), held);
+    };
+    Presence dead, gone, hidden, off;
+    dead.alive = false;
+    gone.sameSpace = false;
+    gone.distance = 9000.f;
+    hidden.visible = false;
+    off.exists = false;
+    // Unseen, with a creature that strikes: no reset, no healing, and the creature is fought back.
+    const auto with = run(hidden, true, 30.f);
+    CHECK(!with.first);
+    CHECK(with.second > 29.f);
+    CHECK(run(hidden, false, 30.f).first); // alone: dropped as ever
+    // Dead, in another room, out of the game: dropped at once as ever, whatever the creature does (it may be a quest's).
+    for (const Presence& p : { dead, gone, off })
+    {
+        CHECK(run(p, true, 0.05f).first);
+        CHECK(run(p, false, 0.05f).first);
+    }
+    // Stuck behind a wall, nobody strikes: the actor forgets and resets, it is not held for ever.
+    const auto stuck = run(hidden, true, 30.f, 0.f);
+    CHECK(stuck.first);
+    CHECK(stuck.second > 9.f && stuck.second < 10.5f);
+    CHECK(run(hidden, true, 30.f, 0.f, 5000.f).first); // nor farther off than the leash
+    // The actor's own blows count as well (it shoots at a creature that cannot get at it).
+    {
+        Table tab;
+        tab.hit(A, 100.f, t);
+        for (int i = 0; i < 300; ++i)
+        {
+            if (i % 30 == 0)
+                tab.noteActs();
+            tab.tick(0.1f, [&](Key) { return withPet(hidden, true, 150.f); }, t);
+        }
+        CHECK(tab.has(A));
+        // The creature falls: ten seconds more, as a player alone.
+        for (int i = 0; i < 105; ++i)
+            tab.tick(0.1f, [&](Key) { return withPet(hidden, false, 0.f); }, t);
+        CHECK(tab.empty());
+    }
+    // Another player who comes while it goes on is fought as ever, and stays when the first side is dropped.
+    {
+        Table tab;
+        tab.hit(A, 100.f, t);
+        tab.hit(B, 100.f, t);
+        for (int i = 0; i < 150; ++i)
+            tab.tick(0.1f, [&](Key k) { return k == A ? withPet(hidden, true, 150.f) : near0(); }, t);
+        CHECK(!tab.has(A));
+        CHECK(tab.pick([](Key) { return true; }, t) == B);
+    }
+    // The player and the creature both here: the nearer one keeps the side in range.
+    Presence here;
+    here.distance = 5000.f;
+    CHECK(withPet(here, true, 150.f).distance == 150.f);
+    here.distance = 50.f;
+    CHECK(withPet(here, true, 150.f).distance == 50.f);
+    // Which of the two: the one that can be fought, then the nearer.
+    CHECK(betterBody(true, 300.f, false, 50.f));
+    CHECK(!betterBody(false, 50.f, true, 300.f));
+    CHECK(betterBody(true, 50.f, true, 300.f));
+    CHECK(!betterBody(false, 300.f, false, 50.f));
+}
+
 int main()
 {
+    testSpellEndedFight();
+    testPetGoesOn();
     testPullAndSwitch();
     testHysteresisRangeMatters();
     testOnlyEligible();
@@ -292,7 +565,9 @@ int main()
     testSupport();
     testPerCopy();
     testPlayerIds();
+    testIdleReset();
     testParse();
+    testReach();
     std::printf("%d checks, %d failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }

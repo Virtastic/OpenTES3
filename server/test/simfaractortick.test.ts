@@ -112,7 +112,7 @@ test('Actors::update: an asleep actor skips frames, keeps the skipped time, and 
   srcMatch(gate, /\(mSimTickFrame \+ slot\) % static_cast<unsigned>\(farTick\) != 0/, 'staggered by the ref number');
   const skipped = between(gate, '% static_cast<unsigned>(farTick) != 0', '++tiers.mAsleepTicked;');
   srcMatch(skipped, /actor\.addSimSleepDt\(duration\);/, 'a skipped frame banks its time');
-  srcMatch(skipped, /updateEquippedLight\(actor\.getPtr\(\), updateEquippedLightInterval, showTorches\);/, 'a carried light still burns by the second');
+  srcMatch(skipped, /updateEquippedLight\(\s*actor\.getPtr\(\), updateEquippedLightInterval, showsTorch\(actor\.getPtr\(\)\)\);/, 'a carried light still burns by the second');
   srcMatch(skipped, /continue;/);
   srcMatch(gate, /actorDuration \+= actor\.takeSimSleepDt\(\);/, 'the tick (and a wake) pays the banked time');
   // Every time-based step of the loop body takes the accumulated time, not the frame's.

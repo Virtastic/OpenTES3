@@ -25,6 +25,7 @@
 #include "wg_api.hpp"
 #include "wg_device.hpp"
 #include "wg_post.hpp"
+#include "wg_rtscope.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -33,7 +34,8 @@ namespace omw::wg::post
 {
     namespace
     {
-        WGPUTexture makeTexture(const char* label, int w, int h, WGPUTextureFormat fmt, std::uint32_t samples,
+        // OT3-1822: made inside error scopes; one that fails lowers the graphics (wg_rtguard.hpp).
+        WGPUTexture makeTexture(rtguard::Target target, const char* label, int w, int h, WGPUTextureFormat fmt, std::uint32_t samples,
             WGPUTextureUsage usage)
         {
             WGPUTextureDescriptor td = {};
@@ -44,7 +46,7 @@ namespace omw::wg::post
             td.format = fmt;
             td.mipLevelCount = 1;
             td.sampleCount = samples;
-            return wgpuDeviceCreateTexture(device(), &td);
+            return rtguard::createTarget(target, nullptr, td);
         }
 
         void drop(WGPUTexture& t)
@@ -117,25 +119,26 @@ override NEAREST_IS_MAX: bool = false;
         const std::uint32_t ms = std::uint32_t(plan.sceneSamples);
         const WGPUTextureUsage sampledRT = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
 
-        t.sceneColour = makeTexture("omw-pp-scene", w, h, colourFormat, 1, sampledRT | WGPUTextureUsage_CopySrc);
+        t.sceneColour = makeTexture(rtguard::Target::PostScene, "omw-pp-scene", w, h, colourFormat, 1, sampledRT | WGPUTextureUsage_CopySrc);
         // CopySrc: OT3-984's opaque depth is a copy of it (encodeOpaqueDepth, single-sample scene).
         t.depth = makeTexture(
-            "omw-pp-depth", w, h, WGPUTextureFormat_Depth32Float, 1, sampledRT | WGPUTextureUsage_CopySrc);
+            rtguard::Target::PostScene, "omw-pp-depth", w, h, WGPUTextureFormat_Depth32Float, 1, sampledRT | WGPUTextureUsage_CopySrc);
         if (ms > 1)
         {
-            t.sceneColourMs = makeTexture("omw-pp-scene-ms", w, h, colourFormat, ms, WGPUTextureUsage_RenderAttachment);
+            t.sceneColourMs = makeTexture(rtguard::Target::PostMsaa, "omw-pp-scene-ms", w, h, colourFormat, ms, WGPUTextureUsage_RenderAttachment);
             // TextureBinding: the depth-resolve pass reads it as texture_depth_multisampled_2d.
-            t.depthMs = makeTexture("omw-pp-depth-ms", w, h, WGPUTextureFormat_Depth32Float, ms, sampledRT);
+            t.depthMs = makeTexture(rtguard::Target::PostMsaa, "omw-pp-depth-ms", w, h, WGPUTextureFormat_Depth32Float, ms, sampledRT);
         }
         if (plan.normalsTarget)
         {
-            t.normals = makeTexture("omw-pp-normals", w, h, WGPUTextureFormat_RGBA8Unorm, 1, sampledRT);
+            t.normals = makeTexture(rtguard::Target::PostScene, "omw-pp-normals", w, h, WGPUTextureFormat_RGBA8Unorm, 1, sampledRT);
             if (ms > 1)
                 t.normalsMs
-                    = makeTexture("omw-pp-normals-ms", w, h, WGPUTextureFormat_RGBA8Unorm, ms, WGPUTextureUsage_RenderAttachment);
+                    = makeTexture(rtguard::Target::PostMsaa, "omw-pp-normals-ms", w, h, WGPUTextureFormat_RGBA8Unorm, ms,
+                        WGPUTextureUsage_RenderAttachment);
         }
         for (int i = 0; i < 3; ++i)
-            t.pingPong[i] = makeTexture("omw-pp-pingpong", w, h, colourFormat, 1, sampledRT);
+            t.pingPong[i] = makeTexture(rtguard::Target::PostPingPong, "omw-pp-pingpong", w, h, colourFormat, 1, sampledRT);
         std::printf("[gpu] post targets %dx%d samples=%u normals=%d depthResolve=%d\n", w, h, ms,
             plan.normalsTarget ? 1 : 0, static_cast<int>(plan.depth));
         return true;
@@ -341,7 +344,7 @@ override NEAREST_IS_MAX: bool = false;
             return false;
         if (!t.opaqueDepth)
         {
-            t.opaqueDepth = makeTexture("omw-pp-opaque-depth", t.width, t.height, WGPUTextureFormat_Depth32Float, 1,
+            t.opaqueDepth = makeTexture(rtguard::Target::OpaqueDepth, "omw-pp-opaque-depth", t.width, t.height, WGPUTextureFormat_Depth32Float, 1,
                 WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | WGPUTextureUsage_RenderAttachment);
             if (!t.opaqueDepth)
                 return false;

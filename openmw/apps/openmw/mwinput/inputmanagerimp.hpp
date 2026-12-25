@@ -107,10 +107,11 @@ namespace MWInput
 
         bool controlsDisabled() override { return mControlsDisabled; }
 
+        void saveBindings() override;
+        bool isChoosingBinding() const; // Options waits for the key of an action
+
     private:
         bool mControlsDisabled;
-
-        void saveBindings() override;
 
         std::unique_ptr<SDLUtil::InputWrapper> mInputWrapper;
         std::unique_ptr<BindingsManager> mBindingsManager;

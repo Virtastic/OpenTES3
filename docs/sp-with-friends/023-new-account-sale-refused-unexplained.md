@@ -20,13 +20,13 @@
 
 ## What happened live (release 3c, 2026-12-01, `docker logs opentes3-mp`)
 
-- SaintVeloth (account `outlander-eca886`, a new account with 4 gold) was refused 26 puts in about 40 minutes:
+- Player V (a new account with 4 gold) was refused 26 puts in about 40 minutes:
   - 11:06-11:07 in Seyda Neen (Arrille's): a silverware cup, a book, a candle;
   - 11:39-11:42: a scroll of Divine Intervention three times at the Balmora Mages Guild, then Almsivi
     Intervention, a panacea and Icarian Flight, then Divine Intervention again at Ra'Virr's;
   - 11:45 at Ra'Virr's: about 20 items at once (the chargen dagger, plates, cups, soul gems, scrolls), and
     one `world.merchant_gold_refused` (exceeds_sold: the merchant's payment for the refused sale).
-- A second account joined from the same address at 11:39 (WHEEZYOUTTAHERE, in character creation): two friends
+- A second account joined from the same address at 11:39 (Player W, in character creation): two friends
   playing together, which is exactly this ticket's case.
 - Each refusal said only "That cannot be moved directly." The item comes back to the pack (objects.lua, OT3-278),
   so nothing was lost, but nothing explained the rule.

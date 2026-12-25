@@ -49,6 +49,11 @@ namespace MWLua
         void addGlobalEvent(Global event) { mNewGlobalEventBatch.push_back(std::move(event)); }
         void addMenuEvent(Global event) { mMenuEvents.push_back(std::move(event)); }
         void addLocalEvent(Local event) { mNewLocalEventBatch.push_back(std::move(event)); }
+        /// MULTIPLAYER, finding 1406: an event a global handler passes on to an object while this frame's global
+        /// events are being handled, delivered in this frame: the local events are handled right after. Sent as any
+        /// other it waits a whole frame, a tenth of a second on a slow computer, and so did every NPC's place.
+        /// It never overtakes: with another event for the same object still waiting, or anywhere else, it waits too.
+        void addLocalEventThisFrame(Local event);
 
         void clear();
         void finalizeEventBatch();
@@ -67,6 +72,7 @@ namespace MWLua
         std::vector<Global> mGlobalEventBatch;
         std::vector<Local> mLocalEventBatch;
         std::vector<Global> mMenuEvents;
+        bool mHandlingGlobalEvents = false;
     };
 
 }

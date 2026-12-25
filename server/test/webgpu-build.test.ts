@@ -10,6 +10,8 @@ import { srcMatch, srcNoMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import vm from 'node:vm';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const LINK = join(ROOT, 'wasm-build', 'link-openmw.sh');
@@ -44,15 +46,8 @@ test('link-openmw.sh: WEBGPU_LINK is empty unless OMW_WEBGPU=1, and expands to n
 
 test('Dockerfile / build scripts: OMW_WEBGPU defaults to 0 and only an explicit --build-arg sets it', opts, () => {
   srcMatch(read('Dockerfile'), /\nARG OMW_WEBGPU=0\nRUN --mount=type=cache/);
-  // The opt-in bake is the local engine command plus --build-arg OMW_WEBGPU=1 (docs/WEBGPU.md).
-  // Since 2026-12-01 prod ships the WebGPU engine (maintainer: WebGPU on Chrome/Edge): build-prod
-  // passes OMW_WEBGPU through ONLY when the caller sets it, never on its own.
-  const prod = read('deploy', 'build-prod.sh');
-  // OT3-1500's WGSL rebake is gated on the same caller value (`if [ "${OMW_WEBGPU:-0}" = 1 ]`):
-  // a read, never an assignment. What must not appear is build-prod setting it itself.
-  for (const line of prod.split('\n').filter((l) => /OMW_WEBGPU/.test(l)))
-    srcMatch(line, /\$\{OMW_WEBGPU:\+--build-arg OMW_WEBGPU=\$OMW_WEBGPU\}|^\s*if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then$/, `build-prod sets OMW_WEBGPU only from the caller: ${line}`);
-  srcNoMatch(prod, /^\s*(export\s+)?OMW_WEBGPU=|--build-arg OMW_WEBGPU=1/m, 'build-prod never sets OMW_WEBGPU on its own');
+  // The opt-in bake is the local engine command plus --build-arg OMW_WEBGPU=1 (docs/WEBGPU.md). Production
+  // is another matter: build-prod.sh builds the WebGPU engine by itself (OT3-2124, deploy-webgpu-image.test.ts).
   srcNoMatch(read('ci', 'jenkins', 'build-engine.sh'), /OMW_WEBGPU/);
 });
 
@@ -61,15 +56,27 @@ test('engine and page require and offer the same adapter features', opts, () => 
   const html = read('play', 'index.html');
   const feat = /var OMW_GPU_FEATURES = \{\s*required: \[([^\]]*)\],\s*optional: \[([^\]]*)\]/.exec(html)!;
   const list = (x: string) => [...x.matchAll(/'([a-z0-9-]+)'/g)].map((m) => m[1]);
-  const engine = [...cpp.matchAll(/\{ WGPUFeatureName_\w+, "([a-z0-9-]+)", (true|false) \}/g)].map((m) => [m[1], m[2] === 'true'] as const);
+  const engine = [...cpp.matchAll(/\{ WGPUFeatureName_\w+, "([a-z0-9-]+)", (true|false), (true|false) \}/g)].map((m) => [m[1], m[2] === 'true', m[3] === 'true'] as const);
   assert.deepEqual(engine.filter(([, req]) => req).map(([n]) => n), list(feat[1]!));
   assert.deepEqual(engine.filter(([, req]) => !req).map(([n]) => n), list(feat[2]!));
+  assert.ok(engine.every(([, req, plain]) => plain || !req), 'a required feature is asked for on the last try too (finding 820)');
   // The surface selector the engine uses is the attribute the page sets.
   srcMatch(cpp, /canvas\[data-omw-surface=\\"webgpu\\"\]/);
   srcMatch(html, /main\.setAttribute\('data-omw-surface', 'webgpu'\)/);
   srcMatch(cpp, /window\.omwWebGpuDeviceLost\(\$0, msg\)/);
   srcMatch(html, /M\._omw_webgpu_start\(\)/);
   srcMatch(cpp, /EMSCRIPTEN_KEEPALIVE int omw_webgpu_start\(\)/);
+});
+
+// OT3-2037: 4.5% of live sessions (Mali phones) are refused for having no BC textures, though the upload
+// decodes them. ?wgnobc=1 hides the feature from the engine, so that path can be proved on any GPU.
+test('?wgnobc=1: the engine runs as on a GPU without BC: not asked for, not counted as had, not refused', opts, () => {
+  const cpp = readFileSync(CPP, 'utf8');
+  const loop = cpp.slice(cpp.indexOf('WGPUFeatureName want[kFeatureCount];'), cpp.indexOf('[gpu] features: have='));
+  srcMatch(loop, /const bool noBc = EM_ASM_INT\(\{ return \/\[\?&\]wgnobc=1\(&\|\$\)\/\.test\(location\.search\)/);
+  srcMatch(loop, /const bool masked = noBc && f\.name == WGPUFeatureName_TextureCompressionBC;/);
+  srcMatch(loop, /const bool ok = !masked && wgpuAdapterHasFeature\(adapter, f\.name\);/);
+  srcMatch(loop, /if \(!ok && f\.required && !masked\)/);
 });
 
 // OT3-253 (WG11): the opt-in bake compiles the engine with -DOMW_WEBGPU (the MyGUI hook at the end
@@ -181,4 +188,24 @@ test('OT3-249 (WG7): the sun occlusion queries and every particle system are rec
   srcMatch(scene, /cb\.mode = WGPUCallbackMode_AllowSpontaneous; \/\/ no ASYNCIFY/);
   // (OT3-1017: through the scene pass's recorder, I.passSetViewport.)
   srcMatch(scene, /if \(depthRanged\)\n\s+I\.passSetViewport\(I\.passViewport\[0\], I\.passViewport\[1\], I\.passViewport\[2\], I\.passViewport\[3\], 0\.f, 1\.f\);/);
+});
+
+test('finding 825: a pipeline refused off the main thread is not an invisible object for the session', opts, () => {
+  const cpp = read('wasm-build', 'webgpu', 'wgpu_scene.cpp');
+  const known = cpp.slice(cpp.indexOf('for (PipelineSlot& slot : bucket)'), cpp.indexOf('if (!slot.noted)'));
+  srcNoMatch(known, /if \(slot\.failed\)\s*return nullptr;/);
+  srcMatch(known, /if \(!slot\.failed && need != PipelineNeed::Now\)[^]*?return nullptr;\s*\}[^]*?slot\.pipeline = createNow\(d\);/);
+  const done = cpp.slice(cpp.indexOf('static void onPipelineAsync('), cpp.indexOf('// ---- ?wgdump=1'));
+  srcMatch(done, /slot\.failed = !ok;/);
+});
+
+const S1998 = join(ROOT, 'wasm-build', 'mp-scenarios', 's1998-pipelines-refused.mjs');
+test('s1998: its script refuses every pipeline made off the main thread', existsSync(S1998) ? {} : { skip: 'wasm-build/ is not here' }, async () => {
+  const { REFUSE_SCRIPT } = await import(pathToFileURL(S1998).href) as { REFUSE_SCRIPT: string };
+  class GPUDevice { async createRenderPipelineAsync() { return 'made'; } }
+  class GPUPipelineError extends Error { reason: string; constructor(m: string, o: { reason: string }) { super(m); this.reason = o.reason; } }
+  const g: Record<string, unknown> = { GPUDevice, GPUPipelineError, Promise }; g.window = g;
+  vm.runInNewContext(REFUSE_SCRIPT, g);
+  await assert.rejects(new GPUDevice().createRenderPipelineAsync(), (e: GPUPipelineError) => e.reason === 'internal');
+  assert.equal(g.__s1998, 1);
 });

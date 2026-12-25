@@ -74,6 +74,11 @@
 // a door's cell load, download size (one dual-renderer engine: docs/WEBGPU.md WG3 has the delta).
 // NPCs walk between the two runs of a scene, so a view with one in it differs by that much.
 //
+// What the ground's generated normal maps cost (OT3-1073): two runs, the second with MEASURE_AB_QUERY=gennormals=0;
+// S989_WX draws, p50, gpuMs and genMaps per view (?gennormals=0 takes the objects' maps away too: draws are the
+// ground's, the times an upper bound):
+//   MEASURE_ON=1 MEASURE_AB_GENMAPS=1 MEASURE_RENDERERS=webgpu MEASURE_TIER=high MEASURE_SCENES="Seyda Neen;Balmora;Ghostgate"
+//
 //   MEASURE_ON=1 HARNESS_RENDERER=webgpu [MEASURE_SCENES="Seyda Neen"] [MEASURE_TIER=high] \
 //     ENGINE_TAG=morrowind:webgpu SCENARIOS="s989" bash ci/jenkins/run-harness.sh
 import assert from 'node:assert/strict';
@@ -83,8 +88,9 @@ import { fileURLToPath } from 'node:url';
 import { measuring, num, writeResult } from './_measure.mjs';
 import { blackLand, compareImages, decodePng, diffImage, encodePng, parityVerdict, sceneStats } from '../image-diff.mjs';
 import { chromeCpuSnapshot, cpuLine, cpuUsage, gpuProcessMemory } from '../gpu-memory.mjs';
-import { AB_HOUR, AB_WEATHER, abPlan, abVerdict, bootSummary, cpuTable, deadClient, frameSummary, poseApart, pushAll, wgpuPerfLine } from '../renderer-ab.mjs';
+import { AB_HOUR, AB_WEATHER, abPlan, awayFrom, abVerdict, bootSummary, cpuTable, deadClient, frameSummary, poseApart, pushAll, wgpuPerfLine } from '../renderer-ab.mjs';
 import { SERVER_RULES, poseCheck } from '../look-ab.mjs';
+import { enterDoor } from './_journey.mjs';
 import { forceWeather, hourStill, pinHour, pinViewDistance, poseNow, reachPose, settleScene, setupCamera, snapToSpot, viewDistNow } from './_fixedpose.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
@@ -108,6 +114,15 @@ const PROBE_S = num('MEASURE_AB_PROBE_S', 3);
 const SAMPLE_S = num('MEASURE_SAMPLE_S', 10);
 const MIN_SSIM = num('MEASURE_PARITY_MIN_SSIM', 0.8);
 const MAX_DIFF = num('MEASURE_PARITY_MAX_DIFF', 0.1);
+// OT3-1073: MEASURE_AB_GENMAPS=1 measures the ground with its generated normal maps on it. A map is made on a frame
+// under the tier's target, and a piece of land takes its maps when it is built: land that was there before its
+// maps keeps none however long the player stands on it. So at each new spot: wait for the queue of maps to empty (cap
+// GEN_CAP_S), go five cells away until the land is let go of ([Cells] cache expiry delay, 5 s), and come back. The
+// same trips are made with ?gennormals=0, so the two runs differ in the maps alone.
+const GENMAPS = process.env.MEASURE_AB_GENMAPS === '1';
+const GEN_CAP_S = num('MEASURE_AB_GEN_CAP_S', 180), GEN_WAIT_S = 90;
+const BUDGET_RE = /Generated maps: budget of/;
+const GEN_AWAY_S = 45;
 const PERF_TOL = num('MEASURE_PERF_TOLERANCE', 0.05);
 const PERF_GATE = process.env.MEASURE_PERF_GATE === '1';
 const UNCAPPED = process.env.MEASURE_UNCAPPED !== '0';
@@ -130,7 +145,7 @@ try { PLAN = abPlan(SCENES, ONLY); } catch (e) { PLAN_ERROR = String(e?.message 
 export const windowSize = process.env.MEASURE_WINDOW || '1280,720';
 export const managedPeer = true; // the server's peer follows the client to Balmora and Vivec
 const runMinutes = (sc) => 8 + (SETTLE_S + PROBE_S + 60 + WEATHER_S + 60) / 60
-  + sc.views.length * (SPOT_SETTLE_S + QUIET_S + SAMPLE_S + 25) / 60 + new Set(sc.views.map((v) => v.spot)).size * (SPOT_MIN_S + 40) / 60;
+  + sc.views.length * (SPOT_SETTLE_S + QUIET_S + SAMPLE_S + 25) / 60 + new Set(sc.views.map((v) => v.spot)).size * (SPOT_MIN_S + 40 + (GENMAPS && !sc.interior ? GEN_CAP_S + GEN_AWAY_S + 2 * GEN_WAIT_S + 100 : 0)) / 60;
 export const timeoutMs = ((PLAN ?? []).reduce((m, sc) => m + RENDERERS.length * runMinutes(sc), 0) + 15) * 60_000;
 // The clock frozen and a rest kept whole on the rester's own sky (OT3-979, s990/s992).
 export const serverRules = SERVER_RULES;
@@ -165,6 +180,39 @@ async function sampleWindow(ctx, c, ms) {
   return { raf, eng, presented, frame: frameSummary(raf), engine: frameSummary(eng) };
 }
 
+const GENMAPS_OFF = TIER === 'low' || /[?&]gennormals=0(?:&|#|$)/.test(EXTRA_QUERY);
+const genMaps = async (c) => JSON.parse(String(await c.eval('JSON.stringify(globalThis.__omwGenMaps || null)').catch(() => 'null')) || 'null');
+
+/** Waits until no generated map is queued and none is added: three reads 6 s apart (the engine writes the counter every
+ *  120 frames), the first after 6 s. { ok, maps, queued }; a run without maps is ok at once. */
+async function mapsQuiet(ctx, c, capS) {
+  if (GENMAPS_OFF) return { ok: true, maps: 0, queued: 0 };
+  let now = null, quiet = 0;
+  for (const end = Date.now() + capS * 1000; Date.now() < end && quiet < 3;) {
+    await ctx.sleep(6000);
+    const g = await genMaps(c);
+    quiet = g && g.queued === 0 && g.maps > 0 && g.maps === now?.maps ? quiet + 1 : 0;
+    now = g;
+  }
+  return { ok: quiet >= 3, maps: now?.maps ?? 0, queued: now?.queued ?? null };
+}
+
+/** The land around `v` let go of, so that it is built again with the normal maps it asked for when the caller comes
+ *  back. Returns { maps, problems }: the maps held by then, and why the ground may lack some. */
+async function rebuildLand(ctx, c, v, label) {
+  const problems = [], full = c.logMatches(BUDGET_RE).length;
+  const here = await mapsQuiet(ctx, c, GEN_CAP_S);
+  if (!here.ok) problems.push(`the generated maps were not all made in ${GEN_CAP_S} s: ${JSON.stringify(here)}`);
+  await snapToSpot(ctx, c, awayFrom(v));
+  await ctx.sleep(GEN_AWAY_S * 1000);
+  const away = await mapsQuiet(ctx, c, GEN_WAIT_S); // the place in between asks for maps of its own
+  if (!away.ok) problems.push(`generated maps still being made in between: ${JSON.stringify(away)}`);
+  // a full budget empties the queue and makes no more, which reads like "all made" (resource/generatedmaps.cpp)
+  if (c.logMatches(BUDGET_RE).length > full) problems.push('the memory for generated maps is full: some were never made');
+  ctx.log(`${label}: ${here.maps} generated maps, ${away.maps} after the place in between${GENMAPS_OFF ? ' (off in this run)' : ''}`);
+  return { maps: away.maps, problems };
+}
+
 async function measureRun(ctx, sc, renderer) {
   const scene = sc.scene;
   const name = `ab-${renderer === 'webgpu' ? 'gpu' : 'gl2'}-${slug(scene)}`.slice(0, 40);
@@ -173,7 +221,7 @@ async function measureRun(ctx, sc, renderer) {
   const t0 = Date.now();
   let c = null;
   try {
-    c = await ctx.launchClient(name, `&tier=${TIER}${renderer === 'webgl2' && TERRAINDIAG ? '&terraindiag=1' : ''}${EXTRA_QUERY}`, { ...BOOT, startCell: scene, renderer,
+    c = await ctx.launchClient(name, `&tier=${TIER}${renderer === 'webgl2' && TERRAINDIAG ? '&terraindiag=1' : ''}${EXTRA_QUERY}`, { ...BOOT, startCell: sc.start ?? scene, renderer,
       chromeArgs: UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [] });
     const harnessJoinS = (Date.now() - t0) / 1000;
     await c.dismissTour();
@@ -203,7 +251,7 @@ async function measureRun(ctx, sc, renderer) {
     for (const r of sc.regions) if (!run.weatherFiled.includes(r)) run.problems.push(`${WX_NAME} not filed in ${r} (ChangeWeather on ${sc.ref})`);
     run.camera = await setupCamera(ctx, c, sc.ref);
     ctx.log(`${scene} ${renderer}: ${WX_NAME} filed in ${run.weatherFiled.join(', ') || 'nothing'}; camera ${run.camera}, vanity off; ${WEATHER_S} s for the sky`);
-    await ctx.sleep(WEATHER_S * 1000);
+    if (!sc.interior) await ctx.sleep(WEATHER_S * 1000);
     // OT3-1008: what the controller chose on its own until now, then the tier's ceiling for the shots.
     const pin = await pinViewDistance(ctx, c, { to: 'max' });
     run.viewDistFree = { vd: pin.free.vd, why: pin.free.raw, ceiling: pin.free.ceiling };
@@ -211,14 +259,26 @@ async function measureRun(ctx, sc, renderer) {
     if (!pin.ok) run.problems.push(pin.problem);
     ctx.log(`${scene} ${renderer}: view distance free ${pin.free.raw}; ${pin.ok ? `pinned at ${pin.pinned.vd}` : `NOT PINNED: ${pin.problem}`}`);
 
+    let views = sc.views;
+    if (sc.interior) { // through its own door; every view is from where the door leads
+      await enterDoor(ctx, c, sc.interior);
+      await ctx.sleep(2000);
+      const at = await poseNow(c);
+      views = views.map((v) => ({ ...v, x: at.x, y: at.y, z: at.z }));
+    }
+
     const engineMs = [];
     const cpuRun0 = chromeCpuSnapshot(c.chromePid);
     let spot = null;
-    for (const v of sc.views) {
+    for (const v of views) {
       const firstAtSpot = v.spot !== spot;
-      let reached;
+      let reached, made = null;
       try {
-        reached = await reachPose(ctx, c, v, { snap: firstAtSpot, rec: sc.ref });
+        if (GENMAPS && firstAtSpot && !sc.interior) {
+          await reachPose(ctx, c, v, { rec: sc.ref });
+          made = await rebuildLand(ctx, c, v, `${scene} ${renderer} ${v.name}`);
+        }
+        reached = await reachPose(ctx, c, v, { snap: firstAtSpot && !sc.interior, rec: sc.ref });
       } catch (e) {
         run.shots.push({ spot: v.name, error: `pose: ${errMsg(e)}` });
         ctx.log(`${scene} ${renderer} ${v.name}: POSE FAILED ${errMsg(e)}`);
@@ -230,11 +290,18 @@ async function measureRun(ctx, sc, renderer) {
         const region = String(await c.eval('window.omw.state.region||""').catch(() => ''));
         if (region && !sc.regions.some((r) => r.toLowerCase() === region.toLowerCase())) run.problems.push(`${v.name}: the ${v.spot} spot is in ${region}, whose weather was not forced`);
       }
-      const st = await settleScene(ctx, c, { minS: firstAtSpot ? SPOT_MIN_S : SPOT_SETTLE_S, quietS: QUIET_S, capS: CAP_S });
+      const st = await settleScene(ctx, c, { minS: firstAtSpot ? SPOT_MIN_S : SPOT_SETTLE_S, quietS: QUIET_S, capS: Math.max(CAP_S, (firstAtSpot ? SPOT_MIN_S : SPOT_SETTLE_S) + 30) });
+      if (made) { // a map made since the land was built again is one this ground does not show, and making it costs time
+        const g = await mapsQuiet(ctx, c, GEN_WAIT_S), full = c.logMatches(BUDGET_RE).length;
+        if (!g.ok) made.problems.push(`generated maps still being made at the measurement: ${JSON.stringify(g)}`);
+        if (g.maps > made.maps) made.problems.push(`${g.maps - made.maps} generated maps were made after the return`);
+        if (full && !made.problems.some((x) => /is full/.test(x))) made.problems.push('the memory for generated maps is full: some were never made');
+        for (const x of made.problems) run.problems.push(`${v.name}: ${x}: the ground may lack some`);
+      }
       // The settle may take a while: the pose is read again right before the shot.
       let chk = poseCheck(v, await poseNow(c));
       if (!chk.ok) {
-        try { chk = await reachPose(ctx, c, v, { snap: chk.moved, rec: sc.ref }); } catch (e) {
+        try { chk = await reachPose(ctx, c, v, { snap: chk.moved && !sc.interior, rec: sc.ref }); } catch (e) {
           run.shots.push({ spot: v.name, error: `pose drifted before the shot: ${errMsg(e)}` });
           ctx.log(`${scene} ${renderer} ${v.name}: POSE DRIFTED ${errMsg(e)}`);
           continue;
@@ -260,7 +327,8 @@ async function measureRun(ctx, sc, renderer) {
       // Item 45: WebGL2's own 5 s counters (index.html __omwGlPerf: draws, progs, texb, gpuMs), for the draws column.
       const glPerf = renderer === 'webgl2'
         ? JSON.parse(await c.eval('JSON.stringify(window.__omwGlPerf || null)').catch(() => 'null')) : null;
-      run.shots.push({ spot: v.name, png, scene: stats, frame: w.frame, engine: w.engine, presented: w.presented, cpu, wgpuPerf, glPerf, dead, blackLand: black, composite,
+      const gen = await genMaps(c);
+      run.shots.push({ spot: v.name, png, scene: stats, frame: w.frame, engine: w.engine, presented: w.presented, cpu, wgpuPerf, glPerf, genMaps: gen, dead, blackLand: black, composite,
         pose: chk.measured, poseTries: reached.tries ?? 1, settleS: Math.round(st.verdict.atMs / 100) / 10, settled: st.verdict.settled, settleReason: st.verdict.reason,
         viewDist: vdShot.vd, viewDistWhy: vdShot.why });
       ctx.log(`${scene} ${renderer} ${v.name}: pose ${JSON.stringify({ x: chk.measured.x, y: chk.measured.y, z: chk.measured.z, yaw: chk.measured.yaw, pitch: chk.measured.pitch, cam: chk.measured.cam?.mode })}, `
@@ -271,7 +339,7 @@ async function measureRun(ctx, sc, renderer) {
         + `composite maps ${composite ? JSON.stringify(composite) : 'not reported (engine without the OT3-811 counters)'}`);
       if (wgpuPerf) ctx.log(`${scene} ${renderer} ${v.name}: wgpu perf ${wgpuPerfLine(wgpuPerf)}`);
       // Item 45: one machine-read line per view (gfx-batch-read.mjs 45).
-      ctx.log(`S989_WX ${WX_NAME} ${renderer} ${scene.replace(/ /g, '_')}/${v.name} p50=${w.frame.p50} p95=${w.frame.p95} draws=${wgpuPerf?.draws ?? glPerf?.draws ?? 'NaN'} keepMiss=${wgpuPerf?.keepMiss ?? 'NaN'} keptDraws=${wgpuPerf?.keptDraws ?? 'NaN'}`);
+      ctx.log(`S989_WX ${WX_NAME} ${renderer} ${scene.replace(/ /g, '_')}/${v.name} p50=${w.frame.p50} p95=${w.frame.p95} draws=${wgpuPerf?.draws ?? glPerf?.draws ?? 'NaN'} keepMiss=${wgpuPerf?.keepMiss ?? 'NaN'} keptDraws=${wgpuPerf?.keptDraws ?? 'NaN'} gpuMs=${wgpuPerf?.gpuMs ?? glPerf?.gpuMs ?? 'NaN'} gpuScene=${wgpuPerf?.gpuScene ?? 'NaN'} genMaps=${gen?.maps ?? 'none'} genQueued=${gen?.queued ?? 'none'}`);
       if (dead) {
         run.dead = `${v.name}: ${dead}`;
         ctx.log(`${scene} ${renderer}: ENGINE NOT DRAWING ${run.dead} (the remaining views are not measured)`);

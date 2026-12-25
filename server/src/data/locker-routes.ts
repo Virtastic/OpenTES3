@@ -24,6 +24,7 @@ import { IpRateLimiter } from '../net/ratelimit';
 
 interface LockerSessions {
   resolve(token: string): string | undefined; // token -> accountKey
+  resolveFiles?(token: string): string | undefined; // finding 1837: for reading game files, a signed-out one too
 }
 
 interface LockerRouteDeps {
@@ -101,7 +102,7 @@ export function esmOwnerGate(locker: Locker, sessions: LockerSessions, grant?: (
   return async (req: IncomingMessage): Promise<boolean> => {
     const auth = req.headers.authorization ?? '';
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : readCookie(req, MWDATA_COOKIE);
-    const accountKey = token ? sessions.resolve(token) : undefined;
+    const accountKey = token ? (sessions.resolveFiles?.(token) ?? sessions.resolve(token)) : undefined;
     if (accountKey === undefined) return false;
     return await locker.ownsGame(accountKey) || (grant !== undefined && (await grant(accountKey)) !== false);
   };

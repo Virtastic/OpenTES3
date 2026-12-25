@@ -75,6 +75,11 @@ namespace MWBase
         /** Used for quick save and autosave **/
         virtual void quickSave(std::string = "Quicksave") = 0;
 
+        virtual bool rescueSave() = 0;
+        ///< Finding 1086 (web, single player): the page is about to reload because the graphics card is gone.
+        /// Writes an "Autosave" without drawing anything.
+        /// @return Whether the save was written.
+
         /// Simple loader, loads the last saved file
         /** Used for quickload **/
         virtual void quickLoad() = 0;

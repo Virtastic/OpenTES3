@@ -11,11 +11,11 @@
 //   2. On A's screen X stands the whole time, health never drops, never dies; A's kill tally does
 //      not move (the shared world saw no ActorDeath: no world.kill for X).
 //   3. B kills X (phase.fork_killed, then phase.fork_end: B's fact is `dead`); B's tally names X.
-//   4. B walks out of the cell and back (door:enter twice) and X is not there; B relogs and X is
-//      still not there (a `dead` fact hides the ref in the viewer's cell state).
+//   4. B walks out of the cell and back (door:enter twice), then relogs: X never stands again. X lies
+//      there dead, or is gone (finding 1140: a body whose loot is kept lies where it fell).
 //   5. A kills A's own copy (a second fork). Now A and B hold the SAME facts in the cell -- both
 //      `dead` on X -- so they share one peer phase: the server's admin listing shows the same fact
-//      for both, and omwmp_phase_active_peer_phases does not count two phases for them.
+//      for both, and omwmp_phase_max_per_cell does not count two phases for them.
 //
 // The blows are the hitn: relay hook (its hit reaches the peer's onHit chain with the server-
 // stamped attacker mapped to the avatar, combat.lua attackInfoFrom, which is where the fork rule
@@ -64,7 +64,7 @@ export default async function run(ctx) {
   assert.equal(srvEvents(ctx, 'world.kill').filter((e) => String(e.refId).toLowerCase() === X).length, 0, `the SHARED world recorded a kill of "${X}" (world.kill): the death was not private`);
   ctx.log('ok: A saw no fight, no wound, no death, no tally');
 
-  // --- 4. B never sees X again: out of the cell and back, then a relog.
+  // --- 4. X never stands again for B: out of the cell and back, then a relog.
   const outside = await cellOf(b);
   await b.cmd('door:enter');
   await b.waitFor(`String(window.omw.state.cell||"") !== ${JSON.stringify(outside)}`, STEP, 'B went through a door');
@@ -73,12 +73,12 @@ export default async function run(ctx) {
   await b.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(outside)}`, STEP, 'B came back out');
   await b.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 120_000, 'B puppets the street again');
   await ctx.sleep(5_000);
-  assert.equal(await b.eval(goneExpr(X)), true, `"${X}" stands again on B's screen after B re-entered the cell: ${JSON.stringify(await rowOf(b, X))}`);
+  assert.equal(await b.eval(deadOrGoneExpr(X)), true, `"${X}" stands again on B's screen after B re-entered the cell: ${JSON.stringify(await rowOf(b, X))}`);
   b = await relog(ctx, b, 'pf-b', BOOT);
   await ctx.sleep(5_000);
-  assert.equal(await b.eval(goneExpr(X)), true, `"${X}" stands again on B's screen after a relog: ${JSON.stringify(await rowOf(b, X))}`);
+  assert.equal(await b.eval(deadOrGoneExpr(X)), true, `"${X}" stands again on B's screen after a relog: ${JSON.stringify(await rowOf(b, X))}`);
   assert.equal(await a.eval(standingExpr(X)), true, `"${X}" is gone on A's screen after B's relog`);
-  ctx.log('ok: X stays gone for B (re-entry, relog) and stands for A');
+  ctx.log('ok: X stays dead for B (re-entry, relog) and stands for A');
 
   // --- 5. A kills A's own copy; the two now share the phase.
   const n2 = await hitUntil(ctx, a, X, deadOrGoneExpr(X), { dmg: 60, budgetMs: 120_000 });
@@ -93,8 +93,11 @@ export default async function run(ctx) {
   const cellsA = (fa.cells ?? []).find((c) => c.cellKey === SEYDA)?.facts?.length;
   const cellsB = (fb.cells ?? []).find((c) => c.cellKey === SEYDA)?.facts?.length;
   assert.equal(cellsA, cellsB, `A and B hold different fact sets in ${SEYDA} (${cellsA} vs ${cellsB}): they cannot share a phase`);
-  const phases = await metric(ctx, 'omwmp_phase_active_peer_phases');
-  ctx.log(`omwmp_phase_active_peer_phases = ${phases}`);
-  if (phases !== null) assert.ok(phases <= 1, `two characters with the same facts in ${SEYDA} hold ${phases} peer phases (they must share one)`);
+  // Per cell, not over the region: a phase key is made from one cell's facts, and since finding 1587 every character has its
+  // own facts in the two cells next door too (CharGenDisable takes the walls round the prison ship away for each player).
+  // Three cells with one shared phase each are 3 in the region (gate 1 on 36aaf16f6, 2026-12-24, was red on that).
+  const [perCell, inRegion] = [await metric(ctx, 'omwmp_phase_max_per_cell'), await metric(ctx, 'omwmp_phase_active_peer_phases')];
+  ctx.log(`omwmp_phase_max_per_cell = ${perCell} (in the region: ${inRegion})`);
+  assert.equal(perCell, 1, `two characters with the same facts in ${SEYDA} must share one peer phase; the fullest cell holds ${perCell}`);
   ctx.log('PASS: a townsperson\'s fight and death are private; two players who both killed him share one world again');
 }

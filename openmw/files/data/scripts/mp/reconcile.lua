@@ -159,7 +159,29 @@ function R.applyItemStates(inventory, localId, bucket, itemData, key)
     }
     local need, done = {}, {}
     for e, st in ipairs(bucket or {}) do need[e] = isStateful(st) and math.max(0, st.n) or 0; done[e] = false end
-    for _, ok in ipairs(passes) do
+    -- Finding 1524: AN ENTRY THAT WRITES NOTHING STILL HAS ITS STACK (`was`, itemStatesToApply). One of two swords
+    -- repaired: the new figure went to the stack nearest to it, the good one beside it, and the worn one stayed worn.
+    -- First whoever is there exactly as named, the unchanged ones before the changed; then the unchanged take the nearest.
+    local function reserve(ok)
+        for _, st in ipairs(bucket or {}) do
+            local left = st.was and math.max(0, st.n) - (st.has or 0) or 0
+            while left > 0 do
+                local best, bestD
+                for i = 1, #stacks do
+                    if avail(i) > 0 and ok(st.was, cur[i]) then
+                        local d = dist(st.was, cur[i])
+                        if best == nil or d < bestD then best, bestD = i, d end
+                    end
+                end
+                if not best then break end
+                local k = math.min(left, avail(best))
+                used[best], left, st.has = used[best] + k, left - k, (st.has or 0) + k
+            end
+        end
+    end
+    reserve(holds)
+    for p, ok in ipairs(passes) do
+        if p == 2 then reserve(function(a, b) return soulOf(a) == soulOf(b) end) end
         for e, st in ipairs(bucket or {}) do
             while need[e] > 0 do
                 local best, bestD
@@ -189,6 +211,25 @@ function R.applyItemStates(inventory, localId, bucket, itemData, key)
     return applied
 end
 
+-- Finding 1532: the armour and weapons this actor wears that are worn out (nil: none). Every engine takes such a piece off
+-- the body it breaks on; the owner's page only heard the figure and kept it on. A torch counts its light in `condition` and
+-- is none of these; a record without any health cannot break.
+function R.wornBroken(types, actor)
+    local out
+    local ok, worn = pcall(types.Actor.getEquipment, actor)
+    for _, item in pairs(ok and type(worn) == 'table' and worn or {}) do
+        pcall(function()
+            if not (types.Armor.objectIsInstance(item) or types.Weapon.objectIsInstance(item)) then return end
+            local cond = types.Item.itemData(item).condition
+            if cond ~= nil and cond <= 0 and (item.type.record(item).health or 0) > 0 then
+                out = out or {}
+                out[#out + 1] = item
+            end
+        end)
+    end
+    return out
+end
+
 -- ---------------------------------------------------------------- a container's stacks (OT3-972)
 -- A container op named a record and a count, so the server's debit took the record's TAIL stack:
 -- put the empty one of a filled and an empty gem away and the record moved the filled one. The op
@@ -209,6 +250,47 @@ function R.readState(item, itemData)
     local oks, sl = pcall(function() return d.soul end)
     if oks and type(sl) == 'string' and sl ~= '' then st.soul = sl end
     return st
+end
+
+-- Finding 393: the stacks a player has on ({id, n, condition, charge, soul}), named with a trade's
+-- confirm and a letter: this engine gives those away last (MP_TradeApply), so the server must too.
+function R.wornStacks(equipment, itemData, toNet)
+    local out = {}
+    for _, item in pairs(equipment or {}) do
+        local st = R.readState(item, itemData)
+        st.id, st.n = toNet(item.recordId), item.count or 1
+        out[#out + 1] = st
+    end
+    return out
+end
+
+-- Finding 1116: the server names the stacks a trade that fell through takes back (`named`, {n, condition,
+-- charge, soul}): of `stacks`, all of one record, the nearest to each, the same soul before any figure and
+-- the later in the pack of two alike (what just arrived is at the end). Returns {item, n} in that order.
+function R.pickNamed(stacks, named, itemData)
+    local out, left = {}, {}
+    for i, item in ipairs(stacks) do left[i] = item.count or 1 end
+    for _, st in ipairs(named or {}) do
+        local need = st.n or 1
+        while need > 0 do
+            local best, bestD
+            for i, item in ipairs(stacks) do
+                if left[i] > 0 then
+                    local c = R.readState(item, itemData)
+                    local d = string.lower(tostring(st.soul or '')) == string.lower(tostring(c.soul or '')) and 0 or 1e9
+                    for _, f in ipairs({ 'condition', 'charge' }) do
+                        if st[f] ~= nil then d = d + (c[f] == nil and 1e6 or math.abs(st[f] - c[f])) end
+                    end
+                    if best == nil or d <= bestD then best, bestD = i, d end
+                end
+            end
+            if not best then return out end
+            local n = math.min(need, left[best])
+            left[best], need = left[best] - n, need - n
+            out[#out + 1] = { item = stacks[best], n = n }
+        end
+    end
+    return out
 end
 
 -- Units of `localId` in `inventory` whose gem holds a soul (finding 051: MP_SelfItemStates says
@@ -440,6 +522,28 @@ function R.applyDelta(inventory, localId, dn, st, itemData, createObject)
     return done
 end
 
+-- Finding 2423: WHICH SOULS THE OWNER GAVE UP. `now`: this doc's states, `before`: what the last doc named (the second value
+-- returned then). A soul the last doc named and this one does not was used, sold or handed in: its gem is the one to go.
+-- A soul no doc has named yet is not in it: the body has just trapped it, and the owner's page has not heard.
+function R.soulsGone(before, now)
+    local souls, gone = {}, {}
+    for rid, bucket in pairs(now or {}) do
+        for _, st in ipairs(bucket) do
+            if type(st.soul) == 'string' and st.soul ~= '' then
+                local of, k = souls[rid] or {}, string.lower(st.soul)
+                souls[rid], of[k] = of, (of[k] or 0) + math.max(1, math.floor(tonumber(st.n) or 1))
+            end
+        end
+    end
+    for rid, of in pairs(before or {}) do
+        for k, n in pairs(of) do
+            local d = n - (souls[rid] and souls[rid][k] or 0)
+            if d > 0 then gone[rid] = gone[rid] or {}; gone[rid][k] = d end
+        end
+    end
+    return gone, souls
+end
+
 -- ---------------------------------------------------------------- bringing a pack to a doc
 -- opts:
 --   inventory     the pack
@@ -456,6 +560,7 @@ end
 --   states        optional { [recordId] = bucket }: with shed, a surplus goes from the units no
 --                 stateful entry of the doc's bucket names first (OT3-1475); needs itemData
 --   itemData      types.Item.itemData, to read each stack's state
+--   gone          optional { [recordId] = { [soul] = n } } (soulsGone): a surplus takes these first (finding 2423)
 -- Returns { added = n, removed = n, unresolved = {ids}, pending = bool }. `pending` means adds
 -- are in flight or a surplus is still on its way in: call again next frame, and it converges.
 function R.reconcileInventory(opts)
@@ -463,7 +568,14 @@ function R.reconcileInventory(opts)
     local out = { added = 0, removed = 0, unresolved = {}, pending = false }
     local want = {}
     for _, e in ipairs(opts.items or {}) do
-        if e.id then want[e.id] = (want[e.id] or 0) + (e.n or 1) end
+        if e.id then
+            -- OT3-1861 (finding 417): ONE SPELLING, THE ENGINE'S. A list naming `Misc_SoulGem_Lesser`
+            -- was counted (countOf takes any letter case) and then shed (an object says its id in
+            -- lower case): the item was deleted, or made and shed for ever, and a container
+            -- refilled itself on every pass. A record this engine minted keeps its id.
+            local id = e.id:find('^Generated:') and e.id or e.id:lower()
+            want[id] = (want[id] or 0) + (e.n or 1)
+        end
     end
     -- OT3-1475: A SURPLUS IS SHED FROM THE UNITS THE DOC'S STATES DO NOT NAME. The first stacks
     -- went whatever they held, so an avatar holding a filled and an empty petty gem, its owner
@@ -473,11 +585,12 @@ function R.reconcileInventory(opts)
     -- `opts.states[recordId]` (the doc's bucket) and `opts.itemData`, the units a
     -- stateful entry matches are kept for it and the rest go first; then anything.
     local function removeFromStacks(recordId, n, bucket)
+        local gone = opts.gone and opts.gone[recordId] -- finding 2423
         local stacks = {}
         for _, item in ipairs(inv:getAll()) do
             if item.recordId == recordId and (item.count or 1) > 0 then
                 stacks[#stacks + 1] = { item = item, left = item.count or 1, keep = 0,
-                    st = (type(bucket) == 'table' and opts.itemData) and R.readState(item, opts.itemData) or nil }
+                    st = ((type(bucket) == 'table' or gone) and opts.itemData) and R.readState(item, opts.itemData) or nil }
             end
         end
         if type(bucket) == 'table' and opts.itemData then
@@ -496,10 +609,17 @@ function R.reconcileInventory(opts)
             end
         end
         local done = 0
-        for pass = 1, 2 do
+        -- Finding 2423: pass 0 is the gem whose soul the owner used. An empty one names no state, so nothing kept it, and
+        -- after a login it lies before the filled ones: it went, the body reported the used soul, and the owner had it back.
+        for pass = gone and 0 or 1, 2 do
             for _, s in ipairs(stacks) do
                 if done >= n then break end
-                local avail = pass == 1 and (s.left - s.keep) or s.left
+                local avail = pass < 2 and (s.left - s.keep) or s.left
+                if pass == 0 then
+                    local k = s.st and s.st.soul and string.lower(s.st.soul)
+                    avail = math.min(avail, k and gone[k] or 0)
+                    if avail > 0 then avail = math.min(avail, n - done); gone[k] = gone[k] - avail end
+                end
                 if avail > 0 then
                     local take = math.min(n - done, avail)
                     if pcall(function() s.item:remove(take) end) then
@@ -571,6 +691,21 @@ end
 function R.spendableWant(docNow, docPrev, held)
     return math.min(docNow, held + math.max(0, docNow - (docPrev or 0)))
 end
+-- Finding 535: A LOWER COUNT WAITS FOR THE SHOT IT MAY BE. The owner's record can say one arrow fewer
+-- just before this body looses that same arrow (live 2026-12-13: 50 ms after the release). Taking one
+-- off then, and the shot taking another, left the body one short for good, and the last arrow of every
+-- quiver was shot by nobody. So a lower count is applied only once the record has not fallen for
+-- SPEND_SETTLE: by then the shot has left, and a count the shot did not explain (sold, dropped, a shot
+-- this body never loosed) still comes off. `wait` is this body's { record -> when }; `fell`: this
+-- doc lists fewer than the one before. Returns the count to use now.
+R.SPEND_SETTLE = 2.0
+function R.spendableCut(wait, rid, want, fell, held, now)
+    if want >= held then wait[rid] = nil; return want end
+    if fell or not wait[rid] then wait[rid] = now + R.SPEND_SETTLE end
+    if now < wait[rid] then return held end
+    wait[rid] = nil
+    return want
+end
 
 -- ---------------------------------------------------------------- item states a doc may write
 -- Which of a record's item-state entries a doc applied to an avatar body may write (OT3-278).
@@ -580,7 +715,7 @@ end
 -- (appliedV nil) every entry seeds the body; afterwards only an entry whose client stamp `vs[i]`
 -- (AvatarState.itemStatesV, server playerstate.ts stampItemStates) is newer than the newest the
 -- body has applied -- a repair, a recharge, a cast from the item, a stack just acquired. The
--- others become bare {n} so the positional walk stays aligned and writes nothing.
+-- others become bare {n} and write nothing; `was` says which stack each one is (finding 1524).
 -- Returns the bucket to hand applyItemStates, or nil when nothing in it may be written.
 function R.itemStatesToApply(bucket, vs, appliedV)
     if appliedV == nil then return bucket end
@@ -588,9 +723,40 @@ function R.itemStatesToApply(bucket, vs, appliedV)
     for i, st in ipairs(bucket or {}) do
         local v = (vs and tonumber(vs[i])) or 0
         if v > appliedV then out[i] = st; any = true
-        else out[i] = { n = st.n } end
+        else out[i] = { n = st.n, was = isStateful(st) and st.n and st or nil } end -- finding 1524: which one it is
     end
     return any and out or nil
+end
+-- Finding 1697: AZURA'S STAR IS EMPTIED IN PLACE. Writing a state never takes a soul away, so the body kept the soul its
+-- owner had used and reported it back: the star was full again. `bucket`: the doc's word on the record, asked only when it
+-- holds a newer change of the owner's. As many souls come off as the body has over the doc, those the doc does not name first.
+R.STAR = 'misc_soulgem_azura'
+function R.emptyStars(inventory, localId, bucket, itemData)
+    if string.lower(tostring(localId)) ~= R.STAR then return 0 end
+    local named, want = {}, 0
+    for _, st in ipairs(bucket or {}) do
+        if st.soul ~= nil then
+            local k, n = string.lower(tostring(st.soul)), st.n or 1
+            named[k], want = (named[k] or 0) + n, want + n
+        end
+    end
+    local over, gone, stacks = R.soulUnits(inventory, localId, itemData) - want, 0, {}
+    for _, item in ipairs(inventory:getAll()) do
+        if item.recordId == localId and (item.count or 1) > 0 then
+            local soul = R.readState(item, itemData).soul
+            if soul then stacks[#stacks + 1] = { item = item, k = string.lower(soul) } end
+        end
+    end
+    for pass = 1, 2 do
+        for _, s in ipairs(stacks) do
+            local n = s.item.count or 1
+            if over >= n and not s.done then
+                if pass == 1 and (named[s.k] or 0) >= n then named[s.k] = named[s.k] - n
+                elseif pcall(function() itemData(s.item).soul = nil end) then s.done, over, gone = true, over - n, gone + n end
+            end
+        end
+    end
+    return gone
 end
 -- The newest client stamp a doc's itemStatesV carries (0 when none).
 function R.maxStateV(statesV)
@@ -636,6 +802,176 @@ function R.worldGivenSpells(present, docSpells, reported, appliedGen)
     end
     table.sort(adds)
     return adds
+end
+
+-- ---------------------------------------------------------------- spells the world cured
+-- OT3-1063 (finding 260): which doc-held spells the WORLD took off an avatar's body: on it at the
+-- last tick (prev, same body), gone now, still in the doc, curable (a disease or blight: a
+-- friend's Cure Common Disease Other lands on the avatar of a driving player, and is instant,
+-- so no relayed effect ever tells the owner), not reported yet. Only against a doc applied in an
+-- earlier frame, as worldGivenSpells: a shed the doc itself asked for drops it from docSpells.
+function R.worldCuredSpells(prev, present, docSpells, reported, appliedGen, curable)
+    local out = {}
+    if prev == nil or appliedGen == nil or appliedGen >= gen then return out end
+    for sid in pairs(prev) do
+        if not present[sid] and docSpells[sid] and not reported[sid] and curable(sid) then out[#out + 1] = sid end
+    end
+    table.sort(out)
+    return out
+end
+
+-- ---------------------------------------------------------------- whose instance is it
+-- OT3-1063 (finding 261): is this active-spell instance on an avatar the OWNER's own copy (put
+-- there by MP_AvatarActiveSpells with caster = the avatar), or one the world cast? The record id
+-- alone cannot tell: a friend's Fortify Strength on a player already running their own Fortify
+-- Strength is the same record, and the engine stacks it (activespells.cpp addToSpells merges
+-- only the same source AND the same caster) -- but the tick skipped it as the owner's, so the
+-- friend's buff never reached the player until their own copy ran out. The caster decides; an
+-- instance with no caster readable falls back to the record rule.
+function R.ownerInstance(knownRecord, casterId, bodyId)
+    if not knownRecord then return false end
+    if casterId == nil or bodyId == nil then return true end
+    return casterId == bodyId
+end
+
+-- OT3-1063 (finding 264): ABSORB, THE CASTER'S HALF, AS THE PEER SEES IT. A player's Absorb hit on
+-- a peer NPC (or a friend) is applied on the peer with the player's AVATAR as caster, so the
+-- caster's gain lands on the avatar. The peer reports what its instances hold and the owner mirrors
+-- it, so a refused, reflected, resisted or absorbed hit gives nothing, and the gain ends with the
+-- peer's instance (expiry, dispel, the target gone), never with a local copy of the target.
+-- `instances` = plain { casterId, effects = { { id, affectedAttribute, affectedSkill,
+-- magnitudeThisFrame } } }. Returns levels (['attr:strength'] = n, ['skill:block'] = n: fortify
+-- while the instance runs), rates (health/magicka/fatigue per second) and whether any absorb
+-- effect of this caster is on the target at all.
+local ABSORB_LEVEL = { absorbattribute = 'attr', absorbskill = 'skill' }
+local ABSORB_DYN = { absorbhealth = 'health', absorbmagicka = 'magicka', absorbfatigue = 'fatigue' }
+R.ABSORB_LEVEL, R.ABSORB_DYN = ABSORB_LEVEL, ABSORB_DYN
+-- Finding 1895: WHOM A MIRRORED EFFECT NAMES AS ITS CASTER. Put on a player's second body, an effect names that body. The
+-- engine gives the caster of an Absorb what it takes, so an enemy's Absorb Strength took 10 and gave 10 back at once: only
+-- the body it had struck was weaker. Nobody is named for those. (A record that moves a bar too keeps the body: the bars
+-- travel by themselves, and with no caster it would lose them twice.)
+function R.mirrorCaster(rec, indexes, body)
+    local level = false
+    for _, i in ipairs(indexes or {}) do
+        local e = rec and rec.effects and rec.effects[i + 1]
+        local id = e and string.lower(tostring(e.id))
+        if id and ABSORB_DYN[id] then return body end
+        if id and ABSORB_LEVEL[id] then level = true end
+    end
+    if level then return nil end
+    return body
+end
+function R.absorbSum(instances, casterId)
+    local levels, rates, any = {}, {}, false
+    for _, sp in ipairs(instances or {}) do
+        if casterId ~= nil and sp.casterId == casterId then
+            for _, e in ipairs(sp.effects or {}) do
+                local id = string.lower(tostring(e.id))
+                local m = tonumber(e.magnitudeThisFrame) or 0
+                if ABSORB_LEVEL[id] then
+                    any = true
+                    local stat = ABSORB_LEVEL[id] == 'attr' and e.affectedAttribute or e.affectedSkill
+                    if stat and m > 0 then
+                        local k = ABSORB_LEVEL[id] .. ':' .. string.lower(tostring(stat))
+                        levels[k] = (levels[k] or 0) + m
+                    end
+                elseif ABSORB_DYN[id] then
+                    any = true
+                    if m > 0 then rates[ABSORB_DYN[id]] = (rates[ABSORB_DYN[id]] or 0) + m end
+                end
+            end
+        end
+    end
+    return levels, rates, any
+end
+
+-- Finding 1381: WHAT THE SERVER GAVE INTO A DEAD LINE (a friend's step: gold for the help, the item of the stage). The
+-- player went on for up to 12 s: sold, paid a trainer, was paid. Taking the record's count of the gold threw that away,
+-- or gave back what was spent. So the record names the gives nobody confirmed, `gives` [{k, id, n}], and a page that
+-- already held this character adds the ones it has not had (`had`, by k). None of an id whose count comes from the
+-- record (`only`: a trade moved it as well), and none of a quest line's own (`line`: this page ran the line). A page that
+-- starts from the record (`only` nil) has them all in it. Returns [{id, n}] to add.
+function R.lateGives(gives, only, had)
+    local out = {}
+    for _, g in ipairs(type(gives) == 'table' and gives or {}) do
+        if type(g.k) == 'string' and not had[g.k] then
+            had[g.k] = true
+            if only and not g.line and only[string.lower(tostring(g.id))] == nil and (tonumber(g.n) or 0) > 0 then
+                out[#out + 1] = { id = g.id, n = g.n }
+            end
+        end
+    end
+    return out
+end
+
+-- Finding 1496: money laid on the ground is one pile, gold_005 to gold_100 by its size, and its count is the money
+-- (mwclass/misc.cpp createGold). Every pack and record knows it as gold_001 (the server: finding 1528).
+function R.packId(id)
+    return ({ gold_005 = true, gold_010 = true, gold_025 = true, gold_100 = true })[string.lower(tostring(id))] and 'gold_001' or id
+end
+
+-- Finding 1159: THE PACK OF A RELOADED PAGE. The record is what the server had; what a quest's line gave and took in
+-- the seconds before a page was closed on a dead link is in the outbox tail that page left (outbox.stored), beside the
+-- stage the line wrote. The stage is applied to the new engine (1157), so the reward has to be as well. `list` is
+-- the record's [{id,n}]; ids are the server's. Once: a second drop finds nothing here.
+-- `gives` (1381) names what the record counts already: the server heard the stage and not the item (`line`, 1416).
+-- Finding 1384: `only` = the ids a page that DROPPED sets to the record's count (record.invSrv: a trade, a put, a drop moved them a
+-- moment ago); nil on a reloaded page. A line gave one of them meanwhile and the server has not heard: it is no copy of what the
+-- server moved, and counts on top. Only a script's gain is told apart so; any other may be the server's own, reported back.
+function R.withStoredPack(list, outbox, since, gives, only)
+    local read = only and outbox.pending or outbox.stored
+    local delta, order, any = {}, {}, false
+    local function add(id, n)
+        if type(id) ~= 'string' or type(n) ~= 'number' then return end
+        local k = string.lower(id)
+        if only and only[k] == nil then return end
+        if not delta[k] then delta[k] = 0 order[#order + 1] = id end
+        delta[k] = delta[k] + n
+        any = true
+    end
+    local counted = {}
+    for _, g in ipairs(type(gives) == 'table' and gives or {}) do
+        if g.line and type(g.id) == 'string' then counted[string.lower(g.id)] = (counted[string.lower(g.id)] or 0) + (tonumber(g.n) or 0) end
+    end
+    for _, b in ipairs(read('PlayerItemAcquired', since)) do
+        local n, k = b.n, string.lower(tostring(b.id))
+        if type(n) == 'number' and b.script == true then
+            local use = math.min(n, counted[k] or 0)
+            counted[k] = (counted[k] or 0) - use
+            add(b.id, n - use)
+        end
+    end
+    for _, b in ipairs(read('ItemGain', since)) do
+        for _, e in ipairs(type(b.took) == 'table' and b.took or {}) do add(e.id, type(e.n) == 'number' and -e.n or nil) end
+    end
+    if only then
+        -- Finding 1502: this page's pack is ahead of the record by what it moved and nobody heard, and says it again after this.
+        -- Set to the record's count, a ring laid in a chest or dropped was there AND in the pack; one taken was nowhere.
+        for _, b in ipairs(read('ContainerOpRequest', since)) do
+            if type(b.n) == 'number' and b.script ~= true then add(b.itemId, b.op == 'take' and b.n or b.op == 'put' and -b.n or nil) end
+        end
+        for _, b in ipairs(read('ObjectSpawnRequest', since)) do
+            if b.fromInventory == true and type(b.count) == 'number' then add(R.packId(b.recordId), -b.count) end
+        end
+        for _, b in ipairs(read('ObjectTakeRequest', since)) do -- finding 2002: it is in the pack already
+            if b.native == true and type(b.n) == 'number' then add(R.packId(b.itemId), b.n) end
+        end
+        for _, b in ipairs(read('BarterDone', since)) do add('gold_001', b.gold) end
+    end
+    if not only then outbox.storedTaken('PlayerItemAcquired', 'ItemGain') end
+    if not any then return list end
+    local out = {}
+    for _, e in ipairs(list or {}) do
+        local k = string.lower(tostring(e.id))
+        local n = (e.n or 1) + (delta[k] or 0)
+        delta[k] = math.min(0, n) -- a second stack of it takes the rest
+        if n > 0 then out[#out + 1] = { id = e.id, n = n } end
+    end
+    for _, id in ipairs(order) do
+        local n = delta[string.lower(id)]
+        if n > 0 then out[#out + 1] = { id = id, n = n } end
+    end
+    return out
 end
 
 return R

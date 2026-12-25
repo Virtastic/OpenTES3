@@ -3,12 +3,12 @@
 // OT3-275: THE PHASE BUDGET. How many peer phases may be active at once, per cell and per
 // region, and who falls back to the base phase when there are more.
 //
-// WHY A CAP. The peer interns phase keys into a 64-bit mask PER PROCESS (one process per
-// region; mwmp/phases.cpp). Past 64 distinct keys, keys share bits chosen by hash, and two
+// WHY A CAP. The peer interns phase keys into a 256-bit mask PER PROCESS (one process per
+// region; mwmp/phases.cpp; 64 bits before OT3-1858). Past 256 distinct keys, keys share bits chosen by hash, and two
 // phases that share a bit collide with each other: a player starts colliding with, and being
 // targeted by, actors outside their phase. Every active phase is also extra refs the peer
 // simulates and extra actor batches per frame. So the server, not the engine, decides which
-// phases the peer holds, and keeps the region under the engine's 64 with headroom.
+// phases the peer holds, and keeps the region under the engine's 256 with headroom.
 // Browsers are unaffected: their cell version is built per viewer by the server.
 //
 // ACTIVE. A (cell, peer key) is DEMANDED when at least one online character whose peer key for
@@ -25,10 +25,20 @@
 //      releaseGraceMs when its holders are online but elsewhere (walking along a cell border
 //      must not re-send the cell to the peer on every crossing). An idle slot (nobody near)
 //      inside its grace is given up early when a waiter needs it: nobody near loses anything.
-//   3. Free slots go to waiters by (players near, most first) -> (waiting longest first) ->
+//   3. Free slots go to waiters by (rank, rule 4) -> (players near, most first) -> (waiting longest first) ->
 //      (cell, key) lexically. Most players first because each slot then fixes the most
 //      players' physics; longest-waiting breaks ties so equal waiters are served in order;
 //      the lexical last resort makes the outcome independent of Map iteration order.
+//   4. STRANGERS CANNOT TAKE THE SLOTS A QUEST STEP NEEDS (OT3-1063 finding 510). Every kill or
+//      theft gives its character a world of their own, so the characters standing in a town of
+//      100 players ask for more keys than any cap, and a private fight (fork.ts) or an escort
+//      (escort.ts) needs a NEW key: it was refused for as long as passers-by whose only
+//      difference is a dead villager held the slots. A key has a RANK by what the peer loses
+//      without it (rankOfOverlay): 0 only hides refs (its holder, simulated as base, bumps into
+//      someone they cannot see), 1 also holds a quest's own actor (enabled / moved in: inert
+//      without the slot), 2 is a running private fight or escort (cannot happen at all). Rank 0
+//      may fill the cap minus the reserve, rank 1 the cap minus half of it, rank 2 all of it;
+//      waiters are served by rank first. Rule 1 still holds: nobody admitted is pushed out.
 //   Re-evaluated on every reconcile (fact change, cell change, the 2 s peer pass).
 //
 // WHAT A CAPPED PLAYER EXPERIENCES. Their screen is unchanged: the viewer key (all facts)
@@ -51,7 +61,7 @@ import { log } from '../log';
 import { census, metrics } from '../metrics';
 
 /** The engine's phase mask width per peer process (mwmp/phases.cpp). */
-export const ENGINE_PHASE_BITS = 64;
+export const ENGINE_PHASE_BITS = 256;
 
 export interface PhaseCaps {
   /** Admitted peer phases per cell (the base phase is not counted). */
@@ -62,9 +72,21 @@ export interface PhaseCaps {
   alertPerCell: number;
   /** How long an admitted key whose holders are online but not near keeps its slot. */
   releaseGraceMs: number;
+  /** Rule 4: slots of the cell / region cap that keys of a lower rank leave free. Never more
+   *  than half the cap; absent = none (every key may fill the cap). */
+  reservePerCell?: number;
+  reservePerRegion?: number;
 }
 
-export const DEFAULT_PHASE_CAPS: PhaseCaps = { perCell: 8, perRegion: 60, alertPerCell: 6, releaseGraceMs: 30_000 };
+export const DEFAULT_PHASE_CAPS: PhaseCaps = { perCell: 24, perRegion: 240, alertPerCell: 12, releaseGraceMs: 30_000,
+  reservePerCell: 12, reservePerRegion: 80 };
+
+/** Rule 4: what the peer loses when a key is not admitted. 2 = a private fight or escort,
+ *  1 = a quest's own actor stands in it, 0 = it only hides refs. */
+export type PhaseRank = 0 | 1 | 2;
+export function rankOfOverlay(o: { enabled?: readonly string[]; forked?: readonly string[]; arrived?: readonly string[] }): PhaseRank {
+  return o.forked?.length ? 2 : o.enabled?.length || o.arrived?.length ? 1 : 0;
+}
 
 /** One (cell, key) as the roster has it right now. */
 export interface Demand {
@@ -72,6 +94,8 @@ export interface Demand {
   near: number;
   /** Online holders anywhere. */
   online: number;
+  /** Rule 4 (absent = 0). A key is a hash of its overlay, so one key always has one rank. */
+  rank?: PhaseRank;
 }
 
 export interface RegionPhaseStats {
@@ -88,7 +112,7 @@ export interface RegionPhaseStats {
   cappedPlayers: number;
 }
 
-interface Slot { since: number; idleSince?: number }
+interface Slot { since: number; idleSince?: number; rank: PhaseRank }
 interface Wait { since: number; near: number }
 
 const LOG_EVERY_MS = 10_000;
@@ -97,6 +121,8 @@ export class PhaseBudget {
   private admitted = new Map<string, Map<string, Slot>>();
   /** region -> key -> how many cells of the region hold it admitted. */
   private regionKeys = new Map<string, Map<string, number>>();
+  /** region -> admitted keys by rank (rule 4). */
+  private regionRanks = new Map<string, [number, number, number]>();
   private waiting = new Map<string, Map<string, Wait>>();
   private demandCount = new Map<string, number>();
   private alerted = new Set<string>();
@@ -111,6 +137,9 @@ export class PhaseBudget {
 
   admittedIn(cellKey: string, key: string): boolean { return this.admitted.get(cellKey)?.has(key) === true; }
 
+  /** Does the peer hold any phase of this cell? (admittedIn is false for every key of the others.) */
+  anyIn(cellKey: string): boolean { return this.admitted.has(cellKey); }
+
   /** The admitted keys of a cell, sorted. Empty: the peer holds only the base. */
   activeKeys(cellKey: string): string[] { return [...(this.admitted.get(cellKey)?.keys() ?? [])].sort(); }
 
@@ -123,76 +152,149 @@ export class PhaseBudget {
     return out.sort((a, b) => b.near - a.near || b.waitedMs - a.waitedMs);
   }
 
+  /** Does anybody wait for a place in this cell? */
+  waitsIn(cellKey: string): boolean { return this.waiting.has(cellKey); }
+
   isCapped(cellKey: string, key: string): boolean { return this.waiting.get(cellKey)?.has(key) === true; }
 
-  private admit(cellKey: string, key: string, now: number): void {
+  /** Rule 4: how many keys of `rank` or below may be admitted under `cap`. */
+  private static limit(cap: number, reserve: number | undefined, rank: PhaseRank): number {
+    const kept = Math.min(Math.max(0, reserve ?? 0), Math.floor(cap / 2));
+    return rank === 2 ? cap : cap - (rank === 1 ? Math.floor(kept / 2) : kept);
+  }
+
+  /** Is there no slot for a new key of `rank`, given the admitted keys by rank? Each rank's limit
+   *  counts that rank and all below it, so a new key must fit under its own and every higher one
+   *  (else keys that only hide someone would fill what quest actors left for private fights).
+   *  Returns the highest rank whose release makes room, undefined = there is room. */
+  private static full(by: readonly number[], cap: number, reserve: number | undefined, rank: PhaseRank): PhaseRank | undefined {
+    let n = 0;
+    for (const r of [0, 1, 2] as const) {
+      n += by[r]!;
+      if (r >= rank && n >= PhaseBudget.limit(cap, reserve, r)) return r;
+    }
+    return undefined;
+  }
+
+  private cellFull(cellKey: string, rank: PhaseRank): PhaseRank | undefined {
+    const by = [0, 0, 0];
+    for (const s of this.admitted.get(cellKey)?.values() ?? []) by[s.rank]!++;
+    return PhaseBudget.full(by, this.caps.perCell, this.caps.reservePerCell, rank);
+  }
+
+  private regionFull(region: string, rank: PhaseRank): PhaseRank | undefined {
+    return PhaseBudget.full(this.regionRanks.get(region) ?? [0, 0, 0], this.caps.perRegion, this.caps.reservePerRegion, rank);
+  }
+
+  private admit(cellKey: string, key: string, now: number, rank: PhaseRank): void {
     let c = this.admitted.get(cellKey);
     if (!c) this.admitted.set(cellKey, (c = new Map()));
-    c.set(key, { since: now });
+    c.set(key, { since: now, rank });
     const region = this.deps.regionOf(cellKey);
     let r = this.regionKeys.get(region);
     if (!r) this.regionKeys.set(region, (r = new Map()));
+    if (!r.has(key)) {
+      const by = this.regionRanks.get(region) ?? [0, 0, 0];
+      by[rank]++;
+      this.regionRanks.set(region, by);
+    }
     r.set(key, (r.get(key) ?? 0) + 1);
   }
 
   private release(cellKey: string, key: string): void {
     const c = this.admitted.get(cellKey);
-    if (!c?.delete(key)) return;
+    const slot = c?.get(key);
+    if (!c || !slot) return;
+    c.delete(key);
     if (c.size === 0) this.admitted.delete(cellKey);
     const region = this.deps.regionOf(cellKey);
     const r = this.regionKeys.get(region);
     const n = (r?.get(key) ?? 1) - 1;
     if (n > 0) r!.set(key, n);
-    else { r?.delete(key); if (r?.size === 0) this.regionKeys.delete(region); }
+    else {
+      if (r?.delete(key)) this.regionRanks.get(region)![slot.rank]--;
+      if (r?.size === 0) { this.regionKeys.delete(region); this.regionRanks.delete(region); }
+    }
   }
 
-  /** The oldest idle slot (nobody near) of `cellKey`, or of any cell of `region` whose release
-   *  frees a region bit. Undefined: none can be given up. */
-  private idleVictim(scope: { cellKey: string } | { region: string }): [string, string] | undefined {
+  /** The oldest idle slot (nobody near) of `cellKey`, of `maxRank` or below. Undefined: none can
+   *  be given up. */
+  private idleVictim(cellKey: string, maxRank: PhaseRank = 2): [string, string] | undefined {
     let best: [string, string, number] | undefined;
-    const consider = (cellKey: string, slots: Map<string, Slot>) => {
-      for (const [key, s] of slots) {
-        if (s.idleSince === undefined) continue;
-        if ('region' in scope && this.regionKeys.get(scope.region)?.get(key) !== 1) continue;
-        if (!best || s.idleSince < best[2] || (s.idleSince === best[2] && `${cellKey}\0${key}` < `${best[0]}\0${best[1]}`)) best = [cellKey, key, s.idleSince];
-      }
-    };
-    if ('cellKey' in scope) {
-      const slots = this.admitted.get(scope.cellKey);
-      if (slots) consider(scope.cellKey, slots);
-    } else {
-      for (const [cellKey, slots] of this.admitted) if (this.deps.regionOf(cellKey) === scope.region) consider(cellKey, slots);
+    for (const [key, s] of this.admitted.get(cellKey) ?? []) {
+      if (s.idleSince === undefined || s.rank > maxRank) continue;
+      if (!best || s.idleSince < best[2] || (s.idleSince === best[2] && key < best[1])) best = [cellKey, key, s.idleSince];
     }
     return best ? [best[0], best[1]] : undefined;
   }
 
-  /** Can (cellKey, key) be admitted now, giving up idle slots if that makes room? */
-  private makeRoom(cellKey: string, key: string, changed: Set<string>): boolean {
-    if ((this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell) {
-      const v = this.idleVictim({ cellKey });
-      if (!v) return false;
-      this.release(v[0], v[1]);
-      changed.add(v[0]);
+  /** The key of `region` whose release frees an engine bit with nobody near losing anything: idle
+   *  in EVERY cell that holds it (OT3-1063 finding 341: a holder who walked off a cell border is
+   *  admitted in two or three cells; only single-cell keys used to count, so a newcomer waited out
+   *  the whole grace as base). Oldest by when the key last had anyone near. Returns its cells. */
+  private regionVictim(region: string, maxRank: PhaseRank = 2): { key: string; cells: string[] } | undefined {
+    const byKey = new Map<string, { cells: string[]; idle: number; busy: boolean }>();
+    for (const [cellKey, slots] of this.admitted) {
+      if (this.deps.regionOf(cellKey) !== region) continue;
+      for (const [key, s] of slots) {
+        if (s.rank > maxRank) continue;
+        let e = byKey.get(key);
+        if (!e) byKey.set(key, (e = { cells: [], idle: -Infinity, busy: false }));
+        e.cells.push(cellKey);
+        if (s.idleSince === undefined) e.busy = true;
+        else e.idle = Math.max(e.idle, s.idleSince);
+      }
     }
-    const region = this.deps.regionOf(cellKey);
-    const r = this.regionKeys.get(region);
-    if (!r?.has(key) && (r?.size ?? 0) >= this.caps.perRegion) {
-      const v = this.idleVictim({ region });
-      if (!v) return false;
-      this.release(v[0], v[1]);
-      changed.add(v[0]);
+    let best: { key: string; cells: string[]; idle: number } | undefined;
+    for (const [key, e] of byKey) {
+      if (e.busy) continue;
+      if (!best || e.idle < best.idle || (e.idle === best.idle && key < best.key)) best = { key, cells: e.cells.sort(), idle: e.idle };
+    }
+    return best ? { key: best.key, cells: best.cells } : undefined;
+  }
+
+  /** Can (cellKey, key) be admitted now, giving up idle slots if that makes room? Nothing is given
+   *  up unless the admission then goes through (OT3-1063 finding 340: a cell victim released for a
+   *  waiter the region cap still refused dropped a friend's overlay and re-sent the cell for nothing). */
+  private makeRoom(cellKey: string, key: string, rank: PhaseRank, changed: Set<string>): boolean {
+    const plan = this.plan(cellKey, key, rank);
+    if (!plan) return false;
+    for (const [c, k] of plan) {
+      if (!this.admitted.get(c)?.has(k)) continue;
+      this.release(c, k);
+      changed.add(c);
     }
     return true;
   }
 
-  /** OT3-269: could a NEW key (one no cell of the region holds yet) be admitted in `cellKey`
-   *  right now, counting idle slots that would be given up for it? Read-only. */
-  hasRoom(cellKey: string): boolean {
-    if ((this.admitted.get(cellKey)?.size ?? 0) >= this.caps.perCell && !this.idleVictim({ cellKey })) return false;
+  /** The idle slots to give up so (cellKey, key) can be admitted (none = there is room as it is);
+   *  undefined = it cannot be. Read-only. */
+  private plan(cellKey: string, key: string | undefined, rank: PhaseRank): [string, string][] | undefined {
+    const out: [string, string][] = [];
+    const cellFull = this.cellFull(cellKey, rank);
+    const cellVictim = cellFull !== undefined ? this.idleVictim(cellKey, cellFull) : undefined;
+    if (cellFull !== undefined && !cellVictim) return undefined;
+    if (cellVictim) out.push(cellVictim);
     const region = this.deps.regionOf(cellKey);
-    if ((this.regionKeys.get(region)?.size ?? 0) >= this.caps.perRegion && !this.idleVictim({ region })) return false;
-    return true;
+    const r = this.regionKeys.get(region);
+    const regionFull = key !== undefined && r?.has(key) ? undefined : this.regionFull(region, rank);
+    if (regionFull !== undefined) {
+      // The cell victim frees a region bit itself when its key is held by that cell alone.
+      const cellFreesBit = cellVictim !== undefined && r?.get(cellVictim[1]) === 1
+        && this.admitted.get(cellKey)!.get(cellVictim[1])!.rank <= regionFull;
+      if (!cellFreesBit) {
+        const v = this.regionVictim(region, regionFull);
+        if (!v) return undefined;
+        for (const c of v.cells) out.push([c, v.key]);
+      }
+    }
+    return out;
   }
+
+  /** OT3-269: could a NEW key (one no cell of the region holds yet) be admitted in `cellKey`
+   *  right now, counting idle slots that would be given up for it? Read-only. Asked for a
+   *  private fight or an escort, so of the highest rank unless told otherwise. */
+  hasRoom(cellKey: string, rank: PhaseRank = 2): boolean { return this.plan(cellKey, undefined, rank) !== undefined; }
 
   /** Brings admission in line with `demand` (cell -> key -> Demand). Returns the cells whose
    *  admitted set changed: the peer holding them needs the cell state again and its avatars
@@ -214,19 +316,19 @@ export class PhaseBudget {
       }
     }
     // 2. Admit waiters and newcomers (rules 1 and 3).
-    const cands: { cellKey: string; key: string; near: number; since: number }[] = [];
+    const cands: { cellKey: string; key: string; near: number; since: number; rank: PhaseRank }[] = [];
     for (const [cellKey, keys] of demand) {
       for (const [key, d] of keys) {
         if (d.near <= 0 || this.admittedIn(cellKey, key)) continue;
-        cands.push({ cellKey, key, near: d.near, since: this.waiting.get(cellKey)?.get(key)?.since ?? now });
+        cands.push({ cellKey, key, near: d.near, rank: d.rank ?? 0, since: this.waiting.get(cellKey)?.get(key)?.since ?? now });
       }
     }
-    cands.sort((a, b) => b.near - a.near || a.since - b.since
+    cands.sort((a, b) => b.rank - a.rank || b.near - a.near || a.since - b.since
       || (a.cellKey < b.cellKey ? -1 : a.cellKey > b.cellKey ? 1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
     for (const c of cands) {
       const w = this.waiting.get(c.cellKey);
-      if (this.makeRoom(c.cellKey, c.key, changed)) {
-        this.admit(c.cellKey, c.key, now);
+      if (this.makeRoom(c.cellKey, c.key, c.rank, changed)) {
+        this.admit(c.cellKey, c.key, now, c.rank);
         changed.add(c.cellKey);
         if (w?.delete(c.key)) {
           if (w.size === 0) this.waiting.delete(c.cellKey);

@@ -98,3 +98,19 @@ test('OT3-640: fixedStockRestockHours = 0 keeps the old rule (sold once for the 
   server.api.world.advanceTime(24 * 30);
   assert.deepEqual((await stock('Later')).items, ['chitin cuirass:2', 'dwemer puzzle box:1', 'potion_cure:3', 'sunder:1']);
 });
+
+test('finding 1489: bought by somebody who has rested a lot, it is back as soon as any other sale: the shelf is on the world\'s clock', async (t) => {
+  for (const rested of [30, 720]) {
+    const { server, join, send, stock } = await shop(t);
+    const a = await join('Rested');
+    a.sendEvent('WorldTimeRequest', { advanceHours: rested, reason: 'rest', slept: rested });
+    await a.waitEvent('TimeOffset');
+    a.sendEvent('ContainerOpen', { ref: REF, cellKey: '0,0', gold: 500, contents: FIRST_SEEN, restocking: ['potion_cure'] });
+    await a.waitEvent('ContainerState');
+    await send(a, 'take', 'iron dagger', 1);
+    server.api.world.advanceTime(71);
+    assert.equal((await stock('Hour71')).items.includes('iron dagger:1'), false, 'an hour short of three days it is still out');
+    server.api.world.advanceTime(1);
+    assert.equal((await stock('Hour72')).items.includes('iron dagger:1'), true, `after three days it is back (rested ${rested} h)`);
+  }
+});

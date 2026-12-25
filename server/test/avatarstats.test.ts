@@ -9,6 +9,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
+import { cureCheck } from '../src/core/curecheck';
+import { existsSync, readFileSync } from 'node:fs';
+import { srcMatch } from './srcassert';
 
 const PEER_PASS = 'peer-secret-1';
 
@@ -89,11 +92,15 @@ test('werewolf kills reported by the peer reach the owner and never go down', as
   a.sendInput({ move: 1 }, ++seq);
   const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
   t.after(() => clearInterval(timer));
-  let wk: number | undefined = 3;
+  // Finding 590: the count is a wolf's; the owner is told it only while they are one.
+  a.sendEvent('PlayerAppearance', { race: 'nord', head: 'h1', hair: 'r1', class: 'warrior', name: 'Runner', isMale: true, isWerewolf: true });
+  let wk: number | undefined;
   const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', {
     entries: [{ id: a.playerId, ...bars(42), ...(wk !== undefined ? { wk } : {}) }],
   }), 100);
   t.after(() => clearInterval(reporter));
+  await a.waitEvent('SelfStats'); // the changed body reports no kill yet
+  wk = 3;
   assert.ok(await a.waitEvent('SelfStats', (v) => (v as { wk?: number })?.wk === 3), 'the owner learns the count');
   wk = undefined; // a fresh avatar body reports no count until it restores
   await new Promise((r) => setTimeout(r, 400)); // let the wk-less reports land
@@ -556,7 +563,38 @@ test("a player's active effects reach the other clients, and a late joiner is ca
   d.sendCellChange('0,0', 0, 0, 0);
   await d.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === dId);
   await new Promise((r) => setTimeout(r, 300));
-  assert.equal(d.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').length, 0, 'nothing to catch up on');
+  const told = d.inbox.events.filter((e) => e.name === 'AvatarActiveSpells').map((e) => (e.value as { add?: unknown[] }).add?.length ?? 0);
+  assert.deepEqual(told, [0], 'under nothing any more (finding 2288: said, for whoever saw the spell and went away)');
+});
+
+// Finding 1860: a door or a taken cup ends Invisibility and leaves the spell's other effect running. The owner's
+// page says so (`shown`): those in view and the peer hear it, and whoever comes later is not told of the Invisibility.
+test('finding 1860: seen again while the spell runs on: friends, the peer and a late joiner know', async (t) => {
+  const { server, peer, a } = await world(t);
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const { playerId } = await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange('0,0', 0, 0, 0);
+    await c.waitEvent('PlayerCellChange', (v) => (v as { id?: number }).id === playerId);
+    return c;
+  };
+  const b = await join('Watcher');
+  a.sendEvent('PlayerSpellbook', { add: ['khajiit'] });
+  a.sendEvent('PlayerActiveSpells', { add: [{ key: '7', id: 'khajiit', effects: [0, 1], mags: [1, 50] }], remove: [] });
+  await b.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number }).id === a.playerId);
+  a.sendEvent('PlayerActiveSpells', { add: [], remove: [], shown: [{ key: '7', effects: [1] }, { key: 'nobody', effects: [0] }] });
+  const isShown = (v: unknown): boolean => ((v as { shown?: unknown[] }).shown?.length ?? 0) > 0;
+  for (const c of [b, peer]) {
+    const got = (await c.waitEvent('AvatarActiveSpells', isShown, 3000)).value as { id: number; shown: { key: string; effects: number[] }[] };
+    assert.equal(got.id, a.playerId);
+    assert.deepEqual(got.shown[0], { key: '7', effects: [1] });
+  }
+  a.sendEvent('PlayerActiveSpells', { add: [], remove: [], shown: [{ key: '7', effects: [] }] }); // nothing left is a `remove`: refused
+  const c = await join('Latecomer');
+  const add = ((await c.waitEvent('AvatarActiveSpells', (v) => (v as { id?: number }).id === a.playerId)).value as { add: { effects: number[]; mags: number[] }[] }).add;
+  assert.deepEqual([add.length, add[0]!.effects, add[0]!.mags], [1, [1], [50]], 'the late joiner is told of the other half alone');
 });
 
 // OT3-1063 (finding 013): A FRIEND WHO CAST OUT OF VIEW. The op went only to those in view
@@ -826,7 +864,12 @@ test('backlog 134: PlayerStatsDynamic carries the owner\'s base Speed from the d
 // Backlog 312 -- pins playerstate.ts's `/^(Light|Medium|Heavy) Armor Hit$/` whitelist on
 // SelfStats.blk (commit cfb2a83f): one shield sound name passes, anything else is dropped.
 test('backlog 312: SelfStats.blk relays a whitelisted armor hit sound and drops anything else', async (t) => {
-  const { peer, a } = await world(t);
+  const { server, peer, a } = await world(t);
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Watcher312');
+  await b.waitEvent('PlayerList');
+  b.sendCellChange('0,0', 0, 0, 0);
   let seq = 0;
   const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
   t.after(() => clearInterval(timer));
@@ -836,6 +879,10 @@ test('backlog 312: SelfStats.blk relays a whitelisted armor hit sound and drops 
   const ok = await a.waitEvent('SelfStats', (v) => (v as { blk?: unknown })?.blk !== undefined);
   assert.equal((ok.value as { blk: string }).blk, 'Medium Armor Hit');
 
+  // OT3-1063 finding 575: and whoever stands near sees and hears the block, on the blocker's copy.
+  const seen = await b.waitEvent('PlayerStatsDynamic', (v) => (v as { id?: number; blk?: unknown })?.id === a.playerId && (v as { blk?: unknown }).blk !== undefined, 3000);
+  assert.equal((seen.value as { blk: string }).blk, 'Medium Armor Hit');
+
   blk = 'Foo Hit'; // not a shield sound: the client would play whatever name it is handed
   await new Promise((r) => setTimeout(r, 250));
   a.inbox.events.length = 0;
@@ -844,6 +891,33 @@ test('backlog 312: SelfStats.blk relays a whitelisted armor hit sound and drops 
   for (const e of selfs()) {
     assert.equal((e.value as { blk?: unknown }).blk, undefined, 'a non-whitelisted blk must not reach the owner');
   }
+});
+
+// Finding 1373: a spell is resisted on the peer, so only the peer knows; the caster's client says the
+// original's line. Theirs alone: nobody else is told, and nothing but the three words passes.
+test('finding 1373: SelfStats.rs tells a player that a spell was resisted, and only them', async (t) => {
+  const { server, peer, a } = await world(t);
+  const b = await TestClient.connect(server.port);
+  t.after(() => b.close());
+  await b.joinAsNew('Watcher1373');
+  await b.waitEvent('PlayerList');
+  b.sendCellChange('0,0', 0, 0, 0);
+  let seq = 0;
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  let rs = 'target';
+  const reporter = setInterval(() => peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(42), rs }] }), 100);
+  t.after(() => clearInterval(reporter));
+  const ok = await a.waitEvent('SelfStats', (v) => (v as { rs?: unknown })?.rs !== undefined);
+  assert.equal((ok.value as { rs: string }).rs, 'target');
+  const seen = await b.waitEvent('PlayerStatsDynamic', (v) => (v as { id?: number })?.id === a.playerId, 3000);
+  assert.equal((seen.value as { rs?: unknown }).rs, undefined, 'not told to who stands near');
+  rs = 'anything';
+  await new Promise((r) => setTimeout(r, 250));
+  a.inbox.events.length = 0;
+  const selfs = () => a.inbox.events.filter((e) => e.name === 'SelfStats');
+  await a.waitUntil(() => selfs().length >= 2, 'two SelfStats after the switch');
+  for (const e of selfs()) assert.equal((e.value as { rs?: unknown }).rs, undefined, 'another word must not reach the player');
 });
 
 // #106 -- pins playerstate.ts drivingWindowMs on the harness seam: a streamed retail harness
@@ -1163,6 +1237,95 @@ test('a magicka maximum of 0 without lycanthropy is still refused', async (t) =>
   await new Promise((r) => setTimeout(r, 500));
   assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'a forged magicka maximum of 0 was not refused');
 });
+// OT3-1063 finding 595: the Ring of Hircine makes a wolf of anyone who wears it, and puts a lycanthrope's
+// PCWerewolf at -2 while it works. Both have the wolf's maxima; only PCWerewolf 1 and the disease were known.
+for (const [who, prepare] of [
+  ['a lycanthrope (PCWerewolf -2)', (a: TestClient) => a.sendEvent('GlobalVarUpdate', { name: 'PCWerewolf', value: -2 })],
+  ['a character who is none', (a: TestClient) => a.sendEvent('PlayerInventory', { items: [{ id: 'BM_ring_hircine', n: 1 }] })],
+] as const) {
+  test(`finding 595: the Ring of Hircine changes the maxima of ${who} there and back without a refusal`, async (t) => {
+    const { peer, a } = await werewolfWorld(t, false);
+    a.sendEvent('PlayerAttributes', { intelligence: 40 });
+    prepare(a);
+    await new Promise((r) => setTimeout(r, 300));
+    peer.inbox.events.length = 0; a.inbox.events.length = 0;
+    a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 200, d: 0 }, mp: { c: 0, b: 0, d: 0 } });
+    await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 200, 3000);
+    a.sendEvent('PlayerStatsDynamic', { hp: { c: 100, b: 100, d: 0 }, mp: { c: 0, b: 50, d: 0 } });
+    await peer.waitEvent('AvatarRestore', (v) => (v as { hp?: { b?: number } })?.hp?.b === 100, 3000);
+    assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the ring\'s change was refused');
+  });
+}
+// OT3-1063 finding 401 (live 2026-12-13, a new character in a Seyda Neen tradehouse: "base_step mp
+// 20 -> 0" four times, 11 s apart): magicka is Intelligence times the multiplier, so an Intelligence
+// drained or damaged to 0 (Skooma's Drain Intelligence on a low-Intelligence character, a Damage
+// Intelligence curse) makes the maximum 0 on the owner's engine. Refused, the avatar kept the old
+// maximum and the client was told to resend every 11 s for as long as the effect lasted.
+test('finding 401: a magicka maximum of 0 under a Damage Intelligence that took it all is accepted', async (t) => {
+  const { peer, a } = await werewolfWorld(t, false);
+  a.sendEvent('PlayerAttributes', { intelligence: 20, intelligence_damage: 20 });
+  await new Promise((r) => setTimeout(r, 300));
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 0, d: 0 } });
+  await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { b?: number } })?.mp?.b === 0, 3000);
+  assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the sapped maximum was refused');
+});
+test('finding 401: a magicka maximum of 0 under an active Drain Intelligence is accepted', async (t) => {
+  const saved = cureCheck.effectsOf;
+  const { peer, a } = await werewolfWorld(t, false); // (the server sets effectsOf at start)
+  cureCheck.effectsOf = (id) => (id === 'drain intelligence' ? [[17, 1]] : []);
+  t.after(() => { cureCheck.effectsOf = saved; });
+  a.sendEvent('PlayerAttributes', { intelligence: 20 });
+  a.sendEvent('PlayerSpellbook', { add: ['drain intelligence'], remove: [] });
+  await new Promise((r) => setTimeout(r, 200));
+  a.sendEvent('PlayerActiveSpells', { add: [{ key: '7', id: 'drain intelligence', effects: [0] }], remove: [] });
+  await new Promise((r) => setTimeout(r, 300));
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 0, d: 0 } });
+  await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { b?: number } })?.mp?.b === 0, 3000);
+  assert.equal(a.inbox.events.filter((e) => e.name === 'Refused').length, 0, 'the drained maximum was refused');
+});
+test('finding 401: a Drain on another attribute does not explain a magicka maximum of 0', async (t) => {
+  const saved = cureCheck.effectsOf;
+  const { a } = await werewolfWorld(t, false);
+  cureCheck.effectsOf = (id) => (id === 'drain luck' ? [[17, 7]] : []);
+  t.after(() => { cureCheck.effectsOf = saved; });
+  a.sendEvent('PlayerAttributes', { intelligence: 20 });
+  a.sendEvent('PlayerSpellbook', { add: ['drain luck'], remove: [] });
+  await new Promise((r) => setTimeout(r, 200));
+  a.sendEvent('PlayerActiveSpells', { add: [{ key: '8', id: 'drain luck', effects: [0] }], remove: [] });
+  await new Promise((r) => setTimeout(r, 300));
+  a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 0, d: 0 } });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(a.inbox.events.some((e) => e.name === 'Refused' && (e.value as { what?: string }).what === 'base_step'), 'refused');
+});
+// OT3-1063 finding 418 (live 2026-12-17, the Balmora Temple altar: restore_budget_mp, gained 258 of a
+// budget of 240, twice in 7 s): a sapped Intelligence cuts the magicka maximum (60), the altar's cure
+// gives it back (260) and the owner's engine refills the bar in proportion. The new maximum was
+// accepted, but the restore budget was still 4 x the sapped one, so the whole claim was dropped.
+test('finding 418: a cured Intelligence gives the magicka maximum and the bar back in one claim', async (t) => {
+  const { peer, a } = await werewolfWorld(t, false);
+  a.sendEvent('PlayerAttributes', { intelligence: 65, intelligence_damage: 50 });
+  await new Promise((r) => setTimeout(r, 200));
+  peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, hp: { c: 100, b: 100 }, mp: { c: 60, b: 60 }, ft: { c: 80, b: 100 } }] });
+  await a.waitEvent('SelfStats', (v) => (v as { mp?: { c?: number } })?.mp?.c === 60, 3000);
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 2, b: 60, d: -58 } }); // cast almost empty
+  await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { c?: number } })?.mp?.c === 2, 3000);
+  a.sendEvent('PlayerAttributes', { intelligence: 65, intelligence_damage: 0 });
+  peer.inbox.events.length = 0; a.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 260, b: 260, d: 258 } });
+  const ev = await peer.waitEvent('AvatarRestore', (v) => (v as { mp?: { b?: number } })?.mp?.b === 260, 3000);
+  assert.equal((ev.value as { mp: { c: number } }).mp.c, 260);
+  // The budget still ends: four bars of the NEW maximum in one window, then the refill is refused.
+  for (let i = 0; i < 5; i++) {
+    a.sendEvent('PlayerStatsDynamic', { mp: { c: 0, b: 260, d: -260 } });
+    a.sendEvent('PlayerStatsDynamic', { mp: { c: 260, b: 260, d: 260 } });
+  }
+  await new Promise((r) => setTimeout(r, 400));
+  const full = peer.inbox.events.filter((e) => e.name === 'AvatarRestore' && (e.value as { mp?: { c?: number } })?.mp?.c === 260).length;
+  assert.ok(full >= 2 && full <= 4, `${full} refills of the new maximum in one window (the cure is the first of four)`);
+});
 // OT3-1028 (s724 on 88b3e8a1): THE MORNING'S LOWER MAXIMUM IS NOT A LOSS. The avatar had doubled
 // itself on top of the owner's doubled base (2060 for a 1030 wolf); its report put the doc at
 // 2060/2060, and the owner's own base (1030) came back as the exact halving -- sent to the body as
@@ -1257,6 +1420,27 @@ test('a fall of <attr>_damage reaches the peer as an explicit reduction; a rise 
     'a rise of damage sends no cure');
 });
 
+// OT3-1063 (finding 260): a friend's Cure Common Disease Other lands on the driving player's
+// AVATAR (combat.ts resolveOwner) and is instant: only the peer's report of the cured spell can
+// take it off the owner's book and out of the record.
+test("a disease the world cured on the avatar leaves the record and the owner's book", async (t) => {
+  const { server, peer, a } = await world(t);
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ['ataxia'] }] });
+  await a.waitEvent('SelfSpells');
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsRemove: ['ataxia', 'never had it'] }] });
+  const ev = await a.waitEvent('SelfSpells', (v) => Array.isArray((v as { remove?: unknown }).remove), 4000);
+  assert.deepEqual((ev.value as { remove: string[] }).remove, ['ataxia'], 'only a spell the record held is cured');
+  await server.flush();
+  const doc = server.playerStore.getCached(server.roster.get(a.playerId)!.charId);
+  assert.ok(!(doc?.spells ?? []).includes('ataxia'), 'the record no longer holds the disease');
+  // A stale add of it, taken before the cure, does not give it back.
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarEffectsBatch', { entries: [{ id: a.playerId, spellsAdd: ['ataxia'] }] });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.ok(!a.inbox.events.some((e) => e.name === 'SelfSpells'), 'a stale report did not bring it back');
+});
+
 test('a spell the owner drops is cured on the avatar; a peer report of it in flight does not bring it back', async (t) => {
   const { server, peer, a } = await world(t);
   // Order 1: the peer's bite report lands first, then the owner cures at a shrine.
@@ -1301,4 +1485,40 @@ test('a magicka loss dealt on the peer sticks through the owner\'s next spend', 
     (v) => (v as { id?: number; mp?: unknown })?.id === a.playerId && (v as { mp?: unknown }).mp !== undefined);
   assert.equal((spend.value as { mp?: { c?: number; g?: number } }).mp?.c, 10, 'the spend lands on the damaged bar (20 - 10), not the stale 40');
   assert.equal((spend.value as { mp?: { g?: number } }).mp?.g, -10, 'the avatar is told the change, not a bar to overwrite with');
+});
+
+// OT3-1063 (finding 245): A FORTIFIED BAR. A friend's Fortify Magicka / Health (or the player's
+// own) lifts the avatar's bar above its BASE; the peer reports it with its modified maximum `m`.
+// A spend or a heal claimed from that bar was capped at the base: the spend came out as g = 0 (a
+// free cast while fortified) and a heal under the fortified maximum but over the base was cut.
+test('a spend and a heal on a bar fortified above its base land in full, up to the fortified maximum', async (t) => {
+  const { peer, a } = await world(t);
+  let seq = 0;
+  a.sendInput({ move: 1 }, ++seq);
+  const timer = setInterval(() => a.sendInput({ move: 1 }, ++seq), 100);
+  t.after(() => clearInterval(timer));
+  // Fortify Magicka 50 (base 50: 100 of 100) and Fortify Health 50 (base 100; hurt to 90 of 150).
+  peer.sendEvent('AvatarStatsBatch', { entries: [{ id: a.playerId, ...bars(90),
+    hp: { c: 90, b: 100, m: 150 }, mp: { c: 100, b: 50, m: 100 } }] });
+  await a.waitEvent('SelfStats', (v) => (v as { mp?: { c?: number } })?.mp?.c === 100);
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { mp: { c: 90, b: 50, d: -10 } });
+  const spend = await peer.waitEvent('AvatarRestore',
+    (v) => (v as { id?: number; mp?: unknown })?.id === a.playerId && (v as { mp?: unknown }).mp !== undefined);
+  assert.equal((spend.value as { mp?: { c?: number } }).mp?.c, 90, 'the cast costs 10 off the fortified 100');
+  assert.equal((spend.value as { mp?: { g?: number } }).mp?.g, -10, 'the avatar pays for the cast');
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerStatsDynamic', { hp: { c: 120, b: 100, d: 30 } });
+  const heal = await peer.waitEvent('AvatarRestore',
+    (v) => (v as { id?: number; hp?: unknown })?.id === a.playerId && (v as { hp?: unknown }).hp !== undefined);
+  assert.equal((heal.value as { hp?: { g?: number } }).hp?.g, 30, 'the potion heals 30 under the fortified 150, not 10 to the base');
+});
+
+test("finding 245: the peer's avatar report carries each bar's modified maximum", (t) => {
+  const f = new URL('../../openmw/files/data/scripts/mp/avatars.lua', import.meta.url);
+  if (!existsSync(f)) { t.skip('avatars.lua not in this tree'); return; }
+  const s = readFileSync(f, 'utf8');
+  // Finding 1125: from the active effects. This engine never sets a bar's modifier.
+  srcMatch(s, /return \{ c = s\.current, b = s\.base, m = s\.base \+ fort, e = fort ~= drain and fort - drain or nil \}/);
+  srcMatch(s, /hp = bar\(hp, 'health'\), mp = bar\(m, 'magicka'\), ft = bar\(ft, 'fatigue'\),/);
 });

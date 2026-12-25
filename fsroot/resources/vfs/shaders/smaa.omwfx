@@ -1,0 +1,344 @@
+// Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+// SPDX-License-Identifier: GPL-3.0-or-later AND MIT | part of opentes3
+//
+// OT3-2069: SMOOTH EDGES ON THE HIGH TIER, in the place of edgeaa.omwfx (the last pass of the chain, on the
+// finished picture and before the GUI is drawn): [Post Processing] web smaa, the page's ?smaa=0|1.
+// Subpixel Morphological Anti-Aliasing (SMAA 1x) in three passes: where the edges are; how far each one
+// runs, how it ends and what area the true line cuts off each pixel; the blend with the neighbour by that area.
+//
+// The searches along a diagonal and the rules for the ends of a line are ported from SMAA, whose licence
+// (MIT) THIRD-PARTY-LICENSES.md quotes:
+//   Copyright (C) 2013 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro, Diego Gutierrez
+// Different here: the areas are worked out in the shader, so its two lookup tables are not needed; the edge
+// threshold follows the brightness, or nothing would be smoothed at night; and what is smaller than a pixel
+// (leaves, far twigs) is softened a little, as edgeaa does.
+//
+// Every read is at level 0 (textureLod): Direct3D's FXC refuses a gradient read in a loop that breaks on
+// what it reads (OT3-1498, omwfx-fxc.test.ts).
+
+render_target RT_SmaaEdges {
+    width_ratio = 1.0;
+    height_ratio = 1.0;
+    internal_format = rgba;
+    source_type = unsigned_byte;
+    source_format = rgba;
+    mipmaps = false;
+    min_filter = linear;
+    mag_filter = linear;
+}
+
+render_target RT_SmaaWeights {
+    width_ratio = 1.0;
+    height_ratio = 1.0;
+    internal_format = rgba;
+    source_type = unsigned_byte;
+    source_format = rgba;
+    mipmaps = false;
+    min_filter = nearest;
+    mag_filter = nearest;
+}
+
+// Pass 1. x: an edge between this pixel and the one to its left; y: between it and the one below.
+fragment edges(target=RT_SmaaEdges) {
+
+    omw_In vec2 omw_TexCoord;
+
+    const float SM_ABS = 0.0312;
+    const float SM_REL = 0.125;  // of the brighter pixel
+    const float SM_ADAPT = 2.0;  // a step under half of the strongest one beside it is no edge
+
+    float smLuma(vec2 uv)
+    {
+        return dot(textureLod(omw_SamplerLastShader, uv, 0.0).rgb, vec3(0.299, 0.587, 0.114));
+    }
+
+    void main()
+    {
+        vec2 px = omw.rcpResolution;
+        float l = smLuma(omw_TexCoord);
+        float lLeft = smLuma(omw_TexCoord - vec2(px.x, 0.0));
+        float lDown = smLuma(omw_TexCoord - vec2(0.0, px.y));
+        vec2 delta = abs(vec2(l - lLeft, l - lDown));
+        vec2 e = step(max(vec2(SM_ABS), SM_REL * max(vec2(l), vec2(lLeft, lDown))), delta);
+        if (e.x + e.y == 0.0)
+        {
+            omw_FragColor = vec4(0.0);
+            return;
+        }
+        float dRight = abs(l - smLuma(omw_TexCoord + vec2(px.x, 0.0)));
+        float dUp = abs(l - smLuma(omw_TexCoord + vec2(0.0, px.y)));
+        float dLeft2 = abs(lLeft - smLuma(omw_TexCoord - vec2(2.0 * px.x, 0.0)));
+        float dDown2 = abs(lDown - smLuma(omw_TexCoord - vec2(0.0, 2.0 * px.y)));
+        float most = max(max(max(delta.x, delta.y), max(dRight, dUp)), max(dLeft2, dDown2));
+        omw_FragColor = vec4(e * step(most, SM_ADAPT * delta), 0.0, 1.0);
+    }
+}
+
+// Pass 2. x and z: how much this pixel takes from the one below it and from the one to its left;
+// y and w: how much those two take from this one.
+fragment weights(target=RT_SmaaWeights, rt1=RT_SmaaEdges) {
+
+    omw_In vec2 omw_TexCoord;
+
+    const int SM_PAIRS = 8;           // pairs of pixels searched each way along an edge
+    const int SM_DIAGONAL = 8;        // pixels searched each way along a diagonal
+    const float SM_DIAGONAL_MIN = 3.0; // a shorter one is the outline of a leaf
+    const float SM_BUMP = 0.7;        // a line that turns to the same side at both ends is often a small round thing
+
+    vec2 smEdge(vec2 uv)
+    {
+        return textureLod(RT_SmaaEdges, uv, 0.0).xy;
+    }
+
+    // A read a quarter pixel towards the other side of the edge tells the two sides apart.
+    // x: 1 when the edge is there; y: what crosses it at this pixel's negative end: 0 nothing, 1 an edge on
+    // this side, 2 on the other side, 3 both.
+    vec2 smOne(vec2 uv, vec2 across, bool horiz)
+    {
+        vec2 e = smEdge(uv + 0.25 * across);
+        if (!horiz)
+            e = e.yx;
+        return vec2(step(0.5, e.y), e.x < 0.1 ? 0.0 : (e.x > 0.9 ? 3.0 : (e.x > 0.5 ? 1.0 : 2.0)));
+    }
+
+    // Two pixels in one read: the edge is there in both, and nothing crosses it at either.
+    bool smTwo(vec2 uv, vec2 across, bool horiz)
+    {
+        vec2 e = smEdge(uv + 0.125 * across);
+        if (!horiz)
+            e = e.yx;
+        return e.y > 0.8281 && e.x < 0.02;
+    }
+
+    // The area under a line that falls from half a pixel at the end of an edge to nothing in its middle
+    // (`middle` pixels away), over the pixel `at` pixels from that end.
+    float smArea(float at, float middle)
+    {
+        float to = min(at + 1.0, middle);
+        return at >= middle ? 0.0 : 0.5 * ((to - at) - (to * to - at * at) / (2.0 * middle));
+    }
+
+    // The edge between this pixel and the one `across`, followed both ways `along`.
+    vec2 smStraight(vec2 uv, vec2 along, vec2 across, bool horiz)
+    {
+        float dNeg = 0.0;
+        float dPos = 0.0;
+        for (int i = 0; i < SM_PAIRS; ++i)
+        {
+            if (!smTwo(uv - along * (dNeg + 0.25), across, horiz))
+                break;
+            dNeg += 2.0;
+        }
+        for (int i = 0; i < SM_PAIRS; ++i)
+        {
+            if (!smTwo(uv + along * (dPos + 1.25), across, horiz))
+                break;
+            dPos += 2.0;
+        }
+
+        // Which pixel of the last pair is the end, and what crosses there.
+        float cNeg = 0.0;
+        vec2 one = smOne(uv - along * dNeg, across, horiz);
+        if (one.x < 0.5)
+            dNeg -= 1.0;
+        else if (one.y > 0.5)
+            cNeg = one.y;
+        else
+        {
+            one = smOne(uv - along * (dNeg + 1.0), across, horiz);
+            if (one.x > 0.5)
+            {
+                dNeg += 1.0;
+                cNeg = one.y;
+            }
+        }
+        float cPos = 0.0;
+        one = smOne(uv + along * (dPos + 1.0), across, horiz);
+        if (one.y > 0.5)
+            cPos = one.y;
+        else if (one.x > 0.5)
+        {
+            dPos += 1.0;
+            cPos = smOne(uv + along * (dPos + 1.0), across, horiz).y;
+        }
+
+        // Crossed on both sides: a step away from the other end, or nothing to go by.
+        if (cNeg > 2.5)
+            cNeg = cPos > 0.5 && cPos < 2.5 ? 3.0 - cPos : 0.0;
+        if (cPos > 2.5)
+            cPos = cNeg > 0.5 ? 3.0 - cNeg : 0.0;
+
+        float middle = 0.5 * (dNeg + dPos + 1.0);
+        float k = cNeg == cPos ? SM_BUMP : 1.0;
+        float aNeg = k * smArea(dNeg, middle);
+        float aPos = k * smArea(dPos, middle);
+        return vec2((cNeg == 1.0 ? aNeg : 0.0) + (cPos == 1.0 ? aPos : 0.0),
+            (cNeg == 2.0 ? aNeg : 0.0) + (cPos == 2.0 ? aPos : 0.0));
+    }
+
+    // Both edges of a pixel on a diagonal. Falling: its left and its lower one; rising: its lower one and the
+    // left one of the next pixel, told apart in one read.
+    vec2 smBoth(vec2 uv, bool rising)
+    {
+        if (!rising)
+            return step(vec2(0.5), smEdge(uv));
+        vec2 e = smEdge(uv + vec2(0.25 * omw.rcpResolution.x, 0.0));
+        return vec2(e.x > 0.9 || (e.x > 0.1 && e.x < 0.5) ? 1.0 : 0.0, step(0.5, e.y));
+    }
+
+    // x: pixels gone along the diagonal, y: 1 when its end was found, z: the lower edge of the last pixel read.
+    vec3 smFollow(vec2 uv, vec2 way, bool rising)
+    {
+        vec2 e = vec2(1.0);
+        float gone = 0.0;
+        for (int i = 0; i < SM_DIAGONAL; ++i)
+        {
+            e = smBoth(uv + way * omw.rcpResolution * (gone + 1.0), rising);
+            if (e.x + e.y < 1.5)
+                return vec3(gone, 1.0, e.y);
+            gone += 1.0;
+        }
+        return vec3(gone - 1.0, 0.0, e.y);
+    }
+
+    // The two areas a line cuts off a pair of pixels on a diagonal; s: 0..1, where it passes between them.
+    vec2 smCut(float s)
+    {
+        return 0.5 * vec2(s * s, (1.0 - s) * (1.0 - s));
+    }
+
+    // d: the distances to both ends; a, b: the edges that cross there (0 or 1). An end crossed by none or
+    // by both may lie on either side: the mean of the two.
+    vec2 smDiagonalArea(vec2 d, vec2 a, vec2 b)
+    {
+        float at = (d.x + 0.5) / (d.x + d.y + 1.0);
+        bool knownA = a.x != a.y;
+        bool knownB = b.x != b.y;
+        float low = mix(knownA ? a.y : 0.0, knownB ? b.x : 0.0, at);
+        float high = mix(knownA ? a.y : 1.0, knownB ? b.x : 1.0, at);
+        return 0.5 * (smCut(low) + smCut(high));
+    }
+
+    float smX(vec2 uv, vec2 at)
+    {
+        return step(0.5, smEdge(uv + omw.rcpResolution * at).x);
+    }
+
+    float smY(vec2 uv, vec2 at)
+    {
+        return step(0.5, smEdge(uv + omw.rcpResolution * at).y);
+    }
+
+    vec2 smDiagonal(vec2 uv, float left)
+    {
+        vec2 w = vec2(0.0);
+        vec3 a = vec3(0.0, 1.0, 0.0);
+        if (left > 0.5)
+        {
+            a = smFollow(uv, vec2(-1.0, 1.0), false);
+            a.x += a.z;
+        }
+        vec3 b = smFollow(uv, vec2(1.0, -1.0), false);
+        if (a.x + b.x > SM_DIAGONAL_MIN)
+            w += smDiagonalArea(vec2(a.x, b.x),
+                a.y * vec2(smY(uv, vec2(-a.x - 1.0, a.x)), smX(uv, vec2(-a.x, a.x))),
+                b.y * vec2(smY(uv, vec2(b.x + 1.0, -b.x)), smX(uv, vec2(b.x + 1.0, -b.x - 1.0))));
+
+        a = smFollow(uv, vec2(-1.0, -1.0), true);
+        b = vec3(0.0, 1.0, 0.0);
+        if (smX(uv, vec2(1.0, 0.0)) > 0.5)
+        {
+            b = smFollow(uv, vec2(1.0, 1.0), true);
+            b.x += b.z;
+        }
+        if (a.x + b.x > SM_DIAGONAL_MIN)
+            w += smDiagonalArea(vec2(a.x, b.x),
+                a.y * vec2(smY(uv, vec2(-a.x - 1.0, -a.x)), smX(uv, vec2(-a.x, -a.x - 1.0))),
+                b.y * vec2(smY(uv, vec2(b.x + 1.0, b.x)), smX(uv, vec2(b.x + 1.0, b.x)))).yx;
+        return w;
+    }
+
+    void main()
+    {
+        vec2 px = omw.rcpResolution;
+        vec2 e = smEdge(omw_TexCoord);
+        vec4 w = vec4(0.0);
+        if (e.y > 0.5)
+        {
+            w.xy = smDiagonal(omw_TexCoord, e.x);
+            if (w.x + w.y > 0.0)
+                e.x = 0.0; // a diagonal has both edges in it
+            else
+                w.xy = smStraight(omw_TexCoord, vec2(px.x, 0.0), vec2(0.0, -px.y), true);
+        }
+        if (e.x > 0.5)
+            w.zw = smStraight(omw_TexCoord, vec2(0.0, px.y), vec2(-px.x, 0.0), false);
+        omw_FragColor = w;
+    }
+}
+
+// Pass 3. The pixel mixed with its neighbours by the weights of the four edges around it.
+fragment blend(rt1=RT_SmaaWeights, rt2=RT_SmaaEdges) {
+
+    omw_In vec2 omw_TexCoord;
+
+    const float SM_SMALL = 0.4; // how much of the softening of things under a pixel is applied (edgeaa: 0.5)
+
+    vec3 smRead(vec2 uv)
+    {
+        return textureLod(omw_SamplerLastShader, uv, 0.0).rgb;
+    }
+
+    float smLuma(vec3 c)
+    {
+        return dot(c, vec3(0.299, 0.587, 0.114));
+    }
+
+    void main()
+    {
+        vec2 px = omw.rcpResolution;
+        vec2 right = vec2(px.x, 0.0);
+        vec2 up = vec2(0.0, px.y);
+        vec4 centre = textureLod(omw_SamplerLastShader, omw_TexCoord, 0.0);
+        // This pixel, the one to its right, the one above and the one between them: the flags of all four
+        // edges around this pixel. Most of the picture ends here.
+        vec4 around = textureLod(RT_SmaaEdges, omw_TexCoord + 0.5 * px, 0.0);
+        if (around.x + around.y < 0.1)
+        {
+            omw_FragColor = centre;
+            return;
+        }
+
+        vec4 own = textureLod(RT_SmaaWeights, omw_TexCoord, 0.0);
+        vec2 sides = vec2(textureLod(RT_SmaaWeights, omw_TexCoord + right, 0.0).w, own.z);
+        vec2 levels = vec2(textureLod(RT_SmaaWeights, omw_TexCoord + up, 0.0).y, own.x);
+        vec3 c = centre.rgb;
+        if (sides.x + sides.y + levels.x + levels.y > 0.001)
+        {
+            // Along the stronger direction only: both at once would blur a corner.
+            bool wide = max(sides.x, sides.y) > max(levels.x, levels.y);
+            vec2 a = wide ? sides : levels;
+            vec2 way = wide ? right : up;
+            c = (a.x * smRead(omw_TexCoord + way * a.x) + a.y * smRead(omw_TexCoord - way * a.y)) / (a.x + a.y);
+        }
+
+        vec3 cE = smRead(omw_TexCoord + right);
+        vec3 cW = smRead(omw_TexCoord - right);
+        vec3 cN = smRead(omw_TexCoord + up);
+        vec3 cS = smRead(omw_TexCoord - up);
+        vec4 l = vec4(smLuma(cE), smLuma(cW), smLuma(cN), smLuma(cS));
+        float lM = smLuma(centre.rgb);
+        float range = max(lM, max(max(l.x, l.y), max(l.z, l.w))) - min(lM, min(min(l.x, l.y), min(l.z, l.w)));
+        vec3 mean = (2.0 * (cE + cW + cN + cS) + smRead(omw_TexCoord + px) + smRead(omw_TexCoord - px)
+            + smRead(omw_TexCoord + right - up) + smRead(omw_TexCoord + up - right)) / 12.0;
+        float alone = smoothstep(0.0, 1.0, clamp(abs(smLuma(mean) - lM) / max(range, 0.001), 0.0, 1.0));
+        omw_FragColor = vec4(mix(c, mean, SM_SMALL * alone * alone), centre.a);
+    }
+}
+
+technique {
+    description = "Smooth edges: SMAA 1x with the areas worked out in the shader, after the chain.";
+    version = "1.0";
+    author = "OpenTES3";
+    passes = edges, weights, blend;
+}

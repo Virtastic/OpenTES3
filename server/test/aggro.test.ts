@@ -59,6 +59,9 @@ test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s firs
     // The fight that ends under the table (its last target vanished) resets the actor too.
     assert.ok((seq.match(/Threat::idle\(actor, \*this\)/g) ?? []).length >= 3, 'idle on an empty sequence, after the vanilla loop emptied it, and out of combat');
     const glue = readFileSync(join(MECH, 'threat.cpp'), 'utf8');
+    // Finding 531: out of combat, only a fight the actor fought resets (heals) it.
+    srcMatch(glue, /if \(!sides\.empty\(\)\)\s+table\.noteFight\(\);/, 'a Combat package for a player side marks the fight');
+    srcMatch(glue, /end = reg\.endFight\(self, calmed, [\s\S]{0,400}?if \(end != MWMP::Aggro::End::None && !seq\.isInPursuit\(\)/, 'idle resets only an ended fight');
     // Vanilla stands for guards, pursuit and crime fights; a fork's copy is its own table.
     srcMatch(glue, /isInPursuit\(\) \|\| actor\.getClass\(\)\.isClass\(actor, "Guard"\)/);
     srcMatch(glue, /!victim\.getClass\(\)\.isClass\(victim, "Guard"\)/, 'no table is kept for a guard');
@@ -71,6 +74,16 @@ test('OT3-1077: the engine feeds the table (onHit, spell ticks, the fork\'s firs
     srcMatch(glue, /if \(!p\.exists\)\s+return p;\s+pidOf\(k\);/, 'the presence check refreshes the id while the body is here');
     srcMatch(glue, /if \(onSide\(target, k\)\)\s+stop\.push_back\(target\);/, 'a drop stops the fight with the gone body');
     srcMatch(glue, /keyOf\(target\) == k \|\| ownerKeyOf\(target\) == k/);
+    // Finding 1144: vanilla's canFight and the weapon's reach are asked of the body it would fight; a wound-up blow or a knockdown is no standstill.
+    srcMatch(glue, /own\.getAttackingOrSpell\(\) \|\| own\.getKnockedDown\(\) \|\| own\.isParalyzed\(\)\)\s+table\.noteActs\(\);/);
+    srcMatch(glue, /foe = side != sides\.end\(\) \? targets\[side->second\.index\] : body;[\s\S]{0,300}?p\.fightable = isTargetMagicallyHidden\(foe\) \|\| canFight\(actor, foe\);\s+p\.inReach = getMaxAttackDistance\(actor\) > getDistanceMinusHalfExtents\(actor, foe\);/);
+    // Finding 2250: a player's creature that still fights keeps the side in the table, and is struck when the player cannot be.
+    srcMatch(glue, /p = MWMP::Aggro::withPet\(p, side->second\.pet < std::numeric_limits<float>::max\(\), side->second\.pet\);\s+\}\s+if \(probe && p\.alive/);
+    srcMatch(glue, /keyOf\(targets\[i\]\) != owner && d < s\.pet && fights\(targets\[i\]\)\s+&& targets\[i\]\.getClass\(\)\.getCreatureStats\(targets\[i\]\)\.getAiSequence\(\)\.isInCombat\(actor\)\)/, 'a creature that does not fight holds nobody');
+    srcMatch(glue, /fights\(body\) && !isTargetMagicallyHidden\(body\) && canFight\(actor, body\)/, 'no roll of the dice in the order of the bodies');
+    srcMatch(glue, /betterBody\(can == 1, d, s\.fightable == 1, s\.dist\)/);
+    // Finding 2251: a Calm or a Command ends the fight and leaves the wounds, as in the original.
+    srcMatch(glue, /const bool calmed = [^;]*CalmHumanoid[^;]*CalmCreature[^;]*;[\s\S]{0,900}?reset\(actor, seq, end == MWMP::Aggro::End::Left\);/);
     const cmake = read('CMakeLists.txt');
     srcMatch(cmake, /inbounddecode aggro/);
     srcMatch(cmake, /summoning\s+threat/);

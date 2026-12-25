@@ -1,6 +1,6 @@
 # Sky and weather: what each tier draws, and what two friends see differently (OT3-1065, pass 253)
 
-**Priority: P2 (SW1 lightning per world clock, SW2 rain density by tier), P3 (the rest).** Notes only.
+**Priority: P2 (LT1 lightning per world clock, SW2 rain density by tier), P3 (the rest).** Notes only.
 Builds on, does not repeat: `archive/sky-weather-sunglare-particles.md`, `archive/rain-storm-wet-world-lightning.md`
 (R2-R6), `archive/storms-ash-blight-particles-veils.md`, `archive/night-sky-moons-stars.md`,
 `sky-time-of-day-colour-curves.md`, `renderer-pair-sky-band-decision.md`. Read on head `7c45b6659`.
@@ -40,7 +40,7 @@ and the ripple map (OT3-1174).
 
 ## Cheapest visible wins
 
-- **SW1 (P2, all tiers, CPU only): lightning from a shared seed.** Derive the strike roll from
+- **LT1 (P2, all tiers, CPU only): lightning from a shared seed.** Derive the strike roll from
   `hash(region, floor(serverGameSeconds x 4))` instead of the world prng, so every client in the region rolls the
   same strike at the same quarter-second (distance/thunder sound pick from the same hash). No new message: the clock
   and region are already shared. Combine with R6 (flash lights sky and fog, not the sun). Cost: nil. Risk: the
@@ -67,21 +67,21 @@ and the ripple map (OT3-1174).
 
 ## Cost per tier
 
-SW1: zero GPU, a hash per frame. SW2: saves on low only. SW3: ~2 ALU x sky pixels (sky is behind everything, so
+LT1: zero GPU, a hash per frame. SW2: saves on low only. SW3: ~2 ALU x sky pixels (sky is behind everything, so
 only the visible sky fraction), negligible on every tier. SW4: inside HDR's existing cost.
 
 ## Browser / multiplayer risk
 
-SW1 removes a desync, adds none; the peer must not diverge in any authority-relevant way (lightning has no gameplay
+LT1 removes a desync, adds none; the peer must not diverge in any authority-relevant way (lightning has no gameplay
 effect in Morrowind). SW2 means a low-tier friend sees fewer drops than a high-tier friend: acceptable (particles
 already differ). SW3/SW4 are look-only.
 
 ## Rebake, assets, licences
 
-SW1, SW2, SW3: engine rebake (client); SW1 also peer rebuild. No new assets, no licence questions (vanilla
+LT1, SW2, SW3: engine rebake (client); LT1 also peer rebuild. No new assets, no licence questions (vanilla
 textures, our GPL code). SW3 needs the WebGPU permutations regenerated.
 
 ## Proof
 
-SW1: two harness clients in one region forced into a Thunderstorm with the `weather:N` test command (`player.lua:2060`), log the
-strike times on both; they must match within one frame. **Written as s1611-shared-lightning.mjs** (OT3-1693, pass 255; unrun): it reads the `[sky] sw1 strike bucket=<n> dist=<d> region=<seed>` line the diff now logs (30aca1dda1ab), matches every strike within one 0.25 s bucket with the same distance, holds each client to 1..12 strikes/min, and fails 'SW1 not in this build' when neither client logs a strike. SW2: frame time A/B as above. SW3: s989 transition stills.
+LT1: two harness clients in one region forced into a Thunderstorm with the `weather:N` test command (`player.lua:2060`), log the
+strike times on both; they must match within one frame. **Written as s1611-shared-lightning.mjs** (OT3-1693, pass 255; unrun): it reads the `[sky] sw1 strike bucket=<n> dist=<d> region=<seed>` line the diff now logs (30aca1dda1ab), matches every strike within one 0.25 s bucket with the same distance, holds each client to 1..12 strikes/min, and fails 'LT1 not in this build' when neither client logs a strike. SW2: frame time A/B as above. SW3: s989 transition stills.

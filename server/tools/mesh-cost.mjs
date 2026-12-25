@@ -232,7 +232,7 @@ export function parseNif(buf) {
         if (r.u32()) r.skip(4 * b.nv);
         if (type === 'NiRotatingParticlesData' && r.u32()) r.skip(16 * b.nv);
       } else if (type === 'NiTexturingProperty') {
-        b.kind = 'prop'; objnet(b); b.flags = r.u16(); r.u32();
+        b.kind = 'prop'; objnet(b); b.flags = r.u16(); b.applyMode = r.u32();
         const count = r.u32(); b.slots = [];
         for (let i = 0; i < count; i++) {
           if (!r.u32()) continue;
@@ -271,7 +271,7 @@ export function parseNif(buf) {
       } else if (type === 'NiGeomMorpherController') {
         b.kind = 'ctrl'; timectrl(b); r.i32(); r.u8();
       } else if (type === 'NiUVController') {
-        b.kind = 'ctrl'; timectrl(b); r.u16(); r.i32();
+        b.kind = 'ctrl'; timectrl(b); b.uvSet = r.u16(); b.data = r.i32();
       } else if (type === 'NiLookAtController') {
         b.kind = 'ctrl'; timectrl(b); r.i32();
       } else if (type === 'NiPathController') {
@@ -319,7 +319,7 @@ export function parseNif(buf) {
         if (type === 'NiSpotLight') r.skip(8);
       } else if (type === 'NiTextureEffect') {
         b.kind = 'effect'; avobject(b); r.skip(4 * r.u32());
-        r.skip(36 + 12 + 4 + 4 + 4 + 4); b.texture = r.i32(); r.u8(); r.skip(16 + 4 + 2); // clip plane flag (u8), plane, PS2 shorts, unknown
+        r.skip(36 + 12 + 4 + 4); b.textureType = r.u32(); b.coordGen = r.u32(); b.texture = r.i32(); r.u8(); r.skip(16 + 4 + 2); // clip plane flag (u8), plane, PS2 shorts, unknown
       } else if (type === 'NiCamera') {
         avobject(b); r.skip(6 * 4 + 5 * 4); r.i32(); r.skip(4);
       } else {

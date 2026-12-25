@@ -80,8 +80,8 @@ test('the F5 fragment keeps mpnew until chargen is done, then drops it', clientO
   const dropped = String(stash[1]).split('|');
   assert.ok(!dropped.includes('mpnew'), 'mpnew must survive into the stash');
   assert.ok(dropped.includes('mpticket'), 'the ticket must not');
-  srcMatch(index, /if \(ready\) try \{[\s\S]*?filter\(function\(kv\)\{ return !\/\^mpnew=\/\.test\(kv\); \}\)/,
-    'chargenDone must strip mpnew from the stash');
+  srcMatch(index, /__omwCreationRecorded\(m\)\)\{[\s\S]{0,500}?filter\(function\(kv\)\{ return !\/\^mpnew=\/\.test\(kv\); \}\)/,
+    'a finished creation must strip mpnew from the stash');
 });
 
 test('chargenDone drops mpnew from the address bar too: the ownership reboot leaves it there (OT3-688)', clientOpts, () => {
@@ -91,7 +91,7 @@ test('chargenDone drops mpnew from the address bar too: the ownership reboot lea
   // creation booting --skip-menu --new-game on a finished character.
   srcMatch(index, /hf\.push\('mplocker=' \+ encodeURIComponent\(TOKEN\), 'mwdata=1'\);[\s\S]{0,400}?history\.replaceState\(null, '', location\.pathname \+ location\.search \+ '#' \+ hf\);\s*location\.reload\(\);/,
     'the ownership reboot no longer leaves its fragment in the address bar: this guard may be moot');
-  srcMatch(index, /if \(\/\[#&\]mpnew=1\/\.test\(location\.hash \|\| ''\)\) \{ window\.__omwNewGame = true; return \['--skip-menu', '--new-game'\]; \}/,
+  srcMatch(index, /if \(\/\[#&\]mpnew=1\/\.test\(location\.hash \|\| ''\)\) \{[\s\S]{0,200}?window\.__omwNewGame = true;\s*return \['--skip-menu', '--new-game'\];\s*\}/,
     'the boot arguments no longer read mpnew from location.hash');
   const m = /OT3-688 MPNEW-HASH: BEGIN([\s\S]*?)OT3-688 MPNEW-HASH: END/.exec(index);
   assert.ok(m, 'one delimited block');
@@ -118,8 +118,24 @@ test('chargenDone drops mpnew from the address bar too: the ownership reboot lea
     assert.equal(r.changed, false, h);
     assert.equal(r.calls.length, 0, h);
   }
-  // Called where creation ends, after the stash is cleaned, and only then.
-  srcMatch(index, /if \(ready\) try \{\s*var bf = sessionStorage\.getItem\('opentes3:bootfrag'\);[\s\S]{0,300}?\} catch \(e\) \{\}\s*(?:\/\/[^\n]*\n\s*)*if \(ready\) try \{ window\.__omwDropMpnewFromHash\(location, history\); \} catch \(e\) \{\}/);
+  // Called where creation ends, after the stash is cleaned, and only then (finding 553: once).
+  srcMatch(index, /if \(!recorded && window\.__omwCreationRecorded\(m\)\)\{\s*recorded = true;[\s\S]{0,200}?try \{\s*var bf = sessionStorage\.getItem\('opentes3:bootfrag'\);[\s\S]{0,300}?\} catch \(e\) \{\}\s*(?:\/\/[^\n]*\n\s*)*try \{ window\.__omwDropMpnewFromHash\(location, history\); \} catch \(e\) \{\}/);
+});
+
+test('a creation finished while the link is down is still a creation for the next boot (finding 553)', clientOpts, () => {
+  // The opening runs on the player's own engine, so it can end with no connection. The page took
+  // the engine's word (chargenDone) and dropped mpnew: a reload, or the rescue reboot, then booted
+  // a finished-looking engine for an id the server had never seen finish, and what it stored as the
+  // character was the engine's blank template, for good.
+  const m = /OT3-688 MPNEW-HASH: BEGIN([\s\S]*?)OT3-688 MPNEW-HASH: END/.exec(index);
+  const win: { __omwCreationRecorded?: (m: object) => boolean } = {};
+  vm.runInNewContext(m![1]!, { window: win });
+  const recorded = win.__omwCreationRecorded!;
+  assert.equal(recorded({}), false);
+  assert.equal(recorded({ chargenDone: '1' }), false, 'the engine only: the server has not been told');
+  assert.equal(recorded({ chargenDone: '1', chargenReported: '1' }), true);
+  const g = readFileSync(join(process.cwd(), '..', 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua'), 'utf8');
+  srcMatch(g, /if chargenDone and not chargenReported and net\.state == 'Joined' then\s*mp\.sendEvent\('ChargenComplete', \{\}\)\s*mp\.set\('chargenReported', '1'\)/, 'said when it is sent on a joined session');
 });
 
 test('a rescue reboot mid-creation keeps mpnew, a character switch still drops it', clientOpts, () => {
@@ -128,7 +144,7 @@ test('a rescue reboot mid-creation keeps mpnew, a character switch still drops i
   // opening was skipped and the server stored a character with no race, class or sign.
   const fn = /async function rebootIntoWorld\(wsUrl\)\{[\s\S]*?\r?\n  \}/.exec(index);
   assert.ok(fn, 'rebootIntoWorld not found');
-  srcMatch(fn[0], /var stillCreating = !swChar && String\(window\.omw\.state\.chargenDone \|\| ''\) !== '1';/);
+  srcMatch(fn[0], /var stillCreating = !swChar && !window\.__omwCreationRecorded\(window\.omw\.state\);/);
   srcMatch(fn[0], /if \(k === 'mpnew'\) return stillCreating;/);
   srcNoMatch(fn[0], /k !== 'mpnew'/, 'an unconditional mpnew drop is the bug');
 });
@@ -155,8 +171,9 @@ test('the launcher no longer emits mpstart and index.html no longer boots with -
 test('a failed openmw.data download and a failed syncfs both say so', clientOpts, () => {
   // 409: emscripten's loadPackage rejects with the package path and nothing else fires.
   // OT3-1072: the free demo's own package (openmw-demo.data) fails the same way and is named.
-  srcMatch(index, /if \(\/openmw\(-demo\)\?\\\.data\/\.test\(String\(e\.reason && e\.reason\.message \|\| e\.reason\)\)\) \{\r?\n[^\n]*__pkgDemo[^\n]*\r?\n\s*fatalOverlay\('Could not download the game'/);
-  srcMatch(index, /__pkgDemo \? 'The free demo \(openmw-demo\.data\)' : 'The game data \(openmw\.data\)'/);
+  // Finding 422: a dropped one reloads once first (clientpageerrors.test.ts runs both).
+  srcMatch(index, /if \(\/openmw\(-demo\)\?\\\.data\/\.test\(__rj\)\) \{\r?\n\s*fatalOverlay\('Could not download the game'/);
+  srcMatch(index, /\.test\(__rj\) \? 'The free demo' : 'Part of the game'/);
   // 410: FS.syncfs reports failure through its callback's err, which was ignored.
   // OT3-999 counts the flush first (__omwSyncStats); the err report must still be in the callback's opening lines.
   srcMatch(index, /FS\.syncfs\(false, function\(err\)\{(?:\r?\n[^\n]*){0,3}?\r?\n\s*if \(err\) append\(/);
@@ -173,7 +190,7 @@ test('mods come from the server list, not from guessing at file names', clientOp
   // buildLoadOrder only ever sees the TOP level of /mwdata, so a mod in its own folder would
   // mount and contribute nothing at all. The server knows which plugin belongs to which mod.
   srcMatch(index, /async function mountServerMods\(\)/);
-  srcMatch(index, /fetch\('mwdata-mods\.json'\)/);
+  srcMatch(index, /omwFileFetch\('mwdata-mods\.json'\)/);
 });
 
 test('a mod whose plugin did not arrive is dropped whole, not half-loaded', clientOpts, () => {
@@ -270,10 +287,10 @@ test('net.lua still carries a page-supplied plugin sha256', clientOpts, () => {
 
 // Backlog 389: a sequential miss prefetches the next chunk of the same file in the worker.
 test('streamfs prefetches the next chunk after a sequential miss', sfsOpts, () => {
-  assert.ok(sfs.includes('if (m.next && m.pkey && !prefetch)'), 'one outstanding prefetch, persistable URLs only');
-  // Waits for it -- bounded by a cache step, so a stalled prefetch cannot run the read past the
-  // page's timeout (prod 2026-10-19).
-  assert.ok(sfs.includes('try { await Promise.race([prefetch.done, nap(CACHE_MS)]); }'), 'a read of the chunk in flight must wait for it, not refetch');
+  assert.ok(sfs.includes('if (m.next && m.pkey && !ahead)'), 'one outstanding prefetch, persistable URLs only');
+  // Joined, not refetched (finding 667; streamfs-readahead.test.ts runs it), and what the read has left of its
+  // time shrinks by the wait, so a stalled read-ahead cannot run it past the page's timeout (prod 2026-10-19).
+  assert.ok(sfs.includes('(m.budget || BUDGET_MS) - (Date.now() - t0)'), 'the wait counts against the read\'s own time');
   assert.ok(sfs.includes('S.lastMiss.end === start'), 'sequential = this miss starts where the last one ended');
 });
 
@@ -302,7 +319,7 @@ test('the invite link pre-fills the code, a typed one rides every provider link,
   srcMatch(play, /new URLSearchParams\(location\.search\)\.get\('invite'\)/, '/play?invite=CODE is read');
   srcMatch(play, /u\.searchParams\.set\('invite', code\)/, 'the code rides /auth/<provider>/start?invite=');
   srcMatch(play, /class="mw-input" id="inviteCode"/, 'the field is a theme input');
-  srcMatch(play, /auth\.inviteRequired && !invited/, 'asked only on an invite-only server and only without a link');
+  srcMatch(play, /auth\.inviteRequired && \(!invited \|\| cameBack\)/, 'asked only on an invite-only server, and with a link only once a sign-in was refused (1251)');
   // A stale code is forgotten before the links are drawn (v1 s176).
   assert.ok(play.indexOf("sessionStorage.removeItem('opentes3:invite')") < play.indexOf('const carry'),
     'a refused code is dropped before the links are built');

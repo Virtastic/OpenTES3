@@ -116,6 +116,22 @@ export class DoorLinks {
     return into;
   }
 
+  /**
+   * OT3-2072 (finding 801): does a door in exterior `cellKey`, or in a cell beside it (a door is
+   * used from up to a few steps off, over a border too), lead into an interior `want` accepts?
+   * undefined = the table knows no such interior (mod content), so nothing can be said.
+   */
+  leadsInto(cellKey: string, want: (interior: string) => boolean): boolean | undefined {
+    const m = /^(-?\d+),(-?\d+)$/.exec(cellKey);
+    if (!m) return undefined;
+    const x = parseInt(m[1]!, 10), y = parseInt(m[2]!, 10);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const t of this.links.get(`${x + dx},${y + dy}`) ?? []) if (!EXTERIOR_KEY.test(t) && want(t)) return true;
+    }
+    for (const k of this.known) if (!EXTERIOR_KEY.test(k) && want(k)) return false;
+    return undefined;
+  }
+
   /** How a change from `from` to `to` stands against the door table. */
   verdict(from: string, to: string): DoorVerdict {
     const f = from.toLowerCase(), t = to.toLowerCase();

@@ -511,7 +511,7 @@ test('server-issued custom records', async (t) => {
 
   await t.test('acks come back in send order with distinct server ids', async () => {
     for (let i = 1; i <= 3; i++) {
-      a.sendEvent('RecordCreate', { tempId: i, kind: 'enchantment', data: { name: `ench${i}`, cost: i * 10 } });
+      a.sendEvent('RecordCreate', { tempId: i, kind: 'potion', data: { name: `ench${i}`, value: i * 10 } });
     }
     for (let i = 1; i <= 3; i++) {
       const ack = (await a.waitEvent('RecordCreateAck')).value as { tempId: number; recordNetId: string };
@@ -555,7 +555,7 @@ test('server-issued custom records', async (t) => {
   // #60/#323: two players brewing the SAME potion get the SAME record -- the second creator is
   // acked with the existing id, nothing is minted, and nobody is pushed a sync.
   await t.test('an identical body is acked with the existing id, not minted again', async () => {
-    b.sendEvent('RecordCreate', { tempId: 7, kind: 'enchantment', data: { name: 'ench2', cost: 20 } });
+    b.sendEvent('RecordCreate', { tempId: 7, kind: 'potion', data: { name: 'ench2', value: 20 } });
     const ack = (await b.waitEvent('RecordCreateAck')).value as { tempId: number; recordNetId: string };
     assert.equal(ack.tempId, 7);
     assert.equal(ack.recordNetId, ids[1], 'the id ench2 was minted under');
@@ -564,7 +564,7 @@ test('server-issued custom records', async (t) => {
   });
 
   await t.test('a late joiner is not replayed the record set; it gets the records an event names, data intact', async () => {
-    type Rec = { recordNetId: string; data: { name: string; cost: number } };
+    type Rec = { recordNetId: string; data: { name: string; value: number } };
     const { c } = await join(server, 'LateJoiner');
     await fence(c, c);
     const synced = () => c.inbox.events.filter((e) => e.name === 'RecordsSync')
@@ -577,7 +577,7 @@ test('server-issued custom records', async (t) => {
     const all = synced().sort((x, y) => x.recordNetId.localeCompare(y.recordNetId));
     assert.deepEqual(all.map((r) => r.recordNetId), [...ids].sort(), 'each record once, none twice');
     assert.deepEqual(all.map((r) => r.data.name), ['ench1', 'ench2', 'ench3']);
-    assert.deepEqual(all.map((r) => r.data.cost), [10, 20, 30]);
+    assert.deepEqual(all.map((r) => r.data.value), [10, 20, 30]);
     c.close();
     await c.closed;
   });
@@ -595,7 +595,7 @@ test('server-issued custom records', async (t) => {
     const { c } = await join(restarted, 'AfterReboot');
     await c.waitEvent('RecordsSync');
     // The dedupe index is rebuilt from disk: the same body is acked with the id minted before the reboot.
-    c.sendEvent('RecordCreate', { tempId: 41, kind: 'enchantment', data: { name: 'ench3', cost: 30 } });
+    c.sendEvent('RecordCreate', { tempId: 41, kind: 'potion', data: { name: 'ench3', value: 30 } });
     assert.equal(((await c.waitEvent('RecordCreateAck')).value as { recordNetId: string }).recordNetId, ids[2]);
     // A new record must not reuse an id handed out before the reboot.
     c.sendEvent('RecordCreate', { tempId: 42, kind: 'potion', data: { name: 'restart brew' } });

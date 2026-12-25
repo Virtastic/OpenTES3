@@ -26,6 +26,7 @@
 
 #include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/misc/resourcehelpers.hpp>
 
 #include <components/resource/resourcesystem.hpp>
@@ -45,6 +46,7 @@
 #include "../mwworld/worldmodel.hpp"
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
@@ -65,6 +67,7 @@
 #include "../mwphysics/projectile.hpp"
 
 #include "../mwmp/cosmetichit.hpp"
+#include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
 
 namespace
@@ -72,6 +75,62 @@ namespace
     // OT3-517: a cosmetic projectile (another player's shot) is removed after this many seconds
     // even if it never touches anything. A real arrow lands well inside it.
     constexpr float sCosmeticLifetime = 8.f;
+
+    // Finding 961, sim peer only: the bodies near a player's shot that it flies past (a friend in the
+    // line of fire, a stranger, their summons), so that it reaches the enemy behind them. The radius
+    // is far more than a shot covers in a frame.
+    constexpr float sPassedByRange = 2048.f;
+    // Finding 977: the same on the shooter's own screen. An arrow there is only the picture of the shot; a
+    // spell is the shot itself (its hit is sent from here). Whom we may hurt: MP_PvpPairs, scripts/mp/avatars.lua.
+    std::vector<MWWorld::Ptr> passedByOwnShot(const osg::Vec3f& position, const ESM::EffectList* spell)
+    {
+        std::vector<MWMP::BoltEffect> effects;
+        if (spell != nullptr)
+            for (const ESM::IndexedENAMstruct& e : spell->mList)
+            {
+                if (e.mData.mRange != ESM::RT_Target)
+                    continue;
+                const ESM::RefId& id = e.mData.mEffectID;
+                const auto* record
+                    = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().search(id);
+                using M = ESM::MagicEffect;
+                const bool never = id == M::CalmHumanoid || id == M::CalmCreature || id == M::FrenzyHumanoid
+                    || id == M::FrenzyCreature || id == M::DemoralizeHumanoid || id == M::DemoralizeCreature
+                    || id == M::RallyHumanoid || id == M::RallyCreature || id == M::CommandHumanoid
+                    || id == M::CommandCreature || id == M::Soultrap || id == M::Telekinesis || id == M::Open
+                    || id == M::Lock || id == M::Mark || id == M::Recall || id == M::DivineIntervention
+                    || id == M::AlmsiviIntervention;
+                effects.push_back({ record != nullptr && (record->mData.mFlags & M::Harmful) != 0,
+                    id == M::Dispel || id == M::Levitate, never });
+            }
+        std::vector<MWWorld::Ptr> found;
+        MWBase::Environment::get().getMechanicsManager()->getActorsInRange(position, sPassedByRange, found);
+        const int party = MWMP::partyOfPlayer(MWMP::localPlayer());
+        std::erase_if(found, [&](const MWWorld::Ptr& actor) {
+            const int player = MWMP::playerOfPuppet(actor.getCellRef().getRefNum());
+            if (player <= 0)
+                return true;
+            const bool may = MWMP::pvpPairAllowed(MWMP::localPlayer(), player);
+            if (spell == nullptr)
+                return may;
+            return !MWMP::boltPassesBy(effects, may, party > 0 && party == MWMP::partyOfPlayer(player));
+        });
+        return found;
+    }
+
+    std::vector<MWWorld::Ptr> passedBy(
+        const MWWorld::Ptr& caster, const osg::Vec3f& position, const ESM::EffectList* spell = nullptr)
+    {
+        std::vector<MWWorld::Ptr> found;
+        if (MWMP::isClient() && !caster.isEmpty() && caster == MWMechanics::getPlayer())
+            return passedByOwnShot(position, spell);
+        if (!MWMP::isSimPeer() || caster.isEmpty() || !caster.getClass().isActor()
+            || !MWMP::isAvatar(caster.getCellRef().getRefNum()))
+            return found;
+        MWBase::Environment::get().getMechanicsManager()->getActorsInRange(position, sPassedByRange, found);
+        std::erase_if(found, [&](const MWWorld::Ptr& actor) { return !MWMechanics::strikePassesBy(caster, actor); });
+        return found;
+    }
 
     // OT3-517: what the other players' engines need to fly the local player's shot.
     const char* projectileKind(const MWWorld::ConstPtr& projectile)
@@ -86,11 +145,19 @@ namespace
         return "thrown";
     }
 
-    void noteLocalLaunch(
-        const char* kind, const ESM::RefId& id, const osg::Vec3f& pos, const osg::Vec3f& direction, float speed)
+    /** Whose shot this engine shows to the others: on a client the local player's (OT3-517), on the sim
+     *  peer an NPC's or a creature's (finding 537). Never an avatar's: its owner's client sends it. */
+    void noteLaunch(const MWWorld::Ptr& shooter, const char* kind, const ESM::RefId& id, const osg::Vec3f& pos,
+        const osg::Vec3f& direction, float speed)
     {
+        const bool own = MWMP::isClient() && shooter == MWMechanics::getPlayer();
+        const bool actors = MWMP::isSimPeer() && !shooter.isEmpty() && shooter.getClass().isActor()
+            && shooter != MWMechanics::getPlayer() && !MWMP::isAvatar(shooter.getCellRef().getRefNum())
+            && !MWMP::isPuppet(shooter.getCellRef().getRefNum());
+        if (!own && !actors)
+            return;
         MWMP::noteProjectileLaunch(kind, id.serializeText(), pos.x(), pos.y(), pos.z(), direction.x(), direction.y(),
-            direction.z(), speed);
+            direction.z(), speed, actors ? shooter.getCellRef().getRefNum() : ESM::RefNum{});
     }
 
     ESM::EffectList getMagicBoltData(std::vector<ESM::RefId>& projectileIDs, std::set<ESM::RefId>& sounds, float& speed,
@@ -300,6 +367,9 @@ namespace MWWorld
 
             state.mNode->addChild(projectileLightSource);
             projectileLightSource->setLight(projectileLight);
+
+            // The bolt's own light is a few units from it: 10 / distance, far over 1.
+            SceneUtil::capEffectLight(state.mNode->getOrCreateStateSet());
         }
 
         state.mNode->addCullCallback(new SceneUtil::LightListCallback);
@@ -319,6 +389,20 @@ namespace MWWorld
         state.mEffectAnimationTime->addTime(duration);
     }
 
+    // Finding 1513: a shot from a place that is not a number, or on its way to one, is not made: it is an object of the
+    // scene like any other (finding 1511). `way`: its direction or its speed.
+    static bool canFly(const osg::Vec3f& pos, const osg::Vec3f& way, const Ptr& caster)
+    {
+        if (Misc::usable3(pos) && Misc::usable3(way))
+            return true;
+        static Misc::SayRarely say;
+        if (say.due(Misc::steadySeconds()))
+            Log(Debug::Error) << "Refused, not a number: a shot of " << caster.getCellRef().getRefId() << " from ("
+                              << pos.x() << " " << pos.y() << " " << pos.z() << ") along (" << way.x() << " " << way.y()
+                              << " " << way.z() << "); seen " << say.count() << " times.";
+        return false;
+    }
+
     void ProjectileManager::launchMagicBolt(
         const ESM::RefId& spellId, const Ptr& caster, const osg::Vec3f& fallbackDirection, ESM::RefNum item)
     {
@@ -329,6 +413,9 @@ namespace MWWorld
             // intended.
             pos.z() += mPhysics->getRenderingHalfExtents(caster).z() * 2 * Constants::TorsoHeight;
         }
+
+        if (!canFly(pos, fallbackDirection, caster))
+            return;
 
         // Actors can't cast target spells underwater
         if (caster.getClass().isActor() && MWBase::Environment::get().getWorld()->isUnderwater(caster.getCell(), pos))
@@ -390,9 +477,8 @@ namespace MWWorld
         }
         state.mProjectileId = mPhysics->addProjectile(caster, pos, model, true);
         state.mToDelete = false;
-        // OT3-517: the local player's bolt, for the other players' screens (combat.lua sends it).
-        if (MWMP::isClient() && caster == MWMechanics::getPlayer())
-            noteLocalLaunch("magic", spellId, pos, orient * osg::Vec3f(0, 1, 0), state.mSpeed);
+        // OT3-517 / finding 537: for the other players' screens (combat.lua sends it).
+        noteLaunch(caster, "magic", spellId, pos, orient * osg::Vec3f(0, 1, 0), state.mSpeed);
         mMagicBolts.push_back(std::move(state));
     }
 
@@ -433,7 +519,7 @@ namespace MWWorld
     void ProjectileManager::launchCosmeticMagicBolt(
         const ESM::RefId& spellId, const Ptr& caster, const osg::Vec3f& pos, const osg::Vec3f& direction)
     {
-        if (caster.isEmpty() || !caster.isInCell() || direction.length2() <= 0)
+        if (caster.isEmpty() || !caster.isInCell() || direction.length2() <= 0 || !canFly(pos, direction, caster))
             return;
         MagicBoltState state;
         VFS::Path::NormalizedView texture;
@@ -492,6 +578,9 @@ namespace MWWorld
     void ProjectileManager::launchProjectile(const Ptr& actor, const ConstPtr& projectile, const osg::Vec3f& pos,
         const osg::Quat& orient, const Ptr& bow, float speed, float attackStrength)
     {
+        if (!canFly(pos, orient * osg::Vec3f(0, 1, 0) * speed, actor))
+            return;
+
         ProjectileState state;
         state.mCaster = actor.getCellRef().getRefNum();
         state.mBowId = bow.getCellRef().getRefId();
@@ -510,9 +599,8 @@ namespace MWWorld
 
         state.mProjectileId = mPhysics->addProjectile(actor, pos, model, false);
         state.mToDelete = false;
-        // OT3-517: the local player's shot, for the other players' screens (combat.lua sends it).
-        if (MWMP::isClient() && actor == MWMechanics::getPlayer())
-            noteLocalLaunch(projectileKind(projectile), state.mIdArrow, pos, orient * osg::Vec3f(0, 1, 0), speed);
+        // OT3-517 / finding 537: for the other players' screens (combat.lua sends it).
+        noteLaunch(actor, projectileKind(projectile), state.mIdArrow, pos, orient * osg::Vec3f(0, 1, 0), speed);
         mProjectiles.push_back(std::move(state));
     }
 
@@ -521,7 +609,8 @@ namespace MWWorld
     {
         const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
         if (caster.isEmpty() || !caster.isInCell() || direction.length2() <= 0
-            || esmStore.get<ESM::Weapon>().search(projectileId) == nullptr)
+            || esmStore.get<ESM::Weapon>().search(projectileId) == nullptr
+            || !canFly(pos, direction * speed, caster))
             return;
 
         osg::Quat orient;
@@ -674,6 +763,8 @@ namespace MWWorld
             if (!caster.isEmpty() && caster.getClass().isActor() && caster != MWMechanics::getPlayer())
                 caster.getClass().getCreatureStats(caster).getAiSequence().getCombatTargets(targetActors);
             projectile->setValidTargets(targetActors);
+            projectile->setPassedBy(
+                passedBy(caster, projectile->getSimulationPosition(), &magicBoltState.mEffects));
         }
     }
 
@@ -713,6 +804,7 @@ namespace MWWorld
             if (!caster.isEmpty() && caster.getClass().isActor() && caster != MWMechanics::getPlayer())
                 caster.getClass().getCreatureStats(caster).getAiSequence().getCombatTargets(targetActors);
             projectile->setValidTargets(targetActors);
+            projectile->setPassedBy(passedBy(caster, projectile->getSimulationPosition()));
         }
     }
 

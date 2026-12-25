@@ -134,16 +134,47 @@ local MAX_PENDING_ACQUIRED = 64
 -- Finding 092: a just-made spell added to the book before its record had a net id. Its add goes
 -- out in the ack handler itself, not a spellbook diff (1 s) later.
 local pendingSpellAdds = {} -- local record id -> true
+local waiting = {} -- finding 1242: local record id -> { { key, fn } ... }
 -- localId -> {dep=<local id it references>, until_=} : a record whose RecordCreate must
 -- WAIT for another record's ack (see registerRecord).
 local pendingDeps = {}
 local recordTemp = 0
+-- Finding 913: WHAT WAS MADE AND WHAT IT COST REACH THE SERVER TOGETHER. The ingredients (the sword, the gem, the
+-- fee) are gone in the frame the potion appears, but its server id comes a round trip later, two for an
+-- enchanted item. A declaration in between left the cost paid and the product under a name that means
+-- nothing to the next page; a credit before the declaration left both the product and what it was made of.
+local HOLD_PACK_S = 10 -- the longest a declaration waits for an id
+local holdSince, holdNudged = nil, false
+-- Finding 1417: THE PACK GOES BEHIND THE REPORTS IT ALREADY COUNTS. It is not in the outbox, whose replay is paced (20 a
+-- second): declared past a queued PlayerItemAcquired, the server took that report for one more item, and past a queued
+-- stage it owed the stage's item once more (finding 737).
+local HOLD_BEHIND_S = 30 -- a full outbox (400) is out in 20 s
+local behindSince, behindOwes = nil, false
+local noHold = {} -- local record id -> true: refused, or waited for long enough
+local readyCredits = {} -- { id = net id, n = }: acked, to go out with the declaration
+local readyAt = nil
 local recordsSynced = 0
 
 local exploredPending = {} -- cellKey -> true (not yet sent)
 local exploredSent = {} -- cellKey -> true
 local exploredIn = {} -- cellKeys received from peers (see the note in the handler)
 local lastMapFlush = 0
+-- OT3-2104 (finding 723): THE PAINTED PART OF THE WORLD MAP. The engine paints an exterior cell into the
+-- map when it is entered; a save game keeps that picture and online there is none, so the ground was
+-- blank again at every login. Each explored cell's small picture goes to the server once it is painted
+-- (mp.getWorldMapTile), and a fresh page asks for the character's pictures and has them painted back.
+local MAP_TILE_SETTLE = 5.0 -- the overlay's picture lands a few frames after the cell is entered
+local MAP_TILE_TRIES = 6
+local MAP_TILES_PER_MSG = 16 -- the server's cap (server/src/core/maptiles.ts)
+local mapTileDue = {} -- cellKey -> { at=, tries= }
+local mapTileKnown = {} -- cellKey -> the picture the server holds, as far as we know
+local mapTilesWanted = false -- a record with explored cells was restored: ask for their pictures
+-- Finding 558: places ShowMap marked, lowercased: still to send, and known to the server.
+local shownPending, shownKnown = {}, {}
+local SHOWN_PER_MSG = 64
+local mapTilesPainted = false -- once per page: the engine keeps the painted map across a reconnect
+local mapTilesIn = {} -- the parts of the answer so far
+local mapTilesOut = 0 -- pictures sent by this page (s1786)
 
 local lastMirror = 0
 local nextTickAt = 0
@@ -332,9 +363,15 @@ local function tickClock(now)
             -- over 3000 jails for more than the server's 30-day cap per request. That jump was
             -- never reported and the slew snapped the prisoner's clock back a month or more:
             -- the sentence's days were lost for their quests and timers. Sent in parts instead.
+            -- Finding 591: how many of these hours were slept (a bed, a trip, jail): the peer heals our
+            -- followers over them. A wait or a training session is none.
+            local okS, slept = pcall(function() return mp.takeSleptHours() end)
+            slept = okS and tonumber(slept) or 0
             for _, part in ipairs(worldmp.requestParts(jump)) do
                 timeRequests = timeRequests + 1
-                outbox.send('WorldTimeRequest', { advanceHours = part, reason = 'rest' }) -- OT3-278
+                local mine = math.min(slept, math.floor(part + 0.05)) -- (the engine sleeps whole hours)
+                slept = slept - mine
+                outbox.send('WorldTimeRequest', { advanceHours = part, reason = 'rest', slept = mine > 0 and mine or nil }) -- OT3-278
             end
             -- Adopt it locally: the server will echo it back as WorldTime and the slew
             -- must not then treat our own rest as a gap to close twice.
@@ -395,7 +432,22 @@ local function isHolderOf(region)
     return region ~= nil and regionHolder[region] ~= nil and regionHolder[region] == deps.ownIdFn()
 end
 
+-- Finding 1291: the engine forgets every region's weather each 20 hours of the character's OWN clock and
+-- rolls anew. Only the regions we hold, and those our own ModRegion changed, are ours to roll; the rest
+-- keep what the world told us. Said to the engine whenever that set changes.
+local function tellRolledRegions()
+    if not mp.setRolledRegions then return end -- an engine baked before the binding
+    local out = {}
+    for region in pairs(regionHolder) do
+        if isHolderOf(region) then out[#out + 1] = region end
+    end
+    for low in pairs(personalChances) do out[#out + 1] = low end
+    local ok, err = pcall(mp.setRolledRegions, out)
+    if not ok then print('[mp] setRolledRegions failed: ' .. tostring(err)) end
+end
+
 local lastWeatherSaidAt = nil
+local lastSkyLogged = nil -- region|current|next of the last 'weather said' line
 local WEATHER_RESAY = 60 -- seconds
 local function isOverridden(region)
     local low = region and string.lower(region)
@@ -437,7 +489,13 @@ local function tickWeather(now)
     lastWeatherSaidAt = now
     lastSaidTarget[string.lower(body.region)] = body.next or body.current
     mp.sendEvent('WorldWeather', body)
-    print('[mp] weather said: ' .. fp) -- s175: which half of a missed sky stalled
+    -- s175: which half of a missed sky stalled. A new sky only: said at every beat (the re-say, each
+    -- step of a transition) it was a quarter of the sim peer's log (18,377 lines in nine days).
+    local sky = fp:match('^(.*)|') -- all but the transition
+    if sky ~= lastSkyLogged then
+        lastSkyLogged = sky
+        print('[mp] weather said: ' .. fp)
+    end
 end
 
 -- OT3-1021: our character's own ChangeWeather (personalWeather) in the region we stand in is
@@ -648,6 +706,78 @@ function worldmp.creditOnRegister(localId, n)
     pendingAcquired[localId] = (pendingAcquired[localId] or 0) + n
 end
 
+-- True while the pack must not be declared yet: something in it (or a made spell its gold paid for) is
+-- still waiting for its server id.
+function worldmp.holdPack(items, now)
+    if outbox.behind() then
+        behindSince = behindSince or now
+        if now - behindSince <= HOLD_BEHIND_S then behindOwes = true return true end
+    end
+    local waits = {}
+    for _, e in ipairs(items or {}) do
+        local id = e.id
+        if isDynamicId(id) and not localToNet[id] and not noHold[id] then
+            worldmp.registerRecord(id)
+            if inFlight(id) or pendingDeps[id] then waits[#waits + 1] = id end
+        end
+    end
+    for id in pairs(pendingSpellAdds) do
+        if not noHold[id] and inFlight(id) then waits[#waits + 1] = id end
+    end
+    if #waits == 0 then holdSince = nil return false end
+    if holdSince == nil then holdSince, holdNudged = now, false end
+    if now - holdSince <= HOLD_PACK_S then return true end
+    for _, id in ipairs(waits) do noHold[id] = true end
+    holdSince = nil
+    return false
+end
+
+-- The credits of made items whose id has come: sent just before the declaration that shows their cost.
+function worldmp.sendReadyCredits()
+    local list = readyCredits
+    readyCredits, readyAt = {}, nil
+    for _, c in ipairs(list) do outbox.send('PlayerItemAcquired', c) end
+end
+
+local function tickHold(now)
+    if not outbox.behind() then behindSince = nil end
+    if behindOwes and (behindSince == nil or now - behindSince > HOLD_BEHIND_S) then
+        behindOwes = false
+        if deps and deps.declareNowFn then deps.declareNowFn() end
+    end
+    if holdSince and not holdNudged and now - holdSince > HOLD_PACK_S then
+        holdNudged = true
+        if deps and deps.declareNowFn then deps.declareNowFn() end
+    end
+    -- No declaration came (the character is being restored): the credit does not wait for ever.
+    if readyAt and not holdSince and now - readyAt > 1 then worldmp.sendReadyCredits() end
+end
+
+
+-- Finding 1242: WHAT CANNOT BE SAID WITHOUT THE NET ID WAITS FOR IT. `fn` runs once in the ack handler, after
+-- the credits; a later call with the same `key` takes the place of the first. A refused record, or a new
+-- session, forgets it. False: no wait needed (the record has its net id, or is not ours).
+function worldmp.whenRegistered(localId, key, fn)
+    if type(localId) ~= 'string' or not isDynamicId(localId) or worldmp.toNet(localId) ~= localId then return false end
+    local list = waiting[localId]
+    if not list then list = {}; waiting[localId] = list end
+    for _, w in ipairs(list) do if w.key == key then w.fn = fn; return true end end
+    list[#list + 1] = { key = key, fn = fn }
+    return true
+end
+-- True when it was still waiting (and now never runs).
+function worldmp.cancelWaiting(localId, key)
+    local list = waiting[localId]
+    for i, w in ipairs(list or {}) do
+        if w.key == key then
+            table.remove(list, i)
+            if #list == 0 then waiting[localId] = nil end
+            return true
+        end
+    end
+    return false
+end
+
 function worldmp.toNet(localId)
     if localToNet[localId] then return localToNet[localId] end
     if isDynamicId(localId) then
@@ -668,6 +798,48 @@ end
 
 function worldmp.isNetRecord(netId)
     return netToLocal[netId] ~= nil
+end
+
+-- OT3-1063 finding 906: THE ITEM A MADE PIECE WAS ENCHANTED FROM. The engine's enchanting copies the
+-- whole base record; what travels is what Lua can read of the copy, and that leaves out the body parts
+-- armour and clothes are drawn with, the silver of a silver blade and the script. Built from the fields
+-- alone, a cuirass was worn and not seen: a bare chest on every other screen, and on its maker's own
+-- after the next login. The base has the same type and mesh, and everything enchanting leaves alone.
+local MADE_FROM_BASE = { armor = true, clothing = true, weapon = true }
+local BASE_SAME = { 'icon', 'weight', 'value', 'health', 'baseArmor', 'chopMinDamage', 'chopMaxDamage',
+    'slashMinDamage', 'slashMaxDamage', 'thrustMinDamage', 'thrustMaxDamage', 'speed', 'reach' }
+-- The scripts that only say what the wearer has on (a Legion or Ordinator uniform, the Hlaalu disguise,
+-- the Bal Molagmer gloves). No other script comes back with a made piece, as before (wire F1).
+local WORN_SCRIPTS = { legionuniform = true, ordinatoruniform = true, disguisedarmor = true, glovescript = true }
+
+local madeFromId = {} -- server record id -> the content record it was built from (s2021)
+
+-- (pure) The content record among `records` that `data` was made from, and whether everything they can
+-- share is equal; nil when no piece of that type has that mesh. Of two alike, the one without a script.
+function worldmp.madeFrom(data, records)
+    local best, bestScore, bestPlain, bestExact
+    for _, rec in ipairs(records) do
+        if rec.type == data.type and rec.model == data.model and not isDynamicId(rec.id)
+            and (rec.enchant == nil or rec.enchant == '') then
+            local score, exact = 0, true
+            for _, field in ipairs(BASE_SAME) do
+                local v = data[field]
+                if v ~= nil then
+                    local w = rec[field]
+                    if v == w or (type(v) == 'number' and type(w) == 'number' and math.abs(v - w) < 1e-4) then
+                        score = score + 1
+                    else
+                        exact = false
+                    end
+                end
+            end
+            local plain = rec.mwscript == nil or rec.mwscript == ''
+            if best == nil or score > bestScore or (score == bestScore and plain and not bestPlain) then
+                best, bestScore, bestPlain, bestExact = rec, score, plain, exact
+            end
+        end
+    end
+    return best, bestExact == true
 end
 
 local function applyRecord(entry)
@@ -711,6 +883,15 @@ local function applyRecord(entry)
             end
         end
         data.effects = effects
+    end
+    if MADE_FROM_BASE[entry.kind] then -- finding 906
+        local okB, base, exact = pcall(worldmp.madeFrom, data, draftType.records)
+        if okB and base then
+            local script = exact and type(base.mwscript) == 'string' and base.mwscript or ''
+            data.template = base
+            madeFromId[entry.recordNetId] = base.id
+            data.mwscript = WORN_SCRIPTS[string.lower(script)] and script or ''
+        end
     end
     local ok, rec = pcall(function()
         return world.createRecord(draftType.createRecordDraft(data))
@@ -781,6 +962,7 @@ handlers.MP_WorldWeatherAuthority = function(data)
     if regionHolder[data.region] == nil then
         lastWeatherSent = nil -- lost it: re-announce from scratch if we get it back
     end
+    tellRolledRegions()
 end
 
 handlers.MP_WorldWeather = function(data)
@@ -891,6 +1073,7 @@ handlers.MP_WeatherOverrides = function(data)
         end
     end
     personalChances, personalWeather = nextChances, nextWeather
+    tellRolledRegions()
     weatherOverrideCount = weatherOverrideCount + 1
 end
 
@@ -903,11 +1086,20 @@ handlers.MP_RecordCreateAck = function(data)
     localToNet[localId] = data.recordNetId
     local gained = pendingAcquired[localId]
     pendingAcquired[localId] = nil
-    if gained then outbox.send('PlayerItemAcquired', { id = data.recordNetId, n = gained }) end
+    if gained and deps and deps.declareNowFn then
+        readyCredits[#readyCredits + 1] = { id = data.recordNetId, n = gained } -- finding 913
+        readyAt = readyAt or core.getRealTime()
+    elseif gained then
+        outbox.send('PlayerItemAcquired', { id = data.recordNetId, n = gained })
+    end
     if pendingSpellAdds[localId] then
         pendingSpellAdds[localId] = nil
         outbox.send('PlayerSpellbook', { add = { data.recordNetId }, remove = {} })
     end
+    if (gained or holdSince) and deps and deps.declareNowFn then deps.declareNowFn() end
+    local list = waiting[localId]
+    waiting[localId] = nil
+    for _, w in ipairs(list or {}) do guard.step('worldmp.whenRegistered', w.fn) end
 end
 
 -- The server would not mint the record (caps or ceiling, backlog 323): forget the pending
@@ -915,8 +1107,9 @@ end
 handlers.MP_RecordCreateRefused = function(data)
     if data.tempId ~= nil then
         local localId = pendingRecords[data.tempId]
-        if localId then pendingAcquired[localId] = nil; pendingSpellAdds[localId] = nil end
+        if localId then pendingAcquired[localId] = nil; pendingSpellAdds[localId] = nil; noHold[localId] = true; waiting[localId] = nil end
         pendingRecords[data.tempId] = nil
+        if holdSince and deps and deps.declareNowFn then deps.declareNowFn() end -- finding 913
     end
     print('[mp] record refused: ' .. tostring(data.reason))
 end
@@ -964,6 +1157,36 @@ handlers.MP_WorldMapExplored = function(data)
         end
     end
     mp.set('mapExploredIn', string.format('%.0f', applied))
+    if not mapTilesPainted and #(data.cellKeys or {}) > 0 then mapTilesWanted = true end -- asked for in tickMap
+end
+
+-- Finding 558: places ShowMap marked for this character: the record's at a login, or those beside a
+-- journal stage a friend was just credited with.
+handlers.MP_MapShown = function(data)
+    if not mp.showMap then return end -- an engine without the binding
+    for _, name in ipairs(type(data.names) == 'table' and data.names or {}) do
+        if type(name) == 'string' and name ~= '' then
+            shownKnown[name:lower()] = true
+            mp.showMap(name)
+        end
+    end
+end
+
+-- Finding 723: the pictures of the cells this character explored, in parts; painted in one go.
+handlers.MP_WorldMapTiles = function(data)
+    for _, t in ipairs(type(data.tiles) == 'table' and data.tiles or {}) do
+        local gx, gy = tostring(t.cellKey):match('^(-?%d+),(-?%d+)$')
+        if gx and type(t.px) == 'string' then
+            mapTilesIn[#mapTilesIn + 1] = { x = tonumber(gx), y = tonumber(gy), px = t.px }
+            if mapTileKnown[t.cellKey] == nil then mapTileKnown[t.cellKey] = t.px end -- never over one sent since
+        end
+    end
+    if data.last ~= true then return end
+    local tiles = mapTilesIn
+    mapTilesIn = {}
+    mapTilesPainted = true
+    if #tiles > 0 and mp.setWorldMapTiles then mp.setWorldMapTiles(tiles) end
+    mp.set('mapTilesIn', string.format('%.0f', #tiles))
 end
 
 worldmp.handlers = handlers
@@ -1034,21 +1257,78 @@ function worldmp.onCellEntered(cellKey)
     end
 end
 
+-- Finding 723: ask once for the painted map, and send the pictures of the cells painted since.
+local function tickMapTiles(now)
+    if not mp.getWorldMapTile then return end -- an engine without the binding
+    if mapTilesWanted then
+        mapTilesWanted, mapTilesIn = false, {}
+        mp.sendEvent('WorldMapTilesGet', {})
+    end
+    local tiles = {}
+    for key, due in pairs(mapTileDue) do
+        if now >= due.at and #tiles < MAP_TILES_PER_MSG then
+            local gx, gy = key:match('^(-?%d+),(-?%d+)$')
+            local px = mp.getWorldMapTile(tonumber(gx), tonumber(gy))
+            if px then
+                mapTileDue[key] = nil
+                if px ~= mapTileKnown[key] then
+                    mapTileKnown[key] = px
+                    tiles[#tiles + 1] = { cellKey = key, px = px }
+                end
+            else
+                due.tries = due.tries + 1
+                due.at = now + MAP_TILE_SETTLE
+                if due.tries >= MAP_TILE_TRIES then mapTileDue[key] = nil end
+            end
+        end
+    end
+    if #tiles > 0 then
+        mp.sendEvent('WorldMapTiles', { tiles = tiles })
+        mapTilesOut = mapTilesOut + #tiles
+        mp.set('mapTilesOut', string.format('%.0f', mapTilesOut))
+    end
+end
+
+-- Finding 558: "I have marked it on your map" (ShowMap) was this page's only: tell the server the names.
+local function tickMapShown()
+    if not mp.takeMapShown then return end -- an engine without the binding
+    for _, name in ipairs(mp.takeMapShown()) do
+        name = name:lower()
+        if not shownKnown[name] then
+            shownKnown[name] = true
+            shownPending[#shownPending + 1] = name
+        end
+    end
+    while #shownPending > 0 do
+        local names = {}
+        for i = 1, math.min(#shownPending, SHOWN_PER_MSG) do names[i] = shownPending[i] end
+        outbox.send('MapShown', { names = names })
+        for _ = 1, #names do table.remove(shownPending, 1) end -- only once the send went out
+    end
+end
+
 local function tickMap(now)
     if now - lastMapFlush < MAP_FLUSH then return end
     lastMapFlush = now
+    guard.step('worldmp.tickMapTiles', tickMapTiles, now)
+    guard.step('worldmp.tickMapShown', tickMapShown)
     local keys = {}
     for key in pairs(exploredPending) do keys[#keys + 1] = key end
     if #keys == 0 then return end
     outbox.send('WorldMapExplored', { cellKeys = keys })
     -- OT3-278: remembered as sent only once the send went out (it is tried again at the next
     -- flush otherwise; the cells were marked sent and dropped before it).
-    for _, key in ipairs(keys) do exploredSent[key] = true end
+    for _, key in ipairs(keys) do
+        exploredSent[key] = true
+        if key:match('^%-?%d+,%-?%d+$') then mapTileDue[key] = { at = now + MAP_TILE_SETTLE, tries = 0 } end
+    end
     exploredPending = {}
 end
 
 -- ================================================================== tick / mirror
 
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- Finding 711: for the scenarios only. The page reads none of it, and a player paid for it twice a second.
 local function mirror()
     local localT = readLocalTime()
     if localT then
@@ -1114,6 +1394,7 @@ local function mirror()
     mp.set('netRecordInfo', json.encode(described))
     mp.set('recordsSynced', string.format('%.0f', recordsSynced))
 end
+-- @testhook end
 
 local function tickRecordDeps(now)
     for localId, entry in pairs(pendingDeps) do
@@ -1133,6 +1414,7 @@ function worldmp.tick(now)
     -- OT3-278: each isolated (guard.step): the clock, the weather, the map and the mirror do not
     -- depend on each other, and one that threw skipped every later one.
     guard.step('worldmp.tickRecordDeps', tickRecordDeps, now)
+    guard.step('worldmp.tickHold', tickHold, now)
     if now >= nextTickAt then
         nextTickAt = now + TICK
         guard.step('worldmp.tickClock', tickClock, now)
@@ -1141,10 +1423,21 @@ function worldmp.tick(now)
     guard.step('worldmp.tickWeather', tickWeather, now)
     guard.step('worldmp.tickPersonalSky', tickPersonalSky, now) -- OT3-1021
     guard.step('worldmp.tickMap', tickMap, now)
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     if now - lastMirror >= MIRROR_INTERVAL then
         lastMirror = now
         guard.step('worldmp.mirror', mirror)
     end
+    -- @testhook end
+end
+
+-- OT3-1063 finding 720: A REST IS TOLD BEFORE WHAT IT CHANGED. The jump detector runs every TICK, the
+-- pack is declared on its own 2 s beat: a declaration that fell between the end of a rest (a wait, a trip,
+-- a jail term) and the next tick showed enchanted items recharged by hours the server had not heard of. It
+-- kept the old charge, and the peer's next report took the recharge off the player's own item (live
+-- 2026-12-18: a seven-hour rest arrived 5 ms after the pack). Called before a pack goes out.
+function worldmp.tellRest(now)
+    guard.step('worldmp.tickClock', tickClock, now)
 end
 
 function worldmp.reset()
@@ -1163,6 +1456,7 @@ function worldmp.reset()
     splitSky = false
     pendingSky = 0
     applySkyLag()
+    pcall(function() mp.takeSleptHours() end) -- finding 591: hours slept before this world are not its followers'
     timeApplied = 0
     ownRegion = nil
     regionHolder = {}
@@ -1171,18 +1465,31 @@ function worldmp.reset()
     personalMode = false
     personalChances = {}
     personalWeather = {}
+    tellRolledRegions()
     lastShared = {}
     lastSaidTarget = {}
     personalReasserts = 0
     lastPersonalSkyAt = 0
-    netToLocal = {}
-    localToNet = {}
+    -- netToLocal / localToNet STAY (finding 554). This engine keeps every record it made or built
+    -- until the page goes, and the server never reuses an id (one registry for every world, backlog
+    -- 315). Cleared, a reconnect had a second copy of each built under the same server id: the
+    -- restored record named the copy, so the player's own enchanted gear came off, quick keys to
+    -- made spells and potions pointed at nothing, and the first declaration dropped the items.
     pendingRecords = {}
     pendingAcquired = {}
+    waiting = {}
     pendingDeps = {}
+    pendingSpellAdds = {}
+    holdSince, holdNudged, noHold, readyCredits, readyAt = nil, false, {}, {}, nil
+    behindSince, behindOwes = nil, false
     recordsSynced = 0
     exploredPending = {}
     exploredSent = {}
+    -- Finding 723: what the lost connection carried may not have arrived; a cell entered again says
+    -- its picture again. The painted map itself is this page's and stays (mapTilesPainted); an answer
+    -- cut off half way is asked for again at the next restore.
+    mapTileDue, mapTileKnown, mapTilesIn, mapTilesWanted = {}, {}, {}, false
+    shownPending, shownKnown = {}, {}
 end
 
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
@@ -1264,7 +1571,11 @@ end
 
 -- Mint an ENCHANTED item: enchantment record + an armor record that references it, which
 -- is the case where a raw local id would poison the peer twice over.
+-- `name@base` enchants that armour of the content files instead, as the engine does: its whole record,
+-- another name and capacity and the enchantment (finding 906).
 function worldmp.testCreateEnchanted(name)
+    local base = nil
+    if name:find('@', 1, true) then name, base = name:match('^(.-)@(.+)$') end
     local effectId = nil
     pcall(function()
         for _, rec in ipairs(core.magic.effects.records) do
@@ -1290,6 +1601,10 @@ function worldmp.testCreateEnchanted(name)
         return nil
     end
     local okA, armor = pcall(function()
+        if base then
+            return world.createRecord(types.Armor.createRecordDraft({ template = types.Armor.records[base],
+                name = name, enchantCapacity = 40, enchant = ench.id }))
+        end
         return world.createRecord(types.Armor.createRecordDraft({
             name = name,
             model = 'meshes/marker_error.osgt',
@@ -1323,7 +1638,7 @@ function worldmp.describeRecord(recordId)
     for _, entry in ipairs(RECORD_KIND_OF_TYPE) do
         local ok, rec = pcall(function() return entry.t.records[recordId] end)
         if ok and rec then
-            local out = { kind = entry.kind, name = rec.name or '' }
+            local out = { kind = entry.kind, name = rec.name or '', base = madeFromId[localToNet[recordId]] }
             local okc, cost = pcall(function() return rec.cost end)
             if okc and cost then out.cost = cost end
             local oke, enchant = pcall(function() return rec.enchant end)
@@ -1413,6 +1728,7 @@ function worldmp.noteModRegion(n)
     -- server never shares it); only the report is made, for the count.
     if personalMode and not (mp.isSystem and mp.isSystem() == true) then
         personalChances[string.lower(n.region)] = n.chances
+        tellRolledRegions()
     end
     outbox.send('WorldModRegion', { region = canonRegion(n.region), chances = n.chances }) -- OT3-278: a world fact, one-shot
 end

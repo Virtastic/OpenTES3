@@ -28,6 +28,8 @@ GNU General Public License v3.0 or later (GPL-3.0-or-later), full text in LICENS
                                           components/bsa/bsafile.cpp)
       server/src/proto/lser.ts           (the Lua value serializer's format and tags,
                                           components/lua/serialization.cpp)
+      server/src/core/brewlimit.ts       (the potion strength formula,
+                                          apps/openmw/mwmechanics/alchemy.cpp)
       server/src/core/recordschema.ts    (the enchant point formula,
                                           apps/openmw/mwmechanics/enchanting.cpp)
       server/tools/gen-content-table.mjs (the magic effect id table,

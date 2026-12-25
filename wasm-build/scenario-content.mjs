@@ -44,3 +44,7 @@ export function bootsRetail(file, seen = new Set()) {
   }
   return false;
 }
+
+/** Did a player (not the sim peer) join this server? Its own log says so. A page of the single-player game beside an idle server
+ *  never does, and then there is no class table it could have applied (s2148 on 60271e3a: both verdicts PASS, the scenario red). */
+export const anyoneJoined = (serverLog) => /"player\.join_world"[^\n]*"system":false/.test(String(serverLog));

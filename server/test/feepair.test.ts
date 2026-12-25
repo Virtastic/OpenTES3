@@ -6,7 +6,7 @@
 // the payer's own pack fall by as much within FEE_PAIR_MS, in either order, and noted otherwise.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FEE_PAIR_MS, packGoldFell, purseRose, unpaidFee } from '../src/core/feepair';
+import { FEE_PAIR_MS, TALK_CREDIT_MS, packGoldFell, purseRose, unpaidFee } from '../src/core/feepair';
 import type { Player } from '../src/core/players';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -61,6 +61,31 @@ test('a purchase\'s own fall cannot excuse a later fee; a purchase is never due'
   purseRose(p, 100, 0, AT, 1000);
   assert.equal(unpaidFee(p, 1000 + FEE_PAIR_MS + 1), undefined);
   assert.equal(p.feeOwed, undefined);
+});
+
+// OT3-1063 finding 220: a service window sends its purse op when it CLOSES. A player who trained
+// (or bought a spell, or had a repair) and then read the window for more than FEE_PAIR_MS had the
+// fall expire before the fee arrived, and the honest fee was noted as merchant_gold_delta.
+test('finding 220: a fall made while talking to an NPC pays that NPC\'s fee at a late window close', () => {
+  const p = fresh();
+  p.lastTalkKey = 'trainer';
+  packGoldFell(p, 500, 1000); // trained once; the 2 s beat shows the pack's fall
+  assert.equal(unpaidFee(p, 1000 + FEE_PAIR_MS + 5000), undefined, 'a declaration meanwhile keeps the credit');
+  purseRose(p, 0, 500, AT, 1000 + 90_000, 'trainer'); // the window closes 90 s later
+  assert.deepEqual([p.feeOwed, p.goldCredit], [undefined, undefined], 'the fall paid the fee');
+  assert.equal(unpaidFee(p, 1000 + 90_000 + FEE_PAIR_MS + 1), undefined, 'nothing to note');
+  // Another NPC's fee is not paid by it past the usual window.
+  const q = fresh();
+  q.lastTalkKey = 'trainer';
+  packGoldFell(q, 500, 1000);
+  purseRose(q, 0, 500, AT, 1000 + 90_000, 'boatman');
+  assert.equal(q.feeOwed?.fee, 500, 'owed: the fall was for someone else');
+  // ...nor a fall older than any open conversation.
+  const r = fresh();
+  r.lastTalkKey = 'trainer';
+  packGoldFell(r, 500, 1000);
+  purseRose(r, 0, 500, AT, 1000 + TALK_CREDIT_MS + 1, 'trainer');
+  assert.equal(r.feeOwed?.fee, 500, 'too old');
 });
 
 // Over the wire, under the shipped rules: an honest fare to a 0-gold travel NPC is no anomaly in

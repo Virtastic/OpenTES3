@@ -211,6 +211,9 @@ export interface StepBudget {
 export const STEP_BUDGETS: Record<string, StepBudget> = {
   s1_phased100: { peerRssMaxMb: 512 },
   ravenrock: { cappedPlayersMax: 0 },
+  quest30: { cappedPlayersMax: 0 },
+  quest100: { cappedPlayersMax: 0 },
+  quest200: { cappedPlayersMax: 0 },
 };
 
 export interface StepMeta {
@@ -250,7 +253,9 @@ export interface StepVerdict {
   pass: boolean;
   checks: Check[];
   /** crossWrites: isolation violations (a value of one character seen on another); NaN = not an isolation step or no report. */
-  summary: { simReal: number; frameP99: number; loopP99: number; bpPct: number; peerRssMb: number; alive: number; crossWrites: number };
+  summary: { simReal: number; frameP99: number; loopP99: number; bpPct: number; peerRssMb: number; alive: number; crossWrites: number;
+    /** The kinds of quest effect the bots made (isolation.ts actions.kinds): absent in a report from before 2026-12-23. */
+    kinds?: Record<string, number> };
   /** OT3-443: what one held cell / one actor costs the peer(s) in this step. NaN = not measured. */
   cost: { heldCells: number; actors: number; rssMbPerCell: number; cpuPctPerCell: number; cpuPctPerActor: number };
   /** OT3-441: the phase budget's figures for the step; NaN = not read. */
@@ -452,16 +457,18 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES, scale?:
   }
 
   let crossWrites = NaN;
+  let kinds: Record<string, number> | undefined;
   if (meta.kind === 'isolation') {
     const isoRow = s.rows.find((r) => r['isolation'] && typeof r['isolation'] === 'object');
     const r = isoRow?.['isolation'] as { violations?: unknown[]; crossovers?: number; persistence?: number; failures?: string[];
-      metrics?: { effectUnexpected?: number | null; captured?: number | null }; actions?: { effects?: number } } | undefined;
+      metrics?: { effectUnexpected?: number | null; captured?: number | null }; actions?: { effects?: number; kinds?: Record<string, number> } } | undefined;
     if (!r) add('isolation report present', false, 'no {"isolation": ...} row');
     else {
       const v = Array.isArray(r.violations) ? r.violations.length : NaN;
       crossWrites = v;
+      kinds = r.actions?.kinds;
       add('zero isolation violations', v === 0 && r.crossovers === 0 && r.persistence === 0,
-        `violations ${fmt(v, 0)}, crossovers ${String(r.crossovers)}, persistence ${String(r.persistence)}`);
+        `violations ${fmt(v, 0)}, crossovers ${String(r.crossovers)}, persistence ${String(r.persistence)}${lookedAt(kinds ? [kinds] : [])}`);
       const f = Array.isArray(r.failures) ? r.failures : null;
       add('isolation self-checks clean', f !== null && f.length === 0, f ? (f.length ? f.slice(0, 3).join(' | ') : 'none') : 'failures missing');
       const eu = r.metrics?.effectUnexpected;
@@ -486,7 +493,7 @@ export function evaluateStep(s: StepInput, GATES: Gates = DEFAULT_GATES, scale?:
   }
   return {
     step: meta.step, kind: meta.kind, bots: meta.bots, pass: checks.every((c) => c.ok), checks,
-    summary: { simReal, frameP99, loopP99, bpPct, peerRssMb: rss, alive, crossWrites }, cost, phase,
+    summary: { simReal, frameP99, loopP99, bpPct, peerRssMb: rss, alive, crossWrites, ...(kinds ? { kinds } : {}) }, cost, phase,
     ...(scaleSummary ? { scale: scaleSummary } : {}),
   };
 }
@@ -604,6 +611,14 @@ export function readStepDir(dir: string): StepInput {
 export interface RunInfo { profile: string; config: string; gates: Gates; scale?: ScaleGates }
 
 /** One line per kind of step: "CAPACITY: PASS (4 of 4 steps)". Null when the run had none. */
+/** What "0 violations" is about: the journal and the globals always, and of the things in the world only the kinds of effect
+ *  some bot made. s100 and s200 stand in two towns whose quests only add something to a pack (2 refs). */
+export function lookedAt(runs: readonly Record<string, number>[]): string {
+  if (runs.length === 0) return '';
+  const all = Object.keys(runs[0]!), made = all.filter((k) => runs.some((r) => (r[k] ?? 0) > 0)), not = all.filter((k) => !made.includes(k));
+  return ` (looked at: journal, globals${made.map((k) => `, ${k}`).join('')}${not.length ? `; NOT looked at: ${not.join(', ')}` : ''})`;
+}
+
 export function kindLine(verdicts: StepVerdict[], kind: StepMeta['kind']): string | null {
   const of = verdicts.filter((v) => v.kind === kind);
   if (of.length === 0) return null;
@@ -611,7 +626,7 @@ export function kindLine(verdicts: StepVerdict[], kind: StepMeta['kind']): strin
   let extra = '';
   if (kind === 'isolation') {
     const w = of.reduce((n, v) => n + v.summary.crossWrites, 0);
-    extra = `; cross-character writes ${Number.isFinite(w) ? String(w) : 'not read'}`;
+    extra = `; cross-character writes ${Number.isFinite(w) ? String(w) : 'not read'}${lookedAt(of.flatMap((v) => (v.summary.kinds ? [v.summary.kinds] : [])))}`;
   } else {
     const worst = (pick: (v: StepVerdict) => number, max: boolean): string => {
       const xs = of.map(pick);

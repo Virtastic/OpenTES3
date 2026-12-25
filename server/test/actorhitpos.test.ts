@@ -44,4 +44,37 @@ test('ActorStatsDynamic hit position: bounded, rounded, else stripped', async (t
 
   send({ x: 1, y: 2, z: 3, extra: 'x'.repeat(4000) }); // only x/y/z travel
   assert.deepEqual((await next())['hit'], { x: 1, y: 2, z: 3 });
+
+  // Finding 633: the weapon an NPC struck with rides along (the watcher's script may ask HitOnMe), bounded.
+  send({ x: 1, y: 2, z: 3, by: 'solvistapp' });
+  assert.deepEqual((await next())['hit'], { x: 1, y: 2, z: 3, by: 'solvistapp' });
+  for (const by of ['x'.repeat(200), 7, '', { a: 1 }]) {
+    send({ x: 1, y: 2, z: 3, by });
+    assert.deepEqual((await next())['hit'], { x: 1, y: 2, z: 3 }, `by ${JSON.stringify(by).slice(0, 20)} is dropped, the point kept`);
+  }
+
+  // Finding 639: what last wounded it, for who comes later: a record id or nothing.
+  const was = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, was: v } as never); return (await next())['was']; };
+  assert.equal(await was('solvistapp'), 'solvistapp');
+  for (const v of ['x'.repeat(200), 7, '', { a: 1 }]) assert.equal(await was(v), undefined);
+
+  // Finding 1978: the shield that stopped a blow: one of the engine's three sounds.
+  const blk = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, blk: v } as never); return (await next())['blk']; };
+  assert.equal(await blk('Heavy Armor Hit'), 'Heavy Armor Hit');
+  for (const v of ['Thunderclap', 7, '', { a: 1 }]) assert.equal(await blk(v), undefined);
+
+  // Finding 2100: the armour a blow met: one of the engine's three sounds.
+  const arm = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, arm: v } as never); return (await next())['arm']; };
+  assert.equal(await arm('Light Armor Hit'), 'Light Armor Hit');
+  for (const v of ['Thunderclap', 7, '', { a: 1 }]) assert.equal(await arm(v), undefined);
+
+  // Finding 1979: a punch landed.
+  const pn = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, pn: v } as never); return (await next())['pn']; };
+  assert.equal(await pn(true), true);
+  for (const v of [false, 1, 'x']) assert.equal(await pn(v), undefined);
+
+  // Finding 1977: a blow that threw it down says so, and nothing else travels under that name.
+  const kd = async (v: unknown): Promise<unknown> => { a.sendEvent('ActorStatsDynamic', { cellKey: '0,0', epoch, ref: ACTOR_REF, ...BARS, kd: v } as never); return (await next())['kd']; };
+  assert.equal(await kd(true), true);
+  for (const v of [false, 1, 'x'.repeat(200), { a: 1 }]) assert.equal(await kd(v), undefined);
 });

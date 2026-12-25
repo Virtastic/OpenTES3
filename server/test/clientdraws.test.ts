@@ -6,7 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch, srcNoMatch } from './srcassert';
-import { observeClientActorDraws, observeClientDraws } from '../src/net/http';
+import { observeClientActorDraws, observeClientDraws, observeClientRenderHealth } from '../src/net/http';
+import { readFileSync } from 'node:fs';
 import { metrics, renderMetrics } from '../src/metrics';
 
 test('draws per frame by renderer and tier; GPU ms where the timer exists; clamped, closed labels', () => {
@@ -23,9 +24,14 @@ test('draws per frame by renderer and tier; GPU ms where the timer exists; clamp
   srcMatch(out, /omwmp_client_draws_per_frame_bucket\{renderer="webgpu",tier="mid",le="1750"\} 1/);
   srcMatch(out, /omwmp_client_draws_per_frame_count\{renderer="webgl2",tier="unknown"\} 1/, 'an unknown tier is one label, not the client\'s text');
   srcMatch(out, /omwmp_client_draws_per_frame_sum\{renderer="webgl2",tier="unknown"\} 100000/, 'clamped');
-  srcMatch(out, /omwmp_client_gpu_frame_ms_bucket\{tier="high",le="8"\} 1/);
-  srcMatch(out, /omwmp_client_gpu_frame_ms_count\{tier="high"\} 1/);
-  srcNoMatch(out, /omwmp_client_gpu_frame_ms_count\{tier="mid"\}/, 'gpuMs=- files nothing');
+  srcMatch(out, /omwmp_client_gpu_frame_ms_bucket\{renderer="webgl2",tier="high",le="8"\} 1/);
+  srcMatch(out, /omwmp_client_gpu_frame_ms_count\{renderer="webgl2",tier="high"\} 1/);
+  srcNoMatch(out, /omwmp_client_gpu_frame_ms_count\{renderer="webgpu",tier="mid"\}/, 'gpuMs=- files nothing');
+  // OT3-1893: WebGPU's measured time is filed under its own renderer; an estimate is not a measurement.
+  observeClientDraws('[telemetry] fps=40.0 tier=mid renderer=webgpu draws=1674 gpuMs=- gpuEstMs=11.3 cell=x');
+  srcNoMatch(renderMetrics(), /omwmp_client_gpu_frame_ms_count\{renderer="webgpu",tier="mid"\}/);
+  observeClientDraws('[telemetry] fps=40.0 tier=mid renderer=webgpu draws=1674 gpuMs=7.46 gpuMaxMs=12.3 gpuParts=shadow:1.0,before:0.0,scene:4.4,post:1.2,canvas:0.6 cell=x');
+  srcMatch(renderMetrics(), /omwmp_client_gpu_frame_ms_bucket\{renderer="webgpu",tier="mid",le="8"\} 1/);
 });
 
 test('OT3-1108: the actors\' draws per frame by pass and tier; an older page or engine files nothing; clamped', () => {
@@ -41,4 +47,18 @@ test('OT3-1108: the actors\' draws per frame by pass and tier; an older page or 
   srcMatch(out, /omwmp_client_actor_draws_per_frame_bucket\{pass="main",tier="high",le="600"\} 1/);
   srcMatch(out, /omwmp_client_actor_draws_per_frame_bucket\{pass="shadow",tier="high",le="200"\} 1/);
   srcMatch(out, /omwmp_client_actor_draws_per_frame_sum\{pass="main",tier="low"\} 100000/, 'clamped');
+});
+
+test('OT3-1793: WebGPU health windows counted by renderer and kind; the line is still logged whole; older lines file nothing', () => {
+  metrics.clientRenderHealthWindows.reset();
+  const line = '[telemetry] fps=40.0 tier=mid renderer=webgpu draws=1674 gpuMs=- missModules=0 missTextures=1500 missUniforms=0 skippedDraws=7 keptDraws=41000 pendingPipelines=4 asyncFail=0 texSkipped=1 cell=x';
+  assert.deepEqual(observeClientRenderHealth(line), ['all', 'missTextures', 'skippedDraws', 'texSkipped']);
+  assert.deepEqual(observeClientRenderHealth(line.replace('missTextures=1500', 'missTextures=0').replace('skippedDraws=7', 'skippedDraws=0').replace('texSkipped=1', 'texSkipped=0')), ['all']);
+  assert.equal(observeClientRenderHealth('[telemetry] fps=40.0 renderer=webgpu draws=1674 gpuMs=-'), undefined, 'an engine before OT3-1793');
+  assert.equal(observeClientRenderHealth('chat: missModules=1 missTextures=1 missUniforms=1 skippedDraws=1'), undefined);
+  const out = renderMetrics();
+  srcMatch(out, /_client_render_health_windows_total\{kind="all",renderer="webgpu"\} 2/);
+  srcMatch(out, /_client_render_health_windows_total\{kind="missTextures",renderer="webgpu"\} 1/);
+  srcNoMatch(out, /_client_render_health_windows_total\{kind="missModules",renderer="webgpu"\}/);
+  srcMatch(readFileSync(new URL('../src/net/http.ts', import.meta.url), 'utf8'), /observeClientRenderHealth\(text\); \/\/ OT3-1793[\s\S]*?log\(level, 'client\.log', \{ ip, session, text \}\)/);
 });

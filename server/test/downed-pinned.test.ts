@@ -101,3 +101,33 @@ test('the peer\'s copy of a downed player does not move the body either (OT3-859
   const moved = posesOf(b, id).filter((p) => !near(p, SPOT));
   assert.equal(moved.length, 0, `the peer slid the downed body for the onlooker: ${JSON.stringify(moved[0])}`);
 });
+
+// Finding 371: a player downed mid-air (levitating, or mid-jump off a ledge) is dead in the engine,
+// so the body falls (World::isFlying is false for the dead) -- but the pin above kept the pose and
+// the revive spot where the down was taken, in the air. A bleed-out or a give-up then respawned
+// them there ("where you fell", no shrine visited): no levitation after a death, so they fell
+// and died again from the fall; and a reviver standing by the body on the ground measured a dz
+// of the whole fall to the spot. A straight drop of the body now follows it down; the slide
+// (any x/y drift) and a rise stay refused.
+test('a body downed mid-air falls to the ground: the respawn is not in the air (finding 371)', async (t) => {
+  const { a, b } = await world(t);
+  const id = a.playerId!;
+  const AIR = { x: SPOT.x, y: SPOT.y, z: 1500 };
+  const GROUND = 120;
+  a.sendMove(AIR);
+  await b.waitBatch((bt) => bt.entries.some((e) => e.id === id && near(e.pose, AIR) && Math.abs(e.pose.z - AIR.z) < 2), 8000);
+  a.sendEvent('PlayerDeath', {});
+  await a.waitEvent('PlayerDowned', (v) => (v as Id).id === id, 3000);
+  // The fall, streamed by the dead client, then a rise and a slide (both refused).
+  for (let i = 1; i <= 6; i++) {
+    a.sendMove({ x: AIR.x, y: AIR.y, z: AIR.z - (AIR.z - GROUND) * i / 6 });
+    await sleep(60);
+  }
+  a.sendMove({ x: AIR.x, y: AIR.y, z: 900 }); // up again: refused
+  a.sendMove({ x: AIR.x + 400, y: AIR.y, z: 0 }); // a slide sideways: refused, z too
+  await sleep(400);
+  a.sendEvent('DownedGiveUp', {});
+  const res = (await a.waitEvent('PlayerResurrect', () => true, 3000)) as unknown as { value: { x?: number; y?: number; z?: number } };
+  assert.equal(res.value.x, AIR.x, 'no slide');
+  assert.ok(res.value.z !== undefined && Math.abs(res.value.z - GROUND) <= 2, `respawned at z=${res.value.z}, not on the ground (${GROUND}) under the body`);
+});

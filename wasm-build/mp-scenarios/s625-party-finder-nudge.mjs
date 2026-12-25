@@ -6,7 +6,7 @@
 // The server watches cell changes (social.onCellChange): a character below the Novice level (5)
 // with no party, leaving a chargen cell (the prison ship, the census office) for the world, gets
 // PartyFinder {nudge:true, players:[...]} once. social.lua mirrors it (window.omw.state.partyFinder
-// = {seq, nudge, lfg, players}) and says "Better together: find a party for Addamasartus (O)";
+// = {seq, nudge, lfg, players}); since OT3-1063 finding 201 it says nothing in chat (clean HUD);
 // the overlay opens the O panel's party finder. The finder lists online players flagged LFG
 // (social op SetLfg) who are unpartied or lead a party with room.
 //

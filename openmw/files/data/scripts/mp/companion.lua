@@ -27,6 +27,9 @@ local reportedCast = false
 local hitLogArmed = false -- the peer-only hit log (onUpdate)
 local hitBySent = {} -- attacker object id -> real time last reported (mpActorHitBy, kill credit)
 local nextPoll = 0
+-- Finding 712: every NPC of a street starts in one frame, and polled in one frame ever after. Each has its own
+-- moment in the second now (a grid, or the first long frame would bring them together again).
+local pollMoment = math.random() * POLL
 -- The last thing we told the global script, so a follower standing still says nothing at all.
 -- Starts nil, which is also "following nobody" -- so an ordinary NPC, which is almost all of
 -- them, never sends a single event in its life.
@@ -75,6 +78,34 @@ end
 -- OT3-551: does this actor follow or escort `actor` (an avatar on the peer)? Further down the
 -- stack counts too (a follower that is momentarily fighting is still a companion).
 local friendlyHits = {} -- attacker object id -> its blows on us while we follow it
+-- Finding 968: does a blow of `aid` count? As the engine's friendlyHit (combat.cpp): while we fight
+-- somebody, and not the attacker, every stray blow is forgiven, and a fight clears the count.
+local function fightsAnother(aid)
+    local ok, foes = pcall(function() return I.AI.getTargets('Combat') end)
+    local any = false
+    for _, t in ipairs(ok and foes or {}) do
+        local okT, tid = pcall(function() return t.id end)
+        if okT and tid == aid then return false end
+        any = true
+    end
+    return any
+end
+-- Finding 1615: is there a fight already, so that a blow of `by` begins none? The engine's rule (canCommitCrimeAgainst): we fight
+-- a person, or are on the way to arrest `by`. A guard who comes for a thief has a Pursue package and no Combat.
+local function foughtAlready(by)
+    local ask = require('openmw.mp').foughtAlready
+    if ask then
+        local okA, yes = pcall(ask, self.object, by)
+        if okA then return yes == true end
+    end
+    local ok, foes = pcall(function() return I.AI.getTargets('Combat') end)
+    return ok and foes ~= nil and #foes > 0
+end
+local function countFriendly(aid, forgives)
+    if forgives and fightsAnother(aid) then friendlyHits[aid] = nil; return 1 end
+    friendlyHits[aid] = (friendlyHits[aid] or 0) + 1
+    return friendlyHits[aid]
+end
 -- OT3-808: blows withheld for a fork the server then refused land after all. heldBlows keeps the
 -- withheld attacks per attacker (a few, a few seconds); the server's refusal (combat.lua
 -- MP_ActorForkResult -> mpForkLand) replays them through the engine's own Hit pipeline and opens
@@ -178,7 +209,7 @@ end
 -- the only one re-issued -- which also means an escort's destination is never touched.
 local REISSUE_RANGE = 450 -- under the engine's own followDistance + 384, so we never guess high
 local REISSUE_EVERY = 3 -- seconds between attempts: this can never become a per-frame loop
-local lastPos, lastReissue = nil, nil
+local lastPos, lastPosAt, lastReissue = nil, 0, nil
 
 -- Is `target` a player's body here: the player itself (the recruiter's own client), or on the
 -- peer an avatar (a Generated NPC; combat.lua publishes the set in the mpStory section)?
@@ -213,16 +244,20 @@ local function reissueStalledFollow()
         lastPos = nil
         return
     end
+    local now = core.getRealTime()
+    if lastPos and now - lastPosAt < POLL * 0.95 then return end -- "standing still" is for a second (finding 712)
     local pos = self.position
     local moved = lastPos == nil or (pos - lastPos):length() > 1
-    lastPos = pos
+    lastPos, lastPosAt = pos, now
     if moved then return end -- it is following fine; nothing to fix
     local okd, dist = pcall(function() return (target.position - pos):length() end)
     if not okd or dist >= REISSUE_RANGE then return end -- still too far for the engine to start
-    local now = core.getRealTime()
+    -- Finding 1882: near by the numbers of two different rooms is not near (the engine would not start it either).
+    if not require('scripts.mp.shared').oneSpace(self.object, target) then return end
     if lastReissue and now - lastReissue < REISSUE_EVERY then return end
     lastReissue = now
-    if mpapi.isSystem and mpapi.isSystem() then
+    -- Finding 1460: not said of one who stands beside a leader who stands (a Follow stops at about 200 u): it works.
+    if dist > 256 and mpapi.isSystem and mpapi.isSystem() then
         print(string.format('[mp] follow re-issue on peer: %s -> %s at %.0f u (package never activated)',
             tostring(self.object.recordId), tostring(target.recordId), dist))
     end
@@ -359,7 +394,10 @@ return guard.script({
                     -- filter keeps every NPC-on-NPC blow from costing a global event.)
                     if attack.attacker and okn and tostring(who):lower():sub(1, 10) == 'generated:'
                         and (attack.sourceType == 'melee' or attack.sourceType == 'ranged') then
-                        core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true })
+                        local okW, arm = pcall(function() return attack.weapon and attack.weapon.recordId end)
+                        local okC, crit = pcall(function() return require('openmw.mp').takeCriticalBlow(attack.attacker, self.object) end) -- finding 2061
+                        core.sendGlobalEvent('mpAvatarBlow', { obj = attack.attacker, ok = attack.successful == true, -- and (finding 1896):
+                            victim = self.object, with = { attack.ammo or false, okW and arm or false }, crit = okC and crit or nil })
                     end
                     -- OT3-164: a story actor takes no damage from a player's avatar without a
                     -- licence for it (the server's StoryLicense, mapped by combat.lua). Returning
@@ -372,9 +410,24 @@ return guard.script({
                     local byAvatar = aid and section:get('byAvatar') or {}
                     local avatars = aid and section:get('avatars') or {}
                     local lic = aid and byAvatar[aid]
+                    -- Finding 1616: THE BLOW OF A PLAYER'S CREATURE IS THE PLAYER'S. A witness attacks a thief, the
+                    -- thief's summon or hireling strikes back, and that blow asked nobody: the guild guide or the
+                    -- shopkeeper of every player lay dead for all of them. The engine says whose creature it is
+                    -- (playersides.hpp creatureForks says the same of its spells). Not on anybody's companion.
+                    -- `hand`: the body of the player who is answerable, their own or their creature's master's.
+                    local hand, owner = aid, nil
+                    local sideOf = aid and not lic and not avatars[aid] and require('openmw.mp').playerSideOf
+                    if sideOf then
+                        local pid = sideOf(attack.attacker)
+                        if type(pid) == 'number' and pid > 0 and sideOf(self.object) == 0 then
+                            for body, p in pairs(section:getCopy('avatars') or {}) do
+                                if p == pid then hand, owner, lic = body, pid, byAvatar[body] end
+                            end
+                        end
+                    end
                     -- An avatar the licence does not map yet (spawned since the last push) is a
                     -- player all the same: refused until a licence says otherwise.
-                    if aid and (lic or avatars[aid]) then
+                    if hand and (lic or avatars[hand]) then
                         local actors = section:get('actors') or {}
                         local rid = string.lower(self.object.recordId)
                         local fr = require('scripts.mp.forkrule')
@@ -386,31 +439,54 @@ return guard.script({
                         -- first ones, Npc::onHit friendlyHit), not a fight to fork.
                         -- OT3-1063 (finding 018): and a blow of a member of our leader's party is
                         -- one too, counted per attacker (the engine's friendlyHit does the same).
-                        if followsActor(attack.attacker)
-                            or fr.friendlyBy(leaderPids(avatars), avatars[aid], fr.partiesFrom(section)) ~= nil then
-                            friendlyHits[aid] = (friendlyHits[aid] or 0) + 1
-                            info.follower, info.friendlyHits = true, friendlyHits[aid]
+                        local by = followsActor(attack.attacker) and 'leader'
+                            or fr.friendlyBy(leaderPids(avatars), avatars[hand], fr.partiesFrom(section))
+                        if by ~= nil then
+                            -- Finding 525: never against our leader's friend, unless they duel.
+                            local mayFight = require('openmw.mp').sidesMayFight
+                            info.party = by == 'party' and not (mayFight and mayFight(self.object, attack.attacker))
+                            info.follower, info.friendlyHits = true, countFriendly(hand, by == 'leader' or info.party)
                         end
                         local verdict = fr.decide(info)
                         local nowR = core.getRealTime()
-                        if verdict == 'fork' and landFor[aid] and landFor[aid] > nowR then
+                        if verdict == 'fork' and landFor[hand] and landFor[hand] > nowR then
                             verdict = nil -- OT3-808: the server refused this fork: the blow lands here
                         end
                         if verdict == 'spare' then
-                            print(string.format('[mp] story actor %s spared a hit from %s', rid, tostring(who)))
+                            print(string.format('[mp] %s %s spared a hit from %s', info.party and 'companion' or 'story actor', rid, tostring(who)))
                             return false
                         elseif verdict == 'fork' then
                             print(string.format('[mp] %s: blow from %s withheld, fight forks', rid, tostring(who)))
-                            holdBlow(aid, attack, nowR) -- OT3-808: replayed if the fork is refused
-                            core.sendGlobalEvent('mpForkHit', { actor = self.object, attacker = attack.attacker,
+                            holdBlow(hand, attack, nowR) -- OT3-808: replayed if the fork is refused
+                            core.sendGlobalEvent('mpForkHit', { actor = self.object, attacker = attack.attacker, player = owner,
+                                fought = owner and 'creature' or foughtAlready(attack.attacker) and 'self' or nil, -- findings 1615, 1616: no assault
                                 damage = d.health, successful = attack.successful == true, leaders = npcLeaders(avatars) })
                             return false
                         end
                     end
+                    -- Finding 963: A COMPANION IS ITS LEADER'S, AS A SUMMON IS. What reaches this line lands on
+                    -- the shared body: no private copy to fight. Another player's blow does only if the two
+                    -- players may fight (a duel, both flagged, the Arena: the engine's pair rule, which knows
+                    -- a follower's follower and a commanded creature too). A stranger could kill a hireling,
+                    -- and a friend's stray swing hurt it; now neither happened, for the engine either: no
+                    -- damage, no assault, no fight.
+                    local mayFight = require('openmw.mp').sidesMayFight
+                    if attack.attacker and mayFight and mayFight(attack.attacker, self.object) == false then
+                        print(string.format('[mp] companion %s spared a hit from %s', tostring(self.object.recordId), okn and tostring(who) or '?'))
+                        return false
+                    end
                     -- OT3-1220: WHERE IT LANDED, for the watchers' blood (the next bar report carries it).
                     if attack.successful and attack.hitPos and (d.health or 0) > 0 then
                         local p = attack.hitPos
-                        core.sendGlobalEvent('mpActorHitPos', { actor = self.object, x = p.x, y = p.y, z = p.z })
+                        -- Finding 633: and with what, when no player's body struck: the object the engine
+                        -- keeps for HitOnMe (the ammo, else the weapon), read by a script on the watcher.
+                        local by = nil
+                        if not (aid and avatars[aid]) and not (okn and tostring(who):lower():sub(1, 10) == 'generated:') then
+                            pcall(function() by = attack.ammo or (attack.weapon and attack.weapon.recordId) end)
+                        end
+                        core.sendGlobalEvent('mpActorHitPos', { actor = self.object, x = p.x, y = p.y, z = p.z, by = by })
+                    elseif attack.successful and (d.fatigue or 0) > 0 then -- finding 1979: a punch
+                        core.sendGlobalEvent('mpActorHitPos', { actor = self.object, punch = true })
                     end
                     -- KILL CREDIT (assists): who landed a blow, at most once a second per attacker.
                     -- global.lua resolves the attacker to a player (avatar, summon, follower).
@@ -433,11 +509,12 @@ return guard.script({
             end
             local now = core.getRealTime()
             if now < nextPoll then return end
-            nextPoll = now + POLL
+            nextPoll = now + POLL - (now - pollMoment) % POLL
             -- The peer's dummy is nobody: a script's "StartCombat Player" fights an avatar here.
             if isPeer then pcall(function()
                 local targets = I.AI.getTargets('Combat')
                 if not targets or #targets == 0 then return end
+                for aid in pairs(friendlyHits) do if fightsAnother(aid) then friendlyHits[aid] = nil end end -- finding 968
                 local section = require('openmw.storage').globalSection('mpStory')
                 local avatars = section:get('avatars') or {}
                 local shared = require('scripts.mp.shared')
@@ -451,7 +528,10 @@ return guard.script({
                         local best, bestD = nil, 8192
                         for _, a in ipairs(require('openmw.nearby').actors) do
                             local okTheirs, theirs = pcall(mpapi.refPhases, a)
-                            if avatars[a.id] and not types.Actor.isDead(a)
+                            -- OT3-1063 (finding 525): a follower told to fight "the player" fights its
+                            -- leader, never the leader's friend who stands nearer.
+                            if avatars[a.id] and shared.oneSpace(self.object, a) and not types.Actor.isDead(a)
+                                and (mpapi.sidesMayFight == nil or mpapi.sidesMayFight(self.object, a))
                                 and shared.phasesMeet(okMine and mine or nil, okTheirs and theirs or nil) then
                                 local d = (a.position - self.position):length()
                                 if d < bestD then best, bestD = a, d end
@@ -500,9 +580,23 @@ return guard.script({
             -- Combat first: independent of following, and its own change key.
             local foe = fightingPlayer()
             local foeId = foe and foe.id or nil
-            if foeId ~= reportedCombat then
-                reportedCombat = foeId
-                core.sendGlobalEvent('mpActorCombat', { actor = self.object, target = foe })
+            -- Finding 1435: and the other players on its list, whom it goes for next.
+            local others, ids = nil, {}
+            if foe then
+                local okT, all = pcall(function() return I.AI.getTargets('Combat') end)
+                for _, t in ipairs(okT and all or {}) do
+                    local okI, id = pcall(function() return t:isValid() and t.id or nil end)
+                    if okI and id and id ~= foeId and not ids[id] and leaderIsPlayer(t) then
+                        others = others or {}
+                        others[#others + 1], ids[id], ids[#ids + 1] = t, true, tostring(id)
+                    end
+                end
+                table.sort(ids)
+            end
+            local key = foeId and foeId .. '|' .. table.concat(ids, ',') or nil
+            if key ~= reportedCombat then
+                reportedCombat = key
+                core.sendGlobalEvent('mpActorCombat', { actor = self.object, target = foe, others = others })
             end
 
             local dest = travelDest()
@@ -560,6 +654,11 @@ return guard.script({
                 if now - h.at <= HELD_BLOW_S then pcall(function() self.object:sendEvent('Hit', h.attack) end) end
             end
         end,
+        -- OT3-1063 (finding 400): global.lua's bootQuietTick holds the default start's actors still
+        -- until the restore teleports the player home (bootquiet.lua), then lets them go.
+        MP_BootQuiet = function(data)
+            pcall(function() self:enableAI(not (type(data) == 'table' and data.on == true)) end)
+        end,
         MP_DialogueHold = function(data)
             -- Said, so a "they walked off mid-conversation" report can be traced: did the hold
             -- reach this body, and did the park take (prod 2026-10-23).
@@ -615,6 +714,7 @@ return guard.script({
             for k, v in pairs(type(dyn.ai) == 'table' and dyn.ai or {}) do
                 pcall(function() types.Actor.stats.ai[k](self).base = v end)
             end
+            if dyn.mc then pcall(function() types.NPC.stats.skills.mercantile(self).base = dyn.mc end) end -- finding 732
         end,
         -- OT3-291: the parts of a client-class script's order (scriptorders.lua) that only the
         -- actor's own script may write: AI settings, dynamic stats and spells are Self-gated,
@@ -633,11 +733,36 @@ return guard.script({
                 pcall(function()
                     I.AI.filterPackages(function(p) return keeps(p, t, npcs, leaderIsPlayer) end)
                 end)
+            elseif data.kind == 'fightagain' then -- finding 536: said again for a newcomer
+                pcall(function()
+                    for _, t in ipairs(I.AI.getTargets('Combat')) do
+                        if t == data.target then
+                            -- Finding 1433: one our own engine had begun is the simulator's now.
+                            local mpapi = require('openmw.mp')
+                            if mpapi.fightSaid then mpapi.fightSaid(self.object) end
+                            return
+                        end
+                    end
+                    I.AI.startPackage({ type = 'Combat', target = data.target })
+                end)
+            elseif data.kind == 'fightover' then -- finding 1304: it ended while this player was away
+                pcall(function() if #I.AI.getTargets('Combat') > 0 then I.AI.removePackages('Combat') end end)
+            elseif data.kind == 'chaseagain' then -- finding 863: a guard's way to an arrest, said to a new engine
+                pcall(function()
+                    local p = I.AI.getActivePackage()
+                    if p and p.type == 'Pursue' and p.target == data.target then return end
+                    I.AI.startPackage({ type = 'Pursue', target = data.target })
+                end)
             elseif data.kind == 'aisetting' then
                 pcall(function()
                     local stat = types.Actor.stats.ai[a.setting](self)
                     local v = a.op == 'mod' and stat.base + (a.value or 0) or (a.value or 0)
                     stat.base = math.max(0, math.min(100, v))
+                end)
+            elseif data.kind == 'stat' and require('scripts.mp.shared').resistOrder(a.stat, a.op, a.value) then
+                pcall(function() -- finding 1572: ModResist<effect>, as the opcode does it
+                    local id, v = require('scripts.mp.shared').resistOrder(a.stat, a.op, a.value)
+                    types.Actor.activeEffects(self):modify(v, id)
                 end)
             elseif data.kind == 'stat' and require('scripts.mp.shared').baseStatOrder(a.stat, a.op, a.value, 0) then
                 -- Finding 065: Set/Mod<Attribute> or <Skill> (karrodScript, ColonyAssassin, mastriusScript).

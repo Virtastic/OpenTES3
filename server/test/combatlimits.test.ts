@@ -153,16 +153,14 @@ test('a capped viewer\'s hit on an actor their world shows dead is dropped at th
 test('WorldState.cappedHides: only a CAPPED viewer, only a ref their own facts have dead or disabled', async () => {
   const { WorldState } = await import('../src/core/worldstate');
   const facts: Record<string, { t: string }> = { 'n:1': { t: 'dead' }, 'n:2': { t: 'disabled' }, 'n:3': { t: 'enabled' } };
-  const self = (capped: boolean, key: string | undefined) => ({
-    phaseCapped: () => capped, viewerPhaseKey: () => key, factsFor: () => facts,
-  });
+  const waitsForPlace = (WorldState.prototype as unknown as { waitsForPlace: unknown }).waitsForPlace;
+  const self = (waits: boolean) => ({ phaseWaits: () => waits, viewerOf: () => 'char', waitsForPlace, factsFor: () => facts }); // wired: fullplace1763.test.ts
   const call = (ctx: object, p: unknown, ref: string) => (WorldState.prototype.cappedHides as unknown as (this: object, p: unknown, c: string, r: string) => boolean).call(ctx, p, '0,0', ref);
   const human = { system: false };
-  assert.equal(call(self(true, 'k'), human, 'n:1'), true);
-  assert.equal(call(self(true, 'k'), human, 'n:2'), true);
-  assert.equal(call(self(true, 'k'), human, 'n:3'), false, 'enabled for them');
-  assert.equal(call(self(true, 'k'), human, 'n:9'), false, 'no fact');
-  assert.equal(call(self(false, 'k'), human, 'n:1'), false, 'not capped: the peer already holds their key');
-  assert.equal(call(self(true, undefined), human, 'n:1'), false, 'base viewer');
-  assert.equal(call(self(true, 'k'), { system: true }, 'n:1'), false, 'the peer');
+  assert.equal(call(self(true), human, 'n:1'), true);
+  assert.equal(call(self(true), human, 'n:2'), true);
+  assert.equal(call(self(true), human, 'n:3'), false, 'enabled for them');
+  assert.equal(call(self(true), human, 'n:9'), false, 'no fact');
+  assert.equal(call(self(false), human, 'n:1'), false, 'not capped: the peer already holds their key');
+  assert.equal(call(self(true), { system: true }, 'n:1'), false, 'the peer');
 });

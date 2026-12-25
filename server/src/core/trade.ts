@@ -7,7 +7,7 @@
 // (TradeApply). While that is in flight their inventory declarations are held (`tradeHoldUntil`),
 // so a declaration sent before the apply landed cannot write the pre-trade inventory back.
 //
-// Flow: TradeRequest{name} -> TradeAsk to them; TradeAccept{name} opens it; TradeOffer{payload:
+// Flow: TradeRequest{name} -> TradeAsk to them; TradeAccept{name} (or asking back) opens it; TradeOffer{payload:
 // JSON [{id,n}]} sets your side and resets BOTH confirms; TradeConfirm twice each (1 = lock,
 // 2 = accept, only once both locked); TradeCancel / leaving / a cell change ends it.
 // OT3-953: every end is logged (trade.cancelled {id, by, why}), and a connection that DROPS (the
@@ -18,8 +18,11 @@
 // gone since OT3-954) made both traders' clients and the peer presume the link lost and reconnect.
 // Economy fix 2: the doc no longer trails a put/sale/drop -- each takes its item off the doc at
 // its request, in wire order -- and an offered stack cannot leave the pack while the trade is
-// open (lockedFor). What can still slip by is a stack CONSUMED (drunk, read) in the lag: the
-// giver's apply then reports it short, which is logged as an anomaly.
+// open (lockedFor). What can still slip by is a stack CONSUMED (drunk, read, fired) in the lag:
+// the giver's apply then reports it short. OT3-1063 finding 392: that shortfall was only logged,
+// and the receiver kept every copy the swap gave it, so one was duplicated (offer N potions, drink
+// one at accept). The swap's gift is remembered per giver (`given`) until its ack, and the copies
+// the giver's engine could not remove are taken back from the receiver (reclaim, a server charge).
 
 import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
@@ -28,10 +31,13 @@ import type { Player } from './players';
 import type { LValue } from '../proto/lser';
 import { log } from '../log';
 import { metrics } from '../metrics';
-import { countTrade } from './economy';
+import { countTrade, overPackCap } from './economy';
 import { itemSources } from './itemsource';
 import { departures } from './departures';
 import { moveStolen, type StolenEntry } from './stolen';
+import { parseNamedStacks, pickNamed, type ItemMax, type NamedStack } from './containerstates';
+import { guardedTimeout } from './beat';
+import { AskPatience } from './askpatience';
 
 export type Item = { id: string; n: number };
 /** One stack's state (persist/playerstore.ts ItemStateDoc): n, condition, charge, soul. */
@@ -61,11 +67,15 @@ export interface TradeDeps {
   /** Economy fix 3: per-stack item states (doc.itemStates) move with the items. Absent = none. */
   statesOf?(charId: string): States | undefined;
   setStates?(charId: string, states: States): void;
+  /** Finding 393: a record's true maximum condition and charge (a stack naming none is fresh). */
+  itemMax?(id: string): ItemMax;
   /** OT3-278: request gate. Blocked either way, either side in combat, target busy (a window,
    *  away, loading): the request is refused and nothing reaches the target. */
   blocked?(a: Player, b: Player): boolean;
   inCombat?(id: number): boolean;
   busy?(id: number): boolean;
+  /** Finding 1836: friends, or in one party or fellowship: their questions are not counted. */
+  friends?(a: string, b: string): boolean;
   /** OT3-952: why `busy` holds (busy.ts BusyFlags.why: 'window' | 'hidden' | 'arriving'), for
    *  the trade.refused line only. Absent = 'busy'. */
   busyWhy?(id: number): string;
@@ -95,8 +105,16 @@ export interface LedgerEntry {
 }
 
 /** `away` (OT3-953): this side's connection dropped at `at`; `cancel` disarms its expiry. */
-interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2; away?: { at: number; cancel: () => void } }
+interface Side { p: Player; offer: Item[]; stage: 0 | 1 | 2; away?: { at: number; cancel: () => void }; worn?: Worn;
+  /** Finding 792: an offer of what an unanswered swap handed over, and the lock pressed after it (`lock`). */
+  waiting?: { payload: string; lock?: { worn?: Worn }; cancel: () => void } }
+/** Finding 393: what a giver wears, by record: the stacks its engine gives away last. */
+export type Worn = Map<string, NamedStack[]>;
 interface Trade { id: number; a: Side; b: Side }
+/** One half of a swap: who gave what (`gave`) and whether their engine has answered. */
+/** `gaveSt` (finding 1116): the states of the stacks it gave, so an undo finds them again. */
+interface Half { p: Player; gave: Item[]; gaveSt: States; answered: boolean }
+interface Swap { id: number; at: number; a: Half; b: Half }
 
 const MAX_LINES = 12;          // distinct stacks per offer
 const ASK_TTL_MS = 30_000;
@@ -130,10 +148,14 @@ export function standTogether(a: Player, b: Player, aAt?: { cellKey: string; x: 
 export class Trades {
   private seq = 0;
   private readonly byPlayer = new Map<number, Trade>();
+  private readonly patience = new AskPatience(); // finding 1836
   private readonly asks = new Map<number, { from: number; at: number }[]>(); // to -> asks
   private readonly refusalSaid = new Map<number, { key: string; at: number }>(); // OT3-952 log throttle
   private readonly awayByChar = new Map<string, Trade>(); // OT3-953: charId -> the trade it left
   private readonly endedAway = new Map<string, { why: string; at: number }>(); // OT3-953: told at the rejoin
+  /** Findings 392 and 652: trade id -> a swap one of the two engines has not answered yet
+   *  (TradeApplied). Until both did, or HOLD_MS, what it handed over stays in both packs. */
+  private readonly swaps = new Map<number, Swap>();
 
   constructor(private readonly d: TradeDeps) {}
 
@@ -145,11 +167,17 @@ export class Trades {
       case 'TradeRequest': this.request(p, str('name')); return true;
       case 'TradeAccept': this.accept(p, str('name')); return true;
       case 'TradeOffer': this.offer(p, str('payload')); return true;
-      case 'TradeConfirm': this.confirm(p); return true;
+      case 'TradeConfirm': this.confirm(p, parseWorn(body?.get('worn'))); return true;
       case 'TradeCancel': this.cancel(p, 'cancelled'); return true;
-      case 'TradeApplied': this.applied(p, body?.get('short')); return true;
+      case 'TradeApplied': this.applied(p, body?.get('id'), body?.get('short')); return true;
       default: return false;
     }
+  }
+
+  /** Finding 2290: who sits at the table with them. */
+  partnerOf(id: number): Player | undefined {
+    const t = this.byPlayer.get(id);
+    return t && (t.a.p.id === id ? t.b.p : t.a.p);
   }
 
   /** OT3-1063 finding 103: p's cell changed to `at`. The trade ends 'moved' only when the two
@@ -162,7 +190,10 @@ export class Trades {
   }
 
   /** Leaving, dying into a respawn, changing cell: a trade needs both standing there. */
-  end(p: Player, why: string): void { this.cancel(p, why); this.asks.delete(p.id); this.refusalSaid.delete(p.id); }
+  end(p: Player, why: string): void {
+    this.cancel(p, why); this.asks.delete(p.id); this.refusalSaid.delete(p.id);
+    if (why === 'left') this.forgetSwaps(p);
+  }
 
   /** OT3-953: p's CONNECTION dropped and the session may resume (connection.ts parked a resume
    *  ticket). The trade is held as it stands for the grace; the other side cannot change or
@@ -170,9 +201,11 @@ export class Trades {
    *  joining again takes its side back (rejoin); otherwise it ends 'left' when the grace runs out. */
   suspend(p: Player, why: string): void {
     this.asks.delete(p.id); this.refusalSaid.delete(p.id);
+    this.forgetSwaps(p);
     const t = this.byPlayer.get(p.id);
     if (!t) return;
     const me = mine(t, p);
+    this.stopWaiting(me);
     this.byPlayer.delete(p.id);
     const grace = this.d.awayGraceMs ?? AWAY_GRACE_MS;
     me.away = { at: this.d.now(), cancel: this.later(grace, () => this.awayExpired(t, me)) };
@@ -218,7 +251,7 @@ export class Trades {
 
   private later(ms: number, fn: () => void): () => void {
     if (this.d.later) return this.d.later(ms, fn);
-    const h = setTimeout(fn, ms);
+    const h = guardedTimeout('trade', fn, ms);
     h.unref?.();
     return () => clearTimeout(h);
   }
@@ -238,12 +271,17 @@ export class Trades {
     if (this.d.busy?.(t.id)) return this.refuseAsk(p, t, 'busy', `target_${this.d.busyWhy?.(t.id) || 'busy'}`);
     const now = this.d.now();
     const live = (this.asks.get(t.id) ?? []).filter((a) => now - a.at < ASK_TTL_MS);
+    // Finding 1107: they asked p already, so both want it: open it (every refusal above holds for that too).
+    if ((this.asks.get(p.id) ?? []).some((a) => a.from === t.id && now - a.at < ASK_TTL_MS)) return this.accept(p, name);
     const mine = live.find((a) => a.from === p.id);
     if (mine && now - mine.at < ASK_COOLDOWN_MS) return this.refuseAsk(p, t, 'cooldown', 'cooldown');
+    const counted = this.d.friends?.(p.accountKey, t.accountKey) !== true;
+    if (counted && this.patience.spent(p.accountKey, t.accountKey, now)) return this.refuseAsk(p, t, 'cooldown', 'unanswered'); // finding 1836
     const list = live.filter((a) => a.from !== p.id);
     if (list.length >= ASK_PER_TARGET) return this.refuseAsk(p, t, 'busy', 'target_asks_full');
     list.push({ from: p.id, at: now });
     this.asks.set(t.id, list);
+    if (counted) this.patience.asked(p.accountKey, t.accountKey, now);
     this.d.send(t, 'TradeAsk', { fromName: p.name });
   }
 
@@ -252,9 +290,14 @@ export class Trades {
     const now = this.d.now();
     const ask = from && (this.asks.get(p.id) ?? []).find((a) => a.from === from.id && now - a.at < ASK_TTL_MS);
     if (!from || !ask) return this.fail(p, 'no_request');
+    if (this.d.blocked?.(p, from)) { // finding 1115: blocked since the question: it is gone, as every other invite is
+      this.asks.set(p.id, (this.asks.get(p.id) ?? []).filter((a) => a !== ask));
+      return this.fail(p, 'no_request');
+    }
     if (!standTogether(p, from)) return this.fail(p, 'too_far');
     if (this.byPlayer.has(from.id) || this.byPlayer.has(p.id) || this.d.downed?.(from.id) || this.d.downed?.(p.id)) return this.fail(p, 'busy');
     this.asks.set(p.id, (this.asks.get(p.id) ?? []).filter((a) => a !== ask));
+    this.patience.answered(p.accountKey, from.accountKey);
     const t: Trade = { id: ++this.seq, a: { p: from, offer: [], stage: 0 }, b: { p, offer: [], stage: 0 } };
     this.byPlayer.set(from.id, t);
     this.byPlayer.set(p.id, t);
@@ -264,6 +307,7 @@ export class Trades {
   private offer(p: Player, payload: string): void {
     const t = this.byPlayer.get(p.id);
     if (!t) return this.fail(p, 'no_trade');
+    this.stopWaiting(mine(t, p));
     if (this.held(t, p, 'TradeOffer')) return;
     const items = parseOffer(payload);
     if (!items) return this.refuseOffer(p, t, 'bad_offer');
@@ -272,8 +316,22 @@ export class Trades {
       return this.refuseOffer(p, t, 'contained');
     }
     this.d.foldPending?.(p);
-    const short = shortOf(items, this.d.inventoryOf(p.charId));
+    // Finding 652: what an unanswered swap handed over is not to be passed on yet.
+    // Finding 792: but they do hold it. The answer is a moment away as a rule, and the offer waits for it.
+    const inv = this.d.inventoryOf(p.charId);
+    const short = shortOf(items, inv);
     if (short) return this.refuseOffer(p, t, `not_held:${short}`);
+    const locked = shortOf(items.map((i) => ({ id: i.id, n: i.n + this.unsettled(p, i.id) })), inv);
+    if (locked) {
+      // The wait ends with the newest swap's lock, however often the offer is looked at again. No answer by then: the
+      // ordinary refusal, never silence.
+      const last = Math.max(...[...this.swaps.values()].filter((s) => s.a.p.id === p.id || s.b.p.id === p.id).map((s) => s.at));
+      mine(t, p).waiting = { payload, cancel: this.later(last + HOLD_MS + 50 - this.d.now(), () => this.offerExpired(p, locked)) };
+      log('info', 'trade.offer_waits', { id: t.id, player: p.name });
+      // What is on the table is no longer what they offer: nobody's accept of it counts.
+      if (t.a.stage !== 0 || t.b.stage !== 0) { t.a.stage = 0; t.b.stage = 0; this.push(t); }
+      return;
+    }
     const to = theirs(t, p).p.charId;
     const bound = items.find((i) => this.d.binding && !this.d.binding.mayTrade(p.charId, to, i.id));
     if (bound) return this.refuseOffer(p, t, `bound:${bound.id}`);
@@ -283,11 +341,41 @@ export class Trades {
     this.push(t);
   }
 
-  private confirm(p: Player): void {
+  private stopWaiting(s: Side): void { s.waiting?.cancel(); delete s.waiting; }
+
+  /** Finding 792: nobody answered for p's waiting offer while the lock lasted. */
+  private offerExpired(p: Player, id: string): void {
+    const t = this.byPlayer.get(p.id);
+    if (!t || !mine(t, p).waiting) return;
+    this.stopWaiting(mine(t, p));
+    this.refuseOffer(p, t, `not_held:${id}`);
+  }
+
+  /** Finding 792: the swap p's waiting offer is about was answered or undone: the offer as if it came
+   *  now, and the lock that followed it, unless the offer is refused (that would lock the table without it). */
+  private offerAgain(p: Player): void {
+    const t = this.byPlayer.get(p.id);
+    const w = t && mine(t, p).waiting;
+    if (!t || !w) return;
+    this.offer(p, w.payload);
+    const me = mine(t, p);
+    if (!w.lock) return;
+    if (me.waiting) me.waiting.lock = w.lock; // another swap is still open
+    else if (JSON.stringify(me.offer) === JSON.stringify(parseOffer(w.payload))) this.confirm(p, w.lock.worn);
+  }
+
+  /** A swap is settled: whoever waits for one asks again. */
+  private settled(): void {
+    for (const t of new Set(this.byPlayer.values())) for (const s of [t.a, t.b]) if (s.waiting) this.offerAgain(s.p);
+  }
+
+  private confirm(p: Player, worn?: Worn): void {
     const t = this.byPlayer.get(p.id);
     if (!t) return this.fail(p, 'no_trade');
-    if (this.held(t, p, 'TradeConfirm')) return;
     const me = mine(t, p), them = theirs(t, p);
+    if (me.waiting) { me.waiting.lock = { ...(worn ? { worn } : {}) }; return; }
+    if (this.held(t, p, 'TradeConfirm')) return;
+    me.worn = worn;
     if (me.stage === 0) me.stage = 1;
     else if (me.stage === 1 && them.stage >= 1) me.stage = 2;
     else return; // a second accept before they locked, or a resend
@@ -329,17 +417,41 @@ export class Trades {
     }
     const nextA = add(sub(invA, t.a.offer), t.b.offer);
     const nextB = add(sub(invB, t.b.offer), t.a.offer);
+    // OT3-1063 finding 390: a swap never lifts a stack past what a declaration may carry.
+    const overA = overPackCap(nextA), overB = overPackCap(nextB);
+    if (overA || overB) {
+      const why = `too_much:${overA ?? overB}`;
+      log('warn', 'trade.cancelled', { id: t.id, by: overA ? t.a.p.name : t.b.p.name, why, a: t.a.p.name, b: t.b.p.name });
+      for (const s of [t.a, t.b]) this.d.send(s.p, 'TradeEnd', { ok: false, why });
+      return;
+    }
+    this.swap(t.id, t.a, t.b);
+    for (const s of [t.a, t.b]) this.d.send(s.p, 'TradeEnd', { ok: true });
+  }
+
+  /** The two offers change packs: docs, item states, stolen marks, ledger, credits, and each
+   *  engine's TradeApply. The caller checked that each side holds what it gives. `undo` (finding
+   *  652): the ledger's reason for a swap taken back; its own shortfall is never asked about. */
+  private swap(id: number, a: { p: Player; offer: Item[]; worn?: Worn; back?: States }, b: { p: Player; offer: Item[]; worn?: Worn; back?: States }, undo?: string): void {
+    const t = { id, a, b };
+    const invA = this.d.inventoryOf(a.p.charId), invB = this.d.inventoryOf(b.p.charId);
+    const nextA = add(sub(invA, a.offer), b.offer);
+    const nextB = add(sub(invB, b.offer), a.offer);
     // ITEM STATE MOVES WITH THE ITEM (economy fix 3): the given stacks' wear, charge and soul
-    // leave the giver's buckets (from the head: the client removes the first stacks it finds,
-    // and buckets are in inventory order) and join the receiver's, so a trade is not a repair,
+    // leave the giver's buckets (from the head: the client removes the first stacks it finds, what
+    // it wears last (wornLast), and buckets are in inventory order) and join the receiver's, so a trade is not a repair,
     // a recharge or an emptied soul gem.
     const statesA = cloneStates(this.d.statesOf?.(t.a.p.charId)), statesB = cloneStates(this.d.statesOf?.(t.b.p.charId));
     // OT3-990: each side's buckets describe the stacks its pack holds, no more: what the given
     // stacks join is the receiver's real stacks, never a leftover entry for a record it held none of.
     fitStates(statesA, invA, t.a.p.name);
     fitStates(statesB, invB, t.b.p.name);
-    moveStates(statesA, statesB, t.a.offer);
-    moveStates(statesB, statesA, t.b.offer);
+    wornLast(statesA, invA, a.offer, a.worn, this.d.itemMax);
+    wornLast(statesB, invB, b.offer, b.worn, this.d.itemMax);
+    const nameA = a.back && arrivedFirst(statesA, invA, a.offer, a.back, this.d.itemMax);
+    const nameB = b.back && arrivedFirst(statesB, invB, b.offer, b.back, this.d.itemMax);
+    const gaveA = moveStates(statesA, statesB, t.a.offer);
+    const gaveB = moveStates(statesB, statesA, t.b.offer);
     // STOLEN STATUS MOVES WITH THE ITEM (OT3-505): the giver's marks for the given records
     // become the receiver's, so a fence is not a laundry. Each side whose marks changed is
     // sent its whole new list (TradeApply.stolen) and its engine's registry is replaced.
@@ -352,6 +464,7 @@ export class Trades {
       id: t.id, ts: this.d.now(),
       a: { char: t.a.p.charId, name: t.a.p.name, gave: t.a.offer },
       b: { char: t.b.p.charId, name: t.b.p.name, gave: t.b.offer },
+      ...(undo !== undefined ? { reason: undo } : {}),
     };
     this.commitTrade(entry, nextA, nextB, statesA, statesB, stolenMoved ? { a: stolenA, b: stolenB } : undefined);
     // OT3-673: THE SWAP IS THE CREDIT. What each side received is in its doc now, and its client
@@ -380,8 +493,12 @@ export class Trades {
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
       for (const i of s.offer) this.d.binding?.handedOver(s.p.charId, o.p.charId, i.id);
     }
-    log('info', 'trade.done', { id: t.id, a: t.a.p.name, b: t.b.p.name, aGave: t.a.offer, bGave: t.b.offer });
+    log('info', undo === undefined ? 'trade.done' : 'trade.undone', { id: t.id, a: t.a.p.name, b: t.b.p.name, aGave: t.a.offer, bGave: t.b.offer });
     const hold = this.d.now() + HOLD_MS;
+    if (undo === undefined) {
+      if (this.swaps.size > 1024) this.swaps.clear();
+      this.swaps.set(id, { id, at: this.d.now(), a: { p: a.p, gave: a.offer, gaveSt: gaveA, answered: false }, b: { p: b.p, gave: b.offer, gaveSt: gaveB, answered: false } });
+    }
     for (const [s, o] of [[t.a, t.b], [t.b, t.a]] as const) {
       s.p.tradeHoldUntil = hold;
       // `states`: the receiver's whole post-trade bucket of each record it gains, applied by
@@ -392,9 +509,8 @@ export class Trades {
         const b = bucketOf(mineNow, i.id);
         if (b?.some(stateful)) states[i.id] = b;
       }
-      this.d.send(s.p, 'TradeApply', { id: t.id, remove: s.offer, add: o.offer, ...(Object.keys(states).length ? { states } : {}),
+      this.d.send(s.p, 'TradeApply', { id: undo === undefined ? t.id : 0, remove: named(s.offer, s === t.a ? nameA : nameB), add: o.offer, ...(Object.keys(states).length ? { states } : {}),
         ...(stolenMoved ? { stolen: s === t.a ? stolenA : stolenB } : {}) });
-      this.d.send(s.p, 'TradeEnd', { ok: true });
     }
   }
 
@@ -421,7 +537,7 @@ export class Trades {
    *  ignores the apply declares its old pack into the redeclare check (departures), not back
    *  onto the doc. 'short': the pack (less what an open trade has on the table) cannot cover it;
    *  nothing is taken. */
-  charge(p: Player, items: Item[], reason: string): 'ok' | 'short' {
+  charge(p: Player, items: Item[], reason: string, back?: States): 'ok' | 'short' {
     const want = items.filter((i) => i.n > 0).map((i) => ({ id: i.id.toLowerCase(), n: Math.trunc(i.n) }));
     if (want.length === 0) return 'ok';
     this.d.foldPending?.(p);
@@ -430,6 +546,7 @@ export class Trades {
     const next = sub(inv, want);
     const states = cloneStates(this.d.statesOf?.(p.charId));
     fitStates(states, inv, p.name); // OT3-990
+    const names = back && arrivedFirst(states, inv, want, back, this.d.itemMax);
     moveStates(states, {}, want);
     const entry: LedgerEntry = {
       id: 0, ts: this.d.now(), reason: `charge: ${reason}`,
@@ -444,7 +561,7 @@ export class Trades {
     if (this.d.atomically) this.d.atomically(write); else write();
     for (const i of want) departures.depart(p, i.id, i.n);
     p.tradeHoldUntil = this.d.now() + HOLD_MS;
-    this.d.send(p, 'TradeApply', { id: 0, remove: want, add: [] });
+    this.d.send(p, 'TradeApply', { id: 0, remove: named(want, names), add: [] });
     log('info', 'trade.charged', { player: p.name, reason, items: want });
     return 'ok';
   }
@@ -456,7 +573,7 @@ export class Trades {
    *  departure (redeclare check) and the client's TradeApply follow the commit. The letter gets
    *  the stacks' states and stolen marks with the items (`load`). `to`: the recipient's charId,
    *  for the binding check. */
-  escrowOut(p: Player, items: Item[], to: string, reason: string, rows: (load: EscrowLoad) => number):
+  escrowOut(p: Player, items: Item[], to: string, reason: string, rows: (load: EscrowLoad) => number, worn?: Worn):
   { ok: true; id: number; load: EscrowLoad } | { ok: false; why: string } {
     const want = mergeItems(items);
     if (want.length === 0) return { ok: false, why: 'empty' };
@@ -473,6 +590,7 @@ export class Trades {
     const prev = this.snapshot(p.charId);
     const states = cloneStates(prev.states);
     fitStates(states, prev.inv, p.name); // OT3-990
+    wornLast(states, prev.inv, want, worn, this.d.itemMax);
     const carried: States = {};
     moveStates(states, carried, want);
     const st = moveStolen(prev.stolen ?? [], [], want);
@@ -500,6 +618,9 @@ export class Trades {
   escrowIn(p: Player, load: EscrowLoad, mailId: number, fromName: string, rows: () => void): boolean {
     const give = mergeItems(load.items);
     const prev = this.snapshot(p.charId);
+    // OT3-1063 finding 390: the letter keeps what the pack could not carry (collect refused).
+    const over = overPackCap(add(prev.inv, give));
+    if (over) { log('warn', 'mail.collect_refused', { player: p.name, mail: mailId, why: `too_much:${over}` }); return false; }
     const states = cloneStates(prev.states);
     fitStates(states, prev.inv, p.name); // OT3-990
     moveStates(cloneStates(load.states), states, give);
@@ -556,14 +677,87 @@ export class Trades {
   }
 
   /** The client applied a TradeApply. `short`: what it was told to remove and did not hold. */
-  private applied(p: Player, short: LValue | undefined): void {
-    if (p.tradeHoldUntil === undefined) return;
-    p.tradeHoldUntil = Math.min(p.tradeHoldUntil, this.d.now() + ACK_GRACE_MS);
+  private applied(p: Player, id: LValue | undefined, short: LValue | undefined): void {
+    const swap = typeof id === 'number' ? this.swaps.get(id) : undefined;
+    const me = swap && (swap.a.p.id === p.id ? swap.a : swap.b.p.id === p.id ? swap.b : undefined);
+    const first = me !== undefined && !me.answered;
+    if (swap && me) {
+      me.answered = true;
+      if (swap.a.answered && swap.b.answered) this.swaps.delete(swap.id);
+    }
+    if (p.tradeHoldUntil === undefined && !first) return;
+    if (p.tradeHoldUntil !== undefined) p.tradeHoldUntil = Math.min(p.tradeHoldUntil, this.d.now() + ACK_GRACE_MS);
     if (short instanceof Map && short.size > 0) {
       this.d.noteAnomaly?.(p.accountKey, 'trade_short');
       metrics.tradeShort.inc(); // OT3-379
-      log('warn', 'trade.short', { player: p.name, short: [...short.values()].length });
+      const late = swap !== undefined && this.d.now() - swap.at > HOLD_MS;
+      log('warn', 'trade.short', { player: p.name, short: [...short.values()].length, ...(late ? { late } : {}) });
+      if (swap && me && first && !late) this.reclaim(swap, me, short);
     }
+    this.settled();
+  }
+
+  /** Finding 392: the giver's engine could not remove `short` of what the swap gave (consumed
+   *  in the lag), so the receiver got copies that never existed: they are taken back, at most what
+   *  that swap gave of each record and what the receiver still holds off the table.
+   *  Finding 652: AND A SWAP THAT WAS PAID FOR IS UNDONE. The report is the giver's word alone: kept
+   *  the payment, "I had none of it" bought anything for nothing. The rest of the goods goes back to
+   *  the giver and the payment to the one who paid it, so a false report gains nothing. The
+   *  payment is still there: nothing an unanswered swap handed over can leave a pack (lockedFor). */
+  private reclaim(swap: Swap, me: Half, short: Map<unknown, LValue>): void {
+    const other = me === swap.a ? swap.b : swap.a;
+    const want = new Map<string, number>();
+    for (const v of short.values()) {
+      if (!(v instanceof Map)) continue;
+      const rid = v.get('id'), n = v.get('n');
+      if (typeof rid !== 'string' || typeof n !== 'number' || !(n > 0)) continue;
+      const k = rid.toLowerCase();
+      want.set(k, (want.get(k) ?? 0) + Math.trunc(n));
+    }
+    const p = this.live(me.p), to = this.live(other.p);
+    this.d.foldPending?.(p);
+    this.d.foldPending?.(to);
+    // What of `items` this side still has, less what it has on the table of another trade.
+    const left = (x: Player, items: Item[]): Item[] => {
+      const inv = this.d.inventoryOf(x.charId);
+      return items.map((i) => ({ id: i.id, n: Math.min(i.n, inv.reduce((n, e) => n + (e.id.toLowerCase() === i.id ? e.n : 0), 0) - this.onTable(x, i.id)) }))
+        .filter((i) => i.n > 0);
+    };
+    const goods = left(to, me.gave);
+    const burn = goods.map((i) => ({ id: i.id, n: Math.min(i.n, want.get(i.id) ?? 0) })).filter((i) => i.n > 0);
+    if (burn.length === 0) return;
+    const pay = left(p, other.gave);
+    const paid = other.gave.length > 0;
+    if (paid && shortOf(other.gave, pay)) { // never seen: the lock holds the payment. Then the swap stands.
+      log('warn', 'trade.reclaim_refused', { id: swap.id, giver: p.name, receiver: to.name, items: burn, why: 'payment_gone' });
+      return;
+    }
+    log('warn', 'trade.reclaimed', { id: swap.id, giver: p.name, receiver: to.name, items: burn, undone: paid });
+    this.swaps.delete(swap.id); // before the charge: these goods are no longer waiting on anybody
+    const back = cloneStates(me.gaveSt); // finding 1116: the stacks that swap gave, not the receiver's own of the same record
+    this.charge(to, burn, 'trade_short', back);
+    if (!paid) return;
+    moveStates(back, {}, burn);
+    this.swap(swap.id, { p: to, offer: sub(goods, burn), back }, { p, offer: pay, back: other.gaveSt }, `undo: trade ${swap.id} (short)`);
+    for (const x of [p, to]) this.fail(x, `not_held:${burn[0]!.id}`);
+  }
+
+  /** The player this character is now (a reconnect made a new session), or as it was. */
+  private live(p: Player): Player {
+    const now = this.d.findByName(p.name);
+    return now && now.charId === p.charId ? now : p;
+  }
+
+  /** p's connection is gone, and with it any answer its engine still owed: nobody waits for it. The
+   *  other side's own answer still counts. */
+  private forgetSwaps(p: Player): void {
+    for (const s of this.swaps.values()) {
+      const half = s.a.p.id === p.id ? s.a : s.b.p.id === p.id ? s.b : undefined;
+      if (!half) continue;
+      half.answered = true;
+      if (s.a.answered && s.b.answered) this.swaps.delete(s.id);
+    }
+    this.settled();
   }
 
   private cancel(p: Player, why: string): void {
@@ -595,6 +789,7 @@ export class Trades {
 
   private close(t: Trade): void {
     for (const s of [t.a, t.b]) {
+      this.stopWaiting(s);
       if (this.byPlayer.get(s.p.id) === t) this.byPlayer.delete(s.p.id);
       if (s.away) { s.away.cancel(); delete s.away; }
       if (this.awayByChar.get(s.p.charId) === t) this.awayByChar.delete(s.p.charId);
@@ -642,13 +837,29 @@ export class Trades {
     this.push(t);
   }
 
-  /** Economy fix 2: how many of `id` this player has on the table in an open trade. A put, a
-   *  sale or a drop that would eat into it is refused for the trade's duration (worldstate). */
-  lockedFor(p: Player, id: string): number {
+  /** Economy fix 2: how many of `id` may not leave this player's pack now: on the table in an open
+   *  trade, or (finding 652) handed over by a swap one of the two engines has not answered yet. A
+   *  put, a sale, a drop or a letter that would eat into it is refused meanwhile (worldstate). */
+  lockedFor(p: Player, id: string): number { return this.onTable(p, id) + this.unsettled(p, id); }
+
+  private onTable(p: Player, id: string): number {
     const t = this.byPlayer.get(p.id);
     if (!t) return 0;
     const k = id.toLowerCase();
     return mine(t, p).offer.find((i) => i.id === k)?.n ?? 0;
+  }
+
+  /** Finding 652: how many of `id` this player got from swaps still waiting for an engine's answer. */
+  private unsettled(p: Player, id: string): number {
+    const k = id.toLowerCase();
+    const now = this.d.now();
+    let n = 0;
+    for (const s of this.swaps.values()) {
+      if (now - s.at > HOLD_MS) continue; // kept a while longer: a late "short" is told from an unknown one
+      const got = s.a.p.id === p.id ? s.b.gave : s.b.p.id === p.id ? s.a.gave : undefined;
+      n += got?.find((i) => i.id === k)?.n ?? 0;
+    }
+    return n;
   }
 
   /** Test seam. */
@@ -753,10 +964,78 @@ export function fitStates(states: States, inv: readonly Item[], who?: string): b
   return cut.length > 0;
 }
 
+const MAX_WORN = 32; // more than a body has slots
+/** Finding 393: TradeConfirm's and MailSend's `worn`: [{id, n, condition?, charge?, soul?}], what the
+ *  giver has on. Absent from an older client: the first stacks go, as before. */
+export function parseWorn(raw: LValue | undefined): Worn | undefined {
+  if (!(raw instanceof Map)) return undefined;
+  const out: Worn = new Map();
+  let seen = 0;
+  for (const [, v] of raw) {
+    if (++seen > MAX_WORN) break;
+    const id = v instanceof Map ? v.get('id') : undefined, n = v instanceof Map ? v.get('n') : undefined;
+    if (typeof id !== 'string' || id === '' || id.length > 64 || typeof n !== 'number') continue;
+    const one = parseNamedStacks(new Map([[1, v]]) as LValue, n);
+    if (one) out.set(id.toLowerCase(), [...(out.get(id.toLowerCase()) ?? []), ...one]);
+  }
+  return out;
+}
+
+/** Finding 393: the giver's engine gives the spare copies of a record first and the worn one last
+ *  (global.lua MP_TradeApply). The record's buckets do not say which stack is worn, so its state
+ *  went to the receiver with the spare copy: a whole spare arrived broken, and a broken one whole.
+ *  The worn stacks go behind the others here, before moveStates takes from the head. Only stacks the
+ *  record holds are moved, so what a client says it wears can pick among them and make none. */
+function wornLast(states: States, inv: readonly Item[], give: readonly Item[], worn: Worn | undefined, max?: (id: string) => ItemMax): void {
+  for (const it of give) {
+    const named = worn?.get(it.id), k = keyOf(states, it.id);
+    if (!named || k === undefined) continue;
+    const bucket = states[k]!;
+    const listed = bucket.reduce((sum, st) => sum + (st.n ?? 1), 0);
+    const held = inv.reduce((sum, i) => sum + (i.id.toLowerCase() === it.id ? i.n : 0), 0);
+    // Units the bucket does not list are fresh ones: listed here, so a worn stack goes behind them too.
+    states[k] = pickNamed(held > listed ? [...bucket, { n: held - listed }] : bucket, named, max?.(it.id)).bucket;
+  }
+}
+
+/** Finding 1116: AN UNDONE SWAP TAKES BACK THE STACKS IT GAVE. They joined the tail of the receiver's
+ *  buckets and a stack is taken from the head, so with one of their own there already that one went,
+ *  and the wear, charge or soul changed hands. `back` = the states that arrived: those go to the
+ *  head here (what matches none, a stack used since, from the tail). Returned: the stacks chosen,
+ *  for the engine to remove the same ones (TradeApply remove[].st), where the pack holds any state. */
+function arrivedFirst(states: States, inv: readonly Item[], give: readonly Item[], back: States, max?: (id: string) => ItemMax): States {
+  const names: States = {};
+  for (const it of give) {
+    const k = keyOf(states, it.id);
+    if (k === undefined || !states[k]!.some(stateful)) continue;
+    const listed = states[k]!.reduce((sum, st) => sum + (st.n ?? 1), 0);
+    const held = inv.reduce((sum, i) => sum + (i.id.toLowerCase() === it.id ? i.n : 0), 0);
+    const full = held > listed ? [...states[k]!, { n: held - listed }] : states[k]!;
+    const m = max?.(it.id);
+    const rest = pickNamed(full, (bucketOf(back, it.id) ?? []).map((st) => ({ ...st, n: st.n ?? 1 })), m).bucket;
+    const picked: StackState[] = [];
+    for (let left = it.n; left > 0 && rest.length > 0;) {
+      const last = rest.pop()!, size = last.n ?? 1;
+      picked.unshift({ ...last, n: Math.min(size, left) });
+      if (size > left) rest.push({ ...last, n: size - left });
+      left -= size;
+    }
+    states[k] = [...picked, ...rest];
+    names[it.id] = picked.map((st) => {
+      const condition = st.condition ?? m?.h, charge = st.charge ?? m?.ch;
+      return { n: st.n ?? 1, ...(condition !== undefined ? { condition } : {}), ...(charge !== undefined ? { charge } : {}), ...(st.soul !== undefined ? { soul: st.soul } : {}) };
+    });
+  }
+  return names;
+}
+const named = (items: Item[], names: States | undefined): (Item & { st?: StackState[] })[] =>
+  items.map((i) => (names?.[i.id] ? { ...i, st: names[i.id]! } : i));
+
 /** Move the state entries of `items` from the head of `from`'s buckets to the tail of `to`'s,
  *  splitting the last entry when it holds more than is given. Entries the bucket does not cover
- *  arrive as stateless ({n}). */
-export function moveStates(from: States, to: States, items: Item[]): void {
+ *  arrive as stateless ({n}). Returns a copy of what moved, by item id. */
+export function moveStates(from: States, to: States, items: Item[]): States {
+  const gone: States = {};
   for (const it of items) {
     const k = keyOf(from, it.id);
     const src = k === undefined ? [] : from[k]!;
@@ -773,7 +1052,9 @@ export function moveStates(from: States, to: States, items: Item[]): void {
     if (k !== undefined && src.length === 0) delete from[k];
     const tk = keyOf(to, it.id) ?? it.id;
     (to[tk] ??= []).push(...moved);
+    gone[it.id] = moved.map((st) => ({ ...st }));
   }
+  return gone;
 }
 
 /** The append-only trade ledger, trades.db next to the player store. */

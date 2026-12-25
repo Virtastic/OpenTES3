@@ -26,6 +26,9 @@
 //      B is told in chat to catch up, and is paid as a helper (40 gold).
 //   4. BACK TO ONE'S OWN WORLD. B leaves the party: Vodunius stands on B's screen again; he is
 //      still gone on A's. B keeps ms_lookout 20 (credit is the character's) and ms_nuccius 1.
+//   5. THE LEADER LOGS OUT (finding 1187, OT3-2541; its own line: VERDICT 1187). B joins A once more and sees A's world; A's tab
+//      closes: Vodunius stands on B's screen again though B never left the place, and B's journal has not moved. Before the
+//      fix he stayed away until B went off and came back.
 //
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
 //   - the quest: hook's write of ms_nuccius 100 makes A's engine (or the setenabled: hook, as
@@ -41,6 +44,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RETAIL, SEYDA, STEP, VODUNIUS, goneExpr, partyUp, realTables, seydaPair, srvEvents, standingExpr, waitSrv, acctName } from './_phase.mjs';
 import { GOLD, LONG, countOf, countUntil, hasExpr, partySizeExpr, stageOf } from './_journey.mjs';
+import { verdicts } from './_verdicts.mjs';
 
 export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
 export const bootTimeoutMs = 420_000;
@@ -121,7 +125,29 @@ export default async function run(ctx) {
   assert.equal(await a.eval(goneExpr(V)), true, `${V} came back on A's screen when B left`);
   assert.equal(await stageOf(b, LOOKOUT), 20, 'B lost the credited stage on leaving the party');
   assert.equal(await stageOf(b, NUCCIUS), 1, `B's ${NUCCIUS} moved`);
-  const errs = a.luaErrors().concat(b.luaErrors());
+  ctx.log('ok: B is back in their own world after leaving');
+
+  // --- 5. the leader logs out beside B.
+  let errsA = [];
+  const v = verdicts(ctx, { 1187: "the leader logs out and the friend has their own world back at once" });
+  await v.play(async () => {
+    await v.need("B in A's world once more", async () => {
+      await partyUp(ctx, a, [[b, 'ab-b']]);
+      await b.waitFor(goneExpr(V), STEP, `B, back in A's party, still sees ${V}`);
+      await ctx.sleep(3_000);
+    });
+    await v.beat([1187], `${V} after A's tab closed`, async () => {
+      const cell = String(await b.eval('window.omw.state.cell||""')), t0 = Date.now();
+      errsA = a.luaErrors();
+      a.close();
+      await waitSrv(ctx, 'phase.party_shift', (es) => es.filter((e) => String(e.name).toLowerCase() === nameB.toLowerCase() && e.viewing === 'own' && Date.parse(e.ts) >= t0)[0],
+        120_000, 'the server never gave B their own world back');
+      await b.waitFor(standingExpr(V), 15_000, `the leader is gone and ${V} is still missing on B's screen`);
+      assert.equal(String(await b.eval('window.omw.state.cell||""')), cell, 'B changed cells: that alone would bring him back');
+      assert.equal(await stageOf(b, NUCCIUS), 1, `B's ${NUCCIUS} moved`);
+    });
+  });
+  const errs = errsA.concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
   ctx.log("PASS: the member behind saw the anchor's world, was credited one adjacent stage, never a skipped one, and got its own world back on leaving");
 }

@@ -1,6 +1,7 @@
 #ifndef OPENMW_MWMECHANICS_ACTORUTIL_H
 #define OPENMW_MWMECHANICS_ACTORUTIL_H
 
+#include <set>
 #include <vector>
 
 #include <osg/Vec3f>
@@ -90,6 +91,56 @@ namespace MWMechanics
      *  side-with package in its AiSequence that passes isPlayerOrAvatar. Empty when none. A
      *  companion's crime is its leader's, and on the peer the leader is an avatar. */
     MWWorld::Ptr getPlayerLeader(const MWWorld::Ptr& actor);
+
+    /** OT3-1063 (finding 525), SIM PEER ONLY: the player whose side this body is on, 0 = nobody's (and
+     *  everywhere else). An avatar is its player's; a summon is its summoner's; a follower, an escort
+     *  and a commanded creature are their leader's, up the chain. When Command runs out the
+     *  package goes, and the creature is the world's again. */
+    int playerSide(const MWWorld::Ptr& actor);
+    /** Finding 1146: the player this body is or serves, for who may walk past whom (mwmp/bodypass.hpp). On the sim
+     *  peer playerSide; on a client the player this copy is or serves, MWMP::kOwnMaster for our own body, and 0 for
+     *  whoever serves us (solid, as in the original). Always 0 in single player. */
+    int bodyMaster(const MWWorld::Ptr& actor);
+    // Finding 1233, SIM PEER: an NPC that is following or escorting a player right now (not while it fights).
+    // Creatures are left out: the clients are not told whom one follows, and both engines must agree.
+    bool walksWithPlayer(const MWWorld::Ptr& actor);
+    /** May `actor` fight `target`, as far as the players they side with go (mwmp/playersides.hpp)?
+     *  Two players' sides only while the server lets the one hurt the other (PvpPairs). */
+    bool playerSidesMayFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+    /** Findings 1615 and 1862, SIM PEER: is \a target in a fight that makes a blow of \a attacker no assault
+     *  (mwmp/playersides.hpp fightExcusesBlow)? Another player's fight does not. */
+    bool foughtBySideOf(const MWWorld::Ptr& target, const MWWorld::Ptr& attacker);
+    /** Finding 1866, SIM PEER: \a payer (a player's body) has paid the fine: does a witness stop fighting \a leader (another
+     *  player's body) as well (mwmp/playersides.hpp fineEndsFight)? */
+    bool finePaidFor(const MWWorld::Ptr& payer, const MWWorld::Ptr& leader);
+    /** Finding 961, SIM PEER ONLY: does a swing or a shot of `attacker` go past `target` to whoever
+     *  stands behind it (mwmp/playersides.hpp strikePassesBy)? A body on another player's side that
+     *  the attacker's player may not harm, and of which there is no copy for him to fight. */
+    bool strikePassesBy(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target);
+    /// Findings 022 and 1526: those of \a neighbors that follow another member of \a player's party (a companion, a summoned
+    /// creature), added to \a out: no witnesses against the player, and no observers for the sneak sign.
+    /// (mechanicsmanagerimp.cpp)
+    void addPartyFollowersOf(
+        const MWWorld::Ptr& player, const std::vector<MWWorld::Ptr>& neighbors, std::set<MWWorld::Ptr>& out);
+    /** Findings 962 and 974: may this effect of `caster` not land on `target`, because their two players may not
+     *  fight (mwmp/playersides.hpp magicRefused)? Always false off the sim peer. */
+    bool magicRefused(const MWWorld::Ptr& caster, const MWWorld::Ptr& target, bool harmful, bool takesAway);
+    /** Finding 972, SIM PEER ONLY: does harmful magic of `caster`, a summon or companion of some player,
+     *  leave `target` alone, a peaceful actor everybody shares who fights nobody on that side
+     *  (mwmp/playersides.hpp strayMagicSpares)? */
+    bool strayMagicSpares(const MWWorld::Ptr& caster, const MWWorld::Ptr& target);
+
+    /** Finding 1616 (sim peer): the player whose summon, companion or commanded creature `caster` is, when what it does
+     *  to `target`, whom it fights, belongs in that player's own fight with a private copy; else 0
+     *  (mwmp/playersides.hpp creatureForks). */
+    int creatureForksFor(const MWWorld::Ptr& caster, const MWWorld::Ptr& target);
+    /** Finding 1617 (sim peer): `attacker` struck or cast at `victim`, a player or a creature of theirs, whose elemental
+     *  shield or Reflect sends harm back. True: `attacker` is a peaceful person everybody shares, so the harm is not
+     *  done; that player's own fight with a private copy has been asked for, and the next ones land there. */
+    bool backfireForks(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim);
+    /** SIM PEER ONLY: would a player's first blow on this actor open a private fight with a copy of it, as
+     *  far as the engine can tell (mwmp/strikehold.hpp holdsStrike; scripts/mp/forkrule.lua decides)? */
+    bool forksForStriker(const MWWorld::Ptr& target);
 
     /** SIM PEER ONLY (OPENMW_MP_SYSTEM): the avatar nearest `ptr` -- same cell, or both outdoors
      *  -- for an mwscript that names "Player" (GetLOS, GetDetected). There the player is the

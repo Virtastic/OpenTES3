@@ -55,6 +55,17 @@ int main()
     p.reached(control, guard, 200.0);
     CHECK(p.pending(control, guard, 201.0, 40));
     CHECK(p.size() == 1);
+    // Finding 1865: arrivals are forwarded once in eight seconds a player (several guards, one window), and a paid fine ends that:
+    // the next theft, two seconds later beside the same guard, is an arrest again. For less than 1000 gold he does not come a second time.
+    MWMP::ArrestForwards<int> f;
+    CHECK(f.due(control, 100.0));
+    CHECK(!f.due(control, 102.0)); // the second guard, the window is open
+    CHECK(f.due(999, 102.0)); // somebody else's arrest is their own
+    f.paid(control);
+    CHECK(f.due(control, 104.0));
+    CHECK(!f.due(control, 111.9));
+    CHECK(!f.due(999, 109.9)); // and one player's fine ends nobody else's
+    CHECK(f.due(control, 112.0));
     std::printf("%d checks, %d failed\\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }
@@ -87,7 +98,9 @@ test('OT3-1083: actorAttacked asks the prompt before the assault and the fight; 
   srcMatch(body.slice(gate, crime), /return true;/);
   const puppets = readFileSync(join(MWMP, 'puppets.cpp'), 'utf8');
   const rec = puppets.slice(puppets.indexOf('void recordArrest('));
-  const cooldown = rec.indexOf('sArrestCooldown');
+  const cooldown = rec.indexOf('arrestForwards().due(');
   const opened = rec.indexOf('arrestPrompts().reached(');
   assert.ok(opened > 0 && opened < cooldown, 'every arrival opens the window, before the forward cooldown can return');
+  const set = puppets.slice(puppets.indexOf('void setAvatarBounty('));
+  srcMatch(set.slice(0, set.indexOf('\n    }\n')), /if \(bounty <= 0\)\s*arrestForwards\(\)\.paid\(ref\);/, 'finding 1865: a paid fine must end the wait between two arrests');
 });

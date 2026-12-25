@@ -114,12 +114,12 @@ test('OT3-984: wg_post writes the opaque depth by a whole-texture copy, or the n
   const post = read('wg_post.cpp');
   const enc = body(post, 'bool encodeOpaqueDepth(WGPUCommandEncoder enc, PostTargets& t)');
   srcMatch(enc, /opaqueDepthWrite\(t\.plan, t\.depth != nullptr, t\.depthMs != nullptr\)/);
-  srcMatch(enc, /makeTexture\("omw-pp-opaque-depth", t\.width, t\.height, WGPUTextureFormat_Depth32Float, 1,/);
+  srcMatch(enc, /makeTexture\(rtguard::Target::OpaqueDepth, "omw-pp-opaque-depth", t\.width, t\.height, WGPUTextureFormat_Depth32Float, 1,/);
   srcMatch(enc, /encodeResolveInto\(enc, t\.depthMs, t\.opaqueDepth, opaqueDepthNearestIsMax\(t\.plan\)\)/);
   srcMatch(enc, /src\.aspect = WGPUTextureAspect_All;/);
   srcMatch(enc, /wgpuCommandEncoderCopyTextureToTexture\(enc, &src, &dst, &size\);/);
   // The copy's source must be CopySrc; the opaque texture goes with the other targets.
-  srcMatch(post, /t\.depth = makeTexture\(\s*"omw-pp-depth", w, h, WGPUTextureFormat_Depth32Float, 1, sampledRT \| WGPUTextureUsage_CopySrc\);/);
+  srcMatch(post, /t\.depth = makeTexture\(\s*rtguard::Target::PostScene, "omw-pp-depth", w, h, WGPUTextureFormat_Depth32Float, 1, sampledRT \| WGPUTextureUsage_CopySrc\);/);
   srcMatch(body(post, 'void destroyPostTargets(PostTargets& t)'), /drop\(t\.opaqueDepth\);/);
   // The post depth resolve is the same pass, unchanged in what it writes.
   srcMatch(body(post, 'void encodeDepthResolve(WGPUCommandEncoder enc, const PostTargets& t)'),

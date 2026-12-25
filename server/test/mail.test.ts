@@ -21,7 +21,7 @@ function player(n: number): Player {
 }
 
 /** One server process over `dir`: the store, trades and mail wired as server.ts wires them. */
-function boot(dir: string, opts: { cfg?: Partial<MailConfig>; online?: Player[]; bound?: Set<string>; clock?: { t: number } } = {}) {
+function boot(dir: string, opts: { cfg?: Partial<MailConfig>; online?: Player[]; bound?: Set<string>; clock?: { t: number }; friends?: (a: string, b: string) => boolean; charsOf?: (a: string) => string[] } = {}) {
   const store = new PlayerStore(dir, 'w1');
   const online = opts.online ?? [];
   const sent: Sent[] = [];
@@ -53,6 +53,7 @@ function boot(dir: string, opts: { cfg?: Partial<MailConfig>; online?: Player[];
     refuses: (from, to) => from === 'a9' || to === 'a9',
     send: (p, event, body) => sent.push({ to: p.charId, event, body }),
     now: () => clock.t,
+    ...(opts.friends ? { friends: opts.friends } : {}), ...(opts.charsOf ? { charsOf: opts.charsOf } : {}),
   });
   const ev = (p: Player, name: string, body: Record<string, string> = {}) => mail.handleEvent(p, name, new Map(Object.entries(body)));
   const result = () => sent.filter((s) => s.event === 'MailResult').at(-1)?.body;
@@ -270,6 +271,19 @@ test('item states and stolen marks travel inside the letter', (t) => {
   assert.ok(apply.states && apply.stolen);
 });
 
+test('393: a letter carries the spare copy with its own wear, not that of the one in hand', (t) => {
+  const a = player(1), w = boot(tmpDataDir(t), { online: [a] });
+  w.store.batch(() => w.store.update('c1', (d) => {
+    d.inventory = [{ id: 'iron_longsword', n: 2 }];
+    d.itemStates = { iron_longsword: [{ n: 1, condition: 37 }, { n: 1, condition: 800 }] };
+  }, 'now'));
+  const worn = new Map([[1, new Map<string, unknown>([['id', 'iron_longsword'], ['n', 1], ['condition', 37]])]]);
+  w.mail.handleEvent(a, 'MailSend', new Map<string, unknown>([['name', 'P2'], ['worn', worn],
+    ['payload', payload({ items: [{ id: 'iron_longsword', n: 1 }] })]]) as never);
+  assert.deepEqual(w.mailStore.inbox('c2')[0]!.escrow?.states, { iron_longsword: [{ n: 1, condition: 800 }] });
+  assert.deepEqual(w.store.getCached('c1')!.itemStates, { iron_longsword: [{ n: 1, condition: 37 }] });
+});
+
 test('off by default: every op answers disabled and nothing moves', (t) => {
   const dir = tmpDataDir(t);
   const a = player(1);
@@ -310,4 +324,70 @@ test('erasing a character: someone else\'s items in letters to them go back, the
   assert.equal(theirs.body, '', 'what the erased character wrote is gone');
   assert.equal(theirs.fromName, '(deleted)');
   assert.deepEqual(theirs.escrow?.items, [{ id: 'gold_001', n: 3 }], 'the items they sent stay the recipient\'s');
+});
+
+// Finding 320: a letter is shown on another player's page, so its subject and body follow the chat
+// rules (OT3-278): no bidi overrides, isolates, zero-width spaces or C1 controls, and the subject is
+// one line. The body keeps its line breaks.
+test('parseDraft: bidi overrides, zero-width and C1 controls are stripped; the subject is one line', () => {
+  const d = parseDraft(payload({ subject: 'gift\nFrom: Staff ‮exe.lol', body: 'line one\nline​ two\u0085⁦x⁩' }), 200);
+  assert.ok(typeof d !== 'string');
+  assert.equal(d.subject, 'gift From: Staff exe.lol');
+  assert.equal(d.body, 'line one\nline twox');
+});
+
+// Finding 391: a letter whose sender's character was erased, left unclaimed, went "back to its
+// sender" at expiry: to_char became the erased character's id, and the items sat in a mailbox no
+// one can open. The items are the recipient's (eraseCharMail), so the letter no longer expires.
+test('finding 391: an unclaimed letter from an erased character never expires back to the ghost', async (t) => {
+  const dir = tmpDataDir(t);
+  const a = player(1), b = player(2);
+  const clock = { t: 1_000 };
+  const w = boot(dir, { online: [a, b], clock });
+  seed(w.store, 'c1', []);
+  seed(w.store, 'c2', [{ id: 'gold_001', n: 10 }]);
+  w.ev(b, 'MailSend', { name: 'P1', payload: payload({ body: 'for you', gold: 3 }) });
+  await w.store.erase('c2');
+  clock.t += 10 * CFG.expiryMs;
+  w.mail.sweep();
+  assert.equal(w.mailStore.inbox('c2').length, 0, 'nothing went to the erased character');
+  const box = w.mailStore.inbox('c1');
+  assert.equal(box.length, 1, 'the letter is still in the recipient\'s box');
+  assert.equal(box[0]!.expiresAt, undefined, 'and no longer expires');
+  w.ev(a, 'MailCollect', { id: String(box[0]!.id) });
+  assert.equal(w.inv('c1').get('gold_001'), 3);
+});
+
+test('finding 391: a letter already erased before the fix (from "(deleted)") is not returned at expiry', (t) => {
+  const dir = tmpDataDir(t);
+  const a = player(1);
+  const clock = { t: 1_000 };
+  const w = boot(dir, { online: [a], clock });
+  seed(w.store, 'c1', []);
+  seed(w.store, 'c2', [{ id: 'gold_001', n: 10 }]);
+  w.ev(player(2), 'MailSend', { name: 'P1', payload: payload({ gold: 2 }) });
+  w.store.database.prepare("UPDATE mail SET from_name = '(deleted)', from_char = 'gone'").run();
+  clock.t += 10 * CFG.expiryMs;
+  w.mail.sweep();
+  const box = w.mailStore.inbox('c1');
+  assert.equal(box.length, 1, 'kept by the recipient');
+  assert.equal(box[0]!.expiresAt, undefined);
+  assert.equal(w.mailStore.inbox('gone').length, 0);
+});
+
+// OT3-1063 finding 1792: ONE STRANGER FILLS NOBODY'S MAILBOX. Fifty letters, twenty an hour: after three hours nobody else
+// could write to that character, until each letter had been thrown away by hand.
+test('finding 1792: a stranger may have five letters in a mailbox, a friend as many as fit', () => {
+  const one = player(1), two = player(2), three = player(3), four = player(4);
+  const w = boot(tmpDataDir(), { cfg: { mailboxCap: 20 }, friends: (a, b) => [a, b].sort().join() === 'a1,a3',
+    charsOf: (a) => a === 'a2' ? ['c2', 'c4'] : [`c${a.slice(1)}`] }); // P2 and P4 are two characters of one account
+  four.accountKey = 'a2';
+  const write = (from: Player, n: number) => { let ok = 0; for (let i = 0; i < n; i++) { w.ev(from, 'MailSend', { name: 'P1', payload: payload({ subject: `no. ${i}`, body: 'x' }) }); if (w.result()?.ok) ok++; } return ok; };
+  assert.equal(write(two, 8), 5, 'a stranger');
+  assert.equal(w.result()?.detail, 'mailbox_full');
+  assert.equal(write(four, 2), 0, 'nor with a second character');
+  assert.equal(write(three, 8), 8, 'a friend');
+  const id = w.mailStore.inbox('c1', 50).find((m) => m.fromChar === 'c2')!.id;
+  w.ev(one, 'MailDelete', { id: String(id) });
+  assert.equal(write(four, 2), 1, 'thrown away: there is room for one again');
 });

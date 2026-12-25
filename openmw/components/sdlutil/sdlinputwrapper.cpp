@@ -7,6 +7,10 @@
 
 #include <osgViewer/Viewer>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 namespace SDLUtil
 {
 
@@ -80,6 +84,10 @@ namespace SDLUtil
             return;
         }
 
+#ifdef __EMSCRIPTEN__
+        const bool look = mWebMotion.isLook(EM_ASM_INT({ return document.pointerLockElement ? 1 : 0; }) != 0);
+#endif
+
         while (SDL_PollEvent(&evt))
         {
 #if SDL_VERSION_ATLEAST(2, 30, 50)
@@ -104,9 +112,11 @@ namespace SDLUtil
 #ifdef __EMSCRIPTEN__
                         // Under emscripten, SDL emits MOUSEMOTION with xrel/yrel derived from
                         // canvas mousemove deltas even when Pointer Lock isn't held and the
-                        // canvas reports no input focus. Always deliver motion so first-person
-                        // camera look works without requiring a pointer-lock gesture.
-                        mMouseListener->mouseMoved(_packageMouseMotion(evt));
+                        // canvas reports no input focus. Deliver it, so first-person camera look
+                        // works where the lock is never given; once it was, the free cursor is not
+                        // the camera's (finding 604).
+                        if (look || !mWantRelative)
+                            mMouseListener->mouseMoved(_packageMouseMotion(evt));
 #else
                         if (!mWantRelative || mWindowHasFocus)
                             mMouseListener->mouseMoved(_packageMouseMotion(evt));
@@ -447,6 +457,17 @@ namespace SDLUtil
             packEvt.y = static_cast<Sint32>(mMouseY * mScaleY);
             packEvt.xrel = static_cast<Sint32>(evt.motion.xrel * mScaleX);
             packEvt.yrel = static_cast<Sint32>(evt.motion.yrel * mScaleY);
+#ifdef __EMSCRIPTEN__
+            // Finding 603: SDL's backend scales the deltas by the canvas, whose size follows the antialiasing
+            // setting and the pixel budget; the camera's speed must not.
+            int width = 0;
+            SDL_GL_GetDrawableSize(mSDLWindow, &width, nullptr);
+            const double cssWidth = EM_ASM_DOUBLE({ return globalThis.innerWidth || 0; });
+            const double dpr = EM_ASM_DOUBLE({ return globalThis.devicePixelRatio || 1; });
+            const double scale = WebRelativeMotion::scale(width, cssWidth, dpr);
+            packEvt.xrel = mWebMotion.x(packEvt.xrel, scale);
+            packEvt.yrel = mWebMotion.y(packEvt.yrel, scale);
+#endif
             packEvt.type = SDL_MOUSEMOTION;
             if (mFirstMouseMove)
             {

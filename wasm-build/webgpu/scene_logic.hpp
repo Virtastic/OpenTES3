@@ -35,6 +35,8 @@
 
 #pragma once
 
+#include "wg_gllink.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -43,6 +45,8 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace OmwWgpu
@@ -714,6 +718,9 @@ namespace OmwWgpu
     // Parses the `.reflect` sidecar of a WGSL module (format in docs/WEBGPU.md "WG5 <-> WG6
     // module contract"). Unknown directives are an error: a newer bake must bump the version.
     bool parseReflection(std::string_view text, Reflection& out, std::string& error);
+    // OT3-2219: the uniforms and samplers of a module its WGSL reads, added to `out` (once each) with their
+    // GL types, as a linked GL program lists its active ones (wg_gllink.hpp).
+    void namesRead(const Reflection& r, std::string_view wgsl, std::vector<omw::wg::gllink::Name>& out);
 
     // Writes `count` source values into a block at `offset` with WGSL layout. Floats come as
     // floats; matrices as GL hands them to glUniformMatrix*fv (column-major, 9 or 16 floats per
@@ -754,6 +761,55 @@ namespace OmwWgpu
     // hashed modules were never looked up (OT3-248: "wgsl miss: main <hash>" with the module baked).
     std::vector<std::string> wgslModuleCandidates(
         std::string_view templateName, std::string_view hash16, bool clipDistances, std::string_view stage = {});
+
+    // ---- nearest baked key (OT3-1801, coverage gap 7) -------------------------------------------
+    // A scene shader whose exact source the bake lacks used to draw nothing for the whole session.
+    // permutations.mjs records every ShaderManager key it expands, per global define set
+    // (GLOBAL_DEFINE_SETS index), and wgsl-bake.mjs writes the translated ones to wgsl/out/fallback.idx,
+    // one "<set>\t<hash16>\t<key>" line each. The engine tags each ShaderManager shader with its key
+    // (osg user value "omwKey"). On a miss the bridge drops optional defines in a fixed order until the
+    // vertex AND fragment keys of one set both exist (the pair must come from one program: varyings),
+    // in the set the session's hits come from. The look degrades (no relief, no glow) instead of a hole.
+    // Order: alphaToCoverage, specular, gloss, normal (with reconstructNormalZ/parallax/follows),
+    // detail, dark, decal, env, bump, emissive, glow; each step keeps the earlier drops.
+    std::vector<std::string> fallbackDefineSets(std::string_view defines);
+    // Finding 1354 (OT3-2659): how far the baked `have` is from the asked `want` ("a=1|b=0" lists), or -1 when a
+    // draw of `want` cannot use it. For a key the drops above do not reach: a campfire's smoke that adds AND tests
+    // alpha was baked neither way together, and that one mesh sent the tab to WebGL2. A shader that needs what the
+    // draw does not bring (a map, a soft edge's depth, an alpha reference, a texture matrix) is refused; one that
+    // leaves something out costs what the player sees of it.
+    int nearestCost(std::string_view want, std::string_view have);
+    // The StateSet defines OSG put before a source, as the end of its key: "#define FORCE_OPAQUE 1\n" -> "|#FORCE_OPAQUE=1".
+    std::string variantKey(std::string_view defineStr);
+    // The defines of a key that are on, for a log line: "additiveBlending alphaFunc=516 diffuseMap particle".
+    std::string shortKey(std::string_view key);
+    // "compatibility/objects.frag|a=1|b=0" -> {"compatibility/objects.frag", "a=1|b=0"}
+    std::pair<std::string_view, std::string_view> splitShaderKey(std::string_view key);
+    class FallbackIndex
+    {
+    public:
+        // Returns the number of lines read; malformed lines are skipped.
+        std::size_t parse(std::string_view text);
+        bool empty() const { return mByKey.empty(); }
+        // The global define set a baked hash belongs to (-1 when it is not in the index), and whether it is in no
+        // other: a vertex shader that reads no light setting is the same source in several sets.
+        int setOf(std::string_view hash16) const;
+        bool oneSet(std::string_view hash16) const;
+        std::string hashFor(std::string_view key, int set) const;
+        // The nearest pair for a missed program: {vertex hash, fragment hash, defines}, or nullopt. The fragment key
+        // may end in a StateSet define ("|#FORCE_OPAQUE=1", the character preview): only the same variant serves.
+        struct Choice
+        {
+            std::string vertHash, fragHash, defines;
+            bool nearest = false; // no dropped map led there: a gap in the bake's list, and the log says so
+        };
+        std::optional<Choice> choose(std::string_view vertKey, std::string_view fragKey, int set) const;
+
+    private:
+        std::unordered_map<std::string, std::vector<std::pair<int, std::string>>> mByKey;
+        std::unordered_map<std::string, int> mSetOf;
+        std::unordered_set<std::string> mShared;
+    };
 
     // ---- pipeline cache key -------------------------------------------------------------------
     // Vertex buffers a draw binds (WebGPU's default maxVertexBuffers is 8, fewer than OpenMW's
@@ -839,6 +895,195 @@ namespace OmwWgpu
         std::uint64_t hash() const;
         bool operator==(const PipelineKey& o) const { return encode() == o.encode(); }
     };
+    // OT3-1792: the inverse of encodeInto, for keys recorded on an earlier boot. False (out left
+    // unspecified) unless the bytes are exactly what encodeInto writes for the decoded key: the
+    // re-encode must give the same bytes back, so a truncated or corrupt record never reaches a
+    // pipeline descriptor.
+    bool decodePipelineKey(const std::uint8_t* data, std::size_t size, PipelineKey& out);
+
+    // OT3-1792: the loading-screen pipeline prewarm. Every pipeline the scene draws with is recorded
+    // (its two module paths plus its encoded key) and kept in localStorage; the next boot starts
+    // createRenderPipelineAsync for each recorded key as soon as the device is up, and the loading
+    // screen stays up (at most kPrewarmHoldMs) until they have landed, so the first visible frames find
+    // their pipelines instead of skipping the draws (OT3-1789) for a few frames.
+    // Only exact recorded keys are compiled: no new permutations.
+    struct PrewarmEntry
+    {
+        std::string vertexPath, fragmentPath;
+        std::vector<std::uint8_t> key; // PipelineKey::encode bytes
+        std::uint32_t seen = 0; // OT3-1836: the last session that drew with it (PrewarmList::session)
+    };
+    constexpr std::size_t kPrewarmMaxEntries = 256;
+    constexpr std::uint32_t kPrewarmKeepSessions = 8; // an entry no session drew with for longer is dropped
+    constexpr std::size_t kPrewarmInFlight = 8; // async creations in flight, the draws' own (OT3-1789) included
+    constexpr double kPrewarmHoldMs = 3000.0; // the longest the loading screen waits for it
+    // OT3-1836: the version of the stored list: its text and PipelineKey::encodeInto's bytes. Bump it when
+    // either changes (scene_logic_test pins the encoding).
+    constexpr int kPrewarmFormat = 2;
+    // OT3-1836: the localStorage name of the list. `stamp` is wgsl/content.hash (wgsl-bake.mjs: the hash of
+    // every baked module), so a new engine with the same shaders keeps the list; without one, the engine version.
+    inline constexpr const char* kPrewarmStoragePrefix = "omw.wgpu.prewarm/";
+    std::string prewarmStorageKey(const std::string& stamp, const std::string& engineVersion);
+    // One record per line: "<vs path>\t<fs path>\t<key hex>\t<last session>\n".
+    std::string formatPrewarmLine(const PrewarmEntry& e);
+    // Parses a stored list: malformed lines and duplicates are dropped, at most `maxEntries` kept.
+    std::vector<PrewarmEntry> parsePrewarmList(const std::string& text, std::size_t maxEntries = kPrewarmMaxEntries);
+    // OT3-1836: the recorded list. Before, it was seeded with the old list and froze when full: keys of a
+    // tier or area the player left stayed for good and new ones were never stored.
+    class PrewarmList
+    {
+    public:
+        // Reads the stored text and opens the next session. entries(): most recently drawn with first.
+        void load(const std::string& text);
+        // A pipeline this session drew with. A new one takes the place of the least recently seen when the
+        // list is full. True when the stored text changed.
+        bool use(const std::string& vertexPath, const std::string& fragmentPath, const std::vector<std::uint8_t>& key);
+        // A recorded key that failed to compile. True when it was there.
+        bool drop(const std::vector<std::uint8_t>& key);
+        std::string text() const; // "#<session>\n", then the records
+        const std::vector<PrewarmEntry>& entries() const { return mEntries; }
+        std::uint32_t session() const { return mSession; }
+
+    private:
+        std::vector<PrewarmEntry> mEntries;
+        std::uint32_t mSession = 1;
+    };
+
+    // Finding 830: a first visit has no list, so a release ships one (play/gpu-pipelines.txt, which s2096 records and
+    // wasm-build/webgpu/pipeline-list.mjs writes; the page fetches it beside the engine). Its text and `variant`, which
+    // shaders and render targets this session uses ("maps=2 pbr=1 hdr=1", index.html omwGpuListVariant), give the entries
+    // to make after `own`, in the order a tour of the world drew them, at most `room`. Without clip distances the plain
+    // module takes the place of the .clip one, which would be a WebGPU error there. Another format, another variant, a
+    // damaged line or no list at all give less or nothing, never an error.
+    std::vector<PrewarmEntry> shippedPrewarm(const std::string& text, const std::string& variant, bool clipDistances,
+        const std::vector<PrewarmEntry>& own, std::size_t room);
+    constexpr std::size_t kShippedHold = 64; // so many of them the loading screen waits for: the start's
+    constexpr std::size_t kPrewarmBehind = 2; // in flight while the player plays
+    // One shadow map is the low tier: a small card compiles fewer at once.
+    std::size_t prewarmInFlightFor(const std::string& variant);
+
+    struct PrewarmState
+    {
+        enum Phase : int
+        {
+            Idle = 0, // no recorded list (a first boot) or not started
+            Running = 1,
+            Ready = 2, // every recorded key landed (or failed)
+            TimedOut = 3, // the loading screen stopped waiting; the rest still lands in the background
+        };
+        int phase = Idle;
+        std::size_t total = 0, started = 0, done = 0, failed = 0;
+        std::size_t needed = 0; // the loading screen waits for the first so many
+        std::size_t inFlight = kPrewarmInFlight;
+        bool holding = false; // a loading screen waits
+        void begin(std::size_t n)
+        {
+            total = needed = n;
+            started = done = failed = 0;
+            phase = n ? Running : Ready;
+        }
+        // Finding 830: `n` more behind them; the loading screen waits for the first `wait` of those too, unless the
+        // world is on the screen already (`worldDrawn`: the file came late).
+        void add(std::size_t n, std::size_t wait, bool worldDrawn)
+        {
+            if (n == 0)
+                return;
+            needed = worldDrawn ? needed : total + std::min(n, wait);
+            total += n;
+            if (phase != TimedOut)
+                phase = Running;
+        }
+        // How many more to start now (keeps at most `inFlight` in flight). OT3-1836: `drawsWaiting` is
+        // the async creations draws are waiting for (OT3-1789): they start at once and the prewarm makes room.
+        // Finding 830: while the player plays, two at a time, and none while a draw waits.
+        std::size_t toStart(std::size_t drawsWaiting = 0, bool worldDrawn = false) const
+        {
+            const bool behind = worldDrawn && !holding;
+            if (behind && drawsWaiting > 0)
+                return 0;
+            const std::size_t limit = behind ? std::min(kPrewarmBehind, inFlight) : inFlight;
+            const std::size_t now = started - done + drawsWaiting;
+            if (started >= total || now >= limit)
+                return 0;
+            return std::min(total - started, limit - now);
+        }
+        void onStarted() { ++started; }
+        void onDone(bool ok)
+        {
+            ++done;
+            if (!ok)
+                ++failed;
+            if (done >= total && (phase == Running || phase == TimedOut))
+                phase = Ready;
+        }
+        // An entry that cannot be started (bad key, module missing, already made) counts as done.
+        void onSkipped()
+        {
+            ++started;
+            onDone(true);
+        }
+        // The loading screen's question: wait for the prewarm? `heldMs` is how long it has waited;
+        // past kPrewarmHoldMs the answer is no for good (phase TimedOut).
+        bool holdLoadingScreen(double heldMs)
+        {
+            holding = phase == Running && done < needed && heldMs < kPrewarmHoldMs;
+            if (phase == Running && done < needed && !holding)
+                phase = TimedOut;
+            return holding;
+        }
+    };
+
+    // Finding 830: how long the draws of one pipeline wait for it. A creation the browser never answers would leave its
+    // mesh out for good: past this many frames that were drawn without it, the draw makes its own.
+    constexpr std::uint32_t kPipelineWaitFrames = 600; // 10 s at 60 fps
+    class PipelineWait
+    {
+    public:
+        bool over(std::uint64_t frame)
+        {
+            if (frame != mFrame)
+            {
+                mFrame = frame;
+                ++mFrames;
+            }
+            return mFrames > kPipelineWaitFrames;
+        }
+
+    private:
+        std::uint64_t mFrame = 0;
+        std::uint32_t mFrames = 0;
+    };
+
+    // Finding 827: what waits when the pipeline of a draw does not exist yet.
+    enum class PipelineNeed : std::uint8_t
+    {
+        Appears, // the object was not in this picture yet: it appears once its pipeline has landed
+        OnScreen, // it was (another shader or state now: a glow, a fade), or it is the ground: a hole
+        Now, // the interface, and a picture drawn once
+    };
+    // The formats and conventions a pass gives its pipelines, as one number (never 0).
+    std::uint64_t passSignature(const TexFormat* colors, std::uint8_t colorCount, std::uint8_t opaqueAlpha,
+        std::uint8_t samples, TexFormat depth, bool flipY);
+    // The kinds of pass (passSignature) a geometry was drawn in, the newest three.
+    class SeenPasses
+    {
+    public:
+        bool has(std::uint64_t pass) const
+        {
+            return pass != 0 && (mSeen[0] == pass || mSeen[1] == pass || mSeen[2] == pass);
+        }
+        void add(std::uint64_t pass)
+        {
+            if (has(pass))
+                return;
+            mSeen[mNext] = pass;
+            mNext = static_cast<std::uint8_t>((mNext + 1) % mSeen.size());
+        }
+
+    private:
+        std::array<std::uint64_t, 3> mSeen{};
+        std::uint8_t mNext = 0;
+    };
 
     // Counts pipeline creations and says when one happened after warm-up (acceptance: 0).
     struct PipelineStats
@@ -853,10 +1098,50 @@ namespace OmwWgpu
         std::uint64_t framesWithCreationAfterWarmup = 0;
         std::uint64_t lastCreationFrame = 0, lastCreationFrameCount = 0, worstFrameCount = 0;
         std::uint64_t frame = 0;
+        // OT3-1789: first-sight pipelines past a small per-frame budget are created with
+        // createRenderPipelineAsync, and their draws are skipped until the pipeline arrives. A frame
+        // that met 13-70 new permutations used to compile them all synchronously in one main-thread
+        // task (50-500 ms each on weak integrated GPUs: one 2-5 s stall per session, the browser's
+        // "page is slowing down" prompt). At most kSyncPerFrame are made synchronously in a frame
+        // (so a one-shot render-to-texture still gets its pipeline at once), the rest go async.
+        // OT3-2084: two were not enough for the pictures that are drawn once (OneShotPasses below).
+        // Finding 827: and while walking, where new pipelines come one at a time, two a frame meant each
+        // of them on the spot. The budget is for what is on the screen already.
+        static constexpr std::uint64_t kSyncPerFrame = 2;
+        std::uint64_t syncThisFrame = 0;
+        std::uint64_t asyncStarted = 0, asyncPending = 0, asyncFailed = 0;
+        std::uint64_t deferredDraws = 0; // primitives skipped while their pipeline was pending
+        // OT3-2084: the ones among them whose pipeline will still land (one that failed never does).
+        std::uint64_t waitingDraws = 0;
+        void onWaitingDraw() { ++waitingDraws; }
         void beginFrame(std::uint64_t frameNumber)
         {
             frame = frameNumber;
             createdThisFrame = 0;
+            syncThisFrame = 0;
+        }
+        // True when the next new pipeline may be created synchronously in this frame.
+        bool createSync(PipelineNeed need) const
+        {
+            return need == PipelineNeed::Now || (need == PipelineNeed::OnScreen && syncThisFrame < kSyncPerFrame);
+        }
+        void onSyncCreate()
+        {
+            ++syncThisFrame;
+            onCreate();
+        }
+        void onAsyncStart()
+        {
+            ++asyncStarted;
+            ++asyncPending;
+        }
+        void onAsyncDone(bool ok)
+        {
+            if (asyncPending)
+                --asyncPending;
+            if (!ok)
+                ++asyncFailed;
+            onCreate();
         }
         void onCreate()
         {
@@ -870,6 +1155,84 @@ namespace OmwWgpu
         // The [gpu] line to print at most once per second, or empty when nothing changed:
         // "[gpu] pipelines created after warm-up: n (total t; in f frames, last frame F: k, worst w)".
         std::string takeLogLine();
+    };
+
+    // ---- OT3-2084: pictures that are drawn once ------------------------------------------------
+    // A draw whose pipeline is still compiling is skipped and drawn from the frame it lands (OT3-1789).
+    // The world gets that frame; a camera that draws once and is then switched off (the inventory doll,
+    // the race preview, a local map tile) does not, and its picture kept the hole. This remembers, for
+    // each render-to-texture camera, whether its newest frame skipped such a draw (waitingDraws grew
+    // between begin and end) or had no surface to record into (lost): the engine asks before it switches
+    // the camera off (MWRender::WebGpu::rttIncomplete). `target`: the texture the camera draws into, for
+    // what copies it once (the world map takes a local map tile: whole).
+    class OneShotPasses
+    {
+    public:
+        void newFrame() { ++mFrame; }
+        // `waiting`: PipelineStats::waitingDraws now. Closes the pass before, if it is still open.
+        void begin(const void* camera, std::uint64_t waiting, const void* target = nullptr)
+        {
+            end(waiting);
+            Entry& e = entryOf(camera);
+            mOpen = &e;
+            mTarget = target;
+            mAtBegin = waiting;
+        }
+        void end(std::uint64_t waiting)
+        {
+            if (!mOpen)
+                return;
+            if (waiting != mAtBegin)
+                mOpen->incomplete = true;
+            if (mTarget && mOpen->incomplete)
+                mWhole.erase(mTarget);
+            else if (mTarget)
+                mWhole.insert(mTarget);
+            mOpen = nullptr;
+        }
+        // The newest frame drawn into the texture lacks nothing (false: never drawn into).
+        bool whole(const void* target) const { return mWhole.count(target) != 0; }
+        void lost(const void* camera) { entryOf(camera).incomplete = true; }
+        bool incomplete(const void* camera) const
+        {
+            const auto it = mCameras.find(camera);
+            return it != mCameras.end() && it->second.incomplete;
+        }
+        // A camera or a texture that is gone: its address may come back as another one.
+        void forget(const void* camera)
+        {
+            mWhole.erase(camera);
+            const auto it = mCameras.find(camera);
+            if (it == mCameras.end())
+                return;
+            if (mOpen == &it->second)
+                mOpen = nullptr;
+            mCameras.erase(it);
+        }
+
+    private:
+        struct Entry
+        {
+            std::uint64_t frame = 0;
+            bool incomplete = false;
+        };
+        // A camera may have several passes in one frame (it continues after a dispatch): they add up.
+        Entry& entryOf(const void* camera)
+        {
+            Entry& e = mCameras[camera]; // unordered_map: an entry does not move
+            if (e.frame != mFrame)
+            {
+                e.frame = mFrame;
+                e.incomplete = false;
+            }
+            return e;
+        }
+        std::unordered_map<const void*, Entry> mCameras;
+        std::unordered_set<const void*> mWhole; // textures
+        Entry* mOpen = nullptr;
+        const void* mTarget = nullptr;
+        std::uint64_t mAtBegin = 0;
+        std::uint64_t mFrame = 1;
     };
 
     // ---- particles (WG7) ----------------------------------------------------------------------
@@ -886,7 +1249,7 @@ namespace OmwWgpu
         float center[3] = { 0, 0, 0 };
         float halfExtent = 0; // current size * sqrt(level of detail)
         float rgba[4] = { 1, 1, 1, 1 };
-        float rotation = 0; // Particle::getAngle().z(): a turn of the align vectors about local z
+        float rotation[3] = { 0, 0, 0 }; // Particle::getAngle(): turns of the align vectors about local x, y, z
         float s = 0, t = 0, sTile = 1, tTile = 1;
     };
     // The system's corner axes (X, Y above) as drawImplementation computes them:
@@ -896,8 +1259,9 @@ namespace OmwWgpu
     //              k = 1 / |MV * align| for LOCAL_COORDINATES, 1 / |MV * align|^2 for
     //              WORLD_COORDINATES (osgParticle's default: the size is in world units whatever
     //              scale the system's transforms carry).
-    // A rotated particle turns the (scaled) align vectors about local z first (R.makeRotate with
-    // the x/y angles 0, which nothing in OpenMW sets), then the billboard MV as above.
+    // A rotated particle turns the (scaled) align vectors first, about local x, then y, then z
+    // (v * R, R.makeRotate(ax, X, ay, Y, az, Z)), then the billboard MV as above. The ripples and the
+    // NIF systems turn about z; rain about x, by the wind (OT3-2056: skyutil.cpp RainShooter::shoot).
     struct ParticleFrame
     {
         bool billboard = true;
@@ -906,7 +1270,7 @@ namespace OmwWgpu
         double mv[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
         bool worldScale = true; // ParticleScaleReferenceFrame WORLD_COORDINATES
     };
-    void particleAxes(const ParticleFrame& frame, float rotationZ, float outX[3], float outY[3]);
+    void particleAxes(const ParticleFrame& frame, const float rotation[3], float outX[3], float outY[3]);
     // Appends 4 vertices per particle: positions (3 floats), colours (4), texcoords (2).
     void buildParticleQuads(const ParticleIn* particles, std::size_t count, const ParticleFrame& frame,
         std::vector<float>& positions, std::vector<float>& colors, std::vector<float>& uvs);
@@ -1111,6 +1475,16 @@ namespace OmwWgpu
     // where OSG takes it, in CullVisitor::apply(osg::Camera&): `previousStage` is that stage's clear
     // (already resolved by OSG), and each inherited bit takes it.
     StageClear clearAtCull(const CameraClearSetting& camera, const StageClear& previousStage);
+
+    // OT3-2145: GL clears a camera's target when its stage is drawn, with draws in it or not. A pass opens (and
+    // clears) here with the first recorded draw, so a stage without any kept its old picture: GlobalMap::clear()
+    // is a camera with nothing but a clear, and indoors the sky's picture is empty. `opened`: how many passes
+    // the recorder had opened before the stage drew, and has now.
+    inline bool clearsUndrawnStage(std::uint32_t clearMask, std::uint64_t opened, std::uint64_t openedNow)
+    {
+        constexpr std::uint32_t depth = 0x100, color = 0x4000; // GL_DEPTH_BUFFER_BIT, GL_COLOR_BUFFER_BIT
+        return (clearMask & (color | depth)) != 0 && opened == openedNow;
+    }
 
     // ---- OT3-963: a render-to-texture pass inside a camera's pass (the distortion bin) -----------
     // GL: MWRender::DistortionCallback (mwrender/distortion.cpp) draws render bin 14 ("Distortion",
@@ -1362,6 +1736,22 @@ namespace OmwWgpu
             mTouched.clear();
         }
         std::size_t touched() const { return mTouched.size(); }
+        // OT3-1841: which names WebGPU lacks and GL has (MissKind::Missing), as one number: whatever
+        // the counts and the order; 0 for none.
+        std::uint64_t missingSet() const
+        {
+            std::uint64_t set = 0;
+            for (const std::uint32_t i : mTouched)
+            {
+                if (static_cast<MissKind>(i % 3) != MissKind::Missing)
+                    continue;
+                std::uint64_t h = i + 0x9e3779b97f4a7c15ull; // splitmix64
+                h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
+                h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
+                set += h ^ (h >> 31);
+            }
+            return set;
+        }
         // `nameOf(id)` -> the name (the scene's NameTable).
         template <class F>
         MissTally tally(F&& nameOf) const
@@ -1375,6 +1765,39 @@ namespace OmwWgpu
     private:
         std::vector<std::uint32_t> mCounts;
         std::vector<std::uint32_t> mTouched;
+    };
+
+    // OT3-1841: when the '[gpu] frame N:' counters and names are printed; asked once a second. Every 600
+    // frames, and at once for faults not printed before: a set of missing names (MissCounts::missingSet)
+    // or skipped draws. The same faults said every second were half of every log line the clients sent.
+    // `everySecond` (test builds: the harness reads the line per view) prints while anything is missing.
+    class CountersLogGate
+    {
+    public:
+        bool due(std::uint64_t frame, bool skipped, std::uint64_t missingSet, bool everySecond)
+        {
+            bool now = !mPrinted || frame >= mLast + 600;
+            if (skipped || missingSet != 0)
+            {
+                const std::uint64_t key = missingSet * 2 + (skipped ? 1 : 0);
+                const bool fresh
+                    = mSeen.size() < 64 && std::find(mSeen.begin(), mSeen.end(), key) == mSeen.end();
+                if (fresh)
+                    mSeen.push_back(key);
+                now = now || everySecond || fresh;
+            }
+            if (now)
+            {
+                mPrinted = true;
+                mLast = frame;
+            }
+            return now;
+        }
+
+    private:
+        std::vector<std::uint64_t> mSeen;
+        std::uint64_t mLast = 0;
+        bool mPrinted = false;
     };
 
     // A miss classified once per key (a missing texture's name id, unit and bound source); every
@@ -1397,5 +1820,50 @@ namespace OmwWgpu
 
     private:
         std::unordered_map<std::uint64_t, std::uint8_t> mKinds;
+    };
+    // OT3-1793: the [telemetry] line's health fields, summed over its 5 s window (not per frame):
+    // draws that missed a WGSL module, a texture or a uniform GL has, draws skipped, primitives
+    // deferred while their async pipeline was pending (OT3-1789), async creations that failed and
+    // textures the bridge could not convert. Per-frame values go in with addFrame; running totals
+    // (pipeline and texture counters that only grow) with addTotals, which keeps the last total seen
+    // so only the growth since lands in the window. take() returns the sums and starts a new window.
+    struct HealthWindow
+    {
+        struct Sums
+        {
+            std::uint64_t missModules = 0, missTextures = 0, missUniforms = 0, skippedDraws = 0;
+            std::uint64_t deferredDraws = 0, asyncFail = 0, texSkipped = 0;
+        };
+        void addFrame(std::uint64_t missModules, std::uint64_t missTextures, std::uint64_t missUniforms,
+            std::uint64_t skipped)
+        {
+            mSums.missModules += missModules;
+            mSums.missTextures += missTextures;
+            mSums.missUniforms += missUniforms;
+            mSums.skippedDraws += skipped;
+        }
+        void addTotals(std::uint64_t deferredTotal, std::uint64_t asyncFailTotal, std::uint64_t texSkippedTotal)
+        {
+            mSums.deferredDraws += grow(deferredTotal, mSeenDeferred);
+            mSums.asyncFail += grow(asyncFailTotal, mSeenAsyncFail);
+            mSums.texSkipped += grow(texSkippedTotal, mSeenTexSkipped);
+        }
+        Sums take()
+        {
+            const Sums s = mSums;
+            mSums = Sums{};
+            return s;
+        }
+
+    private:
+        // A total below the last one seen (a counter reset) counts from 0.
+        static std::uint64_t grow(std::uint64_t total, std::uint64_t& seen)
+        {
+            const std::uint64_t d = total >= seen ? total - seen : total;
+            seen = total;
+            return d;
+        }
+        Sums mSums;
+        std::uint64_t mSeenDeferred = 0, mSeenAsyncFail = 0, mSeenTexSkipped = 0;
     };
 }

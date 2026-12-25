@@ -71,6 +71,8 @@
 //
 // RETAIL DATA REQUIRED; a TEST_HOOKS engine (snapto:, face:, walk:, rest:, mwscript:, door:enter, vdpin:).
 import assert from 'node:assert/strict';
+import { webgpuMode } from '../gpu-modes.mjs';
+import { offBake } from './_bakeswitch.mjs';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOT, RETAIL } from './_phase.mjs';
@@ -156,6 +158,8 @@ export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('-2,-9')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   assert.ok(PLAN, `the plan: ${PLAN_ERROR}`);
+  const lacks = webgpuMode(process.env.SMOKE_GL) ? offBake(QUERY.query) : [];
+  assert.equal(lacks.join(' '), '', 'DRAWUP_QUERY asks WebGPU for shaders the bake does not hold: run it with HARNESS_RENDERER=webgl2');
   assert.ok(!QUERY.error, QUERY.error); // refused, never dropped: the run would be read as another
   const pass = openPass(ctx, { dir: 'drawup', title: 's1280 draw-up: the anchor stills', ticket: 'OT3-1032', sampleS: 2,
     intro: 'OT3-1032: each place and hour\'s settled still before its sequences, the same camera on both renderers. The sequences and their findings are on drawup.html.' });
@@ -243,11 +247,13 @@ export default async function run(ctx) {
     const states = cap.frames.map((f) => f.state);
     const p0 = states.find((s) => s?.pose)?.pose, p1 = [...states].reverse().find((s) => s?.pose)?.pose;
     const moved = p0 && p1 ? Math.round(Math.hypot(p1.x - p0.x, p1.y - p0.y)) : null;
+    // Straight ahead over open water the picture hardly shifts sideways: the docks' walk went 610 units and read "still" (2026-12-23). For a walk the player's place says it.
+    const moving = kind === 'walk' && moved !== null ? moved >= 50 : res.moving;
     const summary = `${stateSummary(states)}${kind === 'walk' ? `; walked ${moved ?? '?'} u` : ''}${cap.counters ? `; ${cap.counters}` : ''}`;
     writeFileSync(join(dir, 'frames.json'), JSON.stringify({ key: seg.key, place: seg.place, hour: seg.hour, sequence: kind, renderer: R, durationMs: cap.durationMs, cadenceMs: CADENCE,
-      grid: res.grid, horizonRow: res.horizonRow, moving: res.moving, staticTiles: res.staticTiles.length, gpuCounters: cap.counters,
+      grid: res.grid, horizonRow: res.horizonRow, moving, pictureMoves: res.moving, staticTiles: res.staticTiles.length, gpuCounters: cap.counters,
       frames: cap.frames.map((f, k) => ({ k, t: f.t, state: f.state })), pairs: res.perPair, findings }, null, 1) + '\n');
-    return { kind, frames: cap.frames.length, durationMs: cap.durationMs, moving: res.moving, moved, sheet: `${rel}/sheet.png`, strip: `${rel}/strip.png`, sheetW: sheet.width, sheetH: sheet.height,
+    return { kind, frames: cap.frames.length, durationMs: cap.durationMs, moving, moved, sheet: `${rel}/sheet.png`, strip: `${rel}/strip.png`, sheetW: sheet.width, sheetH: sheet.height,
       cols: sheet.cols, cell: sheet.cell, kept, findings, counts: res.counts, stateSummary: summary };
   }
 
@@ -274,7 +280,7 @@ export default async function run(ctx) {
         await reachPose(ctx, c, want, { snap: false });
       } else {
         await toOutdoors(ctx, c);
-        want = { ...place.spot, yaw: place.yaw, pitch: place.pitch };
+        want = { ...place.spot, yaw: place.yaw, pitch: place.pitch, slip: place.slip };
         await reachPose(ctx, c, want, { snap: true });
         const wantSky = placeWeather(place);
         const sky = await awaitSky(ctx, c, wantSky, { timeoutS: SKY_S });
@@ -354,7 +360,7 @@ export default async function run(ctx) {
         ctx.log(`  hour ${h.h0} -> ${h.hour} (want ${HOURS[block]})${h.problem ? ` WRONG: ${h.problem}` : ''}`);
         if (h.problem) failures.push(`hour ${block}: ${h.problem}`);
         // OT3-1651: Clear everywhere, except a place's own weather (Moesring: Blizzard).
-        for (const [r, w] of regionWeathers()) {
+        for (const [r, w] of regionWeathers(PLAN.places.map(placeNamed))) {
           const filed = await forceWeather(ctx, c, [r], w);
           if (!filed.includes(r)) failures.push(`hour ${block}: weather ${w} not filed in ${r} (ChangeWeather on Fargoth)`);
         }

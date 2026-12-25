@@ -127,3 +127,33 @@ Levelled lists and Random rolls run per engine, so the item ledger takes counts 
 sim peer, never from a client. One exception remains: when the peer never answers a roll (it is down or
 does not hold the cell), the first player's own roll is credited. It is bounded to that one roll, logged,
 and rare; accepted for the beta (coordinator decision, product calls delegated by the maintainer).
+
+## OT3-2634: a friend's hireling who dies gives each friend beside it its gear (finding 1425)
+
+Friends who lead out the same NPC one after the other, and lose it each time, all find its gear each time. It is worth 33 gold at most (Mitanne
+Limax's clothes; the slaves 23 or less): only the 155 followers no quest names are concerned, by their retail records.
+
+## OT3-1063: where enemies and townspeople differ from the original on purpose (written down 2026-12-23)
+
+This is how it is built. The maintainer has not been asked about each; every one is a question of balance or taste, so none was changed.
+
+| behaviour | original | here |
+|---|---|---|
+| whom an enemy attacks | the nearest of its enemies | who has done it the most harm (threat table, `[aggro]`, OT3-1077): it changes over at 110 % close by and 130 % from afar. Guards, people on a chase and those who fight somebody with a bounty go by the nearest |
+| an enemy whose players have all gone (farther than 4,096 u, another room, dead, unseen for 10 s) | keeps its wounds and its anger | calms down and is whole again (`resetHeal = true`) |
+| somebody who strolls past and greets you | stops and turns to you | speaks and walks on: they are the same person for everybody. Whoever stands still turns to you, on your page only |
+| outdoors with players in about 15 places and more | every walker plans over the navmesh | beyond the players' circles they walk by the path grid or straight on (finding 1750). Twice the tiles (4,096 of 1,024 polygons) would be possible, for about 14 MB more for each body size, computed |
+
+## OT3-2308: endings that ask for a pack without the dead person's quest item (written down 2026-12-23)
+
+Whoever kills somebody with a quest item has that item in the pack at once, or after the grace of a shared body (OT3-337, OT3-338); in the
+original it lies on the body until somebody takes it. It is bound (OT3-410): the server refuses to let it go on the ground or into a
+merchant's stock. It can be laid into any chest that is no merchant's, which is the character's own copy (OT3-367, `trade-put.test.ts`). So
+the endings below stay open. Read in the game's lines and in our code; not played in a browser.
+
+| ending | what the line asks | what the player does here |
+|---|---|---|
+| `fg_debtorc` 200 | Nar gro-Shagramph dead, no juicedaw ring in the pack | lay the ring into a chest, then speak to Lorbumol; with the ring he asks for it and handing it over writes 100 |
+| `ms_apologies` 110 | Trebonius dead, his potion not in the pack | lay the potion into a chest, or drink it; with it the talk writes 100 and pays |
+| `b4_killwarlovers` 42 | the heart given last, after robe and axe | lay the heart into a chest until the axe is given: the line about the heart comes before the one about the axe |
+| `b4_killwarlovers` 43 | the axe given last | nothing: robe, heart and axe given as the lines offer them end here, in the original too |

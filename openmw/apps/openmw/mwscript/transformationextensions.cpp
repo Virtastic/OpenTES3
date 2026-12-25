@@ -92,6 +92,18 @@ namespace MWScript
                 MWMP::recordScriptNote(std::move(note));
             }
 
+            // Finding 702 (OT3-1063): `float` puts every bobbing crate back at its start each 4 s, which
+            // moves it nowhere. 80 of them (a Vivec Underworks) filled the 20/s script-note queue with moves
+            // that were none. An actor's always counts: a position claim waits for its cause.
+            bool sameRestingPlace(const ESM::Position& before, const MWWorld::Ptr& moved)
+            {
+                if (!moved.isInCell() || moved.getClass().isActor())
+                    return false;
+                const ESM::Position& now = moved.getRefData().getPosition();
+                return before.pos[0] == now.pos[0] && before.pos[1] == now.pos[1] && before.pos[2] == now.pos[2]
+                    && before.rot[2] == now.rot[2];
+            }
+
             // OT3-349: a script moved the local player (noteMoveEffect skips the player). Kept for
             // player.lua, which names the script on the same-cell jump it declares.
             void noteSelfMove(const MWWorld::Ptr& moved)
@@ -649,7 +661,10 @@ namespace MWScript
         // An empty id: the list rolled nothing. nullopt: not an actor, place it here as before.
         static std::optional<ESM::RefId> holderActorRecord(const MWWorld::Ptr& ptr, const ESM::RefId& itemID)
         {
-            if (MWMP::localSpawnsEnabled())
+            // Finding 889: ALSO WHILE THE SIMULATOR IS DOWN. localSpawnsEnabled() goes on for an outage (the body's
+            // fall damage and drowning, its own summons), and asking it here built hunterScript's hunter on this
+            // page alone: `huntercount` held one nobody else had. The server keeps the ask for the next simulator.
+            if (!MWMP::isClient())
                 return std::nullopt;
             if (ptr.getClass().isActor())
                 return itemID;
@@ -815,7 +830,8 @@ namespace MWScript
                     // one is a statue. But the holder never runs THIS script (backlog 214: it is
                     // gated on GetPCSleep / OnActivate / a dialogue result, which only happen
                     // here), so the request travels: scripts/mp asks the server to have the
-                    // holder spawn it, at vanilla's first-choice spot (safePlaceObject dir 0..3).
+                    // holder spawn it, at the spot vanilla would pick here (safePlaceObject's wall test,
+                    // finding 518: the untested first choice was behind the bedroom wall).
                     const std::optional<ESM::RefId> actorId = holderActorRecord(ref.getPtr(), itemID); // finding 180
                     if (actorId)
                     {
@@ -823,11 +839,8 @@ namespace MWScript
                         const bool levelled = *actorId != itemID;
                         if ((i == 0 || levelled) && !actorId->empty())
                         {
-                            const ESM::Position ipos = actor.getRefData().getPosition();
-                            const osg::Quat orientation(ipos.rot[2], osg::Vec3f(0, 0, -1));
-                            const osg::Vec3f axis = direction < 2 ? osg::Vec3f(0, 1, 0) : osg::Vec3f(1, 0, 0);
-                            const float sign = (direction == 0 || direction == 3) ? 1.f : -1.f;
-                            const osg::Vec3f at = ipos.asVec3() + (orientation * axis) * (distance * sign);
+                            const osg::Vec3f at = MWBase::Environment::get().getWorld()->spotBeside(
+                                actor, direction, distance);
                             MWMP::recordScriptNote({ "spawn", {}, false, actorId->serializeText(), levelled ? 1 : count,
                                 MWMP::cellKeyOf(*actor.getCell()), {}, { at.x(), at.y(), at.z() } });
                         }
@@ -921,6 +934,7 @@ namespace MWScript
                 const bool note = notesScriptMove(ptr);
                 const std::string noteCell = note ? MWMP::cellKeyOf(*ptr.getCell()) : std::string();
                 const std::string effectCell = moveEffectCell(ptr);
+                const ESM::Position before = ptr.getRefData().getPosition(); // a copy: finding 702
 
                 MWBase::Environment::get().getWorld()->rotateObject(
                     ptr, ptr.getCellRef().getPosition().asRotationVec3());
@@ -930,7 +944,8 @@ namespace MWScript
                 dynamic_cast<MWScript::InterpreterContext&>(runtime.getContext()).updatePtr(ptr, moved);
                 if (note)
                     noteScriptMove(moved, noteCell, false);
-                noteMoveEffect(moved, effectCell);
+                if (!sameRestingPlace(before, moved))
+                    noteMoveEffect(moved, effectCell);
                 noteSelfMove(moved); // OT3-349
                 notePose(moved, effectCell); // OT3-307
             }

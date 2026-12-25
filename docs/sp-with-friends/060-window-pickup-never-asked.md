@@ -19,7 +19,7 @@
 
 ## What happened live (release 6, 2026-12-01, `docker logs opentes3-mp`)
 
-SaintJiub looted Tarhiel's corpse at -3,-8 (16:29:31: six `loot: take ... from agronian guy`, each a container take
+Player J looted Tarhiel's corpse at -3,-8 (16:29:31: six `loot: take ... from agronian guy`, each a container take
 with its credit). Tarhiel's journal (`bk_falljournal_unique`) is not in his inventory: it is a placed reference beside
 him (Morrowind.esm cell -3,-8, carrying `fallingScript`). At 16:29:35.885 the avatar added the journal (doc 1, had 0),
 with no `ObjectTakeRequest`, no book-take line and no pickup credit; at 16:29:48 `item.unexplained_increase

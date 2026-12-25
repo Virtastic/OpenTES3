@@ -57,7 +57,7 @@ const WAIT_S = Number(process.env.S994_WAIT_S || 20);
 const QUERY = String(process.env.S994_QUERY || '').replace(/^[?&]+/, '');
 // p50/p95 of the controller's per-second frame estimate (parseWhy frameMs) over the wait; NaN when none.
 export function framePct(xs, q) { const a = xs.filter(Number.isFinite).sort((x, y) => x - y); return a.length ? a[Math.min(a.length - 1, Math.floor(q * a.length))] : NaN; }
-const CEILING = { low: 8192, mid: 12288, high: 16384 }; // play/index.html TIER.vd
+const CEILING = { low: 8192, mid: 12288, high: 24576 }; // play/index.html TIER.vd
 const TARGET_MS = 20; // viewdistctl.lua M.TARGET (1/50 s)
 // viewdistctl.lua M.DOWN_LINE (TARGET * (1 + DOWN_OVER 0.10), OT3-978): a step down needs frames over this
 export const DOWN_LINE_MS = 22;

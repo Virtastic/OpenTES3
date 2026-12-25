@@ -74,6 +74,9 @@ namespace MWMechanics
 
         void fastForward(const MWWorld::Ptr& actor, AiState& state) override;
 
+        /// OpenTES3 finding 1442: follow from here, without waiting for the target to be near and in sight first.
+        void start() { mActive = true; }
+
         osg::Vec3f getDestination() const override
         {
             MWWorld::Ptr target = getTarget();

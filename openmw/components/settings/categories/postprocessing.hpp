@@ -25,6 +25,10 @@ namespace Settings
         SettingValue<bool> mTransparentPostpass{ mIndex, "Post Processing", "transparent postpass" };
         // OT3-1068: shaders/edgeaa.omwfx appended after the chain (PostProcessor::loadChain).
         SettingValue<bool> mEdgeAntialiasing{ mIndex, "Post Processing", "edge antialiasing" };
+        // OT3-2069 (web build): shaders/smaa.omwfx in edgeaa's place (the switch above turns off either).
+        SettingValue<bool> mWebSmaa{ mIndex, "Post Processing", "web smaa" };
+        // OT3-1133 (web build): contact shadows of the sun (shaders/contact.omwfx). Read when the chain loads.
+        SettingValue<bool> mWebContactShadows{ mIndex, "Post Processing", "web contact shadows" };
         // OT3-1110 (web build): an RGBA16F scene target, and the white point of adjustments' shoulder.
         SettingValue<bool> mWebFloatScene{ mIndex, "Post Processing", "web float scene" };
         SettingValue<float> mWebWhitePoint{ mIndex, "Post Processing", "web white point",
@@ -32,6 +36,8 @@ namespace Settings
         // OT3-1110 steps 2 and 3 (web build): the filmic curve with the light's exposure, and eye
         // adaptation (shaders/eyeadapt.omwfx) with its clamps in stops; both only on the float scene.
         SettingValue<bool> mWebFilmic{ mIndex, "Post Processing", "web filmic" };
+        SettingValue<bool> mWebLampColour{ mIndex, "Post Processing", "web lamp colour" }; // OT3-2898, default true
+        SettingValue<bool> mWebDayColour{ mIndex, "Post Processing", "web day colour" }; // OT3-2529, default false
         SettingValue<bool> mWebEyeAdaptation{ mIndex, "Post Processing", "web eye adaptation" };
         SettingValue<float> mWebAdaptationBrighten{ mIndex, "Post Processing", "web adaptation brighten",
             makeClampSanitizerFloat(0, 2) };

@@ -1502,3 +1502,788 @@ All three: scenario only, no engine rebake, no peer rebuild; the next harness ru
 - **Finding 199 (OT3-1695, fixed, client Lua):** pass 155's leftover: the heartbeat between a rest and its
   answer dropped the in-flight hours; now held (released by the answer, a refusal, a shared-rest echo, or
   30 s). Lua runner test. Next finding 200.
+
+## Pass 157 (2026-12-09): progression and magic between friends (range 260-269)
+
+- **Finding 260 (OT3-1708, fixed, peer Lua + server):** a friend's touch cure of a disease landed on the avatar only
+  (spells lost on the avatar were never reported). Server test + Lua runner test.
+- **Read, no defect:** mind/teleport/soultrap/telekinesis/open/lock are refused on players (combat.ts and combat.lua,
+  same table); harmful effects stripped with PvP off; level progress and per-attribute multipliers persist
+  (identity.lua snapProgression); Fortify/Restore from a friend reach the owner through AvatarEffectsBatch; Cure
+  Poison/Paralysis removals reach the owner (owner-record removal path); Soul Trap fills the caster's gem (051);
+  Telekinesis reach (005).
+- **Leftovers, not logged yet:** (a) a friend's instance of a spell record the owner already has active is skipped
+  by avatarEffectsTick (`known[sp.id]`) until the owner's own instance ends; (b) Absorb Attribute/Skill on a peer NPC
+  fortifies the caster's avatar, never the owner; (c) the server drops a whole cast at a player when one claimed
+  effect is never-on-players, while the sender strips only harmful effects. Next finding 261.
+
+## Pass 158 (2026-12-09): pass 157's leftovers (range 261-269)
+
+- **Finding 261 (OT3-1715, fixed, peer Lua):** leftover (a): the engine stacks the same record from another caster
+  (activespells.cpp addToSpells); avatarEffectsTick now tells the owner's copy by caster (reconcile.ownerInstance).
+  Lua runner test.
+- **Finding 262 (OT3-1717, fixed, engine C++):** leftover (b): the puppet seam keeps the caster's half of Absorb
+  Attribute/Skill on the local player (MWMP::keepsAbsorbGain), the roll stored so the expiry takes it back. Server
+  source test.
+- **Finding 263 (OT3-1721, fixed, client Lua):** leftover (c): the sender leaves out effects that never land on the
+  target kind (combat.landableEffects), so the server no longer drops the friendly rest. Lua runner test.
+- **Scenario s1607 (OT3-1708, unrun):** finding 260 end to end: A's real Cure Common Disease Other on B; B's record
+  drops ataxia and keeps it dropped across B's relog. Next finding 264.
+
+## 2026-12-09 (hunter sp1063-12092323)
+
+- **Finding 264 (OT3-1725, fixed, engine + client Lua + peer + server):** finding 262's caveats closed at the root:
+  the caster's Absorb gain now comes from the peer's instance (combat.absorbReport -> SelfAbsorb ->
+  identity.applyAbsorb); the seam's local gain is gone. Absorb Health/Magicka/Fatigue covered too.
+
+## 2026-12-09 (hunter sp1063-12092330)
+
+- **Finding 265 (OT3-1728, fixed, client Lua):** Absorb Health/Magicka/Fatigue paid twice: the peer's engine
+  already pays the avatar (SelfStats carries it); 264's owner-side `dyn` add was claimed back as a gain and
+  added to the avatar again. applyAbsorb no longer writes bars. Anti-cheat review: no check judges a
+  peer-reported rise; the restore budget no longer sees Absorb. Scenario s1608 (unrun).
+- **Pass 159 leftovers, checked, no finding:** (a) the cures: Molag Bal's MS_VampireCure writes Journal 50 then
+  StartScript Vampire_Cure_PC (RemoveSpell of the eight vampire spells, PCVampire/VampClan -1, both character
+  globals); the journal write is a `quest` cure cause (curecheck ANY_SPELL, 20 s), so spellRemovable lets the
+  protected abilities go; per-character crediting of BM_Lycanthropycure 20 / MS_VampireCure 30/50 is finding 110.
+  The werewolf side (HircineRingScript UndoWerewolf + RemoveSpell werewolf gifts) is covered by
+  transformationRemoval (OT3-328). (b) Vampire sun damage: the peer's engine burns the avatar on the shared sky
+  (m7.ts offsetBody keeps the sky whole-day under the default), SelfStats carries it; the owner's own local burn
+  is a lower claim the server ignores (hp raise takes max(0, d)), so it is not taken twice. Unproven live.
+
+## 2026-12-09 (hunter sp1063-12092336, WebGPU default)
+
+- **Finding 266 (OT3-1730, fixed, page only):** the ripples' WGSL compute reads a storage texture
+  (`readonly_and_readwrite_storage_textures`); the probe never checked WGSL language features, so a
+  browser without it would reload onto WebGL2 mid-game at the first water. Probe now refuses with
+  `missing-wgsl:`. renderer-select test. Rest of the WebGPU hunt (invisibility, night eye, light
+  spells, maps, screenshots, glare, GL context loss): no gap found; list in the finding file.
+
+## 2026-12-09 (hunter sp1063-12092340, WebGPU default)
+
+- **Finding 267 (OT3-1734, fixed, page only):** any WebGPU device loss under the policy default was remembered
+  for 14 days. Now only a hang by name, a loss within 120 s of start, or a second loss in the window; hidden
+  tabs never count. renderer-select test.
+- **Probe vs bake requirements, checked:** features, limits (none requested) and WGSL features all covered
+  (266 was the only gap); float32-filterable left as an open question in finding 267's file.
+
+## Pass (2026-12-09): the new-player journey with a friend
+
+- **Two new characters at once (ship, dock, office):** no new defect. The ship and office are each character's private copy (isChargenCell); the dock guard's and escort's locals never cross (quests.ts in-chargen skip, worldstate authorityEnter); the dock barrel (`chargen barrel fatigue`, Fargoth's `ring_keley`) is per character (OT3-82 shared roll, per-character copy); same-name races are 102.
+- **Seyda Neen stage 1 by the tables:** Caius's package and directions (`a1_1_findspymaster:1`, info:duties) and Fargoth's ring (`ms_fargothring`, lookoutscript / info:ring) are all `character: true` player-targeted effects: per character, as wanted.
+- **Finding 268 (OT3-1735):** a returning character found the chargen rooms fully restocked every session (31 gold + random gold, pick, dagger, silverware). Fixed in chargenseal.lua (engine rebake). Lua runner 4459/0.
+
+## 2026-12-09 (hunter sp1063-12092349c)
+
+- **Scenario s1609 (OT3-1735, unrun):** finding 268 end to end: a finished character's office looted across a relog, the evidence chest kept, a brand-new character's full stock.
+- **Finding 269 (OT3-1737, fixed, client Lua):** 268's strip took Key_SN_Warehouse; keys are now kept. Lua runner.
+- **Death of a Taxman walked per character:** journal, tax record, Foryn's ring, Socucius's 500, Thavere's potions all per character. **Finding 290 (OT3-1738, open):** the corpse's 200 gold is shared (gold is never a quest item). Two friends leaving the office: no new defect. Next finding 291.
+
+## 2026-12-10 (hunter sp1063-12092355d)
+
+- **Finding 290 (OT3-1738), resolved as not a defect:** asked to make a quest body's gold per character. It already is: every corpse and chest is looted from the character's own copy (worldstate.ts containerView, OT3-82); questItems only keep an item on a shared (merchant or peer) row. No server or engine change. New `server/test/questgold.test.ts` (two characters each take Processus's 200 and the tax record; the first's repeat is refused; a merchant row stays first-come) and scenario s1610 (unrun, two clients at the real born corpse). Next finding 291.
+
+## 2026-12-10 (hunter sp1063-12100000): the early main quest with a friend
+
+- **No new finding (no test failed, nothing logged; 291 is still free).** Checked against the retail masters:
+  the A1_2/A1_4 items (misc_dwrv_ark_cube00, misc_skull_llevule) are generated quest items with one placed
+  loose copy each, taken per character (worldstate.ts take, OT3-165; the summed cap is a memory guard only,
+  OT3-278); Dwemer_box's `doOnce` is client class (reads the journal) and a human's write is filed on that
+  character alone (quests.ts memberVar, OT3-113), so a friend's own box still writes A1_2 7; Arkngthand and
+  the Andrano tomb carry no scripts of their own; the Sleepers dreams are finding 108; the chargen-room strip
+  (268/269) touches no quest item a finished character still needs; a strider trip with a friend is the
+  party-follow path (038, 082, 151, 152).
+
+## Pass (2026-12-10): proof 13b FAIL/FLAKY triage
+
+Read every FAIL/FLAKY of `~/opentes3-work/logs/proof13b.out` (8093645c, the newest harness log) and its server tail.
+
+| scenario | verdict | where |
+|---|---|---|
+| s1575 | scenario fault: the siege wolves killed both bots (player.death x2 per try); try 1's C boot also hit a gateway 502 (load) | **finding 291 (OT3-1739), fixed in the scenario** |
+| s1546, s1581 | fade/light: graphics side | docs/graphics-overhaul (effects-s1581-npc-light-root-cause.md) |
+| s1568, s1569, s1580 | scenario faults already fixed after proof 13b, unrun | finding 159, 163; s1580plan |
+| s1579 | finding 186 (OT3-1669) | logged |
+| s1595 | finding 187 (OT3-1671) | logged |
+| s1564 FLAKY | finding 160 (OT3-1633) | logged |
+| s1570 FLAKY | open, not enough evidence: try 1's walker "vilamon" stood 30 s mid-causeway (11723,-100713,1332) on the first, non-brink leg with no cliff yield/stand line on the peer; try 2 (maline masolaude) walked all three legs. The a1 server log holds no peer AI lines for the walk. Watch the next run; not ticketed. | - |
+
+- **Finding 291 (OT3-1739), scenario fault, fixed:** keepFull on A, B, C, A paused only for the claw window, noDeath checks. s1575plan.test.ts (failed first). No rebake, no peer rebuild.
+
+## Pass (2026-12-10): s1570 FLAKY triaged, finding 292
+
+- **s1570 try 1 (proof 13b):** real, not timing. vilamon stood 63 u from `imperial templar_ebon` (ESM 11662,-100693) on the causeway, wedged against the parapet. **Finding 292 (OT3-1740), fixed:** the peer turns on `NPCs avoid collisions` + `give way`; avatars and puppets are never steered. peeravoid.test.ts (failed first). Peer rebuild needed; no client-Lua change.
+- **Hunt, puppets as obstacles:** before 292 an AFK friend's avatar in a road blocked a peer walker the same way (only ObstacleCheck side-steps). Now walkers steer round avatars; avatars themselves are not steered.
+
+## Pass (2026-12-10): finding 292's side effects, s1680
+
+- **Finding 293 (OT3-1741), fixed:** avoidance considered actors of other phases (variant twins, other phases' avatars); now phasesMeet + roomsMeet first. peeravoid.test.ts (failed first). Peer rebuild.
+- **Audited, no defect:** exact-spot travel (getTimeToDestination cap), guards and merchants (stationary, never steered), interiors, cost (sleep skip, grid > 32, LOS only on a predicted hit).
+- **s1680 (unrun):** an escort walker passes the causeway templar in route time; a friend's AFK avatar in a doorway does not block a follower.
+
+## Pass (2026-12-10): combat with friends against shared peer NPCs, finding 294
+
+- **Finding 294 (OT3-1742), fixed:** a stuck arrow is now the shooter's alone (PeerArrowStuck -> the shooter's corpse copy). arrowstuck.test.ts (failed first). Engine rebake + peer rebuild.
+- **Audited, no defect:** double-team kill credit (hitters), AoE on a friend with PvP off (veto), knockdown/knockout mirrored, fleeing NPC position (peer-streamed).
+
+## Pass (2026-12-10): finding 294's limit, s1681, missed and enchanted projectiles
+
+- **Finding 295 (OT3-1766), fixed:** held stuck arrows are saved in the cell doc (stuckArrows), so a restart keeps them. arrowstuck.test.ts (failed first). Peer rebuild.
+- **s1681 (unrun):** A shoots a scrib dead; B's copy has none of A's arrows; A's gives back what the server logged stuck.
+- **Audited, no defect:** missed projectiles vanish (no world item to share), enchanted arrows cast once on the peer and are never stored, thrown weapons share 294's path.
+
+## Consolidated (2026-12-10): today's parallel multiplayer hunt, findings 300-393
+
+Summarised from INDEX.md (no new claims; see each finding's file):
+- **Parties (300-302):** stale invites from non-leaders (300), a re-invited anchor silently re-anchored (301), a summon/group travel pulling a member out of a conversation or arrest (302). Peer rebuild.
+- **Sessions and reconnect (310-314):** resume spent the per-IP password budget (310), a kicked session held a trade (311), Levitate/Water Breathing lost at logout (312), warm-resume rubber-band (313), a refused cell change saved a mismatched cell/position (314).
+- **Text sanitising (320-322):** mail, reports, custom class names stripped of bidi/zero-width/control characters.
+- **Strongholds and cell reset (330-331):** shelf trophies takeable and capped away (330), a cell reset dropped restock and plant rolls (331).
+- **Phase budget and escorts (340-342):** idle slots and region waiters (340, 341), an escort copy left in the old phase after a stage write (342).
+- **Server scale (350-351):** per-player rate buckets leaked (350), relay accounting cost (351).
+- **Stats (360-362):** base stats past 110 clamped (360), a refused level-up quarantined the next one (361), soul-gem recharge not a defect (362).
+- **Death and downed (370-371):** death did not end a trade (370), a mid-air downed revive spot (371).
+- **Puppets (380-382):** flying/swimming copies stuck to the floor (380), phantom swings with a menu open (381), knockdown not shown to friends (382).
+- **Trade and mail (390-393):** gold past the declarable cap (390), erased sender's mail lost (391), consumed-at-trade duplication (392), worn copy given instead of the spare (393).
+
+## Pass (2026-12-10): dying during a scripted quest scene, finding 296
+
+- **Finding 296 (OT3-1777), fixed:** a partied escort's leader died and respawned far away; the copy kept following them and the friend beside it had a frozen escort, never abandoned. Now a member beside the copy takes it on after 15 s of the leader's absence. escort.test.ts (failed first). Server only (peer image); no rebake.
+- **Audited, no defect:** a ForceGreeting sequence (cariushuntScript: client locals survive the respawn, the greeting re-fires on return; the stage was written when it opened) and a quest fight / ambush (the fork is dropped after the respawn, the actor stands whole again for that character; the friend's world untouched). No scenario written (s1682/s1700-s1709 left free).
+
+## Pass (2026-12-13): noise on loading in, finding 400
+
+- **Finding 400 (OT3-1791), fixed:** a returning character stands at the default start (cell 0,0) until the restore teleport; nobody holds that cell, so this client ran its actors' AI and the fight there played behind the loading screen. The default start's actors now have AI off until the player leaves it (bootquiet.lua). Engine rebake. Ruled out: queued relays (the server relays ActorSay/ActorAI live only, and puppets of an unloaded cell drop them), puppet first-stats sounds (only actors the peer holds, not the default start), the prison ship (chargen only).
+
+## Pass (2026-12-10): pass 174's Heart lead, finding 297
+
+- **Finding 297 (OT3-1778), real, fixed (engine and peer).** Member-variable reads of a named object (`"heart_akulakhan".countHits`) went through `getMemberLocals` -> `World::getPtr(id)` with no `phaseView`, and the shared dagoth_ur_2's causer-less script read the original Heart (countHits 0) while A's blows counted on A's fork: Fire Shield kept after the Heart fell. Member reads now go through `phaseView`, and a shared actor's causer-less read follows the avatar it fights. Lua runner test; s1700 written, unrun.
+
+- 2026-12-10, audit of finding 297 (on top of cherry-picked e8fbb6775): every retail member-variable reference classified (shared fighting actor / forked actor / causer-run object or global). Reads following the fighter are right; writes and "X"-> actions are not: finding 298 (OT3-1779) limits the fight branch to member reads by a living reader.
+
+- 2026-12-10, pass 176's open choice verified (on top of cherry-picked e8fbb6775, e9727ce59): every retail `set X.var` / `"X"->` aimed at an actor was scanned and classed (per-frame recompute, fight order, one-shot); a causer's write lost with a retired fork copy strands no quest (only the Mournhold museum curator's artifact line): finding 299 (OT3-1780), not a defect, no code. Scenario s1701 (unrun) written for finding 298: a shared thug killed by A during A's Dilborn fork counts on the original Dilborn (world.db memberVars and B's lscript:).
+
+## Pass (2026-12-10): Tribunal and Bloodmoon main lines for two friends, finding 394
+
+- Read against retail: TribEnd (Azura, weather personal per OT3-278), almaScript/Sotha_Alma (OnDeath 100 per 066/163
+  rules), Plague_Gedna (ModHealth one-shot, 124), Skaal siege / Hunt (covered by 036/110/163/176), water puzzles (ownwater).
+- **New: 394** (OT3-1781): an activator's own stage local (Sotha Sil's body `state`, the power box `PowerOn`) was not
+  credited with its stage; fixed in the scanner. Next finding 395.
+
+## Pass (2026-12-10): finding 394's limit, the class sweep, s1702
+
+- **New: 395** (OT3-1782): 394's credit copied any same-named `state` the writer set in the 5 s window; the scanner now
+  names the ref (`state@c:14127:1`, `poweron@c:24742:1`) and the server mirrors only that ref's write.
+- Sweep of the class (stage writer sets its own local another script reads): the 2 activator rows are in the table; 23
+  stage rows (mostly dialogue-result speaker locals: HT_Monopoly votes, HR_Stronghold wives, BM_WildHunt fangTalk, ...)
+  are not, listed in 395's doc for triage. Scenario s1702 (unrun) for 394/395. Next finding 396; scenario s1703.
+
+## Pass (2026-12-10): finding 395's 23 rows judged, finding 396
+
+Read every retail writer and reader in 395's list. Copy: ht_monopoly 31-34 mageMonopolyVote, hr_stronghold 231/232
+agreedWife, bm_smugglers 93 fightmod (scanner `speakerCreditLocals`, `name@refKey`). Not copy: mercenary contract,
+duel day, Heart-Fang's fight, the bear-hunt tracker, Taren's walk, the Bamz fight; Krish's row is spurious (commented
+Journal). Test speakercredit396.test.ts; peer rebuild only. OT3-1783.
+
+## 2026-12-10: the Great House questlines past the second contract with friends (finding 397)
+
+- **Stronghold stages:** build timers, Strong1-3 walls, builders, wives' teleport, the Shurdan mine (kwama,
+  miners' hiredMiner), the HR_Stronghold prison rescue: all client class per character (scanner run on retail);
+  no defect. Guest view: found and fixed finding 397 (OT3-1784), a guest's own drop stranded.
+- **House war:** Banden Indarys / Raynasa Rethan enable on GetPCRank (reads-player, client class), their deaths
+  are story kills of HH_DestroyIndarysManor / HT_AttackIndarys / HR_AttackRethan / HT_AttackRethan: per character.
+- **Council and Hortator votes:** CountTelvanniHortator and the B5-B7 councillors already audited (passes 24, 133);
+  nothing new. Not done: an end-to-end scenario of a friend visiting another's stronghold at stage 3.
+
+
+## 2026-12-10: s1703 and the minor-faction pass (no new finding)
+
+- s1703 (OT3-1785, unrun): A at Indarys stage 3, B at stage 1, C with no stronghold, all in A's party.
+  B is a co-builder (has HR_Stronghold, so not a guest: not_yours on A's trophy), C is the guest (397).
+- Audited, no defect: the Temple shrines' casts (every `Cast ... Player` in a shrine/altar script,
+  including the Gnisis mask, the secret shrine's `"ac_shrine_gnisis"->Cast` and Assarnibibi, is in
+  blessing-refs.json); shrinePuzzleCanal_m (world class, MessageBox only, relayed to the causer);
+  the Imperial Cult alms donors (per-character journal rows), On-Wan (dialogue only, nothing moves);
+  the Erabenimsun / Urshilaku / Zainab story kills (story-kills.json rows; Falura is s1401);
+  FreedSlavesCounter is a per-character global.
+
+## 2026-12-10: the "player" faction and crime functions on the sim peer (no new finding)
+
+Systemic audit of every retail script calling GetPCRank, GetPCFacRep, Set/ModPCFacRep, PCRaiseRank,
+PCLowerRank, PCJoinFaction, PCExpell(ed), PCClearExpelled, Get/Set/ModPCCrimeLevel, PayFine(Thief)
+(scanner run on the retail ESMs, script-classes.json): 56 scripts. 52 are **client** class
+(why reads-player: `isPlayerFunc`'s `(get|set|mod|on)?pc..` pattern plus PLAYER_FUNCS' payfine,
+payfinethief), so with `[sharing] scriptClasses` on the peer never runs them and they read the causer's
+own client: the 20 BILL_MT_Writ* / Writ* OnDeath seen-or-unseen checks, BILL_MT_redeem_writs and
+_calc_legit_kills, the 19 Temple / Daedric shrines (GetPCRank Temple, ModPCFacRep), the guild bosses'
+OnDeath promotions (enoHlaaluScript, sjoringScript, Trebonius, Varus Vantinius, Bolvyn), Banden
+Indarys / Raynasa Rethan / Reynel Uvirith, Menhir Telnaga, MoonAndStar, MaduraFollow, expelledMG,
+colonyTimer, ShishiOdirniranFights. The other 4 (menhirTelUvirith, shrineVivecHumility,
+shrineVivecMystery, TGDiscountScript) are unreferenced (`both`, never run; TGDiscount is commented out,
+pass 90). No retail script outside the client class uses GetDisposition or SameFaction either (only
+the unreferenced huleeya_disposition_check). The engine's own peer reads already go to the avatar, not
+the stand-in: getDerivedDisposition(actor, avatar) (combat.cpp getFightTerm backlog 145, the witness in
+commitCrime), the avatar's bounty (MWMP::avatarBounty), its faction ranks (mp.setAvatarFactions from the
+character doc) and the crime/expel bookkeeping (recordCrime -> PlayerCrime on the owner's client).
+Noted, not logged (no failing test): on the peer PlayerCrime (avatarArrestTick) leaves after the same
+frame's ActorDeath (actors.tick), so a writ killer's client may apply the murder bounty in the same
+Lua pass as its OnDeath grant; the writ's 80/90 text depends on that order. Next finding 398.
+
+## 2026-12-10: peer same-frame send order (finding 398)
+
+Finding 398 (OT3-1786): PlayerCrime now leaves before ActorDeath (avatarCrimeTick ahead of
+actors.tick, after avatarMurderTick). The server relays both synchronously (connection.ts
+PlayerCrime, worldstate relayActor), so peer send order is client receive order.
+Order audit of the peer's onUpdate (global.lua), events a client may read in the same pass:
+- PeerMurder -> PlayerCrime -> ActorDeath: correct now (OT3-451, 398).
+- ActorDeath before the bars (ActorStatsDynamic): correct (OT3-672). The corpse's loot is the
+  client's own copy (#297), not a later event, so OnDeath inventory reads are not stale.
+- quests.tick (GlobalScriptVars, TopicsLearned, FactionReactions) runs after actors.tick: a peer
+  script's global write in the death frame reaches the client after ActorDeath. Retail OnDeath
+  blocks write their globals on the client that runs OnDeath (client-class), so no retail read
+  found stale; noted, not logged (no failing case).
+- Journal/dialogue results and level-up/stat changes are client-side (the player's own engine),
+  not peer events: no peer ordering involved.
+Next finding 399.
+
+## 2026-12-13: pass 185, s1704 and an open-world systems audit
+
+Scenario s1704 (unrun, OT3-1786, 0c852f9f4) for finding 398: a witnessed writ kill reads
+MT_WritSaren 80, never 90.
+Audit, no failing test, nothing logged:
+- Rest "enemies nearby" with a friend in combat: a puppet holds the peer's Combat package only
+  against the player it fights (actors.lua MP_ActorAI resolves `combat` by player id; a foe that
+  is another actor gets a Combat on that actor), so getEnemiesNearby refuses A's rest only when A
+  is fought, as in vanilla. Fast travel has no enemies check in vanilla.
+- Levelled spawns: decided rule, the lowest avatar level in the spawn's cell (OT3-97/598/663,
+  actors.cpp nearestAvatarLevel): a high-level friend never raises a low-level player's spawns.
+- Detect Animal/Key/Enchantment: lists the client's own cell copies; containers the character
+  touched are resolved from the server's rows on entry (findings 159/160), untouched ones read the
+  record (vanilla). A werewolf's Detect Animal shows friends' bodies as NPCs (the vanilla NPC rule).
+- NPC sleep schedules and shop hours: vanilla has none (scripted cases run per character).
+Next finding 399.
+
+## Pass (2026-12-13): live server log triage (hotfix 13, 72 h), findings 399-400
+
+- **Top warn/error events (count):** client.log 345 (WebGPU texture-size errors and xminescrib bone warnings: a client/asset matter, handled by the WebGPU agents), auth.sso_failed 43 (invite_required: expected while signup is invite-only), actor.dropped 29 (stale peer epoch snapshots in 3 bursts at one moment: expected), item.unexplained_increase 8 (**finding 399**), state.implausible_gain 4 (**finding 401**). Also: death_unconfirmed 2 (followed by a confirmed death: expected), item.redeclared 2 (observe), quest.dropped 1, sim.busy_refused 1.
+- **Finding 399 (OT3-1795), fixed:** the first brew of a new record now has a `minted` credit from the ack. itemsource.test.ts (failed first).
+- **Finding 401 (OT3-1796), fixed:** a magicka maximum of 0 under a sapped Intelligence is accepted. avatarstats.test.ts (failed first).
+
+## Pass (2026-12-13): a returning character's window at the default start, finding 402
+
+- **Housekeeping:** the magicka finding (OT3-1796) renumbered 400 -> 401 (400 is OT3-1791's).
+- **Finding 402 (OT3-1797), fixed:** the join-time PlayerCellChange announced cell 0,0 before the restore teleport; the server saved it as the spot, anchored the peer and showed a ghost there. The announcement now waits for the placement (mpSession.placePending, bounded 30 s). Lua runner (failed first). Engine rebake.
+- **Ruled out in that window:** MWScript (the restore gate holds it until the record applies, OT3-278); the default start's AI (finding 400); journal/crime from 0,0 (no script runs, AI off).
+
+## Pass 187 (2026-12-13): the boot window at the default start, finding 403
+
+- **Finding 403 (OT3-1798), fixed:** bootquiet's deadline counted from boot, so a slow join released the 0,0 world before the record; and the template's death edge was not gated on baselineReady (sent as PlayerDeath, refused as death_unconfirmed). Deadline from Joined + 300 s pre-join ceiling; death step gated. Lua runner (failed first). Engine rebake.
+- **Ruled out:** pickups/containers at 0,0 (refused: no cellKey before placement), levelled spawns at 0,0 (local only, no snapshot asked), falls (terrain snap), reconnect (placePending re-armed, clocks reset, baseline reset).
+Next finding 404.
+- **Scenario s1705 (unrun, OT3-1797)** for finding 402: A saved at -2,-7 relogs (first server cell_change = -2,-7, never 0,0), closes the tab right after Joined, rejoins at -2,-7.
+- 2026-12-10, audit of finding 297 (on top of cherry-picked e8fbb6775): every retail member-variable reference classified (shared fighting actor / forked actor / causer-run object or global). Reads following the fighter are right; writes and "X"-> actions are not: finding 298 (OT3-1779) limits the fight branch to member reads by a living reader.
+
+- 2026-12-10, pass 176's open choice verified (on top of cherry-picked e8fbb6775, e9727ce59): every retail `set X.var` / `"X"->` aimed at an actor was scanned and classed (per-frame recompute, fight order, one-shot); a causer's write lost with a retired fork copy strands no quest (only the Mournhold museum curator's artifact line): finding 299 (OT3-1780), not a defect, no code. Scenario s1701 (unrun) written for finding 298: a shared thug killed by A during A's Dilborn fork counts on the original Dilborn (world.db memberVars and B's lscript:).
+
+## Pass (2026-12-10): Tribunal and Bloodmoon main lines for two friends, finding 394
+
+- Read against retail: TribEnd (Azura, weather personal per OT3-278), almaScript/Sotha_Alma (OnDeath 100 per 066/163
+  rules), Plague_Gedna (ModHealth one-shot, 124), Skaal siege / Hunt (covered by 036/110/163/176), water puzzles (ownwater).
+- **New: 394** (OT3-1781): an activator's own stage local (Sotha Sil's body `state`, the power box `PowerOn`) was not
+  credited with its stage; fixed in the scanner. Next finding 395.
+
+## Pass (2026-12-10): finding 394's limit, the class sweep, s1702
+
+- **New: 395** (OT3-1782): 394's credit copied any same-named `state` the writer set in the 5 s window; the scanner now
+  names the ref (`state@c:14127:1`, `poweron@c:24742:1`) and the server mirrors only that ref's write.
+- Sweep of the class (stage writer sets its own local another script reads): the 2 activator rows are in the table; 23
+  stage rows (mostly dialogue-result speaker locals: HT_Monopoly votes, HR_Stronghold wives, BM_WildHunt fangTalk, ...)
+  are not, listed in 395's doc for triage. Scenario s1702 (unrun) for 394/395. Next finding 396; scenario s1703.
+
+## Pass (2026-12-10): finding 395's 23 rows judged, finding 396
+
+Read every retail writer and reader in 395's list. Copy: ht_monopoly 31-34 mageMonopolyVote, hr_stronghold 231/232
+agreedWife, bm_smugglers 93 fightmod (scanner `speakerCreditLocals`, `name@refKey`). Not copy: mercenary contract,
+duel day, Heart-Fang's fight, the bear-hunt tracker, Taren's walk, the Bamz fight; Krish's row is spurious (commented
+Journal). Test speakercredit396.test.ts; peer rebuild only. OT3-1783.
+
+## 2026-12-10: the Great House questlines past the second contract with friends (finding 397)
+
+- **Stronghold stages:** build timers, Strong1-3 walls, builders, wives' teleport, the Shurdan mine (kwama,
+  miners' hiredMiner), the HR_Stronghold prison rescue: all client class per character (scanner run on retail);
+  no defect. Guest view: found and fixed finding 397 (OT3-1784), a guest's own drop stranded.
+- **House war:** Banden Indarys / Raynasa Rethan enable on GetPCRank (reads-player, client class), their deaths
+  are story kills of HH_DestroyIndarysManor / HT_AttackIndarys / HR_AttackRethan / HT_AttackRethan: per character.
+- **Council and Hortator votes:** CountTelvanniHortator and the B5-B7 councillors already audited (passes 24, 133);
+  nothing new. Not done: an end-to-end scenario of a friend visiting another's stronghold at stage 3.
+
+
+## 2026-12-10: s1703 and the minor-faction pass (no new finding)
+
+- s1703 (OT3-1785, unrun): A at Indarys stage 3, B at stage 1, C with no stronghold, all in A's party.
+  B is a co-builder (has HR_Stronghold, so not a guest: not_yours on A's trophy), C is the guest (397).
+- Audited, no defect: the Temple shrines' casts (every `Cast ... Player` in a shrine/altar script,
+  including the Gnisis mask, the secret shrine's `"ac_shrine_gnisis"->Cast` and Assarnibibi, is in
+  blessing-refs.json); shrinePuzzleCanal_m (world class, MessageBox only, relayed to the causer);
+  the Imperial Cult alms donors (per-character journal rows), On-Wan (dialogue only, nothing moves);
+  the Erabenimsun / Urshilaku / Zainab story kills (story-kills.json rows; Falura is s1401);
+  FreedSlavesCounter is a per-character global.
+
+## 2026-12-10: the "player" faction and crime functions on the sim peer (no new finding)
+
+Systemic audit of every retail script calling GetPCRank, GetPCFacRep, Set/ModPCFacRep, PCRaiseRank,
+PCLowerRank, PCJoinFaction, PCExpell(ed), PCClearExpelled, Get/Set/ModPCCrimeLevel, PayFine(Thief)
+(scanner run on the retail ESMs, script-classes.json): 56 scripts. 52 are **client** class
+(why reads-player: `isPlayerFunc`'s `(get|set|mod|on)?pc..` pattern plus PLAYER_FUNCS' payfine,
+payfinethief), so with `[sharing] scriptClasses` on the peer never runs them and they read the causer's
+own client: the 20 BILL_MT_Writ* / Writ* OnDeath seen-or-unseen checks, BILL_MT_redeem_writs and
+_calc_legit_kills, the 19 Temple / Daedric shrines (GetPCRank Temple, ModPCFacRep), the guild bosses'
+OnDeath promotions (enoHlaaluScript, sjoringScript, Trebonius, Varus Vantinius, Bolvyn), Banden
+Indarys / Raynasa Rethan / Reynel Uvirith, Menhir Telnaga, MoonAndStar, MaduraFollow, expelledMG,
+colonyTimer, ShishiOdirniranFights. The other 4 (menhirTelUvirith, shrineVivecHumility,
+shrineVivecMystery, TGDiscountScript) are unreferenced (`both`, never run; TGDiscount is commented out,
+pass 90). No retail script outside the client class uses GetDisposition or SameFaction either (only
+the unreferenced huleeya_disposition_check). The engine's own peer reads already go to the avatar, not
+the stand-in: getDerivedDisposition(actor, avatar) (combat.cpp getFightTerm backlog 145, the witness in
+commitCrime), the avatar's bounty (MWMP::avatarBounty), its faction ranks (mp.setAvatarFactions from the
+character doc) and the crime/expel bookkeeping (recordCrime -> PlayerCrime on the owner's client).
+Noted, not logged (no failing test): on the peer PlayerCrime (avatarArrestTick) leaves after the same
+frame's ActorDeath (actors.tick), so a writ killer's client may apply the murder bounty in the same
+Lua pass as its OnDeath grant; the writ's 80/90 text depends on that order. Next finding 398.
+
+## 2026-12-10: peer same-frame send order (finding 398)
+
+Finding 398 (OT3-1786): PlayerCrime now leaves before ActorDeath (avatarCrimeTick ahead of
+actors.tick, after avatarMurderTick). The server relays both synchronously (connection.ts
+PlayerCrime, worldstate relayActor), so peer send order is client receive order.
+Order audit of the peer's onUpdate (global.lua), events a client may read in the same pass:
+- PeerMurder -> PlayerCrime -> ActorDeath: correct now (OT3-451, 398).
+- ActorDeath before the bars (ActorStatsDynamic): correct (OT3-672). The corpse's loot is the
+  client's own copy (#297), not a later event, so OnDeath inventory reads are not stale.
+- quests.tick (GlobalScriptVars, TopicsLearned, FactionReactions) runs after actors.tick: a peer
+  script's global write in the death frame reaches the client after ActorDeath. Retail OnDeath
+  blocks write their globals on the client that runs OnDeath (client-class), so no retail read
+  found stale; noted, not logged (no failing case).
+- Journal/dialogue results and level-up/stat changes are client-side (the player's own engine),
+  not peer events: no peer ordering involved.
+Next finding 399.
+
+## 2026-12-13: pass 185, s1704 and an open-world systems audit
+
+Scenario s1704 (unrun, OT3-1786, 0c852f9f4) for finding 398: a witnessed writ kill reads
+MT_WritSaren 80, never 90.
+Audit, no failing test, nothing logged:
+- Rest "enemies nearby" with a friend in combat: a puppet holds the peer's Combat package only
+  against the player it fights (actors.lua MP_ActorAI resolves `combat` by player id; a foe that
+  is another actor gets a Combat on that actor), so getEnemiesNearby refuses A's rest only when A
+  is fought, as in vanilla. Fast travel has no enemies check in vanilla.
+- Levelled spawns: decided rule, the lowest avatar level in the spawn's cell (OT3-97/598/663,
+  actors.cpp nearestAvatarLevel): a high-level friend never raises a low-level player's spawns.
+- Detect Animal/Key/Enchantment: lists the client's own cell copies; containers the character
+  touched are resolved from the server's rows on entry (findings 159/160), untouched ones read the
+  record (vanilla). A werewolf's Detect Animal shows friends' bodies as NPCs (the vanilla NPC rule).
+- NPC sleep schedules and shop hours: vanilla has none (scripted cases run per character).
+Next finding 399.
+
+## Pass (2026-12-13): live server log triage (hotfix 13, 72 h), findings 399-400
+
+- **Top warn/error events (count):** client.log 345 (WebGPU texture-size errors and xminescrib bone warnings: a client/asset matter, handled by the WebGPU agents), auth.sso_failed 43 (invite_required: expected while signup is invite-only), actor.dropped 29 (stale peer epoch snapshots in 3 bursts at one moment: expected), item.unexplained_increase 8 (**finding 399**), state.implausible_gain 4 (**finding 400**). Also: death_unconfirmed 2 (followed by a confirmed death: expected), item.redeclared 2 (observe), quest.dropped 1, sim.busy_refused 1.
+- **Finding 399 (OT3-1795), fixed:** the first brew of a new record now has a `minted` credit from the ack. itemsource.test.ts (failed first).
+- **Finding 401 (OT3-1796), fixed:** a magicka maximum of 0 under a sapped Intelligence is accepted. avatarstats.test.ts (failed first).
+
+## Pass (2026-12-13): logout and session end, finding 404
+
+- **Checked, no defect:** trades (OT3-953 suspend/resume), barters (040), jail (the bounty drop and release come within about 1.5 s, since MP never pauses), the combat-logout linger, escorts (the 120 s grace, a rebind on relog), drop debits, pickup credit at logout, levitation and water breathing (312), a cell change refused at logout (314), the default start announced (402).
+- **Finding 404 (OT3-1802), fixed:** Exit and world switch now drain the outbox before PlayerLeaving. Lua runner (failed first: 30 of 70).
+Next finding 405.
+
+## Pass (2026-12-13): the close-the-tab path, finding 405, s1706
+
+- **Finding 405 (OT3-1803), fixed:** the outbox's un-acknowledged one-shots died with the tab (close, crash, mobile kill, dead link then close). The durable tail is written through to localStorage per character and the next page's first Welcome replays what the server's ack shows it never applied (stale tails and other characters excluded). Lua runner (failed first). Engine rebake.
+- Ruled out: flushing from pagehide (WebSocket cannot be beaconed); server side of an abrupt close (events applied on arrival, oseq persisted).
+- Scenario s1706 (unrun) for finding 404: 39 stages plus A1_1_FindSpymaster 1, in-game Exit at once, relog: every stage is there.
+- Also: picked the pending list; the INDEX on OpenTES3 carried a duplicate 398 row and the pre-renumber 400 magicka row, removed. SESSION-LOG has some duplicated pass headings from keep-both merges (left as is).
+## Pass (2026-12-10): pass 174's Heart lead, finding 297
+
+- **Finding 297 (OT3-1778), real, fixed (engine and peer).** Member-variable reads of a named object (`"heart_akulakhan".countHits`) went through `getMemberLocals` -> `World::getPtr(id)` with no `phaseView`, and the shared dagoth_ur_2's causer-less script read the original Heart (countHits 0) while A's blows counted on A's fork: Fire Shield kept after the Heart fell. Member reads now go through `phaseView`, and a shared actor's causer-less read follows the avatar it fights. Lua runner test; s1700 written, unrun.
+
+- 2026-12-10, audit of finding 297 (on top of cherry-picked e8fbb6775): every retail member-variable reference classified (shared fighting actor / forked actor / causer-run object or global). Reads following the fighter are right; writes and "X"-> actions are not: finding 298 (OT3-1779) limits the fight branch to member reads by a living reader.
+
+- 2026-12-10, pass 176's open choice verified (on top of cherry-picked e8fbb6775, e9727ce59): every retail `set X.var` / `"X"->` aimed at an actor was scanned and classed (per-frame recompute, fight order, one-shot); a causer's write lost with a retired fork copy strands no quest (only the Mournhold museum curator's artifact line): finding 299 (OT3-1780), not a defect, no code. Scenario s1701 (unrun) written for finding 298: a shared thug killed by A during A's Dilborn fork counts on the original Dilborn (world.db memberVars and B's lscript:).
+
+## Pass (2026-12-10): Tribunal and Bloodmoon main lines for two friends, finding 394
+
+- Read against retail: TribEnd (Azura, weather personal per OT3-278), almaScript/Sotha_Alma (OnDeath 100 per 066/163
+  rules), Plague_Gedna (ModHealth one-shot, 124), Skaal siege / Hunt (covered by 036/110/163/176), water puzzles (ownwater).
+- **New: 394** (OT3-1781): an activator's own stage local (Sotha Sil's body `state`, the power box `PowerOn`) was not
+  credited with its stage; fixed in the scanner. Next finding 395.
+
+## Pass (2026-12-10): finding 394's limit, the class sweep, s1702
+
+- **New: 395** (OT3-1782): 394's credit copied any same-named `state` the writer set in the 5 s window; the scanner now
+  names the ref (`state@c:14127:1`, `poweron@c:24742:1`) and the server mirrors only that ref's write.
+- Sweep of the class (stage writer sets its own local another script reads): the 2 activator rows are in the table; 23
+  stage rows (mostly dialogue-result speaker locals: HT_Monopoly votes, HR_Stronghold wives, BM_WildHunt fangTalk, ...)
+  are not, listed in 395's doc for triage. Scenario s1702 (unrun) for 394/395. Next finding 396; scenario s1703.
+
+## Pass (2026-12-10): finding 395's 23 rows judged, finding 396
+
+Read every retail writer and reader in 395's list. Copy: ht_monopoly 31-34 mageMonopolyVote, hr_stronghold 231/232
+agreedWife, bm_smugglers 93 fightmod (scanner `speakerCreditLocals`, `name@refKey`). Not copy: mercenary contract,
+duel day, Heart-Fang's fight, the bear-hunt tracker, Taren's walk, the Bamz fight; Krish's row is spurious (commented
+Journal). Test speakercredit396.test.ts; peer rebuild only. OT3-1783.
+
+## 2026-12-10: the Great House questlines past the second contract with friends (finding 397)
+
+- **Stronghold stages:** build timers, Strong1-3 walls, builders, wives' teleport, the Shurdan mine (kwama,
+  miners' hiredMiner), the HR_Stronghold prison rescue: all client class per character (scanner run on retail);
+  no defect. Guest view: found and fixed finding 397 (OT3-1784), a guest's own drop stranded.
+- **House war:** Banden Indarys / Raynasa Rethan enable on GetPCRank (reads-player, client class), their deaths
+  are story kills of HH_DestroyIndarysManor / HT_AttackIndarys / HR_AttackRethan / HT_AttackRethan: per character.
+- **Council and Hortator votes:** CountTelvanniHortator and the B5-B7 councillors already audited (passes 24, 133);
+  nothing new. Not done: an end-to-end scenario of a friend visiting another's stronghold at stage 3.
+
+
+## 2026-12-10: s1703 and the minor-faction pass (no new finding)
+
+- s1703 (OT3-1785, unrun): A at Indarys stage 3, B at stage 1, C with no stronghold, all in A's party.
+  B is a co-builder (has HR_Stronghold, so not a guest: not_yours on A's trophy), C is the guest (397).
+- Audited, no defect: the Temple shrines' casts (every `Cast ... Player` in a shrine/altar script,
+  including the Gnisis mask, the secret shrine's `"ac_shrine_gnisis"->Cast` and Assarnibibi, is in
+  blessing-refs.json); shrinePuzzleCanal_m (world class, MessageBox only, relayed to the causer);
+  the Imperial Cult alms donors (per-character journal rows), On-Wan (dialogue only, nothing moves);
+  the Erabenimsun / Urshilaku / Zainab story kills (story-kills.json rows; Falura is s1401);
+  FreedSlavesCounter is a per-character global.
+
+## 2026-12-10: the "player" faction and crime functions on the sim peer (no new finding)
+
+Systemic audit of every retail script calling GetPCRank, GetPCFacRep, Set/ModPCFacRep, PCRaiseRank,
+PCLowerRank, PCJoinFaction, PCExpell(ed), PCClearExpelled, Get/Set/ModPCCrimeLevel, PayFine(Thief)
+(scanner run on the retail ESMs, script-classes.json): 56 scripts. 52 are **client** class
+(why reads-player: `isPlayerFunc`'s `(get|set|mod|on)?pc..` pattern plus PLAYER_FUNCS' payfine,
+payfinethief), so with `[sharing] scriptClasses` on the peer never runs them and they read the causer's
+own client: the 20 BILL_MT_Writ* / Writ* OnDeath seen-or-unseen checks, BILL_MT_redeem_writs and
+_calc_legit_kills, the 19 Temple / Daedric shrines (GetPCRank Temple, ModPCFacRep), the guild bosses'
+OnDeath promotions (enoHlaaluScript, sjoringScript, Trebonius, Varus Vantinius, Bolvyn), Banden
+Indarys / Raynasa Rethan / Reynel Uvirith, Menhir Telnaga, MoonAndStar, MaduraFollow, expelledMG,
+colonyTimer, ShishiOdirniranFights. The other 4 (menhirTelUvirith, shrineVivecHumility,
+shrineVivecMystery, TGDiscountScript) are unreferenced (`both`, never run; TGDiscount is commented out,
+pass 90). No retail script outside the client class uses GetDisposition or SameFaction either (only
+the unreferenced huleeya_disposition_check). The engine's own peer reads already go to the avatar, not
+the stand-in: getDerivedDisposition(actor, avatar) (combat.cpp getFightTerm backlog 145, the witness in
+commitCrime), the avatar's bounty (MWMP::avatarBounty), its faction ranks (mp.setAvatarFactions from the
+character doc) and the crime/expel bookkeeping (recordCrime -> PlayerCrime on the owner's client).
+Noted, not logged (no failing test): on the peer PlayerCrime (avatarArrestTick) leaves after the same
+frame's ActorDeath (actors.tick), so a writ killer's client may apply the murder bounty in the same
+Lua pass as its OnDeath grant; the writ's 80/90 text depends on that order. Next finding 398.
+
+## 2026-12-10: peer same-frame send order (finding 398)
+
+Finding 398 (OT3-1786): PlayerCrime now leaves before ActorDeath (avatarCrimeTick ahead of
+actors.tick, after avatarMurderTick). The server relays both synchronously (connection.ts
+PlayerCrime, worldstate relayActor), so peer send order is client receive order.
+Order audit of the peer's onUpdate (global.lua), events a client may read in the same pass:
+- PeerMurder -> PlayerCrime -> ActorDeath: correct now (OT3-451, 398).
+- ActorDeath before the bars (ActorStatsDynamic): correct (OT3-672). The corpse's loot is the
+  client's own copy (#297), not a later event, so OnDeath inventory reads are not stale.
+- quests.tick (GlobalScriptVars, TopicsLearned, FactionReactions) runs after actors.tick: a peer
+  script's global write in the death frame reaches the client after ActorDeath. Retail OnDeath
+  blocks write their globals on the client that runs OnDeath (client-class), so no retail read
+  found stale; noted, not logged (no failing case).
+- Journal/dialogue results and level-up/stat changes are client-side (the player's own engine),
+  not peer events: no peer ordering involved.
+Next finding 399.
+
+## 2026-12-13: pass 185, s1704 and an open-world systems audit
+
+Scenario s1704 (unrun, OT3-1786, 0c852f9f4) for finding 398: a witnessed writ kill reads
+MT_WritSaren 80, never 90.
+Audit, no failing test, nothing logged:
+- Rest "enemies nearby" with a friend in combat: a puppet holds the peer's Combat package only
+  against the player it fights (actors.lua MP_ActorAI resolves `combat` by player id; a foe that
+  is another actor gets a Combat on that actor), so getEnemiesNearby refuses A's rest only when A
+  is fought, as in vanilla. Fast travel has no enemies check in vanilla.
+- Levelled spawns: decided rule, the lowest avatar level in the spawn's cell (OT3-97/598/663,
+  actors.cpp nearestAvatarLevel): a high-level friend never raises a low-level player's spawns.
+- Detect Animal/Key/Enchantment: lists the client's own cell copies; containers the character
+  touched are resolved from the server's rows on entry (findings 159/160), untouched ones read the
+  record (vanilla). A werewolf's Detect Animal shows friends' bodies as NPCs (the vanilla NPC rule).
+- NPC sleep schedules and shop hours: vanilla has none (scripted cases run per character).
+Next finding 399.
+
+## Pass (2026-12-13): live server log triage (hotfix 13, 72 h), findings 399-400
+
+- **Top warn/error events (count):** client.log 345 (WebGPU texture-size errors and xminescrib bone warnings: a client/asset matter, handled by the WebGPU agents), auth.sso_failed 43 (invite_required: expected while signup is invite-only), actor.dropped 29 (stale peer epoch snapshots in 3 bursts at one moment: expected), item.unexplained_increase 8 (**finding 399**), state.implausible_gain 4 (**finding 400**). Also: death_unconfirmed 2 (followed by a confirmed death: expected), item.redeclared 2 (observe), quest.dropped 1, sim.busy_refused 1.
+- **Finding 399 (OT3-1795), fixed:** the first brew of a new record now has a `minted` credit from the ack. itemsource.test.ts (failed first).
+- **Finding 401 (OT3-1796), fixed:** a magicka maximum of 0 under a sapped Intelligence is accepted. avatarstats.test.ts (failed first).
+
+## 2026-12-13 pass: multi-tab / multi-device
+
+- s1707 written for finding 405 (unrun): mute the socket, write five stages, reload, assert each once (engine + server journalLog).
+- Audited one character in two tabs/devices: server is newcomer-wins (SUPERSEDED, resume ticket revoked), oseq dedup is
+  per character, so no double writes server side. Client: the 405 journal key is per origin, shared by tabs -> finding 406
+  (OT3-1804), fixed with a signed, claimed slot and onEnded for SUPERSEDED/KICKED/BANNED.
+- Not yet checked: a dead-link tab A that reconnects after B joined (it would supersede B: ping-pong); item duplication
+  across the supersede boundary (A's in-flight ItemGain vs B's restore) -- next pass.
+## Pass (2026-12-13): two tabs and the hand-over, findings 407-408
+
+- **Finding 407 (OT3-1805), fixed:** a superseded resume token is answered SUPERSEDED (was AUTH_FAILED, which led to a fresh-ticket login kicking the newer tab); a Failed client never redials from onClose. supersededresume.test.ts, Lua runner (failed first).
+- **Finding 408 (OT3-1806), fixed:** the newest Welcome owns the character's stored outbox; an older tab stops writing it. Lua runner (failed first).
+- **Checked, no defect:** server dedup across sessions (per-character oseq in the shared doc cache; the old session closes synchronously before the new Welcome's ack); resume-over-live cannot target the newer tab (the superseded session's token leaves `sessions` at cleanup).
+Next finding 409.
+## Pass (2026-12-10): pass 174's Heart lead, finding 297
+
+- **Finding 297 (OT3-1778), real, fixed (engine and peer).** Member-variable reads of a named object (`"heart_akulakhan".countHits`) went through `getMemberLocals` -> `World::getPtr(id)` with no `phaseView`, and the shared dagoth_ur_2's causer-less script read the original Heart (countHits 0) while A's blows counted on A's fork: Fire Shield kept after the Heart fell. Member reads now go through `phaseView`, and a shared actor's causer-less read follows the avatar it fights. Lua runner test; s1700 written, unrun.
+
+- 2026-12-10, audit of finding 297 (on top of cherry-picked e8fbb6775): every retail member-variable reference classified (shared fighting actor / forked actor / causer-run object or global). Reads following the fighter are right; writes and "X"-> actions are not: finding 298 (OT3-1779) limits the fight branch to member reads by a living reader.
+
+- 2026-12-10, pass 176's open choice verified (on top of cherry-picked e8fbb6775, e9727ce59): every retail `set X.var` / `"X"->` aimed at an actor was scanned and classed (per-frame recompute, fight order, one-shot); a causer's write lost with a retired fork copy strands no quest (only the Mournhold museum curator's artifact line): finding 299 (OT3-1780), not a defect, no code. Scenario s1701 (unrun) written for finding 298: a shared thug killed by A during A's Dilborn fork counts on the original Dilborn (world.db memberVars and B's lscript:).
+
+## Pass (2026-12-10): Tribunal and Bloodmoon main lines for two friends, finding 394
+
+- Read against retail: TribEnd (Azura, weather personal per OT3-278), almaScript/Sotha_Alma (OnDeath 100 per 066/163
+  rules), Plague_Gedna (ModHealth one-shot, 124), Skaal siege / Hunt (covered by 036/110/163/176), water puzzles (ownwater).
+- **New: 394** (OT3-1781): an activator's own stage local (Sotha Sil's body `state`, the power box `PowerOn`) was not
+  credited with its stage; fixed in the scanner. Next finding 395.
+
+## Pass (2026-12-10): finding 394's limit, the class sweep, s1702
+
+- **New: 395** (OT3-1782): 394's credit copied any same-named `state` the writer set in the 5 s window; the scanner now
+  names the ref (`state@c:14127:1`, `poweron@c:24742:1`) and the server mirrors only that ref's write.
+- Sweep of the class (stage writer sets its own local another script reads): the 2 activator rows are in the table; 23
+  stage rows (mostly dialogue-result speaker locals: HT_Monopoly votes, HR_Stronghold wives, BM_WildHunt fangTalk, ...)
+  are not, listed in 395's doc for triage. Scenario s1702 (unrun) for 394/395. Next finding 396; scenario s1703.
+
+## Pass (2026-12-10): finding 395's 23 rows judged, finding 396
+
+Read every retail writer and reader in 395's list. Copy: ht_monopoly 31-34 mageMonopolyVote, hr_stronghold 231/232
+agreedWife, bm_smugglers 93 fightmod (scanner `speakerCreditLocals`, `name@refKey`). Not copy: mercenary contract,
+duel day, Heart-Fang's fight, the bear-hunt tracker, Taren's walk, the Bamz fight; Krish's row is spurious (commented
+Journal). Test speakercredit396.test.ts; peer rebuild only. OT3-1783.
+
+## 2026-12-10: the Great House questlines past the second contract with friends (finding 397)
+
+- **Stronghold stages:** build timers, Strong1-3 walls, builders, wives' teleport, the Shurdan mine (kwama,
+  miners' hiredMiner), the HR_Stronghold prison rescue: all client class per character (scanner run on retail);
+  no defect. Guest view: found and fixed finding 397 (OT3-1784), a guest's own drop stranded.
+- **House war:** Banden Indarys / Raynasa Rethan enable on GetPCRank (reads-player, client class), their deaths
+  are story kills of HH_DestroyIndarysManor / HT_AttackIndarys / HR_AttackRethan / HT_AttackRethan: per character.
+- **Council and Hortator votes:** CountTelvanniHortator and the B5-B7 councillors already audited (passes 24, 133);
+  nothing new. Not done: an end-to-end scenario of a friend visiting another's stronghold at stage 3.
+
+
+## 2026-12-10: s1703 and the minor-faction pass (no new finding)
+
+- s1703 (OT3-1785, unrun): A at Indarys stage 3, B at stage 1, C with no stronghold, all in A's party.
+  B is a co-builder (has HR_Stronghold, so not a guest: not_yours on A's trophy), C is the guest (397).
+- Audited, no defect: the Temple shrines' casts (every `Cast ... Player` in a shrine/altar script,
+  including the Gnisis mask, the secret shrine's `"ac_shrine_gnisis"->Cast` and Assarnibibi, is in
+  blessing-refs.json); shrinePuzzleCanal_m (world class, MessageBox only, relayed to the causer);
+  the Imperial Cult alms donors (per-character journal rows), On-Wan (dialogue only, nothing moves);
+  the Erabenimsun / Urshilaku / Zainab story kills (story-kills.json rows; Falura is s1401);
+  FreedSlavesCounter is a per-character global.
+
+## 2026-12-10: the "player" faction and crime functions on the sim peer (no new finding)
+
+Systemic audit of every retail script calling GetPCRank, GetPCFacRep, Set/ModPCFacRep, PCRaiseRank,
+PCLowerRank, PCJoinFaction, PCExpell(ed), PCClearExpelled, Get/Set/ModPCCrimeLevel, PayFine(Thief)
+(scanner run on the retail ESMs, script-classes.json): 56 scripts. 52 are **client** class
+(why reads-player: `isPlayerFunc`'s `(get|set|mod|on)?pc..` pattern plus PLAYER_FUNCS' payfine,
+payfinethief), so with `[sharing] scriptClasses` on the peer never runs them and they read the causer's
+own client: the 20 BILL_MT_Writ* / Writ* OnDeath seen-or-unseen checks, BILL_MT_redeem_writs and
+_calc_legit_kills, the 19 Temple / Daedric shrines (GetPCRank Temple, ModPCFacRep), the guild bosses'
+OnDeath promotions (enoHlaaluScript, sjoringScript, Trebonius, Varus Vantinius, Bolvyn), Banden
+Indarys / Raynasa Rethan / Reynel Uvirith, Menhir Telnaga, MoonAndStar, MaduraFollow, expelledMG,
+colonyTimer, ShishiOdirniranFights. The other 4 (menhirTelUvirith, shrineVivecHumility,
+shrineVivecMystery, TGDiscountScript) are unreferenced (`both`, never run; TGDiscount is commented out,
+pass 90). No retail script outside the client class uses GetDisposition or SameFaction either (only
+the unreferenced huleeya_disposition_check). The engine's own peer reads already go to the avatar, not
+the stand-in: getDerivedDisposition(actor, avatar) (combat.cpp getFightTerm backlog 145, the witness in
+commitCrime), the avatar's bounty (MWMP::avatarBounty), its faction ranks (mp.setAvatarFactions from the
+character doc) and the crime/expel bookkeeping (recordCrime -> PlayerCrime on the owner's client).
+Noted, not logged (no failing test): on the peer PlayerCrime (avatarArrestTick) leaves after the same
+frame's ActorDeath (actors.tick), so a writ killer's client may apply the murder bounty in the same
+Lua pass as its OnDeath grant; the writ's 80/90 text depends on that order. Next finding 398.
+
+## 2026-12-10: peer same-frame send order (finding 398)
+
+Finding 398 (OT3-1786): PlayerCrime now leaves before ActorDeath (avatarCrimeTick ahead of
+actors.tick, after avatarMurderTick). The server relays both synchronously (connection.ts
+PlayerCrime, worldstate relayActor), so peer send order is client receive order.
+Order audit of the peer's onUpdate (global.lua), events a client may read in the same pass:
+- PeerMurder -> PlayerCrime -> ActorDeath: correct now (OT3-451, 398).
+- ActorDeath before the bars (ActorStatsDynamic): correct (OT3-672). The corpse's loot is the
+  client's own copy (#297), not a later event, so OnDeath inventory reads are not stale.
+- quests.tick (GlobalScriptVars, TopicsLearned, FactionReactions) runs after actors.tick: a peer
+  script's global write in the death frame reaches the client after ActorDeath. Retail OnDeath
+  blocks write their globals on the client that runs OnDeath (client-class), so no retail read
+  found stale; noted, not logged (no failing case).
+- Journal/dialogue results and level-up/stat changes are client-side (the player's own engine),
+  not peer events: no peer ordering involved.
+Next finding 399.
+
+## 2026-12-13: pass 185, s1704 and an open-world systems audit
+
+Scenario s1704 (unrun, OT3-1786, 0c852f9f4) for finding 398: a witnessed writ kill reads
+MT_WritSaren 80, never 90.
+Audit, no failing test, nothing logged:
+- Rest "enemies nearby" with a friend in combat: a puppet holds the peer's Combat package only
+  against the player it fights (actors.lua MP_ActorAI resolves `combat` by player id; a foe that
+  is another actor gets a Combat on that actor), so getEnemiesNearby refuses A's rest only when A
+  is fought, as in vanilla. Fast travel has no enemies check in vanilla.
+- Levelled spawns: decided rule, the lowest avatar level in the spawn's cell (OT3-97/598/663,
+  actors.cpp nearestAvatarLevel): a high-level friend never raises a low-level player's spawns.
+- Detect Animal/Key/Enchantment: lists the client's own cell copies; containers the character
+  touched are resolved from the server's rows on entry (findings 159/160), untouched ones read the
+  record (vanilla). A werewolf's Detect Animal shows friends' bodies as NPCs (the vanilla NPC rule).
+- NPC sleep schedules and shop hours: vanilla has none (scripted cases run per character).
+Next finding 399.
+
+## Pass (2026-12-13): live server log triage (hotfix 13, 72 h), findings 399-400
+
+- **Top warn/error events (count):** client.log 345 (WebGPU texture-size errors and xminescrib bone warnings: a client/asset matter, handled by the WebGPU agents), auth.sso_failed 43 (invite_required: expected while signup is invite-only), actor.dropped 29 (stale peer epoch snapshots in 3 bursts at one moment: expected), item.unexplained_increase 8 (**finding 399**), state.implausible_gain 4 (**finding 400**). Also: death_unconfirmed 2 (followed by a confirmed death: expected), item.redeclared 2 (observe), quest.dropped 1, sim.busy_refused 1.
+- **Finding 399 (OT3-1795), fixed:** the first brew of a new record now has a `minted` credit from the ack. itemsource.test.ts (failed first).
+- **Finding 401 (OT3-1796), fixed:** a magicka maximum of 0 under a sapped Intelligence is accepted. avatarstats.test.ts (failed first).
+
+## 2026-12-13 pass: the server restart seen by players, finding 409; 408 reworked on 406
+
+- **Finding 408 (OT3-1806), redone on 406's design (d710da25c):** an emptied outbox slot had no tab signature, so an older tab wrote its stale tail into it. An empty tail is now stored signed. Lua runner (failed first).
+- **Finding 409 (OT3-1807), fixed:** WorldClock.stop() did not save, so every graceful restart lost up to 60 s of game time. clockshutdown.test.ts (failed first).
+- **Audited, no failing test:** close() order: disconnects park resume tickets, downs, departures, refusals and dropped talks. The stores flush after every writer is quiesced, with a bounded 10 s drain. cellStore.close awaits the global write. Trades have no escrow: they are suspended in memory and lost on restart, and the items never left the packs. Escorts end on restart by design (escort.ts RESTART). simPeers.stopAll SIGKILLs the peer, so NPC poses the peer had not reported since its last snapshot are lost. That is inherent to the snapshot cadence.
+- Not yet checked: the client's SHUTDOWN redial timing and the loading overlay; the re-join placement of a player who was mid-door at shutdown.
+Next finding 410.
+
+## 2026-12-13 pass: pass 193's open restart items, finding 410
+
+- **Finding 410 (OT3-1808), fixed:** close() now asks every sim peer for a fresh snapshot (SimFreeze) of its held cells, with a 1.5 s deadline, before SIGKILLing it. shutdownfreeze.test.ts (failed first).
+- **Audited, no failing test:** SHUTDOWN is a transient disconnect on the client (net.lua TRANSIENT_DISCONNECT): it sets serverRestarting, which puts the page's loading screen up at once (no chat line, HUD unchanged; a plain drop waits NET_QUIET_MS = 5 s); input is paused, the redial backs off 1 s doubling to a 30 s full-jitter cap, so a rejoin lands within ~0-30 s of the server coming back. Resume tickets are saved across a graceful restart (resume.save/load, window 300 s), so the rejoin is in place; past the window an SSO player gets one page reboot with a fresh ticket. Mid-door: the ticket keeps the last declared cell and pose, so the player lands on one side of the door, never between. Mid-dialogue: the cut talk is saved (OT3-557) and its replay admitted.
+Next finding 411.
+
+## 2026-12-13 pass: character progression with friends, finding 411
+
+- **Finding 411 (OT3-1809), fixed:** a character switch in one tab kept the last character's read skill books and level progress; the record now replaces both (mp.setUsedIds, applyUsedBooks, applyLevelProgress). Lua runner (failed first).
+- **Audited, no failing test:** skill books per character, weapon/armour skill uses from the peer's blow, the stat-raise bucket for trainers/books/level-ups, level-up and reputation rules, powers once a day per character, service fees and spell purchases, crafted quotas. Open: Cast-on-Strike Enchant use against a peer NPC (C++).
+Next finding 412.
+
+## Pass (2026-12-13): magic with friends, finding 412
+
+- **Pass 195's open question settled:** a Cast-on-Strike effect on a peer NPC lands once, on the peer (spelleffects.cpp never forwards WhenStrikes). Charge and the Enchant use did not: **finding 412 (OT3-1810), fixed** -- they follow the avatar's landed blow now. avatarskilluse.test.ts, Lua runner (failed first).
+Next finding 413.
+
+## Pass (2026-12-13): magic with friends (continued), finding 413
+
+- **Finding 413 (OT3-1811), fixed:** Calm/Demoralize on the actor fighting a party friend now lands (combat.lua mindRefusal). Lua runner (failed first).
+- **Audited, no failing test:** the never-tables (no mind/teleport/soul trap on avatars; no Command/Frenzy Humanoid or teleports on actors: OT3-169 design); summons (finding 084/107/121, the summoner's hand rule in avatar.lua); Recall/party follow (151/152); friendly cures/buffs (260-265).
+- Not yet checked: area harmful spells catching a friend under the PvP veto vs vanilla; Divine/Almsivi Intervention with a party follow offer.
+Next finding 414.
+
+## Pass (2026-12-13): area spells, Interventions and magic edges with friends (pass 413's open items), no new finding
+
+- **Area harmful spell catching a party friend, PvP off: audited, no failing test.** The caster's client never lets harm reach a player: combat.lua onPuppetSpellHit keeps only the beneficial effects under the PvP veto (duels excepted), and combat.ts resolveOwner vetoes harm again server-side. No crime: canCommitCrimeAgainst exempts player bodies (avatars on the peer, player puppets on a client), so no assault, bounty or witness report. Strangers are PLAYER_PHASE on a client and explodeSpell checks phasesMeet, so a blast does not even reach them. The party stays intact. A party member's companion caught in the blast gets vanilla's friendly-hit grace per attacker (finding 018: spelleffects.cpp onHit -> friendlyHit, forkrule.friendlyBy), and turns only on the 4th harmful effect, as it would on its leader. This differs from vanilla only in that the friend's own body takes no damage, which is what PvP off means.
+- **Divine/Almsivi Intervention and Recall with a friend in the cell: audited, no failing test.** Only the caster teleports. The interventions and Recall are in both never-tables, so they cannot be cast on a friend or an actor. Followers and escorts stay behind, as in vanilla (finding 025: loneJump/`alone`, carriesFollowers). The party is offered no free follow (finding 152: tripBought false for a lone jump). A friend left beside an escort takes over its lead after LEAD_AWAY_MS (finding 296). If nobody comes back within ESCORT_GRACE_MS (120 s), the escort ends where the copy stands. Vanilla keeps the AiEscort package instead, and the NPC resumes when the player returns.
+- **Open, not proven:** whether every retail escort re-issues its order when spoken to again after that abandonment. PLAYTEST-OPS row 4 already says "not checked". An ESM scan found 62 NPCs whose dialogue results AiEscort/AiFollow the player. 7 re-issue from a Greeting; most of the rest use a topic such as "travel together". Whether that topic still passes its filters after the start stage needs a per-NPC filter judgement (dialogue-filter.mjs answer() with the post-start journal). That is the next pass's first item.
+- **Magic edges: audited, no failing test.** The player puppet seam (spelleffects.cpp) returns before applyProtections, so a friend's Reflect or Spell Absorption is rolled once, on the owner's engine, against the forwarded beneficial effects (vanilla: absorption eats a heal and gives magicka). A reflection comes back flagged ignoreReflect (backlog 254). Absorb and Drain are harmful, so the PvP veto drops them between friends. Dispel is not Harmful in its record, so it crosses the veto onto a PARTY friend only (strangers are phased out), like a Dispel on a vanilla companion. It also cures a friend's poison or paralysis, so it stays allowed.
+Next finding 414.
+
+## Pass 199 (2026-12-22): escort restart after abandonment, finding 414
+
+- **Finding 414 (OT3-1816), fixed:** an escort left behind for 120 s, by a logout or by a restart ended for good. It now waits (PlayerDoc.escortWaits) and follows again when its character is back. escortwait.test.ts (failed first).
+- **Per-NPC check:** 66 speakers order a follow of the player; 38 can always order it again, 28 have at least one start that cannot (list and limits in the finding). All the NPCs ordered are phase-relevant except Rerlas's rats, which are restartable.
+- Not yet checked: the resumed copy on a real peer (no harness scenario; s1708 is free for it).
+Next finding 415.
+
+## Pass 200 (2026-12-22): finding 414's open items, then the least covered single-player systems; findings 415-419
+
+- **Finding 415 (OT3-1824), fixed:** a staff quest reset now also drops an escort's saved wait in its home cell. factadmin.test.ts (failed first).
+- **s1708 (OT3-1816), written, unrun:** two players, an escort is left behind, waits, and follows again.
+- **Finding 416 (OT3-1855), fixed:** the Exit sends the script notes still behind the 20/s meter; a flood of notes is named in the server log. Lua runner (failed first). Needs finding 435.
+- **Finding 417 (OT3-1861), fixed:** the Mages Guild supply chest (and 356 placed plants, 13 merchants) kept the content file's spelling in the server's rolls. The chest refilled itself while it was looted and nothing was recorded, or items vanished, or takes were refused. Live on 2026-12-20 and -21. organic-roll.test.ts and the Lua runner (failed first). s1709 written, unrun.
+- **Finding 418 (OT3-1880), fixed:** curing a sapped Intelligence at a Temple altar was refused by the magicka restore budget. Live on 2026-12-17. avatarstats.test.ts (failed first).
+- **Finding 419 (OT3-1885), fixed:** each item granted from Lua queued a useless script note. With 417's loop this fits the late story notes of 2026-12-21, the source finding 435 left open. Lua runner (failed first).
+- **Scenarios s1630 and s1682, corrected, unrun:** they looked for a record name in a `c:N:N` key and could not pass.
+- **Read only, no defect found:** the repair of maximum fatigue and magicka at login (a worn or innate Fortify is taken off the saved maximum and the engine puts it back); a refused sale of a quest item (the merchant takes the gold back); the causes accepted for repair, recharge and Disintegrate; the speed limits for Icarian Flight, which has a test. Nine days of live logs hold no movement refusal.
+- **By design, worth a decision:** quest items cannot be dropped, and that includes the Addamasartus slave key. One player tried four times (2026-12-20).
+- **Open, not proven:** common_shoes_01 +1 with no source 15 s after a login (2026-12-21). A refused sale's returned item is logged as `item.unexplained_increase`: the refused drop has a `returned` credit, the refused put has none (observe only).
+- Not reached: alchemy apparatus quality, Slowfall, prison and vampirism beside a friend (earlier passes cover the last two alone), Tribunal/Bloodmoon arrivals.
+Findings 415-419 are used; 420-464 were handed to other agents on this date.
+
+## Pass 208 (2026-12-23): between a script on one engine and a record on the server; findings 1443 (second half), 1442 (second half), 1447, 1448, 1449
+
+All by reading, over the scripts of the three ESMs and the script-classes table. "Page" = runs on the player's page with script classes on.
+
+| Seam | Retail scripts | Result |
+|---|---|---|
+| OnPCAdd / OnPCDrop / OnPCRepair | 3 / 0 / 0 | bound to the player or right for a friend as well |
+| Pick-up by OnActivate, thing laid down for a friend | about 75 item scripts | cursed shrine things: 1447. Notes and books: each character's own first time |
+| OnPCEquip | 30, all page | 533 holds. Lead, rare: a Bal Molagmer glove or the Council helm lying on the ground writes 0 to the wearer's global |
+| World script that swallows an activation (the fake ash mask) | `noPickUp` | forwarded to the simulator, nothing picked up |
+| GetDetected / GetLOS / StartCombat by name | 2 on the simulator that matter | 1449 (open). On the page there is one body per name |
+| SayDone | 24, all page | 920 and OT3-682/786 hold, also with the sound suspended |
+| PlaceAtPC | 15 (4 unused) | 1447; the others are the player's own spawns (120, 704) |
+| ExplodeSpell from a thing | 5 | 1448 |
+| Cast from an activator on the player | about 45, page or both | on one's own page. What a friend beside a proximity mine sees was not checked |
+| Rented rooms, day counters | 62 readers of the clock | 748, 815, 1185, 1294 hold |
+
+## Pass 209 (2026-12-23): what a script does once and remembers, against what a login brings back; findings 1450 to 1454
+
+By reading, over all 1207 scripts of the three masters; what looked wrong was then shown with a test. None of it has been played.
+
+| What a script does once | Result |
+|---|---|
+| Plays a group (bridges, cave-ins, the Heart) | 1450. The levers of the Clockwork City start shut and open at the next pull or two. The ice wall in the Halls of Penumbra stands again: looks only |
+| Says "worn / not worn" every frame | 1451 |
+| Moves or turns something | 187, 817, 818, 819 hold; the plague rocks set their place every frame |
+| Moves the room's water | 1452; the cranks and trapdoors of the Forgotten Sewer shut nobody in |
+| Shows or hides something elsewhere | 21 scripts name a thing that no phase table knows: character creation, steam and lamps, trees, Nchuleftingth's wall (819), the maze's statues (887) and `startup`: nothing on a quest's way is lost |
+| Locks or unlocks | kept as the character's own fact |
+| `SetFight 100` without `StartCombat` | 1453; Almalexia, the Talos traitors, Giras's brothers. The Imperfect is left as it is |
+| Adds to somebody else's numbers | 1454; the others are 124, 125 and OT3-900 |
+| Switches teleporting, levitation or the controls off | DECISIONS OT3-651, findings 695, 696 and 808 hold |
+| Changes a region's weather | kept (OT3-278) |
+| Puts a thing down | four rings that are only a flash of light; people and creatures: 146, 180, 481 |
+| A mine or a trapped rug beside a friend | no fault: each page has its own mine, which goes off at 300 units; my blast on a friend is refused without a mark against anybody |
+
+Reloads in the middle of a trade, a training, a made spell, a level-up, a trip, a death or a message box all have findings already (040, 092,
+135, 243, 556, 738, 913, 1270) and were not played again. Not looked at: the same table with script classes off beyond what 818, 1390 and 1391 say.
+
+## Pass 210 (2026-12-23): script classes off, the background tab, and limits that lose progress without a word; findings 1455 to 1457
+
+Read and counted in the files of the three masters; what looked wrong was then shown with a test. None of it has been played.
+
+| Looked at | Result |
+|---|---|
+| Classes off: 173 page scripts on placed objects that start again from zero at a login and are not filed | about 45 read in full: nearly all find their place again from the journal or a death, or only greet once more |
+| Of these, the 22 that hide their object while a memory is empty | 1457 (Taren Andoren); the other 21 are kept or put themselves right |
+| Classes on: who gets one of the 32 places a page files | 1455 |
+| Background tab: a quest scene, an escort, a fight, a speech that holds the controls | no new fault. A worker keeps the page going, poses are held and sent on return, "arrived" and the end of a speech hold (703, 920, OT3-682, 1090) |
+| Limits: cells with a character's own changes (512) | 1456 |
+| Limits: what people and scripts remember | enough: at most about 3,040 values against 4,000; 59 global scripts with variables against 64 |
+| Limits: script orders a minute, for a stage that sets a crowd fighting | enough: 14 fighters in the fullest cell against 60 |
+| Limits: a trade of more than 32 kinds of item | the report is cut, but it only explains where items came from (observe); the items and the gold go their own way |
+| Things that assume one player | compared with the index only: sleep, jail, disease, vampires, training, trips, companions, soul gems all have findings. Nothing new was read there |
+
+Low, not fixed: beyond 500 people whose opinion of a character changed, the oldest opinion is forgotten; beyond 256 kinds of stolen goods, some
+marks of theft (in the thief's favour). With classes off the centurion of Baladas follows again after each login. A page files only its own cell, so a
+script that acts just across an outdoor border is not filed until the player crosses it.
+
+## Pass 211 (2026-12-23): things that assume one player, the login with script classes off, and characters left stuck; findings 1458, 1459, 1550 to 1564
+
+Read in the scripts of the three masters and in our code; faults were then shown with a test. None of it has been played.
+
+| Looked at | Result |
+|---|---|
+| Classes off: the page scripts pass 210 had not read (all 173 now read, and a machine search over their memory) | 1458 (Hircine's question), 1459 (the bear hunt's trackers) |
+| Scripts a stage starts, lost before 466 and 1156 were fixed | 1550 (22 more), 1551 (the werewolf's dreams) |
+| Enemies a quest counts, shared out in a party | 1552 (classes off only), 1553 (who is short already), 1554 and 1555 (gone before the script read the death) |
+| What a quest line does to somebody else, when the page closes on it | 1556 (Mehra Milo's prison, Korst Wind-Eye's lake: 52 acts) |
+| The player's own place and the errand's object, when the page closes on the line | 1557 (Clockwork City, Hircine's maze), 1558 (five errands) |
+| Killing a merchant, trainer or guide others need | no fault: 1072 placed service people, none stands up again by the data; a peaceful person's death is private to who struck them |
+| Levelled chests, restocking, rest and wait, jail, disease, vampires, training, trips, soul gems, doors and traps, bounty | compared with the index and the scripts that touch them: each has findings; nothing new. Not played again |
+| Two friends, one of whom reloads or crashes in the middle | 1560 (the friend misses a quest step), 1561 (the leader's own page goes with it). Read and found covered: escorts (210, 741, 745, 1442, 1600), private fights (569, 771), the fall and the helping hand, trips (806), the talk (its lock goes with the session) |
+| The server restarts once with everybody in the middle | 1562 (the first friend back goes on alone), 1563 (the lead goes to whoever has loaded first), 1564 (both after a crash); escorts, private fights and things placed for one player read, nothing found; the walks and the messages told once are with others |
+| A friend whose page reloads against one who stays beside the leader | nothing: 9285 runs of one step, two, three or a whole quest, each three ways (there, away, away with the leader gone too), end in the same record and the same messages. `latecredit1560.test.ts` keeps the short form. A step more than five minutes after the friend's page went is not kept (the rule of 1560) |
+| Two friends play each of the 756 planned quests: one leads, turns about, one misses a step (`questrows.test.ts` with ROWS=. ROWS_STAND=1, retail lines, the server's credit) | 706 clean. 27 the replay cannot play for one alone, so it says nothing of friends there. The other 23 were read: the plan asks for a line the friend no longer needs, or the person was dead before the friend asked, as for one player. In four (FG_DeseleDebt, MG_PayDues, HR_TaxCollector, IC9_Argonian_Alms) the gold went to whoever talked, and a friend who hands in for themselves brings their own: the rule "never gold" |
+| Stuck for good before a fix, and no way back in the record | 436, 472, 484/1286, 594, 989, 1123, 1130, 1162, 1272, 1456, 1459's wrong count, 1491, `krishcount`: staff only, with the player's own account |
+
+Low, not fixed: with classes off `fab_cent_fight_watch` places its creatures again at each login. `clientscript` (Audenian Valius) is a carried
+item's script, whose memory is kept since 594.

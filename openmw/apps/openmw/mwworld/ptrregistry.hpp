@@ -14,6 +14,8 @@ namespace MWWorld
     public:
         std::size_t getRevision() const { return mRevision; }
 
+        std::size_t getSize() const { return mIndex.size(); }
+
         ESM::RefNum getLastGenerated() const { return mLastGenerated; }
 
         auto begin() const { return mIndex.cbegin(); }

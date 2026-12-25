@@ -309,17 +309,22 @@ namespace MWGui
             dialog->openCountDialog(name, message, static_cast<int>(count));
             dialog->eventOkClicked.clear();
             dialog->eventOkClicked += MyGUI::newDelegate(this, &TradeWindow::sellItem);
-            mItemToSell = mSortModel->mapToSource(index);
+            mPicked.set(object);
         }
         else
         {
-            mItemToSell = mSortModel->mapToSource(index);
+            mPicked.set(object);
             sellItem(nullptr, count);
         }
     }
 
     void TradeWindow::sellItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
+        if (mTradeModel == nullptr)
+            return;
+        mItemToSell = mPicked.find(*mTradeModel, count);
+        if (mItemToSell == -1)
+            return;
         const ItemStack& item = mTradeModel->getItem(mItemToSell);
         const ESM::RefId& sound = item.mBase.getClass().getUpSoundId(item.mBase);
         MWBase::Environment::get().getWindowManager()->playSound(sound);

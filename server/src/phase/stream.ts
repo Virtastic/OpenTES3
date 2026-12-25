@@ -14,12 +14,13 @@
 // TAG-SET IDS. The pose stream is not decoded per entry (20 Hz, #271), so the peer splits a
 // cell's ActorMoveBatch by tag set and names the set in the batch header (PROTOCOL.md
 // "Phase-tagged actor batches"). The id is assigned HERE, sent to the peer as ActorPhaseSets
-// right after the cell state, and STABLE: a set keeps its id for as long as the cell has
-// phases, a new set takes the next id, and an id is not reused while the cell stays phased.
-// A batch the peer built just before it learnt a new mapping therefore still names the set it
-// meant (a reassigned id would deliver one phase's actors to another for a frame). Ids run
-// 1..255 (0 = untagged); on exhaustion the cell's ids restart at 1 (logged; one frame may
-// misroute in the window, harmless to anything but a stale pose).
+// right after the cell state, and STABLE: a set keeps its id while it is in use, and a new set
+// takes an id never used before. A batch the peer built just before it learnt a new mapping
+// therefore still names the set it meant (a reassigned id would deliver one phase's actors to
+// another for a frame). Ids run 1..255 (0 = untagged); when all have been used, a new set takes
+// the id of the set that went out of use longest ago (OT3-1063 finding 512: in a crowd each
+// arrival changes every set, and restarting at 1 reassigned the ids in flight every ten arrivals).
+// Only when no id was free before this very state do the ids restart at 1 (logged).
 
 import { BASE_PHASE } from './peertags';
 import { metrics } from '../metrics';
@@ -35,6 +36,8 @@ interface CellTags {
   ids: Map<string, number>;
   /** id -> the phase keys of that set. */
   byId: Map<number, readonly string[]>;
+  /** Sets no ref carries any more, the longest unused first: their ids may be reused. */
+  retired: Set<string>;
   next: number;
 }
 
@@ -73,7 +76,7 @@ export class PhaseStreamState {
       return { cellKey, sets: {} };
     }
     let c = this.cells.get(cellKey);
-    if (!c) this.cells.set(cellKey, (c = { refTags: new Map(), ids: new Map(), byId: new Map(), next: 1 }));
+    if (!c) this.cells.set(cellKey, (c = { refTags: new Map(), ids: new Map(), byId: new Map(), retired: new Set(), next: 1 }));
     c.refTags.clear();
     for (const [ref] of tagged) this.homes.set(ref, cellKey);
     const used = new Map<string, readonly string[]>();
@@ -86,21 +89,32 @@ export class PhaseStreamState {
       const sorted = [...keys].sort();
       used.set(sorted.join('+'), sorted);
     }
+    for (const s of used.keys()) c.retired.delete(s);
     const fresh = [...used.keys()].filter((s) => !c!.ids.has(s)).sort();
-    if (c.next + fresh.length - 1 > MAX_TAG_SET_ID) {
+    // Unused ids, plus the ones that were already out of use before this state.
+    if (fresh.length > MAX_TAG_SET_ID - (c.next - 1) + c.retired.size) {
       this.idWraps++;
       metrics.phaseTagSetWraps.inc(); // OT3-275
       log('warn', 'phase.tagset_ids_wrapped', { cellKey, sets: used.size });
       c.ids.clear();
       c.byId.clear();
+      c.retired.clear();
       c.next = 1;
     }
     for (const s of [...used.keys()].sort()) {
       if (c.ids.has(s)) continue;
-      const id = c.next++;
+      let id = c.next;
+      if (id <= MAX_TAG_SET_ID || c.retired.size === 0) c.next++;
+      else {
+        const old = c.retired.values().next().value!;
+        id = c.ids.get(old)!;
+        c.retired.delete(old);
+        c.ids.delete(old);
+      }
       c.ids.set(s, id);
       c.byId.set(id, used.get(s)!);
     }
+    for (const s of c.ids.keys()) if (!used.has(s)) c.retired.add(s); // (a Set keeps the first add's place)
     const sets: Record<string, number> = {};
     for (const s of [...used.keys()].sort()) sets[s] = c.ids.get(s)!;
     return { cellKey, sets };
@@ -125,6 +139,22 @@ export class PhaseStreamState {
     const home = this.homes.size === 0 ? undefined : this.homes.get(refKey);
     return home !== undefined && cellsVisible(home, cellKey) ? home : cellKey;
   }
+
+  /** Finding 1060: the phases the last state sent for this cell was made of (worldstate.ts
+   *  notePeerPhases, which has them; the tags alone cannot tell a phase nobody named from one that
+   *  lacks every tagged ref). */
+  private readonly sentKeys = new Map<string, ReadonlySet<string>>();
+  noteKeys(cellKey: string, keys: ReadonlySet<string>): void {
+    if (this.cells.has(cellKey)) this.sentKeys.set(cellKey, keys); else this.sentKeys.delete(cellKey);
+  }
+  /** Does a tag on `refKey` answer for `viewerKey`? No while the peer has not been sent that phase:
+   *  the key is in no tag then, whatever the character's world holds. */
+  answersFor(cellKey: string, refKey: string, viewerKey: string): boolean {
+    return viewerKey === BASE_PHASE || !this.cells.get(cellKey)?.refTags.has(refKey) || this.sentKeys.get(cellKey)?.has(viewerKey) !== false;
+  }
+
+  /** Finding 1035: does this cell tag `refKey` at all? An untagged ref is in every phase: no viewer need be asked theirs. */
+  tagged(cellKey: string, refKey: string): boolean { return this.cells.get(cellKey)?.refTags.has(refKey) === true; }
 
   /** Is `refKey` in the phase `viewerKey` (undefined = base) of this cell? An unphased cell, or
    *  an untagged ref, is in every phase. */

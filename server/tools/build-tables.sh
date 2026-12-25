@@ -10,7 +10,7 @@
 #   content-table.json (gen-content-table.mjs: items, spells, races, classes, ...)
 #   door-links.json (door-links.mjs: which cell each load door leads to, travel destinations)
 #   cell-water.json (cell-water.mjs: interior water levels and door landings, OT3-534)
-#   weather-regions.json (weather-regions.mjs: regions, their weather chances, each exterior's region, OT3-582)
+#   weather-regions.json (weather-regions.mjs: regions, their weather chances, the region of each exterior and each interior with a sky, OT3-582, finding 721)
 #   content-list.txt (the resolved list every generator read, absolute paths, load order)
 #   tables-stamp.json (tables-stamp.mjs: schema, content names/sizes/sha256, encoding, tool, time)
 # Every generator reads the SAME resolved list, so the tables of one set always agree.
@@ -64,7 +64,7 @@ node "$T/door-links.mjs" --out "$OUT/door-links.json" --content-list "$L" --enco
 node "$T/cell-water.mjs" --out "$OUT/cell-water.json" --content-list "$L" --encoding "$ENC"
 # OT3-582: weather regions, so a declared region is checked against the content (optional for the server).
 node "$T/weather-regions.mjs" --out "$OUT/weather-regions.json" --content-list "$L" --encoding "$ENC"
-for f in phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json stash-chests.json weather-regions.json actor-homes.json organic-loot.json menu-locals.json client-local-refs.json stat-raise-refs.json dialogue-sales.json; do
+for f in phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json stash-chests.json weather-regions.json actor-homes.json organic-loot.json menu-locals.json client-local-refs.json stat-raise-refs.json dialogue-sales.json kept-clicks.json; do
   [ -s "$OUT/$f" ] || { echo "tables: $f missing after the build" >&2; exit 1; }
 done
 node "$T/tables-stamp.mjs" --out "$OUT" --build-id "$BUILD_ID" --content-list "$L" --encoding "$ENC"

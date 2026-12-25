@@ -24,6 +24,11 @@ local PING_IDLE_SECONDS = 30
 -- they would all redial in lockstep.
 local RECONNECT_BASE_SECONDS = 1
 local RECONNECT_CAP_SECONDS = 30
+-- OT3-1063 finding 658: in the queue (SERVER_FULL) the wait is 4 to 8 seconds. The refusal comes after the
+-- welcome, which forgets the backoff, so a waiting player redialled every 1.2 s for as long as the
+-- world was busy, each time a whole login for the server that had just said it was busy.
+local QUEUE_REDIAL_SECONDS = 4
+local queued = false -- the last close was the queue's
 
 local net = {
     state = 'Offline', -- Offline|Connecting|HelloSent|Authing|Joined|Reconnecting|Failed
@@ -175,6 +180,7 @@ outbox.noticeFn = say -- OT3-278: an outbox that had to drop events says so
 
 local function setState(s)
     if net.state == s then return end
+    if net.state == 'Joined' then net.heardBefore = lastRecvAt end -- finding 1441
     if s ~= 'Joined' then outbox.onLost() end -- one-shots wait in the outbox, not in a dead socket
     net.state = s
     mp._setState(s)
@@ -230,6 +236,10 @@ local function scheduleReconnect()
     mp.set('reconnectTotal', string.format('%d', reconnectTotal))
     local ceiling = math.min(RECONNECT_CAP_SECONDS, RECONNECT_BASE_SECONDS * 2 ^ (reconnectAttempt - 1))
     local delay = math.random() * ceiling -- full jitter across [0, ceiling)
+    -- Finding 1258: never longer either: the server takes a player it has not heard of for 20 s for gone,
+    -- and a refusal before the first welcome leaves the backoff growing to 30 s.
+    if queued then delay = QUEUE_REDIAL_SECONDS * (1 + math.random()) end
+    queued = false
     reconnectAt = core.getRealTime() + delay
     net.nextRetrySeconds = delay
     mp.set('reconnectAttempt', string.format('%d', reconnectAttempt))
@@ -267,12 +277,22 @@ local function ssoUser()
     -- harness); only its absence marks an SSO user. System peers have their own gate.
     return (pass == nil or pass == '') and not mp.isSystem()
 end
+--
+-- OT3-1063 finding 1259: BEFORE THE FIRST JOIN NO RELOAD IS NEEDED ('here'). Nothing of a world is in memory
+-- yet, only the ticket is too old: the download took longer than its 15 minutes, or the wait in line did. The
+-- page puts a new one where mp.getLoginTicket reads it, and net.tick dials with it. A ticket that new and still
+-- refused is a real refusal. After a join, the middle of creation included, the page reboots us as before.
+local rescueHere = false
+local freshTicketAt = nil
 local function askPageForFreshTicket(why)
     if rescueDeadline then return false end -- already asked once this page; let it fail
-    rescueDeadline = core.getRealTime() + 10
+    local now = core.getRealTime()
+    if freshTicketAt and now - freshTicketAt < 60 then return false end
+    rescueHere = not everJoined
+    rescueDeadline = now + (rescueHere and 40 or 10)
     print('[mp] auth dead-end (' .. why .. ') — asking the page for a fresh ticket')
     -- The stamp makes every ask observably distinct; the target spares the page a guess.
-    mp.set('needFreshTicket', string.format('%d|%s|%s', nowMs(), targetUrl(), why))
+    mp.set('needFreshTicket', string.format('%d|%s|%s%s', nowMs(), targetUrl(), why, rescueHere and '|here' or ''))
     setState('Reconnecting') -- honest UI label; the page reboot normally lands within ~1s
     return true
 end
@@ -349,12 +369,25 @@ end
 --
 -- Reconnects are untouched — those go through dialNow and are a socket event, not a world
 -- change.
+-- OT3-1063 finding 404: A DELIBERATE DEPARTURE (the page's Exit, a world switch). The one-shots
+-- the outbox still holds behind its pace go first, then PlayerLeaving: the server ends the
+-- session on it, so anything after it was lost, and the page drops the outbox with the tab.
+-- `leaving` = 'sent' tells the page it may navigate.
+function net.leaving()
+    if net.state == 'Joined' then
+        if net.beforeLeaving then pcall(net.beforeLeaving) end -- finding 416: the metered script notes (avatars.lua)
+        pcall(outbox.drain)
+        pcall(function() mp.sendEvent('PlayerLeaving', {}) end)
+    end
+    pcall(mp.set, 'leaving', 'sent')
+end
+
 function net.switchTo(url)
     mp.set('publicStage', 'switchTo:' .. tostring(url))
     if type(url) ~= 'string' or url == '' then return false end
     -- ON PURPOSE. Leaving is deliberate: say so now, so the server lets go of us at once
     -- rather than after the crash grace. Best effort; the socket is about to go either way.
-    if net.state == 'Joined' then pcall(function() mp.sendEvent('PlayerLeaving', {}) end) end
+    net.leaving()
     -- The page owns navigation; Lua cannot reload itself. It mints a fresh login ticket and
     -- rebuilds the boot fragment for `url`.
     mp.set('switchTo', url)
@@ -440,6 +473,12 @@ function net.onClose()
         closingForSwitch = false
         return
     end
+    -- OT3-1063 finding 407: a verdict already landed (SessionDisconnect set Failed: SUPERSEDED,
+    -- KICKED, BANNED...). The reconnect branch below fired anyway whenever an earlier drop had
+    -- latched `reconnecting`, so a tab superseded while its link was dead redialled for ever (and
+    -- before the server said SUPERSEDED on a resume, fetched a fresh ticket and kicked the newer
+    -- tab back). Failed is terminal: the close behind it changes nothing.
+    if net.state == 'Failed' then return end
     -- OT3-278: our own hang-up after a join step threw (net.onJson): redial on the backoff, on
     -- the token the Welcome may already have handed us.
     if redialAfterSetupError then
@@ -747,6 +786,7 @@ dispatch.SessionWelcome = function(msg)
     triedTicket = false
     net.characters =(type(msg.characters) == 'table' and msg.characters ~= json.null) and msg.characters or {}
     net.characterId = tostring(msg.characterId or '')
+    if mp.setOwnCharacter and not mp.isSystem() then pcall(mp.setOwnCharacter, net.characterId) end -- finding 1131
     net.profile = (type(msg.profile) == 'table' and msg.profile ~= json.null) and msg.profile or {}
     desiredCharId = nil -- confirmed (or refused before we got here); default is right now
     -- OT3-278: the callback and the mirrors are not the join: one that throws (json.null in a
@@ -756,7 +796,8 @@ dispatch.SessionWelcome = function(msg)
         if not okC then guard.log('handler', 'session.onCharacters', errC) end
     end
     -- OT3-278: what the server has applied; nil from an older server (the outbox stays off).
-    outbox.onWelcome(type(net.flags.oseq) == 'number' and net.flags.oseq or nil, net.characterId)
+    outbox.onWelcome(type(net.flags.oseq) == 'number' and net.flags.oseq or nil, net.characterId, msg.sessionToken)
+    outbox.storedBook(net.playerRecord) -- finding 987: here, before a replay's Ack empties the tail
     mp.set('characterId', net.characterId)
     mp.set('characterCount', tostring(#net.characters))
     pcall(function() mp.set('characters', json.encode(net.characters)) end)
@@ -864,6 +905,9 @@ dispatch.SessionPong = function(msg)
     net.rttMs = math.max(0, math.floor(endMs - sentMs + 0.5))
     net.rttSeq = (net.rttSeq or 0) + 1 -- counts the samples taken (OT3-764's tests read it)
     mp.set('rttMs', tostring(net.rttMs))
+    -- Finding 1525: the server's clock now: what it said, half the way back, and the wait since the pong arrived.
+    local at = tonumber(msg.serverTime)
+    if at and mp.setServerClock then pcall(mp.setServerClock, at + net.rttMs / 2 + math.max(0, core.getRealTime() * 1000 - endMs)) end
 end
 
 -- Disconnect codes that describe the SERVER's situation rather than a verdict on this client.
@@ -933,16 +977,21 @@ dispatch.SessionDisconnect = function(msg)
     -- reconnect ladder, which backs off, redials, and rejoins in place if its resume token
     -- survived (or through a fresh ticket if the world forgot it, which a restart guarantees).
     if TRANSIENT_DISCONNECT[msg.code] then
+        queued = msg.code == 'SERVER_FULL' -- finding 658
+        mp.set('worldQueue', queued and tostring(msg.detail or '') or '') -- finding 1258: the server's words, on the page
         mp.set('serverRestarting', '1')
         -- OT3-278: the world is UP but nothing simulates it (its sim peer is being recovered).
         -- Not "unreachable": keep redialling past the first-dial grace for as long as the server
         -- keeps saying so, and get in by ourselves once it is simulated again.
         mp.set('serverRecovering', msg.recovering == true and '1' or '')
-        if msg.recovering == true and not everJoined then
+        if (msg.recovering == true or queued) and not everJoined then
             switchDeadline = core.getRealTime() + 60
         end
         return
     end
+    -- OT3-1063 finding 406: a session the server ended for good stores no outbox tail: another tab
+    -- holds the character (SUPERSEDED), or a moderator ended it.
+    if msg.code == 'SUPERSEDED' or msg.code == 'KICKED' or msg.code == 'BANNED' then pcall(outbox.onEnded) end
     if msg.code ~= 'AUTH_FAILED' then
         setState('Failed')
     end
@@ -991,6 +1040,20 @@ function net.tick()
     -- The page was asked for a fresh ticket and has not rebooted us. Headless clients, a
     -- lapsed locker session, or an exhausted rescue budget all land here: surface the old
     -- terminal failure instead of waiting on a rescue that is not coming.
+    if rescueDeadline and rescueHere then
+        local ticket = mp.getLoginTicket() or ''
+        if ticket ~= '' and ticket ~= net.loginTicket then
+            print('[mp] a fresh ticket from the page: dialling with it')
+            rescueDeadline = nil
+            freshTicketAt = now
+            net.loginTicket = ticket
+            authMode = 'ticket'
+            net.lastError = nil
+            net.lastErrorDetail = nil
+            if dial() then setState('Connecting') else scheduleReconnect() end
+            return
+        end
+    end
     if rescueDeadline and now >= rescueDeadline then
         rescueDeadline = nil
         if net.state ~= 'Joined' then

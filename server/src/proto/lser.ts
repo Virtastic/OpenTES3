@@ -10,6 +10,8 @@
 export const LSER_FORMAT_VERSION = 0;
 export const LSER_MAX_DEPTH = 16;
 export const LSER_MAX_NODES = 65536;
+/** From the simulator (finding 1875): one report holds what it has to say of every player. */
+export const LSER_MAX_NODES_PEER = 2_000_000;
 
 // Single-byte tags < 0x20 (see SerializedType in serialization.cpp).
 const T_NUMBER = 0x00; // f64 LE
@@ -97,49 +99,67 @@ export function str(v: LValue | undefined, max = 64): string | undefined {
 
 // ---------------------------------------------------------------- encode
 
+// Finding 1024: ONE BUFFER, NOT ONE PER BYTE. Every tag, number and string was a Buffer of its own and the body their
+// concatenation: 400 of them for a table of 100 fields. A body is written into `scratch` and copied out once. Encoding is
+// synchronous and calls nothing that encodes, so one scratch serves everybody.
+const SCRATCH = 64 * 1024;
 class Writer {
-  private chunks: Buffer[] = [];
-  push(b: Buffer): void {
-    this.chunks.push(b);
+  private buf = Buffer.allocUnsafeSlow(SCRATCH);
+  private at = 0;
+  start(): void {
+    this.at = 0;
+    if (this.buf.length > 16 * SCRATCH) this.buf = Buffer.allocUnsafeSlow(SCRATCH); // one huge body is not kept for good
+  }
+  private room(n: number): void {
+    if (this.at + n <= this.buf.length) return;
+    const bigger = Buffer.allocUnsafeSlow(Math.max(this.buf.length * 2, this.at + n));
+    this.buf.copy(bigger, 0, 0, this.at);
+    this.buf = bigger;
   }
   byte(v: number): void {
-    this.chunks.push(Buffer.from([v & 0xff]));
+    this.room(1);
+    this.buf[this.at++] = v;
   }
   f64(v: number): void {
-    const b = Buffer.allocUnsafe(8);
-    b.writeDoubleLE(v, 0);
-    this.chunks.push(b);
+    this.room(8);
+    this.at = this.buf.writeDoubleLE(v, this.at);
   }
   f32(v: number): void {
-    const b = Buffer.allocUnsafe(4);
-    b.writeFloatLE(v, 0);
-    this.chunks.push(b);
+    this.room(4);
+    this.at = this.buf.writeFloatLE(v, this.at);
   }
   u32(v: number): void {
-    const b = Buffer.allocUnsafe(4);
-    b.writeUInt32LE(v >>> 0, 0);
-    this.chunks.push(b);
+    this.room(4);
+    this.at = this.buf.writeUInt32LE(v >>> 0, this.at);
   }
-  i32(v: number): void {
-    const b = Buffer.allocUnsafe(4);
-    b.writeInt32LE(v | 0, 0);
-    this.chunks.push(b);
+  string(s: string): void {
+    const n = s.length;
+    this.room(5 + n * 3); // UTF-8 needs at most three bytes for a UTF-16 unit
+    if (n < 32) {
+      // Most strings are short plain names: written here, without a call into the runtime.
+      const { buf, at } = this;
+      let i = 0;
+      for (; i < n; i++) {
+        const c = s.charCodeAt(i);
+        if (c > 0x7f) break;
+        buf[at + 1 + i] = c;
+      }
+      if (i === n) { buf[at] = SHORT_STRING_FLAG | n; this.at = at + 1 + n; return; }
+      const bytes = buf.write(s, at + 1, 'utf8');
+      if (bytes < 32) { buf[at] = SHORT_STRING_FLAG | bytes; this.at = at + 1 + bytes; return; }
+    }
+    this.byte(T_LONG_STRING);
+    const bytes = this.buf.write(s, this.at + 4, 'utf8');
+    this.buf.writeUInt32LE(bytes, this.at);
+    this.at += 4 + bytes;
   }
-  concat(): Buffer {
-    return Buffer.concat(this.chunks);
+  done(): Buffer {
+    const out = Buffer.allocUnsafe(this.at);
+    this.buf.copy(out, 0, 0, this.at);
+    return out;
   }
 }
-
-function encodeString(w: Writer, s: string): void {
-  const bytes = Buffer.from(s, 'utf8');
-  if (bytes.length < 32) {
-    w.byte(SHORT_STRING_FLAG | bytes.length);
-  } else {
-    w.byte(T_LONG_STRING);
-    w.u32(bytes.length);
-  }
-  w.push(bytes);
-}
+const writer = new Writer();
 
 function encodeF64Seq(w: Writer, tag: number, values: readonly number[], count: number): void {
   if (values.length !== count) throw new LserError('UNSUPPORTED', `userdata needs ${count} components`);
@@ -154,7 +174,7 @@ function encodeValue(w: Writer, v: LValue, depth: number): void {
       w.f64(v);
       return;
     case 'string':
-      encodeString(w, v);
+      w.string(v);
       return;
     case 'boolean':
       w.byte(T_BOOLEAN);
@@ -180,9 +200,9 @@ function encodeValue(w: Writer, v: LValue, depth: number): void {
   if ('__refnum' in v) {
     // Compact custom form: dataSize 8, typeName length 1 -> 0b1_1000_000 = 0xC0.
     w.byte(CUSTOM_COMPACT_FLAG | (8 << 3) | (REFNUM_TYPENAME.length - 1));
-    w.push(Buffer.from(REFNUM_TYPENAME, 'ascii'));
+    w.byte(REFNUM_TYPENAME.charCodeAt(0));
     w.u32(v.__refnum.index);
-    w.i32(v.__refnum.contentFile);
+    w.u32(v.__refnum.contentFile); // an i32: the same four bytes
     return;
   }
   if ('__vec2' in v) return encodeF64Seq(w, T_VEC2, v.__vec2, 2);
@@ -206,10 +226,10 @@ function encodeValue(w: Writer, v: LValue, depth: number): void {
 // undefined encodes to the empty blob, mirroring the engine's nil handling.
 export function lserEncode(value: LValue | undefined): Buffer {
   if (value === undefined) return Buffer.alloc(0);
-  const w = new Writer();
-  w.byte(LSER_FORMAT_VERSION);
-  encodeValue(w, value, 0);
-  return w.concat();
+  writer.start();
+  writer.byte(LSER_FORMAT_VERSION);
+  encodeValue(writer, value, 0);
+  return writer.done();
 }
 
 // ---------------------------------------------------------------- decode
@@ -217,7 +237,7 @@ export function lserEncode(value: LValue | undefined): Buffer {
 class Reader {
   off = 0;
   nodes = 0;
-  constructor(private readonly buf: Buffer) {}
+  constructor(private readonly buf: Buffer, readonly maxNodes = LSER_MAX_NODES) {}
   get remaining(): number {
     return this.buf.length - this.off;
   }
@@ -274,7 +294,7 @@ function decodeUserdata(r: Reader, typeName: string, data: Buffer): LUserdata {
 
 export const PROTO_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 function decodeValue(r: Reader, depth: number): LValue {
-  if (++r.nodes > LSER_MAX_NODES) throw new LserError('NODES', `more than ${LSER_MAX_NODES} nodes`);
+  if (++r.nodes > r.maxNodes) throw new LserError('NODES', `more than ${r.maxNodes} nodes`);
   const tag = r.byte();
   if (tag & (CUSTOM_COMPACT_FLAG | CUSTOM_FULL_FLAG)) {
     let typeNameSize: number, dataSize: number;
@@ -344,11 +364,11 @@ function decodeValue(r: Reader, depth: number): LValue {
 }
 
 // The empty blob decodes to undefined (nil), mirroring the engine.
-export function lserDecode(buf: Buffer): LValue | undefined {
+export function lserDecode(buf: Buffer, maxNodes = LSER_MAX_NODES): LValue | undefined {
   if (buf.length === 0) return undefined;
   if (buf[0] !== LSER_FORMAT_VERSION)
     throw new LserError('BAD_VERSION', `incorrect format version ${buf[0]}`);
-  const r = new Reader(buf);
+  const r = new Reader(buf, maxNodes);
   r.off = 1;
   const value = decodeValue(r, 0);
   if (r.remaining !== 0) throw new LserError('TRAILING', 'unexpected data after serialized object');

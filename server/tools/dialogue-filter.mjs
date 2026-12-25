@@ -17,7 +17,7 @@
 // `topic: 'greeting'` reads Greeting 0 to Greeting 9 in that order, as the engine does.
 // Names are compared lower case. Library only; no file is written.
 import { load } from './scan-quests.mjs';
-import { loadExtras, decodeCond, compare, declaresLocal } from './quest-plans.mjs';
+import { loadExtras, decodeCond, compare, declaresLocal, hiddenAtStart } from './quest-plans.mjs';
 
 /** The dialogue, NPCs and scripts of a load order, INFOs in the engine's order. */
 export function loadDialogue(files) {
@@ -33,7 +33,8 @@ export function loadDialogue(files) {
   }
   const scriptOf = new Map();
   for (const [sid, objs] of db.attached) for (const o of objs) scriptOf.set(o, sid);
-  return { dials: db.dials, npcs: ex.npcs, extra: ex.infos, scripts: db.scripts, scriptOf, globals: db.globals, creatures: ex.creatures };
+  return { dials: db.dials, npcs: ex.npcs, extra: ex.infos, scripts: db.scripts, scriptOf, globals: db.globals, creatures: ex.creatures,
+    placed: db.placed, hiddenAtStart: hiddenAtStart(db, ex), factions: ex.factions, reactions: ex.reactions, gmst: ex.gmst };
 }
 
 const low = (s) => String(s ?? '').toLowerCase();
@@ -80,15 +81,20 @@ export function judge(db, info, npc, cell, state) {
         lhs = 0; break;
       }
       case 'notLocal': {
-        // "Not Local x": passes when the speaker's script lacks x, else compares x.
-        if (!declaresLocal(npcScript, c.name)) lhs = 0; else { const v = get(state.locals, c.name); if (v === undefined) return `notLocal ${c.name}: the state names no value`; lhs = v; }
-        break;
+        // "Not Local x = v" is the reverse of "Local x = v" (filter.cpp Function_NotLocal: !testFunctionLocal):
+        // it passes for a speaker without x and for one whose x is not v.
+        if (!declaresLocal(npcScript, c.name)) continue;
+        const v = get(state.locals, c.name);
+        if (v === undefined) return `notLocal ${c.name}: the state names no value`;
+        if (compare(Number(v), c.cmp, c.value)) return false;
+        continue;
       }
-      case 'notId': lhs = npc.id === c.name ? 1 : 0; break;
-      case 'notFaction': lhs = npc.faction === c.name ? 1 : 0; break;
-      case 'notClass': lhs = npc.cls === c.name ? 1 : 0; break;
-      case 'notRace': lhs = npc.race === c.name ? 1 : 0; break;
-      case 'notCell': lhs = low(cell).startsWith(c.name) ? 1 : 0; break;
+      // The engine ignores the comparison here (filter.cpp Type_Inverted): "Not Cell X = 1" and "= 0" both mean "not in X".
+      case 'notId': if (npc.id === c.name) return false; continue;
+      case 'notFaction': if (npc.faction === c.name) return false; continue;
+      case 'notClass': if (npc.cls === c.name) return false; continue;
+      case 'notRace': if (npc.race === c.name) return false; continue;
+      case 'notCell': if (low(cell).startsWith(c.name)) return false; continue;
       case 'func': {
         const given = get(state.funcs ?? {}, String(c.fn)) ?? get(state.funcs ?? {}, FN_NAMES[c.fn] ?? '#');
         if (given !== undefined) { lhs = given; break; }
@@ -120,7 +126,7 @@ export function answer(db, { npc, topic, cell = '', state = {} }) {
       if (info.actor && info.actor !== n.id) continue;
       tried++;
       const v = judge(db, { ...info, dial: dn }, n, cell, state);
-      if (v === true) return { info: info.id, text: info.text, result: info.result, dial: dn, unsure, tried };
+      if (v === true) return { info: info.id, text: info.text, result: info.result, dial: dn, choice: info.conds.some((c) => { const k = decodeCond(c); return k.kind === 'func' && k.fn === 50; }), unsure, tried };
       if (typeof v === 'string') unsure.push({ id: info.id, why: v });
     }
   }

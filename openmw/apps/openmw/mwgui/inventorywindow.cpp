@@ -40,6 +40,7 @@
 #include "inventoryitemmodel.hpp"
 #include "itemtransfer.hpp"
 #include "itemview.hpp"
+#include "previewsize.hpp"
 #include "settings.hpp"
 #include "sortfilteritemmodel.hpp"
 #include "statswindow.hpp"
@@ -257,6 +258,13 @@ namespace MWGui
             updatePreviewSize();
     }
 
+    void InventoryWindow::onResChange(int /*width*/, int /*height*/)
+    {
+        // OT3-2957: this window is not one the window manager tracks. The figure follows the scale as well.
+        setGuiMode(mGuiMode);
+        updatePreviewSize();
+    }
+
     SortFilterItemModel* InventoryWindow::getSortFilterModel()
     {
         return mSortModel;
@@ -358,11 +366,12 @@ namespace MWGui
             else
                 dialog->eventOkClicked += MyGUI::newDelegate(this, &InventoryWindow::dragItem);
 
-            mSelectedItem = index;
+            mPicked.set(object);
         }
         else
         {
             mSelectedItem = index;
+            mPicked.set(object);
 
             if (mTrading || mPendingControllerAction == ControllerAction::Sell)
                 sellItem(nullptr, count);
@@ -415,6 +424,9 @@ namespace MWGui
 
     void InventoryWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
+        mSelectedItem = mPicked.find(*mTradeModel, count);
+        if (mSelectedItem == -1)
+            return;
         ensureSelectedItemUnequipped(static_cast<int>(count));
         mDragAndDrop->startDrag(mSelectedItem, mSortModel, mTradeModel, mItemView, count);
         notifyContentChanged();
@@ -422,6 +434,9 @@ namespace MWGui
 
     void InventoryWindow::transferItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
+        mSelectedItem = mPicked.find(*mTradeModel, count);
+        if (mSelectedItem == -1)
+            return;
         ensureSelectedItemUnequipped(static_cast<int>(count));
         mItemTransfer->apply(mTradeModel->getItem(mSelectedItem), count, *mItemView);
         notifyContentChanged();
@@ -429,6 +444,9 @@ namespace MWGui
 
     void InventoryWindow::sellItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
+        mSelectedItem = mPicked.find(*mTradeModel, count);
+        if (mSelectedItem == -1)
+            return;
         ensureSelectedItemUnequipped(static_cast<int>(count));
         const ItemStack& item = mTradeModel->getItem(mSelectedItem);
         const ESM::RefId& sound = item.mBase.getClass().getUpSoundId(item.mBase);
@@ -553,6 +571,7 @@ namespace MWGui
 
     void InventoryWindow::updatePreviewSize()
     {
+        mPreviewSamples = previewSamples();
         const MyGUI::IntSize viewport = getPreviewViewportSize();
         mPreview->setViewport(viewport.width, viewport.height);
         const float top = viewport.height / static_cast<float>(mPreview->getTextureHeight());
@@ -762,6 +781,12 @@ namespace MWGui
     {
         updateEncumbranceBar();
 
+        if (mPreviewHeld && MWBase::Environment::get().getWorld()->playerKitHere())
+        {
+            mPreviewHeld = false;
+            mPreview->update();
+        }
+
         if (mUpdateNextFrame)
         {
             if (mTrading)
@@ -786,7 +811,11 @@ namespace MWGui
 
     void InventoryWindow::dirtyPreview()
     {
-        mPreview->update();
+        mPreviewHeld = !MWBase::Environment::get().getWorld()->playerKitHere();
+        if (!mPreviewHeld)
+            mPreview->update();
+        if (mPreviewSamples != previewSamples())
+            updatePreviewSize();
 
         updateArmorRating();
     }
@@ -942,13 +971,26 @@ namespace MWGui
             mUpdateNextFrame = true;
     }
 
+    float InventoryWindow::previewSamples() const
+    {
+#ifdef __EMSCRIPTEN__
+        // OT3-1519: the web scene has no multisampling and the edge pass never sees this texture, so the doll's
+        // edges were stairs. It is drawn on a change only, and twice its size fits the texture it has. A change
+        // with the window shut (a quick key) is drawn as small as before: opening it draws the doll again.
+        return isVisible() ? 2.f : 1.f;
+#else
+        return 1.f;
+#endif
+    }
+
     MyGUI::IntSize InventoryWindow::getPreviewViewportSize() const
     {
         const MyGUI::IntSize previewWindowSize = mAvatarImage->getSize();
         const float scale = MWBase::Environment::get().getWindowManager()->getScalingFactor();
 
-        return MyGUI::IntSize(std::min(mPreview->getTextureWidth(), static_cast<int>(previewWindowSize.width * scale)),
-            std::min(mPreview->getTextureHeight(), static_cast<int>(previewWindowSize.height * scale)));
+        const PreviewSize size = previewSize(previewWindowSize.width * scale, previewWindowSize.height * scale,
+            mPreview->getTextureWidth(), mPreview->getTextureHeight(), mPreviewSamples);
+        return MyGUI::IntSize(size.mWidth, size.mHeight);
     }
 
     osg::Vec2i InventoryWindow::mapPreviewWindowToViewport(int x, int y) const

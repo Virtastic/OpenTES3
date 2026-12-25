@@ -43,32 +43,49 @@ function ppChain(search: string): string | undefined {
   return undefined;
 }
 
-test('OT3-1115: the default chain has no god rays until the tier defaults are on (then high only), before adjustments; ?godrays= and ?ppchain= override', page, () => {
-  assert.equal(ppChain('?tier=high'), 'adjustments'); // OT3-1065 integration: VOLFOG_TIER_DEFAULTS = false
-  assert.equal(ppChain('?tier=high&godrays=1'), 'godrays,adjustments');
-  assert.equal(ppChain('?tier=high&godrays=1&ssao=1'), 'ssao,godrays,adjustments', 'the order: ssao, god rays, adjustments');
-  assert.equal(ppChain('?tier=mid'), 'adjustments');
+test('OT3-1115: god rays are on by default on high only (VOLFOG_TIER_DEFAULTS, maintainer 2026-12-09), before adjustments; ?godrays= and ?ppchain= override', page, () => {
+  // VOLFOG_TIER_DEFAULTS = true, SSAO on mid and high (maintainer 2026-12-09)
+  assert.equal(ppChain('?tier=high'), 'ssao,godrays,adjustments', 'the order: ssao, god rays, adjustments');
+  assert.equal(ppChain('?tier=high&godrays=1'), 'ssao,godrays,adjustments');
+  assert.equal(ppChain('?tier=high&ssao=0'), 'godrays,adjustments');
+  assert.equal(ppChain('?tier=mid'), 'ssao,adjustments');
   assert.equal(ppChain('?tier=low'), 'adjustments');
-  assert.equal(ppChain('?tier=high&godrays=0'), 'adjustments');
-  assert.equal(ppChain('?tier=mid&godrays=1'), 'godrays,adjustments');
+  assert.equal(ppChain('?tier=high&godrays=0'), 'ssao,adjustments');
+  assert.equal(ppChain('?tier=high&godrays=0&ssao=0'), 'adjustments');
+  assert.equal(ppChain('?tier=mid&godrays=1&ssao=0'), 'godrays,adjustments');
   assert.equal(ppChain('?tier=high&ppchain=bloomlinear,adjustments'), 'bloomlinear,adjustments');
   assert.equal(ppChain('?tier=high&pp=0'), undefined);
 });
 
-test('OT3-1115: the technique ships twice, installs, half resolution, day only, exteriors from the sky, interiors from the windows', engine, () => {
+test('OT3-1115: the technique ships twice, installs, half resolution, day only, from the sky', engine, () => {
   const t = read(tech);
   assert.equal(read(techFs), t, 'the same file in both places');
   srcMatch(read(join(root, 'openmw', 'files', 'data', 'CMakeLists.txt')), /\n {4}shaders\/godrays\.omwfx\n/);
   srcMatch(t, /passes = mask, rays, final;/);
   assert.equal((t.match(/width_ratio = 0\.5;/g) || []).length, 2, 'both targets at half resolution');
   srcMatch(t, /const int GR_TAPS = 24;/);
-  srcMatch(t, /omw\.isInterior \? indoor : outdoor/);
   srcMatch(t, /dist > omw\.far \* 0\.999/, 'outdoors only the sky casts rays');
   srcMatch(t, /grDaylight\(\)/);
   srcMatch(t, /omw\.isUnderwater \? 0\.0 : 1\.0/);
   srcNoMatch(t, /glsl_version\s*=/);
   // no early return before a texture read (WGSL uniform control flow)
   srcNoMatch(t, /\breturn;/);
+});
+
+// Retail windows are dark (133 of 1,340 rooms have one; the brightest pane averages 0.50, against the 0.85 the
+// indoor branch asked for), so indoors the pass streaked flames and lit walls, and cost its three draws.
+test('OT3-2146: no god rays indoors: the passes are left out, not drawn dark; an open-air interior keeps them', engine, () => {
+  for (const f of [tech, techFs]) {
+    const code = read(f).replace(/\/\/.*$/gm, '');
+    srcMatch(code, /technique \{[^}]*\n {4}flags = disable_interiors;/);
+    srcNoMatch(code, /isInterior|uWindowThreshold|indoor/, 'nothing left of the window branch');
+  }
+  const canvas = read(join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'pingpongcanvas.cpp'));
+  // left out before the chain asks which pass is the last, so the picture still reaches the canvas
+  srcMatch(canvas, /if \(mMask & node\.mFlags\)\s*continue;\s*filtered\.push_back\(i\);/);
+  srcMatch(canvas, /pass\.mResolve && index == filtered\.back\(\)/);
+  srcMatch(canvas, /exterior \? Fx::Technique::Flag_Disable_Exteriors : Fx::Technique::Flag_Disable_Interiors/);
+  srcMatch(read(join(root, 'openmw', 'apps', 'openmw', 'mwworld', 'scene.cpp')), /setExteriorFlag\(cell\.getCell\(\)->isQuasiExterior\(\)\)/, 'Mournhold has a sky');
 });
 
 test('OT3-1115 / OT3-1186: s990 measures all the new features off against on, per view, and every switch writes its key', engine, async () => {
@@ -90,9 +107,9 @@ test('OT3-1115 / OT3-1186: s990 measures all the new features off against on, pe
   assert.ok(m.REGIONS.includes('Ashlands Region'), 'the ash storm is forced where the vista stands');
   assert.deepEqual(m.expectedSettings({ volfog: 0, godrays: 0 }), [
     { section: 'Fog', key: 'web aerial haze', value: 'false' },
-    { section: 'Post Processing', key: 'chain', value: 'adjustments' },
+    { section: 'Post Processing', key: 'chain', value: 'ssao,adjustments' },
   ]);
-  assert.deepEqual(m.expectedSettings({ godrays: 1 }), [{ section: 'Post Processing', key: 'chain', value: 'godrays,adjustments' }]);
+  assert.deepEqual(m.expectedSettings({ godrays: 1 }), [{ section: 'Post Processing', key: 'chain', value: 'ssao,godrays,adjustments' }]);
   // the pairs are each 'on' against its 'off', per view
   assert.deepEqual(p.pairs.map((d: Any) => `${d.ticket}:${d.base}>${d.variant}@${d.view}`), [
     'OT3-1186:high-off>high-on@ash-vista', 'OT3-1186:mid-off>mid-on@ash-vista',

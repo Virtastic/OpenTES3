@@ -15,7 +15,10 @@
 // (omw.sunVis falls to 0 under Overcast, Rain, Storm and Ash; it also falls at night, so the boost
 // is limited to the hours the sun is up). Clear and Cloudy days keep the base strength.
 //
-// Cost: 8 taps at half resolution (the pass), a 5-tap depth-aware blur each way at half
+// OT3-2420: what is occluded is the light of the sky. The sun's beam reaches a corner or it does not, and
+// the shadow map has settled that, so the ao pass leaves out the share of the light that is the beam's.
+//
+// Cost: 8 taps and 2 reads of the shadow map at half resolution (the pass), a 5-tap depth-aware blur each way at half
 // resolution, one full-resolution read and multiply (the final pass). Two half-resolution r16f
 // targets. Sky pixels and the far distance are left alone.
 //
@@ -110,11 +113,68 @@ fragment ao(target=RT_AO) {
 
     omw_In vec2 omw_TexCoord;
 
+    // OT3-2420: the sun's own shadow maps, as SceneUtil::PostSunShadow (components/sceneutil) hands them to
+    // the effects: view space to the map (0..1 on every axis), and how many maps there are, where they start
+    // to fade, where they end, and how much of the sun's light is a direct beam. The same text in contact.omwfx
+    // and ssao.omwfx, each in the one pass that asks: a sampler a pass only declares has no type in WGSL.
+    uniform sampler2DShadow omwSunMap0;
+    uniform sampler2DShadow omwSunMap1;
+    uniform mat4 omwSunSpace0;
+    uniform mat4 omwSunSpace1;
+    uniform vec4 omwSunReach;
+
+    bool sunInMap(vec3 at, float border)
+    {
+        return at.z > 0.0 && at.z < 1.0 && all(greaterThan(at.xy, vec2(border))) && all(lessThan(at.xy, vec2(1.0 - border)));
+    }
+
+    // How much of the sun's beam the shadow map lets through to p (view space), whose normal is n: 1 where
+    // no map reaches. Level 0, so it may stand after a branch.
+    float sunReaches(vec3 p, vec3 n)
+    {
+        float dist = length(p);
+        vec4 q = vec4(p + n * (1.0 + 0.002 * dist), 1.0); // off its own surface, as shadows_vertex.glsl
+        vec3 at0 = (omwSunSpace0 * q).xyz;
+        vec3 at1 = (omwSunSpace1 * q).xyz;
+        float lit0 = textureLod(omwSunMap0, at0, 0.0);
+        float lit1 = textureLod(omwSunMap1, at1, 0.0);
+        float lit = 1.0;
+        if (omwSunReach.x > 1.5 && sunInMap(at1, 0.0))
+            lit = lit1;
+        if (omwSunReach.x > 0.5 && sunInMap(at0, omwSunReach.x > 1.5 ? 0.05 : 0.0))
+            lit = lit0;
+        return mix(lit, 1.0, clamp((dist - omwSunReach.y) / max(omwSunReach.z - omwSunReach.y, 1.0), 0.0, 1.0));
+    }
+
     // (Fragment-only: the depth sampler does not exist in the vertex stage the passes share.)
     // The view-space position of the texel at uv (the centre of a texel: the depth is NEAREST).
+    // OT3-1498: omw_GetDepth / omw_GetLinearDepth (components/fx/pass.cpp) at an explicit level 0, so the
+    // loops below never take an implicit derivative (D3D's FXC rejects that). The depth target has no mips,
+    // so the result is the same texel.
+    float aoDepth(vec2 uv)
+    {
+        float depth = textureLod(omw_SamplerDepth, uv, 0.0).r;
+#if (OMW_REVERSE_Z == 1)
+        return 1.0 - depth;
+#else
+        return depth;
+#endif
+    }
+
+    float aoLinearDepth(vec2 uv)
+    {
+#if (OMW_REVERSE_Z == 1)
+        float depth = aoDepth(uv);
+        return omw.near * omw.far / (omw.far + depth * (omw.near - omw.far));
+#else
+        float depth = aoDepth(uv) * 2.0 - 1.0;
+        return 2.0 * omw.near * omw.far / (omw.far + omw.near - depth * (omw.far - omw.near));
+#endif
+    }
+
     vec3 aoViewPos(vec2 uv)
     {
-        float depth = omw_GetDepth(uv);
+        float depth = aoDepth(uv);
 #if (OMW_REVERSE_Z == 1)
         float zc = 1.0 - depth;
 #else
@@ -140,12 +200,15 @@ fragment ao(target=RT_AO) {
 
     void main()
     {
-        float dist = omw_GetLinearDepth(omw_TexCoord);
+        // At half the picture's size omw_TexCoord lies on the edge between two pixels of the depth, and rounding would pick
+        // one of them in a pattern 15 pixels wide: from here on, the middle of a pixel.
+        vec2 at = (floor(omw_TexCoord * omw.resolution) + 0.5) * omw.rcpResolution;
+        float dist = omw_GetLinearDepth(at);
         // No early return: every texture read stays in uniform control flow (WGSL).
         bool skip = dist > omw.far * 0.999 || dist > uFadeEnd;
 
-        vec3 p = aoViewPos(omw_TexCoord);
-        vec3 n = aoNormal(omw_TexCoord, p);
+        vec3 p = aoViewPos(at);
+        vec3 n = aoNormal(at, p);
 
         // The radius in screen units (uv): game units over the view-space depth, times the
         // projection's vertical scale. Held between 3 pixels and an eighth of the screen.
@@ -160,24 +223,57 @@ fragment ao(target=RT_AO) {
             // A spiral: the golden angle apart, the radius growing with the square root.
             float a = turn + float(i) * 2.3999632;
             float r = sqrt((float(i) + 0.5) / float(AO_TAPS));
-            vec2 uv = clamp(omw_TexCoord + vec2(cos(a), sin(a)) * r * rUv * aspect, vec2(0.0), vec2(1.0));
-            vec3 v = aoViewPos(uv) - p;
+            vec2 uv = clamp(at + vec2(cos(a), sin(a)) * r * rUv * aspect, vec2(0.0), vec2(1.0));
+            uv = (floor(min(uv * omw.resolution, omw.resolution - 1.0)) + 0.5) * omw.rcpResolution;
+            vec3 there = aoViewPos(uv);
+            // OT3-2942: the player's own arms and weapon are drawn in the front 1% of the depth range (objects.vert,
+            // viewmodelDepth) and read as a plate right before the eye: they put a dark rim on every wall within uRadius.
+            float world = -there.z > 1.02 * omw.near ? 1.0 : 0.0;
+            vec3 v = there - p;
             float d2 = dot(v, v);
             float lenV = sqrt(max(d2, 1e-4));
             // Above the surface plane (a small bias against self-shadowing of flat ground),
             // faded as the tap leaves the radius so a far wall behind an edge does not count.
             float above = max(dot(n, v) / lenV - 0.08, 0.0);
             float range = 1.0 - clamp(d2 / (uRadius * uRadius), 0.0, 1.0);
-            sum += above * range;
+            sum += world * above * range;
         }
-        float occ = sum / float(AO_TAPS) * 1.6;
-        omw_FragColor = vec4(skip ? 1.0 : 1.0 - clamp(occ, 0.0, 1.0), 0.0, 0.0, 1.0);
+        float occ = clamp(sum / float(AO_TAPS) * 1.6, 0.0, 1.0);
+
+        // The beam's share of the light here (the surface's colour cancels out). A room has no beam.
+        vec3 toSun = normalize((omw.viewMatrix * vec4(-omw.sunVec.xyz, 0.0)).xyz);
+        const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+        float beam = omw.isInterior ? 0.0 : dot(omw.sunColor.rgb, LUMA) * max(dot(n, toSun), 0.0) * omwSunReach.w * sunReaches(p, n);
+        occ *= 1.0 - beam / max(beam + dot(omw.ambientColor.rgb, LUMA), 0.001);
+        omw_FragColor = vec4(skip ? 1.0 : 1.0 - occ, 0.0, 0.0, 1.0);
     }
 }
 
 fragment blurh(target=RT_AOBlur, rt1=RT_AO) {
 
     omw_In vec2 omw_TexCoord;
+
+    // OT3-1498: the level-0 depth reads, as in the ao pass (each pass is its own program).
+    float aoDepth(vec2 uv)
+    {
+        float depth = textureLod(omw_SamplerDepth, uv, 0.0).r;
+#if (OMW_REVERSE_Z == 1)
+        return 1.0 - depth;
+#else
+        return depth;
+#endif
+    }
+
+    float aoLinearDepth(vec2 uv)
+    {
+#if (OMW_REVERSE_Z == 1)
+        float depth = aoDepth(uv);
+        return omw.near * omw.far / (omw.far + depth * (omw.near - omw.far));
+#else
+        float depth = aoDepth(uv) * 2.0 - 1.0;
+        return 2.0 * omw.near * omw.far / (omw.far + omw.near - depth * (omw.far - omw.near));
+#endif
+    }
 
     void main()
     {
@@ -190,8 +286,8 @@ fragment blurh(target=RT_AOBlur, rt1=RT_AO) {
         for (int i = -2; i <= 2; i++)
         {
             vec2 uv = omw_TexCoord + vec2(float(i) * 2.0 * omw.rcpResolution.x, 0.0);
-            float w = (3.0 - abs(float(i))) * (abs(omw_GetLinearDepth(uv) - centreDepth) < tol ? 1.0 : 0.0);
-            sum += w * omw_Texture2D(RT_AO, uv).r;
+            float w = (3.0 - abs(float(i))) * (abs(aoLinearDepth(uv) - centreDepth) < tol ? 1.0 : 0.0);
+            sum += w * textureLod(RT_AO, uv, 0.0).r; // OT3-1498: level 0 (FXC)
             wsum += w;
         }
         omw_FragColor = vec4(wsum > 0.0 ? sum / wsum : omw_Texture2D(RT_AO, omw_TexCoord).r, 0.0, 0.0, 1.0);
@@ -202,6 +298,28 @@ fragment blurv(target=RT_AO, rt1=RT_AOBlur) {
 
     omw_In vec2 omw_TexCoord;
 
+    // OT3-1498: the level-0 depth reads, as in the ao pass (each pass is its own program).
+    float aoDepth(vec2 uv)
+    {
+        float depth = textureLod(omw_SamplerDepth, uv, 0.0).r;
+#if (OMW_REVERSE_Z == 1)
+        return 1.0 - depth;
+#else
+        return depth;
+#endif
+    }
+
+    float aoLinearDepth(vec2 uv)
+    {
+#if (OMW_REVERSE_Z == 1)
+        float depth = aoDepth(uv);
+        return omw.near * omw.far / (omw.far + depth * (omw.near - omw.far));
+#else
+        float depth = aoDepth(uv) * 2.0 - 1.0;
+        return 2.0 * omw.near * omw.far / (omw.far + omw.near - depth * (omw.far - omw.near));
+#endif
+    }
+
     void main()
     {
         float centreDepth = omw_GetLinearDepth(omw_TexCoord);
@@ -211,8 +329,8 @@ fragment blurv(target=RT_AO, rt1=RT_AOBlur) {
         for (int i = -2; i <= 2; i++)
         {
             vec2 uv = omw_TexCoord + vec2(0.0, float(i) * 2.0 * omw.rcpResolution.y);
-            float w = (3.0 - abs(float(i))) * (abs(omw_GetLinearDepth(uv) - centreDepth) < tol ? 1.0 : 0.0);
-            sum += w * omw_Texture2D(RT_AOBlur, uv).r;
+            float w = (3.0 - abs(float(i))) * (abs(aoLinearDepth(uv) - centreDepth) < tol ? 1.0 : 0.0);
+            sum += w * textureLod(RT_AOBlur, uv, 0.0).r; // OT3-1498: level 0 (FXC)
             wsum += w;
         }
         omw_FragColor = vec4(wsum > 0.0 ? sum / wsum : omw_Texture2D(RT_AOBlur, omw_TexCoord).r, 0.0, 0.0, 1.0);
@@ -237,6 +355,7 @@ fragment final(rt1=RT_AO) {
         float hidden = omw.isInterior ? 0.0 : (1.0 - clamp(omw.sunVis, 0.0, 1.0)) * daylight;
         float strength = uStrength * mix(1.0, uOvercast, hidden);
         strength *= 1.0 - smoothstep(uFadeStart, max(uFadeEnd, uFadeStart + 1.0), dist);
+        strength *= 1.0 - omw_EstimateFogCoverageFromUV(omw_TexCoord); // no dark corners painted on the fog in front of them
 
         float occ = omw_Texture2D(RT_AO, omw_TexCoord).r;
         color.rgb *= sky ? 1.0 : mix(1.0, occ, clamp(strength, 0.0, 1.0));

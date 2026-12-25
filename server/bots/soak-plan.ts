@@ -172,6 +172,12 @@ export const GROUP_PRESETS: Readonly<Record<string, readonly string[]>> = Object
   seyda: ['-2,-9'], // Seyda Neen
   balmora: ['-3,-2'], // Balmora (the same cell as the hub steps)
   vivecfq: ['3,-10'], // Vivec, Foreign Quarter
+  // The exteriors whose quest refs the isolation bots can act on (retail tables: 16, 8 and 7 refs of
+  // Boethiah's shrine, the East Empire smugglers and the road to Dagoth Ur). Seyda Neen has 3.
+  questcells: ['-9,4', '-22,17', '2,4'],
+  // A lock (Uryn's door in Raven Rock, co_6 10), a body (the guard in the Greathall, bm_skaalattack 20) and hidden people
+  // (Boethiah's shrine, da_boethiah 60), each only in the story of who did it: the towns' quests have none of the three.
+  storycells: ['-25,19', 'Skaal Village, The Greathall', '-9,4'],
   spread25: [
     '-2,6', // Ald-ruhn
     '17,4', // Sadrith Mora
@@ -277,4 +283,27 @@ export function peerRegions(text: string): { regions: Record<string, RegionSampl
     else if (m[1] === 'omwmp_peer_frame_interval_ms' && /quantile="0\.99"/.test(m[2]!)) at(region).frameP99 = v;
   }
   return { regions, loopP99Ms };
+}
+
+// ---------------------------------------------------------------- people who look like players
+
+/** What a browser client declares about its looks: PlayerAppearance, the pack that holds the clothes, PlayerEquipment. */
+export interface Outfit { appearance: { race: string; head: string; hair: string; isMale: boolean; class: string }; worn: [slot: number, item: string][] }
+
+const LOOKS: Outfit['appearance'][] = [
+  { race: 'dark elf', head: 'b_n_dark elf_m_head_01', hair: 'b_n_dark elf_m_hair_01', isMale: true, class: 'acrobat' },
+  { race: 'breton', head: 'b_n_breton_f_head_01', hair: 'b_n_breton_f_hair_01', isMale: false, class: 'mage' },
+  { race: 'argonian', head: 'b_n_argonian_m_head_01', hair: 'b_n_argonian_m_hair01', isMale: true, class: 'thief' },
+];
+// OpenMW's slots (inventorystore.hpp): 0 helmet, 1 cuirass, 2 greaves, 3 4 pauldrons, 5 6 gauntlets, 7 boots, 8 shirt, 9 pants, 16 right hand, 17 left.
+const leather = 'netch_leather_';
+const WORN: Outfit['worn'][] = [
+  [[8, 'common_shirt_01'], [9, 'common_pants_01'], [7, 'common_shoes_01'], [16, 'steel dagger']],
+  [[0, `${leather}helm`], [1, `${leather}cuirass`], [2, `${leather}greaves`], [3, `${leather}pauldron_left`], [4, `${leather}pauldron_right`],
+    [5, `${leather}gauntlet_left`], [6, `${leather}gauntlet_right`], [7, `${leather}boots`], [16, 'iron longsword'], [17, `${leather}shield`]],
+];
+
+/** Bot i's looks: three races, half of them in clothes and half in full armour (--dressed). Retail item ids. */
+export function outfit(i: number): Outfit {
+  return { appearance: LOOKS[i % LOOKS.length]!, worn: WORN[i % WORN.length]! };
 }

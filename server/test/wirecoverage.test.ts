@@ -80,6 +80,33 @@ test('PlayerQuickKeys and PlayerMapNotes store the quick keys and map notes on t
   assert.deepEqual(doc?.mapNotes, [{ cell: '#-2,-9', x: -14000.5, y: -71000, note: 'Fargoth hides here' }]);
 });
 
+test('finding 628: a map note of up to 1024 characters is kept whole, a longer one or a list over the text budget is refused', async (t) => {
+  const { server, dataDir } = await boot(t);
+  const { c, charId } = await player(t, server.port, 'Notes');
+  const long = 'north of the bridge, '.repeat(48); // 1008
+  const at = (n: number, note: string) => Array.from({ length: n }, (_, i) => ({ cell: 'Balmora', x: i, y: 0, note }));
+  c.sendEvent('PlayerMapNotes', { list: at(1, long) });
+  c.sendEvent('PlayerMapNotes', { list: at(1, 'x'.repeat(1025)) });
+  await c.waitEvent('StateRefused', (v) => (v as { kind?: string }).kind === 'PlayerMapNotes');
+  c.sendEvent('PlayerMapNotes', { list: at(200, 'x'.repeat(1000)) });
+  await c.waitEvent('StateRefused', (v) => (v as { kind?: string }).kind === 'PlayerMapNotes');
+  await server.flush();
+  const doc = readPlayerDoc(dataDir, charId) as { mapNotes?: { note: string }[] } | undefined;
+  assert.equal(doc?.mapNotes?.length, 1);
+  assert.equal(doc?.mapNotes?.[0]?.note === long, true, `kept ${doc?.mapNotes?.[0]?.note.length} of ${long.length}`);
+});
+
+test('finding 1959: a map with 700 notes on it is kept', async (t) => {
+  const { server, dataDir } = await boot(t);
+  const { c, charId } = await player(t, server.port, 'Atlas');
+  const at = (n: number) => Array.from({ length: n }, (_, i) => ({ cell: 'Balmora', x: i, y: 0, note: `cave ${i}, not yet searched` }));
+  c.sendEvent('PlayerMapNotes', { list: at(700) });
+  c.sendEvent('PlayerMapNotes', { list: at(769) });
+  await c.waitEvent('StateRefused', (v) => (v as { kind?: string }).kind === 'PlayerMapNotes');
+  await server.flush();
+  assert.equal((readPlayerDoc(dataDir, charId) as { mapNotes?: unknown[] } | undefined)?.mapNotes?.length, 700);
+});
+
 test('BlockRemove lifts a block: a friend request refused as blocked goes through after it', async (t) => {
   const { server } = await boot(t);
   const { c: a } = await player(t, server.port, 'Alice');

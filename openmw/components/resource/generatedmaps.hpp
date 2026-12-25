@@ -46,6 +46,8 @@ namespace Resource
             int mLevel = 1; ///< 1: normals at half size (max 128 px); 2: full size (max 256 px) + gloss
             std::size_t mBudgetBytes = 48u << 20;
             float mFrameMsTarget = 20.f; ///< generate only on frames at or under this
+            bool mPainted = true; ///< [Shaders] pbr painted: the shininess gets the same roughness bump
+            bool mOldRelief = false; ///< the generator before OT3-2511, to compare with (?relief=old)
             std::string mNormalPattern = "_n";
             std::string mSpecularPattern = "_spec";
         };

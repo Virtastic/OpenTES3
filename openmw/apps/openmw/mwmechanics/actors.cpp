@@ -4,6 +4,8 @@
 #include "actors.hpp"
 
 #include "../mwmp/phases.hpp"
+#include "../mwmp/playersides.hpp"
+#include "../mwmp/puppetgesture.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include <algorithm>
@@ -53,6 +55,7 @@
 
 #include "../mwmechanics/aibreathe.hpp"
 
+#include "../mwrender/renderingmanager.hpp"
 #include "../mwrender/vismask.hpp"
 
 #include "../mwsound/constants.hpp"
@@ -71,11 +74,21 @@
 #include "hitattempt.hpp"
 #include "movement.hpp"
 #include "npcstats.hpp"
+#include "obstacle.hpp"
 #include "steering.hpp"
 #include "summoning.hpp"
 
 namespace
 {
+
+    /// Too far apart for one to start a fight with the other (engageCombat's own first test).
+    bool beyondEngageRange(const MWWorld::Ptr& actor1, const MWWorld::Ptr& actor2)
+    {
+        const osg::Vec3f actor1Pos(actor1.getRefData().getPosition().asVec3());
+        const osg::Vec3f actor2Pos(actor2.getRefData().getPosition().asVec3());
+        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+        return (actor1Pos - actor2Pos).length2() > actorsProcessingRange * actorsProcessingRange;
+    }
 
     bool isConscious(const MWWorld::Ptr& ptr)
     {
@@ -524,6 +537,60 @@ namespace MWMechanics
         calculateRestoration(ptr, duration);
     }
 
+    void Actors::updatePuppetGesture(Actor& actorState, float duration) const
+    {
+        static const bool enabled = Settings::game().mWebIdleGestures;
+        const MWWorld::Ptr& actor = actorState.getPtr();
+        const ESM::RefNum ref = actor.getCellRef().getRefNum();
+        if (!enabled || !MWMP::isPuppet(ref) || MWMP::isPlayerPuppet(ref))
+            return;
+
+        CharacterController& ctrl = actorState.getCharacterController();
+        Actor::Gesture& gesture = actorState.getGesture();
+        MWMP::GestureState state;
+        state.mOwnsBody = ctrl.standsFree(gesture.mPlaying);
+        // Somebody who walks is asked nothing more, somebody who stands only when the dice are due.
+        if (!gesture.mPlaying && !MWMP::gestureDue(gesture.mStood, state.mOwnsBody, duration))
+            return;
+
+        const CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+        const AiSequence& seq = stats.getAiSequence();
+        state.mConscious = isConscious(actor);
+        state.mParalyzed = stats.isParalyzed();
+        state.mFighting = seq.isInCombat() || stats.getDrawState() != DrawState::Nothing;
+        state.mWanders = seq.getTypeId() == AiPackageTypeId::Wander && !MWMP::isPuppetBusy(ref);
+        int package = -1;
+        std::string target;
+        if (MWMP::puppetAiState(ref, package, target)) // what the peer says it is doing
+        {
+            state.mFighting = state.mFighting || !target.empty();
+            state.mWanders = state.mWanders && package == static_cast<int>(AiPackageTypeId::Wander);
+        }
+        state.mTalking = MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Dialogue)
+            && MWBase::Environment::get().getDialogueManager()->isPartner(actor);
+        state.mGreeting = actorState.getGreetingState() == GreetingState::InProgress;
+        state.mSneaking = stats.getMovementFlag(CreatureStats::Flag_Sneak);
+        state.mHidden = stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Invisibility).getMagnitude() > 0.f;
+
+        const bool may = MWMP::mayGesture(state);
+        if (gesture.mPlaying)
+        {
+            if (may)
+                return;
+            ctrl.clearAnimQueue(); // nothing to clear when it has just ended by itself; a script's animation stays
+            gesture.mPlaying = false;
+        }
+        else if (may)
+        {
+            const std::string_view group = static_cast<const AiWander&>(seq.getActivePackage()).gesture(actor);
+            gesture.mPlaying = !group.empty();
+#ifdef OMW_TEST_HOOKS
+            if (gesture.mPlaying)
+                Log(Debug::Info) << "[mp] gesture " << actor.getCellRef().getRefId() << " " << group;
+#endif
+        }
+    }
+
     void Actors::playIdleDialogue(const MWWorld::Ptr& actor) const
     {
         if (!actor.getClass().isActor() || actor == getPlayer()
@@ -535,7 +602,8 @@ namespace MWMechanics
             return;
 
         const MWMechanics::AiSequence& seq = stats.getAiSequence();
-        if (seq.isInCombat() || seq.hasPackage(AiPackageTypeId::Follow) || seq.hasPackage(AiPackageTypeId::Escort))
+        if (seq.isInCombat() || seq.hasPackage(AiPackageTypeId::Follow) || seq.hasPackage(AiPackageTypeId::Escort)
+            || MWMP::isPuppetBusy(actor.getCellRef().getRefNum())) // finding 1752
             return;
 
         const osg::Vec3f playerPos(getPlayer().getRefData().getPosition().asVec3());
@@ -599,7 +667,8 @@ namespace MWMechanics
 
         if (seq.isInCombat() || MWBase::Environment::get().getWorld()->isSwimming(actor)
             || (packageId != AiPackageTypeId::Wander && packageId != AiPackageTypeId::Travel
-                && packageId != AiPackageTypeId::None))
+                && packageId != AiPackageTypeId::None)
+            || MWMP::isPuppetBusy(actor.getCellRef().getRefNum())) // finding 1752
         {
             actorState.setTurningToPlayer(false);
             actorState.setGreetingTimer(0);
@@ -651,7 +720,8 @@ namespace MWMechanics
                 && MWBase::Environment::get().getMechanicsManager()->awarenessCheck(player, actor))
                 greetingTimer++;
 
-            constexpr int initialDelay = 2;
+            // Finding 1905: a copy greets when the simulator said what it is doing; 2 s at most, then as ever.
+            const int initialDelay = MWMP::doingsUnheard(actor) ? 8 : 2;
             if (greetingTimer >= initialDelay)
             {
                 greetingState = GreetingState::InProgress;
@@ -724,6 +794,42 @@ namespace MWMechanics
         }
     }
 
+    // Finding 1866: ONE PLAYER'S FINE IS PAID, AND THE WITNESS LETS IT GO. Vanilla ends the whole fight there (stopCombat:
+    // the witness and its allies against everybody they fight). Here it is that player's side, the player with their
+    // companions and summons, and a friend of their party who had come to help and owes nothing (finePaidFor); both ways. A
+    // fight with anybody else goes on. Whom each remembers striking goes too, or the companion's next look round
+    // (engageCombat) begins it again.
+    void Actors::endFightWithSide(const MWWorld::Ptr& witness, const MWWorld::Ptr& foe) const
+    {
+        std::set<MWWorld::Ptr> theirs;
+        std::set<MWWorld::Ptr> ours;
+        getActorsSidingWith(foe, theirs);
+        getActorsSidingWith(witness, ours);
+        std::vector<MWWorld::Ptr> foes;
+        witness.getClass().getCreatureStats(witness).getAiSequence().getCombatTargets(foes);
+        for (const MWWorld::Ptr& other : foes)
+        {
+            const MWWorld::Ptr leader = isPlayerOrAvatar(other) ? other : getPlayerLeader(other);
+            if (!leader.isEmpty() && finePaidFor(foe, leader))
+                getActorsSidingWith(leader, theirs);
+        }
+        const auto letGo = [](const std::set<MWWorld::Ptr>& side, const std::set<MWWorld::Ptr>& others) {
+            const std::vector<MWWorld::Ptr> targets(others.begin(), others.end());
+            for (const MWWorld::Ptr& actor : side)
+            {
+                CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+                stats.getAiSequence().stopCombat(targets);
+                const ESM::RefNum struck = stats.getHitAttemptActor();
+                if (struck.isSet() && std::any_of(targets.begin(), targets.end(), [&](const MWWorld::Ptr& target) {
+                        return target.getCellRef().getRefNum() == struck;
+                    }))
+                    stats.setHitAttemptActor({});
+            }
+        };
+        letGo(ours, theirs);
+        letGo(theirs, ours);
+    }
+
     void Actors::engageCombat(
         const MWWorld::Ptr& actor1, const MWWorld::Ptr& actor2, SidingCache& cachedAllies, bool againstPlayer) const
     {
@@ -735,12 +841,7 @@ namespace MWMechanics
         if (creatureStats2.isDead())
             return;
 
-        const osg::Vec3f actor1Pos(actor1.getRefData().getPosition().asVec3());
-        const osg::Vec3f actor2Pos(actor2.getRefData().getPosition().asVec3());
-        const float sqrDist = (actor1Pos - actor2Pos).length2();
-        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
-
-        if (sqrDist > actorsProcessingRange * actorsProcessingRange)
+        if (beyondEngageRange(actor1, actor2))
             return;
 
         // If this is set to true, actor1 will start combat with actor2 if the awareness check at the end of the method
@@ -853,6 +954,8 @@ namespace MWMechanics
             // Check if the creature is too far
             static const float fAlarmRadius
                 = world->getStore().get<ESM::GameSetting>().find("fAlarmRadius")->mValue.getFloat();
+            const float sqrDist = (actor1.getRefData().getPosition().asVec3() - actor2.getRefData().getPosition().asVec3())
+                                      .length2();
             if (sqrDist > fAlarmRadius * fAlarmRadius)
                 return;
 
@@ -1284,7 +1387,10 @@ namespace MWMechanics
             }
 
             // Both NPC and player lights extinguish in water.
-            if (world->isSwimming(ptr))
+            // Finding 2291: a mirrored body's goes out when its owner's does (their engine takes it away and the next
+            // equipment says so). A copy runs a little ahead of its owner and a flooded room's water can be another
+            // on each screen: the copy alone got its feet wet, and the torch was gone there for as long as it burned.
+            if (!mirrored && world->isSwimming(ptr))
             {
                 inventoryStore.remove(*heldIter, 1); // remove it
 
@@ -1318,8 +1424,10 @@ namespace MWMechanics
         const auto mechanicsManager = MWBase::Environment::get().getMechanicsManager();
         const auto world = MWBase::Environment::get().getWorld();
 
-        if (actorClass.isClass(ptr, "Guard") && !creatureStats.getAiSequence().isInPursuit()
-            && !creatureStats.getAiSequence().isInCombat()
+        // Finding 1753: a page's copy of a guard hunts nobody of itself (as its fights, finding 1433). It never carries the
+        // chase out, so it never ends one, and Npc::activate answered "in combat" long after the guard had given up.
+        if (MWMP::judgesItsFights(ptr) && actorClass.isClass(ptr, "Guard")
+            && !creatureStats.getAiSequence().isInPursuit() && !creatureStats.getAiSequence().isInCombat()
             && creatureStats.getMagicEffects().getOrDefault(ESM::MagicEffect::CalmHumanoid).getMagnitude() == 0)
         {
             const MWWorld::ESMStore& esmStore = world->getStore();
@@ -1375,13 +1483,14 @@ namespace MWMechanics
             // target, so the first match wins.
             if (!pursue(player, playerStats.getBounty()))
             {
-                for (const Actor& other : mActors)
+                const std::vector<const Actor*> bodies = avatarBodies(); // the players' bodies (finding 613)
+                for (const Actor* other : bodies)
                 {
-                    if (other.isInvalid())
+                    if (other->isInvalid())
                         continue;
-                    const MWWorld::Ptr& body = other.getPtr();
+                    const MWWorld::Ptr& body = other->getPtr();
                     const ESM::RefNum ref = body.getCellRef().getRefNum();
-                    if (!MWMP::isAvatar(ref) || body.getClass().getCreatureStats(body).isDead())
+                    if (body.getClass().getCreatureStats(body).isDead())
                         continue;
                     // OT3-294: just revived (protection window): no arrest, no attack until it ends.
                     if (MWMP::isAvatarUnharmed(ref))
@@ -1391,6 +1500,9 @@ namespace MWMechanics
                         continue;
                     // OT3-875: nor one in another held interior (mwmp/puppets.hpp roomsMeet).
                     if (!MWMP::roomsMeet(ptr, body))
+                        continue;
+                    // Finding 805: nor one too far off to be chased (a friend near the guard keeps it running).
+                    if (!MWMP::chasePicks(ptr, body))
                         continue;
                     // A werewolf avatar is not pursued for its bounty (as the player is not, above).
                     if (body.getClass().isNpc() && body.getClass().getNpcStats(body).isWerewolf())
@@ -1455,9 +1567,8 @@ namespace MWMechanics
                 = MWBase::Environment::get().getWorldModel()->getPtr(MWMP::avatarBodyOf(offender));
             if (foe.isEmpty())
                 continue;
-            AiSequence& seq = creatureStats.getAiSequence();
-            seq.stopCombat(std::vector<MWWorld::Ptr>{ foe });
-            seq.erasePackagesIf([&](const auto& package) {
+            endFightWithSide(ptr, foe);
+            creatureStats.getAiSequence().erasePackagesIf([&](const auto& package) {
                 return package->getTypeId() == AiPackageTypeId::Pursue && package->getTarget() == foe;
             });
         }
@@ -1473,7 +1584,7 @@ namespace MWMechanics
         {
             const MWWorld::Ptr foe = MWBase::Environment::get().getWorldModel()->getPtr(paid);
             if (!foe.isEmpty())
-                creatureStats.getAiSequence().stopCombat(std::vector<MWWorld::Ptr>{ foe });
+                endFightWithSide(ptr, foe);
         }
     }
 
@@ -1485,6 +1596,7 @@ namespace MWMechanics
         if (!anim)
             return;
         const auto it = mActors.emplace(mActors.end(), ptr, *anim);
+        mAvatarIndex.listChanged();
         mIndex.emplace(ptr.mRef, it);
 
         if (updateImmediately)
@@ -1497,6 +1609,26 @@ namespace MWMechanics
             return;
 
         updateVisibility(ptr, it->getCharacterController());
+    }
+
+    // Finding 1512: once a frame, who of the other players is drawn past the actors processing range (farplayers.hpp).
+    void Actors::chooseFarPlayers()
+    {
+        mFarPlayers.begin();
+        const float range = static_cast<float>(Settings::game().mActorsProcessingRange);
+        mFarPlayersLand = MWBase::Environment::get().getWorld()->getRenderingManager()->getViewDistance();
+        const int party = MWMP::partyOfPlayer(MWMP::localPlayer());
+        for (const Actor& actor : mActors)
+        {
+            if (actor.isInvalid())
+                continue;
+            const ESM::RefNum ref = actor.getPtr().getCellRef().getRefNum();
+            if (!MWMP::isPlayerPuppet(ref))
+                continue;
+            mFarPlayers.ask(ref, nearestSimDistanceSqr(actor.getPtr().getRefData().getPosition().asVec3()),
+                party > 0 && MWMP::partyOfPlayer(MWMP::playerOfPuppet(ref)) == party, range, mFarPlayersLand);
+        }
+        mFarPlayers.choose(Settings::game().mFarPlayers);
     }
 
     void Actors::updateVisibility(const MWWorld::Ptr& ptr, CharacterController& ctrl) const
@@ -1517,7 +1649,10 @@ namespace MWMechanics
         // under a healthy holder.
         const osg::Vec3f actorPos = ptr.getRefData().getPosition().asVec3();
         const float dist = std::sqrt(nearestSimDistanceSqr(actorPos));
-        const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
+        float actorsProcessingRange = static_cast<float>(Settings::game().mActorsProcessingRange);
+        // Finding 1512: another player who has one of the far places is drawn as far as the land is.
+        if (mFarPlayers.shows(ptr.getCellRef().getRefNum()))
+            actorsProcessingRange = std::max(actorsProcessingRange, mFarPlayersLand);
         if (!heldInterior && dist > actorsProcessingRange)
         {
             ptr.getRefData().getBaseNode()->setNodeMask(0);
@@ -1529,7 +1664,7 @@ namespace MWMechanics
         // Fade away actors on large distance (>90% of actor's processing distance)
         float visibilityRatio = 1.0;
         const float fadeStartDistance = actorsProcessingRange * 0.9f;
-        const float fadeEndDistance = static_cast<float>(actorsProcessingRange);
+        const float fadeEndDistance = actorsProcessingRange;
         // A held interior is never faded: `dist` to it is meaningless, and fading would make
         // the peer's own view of those actors wrong without changing whether they simulate.
         const float fadeRatio
@@ -1580,6 +1715,9 @@ namespace MWMechanics
         for (const MWWorld::Ptr& neighbor : neighbors)
         {
             if (neighbor == actor)
+                continue;
+            // Finding 1300: a figure from somebody else's story sees nothing (canReportCrime).
+            if (!MWMP::phasesMeet(neighbor.getCellRef().getRefNum(), actor.getCellRef().getRefNum()))
                 continue;
 
             const bool result = MWBase::Environment::get().getWorld()->getLOS(neighbor, actor)
@@ -1672,6 +1810,11 @@ namespace MWMechanics
             const MWWorld::Ptr& ptr = cached.mPtr;
             if (ptr == player)
                 continue; // Don't interfere with player controls.
+            // OT3-1063 finding 292 (the sim peer turns this on): an avatar moves by its player's
+            // input and a puppet by its holder's stream; a correction here would steer them off the
+            // pose their owner sees. Both are still actors the others steer round.
+            if (MWMP::isAvatar(ptr.getCellRef().getRefNum()) || MWMP::isPuppet(ptr.getCellRef().getRefNum()))
+                continue;
 
             const float maxSpeed = cached.mMaxSpeed;
             if (maxSpeed == 0.0)
@@ -1726,6 +1869,9 @@ namespace MWMechanics
                 timeToCheck = std::min(
                     timeToCheck, getTimeToDestination(**aiSequence.begin(), basePos, maxSpeed, duration, halfExtents));
 
+            // Finding 1232: it has gone round people for long enough, and walks past them now.
+            const bool heldUp = MWMP::isSimPeer() && MWMP::isHeldUp(ptr.getCellRef().getRefNum());
+
             float timeToCollision = timeToCheck;
             osg::Vec2f movementCorrection(0, 0);
             float angleToApproachingActor = 0;
@@ -1735,6 +1881,10 @@ namespace MWMechanics
                 const MWWorld::Ptr& otherPtr = otherCached.mPtr;
                 if (otherPtr == ptr || otherPtr == currentTarget)
                     return;
+                if (heldUp
+                    && (MWMP::isAvatar(otherPtr.getCellRef().getRefNum()) || walksWithPlayer(otherPtr)
+                        || playerSide(otherPtr) != 0))
+                    return;
 
                 const osg::Vec3f& otherHalfExtents = otherCached.mHalfExtents;
                 const osg::Vec3f deltaPos = otherPtr.getRefData().getPosition().asVec3() - basePos;
@@ -1743,6 +1893,14 @@ namespace MWMechanics
 
                 // Ignore actors which are not close enough or come from behind.
                 if (dist > maxDistToCheck || relPos.y() < 0)
+                    return;
+
+                // OT3-1063 finding 293 (sim peer): only actors this one can meet. The peer holds every
+                // phase side by side and a phase's variant copy stands where its original stands;
+                // physics lets them pass (phasefilter.hpp), so steering round one is swerving round
+                // nothing. Held interiors share coordinates (OT3-874). Both inert off the peer.
+                if (!MWMP::phasesMeet(ptr.getCellRef().getRefNum(), otherPtr.getCellRef().getRefNum())
+                    || !MWMP::roomsMeet(ptr, otherPtr))
                     return;
 
                 // Don't check for a collision if vertical distance is greater then the actor's height.
@@ -1811,6 +1969,10 @@ namespace MWMechanics
                 newMovement.normalize();
                 if (isMoving)
                     newMovement *= origMovement.length(); // Keep the original speed.
+                // Finding 528: not over an edge, into deep water or onto lava. A player who walked at somebody
+                // on a bridge walked them off it. Then it keeps to its own way, or stands.
+                if (MWMP::isSimPeer() && !isMovementSafe(ptr, osg::Vec3f(newMovement.x(), newMovement.y(), 0.f)))
+                    continue;
                 movement.mPosition[0] = newMovement.x();
                 movement.mPosition[1] = newMovement.y();
                 if (shouldTurnToApproachingActor)
@@ -1947,6 +2109,10 @@ namespace MWMechanics
             // show torches only when there are darkness and no precipitations
             MWBase::World* const world = MWBase::Environment::get().getWorld();
             const bool showTorches = world->useTorches();
+            // OT3-2669: the peer's own player stands at one spot for the whole world (mwmp/torchlight.hpp).
+            const auto showsTorch = [&, simPeer = MWMP::isSimPeer()](const MWWorld::Ptr& ptr) {
+                return simPeer && ptr.isInCell() ? world->useTorchesIn(*ptr.getCell()) : showTorches;
+            };
 
             const MWWorld::Ptr player = getPlayer();
 
@@ -2031,7 +2197,8 @@ namespace MWMechanics
                             // The one piece on its own clock: a carried light burns by the second.
                             if (mTimerUpdateEquippedLight == 0
                                 && actor.getPtr().getClass().hasInventoryStore(actor.getPtr()))
-                                updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showTorches);
+                                updateEquippedLight(
+                                    actor.getPtr(), updateEquippedLightInterval, showsTorch(actor.getPtr()));
                             continue;
                         }
                         ++tiers.mAsleepTicked;
@@ -2069,9 +2236,17 @@ namespace MWMechanics
                         const bool found = !foe.isEmpty() && foe.getClass().isActor();
                         const bool inCell = found && foe.isInCell();
                         const CreatureStats* foeStats = found ? &foe.getClass().getCreatureStats(foe) : nullptr;
+                        // OT3-1063 (finding 525): the foe may be another player's body (a duel), which
+                        // holds no Combat package: it fights while the two exchange blows. And a foe
+                        // this player may not fight (the duel is over, they partied up) is forgotten.
+                        const ESM::RefNum ownNum = actor.getPtr().getCellRef().getRefNum();
+                        const bool foeFights = MWMP::isAvatar(foeNum)
+                            ? MWMP::lastAvatarAttacker(foeNum, MWMP::kPlayerBlowMemorySec) == ownNum
+                                || MWMP::lastAvatarAttacker(ownNum, MWMP::kPlayerBlowMemorySec) == foeNum
+                            : foeStats != nullptr && foeStats->getAiSequence().isInCombat();
                         if (playerBodyHitAttemptStale(found, inCell, foeStats != nullptr && foeStats->isDead(),
-                                foeStats != nullptr && foeStats->getAiSequence().isInCombat(),
-                                inCell && inSimProcessingRange(foe)))
+                                foeFights, inCell && inSimProcessingRange(foe))
+                            || !playerSidesMayFight(actor.getPtr(), foe))
                             ownStats.setHitAttemptActor({});
                     }
                 }
@@ -2099,6 +2274,9 @@ namespace MWMechanics
                 // advances it by the whole banked time, so it fires at the same rate in real time.
                 const Misc::TimerStatus engageCombatTimerStatus
                     = aiSkipped ? Misc::TimerStatus::Waiting : actor.updateEngageCombatTimer(aiDuration);
+                // Finding 1146: a summon, hireling or escort does not wall off its master's friends.
+                if (engageCombatTimerStatus == Misc::TimerStatus::Elapsed)
+                    world->refreshBodyMaster(actor.getPtr());
 
                 // For dead actors we need to update looping spell particles
                 if (actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDead())
@@ -2150,9 +2328,15 @@ namespace MWMechanics
                         {
                             if (!isPlayer)
                                 adjustCommandedActor(actor.getPtr());
+                            // OT3-1063 (finding 525): after the Command check above.
+                            const bool actorOnSide = playerSide(actor.getPtr()) > 0;
+                            // Finding 1433: a page's copy fights whom the simulator says (mwmp/pagefight.hpp).
+                            const bool judges = MWMP::judgesItsFights(actor.getPtr());
 
                             for (const Actor& otherActor : mActors)
                             {
+                                if (!judges)
+                                    break;
                                 if (otherActor.isInvalid())
                                     continue;
                                 if (otherActor.getPtr() == actor.getPtr() || isPlayer) // player is not AI-controlled
@@ -2165,6 +2349,10 @@ namespace MWMechanics
                                 // (mechanicsmanagerimp.cpp actorAttacked) had the same blind
                                 // spot and is fixed beside this. See mwmp/puppets.hpp.
                                 const MWWorld::Ptr& other = otherActor.getPtr();
+                                // Finding 613: engageCombat does nothing past this distance, and on
+                                // the peer nearly every pair is past it; asked before the lookups.
+                                if (beyondEngageRange(actor.getPtr(), other))
+                                    continue;
                                 // A protected avatar (a revive's window) is not picked as a fresh
                                 // target (a fight already running carries on). A player in a menu
                                 // is (OT3-535 decision 4: busy is social only).
@@ -2174,6 +2362,11 @@ namespace MWMechanics
                                 // own phase (mwmp/phases.hpp); untagged actors see everyone.
                                 if (!MWMP::phasesMeet(
                                         actor.getPtr().getCellRef().getRefNum(), other.getCellRef().getRefNum()))
+                                    continue;
+                                // OT3-1063 (finding 525): nor another player's side while the two may
+                                // not hurt each other, whatever an ally's memory says of it (a
+                                // friend's stray blow turned every later summon on the friend).
+                                if (actorOnSide && !playerSidesMayFight(actor.getPtr(), other))
                                     continue;
                                 // OT3-875: nor actors in another held interior, which share its
                                 // coordinates on the sim peer (mwmp/puppets.hpp roomsMeet).
@@ -2194,6 +2387,8 @@ namespace MWMechanics
 
                         if (!isPlayer)
                         {
+                            // Before the greeting, which plays its own idle2: a gesture makes room for it.
+                            updatePuppetGesture(actor, actorDuration);
                             CreatureStats& stats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
                             if (isConscious(actor.getPtr()) && !(luaControls && luaControls->mDisableAI))
                             {
@@ -2241,7 +2436,7 @@ namespace MWMechanics
                         updateDrowning(actor.getPtr(), actorDuration, ctrl.isKnockedOut(), isPlayer);
                     }
                     if (mTimerUpdateEquippedLight == 0 && actor.getPtr().getClass().hasInventoryStore(actor.getPtr()))
-                        updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showTorches);
+                        updateEquippedLight(actor.getPtr(), updateEquippedLightInterval, showsTorch(actor.getPtr()));
 
                     if (luaControls != nullptr && isConscious(actor.getPtr()))
                         updateLuaControls(actor.getPtr(), isPlayer, *luaControls);
@@ -2266,6 +2461,8 @@ namespace MWMechanics
             mTimerUpdateEquippedLight += duration;
             mTimerUpdateHello += duration;
             mTimerDisposeSummonsCorpses += duration;
+
+            chooseFarPlayers();
 
             // Animation/movement update
             CharacterController* playerCharacter = nullptr;
@@ -2292,10 +2489,10 @@ namespace MWMechanics
                 // Backlog 348: another player's body is never out of range. The gate below
                 // also hides the actor (setNodeMask(0)), so a friend walked out of the
                 // actors processing range while the server still streamed them at mid/far
-                // LOD. A player puppet (runtime refnum, #143 predicate) runs no AI here, so
-                // keeping its controller live costs an animation tick, not a brain.
-                const ESM::RefNum selfRef = actor.getPtr().getCellRef().getRefNum();
-                const bool playerPuppet = MWMP::isPuppet(selfRef) && !selfRef.hasContentFile();
+                // LOD. A player puppet runs no AI here, so keeping its controller live costs an
+                // animation tick, not a brain. Only a player's (finding 522): a levelled creature
+                // is a runtime puppet too, and out there its holder's copy sleeps at the marker.
+                const bool playerPuppet = MWMP::isPlayerPuppet(actor.getPtr().getCellRef().getRefNum());
                 const bool inRange = isPlayer || alwaysActive || playerPuppet || inSimProcessingRange(actor.getPtr());
                 const int activeFlag = isPlayer ? 2 : 1; // Can be changed back to '2' to keep updating bounding boxes
                                                          // off screen (more accurate, but slower)
@@ -2364,6 +2561,7 @@ namespace MWMechanics
                 if (it->isInvalid())
                 {
                     it = mActors.erase(it);
+                    mAvatarIndex.listChanged();
                     continue;
                 }
                 const Actor& actor = *it;
@@ -2402,13 +2600,19 @@ namespace MWMechanics
     {
         actor.getClass().getCreatureStats(actor).notifyDied();
 
-        ++mDeathCount[actor.getCellRef().getRefId()];
+        // Finding 1465: the server's number came with the death, before the end of the fall, and holds it already. One more
+        // here stood until actors.lua took it back, and a script that waits for the last of several (OnDeath, then
+        // GetDeadCount >= 2) read it in this very frame: the Skaal village was saved after one of its two werewolves.
+        // OnDeath is read once only, so a death the server has not spoken for yet does count here.
+        if (mCountedBodies.erase(actor.getCellRef().getRefNum()) == 0)
+            ++mDeathCount[actor.getCellRef().getRefId()];
 
         MWBase::Environment::get().getLuaManager()->actorDied(actor);
     }
 
-    void Actors::resurrect(const MWWorld::Ptr& ptr) const
+    void Actors::resurrect(const MWWorld::Ptr& ptr)
     {
+        mCountedBodies.erase(ptr.getCellRef().getRefNum()); // its next death is another one
         const auto iter = mIndex.find(ptr.mRef);
         if (iter != mIndex.end())
         {
@@ -2601,6 +2805,11 @@ namespace MWMechanics
         {
             if (actor.isInvalid())
                 continue;
+            // Finding 592: on a multiplayer client every other body is a copy of somebody the hours did
+            // not pass for: a friend's Invisibility must not run out on the sleeper's screen, nor an
+            // NPC's wound close there. A follower who did sleep heals on the peer (finding 591).
+            if (MWMP::isPuppet(actor.getPtr().getCellRef().getRefNum()))
+                continue;
             if (actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDead())
             {
                 adjustMagicEffects(actor.getPtr(), duration);
@@ -2668,6 +2877,7 @@ namespace MWMechanics
 
             std::set<MWWorld::Ptr> sidingActors;
             getActorsSidingWith(player, sidingActors);
+            addPartyFollowersOf(player, observers, sidingActors); // finding 1526: a friend's companion is one of us
 
             for (const MWWorld::Ptr& observer : observers)
             {
@@ -2682,6 +2892,9 @@ namespace MWMechanics
                 // the eye and Sneak never trained.
                 const ESM::RefNum observerRef = observer.getCellRef().getRefNum();
                 if (MWMP::isAvatar(observerRef) || MWMP::isPlayerPuppet(observerRef))
+                    continue;
+                // Finding 1300: nor is a figure from somebody else's story (canReportCrime).
+                if (!MWMP::phasesMeet(observerRef, player.getCellRef().getRefNum()))
                     continue;
 
                 if (world->getLOS(player, observer))
@@ -2816,6 +3029,12 @@ namespace MWMechanics
         const auto iter = mIndex.find(ptr.mRef);
         if (iter != mIndex.end())
             iter->second->getCharacterController().clearAnimQueue(clearScripted);
+    }
+
+    const std::vector<const Actor*>& Actors::avatarBodies() const
+    {
+        return mAvatarIndex.bodies(mActors, MWMP::avatarGeneration(),
+            [](const Actor& actor) { return MWMP::isAvatar(actor.getPtr().getCellRef().getRefNum()); });
     }
 
     void Actors::getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& out) const
@@ -2990,6 +3209,25 @@ namespace MWMechanics
         return list;
     }
 
+    // Finding 1292: on a multiplayer client, does this body serve another player (their summon, companion or
+    // commanded creature)? The game knows one player whose followers are no enemies; a friend's summoned bear
+    // (Fight 90) follows somebody else. One that has turned on its own master serves nobody.
+    static bool servesAnotherPlayer(const MWWorld::Ptr& neighbor)
+    {
+        if (!MWMP::isClient())
+            return false;
+        const AiSequence& ai = neighbor.getClass().getCreatureStats(neighbor).getAiSequence();
+        for (const auto& package : ai)
+        {
+            if (!package->sideWithTarget())
+                continue;
+            const MWWorld::Ptr master = package->getTarget();
+            if (!master.isEmpty() && MWMP::isPlayerPuppet(master.getCellRef().getRefNum()) && !ai.isInCombat(master))
+                return true;
+        }
+        return false;
+    }
+
     std::vector<MWWorld::Ptr> Actors::getEnemiesNearby(const MWWorld::Ptr& actor) const
     {
         std::vector<MWWorld::Ptr> list;
@@ -3008,7 +3246,7 @@ namespace MWMechanics
             if (!MWMP::roomsMeet(actor, neighbor))
                 continue;
 
-            const bool isFollower = followers.find(neighbor) != followers.end();
+            const bool isFollower = followers.find(neighbor) != followers.end() || servesAnotherPlayer(neighbor);
 
             if (stats.getAiSequence().isInCombat(actor) || (MWMechanics::isAggressive(neighbor, actor) && !isFollower))
                 list.push_back(neighbor);
@@ -3046,7 +3284,9 @@ namespace MWMechanics
     {
         mIndex.clear();
         mActors.clear();
+        mAvatarIndex.listChanged();
         mDeathCount.clear();
+        mCountedBodies.clear();
     }
 
     void Actors::updateMagicEffects(const MWWorld::Ptr& ptr) const
@@ -3119,6 +3359,10 @@ namespace MWMechanics
                 continue;
             const MWWorld::Ptr ptr = actor.getPtr();
             if (ptr == getPlayer() || !isConscious(ptr) || ptr.getClass().getCreatureStats(ptr).isParalyzed())
+                continue;
+            // Finding 592: a copy stands where its holder has it. A rest threw every wanderer in the
+            // room to a random spot, from which the pose stream dragged it back.
+            if (MWMP::isPuppet(ptr.getCellRef().getRefNum()))
                 continue;
             MWMechanics::AiSequence& seq = ptr.getClass().getCreatureStats(ptr).getAiSequence();
             seq.fastForward(ptr);

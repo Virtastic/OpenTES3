@@ -142,7 +142,7 @@ function openDbInner(path: string, migrations: Migration[]): DatabaseSync {
       db.exec('COMMIT');
       log('info', 'sqlite.migrated', { db: path, migration: m.name });
     } catch (err) {
-      db.exec('ROLLBACK');
+      rollback(db);
       throw new Error(`migration "${m.name}" failed on ${path}: ${String(err)}`);
     }
   }
@@ -181,6 +181,12 @@ function setWalMode(db: DatabaseSync, attempts = 5): void {
   }
 }
 
+/** Undo the open transaction. Finding 1813: on a full disk SQLite has undone it already, and a second ROLLBACK then
+ *  throws "no transaction is active" in place of the reason, which is what stood in the log. */
+export function rollback(db: DatabaseSync): void {
+  try { db.exec('ROLLBACK'); } catch { /* it is gone already: the caller has the reason */ }
+}
+
 // Run fn inside a transaction, rolling back if it throws. This is the point of the move off
 // JSON: multi-row writes that must not be observable half-done.
 export function tx<T>(db: DatabaseSync, fn: () => T): T {
@@ -190,7 +196,7 @@ export function tx<T>(db: DatabaseSync, fn: () => T): T {
     db.exec('COMMIT');
     return out;
   } catch (err) {
-    db.exec('ROLLBACK');
+    rollback(db);
     throw err;
   }
 }

@@ -59,7 +59,7 @@ VERDICT: PASS (5 steps)
 | peer frame p99 < 100 ms (the peer is paced at 50 ms a frame; OT3-587) | `omwmp_peer_frame_interval_ms` p99, worst region | `peerFrameP99MaxMs` |
 | node event-loop p99 < 50 ms | the server's event-loop delay p99 over the step | `loopP99MaxMs` |
 | backpressure move drops < 2 % | `omwmp_backpressure_dropped_total{kind="move"}` (poses really lost: cut by a pending frame's 255-entry cap) / `omwmp_move_batch_frames_total`, deltas over the step; superseded poses (`omwmp_lossy_coalesced_total`) are reported, not gated (OT3-725) | `bpDropMaxPct` |
-| cross-character writes = 0 | isolation violations: a value of one character seen on another, live, in a resync, in the staff facts listing or after relog | fixed |
+| cross-character writes = 0 | isolation violations: a value of one character seen on another, live, in a resync, in the staff facts listing or after relog. The line names the kinds of effect the bots made and the ones they did not (NOT looked at): a leak of those would not show | fixed |
 
 `--gates simRealMin=0.9,loopP99MaxMs=80` overrides a threshold for one run; the THRESHOLDS line
 and `<out>/profile.json` record what was used. An unknown name or a value out of range stops the
@@ -163,6 +163,37 @@ uses a built-in synthetic table; `--attach` needs `--iso-tables <the server's ph
 optionally `--admin-token` (`auto` on a fresh data dir: it creates the first-run owner). Details, gate invocations and limits: server/README.md "Isolation
 soak". Library and in-process runner: `bots/isolation.ts` (`runIsoSoak`), tested by
 `test/isolationsoak.test.ts`.
+
+## Quests in a crowd (`questcrowd.ts`, OT3-3050)
+
+The bots of `soak.ts` and `swarm.ts` report quest stages; they finish no quest. `questcrowd.ts` lets the quest model
+(`questmodel.ts`) play plans of every faction and the first ten of the main quest, first alone and then while 100 and 200 bots of
+`swarm.ts` are in the towns and where those plans lead, script classes on. Four rivals take the same quests: they hold the same
+speaker in talk, have them gone from their own world, or kill them.
+
+```
+bash tools/build-tables.sh <Data Files> /tmp/tables
+../ci/capped.sh 6 -- npx tsx bots/questcrowd.ts --data-dir <Data Files> --tables /tmp/tables --out /tmp/questcrowd
+```
+
+One line counts for each size and mode: `QUESTCROWD PASS|FAIL|NOT A RESULT`. The head of the file says what makes it fail and what
+it does not prove: the simulator is a stand-in, so no walk, no real fight, no script of the game and no container is in it.
+
+## One quest, one room, the same minutes (`questrooms.ts`, OT3-3403)
+
+Here everybody plays the SAME quest: `--players` characters come to its first speaker within `--spread` seconds and go on to its end, two of every eight
+as friends in a party. A fight lasts about `--fight` seconds and whoever strikes meanwhile has a share in it. It prints for each quest who ended it, which
+steps had to be tried again, for how long, and who never got there. `--late` lets the friends come only after their leader has finished; `--target needed`
+sets `[rules] partyTarget`.
+
+```
+bash tools/build-tables.sh <Data Files> /tmp/tables
+../ci/capped.sh 4 -- npx tsx bots/questrooms.ts --data-dir <Data Files> --tables /tmp/tables --plans '^(a1_1_findspymaster|fg_orcbounty)$' --players 40
+```
+
+Build the tables from the same commit: with older ones it reports faults that are mended. A plan asks for its kill at one step only, and quests are played
+one after another by the same characters, so a quest that another one shuts reads as "never": play it alone before you believe it. No walk, no escort, no
+collision and no script of the game is in it (the simulator is a stand-in).
 
 # Test companions
 

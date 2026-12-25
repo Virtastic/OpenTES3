@@ -107,7 +107,7 @@ test('a levelled list can be re-rolled on the server\'s word, for a dead list sp
   srcMatch(re, /!spawned\.getClass\(\)\.getCreatureStats\(spawned\)\.isDead\(\)\)\s*return false;/, 'a live creature is never replaced');
   srcMatch(re, /const MWWorld::Ptr list = listOfSpawn\(spawned\);/);
   srcMatch(re, /customData\.mSpawn = true;/);
-  srcMatch(re, /\.rollNow\(list, customData\);/);
+  srcMatch(re, /\.rollNow\(list, customData, true\);/); // finding 880: never empty
   const find = src.slice(src.indexOf('MWWorld::Ptr listOfSpawn('), src.indexOf('bool isLevelledSpawn('));
   srcMatch(find, /asCreatureLevListCustomData\(\)\.mSpawnedActor == ref/, 'only the list whose spawn it is');
   srcMatch(find, /getWorldScene\(\)->getActiveCells\(\)/);

@@ -1,6 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // Token buckets (per-session msgs+bytes, per-IP login attempts) and per-IP connection caps.
+import { msSince } from '../core/clock';
 
 export class TokenBucket {
   private tokens: number;
@@ -16,11 +17,19 @@ export class TokenBucket {
 
   take(n: number): boolean {
     const now = Date.now();
-    this.tokens = Math.min(this.burst, this.tokens + ((now - this.lastRefill) / 1000) * this.ratePerSec);
+    this.tokens = Math.min(this.burst, this.tokens + (msSince(this.lastRefill, now) / 1000) * this.ratePerSec);
     this.lastRefill = now;
     if (this.tokens < n) return false;
     this.tokens -= n;
     return true;
+  }
+
+  give(n: number): void { this.tokens = Math.min(this.burst, this.tokens + n); }
+
+  /** Seconds until take(n) would pass; 0 when it would now. Takes nothing. */
+  waitSec(n: number): number {
+    const have = Math.min(this.burst, this.tokens + (msSince(this.lastRefill, Date.now()) / 1000) * this.ratePerSec);
+    return have >= n ? 0 : Math.ceil((n - have) / this.ratePerSec - 1e-6); // 720.0000000000001 is 720
   }
 }
 
@@ -47,7 +56,7 @@ export class SustainedBucket {
     this.maxDebt = (ratePerSec * sustainMs) / 1000;
   }
   take(n: number, now = Date.now()): 'ok' | 'over' | 'kick' {
-    this.tokens = Math.min(this.burst, this.tokens + ((now - (this.last ?? now)) / 1000) * this.ratePerSec);
+    this.tokens = Math.min(this.burst, this.tokens + (msSince(this.last ?? now, now) / 1000) * this.ratePerSec);
     this.last = now;
     // An overrun ends only when the bucket has refilled to half its burst: a client that keeps
     // the bucket scraped empty (one message per refilled token) is still overrunning.
@@ -112,4 +121,10 @@ export class IpRateLimiter {
     }
     return b.take(1);
   }
+
+  /** Finding 658: that attempt was a valid one the server itself sent back: it does not count. */
+  refund(ip: string): void { this.buckets.get(ip)?.give(1); }
+
+  /** Seconds until this address may try again (0: now). Takes nothing and makes no bucket. */
+  waitSec(ip: string): number { return this.buckets.get(ip)?.waitSec(1) ?? 0; }
 }

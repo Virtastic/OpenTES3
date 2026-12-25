@@ -100,6 +100,14 @@ namespace SFO
 
 namespace MWBase
 {
+    /// MP (OT3-2104): one explored exterior cell of the world map's overlay (GlobalMap::getTile).
+    struct WorldMapTile
+    {
+        int mX;
+        int mY;
+        std::string mPixels;
+    };
+
     /// \brief Interface for widnow manager (implemented in MWGui)
     class WindowManager : public SDLUtil::WindowListener
     {
@@ -246,6 +254,10 @@ namespace MWBase
 
         virtual void addVisitedLocation(const std::string& name, int x, int y) = 0;
         virtual void revealMapCell(const std::string& cellKey) = 0; // MP: see LocalMap::revealCell
+        // MP (OT3-2104): the painted part of the world map, which only a save game carried
+        // (GlobalMap::getTile / setTiles). An empty string: nothing is painted in that cell yet.
+        virtual std::string getWorldMapTile(int x, int y) const = 0;
+        virtual void setWorldMapTiles(const std::vector<WorldMapTile>& tiles) = 0;
         // MP (OT3-469): the quick keys and the custom map notes, which only a save game carried.
         virtual ESM::QuickKeys getQuickKeys() = 0;
         virtual void setQuickKeys(const ESM::QuickKeys& keys) = 0;
@@ -275,6 +287,15 @@ namespace MWBase
         /// returns the index of the pressed button or -1 if no button was pressed
         /// (->MessageBoxmanager->InteractiveMessageBox)
         virtual int readPressedButton() = 0;
+
+        /// Finding 2111: a script's MessageBox with buttons, and GetButtonPressed of that script. \a asker names the script
+        /// and its object (MWGui::ScriptQuestions), empty when the script never reads the answer.
+        virtual void scriptQuestion(
+            std::string_view message, const std::vector<std::string>& buttons, std::string_view /*asker*/)
+        {
+            interactiveMessageBox(message, buttons);
+        }
+        virtual int readScriptAnswer(std::string_view /*asker*/) { return readPressedButton(); }
 
         /// OT3-995: the interactive message box on screen (a script's MessageBox "..." "Ok"), for the
         /// touch overlay's answer buttons: its text and its buttons' captions, in the order

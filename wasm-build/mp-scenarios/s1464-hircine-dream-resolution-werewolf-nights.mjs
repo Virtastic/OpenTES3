@@ -38,7 +38,7 @@ import assert from 'node:assert/strict';
 import { BOOT } from './_phase.mjs';
 import { LONG, STEP, hasExpr, relogFresh, toughen } from './_journey.mjs';
 import {
-  gOf, noLuaErrors, pairIn, seam, seamStage, skipWithoutBloodmoon, stageIs, storedGlobal, storedOf, storedStage, storedUntil, tablesEnv,
+  gOf, goInto, noLuaErrors, pairIn, seam, seamStage, skipWithoutBloodmoon, stageIs, storedGlobal, storedOf, storedStage, storedUntil, tablesEnv,
 } from './_solstheim.mjs';
 import { hourOf, isNight, noDeath, restTo, sleepDay, stage0, wereSettled, wolfRow } from './_bm2.mjs';
 
@@ -49,7 +49,7 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 70 * 60_000;
 
 export const HOUSE = "Skaal Village, The Blodskaal's House", BLOOD = 'werewolf blood', VIA = 'furn_com_cauldron_02';
-const IN_HOUSE = { x: 0, y: 200, z: 40 };
+const HUT = "Skaal Village, Shaman's Hut", IN_HOUSE = { x: 0, y: 200, z: 40 };
 const MARKS = [12270, 12271];
 const bountyOf = async (c) => Number(await c.eval('window.omw.state.bounty||"0"') || 0);
 
@@ -68,8 +68,12 @@ async function night(ctx, a, b, idA, what, want) {
 export default async function run(ctx) {
   if (skipWithoutBloodmoon(ctx)) return;
   if (!ctx.startSimPeer('-20,25')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
-  let [a, b] = await pairIn(ctx, HOUSE, 'dr', MARKS);
-  // The empty Blodskaal's House has no actors: nobody sees the changes (s724's d28601ee note).
+  // pairIn waits for a simulated actor, and the Blodskaal's House has none: boot in the hut, then move (s724).
+  let [a, b] = await pairIn(ctx, HUT, 'dr', MARKS);
+  for (const [c, dx] of [[a, 0], [b, 150]]) {
+    seam(ctx, c, `into "${HOUSE}" by PositionCell on ${VIA} (nobody there sees the changes)`);
+    await goInto(ctx, c, VIA, HOUSE, { ...IN_HOUSE, x: IN_HOUSE.x + dx });
+  }
   await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 5)]);
   for (const c of [a, b]) await seamStage(ctx, c, 'tr_dbattack', 50, "the Dark Brotherhood's first ambush, past (Tribunal's sleep attack)");
   seam(ctx, a, "A's siege and Korst's diagnosis: BM_SkaalAttack 50 and the blood by mwscript: (s723/s724)");

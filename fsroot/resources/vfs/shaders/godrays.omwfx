@@ -11,9 +11,11 @@
 // Outdoors the source is the bright SKY (depth at the far plane) near the sun's screen position: the
 // sun through the canopy of a Bitter Coast tree, a break in an ash storm's cloud, the gaps between
 // Balmora's roofs. A dark storm sky gives nothing; a uniform Overcast sky is under the threshold. By
-// day only, and stronger with the weather's Glare_View (omw.sunVis). Indoors (Morrowind interiors have
-// no sky) the source is the brightest pixels, the window panes, streaked along the interior light's
-// fixed direction, by day only. Nothing is drawn at night, and the built-in sun glare (OT3-925) stays.
+// day only, and stronger with the weather's Glare_View (omw.sunVis). Nothing is drawn at night, and the
+// built-in sun glare (OT3-925) stays.
+//
+// Not indoors (OT3-2146): the panes of retail's windows are dark (the brightest averages 0.5), so what a
+// brightness test found there were flames and lit walls. An open-air interior (Mournhold) has a sky.
 //
 // Cost: one read per half-resolution pixel (mask), GR_TAPS reads per half-resolution pixel (rays), one
 // full-resolution read and add (final). Two half-resolution rgba16f targets.
@@ -42,16 +44,6 @@ uniform_float uSkyThreshold {
     description = "How bright a piece of sky must be to cast rays (keeps a grey sky from glowing).";
 }
 
-uniform_float uWindowThreshold {
-    default = 0.85;
-    static = false;
-    step = 0.01;
-    min = 0.0;
-    max = 1.0;
-    display_name = "Window brightness for rays";
-    description = "Indoors: how bright a window must be to cast rays.";
-}
-
 uniform_float uDecay {
     default = 0.95;
     static = false;
@@ -75,8 +67,7 @@ uniform_float uLength {
 shared {
     const int GR_TAPS = 24;
 
-    // The light's screen position (uv) and whether it is in front of the camera (w > 0). Outdoors the
-    // sun; indoors the interior light's fixed direction (renderingmanager.cpp configureAmbient).
+    // The sun's screen position (uv) and whether it is in front of the camera (w > 0).
     vec3 grLightUv()
     {
         vec4 clip = omw.projectionMatrix * (omw.viewMatrix * vec4(omw.sunPos.xyz, 0.0));
@@ -126,14 +117,11 @@ fragment mask(target=RT_GRMask) {
         float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
         vec3 light = grLightUv();
         vec2 aspect = vec2(omw.resolution.x / omw.resolution.y, 1.0);
-        // Outdoors: bright sky, weighted toward the sun's position on screen.
-        float sky = dist > omw.far * 0.999 ? 1.0 : 0.0;
+        // Bright sky, weighted toward the sun's position on screen; only pixels that are a number, by the bits (finding 2334, OT3-3421).
+        bool sky = dist > omw.far * 0.999 && (floatBitsToUint(lum) & 0x7f800000u) != 0x7f800000u;
         float nearSun = 1.0 - smoothstep(0.0, 0.75, length((omw_TexCoord - light.xy) * aspect));
-        float outdoor = sky * smoothstep(uSkyThreshold, 1.0, lum) * nearSun * light.z;
-        // Indoors: the window panes (the brightest pixels), wherever they are.
-        float indoor = smoothstep(uWindowThreshold, 1.0, lum);
-        float w = omw.isInterior ? indoor : outdoor;
-        omw_FragColor = vec4(c * w, 1.0);
+        float w = smoothstep(uSkyThreshold, 1.0, lum) * nearSun * light.z;
+        omw_FragColor = vec4(sky ? c * w : vec3(0.0), 1.0); // chosen: a NaN times 0 is a NaN
     }
 }
 
@@ -144,8 +132,7 @@ fragment rays(target=RT_GRRays, rt1=RT_GRMask) {
     void main()
     {
         vec3 light = grLightUv();
-        // March from the pixel toward the light, at most uLength of the screen (an interior light
-        // far off screen streaks the windows along its direction instead of reaching it).
+        // March from the pixel toward the sun, at most uLength of the screen.
         vec2 dir = light.xy - omw_TexCoord;
         float len = length(dir);
         vec2 stepUv = dir * (min(len, uLength) / max(len, 1e-4)) / float(GR_TAPS);
@@ -155,7 +142,7 @@ fragment rays(target=RT_GRRays, rt1=RT_GRMask) {
         vec3 acc = vec3(0.0);
         for (int i = 0; i < GR_TAPS; i++)
         {
-            acc += omw_Texture2D(RT_GRMask, clamp(p, vec2(0.0), vec2(1.0))).rgb * weight;
+            acc += textureLod(RT_GRMask, clamp(p, vec2(0.0), vec2(1.0)), 0.0).rgb * weight; // OT3-1498: level 0, no derivative in a loop (FXC)
             wsum += weight;
             weight *= uDecay;
             p += stepUv;
@@ -173,10 +160,10 @@ fragment final(rt1=RT_GRRays) {
         vec4 color = omw_GetLastShader(omw_TexCoord);
         vec3 rays = omw_Texture2D(RT_GRRays, omw_TexCoord).rgb;
         vec3 light = grLightUv();
-        // Outdoors: by day, the sun in front, fading as it leaves the screen, stronger in a clear sky.
+        // By day, the sun in front, fading as it leaves the screen, stronger in a clear sky.
         float onScreen = 1.0 - smoothstep(0.6, 1.2, length(light.xy - 0.5));
-        float outdoor = light.z * onScreen * mix(0.35, 1.0, clamp(omw.sunVis, 0.0, 1.0));
-        float k = uStrength * grDaylight() * (omw.isInterior ? 1.0 : outdoor) * (omw.isUnderwater ? 0.0 : 1.0);
+        float sun = light.z * onScreen * mix(0.35, 1.0, clamp(omw.sunVis, 0.0, 1.0));
+        float k = uStrength * grDaylight() * sun * (omw.isUnderwater ? 0.0 : 1.0);
         // A screen blend: never past white, so a bright sky does not clip.
         color.rgb += rays * k * (1.0 - clamp(color.rgb, 0.0, 1.0));
         omw_FragColor = color;
@@ -184,8 +171,9 @@ fragment final(rt1=RT_GRRays) {
 }
 
 technique {
-    description = "Screen-space god rays (half resolution): sunlight through trees and storm breaks, daylight through windows.";
+    description = "Screen-space god rays (half resolution): sunlight through trees and storm breaks.";
     version = "1.0";
     author = "OpenTES3";
     passes = mask, rays, final;
+    flags = disable_interiors;
 }

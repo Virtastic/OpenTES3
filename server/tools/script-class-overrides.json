@@ -71,6 +71,11 @@
    "reason": "OT3-1063 finding 178: a Sotha Sil lever opens its door with PlayGroup and a door .state local. PlayGroup on the sim peer never reaches a client (no animation relay) and peer member writes never reach a client's engine, so on the peer every lever-door stayed shut on every player's screen (the Clockwork City path). Like sotha_machine2 (finding 119) and the OT3-943 levers, the lever, its door and the interlock (sothalever1 reads act_sotha_pre_door6.state) run on the character's own client.",
    "textHash": "b27c4578321a4173"
   },
+  "stalsteamscript": {
+   "run": "client",
+   "reason": "OT3-1063 finding 816: the six steam vents of the Chamber of Song (BM_Earth). The character's own scripts (stalloopScript, stal1-3Script) Enable a vent for each note; this script on the vent Disables it after 1.2 s. On the sim peer the vent was never on, so on the player's screen every vent went on steaming and the order of the notes could not be seen. It runs on the character's client with the scripts that show the steam.",
+   "textHash": "ad14ad5c34be55d2"
+  },
   "sothalightscript": {
    "run": "client",
    "reason": "OT3-1063 finding 178: the Dome of Serlyn's lights/steam read act_sotha_mach_door1/2.state, which only the client-class sotha_machine1/2 write (finding 119): on the peer they read a door that never opens, so the red light and the steam never changed. They run on the character's client with the machine.",
@@ -110,6 +115,51 @@
    "run": "client",
    "reason": "OT3-1063 finding 182: the Dwemer Coherer in the TR_ShowPower power box (act_dwe_powerbox00) hides itself until act_dwe_powerbox00.PowerOn is 1, a local the client-class powerboxScript sets when the character places the coherer. On the peer PowerOn stayed 0, so the peer kept the coherer disabled over the client's Enable: the placed coherer never showed. The character's client runs it against its own box.",
    "textHash": "9902f202af64d558"
+  },
+  "fallingscript": {
+   "run": "both",
+   "reason": "OT3-1063 finding 644: Tarhiel's fall outside Seyda Neen (agronian guy). The script reads the player's distance, so it was client class; the server refuses a client's Enable of him in a cell the sim peer holds (he is no phase ref), and Fall is not an effect it knows, so with script classes on nobody ever saw him fall. His platform is one shared static and the fall is one event for everybody near (finding 027): the peer drops its own copy, as it does with script classes off, and each client's copy of the script plays his cries.",
+   "textHash": "b7f659c8e9d17781"
+  },
+  "gg_opengate1": {
+   "run": "world",
+   "reason": "OT3-1063 finding 526: the Ghostgate's switches keep 'the gate is moving' in GG_Gate1_State, a global only this script knows, so the rule took it for a character's story and the presser's client alone ran it: the portcullis stayed down on a friend's screen and on the sim peer, whose companions and escorts could not pass. It is a gate, like the Dwemer crank doors (world class): the peer raises it for everybody.",
+   "textHash": "21efb082c5951ee1"
+  },
+  "gg_opengate2": {
+   "run": "world",
+   "reason": "OT3-1063 finding 526: the Ghostgate's switches keep 'the gate is moving' in GG_Gate2_State, a global only this script knows, so the rule took it for a character's story and the presser's client alone ran it: the portcullis stayed down on a friend's screen and on the sim peer, whose companions and escorts could not pass. It is a gate, like the Dwemer crank doors (world class): the peer raises it for everybody.",
+   "textHash": "4f2f919325c96124"
+  },
+  "glenmorilring": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1448: placed by a script on the player's page where somebody vanishes or turns (the raven, Hroldar, Ulfgar's ghost, the wolf ritual); it explodes a spell on its spot, hides and deletes itself after three seconds. As a world script it ran on the sim peer alone, which has no screen, and ExplodeSpell from an object is told to nobody: with script classes on there was no burst and no sound. Every engine runs its own copy, as with script classes off.",
+   "textHash": "4e858144b267a27d"
+  },
+  "hroldarring": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1448: placed by a script on the player's page where somebody vanishes or turns (the raven, Hroldar, Ulfgar's ghost, the wolf ritual); it explodes a spell on its spot, hides and deletes itself after three seconds. As a world script it ran on the sim peer alone, which has no screen, and ExplodeSpell from an object is told to nobody: with script classes on there was no burst and no sound. Every engine runs its own copy, as with script classes off.",
+   "textHash": "73912a50deaa9179"
+  },
+  "ulfgarring": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1448: placed by a script on the player's page where somebody vanishes or turns (the raven, Hroldar, Ulfgar's ghost, the wolf ritual); it explodes a spell on its spot, hides and deletes itself after three seconds. As a world script it ran on the sim peer alone, which has no screen, and ExplodeSpell from an object is told to nobody: with script classes on there was no burst and no sound. Every engine runs its own copy, as with script classes off.",
+   "textHash": "64b170fb7b4ea2f2"
+  },
+  "wolfritualring": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1448: placed by a script on the player's page where somebody vanishes or turns (the raven, Hroldar, Ulfgar's ghost, the wolf ritual); it explodes a spell on its spot, hides and deletes itself after three seconds. As a world script it ran on the sim peer alone, which has no screen, and ExplodeSpell from an object is told to nobody: with script classes on there was no burst and no sound. Every engine runs its own copy, as with script classes off.",
+   "textHash": "44f1cab0da40f2d5"
+  },
+  "sprigganeffect": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1571: the burst of smoke or light a quest script lays where somebody turns or comes up (Hircine's hunt, the Skaal werewolves, the grove's spriggans); its own script hides it after two seconds and deletes it after four. Laid by the player's page it exists there only (an activator is never reported), and as a world script it ran on the sim peer alone: with script classes on it stood there until the page was closed. Every engine runs its own copy, as with script classes off.",
+   "textHash": "4445b8c0f527469a"
+  },
+  "wereeffectscript": {
+   "run": "both",
+   "reason": "OT3-1063 finding 1571: the burst of smoke or light a quest script lays where somebody turns or comes up (Hircine's hunt, the Skaal werewolves, the grove's spriggans); its own script hides it after two seconds and deletes it after four. Laid by the player's page it exists there only (an activator is never reported), and as a world script it ran on the sim peer alone: with script classes on it stood there until the page was closed. Every engine runs its own copy, as with script classes off.",
+   "textHash": "b6b9b7225c0468d0"
   }
  }
 }

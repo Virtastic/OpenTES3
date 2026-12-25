@@ -41,6 +41,21 @@ int main()
     CHECK(clanSpecialsFor("Vampire_Quarra2").empty());
     CHECK(clanSpecialsFor("").empty());
     CHECK(clanSpecialsFor("nolore").empty());
+
+    // Finding 980: which avatars an actor spares, by the Specials on the avatar's body.
+    using MWMP::vampireSpares;
+    const auto body = [](std::string_view own) { return [own](std::string_view spell) { return !own.empty() && spell == own; }; };
+    const char* const all[] = { "vampire aundae specials", "vampire berne specials", "vampire quarra specials" };
+    for (const char* own : all)
+        CHECK(vampireSpares("mararaScript", body(own))); // PCVampire == 1, whatever the clan
+    CHECK(!vampireSpares("mararaScript", body(""))); // anybody else meets Fight 90
+    CHECK(vampireSpares("Vampire_Quarra", body(all[2])));
+    CHECK(!vampireSpares("Vampire_Quarra", body(all[0])));
+    CHECK(!vampireSpares("Vampire_Quarra", body("")));
+    // Merta and Irarak: vanilla calms them for a Berne vampire for one frame, then sets Fight 90 again.
+    for (const char* own : all)
+        CHECK(!vampireSpares("mertaScript", body(own)) && !vampireSpares("irarakScript", body(own)));
+    CHECK(!vampireSpares("", body(all[0])));
     std::printf("%d checks, %d failed\\n", checks, failed);
     return failed == 0 ? 0 : 1;
 }
@@ -64,10 +79,10 @@ test('OT3-1454: isAggressive spares an avatar carrying its clan\'s Specials, aft
   const cc = readFileSync(COMBAT, 'utf8');
   const fn = cc.slice(cc.indexOf('bool isAggressive(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)'), cc.indexOf('float getDistanceToBounds('));
   const inCombat = fn.indexOf('isInCombat(target)');
-  const clan = fn.indexOf('MWMP::clanSpecialsFor(');
+  const clan = fn.indexOf('MWMP::vampireSpares(');
   assert.ok(inCombat > 0 && clan > inCombat, 'the clan check follows the already-in-combat check');
   srcMatch(fn, /target != getPlayer\(\) && MWMP::isAvatar\(target\.getCellRef\(\)\.getRefNum\(\)\)/);
-  srcMatch(fn, /script\.is<ESM::StringRefId>\(\) \? MWMP::clanSpecialsFor\(script\.getRefIdString\(\)\)/);
-  srcMatch(fn, /getSpells\(\)\.hasSpell\(\s*ESM::RefId::stringRefId\(specials\)\)\)\s*return false;/);
+  srcMatch(fn, /script\.is<ESM::StringRefId>\(\)\s*&& MWMP::vampireSpares\(script\.getRefIdString\(\)/);
+  srcMatch(fn, /return spells\.hasSpell\(ESM::RefId::stringRefId\(id\)\);/);
   assert.ok(clan < fn.indexOf('getFightTerm(actor, target)'));
 });

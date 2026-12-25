@@ -75,6 +75,7 @@ namespace MWRender
         bool mToggled;
         float mTop;
         bool mInterior;
+        bool mUnderRoof = false; // an interior without a sky
         bool mShowWorld;
 
         osg::Callback* mCullCallback;
@@ -88,6 +89,8 @@ namespace MWRender
         void createShaderWaterStateSet(osg::Node* node);
 
         void updateWaterMaterial();
+
+        bool reflectionIsSkyOnly() const; // OT3-1692: exterior at reflection detail 0
 
     public:
         Water(osg::Group* parent, osg::Group* sceneRoot, Resource::ResourceSystem* resourceSystem,
@@ -121,16 +124,22 @@ namespace MWRender
         /// OT3-1306 / OT3-1315 / OT3-1147 / OT3-1356: the realistic water's uniforms for this frame.
         struct Look
         {
-            osg::Vec4f mLook; // x caustics, y colour on, z foam
+            osg::Vec4f mLook; // x caustics, y colour on, z foam, w shore tint
             osg::Vec3f mAbsorb; // per unit
             osg::Vec3f mDeep;
             osg::Vec3f mUnderwaterColour;
+            osg::Vec4f mSea; // OT3-2066: x the sea state, y the wind's added wave travel, z the far octave on
         };
         void setLook(const Look& look);
+        void setSceneFog(float start, float end, const osg::Vec4f& color);
 
         void update(float dt, bool paused);
 
         osg::Vec3d getPosition() const;
+
+        // OT3-1517 IW1: read by the water shader updater (interior lamp glint).
+        bool isUnderRoof() const { return mUnderRoof; }
+        float getWaterLevel() const { return mTop; }
 
         void processChangedSettings(const Settings::CategorySettingVector& settings);
 

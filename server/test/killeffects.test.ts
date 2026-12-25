@@ -48,6 +48,7 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
   players.set(99, peer);
   const partyOf = (acct: string) => party.find((g) => g.includes(acct)) ?? [];
   const talking = new Set<number>();
+  const reports: [number, string, string, number][] = []; // finding 1554: what closes an open death
   // OT3-616: the content's value of a global (global-defaults.json); empty = an older table set.
   const defaults: Record<string, number> = {};
   let quests: Quests;
@@ -59,6 +60,7 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
     isKillSpell: (a, sp) => (a === ACTOR && sp.toLowerCase() === SPELL ? 'exact' : a === OLD_TABLE_ACTOR ? 'coarse' : false),
     playerOf: (id) => players.get(id),
     talking: (p) => talking.has(p.id),
+    reported: (p, kind, what, moved) => { reports.push([p.id, kind, what, moved ?? 1]); },
     sharesKill: (killerId, m) => {
       const k = players.get(killerId);
       return !!k && partyOf(k.accountKey).includes(m.accountKey) && quests.creditEligible(k, m);
@@ -96,7 +98,7 @@ function harness(mode: KillEffectMode, party: string[][] = []) {
     players.set(id, p);
     return p;
   };
-  return { quests, kills, peer, add, docs, relog, talking, defaults };
+  return { quests, kills, peer, add, docs, relog, talking, defaults, reports };
 }
 
 // Both clients' engines ran the bandit's OnDeath: each reports the stage and the global.
@@ -106,6 +108,20 @@ function bothReport(h: ReturnType<typeof harness>, ...ps: Player[]) {
     h.quests.handleEvent(p, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 1 }));
   }
 }
+
+test('finding 1554: a refused report says of no death of the reporter\'s own that it was read; an accepted one by how much it moved', () => {
+  const h = harness('enforce');
+  const a = h.add(1), b = h.add(2);
+  h.kills.noteKill({ recordId: ACTOR, cellKey: '0,0', killerId: a.id });
+  h.kills.noteKill({ recordId: GUILDMASTER, cellKey: '0,0', killerId: a.id });
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 1 }));
+  assert.equal(h.kills.allowEffect(b, 'faction', 'fighters guild'), false);
+  assert.deepEqual(h.reports, []);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 2 }));
+  assert.equal(h.kills.allowEffect(a, 'faction', 'fighters guild'), true);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: GLOBAL, value: 2 })); // told again: nothing moved
+  assert.deepEqual(h.reports, [[1, 'global', GLOBAL, 2], [1, 'faction', 'fighters guild', 1]]);
+});
 
 test('enforce: A kills, B (same quest, same cell) is a bystander: B\'s journal and global do not move', () => {
   const h = harness('enforce');
@@ -591,6 +607,31 @@ test('finding 054: an NPC killed in a fight a character\'s script ordered is tha
 });
 
 // Finding 136: the fork's stand-down reads the ordered fight of the original: target and orderers.
+// Finding 472 (OT3-2003): MS_BattleBots1. Ignatius's own script reads GetDeadCount of his two robots into BotDead / WinLose,
+// which his payout lines filter on. A friend who only stood beside the bet held the count and the `dead` facts: BotDead was
+// set before they ever bet, so their own bet never ended and he said goodbye for good.
+test('finding 472: a robot that dies in the fight a bet ordered is the better\'s own death, not the party\'s', () => {
+  const k = new KillEffects({ mode: () => 'observe', isKillStage: () => false, isKillGlobal: () => false,
+    sharesKill: (f, p) => f === 1 && p.id === 3, isHuman: (id) => id < 50, ownDeath: (r) => r === 'centurion_sphere_bbot1' });
+  const t0 = 5_000_000, house = "mournhold, ignatius flaccus' house";
+  const kill = { recordId: 'centurion_sphere_bbot1', cellKey: house, refKey: 'c:8229:1', killerId: 99 };
+  k.noteOrderedFight('c:8228:1', 'centurion_sphere_bbot1', 1, t0);
+  const own = k.deathOwners(kill, [fake(1), fake(2), fake(3)], t0 + 60_000);
+  assert.deepEqual(own.owners.map((p) => p.id), [1], 'the one who bet, not the friend (3) nor the stranger (2)');
+  assert.equal(k.tallyCredit(fake(3), kill, t0 + 60_000), false, 'no GetDeadCount for the friend: their own bet still counts');
+  assert.equal(k.tallyCredit(fake(1), kill, t0 + 60_000), true);
+  // Two friends who both bet each own it.
+  k.noteOrderedFight('c:8228:1', 'centurion_sphere_bbot1', 3, t0 + 1000);
+  assert.deepEqual(k.deathOwners(kill, [fake(1), fake(3)], t0 + 60_000).owners.map((p) => p.id), [1, 3]);
+  // A robot the party fights itself (MS_BattleBots2) is shared as every kill is, ordered or not.
+  k.noteKill(kill, t0 + 60_000);
+  k.noteOrderedFight('c:8228:1', 'centurion_sphere_bbot1', 1, t0 + 70_000);
+  assert.deepEqual(k.deathOwners({ ...kill, hitters: [1] }, [fake(1), fake(2), fake(3)], t0 + 71_000).owners.map((p) => p.id), [1, 3]);
+  // An ordered fight on anyone else is still the party's (finding 054).
+  k.noteOrderedFight('c:357797:0', "ra'zahr", 1, t0);
+  assert.deepEqual(k.deathOwners({ ...kill, recordId: "ra'zahr", refKey: 'c:357795:0' }, [fake(1), fake(2), fake(3)], t0 + 20_000).owners.map((p) => p.id), [1, 3]);
+});
+
 test('finding 136: orderedFightOf names the target and the live orderers; a death or ORDER_MS ends it', () => {
   const k = new KillEffects({ mode: () => 'observe', isKillStage: () => false, isKillGlobal: () => false, sharesKill: () => false, isHuman: (id) => id < 50 });
   const t0 = 5_000_000;

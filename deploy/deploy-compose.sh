@@ -12,13 +12,23 @@
 #                            [--public-host NAME] [--apex-host NAME] [--data-dir DIR] [--no-cdn-purge]
 #                            [--allow-test-env] [--skip-smoke] [--no-sudo] [--compose-file NAME]
 #                            [--config-path PATH [--config-profile playtest|production]
-#                             [--allow-config-errors]]
+#                             [--allow-config-errors] [--set-pin [--script-classes on|off]]] [--mixed-commits]
 #                            [--displaced-npcs report|apply [--displaced-refs all|REFKEYS]]
+#   deploy/deploy-compose.sh <the same arguments> --rollback BUILD
+#
+# GO ON / GO BACK (findings 1818, 1819, 2035). Whatever a run was cut off in the middle of, there are two commands: the same
+# one again goes on (it finds out what is done already and keeps :prev), the same one with --rollback BUILD goes back to the
+# images under :prev, which must be engine build BUILD (12 hex: the pin before the release), with that build's pin.
+# deploy/lib/rollback-host.sh does it, in one piece on the host. It needs neither the images here nor a backup.
+#
+# Exit: 0 live. 1 not live, the version from before runs. 3 THE SITE IS DOWN, or the line is gone and nobody knows.
+# 4 the new version runs and is healthy, but the line went before the gates: run them (the message says how).
+# With --rollback: 0 the old build runs, 1 refused and nothing changed, 3 the site is down.
 #
 # Every flag has an environment equivalent (HOST, ENGINE_DIR, PEER_DIR, ENGINE_TAG, PEER_TAG,
 # ENGINE_IMAGE, PEER_IMAGE, GATE_URL, PUBLIC_HOST, APEX_HOST, DATA_DIR, BACKUP_DIR, STOP_GRACE,
-# HEALTH_TIMEOUT, PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE,
-# ALLOW_CONFIG_ERRORS=1, SKIP_SMOKE=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB,
+# HEALTH_TIMEOUT, LINE_WAIT (seconds to wait for a lost line, default 120), PHASE_TABLES, ALLOW_TEST_ENV=1, CONFIG_PATH, CONFIG_PROFILE,
+# ALLOW_CONFIG_ERRORS=1, SET_PIN=1, SKIP_SMOKE=1, SMOKE_TIMEOUT, SMOKE_PEER_MEM, SMOKE_MIN_FREE_MB,
 # GAMEDATA_DIR, HOST_SUDO=sudo|none, COMPOSE_FILE_NAME, DISPLACED_NPCS, DISPLACED_REFS).
 #   HOST        ssh alias of the server (from your ~/.ssh/config; never a literal address here)
 #   ENGINE_DIR  remote directory of the engine compose project
@@ -53,6 +63,17 @@
 #               $DATA_DIR/config.toml). Given: pre-flight checks it (OT3-304, below).
 #   CONFIG_PROFILE  playtest or production (default production)
 #               (overlays: deploy/config.production.example.toml, deploy/config.playtest.example.toml)
+#   SET_PIN       1 (--set-pin, OT3-2126; needs CONFIG_PATH): the deploy writes [engine] pin itself.
+#               Step 5c, server stopped and backed up: CONFIG_PATH is copied to
+#               CONFIG_PATH.pre-<stamp> and the pin becomes the build of ENGINE_IMAGE; a rollback
+#               puts the copy back before the old build starts. Without it the operator edits the
+#               pin by hand first, and then (1) a crash restart before the swap and (2) a rollback
+#               both run the OLD engine under the NEW pin: enforce = "refuse" lets nobody in.
+#   SCRIPT_CLASSES on or off (--script-classes, needs --set-pin): [sharing] scriptClasses, written in step 5c too. By hand
+#               before the deploy the old build ran with it after a crash or a rollback, and it has faults with it on (2037).
+#   MIXED_COMMITS 1 (--mixed-commits): ship two images of different commits (a repair of one half, on purpose). Without it a
+#               pair whose labels opentes3.commit (build-prod.sh) differ is refused: page, simulator and server speak one
+#               protocol, and the engine pin only knows the page (finding 2036).
 #   DISPLACED_NPCS  off (default), report or apply: OT3-876 step 5b, see below. Needs the
 #               maintainer's go-ahead for THIS deploy (docs/OPS-RECOVERY.md section 6).
 #   DISPLACED_REFS  with apply, REQUIRED: "all" (every restorable entry of the report) or the
@@ -112,6 +133,8 @@
 set -euo pipefail
 
 DRY=0
+ROLLBACK_TO=""
+AGAIN="$(printf '%q ' "$0" "$@")"   # this very command, for the messages
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -131,9 +154,13 @@ while [ $# -gt 0 ]; do
     --config-path) CONFIG_PATH="$2"; shift ;;
     --config-profile) CONFIG_PROFILE="$2"; shift ;;
     --allow-config-errors) ALLOW_CONFIG_ERRORS=1 ;;
+    --set-pin) SET_PIN=1 ;;
+    --script-classes) SCRIPT_CLASSES="$2"; shift ;;
+    --mixed-commits) MIXED_COMMITS=1 ;;
     --skip-smoke) SKIP_SMOKE=1 ;;
     --compose-file) COMPOSE_FILE_NAME="$2"; shift ;;
     --no-cdn-purge) CDN_PURGE=0 ;;
+    --rollback) ROLLBACK_TO="${2:?--rollback needs the engine build to go back to (12 hex), e.g. the pin before the release}"; shift ;;
     --displaced-npcs) DISPLACED_NPCS="$2"; shift ;;
     --displaced-refs) DISPLACED_REFS="$2"; shift ;;
     --keep-backups) KEEP_BACKUPS="$2"; shift ;;
@@ -164,6 +191,7 @@ DATA_DIR="${DATA_DIR:-$PEER_DIR/data}"
 BACKUP_DIR="${BACKUP_DIR:-$PEER_DIR/backups}"
 STOP_GRACE="${STOP_GRACE:-60}"
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-180}"
+LINE_WAIT="${LINE_WAIT:-120}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 ENGINE_PREV="${ENGINE_TAG%:*}:prev"
 PEER_PREV="${PEER_TAG%:*}:prev"
@@ -172,6 +200,9 @@ ALLOW_TEST_ENV="${ALLOW_TEST_ENV:-0}"
 CONFIG_PATH="${CONFIG_PATH-}"
 CONFIG_PROFILE="${CONFIG_PROFILE:-production}"
 ALLOW_CONFIG_ERRORS="${ALLOW_CONFIG_ERRORS:-0}"
+SET_PIN="${SET_PIN:-0}"
+SCRIPT_CLASSES="${SCRIPT_CLASSES-}"
+case "$SCRIPT_CLASSES" in '') ;; on|off) [ "$SET_PIN" = 1 ] || { echo "--script-classes needs --set-pin (one step writes both)" >&2; exit 2; } ;; *) echo "--script-classes must be on or off" >&2; exit 2 ;; esac
 SKIP_SMOKE="${SKIP_SMOKE:-0}"
 SMOKE_TIMEOUT="${SMOKE_TIMEOUT:-300}"
 SMOKE_PEER_MEM="${SMOKE_PEER_MEM:-3g}"
@@ -224,6 +255,8 @@ done
 [ "${ENGINE_TAG%:*}" != "${PEER_TAG%:*}" ] || bad_arg PEER_TAG "$PEER_TAG" "a repository other than the engine's (${ENGINE_TAG%:*}): both would share one :prev"
 check STOP_GRACE "$STOP_GRACE" "$RE_INT"
 check HEALTH_TIMEOUT "$HEALTH_TIMEOUT" "$RE_INT"
+check LINE_WAIT "$LINE_WAIT" "$RE_INT"
+[ -z "$ROLLBACK_TO" ] || check ROLLBACK_TO "$ROLLBACK_TO" '^[0-9a-f]{12}$'
 check SMOKE_TIMEOUT "$SMOKE_TIMEOUT" "$RE_INT"
 check SMOKE_MIN_FREE_MB "$SMOKE_MIN_FREE_MB" "$RE_INT"
 check SMOKE_PEER_MEM "$SMOKE_PEER_MEM" '^[0-9]{1,6}[kmg]$'
@@ -231,6 +264,7 @@ check GATE_URL "$GATE_URL" "$RE_URL"
 check PUBLIC_HOST "$PUBLIC_HOST" "$RE_HOST"
 [ -z "$APEX_HOST" ] || check APEX_HOST "$APEX_HOST" "$RE_HOST"
 [ -z "$COMPOSE_FILE_NAME" ] || check COMPOSE_FILE_NAME "$COMPOSE_FILE_NAME" '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'
+[ "$SET_PIN" != 1 ] || [ -n "$CONFIG_PATH" ] || { echo "--set-pin needs --config-path (the file that holds [engine] pin)" >&2; exit 2; }
 if [ -n "$CONFIG_PATH" ]; then
   check CONFIG_PATH "$CONFIG_PATH" "$RE_DIR"
   case "/$CONFIG_PATH/" in */../*|*/./*) bad_arg CONFIG_PATH "$CONFIG_PATH" "a path without . or .. components" ;; esac
@@ -256,13 +290,45 @@ TEST_ONLY_ENV=(
 # docker-entrypoint.sh reads only {OPENTES3,OMW}_DATA/CLIENT/RUN_AS/HEAP_MB/PORT/BASE_PORT,
 # none of which disables a check.
 
+# Finding 1819: ssh by itself waits for ever on a line that is gone (no keep-alive by default). Half a minute here.
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=5 -o ServerAliveCountMax=6)
+line_back() {
+  [ "$DRY" != 1 ] || return 0
+  local end=$((SECONDS + LINE_WAIT))
+  until "${SSH[@]}" -- "$HOST" true </dev/null 2>/dev/null; do
+    [ "$SECONDS" -lt "$end" ] || return 1
+    echo "    no line to $HOST; trying again" >&2; sleep 3
+  done
+}
+# The two ways out, printed wherever a run ends without knowing how the site is. $1: what is known.
+REPORTED=0 STOPPED=0
+two_ways() {
+  REPORTED=1
+  { echo "FAILED: $1"
+    echo "    Go on:   $AGAIN"
+    echo "    Go back: $AGAIN--rollback ${PREV_BUILD:-<the build before this deploy>}"
+    echo "    Both are right from here, whatever is stopped or started now. No line? The same from any machine with this checkout and the key."; } >&2
+}
+
+# Whatever ends a run without a word of its own: a line that died in a quiet command, ^C.
+at_exit() {
+  local rc=$?
+  [ "$rc" != 0 ] && [ "$REPORTED" = 0 ] || exit "$rc"
+  if [ "$STOPPED" = 1 ]; then two_ways "cut off after the game was stopped. TAKE THE SITE TO BE DOWN until $GATE_URL/worlds answers"; exit 3; fi
+  if [ "$rc" = 255 ] || [ "$rc" = 130 ]; then echo "FAILED: cut off before anything was stopped: the site is as it was. Start the same command again." >&2; exit 1; fi
+  exit "$rc"
+}
+trap at_exit EXIT
+# Every end that has said how the site is goes through here.
+leave() { REPORTED=1; exit "$1"; }
+
 say() { echo "==> $*"; }
 # local command
 run() { echo "+ $*"; [ "$DRY" = 1 ] || "$@"; }
 # remote command (one string, run by the remote shell)
-remote() { echo "+ ssh $HOST -- $1"; [ "$DRY" = 1 ] || ssh -o BatchMode=yes -- "$HOST" "$1"; }
+remote() { echo "+ ssh $HOST -- $1"; [ "$DRY" = 1 ] || "${SSH[@]}" -- "$HOST" "$1"; }
 # remote command whose output is captured; prints a placeholder in a dry run
-remote_out() { if [ "$DRY" = 1 ]; then echo "+ ssh $HOST -- $1" >&2; echo "$3"; else ssh -o BatchMode=yes -- "$HOST" "$1"; fi; }
+remote_out() { if [ "$DRY" = 1 ]; then echo "+ ssh $HOST -- $1" >&2; echo "$3"; else "${SSH[@]}" -- "$HOST" "$1"; fi; }
 
 # OT3-302: `docker compose` as the remote shell runs it, after `cd` into a project dir. The live
 # projects keep their file as docker-compose.prod.yml, which compose does not find by itself, so
@@ -283,7 +349,7 @@ remote_script_ro() {
   local file="$1" args=() a; shift
   for a in "$@"; do args+=("$(printf '%q' "$a")"); done
   echo "+ ssh $HOST bash -s -- ${args[*]} < ${file#"$REPO"/}   (read-only; runs in --dry-run too)" >&2
-  ssh -o BatchMode=yes -- "$HOST" bash -s -- "${args[@]}" < "$file"
+  "${SSH[@]}" -- "$HOST" bash -s -- "${args[@]}" < "$file"
 }
 
 # compose DIR ARGS: DIR is %q-quoted here; ARGS are literal words or already-validated integers.
@@ -296,8 +362,39 @@ remote_script() {
   script="$(cat)"
   for a in "$@"; do args+=("$(printf '%q' "$a")"); done
   echo "+ ssh $HOST bash -s -- ${args[*]} <<'EOF'"; printf '%s\n' "$script" | sed 's/^/    | /'; echo "  EOF"
-  [ "$DRY" = 1 ] || ssh -o BatchMode=yes -- "$HOST" bash -s -- "${args[@]}" <<<"$script"
+  [ "$DRY" = 1 ] || "${SSH[@]}" -- "$HOST" bash -s -- "${args[@]}" <<<"$script"
 }
+
+# Findings 1819, 2035: the way back in one piece on the host. $1 the engine pin's file or -, $2 the build or -.
+rollback_host() {
+  local args=() a
+  for a in "$HOST_SUDO" "$ENGINE_DIR" "$PEER_DIR" "$ENGINE_TAG" "$PEER_TAG" "$ENGINE_PREV" "$PEER_PREV" "$1" "$BACKUP_DIR" \
+    "$STOP_GRACE" "$HEALTH_TIMEOUT" "${COMPOSE_FILE_NAME:--}" "$STAMP" "$2"; do args+=("$(q "$a")"); done
+  echo "+ ssh $HOST bash -s -- ${args[*]} < deploy/lib/rollback-host.sh"
+  [ "$DRY" = 1 ] || "${SSH[@]}" -- "$HOST" bash -s -- "${args[@]}" < "$REPO/deploy/lib/rollback-host.sh"
+}
+# Two at once would stop and start each other's containers. Gone with this process, however it ends.
+if [ "$DRY" != 1 ]; then
+  exec 8>"${HOME:-/tmp}/.opentes3-deploy-$HOST.lock"
+  flock -n 8 || { echo "FAILED: a deploy or rollback to $HOST is running on this machine already. Nothing was changed." >&2; exit 1; }
+fi
+if [ -n "$ROLLBACK_TO" ]; then
+  PREV_BUILD="$ROLLBACK_TO"; AGAIN="${AGAIN/--rollback $ROLLBACK_TO /}"
+  say "ROLLBACK of $HOST to engine build $ROLLBACK_TO ($ENGINE_PREV / $PEER_PREV)"
+  [ -n "$CONFIG_PATH" ] || echo "    WARN: no --config-path: the engine pin is not looked at; under enforce = \"refuse\" a wrong one lets nobody in" >&2
+  for try in 1 2; do
+    line_back || break
+    rb_rc=0; rollback_host "${CONFIG_PATH:--}" "$ROLLBACK_TO" || rb_rc=$?
+    [ "$DRY" != 1 ] || { say "dry run: nothing was done"; exit 0; }
+    case "$rb_rc" in
+      0) say "build $ROLLBACK_TO runs. Images and pin only: the data is as the new server left it (docs/OPS-RECOVERY.md section 8)"; exit 0 ;;
+      4) exit 1 ;;
+      255) echo "    the line went while the host was at it; it goes on there by itself. Asking again." >&2 ;;
+      *) echo "THE SITE IS DOWN: see above, then: ssh $HOST docker logs --tail 80 <the game container>" >&2; exit 3 ;;
+    esac
+  done
+  two_ways "no line to $HOST. If the rollback had started there, it finishes by itself; the same command tells"; exit 3
+fi
 
 # ---------------------------------------------------------------- 0. pre-flight
 # Local images under the tags the host's compose files run (OT3-544: build-prod.sh may have
@@ -374,6 +471,21 @@ while read -r t id; do
   [ -n "$t" ] || continue
   if [ "$id" = none ]; then echo "    :prev           $t (new)"; else echo "    :prev           $t will be OVERWRITTEN (now $id)"; OLD_PREV_IDS+=("$id"); fi
 done < <(printf '%s\n' "$pf_out" | sed -n 's/^prev //p')
+commit_of() { docker image inspect -f '{{with .Config.Labels}}{{index . "opentes3.commit"}}{{end}}' "$1" 2>/dev/null | tr -d ' \r\n' || true; }
+e_c="$(commit_of "$ENGINE_IMAGE")"; p_c="$(commit_of "$PEER_IMAGE")"
+if [ "$e_c" != "$p_c" ]; then
+  if [ "${MIXED_COMMITS:-0}" = 1 ]; then echo "    commits         engine ${e_c:-unknown}, server ${p_c:-unknown} (--mixed-commits)"
+  else pf_bad+=("$ENGINE_IMAGE is commit ${e_c:-unknown}, $PEER_IMAGE is commit ${p_c:-unknown}: not one release. Build both with deploy/build-prod.sh (--mixed-commits if only one half is meant to change)"); fi
+elif [ -n "$e_c" ]; then echo "    commits         both images are commit $e_c"
+else echo "    WARN: the images do not say their commit (not built by deploy/build-prod.sh?): nothing shows that they belong together" >&2; fi
+if [ "$SET_PIN" = 1 ]; then
+  if [ -z "$SERVED_ENGINE" ] && [ "$DRY" = 1 ]; then
+    echo "    WARN: --set-pin: the engine build of $ENGINE_IMAGE is unknown here (not built yet?); the real run refuses" >&2
+  elif [ -z "$SERVED_ENGINE" ]; then
+    pf_bad+=("--set-pin: cannot read the engine build out of $ENGINE_IMAGE (/srv/engine-version.txt)")
+  fi
+  case "$pf_pin_env" in none|"") ;; *) pf_bad+=("--set-pin: the compose env of $PEER_DIR sets the engine pin and wins over $CONFIG_PATH; change it there, and leave --set-pin out") ;; esac
+fi
 if [ "${#pf_bad[@]}" -gt 0 ]; then
   for m in "${pf_bad[@]}"; do echo "FAILED: $m" >&2; done
   echo "FAILED: host pre-flight; refusing to deploy. Nothing was changed." >&2
@@ -434,8 +546,16 @@ if [ -n "$CONFIG_PATH" ]; then
   echo "+ ssh $HOST -- ${SUDO}cat $(q "$CONFIG_PATH") | docker run --rm -i --network none ${cc_env[*]} -w $cc_workdir --entrypoint node $(q "$PEER_TAG") /app/dist/tools/check-config.mjs - --profile $CONFIG_PROFILE"
   if [ "$DRY" != 1 ]; then
     # Held in memory only (it carries tokens); never echoed.
-    cc_text="$(ssh -o BatchMode=yes -- "$HOST" "${SUDO}cat $(q "$CONFIG_PATH")")" \
+    cc_text="$("${SSH[@]}" -- "$HOST" "${SUDO}cat $(q "$CONFIG_PATH")")" \
       || { echo "FAILED: cannot read $CONFIG_PATH on $HOST; refusing to deploy" >&2; exit 1; }
+    # The pin as the file has it (not a secret), and with --set-pin the text as step 5c will leave it.
+    FILE_PIN="$(printf '%s\n' "$cc_text" | sed -n -E '/^[[:space:]]*\[engine\]/,/^[[:space:]]*\[/ s/^[[:space:]]*pin[[:space:]]*=[[:space:]]*"([^"]*)".*/\1/p' | head -n1)"
+    if [ "$SET_PIN" = 1 ]; then
+      [ -n "$FILE_PIN" ] || { echo "FAILED: --set-pin: no pin line in [engine] of $CONFIG_PATH; add pin = \"<the live build>\" first, or leave --set-pin out. Nothing was changed." >&2; exit 1; }
+      echo "    --set-pin: [engine] pin $FILE_PIN -> $SERVED_ENGINE at step 5c; checked as it will be"
+      [ -z "$SCRIPT_CLASSES" ] || echo "    --script-classes: [sharing] scriptClasses $SCRIPT_CLASSES at step 5c"
+      cc_text="$(printf '%s\n' "$cc_text" | bash "$REPO/deploy/lib/engine-pin-host.sh" edit "$SERVED_ENGINE" $SCRIPT_CLASSES)"
+    fi
     cc_rc=0
     printf '%s\n' "$cc_text" | docker run --rm -i --network none "${cc_env[@]}" -w "$cc_workdir" --entrypoint node "$PEER_TAG" \
       /app/dist/tools/check-config.mjs - --profile "$CONFIG_PROFILE" || cc_rc=$?
@@ -452,19 +572,44 @@ if [ -n "$CONFIG_PATH" ]; then
   fi
 fi
 
+# OT3-2127: step 4 disconnects whoever is on, without a word. Not done from here: an announcement is an owner's.
+say "0/8 the players are not told by this script: step 4 stops the game about a minute from here"
+echo "    If anybody is on, an owner tells them first: dashboard, Broadcasts & maintenance, Send to everyone."
+echo "    Not /restart: it restarts the old server by itself at the end of its countdown."
+
 # ---------------------------------------------------------------- 1. remember what runs now
 say "1/8 tag the running images :prev on $HOST"
 # The dry run stands in a placeholder id that passes the same check as a real one.
-ENGINE_CID="$(remote_out "cd $qENGINE_DIR && $DC ps -q | head -n1" engine-container 0123456789ab)"
-PEER_CID="$(remote_out "cd $qPEER_DIR && $DC ps -q | head -n1" peer-container 0123456789cd)"
+# -a: a run that was cut off after step 4 left them stopped. They are still what ran before (finding 1818).
+ENGINE_CID="$(remote_out "cd $qENGINE_DIR && $DC ps -aq | head -n1" engine-container 0123456789ab)"
+PEER_CID="$(remote_out "cd $qPEER_DIR && $DC ps -aq | head -n1" peer-container 0123456789cd)"
 [ -z "$ENGINE_CID" ] || check ENGINE_CID "$ENGINE_CID" "$RE_CID"
 [ -z "$PEER_CID" ] || check PEER_CID "$PEER_CID" "$RE_CID"
 HAVE_PREV=1
 if [ -z "$ENGINE_CID" ] || [ -z "$PEER_CID" ]; then
-  echo "    no running container in one of the projects: first deploy, no rollback target"
+  echo "    no container in one of the projects: first deploy, no rollback target"
   HAVE_PREV=0
 else
-  remote "docker tag \$(docker inspect -f '{{.Image}}' $(q "$ENGINE_CID")) $qENGINE_PREV && docker tag \$(docker inspect -f '{{.Image}}' $(q "$PEER_CID")) $qPEER_PREV"
+  ENGINE_RAN="\$(docker inspect -f '{{.Image}}' $(q "$ENGINE_CID"))" PEER_RAN="\$(docker inspect -f '{{.Image}}' $(q "$PEER_CID"))"
+  # Finding 1818: this deploy run a second time (it was cut off, or by mistake). The new build runs already, so :prev
+  # holds the version from before the release and must keep it; tagged anew there would be no way back, and step 9 would
+  # delete the old images. One of the two is new and the other is what :prev holds: cut off between the two starts.
+  layers='{{json .RootFS.Layers}}' again=""
+  if [ "$DRY" != 1 ]; then
+    is_new() { local l r; l="$(docker image inspect -f "$layers" "$1" 2>/dev/null)"; r="$(remote_out "docker image inspect -f '$layers' $2" "" "")"; [ -n "$l" ] && [ "$l" = "$r" ]; }
+    is_prev() { [ "$(remote_out "docker image inspect -f '{{.Id}}' $1" "" "" 2>/dev/null)" = "$(remote_out "echo $2" "" "")" ]; }
+    en=0 pn=0; if is_new "$ENGINE_IMAGE" "$ENGINE_RAN"; then en=1; fi; if is_new "$PEER_IMAGE" "$PEER_RAN"; then pn=1; fi
+    if [ "$en$pn" = 11 ] || { [ "$en$pn" = 01 ] && is_prev "$qENGINE_PREV" "$ENGINE_RAN"; } || { [ "$en$pn" = 10 ] && is_prev "$qPEER_PREV" "$PEER_RAN"; }; then again=1; fi
+  fi
+  if [ -n "$again" ]; then
+    echo "    this build was started here before: $ENGINE_PREV and $PEER_PREV stay, they are the way back"
+    OLD_PREV_IDS=()
+  else
+    remote "docker tag $ENGINE_RAN $qENGINE_PREV && docker tag $PEER_RAN $qPEER_PREV"
+  fi
+  PREV_BUILD="$(remote_out "docker run --rm --network none --entrypoint cat $qENGINE_PREV /srv/engine-version.txt" "" 0123456789ef 2>/dev/null | tr -d ' \r\n' || true)"
+  [[ "$PREV_BUILD" =~ ^[0-9a-f]{12}$ ]] || PREV_BUILD=""
+  echo "    the way back: ${PREV_BUILD:-unknown build} (--rollback ${PREV_BUILD:-BUILD})"
 fi
 
 # ---------------------------------------------------------------- 2. ship
@@ -472,14 +617,14 @@ fi
 # their image ids, and the smoke below needs the images on the host.
 restore_tags() {
   if [ "$HAVE_PREV" = 1 ]; then
-    remote "docker tag $qENGINE_PREV $qENGINE_TAG && docker tag $qPEER_PREV $qPEER_TAG" || true
+    remote "docker tag $ENGINE_RAN $qENGINE_TAG && docker tag $PEER_RAN $qPEER_TAG" || true
   fi
 }
 say "2/8 ship $ENGINE_TAG and $PEER_TAG (the live containers keep running)"
 for tag in "$ENGINE_TAG" "$PEER_TAG"; do
   # A pipeline, not a string: nothing here is re-parsed by a local shell.
   echo "+ docker save $(q "$tag") | gzip | ssh -o BatchMode=yes -- $HOST 'gunzip | docker load'"
-  if [ "$DRY" != 1 ] && ! { docker save "$tag" | gzip | ssh -o BatchMode=yes -- "$HOST" 'gunzip | docker load'; }; then
+  if [ "$DRY" != 1 ] && ! { docker save "$tag" | gzip | "${SSH[@]}" -- "$HOST" 'gunzip | docker load'; }; then
     echo "FAILED: could not ship $tag; nothing was stopped" >&2
     restore_tags; exit 1
   fi
@@ -501,15 +646,63 @@ else
 fi
 
 # ---------------------------------------------------------------- 4. stop
-say "4/8 stop both projects (grace ${STOP_GRACE}s)"
-compose "$PEER_DIR" "stop -t $STOP_GRACE"
-compose "$ENGINE_DIR" "stop -t $STOP_GRACE"
-
-restart_old() {
+PIN_COPY="$CONFIG_PATH.pre-$STAMP" PIN_FILE=-; [ "$SET_PIN" != 1 ] || PIN_FILE="$CONFIG_PATH"
+# Finding 1819: from here to step 6 the game is stopped. Whatever fails, the version from before must run again, and be SEEN
+# to; and when the line is what failed, nobody may read "nothing was deployed" while the site is down.
+not_swapped() {
+  if [ "$HAVE_PREV" != 1 ]; then echo "FAILED: $1; refusing to deploy" >&2; leave 1; fi
+  echo "FAILED: $1; refusing to deploy" >&2
+  line_back || { two_ways "NO LINE TO $HOST after ${LINE_WAIT}s, and the game is stopped there. THE SITE IS DOWN"; exit 3; }
   echo "    starting the previous containers again; nothing was deployed"
-  compose "$ENGINE_DIR" "start" || true
-  compose "$PEER_DIR" "start" || true
+  # The pin too: a run that was cut off may have written the new one already. (Both new: they run under it, as before.)
+  if [ "${en-0}${pn-0}" != 11 ]; then
+    if rollback_host "$PIN_FILE" -; then echo "    the version from before runs again and answers" >&2; leave 1; fi
+  else
+    restore_tags
+    compose "$PEER_DIR" "start" || true; compose "$ENGINE_DIR" "start" || true
+    if wait_healthy; then echo "    the version from before runs again and answers" >&2; leave 1; fi
+  fi
+  two_ways "the version from before did not come up again. THE SITE IS DOWN"; exit 3
 }
+# The peer image has a HEALTHCHECK (/healthz); the engine (caddy) image does not, so its front
+# page is fetched from inside the container. Both must run the image their tag names: a start that failed leaves the other
+# build's container there, healthy, and one old and one new let nobody in (finding 2036).
+wait_healthy() {
+  local deadline=$((SECONDS + HEALTH_TIMEOUT))
+  if [ "$DRY" = 1 ]; then
+    remote "cd $qPEER_DIR && docker inspect -f '{{.State.Health.Status}}' \$($DC ps -q | head -n1)"
+    remote "cd $qENGINE_DIR && docker exec \$($DC ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/"
+    return 0
+  fi
+  while :; do
+    local peer eng
+    peer="$("${SSH[@]}" -- "$HOST" "cd $qPEER_DIR && c=\$($DC ps -q | head -n1) && docker inspect -f '{{.State.Health.Status}}' \$c && { [ \"\$(docker inspect -f '{{.Image}}' \$c)\" = \"\$(docker image inspect -f '{{.Id}}' $qPEER_TAG)\" ] || echo not-$PEER_TAG; }" 2>/dev/null | tr '\n' ' ' || true)"
+    eng="$("${SSH[@]}" -- "$HOST" "cd $qENGINE_DIR && c=\$($DC ps -q | head -n1) && docker exec \$c wget -qO /dev/null http://127.0.0.1:8080/ && echo ok && { [ \"\$(docker inspect -f '{{.Image}}' \$c)\" = \"\$(docker image inspect -f '{{.Id}}' $qENGINE_TAG)\" ] || echo not-$ENGINE_TAG; }" 2>/dev/null | tr '\n' ' ' || true)"
+    peer="${peer% }" eng="${eng% }"
+    echo "    peer=$peer engine=$eng"
+    [ "$peer" = healthy ] && [ "$eng" = ok ] && return 0
+    [ "$SECONDS" -lt "$deadline" ] || return 1
+    sleep 5
+  done
+}
+say "4/8 stop both projects (grace ${STOP_GRACE}s)"
+STOPPED=1
+compose "$PEER_DIR" "stop -t $STOP_GRACE" || not_swapped "could not stop the game container"
+compose "$ENGINE_DIR" "stop -t $STOP_GRACE" || not_swapped "could not stop the front page's container"
+# Finding 2128: how the game ended, while its container is still there to ask. Exit 0 is not enough: the gateway kills a world that takes
+# over 20 s to save, and ends with 0 itself. Only a line to read: whatever it says, or if nobody answers, the deploy goes on.
+if [ "$HAVE_PREV" = 1 ]; then
+  HOW="$(remote_out "docker inspect -f '{{.State.ExitCode}} {{.State.OOMKilled}}' $(q "$PEER_CID") && docker logs --since 10m $(q "$PEER_CID") 2>&1 | grep -c world.sigkill_escalated" stopped "0 false
+0")" || true
+  HOW="${HOW//$'\n'/ }"
+  case "$HOW" in
+    "0 false 0") echo "    the game stopped cleanly" ;;
+    [0-9]*" "[tf]*" "[0-9]*)
+      echo "    WARN: the game was KILLED, it did not stop cleanly (exit code, out of memory, worlds killed: $HOW). The deploy goes on. The last seconds of play may" >&2
+      echo "    WARN: be missing. A werewolf whose hunt then does not end: /quest set <player> BM_Ceremony2 50 or BM_BearHunt2 30 (docs/PLAYTEST-OPS.md, \"The hunters are dead\")." >&2 ;;
+    *) echo "    WARN: nobody could say whether the game stopped cleanly (${HOW:-no answer}). The deploy goes on." >&2 ;;
+  esac
+fi
 
 # ---------------------------------------------------------------- 5. backup
 say "5/8 back up $DATA_DIR on $HOST (cold: the server is stopped)"
@@ -526,12 +719,12 @@ if [ "$HAVE_PREV" = 1 ]; then
   # The previous peer image ships tools/backup-sqlite.mjs (WORKDIR /app); --volumes-from gives
   # it the stopped container's /data. Every .db must pass integrity_check or it exits non-zero.
   if ! remote "umask 077 && $MKBACKUP && docker run --rm --volumes-from $(q "$PEER_CID") -v $qBACKUP_DIR:/backups --entrypoint node $qPEER_PREV tools/backup-sqlite.mjs --data /data --out $(q "/backups/sqlite-$STAMP") --keep 1000 && ${SUDO}chmod -R go-rwx $qSQLITE_OUT"; then
-    echo "FAILED: the SQLite backup failed; refusing to deploy" >&2; restart_old; exit 1
+    not_swapped "the SQLite backup failed"
   fi
 fi
 # A plain tarball of the whole data dir too (excluding the retail data and older backups).
 if ! remote "umask 077 && $MKBACKUP && ${SUDO}test -d $qDATA_DIR && ${SUDO}tar -C $qDATA_DIR --exclude=./gamedata --exclude=./backups -czf $qTARBALL . && ${SUDO}test -s $qTARBALL && ${SUDO}chmod 600 $qTARBALL"; then
-  echo "FAILED: the data tarball failed; refusing to deploy" >&2; restart_old; exit 1
+  not_swapped "the data tarball failed"
 fi
 echo "    backup on $HOST: $BACKUP_DIR/sqlite-$STAMP/ and $BACKUP_DIR/data-$STAMP.tar.gz"
 echo "    PRIVATE (dir 700, files owner-only): accounts, TOTP secrets, the gateway token. Copy off-box"
@@ -550,49 +743,42 @@ if [ "$DISPLACED_NPCS" != off ]; then
   fi
 fi
 
+# ---------------------------------------------------------------- 5c. the engine pin (OT3-2126)
+if [ "$SET_PIN" = 1 ]; then
+  say "5c/8 [engine] pin = ${SERVED_ENGINE:-<engine build>}${SCRIPT_CLASSES:+, scriptClasses $SCRIPT_CLASSES} in $CONFIG_PATH (the old file is kept as $PIN_COPY)"
+  if ! remote_script set "$HOST_SUDO" "$CONFIG_PATH" "$PIN_COPY" "$SERVED_ENGINE" $SCRIPT_CLASSES < "$REPO/deploy/lib/engine-pin-host.sh"; then
+    not_swapped "could not write the engine pin"
+  fi
+fi
+
 # ---------------------------------------------------------------- 6. up
-up_both() {
-  compose "$PEER_DIR" "up -d"
-  compose "$ENGINE_DIR" "up -d"
-}
+up_both() { compose "$PEER_DIR" "up -d" && compose "$ENGINE_DIR" "up -d"; }
 say "6/8 docker compose up -d"
 
 # ---------------------------------------------------------------- 7. health
-# The peer image has a HEALTHCHECK (/healthz); the engine (caddy) image does not, so its front
-# page is fetched from inside the container.
-wait_healthy() {
-  local deadline=$((SECONDS + HEALTH_TIMEOUT))
-  if [ "$DRY" = 1 ]; then
-    remote "cd $qPEER_DIR && docker inspect -f '{{.State.Health.Status}}' \$($DC ps -q | head -n1)"
-    remote "cd $qENGINE_DIR && docker exec \$($DC ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/"
-    return 0
-  fi
-  while [ "$SECONDS" -lt "$deadline" ]; do
-    local peer eng
-    peer="$(ssh -o BatchMode=yes -- "$HOST" "cd $qPEER_DIR && docker inspect -f '{{.State.Health.Status}}' \$($DC ps -q | head -n1)" 2>/dev/null || true)"
-    eng="$(ssh -o BatchMode=yes -- "$HOST" "cd $qENGINE_DIR && docker exec \$($DC ps -q | head -n1) wget -qO /dev/null http://127.0.0.1:8080/ && echo ok" 2>/dev/null || true)"
-    echo "    peer=$peer engine=$eng"
-    [ "$peer" = healthy ] && [ "$eng" = ok ] && return 0
-    sleep 5
-  done
-  return 1
-}
-
 rollback() {
   echo "FAILED: $*" >&2
+  line_back || { two_ways "NO LINE TO $HOST after ${LINE_WAIT}s; the new containers were being started there. NOBODY KNOWS WHETHER THE SITE IS UP: look at $GATE_URL/worlds from a phone"; exit 3; }
   remote "cd $qPEER_DIR && $DC logs --tail 60" || true
   if [ "$HAVE_PREV" != 1 ]; then
     echo "ROLLBACK: impossible, there was no previous deployment. The new images are left running." >&2
-    exit 1
+    leave 1
   fi
   say "ROLLBACK to $ENGINE_PREV / $PEER_PREV"
-  remote "docker tag $qENGINE_PREV $qENGINE_TAG && docker tag $qPEER_PREV $qPEER_TAG" || true
-  up_both || true
-  echo "ROLLBACK: images restored. DATA IS NOT ROLLED BACK: if the new server wrote or migrated" >&2
-  echo "the data, restore $BACKUP_DIR/sqlite-$STAMP (or data-$STAMP.tar.gz) by hand (server/README.md)." >&2
-  if wait_healthy; then echo "ROLLBACK: previous images healthy" >&2; exit 1; fi
-  echo "ROLLBACK: the previous images did not become healthy either. THE SITE IS DOWN." >&2
-  exit 3
+  local rc=0
+  rollback_host "$PIN_FILE" - || rc=$?
+  if [ "$rc" = 255 ]; then  # the line: the host goes on by itself, and a second call waits for the first
+    line_back || { two_ways "NO LINE TO $HOST after ${LINE_WAIT}s, in the middle of the rollback. It finishes there by itself; nobody has seen it do so"; exit 3; }
+    rc=0; rollback_host "$PIN_FILE" - || rc=$?
+  fi
+  echo "ROLLBACK: DATA IS NOT ROLLED BACK. What the old version does with what the new one wrote: docs/OPS-RECOVERY.md section 8." >&2
+  echo "The backup from before: $BACKUP_DIR/sqlite-$STAMP and data-$STAMP.tar.gz. Putting it back deletes everything played since." >&2
+  if [ "$SET_PIN" != 1 ] && { [ -z "${FILE_PIN-}" ] || [ "$FILE_PIN" = "$SERVED_ENGINE" ]; }; then
+    echo "ROLLBACK: if [engine] pin was set to the new build (${SERVED_ENGINE:-?}) for this deploy, the old build now" >&2
+    echo "refuses every player: put the old pin back and restart the peer project. --set-pin does both by itself." >&2
+  fi
+  if [ "$rc" = 0 ]; then echo "ROLLBACK: previous images healthy" >&2; leave 1; fi
+  two_ways "ROLLBACK: the previous images did not become healthy either. THE SITE IS DOWN"; exit 3
 }
 
 up_both || rollback "docker compose up -d failed"
@@ -615,11 +801,18 @@ cdn_purge || echo "    WARN: the CDN purge step failed (above); the deploy goes 
 
 # ---------------------------------------------------------------- 8. gates
 say "8/8 gates against $GATE_URL"
+# The gates ask from here. If it is our own line that is gone they say nothing about the site, which step 7 found healthy.
+gate_failed() {
+  line_back && rollback "$1"
+  { echo "NOT CHECKED: no line to $HOST, so $1 says nothing. The new version runs and was healthy at step 7; nothing was rolled back."
+    echo "    When the line is back: bash $REPO/ci/jenkins/host-gate.sh $PUBLIC_HOST $APEX_HOST && python3 $REPO/deploy/mp-health.py --data /nonexistent-omw-data --probe $GATE_URL"; } >&2
+  two_ways "the gates did not run"; exit 4
+}
 run bash "$REPO/ci/jenkins/host-gate.sh" "$PUBLIC_HOST" ${APEX_HOST:+"$APEX_HOST"} \
-  || rollback "host-gate.sh failed for $PUBLIC_HOST"
+  || gate_failed "host-gate.sh failed for $PUBLIC_HOST"
 # --data at an empty path: probe-only mode, whose exit status is the verdict (mp-health.py).
 run python3 "$REPO/deploy/mp-health.py" --data /nonexistent-omw-data --probe "$GATE_URL" \
-  || rollback "mp-health.py --probe failed for $GATE_URL"
+  || gate_failed "mp-health.py --probe failed for $GATE_URL"
 
 # ---------------------------------------------------------------- 9. retention (OT3-1484)
 # Only after the gates: a rollback above still has every backup and the old :prev image. FAILS

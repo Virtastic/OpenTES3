@@ -97,7 +97,7 @@ test('the wiring: the press keeps the focus, Enter/Space on the close closes bef
     'the overlay shield withholds the press\'s default (focus) on the close');
   const h = html.indexOf("window.addEventListener('keydown', function(e){\n    // OT3-929");
   assert.ok(h > 0, 'the overlay key handler');
-  const esc = html.indexOf("else if (escTop === 'social')", h);
+  const esc = html.indexOf('if (closeTop())', h);
   const mine = html.indexOf('if (chatOpen && e.target === chatCloseBtn && omwChatCloseKey(e)){', h);
   const typing = html.indexOf('    if (typing(e)){', h);
   const route = html.indexOf('var act = omwKeyRoute(e,', h);

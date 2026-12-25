@@ -148,7 +148,7 @@ export function characterRoutes(
       // nothing, which is the harmless direction to fail in.
       const id = url.searchParams.get('id') ?? '';
       if (isPlayed?.(id) && refreshWorlds) await refreshWorlds().catch(() => undefined);
-      if (isPlayed?.(id)) { sendJson(res, 200, { ok: false, error: 'That character is being played right now. Sign out there first.' }); return true; }
+      if (isPlayed?.(id)) { sendJson(res, 200, { ok: false, error: 'That character is being played right now. Leave the game there first, then try again.' }); return true; }
       if (!accounts.deleteCharacter(account, id)) { sendJson(res, 200, { ok: false, error: 'No such character.' }); return true; }
       await accounts.flush();
       await players.erase(id);
@@ -303,7 +303,7 @@ export function accountRoutes(d: AccountRouteDeps): HttpRoute {
     const ids = (account.characters ?? []).map((c) => c.id);
     if (d.refreshWorlds && ids.some((i) => d.isPlayed?.(i))) await d.refreshWorlds().catch(() => undefined);
     if (ids.some((i) => d.isPlayed?.(i))) {
-      sendJson(res, 200, { ok: false, error: 'A character is being played right now. Sign out there first.' });
+      sendJson(res, 200, { ok: false, error: 'A character is being played right now. Leave the game there first, then try again.' });
       return true;
     }
     for (const id of ids) await d.players.erase(id);
@@ -340,6 +340,23 @@ export function ticketRoutes(
     const ticket = tickets.mint(accountKey, account.name);
     log('info', 'frontdoor.ticket_reissued', { account: account.name });
     sendJson(res, 200, { ticket });
+    return true;
+  };
+}
+
+// Finding 1837: POST /auth/signout ends the one key it is sent with ("Back to sign-in"). Always 204: the page is
+// leaving and does not wait, and an unknown key learns nothing.
+export function signOutRoute(lockerSessions: LockerSessionStore): HttpRoute {
+  return async (req, res, url) => {
+    if (url.pathname !== '/auth/signout') return false;
+    corsOrigin(req, res);
+    res.setHeader('access-control-allow-headers', 'authorization, content-type');
+    res.setHeader('access-control-allow-methods', 'POST, OPTIONS');
+    if (req.method !== 'POST' && req.method !== 'OPTIONS') { sendJson(res, 405, { error: 'method_not_allowed' }); return true; }
+    const auth = req.headers.authorization ?? '';
+    if (req.method === 'POST' && lockerSessions.signOut(auth.startsWith('Bearer ') ? auth.slice(7) : '')) log('info', 'frontdoor.signed_out');
+    res.writeHead(204);
+    res.end();
     return true;
   };
 }
@@ -490,11 +507,12 @@ export async function buildFrontDoor(
       tickets.revokeAccount(key);
     },
   });
+  const signedOut = signOutRoute(lockerSessions);
   const social = new SocialStore(sharedDir);
   const also: HttpRoute = async (req, res, url) =>
     (await blobs(req, res, url))
     || (await locker2(req, res, url)) || (await profile(req, res, url))
-    || (await chars(req, res, url)) || (await acct(req, res, url)) || (await reticket(req, res, url));
+    || (await chars(req, res, url)) || (await acct(req, res, url)) || (await reticket(req, res, url)) || (await signedOut(req, res, url));
   const route = createAuthRoutes(
     { config, oidc, identities, tickets, sessions, lockerSessions, accounts, bans,
       ...(adminSessions ? { adminSessions } : {}),

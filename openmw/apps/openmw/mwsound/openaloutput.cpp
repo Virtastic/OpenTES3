@@ -1246,6 +1246,7 @@ namespace MWSound
         }
         mContextAttributes.push_back(0);
 
+        mSentSources.clear(); // finding 1323
         mSentPos.invalidate();
         mSentVel.invalidate();
         mSentDir.invalidate();
@@ -1600,6 +1601,7 @@ namespace MWSound
     void OpenALOutput::initCommon2D(
         ALuint source, const osg::Vec3f& pos, ALfloat gain, ALfloat pitch, bool loop, bool useenv)
     {
+        mSentSources.forget(source); // finding 1323
         alSourcef(source, AL_REFERENCE_DISTANCE, 1.0f);
         alSourcef(source, AL_MAX_DISTANCE, 1000.0f);
         alSourcef(source, AL_ROLLOFF_FACTOR, 0.0f);
@@ -1639,6 +1641,7 @@ namespace MWSound
     void OpenALOutput::initCommon3D(ALuint source, const osg::Vec3f& pos, const osg::Vec3f& vel, ALfloat mindist,
         ALfloat maxdist, ALfloat gain, ALfloat pitch, bool loop, bool useenv)
     {
+        mSentSources.forget(source); // finding 1323
         alSourcef(source, AL_REFERENCE_DISTANCE, mindist);
         alSourcef(source, AL_MAX_DISTANCE, maxdist);
         alSourcef(source, AL_ROLLOFF_FACTOR, 1.0f);
@@ -1687,11 +1690,17 @@ namespace MWSound
         }
 
         const osg::Vec3f spos = finiteOr(pos, mListenerPos), svel = saneVelocity(vel);
-        alSourcef(source, AL_GAIN, finiteOr(gain, 0.f));
-        alSourcef(source, AL_PITCH, finiteOr(pitch, 1.f));
-        alSourcefv(source, AL_POSITION, spos.ptr());
-        alSource3f(source, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
-        alSourcefv(source, AL_VELOCITY, svel.ptr());
+        // Finding 1323: only what is another value than the source was last told (sourcethrottle.hpp).
+        struct
+        {
+            ALuint mSource;
+            void gain(float v) const { alSourcef(mSource, AL_GAIN, v); }
+            void pitch(float v) const { alSourcef(mSource, AL_PITCH, v); }
+            void position(const float* v) const { alSourcefv(mSource, AL_POSITION, v); }
+            void direction() const { alSource3f(mSource, AL_DIRECTION, 0.0f, 0.0f, 0.0f); }
+            void velocity(const float* v) const { alSourcefv(mSource, AL_VELOCITY, v); }
+        } const al{ source };
+        mSentSources.update(source, finiteOr(gain, 0.f), finiteOr(pitch, 1.f), spos.ptr(), svel.ptr(), al);
     }
 
     bool OpenALOutput::playSound(Sound* sound, Sound_Handle data, float offset)

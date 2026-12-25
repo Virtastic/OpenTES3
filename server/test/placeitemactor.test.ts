@@ -69,8 +69,8 @@ test('finding 180: a levelled creature list placed by a script is rolled and rou
     const src = readFileSync(SRC, 'utf8');
     const at = src.indexOf('static std::optional<ESM::RefId> holderActorRecord');
     assert.ok(at >= 0, 'no holderActorRecord');
-    const helper = src.slice(at, at + 900);
-    srcMatch(helper, /localSpawnsEnabled\(\)\)\s*return std::nullopt;/);
+    const helper = src.slice(at, at + 1300);
+    srcMatch(helper, /!MWMP::isClient\(\)\)\s*return std::nullopt;/); // finding 889: not localSpawnsEnabled()
     srcMatch(helper, /isActor\(\)\)\s*return itemID;/);
     srcMatch(helper, /ESM::CreatureLevList::sRecordId/);
     srcMatch(helper, /getLevelledItem\(/);

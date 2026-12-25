@@ -79,6 +79,12 @@ export class MailStore {
     return (this.db.prepare('SELECT count(*) AS n FROM mail WHERE to_char = ?').get(toChar) as { n: number }).n;
   }
 
+  /** Letters these characters wrote that still lie there (what came back to its sender is not one). */
+  countFrom(toChar: string, fromChars: string[]): number {
+    return (this.db.prepare('SELECT count(*) AS n FROM mail WHERE to_char = ? AND returned = 0 AND from_char IN (SELECT value FROM json_each(?))')
+      .get(toChar, JSON.stringify(fromChars)) as { n: number }).n;
+  }
+
   unseen(toChar: string): number {
     return (this.db.prepare('SELECT count(*) AS n FROM mail WHERE to_char = ? AND seen = 0').get(toChar) as { n: number }).n;
   }
@@ -115,7 +121,10 @@ export class MailStore {
     const returned: { id: number; toChar: string; fromName: string }[] = [];
     let deleted = 0;
     for (const m of due) {
-      if (m.escrow && !m.returned) {
+      if (m.escrow && !m.returned && m.fromName === DELETED) {
+        // OT3-1063 finding 391: the sender was erased; the items are the recipient's to keep.
+        this.db.prepare('UPDATE mail SET expires_at = NULL WHERE id = ?').run(m.id);
+      } else if (m.escrow && !m.returned) {
         if (this.returnToSender(m.id, now)) returned.push({ id: m.id, toChar: m.fromChar, fromName: m.toName });
       } else if (!m.escrow) {
         deleted += Number(this.db.prepare('DELETE FROM mail WHERE id = ? AND escrow IS NULL').run(m.id).changes);
@@ -125,12 +134,17 @@ export class MailStore {
   }
 }
 
+/** The sender name of a letter whose writer was erased. */
+const DELETED = '(deleted)';
+
 /** OT3-650, on erasing a character: a letter TO them still holding someone else's items goes
  *  back to that sender; every other letter to them goes. Letters they WROTE lose their words and
  *  name, while the items in them stay the recipient's. Run inside the eraser's transaction. */
 export function eraseCharMail(db: DatabaseSync, charId: string): void {
-  db.prepare(`UPDATE mail SET to_char = from_char, to_name = from_name, from_char = to_char, from_name = '(deleted)',
+  db.prepare(`UPDATE mail SET to_char = from_char, to_name = from_name, from_char = to_char, from_name = '${DELETED}',
     subject = '', body = '', returned = 1, seen = 0, expires_at = NULL WHERE to_char = ? AND escrow IS NOT NULL AND returned = 0`).run(charId);
   db.prepare('DELETE FROM mail WHERE to_char = ?').run(charId);
-  db.prepare("UPDATE mail SET subject = '', body = '', from_name = '(deleted)' WHERE from_char = ?").run(charId);
+  // Finding 391: their unclaimed letters no longer expire back to them (no one could open it).
+  db.prepare(`UPDATE mail SET subject = '', body = '', from_name = '${DELETED}',
+    expires_at = CASE WHEN escrow IS NOT NULL AND returned = 0 THEN NULL ELSE expires_at END WHERE from_char = ?`).run(charId);
 }

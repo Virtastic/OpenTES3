@@ -310,7 +310,7 @@ test('OT3-811 part 2 premise: the composite shader positions by gl_ModelViewMatr
   const sm = readFileSync(join(ROOT, 'openmw', 'components', 'shader', 'shadermanager.cpp'), 'utf8');
   srcMatch(sm, /convert\("gl_ModelViewMatrix", "osg_ModelViewMatrix", "uniform mat4 osg_ModelViewMatrix;"\);/);
   const eng = readFileSync(join(ROOT, 'openmw', 'apps', 'openmw', 'engine.cpp'), 'utf8');
-  srcMatch(eng, /#ifdef __EMSCRIPTEN__[\s\S]{0,400}?state->setUseModelViewAndProjectionUniforms\(true\);/);
+  srcMatch(eng, /#ifdef __EMSCRIPTEN__(?:(?!#endif)[\s\S])*?state->setUseModelViewAndProjectionUniforms\(true\);/); // in the web's block, however long it gets
   // The composite camera gives the renderer's leaf an identity modelview, which the passes' clip-space
   // quads need (as desktop's glLoadMatrix gives them).
   const world = readFileSync(join(TERRAIN, 'world.cpp'), 'utf8');

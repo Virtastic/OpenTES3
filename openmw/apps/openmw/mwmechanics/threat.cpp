@@ -25,6 +25,7 @@
 #include "../mwmp/puppets.hpp"
 
 #include "actorutil.hpp"
+#include "aicombataction.hpp"
 #include "aipackage.hpp"
 #include "aisequence.hpp"
 #include "creaturestats.hpp"
@@ -178,7 +179,7 @@ namespace MWMechanics::Threat
                 && MWMP::avatarBounty(front.getCellRef().getRefNum()) > 0;
         }
 
-        void reset(const MWWorld::Ptr& actor, AiSequence& seq)
+        void reset(const MWWorld::Ptr& actor, AiSequence& seq, bool heal = true)
         {
             CreatureStats& stats = actor.getClass().getCreatureStats(actor);
             const bool fights = seq.isInCombat();
@@ -189,7 +190,7 @@ namespace MWMechanics::Threat
                 stats.setAttacked(false);
                 stats.setHitAttemptActor(ESM::RefNum{});
                 stats.resetFriendlyHits();
-                if (tunables().resetHeal)
+                if (heal && tunables().resetHeal)
                 {
                     DynamicStat<float> health = stats.getHealth();
                     if (health.getCurrent() < health.getModified())
@@ -289,11 +290,23 @@ namespace MWMechanics::Threat
             return out;
         }
 
-        // Each player side the actor fights: its nearest body (the player, or its pet in reach).
+        // Each player side the actor fights: the body of it to strike (the player, or its pet: finding 2250).
         struct Side
         {
             int index = -1;
-            float dist = std::numeric_limits<float>::max();
+            float dist = std::numeric_limits<float>::max(); // the body `index`
+            int fightable = -1; // asked only when the side has a second body: canFight casts a ray
+            float nearest = std::numeric_limits<float>::max(); // any body
+            float pet = std::numeric_limits<float>::max(); // its nearest creature that fights here
+        };
+        const auto fights = [&](const MWWorld::Ptr& body) {
+            const ESM::RefNum ref = body.getCellRef().getRefNum();
+            return !body.getClass().getCreatureStats(body).isDead() && !MWMP::isAvatarUnharmed(ref)
+                && MWMP::phasesMeet(actor.getCellRef().getRefNum(), ref) && MWMP::roomsMeet(actor, body);
+        };
+        // Somebody hidden is asked after no further: canFight rolls their Chameleon anew at every call.
+        const auto fightable = [&](const MWWorld::Ptr& body) {
+            return fights(body) && !isTargetMagicallyHidden(body) && canFight(actor, body) ? 1 : 0;
         };
         std::map<Key, Side> sides;
         for (int i = 0; i < static_cast<int>(targets.size()); ++i)
@@ -303,10 +316,23 @@ namespace MWMechanics::Threat
                 continue;
             const float d = distance(actor, targets[i]);
             Side& s = sides[owner];
-            if (d < s.dist)
+            s.nearest = std::min(s.nearest, d);
+            // Not one that only stands there (an escort that never fights): it must have the actor for a target itself.
+            if (keyOf(targets[i]) != owner && d < s.pet && fights(targets[i])
+                && targets[i].getClass().getCreatureStats(targets[i]).getAiSequence().isInCombat(actor))
+                s.pet = d;
+            int can = -1;
+            if (s.index >= 0)
+            {
+                if (s.fightable < 0)
+                    s.fightable = fightable(targets[s.index]);
+                can = fightable(targets[i]);
+            }
+            if (s.index < 0 || MWMP::Aggro::betterBody(can == 1, d, s.fightable == 1, s.dist))
             {
                 s.dist = d;
                 s.index = i;
+                s.fightable = can;
             }
         }
         MWMP::Aggro::Table* found = reg.find(self);
@@ -316,8 +342,15 @@ namespace MWMechanics::Threat
         const auto& t = tunables();
         // It attacked on sight: those players are engaged without a hit.
         for (const auto& [owner, s] : sides)
-            table.engage(owner, s.dist, t);
+            table.engage(owner, s.nearest, t);
+        if (!sides.empty())
+            table.noteFight(); // finding 531: this fight can end, and reset the actor
 
+        // Finding 1144: whom it can fight and reach, asked four times a second when two players or more fight it.
+        const CreatureStats& own = actor.getClass().getCreatureStats(actor);
+        if (own.getAttackingOrSpell() || own.getKnockedDown() || own.isParalyzed())
+            table.noteActs();
+        const bool probe = table.probeDue(duration);
         const bool had = !table.empty();
         const auto dropped = table.tick(
             duration,
@@ -340,7 +373,18 @@ namespace MWMechanics::Threat
                 // A pet in reach keeps its player's side in range.
                 const auto side = sides.find(k);
                 if (side != sides.end())
-                    p.distance = std::min(p.distance, side->second.dist);
+                {
+                    p.distance = std::min(p.distance, side->second.nearest);
+                    p = MWMP::Aggro::withPet(p, side->second.pet < std::numeric_limits<float>::max(), side->second.pet);
+                }
+                if (probe && p.alive && p.sameSpace && (p.visible || p.byPet))
+                {
+                    const MWWorld::Ptr foe = side != sides.end() ? targets[side->second.index] : body;
+                    p.probed = true;
+                    // A Chameleon's hidden moment is a dice roll per frame, not a place out of reach.
+                    p.fightable = isTargetMagicallyHidden(foe) || canFight(actor, foe);
+                    p.inReach = getMaxAttackDistance(actor) > getDistanceMinusHalfExtents(actor, foe);
+                }
                 return p;
             },
             t);
@@ -415,17 +459,29 @@ namespace MWMechanics::Threat
         if (reg.size() == 0)
             return;
         const Key self = keyOf(actor);
-        MWMP::Aggro::Table* t = reg.find(self);
-        if (t == nullptr)
+        if (reg.find(self) == nullptr)
             return;
         // The fight ended under the table (its last target vanished, died, or the engine gave
         // up the chase): the table has emptied, so the actor resets as it does after a drop.
-        const bool had = !t->empty();
-        reg.erase(self);
+        // Finding 531: only a fight it fought. An actor that takes blows and does not fight back
+        // (Fight 0 with an OnPCHitMe local) is out of combat with its attacker in the table every
+        // frame: resetting it healed it to full after each blow, and it could not be killed.
+        // Finding 2251: a Calm or a Command ended it: the wounds stay for as long as one of its players is there.
+        const MagicEffects& magic = actor.getClass().getCreatureStats(actor).getMagicEffects();
+        const bool calmed = magic.getOrDefault(ESM::MagicEffect::CalmHumanoid).getMagnitude() > 0.f
+            || magic.getOrDefault(ESM::MagicEffect::CalmCreature).getMagnitude() > 0.f;
+        const auto stays = [&](Key k) {
+            const MWWorld::Ptr body = ptrOf(k);
+            return isAvatarPtr(body) && body.isInCell() && body.getRefData().isEnabled()
+                && body.getCellRef().getCount() > 0 && !body.getClass().getCreatureStats(body).isDead()
+                && MWMP::phasesMeet(actor.getCellRef().getRefNum(), body.getCellRef().getRefNum())
+                && MWMP::roomsMeet(actor, body) && distance(actor, body) <= tunables().leash;
+        };
+        const MWMP::Aggro::End end = reg.endFight(self, calmed, !getPlayerLeader(actor).isEmpty(), stays);
         // Never a guard or a pursuer: their fights are vanilla (no table is kept for them; this
         // only guards a table left from before the actor turned to pursuit).
-        if (had && !seq.isInPursuit() && !actor.getClass().isClass(actor, "Guard"))
-            reset(actor, seq);
+        if (end != MWMP::Aggro::End::None && !seq.isInPursuit() && !actor.getClass().isClass(actor, "Guard"))
+            reset(actor, seq, end == MWMP::Aggro::End::Left);
     }
 
     std::string describe(const MWWorld::Ptr& actor)

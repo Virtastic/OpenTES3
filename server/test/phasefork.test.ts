@@ -167,6 +167,12 @@ test('OT3-540/547 pure: a blow fork replays the blow (with the crime unless [pha
     'forkAssaultCrime off: the blow is still replayed (OnPCHitMe, fight-back), without the report');
 });
 
+test('finding 1615 pure: somebody who was fighting already when the blow fell: the copy replays the blow, but it is no assault', () => {
+  const h = harness();
+  assert.equal(h.forks.request(req(1, { blow: true, fought: 'self' })), 'forked');
+  assert.deepEqual(h.variants.get(`${CELL}|${X}|${h.keyOf('B')!}`), { state: 'live', combat: 1, struck: 1, crime: false, fought: 'self', seed: { hp: { c: 70, b: 100 } } });
+});
+
 test('pure: no peer phase slot -> refused, nothing written, the attacker told once per 10 s', () => {
   const h = harness({ room: false });
   assert.equal(h.forks.request(req(1)), 'capped');
@@ -422,6 +428,7 @@ async function world(t: test.TestContext, dataDir = tmpDataDir(), peerName = 'si
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
     if (existing) await c.joinExisting(name); else await c.joinAsNew(name);
+    c.sendEvent('ChargenComplete', {}); // as every page past creation does (finding 1586)
     return enter(c, name);
   };
   const license = async (who: { c: TestClient; charId: string }) => {
@@ -895,6 +902,229 @@ test('OT3-783 wired: a storied shared death is dead only for the credited witnes
   assert.equal(vb.deaths.includes('c:63:1') || vb.disabled.includes('c:63:1'), false, 'past 2 h it stands again for the bystander');
 });
 
+// OT3-1063 (finding 500): the Dreugh Warlord of Koal Cave writes no stage by dying, but the shrine gives its
+// cuirass only to a character whose own dead count holds him (story-kills.json: a row with `reward`). One
+// pilgrim's kill left him down for everybody for 72 game hours, like any beast of the open world.
+test('finding 500 wired: a kill a shrine rewards is a storied death: back after 2 h for everyone but the killer', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', undefined, { warlord: [{ reward: 'cuirass' }] as never });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  server.world.tallyCredit = (p) => p.id === a.id;
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'warlord', killerPlayerId: a.id, hitters: [a.id] });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 1, 'B sees the shared death');
+  await settle(300);
+  assert.equal((await deathDoc(server))['c:63:1']!.reset, true, 'a storied (resetting) shared death');
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'the killer keeps him dead');
+  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'the stranger holds no fact on him');
+  server.api.world.advanceTime(2.5);
+  assert.equal((await viewOf(b)).deaths.includes('c:63:1'), false, 'past 2 h he stands again for the stranger');
+});
+
+// OT3-1063 (finding 497): the Maar Gan dremora is Respawn-flagged and peaceful, and each pilgrim must taunt
+// him alive (TT_MaarGan 30). A blow on such an actor landed in the shared world: one pilgrim's kill took
+// him from every other for 12 to 72 game hours. The table names him, so he forks like a story actor;
+// he is Respawn-flagged, so in the killer's own world he comes back after the vanilla 72 h.
+test('finding 497 wired: a respawning quest actor forks: alive for the next player, back for the killer after 72 h', async (t) => {
+  const { server, peer, epoch, join, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world',
+    undefined, undefined, true, { respawnQuestActors: ['dremora_ttmg'] });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  await peer.waitUntil(() => evs(peer, 'StoryLicense').some((v) => (v['actors'] as string[] | undefined)?.includes('dremora_ttmg')), 'the peer is told a blow on him forks');
+  await lastPeerState(() => { forkHit(a.id, 50, 'dremora_ttmg'); });
+  const K = server.phases.keyOf(a.charId, CELL)!;
+  assert.ok(K, 'A fights their own copy');
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'dremora_ttmg', killerPlayerId: a.id, hitters: [a.id], respawns: true });
+  const row = (c: string) => server.playerStore.getCached(c)?.facts?.[CELL]?.[X]?.t;
+  for (let i = 0; i < 20 && row(a.charId) !== 'dead'; i++) await settle(100);
+  assert.equal(row(a.charId), 'dead');
+  assert.equal(row(b.charId), undefined, 'the next pilgrim finds him standing');
+  assert.equal((await deathDoc(server))[X], undefined, 'no shared death');
+  server.api.world.advanceTime(73);
+  await settle(2500);
+  assert.equal(row(a.charId), 'dead', 'not on top of his killer');
+  a.c.sendCellChange('40,40', 40 * 8192 + 4096, 40 * 8192 + 4096, 0);
+  for (let i = 0; i < 40 && row(a.charId) !== undefined; i++) await settle(200);
+  assert.equal(row(a.charId), undefined, 'he respawned in the killer\'s world');
+  assert.equal(server.playerStore.getCached(a.charId)?.respawnDue, undefined);
+});
+
+// OT3-1063 (finding 496): the party friend beside an escort whose own journal has not got its quest. The copy
+// dies: they see the body, but their engine is told not to run its OnDeath (it wrote the failure stage
+// of a quest they never took), no kill counts for them, and once they have left the giver is alive.
+test('finding 496 wired: an escort dies beside a friend who is not on its quest: muted, no tally, and the giver is back once they leave', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world',
+    { [CELL]: { 'c:50:0': { id: 'fargoth', ops: ['aifollow'], stages: ['eq:20', 'eq:100'] } as { id: string } } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const acct = (id: number) => server.roster.get(id)!.accountKey;
+  a.c.sendEvent('PartyInvite', { acct: acct(b.id) });
+  await a.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyInvite');
+  b.c.sendEvent('PartyAccept', { acct: acct(a.id) });
+  await b.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyAccept');
+  a.c.sendEvent('JournalEntry', { questId: 'eq', index: 20 });
+  await settle(300);
+  server.roster.get(b.id)!.lastInputAt = Date.now(); // at the keyboard (party credit's presence rule)
+  const row = (c: string) => server.playerStore.getCached(c)?.facts?.[CELL]?.[X];
+  assert.equal(server.world.onEscortOrder!(server.roster.get(a.id)!, CELL, CELL, X, undefined), 'forked');
+  assert.equal(row(b.charId)?.t, 'forked', 'the friend walks along with the same copy');
+  assert.equal(server.playerStore.getCached(b.charId)?.escortGuests?.[X]?.home, CELL);
+  assert.equal(server.playerStore.getCached(a.charId)?.escortGuests, undefined, 'the quest holder is no guest');
+  assert.equal(server.playerStore.getCached(b.charId)?.escortWaits, undefined, 'it does not wait for the guest');
+  const K = server.phases.keyOf(a.charId, CELL)!;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'fargoth' });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 1, 'the friend sees it die');
+  await settle(300);
+  assert.equal(evs(a.c, 'ActorDeath')[0]!['mute'], undefined);
+  assert.equal(evs(b.c, 'ActorDeath')[0]!['mute'], true, "the friend's engine does not run the OnDeath");
+  assert.equal(evs(a.c, 'WorldKillCount').some((v) => v['refId'] === 'fargoth'), true);
+  assert.equal(evs(b.c, 'WorldKillCount').some((v) => v['refId'] === 'fargoth'), false, 'nor does the kill count for them');
+  assert.equal(row(b.charId)?.t, 'dead', 'the body stays while they stand by it');
+  b.c.sendCellChange('40,40', 40 * 8192 + 4096, 40 * 8192 + 4096, 0);
+  for (let i = 0; i < 40 && row(b.charId) !== undefined; i++) await settle(200);
+  assert.equal(row(b.charId), undefined, 'the giver is alive at home for them');
+  assert.equal(row(a.charId)?.t, 'dead', 'and dead for the one who lost the escort');
+  assert.equal(server.playerStore.getCached(b.charId)?.escortGuests, undefined);
+});
+
+// OT3-1063 (finding 646): with [sharing] scriptClasses off (live) the sim peer runs the same OnDeath script on the
+// copy it holds, so its answer for the body can hold the item already: the killer's own report adds it once, not twice.
+for (const early of [true, false]) test(`finding 646 wired: the holder's body already has the death script's item: the killer finds it once (report ${early ? 'before' : 'after'} the answer)`, async (t) => {
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:50:0': { id: 'fargoth' } } });
+  const b = await join('Brannoc');
+  await license(b);
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  const gift = () => b.c.sendEvent('ScriptEffect', { kind: 'additem', ref: R(50), cellKey: CELL, script: 'girasscript', args: { item: 'Gold_001', count: 2000 } });
+  if (early) { gift(); await settle(200); }
+  peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: 'gold_001', n: 2015 }] }); // 15 of his own
+  await settle(300);
+  if (!early) { gift(); await settle(200); }
+  b.c.inbox.events.length = 0;
+  b.c.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, contents: [] });
+  await b.c.waitUntil(() => evs(b.c, 'ContainerState').length > 0, 'the body opens');
+  assert.deepEqual((evs(b.c, 'ContainerState').pop()!['items'] as { id: string; n: number }[]).map((i) => [i.id, i.n]), [['gold_001', 2015]]);
+});
+
+// OT3-1063 (finding 645): THE BODY OF AN ESCORT. The copy that walks with a player is no fight's fork, and only a
+// fork's body was asked for at the death: the walker's `dead` fact took the copy away and every open of the body on
+// their screen was refused. Rabinna (MV_SlaveMule) dies in Vorar Helas' house, away from her home cell, and her own
+// death script puts the 20 moon sugar on the body (finding 482).
+for (const [how, away] of [['the player', false], ['an NPC', false], ['an NPC', true]] as const) {
+  test(`finding 645 wired: whoever walked with an NPC loots its body when ${how} kills it ${away ? 'in another cell' : 'at home'}; a stranger cannot`, async (t) => {
+    const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world',
+      { [CELL]: { 'c:50:0': { id: 'fargoth', ops: ['aifollow'], stages: ['eq:20', 'eq:100'] } as { id: string } } });
+    const a = await join('Avis');
+    const c = await join('Cyrus'); // a stranger beside them
+    a.c.sendEvent('JournalEntry', { questId: 'eq', index: 20 });
+    await settle(300);
+    assert.equal(server.world.onEscortOrder!(server.roster.get(a.id)!, CELL, CELL, X, undefined), 'forked');
+    await settle(300);
+    let at = CELL, ep = epoch;
+    if (away) {
+      at = 'Some House';
+      const K0 = server.phases.keyOf(a.charId, CELL)!;
+      peer.sendCellChange(at, 10, 20, 30);
+      ep = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === at)).value as { epoch: number }).epoch;
+      for (const p of [a, c]) p.c.sendCellChange(at, 10, 20, 30);
+      await settle(500);
+      peer.sendEvent('ActorCellChange', { cellKey: CELL, epoch, ref: R(50), vphase: K0, toCellKey: at, x: 10, y: 20, z: 30 });
+      await settle(500);
+      assert.deepEqual((({ t: k, cell }: { t: string; cell?: string }) => [k, cell])(server.playerStore.getCached(a.charId)!.facts![CELL]![X] as { t: string; cell?: string }), ['moved', at], 'it walked along');
+    }
+    const K = server.phases.keyOf(a.charId, at)!;
+    peer.inbox.events.length = 0;
+    peer.sendEvent('ActorDeath', { ref: R(50), cellKey: at, epoch: ep, vphase: K, deathNo: 1, killedRecordId: 'fargoth', ...(how === 'the player' ? { killerPlayerId: a.id } : {}) });
+    await settle(600);
+    assert.equal(server.playerStore.getCached(a.charId)?.facts?.[CELL]?.[X]?.t, 'dead');
+    assert.ok(evs(peer, 'ContainerSeedAsk').some((v) => v['vphase'] === K && v['cellKey'] === at), 'the holder is asked for the body');
+    peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: at, vphase: K, contents: [{ id: 'iron dagger', n: 1 }] });
+    await settle(300);
+    for (const p of [a, c]) p.c.sendEvent('ScriptEffect', { kind: 'additem', ref: R(50), cellKey: at, script: 'rabinna_death', args: { item: 'Ingred_Moon_Sugar_01', count: 20 } });
+    a.c.sendEvent('ContainerOpRequest', { ref: R(50), cellKey: at, opId: 6, op: 'put', itemId: 'ingred_moon_sugar_01', n: 20, script: true }); // the engine's own report of it
+    await settle(300);
+    const open = async (p: typeof a) => {
+      p.c.inbox.events.length = 0;
+      p.c.sendEvent('ContainerOpen', { ref: R(50), cellKey: at, contents: [] });
+      await settle(400);
+      return ((evs(p.c, 'ContainerState').pop()?.['items'] ?? []) as { id: string; n: number }[]).map((i) => `${i.n} ${i.id.toLowerCase()}`).sort();
+    };
+    assert.deepEqual(await open(a), ['1 iron dagger', '20 ingred_moon_sugar_01'], 'the body opens for the one it walked with');
+    a.c.sendEvent('ContainerOpRequest', { ref: R(50), cellKey: at, opId: 7, op: 'take', itemId: 'ingred_moon_sugar_01', n: 20 });
+    await a.c.waitUntil(() => evs(a.c, 'ContainerOpResult').some((v) => v['opId'] === 7), 'answered');
+    assert.equal(evs(a.c, 'ContainerOpResult').find((v) => v['opId'] === 7)!['ok'], true, 'and they take the sugar');
+    assert.deepEqual((await open(c)).filter((i) => /dagger|sugar/.test(i)), [], 'the body is nothing to the stranger');
+  });
+}
+
+// OT3-1063 (finding 642, OT3-1986): quests ask `Dead <X> = 1` of a target that stands once in the world (111 names on
+// retail: every Morag Tong writ, Fjol, the Camonna Tong five). A killed theirs, then helps party friend B with
+// the same quest: A stands in B's world, where X is alive, and B's kill counted for A again (tally 2, no line fits).
+for (const how of ['shared', 'copy'] as const) {
+  test(`finding 642 wired: a target already dead in my own world does not count twice when I help a friend kill theirs (${how} death)`, async (t) => {
+    const { server, peer, epoch, join, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+    const b = await join('Brannoc');
+    const a = await join('Avis');
+    // A's own kill, earlier.
+    server.phaseFacts.set(a.charId, CELL, 'c:63:1', { t: 'dead' });
+    server.playerStore.update(a.charId, (d) => { d.kills = { quest_bandit: 1 }; });
+    const acct = (id: number) => server.roster.get(id)!.accountKey;
+    b.c.sendEvent('PartyInvite', { acct: acct(a.id) });
+    await b.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyInvite');
+    a.c.sendEvent('PartyAccept', { acct: acct(b.id) });
+    await a.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyAccept');
+    await settle(2500); // the party's shared view: B, the leader, is the anchor
+    for (const p of [a, b]) server.roster.get(p.id)!.lastInputAt = Date.now();
+    assert.equal(server.world.refPresentFor(server.roster.get(a.id)!, CELL, 'c:63:1'), true, "in B's world the bandit stands, for A too");
+    let vphase: string | undefined;
+    if (how === 'copy') {
+      await lastPeerState(() => { forkHit(b.id, 63, 'quest_bandit'); });
+      vphase = server.phases.keyOf(b.charId, CELL);
+      assert.ok(vphase, 'B fights their own copy');
+    }
+    peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: b.id, hitters: [b.id], ...(vphase ? { vphase } : {}) });
+    await b.c.waitUntil(() => evs(b.c, 'WorldKillCount').some((v) => v['refId'] === 'quest_bandit'), 'B is credited');
+    await settle(300);
+    assert.equal(server.playerStore.getCached(b.charId)?.kills?.quest_bandit, 1);
+    assert.equal(server.playerStore.getCached(a.charId)?.kills?.quest_bandit, 1, "A's own tally stays 1");
+    assert.equal(evs(a.c, 'WorldKillCount').filter((v) => v['refId'] === 'quest_bandit').at(-1)?.['count'], 1, "and A's engine is told so (its own counter moved with the death it saw)");
+  });
+}
+
+// Finding 1645: the two halves of 642 and 163. The test for "this very death" kept one name per ref, the last who took it:
+// of two who take the same copies' deaths the other counted the first and none after it ("kill four of each").
+for (const how of ['a friend in the party', 'nobody human killed them'] as const) {
+  test(`finding 1645 wired: three of one kind fall, and both who own the deaths count three (${how})`, async (t) => {
+    const refs = [63, 64, 65], party = how === 'a friend in the party';
+    const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: Object.fromEntries(refs.map((i) => [`c:${i}:0`, { id: 'quest_bandit' }])) });
+    const a = await join('Avis'), b = await join('Brannoc');
+    if (party) {
+      const acct = (id: number) => server.roster.get(id)!.accountKey;
+      a.c.sendEvent('PartyInvite', { acct: acct(b.id) });
+      await a.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyInvite');
+      b.c.sendEvent('PartyAccept', { acct: acct(a.id) });
+      await b.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyAccept');
+    }
+    for (const c of [a, b]) for (const i of refs) assert.equal(server.phaseFacts.set(c.charId, CELL, `c:${i}:1`, { t: 'enabled' }), true);
+    await settle(2500); // the party's shared view
+    for (const c of [a, b]) server.roster.get(c.id)!.lastInputAt = Date.now();
+    for (const i of refs) {
+      const key = server.phases.keyOf(a.charId, CELL)!; // each death gives them another
+      assert.ok(key && key === server.phases.keyOf(b.charId, CELL), 'they share the copies');
+      server.world.phaseStream.peerState(CELL, Object.fromEntries(refs.filter((x) => x >= i).map((x) => [`c:${x}:1`, [key]])));
+      peer.sendEvent('ActorDeath', { ref: R(i), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', ...(party ? { killerPlayerId: a.id, hitters: [a.id] } : {}) });
+      await settle(400);
+    }
+    await settle(300);
+    for (const [name, c] of [['the first', a], ['the second', b]] as const) {
+      assert.deepEqual(refs.map((i) => server.playerStore.getCached(c.charId)?.facts?.[CELL]?.[`c:${i}:1`]?.t), ['dead', 'dead', 'dead'], `${name} holds the three deaths`);
+      assert.equal(server.playerStore.getCached(c.charId)?.kills?.quest_bandit, 3, `${name} counts them`);
+      assert.equal(evs(c.c, 'WorldKillCount').filter((v) => v['refId'] === 'quest_bandit').at(-1)?.['count'], 3, `${name}'s game is told so`);
+    }
+  });
+}
+
 // OT3-812: with no per-character credit rule every witness is credited, but the storied fact is the
 // kill's owners': a death no human fought (a guard, a fall) is every witness's; a player's kill is theirs.
 test('OT3-783 wired: with no per-character credit rule every witness of an unfought storied death holds it', async (t) => {
@@ -1039,6 +1269,53 @@ test('OT3-1063 finding 069 wired: no answer for the body, or nothing left after 
   assert.equal(evs(b.c, 'ObjectEnabled').length, 0, 'the body stays while its answer is on its way');
   await b.c.waitUntil(() => evs(b.c, 'ObjectEnabled').some((e) => e['enabled'] === false), 'unanswered: the body is taken off B\'s screen');
   assert.equal(server.world.forkCorpseAsked(CELL, X), false);
+  // Finding 2364: he is dead for B for good. The answer comes after all: the body lies there when B comes back, and it is B's.
+  peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: 'iron dagger', n: 1 }] });
+  await settle(300);
+  b.c.sendCellChange('elsewhere', 0, 0, 0);
+  await settle(200);
+  b.c.inbox.events.length = 0;
+  b.c.sendCellChange(CELL, 4096, 4096, 0);
+  const st = (await b.c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === CELL)).value as { deaths?: string[]; disabled?: string[] };
+  assert.deepEqual([[...(st.deaths ?? [])].includes(X), [...(st.disabled ?? [])].includes(X)], [true, false], 'he lies there');
+  b.c.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, contents: [] });
+  await b.c.waitUntil(() => evs(b.c, 'ContainerState').length > 0, 'the body opens');
+  assert.deepEqual((evs(b.c, 'ContainerState').pop()!['items'] as { id: string }[]).map((i) => i.id), ['iron dagger']);
+});
+
+// OT3-1063 (finding 482): AN ITEM ITS OWN DEATH SCRIPT PUTS ON THE BODY. girasscript (OnDeath: AddItem
+// Gold_001 2000, the debt HR_BillCollect asks for), enohlaaluscript (the Sanguine items handed in) and
+// staceyscript (Skeleton_key) run on each killer's engine, after the server wrote the `dead` fact. The gift was
+// refused as a conflict with that fact, the client's own put was answered as its echo, and the killers'
+// copy of the body never held the item.
+for (const early of [true, false]) test(`finding 482 wired: what the OnDeath script adds is on each killer's own body (script ${early ? 'before' : 'after'} the holder's answer)`, async (t) => {
+  const { server, peer, epoch, join, license, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:50:0': { id: 'fargoth' } } });
+  const b = await join('Brannoc');
+  const c = await join('Cyrus'); // a bystander
+  await license(b);
+  await lastPeerState(() => forkHit(b.id));
+  const K = server.phases.keyOf(b.charId, CELL)!;
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  const gift = (who: typeof b, item: string, count: number) => who.c.sendEvent('ScriptEffect', { kind: 'additem', ref: R(50), cellKey: CELL,
+    script: 'girasscript', args: { item, count } });
+  if (early) { gift(b, 'Gold_001', 2000); await settle(200); }
+  peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: 'iron dagger', n: 1 }] });
+  await settle(300);
+  if (!early) { gift(b, 'Gold_001', 2000); await settle(200); }
+  gift(b, 'Gold_001', 2000); // OnDeath runs once: a second claim of the same item adds nothing
+  gift(c, 'Gold_001', 2000); // no killer: nothing for the bystander
+  await settle(200);
+  b.c.inbox.events.length = 0;
+  b.c.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, contents: [] });
+  await b.c.waitUntil(() => evs(b.c, 'ContainerState').length > 0, 'the body opens');
+  const items = evs(b.c, 'ContainerState').pop()!['items'] as { id: string; n: number }[];
+  assert.deepEqual(items.map((i) => [i.id.toLowerCase(), i.n]).sort(), [['gold_001', 2000], ['iron dagger', 1]]);
+  b.c.sendEvent('ContainerOpRequest', { ref: R(50), cellKey: CELL, opId: 1, op: 'take', itemId: 'gold_001', n: 2000 });
+  await b.c.waitUntil(() => evs(b.c, 'ContainerOpResult').some((v) => v['opId'] === 1), 'answered');
+  assert.equal(evs(b.c, 'ContainerOpResult').find((v) => v['opId'] === 1)!['ok'], true, 'the killer takes the debt');
+  const doc = await server.world['cells'].get(CELL);
+  assert.equal(Object.keys(doc.forkCorpses?.[X]?.views ?? {}).includes(c.charId), false, 'the bystander has no copy');
 });
 
 // OT3-1501 (finding 071): the in-session gap OT3-1481 left. Hiding the unanswered body is what a
@@ -1480,6 +1757,32 @@ test('OT3-511 wired: a hostile actor a quest stage needs dead (story-kills, no p
   assert.equal((await viewOf(a)).disabled.includes(NEST), true, 'but stays gone for its killer');
 });
 
+// Finding 626 (HR_GuardSarethi): Athyn Sarethi's greeting sets the two assassins on Athyn himself
+// (dialogueFights, finding 055). He is no phase ref and no kill target, so his death took the
+// open-world rule: one player's quest left the Redoran councilor dead for everybody for 72 h.
+test('finding 626 wired: a quest giver killed in the fight a conversation ordered is dead for its owner only, back for the others after 2 h', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', {}, undefined, false,
+    { dialogueFights: [['athyn sarethi', 'arsyn salas', 'athyn sarethi']] });
+  const a = await join('Avis');
+  const b = await join('Brannoc'); // a stranger in the same room
+  const LORD = 'c:67:1';
+  server.world.onOrderedFight!('c:68:1', 'Athyn Sarethi', a.id);
+  peer.sendEvent('ActorDeath', { ref: R(67), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'athyn sarethi' });
+  peer.sendEvent('ActorDeath', { ref: R(69), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'bandit' });
+  await b.c.waitUntil(() => evs(b.c, 'ActorDeath').length >= 2, 'deaths relayed');
+  await settle(300);
+  const d = await deathDoc(server);
+  assert.equal(d[LORD]!.reset, true, 'a story death');
+  assert.equal(d[LORD]!.openWorld, undefined);
+  assert.equal(d['c:69:1']!.openWorld, true, 'an ordinary bandit beside him: open world');
+  assert.ok(server.phases.wantedKeyOf(a.charId, CELL), 'dead for the character whose conversation set them on him');
+  assert.equal(server.phases.wantedKeyOf(b.charId, CELL), undefined, 'no fact for the stranger');
+  server.api.world.advanceTime(2.5);
+  const vb = await viewOf(b);
+  assert.equal(vb.deaths.includes(LORD) || vb.disabled.includes(LORD), false, 'past 2 h he stands again for the stranger');
+  assert.equal((await viewOf(a)).disabled.includes(LORD), true, 'and stays dead for the owner of the quest');
+});
+
 // OT3-815 (s716 on 991aa2e6): A fought Barilzar (a resetting shared death) with B in the room, so B's
 // client was told {mine:false} and blocks his ForceGreeting until told otherwise. When his death is
 // forgotten (he stands again for everyone) the 6 h fight record went on telling every entry B was a
@@ -1555,6 +1858,47 @@ test('OT3-634 wired: a forgotten shared death is stood up on the holder, and B\'
   peer.sendEvent('ActorDeath', { ref: R(65), cellKey: CELL, epoch, deathNo: 2, killedRecordId: 'mudcrab_hrmudcrabnest', hitters: [b.id] });
   await b.c.waitUntil(() => bTallies().some((v) => v['count'] === 1), 'B\'s tally counts B\'s kill');
   assert.equal((await deathDoc(server))[NEST]?.reset, true, 'a fresh resetting death');
+});
+
+// OT3-1063 (finding 483): A SECOND PLAYER WAITING BESIDE THE BODY. A quest's kill target stands again two
+// game hours after a stranger killed it, but the death was judged only when somebody was sent the cell's
+// state. The next player on the same writ, standing there, saw a corpse for as long as nobody came in.
+test('finding 483 wired: a kill target due again stands up for the player who waits beside it', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', undefined,
+    { mudcrab_hrmudcrabnest: [{ quest: 'hr_mudcrabnest', index: 100 }] });
+  const a = await join('Avis');
+  await join('Brannoc'); // on the same quest, waiting
+  const revives = (index: number) => evs(peer, 'ActorRevive').filter((v) => (v['ref'] as { __refnum?: { index: number } }).__refnum?.index === index);
+  peer.sendEvent('ActorDeath', { ref: R(65), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'mudcrab_hrmudcrabnest', hitters: [a.id] });
+  peer.sendEvent('ActorDeath', { ref: R(66), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'some bandit', hitters: [a.id] });
+  await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length >= 2, 'deaths relayed');
+  await settle(5000);
+  assert.equal(revives(65).length, 0, 'not before its two hours');
+  server.api.world.advanceTime(2.5);
+  await peer.waitUntil(() => revives(65).length >= 1, 'the holder is asked to stand it up, with nobody entering', 12_000);
+  assert.equal((await deathDoc(server))['c:65:1'], undefined);
+  assert.equal(revives(66).length, 0, 'an ordinary bandit keeps the corpse rule');
+});
+
+// The guild audit (docs/quest-audit/guilds.md, VA_VampCurse 90): a dialogue line starts the fight and the speaker's
+// own script then writes nineteen stats at once, on the client that talked. The fight is the talker's fork, so the
+// stats must be the copy's: on the shared NPC they would undo the state everyone else's quest still needs.
+test('a dialogue duel\'s stat orders, right behind the claim, reach the talker\'s copy and never the shared NPC', async (t) => {
+  const { peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:70:1': { id: 'mastrius' } } },
+    undefined, false, {}, { scriptClasses: true });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  peer.sendEvent('ActorDisposition', { ref: R(70), cellKey: CELL, epoch, disposition: 50, ai: { fight: 30, flee: 10, alarm: 0 } });
+  await b.c.waitEvent('ActorDisposition');
+  a.c.sendEvent('DialogueLock', { ref: R(70), cellKey: CELL, want: true });
+  await a.c.waitEvent('DialogueLockResult');
+  a.c.sendEvent('ActorAI', { ref: R(70), cellKey: CELL, epoch: 0, combat: a.id });
+  for (const [stat, value] of [['strength', 120], ['health', 380], ['longblade', 90]] as const)
+    a.c.sendEvent('ScriptEffect', { ref: R(70), cellKey: CELL, kind: 'stat', args: { op: 'set', stat, value, order: true }, script: 'mastriusscript' });
+  const orders = () => evs(peer, 'ScriptOrder').filter((e) => e['kind'] === 'stat');
+  await peer.waitUntil(() => orders().length >= 3, 'the three stats reach the holder');
+  await settle(300);
+  assert.deepEqual(orders().map((e) => typeof e['vphase']), ['string', 'string', 'string'], 'all on the talker\'s copy');
 });
 
 test('OT3-270 wired: hostile kills in a cell mint no peer keys (budget)', async (t) => {
@@ -1661,4 +2005,86 @@ test('OT3-1063 finding 196 pure: a friend who partied up mid-fight and saw the c
   assert.deepEqual(h.facts.get('B')![CELL]![X], { t: 'dead' });
   assert.deepEqual(h.facts.get('A')![CELL]![X], { t: 'dead' }, 'the mid-fight joiner\'s own world keeps the actor dead');
   assert.deepEqual(h.facts.get('C')![CELL]![X], { t: 'disabled' }, 'a witness with its own fact keeps it');
+});
+
+// OT3-1063 finding 693: a member of a private fight who had fallen and come back elsewhere (or had walked out) when
+// the others finished it got the `dead` fact all the same, and nothing else: no kill tally, no OnDeath (their engine
+// was not in the cell), no party credit (not near). Almalexia, a writ's target, a House councillor: dead for them for
+// good, with the stage their death gives out of reach. Someone who was not there keeps the actor, as a member who
+// logged out does (OT3-816) and as a shared death's rule has it (OT3-783).
+test('OT3-1063 finding 693 pure: a member who was not there when the copy fell keeps the actor; those who were hold the death', () => {
+  const h = harness({ sharers: ['B', 'A'] });
+  h.facts.set('B', {}); h.facts.set('A', {});
+  assert.equal(h.forks.request(req(1)), 'forked');
+  const K = h.keyOf('B')!;
+  assert.equal(h.facts.get('A')![CELL]![X]!.t, 'forked', 'A is in the fight');
+  assert.equal(h.forks.onDeath({ cellKey: CELL, refKey: X, phase: K, witnesses: [1], deathNo: 1 }), true);
+  assert.deepEqual(h.facts.get('B')![CELL]![X], { t: 'dead' });
+  assert.equal(h.facts.get('A')![CELL]?.[X], undefined, 'A had left: the actor stands again in A\'s world');
+});
+
+test('OT3-1063 finding 693 wired: a friend who fell and respawned elsewhere can still fight the boss the other one killed', async (t) => {
+  const { server, peer, epoch, join, license, forkHit } = await world(t);
+  const a = await join('Avis'), b = await join('Brannoc');
+  await license(a); await license(b);
+  const me = (id: number) => server.roster.get(id)!;
+  assert.equal(server.social.partyInvite(me(a.id), me(b.id).accountKey), 'ok');
+  assert.equal(server.social.partyAccept(me(b.id), me(a.id).accountKey), 'ok');
+  await settle(300);
+  const fact = (c: string) => (server.world as unknown as { viewerFacts(c: string, k: string): Record<string, { t: string }> | undefined }).viewerFacts(c, CELL)?.[X]?.t;
+  forkHit(a.id);
+  await a.c.waitUntil(() => fact(a.charId) === 'forked' && fact(b.charId) === 'forked', 'both are in the fight');
+  const K = server.phases.keyOf(a.charId, CELL)!;
+  b.c.sendCellChange('Seyda Neen, Arrille\'s Tradehouse', 0, 0, 0); // fell, and respawned there
+  await b.c.waitUntil(() => me(b.id).cellKey !== CELL, 'B is elsewhere');
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: a.id, hitters: [a.id, b.id] });
+  await a.c.waitUntil(() => fact(a.charId) === 'dead', 'A holds the death');
+  await settle(200);
+  assert.equal(fact(b.charId), undefined, 'B was not there: he stands again for B');
+  server.social.partyLeave(me(a.id).accountKey); // beside A in the party B is shown A's world (partyphase.ts): B's own is what counts
+  await settle(300);
+  const v = await viewOf(b);
+  assert.equal(v.disabled.includes(X) || v.deaths.includes(X), false, 'and B finds him on coming back');
+});
+
+// The same on the other private path: a boss the quest itself Enables (Almalexia in the Clockwork City) dies as a
+// phase copy (OT3-803/813), where having hit her was enough, from anywhere: the friend she had just killed.
+test('OT3-1063 finding 693 wired: a hitter who is elsewhere when a quest-enabled boss falls keeps her', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+  const a = await join('Avis'), b = await join('Brannoc');
+  const QB = 'c:63:1';
+  for (const who of [a, b]) assert.equal(server.phaseFacts.set(who.charId, CELL, QB, { t: 'enabled' }), true);
+  await settle(300);
+  const fact = (c: string) => (server.world as unknown as { viewerFacts(c: string, k: string): Record<string, { t: string }> | undefined }).viewerFacts(c, CELL)?.[QB]?.t;
+  server.world.phaseStream.peerState(CELL, { [QB]: [server.phases.keyOf(a.charId, CELL)!] });
+  b.c.sendCellChange('Seyda Neen, Arrille\'s Tradehouse', 0, 0, 0);
+  await b.c.waitUntil(() => server.roster.get(b.id)!.cellKey !== CELL, 'B is elsewhere');
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id, b.id] });
+  await a.c.waitUntil(() => fact(a.charId) === 'dead', 'A holds her death');
+  await settle(300);
+  assert.equal(fact(b.charId), 'enabled', 'B, killed by her a minute before, meets her again');
+});
+
+// OT3-1063 finding 790: A QUEST ITEM HANDED TO AN NPC WAS NOT ON THE BODY. A private kill's body was cleared of
+// every quest item, because the killer is paid those at the death; but only what the NPC's own record carries is
+// paid. Widowmaker given to Botrir, Chrysamere to Varus Vatinius, or Neminda's orders were gone with the kill.
+test('finding 790 wired: a quest item handed to an NPC lies on the body of a private fight, once for each killer', async (t) => {
+  const AXE = 'widowmaker_unique';
+  const w = await world(t, undefined, undefined, { [CELL]: { 'c:50:0': { id: 'fargoth' } } }, undefined, false, { questItems: [AXE, QNOTE], questCarriers: { fargoth: [QNOTE] } });
+  const b = await w.join('Brannoc'), c = await w.join('Cyrus');
+  await w.license(b);
+  b.c.sendEvent('ScriptEffect', { ref: R(50), cellKey: CELL, kind: 'additem', args: { item: AXE, count: 1 }, script: '@dialogue:fargoth' });
+  await b.c.waitUntil(() => w.server.world.viewerFacts?.(b.charId, CELL)?.[X] !== undefined, 'the axe is handed over');
+  const state = await w.lastPeerState(() => w.forkHit(b.id));
+  const K = w.server.phases.keyOf(b.charId, CELL)!;
+  assert.match(JSON.stringify(state), /widowmaker_unique/, 'the copy they fight carries the axe');
+  w.peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch: w.epoch, vphase: K, deathNo: 1, killedRecordId: 'Fargoth', killerPlayerId: b.id });
+  await w.peer.waitEvent('ContainerSeedAsk', (v) => (v as Body)['vphase'] === K, 3_000);
+  w.peer.sendEvent('ContainerOpen', { ref: R(50), cellKey: CELL, vphase: K, contents: [{ id: AXE, n: 1 }, { id: QNOTE, n: 1 }, { id: 'iron dagger', n: 1 }] });
+  await settle(300);
+  assert.deepEqual((await openBody(b))?.map((i) => i.id).sort(), ['iron dagger', AXE], 'the axe lies there; the note was paid at the death');
+  assert.equal((await takeFrom(b, 1, AXE))['ok'], true, 'the killer takes it');
+  assert.equal((await takeFrom(b, 2, AXE))['ok'], false, 'once');
+  assert.equal((await takeFrom(b, 3, QNOTE))['ok'], false, 'what was paid is not there a second time');
+  assert.equal((await takeFrom(c, 4, AXE))['ok'], false, 'a bystander gets nothing');
 });

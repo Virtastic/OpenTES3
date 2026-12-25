@@ -27,6 +27,7 @@
 // cell. A `moved` fact (the ref stands elsewhere: relocate.ts) and a `dead` one are left to the
 // cell state; their refs are not listed.
 import type { CellFacts, Fact } from './facts';
+import { layer } from './layers';
 
 export interface ViewMirrorDeps {
   /** cellKey -> the phase refs some script Enables (ContentTable.enableTargets). */
@@ -51,10 +52,14 @@ function baseOn(deps: ViewMirrorDeps, cellKey: string, refKey: string, rows: Rea
  *  (a moved or dead ref: the cell state's business). */
 export function viewOf(fact: Fact | undefined, baseOn: boolean | undefined): boolean | undefined {
   if (fact?.t === 'disabled') return false;
-  if (fact?.t === 'enabled') return true;
-  if (fact?.t === 'moved' || fact?.t === 'dead') return undefined;
+  if (fact?.t === 'dead' || layer(fact, 'moved')) return undefined;
+  if (layer(fact, 'enabled')) return true;
   return baseOn !== false; // no fact on its enabled state: the world's base, else the content default
 }
+
+/** Does the base decide how the ref stands (a gift or a lock says nothing about it)? */
+const needsBase = (f: Fact | undefined): boolean => f === undefined
+  || (f.t !== 'disabled' && f.t !== 'dead' && !layer(f, 'enabled') && !layer(f, 'moved'));
 
 /** The full mirror: per cell, the refs OFF in this character's view. `skip(cellKey)`: a cell
  *  their screen shows now (its cell state covers it) or one never mirrored (chargen). */
@@ -70,8 +75,9 @@ export function mirrorFor(deps: ViewMirrorDeps, facts: Readonly<Record<string, C
     for (const refKey of refs) {
       const fact = own?.[refKey];
       // Read the base only when some ref needs it, and only once per cell.
-      if (fact === undefined && !baseRead) { base = deps.baseOf(cellKey); baseRead = true; }
-      if (viewOf(fact, fact === undefined ? baseOn(deps, cellKey, refKey, base) : undefined) === false) off.push(refKey);
+      const ask = needsBase(fact);
+      if (ask && !baseRead) { base = deps.baseOf(cellKey); baseRead = true; }
+      if (viewOf(fact, ask ? baseOn(deps, cellKey, refKey, base) : undefined) === false) off.push(refKey);
     }
     if (off.length > 0) out[cellKey] = off.sort();
   }
@@ -83,8 +89,6 @@ export function mirrorFor(deps: ViewMirrorDeps, facts: Readonly<Record<string, C
 export function mirrorDelta(deps: ViewMirrorDeps, cellKey: string, refKey: string,
   before: Fact | undefined, after: Fact | undefined): boolean | undefined {
   if (deps.targets().get(cellKey)?.has(refKey) !== true) return undefined;
-  const needsBase = (f: Fact | undefined): boolean => f === undefined || (f.t !== 'disabled' && f.t !== 'enabled'
-    && f.t !== 'moved' && f.t !== 'dead');
   const base = needsBase(before) || needsBase(after) ? baseOn(deps, cellKey, refKey, deps.baseOf(cellKey)) : undefined;
   const was = viewOf(before, base), now = viewOf(after, base);
   if (now === undefined || now === was) return undefined;
@@ -99,7 +103,9 @@ export function mirrorDelta(deps: ViewMirrorDeps, cellKey: string, refKey: strin
  *  (`members`): cellKey -> refKey -> local -> value; the client loads the cell's store and sets them
  *  as a replay (objects.lua). `reads(refKey)`: the locals read across objects (undefined = none).
  *  `skip(cellKey)`: a cell whose state the player gets anyway (shown now, chargen). Bounded. */
-export const MAX_MEMBER_REPLAY = 512;
+// Finding 1415: more than one character may keep (quests.ts MAX_CHAR_MEMBER_VARS, 4000), or whatever they did last starts
+// from zero again and one object gets half a memory. The retail files: 723 objects, 2,024 values, 47 KB if all were filed.
+export const MAX_MEMBER_REPLAY = 4096;
 export function memberReplay(own: Readonly<Record<string, Record<string, Record<string, number>>>> | undefined,
   reads: (refKey: string) => ReadonlySet<string> | undefined, skip: (cellKey: string) => boolean,
   menuWait?: (cellKey: string, refKey: string, name: string, value: number) => boolean): Record<string, Record<string, Record<string, number>>> {

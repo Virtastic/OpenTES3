@@ -49,15 +49,20 @@ export default async function run(ctx) {
 
   // The helper heals them, repeatedly (a heal spell is small; several top the pool up).
   const deadline = Date.now() + 90_000;
-  let bars = before, healed = false, casts = 0;
+  // Finding 960: ONE CAST IS WORTH 6 TO 15 POINTS (Heal Companion, one second). "It rose by 2 after
+  // four casts" passed here 60 times while each heal lasted a single frame on the friend's body.
+  let bars = before, healed = false, casts = 0, best = 0;
   while (Date.now() < deadline && !healed) {
     const p = JSON.parse(await helper.eval(`JSON.stringify(${puppetOf})`));
+    const prev = bars.c;
     await castAt(helper, ctx, p); casts++;
+    await ctx.sleep(1_500); // the second the heal lasts, and the bars' report
     bars = parseBars(await hurt.eval('window.omw.state.selfStats')) || bars;
-    healed = bars.c > before.c + 1; // rose beyond noise
+    best = Math.max(best, bars.c - prev);
+    healed = best >= 5; // a whole heal, less rounding
   }
   ctx.log(`hurt bars after ${casts} cast(s): ${bars.c}/${bars.b}; helper spellFwd=${await helper.eval('window.omw.state.spellFwd')} stance=${await helper.eval('window.omw.state.stance')}`);
-  assert.ok(healed, `the hurt player's health never rose from the heal (${before.c} -> ${bars.c}): the beneficial spell did not reach their avatar, or was vetoed by PvP-off`);
+  assert.ok(healed, `no single cast gave the hurt player a whole heal (best +${best}, ${before.c} -> ${bars.c}): the beneficial spell did not reach their avatar, was vetoed by PvP-off, or was taken off again (finding 960)`);
   assert.ok(bars.c <= bars.b, 'a heal must not push health past the maximum');
   ctx.log(`PASS: a helper healed a friend with PvP off (${before.c} -> ${bars.c} / ${bars.b})`);
 }

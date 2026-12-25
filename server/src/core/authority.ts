@@ -21,6 +21,7 @@
 import type { JsLike } from '../proto/lser';
 import { log } from '../log';
 import { metrics } from '../metrics';
+import { guardedTimeout } from './beat';
 
 export type ActorSnapshot = JsLike; // { actors: [...] }, JSON-safe (never a Map)
 
@@ -205,7 +206,7 @@ export class Authority {
   private scheduleReview(): void {
     const ms = authorityTuning.reviewMs;
     if (ms <= 0) return;
-    this.reviewTimer = setTimeout(() => {
+    this.reviewTimer = guardedTimeout('authority_review', () => {
       try {
         this.reviewAll();
       } catch (err) {
@@ -225,6 +226,13 @@ export class Authority {
   cellsHeldBy(playerId: number): string[] {
     const out: string[] = [];
     for (const [key, c] of this.cells) if (c.holderId === playerId) out.push(key);
+    return out;
+  }
+
+  /** OT3-1063 (finding 445): the cells this player held last and let go, that nobody holds since. */
+  cellsLetGoBy(playerId: number): string[] {
+    const out: string[] = [];
+    for (const [key, c] of this.cells) if (c.holderId === null && c.revoked?.id === playerId) out.push(key);
     return out;
   }
 

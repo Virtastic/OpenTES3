@@ -46,6 +46,7 @@ namespace MWGui
         PersuasionDialog(std::unique_ptr<ResponseCallback> callback);
 
         void onOpen() override;
+        bool isQuestion() const override { return true; } // finding 914: the conversation may end under it
 
         MyGUI::Widget* getDefaultKeyFocus() override;
 
@@ -156,6 +157,7 @@ namespace MWGui
         void addMessageBox(std::string_view text);
 
         void onFrame(float dt) override;
+        void onResChange(int width, int height) override;
         void clear() override { resetReference(); }
 
         void updateTopics();

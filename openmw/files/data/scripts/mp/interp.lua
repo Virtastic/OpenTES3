@@ -2,6 +2,8 @@
 -- Poses arrive at ~15 Hz near, 5 Hz mid (server rebroadcast tick 66 ms); the puppet renders
 -- the stream a little behind real time so there is almost always a pair of snapshots to
 -- interpolate between -- network jitter turns into smooth motion instead of stutter.
+local shortestArc = require('scripts.mp.shared').shortestArc
+
 local Interp = {}
 Interp.__index = Interp
 
@@ -32,7 +34,7 @@ local EXTRAP_S = 0.09
 local OFF_CREEP = 0.01
 
 function Interp.new()
-    return setmetatable({ buf = {}, mean = nil, dev = 0.01, cur = START_DELAY, lastNow = nil, off = 0 }, Interp)
+    return setmetatable({ buf = {}, mean = nil, dev = 0.01, cur = START_DELAY, lastNow = nil, off = 0, out = {}, flight = {} }, Interp)
 end
 
 -- s = {t=arrival realTime, x=, y=, z=, yaw=, pitch=, flags=, animVel=, st=sender ms mod 65536 (optional)}
@@ -111,9 +113,15 @@ local function advance(self, now)
 end
 
 -- Pose at render time rt: linear position interpolation between the bracketing snapshots,
--- extrapolated for at most EXTRAP_S past the newest. Angles/flags snap to the newer sample
--- (they are already low-rate discrete state). nil when the buffer is empty.
-local function sample(self, rt)
+-- extrapolated for at most EXTRAP_S past the newest. The heading turns between the two the short way round, as the
+-- place moves (finding 1754: at the newer sample's at once, a turning body jerked once per pose, 13 degrees at a time,
+-- and stood in between, its turning step stopping with it). Pitch and flags are the newer sample's. nil when the buffer is empty. A pose between two
+-- samples is written into `out`, the stream's own table: a new one a frame for every copy in a crowd
+-- was the largest garbage the scripts made.
+-- Finding 1917: the pace past the newest sample is the last step over the time it took, and never over less than the mean
+-- gap of the stream. After a silence the sender's times are laid 1 ms apart on our clock (push: never before the last
+-- one), and 7 u in 1 ms, carried on for EXTRAP_S, threw an NPC hundreds of units ahead, to be fetched back.
+local function sample(self, rt, out)
     local buf = self.buf
     local n = #buf
     if n == 0 then return nil end
@@ -124,31 +132,133 @@ local function sample(self, rt)
             if not b then
                 local p, h = buf[i - 1], math.min(rt - a.t, EXTRAP_S)
                 if not p or h <= 0 or a.t - p.t < 1e-3 then return a end
-                local k = h / (a.t - p.t)
-                return { t = rt, x = a.x + (a.x - p.x) * k, y = a.y + (a.y - p.y) * k, z = a.z + (a.z - p.z) * k,
-                    yaw = a.yaw, pitch = a.pitch, flags = a.flags, animVel = a.animVel }
+                local k = h / math.max(a.t - p.t, self.mean or 0) -- finding 1917
+                out.t = rt
+                out.x, out.y, out.z = a.x + (a.x - p.x) * k, a.y + (a.y - p.y) * k, a.z + (a.z - p.z) * k
+                out.yaw, out.pitch, out.flags, out.animVel = a.yaw, a.pitch, a.flags, a.animVel
+                return out
             end
             local k = (rt - a.t) / math.max(b.t - a.t, 1e-6)
-            return {
-                t = rt,
-                x = a.x + (b.x - a.x) * k,
-                y = a.y + (b.y - a.y) * k,
-                z = a.z + (b.z - a.z) * k,
-                yaw = b.yaw,
-                pitch = b.pitch,
-                flags = b.flags,
-                animVel = b.animVel,
-            }
+            out.t = rt
+            out.x, out.y, out.z = a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k
+            out.yaw, out.pitch, out.flags, out.animVel = b.yaw, b.pitch, b.flags, b.animVel
+            if a.yaw and b.yaw then out.yaw = b.yaw - shortestArc(b.yaw - a.yaw) * (1 - k) end
+            return out
         end
     end
     return buf[n]
 end
 
+-- The place alone, with the same sums: x, y, z.
+local function sampleXYZ(self, rt)
+    local buf = self.buf
+    local n = #buf
+    local first = buf[1]
+    if rt <= first.t then return first.x, first.y, first.z or 0 end
+    for i = n, 1, -1 do
+        local a = buf[i]
+        if a.t <= rt then
+            local b = buf[i + 1]
+            if not b then
+                local p, h = buf[i - 1], math.min(rt - a.t, EXTRAP_S)
+                if not p or h <= 0 or a.t - p.t < 1e-3 then return a.x, a.y, a.z or 0 end
+                local k = h / math.max(a.t - p.t, self.mean or 0) -- finding 1917
+                return a.x + (a.x - p.x) * k, a.y + (a.y - p.y) * k, a.z + (a.z - p.z) * k
+            end
+            local k = (rt - a.t) / math.max(b.t - a.t, 1e-6)
+            return a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k
+        end
+    end
+    return buf[n].x, buf[n].y, buf[n].z or 0
+end
+
 -- Target pose at (now - delay). Called once a frame by the puppet: it also moves the delay.
-function Interp:target(now)
-    if #self.buf == 0 then return nil end
+-- THE TABLE IS THE STREAM'S OWN and is written again by the next call: copy what must outlive the frame.
+-- `ahead` (seconds, may be nil): how long until what is ordered now is on the screen (see moved). The pose
+-- of THAT moment, as far as the stream already knows it and never past its newest sample.
+function Interp:target(now, ahead)
+    local n = #self.buf
+    if n == 0 then return nil end
     advance(self, now)
-    return sample(self, now - self.cur)
+    local rt = now - self.cur
+    if ahead and ahead > 0 then rt = rt + math.max(0, math.min(ahead, self.buf[n].t - rt)) end
+    self.rt, self.rtNow = rt, now
+    return sample(self, rt, self.out)
+end
+
+-- OT3-1063 finding 1405: WHAT IS ORDERED IS NOT YET WHAT IS SEEN. In the browser physics has a thread of its
+-- own (async num threads = 1), so a body stands, one frame longer, where it stood before its last order. A
+-- puppet that measured its gap from there ordered the same correction twice. The part of the gap closed per
+-- frame is frame length / CATCHUP_S: a sixth at 60 fps, two thirds at 10, all of it at 6, and there every NPC
+-- ran past its place, walked back and ran past it again. So each order is kept until the body shows it.
+--   ordered(vx, vy): the ground speed (u/s) asked for this frame; 0, 0 when none.
+--   moved(x, y, dt, lag): at the start of the next frame. `dt`: the time that order was carried out for;
+--     `lag`: the frames between an order and the body showing it (the engine's word: 0 or 1). Returns the way
+--     (x, y) the body still has to go by itself. A body that did not do what it was told (a wall, a crowd)
+--     is not credited with what it is told now either.
+local FLIGHT_MAX = 3
+function Interp:ordered(vx, vy)
+    local f = self.flight
+    f.vx, f.vy = vx, vy
+end
+function Interp:moved(x, y, dt, lag)
+    local f = self.flight
+    for i = FLIGHT_MAX, 2, -1 do f[i], f[-i] = f[i - 1] or 0, f[1 - i] or 0 end
+    f[1], f[-1] = (f.vx or 0) * dt, (f.vy or 0) * dt
+    f.vx, f.vy = 0, 0
+    local mx, my = x - (f.x or x), y - (f.y or y)
+    f.x, f.y, f.mx, f.my = x, y, mx, my
+    self.frame = (self.frame or dt) + (math.min(dt, 0.25) - (self.frame or dt)) * GAP_GAIN
+    lag = math.min(lag or 0, FLIGHT_MAX - 1)
+    if lag <= 0 then return 0, 0 end
+    local ix, iy = 0, 0
+    for i = 1, lag do ix, iy = ix + f[i], iy + f[-i] end
+    local ex, ey = f[lag + 1], f[-lag - 1]
+    local e2 = ex * ex + ey * ey
+    if e2 > 1 then
+        local did = (mx * ex + my * ey) / e2
+        if did < 0.3 then did = math.max(0, did); ix, iy = ix * did, iy * did end
+    end
+    return ix, iy
+end
+
+-- OT3-1063 finding 1407: A FRAME THAT TOOK LONG. The engine's next step runs for as long as this frame took, 0.2 s at
+-- most, while the NPC went on for all of it. `beat`, once a frame before the order: how long that step will be (self.next)
+-- and which part of the full speed to ask for (the result, 1 or less). After one long frame among short ones a body
+-- would go the whole of it in one picture, a jump; it goes a little faster than its pace instead for a few.
+-- After a pause of FROZEN_S or more there is nothing to walk: `thawed`, asked once a frame, is true in the frame the
+-- places it missed have come in, and a body left behind is then put where it belongs.
+local STEP_MAX = 0.2 -- engine.cpp maxSimulationInterval
+local STEP_MIN = 0.07 -- a step this long is never cut: it is 10 u at a walk, 21 at a run
+local FROZEN_S = 0.8
+function Interp:beat(now, dt)
+    local real = self.beatAt and now - self.beatAt or dt -- (a copy that rested has not been asked meanwhile)
+    self.beatAt = now
+    self.next = math.min(real, STEP_MAX)
+    if real >= FROZEN_S then self.frozenAt = now end
+    local pace = self.pace or self.next
+    self.pace = pace + (math.min(self.next, 2 * pace + 0.01) - pace) * GAP_GAIN
+    return math.min(1, math.max(1.5 * pace, STEP_MIN) / math.max(self.next, 0.001))
+end
+function Interp:thawed(now)
+    local b, at = self.buf, self.frozenAt
+    if at == nil or #b == 0 then return false end
+    if now - at > 0.5 then -- nothing came: it stands still
+        self.frozenAt = nil
+        return false
+    end
+    if b[#b].at <= at then return false end
+    self.frozenAt = nil
+    -- Places without the sender's time all came at once: only the last of them says where the body is.
+    if b[#b].st == nil then self.buf = { b[#b] } end
+    return true
+end
+
+-- Has the target stopped changing until the next push? Render time is past the newest sample and its
+-- extrapolation, and the delay in use has reached the wanted one.
+function Interp:settled(now)
+    local s = self.buf[#self.buf]
+    return s ~= nil and now - self.cur - s.t >= EXTRAP_S and math.abs(self:wantedDelay() - self.cur) < 1e-9
 end
 
 -- Ground speed (u/s) of the rendered path at `now`: the same delayed target the puppet steers to,
@@ -156,20 +266,24 @@ end
 local SPEED_WINDOW = 0.1
 function Interp:speed(now)
     if #self.buf < 2 then return 0 end
-    local a, b = sample(self, now - self.cur - SPEED_WINDOW), sample(self, now - self.cur)
-    if not (a and b) then return 0 end
-    return math.sqrt((b.x - a.x) ^ 2 + (b.y - a.y) ^ 2) / SPEED_WINDOW
+    local ax, ay = sampleXYZ(self, now - self.cur - SPEED_WINDOW)
+    local bx, by = sampleXYZ(self, now - self.cur)
+    return math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) / SPEED_WINDOW
 end
 
--- Ground velocity (u/s, x and y) of the rendered path at `now`, same window as speed(). 0,0 with
--- fewer than two samples. puppet.lua uses its direction to tell "ahead of a walking target" from
--- "behind it". `b`: this frame's target(now), when the caller has it -- the same sample.
-function Interp:velocity(now, b)
-    if #self.buf < 2 then return 0, 0 end
-    local a = sample(self, now - self.cur - SPEED_WINDOW)
-    b = b or sample(self, now - self.cur)
-    if not (a and b) then return 0, 0 end
-    return (b.x - a.x) / SPEED_WINDOW, (b.y - a.y) / SPEED_WINDOW
+-- Ground velocity (u/s, x and y) of the rendered path at `now`. 0,0 with fewer than two samples.
+-- puppet.lua uses its direction to tell "ahead of a walking target" from "behind it".
+-- OT3-1063 finding 579: CENTRED ON THE DRAWN MOMENT, half of SPEED_WINDOW each side. Over the window BEFORE it
+-- the speed was 50 ms old: a friend who stopped was still running for 100 ms, so their copy ran on past them and
+-- walked back, at every stop. The later half is already here: that is what the playout delay is for (and
+-- sample() carries the last step on when it is not).
+function Interp:velocity(now)
+    if #self.buf < 2 then return 0, 0, 0 end
+    local rt = self.rtNow == now and self.rt or now - self.cur
+    local ax, ay, az = sampleXYZ(self, rt - SPEED_WINDOW / 2)
+    local bx, by, bz = sampleXYZ(self, rt + SPEED_WINDOW / 2)
+    -- third value: the vertical rate, for a flying or swimming copy (flyControls, finding 380)
+    return (bx - ax) / SPEED_WINDOW, (by - ay) / SPEED_WINDOW, (bz - az) / SPEED_WINDOW
 end
 
 -- The forward/side controls that move a body facing `yaw` along the world vector (cx, cy) u/s,
@@ -182,6 +296,44 @@ function Interp.bodyControls(cx, cy, yaw, top, cap)
     local frac = math.min(cap or 1.25, want / top)
     local fx, fy = math.sin(yaw), math.cos(yaw)
     return frac * (cx * fx + cy * fy) / want, frac * (cx * fy - cy * fx) / want
+end
+
+-- The ground speed those controls give a body whose top speed is `top`: what `moved` counts.
+function Interp:orderedControls(fwd, side, yaw, top, pitch)
+    local fx, fy = math.sin(yaw), math.cos(yaw)
+    local f = fwd * (pitch and math.cos(pitch) or 1)
+    self:ordered((fx * f + fy * side) * top, (fy * f - fx * side) * top)
+end
+
+-- OT3-1063 finding 380: A FLYING OR SWIMMING BODY MOVES ALONG ITS PITCHED HEADING. The engine
+-- turns a levitating or swimming actor's movement by its pitch as well as its yaw
+-- (mwphysics/movementsolver.cpp): forward = (sin y cos p, cos y cos p, -sin p), positive pitch
+-- looking down; sideways stays level. Flat controls (bodyControls) therefore could not lift or
+-- sink a copy: a friend levitating straight up left it on the floor until the distance snap.
+-- Returns forward and side controls plus the PITCH to hold, chosen so the forward axis carries
+-- the vertical part of (cx, cy, cz) u/s and the forward part of the flat velocity; capped at `cap`.
+function Interp.flyControls(cx, cy, cz, yaw, top, cap)
+    if not top or top <= 0 then return 0, 0, 0 end
+    local fx, fy = math.sin(yaw), math.cos(yaw)
+    local hf = cx * fx + cy * fy -- flat velocity along the heading
+    local hs = cx * fy - cy * fx -- and across it
+    cz = cz or 0
+    local pitch = 0
+    local along = hf
+    if math.abs(cz) > 1e-3 then
+        local mag = math.sqrt(hf * hf + cz * cz)
+        local sign = hf < 0 and -1 or 1
+        along = sign * mag
+        -- forward * cos p = hf, -forward * sin p = cz
+        local h = math.abs(hf) -- >= 0, so atan(y / h) is the angle; level when h is 0 is +-90 degrees
+        pitch = h > 1e-6 and math.atan(-cz * sign / h) or (cz * sign > 0 and -math.pi / 2 or math.pi / 2)
+        local lim = math.rad(89)
+        pitch = math.max(-lim, math.min(lim, pitch))
+    end
+    local want = math.sqrt(along * along + hs * hs)
+    if want < 1e-3 then return 0, 0, pitch end
+    local frac = math.min(cap or 1.25, want / top)
+    return frac * along / want, frac * hs / want, pitch
 end
 
 -- OT3-903: THE GAP AN NPC PUPPET'S FAR-GAP SNAP MEASURES, IN 3D. It was the flat distance, and
@@ -203,6 +355,9 @@ function Interp:clear()
     self.cur = START_DELAY
     self.lastNow = nil
     self.off = 0
+    self.rtNow = nil
+    self.flight = {}
+    self.frozenAt = nil
 end
 
 return Interp

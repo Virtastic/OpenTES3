@@ -16,6 +16,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/fallback/fallback.hpp>
+#include <components/misc/hiddendraw.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -36,6 +37,17 @@
 #include "util.hpp"
 #include "vismask.hpp"
 
+#ifdef OMW_WEBGPU
+// OT3-2084: the WebGPU engine (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp defines these). The first: the
+// device is not up yet. The second: the camera's newest WebGPU picture lacks a draw whose pipeline is
+// still compiling.
+namespace MWRender::WebGpu
+{
+    bool holdOneShotRtt();
+    bool rttIncomplete(const osg::Camera* camera);
+}
+#endif
+
 namespace MWRender
 {
 
@@ -51,6 +63,21 @@ namespace MWRender
 
         void operator()(osg::Node* node, osg::NodeVisitor* nv)
         {
+            if (!Misc::hiddenDraw().drawn())
+                return; // finding 828: nothing is drawn this frame, so it does not count
+#ifdef OMW_WEBGPU
+            // OT3-2084: one frame is not enough while a pipeline this picture needs is compiling (OT3-1789):
+            // the piece of armour that nobody had drawn before was missing from the doll until the next
+            // change of clothes. Drawn again, in the same pose, until nothing is missing; bounded.
+            constexpr int kMaxFramesHeld = 1200;
+            if (mRendered && mFramesHeld < kMaxFramesHeld
+                && (WebGpu::holdOneShotRtt()
+                    || WebGpu::rttIncomplete(static_cast<SceneUtil::RTTNode*>(node)->getCamera(nullptr))))
+            {
+                ++mFramesHeld;
+                mRendered = false;
+            }
+#endif
             if (!mRendered)
             {
                 mRendered = true;
@@ -77,12 +104,17 @@ namespace MWRender
             }
         }
 
-        void redrawNextFrame() { mRendered = false; }
+        void redrawNextFrame()
+        {
+            mRendered = false;
+            mFramesHeld = 0;
+        }
 
         unsigned int getLastRenderedFrame() const { return mLastRenderedFrame; }
 
     private:
         bool mRendered;
+        int mFramesHeld = 0; // OT3-2084: frames drawn again for this change (WebGPU only)
         unsigned int mLastRenderedFrame;
         osg::ref_ptr<osg::Node> mSubgraph;
     };
@@ -273,10 +305,31 @@ namespace MWRender
         stateset->addUniform(new osg::Uniform("far", 10000000.0f));
         stateset->addUniform(new osg::Uniform("near", CharacterPreviewRTTNode::znear));
         stateset->addUniform(new osg::Uniform("skyBlendingStart", 8000000.0f));
+        bindNoSky(*stateset, resourceSystem->getSceneManager()->getShaderManager());
         stateset->addUniform(
             new osg::Uniform("screenRes", osg::Vec2f{ static_cast<float>(sizeX), static_cast<float>(sizeY) }));
 
         stateset->addUniform(new osg::Uniform("emissiveMult", 1.f));
+        // OT3-2450: as the world's scene root (renderingmanager.cpp), or a draw here keeps the last one's.
+        stateset->addUniform(new osg::Uniform("specStrength", 1.f));
+        stateset->addUniform(new osg::Uniform("skinAmount", 0.f));
+        stateset->addUniform(new osg::Uniform("selfGrain", 0.f)); // OT3-2213: no wall's grain on the figure
+        stateset->addUniform(new osg::Uniform("layerGrain", osg::Vec4f()));
+        stateset->addUniform(new osg::Uniform("ghostLook", osg::Vec2f(0.f, 1.f)));
+        stateset->addUniform(new osg::Uniform("distortionStrength", 0.f));
+        // The weather's, on the engine's root above: this light is the figure's own.
+        stateset->addUniform(new osg::Uniform("sunDirectness", 1.f));
+        // OT3-2871: a torch in its hand lights it too, at two to three times full light. 2: the sum stops at full light, the original's rule.
+        stateset->addUniform(new osg::Uniform("webDayCap", Settings::shaders().mWebPeopleCap ? 2.f : 0.f));
+        // OT3-2527: nor its haze, fog and rain: the figure stands 700 units from its camera, and a blizzard took half its light.
+        stateset->addUniform(new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f)));
+        stateset->addUniform(new osg::Uniform("pbrState", osg::Vec4f(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, 0.f, Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f)));
+#ifdef __EMSCRIPTEN__
+        // The osg::Fog above does nothing on the web: the shaders read these (as in localmap.cpp).
+        stateset->addUniform(new osg::Uniform("osg_Fog_start", 10000000.f));
+        stateset->addUniform(new osg::Uniform("osg_Fog_end", 10000000.f));
+        stateset->addUniform(new osg::Uniform("osg_Fog_scale", 0.f));
+#endif
         stateset->addUniform(new osg::Uniform("viewmodelDepth", osg::Vec2f(0.f, 0.f))); // OT3-1185: not the arms' value
 
         osg::ref_ptr<osg::Texture2D> dummyTexture = new osg::Texture2D();
@@ -307,6 +360,11 @@ namespace MWRender
         light->setDiffuse(osg::Vec4(diffuseR, diffuseG, diffuseB, 1));
         light->setAmbient(osg::Vec4(ambientR, ambientG, ambientB, 1));
         light->setSpecular(osg::Vec4(0, 0, 0, 0));
+        // OT3-2527: what its metal mirrors: its own light, as in a room (RenderingManager::updatePbrLite), not the sky of the hour.
+        const osg::Vec3f env(ambientR, ambientG, ambientB);
+        stateset->addUniform(new osg::Uniform("pbrEnvSky", env));
+        stateset->addUniform(new osg::Uniform("pbrEnvHorizon", env));
+        stateset->addUniform(new osg::Uniform("pbrEnvGround", env * 0.5f));
         light->setConstantAttenuation(1.f);
         light->setLinearAttenuation(0.f);
         light->setQuadraticAttenuation(0.f);

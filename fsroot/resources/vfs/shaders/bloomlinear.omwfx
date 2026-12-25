@@ -1,5 +1,6 @@
 uniform_float uGamma {
     default = 2.2;
+    static = false;
     min = 0.1;
     max = 4.0;
     step = 0.01;
@@ -8,6 +9,7 @@ uniform_float uGamma {
 }
 uniform_float uThreshold {
     default = 0.35;
+    static = false;
     min = 0.0;
     max = 1.0;
     step = 0.01;
@@ -16,6 +18,7 @@ uniform_float uThreshold {
 }
 uniform_float uClamp {
     default = 1.0;
+    static = false;
     min = 0.0;
     max = 1.0;
     step = 0.01;
@@ -24,6 +27,7 @@ uniform_float uClamp {
 }
 uniform_float uSkyFactor {
     default = 0.5;
+    static = false;
     min = 0.0;
     max = 2.0;
     step = 0.01;
@@ -32,6 +36,7 @@ uniform_float uSkyFactor {
 }
 uniform_float uRadius {
     default = 0.5;
+    static = false;
     min = 0.0;
     max = 1.0;
     step = 0.01;
@@ -40,6 +45,7 @@ uniform_float uRadius {
 }
 uniform_float uStrength {
     default = 0.25;
+    static = false;
     min = 0.0;
     max = 1.0;
     step = 0.01;
@@ -73,6 +79,10 @@ shared {
         return vec4(0.5) - vec4(fwup, fwup);
     }
     
+    // The blurs read RT_NoMipmap and RT_Horizontal, a quarter of the screen's size, unfiltered: one of their texels a
+    // step. Steps of one screen pixel read every texel four times, for the same picture.
+    const float BLUR_STEP = 4.0; // 1 / width_ratio
+
     float gauss(float x)
     {
         return exp(-x*x);
@@ -133,11 +143,16 @@ fragment nomipmap(target=RT_NoMipmap) {
 
     void main()
     {
-        // downsample into a smaller buffer with mipmapping disabled (no need for it + might interfere with the blurring process)
-        // do the gamma compression step while we're at it
+        // downsample into a smaller buffer with mipmapping disabled (no need for it + might interfere with the blurring process); do the gamma compression step while we're at it
         vec3 texel = omw_GetLastShader(omw_TexCoord).rgb;
+        texel = (floatBitsToUint(dot(texel, vec3(1.0/3.0))) & 0x7f800000u) != 0x7f800000u ? texel : vec3(0.0); // OT3-3421, finding 2334: by its bits, a pixel that is no number stays out of the blur
         bool is_sky = (omw_GetLinearDepth(omw_TexCoord) > omw.far*0.999);
-        float factor = is_sky ? uSkyFactor : 1.0;
+        // OT3-2522: the sky glows only where it is brighter than its own colour, overhead or at the horizon: the sun by day,
+        // the moons by night. All of it glowing laid a blue-grey veil over every trunk and leaf in front of a day sky.
+        // Clouds are never brighter than the horizon. The sun's disc is white, 1.0, and a clear noon's horizon 0.9: full at 1.0.
+        const vec3 third = vec3(1.0/3.0);
+        float plain_sky = max(dot(omw.skyColor.rgb, third), dot(omw.fogColor.rgb, third));
+        float factor = is_sky ? uSkyFactor * smoothstep(plain_sky, max(min(plain_sky + 0.25, 1.0), plain_sky + 0.05), dot(texel, third)) : 1.0;
         vec3 ret_sample = powv(texel, uGamma);
         factor *= (!is_sky && (dot(texel, vec3(1.0/3.0)) < uThreshold)) ? 0.0 : 1.0;
         ret_sample *= factor;
@@ -152,14 +167,14 @@ fragment horizontal(target=RT_Horizontal, rt1=RT_NoMipmap) {
     {
         // gaussian blur, horizontal step
         float radius = calculate_radius(omw_TexCoord);
-        int radius_i = int(ceil(radius));
+        int radius_i = int(ceil(radius / BLUR_STEP));
         vec3 sum = vec3(0.0);
         float normalize = 0.0;
         for(int x = -radius_i; x <= radius_i; x += 1)
         {
-            float strength = gauss(float(x)/radius*2.0);
+            float strength = gauss(float(x)*BLUR_STEP/radius*2.0);
             normalize += strength;
-            vec2 coord = omw_TexCoord + vec2(float(x), 0.0) / omw.resolution.xy;
+            vec2 coord = omw_TexCoord + vec2(float(x), 0.0) * BLUR_STEP / omw.resolution.xy;
             vec3 texel = textureLod(RT_NoMipmap, coord, 0.0).rgb; // OT3-1498: level 0, no derivative in a per-pixel loop (FXC)
             sum += strength * texel;
         }
@@ -176,14 +191,14 @@ fragment vertical(target=RT_Vertical, rt1=RT_Horizontal) {
     {
         // gaussian blur, vertical step
         float radius = calculate_radius(omw_TexCoord);
-        int radius_i = int(ceil(radius));
+        int radius_i = int(ceil(radius / BLUR_STEP));
         vec3 sum = vec3(0.0);
         float normalize = 0.0;
         for(int y = -radius_i; y <= radius_i; y += 1)
         {
-            float strength = gauss(float(y)/radius*2.0);
+            float strength = gauss(float(y)*BLUR_STEP/radius*2.0);
             normalize += strength;
-            vec2 coord = omw_TexCoord + vec2(0.0, float(y)) / omw.resolution.xy;
+            vec2 coord = omw_TexCoord + vec2(0.0, float(y)) * BLUR_STEP / omw.resolution.xy;
             vec3 texel = textureLod(RT_Horizontal, coord, 0.0).rgb; // OT3-1498: level 0, no derivative in a per-pixel loop (FXC)
             sum += strength * texel;
         }

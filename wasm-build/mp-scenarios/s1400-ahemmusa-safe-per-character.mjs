@@ -14,7 +14,8 @@
 //      1549527459644823025 (15). B is beside A and holds nothing; then B asks "safe place" and gets
 //      the same line (B2 1) while A stays at 15 (and the reverse: B's first beat did not move A).
 //   2. HLIRENI INDAVEL, "Ald Daedroth, Antechamber" (SEAM: PositionCell). Her disposition is raised
-//      to 90 by ModDisposition if it reads lower (logged). A "player of the game" = menu
+//      to 90 by ModDisposition if it reads lower (logged). Both players are toughened and kept alive there
+//      (SEAMS: Fight 90 witches and a golden saint share the room). A "player of the game" = menu
 //      5931163601306119252, choice 1 = 4866123242387511643: B2 20 (SetFight 10, fightStopWitches).
 //      That is A's: B, beside A, asks the same topic and gets the MENU again (her fight state is the
 //      script's write in A's world), and opens a conversation (she is not hostile to B).
@@ -33,7 +34,7 @@
 import assert from 'node:assert/strict';
 import { countOf, relogFresh } from './_journey.mjs';
 import { ensureDisposition } from './_mq.mjs';
-import { RETAIL, converse, goTo, journalHeld, answeredBy, askNot, reach, besideNpc, startPair, stagesAre, seam, sees, storedOf, storedStages, toExterior } from './_mqk.mjs';
+import { RETAIL, converse, goTo, journalHeld, answeredBy, askNot, reach, besideNpc, startPair, stagesAre, seam, sees, storedOf, storedStages, toExterior, keepStanding, toughenFor } from './_mqk.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -82,7 +83,10 @@ export default async function run(ctx) {
   await stagesAre(b, { [Q]: 1 }, "B's first beat");
   ctx.log("ok 1b: B's own first beat took B to 1; A stayed at 15");
 
-  // --- 2. Hlireni Indavel in Ald Daedroth.
+  // --- 2. Hlireni Indavel in Ald Daedroth. The witches and a golden saint of the antechamber (Fight 90)
+  // killed both of the matrix's characters here within a minute (_qmrun.mjs, b2_ahemmusasafe@25).
+  await Promise.all([a, b].map((c) => toughenFor(ctx, c, 3)));
+  const stop = await Promise.all([a, b].map((c) => keepStanding(ctx, c, "the antechamber's witches and golden saint attack on sight")));
   await goTo(ctx, a, ANTE, 'the walk to Ald Daedroth is not played', { via: SINNAMMU, i: 0 });
   await goTo(ctx, b, ANTE, 'the walk to Ald Daedroth is not played', { via: SINNAMMU, i: 1 });
   for (const c of [a, b]) await sees(c, HLIRENI, 'in the antechamber');
@@ -99,6 +103,7 @@ export default async function run(ctx) {
 
   // --- 3. Bethes Sarothril on 11,20.
   for (const [c, i] of [[a, 0], [b, 1]]) await toExterior(ctx, c, HLIRENI, '11,20', BETHES_AT, 'the road to the shrine is not played', i);
+  for (const s of stop) await s();
   for (const c of [a, b]) await sees(c, BETHES, 'on 11,20');
   await converse(ctx, a, BETHES, [{ topic: 'who are you', expectInfo: INFO.whoAreYou }, { choice: 2, expectInfo: INFO.whoLoot }]);
   await reach(a, Q, 35, "Bethes' \"who are you\"");

@@ -76,6 +76,9 @@ uniform mat4 osg_ViewMatrixInverse;
 #include "shadows_vertex.glsl"
 #include "compatibility/normals.glsl"
 #include "lib/view/depth.glsl"
+#if @useGLES && !@particleOcclusion
+#include "lib/util/windsway.glsl"
+#endif
 
 #if @particleOcclusion
 varying vec3 orthoDepthMapCoord;
@@ -110,6 +113,15 @@ void main(void)
     gl_Position = modelToClip(gl_Vertex);
 
     vec4 viewPos = modelToView(gl_Vertex);
+#if @useGLES && !@particleOcclusion
+    // OT3-1253: a plant's vertex bends with the wind (a move along the ground, turned into view space).
+    if (gl_MultiTexCoord0.z > 0.0)
+    {
+        vec2 sway = omwWindSway((osg_ViewMatrixInverse * viewPos).xy, gl_MultiTexCoord0.z, length(viewPos.xyz));
+        viewPos.xyz += vec3(sway, 0.0) * mat3(osg_ViewMatrixInverse);
+        gl_Position = viewToClip(viewPos);
+    }
+#endif
 #if @useGLES
     passClipDist = dot((osg_ViewMatrixInverse * viewPos).xyz, clipPlane.xyz) + clipPlane.w;
 #else
@@ -207,6 +219,7 @@ void main(void)
         vec3 sunDiffuse, sunAmbient, sunSpecular, pointDiffuse, pointAmbient, pointSpecular;
         directionalLighting(viewDir, viewNormal, shininess, sunDiffuse, sunAmbient, sunSpecular);
         pointLighting(screenCoord, viewDir, passViewPos, viewNormal, shininess, pointDiffuse, pointAmbient, pointSpecular);
+        pointDiffuse = dayCapPoint(pointDiffuse, sunDiffuse + sunAmbient); // OT3-1269 (unshadowed per vertex)
         shadedLighting = diffuseColor * pointDiffuse + ambientColor * (pointAmbient + sunAmbient) + emissionColor * emissiveMult;
         shadedSpecular = specularColor * pointSpecular * specStrength;
         passLighting = shadedLighting + diffuseColor * sunDiffuse;

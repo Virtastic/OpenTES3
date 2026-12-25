@@ -10,7 +10,9 @@
 //      reaches 0 and STAYS 0 (an enforce refusal puts it back through SelfAttrDamage).
 //   2. A CURE DISEASE POTION: the common disease Ataxia (learnspell:, setup), one retail Cure
 //      Common Disease potion drunk. The disease leaves the engine's spellbook and the stored
-//      record, and stays gone.
+//      record, and stays gone. Then the same with the blood of a vampire and of a werewolf, common diseases for their
+//      first three days (finding 1783, OT3-2971: the server handed them back, in observe too). NOT covered: a real bite,
+//      which the simulator reports; learnspell: is the page's own word (curecauses.test.ts has the simulator's).
 //   3. THE CANARY: one cure no honest player can make: a 5-point Luck drain cleared by nothing
 //      (damageattr:luck:0, no potion, spell, rest, level or quest behind it). It MUST be refused
 //      (state.cure_refused kind attr_nocause, omwmp_cure_refused_total moves) and the damage
@@ -34,7 +36,8 @@ export const serverEnv = { HARNESS_REAL_CHECKS: '1' };
 export const serverRules = `${METRICS_RULES}\n[limits]\ncureCheck = "enforce"\n`;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 20 * 60_000;
-const RESTORE = 'p_restore_strength_s', CURE = 'p_cure_common_s', DISEASE = 'ataxia';
+const RESTORE = 'p_restore_strength_s', CURE = 'p_cure_common_s';
+export const DISEASES = ['ataxia', 'vampire blood aundae', 'werewolf blood'];
 const DRAIN = 30, CANARY = 'luck', CANARY_DRAIN = 5;
 
 async function cureRefusedTotal(ctx) {
@@ -78,7 +81,7 @@ export default async function run(ctx) {
 
   // --- setup.
   await staffGive(RESTORE, 3);
-  await staffGive(CURE, 1);
+  await staffGive(CURE, DISEASES.length);
   await ctx.sleep(4_000);
 
   // --- the judge for an honest step.
@@ -110,19 +113,21 @@ export default async function run(ctx) {
     }
   });
 
-  // --- 2. a Cure Common Disease potion.
-  await a.cmd(`learnspell:${DISEASE}`);
-  let held = null;
-  for (const until = Date.now() + 40_000; Date.now() < until && !held?.includes(DISEASE);) { await ctx.sleep(2_000); held = await storedSpells(); }
-  assert.ok(held?.includes(DISEASE), `setup: ${DISEASE} never reached the stored spellbook (spells: ${JSON.stringify(held)})`);
-  await honest('2. a Cure Common Disease potion', async () => {
-    await a.cmd(`use:${CURE}`);
-    for (const until = Date.now() + 40_000; Date.now() < until && held?.includes(DISEASE);) { await ctx.sleep(2_000); held = await storedSpells(); }
-    assert.ok(held && !held.includes(DISEASE), `${DISEASE} is still in the stored spellbook after the potion (spells: ${JSON.stringify(held)})`);
-    await ctx.sleep(8_000);
-    held = await storedSpells();
-    assert.ok(held && !held.includes(DISEASE), `the cure was undone under enforce: ${DISEASE} came back (spells: ${JSON.stringify(held)})`);
-  });
+  // --- 2. a Cure Common Disease potion for each.
+  for (const disease of DISEASES) {
+    await a.cmd(`learnspell:${disease}`);
+    let held = null;
+    for (const until = Date.now() + 40_000; Date.now() < until && !held?.includes(disease);) { await ctx.sleep(2_000); held = await storedSpells(); }
+    assert.ok(held?.includes(disease), `setup: ${disease} never reached the stored spellbook (spells: ${JSON.stringify(held)})`);
+    await honest(`2. a Cure Common Disease potion against ${disease}`, async () => {
+      await a.cmd(`use:${CURE}`);
+      for (const until = Date.now() + 40_000; Date.now() < until && held?.includes(disease);) { await ctx.sleep(2_000); held = await storedSpells(); }
+      assert.ok(held && !held.includes(disease), `${disease} is still in the stored spellbook after the potion (spells: ${JSON.stringify(held)})`);
+      await ctx.sleep(8_000);
+      held = await storedSpells();
+      assert.ok(held && !held.includes(disease), `the cure was undone under enforce: ${disease} came back (spells: ${JSON.stringify(held)})`);
+    });
+  }
 
   // --- 3. the canary: a cure with no cause.
   await a.cmd(`damageattr:${CANARY}:${CANARY_DRAIN}`);

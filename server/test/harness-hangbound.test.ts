@@ -17,7 +17,7 @@ test('waitFor bounds every poll by its own deadline and kills a hung tab', opts,
   const src = readFileSync(HARNESS, 'utf8');
   const wf = src.slice(src.indexOf('handle.waitFor = async'), src.indexOf("console.log(`[harness] ${name}: booting"));
   srcMatch(src, /const evalBounded = \(expr, ms\) =>[\s\S]*?Promise\.race\(\[p, expiry\]\)/);
-  srcMatch(src, /Runtime\.terminateExecution[\s\S]{0,200}Target\.closeTarget/);
+  srcMatch(src, /Runtime\.terminateExecution[\s\S]{0,400}Target\.closeTarget/); // stall-evidence.mjs sends it (harness-stall.test.ts)
   srcMatch(wf, /deadline - Date\.now\(\)\) \+ HARD_EVAL_SLACK_MS/);
   srcMatch(wf, /await bounded\(expr\)/);
   srcMatch(wf, /e\.mainThreadBlocked\) throw/);

@@ -8,7 +8,7 @@
 // facts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PhaseIndex, applyViewerFacts, overlayOf, peerKeyOf, validFact, type CellFacts, type Fact } from '../src/phase/facts';
+import { PhaseIndex, applyViewerFacts, overlayOf, peerKeyOf, peerKeyOfOverlay, validFact, type CellFacts, type Fact } from '../src/phase/facts';
 import { MovedIndex, arrivalsOf, foreignOf, touchedDestinations } from '../src/phase/relocate';
 import { VariantRegistry, withPeerVariants, variantTagSets } from '../src/phase/variants';
 import { peerPhaseView } from '../src/phase/peertags';
@@ -92,7 +92,10 @@ test('viewer bodies: the mover sees Mehra at the destination, not at home; other
 test('peer keys: the mover has a non-base key in the destination; an escort id makes it unique', () => {
   const rows = arrivalsOf({ [HOME]: { [MEHRA]: moved() } }).get(DEST)!;
   const o = overlayOf(undefined, DEST, rows);
-  assert.deepEqual(o, { arrived: [MEHRA] });
+  assert.deepEqual(o, { arrived: [MEHRA], at: [`${MEHRA}@100,200,300,150`] });
+  // Finding 763: two characters whose quests put her in two places of the cell do not share a copy.
+  const other = overlayOf(undefined, DEST, [{ ...rows[0]!, pos: [500, 200, 300] }]);
+  assert.notEqual(peerKeyOfOverlay(o), peerKeyOfOverlay(other));
   assert.deepEqual(peerPhaseView({ enabled: [], disabled: [] }, { K: o })?.phaseRefs, {}, 'arrived alone tags nothing on the peer (as a fork id alone)');
   assert.equal(peerKeyOf({}, DEST), undefined);
   const escA = overlayOf(undefined, DEST, [{ ...rows[0]!, id: 'e1' }]);
@@ -114,7 +117,7 @@ test('PhaseIndex: destination demand and keys come from the arrivals; others sta
   assert.equal(pi.keyOf('b', DEST), undefined, 'a player without the fact: base');
   assert.equal(pi.keyOf('c', DEST), ka, 'two characters with the same relocation at rest share one phase');
   assert.notEqual(pi.viewerKeyOf('a', DEST), undefined, 'the viewer key follows the arrival too');
-  assert.deepEqual(pi.overlays(DEST), { [ka!]: { arrived: [MEHRA] } });
+  assert.deepEqual(pi.overlays(DEST), { [ka!]: { arrived: [MEHRA], at: [`${MEHRA}@100,200,300,150`] } });
   // A move to another destination: invalidated entries re-derive.
   s.set('a', HOME, MEHRA, moved('5,5'));
   idx.invalidate('a'); pi.invalidate('a', DEST); pi.invalidate('a', '5,5');

@@ -76,6 +76,12 @@ namespace Settings
         static osg::Vec2f getVector2(std::string_view setting, std::string_view category);
         static osg::Vec3f getVector3(std::string_view setting, std::string_view category);
 
+        // OT3-1887: whether the user's own settings file (or a change this session) holds the setting.
+        static bool isUserSetting(std::string_view setting, std::string_view category)
+        {
+            return mUserSettings.contains(std::make_pair(category, setting));
+        }
+
         template <class T>
         static T getOrDefault(std::string_view setting, std::string_view category, const T& defaultValue)
         {

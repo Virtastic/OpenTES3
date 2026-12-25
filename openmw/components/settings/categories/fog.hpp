@@ -27,6 +27,10 @@ namespace Settings
         SettingValue<float> mDistantUnderwaterFogEnd{ mIndex, "Fog", "distant underwater fog end" };
         SettingValue<float> mDistantInteriorFogStart{ mIndex, "Fog", "distant interior fog start" };
         SettingValue<float> mDistantInteriorFogEnd{ mIndex, "Fog", "distant interior fog end" };
+        // OT3-1326 / OT3-1194 (web build): Morrowind's underwater range, and the interior fog colour lifted with
+        // the ambient floor. Both default true; false = upstream.
+        SettingValue<bool> mWebClassicUnderwaterFog{ mIndex, "Fog", "web classic underwater fog" };
+        SettingValue<bool> mWebInteriorFogBoost{ mIndex, "Fog", "web interior fog boost" };
         SettingValue<bool> mRadialFog{ mIndex, "Fog", "radial fog" };
         SettingValue<bool> mExponentialFog{ mIndex, "Fog", "exponential fog" };
         SettingValue<bool> mSkyBlending{ mIndex, "Fog", "sky blending" };
@@ -35,6 +39,8 @@ namespace Settings
         SettingValue<osg::Vec2f> mSkyRttResolution{ mIndex, "Fog", "sky rtt resolution" };
         // OT3-1186: the height-aware aerial haze under the land fog (exteriors, distant fog on).
         SettingValue<bool> mWebAerialHaze{ mIndex, "Fog", "web aerial haze" };
+        // OT3-2742: on low, which has no haze, a light weather's land fog starts at this fraction of its end; 0 = off.
+        SettingValue<float> mWebEarlyFogStart{ mIndex, "Fog", "web early fog start", makeClampSanitizerFloat(0, 1) };
     };
 }
 

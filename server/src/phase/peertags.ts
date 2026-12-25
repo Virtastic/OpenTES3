@@ -29,6 +29,8 @@ export interface PhaseOverlay {
    *  fact's destination, relocate.ts). Only distinguishes the peer key; peerPhaseView ignores
    *  it -- the copy standing here is a variant (variants.ts, foreign row). */
   arrived?: string[];
+  /** Finding 763: where each one at rest stands (`<refKey>@x,y,z,rot`). Only distinguishes the key. */
+  at?: string[];
 }
 
 export interface PeerPhaseView {

@@ -2599,15 +2599,15 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
 - Pass 253 (2026-12-09): sky and weather, fresh read of `sky.cpp` (rain, cloud crossfade, OT3-1260 eye fade), `sky.frag`,
   `weather.cpp` thunder, `world.lua` weather sync and the page: no sky/weather setting is tiered; precipitation occlusion
   still off; lightning rolls the local prng, so friends in one storm see different strikes. New note
-  `sky-weather-tiers-and-shared-sky.md`: SW1 shared-seed lightning (P2, CPU nil, rebake + peer rebuild), SW2 low-tier
+  `sky-weather-tiers-and-shared-sky.md`: LT1 shared-seed lightning (P2, CPU nil, rebake + peer rebuild), SW2 low-tier
   rain density (P2, measure first), SW3 dithered cloud crossfade (P3 look call), SW4 sun HDR (behind OT3-1110).
-- Pass 254 (2026-12-09): SW1 filed as OT3-1693 (relates to OT3-1065, OT3-1063); draft `sw1-lightning.diff` (8023e3058637,
+- Pass 254 (2026-12-09): LT1 filed as OT3-1693 (relates to OT3-1065, OT3-1063); draft `sw1-lightning.diff` (8023e3058637,
   weather.cpp/.hpp): thunder rolls once per 0.25 s bucket of the shared sky clock from splitmix64(bucket, region, weather),
   vanilla rate and flash curve kept, distance from the same hash. `git apply --check` on 99e47632f ok, syn.sh rc 0,
   reverted. DECISIONS-PENDING row 23 (proof: new two-client s1605).
-- Pass 255 (2026-12-09): SW1's proof written as **s1611-shared-lightning.mjs** (s1605 was taken by OT3-1691; s1606-s1610
+- Pass 255 (2026-12-09): LT1's proof written as **s1611-shared-lightning.mjs** (s1605 was taken by OT3-1691; s1606-s1610
   left for rest/time). Two clients in Seyda Neen, `weather:5` Thunderstorm, 45 s settle, 60 s of strike lines; every
-  strike matched within one 0.25 s bucket with the same distance, 1..12 strikes/min each, no strike line = FAIL 'SW1 not
+  strike matched within one 0.25 s bucket with the same distance, 1..12 strikes/min each, no strike line = FAIL 'LT1 not
   in this build'. The diff gained the Info line it reads (`[sky] sw1 strike bucket= dist= region=`, debuglog include,
   hunk headers renumbered): 30aca1dda1ab, `git apply --check` clean on 476509f45. Plan test s1611plan.test.ts 3/3,
   tsc clean, node --check ok. Unrun (no bake, no sweep). Row 23 and OT3-1693 updated.
@@ -2617,3 +2617,1038 @@ Shader prewarm folded into OT3-1649 part 2 (intro movie as the window). Tickets 
   493, mostly BSA members). New note `loading-cell-travel-transitions.md`: T0 per-transition timing (P1), T1 prefetch
   travel/Recall/Intervention destinations on window open (P1), T2 actor models in the cell prefetch (P1), T3 longer
   cache expiry after M1 (P2), T4 spread the first-frame compile (P2), T5/T6 worker decode / threaded preload (P3).
+- Pass 257 (2026-12-09): filed **OT3-1697** (Backlog, relates to OT3-1065 and OT3-1063): T0+T1+T2 as one engine change.
+  Draft `~/opentes3-work/gfx-diffs-combined/t012-travel-prefetch.diff` (15c2667a79cc, +139/-4): T0 CrossingTimer logs
+  `[cell] load to= ms= sfsStallMs= nifMs= texMs= physMs=` per changeCellGrid/changeToInteriorCell; T1 new public
+  `Scene::prefetchDestination(cellId, pos)` (reuses prefetchGridArea for exteriors, collectCellFiles for interiors,
+  page mode 3, `?pftravel=0` drops it) called for every row in `TravelWindow::setPtr`, and `World::prefetchTeleportSpellTargets`
+  once per player cell change (Scene::changePlayerCell) for the Recall mark and the nearest divine/temple marker when the
+  player knows a spell with that effect (Recall/Intervention resolve instantly on cast, so the name must come earlier);
+  T2 collectCellFiles names each NPC's skeleton (baseanim / female / kna) and its race's skin body parts (NPC heads,
+  hair, worn parts and levelled creatures were already named). `git apply --check` clean on b3c28dcea; syn-hooks ok
+  both ways on all 6 files; em-syn unavailable (no emsdk copy), so the __EMSCRIPTEN__ branches were checked with host
+  g++ -D__EMSCRIPTEN__ and an EM_ASM stub: ok both ways. Gap: scrolls/enchanted items with Recall/Intervention are not
+  scanned. Proof s1612-travel-prefetch-strider.mjs + plan test s1612plan.test.ts (3 pass; tsc clean). DECISIONS-PENDING
+  row 24. Unrun, no bake.
+- Pass 258 (2026-12-09): hotfix 13 (`541aa95e601e`) went live ~23:05 UTC. Closed pass 257's gap: draft
+  `~/opentes3-work/gfx-diffs-combined/t012-travel-prefetch-r2.diff` (0ccabf15ce25) adds to
+  `World::prefetchTeleportSpellTargets` a scan of the player's container store: any item whose enchantment is Cast
+  Once (scrolls) or Cast When Used and carries Recall / Divine / Almsivi Intervention sets the same flags as a known
+  spell (constant-effect and on-strike enchantments skipped; loop stops when all three are set). `git apply --check`
+  clean on aafb2eada; scratch apply, syn-hooks ok with and without OMW_TEST_HOOKS on worldimp.cpp, scene.cpp,
+  travelwindow.cpp, and worldimp.cpp again with -D__EMSCRIPTEN__ (EM_ASM stub) so the new branch is compiled; reverted.
+  INDEX status box and DECISIONS-PENDING: hotfix 13 items moved to "live since hotfix 13"; hotfix 14 queue stated
+  (harness-only items applied; engine rows 1, 22-24 await a yes). Row 24 points at r2. Unrun, no bake.
+- Pass 259 (2026-12-09): shadows, fresh read of hotfix 13 (`541aa95e601e`: OT3-1415 world-anchored fit, OT3-1670
+  dummy). New note `shadows-tier-state-and-cheap-wins.md`: per-tier table (map, cascades, distance, fade, memory,
+  casters, interiors); texel snapping and cascade blend already done, remaining shimmer/hard edges are the single 2x2
+  hardware PCF tap on both GL (`sampler2DShadow` LINEAR) and WebGPU (`textureSampleCompareLevel`); bias is engine
+  default (offset 1.1/4.0, normal offset 1.0). Proposals SH1 apply IG1 iGPU cap (P1, page only), SH2 4-tap PCF on
+  cascade 0 for mid/high in GLSL+WGSL (P1, rebake), SH3 bias by tier (P2), SH4 low reach 1024 actors-only (P2),
+  SH5 indoor shadows off on low (P2), SH6 player contact blob (P3). No run, no diff.
+- Pass 260 (2026-12-09): shadows SH2 drafted as `~/opentes3-work/gfx-diffs-combined/sw2-pcf-cascade0.diff`
+  (6a613e9e932f, +55/-3): `[Shadows] pcf taps` 1|4 setting, defines `shadowPcfTaps`/`shadowMapTexel` (shadow.cpp),
+  4-tap +-0.5 texel `shadow2D` branch on cascade 0 only in shadows_fragment.glsl (the WGSL bake translates it, so
+  WebGPU matches once the corpus is regenerated with the new permutation), `omw_shadow_layer_pcf4` in wg_shadows.cpp,
+  page `TIER.shadowPcf` low 1 / mid 4 / high 4 with `?shadowpcf=0` off. `git apply --check` clean on 486c51241;
+  scratch copy: syn-hooks ok both ways on shadow.cpp, shadows.hpp, wg_shadows.cpp; page scripts `node --check` ok;
+  GLSL not compiled. DECISIONS-PENDING row 25 (lands after rank 2 / IG1; proof s993 no swimming + s1280 near-edge
+  softness, 1 lane). Unrun, no bake.
+- Pass 261 (2026-12-09): naming clash fixed: the shared-lightning item is now **LT1** (sky note, DECISIONS-PENDING
+  row 23, INDEX, this log, OT3-1693 if it said SW1) and the shadow items are **SH1-SH6** (shadows note, row 25,
+  INDEX, this log); the sky note keeps SW2-SW4; file names (`sw1-lightning.diff`, `sw2-pcf-cascade0.diff`) and
+  the `[sky] sw1` log tag unchanged. New note `particles-emitter-lod-draw-cost-mp.md`: no particle LOD exists
+  (no freezeOnCull, no tier knob; per-system simulate + sort + upload + draw every frame on GL2 and WebGPU, where
+  dynamic draws are never recordable); PE1 freeze ambient systems on cull (P2, top), PE2 emission by tier and
+  distance (P2), PE3 batch additive unsorted systems (P3), PE4 sub-pixel cull (P3); MP: LOD stays local, spell
+  VFX/blood excluded (s1546, s1580 timing). No run, no diff.
+- Pass 262 (2026-12-09): PE1 drafted as `~/opentes3-work/gfx-diffs-combined/pe1-freeze-offscreen.diff` (a3cb2a73242d, 8 files +102), OT3-1720 (Backlog, relates to
+  OT3-1065). Ambient systems (NIF not under `meshes/e/`, no `blood` in the path) freeze on cull. A cull callback marks them seen
+  for any camera, which keeps reflection, local map and WebGPU working. On return they refill for up to one lifetime in 15 Hz steps.
+  `[Shaders] particle freeze on cull`, page on, `?pe1=0` off. `git apply --check` passes on 90b65b952; syn-hooks ok both ways
+  on 5 files in a scratch copy. DECISIONS-PENDING row 26. Not run, no bake.
+- Pass 263 (2026-12-09): maintainer summary at the top of DECISIONS-PENDING (ship next: rank1, rank10, t012-r2, ws12,
+  rank6+6b, pe1 on one bake; page-only rank2 IG1/IG4, looks 1288/1237; defer/drop list). `git apply --check` on
+  `c080c6695`: 22 diffs, all apply alone except rank7-hidpi-hu1 (stale since OT3-1698/1703 index.html resize/DPR rewrite)
+  and stacked-only looks 1359/1233/1651. Scratch stack: all apply except rank7 and sw2-pcf-cascade0, which conflicts
+  with rank2-all at index.html TIER table (pairwise check: only rank2). Needs refresh: rank7, sw2 (onto rank2). No run, no bake.
+- Pass 264 (2026-12-09): refreshed the two diffs pass 263 found stale. `rank7-hidpi-hu1-r2.diff` (e961934a9293): page hunk
+  rewritten on OT3-1698/1703: `omwRenderSize` gains a `nativeUi` 7th argument and returns `sceneBudget`; boot, resize
+  (and so `omwWatchDpr`) and `__omwSetSSAA` call it with `window.__nativeUi`, `omwApplySceneBudget` pushes the budget to
+  the engine; `canvasplan.test.ts` rewritten against `omwRenderSize`; engine hunks as before. `sw2-pcf-cascade0-r2.diff`
+  (1a65effbe7ec): rebased onto rank2-all (TIER `shadowPcf` on rank2's rows), applies only after rank2. Scratch checks: both stack
+  orders and the full 22-diff stack apply rc 0, node --check all inline scripts ok, syn-hooks ok on 6 C++ files, 4 page
+  tests 13/13 via capped.sh. DECISIONS-PENDING summary and rows 6/25, INDEX. No run, no bake.
+- Pass 265 (2026-12-09): textures, fresh. `textures-web-formats-replacers-roadmap.md`: what ships (6307 DDS, 155.6 MB,
+  BC1/BC2, 16x anisotropy on every tier, trilinear), the web format matrix (BCn on all supported desktop browsers;
+  KTX2/Basis only for mobile or a hosted pack), replacer licences (retail upscales not redistributable; original-art
+  CC packs only; player-local packs instead), no texture-bytes counter in telemetry (new finding). Top rank: build mips
+  for the ~137 world textures without them. No code, no run, no bake.
+- Pass 266 (2026-12-09): the brief asked for two drafts. **Mips (rank 1 of pass 265): no diff, already live.** OT3-1070
+  (`ddefbcb03`, release 2c) decodes the 31 single-level world DDS to RGB(A)8 so both renderers build chains
+  (`[General] build missing mipmaps`, `?mipgen=0`); pass 265's ~137 repeated the archived note's old icon-inflated
+  count. The roadmap note is corrected; the open item is the s1281 run. **TX1 texture bytes:** drafted
+  `~/opentes3-work/gfx-diffs-combined/tx1-texture-bytes.diff` (4e2e677f2cf8, 4 files +99), OT3-1724 (Backlog, relates to OT3-1065):
+  `ImageManager::updateCache` walks the cache every 2 s, `__omwTexStats.residentBytes/residentN/loadedBytes`, page
+  `omwTexTelemetry` adds `texMb= texN= texLoadMb=` after the atlas fields, `?tx1=0` off. Checks: apply --check on
+  74f5c346a, syn-hooks ok (+`__EMSCRIPTEN__`), node --check, test via capped.sh. DECISIONS-PENDING row 27. No run, no bake.
+
+
+## Pass 267 (2026-12-09, head `9566236db`): shipped-vs-open audit of the top 10 and DECISIONS-PENDING
+
+Pass 265 ranked live work (OT3-1070 mips) as open. Checked every INDEX top-10 rank and DECISIONS-PENDING row 1-27
+against `git log OpenTES3 --grep OT3-nnn` and `git grep` of its page flag (all hits predate hotfix 13, so live).
+Proof-only (code live, only a run missing): s1068 (rank 3/row 18), s1280 runs A-D (rank 5), s990 look-ab 1108 and
+OT3-955 `?complevel` (ranks 9, 10 CM1), s994 `S994_QUERY=norefr=1` (rank 4 sizing), s1281 `?mipgen` (OT3-1070).
+Written to `~/opentes3-work/gfx-proof-only.txt`. Partial: rank 2 (OT3-1499 hang memory and OT3-1500 WGSL guard in,
+IG1/IG4 cap not), rows 23/24 (proof scenarios s1611/s1612 in, engine diffs not), row 20 (plumbing in, option (b) not).
+Every other row confirmed open. INDEX status block and DECISIONS-PENDING audit section added. Notes only.
+
+## Pass 268 (2026-12-09, head `6cfced661`): verdict sheet for the proof-only runs
+
+For each pass-267 proof-only item, read the scenario header and env reads and wrote `~/opentes3-work/gfx-proof-verdicts.md`
+(env, grep lines, pass/fail bar) and `~/opentes3-work/gfx-proof-env.sh` (one `gfx_<run>` function per run: s1068,
+s1280 A-D, s1281, s990, s994 base/norefr; sets env only). s1068/s1280/s1281/s990/s994 all `node --check` clean;
+plan tests edgeaa, drawup, texmipsplan, lookab, farshore 88 pass/0 fail/2 skip (no glslang/naga, no retail data) via
+`ci/capped.sh`. s990's filter checked against `buildPlan`: `MEASURE_LOOK_TICKETS=1108,955` with variants
+high-base, high-complevel1, high-glcount, high-noactors, high-noactors-noshadow gives 5 boots. Name drift fixed in
+INDEX and DECISIONS-PENDING: CM1 rides `MEASURE_LOOK_TICKETS=955` (the plan's ticket; 917 selects nothing), mips run as
+`S1281_PASSES=0,1`. s994 is not a measurement (no MEASURE_ON needed). Notes only.
+
+## Pass 269 (2026-12-09, head `9928589da`): ship sheet for god rays/haze; WebGPU recorded live
+
+Maintainer asked whether WebGPU and god rays ship. WebGPU: shipped by the maintainer mid-pass (live config `[renderer]
+webgpu="default"`, all six families on /worlds; backup `config.toml.bak-webgpu-all`); DECISIONS-PENDING row 29 records it
+as live with its rollback and the post-ship monitoring runs (s1000-s1002, s1010-s1013, s992, s988, s989). No harness
+scenario proves the fallback (the harness stops a fallen-back client); unit tests only. God rays/haze: row 28, flip
+`VOLFOG_TIER_DEFAULTS=true` (draft `~/opentes3-work/gfx-diffs-combined/ship-godrays-webgpu.diff`, apply --check ok),
+proof = s989 off/on high+mid on WebGL2, high on WebGPU, plus s990 tickets 1186,1115; functions `gfx_godrays_*` and
+`gfx_webgpu_*` in `~/opentes3-work/gfx-proof-env.sh`, bars in `gfx-proof-verdicts.md`. Notes only.
+
+## Pass 270 (2026-12-09): s1613, the WebGL2 fallback proven by a scenario
+
+Closes pass 269's gap (no harness scenario proved the fallback). `wasm-build/mp-scenarios/s1613-webgl2-fallback.mjs`:
+leg 1 boots one client with `?renderer=webgpu` and `navigator.gpu` removed by an init script (`newDocScript`); the
+page falls back (`no-navigator-gpu`), logs exactly `[renderer] webgl2 (fallback from webgpu, asked by url:
+no-navigator-gpu)` and the client joins. Leg 2 (WebGPU runs only) boots on real WebGPU, calls the page's
+`omwWebGpuDeviceLost`, and asserts the reload lands on WebGL2 (`failed-this-tab:device-lost`, its one line) and joins
+again. Harness: `launchClient` `opts.allowRendererFallback` (a RegExp on the reason, `gpu-modes.mjs fallbackVerdict`)
+for that one client; the default stop-on-fallback is unchanged. Plan test `server/test/s1613plan.test.ts`;
+`webgpu-harness.test.ts` pins updated. Not run (no bake/sweep); `gfx_webgpu_fallback` in
+`~/opentes3-work/gfx-proof-env.sh` (HARNESS_RENDERER=webgpu, 1 lane).
+
+## Pass 271 (2026-12-09): rows 28/29 decided; WebGPU-default risks
+
+DECISIONS-PENDING rows 28 (god rays + haze, hotfix 15, `VOLFOG_TIER_DEFAULTS = true`) and 29 (WebGPU default, live)
+marked decided yes (maintainer 2026-12-09) with the post-ship watch (fps/worstFrameMs/frameMs by tier and renderer;
+WebGPU has no gpuMs; s989 `_wg` pair, s988, s992, s1613) and rollbacks (`?godrays=0&volfog=0`; flag + rebake).
+New `webgpu-default-risks.md`: per-family risks the Arc/Chrome harness cannot see, mapped to the page's fallback
+reasons. Recommends excluding `firefox` from `webgpuFor` (untested wgpu stack, silent divergence, one failed boot per
+player before the sticky fallback); chrome-android/iOS fall back on missing BC already. Candidate tickets: `fx=`
+telemetry field, tab-kill sticky mark, Firefox parity pass. Notes only.
+
+## Pass 272 (2026-12-09): hotfix 15 look trio (real water, HDR, SSAO) decided; proof plan + cut order
+
+Maintainer 'do it': real water (`REALWATER_TIER_DEFAULTS`), HDR filmic + eye adaptation (`OMW_HDR_TIER_DEFAULTS`, discrete
+GPUs per `omwHdrTierDefault`) and SSAO (OT3-1192/1133) on by default on mid and high in hotfix 15; the coordinator commits
+the flips. DECISIONS-PENDING rows 30-32 (decided yes, off switches, rollback). Proof plan in
+`~/opentes3-work/gfx-proof-verdicts.md`, functions `gfx_look3_*` in `gfx-proof-env.sh` (bash -n ok): s989 combined
+off/on with god rays + haze included, per tier, WebGL2 and WebGPU; attribution runs only if over; s990 tickets
+1306,1335,1110,1192. Cut order if over budget: high SSAO > HDR > god rays > water; mid SSAO > HDR > water > haze.
+Found: the page parses only `?ssao=1|force`, so `?ssao=0` must be honoured by the flip; `uwcolor=0` is below the live
+default (1), so the water off leg over-estimates slightly. Pass-271 candidates filed in Plane as Backlog: OT3-1731 (fx= field), OT3-1732 (boot-never-reached-a-frame mark), OT3-1733 (Firefox WebGPU parity by hand), each relates to OT3-1065. Notes only.
+
+## Pass 273 (2026-12-09): WebGPU float32-filterable (finding 267 open question)
+
+`webgpu-float32-filterable.md`. Audited every 32-bit float path in the WebGPU bridge: renderTargetFormat and planUpload
+can produce r32float/rgba32float, but nothing shipped asks for one (HDR scene rgba16f, luminance r16f, ripples rgba16f,
+every shipped .omwfx 16f only incl. SSAO/god rays/eyeadapt/bloom; post targets clamp to rgba16f/rgba8). Latent hole:
+sampleTypeAccepts lets 32f colour bind as Float without the feature; on an iGPU/Safari adapter that is a bind-group
+validation error every frame -> omwWebGpuError burst -> WebGL2 reload. Draft guard `~/opentes3-work/gfx-diffs-combined/f32filt.diff`
+(apply --check ok on f13f2f144, unbuilt); P3, ride the next WebGPU change; lint shipped .omwfx for *32f.
+
+## Pass 274 (2026-12-09): no-32f lint test; next fidelity wins
+
+`server/test/omwfx-no32f.test.ts`: every shipped .omwfx (openmw/files, wasm-build, fsroot/resources; comments
+stripped) declares no r/rg/rgb/rgba32f format (srcNoMatch per file, skips when no dir). Passes on head; fails on a
+scratch copy with godrays' first rgba16f target set to rgba32f; tsc clean. New `next-fidelity-wins.md`: top 5 after
+the hotfix-15 five: (1) PBR-lite and (2) generated normal/gloss maps, both built and off, but the materials.yaml
+`call_once` spin (pass 231) is still unguarded: warm it on the main thread at engine init first; (3) bloom on the HDR
+scene (shader built, page-only wiring); (4) high view distance 24576; (5) water sky-only reflection (OT3-1692) then SSR.
+Soft particles and distant terrain are already on. Notes only.
+
+## Pass 275 (2026-12-09): next fidelity five as DECISIONS-PENDING rows 33-37; summary refreshed
+
+Rows 33 PBR-lite (`PBR_TIER_DEFAULTS = true`, :3643), 34 generated maps (`__genNormals` default `return TIER.genNormals`,
+:3632), 35 bloom (TIER `bloom` column + `bloomlinear` pushed before adjustments when HDR is on, `?bloom=`), 36 high
+`vd` 24576 (:3619, off `?vd=16384`), 37 = row 22 ws12 sky-only reflection (SSR its own spike). 33/34 depend on the
+materials.yaml main-thread warm fix; 35 on HDR (row 31). New proof functions `gfx_fid5_*` in `gfx-proof-env.sh`
+(bash -n ok): base = hotfix-15 five all on; s1602 boot with `pbr=1&gennormals=2`; s989 increments per tier on WebGL2
+and WebGPU; s994 vd A/B; s990 tickets 1199,1157,1208. Cut order: vd > bloom mid > pbrAmbient > gen level 2->1 > wetness.
+Top summary rewritten: live (WebGPU default), hotfix 15 (god rays, haze, real water, HDR, SSAO), ranked next asks. Notes only.
+
+## Pass 276 (2026-12-09): characters up close
+
+New `characters-up-close.md`: vanilla heads/bodies, CPU skinning in `RigGeometry::cull`, `force per pixel lighting` already on every tier, `max lights = 32`, no skin rim or eye specular, hair alpha-to-coverage only under MSAA (off by default), OT3-1178 aimed actor shadows stay off (row 21). Ranked: C1 actor-only skin wrap + rim (P2, rebake, `?skin=0`), C4 GPU skinning measure-first (P2 perf), C5 exclude heads from generated normals (guard on row 34), C2 eye gloss (P3), C3 MSAA hair on high (P3). Licences: Better Heads/Bodies and similar not hostable; player-local replacer folder is a maintainer call. Notes only.
+
+## Pass 277 (2026-12-09): C1 actor skin drafted
+
+`skin1-wrap-rim.diff` (6fed9714a877) in `~/opentes3-work/gfx-diffs-combined/`. It tags NPC head and MT_Skin race parts (skinAmount 1) and red-blood
+creatures (0.6) through the actor scene graph, adds the objects.frag ACTOR_SKIN branch (warm wrap fill + rim, after lighting, both the PBR and
+classic paths), the `[Shaders] actor skin` define, permutations.mjs ACTOR_SKIN_VALUES (WGSL corpus x2), and page TIER.skin plus `?skin=`. `git apply --check`
+is clean on 208de497c, syn-hooks are ok both ways on 5 files, node --check is ok; the GLSL is not compiled. Ticket OT3-1736 (relates to OT3-1065); DECISIONS-PENDING
+row 38 (s1280 face close-ups GL2+WebGPU, s989 cost, 1 lane). Notes only.
+
+## Pass 278 (2026-12-09): WebGPU permutation budget
+
+New `webgpu-permutation-budget.md`, measured from the files: OpenTES3 head corpus 533 sources (195 keys, 433 programs) -> 683 WGSL
+files, 15.98 MB raw / 2.92 MB brotli, ~157 s serial bake (0.3 s/source); with the hotfix-15 sceneDither {1,0} expansion (uncommitted in the
+look3 worktree, needed for HDR WebGPU boots) 826 / 976 files / 26.75 MB / ~4.9 MB br / ~247 s. All WGSL is preloaded into openmw.data for
+every player. Global defines add download and bake time, not runtime pipelines (lazy, one value per session). Projections: skin define
++~290 sources / +2 MB; SH2 PCF (taps + resolution-derived texel) +~590 / +3.5 MB, and its diff lacks the permutations.mjs expansion, so
+every shadowed WebGPU shader would miss; all rows as defines ~2,200 / ~13-14 MB / ~11 min. Verdict: rows 38 and 25 switch to frame-block
+uniforms before shipping, dither later; PBR keeps its define (WGSL override spike); gen maps cost runtime pipelines only; budget test and a
+parallel bake proposed. Notes only.
+
+## Pass 279 (2026-12-10): skin and SH2 PCF as uniforms
+
+This pass applies pass 278's rule (cheap features and resolution-derived values go in uniforms, never defines) to the two pending drafts:
+- `skin1-wrap-rim-r2.diff` (a1a289207500) drops `actorSkin` and branches on `skinAmount` under `PER_PIXEL_LIGHTING`. When the setting is off, every draw keeps `skinAmount` at 0.
+- `sw2-pcf-cascade0-r3.diff` (77f4be930cfa, on top of rank2-all) makes `shadowPcfTaps` and `shadowMapTexel` uniforms on the shadowed scene and appends them to `wgsl-prep.mjs` FRAME_BLOCK (508 of 512 bytes).
+
+Neither diff touches `permutations.mjs`. `expandAll()` was run in scratch copies (head, head+skin-r2, rank2, rank2+r3). The key lists are byte-identical, 195 keys and 533 sources each, and the new code is present in the expanded sources. Both add 0 WebGPU permutations.
+`git apply --check` is clean (skin on e9037927d, r3 on rank2-all), syn-hooks are ok both ways on every changed C++ file, and `node --check` is ok.
+rank2-all needs a refresh: one page hunk fails on e9037927d (the OT3-1734 context), so it was applied by hand in the scratch copy.
+DECISIONS-PENDING rows 25 and 38, the shadows and characters notes, webgpu-permutation-budget, and INDEX were updated. No run, no bake.
+
+## Pass 280 (2026-12-10): rank2-all-r2 (iGPU cap on head, with the hotfix-15 look)
+
+`rank2-all-r2.diff` (2ba3f234198f, in `~/opentes3-work/gfx-diffs-combined/`) replaces rank2-all on head `de82ac33b`. The `omwGpuClass`/`omwTierGpuCap` hunk now sits after `omwGpuFailVerdict` (OT3-1734, finding 267).
+- Composition: the renderer is chosen (probe, 14-day memory, verdict) before the engine script loads, so `__omwRenderer.adapterInfo` is set on a WebGPU boot when the preRun tier block runs; a WebGL2 boot (remembered failure, no WebGPU) has no adapter and falls back to the GL string. Unchanged from r1.
+- Hotfix-15 defaults on an iGPU: `omwHdrTierDefault` already excludes iGPUs by GL name. God rays (`VOLFOG_TIER_DEFAULTS = true`, high) and SSAO did not. r2's cap now sets `godrays:false` (cap line `godrays0`), plus the `ssao:false`/`hdr:false` guards. The HDR tier path reads `TIER.hdr !== false` (covers a masked GL string on WebGPU), and a comment at the SSAO chain says its tier default must read `TIER.ssao !== false`. Aerial haze stays (~0.05-0.1 ms). `?godrays=1`, `?ssao=1`, `?hdr=1` and `?igpucap=0` still win.
+- gpu-class.test.ts was updated (high cap `shadow2048,vd12288,godrays0`; mid gets only the guards, cap ''), plus source checks. gpu-class + renderer-select: 29 pass / 0 fail / 1 skip (wasm-build absent in the scratch). `node --check` is ok on every inline script, alone and with sw2.
+- `sw2-pcf-cascade0-r3.diff` applies on r2 with offsets only, so it needs no r4.
+DECISIONS-PENDING row 2 and the summary now say ship with hotfix 15. No run, no bake.
+
+## Pass 281 (2026-12-10): hotfix-15 consolidated proof window
+
+`~/opentes3-work/hotfix15-graphics-proof.txt` lists every run for hotfix 15's graphics in one window (one TEST_HOOKS + WebGPU bake
+with rank2-all-r2, 1 lane, no retry): s989 combined all-on vs all-off, high and mid, WebGL2 and WebGPU; s990 stills for
+OT3-1306, 1335, 1110, 1192, 1115, 1186 on both renderers; s1613 fallback (leg 2 on the WebGPU run); attribution runs only if a
+pair is over, then the per-tier cut order. A matching verdict table is in `gfx-proof-verdicts.md`.
+The iGPU cap cannot be shown in the harness today: the page has no query that forces the GPU class (`?igpucap=0` only turns it off),
+and the Arc A750 classes as dgpu. Runs prove the no-cap path on a dGPU; the capped path rests on gpu-class.test.ts. Proposed: a
+newDocScript renderer spoof (no page change) or a test-hooks `?gpuclass=igpu`. DECISIONS-PENDING summary: all items "shipping in
+hotfix 15". Notes only, no run, no bake.
+
+## Pass 282 (2026-12-10): s1614, the iGPU cap proven in a browser with no page change (OT3-1499)
+Closes pass 281's gap with option (a). `wasm-build/mp-scenarios/s1614-igpu-cap.mjs`: an init script (`newDocScript`, as s1613)
+makes WebGL `getParameter(UNMASKED_RENDERER_WEBGL|RENDERER)` answer `ANGLE (Intel, Intel(R) UHD Graphics 620 ...)`, makes
+`GPUAdapter.info` / `requestAdapterInfo` answer vendor intel, architecture gen-9, an integrated description (real fields kept),
+and `navigator.deviceMemory` answer 8. The tier is forced to high by that (the page's own detection), not by `?tier=`, which
+skips the cap. Leg 1 (no query): `[tier] high ... gpu=igpu cap=shadow2048,vd12288,godrays0`, the `[Post Processing]` chain in
+/settings.cfg has no ssao and no godrays, no `web float scene = true`. Leg 2 (`?igpucap=0`): gpu=igpu, no cap, ssao and godrays
+in the chain. Pinned by `server/test/s1614plan.test.ts` (the spoof checked in a vm; the page's omwGpuClass/omwTierGpuCap,
+when landed, class the spoof igpu and cap high; checked against rank2-all-r2 applied to a scratch copy: 4/4). Proof list run 9
+and the verdict sheet row 9 now name s1614 (WebGL2 and WebGPU runs). Not run: no bake, no sweep.
+
+## Pass 283 (2026-12-10): hotfix-15 shader portability audit (FXC, Metal)
+`hotfix15-shader-portability.md`. Every WGSL module carries `diagnostic(off, derivative_uniformity)`, so neither naga nor a
+browser's WGSL validator rejects derivatives in non-uniform flow; only FXC's unroller can fail. Hits: godrays.omwfx:156 (24-tap
+loop, implicit read; WGSL ab297ffb7addce2c), ssao.omwfx:158 (8 taps via aoViewPos -> omw_GetDepth; d1e9378d05720b57) and :190/:211
+(5-tap blurs). omwfx-fxc.test.ts fails on head on eyeadapt and will fail next on godrays and ssao: fix all three with textureLod in
+one commit before the bake. Clean: adjustments, bloomlinear, fog.glsl aerial haze, water caustics/foam (uniform branches), no
+integer-division or index hazards. Notes only, no run, no bake.
+
+## Pass 284 (2026-12-10): FXC loop test covers the scene shaders, reports every bad file
+`server/test/omwfx-fxc.test.ts`: the technique test now collects every hit before asserting (head: eyeadapt 139/141/158/160,
+godrays 156, ssao 158/190/211, both copies; pass 283 saw it stop at eyeadapt). A new case scans every `.frag/.vert/.glsl` under
+`openmw/files/shaders` and `fsroot/resources/shaders` (82 files each), resolving calls through `lib/` helpers, reading each
+file twice (first and last `#if` branch, so duplicated `{` in `#if/#else` such as lighting_*_impl.glsl stay balanced), with
+brace-less single-statement loops handled and line numbers kept. Implicit list extended with texture2DArray, texture2DProj,
+shadow2D, shadow2DProj, textureCube. Result on head: **no scene-shader hit** (objects, terrain, water, sky, groundcover,
+shadows' shadow2DProj and the light loops are all clean). The scene case passes; the technique case still fails on the three
+techniques until the textureLod fix lands. tsc clean. No run, no bake.
+
+## Pass 285 (2026-12-10): hotfix-15 release note
+`hotfix15-whats-new.md`. Part 1, for players in plain words: god rays (high), aerial haze, real water, HDR + eye adaptation
+(dGPU), SSAO, WebGPU by default with automatic WebGL2 fallback, the iGPU cap; a per-tier/GPU-class table, every off switch as a
+URL (`?godrays=0`, `?volfog=0`, `?ssao=0`, `?hdr=0`/`?adapt=0`, `?caustics=0`/`?uwcolor=0`/`?foam=0`, `?renderer=webgl2`,
+`?igpucap=0`, `?tier=`), and a weak-machine order (ssao, hdr, godrays, tier, renderer). Part 2, for the maintainer: tickets and
+commits per item, switch line refs checked on `920933a34`, the gates before publishing (FXC textureLod fix, proof window,
+cut order), rollback and post-ship telemetry. No in-game notice (HUD vanilla). Notes only, no run, no bake.
+
+## Pass 286 (2026-12-10): hotfix-15 post-ship watch
+`hotfix15-watch.md`. What the live clients send: the 5 s `[telemetry]` line is logged as `client.log` JSON in opentes3-mp's
+stdout, and parsed into histograms (frame ms by gpu x tier, draws by renderer x tier, gpuMs, heap, actor draws, underwater,
+memory events). The renderer fields (`renderer rAsk adapterDesc rFallback gpuLost gpuErr`) are sent only when the renderer was
+not the default, so with webgpu=default they ride every `rAsk=policy` boot. Gaps: no `fx=` (OT3-1731; page ~15 lines, rebake), no
+browser family (page one line `fam=`, server counter ~25 lines), no renderer label on frame-time metrics (server 6 lines). Greps
+and an awk p10/p50 table per tier x gpu x renderer for 1 h/24 h/3 d, cut thresholds, what a fallback spike per family means by
+reason, a rollback per feature (only WebGPU has a live switch; proposal: a served `[fx] off` list). Notes only, no ssh, no run.
+
+## Pass 287 (2026-12-10): INDEX and DECISIONS-PENDING tidied for the maintainer
+INDEX: new section 1 "Open top 10" re-ranked for what is still open after hotfix 15 (rank1-all, ws12 water, PBR-lite, generated
+maps, localmap, travel prefetch r2, rank6 parity + iw1, bloom, K34+K1, skin r2), and section 1a "Live / shipping" with commit
+hashes (`355639e45`, `8be17efb2`, `3cf6baf4a`, `cd3742f4b`, `4b68e5eb0`, AA set, hotfix 13 set). The old status block moved
+to an Archive section at the bottom. DECISIONS-PENDING: one-screen summary plus rows grouped A decided/shipping, B ready for
+a yes, C measure first, D deferred/dropped, current diff names (-r2/-r3); every older section kept verbatim under Archive.
+Cross-references fixed: rank2-all -> r2 (landed), sw2 r2 -> r3, t012 -> r2, `perf-budget.md` (gone) -> archive budget note,
+gfx-proof-verdicts path. No row deleted. Notes only, no run, no bake.
+
+## Pass 288 (2026-12-10, head `196f37d2b`)
+- **Budget source confirmed.** `~/opentes3-work/perf-budget.md` still exists (pass 287 wrongly said it was gone). It is
+  the gate rule (high +2.0/+3.0, mid +1.0/+1.5 ms p50/p95, low +0). `archive/budget-realism-per-tier-combined.md` is
+  per-item cost estimates, not the budget; no numbers disagree. Copied the rule into the repo as `perf-budget.md` and
+  pointed INDEX, DECISIONS-PENDING, hotfix15-whats-new and 7 notes at it. The hotfix 15 proof already uses these
+  numbers; the verdict sheet and proof list (outside the repo) now cite the in-repo file. No verdict changed.
+- **Rank 1 recheck:** `rank1-all.diff` (`fb4978c9dfe0`) applies clean on `196f37d2b`. Same-bake estimate in INDEX section
+  1: it more than offsets hotfix 15's worst-case +2/+3 ms on high for CPU-bound players (net -2.5..-5.5 ms), less on
+  GPU-bound ones; it gives no budget headroom (rule is per feature on the same bake). Notes only, no run, no bake.
+
+## Pass 289 (2026-12-10, head `68b371586`): rank1-all merged into the hotfix 15 proof window
+- New `hotfix15-proof-window.md`; rewrote `~/opentes3-work/hotfix15-graphics-proof.txt` (pass 281 copy kept as `.pre289`),
+  added a pass-289 block to `gfx-proof-env.sh` (`gfx_rank1_{high,mid}_off`, `gfx_rank1_minus`, `gfx_fxoff`; `bash -n` ok) and
+  a verdict table to `gfx-proof-verdicts.md`.
+- Rank1 ON in both legs of every look pair; its own A/B (all five switches off vs on) reuses the look `_on` boot as its ON leg,
+  high+mid x WebGL2+WebGPU: 4 extra runs. Bar: no worse (>= -0.3 ms p50 per view), no visual diff.
+- `[fx] off` check: `HARNESS_EXTRA_CONFIG='[fx]\noff = ["ssao"]'` (merged over every scenario's config by mp-harness.mjs),
+  one s989 WebGL2 high boot with page defaults; `?glglue=check` parity rides it. The `[fx]` code was not on OpenTES3 or the
+  rank1 fan branch at this pass: key name taken from the hotfix15-watch proposal, to be matched to the landed code.
+- Order: fail-fast boots (s1613 x2, s1614 x2, fxoff) -> 4 triples of s989 -> s990 stills x2 -> conditional attribution /
+  isolation. ~6 h 45 min on 1 lane planned, +up to ~2 h 40 conditional.
+- DECISIONS-PENDING row 1 moved from "ready for a yes" to "decided and shipping (hotfix 15)"; INDEX points at the window.
+  Notes only, no run, no bake.
+
+## Pass 290 (2026-12-10, head `8a2211f50`): ways to shorten the hotfix 15 proof window
+- s989 takes one `MEASURE_AB_QUERY` per run (no multi-variant boot without a scenario change); shorter samples or fewer
+  scenes weaken the -0.3 ms rank1 bar, rejected.
+- `HARNESS_BOOT_STAGGER` serializes only launch -> Joined across lanes, not sampling: timed pairs stay on 1 lane. The untimed
+  boot checks (s1613/s1614, fxoff) on 2 lanes double as the first 2-lane GPU run, with pass criteria written down; the s990
+  stills pair goes 2-lane once that passes.
+- Options table (A1/A2/B1/B2/B3/C1/C2, time saved, risk) in `hotfix15-proof-window.md`. Recommended B1+B2: ~5 h 35 min
+  (from ~6 h 45). Plan itself unchanged. Notes only, no run, no bake.
+
+## Pass 291 (2026-12-10, head `10cd84311`): hotfix 15 proof driver (B1+B2)
+- Wrote `~/opentes3-work/bin/hotfix15-proof.sh` (outside the repo; `bash -n` clean; not run). Stages: gameplay on 1 lane,
+  then B1 (s1613/s1614 on 2 lanes with the stagger, plus `gfx_fxoff` alone) with an automatic verdict, then the s989
+  pairs on 1 lane, then the s990 stills, then a summary that gives the per-view delta OK/OVER/WORSE against the bar.
+- Finding: **B2 cannot run on today's harness.** The renderer is set per invocation, OUT is fixed and the stagger lock is
+  a mktemp per invocation, so the s990 legs stay sequential. Revised saving: ~20 min (B1 only). Usage is in
+  `hotfix15-proof-window.md`, "Driver script".
+
+## Pass 292 (2026-12-10): B2 made runnable (harness change)
+- `ci/jenkins/run-harness.sh`: `HARNESS_OUT_DIR` (per-run output, mounted over `wasm-build/harness-out` in the lanes; default
+  unchanged), `HARNESS_BOOT_LOCK_DIR` (one stagger lock shared by several invocations, any lane count), and a refusal when two
+  live runs would share an output dir. Static test in `server/test/harness-bootstagger.test.ts` (fails on the old runner).
+- `~/opentes3-work/bin/hotfix15-proof.sh` stage 4: s990 legs side by side when B1 passed (own out dir and image tag each,
+  shared lock dir), else sequential; B1 requires the Arc string per lane log. Expected window ~5 h 35 min again.
+
+## Pass 293 (2026-12-10, head `1ab97b69f`): round 3 candidates
+- New `round3-candidates.md`: what remains after round 2 vs a desktop OpenMW/MGE XE look, ten areas scored (built-but-off vs new,
+  effort, ms per tier, WebGPU permutations under pass 278's rule, risk). Facts: groundcover shader built but no content and
+  `[Groundcover] enabled` never written; point-light shadows do not exist in OpenMW; flicker already animated; wetness ships in round 2.
+- Top 6: distant land settings (high), wind sway (uniform), shoreline tint, procedural night sky, SMAA 1x instead of TAA, groundcover spike.
+  DECISIONS-PENDING rows 39-44. Notes only, no run, no bake.
+
+## Pass 294 (2026-12-10): round 3 rows 39-43 as ready diffs (hotfix 16)
+The maintainer approved rows 39-43 for the build after hotfix 15. Five diffs in `~/opentes3-work/gfx-diffs-combined/`, made on a
+`git archive` copy of `cee6714d6`; nothing in engine/ or play/ is committed. They **stack: apply 39 -> 40 -> 41 -> 42 -> 43**. Only 39
+applies alone on head: each adds its name to the same `OMW_FX_EFFECTS` / `FX_EFFECTS` lines. The stacked tree equals the scratch tree.
+| diff (sha256 prefix) | what | switch |
+|---|---|---|
+| `r3-39-distantland.diff` (8fdda8f1f048) | page only: high writes composite map resolution 1024, lod factor 1.5, object paging min size 0.003; `omwTierGpuCap` clears `TIER.distland` on an iGPU (no cap token); `?compres=`/`?lodfactor=` still win | `?distland=0\|1` |
+| `r3-40-wind.diff` (90980a2e82a6) | `lib/util/windsway.glsl` (`omwWindSway`) called by objects.vert and shadowcasting.vert (the shadow sways with its tree); per-node `windAmount` vec2 (amount, phase) set in `Objects::insertModel` from `mwrender/windsway.hpp` (flora_* trees 1.0, shrubs/ferns/kelp 0.6, banners -1 = cloth; stumps, logs, rocks, mushrooms, emp_ stay still); root `windSway` (time, strength 0.35 + 0.5 x wind speed, 0 indoors); ObjectPaging leaves swaying models out of the **active-grid** merge, so they get the uniform (distant chunks stay still); `[Shaders] web wind sway`, mid/high | `?wind=0\|1` |
+| `r3-41-shore.diff` (7adfcb9cec21) | water.frag: the shallows (<2 m) mix toward the floor plus a lightened class colour (`waterDeep`, the same curve as the colour-2 absorption, so the Bitter Coast stays olive), and the last 8 cm fade into the floor; it rides the free `waterLook.w` (no new uniform), and only on colour 2; `[Water] web shore tint`, mid/high | `?shore=0\|1` |
+| `r3-42-stars.diff` (933fdb29fd45) | sky.frag night pass: a hash star field (3D cell grid, ~3% lit, warm/cool tint) plus a Milky Way band with dust, added in premultiplied terms under the dome's own fade; `starLayer` uniform (AtmosphereNightUpdater, read each frame) + `passSkyDir` varying; `[Shaders] web star field`, mid/high | `?stars=0\|1` |
+| `r3-43-smaa.diff` (53aa4a1dfdeb) | new `smaa.omwfx` (both copies + CMake list): luma edges with local contrast adaptation -> end search (16 px each way, textureLod) + crossing edges -> analytic MLAA area -> 4-neighbour blend; no area/search textures. Loaded **in edgeaa's slot** by `[Post Processing] web smaa` (PostProcessor::edgeAntialiasingTechnique), so the chain string, s1068, s990 and s1614 expectations are unchanged; the Options AA switch turns either off; new log line `[pp] anti-aliasing pass smaa\|edgeaa`; high | `?smaa=0\|1` |
+Every diff adds its name to the OT3-1743 kill list (page `OMW_FX_EFFECTS`, server `FX_EFFECTS`, configcheck text, the example toml) and to
+`omwFxFromSettings`, so `fx=` on [telemetry] reports it. The tests were updated: fx-telemetry, fx-killlist (each switch reads `__fxQ`),
+gpu-class (`distland: false` under the cap), lookab (high writes compres 1024), edgeaa (the slot loads smaa), webgpu-wgsl (technique list).
+
+Checks (no docker, no harness, no bake):
+- `git apply --check`: 39 is clean on head; 40-43 are clean stacked only (above). Stacked: all five rc 0.
+- Server tests on the stacked tree (fx-telemetry, fx-killlist, gpu-class, webgpu-wgsl, omwfx-fxc, fxlexer, edgeaa, waterlook, lookab,
+  omwfxreserved, configcheck, godrays, s1614plan, renderer-select) via capped.sh: 202 tests, 192 pass, **0 fail**, 10 skip. The
+  omwfx-fxc technique and scene cases pass with smaa.omwfx and the new GLSL.
+- syn-hooks in 4 modes (plain, TEST_HOOKS, `-D__EMSCRIPTEN__`, both) on windsway.hpp, objects.cpp, objectpaging.cpp, skyutil.cpp,
+  postprocessor.cpp/.hpp, settings shaders/water/postprocessing.hpp: all ok. renderingmanager.cpp is ok plain and with hooks; it FAILS
+  under `-D__EMSCRIPTEN__`, and **head fails the same way** (the EM_ASM macro in the host stub, line 860). That is not from these diffs.
+  The first draft of 42 missed the settings include outside skyutil.cpp's web-only block; this check caught it and it was fixed.
+- `node --check` on the 6 inline scripts of the stacked index.html: all ok.
+- WebGPU (`r3-perm-check.mjs`, `expandAll` on scratch copies with the main checkout's `.tools` bin/gles read-only and a private build
+  dir): **scene key list byte-identical, 195 keys**, scene sources 800 = 800 (changed bytes, no new permutation). omwfx keys 26 -> 29:
+  `smaa.omwfx:edges/weights/blend.frag`. New source hashes: objects.vert 132, water.frag 32, sky.frag 2, sky.vert 1, shadowcasting.vert 1,
+  smaa 3. The three smaa passes and 6 new sources per changed template (19 in all) go through the bake's own `translate` (glslang ->
+  wgsl-prep -> SPIR-V -> naga -> naga validate). **19/19 ok, 0 `fxcLoopSamples` hits.**
+
+Open for the hotfix-16 proof (1 lane): s989 off/on pairs per switch (mid+high, both renderers). s990 stills: the far shore (39),
+a windy Ascadian Isles grove and the shadows (40), a Seyda Neen and a Bitter Coast shore (41), a clear night (42), and rooftops and
+fences with smaa vs edgeaa (43). Read `[pp] anti-aliasing pass smaa` in the boot log, and s994 for 39's memory and draw calls.
+Look calls still to make: the sway amplitude (8 units at the treetop) and the banner pivot assumption (|z| from origin); the star
+density. The sway shows only where trees are not merged: paged trees beyond the active grid stay still (round3 risk, unchanged).
+Notes only, no run, no bake.
+
+## Pass 295 (2026-12-10): EM_ASM verdict + hotfix 16 plan
+
+- renderingmanager.cpp ~860 `-D__EMSCRIPTEN__` FAIL: stub only. The `MAIN_THREAD_ASYNC_EM_ASM` (OT3-1157) has 4 args and
+  parenthesised commas; emasm-args.test.ts 4/0 on head. The host stub lacked the MAIN_THREAD_* macros and
+  `emscripten_run_script`; both added to the stub (outside the repo), syn-hooks.sh gained `SYN_EXTRA_MODES`; the file is now ok
+  in plain, TEST_HOOKS and `__EMSCRIPTEN__`. No emasm-860.diff (no defect).
+- New `hotfix16-plan.md`: order r3-39..43, then SW2 (row 25) and skin (row 38) as round-2 carry-overs; proof window
+  additions (wind look call, star density, SMAA vs edgeaa, shore on the Bitter Coast, distant land cost, SW2). Notes only,
+  no run, no bake.
+
+## Pass 296 (2026-12-10): round 4 candidates
+
+- New `round4-candidates.md`: groundcover (procedural from vanilla flora, CC0 pack, licensed pack), water SSR + planar
+  fallback, indoor shafts (godrays.omwfx already has an interior branch), sun contact shadows, night glow/flicker.
+  Facts: groundcover is already in the WGSL corpus (`permutations.mjs:57,259`), so enabling it adds 0 keys;
+  `LightController` flicker phase floor 0.25 (vanilla).
+- Top 4: K procedural groundcover, N contact shadows, M indoor shafts on mid, O night glow via bloom. DECISIONS-PENDING
+  rows 45-49. Notes only, no run, no bake.
+
+## Pass 297 (2026-12-10): rows 46-47 as ready diffs (hotfix 16)
+
+The maintainer approved rows 46 (N) and 47 (M) for hotfix 16. Two diffs in `~/opentes3-work/gfx-diffs-combined/`, made on a
+`git archive` copy of `216774677` with the round-3 stack applied; nothing in engine/ or play/ is committed.
+
+- **Head moved under round 3.** `9afa7d468` added `web stable light sets` where r3-40 and r3-42 add their settings
+  (`shaders.hpp`, `settings-default.cfg`): r3-40/42 fail `git apply` on `216774677`. Two additive conflicts, resolved in
+  `r3-stack-rebased-216774677.diff` (sha256 984230b2f5b2; the five round-3 diffs as one). r3-39 also carries r3-43's
+  `smaa.omwfx` files (noted in hotfix16-plan).
+- **Design: internal techniques, not chain entries.** Adding `contact`/`shafts` to the `chain` string would change it on
+  every tier and ripple into godrays/lookab/edgeaa/fx-killlist/s1614plan tests and look-ab.mjs (the harness legs compare
+  the chain). Instead `PostProcessor::loadChain` (web only) inserts them before `adjustments` as internal techniques (like
+  eyeadapt: not in `chain`, never saved), from `[Post Processing] web contact shadows` / `web interior shafts`. Chain
+  string unchanged on every tier (tested).
+- `r4-46-contactshadows.diff` (sha256 dd7c91315bc1): new `contact.omwfx` (both trees + CMake): half-res `march` pass,
+  12 taps over 40 units toward the sun in view space (IGN jitter, distance-scaled bias, thickness 40), level-0 depth reads
+  only; `final` multiplies by `mix(1, shade, 0.45 x daylight x sunVis)`, outdoors only, not underwater, fades by 3072.
+  Page: mid/high (`__contact`), not on a capped iGPU (`omwTierGpuCap` sets `contact: false`, no cap token), `?contact=0|1`,
+  kill-list/`FX_EFFECTS`/configcheck/toml `contact`, `omwFxFromSettings` -> `fx=`. Log `[pp] contact shadows on|off`.
+- `r4-47-shafts-mid.diff` (sha256 84ec30c19e1f): new `shafts.omwfx`: the godrays interior branch alone, 16 taps, length
+  0.4, threshold 0.9, strength 0.28, pane colour clamped to 1 (float scene), and a **wash guard** (mask alpha = bright
+  glass share, averaged along the shaft; shafts fade from 0.3 to 0.65) for Mournhold-style glass walls; the rays pass reads
+  nothing outdoors. Mid only (`__shafts`, computed after `__godrays`), never beside godrays (page and C++ both check),
+  `?shafts=0|1`, `[fx] off shafts`. Log `[pp] interior shafts on|off|off (godrays)`.
+- Tests: new `server/test/contactshafts.test.ts` (files, CMake, loop reads level-0, loadChain insertion, settings, page per
+  tier and switches, chain unchanged); updated fx-telemetry, fx-killlist, gpu-class (`contact: false` under the cap),
+  webgpu-wgsl (technique lists).
+
+Checks (no docker, no harness, no bake):
+- Stack on a fresh archive of `216774677`: r3-stack-rebased -> r4-46 -> r4-47, each `git apply` rc 0; tree identical to the
+  scratch tree.
+- Server tests via capped.sh (contactshafts, fx-telemetry, fx-killlist, gpu-class, webgpu-wgsl, omwfx-fxc, omwfxreserved,
+  omwfx-no32f, edgeaa, godrays, lookab, configcheck, s1614plan, emasm-args): 175 tests, 165 pass, **0 fail**, 10 skip. tsc ok.
+- syn-hooks 3 modes (plain, TEST_HOOKS, `-D__EMSCRIPTEN__`) on postprocessor.cpp/.hpp, settings postprocessing.hpp: all ok.
+- `node --check` on the 6 inline scripts of the stacked index.html: all ok.
+- `r3-perm-check.mjs` (r3 top vs r4 top): **scene key list identical, 195 keys, scene sources 800 = 800**; omwfx keys
+  29 -> 36 (contact march.vert/march.frag/final.frag, shafts mask.vert/mask.frag/rays.frag/final.frag); all 7 through the
+  bake's `translate` (glslang -> SPIR-V -> naga validate): **7/7 ok, 0 `fxcLoopSamples` hits**.
+
+Open for the hotfix-16 proof (1 lane): contact shadows at noon on feet (Seyda Neen dock) and rocks, both renderers, halo
+check at silhouettes; interior shafts by day in a windowed interior on mid plus a Mournhold glass interior (wash guard),
+`[pp]` boot lines, s989 cost. Look calls: contact strength 0.45 and length 40; shaft strength 0.28. Follow-up idea (not
+drafted): the same wash guard for high's godrays interior branch. Notes only, no run, no bake.
+
+## Pass 298 (2026-12-10, head `326459c9b`): hotfix 15 carries round 2 in full; hotfix 16 replanned; proof list and cut order extended
+
+- DECISIONS-PENDING section A: rows 4, 5, 22/37, 25, 38 (and 33/34/36 + bloom from `d683b2b17`) marked **shipping in
+  hotfix 15**; rows 25/38 removed from section B; procedural grass recorded as shipping OFF (`?grass=1`).
+- hotfix16-plan: SW2 and skin dropped (landed in 15); round-3 stack + r4-46/47 kept; row 10 = grass default decision after
+  the hotfix 15 trial. `git apply --check` of `r3-stack-rebased-216774677.diff` on `326459c9b`: **fails in 9 of 37 files**
+  (round-2 additions beside the same lines); rebase on the hotfix 15 bake head once it is settled.
+- `~/opentes3-work/hotfix15-graphics-proof.txt` (`.pre298` kept) runs 22-30 and `gfx-proof-verdicts.md`: round-2 checks
+  (attribution, stills, s993 SH2, s1280 skin + parity, coast reflection A/B) and the grass trial (s989 A/B, 0 `wgsl miss`,
+  three region stills). ~10 h 05 on 1 lane. New cut order: high SSAO > vd24k->16k > HDR > bloom > god rays > PBR/gen maps
+  > water; mid SSAO > HDR > bloom > PBR/gen maps > water > haze.
+- hotfix15-whats-new player half: the new features and their off switches. Notes only, no run, no bake.
+
+## Pass 299 (2026-12-10, head `d3654e47b` = hotfix 15): hotfix 16 stack rebased into one diff
+
+- `~/opentes3-work/gfx-diffs-combined/hf16-stack-d3654e47b.diff` (42 files): r3-39..43 + r4-46 + r4-47 + fixups, in that
+  order; `git apply --check` on `d3654e47b` rc 0. Per-item `hf16-NN-*.diff` written beside it; r3/r4 originals untouched.
+  smaa.omwfx moved 39 -> 43. All `[fx]` name lists carry round 2 + grass + the 7 new names (configcheck's lacked round 2 on
+  head: fixed in the stack). gpu-class iGPU full-tier case expects contact/distland false.
+- Checks: 12 server test files 167 pass / 0 fail / 10 skip; tsc ok; syn-hooks 33/33 ok (11 files x 3 modes); node --check
+  6/6; perm-check scene keys identical (211, 840 sources), 26 new omwfx sources translate+validate, 0 fxc hits.
+- **Finding:** with the host shader tools linked, `webgpu-wgsl` OT3-248 (world-capture hashes) FAILS on the stack (passes
+  on `d3654e47b`): wind (r3-40) changes objects.vert/shadowcasting.vert under the checked-in capture. Must be refreshed with
+  item 40 before the bake. Look call: distant land (r3-39) now runs at high's vd 24576, not 16384. Notes only, no run, no bake.
+
+## Pass 300 (2026-12-10, head `c5739c517`): hotfix 16 stack r2, capture fixture refreshed
+
+- `~/opentes3-work/gfx-diffs-combined/hf16-stack-r2.diff` (43 files) = pass-299 stack rebased on `c5739c517` (TIER
+  rows keep `vd` first after `7eac273e8`; wind/distland right after vd) + `hf16-98-fixture.diff` (7 capture-hash
+  entries recomputed and marked: shadowcasting.vert + 4 objects.vert for r3-40 wind, sky.vert + sky.frag for r3-42).
+  `git apply --check` on head rc 0.
+- Tools linked: webgpu-wgsl 38 pass / 0 fail / 2 skip (capture/bake output only); 13 other stack files 148/148; tsc ok.
+- hotfix16-plan section 6. Notes only; no bake, sweep, push or deploy.
+
+## Pass 301 (2026-12-10, head `0368350be`): clang in the syntax gate
+
+- No clang on the host; clang 21.1.8 unpacked from the Ubuntu debs into `~/opentes3-work/clang-host/root` (no root).
+  `~/opentes3-work/bin/syn-hooks.sh` gains `SYN_CLANG=1`: each mode also runs under clang++ `-std=c++20 -fsyntax-only`,
+  same includes and stub (`syn-hooks.sh.pre301` kept). Default unchanged.
+- Regression: pre-fix `fast_uniforms.cpp` (`cfa497a37^`) g++ ok, clang FAIL (anonymous-namespace explicit
+  instantiation), fixed file ok: the gate now catches the hotfix 15 bake break.
+- Scratch copy of head + `hf16-stack-r2.diff` + mwscript files of `e9727ce59` (findings 297/298, includes
+  `8924713bf`): 14 C++ files x (g++, clang) x (no hooks, hooks) = **56/56 ok, no clang-only error**.
+- Limits: host libstdc++/x86_64, not emsdk libc++/wasm64; exact match needs a one-time `docker cp` of the emsdk
+  upstream by the coordinator. Note `syntax-gate-clang.md`. Notes only; no bake, sweep, push or deploy.
+
+## Pass 302 (2026-12-10, head `c5b296208`): round 5, interior lighting at night
+
+- [`round5-interior-lighting.md`](round5-interior-lighting.md): falloff (F), lamp ambient wrap (P0), per-cell
+  irradiance probes (P1), point-light shadows (S), each costed per tier and for WebGPU keys.
+- **Findings:** lamps pass ambient 0 (`lightutil.cpp:106`) though the shader and light buffer already carry a per-light
+  ambient: P0 is a 0 ms, 0-key bounce. The `?lightquad` QA switch (`play/index.html:2069`) has no constant term
+  (`a = r^2/(16 d^2)`: 4.0 at r/8), so it burns out more than linear; the bulb form needs `UseConstant,1`.
+- Recommendation: P0 + fixed F frames first; I3(a) lamp-aimed actor shadow; P1 later; point shadows no. Rows 50-54.
+  Notes only; no bake, sweep, push or deploy.
+
+## Pass 303 (2026-12-13): round 5 drafts for hotfix 16 (rows 50-52, maintainer-approved)
+
+- Drafted three diffs stacking after `hf16-stack-r2.diff`: `r5-50-lampamb.diff` (interior lamp ambient = colour x 0.12
+  on mid/high via `[Shaders] web lamp ambient`, `?lampamb=`, `[fx] off lampamb`, fx= telemetry), `r5-51-lightquad-fix.diff`
+  (page: bulb-form constants for `?lightquad`), `r5-52-actorshadow-lamps.diff` (interior directional light/actor shadow aimed
+  from the 4 strongest lamps at the player, smoothed 0.5 s, `[Shaders] web lamp shadow`, `?lampshadow=0`, `[fx] off lampshadow`).
+- Checks: apply rc 0 x4; syn-hooks 30/30 (g++ + clang, 3 modes); node --check 6/6; 8 server test files 70/0 fail; tsc ok;
+  perm check 211 keys and every hash identical. DECISIONS-PENDING rows 50-52, hotfix16-plan sections 2, 3 and 7, INDEX updated.
+- Notes only; no bake, sweep, push or deploy. wasm-build/webgpu untouched (other agents' WebGPU fixes).
+
+## Pass 304 (2026-12-13, head `cd9e05957`): WebGPU readiness audit
+
+- [`webgpu-readiness-audit.md`](webgpu-readiness-audit.md): 11 bridge paths that draw less than WebGL2 (wgsl miss,
+  texture skipped/missing, unsupported stream/topology, uniform not found, no occlusion glare, post/shadow/depth
+  fail paths, hidden-GL quieting); "unused"/"glDefault" are GL-matching, not gaps.
+- Findings: pipelines and shader modules still created synchronously (likely the live load freezes); the WebGPU
+  `[telemetry]` line carries only `draws= gpuMs=- pipelinesNew= pipelineMs=`, so missingModules/missingTextures/
+  skipped never reach live data; WGSL 2.9-4.9 MB br for every WebGPU client; Firefox still unproven.
+- Must fix before WebGPU stays default: async/prewarmed pipelines, telemetry parity counters, the misses they
+  name, firefox out of `webgpuFor`. Proposed gate: s1010-s1013, s1613, s989, s990, s994, s1280 at 0 misses, plus
+  24 h live thresholds. Notes only; no bake, sweep, push or deploy; wasm-build/webgpu untouched.
+
+## Pass 305 (2026-12-13, head `2c3d8de98`): WebGPU coverage gaps
+
+- [`webgpu-coverage-gaps.md`](webgpu-coverage-gaps.md): which runtime shader keys the WGSL corpus lacks and which
+  texture formats the bridge refuses (readiness audit item 3).
+- Findings: (1) the in-game Options (max lights 8-64, the Lighting reset to `settings-default` 16, clamp/classic
+  falloff/force PPL/clustered/particle point lighting, water sunlight scattering/wobbly shores/rain ripple detail) change
+  global defines the corpus has one value of; persisted in user settings.cfg, so a player who touched them loses every
+  scene draw on WebGPU for good. (2) generated normal maps (OT3-1157) have no stationary key (`normalMapUV=1`,
+  `reconstructNormalZ=1`, no follow): objects vanish on revisit once the map is ready. (3) hand-listed NIF materials
+  miss alpha-test/blend x second-slot combos. (4) doll FORCE_OPAQUE lacks enchant/generated keys. (5) captured keys stale.
+  (6) every retail texture format is handled; BC4/5/BC7/16-bit are mod-only refusals. (7) proposed miss fallback module.
+- Notes only; no bake, sweep, push or deploy; wasm-build/webgpu untouched.
+
+## 2026-12-13: research pass 306 (WebGPU permutation scan, gap 3)
+
+- New note `webgpu-permutation-scan.md`. A throwaway scanner (scratchpad only) read every NIF in the three retail
+  BSAs (7,320 files, 7,318 parsed, 34,762 drawables). Per drawable it recorded the texture slots and units, the
+  alpha blend/test/function, env, the UV controller units and the particle flag, ran each tuple through
+  `materialDefines()` and diffed it against the 53 `objects.vert` keys of `permutations()`.
+- **23 tuples, 13 covered (96.8% of drawables), 10 missing (1,114 drawables, about 115 meshes).**
+  - The top missing key is diffuse with **blend + test GEQUAL 518** (1,007 drawables, 72 meshes: dead trees and
+    flora). The list has blend+test only with GREATER.
+  - Next: diffuse+env@unit3 (54/16), particle+glow (19/9), blend+glow@1 (10/10), additive+env UV-animated,
+    blend+env, the dark-only particle, additive+dark (static and `0,1`), unblended glow@1 (werewolf head).
+- **A unit-number bug in the hand list:** `diffuse+glow` uses emissiveMapUV 0 and `diffuse+env` uses envMapUV 0.
+  A NIF glow slot is always unit 1 or higher (UV define = unit, shadervisitor.cpp:691), and the NIF env effect is
+  unit 3 (nifloader.cpp:638).
+- **Cost:** about 400 KB raw (~72 KB br) and ~5 s of bake per material, so about 0.7-0.95 MB br in all.
+  Renumbering is free.
+- Notes only; no bake, sweep, push or deploy; `wasm-build/webgpu`, `play/` and `openmw/` untouched.
+
+## 2026-12-13: research pass 307 (WebGPU non-object coverage)
+
+- New note `webgpu-coverage-nonobject.md`: pass 306's check for terrain, water, sky, groundcover, spell VFX and
+  post-processing on the hotfix 15 defaults.
+- Covered: terrain grouped/per-layer/composite, including generated RG8 normals (the grouped path refuses, so the
+  `normal(rg)*` keys are hit); every water tier x realism x ripple x blur combination; sky; weather particles;
+  aerial haze (a uniform); the omwfx chain. Unused keys: the `base layer*` terrain keys (`blendMap=0
+  writeNormals=0`) are never produced, because the base layer also gets a blendmap.
+- Gaps, ranked: Frost/Lightning Shield shells (additive+darkMap@1, TexMat `0,1`); Alteration area (additive+envMap@3,
+  TexMat `0` only, which `texMatUnits` cannot express); Mysticism area (additive+dark); bloomlinear's six static
+  uniforms (a HUD edit recompiles, misses and drops the chain); groundcover with generated normals (grass is off by
+  default); realism with the 512 ripple map (QA only).
+- Spell VFX scan: `meshes\e\` 342/355 drawables hit; bolts 40/40; sky meshes 28/28.
+- Notes only; no bake, sweep, push or deploy; `wasm-build/webgpu`, `play/` and `openmw/` untouched.
+
+## 2026-12-13: research pass 308 (hotfix 15 WebGPU proof plan)
+
+- New note `hotfix15-webgpu-proof.md`: for OT3-1787..1794 and the permutation batch, the scenario that proves each,
+  the probe values (`omw_wgpu_prewarm`, `omw_wgpu_pipelines_async`, `pipelines_after_warmup`) and log lines
+  (`[gpu] limits:`, `[telemetry] missModules=...`, `failed-this-tab:wgsl-miss`), and the readiness-audit gate.
+- Existing: s1000, s1001, s1002, s1010-s1013, s988, s992 (both), s994, s1280, s1613, s1614, s178.
+- New specs: s1711 wgsl-miss fallback, s1712 wide canvas, s1713 quiet join (conditional), s1714 prewarm two boots,
+  s1715 Options pins, s1716 permutation views. One lane, no retry, Arc.
+- Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 309 (WebGPU memory and render-target failures)
+
+- New note `webgpu-memory-and-rt-failures.md`: render-target size (the page caps at 4/5.5 MP, yet live saw
+  9144x3936: an uncapped resize path to find; clamp at `_omw_set_resolution` and per target), RT OOM handling
+  (error scopes, fallback ladder, not a device-loss sticky), invisible tab kills (boot-pending mark), wasm heap
+  (K1 for WebGPU, arenas by tier, low-tier INITIAL_MEMORY), the four live out-of-memory browsers (read their
+  `[mem] oom` lines first), WGSL split by family/tier (P2).
+- Notes only; no bake, sweep, push or deploy; `wasm-build/webgpu`, `play/` and `openmw/` untouched.
+
+## 2026-12-13: research pass 310 (re-rank after the WebGPU readiness work)
+
+- INDEX section 1 rewritten: live (hotfix 13 + WebGPU default), hotfix 15 (look set + OT3-1787..1794 + permutation
+  batch), hotfix 16 (rounds 3-5); the pass-287 top 10 moved to the archive.
+- Rule: WebGPU stability first (a failure there is a blank world). New top 5 after hotfix 16: (1) render-target size
+  guard (36 MP canvas), (2) RT OOM fallback ladder + tab-kill mark, (3) miss-fallback hardening s1711-s1716 +
+  generated-normal key, (4) PBR-lite + generated normals default, (5) water sky-only RTT + K1/arenas for WebGPU.
+- Stale marks: `webgpu-pipeline-prewarm-plan.md` (prewarm done by OT3-1789/1792), `webgpu-coverage-gaps.md` findings
+  1/3/7 superseded, `webgpu-permutation-budget.md` stall mitigated. No note assumed maskMap was terrain (only the sky
+  and moon uses, which match OT3-1788).
+- Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 311 (WebGPU CPU memory: K1 for WebGPU, arenas)
+
+- New note `webgpu-cpu-memory.md`: who holds and reads decoded `osg::Image` bytes on WebGPU (bridge `fillLayer` raw
+  pointers, CPU mip box filter in `uploadLayer`, no device-loss re-upload, readback writes its own images, state
+  sharing is the real risk); design: release after the scene's upload via a bridge hook, refcount/variance guards,
+  stable stamp, reload-from-VFS branch with a counter, `?wgunref=`. Est. -80..-200 MB wasm with BC.
+- Correction to pass 309: the arenas are GPU buffers growing from 16/4/1 MiB to a 256 MiB cap; no wasm saving.
+  Arenas by tier -> P3 on field evidence; clamp arena max to `maxBufferSize` (P2).
+- Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 312 (PBR-lite + generated maps by default, top-5 item 4)
+
+- New note `pbr-genmaps-default.md`: the defaults are already on since `d683b2b17`; PBR-lite rides the global define
+  sets (no new keys); the generated-map stationary keys (coverage-gaps finding 2) are still missing: only the
+  follow-a-scrolling-diffuse pair landed. Exact key list G1-G9, cost per tier (estimates only, no measurement yet),
+  s1280 proof poses incl. the revisit "vanish" check, telemetry `fx=` split for the first real numbers.
+- Ready diff (not committed): `~/opentes3-work/gfx-diffs-combined/pbr312-wgpu-gennormals-guard.diff`, a WebGPU-only
+  `genNormals = 0` guard (`?wggen=1` lifts it) + normalgen test; apply --check, node --check, page tests via
+  ci/capped.sh in a scratch copy all pass.
+- Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 313 (WebGPU key-coverage checker)
+
+- New note `webgpu-key-checker.md`: design of a static checker (no g++/glslang) that enumerates the define
+  sets the engine can request from the page tier table, a classified switch table (with a lint against
+  unclassified `?switch`es) and a committed NIF tuple manifest, by rules R1-R8 (unit rule, alpha funcs,
+  generated maps, auto maps, enchant glow, FORCE_OPAQUE, UV units, DISTORTION) and fails on any set not in
+  `permutations()`; shrink-only allow list for rollout; plugs in beside `webgpu-wgsl.test.ts`.
+- Draft (not committed): `~/opentes3-work/gfx-diffs-combined/keychecker313/webgpu-keycheck.test.ts`, run via
+  ci/capped.sh: 71 sets, 52 missing on `433b19694` (flora GEQUAL, env unit 3, glow unit 1, G1-G9, enchant,
+  FORCE_OPAQUE gaps; over-generates without class/folder filters), 10 ms.
+- Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 314 (WebGPU render-target OOM step-down)
+
+- New note `webgpu-rt-oom-stepdown.md`: the render-target inventory with size formulas per tier (at high,
+  1080p, HDR and 4x MSAA, about 0.65 GB of targets, estimated; the 36 MP canvas is about 3.9 GB in post
+  targets alone); the scope helper and its 5 call sites; the R1-R10 ladder (MSAA, shadow res, secondary
+  shadow views, scale 0.75, water RTT, SSAO, scale 0.5, HDR with a reload, shadows off, WebGL2 for this tab
+  only); the page callback, never sticky; the rung remembered for 3 days; the telemetry field; the
+  boot-pending marker for tab kills; and a pure-JS chooser with 7 test cases.
+- Notes only. No bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 315 (WebGPU per-cell pipeline prewarm)
+
+- New note `webgpu-prewarm-per-cell.md`: OT3-1792 gaps G1-G6 (read at `ce5bbdd94`); per-cell tags learned in the
+  same localStorage list (keys used per interior cell / exterior region, via a weak `omw_wgpu_cell_begin` hook
+  before the scene.cpp ScopedLoads), v2 format with LRU bounds, storage keyed by a new WGSL hash with old-key
+  cleanup, target filter; per-load hold limits and a session hold budget; one shared priority limiter with
+  OT3-1789's async path; a shipped baseline list from a per-tier harness tour (s1717), stamped by WGSL hash;
+  telemetry `pw=`, proof s1718, host/static tests.
+- Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 316 (WebGPU plan after hotfix 15)
+
+- New note `webgpu-plan-after-hf15.md`: the open items of passes 304-315, deduplicated into W1-W16 (pass 309's
+  tab-kill mark and pass 314's marker merged; the canvas clamp done by OT3-1799, leaving the ALLOW_HIGHDPI call),
+  each with source passes, effort, rebake, dependencies and proof.
+- Bundles: hotfix 16 (stability: W1 key checker, W2 missing keys, W3 bloom static, W4 maxBufferSize clamp,
+  W9 prewarm list fixes, W5 RT OOM ladder, W6 tab-kill marker, W8 s1715 GUI probe, W7 if decided); hotfix 17
+  (memory and loading: W12 K1 unref, W10 per-cell prewarm, W11 baseline, W15 low-tier memory, W16 WGSL split).
+- Maintainer decisions: W7, W5 (R8/R10), W2a, W13, W14.
+- Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 317 (looks gap versus modded desktop OpenMW)
+
+- New note `looks-gap-vs-modded.md`: a coverage table of what modded desktop lists add that notes or hotfix 16 already
+  have, then six remaining gaps ranked: weather-driven sea state (water.frag constants, one uniform, no new WebGPU key),
+  grass tinted by land vertex colour, far-sea normal tiling fade, rain puddles, dust in interior shafts, full-moon
+  shadows; asset licence table (no third-party hosting; every gap is procedural).
+- Notes only; no bake, sweep, push or deploy.
+
+## 2026-12-13: research pass 318 (round 6 draft: sea follows the wind, far-sea fade)
+
+- New note `water-sea-wind-far-fade.md` and draft `~/opentes3-work/gfx-diffs-combined/r6-sea-wind.diff` (11 files), stacked after
+  `hf16-stack-r2` -> r5-50 -> r5-51 -> r5-52: water.frag uses the existing `windSpeed` frame uniform plus a new `waterSea` uniform
+  (RainSettingsUpdater, `[Water] web sea state`) for wave strength, scroll and chop, and fades the far normal (6000-16000 u) to a
+  larger octave and flat; page switch `?seastate=0|1` (every tier on), `[fx] off seastate`, server FX_EFFECTS + tests.
+- Checks on scratch copies: apply order ok; syn-hooks water.cpp 6/6 ok (g++ + clang); perm check scene keys identical (211),
+  new water.frag sources translate ok; fx-killlist/fx-telemetry/configcheck 58/58, tsc ok. DECISIONS-PENDING rows 60-61.
+- Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-13: research pass 319 (round 6 draft: grass takes the ground's colour)
+
+- New note `grass-ground-tint.md` and draft `~/opentes3-work/gfx-diffs-combined/r6-grass-tint.diff` (12 files), stacked after
+  `r6-sea-wind.diff`: `applyLandTint()` samples LAND VCLR bilinearly per groundcover instance at chunk build; a per-instance
+  `aTint` (location 5, divisor 1) and a `groundcoverTint` user value -> local define (global default 0, like simpleLighting);
+  groundcover.vert/.frag multiply the diffuse by it; `[Groundcover] web ground tint = true`; permutations.mjs adds one program
+  (`groundcover grass (ground tint)`), wgsl-prep.mjs maps `aTint` to 5.
+- Checks on scratch copies: apply order ok (6 diffs); syn-hooks 18/18 ok (g++ + clang); perm check 211 -> 213 keys = the one new
+  program's two stage keys, 0 gone, 0 failed, translate 12/12, 0 fxc; server 74/75 (the one failure is pre-existing on the
+  r6-sea-wind top). DECISIONS-PENDING row 62.
+- Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 320 (hotfix 16 stack: two broken server tests fixed)
+
+- `hf16-stack-r2.diff` corrected in place (`.bak` kept): r3-39 (distant land) made high write composite map 1024 and lengthened the
+  `high:` tier line; `webgfxsettings` and `webgpu-accept-sky` (s1002) still expected the old page. Test edits only.
+- Full order r2, r5-50..52 on `5c64fa402`: applies; 204 page/graphics test files 1299 pass, 1 fail (`icu-once`, also fails without the
+  stack), 125 skip; tsc ok. Whole suite on `351078be5`: no failure added. Details: hotfix16-plan section 7.
+- Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 321 (wrong memory numbers, the canvas's real owner, low tier, live hitches)
+
+- `used-memory-rebase.md`: finding 424 / OT3-1819 against our notes. Live: 11025 of 11664 `usedMb` readings below zero, and every
+  reading too low. Falls: the 456-651 MB baseline, the low-tier sum, the 1100/1600/2200 budgets, K7/M2/W15 as P3, the batch 39 and
+  44 bars. Stands: K1's texture arithmetic, `jsMb`, all GPU figures and the ladder. `sbrk(0)` never falls, so A/Bs need two boots.
+- `canvas-size-one-owner.md`: SDL multiplies the page's device pixels by the DPR again (5 of 230 live sessions, up to 52.7 MP);
+  OT3-1799's clamp leaves the engine at the old size. Draft `hf15-canvas-one-owner.diff` (`973c0eef604b`): 6 of 7 screen cases fail on
+  the head, 7 pass with it. Resolves W7 without a maintainer call.
+- s1712 rewritten on paper and as `hf15-s1712-r2.diff` (`c369961a6640`): leg A DPR 3 at shipped caps (OT3-1799), leg B 9144x720 with the
+  page's caps lifted (OT3-1790). `s1712plan.test.ts` 3/3. Not run. Proof plan, WebGPU plan status and decisions rows updated.
+- `low-tier-looks.md`: three next improvements for low (rows 63-64). Corrects SH4 ("~free" at 1024 is not). WebGPU reports no GPU time.
+- `hitches-streamed-reads-live.md`: 947 live hitch windows, 78% with a blocked read, 23% with a cell change, 10% with a new pipeline;
+  100 of 212 slow reads in a cell are voice lines. Draft `v1-voice-no-block.diff` (`632ce7d5b41a`), page tests 5/5, compile 6/6.
+- INDEX top 10 re-ranked. Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 323 (loading order, crowds, textures, low tier at 30 fps, upstream's autumn)
+
+- `loading-archive-order.md` (new): why a first visit waits, and archives in play order. Computed: ship and Seyda Neen 127 -> 27 pieces. Measured on a
+  bench in Chromium, not in the game: 246 -> 61 s at 10 Mbit/s, 51.6 -> 13.2 s at 50. Tool `reorder/reorder-bsa.mjs`, every file compared byte for byte. Row 66, OT3-2208 to 2210.
+- `hitches-streamed-reads-live.md`: correction box. The slow read log stops at 30 lines a session; the counters say 448 s blocked in 9.7 visible hours.
+- `characters-up-close.md` section 7: people are 15-19% of the draws live, 0.5-1.0 ms of main thread each, most of it not drawing. OT3-1114 and GPU skinning to P3.
+- `textures-sharper-up-close.md` (new): coarseness of the retail textures, three filters measured, the texture's own grain (row 67, OT3-2213). The server upscaling route is closed by
+  `docs/LEGAL.md`; `archive/realism-track.md` corrected.
+- `low-tier-looks.md`: a budget at 30 fps (row 68). Two live sessions "at 24 fps" fit a 24 Hz screen, not a slow machine.
+- `upstream-rendering-since-fork.md`: 290 merges since September. Draft `up-5506-lua.diff` (`e13d5e0de790`, OT3-2211); !5790 for the main-thread lane (OT3-2212).
+- `hotfix15-webgpu-proof.md` section 5: the first lines from the proof of `0bc4bf81a`. No screenshots or graphics scenarios yet.
+- Landed by other lanes during the pass: GPU time on WebGPU (OT3-1893), travel prefetch (OT3-1697), loading pictures (OT3-1231). Ranks 3 and 10 changed for it.
+- INDEX first screen rewritten, older pass summaries moved under section 3. Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 324 (files in small bites, grain, smoke, the doll, a roadmap)
+
+- **Tested drafts** in `~/opentes3-work/gfx-diffs-combined/` (README table "Pass 324"): `sfs-bytes-first.diff` (OT3-2209, bench in Chromium: middle wait while walking 0.44 -> 0.07 s at 50 Mbit/s), `self-grain.diff` (OT3-2213, off),
+  `plume-light.diff` (OT3-1296 SM1), `doll-supersample.diff` (OT3-1519), `hidden-gl-links-counter.diff` (proof for OT3-2219). None seen in the game.
+- `what-players-see-up-close.md` (new): eleven things, one verdict each. The fog of war needs nothing (32 and 64 values look the same). No live freeze over 0.3 s during play belongs to a spell effect.
+- `roadmap-after-christmas.md` (new): twelve steps. `upstream-rendering-since-fork.md`: !5790 read whole, 15 files, a step for each; the room ray has a second user that needs the nearest hit.
+- `hitches-streamed-reads-live.md`: 739 live windows with a frame of 0.2 s or more: 75% with a blocked read, 6% with only a new pipeline, 19% neither.
+- `hotfix15-webgpu-proof.md` section 5: a draw costs 23-28 µs of the main thread on the loaded Arc machine, and no pipelines are made once the world stands; `frameMs` is not the frame; two missing shaders on `0bc4bf81a`; the half-second frames of s1726 explained by finding 826, not measured.
+- Withdrawn by this pass: its own prototype of a hidden shader interface (OT3-2219 had landed); a fetch-ahead list for spell effects (the four live reads were at the start, not at a cast); another lane has since landed one from the code (finding 929, `2b26fc11b`). To be withdrawn by the maintainer: row 47.
+- Drafts that no longer apply: `rank7-hidpi-hu1-r2` (6 places), `hf16-43-smaa` (22), `hf16-47-shafts-mid` (25). INDEX top 10 ranked again. Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 327 (the first places, the water cameras' test, what pops at the cell edge)
+
+- `paging-what-pops-at-the-cell-edge.md` (new): counted over 5,200 crossings, a visible pop in 62% on mid, 11% on low, none on high; mid at 0.005 brings it to 19%. Draft `mid-far-objects.diff`, page only.
+- `first-ten-minutes.md`: no stills of the ship, creation or office exist. Scenario draft s2165, read by the scenario reviewer and corrected; not run.
+- `cameras-that-are-not-the-eye.md`: draft test `sidecameras-guard.diff`; the fog of the water cameras waits until after Christmas.
+- No new build to judge. Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 328 (what pops, as a proposal; what the rebuild changes; where the time goes)
+
+- `paging-what-pops-at-the-cell-edge.md` rewritten. A walk through every row of cells, with far pieces kept as built and with hills and the sea in the way: mid shows a pop at 22% of 3,254 crossings on land (pass 327's 62% did not look at hills). 0.005 (OT3-2607, landed on
+  `ot3-fan-b6-farshape` during the pass): 5%. 0.003: 0.4%. `lod factor` does not matter. Ticket OT3-2632. Tool kept in `~/opentes3-work/gfx-diffs-combined/tools-pass328/`.
+- A line "Rebuild (pass 328)" in 45 notes: obsolete, easier, cheaper or unchanged, and the step of `docs/webgpu-engine/PLAN.md`.
+- `hotfix15-webgpu-proof.md` section 6: the rehearsal of `fa9f1157`. No graphics time in the logs. Recording the draws is 41 to 57% of the frame on high; what kept draws should save does not show; loaded machine.
+- INDEX: the top 10 is now three lists, low, mid and high.
+- Notes only; no bake, sweep, push or deploy. Two of this pass's runs were stopped by itself (a wrong constant; a longer question).
+
+
+## 2026-12-22: research pass 329 (kept draws; what small machines get)
+
+- `perf-kept-draws-what-moves.md` (new): `fa9f1157` has none of findings 1320 to 1322. "moved" is a draw's last reason, counted in every frame it waits. Indoors it is re-skinned bodies, one draw per camera (r = 0.98); after a load 120 to 230 still draws
+  a frame more for 10 to 15 s, by inference finding 1321's cause; outdoors on high about 340 without a known reason (OT3-2635, harness only).
+- `hotfix15-webgpu-proof.md` section 6 corrected: its kept share and `moved` counts come from rooms; its long night frames come right after journeys.
+- `low-tier-looks.md`: the live log against s2097's goal, by place, tier and renderer. The main thread limits nearly every integrated machine. The older table had missed an RDNA 2 Radeon. The `[gl]` line has another session id than `[telemetry]`: join them by address and time inside the pipe.
+- INDEX: OT3-1127 (lower resolution) enters low's list, stars leave it; mid unchanged; high's rebuild row has a computed share.
+- Next: the first build with 1320 to 1322 (s2097, s2005, s2581 on an idle machine), then the reasons outdoors, then a week of live `gpuMs=`.
+- Notes only; no bake, sweep, push or deploy.
+
+
+## 2026-12-22: research pass 330 (one hour with the pictures; step 1 on low and mid; the water's second picture)
+
+- `christmas-look-review.md` (new): ten looks, five of them questions, for the build of 23 December. Two gaps found on the way and closed by the scenario agent: contact shadows (on, never judged on dry ground) and the lighter rain had no picture planned.
+  Read: s2096 records low with the old rain water only, so a yes needs low recorded after the answer; the plan now does that. Sun cap, day colours and indoor shadows need no new pipelines.
+- `webgpu-step1-low-mid.md` (new), computed: the rebuild's cull model at the pose of the Balmora street, live draws on low (93 windows), ranges for the costs. Net: low 34% (28 to 41), mid 24% (19 to 30), high 21%. Pass 329's 27 to 29% for high used 1,762 draws; one outdoor log of
+  `fa9f1157` shows 2,115 to 2,556. The counting needs a build of `ot3-fan-wgen`, not the Christmas one.
+- `water-refraction-distance.md` (new), read and computed: the refraction has no distance limit; on high 304 merged parts are drawn again in Vivec, 177 of them beyond 8,192 units.
+- Corrected: `perf-kept-draws-what-moves.md`, `low-tier-looks.md` (GPU time and `?aniso=` exist now), `pictures-2026-12-22.md` (lamp shadows are merged off), rows 63 and 72.
+- Next: judge the pictures of 23 December; read the outdoor `draws=` on mid from them; then s2581's count on a build of `ot3-fan-wgen`.
+- Notes only; no bake, sweep, push or deploy. The two models ran for ten seconds each; no test was needed.
+
+
+## 2026-12-22: research pass 331 (the main thread ranked; the 340 draws; the first five minutes)
+
+- `perf-kept-draws-what-moves.md`: OT3-2635 answered from counters that s2005 and s2009 had already saved. Outdoors on high the refusals are "the mesh changed", though it did not: copies of a mesh share the draw callback of the original, and with it the table of records and
+  the stamp (read in the code). Ticket OT3-2645, draft `kept-own-callback.diff`: syntax gate ok, no test, not run in a browser. A host model with the real slot table also gave a wrong shape in 0.7% of its frames; never seen in the game.
+- `perf-main-thread-what-is-left.md` (new): one frame by part, measured on 1 December on high, then what is left for low and mid, mostly computed or guessed. New: bones that carry nothing (OT3-2646).
+- `first-five-minutes.md` (new): one page for the maintainer, ten rows.
+- Corrected: the profile with 1,762 draws is Seyda Neen, not Balmora; the ship's grain is on in the next build; easing movements is not for Christmas.
+- Next: `lua` in `phases=` on low; `moved=` outdoors on high, with or without the fix; then the pictures of 23 December, and s2165.
+- Notes only; no bake, sweep, push or deploy. The syntax gate and the small host model ran through `ci/capped.sh`.
+- **Added on 23 December:** OT3-2645 is built (finding 1422, `66acd1393`, by the WebGPU agent), so the draft is done with. The wrong shape lasts as long as the view stays the same. The line that the review of OT3-2628 found nothing to add was out of date and is corrected.
+
+
+## 2026-12-23: research pass 332 (Lua by part; the run for Balmora and Vivec; names and numbers of the retail files)
+
+- `names-that-must-exist.md` (new): every name and number in our cfg against the retail archives, the ESMs and four public copies of Morrowind.ini. Four faults, all from OpenMW's template, which a desktop launcher overwrites: snow and blizzard clouds (OT3-2652), the blizzard's
+  sound (OT3-2656), both moons too small (OT3-2660), class questions and level-up texts (OT3-2657, the maintainer's call). And two pieces of cloud pictures that no list fetched ahead (OT3-2654, page only).
+- `perf-lua-frame-by-part.md` (new): measured on 1 December, counted again on the host, computed for today: about 3.3 ms on every tier. No saving is both safe and worth 0.5 ms. The collector's stop of about 10 ms once a second is ticket OT3-2651.
+- `perf-profile-balmora-vivec-run.md` (new): the commands, log lines and traps. Balmora does not have clearly more people near than Seyda Neen.
+- `?perfstats=1` shows Lua too low (OT3-2653).
+- Tools and drafts: `~/opentes3-work/gfx-diffs-combined/`, README under pass 332.
+- Next: the pictures of 23 December, with a night (moons) and Solstheim in snow among them; then the profile run; then the title music and the other pieces of the boot lists.
+- Notes only; no bake, sweep, push or deploy. Single test files and host simulations ran through `ci/capped.sh`; nothing ran in the game.
+
+
+## 2026-12-23: research pass 333 (what differs from the original by mistake: records, meshes, scripts, copies)
+
+- `differs-from-the-original.md` (new): all records and 7,481 meshes read by script and held against our code. Three faults of one kind, all only online, all committed on `ot3-fan-hf15scen` for the bake of 12:00 UTC: idle gestures and the creatures' sounds in them (OT3-2663), torches (OT3-2669,
+  peer), Dwemer ghosts (OT3-2670). Unit tests and syntax gates only; nothing ran in the game.
+- Corrected on the way: ancestor ghosts are not solid without their ability (the mesh is at 0.45); the first message about them said so.
+- Tickets left: OT3-2665 (werewolf view), OT3-1540 (shared colour, still in the code).
+- Low, first ten minutes: no fault that is only on low; people drawn to 3,072 units is the largest difference.
+- Removed: the stray file `docs/graphics-overhaul/0` (numbers, committed by accident in pass 160).
+- Next: the verdicts of s2571 and s2170, the pictures of 23 December; then the list "Not looked at yet" in the new note, first person and beast races first.
+- Notes only by this ticket; the three drafts were handed over as diffs. No bake, sweep, push or deploy.
+
+
+## 2026-12-23: research pass 341 (the first 30 seconds, distant land, towns at night)
+
+- `first-thirty-seconds-and-doors.md`, `weather-against-the-original.md`: corrected, storms do not start empty; the meshes carry their particles. New: the ground is wet on arrival (OT3-2850, `a0b47bed2`).
+- `distant-land-and-horizon.md` (new): what begins and ends where; the hills jump on mid and high (OT3-1128, `?farhills=1` alone, `7dc63298f`, off); fog against the original's rule by weather.
+- `towns-at-night.md` (new): how much ground the lamps light; lamp light that appears at once is rare and not worth a mend.
+- Pictures of `1152f3dc`: both runs of s1481 looked at up to 04:43 UTC (Addamasartus, Seyda Neen outside, the lighthouse; 38 and 25 pictures). No fault. No GPU error in any verdict line.
+- Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass341/`.
+- Next: the pictures of s2009 `farhills`; s1280 at the three night places (draft `ot3-1065-night-town-places.diff`); the ash storm with `?fogend=40960`; s2198.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+
+## 2026-12-23: research pass 342 (low, almost for free; the early build's pictures; the top 10 made honest)
+
+- `low-what-is-nearly-free.md` (new): what low lacks against mid with its price; fog that starts earlier, moonlight, shoreline with foam for under 1 ms together (computed). The shoreline on low has no pictures booked. New idea OT3-2884: shade with a shape, not built.
+- `low-against-the-original.md` corrected: low has smooth edges; only cut-out leaves are hard, on every tier.
+- `pictures-2026-12-23-early-build.md` (new): s1481 on `1152f3dc`. Two faults: no world outdoors on WebGL2 in a thunderstorm (OT3-2909, dated from old s1000 logs to `02728dfef`), pink wood beside torches on WebGPU (OT3-2898, mend `04db200e2`, on by default, no picture yet). Pale rock tops against a low sun are a look question (OT3-2885).
+- `INDEX.md`: the top 10 says for each line what is in the release build (off) and what is only on a side branch; merged pieces of town taken off the lists.
+- Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass342/` (the highlight model, the contact sheet). One draft: `ot3-2852-s2198-rain-on-high.diff` (scenario only): the film of the storm had no rain, so it could not show the wet ground.
+- Next: s2198 against the table in `first-thirty-seconds-and-doors.md` (rows 2, 4, 6, 7, 8; row 5 only with the draft). It stands in the last block of the night list, so not before the night of 23 to 24 December. Then `lowfog` and `lowmoon` (from 19:10), `shore` on low, and whatever nobody asked about in the noon build's pictures.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 343 (wow for each millisecond, leaves)
+
+- `INDEX.md`: the state on tip `46ba4f8fb`, in four lists (merged and seen; on and unseen; off and waiting; open); wind and dark rooms join the top 10. `christmas-look-review.md`: every open question with switch, pair and cost in one row; two pairs on low were missing and are booked (`lowrooms`).
+- `over-the-whole-picture.md` (new): hit flash, blindness, fades, lightning, lamps against the limits for photosensitive players; OT3-3070. s2215 written for five changes without a picture, merged as `e922759ff`.
+- `displays-wide-colour-and-hdr.md` (new): nothing to mend; HDR is an idea for after the engine rebuild.
+- `ui-inventory-doll-hidpi-aliasing.md`: on WebGPU the figure in the inventory is missing; cause read in the code, mend described (OT3-3074).
+- `pictures-2026-12-23-morning-build.md` (new): every picture of `60271e3a` looked at so far; tickets OT3-2984 (turquoise creek) and OT3-3023 (a friend's place written as a key).
+- `wow-per-millisecond.md` (new): the ranking for the first ten minutes, and where we are behind a fresh desktop OpenMW. First is wind in the plants (OT3-1253), built, off and on no list; motion counted in its stills.
+- `leaves-black-cards-and-soft-rim.md` (new): black leaf cards by day explained (OT3-1542, mended in `02a30a9cb`, the live build has the fault); light through leaves drops in rank; a second, blended pass for the rim (modelled, OT3-1126).
+- Tools: `~/opentes3-work/gfx-diffs-combined/tools-pass343/` (offline view of a place from the game's files; holds retail data, never commit).
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 344 (WebGPU held against WebGL2)
+
+- `webgpu-against-gl-by-reading.md` (new): every state the engine sets for OpenGL against what the WebGPU bridge takes over, and every small picture in a window. No second fault like OT3-3074 found. A state that is not taken over is silent in the log; an idea for one log line is in the note.
+- Pictures looked at: the pairs of 30 November (s1000, s1001, s1002, s1010, s1011, s1013, s989) and of 22 and 23 December (s2003, s2145, s2205, 16 pairs of s1481). The dotted shore in the old ones is OT3-1014 and gone in the new ones.
+- Missing: pairs for the race window, class, birth sign, books, barter, companion, tooltips, save list. s1011 on the next build gives the first three.
+- Next: the pictures of the noon build; then the list "What would catch the next one" in the new note.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 345 (the first hour of a new player, as a picture)
+
+- `first-hour-look.md` (new): ship to Balmora, place by place, high, mid and low; what a newcomer notices first; which pictures are missing; the five changes that would do most.
+- Found: no look had been judged in cloudy weather, which is 60 of 100 rolls at Seyda Neen and what the opening script sets. One scene `lowfog-cloudy` was added to the step `lowfog` (`8fd8d9084`, scenario only). s2165 (ship, office) gets a firm place tonight.
+- Computed on the processor, not pictures of the game: ship, census office, Addamasartus, Andrano's tomb, three rooms of Balmora (two of their cameras were useless). `?roomshape=1` does next to nothing in the first hour.
+- Corrected: `first-five-minutes.md` row 9 (only leaves have stairs on mid and low), `pictures-2026-12-23-early-build.md` (the hair tuft hangs on the head), `christmas-look-review.md` (one paragraph on cloudy weather).
+- Next: the pictures of the noon build (s1011, s1481 picture 11, s2205, the creek, s2571, `lowrooms`, the wind films, `lowfog-cloudy`), then s2165; write what they show into section 1 of the new note.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 346 (three looks at once, towns at night, leaves)
+
+- The three open looks for low (early haze, wind, stronger colours) get one common pair and film (`ecab6e2a6`, step `rainlite` today). Computed: they do not disturb each other. Found on the way: the first-visit list of WebGPU pipelines was recorded without wind (`e7fd9be4b`, OT3-1253). `first-hour-look.md` section 5.
+- `leaves-far-away-too-thick.md` (new): today's distance correction of leaf alpha is too strong for the game's textures; alpha to coverage is no way for us. `leaves-black-cards-and-soft-rim.md`: its model lacked that correction.
+- `towns-at-night.md`: lamplight on walls against the original's rule, eight towns; what windows can do on today's engine; how many a newcomer sees by the hour.
+- Tools: `~/opentes3-work/gfx346/` (holds pictures from game files, never commit).
+- Next: the pictures of the noon build into section 1 of `first-hour-look.md`.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 347 (the look of the release)
+
+- `release-look.md` (new): every visible change between live and tip, by tier, from the page's own functions of both versions; the five a player notices first; what could look worse; costs added up against the limit; five lines of the release notes that the code does not bear out. A picture of 30 November and s2145 show the same street before and after (measured).
+- Seven notes of the top 10 copied from side branches, each with a line on where its code is. Top 10 checked row by row: B (its two engine faults are not written, though Plane says otherwise), A (its gain must be counted again after OT3-3036), notes linked. `hotfix15-whats-new.md` marked as out of date. Page changes end on 24 December at 08:00, not 12:00.
+- Found on the way, not graphics: a damaged page of the laptop's memory made git misread old versions of the page. Reported at 08:36, dealt with by the coordinator.
+- Next: the pictures of the noon build (from 13:45) into section 1 of `first-hour-look.md` and the column "seen" of `release-look.md`.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 348 (what all looks cost, the view on built-in graphics)
+
+- `release-look.md` sections 4 and 6 rewritten. Measured (from files of the run on `e737b718`, 22 December): whole frame on high 4.2 to 7.6 ms on the graphics card, effects after the scene 1.9 to 2.1 ms. The earlier sum of 6 to 10 ms mixed estimates for different cards.
+- Found: the blur of the glow reads four times as often as needed (OT3-3167, merged as `268a5f0ec` and `0058f774d`; no picture yet).
+- For the coordinator: `ot3-1065-s2005-what-all-looks-cost.diff` (one run for all looks, 16 minutes for high and mid; its unit tests pass, never run in the game) and `ot3-1065-s2009-cloudyday.diff`, corrected: it switched wind as well as colour, so a difference could not have been put down to either.
+- Computed: fog by distance for built-in graphics (`release-look.md` section 6). Advice there turned round on the same day: 12,288 stays, four hangs are known on these chips.
+- `first-ten-seconds.md` (new). Computed with the real `viewdistctl.lua`: high may never shorten its view (OT3-3177); the land draws in again after each shop. Read: trips have no loading screen (OT3-3175). Counted: fires already burn when a place is loaded. Two older notes corrected (people fade in; going out into the sun is hidden).
+- `shimmer-far-away.md` (new). Modelled outside the game: flicker of distant leaves and ropes on low and mid, OT3-3219.
+- `claims-sheet.md` (new), from the pictures of 22 and 23 December. New, measured: candle flames are pinkish white on mid and high (OT3-2898 came later and probably mends it, computed).
+- `faces-in-a-talk.md` (new). Measured on pictures of `fa9f1157`: Arrille's and Ranis Athrys' faces, original to high; Dark Elves stay grey. Computed: night, noon and overcast with the new shades. Read: no relief on skin and hair.
+- My drawing program for these faces read a room file wrongly and took 40 GB; very probably that ended the session at 09:31. Cause: the room's first line had 6 numbers where the program reads 10, so a count was garbage. It checks its counts now and runs only through `room.sh`.
+- Next: the first pictures of the release build (about 18:00 UTC) into section 1 of `first-hour-look.md`, the column "seen" of `release-look.md` and `claims-sheet.md`; then the `COST` lines into section 4.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 349 (where the original still looks better)
+
+- `original-still-better.md` (new): paler colours, candle flames, leaf edges, the shadow under the bridge; path, cause, mend, cost and risk of each. Cheapest: `?daycolour=1`.
+- Corrected in `claims-sheet.md`: the shadow under the bridge was judged on a build that counted shade twice; on `60271e3a` it is as bright as that ground in the original. Light on the bottom was seen once, in the turquoise creek.
+- Computed: candle flames with OT3-2898 are about 254, 221, 125, yellow again. To be checked in the first new picture.
+- Sentences for "Looks" and a list of what may come back were sent to the author of the release notes (OT3-2127), who waits for a yes or no per line before 24 December, 09:00 UTC.
+- Next: the pictures of the release build, Arrille's candles first, then the sea on mid.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 350 (what moves that should not)
+
+- `what-moves.md` (new): twelve things that move on the screen, ranked. Found by reading: shadow edges shiver while one stands still, because every look scenario stops the clock (finding 2162, OT3-3264, merged `64f30c14c`); size of the step computed.
+- Next: tonight's pictures, Arrille's candles first, then the sea on mid; yes or no for each line of the release notes before 24 December, 09:00 UTC.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 351 (what appears late)
+
+- `what-appears-late.md` (new): twelve things that come late while one walks or arrives, ranked, with distances per tier, the cheapest mend and its cost. Most numbers come from older notes; new are the count of lamps that light up at once (OT3-3298) and friends who appear without a fade (OT3-3299, read).
+- For the release: `play/gpu-pipelines.txt` holds no entry; s2096 has to run on the build that ships (finding 830).
+- No scenario films a border on mid with today's values against the new ones; described in section 7.
+- Next: tonight's pictures, Arrille's candles first; yes or no for each line of the release notes before 24 December, 09:00 UTC.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 352 (ten looks for after Christmas)
+
+- `after-christmas-looks.md` (new): one page for a yes or no per line, put together from the older notes. Nothing new was measured. Seven rows are page values, one needs an engine bake, two wait for step 2 of the rebuild.
+- Missing: a scenario that walks over a border on mid (rows 4 and 5), and one for lit windows.
+- Next: tonight's pictures, Arrille's candles first; yes or no for each line of the release notes before 24 December, 09:00 UTC.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 353 (under water)
+
+- `under-water.md` (new): the largest gap for the first hour. Read and computed: brown water at Seyda Neen, dives too dark (OT3-3301; the formulas are in the live build too). Two engine drafts went to agent a25c730b22ff648a3; none of it is seen.
+- Counted on the game's land: all 767 water points near the dock are affected, the open bay hardly. The dive pictures of s2215 are taken in the bay, so they show the light and not the colour; a better spot is in section 5.
+- Next gaps: the own figure in third person, then a fight as one picture.
+- Next: tonight's pictures, Arrille's candles first; yes or no for each line of the release notes before 24 December, 09:00 UTC.
+- Three small test files and the syntax gate were run on the drafts; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: research pass 354 (your own figure in third person)
+
+- `own-figure-third-person.md` (new): seven things ranked, the figure part by part against the original and upstream, first person against third, and what a friend sees. Read and computed; no picture exists.
+- New: the own shadow on low (512 units from the eye, 229 of them used up by the camera), with a table by hour and by zoom; two page values to try, neither proposed for the release.
+- Checked and dropped: the camera inside the head with a wall behind (it stays about 24 units from the body's middle).
+- Next: a fight as one picture. Tonight's pictures go first when they are there; yes or no for each line of the release notes before 24 December, 09:00 UTC.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+
+## 2026-12-23: the first pictures of the release candidate (`65b8c54f`, step `light`, s2005)
+
+- Looked at, 17:41 to 17:50 UTC: high and low on WebGPU. Verdict for each line of `claims-sheet.md` in its section 6; `first-hour-look.md`, `release-look.md` and `own-figure-third-person.md` brought up to date.
+- Candle flames are golden again (254, 215, 85). Contact shadows and fine grain cannot be told apart in their pairs: not to be claimed.
+- `suncap`, `daycolour`, `peoplecap`: pairs seen, advice yes. Missing: tombs, ruin and lava pairs, mid, a moonless night.
+
+## Pass 355, 2026-12-23: a fight as one picture
+
+- New: [`a-fight-as-one-picture.md`](a-fight-as-one-picture.md). Code read; the times of the blows read out of `xbase_anim.kf`.
+- Filed OT3-3323: a copy winds up to `min attack`, the engine to `max attack`. The coordinator is making the change for the build of 23 December; not mended here, not proven yet.
+- Not done: how far the hand jumps in that frame; the time from a blow to its flinch.
+
+## Pass 356, 2026-12-23: a party as its members see it, and the dives
+
+- New: [`a-party-seen-by-its-members.md`](a-party-seen-by-its-members.md). Code read; slow turning run in a model with the real scripts; poses compared from `xbase_anim.kf`. Filed OT3-3330 and OT3-3331, both Backlog, after 25 December.
+- Looked at the five dive pictures of `65b8c54f` (s2215): the brown creek and the dark dives of OT3-3301 are real. `under-water.md` says so now.
+- To do: judge the same five pictures on the final build.
+
+## 2026-12-23, 18:00 UTC: pass 357, the plan for January (branch ot3-fan-gfx1065-p348)
+
+- **`plan-january.md` (new)** replaces the top 10 of pass 343, which moved to the archive part of `INDEX.md`. Top 10 on one page, ten rows for low, eleven faults for the first January bake, one line for each other open idea, and what is struck. Read for it: the notes named in `INDEX.md`, the 203 tickets under OT3-1065 that say Backlog (titles), the page's table of looks on `a874bcad0`, and the rebuild's plan at `3140684c5`.
+- **Not done:** the state of the 203 tickets was not checked in the code one by one. Most costs are computed or estimated, as each line says; the days are my own guess.
+- **Pictures `lowrooms`** (`65b8c54f`, low, WebGPU): `roomshape` in two tombs, `lavalight` in two caves. Result in section 6 of `claims-sheet.md`. The step is marked FAIL only because its check of the repaired meshes met a fern file that was not the original. In the second picture of Assemanu the bot was being attacked, as `interiors-room-by-room.md` had warned; Subdun's pair counts.
+- **Still open:** the pictures `light2`, `rainlite`, `roughsea`, `shadowedge/s2226`, and the five dives on the final build against 33, 48, 24.
+
+## 2026-12-23, 18:05 UTC: pass 358, notes to build from (branch ot3-fan-gfx1065-p348)
+
+- **Asked for the first three rows of the January plan.** Rows 1 and 3 have nothing to build: they are finished and off. So one short note says how to switch them on, and rows 5 and 7 were taken instead. Row 2 is written with a condition: a week of live `pictureMs` decides whether it is worth it.
+- **New:** `build-looks-that-are-finished.md`, `build-shaders-made-during-the-first-load.md`, `build-land-ahead-stays.md`, `build-movements-eased.md`.
+- **Corrected in `plan-january.md`:** the list of prepared shaders is recorded this night, not in January; the rebuild carries the wind over; its step 2 does not make `minSize` and `farlamps` pointless (its lead, by reading, `3140684c5`).
+- **Counted:** far pieces on mid at 0.01, 0.005 and 0.003 in three towns, with the rebuild's `scene-count.mjs` on the retail meshes. Everything else in the four notes was read in the code; nothing has run.
+- **Plane:** OT3-2571 back to Ready (its two mends are not written), OT3-3339 new.
+- **Pictures `light2`** (s2005, `65b8c54f`, high, WebGPU): `roomshape` a yes on high in tombs, next to nothing in a Dwemer hall; `lavalight` no difference in Subdun, Assemanu spoiled by a fight a second time; fire shield and area spell orange by day and night. The step is marked FAIL only because its check of a repaired mesh found the barrow picture too dark to judge (the place is that dark). Still to come: `rainlite`, `roughsea`, `shadowedge/s2226`, the views on medium.
+
+## 2026-12-23, evening: pass 346 again (the three looks together, seen)
+
+- `first-hour-look.md` section 5: early haze, wind and stronger colours at once on low, clear and cloudy (`65b8c54f`, s2009 `together`): one picture, more depth, no fault. Stills and single frames of the films; not the motion.
+- Tools: `~/opentes3-work/gfx346/crop.py`, `film.py`.
+- Notes only; nothing was baked, pushed, deployed or run in the game by this pass.
+## 2026-12-23, 18:25 UTC: pass 359, what most laptops get (branch ot3-fan-gfx1065-p348)
+
+- **Asked for medium as one picture; medium is rare** (Chrome never chooses it), so the note is about high with the limits for built-in graphics: [`what-most-laptops-get.md`](what-most-laptops-get.md).
+- **Filed, each with a page diff and a test in `~/opentes3-work/gfx-diffs-combined/`:** OT3-3352 (built-in Arc and Ryzen in Firefox taken for cards; merged), OT3-3353 (shadows twice as coarse; waits for its picture), OT3-3356 (Brave: tier by lot, no limits; a decision).
+- **Run:** the page's settings for four machines, the tier functions with 23 graphics names. **Counted:** pieces in view at ten distances in four places. **Computed:** the size of a shadow dot from the engine's fit, over 4,000 directions. **Read:** the view control, Chromium's and Brave's memory rule, Firefox's graphics names.
+- **Pictures `rainlite`** (s2009 on low, `65b8c54f`): `rainlite`, `wind`, `lowfog` with `daycolour`, all three advice yes. In `claims-sheet.md`, section 6.
+- **Pictures `weather2`** (s2205 on WebGL 2): the world is there in every weather, low and high. Wet ground seen for the first time.
+- **Asked and read:** nothing Brave leaves readable separates a card from a chip (section 1 of the note).
+- **Pictures `midnote`** (s2005, WebGPU): laptop settings in order; moonlight shadows clear on laptop and medium; haze faint on medium; OT3-3353 judged, not taken.
+- **Laptop nights** (`towns-at-night.md`): a quarter darker than medium's, but brighter than the original's except in the moon's shade (computed).
+- **Still open:** `roughsea`, `s2226`, `lowfog`, and the five dives on the final build against 33, 48, 24.
+
+## 2026-12-23, 18:55 UTC: pass 360, bad weather on laptops (branch ot3-fan-gfx1065-p348)
+
+- **New:** [`weather-on-most-laptops.md`](weather-on-most-laptops.md). Ten minutes in rain, thunder, ash and blight with friends; eight things ranked for January. Filed: OT3-3384 (storms are drawn to 12,288 units, the fog ends at 2,458 or less) and OT3-3385 (rain stops halfway to thunder).
+- **Answered:** the four refused draws of `weather2` on high under WebGL 2 are finding 1682, mended in `8eea80528`, not yet run in the game.
+- **Pictures `lowfog`:** no for Christmas, against my earlier yes. **`cloudyday`:** `daycolour` a yes in cloudy weather, high and medium.
+- **Corrected:** shared lightning (OT3-1693) was never merged; `476509f45` holds only the draft.
+- **Still open:** `roughsea`, `s2226`, and the five dives on the final build against 33, 48, 24.
+
+## 2026-12-23, 19:25 UTC: pass 361, the expansions, closed early for the release (branch ot3-fan-gfx1065-p348)
+
+- **New:** [`expansions-solstheim-mournhold.md`](expansions-solstheim-mournhold.md). Snow at noon burns to white on low and on laptops (seen), its mend `suncap` is ready as a page diff. Mournhold's five open places run the whole outdoors except haze, the sky in the water and the merging of buildings (read; there is no picture).
+- **Not done, on purpose:** the cell reader and the count of pieces were taken out of the queue; the Clockwork City, the caves and the glacier wait for January.
+- **Pictures:** `roughsea` yes on high and medium in an ash storm; `laptopcap` yes; `shadowedge` (s2226) shows the edge jumping back, as before finding 2162, which this build does not have.
+- **From now on only the look of the release:** s2226 and the dives on the final build, `claims-sheet.md`, and one page of what a player sees on each setting.
+
+## 2026-12-23, 19:45 UTC: the maintainer's yes, carried out (page: branch ot3-fan-looks-on; notes: ot3-fan-gfx1065-p348)
+
+- **On for every setting:** `daycolour`, `peoplecap`. **On for low and high** (built-in graphics too): `roomshape`. **On for low, medium and built-in graphics, not for high with a separate card:** `suncap`. **On for low:** `rainlite`. One commit each, page only; no shader or prepared list changes except the water of low in rain, whose shaders are baked.
+- **`roomshape` on medium** has no picture, so it is off there. Read, for January: `configureAmbient` has one path for every setting; what differs is only what metal mirrors, which medium does not draw.
+- **Also:** no red flash for whoever's computer asks for reduced motion (OT3-3070); Brave no longer lands on low by chance (OT3-3356).
+- **Pictures that compare** (`light-looks.mjs`, the dives of s2215) name the new switches as off, so a pair still shows one change and the limits of `under-water.md` still hold.
+- **Still off:** `lowfog`, `lavalight`, and `wind`, which waits for tonight's measurement on low.
+- **Tested, 19:53 UTC:** the seven page commits, 59 test files, 467 pass, 0 fail, 16 skipped for tools that a copy does not have. Not seen in the game with the new defaults: the final build shows that.
+
+## 2026-12-23, 23:10 UTC: wind in the plants, on for low
+
+- **Rule of the maintainer:** on for low unless a quiet machine is slowed by it (limit: more than 1 ms in both pairs). Measured 22:56 to 23:02 UTC: 0.82 ms faster, 0.45 ms slower; the runs without wind differ by 1.25 ms, so a few tenths would not be seen.
+- **Who gets it:** everybody on low, so also built-in graphics with four processor threads or fewer, whatever their memory. Built-in graphics with more threads and 8 GB run high under its cap and stay without.
+- **Pipelines (read):** the shaders are the same, the vertex of a plant is not, so its pipelines are new. All of low share one part of the prepared list, and tonight's recording of low plays every leg with `rainlite` and `wind`.
+
+## 2026-12-24, 02:00 UTC: what all looks cost, with and without `contact` and `ssao`
+
+- Measured twice on a quiet machine (table in `release-look.md`, section 4). Without the two, high keeps its 2 ms of graphics time in all three places; mid is 0.1 to 0.2 ms over its 1 ms. No difference to be seen.
+- The question is with the maintainer. s2005 and s1614 now ask the page what the server has switched off (`[fx] off`), so they pass with either answer; with an empty list they check as before.
+- **The maintainer said yes (24 December):** `contact` and `ssao` go off in the server's config, mid may stay 0.1 to 0.2 ms over its limit. The page's own defaults are unchanged, so a server without that line still shows both.
+
+## 2026-12-24, 07:15 UTC: the first pictures of the ship and the census office
+
+- s2165 on `65b8c54f`, 24 pictures: in order (`first-hour-look.md` section 1, `claims-sheet.md`). Two other judges say the same.
+- `roomshape` stays on for low: it does nothing on the ship (computed). The 13 to 18% darker sides belong to tombs.
+- High only, new: a grey patch on a plank beside the first lantern. Cause not proven; for January.
+- **Still open, final build:** s2226, the five dives, `laptopboth`.

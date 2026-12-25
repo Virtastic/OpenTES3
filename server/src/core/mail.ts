@@ -16,10 +16,11 @@
 // MailDelete {id}; the server answers MailBox (the whole mailbox) and MailResult {op, ok, why?}.
 import type { Player } from './players';
 import type { LValue } from '../proto/lser';
-import type { Item, Trades } from './trade';
+import { parseWorn, type Item, type Trades, type Worn } from './trade';
 import type { MailRow, MailStore } from '../persist/mailstore';
 import { log } from '../log';
 import { GOLD_ID } from './economy';
+import { sanitizeChatText } from './chat';
 
 export interface MailConfig {
   enabled: boolean;
@@ -28,6 +29,10 @@ export interface MailConfig {
   sendsPerHour: number;
   maxBodyChars: number;
 }
+
+/** Finding 1792: how many letters of one stranger (all their characters) lie in a mailbox at a time. One person could fill
+ *  somebody's in three hours, and then nobody else's letter arrived. */
+const STRANGER_LETTERS = 5;
 
 export interface MailDeps {
   store: MailStore;
@@ -40,6 +45,10 @@ export interface MailDeps {
   onlineChar(charId: string): Player | undefined;
   /** Blocked either way, or the recipient muted the sender. */
   refuses(fromAcct: string, toAcct: string): boolean;
+  /** Finding 1792: friends, or in one party or fellowship. Absent = nobody is counted as a stranger. */
+  friends?(a: string, b: string): boolean;
+  /** Finding 1792: the ids of an account's characters. */
+  charsOf?(account: string): string[];
   send(p: Player, event: string, body: Record<string, unknown>): void;
   now(): number;
   downed?(id: number): boolean;
@@ -59,9 +68,12 @@ export function parseDraft(payload: string, maxBody: number): Draft | string {
   try { raw = JSON.parse(payload); } catch { return 'bad_payload'; }
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'bad_payload';
   const o = raw as Record<string, unknown>;
-  const clean = (v: unknown): string => (typeof v === 'string' ? v : '').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
-  const subject = clean(o['subject']).slice(0, MAX_SUBJECT);
-  const body = clean(o['body']);
+  // Finding 320: a letter is shown to another player, so it follows the chat rules (OT3-278,
+  // sanitizeChatText: no control characters, bidi overrides, isolates or zero-width spaces). The
+  // subject is one line; the body keeps its line breaks (each line cleaned on its own).
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const subject = sanitizeChatText(str(o['subject'])).trim().slice(0, MAX_SUBJECT);
+  const body = str(o['body']).split(/\r\n|[\r\n\u2028\u2029]/).map((l) => sanitizeChatText(l).trim()).join('\n').trim();
   if (body.length > maxBody) return 'too_long';
   const sum = new Map<string, number>();
   const list = o['items'] === undefined ? [] : o['items'];
@@ -96,7 +108,7 @@ export class Mail {
     try {
       switch (op) {
         case 'List': this.list(p); break;
-        case 'Send': this.sendMail(p, str('name'), str('payload')); break;
+        case 'Send': this.sendMail(p, str('name'), str('payload'), parseWorn(body?.get('worn'))); break;
         case 'Collect': this.collect(p, Number(str('id'))); break;
         case 'Return': this.giveBack(p, Number(str('id'))); break;
         case 'Delete': this.remove(p, Number(str('id'))); break;
@@ -130,7 +142,7 @@ export class Mail {
     if (deleted) log('info', 'mail.expired', { deleted });
   }
 
-  private sendMail(p: Player, toName: string, payload: string): void {
+  private sendMail(p: Player, toName: string, payload: string, worn?: Worn): void {
     if (!p.inWorld || !p.charId) return this.result(p, 'Send', false, 'not_ready');
     if (this.d.downed?.(p.id) || this.d.inCombat?.(p.id)) return this.result(p, 'Send', false, 'busy');
     const draft = parseDraft(payload, this.cfg.maxBodyChars);
@@ -146,6 +158,8 @@ export class Mail {
       return this.result(p, 'Send', false, 'rate');
     }
     if (this.d.store.count(to.charId) >= this.cfg.mailboxCap) return this.result(p, 'Send', false, 'mailbox_full');
+    if (this.d.friends && !this.d.friends(p.accountKey, to.key)
+      && this.d.store.countFrom(to.charId, this.d.charsOf?.(p.accountKey) ?? [p.charId]) >= STRANGER_LETTERS) return this.result(p, 'Send', false, 'mailbox_full');
     const letter = {
       toChar: to.charId, toName: to.name, fromChar: p.charId, fromName: p.name,
       sentAt: now, expiresAt: now + this.cfg.expiryMs, subject: draft.subject, body: draft.body,
@@ -157,7 +171,7 @@ export class Mail {
     };
     let id: number;
     if (draft.items.length > 0) {
-      const r = this.d.trades.escrowOut(p, draft.items, to.charId, to.name, (load) => insert(load));
+      const r = this.d.trades.escrowOut(p, draft.items, to.charId, to.name, (load) => insert(load), worn);
       if (!r.ok) return this.result(p, 'Send', false, r.why === 'failed' && this.d.store.count(to.charId) >= this.cfg.mailboxCap ? 'mailbox_full' : r.why);
       id = r.id;
     } else {

@@ -192,7 +192,7 @@ namespace omw::wg::arena
 
     // The arena's next capacity for a request of `need` more bytes it could not place: doubling from
     // the current one (or `initial`) until the used bytes plus the request fit with room, at most
-    // `max` (the device's maxBufferSize, 256 MiB by default). 0 when even `max` cannot hold them: the
+    // `max` (arenaCap below: 256 MiB, less on a device with a smaller maxBufferSize). 0 when even `max` cannot hold them: the
     // caller takes the old path (a buffer of the geometry's own) for that geometry.
     inline std::uint64_t grownCapacity(
         std::uint64_t current, std::uint64_t used, std::uint64_t need, std::uint64_t initial, std::uint64_t max)
@@ -206,6 +206,17 @@ namespace omw::wg::arena
         if (cap > max)
             cap = max;
         return cap > current && cap >= used + need ? cap : 0;
+    }
+
+    // OT3-1821 (W4): how far an arena may grow: 256 MiB, or the device's maxBufferSize when it is
+    // smaller (a buffer past it is invalid, and so is every draw that reads the arena), in whole words.
+    // 0 (the limits could not be read) and "undefined" (all ones) keep the 256 MiB.
+    constexpr std::uint64_t kArenaMaxBytes = std::uint64_t(256) << 20;
+    inline std::uint64_t arenaCap(std::uint64_t deviceMaxBufferSize)
+    {
+        if (deviceMaxBufferSize == 0 || deviceMaxBufferSize >= kArenaMaxBytes)
+            return kArenaMaxBytes;
+        return deviceMaxBufferSize & ~std::uint64_t(3);
     }
 
     // Whether a static geometry goes into the vertex arena: not streamed (dynamic geometry is in

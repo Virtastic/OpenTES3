@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "scriptquestions.hpp"
 #include "windowbase.hpp"
 
 namespace MyGUI
@@ -29,7 +30,7 @@ namespace MWGui
         void createMessageBox(std::string_view message, bool stat = false);
         void removeStaticMessageBox();
         bool createInteractiveMessageBox(std::string_view message, const std::vector<std::string>& buttons,
-            bool immediate = false, int defaultFocus = -1);
+            bool immediate = false, int defaultFocus = -1, std::string_view asker = {});
         bool isInteractiveMessageBox();
 
         std::size_t getMessagesCount();
@@ -46,6 +47,9 @@ namespace MWGui
 
         /// @param reset Reset the pressed button to -1 after reading it.
         int readPressedButton(bool reset = true);
+
+        /// The same for the script that asked (scriptquestions.hpp): its own answer, never somebody else's.
+        int readPressedButton(std::string_view asker);
 
         void resetInteractiveMessageBox();
 
@@ -72,6 +76,7 @@ namespace MWGui
         MessageBox* mStaticMessageBox;
         float mMessageBoxSpeed;
         int mLastButtonPressed;
+        ScriptQuestions mQuestions;
         bool mVisible = true;
     };
 

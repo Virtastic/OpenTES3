@@ -12,6 +12,7 @@
 #include <MyGUI_UString.h>
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/crosstiming.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/myguiplatform/myguitexture.hpp>
@@ -26,6 +27,12 @@
 #include "../mwbase/windowmanager.hpp"
 
 #include "backgroundimage.hpp"
+
+#ifdef __EMSCRIPTEN__
+// OT3-1792: the wgpu scene's pipeline prewarm (wasm-build/.../wgpu_scene.cpp). Weak, so a build
+// without that scene (WebGL2 only, native) links and never holds.
+extern "C" int omw_wgpu_prewarm_hold(double heldMs) __attribute__((weak));
+#endif
 
 namespace MWGui
 {
@@ -143,6 +150,9 @@ namespace MWGui
 
     void LoadingScreen::loadingOn()
     {
+        // OT3-1792: a new load while held for the prewarm: finish the held one first.
+        if (mPrewarmHold)
+            finishLoadingOff();
         // Early-out if already on
         if (mNestedLoadingCount++ > 0 && mMainWidget->getVisible())
             return;
@@ -190,6 +200,34 @@ namespace MWGui
         else
             mImportantLabel = false; // label was already shown on loading screen
 
+#ifdef __EMSCRIPTEN__
+        // OT3-1792: keep the loading screen up while the wgpu prewarm compiles the recorded
+        // pipelines (the callbacks need the browser's event loop, so frames go on underneath),
+        // at most 3 s; updatePrewarmHold finishes it.
+        if (omw_wgpu_prewarm_hold && omw_wgpu_prewarm_hold(0.0))
+        {
+            mPrewarmHold = true;
+            mPrewarmHoldStart = mTimer.time_m();
+            return;
+        }
+#endif
+        finishLoadingOff();
+    }
+
+    void LoadingScreen::updatePrewarmHold()
+    {
+        if (!mPrewarmHold)
+            return;
+#ifdef __EMSCRIPTEN__
+        if (omw_wgpu_prewarm_hold && omw_wgpu_prewarm_hold(mTimer.time_m() - mPrewarmHoldStart))
+            return;
+#endif
+        finishLoadingOff();
+    }
+
+    void LoadingScreen::finishLoadingOff()
+    {
+        mPrewarmHold = false;
         mViewer->getSceneData()->setComputeBoundingSphereCallback(nullptr);
         mViewer->getSceneData()->dirtyBound();
 
@@ -207,6 +245,11 @@ namespace MWGui
 
     void LoadingScreen::changeWallpaper()
     {
+        // OT3-1231: not in the browser. A load is one call there: no frame drawn in it is ever shown, and the page has
+        // a loading screen of its own. The picture still cost its 3 MB, read with the game stopped (live
+        // 2026-12-13..22: 36 slow reads, 54.8 s, one of 7.7 s).
+        mSplashImage->setVisible(false);
+#ifndef __EMSCRIPTEN__
         if (!mSplashScreens.empty())
         {
             std::string const& randomSplash = mSplashScreens.at(Misc::Rng::rollDice(mSplashScreens.size()));
@@ -217,6 +260,7 @@ namespace MWGui
             mSplashImage->setVisible(true);
             mSplashImage->setBackgroundImage(randomSplash, true, Settings::gui().mStretchMenuBackground);
         }
+#endif
         mSceneImage->setBackgroundImage({});
         mSceneImage->setVisible(false);
     }
@@ -319,6 +363,7 @@ namespace MWGui
     {
         if (!needToDrawLoadingScreen())
             return;
+        const Misc::CrossTiming::Scope crossScreen(Misc::CrossTiming::Screen); // OT3-2405
 
         if (mShowWallpaper && mTimer.time_m() > mLastWallpaperChangeTime + 5000 * 1)
         {

@@ -32,6 +32,7 @@
 // and he "was found dead" is a LINE, not the NPC's death, in A's world).
 // SKIPS without Bloodmoon.esm. RETAIL DATA + managed peer + TEST_HOOKS (bot:, faction:, give:, quest:,
 // gvar:, topic:). Unrun at commit time.
+import { toughen } from './_journey.mjs';
 import { runChain } from './_chain2p.mjs';
 
 export const managedPeer = true;
@@ -46,13 +47,16 @@ export const SPEC = {
   places: {
     falco: { npc: FALCO, cell: '-25,19', x: -197262, y: 160351, z: 879 },
     carnius: { npc: CARNIUS, cell: 'Fort Frostmoth, Imperial Cult Shrine', x: 3564, y: 4653, z: 16417 },
-    uryn: { npc: URYN, cell: 'Raven Rock, Mine', x: 2498, y: 849, z: 12873 },
+    uryn: { npc: URYN, cell: 'Raven Rock, Mine', x: 2498, y: 849, z: 12873, door: 'ex_colony_door06' },
   },
-  quests: ['co_5', 'co_6', 'co_6a'],
+  quests: ['co_3', 'co_5', 'co_6', 'co_6a'],
   joins: [{ faction: 'east empire company', npc: CARNIUS, steps: [{ topic: 'join the east empire company' }, { choice: 1 }] }],
+  // The mine's ten hostile Nords (ColonyNordAttack) stand until each character's own script hides them.
+  prepare: (ctx, c) => toughen(ctx, c, 2),
   steps: [
     { seam: 'gvar', name: 'ColonySide', value: 1, who: 'a', why: "A sided with Falco (s1141's choice)" },
     { seam: 'gvar', name: 'ColonySide', value: 2, who: 'b', why: "B sided with Carnius (s1141's choice)" },
+    { seam: 'quest', quest: 'co_3', stage: 10, why: "ColonyUryn keeps Uryn Maren disabled below CO_3 10; the line before is the matrix's" },
     // A: Falco's CO_6.
     { seam: 'quest', quest: 'co_5', stage: 70, who: 'a', why: "the line before CO_6 is the matrix's" },
     { move: 'falco', who: 'a' },

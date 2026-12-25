@@ -25,6 +25,25 @@
 #              --cluster 4:1, --cluster 5:1, each with --cpus 6.5 --cpuset auto (the VPS's share).
 #              Alone (one peer, the shipped config) spread100 needs more areas than the valve's 72 cells:
 #              judge it with --expect-queue (OT3-704), which proves the overflow is queued, not slowing the world.
+#   scale200   the same places, config, valve and memory with 200 bots (maxPlayers 220), 10 min each:
+#                towns200   80/70/50 in the three towns
+#                spread200  48/42/30 there + 80 over the same 25 areas (about 252 held cells)
+#              spread200 needs at least 4 peer slots: --cluster 5:1, then 6:1.
+#   questcrowd quests in the loop (kind isolation: real tables, bots at different stages of the same quests), config and
+#              memory as scale100 but maxPlayers 220, 10 min each:
+#                quest30    15 in Seyda Neen, 15 over the 3 exteriors with the most quest refs
+#                quest100   40 Seyda Neen, 30 Balmora, 30 quest cells          (45 held cells)
+#                quest200   70 Seyda Neen, 60 Balmora, 40 Vivec, 30 quest cells (54 held cells)
+#              Passes only with zero isolation violations, zero players capped to the base phase and scale100's
+#              per-slot gates. These bots cannot queue: one refused at entry fails the step.
+#   xmas       the Christmas release: maxPlayers 256, valve 72/0.9, 6 minutes each, container memory 6g (the live limit):
+#                t100 t200 t256   the towns and the quest cells, quests of every faction   (54 held cells: one peer)
+#                e100 e200 e256   an evening over 28 areas, the same quests                (about 260: --cluster only)
+#                eq256            the evening without quests, refused bots queue: one peer with --expect-queue
+#                s100 s200        60 % in Seyda Neen, 40 % in Balmora, one square each, the same quests; 12 of them where
+#                                 a quest locks a door, leaves a body or hides somebody (37 held cells)
+#                o200             all 200 in Seyda Neen: the most one area can be asked to do (9 held cells)
+#                o100             all 100 in Seyda Neen: the opening evening at its worst, at the cap the release opens with
 #   Every profile's isolation step is iso24: --isolation, the image's (or PHASE_TABLES') real tables, 24 bots, 5 min.
 #
 # The playtest config: --config <config.toml>, default deploy/config.playtest.example.toml for the
@@ -82,6 +101,8 @@
 #           FAR_ACTOR_TICK ([simPeer] farActorTick for the run, OT3-656: 0 = the peer's actor tiering off, 2..20)
 #           FAR_AI ([simPeer] farAi for the run, OT3-698: 1 = far-actor AI decimation inside the processing range on,
 #                  0 = off; unset = the config's own, off by default)
+#           SCRIPT_CLASSES ([sharing] scriptClasses for the run: 1 = on, 0 = off; unset = the profile's or the config's own.
+#                  HARNESS_SCRIPT_CLASSES is the browser harness's and does nothing here). Every step prints which it was.
 #           READY_TIMEOUT (seconds to wait for the peer, default 600)  MIN_FREE_GB (default 10)
 #           SOAK_ENV  extra server environment, KEY=VALUE words, e.g. "OMWMP_NET_DELAY_MS=150 OMWMP_NET_STALL=200/3.3"
 #                     (src/net/netdelay.ts: an in-process delay and a stall that models TCP loss; no root needed)
@@ -149,7 +170,9 @@ fi
 # --stage1 runs up to 4 region peers + the spare (~0.5 GB each) beside Node.
 # OT3-699 scale100: up to 5 slots + a spare at 100 players; the verdict's peer RSS gate (16 GB) must be what
 # fails a step, not the container's OOM killer.
-if [ "$PROFILE" = scale100 ]; then SOAK_MEM="${SOAK_MEM:-18g}"; MIN_FREE_GB="${MIN_FREE_GB:-26}"; fi
+if [ "$PROFILE" = scale100 ] || [ "$PROFILE" = scale200 ] || [ "$PROFILE" = questcrowd ]; then SOAK_MEM="${SOAK_MEM:-18g}"; MIN_FREE_GB="${MIN_FREE_GB:-26}"; fi
+# The live container's own limit: a run that needs more has failed.
+if [ "$PROFILE" = xmas ]; then SOAK_MEM="${SOAK_MEM:-6g}"; MIN_FREE_GB="${MIN_FREE_GB:-14}"; fi
 if [ "$STAGE1" = 1 ] || [ "$STAGE2" = 1 ] || [ -n "$CLUSTER" ]; then SOAK_MEM="${SOAK_MEM:-6g}"; else SOAK_MEM="${SOAK_MEM:-3g}"; fi
 READY_TIMEOUT="${READY_TIMEOUT:-600}"
 if [ -n "$NETEM" ] && ! [[ "$NETEM" =~ ^[a-z0-9\ .%:/-]+$ ]]; then echo "--netem looks wrong: $NETEM" >&2; exit 2; fi
@@ -419,6 +442,7 @@ for s in "${STEPS[@]}"; do
   [ -n "${FAR_ACTOR_TICK:-}" ] && CFGARGS+=(--far-actor-tick "$FAR_ACTOR_TICK")
   # OT3-698: FAR_AI=1 is the B side of the far-AI A/B (same image, same farActorTick).
   [ -n "${FAR_AI:-}" ] && CFGARGS+=(--far-ai "$FAR_AI")
+  [ -n "${SCRIPT_CLASSES:-}" ] && CFGARGS+=(--script-classes "$SCRIPT_CLASSES")
   REGIONS=1
   if [ -n "$SPROF" ]; then
     REGIONS="$(region_count "$(step_regions "$SPROF")")"; [ "$REGIONS" -ge 1 ] 2>/dev/null || REGIONS=1
@@ -432,6 +456,7 @@ for s in "${STEPS[@]}"; do
     profiles config "${CFGARGS[@]}" > "$CFG" 2> "$DIR/config.kept.txt" || { cat "$DIR/config.kept.txt" >&2; say "the step config could not be made"; exit 2; }
     if [ -n "$SPROF" ]; then stage1_config "$SPROF" < "$CFG" > "$CFG.s1" && mv "$CFG.s1" "$CFG"; fi
     sed "s/^token = .*/token = \"<redacted>\"/" "$CFG" > "$DIR/config.toml"
+    say "$NAME: $(grep '^script classes: ' "$DIR/config.kept.txt")"
   fi
 
   PT=()
@@ -440,16 +465,24 @@ for s in "${STEPS[@]}"; do
   # The world server alone (dist/server.mjs, no gateway): the bots attach to its port and scrape
   # its /metrics directly. Passed as an explicit command, which the entrypoint runs verbatim after
   # its ownership repair and privilege drop; the image's own start is the gateway only (OT3-299).
-  # Same program, arguments and heap as the removed "single" mode ran.
+  # No heap flag: OMW_HEAP_MB is the GATEWAY's. The gateway starts a world without one (gateway/worlds.ts), so live a world
+  # has Node's own limit (about 2 GB in a 6 GB container), and a soak at 512 MB could die where the live world would not.
   CUR_C="$C"; run docker create --name "$C" --memory "$SOAK_MEM" --memory-swap "$SOAK_MEM" "${CPUARGS[@]}" \
     "${ENVARGS[@]}" -p "127.0.0.1:$PORT:8080" \
     -v "$V:/data" -v "$MWDATA_DIR:/data/gamedata:ro" "${PT[@]}" "$IMAGE" \
-    sh -c 'exec node --max-old-space-size="${OMW_HEAP_MB:-512}" dist/server.mjs --data /data --port 8080' >/dev/null
+    node dist/server.mjs --data /data --port 8080 >/dev/null
   run docker cp "$CFG" "$C:/data/config.toml"
   run docker start "$C" >/dev/null
   WANT_UP=1; case "$SPROF" in cluster4*|clusterN) WANT_UP="$REGIONS" ;; esac # OT3-501: every cluster slot, before a bot attaches
   if [ "$DRY" = 1 ]; then echo "+ wait <= ${READY_TIMEOUT}s: log sim.state -> up, content.authoritative, omwmp_world_simulated 1$([ "$WANT_UP" -gt 1 ] && echo ", omwmp_peer_up 1 on all $WANT_UP cluster slots")"
   else wait_ready "$C" "$TOKEN" "$WANT_UP" || { docker logs "$C" > "$DIR/server.log" 2>&1 || true; echo '{"step":"'"$NAME"'","kind":"'"$KIND"'","bots":'"$BOTS"',"exitCode":-1,"startedAt":"","endedAt":""}' > "$DIR/meta.json"; teardown; continue; }; fi
+
+  # On, but the image or PHASE_TABLES has no class table: every engine then runs every script, and the step would measure OFF.
+  if [ "$DRY" = 0 ] && grep -q '^script classes: ON' "$DIR/config.kept.txt"; then
+    CT="$(docker logs "$C" 2>&1 | grep '"event":"content_table.script_classes"' | tail -1 || true)"
+    if [[ "$CT" == *'"client":'* ]]; then say "$NAME: class table: $(grep -oE '"(world|client|both)":[0-9]+' <<<"$CT" | paste -sd' ')"
+    else say "REFUSING $NAME: script classes are ON but the server loaded no class table (set PHASE_TABLES)"; teardown; exit 3; fi
+  fi
 
   if [ -n "${SOAK_CONTENT:-}" ]; then CONTENT="$SOAK_CONTENT"
   elif [ "$DRY" = 1 ]; then CONTENT='<content.authoritative files>'

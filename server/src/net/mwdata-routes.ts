@@ -24,14 +24,17 @@
 
 import { createReadStream } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { readdir, stat } from 'node:fs/promises';
-import { pipeline } from 'node:stream';
-import { constants as Z, createBrotliCompress, createGzip } from 'node:zlib';
-import { join, relative, resolve, sep } from 'node:path';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { pipeline, Readable, type Transform } from 'node:stream';
+import { promisify } from 'node:util';
+import { brotliCompress, constants as Z, createBrotliCompress, createGzip } from 'node:zlib';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { HttpRoute } from './http';
+import { readCookie, type HttpRoute } from './http';
+import type { SharedLine } from './sharedline';
 import { log } from '../log';
 import { DATA_ORIGIN_HEADER } from './data-origin';
+import { INI_FILE, iniTextsReader } from '../data/ini-texts';
 import { MODS_SUBDIR, resolveMods, type ModDoc } from '../core/mods';
 
 /** One entry of mwdata-manifest.json: `p`ath relative to the folder, `s`ize, and `m`time
@@ -45,6 +48,29 @@ const COMPRESS = /\.(esm|esp|omwaddon)$/i;
 /** At most this many on-the-fly compressions at once (each holds a brotli window); past it a whole
  *  GET is sent raw, which the client stores the same way. A .br sibling does not count. */
 const MAX_COMPRESS = 8;
+
+/** Finding 1631: a content file up to this size is compressed ONCE and kept, at most KEEP_BYTES of them
+ *  together (the three retail files are 36 MB); a bigger one (a large mod) is compressed per request as before. */
+const PACK_MAX_BYTES = 128 << 20, KEEP_BYTES = 96 << 20;
+/** No place left to stream and the copy not ready: this long for the copy, then raw. The page gives a request up
+ *  after 12 s without a byte (streamfs.js ATTEMPT_MS), and what it does then is slower than raw. */
+const PACK_WAIT_MS = 5_000;
+const RETAIL = /^(morrowind|tribunal|bloodmoon)\.esm$/i;
+const brotli = promisify(brotliCompress);
+
+/** Finding 1630: every file goes out through here. `pipe` alone left the file open for good when the
+ *  browser went away in the middle, and a file that could not be opened ended the whole gateway (an
+ *  'error' nobody listens to). A failed read cuts the connection: the client asks for that piece again. */
+const send = (src: string, res: ServerResponse, range?: { start: number; end: number }, pace?: Transform): void => {
+  const from = createReadStream(src, range);
+  const over = (err: Error | null | undefined): void => {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
+    if (code !== undefined && code !== 'ERR_STREAM_PREMATURE_CLOSE') log('warn', 'mwdata.send_failed', { file: basename(src), code });
+  };
+  if (pace) pipeline(from, pace, res, over); else pipeline(from, res, over);
+};
+/** A copy in memory, in pieces: `res.end(copy)` hands the whole of it over at once. */
+function* pieces(b: Buffer): Generator<Buffer> { for (let o = 0; o < b.length; o += 65536) yield b.subarray(o, o + 65536); }
 
 /** Skipped wholesale: not game data, and one of them is an operator secret. */
 const SKIP_DIR = /^(\.|__pycache__$|node_modules$)/;
@@ -64,7 +90,7 @@ async function walk(root: string, dir = root, out: Entry[] = [], skip?: string):
     return out; // an unreadable subfolder is not a reason to serve nothing
   }
   for (const name of names) {
-    if (SKIP_DIR.test(name)) continue;
+    if (SKIP_DIR.test(name) || INI_FILE.test(name)) continue; // the ini: OT3-2657, two groups of its texts only
     const full = join(dir, name);
     if (skip !== undefined && dir === root && name === skip) continue;
     let st;
@@ -78,6 +104,8 @@ async function walk(root: string, dir = root, out: Entry[] = [], skip?: string):
 interface MwDataDeps {
   /** The folder the dashboard uploads into. */
   gameDataDir: string;
+  /** OT3-2657: where else the operator's Morrowind.ini may lie (gameDataDir comes first). */
+  iniDirs?: string[];
   /** Installed mods, in order. Read per request so a change lands without a restart. */
   modDoc?(): ModDoc;
   /** `[content] allowStockSwap`. Read per request. Absent = off. */
@@ -94,6 +122,10 @@ interface MwDataDeps {
   /** May THIS request have the files (a signed-in account that proved it owns the game)?
    *  Absent = never, so the routes fail closed. */
   mayServe?(req: IncomingMessage): boolean | Promise<boolean>;
+  /** Finding 1631: compress the three retail files at start (the gateway), not at the first request. */
+  packAtStart?: boolean;
+  /** Finding 1933: the ceiling for all downloads together. Absent, or 0 = none: a download is sent as if this were not here. */
+  line?: SharedLine;
 }
 
 export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
@@ -101,11 +133,69 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
   // per boot. Cached until the folder's own mtime moves, so a dashboard upload invalidates it
   // without anything having to remember to.
   let cache: { at: number; body: string; etag: string } | undefined;
+  // Finding 1638: one walk for everybody who asks while it is made. After a restart each visitor started their own over
+  // all 7000 files, and none was ready for many seconds.
+  let making: { at: number; made: Promise<{ at: number; body: string; etag: string }> } | undefined;
+  const manifest = async (): Promise<{ at: number; body: string; etag: string }> => {
+    // BOTH directories. Creating gamedata/mods bumps gamedata's mtime once, when the folder
+    // first appears; every install after that bumps gamedata/mods and leaves the parent
+    // untouched — so a single-stat cache serves a stale manifest from the SECOND mod onwards,
+    // with a dashboard that looks right and a browser that never sees the files.
+    let at = 0;
+    try { at = (await stat(deps.gameDataDir)).mtimeMs; } catch { /* missing folder = empty */ }
+    try { at += (await stat(join(deps.gameDataDir, MODS_SUBDIR))).mtimeMs; } catch { /* no mods yet */ }
+    if (cache?.at === at) return cache;
+    if (making?.at === at) return making.made;
+    const mine = { at, made: walk(deps.gameDataDir, deps.gameDataDir, [], MODS_SUBDIR).then((files) => {
+      const body = JSON.stringify(files);
+      log('info', 'mwdata.manifest_built', { files: files.length });
+      return { at, body, etag: `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"` };
+    }) };
+    making = mine;
+    try { return cache = await mine.made; } finally { if (making === mine) making = undefined; }
+  };
   // The mod sidecar is its own walk over every installed mod's tree. Tamriel Rebuilt is around
   // 40,000 files, and this was rebuilt from scratch on every request — the client asks once per
   // boot, but nothing stops anything else asking. Same mtime key as the manifest above.
   let modCache: { at: string; body: string } | undefined;
+  let modMaking: { at: string; made: Promise<string> } | undefined; // finding 1638, as above
   let compressing = 0;
+  // Finding 1631: file -> its brotli form (undefined while it is made). Made one after the other: the zlib work
+  // shares four threads with every file read of this process.
+  const packs = new Map<string, { version: string; body?: Buffer; made: Promise<Buffer | undefined> }>();
+  let packing: Promise<unknown> = Promise.resolve();
+  const packOf = (path: string, version: string): { body?: Buffer; made: Promise<Buffer | undefined> } => {
+    const had = packs.get(path);
+    if (had?.version === version) return had;
+    const e: { version: string; body?: Buffer; made: Promise<Buffer | undefined> } = { version, made: packing.then(async () => {
+      try {
+        const raw = await readFile(path);
+        e.body = await brotli(raw, { params: { [Z.BROTLI_PARAM_QUALITY]: 5, [Z.BROTLI_PARAM_SIZE_HINT]: raw.length } });
+        let sum = 0;
+        for (const x of packs.values()) sum += x.body?.length ?? 0;
+        for (const [k, x] of packs) { if (sum <= KEEP_BYTES) break; if (x !== e && x.body) { sum -= x.body.length; packs.delete(k); } }
+        log('info', 'mwdata.packed', { file: basename(path), raw: raw.length, bytes: e.body.length });
+      } catch (err) {
+        if (packs.get(path) === e) packs.delete(path); // the next request tries again
+        log('warn', 'mwdata.pack_failed', { file: basename(path), error: String(err) });
+      }
+      return e.body;
+    }) };
+    packing = e.made;
+    packs.delete(path); packs.set(path, e);
+    return e;
+  };
+  const versionOf = (st: { size: number; mtimeMs: number }): string => `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+  // Ready before the first visitor is: a restart is when most of them come at once.
+  if (deps.packAtStart) void (async () => {
+    await manifest();
+    for (const f of await readdir(deps.gameDataDir)) {
+      if (!RETAIL.test(f)) continue;
+      const path = resolve(deps.gameDataDir, f), st = await stat(path);
+      if (st.size <= PACK_MAX_BYTES && !await stat(path + '.br').catch(() => undefined)) packOf(path, versionOf(st));
+    }
+  })().catch(() => { /* no game data here: nothing to prepare */ });
+  const iniTexts = iniTextsReader([deps.gameDataDir, ...(deps.iniDirs ?? [])]);
 
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     const isManifest = url.pathname === '/mwdata-manifest.json';
@@ -122,25 +212,25 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
     }
     const noCache = 'private, no-cache';
 
+    // OT3-2657: the class questions and level-up messages of the operator's Morrowind.ini, if there is one.
+    if (url.pathname === '/mwdata/morrowind-texts.json') {
+      const t = await iniTexts();
+      if (!t) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end('not found'); return true; }
+      const th = { 'content-type': 'application/json; charset=utf-8', 'cache-control': noCache, etag: t.etag };
+      if (req.headers['if-none-match'] === t.etag) { res.writeHead(304, th); res.end(); return true; }
+      res.writeHead(200, th);
+      res.end(req.method === 'HEAD' ? undefined : t.body);
+      return true;
+    }
+
     if (isManifest) {
-      // BOTH directories. Creating gamedata/mods bumps gamedata's mtime once, when the folder
-      // first appears; every install after that bumps gamedata/mods and leaves the parent
-      // untouched — so a single-stat cache serves a stale manifest from the SECOND mod onwards,
-      // with a dashboard that looks right and a browser that never sees the files.
-      let mtime = 0;
-      try { mtime = (await stat(deps.gameDataDir)).mtimeMs; } catch { /* missing folder = empty */ }
-      try { mtime += (await stat(join(deps.gameDataDir, MODS_SUBDIR))).mtimeMs; } catch { /* no mods yet */ }
-      if (!cache || cache.at !== mtime) {
-        const files = await walk(deps.gameDataDir, deps.gameDataDir, [], MODS_SUBDIR);
-        const body = JSON.stringify(files);
-        cache = { at: mtime, body, etag: `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"` };
-        log('info', 'mwdata.manifest_built', { files: files.length });
-      }
+      const cache = await manifest();
       // OT3-48: an unchanged library is a 304, and the client's per-file ?v= keys (index.html)
       // then hit its own cache: a returning player refetches nothing.
       const mh: Record<string, string> = { 'content-type': 'application/json', 'cache-control': noCache, etag: cache.etag };
       const origin = deps.dataOrigin?.() ?? '';
       if (origin !== '') mh[DATA_ORIGIN_HEADER] = origin;
+      if (await iniTexts()) mh['x-mwdata-texts'] = '1'; // the page asks for them only then
       if (req.headers['if-none-match'] === cache.etag) { res.writeHead(304, mh); res.end(); return true; }
       res.writeHead(200, mh);
       res.end(req.method === 'HEAD' ? undefined : cache.body);
@@ -191,6 +281,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
         return true;
       }
 
+      if (modMaking?.at !== key) modMaking = { at: key, made: (async () => {
       const stack = resolveMods(doc, { allowStockSwap: allowSwap });
       // A mod refused for shadowing a stock file is not mounted at all: its folder would still
       // be a data= root, and the engine would resolve the stock name to it.
@@ -220,6 +311,11 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       const body = JSON.stringify({ v: 2, mods, content: stack.content, groundcover: stack.groundcover, archives: stack.archives, disabled,
         swaps: stack.swaps, ...(engine ? { engine } : {}) });
       modCache = { at: key, body };
+      return body;
+      })() };
+      const mine = modMaking;
+      let body: string;
+      try { body = await mine.made; } finally { if (modMaking === mine) modMaking = undefined; }
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': noCache });
       res.end(req.method === 'HEAD' ? undefined : body);
       return true;
@@ -240,6 +336,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       }
       path = resolve(deps.gameDataDir, rel);
       if (!path.startsWith(resolve(deps.gameDataDir) + sep)) throw new Error('escape');
+      if (INI_FILE.test(basename(path))) throw new Error('the ini'); // OT3-2657: never as a file
     } catch {
       res.writeHead(404); res.end(); return true;
     }
@@ -252,10 +349,13 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       if (!st.isFile()) throw new Error('not a file');
       size = st.size;
       mtimeMs = st.mtimeMs;
-      etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+      etag = versionOf(st);
     } catch {
       res.writeHead(404); res.end(); return true;
     }
+
+    // Finding 1933: one person = one signed-in browser (what mayServe goes by); its requests share one place in the line.
+    const pace = (): Transform | undefined => (deps.line?.on() ? deps.line.pace(req.headers.authorization ?? readCookie(req, 'omw_mw')) : undefined);
 
     // RANGES ARE THE WHOLE POINT. StreamFS mounts each file and reads slices of it for the
     // length of the session; without 206 support the engine would pull entire BSAs into
@@ -284,8 +384,13 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
     // operator can add them), else compressed on the fly as a stream -- brotli quality 5 measured
     // 31.6 MB for Morrowind.esm in 1.3 s, as small as a quality-11 sibling (31.9 MB). The stream
     // follows the client's pace (backpressure), so a slow link costs little CPU.
+    // Finding 1631: AND THAT PACE HELD ONE OF THE EIGHT PLACES. A first visit asks for three files at once, so from
+    // the third visitor at the same time on people got them raw, 94 MB instead of 36, and the server compressed
+    // the same three files for everybody again. Now once, kept in memory, however many ask and however slowly;
+    // the places are for the seconds until that copy is ready.
     let enc: 'br' | 'gzip' | undefined;
     let sibling: string | undefined;
+    let pack: Buffer | undefined;
     if (req.headers.range === undefined && COMPRESS.test(path)) {
       const accept = String(req.headers['accept-encoding'] ?? '');
       if (/\bbr\b/.test(accept)) enc = 'br';
@@ -293,7 +398,16 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       if (enc === 'br') {
         try { if ((await stat(path + '.br')).mtimeMs >= mtimeMs) sibling = path + '.br'; } catch { /* none */ }
       }
-      if (enc && !sibling && compressing >= MAX_COMPRESS) enc = undefined; // raw: still one request
+      if (enc === 'br' && !sibling && size <= PACK_MAX_BYTES && req.method !== 'HEAD' && !String(req.headers['if-none-match'] ?? '').includes(etag.slice(0, -1))) {
+        const e = packOf(path, etag);
+        pack = e.body;
+        if (!pack && compressing >= MAX_COMPRESS) {
+          let t: NodeJS.Timeout | undefined;
+          pack = await Promise.race([e.made, new Promise<undefined>((r) => { t = setTimeout(() => r(undefined), PACK_WAIT_MS); })]);
+          clearTimeout(t);
+        }
+      }
+      if (enc && !sibling && !pack && compressing >= MAX_COMPRESS) enc = undefined; // raw: still one request
       if (enc) { head['content-encoding'] = enc; head.etag = etag = etag.slice(0, -1) + '-' + enc + '"'; }
     }
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, head); res.end(); return true; }
@@ -314,7 +428,7 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       res.writeHead(206, { ...head, 'content-range': `bytes ${start}-${end}/${size}`,
         'content-length': String(end - start + 1) });
       if (req.method === 'HEAD') { res.end(); return true; }
-      createReadStream(path, { start, end }).pipe(res);
+      send(path, res, { start, end }, pace());
       return true;
     }
 
@@ -322,17 +436,23 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       // No content-length: the compressed size is not known until it is sent.
       res.writeHead(200, head);
       if (req.method === 'HEAD') { res.end(); return true; }
-      if (sibling) { pipeline(createReadStream(sibling), res, () => { /* a dropped client */ }); return true; }
+      if (sibling) { send(sibling, res, undefined, pace()); return true; }
+      if (pack) {
+        const p = pace();
+        if (p) pipeline(Readable.from(pieces(pack), { objectMode: false }), p, res, () => {}); else res.end(pack);
+        return true;
+      }
       const z = enc === 'br'
         ? createBrotliCompress({ params: { [Z.BROTLI_PARAM_QUALITY]: 5, [Z.BROTLI_PARAM_SIZE_HINT]: size } })
         : createGzip();
       compressing++;
-      pipeline(createReadStream(path), z, res, () => { compressing--; });
+      const p = pace(), done = (): void => { compressing--; };
+      if (p) pipeline(createReadStream(path), z, p, res, done); else pipeline(createReadStream(path), z, res, done);
       return true;
     }
     res.writeHead(200, { ...head, 'content-length': String(size) });
     if (req.method === 'HEAD') { res.end(); return true; }
-    createReadStream(path).pipe(res);
+    send(path, res, undefined, pace());
     return true;
   };
 }

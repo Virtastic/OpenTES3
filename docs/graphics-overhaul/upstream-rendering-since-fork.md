@@ -14,6 +14,54 @@ Pass 61 corrected the archive note with a per-issue table: #9252, #9357, #9398, 
 Every link is `https://gitlab.com/OpenMW/openmw/-/merge_requests/<n>`. Effort: S < half a day, M 1-2 days, L more.
 All are engine rebakes (C++ and/or shaders in `openmw.data`); none touches multiplayer state.
 
+## Autumn 2026, second look (pass 323, 2026-12-22)
+
+GitLab API, 290 merges from 2026-09-01 to 2026-12-21 read by title, 15 descriptions and 12 diffs read. New against the table below. "Hunks that do not
+apply" is `git apply --check` on our tree. Speed figures are **upstream's own**, not measured by us.
+
+| MR | merged | what players get | hunks that do not apply | P |
+|---|---|---|---|---|
+| **!5506** Lua frame time (OT3-2211) | 09-16 | one cached Lua object per game object instead of a new one at every read; no walk of every script for statistics each frame. Upstream aims it at "heavy script loads", and ours is one: 4.8 to 5.4 ms of a town frame is Lua (finding 710) | 4 small ones; **drafted: `up-5506-lua.diff`** | **P1**, for the main-thread lane |
+| **!5790** Bullet (OT3-2212) | 12-13 | physics 20-40% less, more where many people push against each other: towns with friends, and the sim peer | 12 of its 15 files; **exact plan below (pass 324)** | **P1**, main-thread lane; by hand |
+| !5772 people's clothes loaded ahead | 11-21 | `loadCells` 20-30% less where many NPCs stand. Our network prefetch names the clothes already (OT3-1922); this also **parses** them on the preload thread. `Npc::getModelsToPreload` (`npc.cpp:478`) still skips everyone without an inventory, which is every NPC not met yet | small | **P2** |
+| !5809 cell references | 11-25 | a cell's references looked up in O(n log n), not O(n^2) | 2 | P2 |
+| !5903 Intel Gen8 driver | 12-21 | everything black on Intel HD 5500 with Windows GL: the driver returns zeros when a uniform struct is read whole | 6 | P3: a browser goes through Direct3D there, so we should not see it. Remember it if a report says "black world, right sky" |
+| !5899 camera switch | 12-21 | each switch between first and third person leaves one more callback on the player's root bone, about 16 kB and a little work every frame | 0 | P3 |
+| !5874 repeated glow | 12-16 | a glow played again and again uses up texture units. Ours has the same flaw (`GlowUpdater::removeTexture` leaves the `TextureType`), but only doors and containers are lit that way here | 2 | P3 |
+| !5891 NIF lighting modes | 12-20 | one unused file of the original game is affected | 2 | P3 |
+| !5650 day/night switches | 10-14 | lit windows by day until the first evening | 0 | P3, mods only |
+| !5500, !5551 sounds ahead | 09-05, 09-19 | first plays without a stall; up to 1 MB held whole | 17, 20 | our V1 and V2 cover voices and music another way; loose `.wav` effects stay open (7 reads, 3.9 s live) |
+
+Not for us: !5887 (other worldspaces), !5855, !5840, !5774 (ESM4). !5532, !5554, !5636, !5608, !5689, !5470, !5401 are in the table below (OT3-1530).
+
+**`up-5506-lua.diff`** (`~/opentes3-work/gfx-diffs-combined/`, base `d433dc5d4`): upstream's change with our two loops (the sim peer's skipped scripts, OT3-288) kept.
+Checked: the cache keys a cell by its address, and ours frees cells only when the world is cleared, which also clears the cache; no script of ours
+compares objects by identity. Compile check only (syn-hooks, g++ and clang, with and without test hooks, and as Emscripten): 11 files, 66 of 66 ok on the base; it applies on
+`2e333f582` but was not compiled there. Not baked, not run, and upstream's own test is left out. Proof: `lua` in the new `phases=` telemetry (OT3-1825) in a town, before and after.
+
+## Upstream's Bullet change, !5790: the plan (OT3-2212, pass 324)
+
+Merged 2026-12-13 as `4fd7f014`, eight commits, 15 files. Read whole and tried on our tree with `git apply --check`: 3 files apply (`actorconvexcallback.cpp`, `physicssystem.hpp`,
+the new test), 12 do not. Those 12 are mostly a matter of place: we put rooms, phases and friends into the same functions. **Take the ideas one by one, not the patch.** Not compiled, not measured by us. Paths under
+`openmw/apps/openmw/mwphysics/`.
+
+| step | file and place | what to do | what of ours must stay |
+|---|---|---|---|
+| **A. No list of touching pairs** | `physicssystem.cpp`, constructor, `mBroadphase = std::make_unique<btDbvtBroadphase>()` | make it a local, set `m_deferedcollide = true`, then move it in. Bullet then stops building a list of overlapping bodies at every move, which the game never reads | nothing in the way: nobody in `apps` or `components` calls `performDiscreteCollisionDetection` or reads the pair cache (searched) |
+| **B. A body does not test itself** | `actorconvexcallback.hpp`, `needsCollision`; `.cpp`, first lines of `addSingleResult` | `proxy->m_clientObject != mMe &&` **first**, then the base, then `bodiesCollide(mMe, proxy)`; drop the test in `addSingleResult` | `bodiesCollide` (OT3-207, OT3-505: phases, players and friends pass) |
+| **C. Shots skip the shooter early** | `projectileconvexcallback.hpp`, `needsCollision`; `.cpp` | the caster and the shot itself refused first; drop the two tests in `addSingleResult` | the phase test, **the null caster**, and finding 961's two early returns in `addSingleResult`: they ask `isValidTarget` and must stay before the base class |
+| **D. Rays skip the ignored early** | `closestnotmerayresultcallback.cpp` | move the ignore list and the target list from `addSingleResult` to the end of `needsCollision`; `addSingleResult` goes, in the `.hpp` too | the room test (OT3-875) stays in front |
+| **E. Getting unstuck ignores people sooner** | `movementsolver.cpp`, `ContactCollectionCallback` | add `CollisionType_Actor` to the types taken out of the mask; drop the `isActor` pair test | `needsCollision` with `bodiesCollide` |
+| **F. Sight stops at the first wall** | `phasefilter.hpp`, **a second class** beside `RoomRayResultCallback`; `mtphysics.cpp:791`, `hasLineOfSight` | `addSingleResult` sets `m_collisionObject` and `m_closestHitFraction = 0` and returns 0: the first blocker is enough | the room test. **Do not change `RoomRayResultCallback` itself:** `movementsolver.cpp:120` uses it to find the ground under an actor and needs the nearest hit |
+| **G. Sight cache without a lock per question** | `mtphysics.cpp`, `getLineOfSight`; `physicssystem.{hpp,cpp}`, `LOSRequest` | order the two actors with `std::minmax`, search by raw pointers, build the entry only on a miss; the constructor and `operator==` go | the cache is emptied when actors go: `mStale` and the age stay |
+| **H. "Was touched" flags** | `object.{hpp,cpp}`, `mtphysics.hpp` | **skip.** OT3-2113 (`c9d63c97e`) solved the same thing our way | all of ours |
+
+**Order:** A and B first (they act on every step of every actor), then E, F, G, then C and D. One commit each, so that a wrong one can be taken out alone.
+**Effort:** a day and a half for A to G, half a day of tests. Two rebuilds: engine and sim peer.
+**Tests that must still pass:** `interiorrooms`, `onewayroom`, `simpeerroomwater`, the friendly-fire tests of finding 961, `apps/openmw_tests/mwphysics/testasyncphysics.cpp`. New: one for each of B, C and D that the callback refuses the body it should and still meets the rest.
+**Proof:** `phases=` (OT3-1825) has the physics time of the browser; for the sim peer s1770 with 30 bots, before and after. Upstream says 20-40% less physics time; ours is unknown, since our callbacks do more.
+**Risk:** the sim peer decides every fight. A wrong early refusal means people walking through walls or arrows without a hit, so this goes in **after** the Christmas release, with a playtest.
+
 ## Ranked
 
 | # | MR | what | web | effort | risk | P |

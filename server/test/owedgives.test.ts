@@ -17,7 +17,9 @@ test('finding 098: a drop before any declaration: the logout folds the Wraithgua
   const p = member();
   oweGive(p, 'wraithguard', 1, 0, 1_000);
   const inv = [{ id: 'gold_001', n: 40 }];
-  assert.deepEqual(foldOwedGives(p, inv), ['wraithguard']);
+  const listed = foldOwedGives(p, inv);
+  assert.deepEqual(listed, [{ k: listed[0]?.k, id: 'wraithguard', n: 1 }]);
+  assert.ok(listed[0]!.k, 'by the name it was sent with (finding 1381)');
   assert.deepEqual(inv, [{ id: 'gold_001', n: 40 }, { id: 'wraithguard', n: 1 }]);
   assert.deepEqual(foldOwedGives(p, inv), [], 'folded once');
   assert.equal(inv.length, 2);
@@ -42,11 +44,11 @@ test('finding 098: a declaration SETTLE_MS after the give settles it even when t
   assert.equal(p.owedGives, undefined);
 });
 
-test('finding 098: the wiring: the credit owes, a declaration settles, the logout folds and marks it the server\'s', () => {
+test('finding 098: the wiring: the credit owes, a declaration settles, the logout folds and lists it', () => {
   const src = (f: string) => readFileSync(join(process.cwd(), 'src', f), 'utf8');
-  srcMatch(src('server.ts'), /oweGive\(m, item, count, base\);\s+m\.peer\.sendEvent\('AdminGive'/);
+  srcMatch(src('server.ts'), /giveItem\(m, playerStore, item, count\)/); // finding 735: the one helper
   srcMatch(src('core/playerstate.ts'), /settleOwedGives\(player, sum\)/);
-  srcMatch(src('net/connection.ts'), /const owed = this\.player!\.owedGives\?\.length \? foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\) : \[\];\s+delete this\.player!\.owedGives;\s+if \(owed\.length > 0\) \{\s+markServerInv\(doc, owed\);/);
+  srcMatch(src('net/connection.ts'), /const owed = this\.player!\.owedGives\?\.length \? foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\), this\.lastInAt\) : \[\];\s+delete this\.player!\.owedGives;\s+if \(owed\.length > 0\) \{\s+doc\.gives = listMore\(doc\.gives, owed\);/);
   // OT3-1587: a logout that owes nothing must not create inventory: [] on a doc without one.
-  srcNoMatch(src('net/connection.ts'), /const owed = foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)\)/);
+  srcNoMatch(src('net/connection.ts'), /const owed = foldOwedGives\(this\.player!, \(doc\.inventory \?\?= \[\]\)/);
 });

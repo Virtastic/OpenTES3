@@ -17,6 +17,8 @@ namespace SceneUtil
         , mRadius(static_cast<float>(light.mData.mRadius))
 
     {
+        mModelless = light.mModel.empty();
+        mLava = mModelless && light.mId.contains("lava");
     }
     LightCommon::LightCommon(const ESM4::Light& light)
         : mFlicker(light.mData.flags & ESM4::Light::Flicker)

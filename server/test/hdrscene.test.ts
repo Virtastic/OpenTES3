@@ -35,7 +35,8 @@ test('webscene.hpp: the float target only where asked, renderable and on WebGL2;
     + `for(int s=0;s<2;++s)for(int e=0;e<2;++e)for(int g=0;g<2;++g)std::printf("f %d%d%d %d\\n",s,e,g,(int)floatScene(s,e,g));\n`
     + `for(int d=0;d<2;++d)for(int f=0;f<2;++f)std::printf("d %d%d %d\\n",d,f,(int)sceneDither(d,f));\n`
     + `const float ws[]={0.5f,1.0f,2.0f,4.0f,40.0f};for(float w:ws)for(int f=0;f<2;++f)std::printf("w %g %d %g\\n",w,f,whitePoint(w,f));\n`
-    + `for(int a=0;a<2;++a)for(int f=0;f<2;++f)std::printf("c %d%d %d %d\\n",a,f,(int)filmic(a,f),(int)eyeAdaptation(a,f));}\n`);
+    + `for(int a=0;a<2;++a)for(int f=0;f<2;++f)std::printf("c %d%d %d %d\\n",a,f,(int)filmic(a,f),(int)eyeAdaptation(a,f));\n`
+    + `for(int c=0;c<2;++c)for(int l=0;l<2;++l)std::printf("m %d%d %g\\n",c,l,filmicMode(c,l));}\n`);
   const exe = join(dir, 'webscene');
   const cc = spawnSync(process.env['CXX'] || 'c++', ['-std=c++17', '-O1', '-o', exe, src], { encoding: 'utf8' });
   if (cc.error) { t.skip('no host compiler'); return; }
@@ -45,6 +46,7 @@ test('webscene.hpp: the float target only where asked, renderable and on WebGL2;
   // OT3-1110 step 1 refused WebGPU ('111 0', '101 0'); WebGPU's rgba16float needs no extension.
   assert.deepEqual(f, ['000 0', '001 0', '010 0', '011 0', '100 0', '101 1', '110 1', '111 1'], 'setting AND (extension OR WebGPU)');
   assert.deepEqual(out.filter((l) => l.startsWith('c ')).map((l) => l.slice(2)), ['00 0 0', '01 0 0', '10 0 0', '11 1 1'], 'filmic and adaptation only on the float scene');
+  assert.deepEqual(out.filter((l) => l.startsWith('m ')).map((l) => l.slice(2)), ['00 0', '01 0', '10 1', '11 2'], 'OT3-2898: no curve is 0 with the lamp colour too');
   assert.deepEqual(out.filter((l) => l.startsWith('d ')).map((l) => l.slice(2)), ['00 0', '01 0', '10 1', '11 0'], 'the dither only on an 8-bit scene');
   assert.deepEqual(out.filter((l) => l.startsWith('w ')).map((l) => l.slice(2)),
     ['0.5 0 1', '0.5 1 1', '1 0 1', '1 1 1', '2 0 1', '2 1 2', '4 0 1', '4 1 4', '40 0 1', '40 1 16'], 'identity on 8 bits; >= 1, <= 16 on a float scene');
@@ -118,7 +120,7 @@ test('the engine: Tex_Scene RGBA16F + HALF_FLOAT under the float scene, uWhite f
   srcMatch(cat, /mWebAdaptationBrighten\{ mIndex, "Post Processing", "web adaptation brighten",\s*makeClampSanitizerFloat\(0, 2\) \};/);
   srcMatch(cat, /mWebAdaptationDarken\{ mIndex, "Post Processing", "web adaptation darken",\s*makeClampSanitizerFloat\(0, 3\) \};/);
   // uFilmic from the setting through webscene.hpp; eyeadapt's clamps; eyeadapt first in loadChain.
-  srcMatch(pp, /setUniform\(technique, "uFilmic",\s*WebScene::filmic\(Settings::postProcessing\(\)\.mWebFilmic\.get\(\), WebScene::floatSceneActive\(\)\)\s*\? 1\.0f\s*: 0\.0f\);/);
+  srcMatch(pp, /setUniform\(technique, "uFilmic",\s*WebScene::filmicMode\(\s*WebScene::filmic\(Settings::postProcessing\(\)\.mWebFilmic\.get\(\), WebScene::floatSceneActive\(\)\),\s*Settings::postProcessing\(\)\.mWebLampColour\.get\(\)\)\);/);
   srcMatch(pp, /technique->getName\(\) == sEyeAdaptationTechnique\)\s*\{[^}]*setUniform\(technique, "uBrighten", Settings::postProcessing\(\)\.mWebAdaptationBrighten\.get\(\)\);\s*setUniform\(technique, "uDarken", Settings::postProcessing\(\)\.mWebAdaptationDarken\.get\(\)\);/);
   const lc = pp.slice(pp.indexOf('void PostProcessor::loadChain()'));
   const adaptAt = lc.indexOf('loadTechnique(sEyeAdaptationTechnique)'), chainAt = lc.indexOf('Settings::postProcessing().mChain.get()');
@@ -158,9 +160,10 @@ function pagePost(search: string, extra: Record<string, unknown> = {}): Map<stri
 }
 
 test('?floatscene=0|1 and ?white=F write the settings for one boot; without them the engine defaults (off, 2.0) stand', page, () => {
+  // OMW_HDR_TIER_DEFAULTS (maintainer 2026-12-09): with no discrete renderer the table writes off.
   for (const tier of ['low', 'mid', 'high']) {
     const p = pagePost(`?tier=${tier}`);
-    assert.equal(p.has('web float scene'), false, tier);
+    assert.equal(p.get('web float scene'), 'false', tier);
     assert.equal(p.has('web white point'), false, tier);
   }
   assert.equal(pagePost('?floatscene=1').get('web float scene'), 'true');
@@ -169,7 +172,7 @@ test('?floatscene=0|1 and ?white=F write the settings for one boot; without them
   assert.equal(pagePost('?white=2.5&floatscene=1').get('web white point'), '2.5');
   for (const s of ['?floatscene=2', '?floatscene=', '?white=0.5', '?white=abc', '?white=']) {
     const p = pagePost(s);
-    assert.equal(p.has('web float scene') && !/floatscene=[01]/.test(s), false, s);
+    assert.notEqual(p.get('web float scene'), 'true', s);
     assert.equal(p.has('web white point'), false, s);
   }
   assert.equal(pagePost('?pp=0&floatscene=1').size, 0, 'no post-processing, nothing written');
@@ -247,7 +250,7 @@ test('adjustments.omwfx (both copies): uFilmic (default 0), the PBR Neutral body
     srcMatch(s, /uniform_float uKeyMin \{\s*default = 0\.75;/);
     srcMatch(s, /float key = dot\(omw\.sunColor\.rgb \+ omw\.ambientColor\.rgb, vec3\(0\.2126, 0\.7152, 0\.0722\)\);\s*return clamp\(pow\(max\(key, 0\.001\), -uKeyStrength\), uKeyMin, 1\.0\);/);
     srcMatch(s, /vec3 x = pow\(max\(rgb \* adjLightExposure\(\), vec3\(0\.0\)\), vec3\(2\.2\)\);\s*float peak = max\(x\.r, max\(x\.g, x\.b\)\);\s*if \(peak > 0\.76\)/);
-    srcMatch(s, /float newPeak = 1\.0 - 0\.0576 \/ \(peak - 0\.52\);\s*x \*= newPeak \/ peak;\s*float g = 1\.0 - 1\.0 \/ \(0\.15 \* \(peak - newPeak\) \+ 1\.0\);\s*x = mix\(x, vec3\(newPeak\), g\);\s*\}\s*return pow\(x, vec3\(1\.0 \/ 2\.2\)\);/);
+    srcMatch(s, /float newPeak = 1\.0 - 0\.0576 \/ \(peak - 0\.52\);\s*vec3 bright = uFilmic > 1\.5 \? min\(x, vec3\(newPeak\)\) : vec3\(newPeak\);\s*x \*= newPeak \/ peak;\s*float g = 1\.0 - 1\.0 \/ \(0\.15 \* \(peak - newPeak\) \+ 1\.0\);\s*x = mix\(x, bright, g\);\s*\}\s*return pow\(x, vec3\(1\.0 \/ 2\.2\)\);/);
   }
 });
 
@@ -310,7 +313,7 @@ test('eyeadapt.omwfx (both copies, identical): the four passes, the grid, the ba
   srcMatch(a, /render_target RT_EyeAdapt \{\s*width = 1;\s*height = 1;\s*internal_format = rgba16f;[\s\S]*?clear_color = vec4\(0,0,0,0\);/);
   srcMatch(a, /fragment lumprev\(target=RT_EyePrev, rt1=RT_EyeAdapt\)/);
   srcMatch(a, /fragment lumadapt\(target=RT_EyeAdapt, rt1=RT_EyeGrid, rt2=RT_EyePrev\)/);
-  srcMatch(a, /sum \+= log2\(max\(dot\(c, vec3\(0\.2126, 0\.7152, 0\.0722\)\), 0\.0001\)\);/);
+  srcMatch(a, /float lum = dot\([^;]*, vec3\(0\.2126, 0\.7152, 0\.0722\)\);[^\n]*\n\s*sum \+= log2\(max\(\(floatBitsToUint\(lum\) & 0x7f800000u\) != 0x7f800000u \? lum : 0\.0, 0\.0001\)\);/);
   srcMatch(a, /if \(logAvg < lo\)\s*goal = lo - logAvg;\s*else if \(logAvg > hi\)\s*goal = hi - logAvg;\s*goal = clamp\(goal, -uDarken, uBrighten\);/);
   srcMatch(a, /if \(prev\.a > 0\.5\)\s*\{\s*float rate = goal < prev\.r \? uFastRate : uSlowRate;\s*float dt = clamp\(omw\.deltaSimulationTime, 0\.0, 1\.0\);\s*exposure = prev\.r \+ \(goal - prev\.r\) \* \(1\.0 - exp\(-dt \* rate\)\);/);
   srcMatch(a, /omw_FragColor = vec4\(color\.rgb \* exp2\(exposure\), color\.a\);/);
@@ -323,7 +326,7 @@ function hdrTier(): (r: string) => boolean {
   assert.ok(a > 0 && b > a, 'index.html has the HDRTIER block');
   const ctx: Record<string, unknown> = {};
   vm.runInNewContext(`${html.slice(a, b)}\nthis.f = omwHdrTierDefault; this.on = OMW_HDR_TIER_DEFAULTS;`, ctx);
-  assert.equal(ctx.on, false, 'the per-tier defaults wait for the maintainer\'s look call');
+  assert.equal(ctx.on, true, 'the per-tier defaults are on (maintainer 2026-12-09; the page gates low tier off)');
   return ctx.f as (r: string) => boolean;
 }
 
@@ -337,11 +340,22 @@ test('the per-tier table: the float scene on GPUs with their own memory, off on 
     'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)', 'llvmpipe (LLVM 15.0.7, 256 bits)', '', 'Search Engine GPU']) assert.equal(f(r), false, r);
 });
 
-test('?hdr=1|0|tier, ?filmic=0|1, ?adapt=0|1: one boot each, every key once; without them nothing is written', page, () => {
+test('?hdr=1|0|tier, ?filmic=0|1, ?adapt=0|1: one boot each, every key once; without them the tier table (mid/high, discrete GPU) decides', page, () => {
+  // Maintainer 2026-12-09: on by default on mid and high with a discrete GPU, off on low even on one,
+  // off on an integrated GPU; ?hdr=0 (and ?filmic=0, ?adapt=0) turn it off per player.
+  const ARC = { omwGl: { renderer: 'ANGLE (Intel, Mesa Intel(R) Arc(tm) A750 Graphics (DG2), OpenGL ES 3.2)' } };
+  const UHD = { omwGl: { renderer: 'Intel(R) UHD Graphics 630' } };
+  const keys = (p: Map<string, string>) => ['web float scene', 'web filmic', 'web eye adaptation'].map((k) => p.get(k));
   for (const tier of ['low', 'mid', 'high']) {
-    const p = pagePost(`?tier=${tier}`);
-    for (const k of ['web float scene', 'web filmic', 'web eye adaptation']) assert.equal(p.has(k), false, `${tier}: ${k}`);
+    const want = tier === 'low' ? 'false' : 'true';
+    assert.deepEqual(keys(pagePost(`?tier=${tier}`, ARC)), [want, want, want], `${tier} on a discrete GPU`);
+    assert.deepEqual(keys(pagePost(`?tier=${tier}`, UHD)), ['false', 'false', 'false'], `${tier} on an integrated GPU`);
+    assert.deepEqual(keys(pagePost(`?tier=${tier}`)), ['false', 'false', 'false'], `${tier} with no renderer`);
+    assert.deepEqual(keys(pagePost(`?tier=${tier}&hdr=0`, ARC)), ['false', 'false', 'false'], `${tier}: ?hdr=0`);
   }
+  assert.deepEqual(keys(pagePost('?tier=high&adapt=0', ARC)), ['true', 'true', 'false'], '?adapt=0');
+  assert.deepEqual(keys(pagePost('?tier=high&filmic=0', ARC)), ['true', 'false', 'true'], '?filmic=0');
+  assert.deepEqual(keys(pagePost('?tier=low&hdr=1', UHD)), ['true', 'true', 'true'], '?hdr=1 forces on (QA)');
   const on = pagePost('?hdr=1');
   assert.deepEqual([on.get('web float scene'), on.get('web filmic'), on.get('web eye adaptation')], ['true', 'true', 'true']);
   const off = pagePost('?hdr=0');
@@ -349,7 +363,7 @@ test('?hdr=1|0|tier, ?filmic=0|1, ?adapt=0|1: one boot each, every key once; wit
   const mix = pagePost('?hdr=1&adapt=0');
   assert.deepEqual([mix.get('web float scene'), mix.get('web filmic'), mix.get('web eye adaptation')], ['true', 'true', 'false']);
   const one = pagePost('?floatscene=1&filmic=1');
-  assert.deepEqual([one.get('web float scene'), one.get('web filmic'), one.has('web eye adaptation')], ['true', 'true', false]);
+  assert.deepEqual([one.get('web float scene'), one.get('web filmic'), one.get('web eye adaptation')], ['true', 'true', 'false'], 'the unnamed key keeps the table (no renderer: off)');
   assert.equal(pagePost('?adapt=1').get('web eye adaptation'), 'true');
   // s990's hdr variants: the query look-ab.mjs builds.
   const s990 = pagePost('?tier=high&adapt=1&filmic=1&floatscene=1');
@@ -359,9 +373,10 @@ test('?hdr=1|0|tier, ?filmic=0|1, ?adapt=0|1: one boot each, every key once; wit
   assert.equal(arc.get('web float scene'), 'true');
   const uhd = pagePost('?hdr=tier', { omwGl: { renderer: 'Intel(R) UHD Graphics 630' } });
   assert.equal(uhd.get('web float scene'), 'false');
+  // A malformed switch is ignored: the default (the table) stands.
   for (const bad of ['?hdr=2', '?hdr=', '?filmic=yes', '?adapt=']) {
-    const p = pagePost(bad);
-    for (const k of ['web float scene', 'web filmic', 'web eye adaptation']) assert.equal(p.has(k), false, `${bad}: ${k}`);
+    assert.deepEqual(keys(pagePost(`?tier=high${bad.replace('?', '&')}`, ARC)), ['true', 'true', 'true'], bad);
+    assert.deepEqual(keys(pagePost(`?tier=high${bad.replace('?', '&')}`, UHD)), ['false', 'false', 'false'], bad);
   }
   // Every key at most once in the block (a later duplicate would be ambiguous to read back).
   const html = readFileSync(indexPath, 'utf8');

@@ -20,6 +20,8 @@
 #include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/esmstore.hpp"
 
+#include "../mwmp/blockedwalk.hpp"
+
 #include "../mwphysics/raycasting.hpp"
 
 #include "actorutil.hpp"
@@ -461,7 +463,7 @@ namespace MWMechanics
     bool AiWander::destinationIsAtWater(const MWWorld::Ptr& actor, const osg::Vec3f& destination)
     {
         float heightToGroundOrWater = MWBase::Environment::get().getWorld()->getDistToNearestRayHit(
-            destination, osg::Vec3f(0, 0, -1), 1000.0, true);
+            actor, destination, osg::Vec3f(0, 0, -1), 1000.0, true);
         osg::Vec3f positionBelowSurface = destination;
         positionBelowSurface[2] = positionBelowSurface[2] - heightToGroundOrWater - 1.0f;
         return MWBase::Environment::get().getWorld()->isUnderwater(actor.getCell(), positionBelowSurface);
@@ -634,6 +636,13 @@ namespace MWMechanics
         }
     }
 
+    bool AiWander::mayStepAsideTo(const osg::Vec3f& from, const osg::Vec3f& to) const
+    {
+        return !mStoredInitialActorPosition
+            || MWMP::staysNearHome((from - mInitialActorPosition).length(), (to - mInitialActorPosition).length(),
+                static_cast<float>(mDistance));
+    }
+
     void AiWander::setPathToAnAllowedPosition(
         const MWWorld::Ptr& actor, AiWanderStorage& storage, const ESM::Position& actorPos)
     {
@@ -716,7 +725,7 @@ namespace MWMechanics
         mHasDestination = false;
     }
 
-    bool AiWander::playIdle(const MWWorld::Ptr& actor, unsigned short idleSelect)
+    bool AiWander::playIdle(const MWWorld::Ptr& actor, unsigned short idleSelect) const
     {
         if ((GroupIndex_MinIdle <= idleSelect) && (idleSelect <= GroupIndex_MaxIdle))
         {
@@ -729,6 +738,14 @@ namespace MWMechanics
                                 << actor.getCellRef().getRefId();
             return false;
         }
+    }
+
+    std::string_view AiWander::gesture(const MWWorld::Ptr& actor) const
+    {
+        const unsigned short idle = getRandomIdle();
+        if (idle == 0 || !playIdle(actor, idle)) // the second: this skeleton has no such gesture
+            return {};
+        return getIdleGroupName(idle - GroupIndex_MinIdle);
     }
 
     bool AiWander::checkIdle(const MWWorld::Ptr& actor, unsigned short idleSelect)

@@ -7,12 +7,14 @@
 // The query/cookie/redirect helpers live here because this file owns the raw request:
 // routes get a parsed URL and these three primitives, and nothing else.
 
+import { msSince } from '../core/clock';
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from 'node:http';
 import { clientLogLevel } from '../core/clientquirks';
 import { timingSafeEqual } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 import { renderMetrics, metrics } from '../metrics';
 import { log } from '../log';
+import { guarded } from '../core/beat';
 
 // M8 lobby payload: everything a launcher needs to list a server and offer join-by-URL,
 // and NOTHING more. Deliberately absent: IP addresses, account names (the `name` here is
@@ -420,17 +422,23 @@ export function sendJson(res: ServerResponse, code: number, value: unknown): voi
 const MAX_CLIENT_LOG_BYTES = 64 * 1024; // OT3-586: was 256 KiB a request
 const MAX_CLIENT_LOG_LINES = 500;
 const MAX_CLIENT_LOG_LINE = 2000;
-// Per-IP budget: a token bucket refilling at ~1 batch/sec with a burst of 20. A client shipping
+// Per-IP budget: a token bucket refilling at 4 batches/sec with a burst of 40. A client shipping
 // on a 5 s timer never notices; something looping does.
-const CLIENT_LOG_BURST = 20;
+// Finding 1029: a page posts every 5 s and never sends a refused batch again, so eight friends in one house
+// (1.6 a second) lost whole batches, errors included. The bytes below are the limit that matters.
+const CLIENT_LOG_BURST = 40, CLIENT_LOG_POSTS_PER_S = 4;
 const clientLogBuckets = new Map<string, { tokens: number; at: number }>();
 // OT3-586: what reaches the log, in bytes: 20 requests of 256 KiB a second per address was
 // ~256 KB/s per IP into stdout and the log file. Per address 4 KiB/s (burst 64 KiB), and the
-// whole endpoint 64 KiB/s (burst 1 MiB); lines past either are counted, not logged.
+// whole endpoint 96 KiB/s (burst 1 MiB); lines past either are counted, not logged.
+// Finding 1029: errors and warnings have room of their own, as much again for each address and 64 KiB/s
+// for all, and take what the rest left before one is dropped: chatter can never push them out.
 const CLIENT_LOG_IP_BPS = 4 * 1024, CLIENT_LOG_IP_BURST = 64 * 1024;
-const CLIENT_LOG_ALL_BPS = 64 * 1024, CLIENT_LOG_ALL_BURST = 1024 * 1024;
-const clientLogBytes = new Map<string, { tokens: number; at: number }>();
-const clientLogAll = { tokens: CLIENT_LOG_ALL_BURST, at: Date.now() };
+const CLIENT_LOG_ALL_BPS = 96 * 1024, CLIENT_LOG_URGENT_BPS = 64 * 1024, CLIENT_LOG_ALL_BURST = 1024 * 1024;
+type Bucket = { tokens: number; at: number };
+interface LogRoom { ip: Map<string, Bucket>; all: Bucket; bps: number }
+const logRoom = (bps: number): LogRoom => ({ ip: new Map(), all: { tokens: CLIENT_LOG_ALL_BURST, at: Date.now() }, bps });
+const urgentRoom = logRoom(CLIENT_LOG_URGENT_BPS), chatterRoom = logRoom(CLIENT_LOG_ALL_BPS);
 function takeBytes(b: { tokens: number; at: number }, rate: number, burst: number, n: number, now: number): boolean {
   b.tokens = Math.min(burst, b.tokens + Math.max(0, now - b.at) / 1000 * rate);
   b.at = Math.max(b.at, now);
@@ -438,24 +446,44 @@ function takeBytes(b: { tokens: number; at: number }, rate: number, burst: numbe
   b.tokens -= n;
   return true;
 }
-/** OT3-586: may `n` more bytes from `ip` be logged? Exported for the test. */
-export function clientLogBytesAllowed(ip: string, n: number, now = Date.now()): boolean {
-  let b = clientLogBytes.get(ip);
+function takeRoom(room: LogRoom, ip: string, n: number, now: number): boolean {
+  let b = room.ip.get(ip);
   if (!b) {
-    if (clientLogBytes.size >= 4096) for (const [k, v] of clientLogBytes) if (now - v.at > 60_000) clientLogBytes.delete(k);
+    if (room.ip.size >= 4096) for (const [k, v] of room.ip) if (now - v.at > 60_000) room.ip.delete(k);
     b = { tokens: CLIENT_LOG_IP_BURST, at: now };
-    clientLogBytes.set(ip, b);
+    room.ip.set(ip, b);
   }
   // The address first: one sender out of budget must not spend the shared one.
   if (!takeBytes(b, CLIENT_LOG_IP_BPS, CLIENT_LOG_IP_BURST, n, now)) return false;
-  if (!takeBytes(clientLogAll, CLIENT_LOG_ALL_BPS, CLIENT_LOG_ALL_BURST, n, now)) { b.tokens += n; return false; }
+  if (!takeBytes(room.all, room.bps, CLIENT_LOG_ALL_BURST, n, now)) { b.tokens += n; return false; }
   return true;
+}
+/** OT3-586: may `n` more bytes from `ip` be logged? Exported for the test. */
+export function clientLogBytesAllowed(ip: string, n: number, now = Date.now(), level: 'error' | 'warn' | 'info' | 'debug' = 'info'): boolean {
+  return ((level === 'error' || level === 'warn') && takeRoom(urgentRoom, ip, n, now)) || takeRoom(chatterRoom, ip, n, now);
+}
+
+// Finding 1029: the WebGPU renderer's own counters were 60 % of the live log's bytes (one line or more every 5 s from
+// every page). The first three of a page and one a minute say the same. Never a line that reads as an error or a warning.
+const COUNTERS_RE = /^\[gpu\] (perf )?frame \d+( by name)?[ :(]/;
+const COUNTERS_FIRST = 3, COUNTERS_EVERY_MS = 60_000, COUNTERS_PAGES = 4096;
+const countersSeen = new Map<string, { n: number; at: number }>();
+/** Is this one more of the counters this page sent a moment ago? */
+export function clientLogRepeats(ip: string, session: string, text: string, now = Date.now()): boolean {
+  const m = COUNTERS_RE.exec(text);
+  if (!m || ['error', 'warn'].includes(clientLogLevel(text))) return false;
+  const key = `${ip}|${session}|${m[1] ?? ''}${m[2] ?? ''}`, seen = countersSeen.get(key);
+  if (seen && seen.n >= COUNTERS_FIRST && now - seen.at < COUNTERS_EVERY_MS) return true;
+  countersSeen.delete(key); // the page heard last goes last: the oldest is first out
+  countersSeen.set(key, { n: (seen?.n ?? 0) + 1, at: now });
+  if (countersSeen.size > COUNTERS_PAGES) countersSeen.delete(countersSeen.keys().next().value!);
+  return false;
 }
 
 function clientLogAllowed(ip: string): boolean {
   const now = Date.now();
   const b = clientLogBuckets.get(ip) ?? { tokens: CLIENT_LOG_BURST, at: now };
-  b.tokens = Math.min(CLIENT_LOG_BURST, b.tokens + (now - b.at) / 1000);
+  b.tokens = Math.min(CLIENT_LOG_BURST, b.tokens + msSince(b.at, now) / 1000 * CLIENT_LOG_POSTS_PER_S);
   b.at = now;
   if (b.tokens < 1) { clientLogBuckets.set(ip, b); return false; }
   b.tokens -= 1;
@@ -484,14 +512,78 @@ export function observeClientMemory(text: string): string | undefined {
   if (!(mb > 0)) return undefined;
   const tier = MEM_TIERS.has(m[1]!) ? m[1]! : 'unknown';
   metrics.clientHeap.observe({ tier }, mb);
-  // OT3-1547: ` usedMb=<n> peakUsedMb=<n>` (allocator in use), absent from older engines.
+  // OT3-1547: ` usedMb=<n>` (the allocator's break), absent from older engines.
   const used = USED_RE.exec(text);
-  if (used) { const u = Math.min(Number(used[1]), 65536); if (u > 0) metrics.clientHeapUsed.observe({ tier }, u); }
+  // Finding 424: past the 16 GiB ceiling it is a count that went below zero, read unsigned by an older page.
+  if (used) { const u = Number(used[1]); if (u > 0 && u <= 16384) metrics.clientHeapUsed.observe({ tier }, u); }
   return 'heap';
 }
 
+// Finding 1211: `[boot] last run end=<how> doing=<what> hidden=<0|1> ...`, one line per finished run, at the page's next
+// start. A closed set of labels like the rest: the endpoint is unauthenticated.
+const LAST_RUN_RE = /^\[boot\] last run end=(\S+) doing=(\S+) hidden=([01])\b/;
+const RUN_ENDS = new Set(['killed', 'discarded', 'player', 'page', 'exit', 'gpu']);
+const RUN_DOING = new Set(['start', 'loading', 'menu', 'crossing', 'world', 'stopped']);
+export function observeClientLastRun(text: string): string | undefined {
+  const m = LAST_RUN_RE.exec(text);
+  if (!m) return undefined;
+  const end = RUN_ENDS.has(m[1]!) ? m[1]! : 'unknown';
+  metrics.clientLastRuns.inc({ end, doing: RUN_DOING.has(m[2]!) ? m[2]! : 'unknown', hidden: m[3]! });
+  return end;
+}
+
+// Finding 1393: a start that stood still (`[boot] stuck stage=<where> act=<again|button> ...`) and an engine worker the page
+// had to replace (`[boot] worker replaced ...`), said by the page's watch on its own start. Closed labels like the rest.
+const BOOT_STUCK_RE = /^\[boot\] (?:stuck stage=(\S+) act=(\S+)|worker replaced why=(\S+))/;
+const BOOT_STAGES = new Set(['workers', 'files', 'compile', 'download']);
+const BOOT_ACTS = new Set(['again', 'button']);
+export function observeClientBootStuck(text: string): string | undefined {
+  const m = BOOT_STUCK_RE.exec(text);
+  if (!m) return undefined;
+  const stage = m[3] !== undefined ? 'workers' : BOOT_STAGES.has(m[1]!) ? m[1]! : 'unknown';
+  metrics.clientBootStuck.inc({ stage, act: m[3] !== undefined ? 'replaced' : BOOT_ACTS.has(m[2]!) ? m[2]! : 'unknown' });
+  return stage;
+}
+
+// Finding 1397, 1775: `[renderer] boot|step|back to=<webgpu|webgl2|lighter|panel> why=<reason> fam=<browser family>`: what each page
+// started on, every step down from WebGPU, and why. The reasons are the page's own (play/index.html RENDERER,
+// RENDERER_BOOT); `failed-this-tab:<why>` and `failed-this-browser:<why>` keep the fault that put the player there.
+const RENDERER_RE = /^\[renderer\] (boot|step|back) to=([a-z0-9]+) why=(\S+)/;
+const RENDERER_TO = new Set(['webgpu', 'webgl2', 'lighter', 'panel']);
+const RENDERER_WHY = new Set(['url', 'setting', 'policy', 'default', 'no-webgl2', 'disabled-by-server', 'engine-without-webgpu', 'wgsl-miss',
+  'no-navigator-gpu', 'no-probe', 'no-adapter', 'no-device', 'request-adapter-threw', 'request-adapter-failed', 'request-adapter-timeout',
+  'request-device-timeout', 'missing-feature', 'missing-wgsl', 'software-adapter', 'device-lost', 'rt-oom-lost', 'rt-oom', 'gpu-oom',
+  'gpu-errors', 'gpu-errors-pipeline', 'gpu-stuck', 'start-failed', 'start-refused', 'boot-killed', 'lost-again', 'context-lost']);
+export function observeClientRenderer(text: string): string | undefined {
+  const m = RENDERER_RE.exec(text);
+  if (!m) return undefined;
+  const [, mark = '', fault] = /^(failed-this-(?:tab|browser):)?([^:]*)/.exec(m[3]!)!;
+  const to = RENDERER_TO.has(m[2]!) ? m[2]! : 'other', why = RENDERER_WHY.has(fault!) ? mark + fault : 'other';
+  metrics.clientRenderer.inc({ what: m[1]!, to, why });
+  return `${m[1]} ${to} ${why}`;
+}
+
+// Finding 1212: THE BROWSER'S OWN CRASH REPORTS. Chrome and Edge post why a page died to the address its
+// Reporting-Endpoints header names (deploy/Caddyfile): body.reason 'oom' or 'unresponsive', none for any other crash.
+// One line each, without the page's address (its query may carry what the page was opened with) and with only the
+// browser's name and version. Other kinds of report (deprecations, interventions) are dropped.
+const CRASH_REASONS = new Set(['oom', 'unresponsive']);
+function crashReportLines(reports: unknown[]): string[] {
+  const out: string[] = [];
+  for (const r of reports.slice(0, MAX_CLIENT_LOG_LINES)) {
+    const rep = r as { type?: unknown; age?: unknown; user_agent?: unknown; body?: { reason?: unknown; visibility_state?: unknown } } | null;
+    if (rep?.type !== 'crash') continue;
+    const said = String(rep.body?.reason ?? '');
+    const reason = CRASH_REASONS.has(said) ? said : 'crash', hidden = rep.body?.visibility_state === 'hidden' ? '1' : '0';
+    const ua = String(rep.user_agent ?? ''), browser = (/\b(?:Edg|OPR)\/\d{1,4}/.exec(ua) ?? /\bChrome\/\d{1,4}/.exec(ua))?.[0] ?? '-';
+    metrics.clientCrashReports.inc({ reason, hidden });
+    out.push(`[crash] reason=${reason} hidden=${hidden} ago=${typeof rep.age === 'number' ? Math.round(rep.age / 1000) : '-'}s browser=${browser}`);
+  }
+  return out;
+}
+
 // OT3-1074: the page's telemetry line carries ` draws=<n>` (draw calls per frame, both renderers)
-// and on WebGL2 ` gpuMs=<ms>` where the browser has the timer query ('-' otherwise); filed by
+// and ` gpuMs=<ms>` where the browser has the timer query ('-' otherwise; WebGPU since OT3-1893); filed by
 // renderer (` renderer=webgpu` on a WebGPU boot, WebGL2 otherwise) and tier. Clamped like the rest.
 const DRAWS_RE = /\bdraws=(\d+)\b/;
 const GPU_MS_RE = /\bgpuMs=(\d+(?:\.\d+)?)\b/;
@@ -505,7 +597,7 @@ export function observeClientDraws(text: string): boolean {
   const renderer = /\brenderer=webgpu\b/.test(text) ? 'webgpu' : 'webgl2';
   metrics.clientDraws.observe({ renderer, tier }, Math.min(Number(d[1]), 100_000));
   const g = GPU_MS_RE.exec(text);
-  if (g) metrics.clientGpuMs.observe({ tier }, Math.min(Number(g[1]), 10_000));
+  if (g) metrics.clientGpuMs.observe({ renderer, tier }, Math.min(Number(g[1]), 10_000));
   return true;
 }
 
@@ -520,6 +612,71 @@ export function observeClientUnderwater(text: string): boolean {
   const tier = MEM_TIERS.has(t) ? t : 'unknown';
   metrics.clientUnderwater.observe({ tier }, Math.min(Number(m[1]), 1));
   return true;
+}
+
+// Finding 1769: what the game stood still for. ` stops=<n>/<ms>:<moment><s>,<ms>,<reads>,<0|1>,<net|dev>,<file>;...` in the telemetry line, or
+// in `[sfs] last` when the page is left (300 ms and more, the three longest of a window), and
+// `[sfs] waits part=<part> n=.. s=.. archive=<n>/<s> ...`, the sums of a part of the page's life (play/streamfs.js stops,
+// waits). The lines keep the file; the metrics only its kind, a closed set, with clamped values.
+const STOPS_RE = /^\[(?:telemetry|sfs)\] .*?\bstops=\d+\/\d+:(\S+)/;
+const STOP_RE = /^(start|cell|place)\d+,(\d+),\d+,([01]),(net|dev),([a-z0-9_.\/()-]{1,64})$/;
+const STOP_FILES = new Set(['textures', 'meshes', 'sound', 'music', 'icons', 'bookart', 'video', 'splash']);
+const WAITS_RE = /^\[sfs\] waits part=(start|screen|play) /;
+const WAIT_KIND_RE = / (archive|content|sound|video|other)=\d+\/(\d+(?:\.\d+)?)\b/g;
+export function observeClientFileWaits(text: string): number {
+  let seen = 0;
+  for (const one of STOPS_RE.exec(text)?.[1]!.split(';').slice(0, 3) ?? []) {
+    const m = STOP_RE.exec(one);
+    if (!m) continue;
+    const folder = m[5]!.split('/')[0]!;
+    const file = m[5] === 'own' ? 'own' : STOP_FILES.has(folder) ? folder : /\.es[mp]$/.test(m[5]!) ? 'content' : 'other';
+    metrics.clientFileStops.observe({ when: m[1]!, file, asked: m[3]!, from: m[4]! }, Math.min(Number(m[2]), 600_000) / 1000);
+    seen++;
+  }
+  const part = WAITS_RE.exec(text)?.[1];
+  if (part) for (const m of [...text.matchAll(WAIT_KIND_RE)].slice(0, 5)) {
+    metrics.clientFileWaits.inc({ part, kind: m[1]! }, Math.min(Number(m[2]), 3600));
+    seen++;
+  }
+  return seen;
+}
+
+// OT3-1499 IG4: the page's telemetry line carries ` gpu=<igpu|dgpu|apple|sw|->` (the adapter class
+// that capped the tier, play/index.html omwGpuClass); its frameMs= is filed by class and tier, so live
+// data says how many players are on integrated GPUs and how they run. An older page files nothing.
+const GPU_CLASSES = new Set(['igpu', 'dgpu', 'apple', 'sw']);
+const GPU_CLASS_RE = /\bgpu=(\S+)/;
+const FRAME_MS_RE = /\bframeMs=(\d+(?:\.\d+)?)\b/;
+export function observeClientGpuClass(text: string): boolean {
+  if (!text.startsWith('[telemetry]')) return false;
+  const g = GPU_CLASS_RE.exec(text);
+  const f = FRAME_MS_RE.exec(text);
+  if (!g || !f) return false;
+  const gpu = GPU_CLASSES.has(g[1]!) ? g[1]! : 'unknown';
+  const t = TIER_RE.exec(text)?.[1] ?? '';
+  const tier = MEM_TIERS.has(t) ? t : 'unknown';
+  metrics.clientFrameMsByGpu.observe({ gpu, tier }, Math.min(Number(f[1]), 60_000));
+  return true;
+}
+
+// OT3-1793: the WebGPU telemetry line carries window sums ` missModules=<n> missTextures=<n>
+// missUniforms=<n> skippedDraws=<n> keptDraws=<n> pendingPipelines=<n> asyncFail=<n> texSkipped=<n>`
+// (play/index.html omwWgpuHealthTelemetry). The text itself is logged as client.log like every line;
+// here each window is counted once (kind="all") and once per kind that is above zero, by renderer.
+const HEALTH_RE = /\bmissModules=(\d+) missTextures=(\d+) missUniforms=(\d+) skippedDraws=(\d+)\b/;
+const HEALTH_EXTRA = [['texSkipped', /\btexSkipped=(\d+)\b/], ['asyncFail', /\basyncFail=(\d+)\b/]] as const;
+export function observeClientRenderHealth(text: string): string[] | undefined {
+  if (!text.startsWith('[telemetry]')) return undefined;
+  const m = HEALTH_RE.exec(text);
+  if (!m) return undefined;
+  const renderer = /\brenderer=webgpu\b/.test(text) ? 'webgpu' : 'webgl2';
+  const kinds = ['all'];
+  if (Number(m[2]) > 0) kinds.push('missTextures');
+  if (Number(m[1]) > 0) kinds.push('missModules');
+  if (Number(m[4]) > 0) kinds.push('skippedDraws');
+  for (const [k, re] of HEALTH_EXTRA) { const x = re.exec(text); if (x && Number(x[1]) > 0) kinds.push(k); }
+  for (const kind of kinds) metrics.clientRenderHealthWindows.inc({ renderer, kind });
+  return kinds;
 }
 
 // OT3-1108: the page's telemetry line carries ` actorDraws=<n> actorShadowDraws=<n>` (the render
@@ -580,13 +737,14 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
       body += chunk.toString('utf8');
       if (body.length > MAX_CLIENT_LOG_BYTES) { tooBig = true; body = ''; }
     });
-    req.on('end', () => {
+    req.on('end', guarded('client_log', () => { // finding 568: anybody can post here
       if (tooBig) { sendText(res, 413, 'too large'); return; }
       let lines: unknown;
       let session = '';
       try {
         const parsed = JSON.parse(body) as { lines?: unknown; session?: unknown };
-        lines = parsed.lines;
+        const reports = String(req.headers['content-type'] ?? '').startsWith('application/reports+json'); // finding 1212
+        lines = !reports ? parsed.lines : Array.isArray(parsed) ? crashReportLines(parsed) : undefined;
         session = typeof parsed.session === 'string' ? parsed.session.slice(0, 64) : '';
       } catch { sendText(res, 400, 'bad json'); return; }
       if (!Array.isArray(lines)) { sendText(res, 400, 'lines must be an array'); return; }
@@ -600,15 +758,22 @@ export function clientLogRoute(req: IncomingMessage, res: ServerResponse, path: 
         if (level === 'error') metrics.clientErrors.inc();
         observePuppetDrift(text); // OT3-278
         observeClientMemory(text); // OT3-642
+        observeClientLastRun(text); // finding 1211
+        observeClientBootStuck(text); // finding 1393
+        observeClientRenderer(text); // finding 1397
         observeClientDraws(text); // OT3-1074
         observeClientActorDraws(text); // OT3-1108
+        observeClientGpuClass(text); // OT3-1499 IG4
         observeClientUnderwater(text); // OT3-1340
-        if (!clientLogBytesAllowed(ip, text.length + session.length + 64)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
+        observeClientFileWaits(text); // finding 1769
+        observeClientRenderHealth(text); // OT3-1793
+        if (clientLogRepeats(ip, session, text)) { metrics.clientLogThinned.inc(); continue; } // finding 1029
+        if (!clientLogBytesAllowed(ip, text.length + session.length + 64, undefined, level)) { metrics.clientLogDropped.inc(); continue; } // OT3-586
         log(level, 'client.log', { ip, session, text });
       }
       res.writeHead(204);
       res.end();
-    });
+    }));
     return true;
   }
   return false;

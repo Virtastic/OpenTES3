@@ -12,6 +12,9 @@
 // no longer binds every open one early; the map is the cache in front of it.
 
 export const LOOT_WINDOW_MS = 2 * 60 * 60 * 1000;
+/** Finding 2232: what the engine dresses a werewolf in (setWerewolf) and takes off at dawn. No inventory window shows it: given away,
+ *  the wolf stood there without its fur and the other carried its weight for good, with nothing to drop. */
+const WOLF_HIDE = 'werewolfrobe';
 
 export type LootWindows = Record<string, { until: number; party: string[] }>; // record id -> window
 
@@ -63,7 +66,7 @@ export class Binding {
   /** May `from` hand this to `to` in a trade? */
   mayTrade(from: string, to: string, id: string): boolean {
     const k = id.toLowerCase();
-    if (this.quest.has(k) || this.artifacts.has(k)) return false;
+    if (this.quest.has(k) || this.artifacts.has(k) || k === WOLF_HIDE) return false;
     if (!this.notable.has(k)) return true;
     const w = this.window(from, k);
     return w !== undefined && w.until > this.now() && w.party.has(to);

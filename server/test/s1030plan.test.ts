@@ -28,7 +28,7 @@ const ROOT = join(import.meta.dirname, '..', '..');
 const SCEN_DIR = join(ROOT, 'wasm-build', 'mp-scenarios');
 const S1030 = join(SCEN_DIR, 's1030-item-states-honest-paths.mjs');
 const skip = existsSync(S1030) ? false : 'wasm-build/ is not part of the server image';
-const MW = join(ROOT, 'play', 'mwdata', 'Morrowind.esm');
+const MW = join(process.env.OMW_MWDATA ?? join(ROOT, 'play', 'mwdata'), 'Morrowind.esm');
 const noData = !existsSync(MW) && 'no play/mwdata';
 const TICKETS = ['OT3-965', 'OT3-968', 'OT3-969', 'OT3-972', 'OT3-973', 'OT3-974', 'OT3-975', 'OT3-991', 'OT3-992'];
 

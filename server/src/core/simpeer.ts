@@ -22,6 +22,8 @@ import { metrics } from '../metrics';
 import { isPeerTriageLine, peerTriageLevel } from './triage';
 import { RING_MARGIN_PEER_SLACK } from '../peers/regions';
 import { aggroSpec, type AggroSettings } from './aggro';
+import { guarded, guardedInterval, guardedTimeout } from './beat';
+import { steadyNow } from './clock';
 
 export interface SimPeerSettings {
   enabled: boolean;
@@ -39,6 +41,8 @@ export interface SimPeerSettings {
   scriptRangeGate?: boolean;
   /** OT3-478: OPENMW_MP_THREAT for the peer; absent = on. */
   threatRule?: boolean;
+  /** Finding 1970: false = [fx] off names "idlegestures"; OPENMW_MP_IDLE_STANDS=0 for the peer; absent = on. */
+  idleStands?: boolean;
   /** OT3-656: OPENMW_MP_FAR_ACTOR_TICK for the peer ([simPeer] farActorTick); absent = 4, 0 = off. */
   farActorTick?: number;
   /** OT3-500: [simPeer] ringMargin (server side); the peer is told margin + RING_MARGIN_PEER_SLACK.
@@ -162,6 +166,7 @@ export class SimPeerSupervisor {
   private crashStreak = new Map<string, number>();
   static readonly CRASH_BACKOFF_MS = [15_000, 30_000, 60_000, 120_000, 300_000];
   static readonly CRASH_LOOP_LIMIT = 5;
+  static readonly RAN_BACKOFF_MS = 1_000; // a peer that had been up past its start window (finding 867)
   private byAccount = new Map<string, string>(); // sanitised account name -> peer key
   // Set once a peer is refused at hello (bad content / engine / proto) or crash-loops. NOT
   // permanent any more (OT3-278): ensure() retries on a capped exponential backoff (slowly for a
@@ -172,7 +177,7 @@ export class SimPeerSupervisor {
   private readonly now: () => number;
 
   constructor(private readonly deps: SimPeerDeps) {
-    this.now = deps.now ?? Date.now;
+    this.now = deps.now ?? steadyNow;
   }
 
   get running(): number {
@@ -432,6 +437,9 @@ export class SimPeerSupervisor {
       OPENMW_MP_SCRIPT_RANGE_GATE: s.scriptRangeGate === false ? '0' : '1',
       // OT3-478: '0' = an NPC fights the nearest player body, as vanilla; else the threat-lite rule.
       OPENMW_MP_THREAT: s.threatRule === false ? '0' : '1',
+      // Finding 1970: '0' = an idle that goes to and fro takes the peer's NPC along, as before the gestures. The pages do
+      // the same with their copies: one switch for both, half of it is worse than none.
+      OPENMW_MP_IDLE_STANDS: s.idleStands === false ? '0' : '1',
       // OT3-1077: the MMO threat table's tunables ([aggro]), every key, always set: enabled=0 falls
       // back to the threat-lite rule above.
       OPENMW_MP_AGGRO: aggroSpec(this.deps.aggro),
@@ -490,13 +498,13 @@ export class SimPeerSupervisor {
       for (const [text, r] of repeats) if (r.n > 0) log(r.level, 'simpeer.output', { key, text, times: r.n });
       repeats.clear();
     };
-    const flushTimer = setInterval(flush, 1000);
+    const flushTimer = guardedInterval('simpeer_output', flush, 1000);
     flushTimer.unref();
     child.once('exit', () => { clearInterval(flushTimer); flush(); });
     const forward = (stream: NodeJS.ReadableStream | null | undefined, isErr: boolean): void => {
       if (!stream) return;
       let pending = '';
-      stream.on('data', (chunk: Buffer) => {
+      stream.on('data', guarded('simpeer_line', (chunk: Buffer) => { // finding 568
         const text = chunk.toString();
         if (isErr) stderrTail = (stderrTail + text).slice(-4000);
         pending += text;
@@ -524,7 +532,7 @@ export class SimPeerSupervisor {
           if (repeats.size < 256) repeats.set(text, { level, n: 0 });
           log(level, 'simpeer.output', { key, text });
         }
-      });
+      }));
     };
     forward(child.stdout, false);
     forward(child.stderr, true);
@@ -568,10 +576,13 @@ export class SimPeerSupervisor {
     this.peers.delete(key);
     metrics.simPeerCrashed.inc({});
     const early = this.now() - peer.startedAt < this.deps.settings.startTimeoutMs + 60_000;
-    const streak = early ? (this.crashStreak.get(key) ?? 0) + 1 : 1;
+    // Finding 867: one that had been up and running is no loop, and every player is looking at a still world.
+    const ran = !early && peer.helloAt !== undefined;
+    const streak = early ? (this.crashStreak.get(key) ?? 0) + 1 : ran ? 0 : 1;
     this.crashStreak.set(key, streak);
     const table = SimPeerSupervisor.CRASH_BACKOFF_MS;
-    const backoff = Math.max(this.deps.settings.restartBackoffMs, table[Math.min(streak, table.length) - 1]!);
+    const backoff = ran ? SimPeerSupervisor.RAN_BACKOFF_MS
+      : Math.max(this.deps.settings.restartBackoffMs, table[Math.min(streak, table.length) - 1]!);
     this.blockedUntil.set(key, this.now() + backoff);
     log('error', 'simpeer.crashed', { key, streak, backoffMs: backoff, ...why });
     // OT3-862: the exit itself, so a kill from outside (OOM, operator) is not blamed on an input.
@@ -580,8 +591,12 @@ export class SimPeerSupervisor {
     if (this.disabled !== undefined) {
       this.disablePermanently(this.disabled.reason); // a failed recovery probe: back off further
     } else if (streak >= SimPeerSupervisor.CRASH_LOOP_LIMIT) {
-      log('error', 'simpeer.crash_loop', { key, streak });
-      this.disablePermanently(`crash loop: ${streak} early exits in a row`);
+      // Finding 617: another peer is up and simulating, so this is one slot's trouble, not the supervisor's.
+      // disablePermanently stops EVERY peer. This key alone waits out its backoff (now the longest) and is
+      // tried again; its cells fail over to the others meanwhile (cluster.ts). None healthy: as before.
+      const othersUp = [...this.peers.values()].filter((p) => p.helloAt !== undefined && !p.stopping).length;
+      log('error', 'simpeer.crash_loop', { key, streak, othersUp, retryInMs: backoff });
+      if (othersUp === 0) this.disablePermanently(`crash loop: ${streak} early exits in a row`);
     }
   }
 
@@ -633,7 +648,7 @@ export class SimPeerSupervisor {
 
   startSweeper(intervalMs = 15_000): void {
     if (this.sweepTimer) return;
-    this.sweepTimer = setInterval(() => this.sweep(), intervalMs);
+    this.sweepTimer = guardedInterval('simpeer_sweep', () => this.sweep(), intervalMs);
     this.sweepTimer.unref();
   }
 
@@ -649,7 +664,7 @@ export class SimPeerSupervisor {
     // an hour later). Without this the exit handler never runs, the entry stays in `peers`
     // as `stopping`, ensure() sees "existing" and returns, the idle reaper frees nothing, and
     // every zombie counts against maxPeers until at_cap refuses a peer to a live world.
-    peer.killTimer = setTimeout(() => {
+    peer.killTimer = guardedTimeout('simpeer_kill', () => {
       if (this.peers.get(key) !== peer) return;
       log('warn', 'simpeer.kill_escalated', { key, graceMs: SimPeerSupervisor.STOP_GRACE_MS });
       try { peer.child.kill('SIGKILL'); } catch { /* already gone */ }

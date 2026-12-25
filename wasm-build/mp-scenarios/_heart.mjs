@@ -7,7 +7,7 @@
 // back to a door detector, the toughening) is in s446's header. Library, not a scenario.
 import assert from 'node:assert/strict';
 import { focus, poseOf, probeOf as probeRec, snapBeside, swingUntil } from './_realfight.mjs';
-import { LONG, STEP, barsOf, dist, hasExpr, globalOf, toughen } from './_journey.mjs';
+import { LONG, STEP, barsOf, countOf, dist, hasExpr, globalOf, toughen } from './_journey.mjs';
 import { jump } from './_trib.mjs';
 
 export const CELL = "Akulakhan's Chamber";
@@ -113,8 +113,7 @@ export async function toughened(ctx, c, who) {
 // for leaveHeart.
 export async function destroyHeart(ctx, c, who, side, { afterWeapon, stay = false } = {}) {
   const start = await poseOf(c);
-  await c.cmd('give:sunder');
-  await c.cmd('give:keening');
+  for (const w of ['sunder', 'keening']) if ((await countOf(c, w)) < 1) await c.cmd(`give:${w}`); // s2059 brings the ash vampires' own
   await c.cmd('equip:wraithguard:6');
   await c.waitFor(`(window.omw.state.equippedIds||"").indexOf("wraithguard") >= 0`, 15_000, `${who}: Wraithguard worn`);
   await c.waitFor(hasExpr('globalVars', GUARD, 1), STEP, `${who}: ${GUARD} never became 1 (wraithguardScript did not see the equip): Sunder and Keening would kill the wielder`);
@@ -135,6 +134,8 @@ export async function destroyHeart(ctx, c, who, side, { afterWeapon, stay = fals
     // 12 s in, with only four 75-point Dagoth Ur blows on the peer (300). What else took the rest
     // (ouch_sunder's 50-125 a second while wraithguardEquipped reads 0, the Wrath, a stale bar) is
     // not in the log: the failure now says the avatar's blows, the guard global and the bars.
+    // Finding 533: most likely ouch_sunder. The friend's Wraithguard, on B's engine, set the guard to 0
+    // each frame before Sunder read it and B's own set it back to 1, so it reads 1 here. See s1781.
     if (r.died) {
       const blows = (String(ctx.serverLogTail(1e9)).match(/hit on peer: Generated:0x[0-9a-f]+ by [^\n"]*/g) || []).slice(-8);
       const guard = await globalOf(c, GUARD).catch(() => '?');

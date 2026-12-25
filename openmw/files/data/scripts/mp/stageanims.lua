@@ -20,6 +20,15 @@ M.LIST = {
     { script = 'endgame', target = 'in_dagoth_bridge00', group = 'death1', quest = 'c3_destroydagoth', index = 20 },
 }
 
+-- Finding 1450: the same loss where no stage says the group was played, only the script's own local. That local
+-- is the character's (filed, and replayed after a login), and once it holds `value` the script never plays the
+-- group again: the oil bridge of the Dome of Udok stayed up behind a lever that says it is pulled, the cave-ins
+-- of Bamz-Amschend stood there with their satchel spent. server/test/stageanims.test.ts reads the retail scripts.
+M.KEPT = {
+    { script = 'sothaoillever', var = 'state', value = 1, target = 'act_sotha_oilbridge', group = 'death1' },
+    { script = 'cavein_script', var = 'state', value = 4, target = nil, group = 'death1' },
+}
+
 local byTarget, byScript
 local function index()
     if byTarget then return end
@@ -34,7 +43,7 @@ end
 -- A relog into the chamber loads the cell BEFORE MP_JournalSync restores the journal, so the first
 -- onObjectActive always reads stage 0 (proof 13: s1579 logged no hold at all). M.recheck(), called
 -- once the journal is synced, runs them again.
-local waiting = {}
+local waiting = {} -- by id: every handle the engine hands out is a new one (OT3-2543)
 
 local function lower(s) return type(s) == 'string' and string.lower(s) or nil end
 
@@ -49,6 +58,30 @@ function M.wanted(recordId, recordScript, stageOf)
         if st >= e.index then return e.group end
     end
     return nil
+end
+
+local function holdOn(obj, group)
+    print('[mp] stageanim hold ' .. tostring(lower(obj.recordId)) .. ' ' .. group)
+    if obj:hasScript(M.SELF_SCRIPT) then
+        obj:sendEvent('MP_StageAnimEnd', { group = group })
+    else
+        obj:addScript(M.SELF_SCRIPT, { group = group })
+    end
+end
+
+-- quests.lua: a stored local was just put back on `obj` (a replay, never a live write).
+function M.localRestored(obj, scriptId, name, value)
+    local sid, var = lower(scriptId), lower(name)
+    for _, e in ipairs(M.KEPT) do
+        if e.script == sid and e.var == var and e.value == value then
+            if not e.target then holdOn(obj, e.group)
+            else
+                for _, o in ipairs(obj.cell:getAll(require('openmw.types').Activator)) do
+                    if lower(o.recordId) == e.target then holdOn(o, e.group) end
+                end
+            end
+        end
+    end
 end
 
 -- global onObjectActive. known: optional quest -> stage of the journal the server restored (quests.lua's
@@ -74,14 +107,9 @@ function M.onObjectActive(obj, known)
         local k = known and tonumber(known(q)) or 0
         return math.max(st, k or 0)
     end)
-    if not group then waiting[obj] = true; return false end
-    waiting[obj] = nil
-    print('[mp] stageanim hold ' .. rid .. ' ' .. group)
-    if obj:hasScript(M.SELF_SCRIPT) then
-        obj:sendEvent('MP_StageAnimEnd', { group = group })
-    else
-        obj:addScript(M.SELF_SCRIPT, { group = group })
-    end
+    if not group then waiting[obj.id] = obj; return false end
+    waiting[obj.id] = nil
+    holdOn(obj, group)
     return true
 end
 
@@ -91,7 +119,7 @@ function M.recheck(known)
     local list = waiting
     waiting = {}
     local n = 0
-    for obj in pairs(list) do
+    for _, obj in pairs(list) do
         local okv, valid = pcall(function() return obj:isValid() and obj.cell ~= nil end)
         if okv and valid and M.onObjectActive(obj, known) then n = n + 1 end
     end

@@ -52,13 +52,25 @@ test('an expired note is neither saved nor loaded; garbage loads nothing; none w
   const q = mkQuests();
   talking(q, 'c:1:0', 1);
   q.noteDroppedTalks(pl(1, 'c'), now);
-  assert.equal(q.saveDroppedTalks(file, now + 121_000), 0, 'past the 120 s window');
+  assert.equal(q.saveDroppedTalks(file, now + 6 * 3_600_000 + 1), 0, 'past the six hours it is kept');
   assert.equal(existsSync(file), false);
 
-  writeFileSync(file, JSON.stringify({ v: 1, talks: [['c|c:1:0', now - 200_000], ['nobar', now], [5, now], ['c|c:2:0', 'x']] }));
+  writeFileSync(file, JSON.stringify({ v: 1, talks: [['c|c:1:0', now - 7 * 3_600_000], ['nobar', now], [5, now], ['c|c:2:0', 'x']] }));
   assert.equal(mkQuests().loadDroppedTalks(file, now), 0);
   writeFileSync(file, 'nope');
   assert.equal(mkQuests().loadDroppedTalks(file, now), 0);
   writeFileSync(file, JSON.stringify({ v: 2, talks: [['c|c:1:0', now]] }));
   assert.equal(mkQuests().loadDroppedTalks(file, now), 0);
+});
+
+test('finding 1445: a line dead for longer than two minutes: the talk admits what the page says in the first minute back, not later', () => {
+  const now = 1_000_000_000_000, back = now + 20 * 60_000;
+  const q = mkQuests();
+  talking(q, 'c:1:0', 1);
+  q.noteDroppedTalks(pl(1, 'c'), now);
+  assert.equal(q.takeDroppedTalk('c:1:0', 'c', back + 2000, 'follow'), false, 'no session began: as before');
+  assert.equal(q.takeDroppedTalk('c:1:0', 'c', back + 61_000, 'follow', back), false, 'too late in the session');
+  assert.equal(q.takeDroppedTalk('c:1:0', 'c', back + 2000, 'follow', back), true);
+  assert.equal(q.takeDroppedTalk('c:1:0', 'c', back + 2000, 'follow', back), false, 'once');
+  assert.equal(q.takeDroppedTalk('c:1:0', 'c', now + 7 * 3_600_000, 'disposition', now + 7 * 3_600_000), false, 'forgotten');
 });

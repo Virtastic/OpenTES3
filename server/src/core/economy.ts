@@ -14,6 +14,20 @@ import type { Player } from './players';
 
 export type GoldSource = 'loot' | 'merchant' | 'quest' | 'trade' | 'admin' | 'other';
 export const GOLD_ID = 'gold_001';
+/** OT3-1063 finding 390: the most one record may hold in a pack, as a PlayerInventory declaration
+ *  may carry it (core/playerstate.ts MAX_GOLD / MAX_DECLARED_STACK). A server move (trade, mail)
+ *  never puts a pack above it: over it, every later declaration of that record is malformed and
+ *  the stored count stands for good (spent gold comes back at the next relog). */
+export const PACK_GOLD_CAP = 100_000_000;
+export const PACK_STACK_CAP = 1_000_000;
+export function packCap(id: string): number { return id.toLowerCase() === GOLD_ID ? PACK_GOLD_CAP : PACK_STACK_CAP; }
+/** The first record of `inv` (summed per id) above packCap, or undefined. */
+export function overPackCap(inv: readonly { id: string; n: number }[]): string | undefined {
+  const sum = new Map<string, number>();
+  for (const i of inv) sum.set(i.id.toLowerCase(), (sum.get(i.id.toLowerCase()) ?? 0) + i.n);
+  for (const [id, n] of sum) if (n > packCap(id)) return id;
+  return undefined;
+}
 export const GOLD_HINT_MS = 30_000;
 
 // OT3-379: lifetime gold into / out of player inventories, every source but player trades
@@ -52,6 +66,30 @@ export function spendPursePaid(p: Player, want: number, value: number | undefine
   const n = Math.min(want, Math.floor(pool.gold / unit));
   if (n > 0) pool.gold -= n * unit;
   return n;
+}
+
+// OT3-1063 (finding 2066): ANOTHER ONE OF WHAT WAS SOLD, PICKED UP FROM THE WORLD WITHIN THE HOUR. A basket sold to Arrille, the
+// next one taken from a cave's floor: a gain of a departed id, counted as a redeclare (live: six of seven), refused under enforce.
+// The pickup IS server-seen: a content ref is granted once a character (worldstate.ts take()). Only its record is the page's word, so
+// one pickup explains PICKUP_WORTH of base value at most, unless the server knows the ref (`sure`). It lives PICKUP_MS.
+export const PICKUP_MS = 30_000;
+export const PICKUP_WORTH = 500;
+export function notePickup(p: Player, id: string, n: number, sure: boolean, now = Date.now()): void {
+  const at = (p.pickedUp ?? []).filter((e) => now - e.at <= PICKUP_MS);
+  at.push({ id, n, sure, at: now });
+  p.pickedUp = at.slice(-64);
+}
+/** Units of `id` (worth `value` each; undefined = not known) that recent pickups explain, at most `want`; spends them. */
+export function spendPickup(p: Player, id: string, want: number, value: number | undefined, now = Date.now()): number {
+  let left = want;
+  for (const e of p.pickedUp ?? []) {
+    if (left <= 0) break;
+    if (e.id !== id || now - e.at > PICKUP_MS) continue;
+    const most = e.sure ? e.n : value === undefined ? 0 : Math.min(e.n, Math.floor(PICKUP_WORTH / Math.max(1, value)));
+    const n = Math.min(left, most);
+    if (n > 0) { left -= n; e.n = e.sure ? e.n - n : 0; } // a claim is good for one gain
+  }
+  return want - left;
 }
 
 // OT3-1063 (finding 157): AN HONEST BREW OF A POTION ID THAT LEFT THE PACK WITHIN THE HOUR. A brew

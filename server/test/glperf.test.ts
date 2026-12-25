@@ -183,6 +183,17 @@ test('the telemetry fields: the same names on WebGL2 and WebGPU', opts, () => {
   assert.equal(L.omwGlPerfTelemetry(gl, null, 'webgpu'), '');
 });
 
+// OT3-1893: every live WebGPU line said gpuMs=-, so no look could be judged on a player's integrated GPU.
+test('WebGPU telemetry carries the measured GPU time and its parts, or an estimate that is never filed as one', opts, () => {
+  const L = lib();
+  const timed = { draws: 1674.2, gpuMs: 7.456, gpuMaxMs: 12.34, gpuTimed: 10, gpuEstMs: 9.9, gpuShadow: 1.04, gpuBefore: 0, gpuScene: 4.4, gpuPost: 1.2, gpuCanvas: 0.61 };
+  assert.equal(L.omwGlPerfTelemetry(null, timed, 'webgpu'),
+    ' draws=1674 gpuMs=7.46 gpuMaxMs=12.3 gpuParts=shadow:1.0,before:0.0,scene:4.4,post:1.2,canvas:0.6');
+  assert.equal(L.omwGlPerfTelemetry(null, { draws: 1674.2, gpuMs: null, gpuMaxMs: null, gpuEstMs: 11.26 }, 'webgpu'),
+    ' draws=1674 gpuMs=- gpuEstMs=11.3');
+  assert.equal(L.omwGlPerfTelemetry(null, { draws: 1674.2, gpuMs: null, gpuEstMs: null }, 'webgpu'), ' draws=1674 gpuMs=-');
+});
+
 // OT3-1074 follow-up (OT3-1065 pass 176): a single 2-45 s WebGPU window is likely first-use pipeline
 // compile; the line now names how many pipelines the window created and the ms inside the create calls.
 test('WebGPU telemetry carries pipelinesNew= and pipelineMs=', opts, () => {
@@ -221,6 +232,25 @@ test('the page wires it: the game canvas only, around the pump, into the telemet
 });
 
 const atlasLib = (): Any => new Function(`${block('GLPERF')}; return { omwAtlasTelemetry };`)();
+
+// OT3-2405: whether finding 826's wait (OSG asking the hidden WebGL2 context for its links) is gone was inferred, never seen.
+test('OT3-2405: on WebGPU the hidden context counts its program links, and nothing else', opts, () => {
+  const L = lib();
+  let t = 0;
+  const ctx: Any = { drawElements() {}, useProgram() {}, bindTexture() {}, linkProgram() { t += 2; }, getProgramParameter() { t += 30; return true; } };
+  const draw = ctx.drawElements;
+  const P = L.omwGlPerf(5000, () => t);
+  P.installLinks(ctx);
+  assert.equal(ctx.drawElements, draw, 'its draws are not wrapped');
+  P.frameEnd(0);
+  const p = {};
+  ctx.linkProgram(p); ctx.getProgramParameter(p, 0x8B82);
+  const w = P.frameEnd(6000);
+  assert.equal(L.omwGlPerfTelemetry(w, { draws: 900 }, 'webgpu'), ' draws=900 gpuMs=- glLinks=1 glLinkMs=32.0 glLinkMaxMs=32.0');
+  assert.equal(L.omwGlPerfTelemetry(P.frameEnd(12000), { draws: 900 }, 'webgpu'), ' draws=900 gpuMs=-', 'none: no fields');
+  srcMatch(html, /this\.id === 'canvas-gl-bringup'\) window\.__omwGlCount\.installLinks\(ctx\)/);
+  srcMatch(html, /gl\.id = 'canvas-gl-bringup'/);
+});
 
 // OT3-1065 pass 184 (parallel to OT3-1649): WebGL2 program links. OSG links and asks LINK_STATUS at
 // once, so the main thread blocks in those two calls; the counter names how many links a window made
@@ -278,4 +308,19 @@ test('OT3-1239: omwVdTelemetry says the live view distance and the controller\'s
   assert.equal(omwVdTelemetry({}), '', 'controller not running (older engine, sim peer)');
   assert.equal(omwVdTelemetry(undefined), '');
   srcMatch(html, /\+ omwVdTelemetry\(s\)/, 'the line appends it');
+});
+
+test('OT3-1793: the WebGPU line carries the window\'s health sums; an older engine and WebGL2 send none', opts, () => {
+  const { omwGlPerfTelemetry, omwWgpuHealthTelemetry } = new Function(`${block('GLPERF')}; return { omwGlPerfTelemetry, omwWgpuHealthTelemetry };`)();
+  const w = { draws: 1674.2, pipelinesNew: 3, pipelineMs: 12.04, missModules: 0, missTextures: 1500, missUniforms: 2,
+    skippedDraws: 7, keptSum: 41000.4, pendingPipelines: 4, asyncFail: 0, texSkipped: 1 };
+  assert.equal(omwWgpuHealthTelemetry(w),
+    ' missModules=0 missTextures=1500 missUniforms=2 skippedDraws=7 keptDraws=41000 pendingPipelines=4 asyncFail=0 texSkipped=1');
+  assert.equal(omwGlPerfTelemetry(null, w, 'webgpu'), ' draws=1674 gpuMs=- pipelinesNew=3 pipelineMs=12.0'
+    + ' missModules=0 missTextures=1500 missUniforms=2 skippedDraws=7 keptDraws=41000 pendingPipelines=4 asyncFail=0 texSkipped=1');
+  assert.equal(omwGlPerfTelemetry(null, { draws: 900 }, 'webgpu'), ' draws=900 gpuMs=-', 'an engine before OT3-1793');
+  assert.equal(omwWgpuHealthTelemetry({ missTextures: 0 }), ' missModules=- missTextures=0 missUniforms=- skippedDraws=- keptDraws=- pendingPipelines=- asyncFail=- texSkipped=-');
+  srcNoMatch(omwGlPerfTelemetry({ frames: 10, draws: 5, progs: 1, texb: 1, gpuMs: null }, w, 'webgl2'), /missTextures/, 'WebGL2 unchanged');
+  const scene = new URL('../../wasm-build/webgpu/wgpu_scene.cpp', import.meta.url);
+  if (existsSync(scene)) srcMatch(readFileSync(scene, 'utf8'), /missModules: \$0, missTextures: \$1, missUniforms: \$2,\s+skippedDraws: \$3, keptSum: \$4, pendingPipelines: \$5, deferredDraws: \$6, asyncFail: \$7, texSkipped: \$8/);
 });

@@ -22,6 +22,7 @@ import { MSG_PLAYER_STATE_BATCH, packPlayerStateBatch } from '../proto/input';
 // past two peer frames (the peer streams at ~20 Hz), and short enough that a dead peer's
 // last word does not pin players for perceptible time.
 import { PEER_POSE_FRESH_MS } from './players';
+import { guardedInterval } from './beat';
 
 // 66 ms. A 50 ms tick (matching the peer's 20 Hz avatar cadence) was tried for s172 #179 and measured
 // no gain over the host's own run-to-run noise (p50 425-525 ms either way) for ~33% more near-tier
@@ -39,7 +40,6 @@ export const RELAY_MIN_MS = 50;
 export const MAX_ABS_COORD = 4_000_000;
 
 const EXTERIOR_RE = /^(-?\d+),(-?\d+)$/;
-const EXT_MEMO_MAX = 4096;
 
 // THE CHARGEN SANCTUARY. Morrowind's opening — the Imperial Prison Ship and the Census and
 // Excise Office — is driven entirely by Morrowind.esm's own mwscripts, and the engine writes
@@ -62,6 +62,11 @@ export function isChargenCell(cellKey: string | undefined): boolean {
   return k === 'seyda neen, census and excise office' || k === 'imperial prison ship';
 }
 
+/** Finding 2241: in the two rooms of the opening somebody who is still making their character meets no strangers: they
+ *  see none there, and none sees them. (On the dock and in the courtyard they meet like anybody.) */
+const apartInCreation = (a: Player, b: Player): boolean =>
+  (a.inChargen === true || b.inChargen === true) && isChargenCell(a.cellKey) && isChargenCell(b.cellKey);
+
 /** OT3-278: where Morrowind's opening can put a character: the two chargen rooms and the
  *  Seyda Neen exteriors around the dock and the census office (-2,-9 and its neighbours).
  *  Bounds what being in creation explains (connection.ts same-cell jumps): a character
@@ -72,9 +77,38 @@ export function isChargenArea(cellKey: string | undefined): boolean {
   return e !== null && Math.abs(e.x + 2) <= 1 && Math.abs(e.y + 9) <= 1;
 }
 
-export function parseExterior(cellKey: string): { x: number; y: number } | null {
-  const m = EXTERIOR_RE.exec(cellKey);
-  return m ? { x: parseInt(m[1]!, 10), y: parseInt(m[2]!, 10) } : null;
+/** The exteriors of isChargenArea: the dock, the courtyard and the cells around them. */
+export const CHARGEN_EXTERIORS: readonly string[] = [-3, -2, -1].flatMap((x) => [-10, -9, -8].map((y) => `${x},${y}`));
+
+// Finding 1022: a crowded server asks this a hundred thousand times a second about a few dozen cells. A client names
+// cells too, so the memory is bounded: it is emptied when it is full, and filled again by the cells in use.
+export const CELL_MEMO_MAX = 4096;
+const parsed = new Map<string, Readonly<{ x: number; y: number }> | null>();
+export function parseExterior(cellKey: string): Readonly<{ x: number; y: number }> | null {
+  let e = parsed.get(cellKey);
+  if (e === undefined) {
+    const m = EXTERIOR_RE.exec(cellKey);
+    e = m ? { x: parseInt(m[1]!, 10), y: parseInt(m[2]!, 10) } : null;
+    if (parsed.size >= CELL_MEMO_MAX) parsed.clear();
+    parsed.set(cellKey, e);
+  }
+  return e;
+}
+
+const NO_CELLS: readonly string[] = [];
+const around = new Map<string, readonly string[]>();
+/** The 8 exterior cells around an exterior one, in the order near() visits them; none for an interior. */
+export function cellsAround(cellKey: string): readonly string[] {
+  let keys = around.get(cellKey);
+  if (keys === undefined) {
+    const e = parseExterior(cellKey);
+    const out: string[] = [];
+    if (e) for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (dx !== 0 || dy !== 0) out.push(`${e.x + dx},${e.y + dy}`);
+    keys = e ? out : NO_CELLS;
+    if (around.size >= CELL_MEMO_MAX) around.clear();
+    around.set(cellKey, keys);
+  }
+  return keys;
 }
 
 // The cells one sim peer may claim: ONLY the cell it stands in.
@@ -131,6 +165,9 @@ export interface InterestSettings {
   /** OT3-197: display cap. A recipient is sent at most this many other players (the nearest, with
    *  party members always included). 0 = no cap. Applied after the nearest-K floor. */
   maxVisible: number;
+  /** OT3-2773: at the display cap, whoever is in view counts this much nearer (0.8 = a fifth), and in a room, where
+   *  d2 is -1 for everybody, the nearest are kept by their real distance. 0 or absent = neither. */
+  capKeep?: number;
   nearR2: number;
   midR2: number;
   nearStride: number; // ticks between sends for the near tier (1 = every tick)
@@ -158,6 +195,7 @@ export function interestFromLimits(limits: Config['limits'], intervalMs = BATCH_
     exitR2: (enter + limits.interestHysteresis) ** 2,
     minPeers: limits.interestMinPeers,
     maxVisible: limits.maxVisiblePlayers ?? 0,
+    capKeep: 0.8,
     nearR2: limits.lodNearRadius ** 2,
     midR2: limits.lodMidRadius ** 2,
     nearStride: stride(limits.lodNearHz, intervalMs),
@@ -257,11 +295,25 @@ class CellIndex {
 // landed between two ticks was overwritten before it went out and observer puppets missed
 // ~25% of jumps (#202). Until a tick has carried the pose, a newer sample inherits them.
 export const POSE_EDGE_BITS = 4 | 8;
+// The flags of a newer pose with the events of the older one it replaces. Finding 675: an event brings
+// what belongs to it: a blow its kind (bits 6-7, finding 570), and a jump its take-off speed, which stands in
+// animVel in a jump's pose only (finding 577), so whoever carries a jump over copies that byte too.
+export function withPoseEdges(newer: number, older: number): number {
+  const carry = older & POSE_EDGE_BITS & ~newer;
+  return newer | carry | ((carry & 8) !== 0 ? older & 0xc0 : 0);
+}
 export function acceptPeerPose(p: Player, pose: PlayerPose): void {
-  if (p.pose && p.poseSentVersion !== p.poseVersion) pose.flags |= p.pose.flags & POSE_EDGE_BITS;
+  if (p.pose && p.poseSentVersion !== p.poseVersion) {
+    const flags = withPoseEdges(pose.flags, p.pose.flags);
+    if ((flags & ~pose.flags & 4) !== 0) pose.animVel = p.pose.animVel;
+    pose.flags = flags;
+  }
   p.pose = pose;
   p.poseVersion++;
 }
+
+/** Players in one batch: its count is a byte. */
+const MAX_BATCH = 255;
 
 // Per-(recipient, sender) relay state. Presence in the recipient's map IS the hysteresis
 // "currently in view" bit.
@@ -300,6 +352,7 @@ export class MoveBroadcaster {
   private readonly keepD2: number[] = [];
   /** Nearest first; equal distances keep their candidate order (the stable sort's tie-break). */
   private readonly byD2 = (a: number, b: number): number => this.inD2[a]! - this.inD2[b]! || a - b;
+  private readonly capD2: number[] = []; // OT3-2773: the distances the display cap goes by
   private readonly liveIds = new Set<number>();
   private sortedD2 = new Float64Array(256);
   private sortKeys = new Float64Array(256);
@@ -325,10 +378,16 @@ export class MoveBroadcaster {
     private readonly roster: Roster,
     private readonly intervalMs = BATCH_INTERVAL_MS,
     settings?: InterestSettings,
-    /** Party mates are never cut by the display cap (OT3-197): the recipient's party, as account
+    /** Party mates, and whoever the recipient has to do with (finding 2290, company.ts), are never cut by the display
+     *  cap (OT3-197): as account
      *  keys. Asked once per recipient per tick and only when the cap bites (OT3-527: a predicate
      *  per pair was two SQLite reads per pair per tick, the one-cell wall above 50 players). */
     private readonly partyOf?: (recipient: Player) => ReadonlySet<string> | undefined,
+    /** Finding 2290: `recipient` is about to get the first pose of `sender`, whom it was not told of (noteTold): it hears
+     *  first where they stand. Without that cell a page behind a door built the bodies of the room it had left (OT3-1066). */
+    private readonly introduce?: (recipient: Player, sender: Player) => void,
+    /** Finding 2241: the recipient's party alone, as account keys: they see each other in the opening too. */
+    private readonly matesOf?: (recipient: Player) => ReadonlySet<string> | undefined,
   ) {
     // No settings = culling off, everything near tier: the M1 behaviour, so a caller that
     // does not opt in cannot silently lose peers.
@@ -349,7 +408,7 @@ export class MoveBroadcaster {
   }
 
   start(): void {
-    this.timer = setInterval(() => this.tick(), this.intervalMs);
+    this.timer = guardedInterval('movement', () => this.tick(), this.intervalMs, true);
     this.timer.unref();
   }
 
@@ -446,12 +505,14 @@ export class MoveBroadcaster {
     // cell), so this single parse decides comparability for the whole inner loop.
     const rPose = exterior ? recipient.pose : undefined;
     const inR2 = Math.min(s.enterR2, s.exitR2);
+    const opening = recipient.system !== true && candidates.length > 0 && isChargenCell(recipient.cellKey); // finding 2241
+    const mates = opening ? this.matesOf?.(recipient) : undefined;
 
     this.pairsExamined += candidates.length;
     metrics.relayChecks.inc({}, candidates.length);
     for (let ci = 0; ci < candidates.length; ci++) {
       const sender = candidates[ci]!;
-      if (sender.id === recipient.id) continue;
+      if (sender.id === recipient.id || (opening && apartInCreation(recipient, sender) && !mates?.has(sender.accountKey))) continue;
       // No cellsVisible() call: the index yields exactly the set it would accept (own key,
       // or an exterior key within Chebyshev 1), so re-testing it here would only re-run two
       // regexes per pair on the hottest loop in the server. cellsVisible remains the
@@ -474,6 +535,19 @@ export class MoveBroadcaster {
       }
       this.inSet.push(sender);
       this.inD2.push(d2);
+    }
+
+    // Finding 2290: the radius is not for the party and the others one has to do with: in a crowd a friend one cell on was gone.
+    if (this.outSet.length > 0 && this.inSet.length + this.outSet.length > s.minPeers) {
+      const company = this.partyOf?.(recipient);
+      if (company !== undefined && company.size > 0) {
+        let kept = 0;
+        for (let i = 0; i < this.outSet.length; i++) {
+          const p = this.outSet[i]!, d2 = this.outD2[i]!;
+          if (company.has(p.accountKey)) { this.inSet.push(p); this.inD2.push(d2); } else { this.outSet[kept] = p; this.outD2[kept++] = d2; }
+        }
+        this.outSet.length = this.outD2.length = kept;
+      }
     }
 
     // Nearest-K floor: culling must never make someone feel alone in a crowd, so the K
@@ -503,7 +577,21 @@ export class MoveBroadcaster {
       if (party === undefined || party.size === 0) for (let i = 0; i < n; i++) others.push(i);
       else for (let i = 0; i < n; i++) (party.has(this.inSet[i]!.accountKey) ? mates : others).push(i);
       if (mates.length > 1) mates.sort(this.byD2);
-      this.sortByD2(others);
+      let by = this.inD2;
+      if (s.capKeep) {
+        // OT3-2773: two players at the same distance took the last place from each other in turns, tick by tick: a body
+        // removed and one built each time.
+        const keep2 = s.capKeep * s.capKeep, me = recipient.pose;
+        by = this.capD2;
+        by.length = n;
+        for (let i = 0; i < n; i++) {
+          const p = this.inSet[i]!, q = p.pose;
+          let d2 = this.inD2[i]!;
+          if (d2 < 0 && me && q) d2 = (q.x - me.x) ** 2 + (q.y - me.y) ** 2 + (q.z - me.z) ** 2;
+          by[i] = d2 > 0 && views.has(p.id) ? d2 * keep2 : d2;
+        }
+      }
+      this.sortByD2(others, by);
       const keepOthers = Math.max(0, cap - mates.length);
       const ks = this.keepSet, kd = this.keepD2;
       ks.length = 0; kd.length = 0;
@@ -520,16 +608,15 @@ export class MoveBroadcaster {
   // the display cap's sort of ~70 candidates per recipient per tick was the largest cost of a
   // 500-player tick). Each index becomes the key rank(d2) * n + index, where rank is the number of
   // candidates strictly nearer, so the keys order exactly as (d2, index) and decode back.
-  private sortByD2(idx: number[]): void {
+  private sortByD2(idx: number[], d2: number[]): void {
     const m = idx.length;
     if (m < 2) return;
-    const d2 = this.inD2;
     const n = d2.length; // every index is < n
     if (this.sortedD2.length < m) { this.sortedD2 = new Float64Array(m * 2); this.sortKeys = new Float64Array(m * 2); }
     const sorted = this.sortedD2.subarray(0, m), keys = this.sortKeys.subarray(0, m);
     for (let j = 0; j < m; j++) {
       const v = d2[idx[j]!]!;
-      if (v !== v) { idx.sort(this.byD2); return; } // NaN: leave it to the comparator's rules
+      if (v !== v) { idx.sort((a, b) => d2[a]! - d2[b]! || a - b); return; } // NaN: leave it to the comparator's rules
       sorted[j] = v;
     }
     sorted.sort();
@@ -573,7 +660,11 @@ export class MoveBroadcaster {
       // puppet appears immediately rather than up to a second later. The id term spreads
       // the low-rate tiers across ticks instead of bunching every far peer onto one frame.
       if (view.version >= 0 && st > 1 && (tickNo + sender.id) % st !== 0) continue;
-      if (this.entries.length >= 255) break;
+      if (this.entries.length >= MAX_BATCH) break;
+      if (!view.sent && this.introduce && recipient.system !== true) {
+        this.introduce(recipient, sender);
+        view.sent = true;
+      }
       this.entries.push(sender);
       // Staged, NOT committed: the send below can be shed under backpressure, and marking
       // a pose delivered that never left leaves this recipient stale until the sender
@@ -623,7 +714,7 @@ export class MoveBroadcaster {
       // The peer already heard it (connection.ts handleMove); the tick covers it otherwise.
       if (!recipient || !recipient.inWorld || recipient.system === true) continue;
       // The view is as of the last tick; a cell change since then must not leak a pose.
-      if (!this.visible(recipient.cellKey, sender.cellKey)) continue;
+      if (!cellsVisible(recipient.cellKey, sender.cellKey)) continue;
       frame ??= packEnvelope(MSG_PLAYER_MOVE_BATCH, nextBroadcastSeq(), packMoveBatch([{ id: sender.id, pose: sender.pose }]));
       if (!recipient.peer.sendBinaryFrame(MSG_PLAYER_MOVE_BATCH, frame)) continue;
       view.version = sender.poseVersion;
@@ -633,32 +724,14 @@ export class MoveBroadcaster {
     if (relayed) metrics.moveRelayNow.inc();
   }
 
-  // cellsVisible with the exterior parse remembered per cell key (OT3-525: two regexes per near
-  // watcher per relayed pose). A cell key's parse never changes; the memo is bounded by the cells
-  // players stand in, and dropped whole past EXT_MEMO_MAX in case keys churn.
-  private readonly extMemo = new Map<string, { x: number; y: number } | null>();
-  private ext(cellKey: string): { x: number; y: number } | null {
-    let e = this.extMemo.get(cellKey);
-    if (e === undefined) {
-      if (this.extMemo.size >= EXT_MEMO_MAX) this.extMemo.clear();
-      this.extMemo.set(cellKey, (e = parseExterior(cellKey)));
-    }
-    return e;
-  }
-
-  private visible(a: string | undefined, b: string | undefined): boolean {
-    if (a === undefined || b === undefined) return false;
-    if (a === b) return true;
-    const ea = this.ext(a), eb = this.ext(b);
-    if (!ea || !eb) return false;
-    return Math.abs(ea.x - eb.x) <= 1 && Math.abs(ea.y - eb.y) <= 1;
-  }
-
   // Forget senders that left the interest set so their return force-includes, and tell the
   // client to despawn the puppet. Without an explicit signal the peer keeps a GHOST frozen
   // at the boundary forever — a stale timeout is not good enough, it leaves visible corpses
   // standing around for seconds.
   private sweep(recipient: Player, views: Map<number, View>, tickNo: number): void {
+    // Finding 1024: buildBatch has just marked everybody in the interest set, so as many views as that is nobody to forget.
+    // Reading every view of every recipient 15 times a second to find that out was most of the tick's own time.
+    if (views.size === this.inSet.length && this.inSet.length <= MAX_BATCH) return;
     for (const [id, view] of views) {
       if (view.seenTick === tickNo) continue;
       views.delete(id);
@@ -668,6 +741,50 @@ export class MoveBroadcaster {
       // — the map entry is gone, so a re-entry starts from scratch.
       if (view.sent) recipient.peer.sendEvent('PlayerLeaveView', { id });
     }
+  }
+
+  // Finding 2290: A BODY MADE BY A CELL CHANGE IS A BODY IN VIEW. A client builds the copy of whoever a PlayerCellChange
+  // puts near it, and this class knew only of those it had sent a pose of: past the display cap or the radius nobody
+  // moved such a copy and nobody took it away. In a square of 100 each screen held 99 bodies, 49 of them standing where
+  // their players had come in, and at every cell border one more was left. So whoever tells a client says so here (the
+  // next tick shows them or sends the leave), and tells nothing of somebody that client is not shown.
+  /** `recipient` was told where `sender` stands: the next tick carries their pose, or takes the copy away. */
+  noteTold(recipient: Player, sender: Player): void {
+    if (recipient.system === true || recipient.id === sender.id) return; // the peer has no view
+    let views = this.perRecipient.get(recipient.id);
+    if (!views) this.perRecipient.set(recipient.id, (views = new Map()));
+    const view = views.get(sender.id);
+    if (view) { view.sent = true; return; }
+    views.set(sender.id, { version: -1, seenTick: -1, sent: true, near: false });
+    let w = this.watchers.get(sender.id);
+    if (!w) this.watchers.set(sender.id, (w = new Set()));
+    w.add(recipient.id);
+  }
+
+  /** `recipient` has as many others in view as it is sent, and `sender` is none of them: whether they are to be shown is
+   *  the next tick's to say, with their pose. */
+  isFull(recipient: Player, sender: Player): boolean {
+    const views = this.perRecipient.get(recipient.id);
+    return this.s.maxVisible > 0 && recipient.system !== true && recipient.id !== sender.id
+      && views !== undefined && views.size >= this.s.maxVisible && !views.has(sender.id);
+  }
+
+  /** Finding 2241: `recipient` has been told of `sender` and not yet that they are gone. Whoever is not known there leaves unsaid:
+   *  a page kept the cell they went to, and built a body from it when it came into that cell itself, which nothing moved. */
+  knows(recipient: Player, sender: Player): boolean {
+    return recipient.system === true || recipient.id === sender.id || this.perRecipient.get(recipient.id)?.get(sender.id)?.sent === true;
+  }
+
+  /** Finding 2241: `recipient` is not to hear where `sender` stands: strangers in the rooms of the opening. */
+  apart(recipient: Player, sender: Player): boolean {
+    return recipient.system !== true && recipient.id !== sender.id && apartInCreation(recipient, sender)
+      && this.matesOf?.(recipient)?.has(sender.accountKey) !== true;
+  }
+
+  /** Those of `near` (all in view by the cell rule) that `recipient` is shown where it stands now: the tick's own choice. */
+  shownOf(recipient: Player, near: Player[]): Set<number> {
+    this.selectPeers(recipient, near, parseExterior(recipient.cellKey ?? '') !== null, this.perRecipient.get(recipient.id) ?? new Map());
+    return new Set(this.inSet.map((p) => p.id));
   }
 
   private unwatch(senderId: number, recipientId: number): void {

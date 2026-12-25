@@ -116,6 +116,21 @@ namespace SceneUtil::Pbr
         return std::max(rain, wetness - dt / kDrySeconds);
     }
 
+    /// The change of the rain within ONE frame that is no weather's own: a weather brings its rain in from nothing over tens of
+    /// seconds (MWWorld::WeatherManager), so a larger one is a door, a journey or a login.
+    constexpr float kRainJump = 0.25f;
+
+    /// The wetness when the place may have changed with this frame. Into a rain that is already falling: as wet as the rain
+    /// makes it, at once; it has fallen here all along. Out of it under another sky (`exposed` and `wasExposed`: outdoors both
+    /// before and now): as dry as the place is. Everything else is the ramp, indoors too (the street dries meanwhile).
+    inline float wetnessAt(float wetness, float lastRain, float rain, bool wasExposed, bool exposed, float dt)
+    {
+        const float jump = saturate(rain) - saturate(lastRain);
+        if (exposed && (jump > kRainJump || (wasExposed && jump < -kRainJump)))
+            return saturate(rain);
+        return wetnessStep(wetness, rain, dt);
+    }
+
     /// OT3-1216: how wet a surface reads: the world's wetness, where the surface is exposed (an
     /// exterior with a sky), the class wets, and it faces up (world-space normal z).
     inline float surfaceWet(float wetness, bool exposed, float classWet, float normalZ)

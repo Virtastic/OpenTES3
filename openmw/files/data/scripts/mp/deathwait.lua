@@ -65,6 +65,19 @@ function M.sig(v)
     return table.concat({ v.title, v.line, tostring(v.dim) }, '|')
 end
 
+-- Finding 2261: NOBODY GETS UP WITH THE THING THAT KILLED THEM IN THEIR HAND. Keening and Sunder take 50 to 125 health a second
+-- from whoever holds one without Wraithguard (ouch_keening, ouch_sunder). The original ends there and an earlier save has it
+-- out of the hand. Here the respawn stood the player up with it, and they died again a second or two later, at every respawn.
+M.DEADLY = { keening = true, sunder = true }
+M.GUARDS = { wraithguard = true, wraithguard_jury_rig = true }
+--- Is the weapon in hand one that kills its bearer, with no Wraithguard on? (record ids, nil = nothing there)
+--- Vivec's Wraithguard is a right gauntlet, Yagrum's a left one: both hands are asked.
+function M.deadlyInHand(weaponId, leftId, rightId)
+    return M.DEADLY[string.lower(tostring(weaponId or ''))] == true
+        and M.GUARDS[string.lower(tostring(leftId or ''))] ~= true
+        and M.GUARDS[string.lower(tostring(rightId or ''))] ~= true
+end
+
 -- env = { now(), text(code, args), render(view), hide(),
 --         getSwitch(name) -> bool|nil, setSwitch(name, on), closeMode(mode), mirror(state)?,
 --         layDown()? (a resumed wait: the body, if standing, dies again) }
@@ -73,7 +86,7 @@ function M.new(env)
     local function now() return env.now and env.now() or 0 end
 
     -- The engine's switches off for the wait. What each was is kept, and given back at the end
-    -- (a quest script that had them off keeps them off). Re-asserted every tick: an mwscript
+    -- (a switch only chargen turns off stays off), but for Controls: see unlock. Re-asserted every tick: an mwscript
     -- EnablePlayerControls during the wait does not hand the body back.
     local function lock()
         if not S.held then
@@ -89,7 +102,12 @@ function M.new(env)
     end
     local function unlock()
         if not S.held then return end
-        for _, k in ipairs(M.SWITCHES) do env.setSwitch(k, S.held[k] ~= false) end
+        -- Finding 695: Controls always come back on. A quest script that had them off at the death
+        -- (Hircine's ring turning them, a werewolf's change, Almalexia's speech) let go during the
+        -- wait, where lock() overrode it, or its room is no longer loaded: put back "off", nobody
+        -- turned them on again and the respawned player stood frozen until a reload. Vanilla never
+        -- meets this: a death ends the game.
+        for _, k in ipairs(M.SWITCHES) do env.setSwitch(k, k == 'Controls' or S.held[k] ~= false) end
         S.held = nil
     end
     local function mirror()

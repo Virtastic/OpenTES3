@@ -138,6 +138,13 @@ namespace
     {
         const int criminalPlayer = playerOfBody(criminal);
         const int party = criminalPlayer > 0 ? MWMP::partyOfPlayer(criminalPlayer) : 0;
+        // Finding 1146: a client's copy of a summon holds no package, so neither the loop below nor
+        // getActorsSidingWith knew it, our own one included: it put the sneak sign out (finding 1526). The simulator says whose it is.
+        if (MWMP::isClient() && criminalPlayer > 0)
+            for (const MWWorld::Ptr& actor : neighbors)
+                if (const int served = MWMP::servedPlayer(actor.getCellRef().getRefNum()); served > 0
+                    && (served == criminalPlayer || (party > 0 && MWMP::partyOfPlayer(served) == party)))
+                    out.insert(actor);
         if (party <= 0)
             return;
         for (const MWWorld::Ptr& actor : neighbors)
@@ -163,6 +170,12 @@ namespace
 
 namespace MWMechanics
 {
+    void addPartyFollowersOf(
+        const MWWorld::Ptr& player, const std::vector<MWWorld::Ptr>& neighbors, std::set<MWWorld::Ptr>& out)
+    {
+        addPartyFollowers(player, neighbors, out);
+    }
+
     void MechanicsManager::buildPlayer()
     {
         MWWorld::Ptr ptr = getPlayer();
@@ -451,7 +464,10 @@ namespace MWMechanics
     void MechanicsManager::rest(double hours, bool sleep)
     {
         if (sleep)
+        {
             MWBase::Environment::get().getWorld()->rest(hours);
+            MWMP::noteSleptHours(hours); // finding 591: the player's followers, on the peer, slept too
+        }
 
         mActors.rest(hours, sleep);
     }
@@ -626,7 +642,11 @@ namespace MWMechanics
         // MP (OT3-504): what this NPC saw THAT character do (vanilla's crime disposition modifier
         // and victim's base change, kept per criminal; 0 for everyone else).
         if (towardAvatar)
+        {
             x += MWMP::witnessCrimeDisposition(ptr.getCellRef().getRefNum(), playerPtr.getCellRef().getRefNum());
+            // Finding 564: and their own admire, bribes and insults, which only their client knew.
+            x += MWMP::personalDisposition(ptr.getCellRef().getRefNum(), playerPtr.getCellRef().getRefNum());
+        }
         if (playerStats.hasCommonDisease() || playerStats.hasBlightDisease())
             x += fDispDiseaseMod;
 
@@ -682,6 +702,13 @@ namespace MWMechanics
     void MechanicsManager::setDeaths(const ESM::RefId& id, int count)
     {
         mActors.setDeaths(id, count);
+    }
+
+    void MechanicsManager::deathCounted(const MWWorld::Ptr& body)
+    {
+        // A fall that has ended is counted: the mark would wait for its next death.
+        if (!body.getClass().getCreatureStats(body).isDeathAnimationFinished())
+            mActors.deathCounted(body.getCellRef().getRefNum());
     }
 
     void MechanicsManager::getPersuasionDispositionChange(
@@ -1313,10 +1340,10 @@ namespace MWMechanics
         bool murderHeardOutsidePhase = false;
         for (const MWWorld::Ptr& neighbor : neighbors)
         {
-            if (!canReportCrime(neighbor, victim, notWitnesses))
+            if (!canReportCrime(neighbor, victim, notWitnesses, player))
             {
                 if (type == OT_Murder && !victim.isEmpty() && neighbor != victim
-                    && canReportCrime(neighbor, victim, notWitnesses, true))
+                    && canReportCrime(neighbor, victim, notWitnesses, player, true))
                     murderHeardOutsidePhase = true;
                 continue;
             }
@@ -1357,7 +1384,7 @@ namespace MWMechanics
         {
             bool reported = false;
             if (victim.getClass().isClass(victim, "guard")
-                && !victim.getClass().getCreatureStats(victim).getAiSequence().hasPackage(AiPackageTypeId::Pursue))
+                && !victim.getClass().getCreatureStats(victim).getAiSequence().isPursuing(player))
                 reported = reportCrime(player, victim, type, ESM::RefId(), arg);
 
             // TODO: combat should be started with an "unaware" flag, which makes the victim flee?
@@ -1368,7 +1395,7 @@ namespace MWMechanics
     }
 
     bool MechanicsManager::canReportCrime(const MWWorld::Ptr& actor, const MWWorld::Ptr& victim,
-        std::set<MWWorld::Ptr>& playerFollowers, bool ignorePhases)
+        std::set<MWWorld::Ptr>& playerFollowers, const MWWorld::Ptr& criminal, bool ignorePhases)
     {
         if (actor == getPlayer() || !actor.getClass().isNpc() || actor.getClass().getCreatureStats(actor).isDead())
             return false;
@@ -1378,6 +1405,12 @@ namespace MWMechanics
         // puppets are players; a runtime-spawned NPC puppet has no content file either).
         const ESM::RefNum actorRef = actor.getCellRef().getRefNum();
         if (MWMP::isAvatar(actorRef) || MWMP::isPlayerPuppet(actorRef))
+            return false;
+
+        // Finding 1300: nor is a figure from somebody else's story. A private copy (a ghost on this
+        // client, another phase's copy on the sim peer) shares no phase with the criminal: neither
+        // sees the other, whoever the victim is.
+        if (!ignorePhases && actor != victim && !MWMP::phasesMeet(actorRef, criminal.getCellRef().getRefNum()))
             return false;
 
         // OT3-270: a crime against an actor in one phase (a fork's variant) is seen and reported
@@ -1391,7 +1424,7 @@ namespace MWMechanics
         if (!ignorePhases && !victim.isEmpty() && actor != victim)
         {
             const MWMP::PhaseMask victimMask = MWMP::phaseMaskOf(victim.getCellRef().getRefNum());
-            if (victimMask != 0 && (MWMP::phaseMaskOf(actorRef) & victimMask) == 0)
+            if (victimMask.any() && !MWMP::phaseMaskOf(actorRef).intersects(victimMask))
                 return false;
         }
 
@@ -1521,7 +1554,7 @@ namespace MWMechanics
         // Tell everyone (including the original reporter) in alarm range
         for (const MWWorld::Ptr& actor : neighbors)
         {
-            if (!canReportCrime(actor, victim, notWitnesses))
+            if (!canReportCrime(actor, victim, notWitnesses, player))
                 continue;
 
             // Will the witness report the crime?
@@ -1536,7 +1569,7 @@ namespace MWMechanics
 
         for (const MWWorld::Ptr& actor : neighbors)
         {
-            if (!canReportCrime(actor, victim, notWitnesses))
+            if (!canReportCrime(actor, victim, notWitnesses, player))
                 continue;
 
             NpcStats& observerStats = actor.getClass().getNpcStats(actor);
@@ -1632,11 +1665,15 @@ namespace MWMechanics
 
                 setCrimeId = true;
 
-                if (!observerStats.getAiSequence().isInPursuit())
+                // Finding 565: not after THIS criminal yet (he may be after somebody else: both, then).
+                if (!observerStats.getAiSequence().isPursuing(player))
                 {
-                    observerStats.getAiSequence().stack(AiPursue(player), actor);
                     // Multiplayer client: the guard here is an AI-off puppet, so the arrest
                     // never ran. Claimed to the holder as a pursuit (scripts/mp crimepursue).
+                    // Finding 561: and not stacked on the puppet, where it never ends: once the thief
+                    // got away, Npc::activate refused them ("in combat") when they came to pay.
+                    if (!MWMP::isClient() || !MWMP::isPuppet(actor.getCellRef().getRefNum()))
+                        observerStats.getAiSequence().stack(AiPursue(player), actor);
                     if (MWMP::isClient() && player == getPlayer() && actor.isInCell())
                         MWMP::recordScriptNote({ "crimepursue", actor.getCellRef().getRefNum(), false, {}, 1,
                             MWMP::cellKeyOf(*actor.getCell()) });
@@ -1722,7 +1759,7 @@ namespace MWMechanics
             {
                 // Attacker is in combat with us, but we are not in combat with the attacker yet. Time to fight back.
                 // Note: accidental or collateral damage attacks are ignored.
-                if (!victim.getClass().getCreatureStats(victim).getAiSequence().isInPursuit())
+                if (!victim.getClass().getCreatureStats(victim).getAiSequence().isPursuing(player))
                     startCombat(victim, player, &playerFollowers);
 
                 // Set the crime ID, which we will use to calm down participants
@@ -1819,7 +1856,8 @@ namespace MWMechanics
         {
             // Attacker is in combat with us, but we are not in combat with the attacker yet. Time to fight back.
             // Note: accidental or collateral damage attacks are ignored.
-            if (!target.getClass().getCreatureStats(target).getAiSequence().isInPursuit())
+            // Finding 565: a guard spares the player he is arresting, not everybody who hits him.
+            if (!(attackerIsPlayer ? seq.isPursuing(attacker) : seq.isInPursuit()))
             {
                 // If an actor has OnPCHitMe declared in his script, his Fight = 0 and the attacker is player,
                 // he will attack the player only if we will force him (e.g. via StartCombat console command)
@@ -1865,8 +1903,14 @@ namespace MWMechanics
         // runtime-spawned NPC puppet, which was then no crime to assault).
         if (MWMP::isAvatar(target.getCellRef().getRefNum()) || MWMP::isPlayerPuppet(target.getCellRef().getRefNum()))
             return false;
-        return cls.isNpc() && !attacker.isEmpty() && !isAggressive(target, attacker) && !seq.isEngagedWithActor()
-            && !stats.getAiSequence().isInPursuit() && !cls.getNpcStats(target).isWerewolf()
+        if (attacker.isEmpty() || !cls.isNpc())
+            return false;
+        // Finding 1862: a fight with a person excuses the blow, but on the sim peer that person may be another player. The
+        // guards who fight somebody wanted were free for every stranger to kill.
+        const bool engaged = MWMP::isAvatar(attacker.getCellRef().getRefNum()) ? foughtBySideOf(target, attacker)
+                                                                             : seq.isEngagedWithActor();
+        return !isAggressive(target, attacker) && !engaged
+            && !seq.isPursuing(attacker) && !cls.getNpcStats(target).isWerewolf()
             && stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Vampirism).getMagnitude() <= 0;
     }
 
@@ -1999,7 +2043,11 @@ namespace MWMechanics
 
         float target = x - y;
         if (useCache)
-            return observerStats.getAwarenessRoll() >= target;
+        {
+            // Finding 1525: in a multiplayer session the page and the sim peer use one roll.
+            const int shared = MWMP::sharedAwarenessRoll(observer.getCellRef().getRefId().toString());
+            return (shared >= 0 ? shared : observerStats.getAwarenessRoll()) >= target;
+        }
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
         return Misc::Rng::roll0to99(prng) >= target;
     }
@@ -2011,6 +2059,14 @@ namespace MWMechanics
 
         // Don't add duplicate packages nor add packages to dead actors.
         if (stats.isDead() || stats.getAiSequence().isInCombat(target))
+            return;
+
+        // OT3-1063 (finding 525): A PLAYER'S BODY HOLDS NO COMBAT PACKAGE, as vanilla's player holds
+        // none. An avatar's AI is off, so a package given to it (actorAttacked, whenever a monster
+        // struck it) was never executed and never removed: the avatar read as "in combat" for the
+        // rest of its life. And no side of a player fights another player's that it may not hurt
+        // (a party member, no consented duel), whatever blow, spell or memory asks for it.
+        if (MWMP::isAvatar(ptr.getCellRef().getRefNum()) || !playerSidesMayFight(ptr, target))
             return;
 
         // The target is somehow the same as the actor. Early-out.
@@ -2049,6 +2105,12 @@ namespace MWMechanics
                 }
             }
         }
+        // Finding 1433: a page's own, until the actor is a copy (mwmp/pagefight.hpp).
+#ifdef OMW_TEST_HOOKS
+        if (MWMP::isClient() && !MWMP::isPuppet(ptr.getCellRef().getRefNum()))
+            Log(Debug::Info) << "[mp] page fight " << ptr.getCellRef().getRefId(); // s2209
+#endif
+        MWMP::noteOwnFight(ptr.getCellRef().getRefNum());
         stats.getAiSequence().stack(MWMechanics::AiCombat(target), ptr);
         // An AVATAR is a player too (the sim peer's real players; getPlayer() there is its dummy):
         // a guard fighting one must not give up when it is out of reach, and guards pursuing that
@@ -2103,6 +2165,13 @@ namespace MWMechanics
         const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects)
     {
         mActors.getObjectsInRange(position, radius, objects);
+    }
+
+    void MechanicsManager::getAvatarBodies(std::vector<MWWorld::Ptr>& objects)
+    {
+        for (const Actor* body : mActors.avatarBodies())
+            if (!body->isInvalid())
+                objects.push_back(body->getPtr());
     }
 
     bool MechanicsManager::isAnyActorInRange(const osg::Vec3f& position, float radius)
@@ -2230,16 +2299,24 @@ namespace MWMechanics
 
         MWWorld::InventoryStore& inv = actor.getClass().getInventoryStore(actor);
 
+        // Finding 593: one hide, however the wolf came to be. A login as the wolf restores the pack with
+        // the hide it wore and then changes the body: a second was added each time and only one taken at
+        // dawn; the rest stayed in the pack, unseen (Class::showsInInventory) and with their weight.
+        const ESM::RefId hide = ESM::RefId::stringRefId("werewolfrobe");
         if (werewolf)
         {
             inv.unequipAll();
-            inv.equip(MWWorld::InventoryStore::Slot_Robe,
-                inv.ContainerStore::add(ESM::RefId::stringRefId("werewolfrobe"), 1));
+            MWWorld::ContainerStoreIterator robe = inv.begin();
+            while (robe != inv.end() && robe->getCellRef().getRefId() != hide)
+                ++robe;
+            if (robe == inv.end())
+                robe = inv.ContainerStore::add(hide, 1);
+            inv.equip(MWWorld::InventoryStore::Slot_Robe, robe);
         }
         else
         {
             inv.unequipSlot(MWWorld::InventoryStore::Slot_Robe);
-            inv.ContainerStore::remove(ESM::RefId::stringRefId("werewolfrobe"), 1);
+            inv.ContainerStore::remove(hide, inv.count(hide));
         }
 
         // An AVATAR on the peer fights with its owner's real form (backlog 152): the stat swap
@@ -2291,6 +2368,10 @@ namespace MWMechanics
 
             windowManager->setWerewolfOverlay(werewolf);
 
+            // Finding 1781: a login as the wolf changes nobody before anybody's eyes.
+            if (MWMP::isWolfFormRestoring())
+                return;
+
             // Witnesses of the player's transformation will make them a globally known werewolf
             std::vector<MWWorld::Ptr> neighbors;
             const MWWorld::Store<ESM::GameSetting>& gmst
@@ -2298,10 +2379,14 @@ namespace MWMechanics
             getActorsInRange(
                 actor.getRefData().getPosition().asVec3(), gmst.find("fAlarmRadius")->mValue.getFloat(), neighbors);
 
+            // Finding 2231: a friend's companion is one of us and tells nobody, as with a crime (finding 022).
+            std::set<MWWorld::Ptr> oneOfUs;
+            addPartyFollowers(actor, neighbors, oneOfUs);
+
             bool detected = false, reported = false;
             for (const MWWorld::Ptr& neighbor : neighbors)
             {
-                if (neighbor == actor || !neighbor.getClass().isNpc())
+                if (neighbor == actor || !neighbor.getClass().isNpc() || oneOfUs.contains(neighbor))
                     continue;
                 // OT3-796 (s724): another player's body is no witness of the transformation (the
                 // crime and sneak witnesses skip it the same way, above). B's puppet beside A
@@ -2310,6 +2395,9 @@ namespace MWMechanics
                 {
                     const ESM::RefNum neighborRef = neighbor.getCellRef().getRefNum();
                     if (MWMP::isAvatar(neighborRef) || MWMP::isPlayerPuppet(neighborRef))
+                        continue;
+                    // Finding 1300: nor is a figure from somebody else's story (canReportCrime).
+                    if (!MWMP::phasesMeet(neighborRef, actor.getCellRef().getRefNum()))
                         continue;
                 }
 

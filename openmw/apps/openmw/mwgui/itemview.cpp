@@ -1,6 +1,7 @@
 #include "itemview.hpp"
 
 #include <cmath>
+#include <vector>
 
 #include <MyGUI_FactoryManager.h>
 #include <MyGUI_Gui.h>
@@ -12,6 +13,7 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
+#include "../mwbase/world.hpp"
 
 #include "itemmodel.hpp"
 #include "itemwidget.hpp"
@@ -115,9 +117,11 @@ namespace MWGui
         dragArea->eventMouseButtonClick += MyGUI::newDelegate(this, &ItemView::onSelectedBackground);
         dragArea->eventMouseWheel += MyGUI::newDelegate(this, &ItemView::onMouseWheelMoved);
 
+        std::vector<ESM::RefId> shown;
         for (ItemModel::ModelIndex i = 0; i < static_cast<int>(mModel->getItemCount()); ++i)
         {
             const ItemStack& item = mModel->getItem(i);
+            shown.push_back(item.mBase.getCellRef().getRefId());
 
             ItemWidget* itemWidget = dragArea->createWidget<ItemWidget>(
                 "MW_ItemIcon", MyGUI::IntCoord(0, 0, 42, 42), MyGUI::Align::Default);
@@ -134,6 +138,8 @@ namespace MWGui
             itemWidget->eventMouseButtonClick += MyGUI::newDelegate(this, &ItemView::onSelectedItem);
             itemWidget->eventMouseWheel += MyGUI::newDelegate(this, &ItemView::onMouseWheelMoved);
         }
+        // Finding 928: whatever of it can be worn may be put on next.
+        MWBase::Environment::get().getWorld()->prefetchShown(shown);
 
         layoutWidgets();
     }

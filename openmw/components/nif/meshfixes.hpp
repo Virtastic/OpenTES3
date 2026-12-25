@@ -1,6 +1,7 @@
 #ifndef OPENMW_COMPONENTS_NIF_MESHFIXES_HPP
 #define OPENMW_COMPONENTS_NIF_MESHFIXES_HPP
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -24,6 +25,24 @@ namespace Nif
     /// optional content hash (so a mod's replacement with the same path is left alone), a shape
     /// by name, and either one vertex to correct, one triangle to drop, (OT3-964) an alpha fix
     /// that turns sorted alpha blending into an alpha test, or (OT3-1075) a texture name to remap.
+    /// OT3-2480: one step of a `patch`, run in the order written (see MeshFix::mPatch).
+    struct MeshPatchStep
+    {
+        enum class Kind : std::uint8_t
+        {
+            Uv, ///< `uv <vertex> <u> <v>`: the vertex' texture coordinate (set 0)
+            Copy, ///< `copy <vertex> [<u> <v>]`: a copy of the vertex, all it carries, at the end of the list
+            Back, ///< `back <vertex>`: the same with the normal the other way, for the back of a face
+            Triangle, ///< `tri <triangle> <a> <b> <c>`: the triangle runs over these vertices
+            Add, ///< `add <a> <b> <c>`: one more triangle at the end of the list
+            Drop, ///< `drop <triangle>`
+        };
+        Kind mKind = Kind::Uv;
+        bool mHasUV = false;
+        std::array<std::uint16_t, 4> mIndex{};
+        osg::Vec2f mUV;
+    };
+
     struct MeshFix
     {
         /// NiTriShape name, case-insensitive; first match in record order. For an alpha fix:
@@ -60,12 +79,21 @@ namespace Nif
         /// leave visible (the magenta Box01 of the grotto bubbles, the blue one of the Sotha Sil
         /// steam jets). Render only, always applied: collision does not read the flag.
         bool mHide = false;
+        /// OT3-2480 (`patch: "uv 3 0.5 0.25; copy 7 0 1; tri 12 3 4 40; add 1 2 3"`, with `shape`): many
+        /// small steps on one shape in one string, because a repair of a face's texture or of a missing
+        /// back takes a handful of them and a YAML map for each costs boot time. All but `uv` need the
+        /// entry's `drawn_only: true`. A step that does not match the file ends the patch there.
+        std::vector<MeshPatchStep> mPatch;
     };
 
     struct MeshFixEntry
     {
         std::string mHash; ///< lowercase hex of NIFFile::mHash; empty = any version of the file
         std::vector<MeshFix> mFixes;
+        /// OT3-2480 (`drawn_only: true`): the vertex and triangle fixes change what is drawn; the
+        /// collision keeps the shapes as they were before this entry (NiTriShape::mCollisionData), so
+        /// what people walk on, the sim peer and the navigation mesh stay as they were.
+        bool mDrawnOnly = false;
     };
 
     class MeshFixList

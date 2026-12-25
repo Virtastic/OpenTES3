@@ -1,5 +1,7 @@
 # Interior water: a glint from a sun that is not there, no glint from the lamps, and a full static redraw
 
+> **Rebuild (pass 328): cheaper, step 2.** The redraw of the whole room for its mirror comes from a list of its own. The glint has landed.
+
 Pass 50, 2026-12-04. Run-free, read-only: `openmw/files/shaders/compatibility/water.frag`,
 `openmw/files/shaders/lib/core/lighting_fragment_impl.glsl`, `openmw/apps/openmw/mwrender/renderingmanager.cpp`
 (`configureAmbient`), `openmw/apps/openmw/mwrender/water.cpp` (`Reflection`), the web settings block in
@@ -49,7 +51,7 @@ Priority: **P2** (IW1), **P3** (IW2, IW3). Engine shader/C++ only, a rebake, no 
 - Look: firelight smeared in the ripples of the Underworks canals and cave pools, colour of the lamp, nothing where
   there is no lamp. That is how Morrowind interiors already read on the walls; it adds no new kind of light.
 - Cost: GPU only, the water fragments only, 4 lights x ~12 ALU: under 0.1 ms at 1080p on the Arc, zero on frames
-  without interior water. CPU: a 4-light pick, negligible. Within every tier's budget (`~/opentes3-work/perf-budget.md`),
+  without interior water. CPU: a 4-light pick, negligible. Within every tier's budget (`perf-budget.md`),
   "low" included only if measured at 0 on s990 (otherwise keep IW1's sun removal on low, it saves cost, and the
   lamp glint mid/high only).
 - Risk: browser none beyond a rebake (uniform array of 4, WebGL2-safe; WebGPU via the bake). MP none (render only).

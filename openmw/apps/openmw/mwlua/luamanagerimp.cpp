@@ -28,6 +28,8 @@
 #include <components/lua_ui/registerscriptsettings.hpp>
 #include <components/lua_ui/util.hpp>
 
+#include "../phasesplit.hpp" // OT3-1825
+
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
@@ -252,8 +254,15 @@ namespace MWLua
 
     void LuaManager::update()
     {
+        OMW::PhaseSplit::LuaLap lap; // finding 2032
         if (const int steps = Settings::lua().mGcStepsPerFrame; steps > 0)
+        {
+#ifdef __EMSCRIPTEN__
+            const OMW::PhaseSplit::Scope phase(OMW::PhaseSplit::Gc); // OT3-1825: a full collection is one long frame
+#endif
             lua_gc(mLua.unsafeState(), LUA_GCSTEP, steps);
+        }
+        lap.ended(OMW::PhaseSplit::LuaGc);
 
         if (mPlayer.isEmpty())
             return; // The game is not started yet.
@@ -284,12 +293,14 @@ namespace MWLua
         mGlobalScripts.statsNextFrame();
         for (const LuaUtil::ScriptsContainerWeakPtr& ptr : mActiveLocalScripts)
             asLocal(ptr)->statsNextFrame();
+        lap.ended(OMW::PhaseSplit::LuaLists);
 
         // Multiplayer (omw-mp/1): inject frames received since last frame as MP_* global events
         // BEFORE finalizeEventBatch so they are delivered by callEventHandlers this same frame.
         MWMP::NetManager::instance().pumpInboundToLua(mLuaEvents);
 
         mLuaEvents.finalizeEventBatch();
+        lap.ended(OMW::PhaseSplit::LuaInbound);
 
         MWWorld::DateTimeManager& timeManager = *MWBase::Environment::get().getWorld()->getTimeManager();
         if (!timeManager.isPaused())
@@ -300,8 +311,11 @@ namespace MWLua
                 asLocal(ptr)->processTimers(timeManager.getSimulationTime(), timeManager.getGameTime());
         }
 
+        lap.ended(OMW::PhaseSplit::LuaTimers);
+
         // Run event handlers for events that were sent before `finalizeEventBatch`.
         mLuaEvents.callEventHandlers();
+        lap.ended(OMW::PhaseSplit::LuaEvents);
 
         mLua.protectedCall([&](LuaUtil::LuaView& lua) {
             // Run queued callbacks
@@ -311,6 +325,7 @@ namespace MWLua
 
             // Run engine handlers
             mEngineEvents.callEngineHandlers();
+            lap.ended(OMW::PhaseSplit::LuaEngine);
             bool isPaused = timeManager.isPaused();
 
             float frameDuration = MWBase::Environment::get().getFrameDuration();
@@ -323,13 +338,16 @@ namespace MWLua
                     continue;
                 local->update(isPaused ? 0 : frameDuration);
             }
+            lap.ended(OMW::PhaseSplit::LuaLocal);
             mGlobalScripts.update(isPaused ? 0 : frameDuration);
 
             mScriptTracker.unloadInactiveScripts(lua);
+            lap.ended(OMW::PhaseSplit::LuaGlobal);
         });
 
         // Multiplayer: everything queued by openmw.mp during this frame goes out in one batch.
         MWMP::NetManager::instance().flushOutbound();
+        lap.ended(OMW::PhaseSplit::LuaSend);
     }
 
     void LuaManager::objectTeleported(const MWWorld::Ptr& ptr)

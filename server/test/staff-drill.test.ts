@@ -328,6 +328,20 @@ test('live: the owner changes max players, registration and probation hours in m
   assert.equal(row?.fields?.before, 30);
 });
 
+test('live: finding 2152: the owner sees who waits for a new area, and lets them in without a restart', async () => {
+  const cfg = { server: { maxPlayers: 256 }, login: { allowRegistration: true }, limits: { probationHours: 0 }, simPeer: { admitHeldCellsPerPeer: 72 } as { admitHeldCellsPerPeer?: number; admitMaxWaitMin?: number } };
+  const x = staffRig({ liveConfig: cfg, valve: { waiting: () => [{ name: 'Bo', cellKey: '20,20', waitedSec: 1_510 }, { name: 'Cy', cellKey: null, waitedSec: 5 }] } });
+  const owner = { ...x.staff, rank: 3 } as Player;
+  assert.equal((await x.admin.execRec(owner, 'live', [])).message, 'Live: maxPlayers 256, registration open, probationHours 0, admitCells 72, admitMaxWaitMin 0.'
+    + ' 2 waiting because their place would be a new area: Bo (20,20, 25 min), Cy (no place yet, 0 min).');
+  assert.equal((await x.admin.execRec(owner, 'live', ['admitMaxWaitMin', '15'])).outcome, 'ok');
+  assert.equal((await x.admin.execRec(owner, 'live', ['admitCells', '100'])).outcome, 'ok');
+  assert.deepEqual(cfg.simPeer, { admitHeldCellsPerPeer: 100, admitMaxWaitMin: 15 });
+  for (const bad of [undefined, '-1', 'x', '1.5']) assert.equal((await x.admin.execRec(owner, 'live', ['admitCells', ...(bad ? [bad] : [])])).outcome, 'error', String(bad));
+  const off = staffRig({ liveConfig: { ...cfg, simPeer: {} } });
+  assert.notEqual((await off.admin.execRec(owner, 'live', ['admitCells', '100'])).outcome, 'ok', 'off at boot: a restart');
+});
+
 // ----------------------------------------------------------------------------- 7. griefing
 
 import { PvpConsent } from '../src/core/pvp-consent';
@@ -356,7 +370,7 @@ test('pvpoff: ends a duel and drops the flag, and the flag stays off for the coo
 import { log, enableFileLog, logWindow } from '../src/log';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
-test('logWindow: a time window and one character across the current file and its rotations', () => {
+test('logWindow: a time window and one character across the current file and its rotations', async () => {
   const dir = tmpDataDir();
   mkdirSync(join(dir, 'logs'), { recursive: true });
   const line = (ts: string, event: string, f: Record<string, unknown>) => JSON.stringify({ ts, level: 'info', event, ...f });
@@ -369,9 +383,9 @@ test('logWindow: a time window and one character across the current file and its
   // and 18:30 UTC on 2026-11-16 (a production image build did).
   enableFileLog(dir);
   log('info', 'test.after', { charId: 'ann#1' });
-  const win = logWindow({ since: Date.parse('2020-01-02T17:59:00Z'), until: Date.parse('2020-01-02T18:30:00Z'), text: 'ann#1' });
+  const win = await logWindow({ since: Date.parse('2020-01-02T17:59:00Z'), until: Date.parse('2020-01-02T18:30:00Z'), text: 'ann#1' });
   assert.deepEqual(win.map((e) => e.event), ['phase.fork', 'quest.peer_journal_unattributed'], 'oldest first, rotations included, the window and the text both apply');
-  assert.deepEqual(logWindow({ filter: 'phase.', limit: 1 }).map((e) => (e as unknown as { charId: string }).charId), ['bob#1'], 'the newest within the limit');
+  assert.deepEqual((await logWindow({ filter: 'phase.', limit: 1 })).map((e) => (e as unknown as { charId: string }).charId), ['bob#1'], 'the newest within the limit');
 });
 
 test('list: staff see account, character key, party, a down and a private fight per player', async () => {

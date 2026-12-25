@@ -9,6 +9,7 @@
 // is carried alongside, and only when the friend is actually online.
 
 import { msg, type Msg } from '../l10n';
+import { groupReadsAsStaff } from './accounts';
 import type { Player, Roster } from './players';
 import { SocialStore, type AccountKey, type PresenceRow } from './socialstore';
 import type { LValue, LTable, JsLike } from '../proto/lser';
@@ -16,8 +17,9 @@ import { log } from '../log';
 import { createHmac, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL, noviceEligible, serverLine } from './chat';
+import { MENTOR_MIN_LEVEL, NOVICE_MAX_LEVEL, noviceEligible, sanitizeChatText, serverLine } from './chat';
 import { isChargenCell, parseExterior, cellsVisible } from './movement';
+import { guardedTimeout } from './beat';
 
 interface SocialTuning {
   requestTtlMs: number;
@@ -36,6 +38,9 @@ interface SocialTuning {
   pairCooldownMs?: number;
   senderCap?: number;
   targetCap?: number;
+  /** Finding 1799: the same for friend requests. Ten friends on their first evening are nine requests to one of them:
+   *  at six, three were told "Too many requests pending" for up to ten minutes. */
+  friendTargetCap?: number;
   spamWindowMs?: number;
 }
 
@@ -48,8 +53,15 @@ export const socialTuning: SocialTuning = {
   pairCooldownMs: 30_000,
   senderCap: 10,
   targetCap: 6,
+  friendTargetCap: 10,
   spamWindowMs: 10 * 60_000,
 };
+
+// Finding 589: a party invite to somebody still creating their character. They have no chat and no Social panel
+// until they leave the Census office, so it is kept (creation takes as long as it takes) and told on the way out,
+// with time to read the welcome first.
+const CREATION_INVITE_TTL_MS = 2 * 60 * 60_000;
+const AFTER_CREATION_INVITE_TTL_MS = 10 * 60_000;
 
 interface FriendView {
   acct: AccountKey;
@@ -130,17 +142,28 @@ export const FELLOWSHIP_INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export function fellowshipName(raw: string): string | undefined {
   const n = raw.normalize('NFC').replace(/\s+/g, ' ').trim();
   if (n.length < 3 || n.length > 24) return undefined;
-  return /^[\p{L}\p{N}][\p{L}\p{N} '\-]*$/u.test(n) ? n : undefined;
+  return /^[\p{L}\p{N}][\p{L}\p{N} '\-]*$/u.test(n) && !groupReadsAsStaff(n) ? n : undefined;
 }
+
+/** Finding 302: a guard's arrest window holds this long at most (quests.ts FORCED_DIALOGUE_MS). */
+const ARREST_HOLD_MS = 120_000;
 
 /** OT3-106: party size cap. */
 export const PARTY_MAX = 6;
 /** OT3-73: how many looking-for-group players the party finder lists. */
 const FINDER_MAX = 10;
+/** Finding 1885: how long a paid ride that never arrived is kept, and how long after a join its place is looked at
+ *  (a page that made the trip on a dead line says so in its first seconds, finding 1441). */
+export const RIDE_KEPT_MS = 10 * 60_000;
+export const RIDE_LOOK_MS = 8_000;
 /** OT3-79: how long a "follow the leader?" prompt stays answerable. */
 export const FOLLOW_TTL_MS = 60_000;
 /** OT3-579: a PartyTravel is believed only this soon after the leader's accepted cell change. */
 export const PARTY_TRAVEL_WINDOW_MS = 15_000;
+/** Finding 2000: how long after the move a trip may still be told, by a session that has just come back. */
+export const TRIP_RETOLD_MS = 120_000;
+const besidePort = (cell: string, from: string): boolean => cell === from
+  || (parseExterior(cell) !== null && parseExterior(from) !== null && cellsVisible(cell, from));
 /** Finding 082: the most game hours one trip takes. Vvardenfell's longest strider or boat leg is
  *  well under 12 h at the retail fTravelTimeMult (16000 u per hour); a claim beyond is clamped. */
 export const MAX_TRAVEL_HOURS = 24;
@@ -190,7 +213,14 @@ interface SocialDeps {
   summon?: SummonRules;
   /** OT3-450: a player who may not be moved or move someone right now (summon). */
   inCombat?(player: Player): boolean;
+  /** Finding 1802: whose world this player is shown while the leader's place is lent (partyphase.ts). */
+  lentAnchor?(player: Player): AccountKey | undefined;
   downed?(player: Player): boolean;
+  /** Finding 692: this player is in a place their open quest sent them into once (questplace.ts):
+   *  a party teleport would leave them outside for good. Vanilla turns teleporting off there. */
+  questHeld?(player: Player): boolean;
+  /** OT3-1063 (finding 302): the player holds an NPC conversation (a DialogueLock). */
+  talking?(player: Player): boolean;
   /** OT3-450: take `gold` from this player's pack on the server (Trades.charge): the group
    *  travel fare. false = they cannot cover it (nothing taken). Absent = the client pays (old). */
   chargeGold?(player: Player, gold: number, reason: string): boolean;
@@ -343,7 +373,7 @@ export class Social {
     const target = recent(`${kind}|t|${to}`);
     const refuse = (pair.length > 0 && now - pair[pair.length - 1]! < (t.pairCooldownMs ?? 30_000))
       || sender.length >= (t.senderCap ?? 10)
-      || (!friends && target.length >= (t.targetCap ?? 6));
+      || (!friends && target.length >= (kind === 'friend' ? t.friendTargetCap ?? 10 : t.targetCap ?? 6));
     if (refuse) {
       log('info', 'social.spam_refused', { kind, from, to, sent: sender.length, received: target.length });
       return true;
@@ -373,13 +403,15 @@ export class Social {
     return row ? { online: true, cellKey: row.cellKey, world: row.world } : { online: false };
   }
 
-  /** Cached for one tick of calls: a friend list of N asks N times, and this is a table scan. */
+  /** Cached for one tick of calls: a friend list of N asks N times, and this is a table scan.
+   *  Finding 752: a row that names THIS world counts only while the roster has them in it. Who had just
+   *  left stood in the cached rows for up to a second, and whoever logged in then was told they were
+   *  online until the next beat; so did, for 30 s, everybody a crash had thrown out of this world. */
   private presentRows(): PresenceRow[] {
     const now = this.d.now();
-    if (this.presenceCache && now - this.presenceCache.at < 1000) return this.presenceCache.rows;
-    const rows = this.d.store.presentEverywhere(now, PRESENCE_TTL_MS);
-    this.presenceCache = { at: now, rows };
-    return rows;
+    if (!this.presenceCache || now - this.presenceCache.at >= 1000) this.presenceCache = { at: now, rows: this.d.store.presentEverywhere(now, PRESENCE_TTL_MS) };
+    const here = this.d.worldId;
+    return this.presenceCache.rows.filter((r) => here === undefined || r.world !== here || this.onlinePlayer(r.account) !== undefined);
   }
 
   /** How the VIEWER stands with this person: already friends, or a request pending in either
@@ -442,6 +474,14 @@ export class Social {
     }
   }
 
+  /** The party invites this player can answer now: none in creation (finding 589: onCreationDone tells
+   *  them) and none in a party (moot, partyAccept refuses). */
+  private openPartyInvites(player: Player): AccountKey[] {
+    const acct = player.accountKey;
+    if (player.inChargen === true || this.d.store.partyOf(acct)) return [];
+    return this.d.store.partyInvitesFor(acct, this.d.now()).filter((from) => !this.d.store.blockedEitherWay(acct, from));
+  }
+
   /** OT3-632: A PARTY INVITE CROSSES A WORLD OR LAYER ON THE HEARTBEAT. partyInvite pushes
    *  PartyInviteReceived through the local roster only, and drainInvites runs at join, so an
    *  invite to someone playing in another process (another layer of a crowded world, s540) was
@@ -451,9 +491,9 @@ export class Social {
    *  snapshot; party invites have their own event, so the heartbeat pushes each pending one
    *  that this process has not pushed yet (the client keeps one per inviter either way). */
   private pushPendingPartyInvites(player: Player): void {
+    if (player.inChargen === true) return; // finding 589: onCreationDone tells them
     const acct = player.accountKey;
-    const pending = this.d.store.partyOf(acct) ? [] // in a party: an invite is moot (partyAccept refuses)
-      : this.d.store.partyInvitesFor(acct, this.d.now()).filter((from) => !this.d.store.blockedEitherWay(acct, from));
+    const pending = this.openPartyInvites(player);
     const was = this.partyInvitePushed.get(acct);
     const now = new Set<AccountKey>();
     for (const from of pending) {
@@ -463,6 +503,20 @@ export class Social {
     }
     // Only the still-pending ones are remembered: a declined or expired invite sent again is new.
     if (now.size > 0) this.partyInvitePushed.set(acct, now); else this.partyInvitePushed.delete(acct);
+  }
+
+  /** Finding 589: this player's character exists now. Every party invite that waited for it starts
+   *  its time here and is told once. Finding 1109: every "come to me" too. */
+  onCreationDone(player: Player): void {
+    const me = player.accountKey, now = this.d.now();
+    for (const inv of this.d.store.invitesFor(me, now)) {
+      this.d.store.addInvite(inv.from, me, inv.kind, now, AFTER_CREATION_INVITE_TTL_MS);
+      if (!this.d.store.blockedEitherWay(me, inv.from)) this.deliverInvite(me, inv.from, this.nameOf(inv.from));
+    }
+    for (const from of this.d.store.partyInvitesFor(me, now)) {
+      this.d.store.addPartyInvite(from, me, now, AFTER_CREATION_INVITE_TTL_MS);
+    }
+    this.pushPendingPartyInvites(player);
   }
 
   private markPartyInvitePushed(to: AccountKey, from: AccountKey): void {
@@ -575,9 +629,16 @@ export class Social {
       // the next time they reconnected. They are stored shared precisely so they can cross a
       // world; this is the delivery half. Carried in the snapshot, which the presence
       // heartbeat resends, so it arrives while they are online and heals a missed event.
-      invites: this.d.store.invitesFor(acct, this.d.now())
+      invites: (player.inChargen === true ? [] : this.d.store.invitesFor(acct, this.d.now())) // creation: finding 1109
         .filter((inv) => !this.d.store.blockedEitherWay(acct, inv.from))
         .map((inv) => named(inv.from)) as unknown as never,
+      // Finding 1100: the party invites too. Their own event says an invite came; only the snapshot can
+      // say one ended, and without it the card of a dead invite stayed and hid the next one.
+      partyInvites: this.openPartyInvites(player).map(named) as unknown as never,
+      // Finding 1101: this player's own two settings. They are kept here, and a client that only heard its
+      // own changes showed "Friends" after a login to somebody nobody could invite.
+      presence: this.presenceMode(acct),
+      availability: this.availability(acct),
       // OT3-67: the Novice tab and the mentor switch. Resent with every snapshot, so a sprout
       // crossing the level line loses the tab at the next heartbeat.
       mentor: this.d.store.getMentor(acct) ?? 'off',
@@ -588,6 +649,8 @@ export class Social {
   // Tell this account's friends about a presence change. Blocks are honoured here too: a
   // block should stop presence leaking in both directions, not just stop messages.
   private notifyFriends(acct: AccountKey, online: boolean): void {
+    // Finding 1110: a player who chose Offline is connected and hidden. The join said "online" regardless.
+    if (online && !this.isAvailable(acct)) return;
     const p = online ? this.onlinePlayer(acct) : undefined;
     for (const f of this.d.store.friendsOf(acct)) {
       if (this.d.store.blockedEitherWay(acct, f.account)) continue;
@@ -612,6 +675,8 @@ export class Social {
       this.offlineTimers.delete(acct);
       this.sendFriendList(player);
       this.drainInvites(player);
+      this.offerAgain(player);
+      this.lookForRide(player);
       this.pushParty(acct);
       this.sendFellowshipState(acct); // OT3-650
       return; // no PresenceUpdate at all — they were never shown offline
@@ -619,6 +684,8 @@ export class Social {
     this.sendFriendList(player);
     // Anything sent to them while they were in another world (or offline) arrives now.
     this.drainInvites(player);
+    this.offerAgain(player);
+    this.lookForRide(player);
     // The party is persisted, so a reconnect lands straight back in it; the rest of the
     // party is re-pushed too so they see this member come online.
     this.pushParty(acct);
@@ -642,7 +709,7 @@ export class Social {
     // can reach another world, and binning them on logout would defeat that.
     const existing = this.offlineTimers.get(acct);
     if (existing) clearTimeout(existing);
-    const timer = setTimeout(() => {
+    const timer = guardedTimeout('presence_grace', () => {
       this.offlineTimers.delete(acct);
       // Re-check: the account may have come back on a different connection.
       if (this.onlinePlayer(acct)) return;
@@ -661,6 +728,8 @@ export class Social {
     this.stopped = true;
     for (const t of this.offlineTimers.values()) clearTimeout(t);
     this.offlineTimers.clear();
+    for (const t of this.rideTimers.values()) clearTimeout(t);
+    this.rideTimers.clear();
   }
 
   // ------------------------------------------------------------------- friends
@@ -767,6 +836,7 @@ export class Social {
 
   // Everything addressed to this player while they were elsewhere (or offline).
   private drainInvites(player: Player): void {
+    if (player.inChargen === true) return; // findings 589, 1109: onCreationDone tells them
     for (const inv of this.d.store.invitesFor(player.accountKey, this.d.now())) {
       if (this.d.store.blockedEitherWay(player.accountKey, inv.from)) continue;
       this.deliverInvite(player.accountKey, inv.from, this.nameOf(inv.from));
@@ -778,6 +848,16 @@ export class Social {
     }
   }
 
+
+  /** Finding 806: an offer to follow the leader (or a summon) lasts a minute here, but its card is on the page:
+   *  a reload in that minute lost it, and the friend was left behind. */
+  private offerAgain(player: Player): void {
+    const offer = this.follows.get(player.accountKey);
+    if (!offer || offer.expires < this.d.now()
+        || !this.d.store.partyOf(player.accountKey)?.members.includes(offer.leader)) return;
+    player.peer.sendEvent('PartyFollowPrompt', { leaderAcct: this.wireId(offer.leader),
+      leaderName: this.nameOf(offer.leader), fare: offer.fare, ...(offer.summon ? { summon: true } : {}) });
+  }
 
   private dropInvitesBetween(x: AccountKey, y: AccountKey): void {
     this.d.store.removeInvite(x, y);
@@ -803,8 +883,10 @@ export class Social {
     // Persisted, not held in memory: worlds are separate processes, so an in-memory invite
     // could only reach someone already standing next to you. One row per sender, so
     // re-inviting refreshes rather than stacking.
-    this.d.store.addInvite(from, targetAcct, 'world', now, this.tuning.inviteTtlMs);
-    this.deliverInvite(targetAcct, from, player.name);
+    // In creation: kept until they are out, and told then (finding 1109, as 589 does for a party).
+    const creating = this.onlinePlayer(targetAcct)?.inChargen === true;
+    this.d.store.addInvite(from, targetAcct, 'world', now, creating ? CREATION_INVITE_TTL_MS : this.tuning.inviteTtlMs);
+    if (!creating) this.deliverInvite(targetAcct, from, player.name);
     return 'ok';
   }
 
@@ -899,6 +981,19 @@ export class Social {
     if (muted) this.d.store.addMute(SocialStore.SERVER_MUTER, targetAcct, this.d.now(), until, reason);
     else this.d.store.removeMute(SocialStore.SERVER_MUTER, targetAcct);
     log('info', 'social.server_mute', { account: targetAcct, muted, until, reason });
+  }
+
+  private readonly heldMutes = new Set<AccountKey>();
+  /** Finding 1117: on the 2 s tick, tell a player in the world that their staff mute ran out or was lifted. */
+  sweepMutes(): void {
+    const here = new Set<AccountKey>();
+    for (const p of this.d.roster.inWorld()) {
+      if (p.system || p.bot) continue;
+      here.add(p.accountKey);
+      if (this.isMuted(SocialStore.SERVER_MUTER, p.accountKey)) this.heldMutes.add(p.accountKey);
+      else if (this.heldMutes.delete(p.accountKey)) p.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.mute_over')));
+    }
+    for (const a of this.heldMutes) if (!here.has(a)) this.heldMutes.delete(a);
   }
 
   isMuted(listener: AccountKey, speaker: AccountKey): boolean {
@@ -1010,7 +1105,9 @@ export class Social {
         // what /report accepted: a name that is no longer online. The griefer who logs off
         // the moment they are done is the ordinary case, not the edge. An online player
         // resolves to an account; an offline name is recorded as typed, with no account.
-        const typed = str('name').trim().slice(0, 64);
+        // Finding 321: the typed name and the reason reach the staff dashboard and the moderation
+        // trail, so they follow the chat text rule (no bidi, zero-width, controls or line breaks).
+        const typed = sanitizeChatText(str('name')).trim().slice(0, 64);
         // OT3-278 (wire F7): the reporter's own budget first (a name lookup is not free).
         {
           const t0 = this.d.now();
@@ -1025,7 +1122,7 @@ export class Social {
         // the name players saw. An invented name is a free new target per report.
         const targetAcct = this.targetAcct(body)
           ?? (typed !== '' ? this.d.resolveName(typed) ?? this.d.characterAccount?.(typed) : undefined);
-        const reason = str('reason').slice(0, 500);
+        const reason = sanitizeChatText(str('reason')).trim().slice(0, 500);
         if (targetAcct === undefined) { this.reply(player, 'ReportPlayer', false, 'no_such_player'); return true; }
         if (targetAcct === player.accountKey) {
           this.reply(player, 'ReportPlayer', false, 'self');
@@ -1097,7 +1194,7 @@ export class Social {
         // fTravelTimeMult; a guild guide: 0), which a member who follows spends as the leader did.
         const fare = body?.get('value');
         const hours = body?.get('hours');
-        this.partyTravel(player, str('state'), typeof fare === 'number' ? fare : 0, typeof hours === 'number' ? hours : 0);
+        this.partyTravel(player, str('state'), typeof fare === 'number' ? fare : 0, typeof hours === 'number' ? hours : 0, body?.get('stored') === true);
         return true;
       }
       case 'PartyFollow': {
@@ -1146,6 +1243,7 @@ export class Social {
         }
         // A decline echoes the inviter so the client can drop that card.
         this.reply(player, name, r === 'ok', name === 'PartyDecline' ? this.wireId(who) : r);
+        if (name === 'PartyAccept' && r === 'no_request') this.sendFriendList(player); // finding 1100: its card goes now
         return true;
       }
       // OT3-650: fellowships. Create/Invite take a name; Accept/Decline the fellowship's id;
@@ -1209,7 +1307,7 @@ export class Social {
     // end in chargen, combat or downed, and the host's cell must take arrivals.
     const why = this.summonBlocked(player) ?? this.summonBlocked(host);
     if (why) return { ok: false, reason: why };
-    if (this.summonDenied(host.cellKey)) return { ok: false, reason: 'no_teleport' };
+    if (this.summonDenied(host.cellKey) || this.d.questHeld?.(player)) return { ok: false, reason: 'no_teleport' };
     this.d.store.removeInvite(fromAcct, player.accountKey);
     return { ok: true, cellKey: host.cellKey, x: host.pose.x, y: host.pose.y, z: host.pose.z };
   }
@@ -1237,12 +1335,16 @@ export class Social {
     if (!this.d.store.areFriends(from, targetAcct) && !this.d.store.isLfg(targetAcct) && !this.onlinePlayer(targetAcct)) return 'not_online';
     if (this.d.store.partyOf(targetAcct)) return 'in_party';
     if (this.spamRefused('party', from, targetAcct)) return 'too_many_requests';
-    this.d.store.addPartyInvite(from, targetAcct, this.d.now(), this.tuning.inviteTtlMs);
     // In this process: pushed now. Elsewhere (another world or layer): the target's own process
-    // pushes it on its next presence heartbeat (pushPendingPartyInvites, OT3-632).
+    // pushes it on its next presence heartbeat (pushPendingPartyInvites, OT3-632). In creation: kept
+    // until they are out (finding 589).
     const here = this.onlinePlayer(targetAcct);
-    if (here) {
-      here.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name });
+    const creating = here?.inChargen === true;
+    // Finding 1100: the last one ran out (or was declined), so this is news even to a client that still shows it.
+    const fresh = !this.d.store.hasPartyInvite(from, targetAcct, this.d.now());
+    this.d.store.addPartyInvite(from, targetAcct, this.d.now(), creating ? CREATION_INVITE_TTL_MS : this.tuning.inviteTtlMs);
+    if (here && !creating) {
+      here.peer.sendEvent('PartyInviteReceived', { fromAcct: this.wireId(from), fromName: player.name, ...(fresh ? { fresh: true } : {}) });
       this.markPartyInvitePushed(targetAcct, from);
     }
     return 'ok';
@@ -1254,8 +1356,15 @@ export class Social {
     if (!this.d.store.hasPartyInvite(fromAcct, me, now)) return 'no_request';
     // OT3-583: an inviter who blocked you since is an invite that is gone, not an announced block.
     if (this.d.store.blockedEitherWay(me, fromAcct)) return 'no_request';
-    if (this.d.store.partyOf(me)) return 'in_party';
+    const mine = this.d.store.partyOf(me);
+    // Finding 1798: they invited each other and both pressed Join. The second was told "Leave your current party first",
+    // which was the party with that friend.
+    if (mine?.members.includes(fromAcct)) { this.d.store.removePartyInvite(fromAcct, me); return 'ok'; }
+    if (mine) return 'in_party';
     const party = this.d.store.partyOf(fromAcct);
+    // OT3-1063 finding 300: only the leader admits members. An invite sent while the inviter was
+    // unpartied (or led) is void once they joined someone else's party or passed the lead.
+    if (party && party.leader !== fromAcct) { this.d.store.removePartyInvite(fromAcct, me); return 'no_request'; }
     // The inviter's party filled up while the invite was pending.
     if (party && party.members.length >= PARTY_MAX) return 'party_full';
     const leader = party?.leader ?? fromAcct;
@@ -1275,11 +1384,16 @@ export class Social {
     const party = this.d.store.partyOf(acct);
     if (!party) return 'not_in_party';
     this.d.store.removePartyMember(acct);
+    // OT3-1063 finding 301: a synced anchor who leaves stops being the anchor for good; the row
+    // kept their account, so a later re-invite silently lined the party up on them again.
+    if (party.anchor === acct) this.d.store.setPartyAnchor(party.id, undefined);
     const rest = party.members.filter((m) => m !== acct);
     if (rest.length < 2) {
       this.d.store.disbandParty(party.id); // a party of one is no party
     } else if (party.leader === acct) {
-      this.d.store.setPartyLeader(party.id, rest[0]!); // next by join order
+      // Next by join order among those who are here (finding 1112); nobody here: by join order alone.
+      this.d.store.setPartyLeader(party.id, rest.find((m) => this.presenceOf(m).online) ?? rest[0]!);
+      this.leadAway.delete(party.id); // the grace of the one who left is not the next one's
     }
     this.sendPartyState(acct);
     for (const m of rest) this.sendPartyState(m);
@@ -1330,12 +1444,18 @@ export class Social {
     return a !== undefined && party.members.includes(a) ? a : party.leader;
   }
 
+  /** Finding 1802: the member whose world `acct` is shown while the leader's place is lent to them, else the anchor. */
+  private shownAnchor(acct: AccountKey, party: { id: number; leader: AccountKey; members: AccountKey[]; anchor?: AccountKey }): AccountKey {
+    const p = this.onlinePlayer(acct);
+    return (p && this.d.lentAnchor?.(p)) ?? this.phaseAnchorOf(party);
+  }
+
   /** OT3-273: whose world `acct` is lined up on and the quests where they differ, for the
    *  PhaseShift event (the same fields as PartyState.phase). Undefined when unpartied. */
   phaseHint(acct: AccountKey): { anchor: AccountKey; anchorName: string; youAnchor: boolean; offBy?: number; quests?: string[]; stages?: Record<string, [number, number]> } | undefined {
     const party = this.d.store.partyOf(acct);
     if (!party) return undefined;
-    const anchor = this.phaseAnchorOf(party);
+    const anchor = this.shownAnchor(acct, party);
     return {
       anchor: this.wireId(anchor), anchorName: this.nameOf(anchor), youAnchor: anchor === acct,
       ...this.phaseFields(acct, anchor),
@@ -1382,6 +1502,13 @@ export class Social {
   private readonly leadAway = new Map<number, number>(); // party id -> leader first seen offline
   private readonly anchorAway = new Map<number, number>(); // party id -> anchor first seen offline
 
+  /** Finding 1563: until when those who were playing as the last process stopped may still be loading their page (a release: a new engine).
+   *  Their two minutes begin then: the lead went to whoever was back first, for good, and the party's world became another one. */
+  private readonly loading = new Map<AccountKey, number>();
+  expectBack(accounts: Iterable<AccountKey>, loadMs: number): void {
+    for (const a of accounts) this.loading.set(a, this.d.now() + loadMs);
+  }
+
   /** Run on the 2 s tick. Returns the number of parties changed. */
   sweepAwayLeads(): number {
     const grace = this.tuning.partyLeadGraceMs;
@@ -1396,9 +1523,9 @@ export class Social {
       seen.add(party.id);
       const online = (a: AccountKey): boolean => this.presenceOf(a).online;
       const away = (map: Map<number, number>, who: AccountKey): boolean => {
-        if (online(who)) { map.delete(party.id); return false; }
+        if (online(who)) { map.delete(party.id); this.loading.delete(who); return false; }
         const since = map.get(party.id);
-        if (since === undefined) { map.set(party.id, now); return false; }
+        if (since === undefined) { map.set(party.id, Math.max(now, this.loading.get(who) ?? 0)); return false; }
         return now - since >= grace;
       };
       const tell = (m: Msg): void => {
@@ -1440,8 +1567,15 @@ export class Social {
    *  chargen cells with no party gets the finder pushed once, flagged as a nudge so the
    *  overlay opens it; it is the "you are free now, go find people" moment. */
   onCellChange(player: Player, from: string | undefined, to: string): void {
+    const ride = this.rides.get(player.accountKey); // finding 1885: they arrived
+    if (ride && ride.charId === player.charId && this.rodeTo(ride.dest.cellKey, to)) this.rides.delete(player.accountKey);
     // OT3-667: the travel a PartyTravel announced a frame early has now really happened (see
     // partyTravel): the accepted change out of the cell it named, soon enough after the claim.
+    if (from !== undefined && !player.system) {
+      const at = this.d.now();
+      if (this.lastLeft.size >= 512) for (const [k, l] of this.lastLeft) if (at - l.at > TRIP_RETOLD_MS) this.lastLeft.delete(k);
+      this.lastLeft.set(player.accountKey, { charId: player.charId, from, at });
+    }
     const claim = player.travelClaim;
     if (claim) {
       delete player.travelClaim;
@@ -1452,6 +1586,7 @@ export class Social {
       }
     }
     if (player.system || player.bot) return;
+    this.lateToPort(player, to);
     if (!from || !isChargenCell(from) || isChargenCell(to)) return;
     if ((this.d.levelOf?.(player) ?? 1) >= NOVICE_MAX_LEVEL) return;
     if (this.d.store.partyOf(player.accountKey)) return;
@@ -1537,21 +1672,61 @@ export class Social {
   /** `dest`: where the leader's trip set them down (finding 151); absent for a summon. */
   private follows = new Map<AccountKey, { leader: AccountKey; fare: number; expires: number; summon?: true; hours?: number;
     dest?: { cellKey: string; x: number; y: number; z: number } }>();
+  /** Finding 1885: rides said yes to (and paid) whose arrival has not been seen. The page is told once where to go: on
+   *  a line that dies there it never hears it, and the fare is gone with the ride. */
+  private rides = new Map<AccountKey, { charId: string; leader: AccountKey; until: number; hours?: number;
+    dest: { cellKey: string; x: number; y: number; z: number } }>();
+  /** Finding 2000: the cell each account's character last left, kept over a dropped line (Player is new then). */
+  private readonly lastLeft = new Map<AccountKey, { charId: string; from: string; at: number }>();
+  private readonly rideTimers = new Map<AccountKey, ReturnType<typeof setTimeout>>();
+
+  /** There, or set down just over the edge of that cell. */
+  private rodeTo(dest: string, cellKey: string | undefined): boolean {
+    return cellKey !== undefined && (cellKey.toLowerCase() === dest.toLowerCase() || cellsVisible(cellKey, dest));
+  }
+
+  /** Finding 1885: back on the line, and a moment later still not where the ride went: it is offered again, for
+   *  nothing. Not made at once: a page that did ride says so in its first seconds (finding 1441). */
+  private lookForRide(player: Player): void {
+    const acct = player.accountKey;
+    clearTimeout(this.rideTimers.get(acct));
+    this.rideTimers.delete(acct);
+    if (!this.rides.has(acct)) return;
+    const timer = guardedTimeout('ride_lost', () => {
+      this.rideTimers.delete(acct);
+      const ride = this.rides.get(acct), p = this.onlinePlayer(acct);
+      if (!ride || !p) return; // arrived, or gone again: the next join looks
+      if (ride.until < this.d.now()) { this.rides.delete(acct); return; }
+      if (p.charId !== ride.charId || this.follows.has(acct)) return;
+      this.rides.delete(acct);
+      if (this.rodeTo(ride.dest.cellKey, p.cellKey)) return;
+      this.follows.set(acct, { leader: ride.leader, fare: 0, expires: this.d.now() + FOLLOW_TTL_MS, dest: ride.dest,
+        ...(ride.hours ? { hours: ride.hours } : {}) });
+      log('info', 'social.ride_again', { acct, cellKey: ride.dest.cellKey });
+      this.offerAgain(p);
+    }, RIDE_LOOK_MS);
+    timer.unref?.();
+    this.rideTimers.set(acct, timer);
+  }
   private readonly lastSummonAt = new Map<AccountKey, number>();
 
   /** The leader took a travel service out of `from`. Members standing in that cell (or one
    *  visible from it) are offered to follow; each pays the fare the leader paid, out of
    *  their own purse, on their own client (a member who cannot pay stays). */
-  partyTravel(player: Player, from: string, fare: number, hours = 0): void {
+  partyTravel(player: Player, from: string, fare: number, hours = 0, stored = false): void {
     const me = player.accountKey;
     const party = this.d.store.partyOf(me);
     if (!party || party.leader !== me || !from) return;
     // OT3-579: the leader must really have left `from` a moment ago (the server's own record of
     // its last accepted cell change). Otherwise any leader could name a member's cell and pull
     // that member to wherever the leader stands, anywhere, any time.
-    const left = player.cellChangedAt;
-    if (player.prevCellKey?.toLowerCase() !== from.toLowerCase() || left === undefined
-        || this.d.now() - left > PARTY_TRAVEL_WINDOW_MS) {
+    const now = this.d.now(), left = player.cellChangedAt;
+    // Finding 2000: a trip told again after a dead line. This session never left `from`, the one before it did.
+    const last = this.lastLeft.get(me), back = player.replayFrom ?? player.joinedWorldAt;
+    const before = left === undefined && last !== undefined && last.charId === player.charId && last.from.toLowerCase() === from.toLowerCase()
+      && back !== undefined && Math.abs(now - back) <= PARTY_TRAVEL_WINDOW_MS && now - last.at <= TRIP_RETOLD_MS;
+    if (!before && (player.prevCellKey?.toLowerCase() !== from.toLowerCase() || left === undefined
+        || now - left > PARTY_TRAVEL_WINDOW_MS)) {
       // OT3-667: THE ENGINE'S TRAVEL SAYS IT FIRST. The Travel window moves the player during the
       // input update; player.lua's onFrame runs before the engine refreshes the player's cell
       // for Lua, so its first report is a same-cell jump (the old cell key, the new position),
@@ -1560,7 +1735,9 @@ export class Social {
       // party was ever offered a real strider, boat or guide trip (release sweep 5, s407). A
       // claim made while the leader still stands in `from` is kept for that cell change
       // (onCellChange): still only a real, accepted change out of that very cell is believed.
-      if (player.cellKey?.toLowerCase() === from.toLowerCase()) player.travelClaim = { from, fare, at: this.d.now(), hours };
+      // Not from a page that did not make the trip (finding 2000: `stored`, a reload): it stands at the port again, and
+      // the change it would be kept for is a walk over the edge of the cell.
+      if (!stored && player.cellKey?.toLowerCase() === from.toLowerCase()) player.travelClaim = { from, fare, at: now, hours };
       return;
     }
     this.offerFollow(player, party.members, from, fare, hours);
@@ -1582,12 +1759,27 @@ export class Social {
       const p = this.onlinePlayer(m);
       const there = p?.cellKey;
       if (!p || !there) continue;
-      const near = there === from
-        || (parseExterior(there) !== null && parseExterior(from) !== null && cellsVisible(there, from));
-      if (!near) continue;
-      this.follows.set(m, { leader: me, fare, expires, ...(hours > 0 ? { hours } : {}), ...(dest ? { dest } : {}) });
+      const offer = { leader: me, fare, expires, ...(hours > 0 ? { hours } : {}), ...(dest ? { dest } : {}) };
+      this.lateRides.delete(m);
+      if (!besidePort(there, from)) { this.lateRides.set(m, { from, offer }); continue; }
+      this.follows.set(m, offer);
       p.peer.sendEvent('PartyFollowPrompt', { leaderAcct: this.wireId(me), leaderName: player.name, fare });
     }
+  }
+
+  /** Finding 2204: the leader was at the guide and gone while a friend's page still loaded the hall. For the server they stood in
+   *  the street, and nobody asked them. Whoever comes to the place the trip began, in the minute an offer lasts, is asked then. */
+  private readonly lateRides = new Map<AccountKey, { from: string; offer: { leader: AccountKey; fare: number; expires: number; hours?: number; dest?: { cellKey: string; x: number; y: number; z: number } } }>();
+  private lateToPort(player: Player, to: string): void {
+    const me = player.accountKey, late = this.lateRides.get(me);
+    if (!late) return;
+    const now = this.d.now();
+    if (late.offer.expires < now) { this.lateRides.delete(me); return; }
+    if (!besidePort(to, late.from)) return;
+    this.lateRides.delete(me);
+    this.follows.set(me, { ...late.offer, expires: now + FOLLOW_TTL_MS });
+    log('info', 'social.ride_offered_late', { acct: me, from: late.from });
+    this.offerAgain(player); // asks whether they are in one party still
   }
 
   /** A member said yes: send them to where the leader is NOW (the server's copy, as with
@@ -1599,10 +1791,17 @@ export class Social {
     const me = player.accountKey;
     const offer = this.follows.get(me);
     if (!offer || offer.leader !== leaderAcct || offer.expires < this.d.now()) return 'no_request';
+    // OT3-1063 finding 461: AN OFFER IS USED UP BY THE RIDE, not by a refusal that passes. A yes said in the
+    // middle of a talk or a fight, or a few coins short, used to spend it, and nothing offered the trip again.
+    // Those refusals (below) keep it for the rest of its minute; every other answer ends it here.
     this.follows.delete(me);
+    const later = (why: SocialFailure): SocialFailure => { this.follows.set(me, offer); return why; };
     if (!this.d.store.partyOf(me)?.members.includes(leaderAcct)) return 'not_in_party';
-    const leader = this.onlinePlayer(leaderAcct);
-    if (!leader?.cellKey || !leader.pose) return 'not_online';
+    // Finding 1884: a leader whose line dropped at the far end (the load there) has still travelled: the trip's
+    // landing is on record, and a ticket of one's own does not ask who else is there. A summon needs its summoner.
+    const online = this.onlinePlayer(leaderAcct);
+    const leader = online?.cellKey && online.pose ? { p: online, cellKey: online.cellKey, pose: online.pose } : undefined;
+    if (!leader && !offer.dest) return 'not_online';
     // OT3-450: everything that held at the ask must still hold at the answer. OT3-579: a group
     // travel follow is the same teleport, so the same rules apply to it (both ends, and the
     // destination cell).
@@ -1612,15 +1811,23 @@ export class Social {
     // gone on -- a second strider or guide, a door into a dungeon or a house locked for the
     // member, a Recall -- the member lands where the TRIP ended, as the member's own ticket would
     // have put them, not wherever the leader went next for the first trip's fare.
-    const moved = offer.dest !== undefined && leader.cellKey.toLowerCase() !== offer.dest.cellKey.toLowerCase();
-    const land = moved ? offer.dest! : { cellKey: leader.cellKey, x: leader.pose.x, y: leader.pose.y, z: leader.pose.z };
-    const why = (moved ? undefined : this.summonBlocked(leader)) ?? this.summonBlocked(player);
-    if (why) return why;
-    if (this.summonDenied(land.cellKey)) return 'no_teleport';
+    // Finding 461: the same when the leader is still there but talking, fighting or down. That refused the
+    // member's ride because the leader had greeted somebody; their own ticket would have taken them.
+    const moved = offer.dest !== undefined && (!leader || leader.cellKey.toLowerCase() !== offer.dest.cellKey.toLowerCase()
+      || this.summonBlocked(leader.p) !== undefined);
+    const land = moved ? offer.dest! : { cellKey: leader!.cellKey, x: leader!.pose.x, y: leader!.pose.y, z: leader!.pose.z };
+    const why = (moved ? undefined : this.summonBlocked(leader!.p)) ?? this.summonBlocked(player);
+    if (why) return later(why);
+    if (this.summonDenied(land.cellKey) || this.d.questHeld?.(player)) return 'no_teleport';
     let fare = offer.fare, paid = 0;
     if (fare > 0 && this.d.chargeGold) {
-      if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return 'cannot_afford';
+      if (!this.d.chargeGold(player, fare, offer.summon ? 'summon_fare' : 'party_fare')) return later('cannot_afford');
       paid = fare; fare = 0;
+    }
+    // Finding 1885: kept until they are seen to arrive (onCellChange). A free summon is asked for again instead.
+    if (offer.dest || paid > 0) {
+      this.rides.set(me, { charId: player.charId, leader: leaderAcct, until: this.d.now() + RIDE_KEPT_MS, dest: land,
+        ...(offer.hours && !offer.summon ? { hours: offer.hours } : {}) });
     }
     // The teleport this asks for is explained (#361), only as a landing on that spot.
     player.serverMove = { ...land, at: Date.now() };
@@ -1653,7 +1860,7 @@ export class Social {
     if (this.d.store.blockedEitherWay(me, targetAcct)) return 'blocked';
     const why = this.summonBlocked(player) ?? this.summonBlocked(target);
     if (why) return why;
-    if (this.summonDenied(player.cellKey)) return 'no_teleport';
+    if (this.summonDenied(player.cellKey) || this.d.questHeld?.(target)) return 'no_teleport';
     const now = this.d.now();
     const last = this.lastSummonAt.get(me);
     if (last !== undefined && now - last < rules.cooldownMs) return 'cooldown';
@@ -1672,6 +1879,12 @@ export class Social {
     if (p.inChargen === true || (p.cellKey !== undefined && isChargenCell(p.cellKey))) return 'not_allowed';
     if (this.d.inCombat?.(p)) return 'in_combat';
     if (this.d.downed?.(p)) return 'in_combat';
+    // OT3-1063 (finding 302): never out of a conversation. The follow/summon card is page DOM,
+    // clickable while the dialogue window is open, so a member answered it mid-talk (or in a
+    // guard's arrest window: pay or go to jail) and was moved away with the NPC's lock, its
+    // park and the arrest left behind. Vanilla travel cannot start in a dialogue.
+    if (this.d.talking?.(p)) return 'not_allowed';
+    if (p.arrestBy !== undefined && this.d.now() - p.arrestBy.at <= ARREST_HOLD_MS) return 'not_allowed'; // longer while its window is open: `talking`
     return undefined;
   }
 
@@ -1908,7 +2121,7 @@ export class Social {
       p.peer.sendEvent('PartyState', { id: 0, leader: '', members: [] });
       return;
     }
-    const anchor = this.phaseAnchorOf(party);
+    const anchor = this.shownAnchor(acct, party);
     p.peer.sendEvent('PartyState', {
       id: party.id,
       leader: this.wireId(party.leader),

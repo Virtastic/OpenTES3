@@ -42,9 +42,9 @@
 // The default build never runs this and never reads its output (docs/WEBGPU.md "WG5").
 
 import { createHash } from 'node:crypto';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib';
 import { clipDistancesReflect, clipDistancesVariant, declaredVaryings, needsClipFlip, pairLocations, prepareForWgsl, reflectText } from './wgsl-prep.mjs';
 import { dirname, join, relative } from 'node:path';
@@ -111,7 +111,9 @@ export function loadCorpus(text) {
   // programs: [[vertHash, fragHash]] (host corpora from permutations.mjs; a browser capture has
   // none, and its modules then number their varyings on their own: see translate).
   const programs = (j.programs || []).filter(([v, f]) => seen.has(v) && seen.has(f));
-  return { keys: [...new Set(j.keys || [])], sources: [...seen.values()], programs };
+  // OT3-1801: [set, hash, key] per host-expanded source (permutations.mjs), for wgsl/out/fallback.idx.
+  const keyIndex = (j.keyIndex || []).filter(([, h]) => seen.has(h));
+  return { keys: [...new Set(j.keys || [])], sources: [...seen.values()], programs, keyIndex };
 }
 
 // GLSL ES 3.00 as WebGL compiles it -> what glslang accepts for a Vulkan (SPIR-V) target.
@@ -200,14 +202,39 @@ export const NAGA_SPV_ARGS = ['--keep-coordinate-space'];
 
 const firstLines = (r) => `${r.stderr || ''}${r.stdout || ''}`.trim().split('\n').filter((l) => l.trim() && !/^\S+\.(glsl|vert|frag|comp)$/.test(l.trim())).slice(0, 6).join('\n');
 
+// How many translators run at once: half the threads (other work runs on this machine too), 16 at most;
+// OMW_WGSL_JOBS sets it.
+export const bakeJobs = (env = process.env) => Number(env.OMW_WGSL_JOBS) > 0 ? Math.floor(Number(env.OMW_WGSL_JOBS)) : Math.max(1, Math.min(16, availableParallelism() >> 1));
+// The bake is bounded by its progress: one tool run (well under a second) that gives no answer in this time
+// fails its shader by name. The whole takes as long as the machine needs.
+export const TOOL_TIMEOUT_MS = 300_000;
+
+/** One tool run: { status, stdout, stderr }, as spawnSync gives it. */
+export const runTool = (bin, args, timeout = TOOL_TIMEOUT_MS) => new Promise((done) => {
+  execFile(bin, args, { encoding: 'utf8', maxBuffer: 64 << 20, timeout, killSignal: 'SIGKILL' }, (err, stdout, stderr) => {
+    const why = !err ? '' : err.killed ? `no answer in ${timeout / 1000} s` : typeof err.code === 'number' ? '' : err.message;
+    done({ status: !err ? 0 : typeof err.code === 'number' ? err.code : -1, stdout, stderr: why ? `${why}\n${stderr}` : stderr });
+  });
+});
+
+/** fn over items, at most `jobs` at once; the results in the items' order. */
+export async function inParallel(items, fn, jobs = bakeJobs()) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(jobs, items.length) }, async () => {
+    for (let i = next++; i < items.length; i = next++) out[i] = await fn(items[i]);
+  }));
+  return out;
+}
+
 // glslang -E: the source as the GLSL preprocessor leaves it (#if branches resolved), which the
 // WGSL prep (wgsl-prep.mjs) works on. Returns { pre } or { step, error }.
-export function preprocess(entry, tools, work) {
+export async function preprocess(entry, tools, work) {
   const base = join(work, entry.hash + '.' + entry.stage);
   let src;
   try { src = prepForGlslang(entry.source); } catch (e) { return { step: 'prep', error: e.message }; }
   writeFileSync(base + '.in.glsl', src);
-  const g = spawnSync(tools.glslang, ['-E', '-S', entry.stage, base + '.in.glsl'], { encoding: 'utf8', maxBuffer: 64 << 20 });
+  const g = await runTool(tools.glslang, ['-E', '-S', entry.stage, base + '.in.glsl']);
   if (g.status !== 0) return { step: 'glslang -E', error: firstLines(g) };
   return { pre: g.stdout };
 }
@@ -224,26 +251,33 @@ export function withDerivativeUniformityOff(wgsl, stage) {
   return stage === 'frag' && !wgsl.startsWith(DERIVATIVE_UNIFORMITY_OFF) ? DERIVATIVE_UNIFORMITY_OFF + wgsl : wgsl;
 }
 
+// OT3-2640: WGSL's discard does not end a function. naga leaves out what follows one in GLSL and takes its own
+// output; Chrome's Tint refuses it ("missing return at end of function"): alphaTest() of the shadow shader for the
+// alpha function "never". tintcheck.mjs puts a whole bake through Tint.
+export function withReturnAfterDiscard(wgsl) {
+  return wgsl.replace(/^fn [^\n]*\) -> ([^\n{]+) \{\n(?:(?!\})[^\n]*\n)*?[ \t]*discard;\n(?=\})/gm, (m, type) => `${m}return ${type}();\n`);
+}
+
 // One source: preprocess -> WGSL prep (bindings, samplers, varyings) -> glslang (Vulkan SPIR-V)
 // -> naga (SPIR-V -> WGSL) -> naga again (the WGSL front end and validator). `locations` is the
 // varying table of the source's program group (pairLocations) or null. Returns
 // { wgsl, reflect, meta } or { step, error }.
-export function translate(entry, tools, work, { pre = null, locations = null } = {}) {
+export async function translate(entry, tools, work, { pre = null, locations = null } = {}) {
   const base = join(work, entry.hash + '.' + entry.stage);
   if (pre === null) {
-    const p = preprocess(entry, tools, work);
+    const p = await preprocess(entry, tools, work);
     if (p.pre === undefined) return p;
     pre = p.pre;
   }
   let prepared;
   try { prepared = prepareForWgsl(pre, entry.stage, locations, { clipFlip: needsClipFlip(entry) }); } catch (e) { return { step: 'wgsl prep', error: e.message }; }
   writeFileSync(base + '.glsl', prepared.glsl);
-  const g = spawnSync(tools.glslang, ['-V', '--aml', '-S', entry.stage, '-o', base + '.spv', base + '.glsl'], { encoding: 'utf8' });
+  const g = await runTool(tools.glslang, ['-V', '--aml', '-S', entry.stage, '-o', base + '.spv', base + '.glsl']);
   if (g.status !== 0) return { step: 'glslang', error: firstLines(g) };
-  const n = spawnSync(tools.naga, [...NAGA_SPV_ARGS, base + '.spv', base + '.wgsl'], { encoding: 'utf8' });
+  const n = await runTool(tools.naga, [...NAGA_SPV_ARGS, base + '.spv', base + '.wgsl']);
   if (n.status !== 0) return { step: 'naga spv->wgsl', error: firstLines(n) };
-  writeFileSync(base + '.wgsl', withDerivativeUniformityOff(readFileSync(base + '.wgsl', 'utf8'), entry.stage));
-  const v = spawnSync(tools.naga, [base + '.wgsl'], { encoding: 'utf8' });
+  writeFileSync(base + '.wgsl', withDerivativeUniformityOff(withReturnAfterDiscard(readFileSync(base + '.wgsl', 'utf8')), entry.stage));
+  const v = await runTool(tools.naga, [base + '.wgsl']);
   if (v.status !== 0) return { step: 'naga wgsl validate', error: firstLines(v) };
   const wgsl = readFileSync(base + '.wgsl', 'utf8');
   const reflect = reflectText(prepared.meta, wgsl, entry.template || '');
@@ -254,7 +288,7 @@ export function translate(entry, tools, work, { pre = null, locations = null } =
     try { cw = clipDistancesVariant(wgsl); } catch (e) { return { step: 'clip variant', error: e.message }; }
     if (cw) {
       writeFileSync(base + '.clip.wgsl', cw);
-      const c = spawnSync(tools.naga, [base + '.clip.wgsl'], { encoding: 'utf8' });
+      const c = await runTool(tools.naga, [base + '.clip.wgsl']);
       if (c.status !== 0) return { step: 'naga wgsl validate (clip variant)', error: firstLines(c) };
       clip = { wgsl: cw, reflect: clipDistancesReflect(reflect) };
     }
@@ -377,13 +411,71 @@ export function checkBlocks(programs, wgslOf, reflectOf) {
   return problems;
 }
 
-export function bake(corpus, tools, outDir) {
+// OT3-1500 FX1: FXC (Chrome's D3D12 shader compiler on older Windows drivers) refuses an implicit-
+// derivative sample inside a loop it cannot unroll (X3511 / X4014), and a refused module takes WebGPU
+// away from that whole class of machines (OT3-1498: bloomlinear and edge-AA). The rule for authors:
+// in a loop use textureSampleLevel, textureSampleCompareLevel, textureSampleGrad (gradients taken
+// before the loop) or textureLoad. Returns one entry per loop site that reaches textureSample(,
+// textureSampleBias( or textureSampleCompare( directly or through a called fn of the same module
+// (WGSL modules are self-contained): { fn, via } with via 'textureSample' or 'helper>...>textureSample'.
+const FXC_IMPLICIT = /\btextureSample(?:Bias|Compare)?\s*\(/;
+const braceEnd = (src, open) => {
+  let d = 0;
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') d++;
+    else if (src[i] === '}' && --d === 0) return i;
+  }
+  return src.length - 1;
+};
+export function fxcLoopSamples(wgsl) {
+  const src = String(wgsl).replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+  const fns = new Map();
+  for (const m of src.matchAll(/\bfn\s+(\w+)\s*\(/g)) {
+    const open = src.indexOf('{', m.index + m[0].length);
+    if (open < 0) continue;
+    fns.set(m[1], src.slice(open, braceEnd(src, open) + 1));
+  }
+  const callsIn = (body) => [...new Set([...body.matchAll(/\b(\w+)\s*\(/g)].map((c) => c[1]).filter((n) => fns.has(n)))];
+  const memo = new Map();
+  // The chain from fn to an implicit sample, or '' when it reaches none (recursion is not WGSL).
+  const reach = (name, seen = new Set()) => {
+    if (memo.has(name)) return memo.get(name);
+    if (seen.has(name)) return '';
+    seen.add(name);
+    const body = fns.get(name);
+    let r = FXC_IMPLICIT.exec(body)?.[0].replace(/\s*\($/, '') ?? '';
+    if (!r) for (const c of callsIn(body)) { const sub = reach(c, seen); if (sub) { r = c + '>' + sub; break; } }
+    memo.set(name, r);
+    return r;
+  };
+  const hits = [];
+  for (const [name, body] of fns) {
+    for (const m of body.matchAll(/\b(loop|for|while)\b/g)) {
+      const open = body.indexOf('{', m.index);
+      if (open < 0) continue;
+      const inner = body.slice(open, braceEnd(body, open) + 1);
+      let via = FXC_IMPLICIT.exec(inner)?.[0].replace(/\s*\($/, '') ?? '';
+      if (!via) for (const c of callsIn(inner)) { const sub = reach(c); if (sub) { via = c + '>' + sub; break; } }
+      if (via) hits.push({ fn: name, via });
+    }
+  }
+  const seen = new Set();
+  return hits.filter((h) => { const k = h.fn + ' ' + h.via; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+// OMW_WGSL_FXC_CHECK=warn prints the hits instead of failing the bake (the rollback for a false positive).
+export const fxcCheckMode = (env = process.env) => (env.OMW_WGSL_FXC_CHECK === 'warn' ? 'warn' : 'fail');
+
+// OT3-1865: naga's indentation is a seventh of the bytes the page keeps in memory, and means nothing to WGSL.
+export const compactWgsl = (wgsl) => wgsl.replace(/^[ \t]+/gm, '').replace(/\n{2,}/g, '\n');
+
+export async function bake(corpus, tools, outDir) {
   const work = mkdtempSync(join(tmpdir(), 'omw-wgsl-'));
   const ok = [], failed = [];
   try {
     const pre = new Map();
-    for (const e of corpus.sources) {
-      const p = preprocess(e, tools, work);
+    const texts = await inParallel(corpus.sources, (e) => preprocess(e, tools, work));
+    for (const [i, e] of corpus.sources.entries()) {
+      const p = texts[i];
       if (p.pre === undefined) failed.push({ hash: e.hash, stage: e.stage, step: p.step, error: p.error });
       else pre.set(e.hash, p.pre);
     }
@@ -396,16 +488,25 @@ export function bake(corpus, tools, outDir) {
     } catch (err) {
       for (const [v, f] of corpus.programs || []) failed.push({ hash: f, stage: 'frag', step: 'varying locations', error: err.message });
     }
-    for (const e of corpus.sources) {
-      if (!pre.has(e.hash)) continue;
-      const r = translate(e, tools, work, { pre: pre.get(e.hash), locations: tables.get(e.hash) || null });
+    const modules = await inParallel(corpus.sources, (e) => (pre.has(e.hash)
+      ? translate(e, tools, work, { pre: pre.get(e.hash), locations: tables.get(e.hash) || null }) : null));
+    for (const [i, e] of corpus.sources.entries()) {
+      const r = modules[i];
+      if (!r) continue;
       if (r.wgsl === undefined) { failed.push({ hash: e.hash, stage: e.stage, step: r.step, error: r.error }); continue; }
       if (outDir) {
-        writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl`), r.wgsl);
+        writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl`), compactWgsl(r.wgsl));
         writeFileSync(join(outDir, `${e.hash}.${e.stage}.wgsl.reflect`), r.reflect);
         if (r.clip) {
-          writeFileSync(join(outDir, `${e.hash}.${e.stage}.clip.wgsl`), r.clip.wgsl);
+          writeFileSync(join(outDir, `${e.hash}.${e.stage}.clip.wgsl`), compactWgsl(r.clip.wgsl));
           writeFileSync(join(outDir, `${e.hash}.${e.stage}.clip.wgsl.reflect`), r.clip.reflect);
+        }
+      }
+      if (e.stage === 'frag') { // OT3-1500 FX1
+        for (const h of fxcLoopSamples(r.wgsl)) {
+          const error = `${h.fn}: implicit-derivative ${h.via} inside a loop (FXC X3511/X4014); use textureSampleLevel/textureSampleCompareLevel/textureSampleGrad`;
+          if (fxcCheckMode() === 'warn') console.log(`FXC WARN ${e.hash}.frag: ${error}`);
+          else failed.push({ hash: e.hash, stage: e.stage, step: 'fxc loop sample', error });
         }
       }
       ok.push({ hash: e.hash, stage: e.stage, template: e.template, bytes: Buffer.byteLength(r.wgsl), paired: tables.has(e.hash), ...(r.clip ? { clip: true } : {}) });
@@ -420,22 +521,45 @@ export function bake(corpus, tools, outDir) {
   return { ok, failed };
 }
 
-// The download cost of a bake: raw and brotli (quality 11, as wasm-build/make_br.sh) of every
-// module and sidecar, each compressed on its own (each is fetched as its own file).
+// What a bake costs a player: raw bytes (held in the page's memory for the whole session) and the download.
+// The modules ride in openmw.data, compressed as ONE stream (link-openmw.sh, make_br.sh), and they share
+// nearly all their text: a sum of files compressed alone (what this used to print) is 15 times too much.
+// Quality 9 for speed; the shipped quality 11 is about a fifth smaller.
 export function downloadCost(outDir, ok) {
-  const sum = { wgsl: 0, wgslBrotli: 0, reflect: 0, reflectBrotli: 0 };
-  const br = (b) => brotliCompressSync(b, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 11 } }).length;
-  for (const e of ok) {
-    for (const name of [`${e.hash}.${e.stage}`, ...(e.clip ? [`${e.hash}.${e.stage}.clip`] : [])]) {
-      const w = readFileSync(join(outDir, `${name}.wgsl`));
-      const x = readFileSync(join(outDir, `${name}.wgsl.reflect`));
-      sum.wgsl += w.length; sum.wgslBrotli += br(w); sum.reflect += x.length; sum.reflectBrotli += br(x);
+  const sum = { files: 0, unique: 0, wgsl: 0, reflect: 0, brotli: 0 }, all = [], seen = new Set();
+  for (const name of ok.flatMap((e) => [`${e.hash}.${e.stage}`, ...(e.clip ? [`${e.hash}.${e.stage}.clip`] : [])]).sort()) {
+    for (const kind of ['wgsl', 'reflect']) {
+      const b = readFileSync(join(outDir, `${name}.wgsl${kind === 'reflect' ? '.reflect' : ''}`));
+      sum.files++; sum[kind] += b.length; all.push(b); seen.add(b.toString('latin1'));
     }
   }
+  sum.unique = seen.size;
+  const raw = Buffer.concat(all);
+  sum.brotli = brotliCompressSync(raw, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9, [zlibConstants.BROTLI_PARAM_LGWIN]: 24, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length } }).length;
   return sum;
 }
 
-function main(argv) {
+// OT3-1836: the hash of every module the engine can load (the bake and the hand-written templates), written
+// as wgsl/out/content.hash. The bridge keeps its pipeline prewarm list under it, so a new engine build with
+// the same shaders starts warm.
+export function contentHash(dirs) {
+  const h = createHash('sha256');
+  for (const dir of dirs) {
+    if (!existsSync(dir)) continue;
+    for (const f of readdirSync(dir).filter((x) => /\.wgsl(\.reflect)?$/.test(x)).sort()) h.update(`${f}\0`).update(readFileSync(join(dir, f))).update('\0');
+  }
+  return h.digest('hex').slice(0, 16);
+}
+
+// OT3-1801: the bridge's nearest-key index (scene_logic FallbackIndex): '<set>\t<hash16>\t<key>' per
+// translated ShaderManager source, so a missed key can fall back to a baked one of the same set.
+export function fallbackIndexText(keyIndex = [], ok = []) {
+  const have = new Set(ok.map((o) => o.hash));
+  const lines = [...new Set(keyIndex.filter(([, h]) => have.has(h)).map(([s, h, k]) => `${s}\t${h}\t${k}`))];
+  return lines.join('\n') + (lines.length ? '\n' : '');
+}
+
+async function main(argv) {
   const arg = (name, dflt) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : dflt; };
   // A browser capture (corpus.json) when there is one, else the host permutations
   // (permutations.mjs writes corpus.host.json).
@@ -459,11 +583,10 @@ function main(argv) {
       return 2;
     }
     mkdirSync(outDir, { recursive: true });
-    mkdirSync(outDir, { recursive: true });
     for (const f of readdirSync(outDir)) { // no module of an older bake survives
-      if (/\.wgsl(\.reflect)?$|^manifest\.json$/.test(f)) rmSync(join(outDir, f));
+      if (/\.wgsl(\.reflect)?$|^manifest\.json$|^fallback\.idx$|^content\.hash$/.test(f)) rmSync(join(outDir, f));
     }
-    const r = bake(corpus, tools, outDir);
+    const r = await bake(corpus, tools, outDir);
     failed = r.failed;
     for (const f of failed) console.log(`UNTRANSLATABLE ${f.hash}.${f.stage} at ${f.step}:\n  ${f.error.replaceAll('\n', '\n  ')}`);
     const size = downloadCost(outDir, r.ok);
@@ -472,10 +595,12 @@ function main(argv) {
       shaders: r.ok, programs: corpus.programs || [], failed: failed.map(({ hash, stage, step }) => ({ hash, stage, step })), size,
     };
     writeFileSync(join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 1) + '\n');
-    console.log(`translated ${r.ok.length}/${corpus.sources.length} (+${r.ok.filter((o) => o.clip).length} clip-distances variants): ${size.wgsl} bytes of WGSL (${size.wgslBrotli} brotli), ` +
-      `${size.reflect} bytes of .reflect (${size.reflectBrotli} brotli), ${(corpus.programs || []).length} programs checked -> ${outDir}`);
+    writeFileSync(join(outDir, 'fallback.idx'), fallbackIndexText(corpus.keyIndex, r.ok));
+    writeFileSync(join(outDir, 'content.hash'), `${contentHash([outDir, join(HERE, 'wgsl', 'templates')])}\n`);
+    console.log(`translated ${r.ok.length}/${corpus.sources.length} (+${r.ok.filter((o) => o.clip).length} clip-distances variants): ${size.files} files (${size.unique} different), ` +
+      `${size.wgsl} bytes of WGSL + ${size.reflect} of .reflect in memory, about ${size.brotli} to download, ${(corpus.programs || []).length} programs checked -> ${outDir}`);
   }
   return failed.length || cov.missingTemplates.length || cov.missingPasses.length ? 1 : 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2)).then((code) => { process.exitCode = code; });

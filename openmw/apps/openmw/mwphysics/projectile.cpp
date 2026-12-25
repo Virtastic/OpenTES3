@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <memory>
 
 #include <BulletCollision/CollisionShapes/btSphereShape.h>
@@ -105,11 +106,26 @@ namespace MWPhysics
         }
     }
 
+    void Projectile::setPassedBy(const std::vector<MWWorld::Ptr>& actors)
+    {
+        std::scoped_lock lock(mMutex);
+        mPassedBy.clear();
+        for (const auto& ptr : actors)
+        {
+            const auto* physicActor = mPhysics->getActor(ptr);
+            if (physicActor)
+                mPassedBy.push_back(physicActor->getCollisionObject());
+        }
+    }
+
     bool Projectile::isValidTarget(const btCollisionObject* target) const
     {
         assert(target);
         std::scoped_lock lock(mMutex);
         if (mCasterColObj == target)
+            return false;
+
+        if (std::find(mPassedBy.begin(), mPassedBy.end(), target) != mPassedBy.end())
             return false;
 
         if (mValidTargets.empty())

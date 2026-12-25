@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <cctype>
 #include <cstddef>
 #include <string>
@@ -68,5 +69,54 @@ namespace omw::wg::adapter
     inline bool refuse(const char* softwareWhy, bool forced)
     {
         return softwareWhy != nullptr && !forced;
+    }
+
+    // OT3-1790: the maxTextureDimension2D the device asks for. A device requested without limits
+    // gets WebGPU's default 8192, so a canvas wider than that (a 3440x1440 ultrawide at 2.66 device
+    // pixel ratio is 9144x3936, live 2026-12-13) made every full-screen target (omw-depth,
+    // omw-pp-scene, omw-pp-depth) invalid: "Texture size ... exceeded maximum texture size", and the
+    // scene drew nothing textured. Ask for what the adapter offers, capped at 16384 (the common
+    // desktop limit; more only costs validation headroom), never below the default.
+    constexpr std::uint32_t kDefaultMaxTexture2D = 8192;
+    constexpr std::uint32_t kWantMaxTexture2D = 16384;
+    inline std::uint32_t wantedMaxTexture2D(std::uint32_t adapterMax)
+    {
+        if (adapterMax <= kDefaultMaxTexture2D)
+            return kDefaultMaxTexture2D;
+        return adapterMax < kWantMaxTexture2D ? adapterMax : kWantMaxTexture2D;
+    }
+
+    // Finding 820: a start the GPU process refused (no adapter, no device, or one lost before its first
+    // frame: it is restarting after a crash, or one feature's code would not load) is tried again, each
+    // time with a fresh adapter (one adapter gives one device), and the last time without the optional
+    // features. failed: starts refused so far.
+    struct StartRetry
+    {
+        bool again = false;
+        int delayMs = 0;
+        bool plain = false; // only the features the engine has no other way for
+    };
+    constexpr int kStartTries = 4;
+    inline StartRetry startAgain(int failed)
+    {
+        if (failed >= kStartTries)
+            return {};
+        const int n = failed < 1 ? 1 : failed;
+        return { true, 250 * n * n, n == kStartTries - 1 }; // 250, 1000, 2250 ms
+    }
+
+    // Finding 1316: does a lost device end the picture? The engine never destroys the device it runs on, so
+    // "destroyed" about that one is a loss like any other: WebKit gives this reason for a device that was lost
+    // before anybody listened (Device.mm resolveDeviceLostPromise). Ignoring it left the last picture standing.
+    // running: a device draws; ours: the loss is about that one (a refused start gives its device back).
+    enum class Loss
+    {
+        Unknown,
+        Destroyed,
+        Teardown, // the instance goes, or no device came to be
+    };
+    inline bool lossIsReal(Loss reason, bool running, bool ours)
+    {
+        return reason == Loss::Unknown || (reason == Loss::Destroyed && running && ours);
     }
 }

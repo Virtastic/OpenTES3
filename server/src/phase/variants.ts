@@ -40,6 +40,7 @@
 // worldstate.ts foreignVariantFor / seedVariantCorpse);
 // P11 parties sharing a phase; P12 ghosts (an out-of-phase viewer seeing the variant translucent:
 // subscribe them to the variant's K tag set, see stream.ts).
+import { steadyNow } from '../core/clock';
 import { BASE_PHASE } from './peertags';
 
 /** The event field that names the variant (its phase key) between the server and the peer. */
@@ -47,6 +48,8 @@ export const VARIANT_FIELD = 'vphase';
 /** The tag an original carries when EVERY active phase has a variant of it: present nowhere. */
 export const NO_PHASE = '~none';
 export const MAX_VARIANTS_PER_CELL = 16;
+/** Finding 1360: with this many copies in a cell, no further scripted walk gets one: the rest are for fights. */
+export const MAX_WALK_VARIANTS = 8;
 export const MAX_VARIANTS = 512;
 const MAX_KEY = 128;
 
@@ -71,6 +74,10 @@ export interface Variant {
   from?: string;
   /** OT3-271: where a foreign variant is stood up (the moved fact's pose / the crossing point). */
   pose?: { x: number; y: number; z: number; rotZ: number };
+  /** Finding 745: where the holder last streamed an escort's copy in this cell: stood up there again. */
+  seenAt?: { x: number; y: number; z: number; rotZ: number };
+  /** Finding 1491: a quest's walk made it, so its place is kept (`seenAt`) as an escort's is. */
+  walks?: boolean;
   /** OT3-271: an escort in progress (escort.ts): the player id it follows, and AiEscort's
    *  destination when the order was an escort. The sweep leaves escort variants to escort.ts. */
   follow?: number;
@@ -87,6 +94,8 @@ export interface Variant {
   blow?: boolean;
   /** OT3-540: with `blow`, the replay commits the assault crime ([phases] forkAssaultCrime). */
   crime?: boolean;
+  /** Finding 1615: the original was in a fight when `struck` hit it. Kept as long as `struck`. */
+  fought?: Fought;
   /** OT3-679: the holder last reported the copy fighting (ActorAI with a combat target), and the
    *  humans (player ids) its fight was relayed to. Each of them holds a mirrored Combat package
    *  on their copy of the original, which only an explicit `combat = false` removes: a retire
@@ -94,10 +103,30 @@ export interface Variant {
   fighting?: boolean;
   /** OT3-1614: the player id the copy fights, when its foe is a player (ActorAI `combat`). */
   foe?: number;
+  /** Finding 1435: the other players it fights (ActorAI `also`). */
+  also?: number[];
   fightSeenBy?: number[];
+  /** Finding 864: how the copy was in the holder's last snapshot (its place is `pose`): its own mood where it
+   *  differs from the original's, and the timed effects on it. */
+  seen?: VariantSeen;
   /** OT3-900: the ash vampire weakening the copy is stood up with (its row's `weaken`). */
   weaken?: VariantWeaken;
+  /** Finding 740: it was stood up with one character's pack, and this is what the NPC itself had: what
+   *  the holder reads off this body is not anybody else's to be handed. */
+  ownThings?: { id: string; n: number }[];
+  /** Finding 765, a copy at rest: the characters who see it, and where their quest put it. When a quest
+   *  effect gives them another key, the body goes with them (worldstate.ts rekeyRest). */
+  viewers?: Set<string>;
+  place?: string;
+  /** Finding 765: when it died: it stands up again for those whose kill it was not. */
+  diedAt?: number;
+  /** Finding 567: the characters whose kill it was: theirs to search, and it does not rise while they look on. */
+  owners?: Set<string>;
 }
+
+export type VariantPose = NonNullable<Variant['pose']>;
+/** Finding 864. */
+export interface VariantSeen { ai?: Record<string, number>; disp?: number; fx?: unknown[] }
 
 export type VariantRefusal = 'not_content_ref' | 'bad_phase' | 'cell_full' | 'full';
 
@@ -108,6 +137,8 @@ export interface VariantDeath {
   recordId?: string;
   killerId?: number;
   witnesses: number[];
+  /** Finding 1180: who stood by with their own story with the dead unfinished: they see it, it is not theirs. */
+  spared?: number[];
   deathNo: number;
   /** OT3-678: the original's home cell when the copy stood in another one (a relocated NPC). */
   from?: string;
@@ -141,7 +172,7 @@ export class VariantRegistry {
     const v: Variant = { cellKey, refKey, phase, state: 'live', since: opts.now ?? Date.now(),
       ...(opts.combat !== undefined ? { combat: opts.combat } : {}),
       // OT3-540/547: only a NEW variant replays a blow; a repeat request is the same fight.
-      ...(opts.struck !== undefined ? { struck: opts.struck, blow: true, ...(opts.crime === true ? { crime: true } : {}) } : {}),
+      ...(opts.struck !== undefined ? { struck: opts.struck, blow: true, ...(opts.crime === true ? { crime: true } : {}), ...(opts.fought ? { fought: opts.fought } : {}) } : {}),
       ...(opts.weaken ? { weaken: { steps: opts.weaken.steps, attributes: { ...opts.weaken.attributes } } } : {}) };
     applyForeign(v, opts);
     cell.set(slot(refKey, phase), v);
@@ -190,17 +221,28 @@ export class VariantRegistry {
     if (v?.blow) { delete v.blow; delete v.crime; }
   }
 
+  /** Finding 864: where the copy stands and how it is, for the next stand-up. */
+  noteSeen(cellKey: string, refKey: string, phase: string, pose: NonNullable<Variant['pose']>, seen: VariantSeen): void {
+    const v = this.get(cellKey, refKey, phase);
+    if (!v || v.state !== 'live') return;
+    v.pose = pose;
+    v.seen = seen;
+  }
+
   noteStats(cellKey: string, refKey: string, phase: string, stats: VariantStats): void {
     const v = this.get(cellKey, refKey, phase);
     if (v) v.stats = { ...v.stats, ...stats };
   }
 
   /** The peer says the variant died. False for a duplicate (same or older deathNo) or an unknown variant. */
-  noteDeath(cellKey: string, refKey: string, phase: string, deathNo: number): boolean {
+  /** `at` (finding 1140): where it fell; absent, where it was last seen. */
+  noteDeath(cellKey: string, refKey: string, phase: string, deathNo: number, at?: VariantPose): boolean {
     const v = this.get(cellKey, refKey, phase);
     if (!v || (v.deathNo ?? -Infinity) >= deathNo) return false;
     v.deathNo = deathNo;
     v.state = 'dead';
+    if (at) v.pose = at;
+    v.diedAt = steadyNow();
     return true;
   }
 
@@ -209,6 +251,7 @@ export class VariantRegistry {
     const v = this.get(cellKey, refKey, phase);
     if (!v) return false;
     v.state = 'live';
+    delete v.deathNo; // finding 864: a new life; the peer counts from 1 again on a new body
     return true;
   }
 
@@ -230,6 +273,7 @@ export class VariantRegistry {
     v.phase = toPhase;
     if (home !== toCell) v.from = home; else delete v.from;
     if (pose) v.pose = pose;
+    if (fromCell !== toCell) delete v.seenAt;
     let cell = this.cells.get(toCell);
     if (!cell) this.cells.set(toCell, (cell = new Map()));
     cell.set(slot(refKey, toPhase), v);
@@ -241,12 +285,17 @@ export class VariantRegistry {
   all(): Variant[] { return [...this.cells.values()].flatMap((c) => [...c.values()]); }
 }
 
+/** Finding 1615: who struck somebody who was in a fight already: the player, or (finding 1616) a creature of theirs. */
+export type Fought = 'self' | 'creature';
+
 /** OT3-540/547: a variant forked by a player's withheld first blow (fork.ts), not by a script. */
 export interface BlowOpts {
   /** The player whose blow it was. */
   struck?: number;
   /** The replay commits the assault crime ([phases] forkAssaultCrime). */
   crime?: boolean;
+  /** Finding 1615. */
+  fought?: Fought;
   /** OT3-900: the copy is stood up weakened by its fork's ash vampire kills (core/deathweakens.ts). */
   weaken?: VariantWeaken;
 }
@@ -261,25 +310,39 @@ export interface ForeignOpts {
   follow?: number;
   escortTo?: { x: number; y: number; z: number; duration: number };
   kind?: 'rest' | 'escort';
+  walks?: boolean; // finding 1491
+  stats?: VariantStats; // finding 745: the bars it had
 }
 
 function applyForeign(v: Variant, o: ForeignOpts): void {
   if (o.from !== undefined && o.from !== v.cellKey) v.from = o.from;
   if (o.pose) v.pose = o.pose;
+  if (o.stats) v.stats = { ...o.stats };
   if (o.follow !== undefined) v.follow = o.follow;
   if (o.escortTo) v.escortTo = o.escortTo;
   if (o.kind) v.kind = o.kind;
+  if (o.walks) v.walks = true;
 }
+
+/** Finding 864: what the last holder said about a copy, for the one that stands it up next. */
+const lastSeen = (v: Variant): Pick<PeerVariantRow, 'fight' | 'ai' | 'disp' | 'fx'> =>
+  ({ ...(v.fighting !== undefined ? { fight: (v.fighting && v.foe) || false } : {}), ...v.seen });
 
 /** The peer's WorldCellState row for one live variant. */
 export interface PeerVariantRow { ref: string; phase: string; combat?: number; seed?: VariantStats;
   /** OT3-547: the player whose blow forked it; OT3-540: replay that blow now (one-shot), with the crime. */
-  struck?: number; blow?: boolean; crime?: boolean;
+  struck?: number; blow?: boolean; crime?: boolean; fought?: Fought;
   /** OT3-900: attribute offsets the copy's own script applies once it stands (companion.lua). */
   weaken?: VariantWeaken;
+  /** Finding 864: whom the holder last reported it fighting (false: nobody, or no player). Absent: nothing
+   *  reported yet, `combat` stands. And its mood and effects when last seen. */
+  fight?: number | false; ai?: Record<string, number>; disp?: number; fx?: unknown[];
   /** OT3-272: recordId -> count the copy carries beyond (+) / short of (-) the original's
    *  inventory: what its phase's quests gave to / took from the NPC (inventory.ts). */
   inv?: Record<string, number>;
+  /** Finding 740: recordId -> count the copy carries instead of the original's inventory: the pack of
+   *  the character it follows (followerpack.ts). */
+  pack?: Record<string, number>;
   /** OT3-271: the original's home cell (the variant stands in another one) and the pose to stand
    *  it up at; an escort's player and AiEscort destination (re-applied by any peer that stands
    *  it up: a region handoff or a peer restart keeps the escort going). */
@@ -299,7 +362,8 @@ export interface PeerVariantRow { ref: string; phase: string; combat?: number; s
  * carries any. Returns the variants in force. None: the body is untouched (byte-identical to today's).
  */
 export function withPeerVariants(body: Record<string, unknown>, variants: readonly Variant[], activeKeys: readonly string[],
-  invOf?: (refKey: string, phase: string) => Record<string, number> | undefined): Variant[] {
+  invOf?: (refKey: string, phase: string) => Record<string, number> | undefined,
+  packOf?: (v: Variant) => Record<string, number> | undefined): Variant[] {
   if (variants.length === 0) return [];
   const active = [...new Set([BASE_PHASE, ...activeKeys])].sort();
   const prior = (body['phaseRefs'] as Record<string, string[]> | undefined) ?? {};
@@ -315,9 +379,10 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
       // only the copy is stood up here, at its pose, tagged [K].
       inForce.push(v);
       if (v.state === 'live') {
-        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(v.pose ? { pose: v.pose } : {}),
+        const inv = invOf?.(v.refKey, v.phase), pack = packOf?.(v); // finding 566: what a quest gave him came along
+        rows.push({ ref: v.refKey, phase: v.phase, from: v.from, ...(inv ? { inv } : {}), ...(pack ? { pack } : {}), ...(v.seenAt ?? v.pose ? { pose: v.seenAt ?? v.pose } : {}),
           ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}),
-          ...(v.stats ? { seed: v.stats } : {}) });
+          ...(v.stats ? { seed: v.stats } : {}), ...lastSeen(v) });
       }
       continue;
     }
@@ -330,11 +395,13 @@ export function withPeerVariants(body: Record<string, unknown>, variants: readon
     phaseRefs[v.refKey] = rest.length > 0 ? [...rest].sort() : [NO_PHASE];
     inForce.push(v);
     if (v.state === 'live') {
-      const inv = invOf?.(v.refKey, v.phase);
-      rows.push({ ref: v.refKey, phase: v.phase, ...(v.combat !== undefined ? { combat: v.combat } : {}),
-        ...(v.struck !== undefined ? { struck: v.struck } : {}), ...(v.blow ? { blow: true } : {}), ...(v.blow && v.crime ? { crime: true } : {}),
+      const inv = invOf?.(v.refKey, v.phase), pack = packOf?.(v);
+      rows.push({ ref: v.refKey, phase: v.phase, ...(pack ? { pack } : {}), ...(v.combat !== undefined ? { combat: v.combat } : {}),
+        ...(v.struck !== undefined ? { struck: v.struck } : {}), ...(v.blow ? { blow: true } : {}), ...(v.blow && v.crime ? { crime: true } : {}), ...(v.fought ? { fought: v.fought } : {}),
+        ...(v.pose ? { pose: v.pose } : {}), ...lastSeen(v),
         ...(v.stats ? { seed: v.stats } : {}), ...(inv ? { inv } : {}), ...(v.weaken ? { weaken: v.weaken } : {}),
-        ...(v.follow !== undefined ? { follow: v.follow } : {}), ...(v.escortTo ? { escort: v.escortTo } : {}) });
+        ...(v.follow !== undefined ? { follow: v.follow, ...(v.seenAt ?? v.pose ? { pose: v.seenAt ?? v.pose } : {}) } : {}), // finding 745: not at its post
+        ...(v.escortTo ? { escort: v.escortTo } : {}) });
     }
   }
   if (inForce.length === 0) return [];

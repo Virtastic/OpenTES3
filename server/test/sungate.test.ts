@@ -43,13 +43,18 @@ test('OT3-1187: the host test of the sun gate passes (off at 0.01, back on at 0.
 
 test('OT3-1187: the weather feeds the interpolated Glare_View to the shadow manager, which suppresses outdoors only', skip, () => {
   assert.ok(existsSync(gate));
-  srcMatch(read(wx), /setSunDirectness\(mResult\.mGlareView\)/);
+  srcMatch(read(wx), /float directness = mResult\.mGlareView;[^]*?setSunDirectness\(directness\)/);
   srcMatch(read(rm), /mShadowManager->setSunDirectness\(directness\)/);
   const s = read(sh);
   srcMatch(s, /void ShadowManager::setSunDirectness/);
   srcMatch(s, /if \(!mOutdoors \|\| now == was\)/, 'indoors the interior mode owns the state');
   srcMatch(s, /mSunGate\.mSuppressed\)\s*\n\s*mShadowTechnique->disableShadows\(true\)/, 'enableOutdoorMode respects the flag');
   srcMatch(s, /wxlight=0/, 'the A/B page switch');
+});
+
+test('OT3-2469: a room entered from rain or a moonless night has its shadows: the interior mode opens the gate', skip, () => {
+  const s = read(sh), at = s.indexOf('void ShadowManager::enableIndoorMode'), body = s.slice(at, s.indexOf('\n    }', at));
+  srcMatch(body, /if \(settings\.mEnableIndoorShadows\)\s*\{[^}]*if \(mEnableShadows\)\s*mShadowTechnique->enableShadows\(\);\s*\}\s*else\s*mShadowTechnique->disableShadows\(true\);/);
 });
 
 test('OT3-1187: the light-space fit (mwshadowtechnique.cpp) is untouched by the skip', skip, () => {

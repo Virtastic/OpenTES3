@@ -117,11 +117,14 @@ namespace
 {
     // OT3-1611 (finding 144): a walker's straight leg from `from` toward `to`, cut at the first
     // cliff (mwmp/ledgeguard.hpp); `from` itself when not one step is safe.
-    osg::Vec3f clampWalk(const osg::Vec3f& from, const osg::Vec3f& to, float& drop)
+    osg::Vec3f clampWalk(const MWWorld::Ptr& actor, const osg::Vec3f& from, const osg::Vec3f& to, float& drop)
     {
+        // Finding 1091: on the server's simulator only. In single player the original walks on.
+        if (!MWMP::isSimPeer())
+            return to;
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        const auto ground = [world](float x, float y, float zTop, float depth) -> float {
-            const float d = world->getDistToNearestRayHit(osg::Vec3f(x, y, zTop), -osg::Z_AXIS, depth, true);
+        const auto ground = [&](float x, float y, float zTop, float depth) -> float {
+            const float d = world->getDistToNearestRayHit(actor, osg::Vec3f(x, y, zTop), -osg::Z_AXIS, depth, true);
             // the water's surface is a floor: a walker still wades in after its target, as in vanilla
             return d >= depth ? std::numeric_limits<float>::quiet_NaN() : zTop - d;
         };
@@ -251,7 +254,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                 {
                     if (rebuilt)
                     {
-                        const osg::Vec3f end = clampWalk(position, lastPos, mLegDrop);
+                        const osg::Vec3f end = clampWalk(actor, position, lastPos, mLegDrop);
                         if ((end - lastPos).length() > 1.f)
                         {
                             mLegCut = true;
@@ -268,7 +271,7 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
                         mPathFinder.addPointToPath(dest);
                     else if (!mLegCut && !mLegYield)
                     {
-                        const osg::Vec3f end = clampWalk(lastPos, dest, mLegDrop);
+                        const osg::Vec3f end = clampWalk(actor, lastPos, dest, mLegDrop);
                         if ((end - dest).length() > 1.f)
                             mLegCut = true;
                         if ((end - lastPos).length() > 1.f)
@@ -367,7 +370,26 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
     smoothTurn(actor, mPathFinder.getXAngleToNext(position.x(), position.y(), position.z()), 0);
 
     const auto destination = getNextPathPoint(dest);
-    mObstacleCheck.update(actor, destination, duration, supportedMovementDirections);
+    mObstacleCheck.update(actor, destination, duration, supportedMovementDirections,
+        [&](const osg::Vec3f& to) { return mayStepAsideTo(position, to); });
+
+    // Finding 1232: people who stand in a doorway do not keep it there for good (mwmp/bodypass.hpp). Whoever fights
+    // somebody is stopped by them, as in the original. Finding 1755: a guard on the way to an arrest is not: the
+    // original has nobody whose friends could stand round them.
+    if (MWMP::isSimPeer() && mObstacleCheck.isHeldUp() && getTypeId() != AiPackageTypeId::Combat)
+        MWMP::noteHeldUp(actor.getCellRef().getRefNum());
+
+    // Finding 523: it has stepped aside, or has stood before something for as long: from here on a new plan (on the
+    // next reaction tick), not a straight line to the next point of the old one, which may lead over an edge. A
+    // wanderer makes its own plans, and gives this one up while it steps aside (AiWander::evadeObstacles).
+    if (mObstacleCheck.takeSteppedAside() && getTypeId() != AiPackageTypeId::Wander)
+    {
+        mPathFinder.clearPath();
+        mLegCut = false;
+        actor.getClass().getMovementSettings(actor).mPosition[0] = 0;
+        actor.getClass().getMovementSettings(actor).mPosition[1] = 0;
+        return false;
+    }
 
     if (smoothMovement)
     {
@@ -395,25 +417,6 @@ bool MWMechanics::AiPackage::pathTo(const MWWorld::Ptr& actor, const osg::Vec3f&
     return false;
 }
 
-void MWMechanics::AiPackage::evadeObstacles(const MWWorld::Ptr& actor)
-{
-    // check if stuck due to obstacles
-    if (!mObstacleCheck.isEvading())
-        return;
-
-    // first check if obstacle is a door
-    float distance = MWBase::Environment::get().getWorld()->getMaxActivationDistance();
-    const MWWorld::Ptr door = getNearbyDoor(actor, distance);
-    if (!door.isEmpty() && canOpenDoors(actor))
-    {
-        openDoors(actor);
-    }
-    else
-    {
-        mObstacleCheck.takeEvasiveAction(actor.getClass().getMovementSettings(actor));
-    }
-}
-
 namespace
 {
     bool isDoorOnTheWay(const MWWorld::Ptr& actor, const MWWorld::Ptr& door, const osg::Vec3f& nextPathPoint)
@@ -424,6 +427,53 @@ namespace
         const auto destination = nextPathPoint + osg::Vec3f(0, 0, halfExtents.z());
 
         return world->hasCollisionWithDoor(door, position, destination);
+    }
+
+    // Finding 523: the closed swinging door between the actor and its next path point. The first door of the
+    // cell's list within reach was taken for it: next to a second door (100 of the game's 1,128) the one in the
+    // way was never opened, and beside a house door nobody who was blocked ever stepped aside.
+    MWWorld::Ptr getDoorOnTheWay(const MWWorld::Ptr& actor, const osg::Vec3f& nextPathPoint)
+    {
+        const float distance = MWBase::Environment::get().getWorld()->getMaxActivationDistance();
+        return MWMechanics::getNearbyDoor(actor, distance, [&](const MWWorld::Ptr& door) {
+            return !door.getCellRef().getTeleport() && isDoorOnTheWay(actor, door, nextPathPoint);
+        });
+    }
+
+    // Finding 524: has somebody this actor follows, escorts or fights opened that locked or trapped door? The
+    // lock they opened is theirs alone (OT3-381) and stays on the sim peer's door, which stopped a companion or
+    // an escort for good once it was shut again. In the original it was open to them from then on.
+    bool isOpenToCompany(const MWWorld::Ptr& actor, const MWWorld::Ptr& door)
+    {
+        if (!MWMP::isSimPeer())
+            return false;
+        const MWWorld::CellRef& ref = door.getCellRef();
+        const int lock = ref.isLocked() ? ref.getLockLevel() : 0;
+        for (const auto& package : actor.getClass().getCreatureStats(actor).getAiSequence())
+        {
+            const MWWorld::Ptr target = package->getTarget();
+            if (!target.isEmpty() && MWMP::doorOpenedBy(ref.getRefNum(), target.getCellRef().getRefNum(), lock))
+                return true;
+        }
+        return false;
+    }
+}
+
+void MWMechanics::AiPackage::evadeObstacles(const MWWorld::Ptr& actor)
+{
+    // check if stuck due to obstacles
+    if (!mObstacleCheck.isEvading())
+        return;
+
+    // first check if obstacle is a door
+    if (canOpenDoors(actor) && mPathFinder.getPathSize() != 0
+        && !getDoorOnTheWay(actor, mPathFinder.getPath().front()).isEmpty())
+    {
+        openDoors(actor);
+    }
+    else
+    {
+        mObstacleCheck.takeEvasiveAction(actor, actor.getClass().getMovementSettings(actor));
     }
 }
 
@@ -436,32 +486,26 @@ void MWMechanics::AiPackage::openDoors(const MWWorld::Ptr& actor)
     if (mPathFinder.getPathSize() == 0)
         return;
 
-    float distance = MWBase::Environment::get().getWorld()->getMaxActivationDistance();
-    const MWWorld::Ptr door = getNearbyDoor(actor, distance);
-    if (door == MWWorld::Ptr())
+    const MWWorld::Ptr door = getDoorOnTheWay(actor, mPathFinder.getPath().front());
+    if (door.isEmpty())
         return;
 
-    if (!door.getCellRef().getTeleport() && door.getClass().getDoorState(door) == MWWorld::DoorState::Idle)
+    if (door.getCellRef().getTrap().empty() && !door.getCellRef().isLocked())
     {
-        if (!isDoorOnTheWay(actor, door, mPathFinder.getPath().front()))
-            return;
-
-        if (door.getCellRef().getTrap().empty() && !door.getCellRef().isLocked())
-        {
-            MWBase::Environment::get().getLuaManager()->objectActivated(door, actor);
-            return;
-        }
-
-        const ESM::RefId& keyId = door.getCellRef().getKey();
-        if (keyId.empty())
-            return;
-
-        MWWorld::ContainerStore& invStore = actor.getClass().getContainerStore(actor);
-        MWWorld::Ptr keyPtr = invStore.search(keyId);
-
-        if (!keyPtr.isEmpty())
-            MWBase::Environment::get().getLuaManager()->objectActivated(door, actor);
+        MWBase::Environment::get().getLuaManager()->objectActivated(door, actor);
+        return;
     }
+
+    const ESM::RefId& keyId = door.getCellRef().getKey();
+    if (!keyId.empty() && !actor.getClass().getContainerStore(actor).search(keyId).isEmpty())
+    {
+        MWBase::Environment::get().getLuaManager()->objectActivated(door, actor);
+        return;
+    }
+
+    // Not by an activation: that would find it locked. The lock stays for everybody else.
+    if (isOpenToCompany(actor, door))
+        MWBase::Environment::get().getWorld()->activateDoor(door, MWWorld::DoorState::Opening);
 }
 
 const MWMechanics::PathgridGraph& MWMechanics::AiPackage::getPathGridGraph(const ESM::Pathgrid* pathgrid) const
@@ -524,7 +568,7 @@ bool MWMechanics::AiPackage::checkWayIsClearForActor(
     const float offsetXY = distToTarget > maxAvoidDist * 1.5 ? maxAvoidDist : maxAvoidDist / 2;
 
     // update shortcut prohibit state
-    if (checkWayIsClear(startPoint, endPoint, offsetXY))
+    if (checkWayIsClear(actor, startPoint, endPoint, offsetXY))
     {
         if (mShortcutProhibited)
         {

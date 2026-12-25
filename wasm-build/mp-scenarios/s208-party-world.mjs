@@ -64,7 +64,7 @@ export default async function run(ctx) {
   await waitSrv(ctx, 'phase.party_shift', () => shiftsOf(nameA).find((e) => e.reason === 'anchor_changed'), STEP, 'A started following B\'s world');
   await shiftOn(a, 'party', 'anchor_changed', 'pp-b');
   await a.waitFor(goneExpr(X), STEP, `A, following B, no longer sees "${X}"`);
-  await b.waitFor(goneExpr(X), STEP, `B, the anchor, sees "${X}" gone (B's own world)`);
+  await b.waitFor(deadOrGoneExpr(X), STEP, `B, the anchor, sees "${X}" dead or gone (B's own world; finding 1140: B's own kill lies there)`);
   ctx.log('ok: B anchors, both see B\'s world (X gone)');
 
   // --- 3. A leaves: back to A's own world within 2 s, without a reload.
@@ -82,6 +82,6 @@ export default async function run(ctx) {
   // The log line names the cell, not the viewer; nothing else changes anybody's view of Seyda Neen here.
   const replaces = srvEvents(ctx, 'world.cell_snapshot_replace').slice(replacesBefore).filter((e) => e.cellKey === SEYDA);
   assert.equal(replaces.length, 0, `leaving the party sent A a whole-cell CellSnapshotReplace for a one-ref difference: ${JSON.stringify(replaces)}`);
-  assert.equal(await b.eval(goneExpr(X)), true, `"${X}" came back on B's screen when A left`);
+  assert.equal(await b.eval(deadOrGoneExpr(X)), true, `"${X}" came back on B's screen when A left`);
   ctx.log('PASS: a party sees its anchor\'s world; changing the anchor and leaving move the view at once, without a reload');
 }

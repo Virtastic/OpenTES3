@@ -2,6 +2,7 @@
 #define MGUI_Inventory_H
 
 #include "mode.hpp"
+#include "pickedstack.hpp"
 #include "windowpinnablebase.hpp"
 
 #include "../mwrender/characterpreview.hpp"
@@ -40,6 +41,7 @@ namespace MWGui
             Resource::ResourceSystem* resourceSystem);
 
         void onOpen() override;
+        void onResChange(int width, int height) override;
 
         void onClose() override;
 
@@ -93,6 +95,7 @@ namespace MWGui
         Misc::NotNullPtr<ItemTransfer> mItemTransfer;
 
         int mSelectedItem;
+        PickedStack<MWWorld::Ptr> mPicked;
 
         MWWorld::Ptr mPtr;
 
@@ -126,6 +129,8 @@ namespace MWGui
 
         bool mTrading;
         bool mUpdateNextFrame;
+        float mPreviewSamples = 1.f; // OT3-1519: how much larger than its box the doll was drawn, each way
+        bool mPreviewHeld = false; // finding 928: the doll changes when the files of the new gear are here
 
         void toggleMaximized();
 
@@ -160,6 +165,7 @@ namespace MWGui
         void notifyContentChanged();
         void dirtyPreview();
         void updatePreviewSize();
+        float previewSamples() const;
         void updateArmorRating();
 
         MyGUI::IntSize getPreviewViewportSize() const;

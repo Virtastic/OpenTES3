@@ -75,7 +75,7 @@ Effort: S = a day or less, M = a few days, L = a week or more.
 | 9 | Fewer draws for NPCs, and lamps kept when there are too many lights (OT3-1108, 1114, 1071, 1049, 1191) | fewer draws in towns; lamps not dropped for water lights | M |
 | 10 | Distant land and lamps, minimap (OT3-1394, 1406, 1526, 1530) | no terrain seam, far lamps visible, est. 1-3 ms less stutter at cell crossings | S-M each |
 
-Three more, each S with its spec ready: OT3-1540, 1541 and 1542. Every item has to fit `~/opentes3-work/perf-budget.md`: at most +2 ms on high, +1 ms on mid, and 0 on low.
+Three more, each S with its spec ready: OT3-1540, 1541 and 1542. Every item has to fit `perf-budget.md`: at most +2 ms on high, +1 ms on mid, and 0 on low.
 
 ## 4. Look decisions for you (after the stills land)
 - **OT3-1529:** the shoreline changes slightly with the faster water. Is that acceptable for 1.5-4 ms back?

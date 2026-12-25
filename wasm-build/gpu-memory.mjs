@@ -130,7 +130,7 @@ export function gpuProcessMemory(rootPid, { procRoot = '/proc' } = {}) {
     let pid = null;
     for (const p of below) {
       try {
-        if (readFileSync(join(procRoot, String(p), 'cmdline'), 'utf8').split('\0').includes('--type=gpu-process')) { pid = p; break; }
+        if (chromeProcessType(argvOf(readFileSync(join(procRoot, String(p), 'cmdline'), 'utf8'))) === 'gpu-process') { pid = p; break; }
       } catch { /* gone */ }
     }
     if (pid === null) return { error: `no --type=gpu-process below pid ${rootPid}` };
@@ -166,6 +166,10 @@ export function parseStatCpu(text) {
   return { pid: Number(t.slice(0, open).trim()), ppid: Number(rest[1]), comm: t.slice(open + 1, close), ticks: utime + stime };
 }
 
+/** /proc/<pid>/cmdline as arguments. Chrome's child processes write their own title over it: ONE string with spaces (seen on 36aaf16f6,
+ *  2026-12-24: no graphics process was found any more, and s2069 had no reading of the graphics memory). */
+export const argvOf = (cmdline) => String(cmdline).split(/[\0 ]+/).filter(Boolean);
+
 /** A Chrome process's kind from its command line: gpu-process, renderer, utility, zygote, ... or browser. */
 export function chromeProcessType(argv) {
   for (const a of argv) { const m = /^--type=(.+)$/.exec(a); if (m) return m[1]; }
@@ -194,7 +198,7 @@ export function chromeCpuSnapshot(rootPid, { procRoot = '/proc', hz = 100, now =
     for (const p of all) {
       if (p.pid !== Number(rootPid) && !below.has(p.pid)) continue;
       let argv = [];
-      try { argv = readFileSync(join(procRoot, String(p.pid), 'cmdline'), 'utf8').split('\0'); } catch { /* gone */ }
+      try { argv = argvOf(readFileSync(join(procRoot, String(p.pid), 'cmdline'), 'utf8')); } catch { /* gone */ }
       const type = p.pid === Number(rootPid) ? 'browser' : chromeProcessType(argv);
       const threads = [];
       let tids = [];

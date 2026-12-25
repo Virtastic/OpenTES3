@@ -1,6 +1,7 @@
 // Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "settingswindow.hpp"
+#include "webgpupins.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include "../webuserconfig.hpp"
@@ -49,6 +50,7 @@
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwinput/actions.hpp"
 #include "../mwlua/luamanagerimp.hpp"
 #include "../mwmp/puppets.hpp"
 
@@ -650,6 +652,39 @@ namespace MWGui
 
         mSunlightScatteringButton->setEnabled(refractionEnabled);
         mWobblyShoresButton->setEnabled(refractionEnabled);
+
+        applyWebGpuPins();
+    }
+
+    void SettingsWindow::applyWebGpuPins()
+    {
+#ifdef __EMSCRIPTEN__
+        // The renderer is chosen by the page before the engine starts and fixed for its life.
+        const bool webgpu = emscripten_run_script_int(
+                                "(window.__omwRenderer && window.__omwRenderer.chosen === 'webgpu') ? 1 : 0")
+            != 0;
+        if (!webgpu)
+            return;
+        // Named widgets without a SettingName, then every generic setting button by category/name.
+        mMaxLights->setEnabled(false);
+        mClusteredLightingButton->setEnabled(false);
+        mWaterRainRippleDetail->setEnabled(false);
+        mSunlightScatteringButton->setEnabled(false);
+        mWobblyShoresButton->setEnabled(false);
+        applyWebGpuPins(mMainWidget, webgpu);
+#endif
+    }
+
+    void SettingsWindow::applyWebGpuPins(MyGUI::Widget* widget, bool webgpu)
+    {
+        MyGUI::EnumeratorWidgetPtr widgets = widget->getEnumerator();
+        while (widgets.next())
+        {
+            MyGUI::Widget* current = widgets.current();
+            if (webgpu && WebGpuPins::isPinned(getSettingCategory(current), getSettingName(current)))
+                current->setEnabled(false);
+            applyWebGpuPins(current, webgpu);
+        }
     }
 
     void SettingsWindow::onWaterTextureSizeChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
@@ -772,13 +807,17 @@ namespace MWGui
 
     void SettingsWindow::onLightsResetButtonClicked(MyGUI::Widget* /*sender*/)
     {
-        std::vector<std::string> buttons = { "#{Interface:Yes}", "#{Interface:No}" };
-        MWBase::Environment::get().getWindowManager()->interactiveMessageBox(
-            "#{OMWEngine:LightingResetToDefaults}", buttons, true);
-        int selectedButton = MWBase::Environment::get().getWindowManager()->readPressedButton();
-        if (selectedButton == 1 || selectedButton == -1)
-            return;
+        // Finding 2108: asked as the other two questions of this window are. The box that stood here waits for its answer on
+        // the desktop only: in the browser it returned at once, "not answered yet", and Yes did nothing.
+        ConfirmationDialog* dialog = MWBase::Environment::get().getWindowManager()->getConfirmationDialog();
+        dialog->askForConfirmation("#{OMWEngine:LightingResetToDefaults}");
+        dialog->eventOkClicked.clear();
+        dialog->eventOkClicked += MyGUI::newDelegate(this, &SettingsWindow::onLightsResetAccept);
+        dialog->eventCancelClicked.clear();
+    }
 
+    void SettingsWindow::onLightsResetAccept()
+    {
         Settings::shaders().mForcePerPixelLighting.reset();
         Settings::shaders().mClassicFalloff.reset();
         Settings::shaders().mClampLighting.reset();
@@ -789,6 +828,15 @@ namespace MWGui
         Settings::shaders().mMinimumInteriorBrightness.reset();
         Settings::shaders().mMaxLights.reset();
         Settings::shaders().mClusteredLighting.reset();
+#ifdef __EMSCRIPTEN__
+        // OT3-1794: the web's defaults are the page's [Shaders] lines, not settings-default.cfg (max
+        // lights 16 there: fewer lamps than the page's 32, and no WebGPU modules for it).
+        Settings::shaders().mMaxLights.set(WebGpuPins::sPageMaxLights);
+        Settings::shaders().mForcePerPixelLighting.set(WebGpuPins::sPageForcePerPixelLighting);
+        Settings::shaders().mClampLighting.set(WebGpuPins::sPageClampLighting);
+        Settings::shaders().mMatchSunlightToSun.set(WebGpuPins::sPageMatchSunlightToSun);
+        Settings::shaders().mMinimumInteriorBrightness.set(WebGpuPins::sPageMinimumInteriorBrightness);
+#endif
 
         updateMaxLightsComboBox(mMaxLights);
 
@@ -947,7 +995,8 @@ namespace MWGui
         for (const int& action : actions)
         {
             std::string desc{ inputManager->getActionDescription(action) };
-            if (desc.empty())
+            // Finding 1095: the Social hub is the online game's; single player has none.
+            if (desc.empty() || (action == MWInput::A_Social && !MWMP::isClient()))
                 continue;
 
             std::string binding;
@@ -988,6 +1037,8 @@ namespace MWGui
         mClassicFalloffWidget->setVisible(!isClustered);
         mMinimumBrightnessText->setVisible(!isClassic);
         mMinimumBrightnessScroll->setVisible(!isClassic);
+
+        applyWebGpuPins();
     }
 
     void SettingsWindow::updateWindowModeSettings()

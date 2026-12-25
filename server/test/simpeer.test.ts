@@ -12,6 +12,8 @@ import { EventEmitter } from 'node:events';
 import type { ChildProcess } from 'node:child_process';
 import { SimPeerSupervisor, peerAccountName, type SimPeerSettings } from '../src/core/simpeer';
 import { onLog } from '../src/log';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 class FakeChild extends EventEmitter {
   killed: string[] = [];
@@ -471,6 +473,35 @@ test('sim peer: consecutive early crashes escalate the backoff and then disable 
   assert.equal(sup.disabledState?.kind, 'crash_loop');
 });
 
+// Finding 617: with several peers (cluster slots, regions, a warm spare) one that crash-loops took every
+// healthy one down with it: the whole world stood still because one slot could not start.
+test('sim peer: one peer in a crash loop never stops the healthy ones; it is retried alone (finding 617)', async () => {
+  const { sup, spawned, advance } = harness();
+  sup.ensure('c0');
+  sup.noteHello('c0');
+  const spawnedAs = (from: number) => spawned.length - from;
+  for (let i = 0; i < 7; i++) {
+    const before = spawned.length;
+    advance(300_000); // the longest backoff
+    sup.ensure('c0');
+    sup.ensure('c1');
+    assert.equal(spawnedAs(before), 1, `crash ${i}: only c1 is started again`);
+    spawned.at(-1)!.child.emit('exit', 1, null);
+    await tick();
+    assert.equal(sup.disabledReason, undefined, `crash ${i}: the supervisor stays on while c0 runs`);
+    assert.ok(sup.has('c0'), `crash ${i}: c0 keeps running`);
+    assert.deepEqual(spawned[0]!.child.killed, [], `crash ${i}: c0 is not told to stop`);
+    sup.ensure('c1');
+    assert.equal(spawnedAs(before), 1, `crash ${i}: c1 waits out its backoff`);
+  }
+  // The last healthy peer gone too, and c1 dies once more: that is the outage of before.
+  spawned[0]!.child.emit('exit', 1, null);
+  advance(300_000);
+  sup.ensure('c1');
+  spawned.at(-1)!.child.emit('exit', 1, null);
+  assert.equal(sup.disabledState?.kind, 'crash_loop', 'with no healthy peer left the slow recovery takes over');
+});
+
 // OT3-278: "disabled" is not permanent. A crash loop is retried on a capped exponential backoff,
 // one full start + hello at a time, for ever; the first hello clears it.
 test('sim peer: a crash-looped peer is retried with capped backoff and recovers on hello', async () => {
@@ -545,6 +576,26 @@ test('sim peer: a peer that outlived its start window resets the streak', () => 
   advance(15_000);
   sup.ensure('world');
   assert.equal(spawned.length, 3, 'a late crash goes back to the first backoff tier');
+});
+
+// Finding 867: the backoff is for a peer that dies while starting. One that had run for hours was made to wait
+// just as long, and the world stood still for everybody 15 s more than it takes to load.
+test('sim peer: one that had been running is started again at once; if it then dies while starting, it backs off', () => {
+  const { sup, spawned, advance } = harness();
+  sup.ensure('world');
+  sup.noteHello('world');
+  advance(SETTINGS.startTimeoutMs + 3_600_000);
+  spawned[0]!.child.emit('exit', null, 'SIGKILL'); // out of memory, say
+  advance(1_000);
+  sup.ensure('world');
+  assert.equal(spawned.length, 2, 'the world waits for the load, not for a timer');
+  spawned[1]!.child.emit('exit', 1, null);
+  advance(14_000);
+  sup.ensure('world');
+  assert.equal(spawned.length, 2, 'this one never came up: the first wait');
+  advance(1_001);
+  sup.ensure('world');
+  assert.equal(spawned.length, 3);
 });
 
 // A spawn that fails asynchronously (ENOENT on a configured binary) emits `error` and never
@@ -648,6 +699,15 @@ test('OT3-1086: onLine is handed every peer line, repeats and debug-level lines 
 });
 
 // OT3-478: the threat-lite target rule is switchable without a rebuild, always set like the gate.
+test('sim peer: finding 1970: with "idlegestures" on the [fx] off list the peer hears it as OPENMW_MP_IDLE_STANDS=0', () => {
+  for (const [over, want] of [[{}, '1'], [{ idleStands: true }, '1'], [{ idleStands: false }, '0']] as const) {
+    const { sup, spawned } = harness(over);
+    sup.ensure('world');
+    assert.equal(spawned[0]!.env.OPENMW_MP_IDLE_STANDS, want, JSON.stringify(over));
+  }
+  srcMatch(readFileSync(join(import.meta.dirname, '..', 'src', 'server.ts'), 'utf8'), /Object\.assign\(config\.simPeer, \{ idleStands: !config\.fx\.off\.includes\('idlegestures'\) \}\)/);
+});
+
 test('sim peer: [simPeer].threatRule reaches the spawner as OPENMW_MP_THREAT', () => {
   for (const [over, want] of [[{}, '1'], [{ threatRule: true }, '1'], [{ threatRule: false }, '0']] as const) {
     const { sup, spawned } = harness(over);

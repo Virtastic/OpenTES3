@@ -29,6 +29,7 @@
 #   5. restores with tools/restore-sqlite.mjs --apply (integrity check of every database,
 #      exactly as an operator restores), boots again, and ASSERTS the state came back:
 #      the account logs in, and the character doc (appearance + cell + coords) is intact
+#   6. OT3-1719: every item is conserved across players.db and world.db (tools/item-census.mjs)
 #
 # OT3-66 --from <archive>: drill a REAL backup instead (fetch last hour's archive from off-box
 # storage first, with the same tool that shipped it). Steps 1-4 are skipped; the archive is
@@ -245,6 +246,10 @@ TARBALL="$(ls -t "$BACKUPS"/sqlite-*.tar.gz | head -1)"
 
 step "4/6 stop the server and DESTROY the data dir"
 stop
+# OT3-1719 (finding 256): how many of each item the data holds, across players.db and world.db,
+# before the wipe; the restored data must hold exactly as many (tools/item-census.mjs).
+CENSUS="$WORK/census-before.json"
+node tools/item-census.mjs --data "$DATA" > "$CENSUS" || fail "item census of the live data failed"
 rm -rf "$DATA"
 [[ -e "$DATA" ]] && fail "data dir still exists after wipe"
 printf 'data dir wiped: %s\n' "$DATA"
@@ -269,4 +274,7 @@ node -e 'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(pr
 printf 'chat log restored with the seeded line\n'
 
 stop
+# OT3-1719: after the restore, the boot (intent/redo replay) and the flush on exit, every item is
+# where it was: none lost, none duplicated between the databases.
+node tools/item-census.mjs --data "$DATA" --compare "$CENSUS" || fail "items not conserved across the databases after the restore"
 printf '\nrestore-drill PASS: backup -> wipe -> restore round-trips with state intact\n'

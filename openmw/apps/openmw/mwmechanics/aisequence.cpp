@@ -146,6 +146,15 @@ namespace MWMechanics
         return mNumPursuitPackages > 0;
     }
 
+    bool AiSequence::isPursuing(const MWWorld::Ptr& target) const
+    {
+        if (!isInPursuit())
+            return false;
+        return std::any_of(mPackages.begin(), mPackages.end(), [&](const auto& package) {
+            return package->getTypeId() == AiPackageTypeId::Pursue && package->getTarget() == target;
+        });
+    }
+
     bool AiSequence::isFleeing() const
     {
         if (!isInCombat())
@@ -293,10 +302,14 @@ namespace MWMechanics
 
                 MWWorld::Ptr target = (*it)->getTarget();
 
-                // target disappeared (e.g. summoned creatures)
-                if (target.isEmpty())
+                // target disappeared (e.g. summoned creatures), or OT3-1063 (finding 525): it is on
+                // the side of a player ours may no longer hurt (the duel ended, the two partied up)
+                const bool barred = !target.isEmpty() && !playerSidesMayFight(actor, target);
+                if (target.isEmpty() || barred)
                 {
                     it = erase(it);
+                    if (barred) // a swing already wound up is let go, as AiCombat does when it gives up
+                        actor.getClass().getCreatureStats(actor).setAttackingOrSpell(false);
                 }
                 else
                 {

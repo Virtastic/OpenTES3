@@ -47,6 +47,11 @@ function drive(t: { after(fn: () => unknown): void }, c: TestClient) {
   t.after(() => clearInterval(timer));
 }
 
+/** Finding 1700: a page is not told what its last declaration already says; the record is where that figure is kept. */
+const quiet = (id: string) => (v: unknown) => { const st = (v as { itemStates?: Record<string, unknown> })?.itemStates; return st !== undefined && !(id in st); };
+const kept1700 = (server: { roster: { get(id: number): { charId: string } | undefined }; playerStore: { getCached(c: string): { itemStates?: Record<string, { n?: number; condition?: number; charge?: number; soul?: string }[]> } | undefined } },
+  playerId: number, id: string) => server.playerStore.getCached(server.roster.get(playerId)!.charId)?.itemStates?.[id];
+
 test('a PlayerInventory snapshot forwards a refreshed AvatarState to the peer', async (t) => {
   const { peer, a } = await world(t);
   peer.inbox.events.length = 0;
@@ -162,7 +167,7 @@ test('a CLIENT sending AvatarItemStatesBatch is ignored', async (t) => {
 });
 
 test("the peer's report merges per field: a charge the client spent is not refunded, a drain still lands (backlog 163)", async (t) => {
-  const { peer, a } = await world(t);
+  const { server, peer, a } = await world(t);
   drive(t, a);
   a.sendEvent('PlayerInventory', { items: [{ id: 'ring_of_fire', n: 1 }] });
   await new Promise((r) => setTimeout(r, 150));
@@ -177,8 +182,8 @@ test("the peer's report merges per field: a charge the client spent is not refun
   peer.sendEvent('AvatarItemStatesBatch', {
     entries: [{ id: a.playerId, itemStates: { ring_of_fire: [{ charge: 100 }] } }],
   });
-  const kept = await a.waitEvent('SelfItemStates', (v) => Boolean((v as { itemStates?: Record<string, unknown> })?.itemStates?.ring_of_fire));
-  assert.equal((kept.value as { itemStates: Record<string, { charge?: number }[]> }).itemStates.ring_of_fire?.[0]?.charge, 60,
+  await a.waitEvent('SelfItemStates', quiet('ring_of_fire'));
+  assert.equal(kept1700(server, a.playerId, 'ring_of_fire')?.[0]?.charge, 60,
     'the peer reporting the pre-cast charge must not refund the spend');
   // A cast-on-strike drain on the avatar: 40 lands.
   peer.sendEvent('AvatarItemStatesBatch', {
@@ -190,7 +195,7 @@ test("the peer's report merges per field: a charge the client spent is not refun
 });
 
 test("an `own` record (lockpick, torch) keeps the client's condition under a fresh peer report (backlog 233)", async (t) => {
-  const { peer, a } = await world(t);
+  const { server, peer, a } = await world(t);
   drive(t, a);
   a.sendEvent('PlayerInventory', { items: [{ id: 'pick_apprentice', n: 1 }] });
   await new Promise((r) => setTimeout(r, 150));
@@ -212,8 +217,8 @@ test("an `own` record (lockpick, torch) keeps the client's condition under a fre
   peer.sendEvent('AvatarItemStatesBatch', {
     entries: [{ id: a.playerId, itemStates: { pick_apprentice: [{ n: 1, condition: 25 }] } }],
   });
-  const kept = await a.waitEvent('SelfItemStates', (v) => Boolean((v as { itemStates?: Record<string, unknown> })?.itemStates?.pick_apprentice));
-  assert.equal((kept.value as { itemStates: Record<string, { condition?: number }[]> }).itemStates.pick_apprentice?.[0]?.condition, 10,
+  await a.waitEvent('SelfItemStates', quiet('pick_apprentice'));
+  assert.equal(kept1700(server, a.playerId, 'pick_apprentice')?.[0]?.condition, 10,
     "the peer's untouched copy must not refill the pick");
 });
 
@@ -235,8 +240,8 @@ test('item-state entries are per stack with n: a bare {n} keeps the positions an
   peer.sendEvent('AvatarItemStatesBatch', {
     entries: [{ id: a.playerId, itemStates: { misc_soulgem_common: [{ n: 1, soul: 'scamp' }, { n: 2 }] } }],
   });
-  const got = await a.waitEvent('SelfItemStates', (v) => Boolean((v as { itemStates?: Record<string, unknown> })?.itemStates?.misc_soulgem_common));
-  assert.deepEqual((got.value as { itemStates: Record<string, unknown> }).itemStates.misc_soulgem_common,
+  await a.waitEvent('SelfItemStates', quiet('misc_soulgem_common'));
+  assert.deepEqual(kept1700(server, a.playerId, 'misc_soulgem_common'),
     [{ n: 1, soul: 'scamp' }, { n: 2 }]);
 });
 
@@ -345,7 +350,7 @@ test('AvatarState stamps a client change (repair) and not the echo of the peer\'
 });
 
 test("a peer report older than the client's repair does not clip it; one that has applied it lowers it (OT3-278)", async (t) => {
-  const { peer, a } = await world(t);
+  const { server, peer, a } = await world(t);
   drive(t, a);
   a.sendEvent('PlayerInventory', { items: [{ id: 'iron_longsword', n: 1 }, PRONGS], itemStates: { iron_longsword: [{ n: 1, condition: 100 }], repair_prongs: [prongs(25)] } });
   const st0 = await peer.waitEvent('AvatarState', (v) => (v as AvBody).id === a.playerId);
@@ -359,8 +364,8 @@ test("a peer report older than the client's repair does not clip it; one that ha
   const v1 = (rep.value as AvBody).itemStatesV!.iron_longsword![0]!;
   // The body has not applied the repair yet: it reports 75 (worn from 80) with vSeen v0.
   peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: v0, itemStates: { iron_longsword: [{ n: 1, condition: 75 }] } }] });
-  const kept = await a.waitEvent('SelfItemStates', (v) => Boolean((v as { itemStates?: States }).itemStates?.iron_longsword));
-  assert.equal((kept.value as { itemStates: States }).itemStates.iron_longsword?.[0]?.condition, 95,
+  await a.waitEvent('SelfItemStates', quiet('iron_longsword'));
+  assert.equal(kept1700(server, a.playerId, 'iron_longsword')?.[0]?.condition, 95,
     'a report taken before the body applied the repair must not clip it');
   // Applied (vSeen v1) and worn to 93: that lands.
   peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: v1, itemStates: { iron_longsword: [{ n: 1, condition: 93 }] } }] });
@@ -450,7 +455,7 @@ test('a lodged arrow on the avatar (a peer stack the record lacks) is never cred
 });
 
 test("s428: a stack that ARRIVES worn keeps the client's figure under a fresh peer report; a client lowering of a known stack does not", async (t) => {
-  const { peer, a } = await world(t);
+  const { server, peer, a } = await world(t);
   drive(t, a);
   // Peer reports are fresh (one-writer rule on) for a dagger the player already holds.
   a.sendEvent('PlayerInventory', { items: [{ id: 'iron dagger', n: 1 }], itemStates: { 'iron dagger': [{ n: 1, condition: 400 }] } });
@@ -474,14 +479,15 @@ test("s428: a stack that ARRIVES worn keeps the client's figure under a fresh pe
   peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, vSeen: 0, itemStates: {
     'iron dagger': [{ n: 1, condition: 400 }], 'iron longsword': [{ n: 1, condition: 800 }],
   } }] });
-  const back = await a.waitEvent('SelfItemStates', (v) => Boolean((v as { itemStates?: Record<string, unknown> })?.itemStates?.['iron longsword']));
-  assert.equal((back.value as { itemStates: Record<string, { condition?: number }[]> }).itemStates['iron longsword']?.[0]?.condition, 150,
+  await a.waitEvent('SelfItemStates', quiet('iron longsword'));
+  assert.equal(kept1700(server, a.playerId, 'iron longsword')?.[0]?.condition, 150,
     'a pristine avatar copy repaired a worn sword the owner brought in');
 
   // A LOWERING of the dagger the record already holds is the client's engine claiming wear --
   // the peer's alone (Phase 4D): ignored, and the peer's figure is what goes back. This is why
   // s428's setcond: on a sword the record already held at 800 read 800 again a moment later.
   peer.inbox.events.length = 0;
+  server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
   a.sendEvent('PlayerInventory', {
     items: [{ id: 'iron dagger', n: 1 }, { id: 'iron longsword', n: 1 }],
     itemStates: { 'iron dagger': [{ n: 1, condition: 50 }], 'iron longsword': [{ n: 1, condition: 150 }] },
@@ -529,6 +535,7 @@ test('a filled gem picked up from the world keeps its soul in the record while t
   // A claims a DIFFERENT soul for the gem first: not the one it was handed, so not taken.
   const avatarGem = async (claim: { n: number; soul?: string }[], extra: { id: string; n: number }[] = []) => {
     peer.inbox.events.length = 0;
+    server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
     a.sendEvent('PlayerInventory', {
       items: [{ id: 'iron_longsword', n: 1 }, { id: 'misc_soulgem_common', n: claim.reduce((s, c) => s + c.n, 0) }, ...extra],
       itemStates: { iron_longsword: [{ n: 1, condition: 37 }], misc_soulgem_common: claim },
@@ -569,6 +576,7 @@ test("a peer report that does not list a record the doc still holds keeps that r
   });
   await a.waitEvent('SelfItemStates');
   peer.inbox.events.length = 0;
+  server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
   a.sendEvent('PlayerInventory', {
     items: [{ id: 'iron_longsword', n: 1 }, { id: 'misc_soulgem_common', n: 1 }],
     itemStates: { iron_longsword: [{ n: 1, condition: 30 }], misc_soulgem_common: [{ n: 1, soul: 'scamp' }] },
@@ -624,8 +632,31 @@ test('OT3-1516: a lower peer charge on a ring does not roll the record back; a w
   });
   const got = await a.waitEvent('SelfItemStates', (v) => (v as { itemStates?: Record<string, { charge?: number }[]> })?.itemStates?.['iron flamesword']?.[0]?.charge === 40);
   const states = (got.value as { itemStates: Record<string, { charge?: number }[]> }).itemStates;
-  assert.equal(states.ring_keley?.[0]?.charge, 16, "the body's trailing ring charge must not lower the record");
+  assert.equal(states.ring_keley, undefined, "the body's trailing ring charge must not lower the record");
   const doc = server.playerStore.getCached(server.roster.get(a.playerId)!.charId)!;
   assert.equal(doc.itemStates?.ring_keley?.[0]?.charge, 16);
   assert.equal(doc.itemStates?.['iron flamesword']?.[0]?.charge, 40, 'a cast-on-strike drain on a weapon still lands');
+});
+
+// Finding 1283: the simulator judges how a guild and its rivals look at the player by the avatar's own
+// memberships. A rank or an expulsion reached it only with the next change of the pack or the stats.
+test('finding 1283: a join, a promotion and an expulsion reach the avatar at once; reputation alone sends nothing', async (t) => {
+  const { peer, a } = await world(t);
+  await new Promise((r) => setTimeout(r, 300)); // the join's own AvatarState
+  const says = async (u: { rank: number; reputation: number; expelled?: boolean }) => {
+    peer.inbox.events.length = 0;
+    a.sendEvent('FactionUpdate', { factionId: 'morag tong', ...u });
+    const st = await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
+    return (st.value as { factions?: Record<string, { rank: number; expelled?: boolean }> }).factions?.['morag tong'];
+  };
+  assert.equal((await says({ rank: 1, reputation: 0 }))?.rank, 1);
+  assert.equal((await says({ rank: 2, reputation: 5 }))?.rank, 2);
+  assert.equal((await says({ rank: 2, reputation: 5, expelled: true }))?.expelled, true);
+  assert.equal((await says({ rank: 2, reputation: 5, expelled: false }))?.expelled, false);
+  peer.inbox.events.length = 0;
+  a.sendEvent('FactionUpdate', { factionId: 'morag tong', rank: 2, reputation: 15, expelled: false });
+  a.sendEvent('FactionUpdate', { factionId: 'morag tong', rank: 3, reputation: 15, expelled: false });
+  await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'AvatarState').length, 0, 'reputation alone, or one promotion twice, was sent as well');
 });

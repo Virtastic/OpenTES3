@@ -34,7 +34,7 @@
 // Saprius Entius is disabled until Frald's line enables him; the phase fork makes each kill private.
 // RETAIL DATA + managed peer + TEST_HOOKS (bot:, faction:, give:, quest:, hitn:, bounty:, topic:). Unrun at commit time.
 import assert from 'node:assert/strict';
-import { STEP } from './_journey.mjs';
+import { STEP, toughen } from './_journey.mjs';
 import { standingExpr } from './_phase.mjs';
 import { legionDress, runChain } from './_chain2p.mjs';
 
@@ -49,14 +49,15 @@ export const SPEC = {
   start: { cell: 'Gnisis, Madach Tradehouse', npc: 'general darius' },
   places: {
     darius: { npc: 'general darius', cell: 'Gnisis, Madach Tradehouse', x: 409, y: 1122, z: -872 },
-    oritius: { npc: 'oritius maro', cell: BARRACKS, x: 47, y: -288, z: -110 },
-    arius: { npc: 'arius rulician', cell: BARRACKS, x: 802, y: -211, z: -894 },
+    oritius: { npc: 'oritius maro', cell: BARRACKS, x: 47, y: -288, z: -110, door: 'in_redoran_barrack_door' },
+    arius: { npc: 'arius rulician', cell: BARRACKS, x: 802, y: -211, z: -894, door: 'in_redoran_barrack_door' },
     frald: { npc: 'frald the white', cell: 'Ebonheart, Hawkmoth Legion Garrison', x: 1236, y: 1771, z: 286 },
-    saprius: { npc: SAPRIUS, cell: 'Vivec, Arena Storage', x: 826, y: 658, z: -107 },
+    saprius: { npc: SAPRIUS, cell: 'Vivec, Arena Storage', x: 826, y: 658, z: -107, door: 'in_velothismall_ndoor_01' },
   },
   quests: ['il_rescueragash', 'il_talostreason', 'il_courtesy', 'il_traitorwarrior', 'il_falseordinator', 'il_protectentius'],
   joins: [{ faction: 'imperial legion', seam: 1, why: "Darius's join is s482's" }],
   dress: legionDress,
+  prepare: (ctx, c) => toughen(ctx, c, 4), // before Darius's line makes the two hostile
   steps: [
     { seam: 'quest', quest: 'il_rescueragash', stage: 100, why: "Darius's earlier orders are s1411's" },
     { talk: 'general darius', topic: 'orders', expectInfo: '27675235816582962', reaches: ['il_talostreason', 10] },
@@ -65,12 +66,13 @@ export const SPEC = {
     { talk: 'oritius maro', topic: 'talos cult', expectInfo: '282837096228974394', choices: [{ n: 1, expectInfo: '49469844955710400' }], reaches: ['il_talostreason', 20] },
     { move: 'arius' },
     { talk: 'arius rulician', topic: 'talos cult', expectInfo: '16659161031010627963', reaches: ['il_talostreason', 30] },
-    { seam: 'item', id: 'bk_talostreason', n: 1, why: "the letter in the barracks chest is not searched" },
     // A: letter, fight, pay. B waits in the barracks and must still see both alive.
+    // The letter comes here, not in the barracks: talosTraitorScript turns both men hostile to whoever holds it.
     { move: 'darius', who: 'a' },
+    { seam: 'item', id: 'bk_talostreason', n: 1, who: 'a', why: "the letter in the barracks chest is not searched" },
     { talk: 'general darius', topic: 'conspiracy against the emperor', expectInfo: '10059168633212818068', reaches: ['il_talostreason', 50], takes: [['bk_talostreason', 1]], who: 'a' },
     { move: 'arius', who: 'a' },
-    { kill: 'arius rulician', who: 'a', at: 'arius', toughen: 4 },
+    { kill: 'arius rulician', who: 'a', at: 'arius', toughen: 0 },
     { kill: 'oritius maro', who: 'a', at: 'oritius' },
     { run: async (ctx, { b, f }) => {
       for (const npc of ['arius rulician', 'oritius maro']) {
@@ -81,8 +83,9 @@ export const SPEC = {
     { talk: 'general darius', topic: 'conspiracy against the emperor', expectInfo: '16994673217549149', reaches: ['il_talostreason', 100], who: 'a', log: "A's Dead counts paid Darius's treason line" },
     // B: the same bodies again.
     { move: 'darius', who: 'b' },
+    { seam: 'item', id: 'bk_talostreason', n: 1, who: 'b', why: "the letter in the barracks chest is not searched" },
     { talk: 'general darius', topic: 'conspiracy against the emperor', expectInfo: '10059168633212818068', reaches: ['il_talostreason', 50], takes: [['bk_talostreason', 1]], who: 'b' },
-    { kill: 'arius rulician', who: 'b', at: 'arius', toughen: 4 },
+    { kill: 'arius rulician', who: 'b', at: 'arius', toughen: 0 },
     { kill: 'oritius maro', who: 'b', at: 'oritius' },
     { move: 'darius', who: 'b' },
     { talk: 'general darius', topic: 'conspiracy against the emperor', expectInfo: '16994673217549149', reaches: ['il_talostreason', 100], who: 'b', log: "B killed the same two and was paid on B's own deaths" },

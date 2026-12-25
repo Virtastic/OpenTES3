@@ -163,16 +163,37 @@ def _is_gateway_path(path):
 # &kbps=&forMs= makes every Range read under /mwdata/ wait latencyMs before its answer and send
 # its body at kbps (0 = unlimited), for forMs (0 = until changed). No parameters = off. Answers
 # the current shape as JSON. 404 without the env var.
+# &line=1: ONE LINE FOR EVERYTHING, as a player has: every file (engine, content files, archives, the pack) shares kbps, however many
+# requests are open. Without it each request has kbps of its own, so eight at once are eight times as fast (s2221, finding 1930).
+# The answer then says what the line carried since the last call: sent, and log [[epoch ms, bytes so far], ...] four times a second.
 TEST_SHAPING = os.environ.get('OPENMW_TEST_SHAPING', '').strip() == '1'
-_shape = {'latencyMs': 0, 'kbps': 0, 'until': 0}
+_shape = {'latencyMs': 0, 'kbps': 0, 'until': 0, 'line': 0}
+_line = {'free': 0.0, 'sent': 0, 'log': []}
+# Same switch: GET /__test/worlds?renderer=<JSON> makes GET /worlds answer with that [renderer] policy, as the live server
+# does, while no gateway is up: single player in the harness then finds its renderer the way a player's page does. No parameter = off.
+# &fx=<JSON list>: with the look effects that server switches off ([fx] off).
+_test_renderer = [None]
+_test_fx = [None]
 _shape_lock = threading.Lock()
 
 def _shape_now():
     import time
     with _shape_lock:
         if _shape['until'] and time.time() * 1000 >= _shape['until']:
-            _shape.update(latencyMs=0, kbps=0, until=0)
+            _shape.update(latencyMs=0, kbps=0, until=0, line=0)
         return dict(_shape)
+
+def _line_wait(n, rate):
+    """n bytes go on the one line of `rate` bytes a second: wait until they are through."""
+    import time
+    with _shape_lock:
+        now = time.monotonic()
+        _line['free'] = max(_line['free'], now) + n / rate
+        _line['sent'] += n
+        ms = int(time.time() * 1000)
+        if not _line['log'] or ms - _line['log'][-1][0] >= 250: _line['log'].append([ms, _line['sent']])
+        wait = _line['free'] - now
+    time.sleep(wait)
 
 class H(http.server.SimpleHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -255,20 +276,46 @@ class H(http.server.SimpleHTTPRequestHandler):
     # Every verb the gateway is reached with routes through the same relay. POST matters:
     # creating or joining a private world is POST /worlds.
     def do_GET(self):
+        if TEST_SHAPING and _test_renderer[0] is not None and self.path.split('?', 1)[0] == '/worlds':
+            return self._test_json(dict({'worlds': [], 'renderer': _test_renderer[0]}, **({'fx': {'off': _test_fx[0]}} if _test_fx[0] else {})))
         if _is_gateway_path(self.path):
             return self._relay_to_gateway()
         if TEST_SHAPING and self.path.split('?', 1)[0] == '/__test/shape':
             return self._test_shape()
+        if TEST_SHAPING and self.path.split('?', 1)[0] == '/__test/worlds':
+            q = urllib.parse.parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '')
+            _test_renderer[0] = json.loads(q['renderer'][0]) if q.get('renderer') else None
+            _test_fx[0] = json.loads(q['fx'][0]) if q.get('fx') else None
+            return self._test_json({'renderer': _test_renderer[0]})
         return super().do_GET()
 
     def _test_shape(self):
         import time
         q = urllib.parse.parse_qs(self.path.split('?', 1)[1] if '?' in self.path else '')
         num = lambda k: max(0, int(float((q.get(k) or ['0'])[0] or 0)))
-        lat, kbps, for_ms = num('latencyMs'), num('kbps'), num('forMs')
+        lat, kbps, for_ms, line = num('latencyMs'), num('kbps'), num('forMs'), num('line')
         with _shape_lock:
-            _shape.update(latencyMs=lat, kbps=kbps, until=(time.time() * 1000 + for_ms) if for_ms and (lat or kbps) else 0)
-        body = json.dumps(_shape_now()).encode()
+            _shape.update(latencyMs=lat, kbps=kbps, until=(time.time() * 1000 + for_ms) if for_ms and (lat or kbps) else 0, line=1 if line and kbps else 0)
+            sent, log = _line['sent'], _line['log']
+            _line.update(free=0.0, sent=0, log=[])
+        self._test_json(dict(_shape_now(), sent=sent, log=log))
+
+    def copyfile(self, source, outputfile):
+        shape = _shape_now() if TEST_SHAPING else None
+        if not (shape and shape['line']):
+            return super().copyfile(source, outputfile)
+        import time
+        time.sleep(shape['latencyMs'] / 1000.0)
+        rate = shape['kbps'] * 1000 / 8
+        while True:
+            d = source.read(16384)
+            if not d:
+                return
+            _line_wait(len(d), rate)
+            outputfile.write(d)
+
+    def _test_json(self, what):
+        body = json.dumps(what).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(body)))
@@ -343,7 +390,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 out = []
                 for dirpath, _, names in os.walk(root):
                     for n in names:
-                        if n.startswith('.') or n.endswith('.br'):
+                        if n.startswith('.') or n.endswith('.br') or n.lower().endswith('.ini'):
                             continue  # dotfiles and brotli siblings aren't game data
                         p = os.path.join(dirpath, n)
                         try:
@@ -381,7 +428,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                 self.send_error(502, 'mwdata S3 fetch failed: %s' % e)
                 return None
             self.send_response(up.status)
-            for h in ('Content-Range', 'Content-Length', 'Accept-Ranges'):
+            for h in ('Content-Range', 'Content-Length', 'Accept-Ranges', 'ETag', 'Last-Modified'):
                 if up.headers.get(h):
                     self.send_header(h, up.headers[h])
             self.send_header('Content-Type', self.guess_type(rel))
@@ -392,6 +439,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         rng = self.headers.get('Range')
         path = self.translate_path(self.path.split('?', 1)[0])
         shape = _shape_now() if TEST_SHAPING and rng and self.path.startswith('/mwdata/') else None
+        if shape and shape['line']: shape = None # copyfile does it, for every file
         if shape and shape['latencyMs']:
             import time
             time.sleep(shape['latencyMs'] / 1000.0)
@@ -405,7 +453,10 @@ class H(http.server.SimpleHTTPRequestHandler):
                 if start <= end:
                     f = open(path, 'rb')
                     f.seek(start)
+                    st = os.fstat(f.fileno())
                     self.send_response(206)
+                    # The file's version, as the gateway says it: without one the page puts no two answers together (OT3-2209).
+                    self.send_header('ETag', '"%x-%x"' % (st.st_size, st.st_mtime_ns // 1000000))
                     self.send_header('Content-Type', self.guess_type(path))
                     self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))
                     self.send_header('Content-Length', str(end - start + 1))
@@ -452,7 +503,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         return super().send_head()
 
     def end_headers(self):
-        self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
+        if self.path.split('?', 1)[0] != '/gpu-back.html':  # finding 1773, as in deploy/Caddyfile
+            self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
         self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')
         self.send_header('Cross-Origin-Resource-Policy', 'cross-origin')
         self.send_header('Cache-Control', 'no-store, no-cache, must-revalidate')

@@ -121,7 +121,8 @@ export function rendererVerdict(mode, decision, { vendor = null } = {}) {
     }
     return `${mode.name}: the client fell back to ${decision.chosen} (${decision.reason || '?'})`
       + (decision.adapter ? ` adapter=${decision.adapter}` : '')
-      + ' -- no WebGPU adapter in this Chrome (check the Vulkan loader/ICD in the harness image) or an engine baked without OMW_WEBGPU=1';
+      + (/wgsl-miss/.test(String(decision.reason || '')) ? " -- the page asked for a shader the bake does not hold: a page switch of keycheck.json's dev group in the URL, or a gap in the bake"
+        : ' -- no WebGPU adapter in this Chrome (check the Vulkan loader/ICD in the harness image) or an engine baked without OMW_WEBGPU=1');
   }
   // OT3-960: a WebGPU client on a software adapter fails, unless the run is the SwiftShader mode
   // (no GPU on the box: WebGPU on the CPU on purpose, ?gpufallback=1). The page already refuses one
@@ -140,6 +141,20 @@ export function rendererVerdict(mode, decision, { vendor = null } = {}) {
       return `${mode.name}: HARNESS_GPU=${vendor} but the client's WebGPU adapter is ${adapterWords(decision)}, not ${vendor}`;
     }
   }
+  return null;
+}
+
+/**
+ * OT3-1065 pass 270 (s1613): the verdict for ONE client that is meant to fall back (launchClient
+ * opts.allowRendererFallback, a RegExp on the page's reason). null when the page fell back to WebGL2
+ * for a matching reason, else why the run stops. Every other client keeps rendererVerdict: the
+ * default still stops a client that falls back.
+ */
+export function fallbackVerdict(allow, decision) {
+  if (!(allow instanceof RegExp)) return 'allowRendererFallback must be a RegExp on the fallback reason';
+  if (!decision) return 'the page made no renderer decision, so there was no fallback to check';
+  if (decision.chosen !== 'webgl2' || !decision.fellBack) return `expected a WebGL2 fallback (${allow}), the client ran ${rendererTag(decision)}`;
+  if (!allow.test(String(decision.reason || ''))) return `the client fell back for ${decision.reason || '?'}, expected ${allow}`;
   return null;
 }
 
@@ -192,4 +207,132 @@ export function rendererDetail(decision) {
   const sw = softwareAdapterOf(decision);
   return (a && a.description ? ` gpu=${String(a.description).replace(/\s+/g, '_').slice(0, 80)}` : '')
     + (sw ? ` software=${sw}` : '') + (decision.engineAdapter ? ' from=engine' : '');
+}
+
+/**
+ * OT3-2467: the WebGPU validation errors that have a ticket and a fix. A build older than the fix
+ * still prints them; they are counted apart, so any OTHER error stands out. Match the whole fault,
+ * not only the object's name. Take an entry out once no build in use has the fault.
+ */
+export const KNOWN_GPU_ERRORS = [
+  { ticket: 'OT3-2457', re: /\[Buffer "omw-gpu-time-read"\] used in submit while mapped/ }, // fixed in bf63ab424
+];
+
+/**
+ * The validation errors of a scenario's clients, for its verdict line beside the renderer:
+ * ' [WebGPU errors: A 0; B 3 + 12 known (OT3-2457), first: <text>]'. Every line counts, repeats too;
+ * the text is the first error that is not known. Only a note: it fails nothing. A client that asked
+ * for or ran WebGPU is always named, any other only when it has errors ('' when none is named).
+ * clients: [{ name, renderer: { asked, chosen } | null, logs: [console line] }].
+ */
+export function gpuErrorNote(clients) {
+  const parts = [];
+  for (const { name, renderer, logs } of clients) {
+    let other = 0, first = '';
+    const known = new Map();
+    for (const l of logs) {
+      const text = /\[gpu\] error type=\d+: ([^\r\n]*)/.exec(l)?.[1];
+      if (text === undefined) continue;
+      const k = KNOWN_GPU_ERRORS.find((e) => e.re.test(text));
+      if (k) known.set(k.ticket, (known.get(k.ticket) ?? 0) + 1);
+      else if (!other++) first = text.slice(0, 160);
+    }
+    if (!other && !known.size && renderer?.asked !== 'webgpu' && renderer?.chosen !== 'webgpu') continue;
+    parts.push(`${name} ${other}` + [...known].map(([t, n]) => ` + ${n} known (${t})`).join('') + (first ? `, first: ${first}` : ''));
+  }
+  return parts.length ? ` [WebGPU errors: ${parts.join('; ')}]` : '';
+}
+
+// ---------------------------------------------------------------- pages a scenario opens as they are (launchClient opts.rawPath)
+/** What the live server answers on GET /worlds as `renderer`: WebGPU for every browser. The front page and the game page read it, so a
+ *  single player gets WebGPU without a word in the address. server/test/webgpu-harness.test.ts compares the list with the server's. */
+export const PLAYER_POLICY = { webgpu: 'default', webgpuFor: ['chrome-desktop', 'chrome-android', 'edge', 'firefox', 'safari', 'other'] };
+/** Does this page of its own come to its renderer as a player's does? Not one that names it in its address, nor one that draws no game. */
+export const comesAsPlayer = (mode, opts) => !!mode && opts.rawPath !== undefined && !opts.anyRenderer && !/[?&]renderer=/.test(opts.rawPath);
+/** The look effects the run's own config switches off for everybody ([fx] off, HARNESS_EXTRA_CONFIG): the last one wins, as in the config the
+ *  harness writes. The world's server cannot tell the page, only a gateway's GET /worlds does, and most scenarios have none. */
+export function fxOffOf(toml) {
+  let table = '', off = [];
+  for (const line of String(toml ?? '').replace(/\\n/g, '\n').split('\n').map((l) => l.trim())) {
+    const head = /^\[([^\]]+)\]$/.exec(line);
+    if (head) table = head[1]; else if (table === 'fx' && /^off\s*=/.test(line)) off = [...line.matchAll(/["']([a-z0-9]+)["']/gi)].map((m) => m[1]);
+  }
+  return off;
+}
+/** The decision of a page that has drawn a frame, with a number for the document (a reload is another one); null before. */
+export const DRAWN_EXPR = `(window.__omwBoot && window.__omwBoot.firstFrame !== undefined && window.__omwRenderer && window.__omwRenderer.chosen)
+  ? JSON.stringify({ doc: Math.round(performance.timeOrigin), d: window.__omwRenderer }) : null`;
+/**
+ * Judges what such a page drew with. `any`: the scenario says that it does not matter (an upload page, a door). `fallbackOk`: only the
+ * first game is judged, because the scenario then takes the graphics card away.
+ */
+export function drawnWatch({ mode, vendor = null, any = false, fallbackOk = false, say = () => {} }) {
+  const docs = new Set();
+  let bad = null;
+  return {
+    see(read) {
+      if (!read || !read.d || docs.has(read.doc)) return;
+      docs.add(read.doc);
+      say(read.d, docs.size);
+      if (any || bad || (fallbackOk && docs.size > 1)) return;
+      const why = rendererVerdict(mode, read.d, { vendor });
+      if (why) bad = `game page ${docs.size}: ${why}`;
+    },
+    bad: () => bad,
+    /** Once the scenario is over: why its verdict does not count, or null. */
+    end: () => bad ?? (!any && docs.size === 0 ? 'no page of this client ever drew a game: say anyRenderer: true in launchClient if none is meant to' : null),
+  };
+}
+
+/**
+ * Finding 1771: what the graphics of a scenario's clients refused, a FAIL. The browser writes a refused WebGL2 draw into its
+ * own log ('[log] [.WebGL-0x..] GL_INVALID_OPERATION: glDrawElements: ...', 256 of any kind at most), the page counts what it
+ * hears (index.html GLREFUSED, '[gl] refused: ...'), the WebGPU engine prints '[gpu] error type=...'. '' when there is none, else
+ * '<client>: <text> (x<n>)' for the first two kinds of each. Errors with a ticket (KNOWN_GPU_ERRORS) and WebGL calls that are not
+ * draws do not count. clients as for gpuErrorNote.
+ */
+// OT3-3276: a WebGPU page keeps its WebGL2 context hidden, and four draws of each page load are refused there (60271e3a and 65b8c54f5,
+// Chromium on the Arc): nobody can see them. Known on a client that RAN WebGPU, for this text alone, and no more than HIDDEN_GL_DRAWS.
+const HIDDEN_GL = /GL_INVALID_OPERATION: glDrawArrays: Mismatch between texture format and sampler type/;
+export const HIDDEN_GL_DRAWS = 24;
+export function refusedDraws(clients) {
+  const out = [];
+  for (const { name, renderer, logs } of clients) {
+    const seen = new Map();
+    for (const l of logs) {
+      const m = /\bGL_INVALID(?:_FRAMEBUFFER)?_OPERATION: glDraw[^\r\n]*|\bINVALID_(?:FRAMEBUFFER_)?OPERATION: draw[^\r\n]*|\[gl\] refused: [^\r\n]*|\[gpu\] error type=\d+: [^\r\n]*/.exec(l);
+      if (!m || KNOWN_GPU_ERRORS.some((e) => e.re.test(m[0]))) continue;
+      const text = m[0].trim().slice(0, 200);
+      seen.set(text, (seen.get(text) ?? 0) + 1);
+    }
+    if (renderer?.chosen === 'webgpu') for (const [text, n] of seen) if (n <= HIDDEN_GL_DRAWS && HIDDEN_GL.test(text)) seen.delete(text);
+    for (const [text, n] of [...seen].slice(0, 2)) out.push(`${name}: ${text} (x${n})`);
+  }
+  return out.join('; ');
+}
+
+/**
+ * Finding 1771: IS THE WORLD IN THE PICTURE? s1481 took six pictures of nothing and passed. For every picture of a client, of the
+ * middle of the frame (0.3 to 0.7 both ways): v = { range: the widest channel's 2nd to 98th percentile, lum: mean brightness,
+ * state: window.omw.state, up: the loading screen is gone }. 'flat', 'ok', or why it does not count: a flat middle is honest indoors,
+ * in a menu, in ash, blight and blizzard, in the water, and with the eye on the sky or the ground. A wall has a grain, so it is not flat.
+ */
+// Measured on s1481's own pictures: rain over nothing 2 to 20; honest outdoor views 69 and more by day, 27 and more on a moonless night.
+export const FLAT_RANGE = 24, FLAT_PICTURES = 3;
+export function pictureVerdict(v) {
+  const s = v.state || {}, json = (t) => { try { return JSON.parse(t || '{}') || {}; } catch { return {}; } };
+  if (!v.up) return 'loading';
+  if (!/^-?\d+,-?\d+$/.test(String(s.cell || ''))) return 'indoors';
+  if (s.uiMode && s.uiMode !== 'none') return 'menu';
+  const sky = json(s.skyWeather), pose = json(s.pose);
+  if ([6, 7, 9].some((w) => sky.current === w || sky.next === w)) return 'storm';
+  if (pose.z < 0) return 'water';
+  if (Math.abs(pose.cam?.pitch ?? pose.pitch ?? 0) > 0.35) return 'looks up or down';
+  return v.range <= (v.lum < 32 ? 4 : FLAT_RANGE) ? 'flat' : 'ok'; // a dark night has less range
+}
+/** The longest run of flat pictures. One that does not count neither ends a run nor makes it longer. */
+export function flatRun(verdicts) {
+  let run = 0, most = 0;
+  for (const v of verdicts) { if (v === 'flat') most = Math.max(most, ++run); else if (v === 'ok') run = 0; }
+  return most;
 }

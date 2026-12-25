@@ -8,11 +8,14 @@
 // relog; a non-phase-relevant follower keeps the shared one-owner claim.
 import type { Msg } from '../src/l10n';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { srcMatch } from './srcassert';
 import assert from 'node:assert/strict';
 import { PhaseIndex, type CellFacts, type Fact } from '../src/phase/facts';
 import { MovedIndex, touchedDestinations } from '../src/phase/relocate';
+import { walked } from '../src/phase/layers';
 import { VariantRegistry, withPeerVariants } from '../src/phase/variants';
-import { EscortForks, ESCORT_GRACE_MS, ESCORT_REFUSED_TEXT, type EscortDeps } from '../src/phase/escort';
+import { EscortForks, ESCORT_GRACE_MS, ESCORT_REFUSED_TEXT, type EscortDeps, type EscortGuest } from '../src/phase/escort';
 import { PhaseForks } from '../src/phase/fork';
 import { ScriptOrders, type ScriptOrderDeps } from '../src/core/scriptorders';
 import type { Player } from '../src/core/players';
@@ -27,7 +30,8 @@ const MERC = 'c:778:0'; // not phase-relevant
 
 interface P { id: number; charId: string; cellKey: string; system?: boolean; bot?: boolean }
 
-function rig(opts: { room?: () => boolean; party?: Record<string, string[]> } = {}) {
+function rig(opts: { room?: () => boolean; party?: Record<string, string[]>; offQuest?: Set<string> } = {}) {
+  const guests = new Map<string, Record<string, EscortGuest>>(); // finding 496: PlayerDoc.escortGuests
   const facts = new Map<string, Record<string, CellFacts>>();
   const players = new Map<number, P>();
   let clock = 1_000_000;
@@ -53,7 +57,7 @@ function rig(opts: { room?: () => boolean; party?: Record<string, string[]> } = 
     online: () => members(),
     facts: (c, cell) => facts.get(c)?.[cell],
     allFacts: (c) => facts.get(c),
-    writeFacts: (cs, cell, ref, f, quiet) => { quietWrites.push(quiet); for (const c of cs) write(c, cell, ref, f); return true; },
+    writeFacts: (cs, cell, ref, f, quiet) => { quietWrites.push(quiet); for (const c of cs) write(c, cell, ref, walked(facts.get(c)?.[cell]?.[ref], f)); return true; },
     keyOf: (c, cell) => index.keyOf(c, cell),
     wantedKeyOf: (c, cell) => index.wantedKeyOf(c, cell),
     hasRoom: () => opts.room?.() ?? true,
@@ -64,6 +68,10 @@ function rig(opts: { room?: () => boolean; party?: Record<string, string[]> } = 
     variantState: (cell, ref, phase) => variants.get(cell, ref, phase)?.state,
     sharers: (p) => [p.charId, ...(opts.party?.[p.charId] ?? [])],
     near: (c, cell) => members().some((p) => p.charId === c && p.cellKey === cell),
+    holderOf: () => 9,
+    onQuest: (c) => opts.offQuest?.has(c) !== true,
+    guests: (c) => guests.get(c),
+    setGuest: (c, ref, g) => { const m = guests.get(c) ?? {}; if (g) m[ref] = g; else delete m[ref]; guests.set(c, m); },
     tell: (id, text) => told.push([id, text]),
     now: () => clock,
   };
@@ -71,7 +79,7 @@ function rig(opts: { room?: () => boolean; party?: Record<string, string[]> } = 
   const add = (id: number, charId: string, cellKey = HOME) => { const p = { id, charId, cellKey }; players.set(id, p); return p; };
   /** The phase a viewer's request about NPC in `cell` reaches: the variant's key, or undefined = the original. */
   const route = (charId: string, cell: string) => variants.route(cell, NPC, index.keyOf(charId, cell));
-  return { facts, players, escorts, variants, index, moved, add, route, told, rehomes, quietWrites, tick: (ms: number) => { clock += ms; }, fact: (c: string) => facts.get(c)?.[HOME]?.[NPC] };
+  return { facts, players, deps, guests, escorts, variants, index, moved, add, route, told, rehomes, quietWrites, write, tick: (ms: number) => { clock += ms; }, fact: (c: string) => facts.get(c)?.[HOME]?.[NPC] };
 }
 
 test('acceptance (routing): two characters escort the same NPC concurrently, a third finds the original', () => {
@@ -119,6 +127,36 @@ test('crossing cells: re-homed under the key there (not dropped), quiet facts, o
     wantedKeyOf: () => undefined, requestVariant: () => ({ ok: true }), retireVariant: () => true, variantState: () => undefined,
     isStory: () => false, licensed: () => false, ownsId: (id) => r.escorts.owns(id) });
   assert.equal(forks.sweep(), 0);
+});
+
+// OT3-1063 finding 342: a quest stage mid-escort that writes another fact of the escorting
+// character in the cell the copy walks in (a stage Disable/Enable there) moves their peer key.
+// The escort copy stayed filed under the OLD key: on the peer it was in another phase than its
+// player (AI and contact phase-filtered: it stopped following), and on their screen the NPC was
+// gone (the copy streams under the old key, the original stays hidden by their escort fact).
+test('a stage write mid-escort moves the escort copy to the members\' new key in that cell', () => {
+  const r = rig();
+  const a = r.add(1, 'a');
+  r.escorts.start(1, HOME, HOME, NPC);
+  const k = r.index.keyOf('a', HOME)!;
+  a.cellKey = INSIDE;
+  r.escorts.onCellChange(9, HOME, NPC, k, INSIDE, { x: 1, y: 2, z: 3, rotZ: 0 });
+  const kIn = r.index.keyOf('a', INSIDE)!;
+  r.rehomes.length = 0;
+  r.write('a', INSIDE, 'c:900:1', { t: 'disabled' }); // the quest's stage Disables someone inside
+  const kNew = r.index.keyOf('a', INSIDE)!;
+  assert.notEqual(kNew, kIn, 'the stage moved their key');
+  r.escorts.rekeyCell(INSIDE); // server.ts changeFact, at the write (the 2 s sweep also does it)
+  assert.equal(r.route('a', INSIDE), kNew, 'their requests reach the escort copy under the new key');
+  assert.equal(r.variants.get(INSIDE, NPC, kIn), undefined);
+  assert.deepEqual(r.rehomes, [{ peer: 9, from: INSIDE, to: INSIDE, toPhase: kNew }], 'the holder re-tags the body');
+  assert.equal(r.escorts.size, 1, 'the escort goes on');
+  assert.equal(r.escorts.all()[0]!.phase, kNew);
+  r.escorts.sweep();
+  assert.equal(r.rehomes.length, 1, 'the sweep finds nothing more to do');
+  const server = readFileSync(new URL('../src/server.ts', import.meta.url), 'utf8');
+  srcMatch(server, /forks\.rekeyCell\(ck\); escorts\.rekeyCell\(ck, walk\);/, 'changeFact re-keys escorts at the write');
+  srcMatch(server, /holderOf: \(cellKey\) => world\.holderOf\(cellKey\), \/\/ OT3-1063 finding 342/, 'the escort deps name the holder');
 });
 
 test('arrival: the quest positions the NPC -> the escort ends, the copy goes, the at-rest fact stays (relog/restart safe)', () => {
@@ -230,6 +268,69 @@ test('party: the sharers escort one copy together; a member who holds a differen
   assert.deepEqual(r.fact('c'), { t: 'dead' });
 });
 
+// OT3-1063 (finding 496): a friend who only walks along with a party member's escort, their own journal
+// without that quest, was a full member of it: at the end the giver stood at the destination (or was
+// dead) in THEIR world for good. mv_slavemule's Rabinna: the friend's own quest orders her to follow in
+// Hla Oad, she is `moved` to Ebonheart for them, so start() answered `refused` for ever. The NPC is
+// home again in their world once they have left it (not before: a party that follows the friend's
+// world still needs it standing there for the quest holder's last line).
+test('finding 496: a friend not on the quest gets the NPC back at home after the escort, and can start their own', () => {
+  const offQuest = new Set(['b']);
+  const r = rig({ party: { a: ['b'] }, offQuest });
+  const a = r.add(1, 'a'), b = r.add(2, 'b');
+  assert.equal(r.escorts.start(1, HOME, HOME, NPC), 'forked');
+  a.cellKey = b.cellKey = INSIDE;
+  r.escorts.onCellChange(9, HOME, NPC, r.index.keyOf('a', HOME)!, INSIDE, { x: 1, y: 2, z: 3, rotZ: 0 });
+  r.escorts.sweep();
+  assert.equal(r.escorts.of('b', NPC)?.members.length, 2, 'they walk it together');
+  r.escorts.orderOnEscorted('a', NPC);
+  r.escorts.sweep();
+  assert.equal(r.fact('b')?.t, 'moved', 'beside it nothing vanishes');
+  b.cellKey = HOME;
+  r.escorts.sweep();
+  assert.equal(r.fact('b'), undefined, "home again in the friend's world");
+  assert.equal(r.fact('a')?.t, 'moved', "the quest holder's own world keeps the arrival");
+  assert.equal(r.escorts.start(2, HOME, HOME, NPC), 'forked', "the friend's own escort starts");
+});
+
+test('finding 496: the escorted NPC dies: a friend not on the quest does not lose the giver; one on it does', () => {
+  const r = rig({ party: { a: ['b', 'c'] }, offQuest: new Set(['b']) });
+  r.add(1, 'a'); const b = r.add(2, 'b'), c = r.add(3, 'c');
+  r.escorts.start(1, HOME, HOME, NPC);
+  const phase = r.index.keyOf('a', HOME)!;
+  assert.equal(r.escorts.guestOf('b', HOME, NPC, phase), true, 'no tally and no OnDeath for the guest');
+  assert.equal(r.escorts.guestOf('c', HOME, NPC, phase), false);
+  assert.deepEqual(r.escorts.walkersOf({ cellKey: HOME, refKey: NPC, phase }), { chars: ['a', 'c'], owner: 'a', home: HOME }, 'finding 645: the body is theirs to loot, not the guest\'s');
+  assert.equal(r.escorts.onDeath({ cellKey: HOME, refKey: NPC, phase, witnesses: [1, 2, 3], deathNo: 1 }), true);
+  r.escorts.sweep();
+  assert.deepEqual(r.fact('b'), { t: 'dead' }, 'the body lies there while they stand by it');
+  b.cellKey = c.cellKey = INSIDE;
+  r.escorts.sweep();
+  assert.equal(r.fact('b'), undefined, 'the giver is alive at home for the friend');
+  assert.deepEqual(r.fact('c'), { t: 'dead' }, 'a member on the quest failed it too');
+  assert.deepEqual(r.fact('a'), { t: 'dead' });
+});
+
+test('finding 496: a restart mid-escort, a quest taken meanwhile, and a kill of their own', () => {
+  const offQuest = new Set(['b', 'c', 'd']);
+  const r = rig({ party: { a: ['b', 'c', 'd'] }, offQuest });
+  const all = [r.add(1, 'a'), r.add(2, 'b'), r.add(3, 'c'), r.add(4, 'd')];
+  r.escorts.start(1, HOME, HOME, NPC);
+  for (const p of all) p.cellKey = INSIDE;
+  r.escorts.onCellChange(9, HOME, NPC, r.index.keyOf('a', HOME)!, INSIDE, { x: 1, y: 2, z: 3, rotZ: 0 });
+  const after = new EscortForks(r.deps); // the server restarted: no escort lives, the records do
+  after.sweep();
+  assert.equal(r.fact('b')?.t, 'moved');
+  offQuest.delete('c'); // took the quest beside it
+  r.write('d', HOME, NPC, { t: 'dead' }); // killed it themselves afterwards
+  for (const p of all.slice(1)) p.cellKey = HOME;
+  after.sweep(); after.sweep();
+  assert.equal(r.fact('b'), undefined, 'released after a restart as well');
+  assert.equal(r.fact('c')?.t, 'moved', 'on the quest by now: it stays where it is');
+  assert.deepEqual(r.fact('d'), { t: 'dead' }, 'their own kill is not undone');
+  assert.deepEqual([...r.guests.values()].flatMap((g) => Object.keys(g)), [], 'no mark is left');
+});
+
 test('finding 210: the copy follows the leader again after a relog, or a member when the leader logs out', () => {
   const r = rig({ party: { a: ['b'] } });
   r.add(1, 'a'); r.add(2, 'b');
@@ -244,6 +345,24 @@ test('finding 210: the copy follows the leader again after a relog, or a member 
   r.escorts.sweep();
   assert.equal(r.variants.get(HOME, NPC, k)!.follow, 2, 'the party member takes the escort on');
   assert.equal(r.escorts.of('b', NPC)!.playerId, 2);
+});
+
+test('finding 296: the leader dies mid-escort and respawns far away; the member beside the copy walks it on', () => {
+  const r = rig({ party: { a: ['b'] } });
+  r.add(1, 'a'); r.add(2, 'b');
+  assert.equal(r.escorts.start(1, HOME, HOME, NPC), 'forked');
+  const k = r.index.keyOf('a', HOME)!;
+  // a dies: the body lies beside the copy through the death wait, which keeps following it
+  r.tick(60_000); r.escorts.sweep();
+  assert.equal(r.variants.get(HOME, NPC, k)!.follow, 1, 'a body beside the copy is still the leader');
+  // the respawn puts a (same session) at the respawn point, far from the copy; b is beside it
+  r.players.get(1)!.cellKey = 'Seyda Neen, Census and Excise Office';
+  r.escorts.sweep();
+  assert.equal(r.variants.get(HOME, NPC, k)!.follow, 1, 'a brief absence (a door crossing) does not hand it over');
+  for (let i = 0; i < 10; i++) { r.tick(2_000); r.escorts.sweep(); }
+  assert.equal(r.variants.get(HOME, NPC, k)!.follow, 2, 'the member beside the copy takes the escort on');
+  assert.equal(r.escorts.of('b', NPC)!.playerId, 2);
+  assert.ok(r.escorts.of('a', NPC), 'a is still a member of the escort');
 });
 
 test('not phase-relevant: no fork (the shared one-owner follower claim decides)', () => {

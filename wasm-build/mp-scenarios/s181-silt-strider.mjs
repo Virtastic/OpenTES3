@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { clickGui, travelRow } from './_guiclick.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
@@ -60,17 +61,13 @@ export default async function run(ctx) {
           var r = c.getBoundingClientRect(); return [c.width, c.height, Math.round(r.width), Math.round(r.height)]; })() })`))}`);
       }
     }
-    const at = await a.eval(`(function(){ var c = document.getElementById('canvas'), r = c.getBoundingClientRect();
-      var sx = r.width / c.width, sy = r.height / c.height;
-      var top = (c.height - 250) / 2, y = top + 40 + ${attempt} * 5;
-      return { x: r.left + (c.width / 2) * sx, y: r.top + y * sy }; })()`);
     await a.eval(`document.getElementById('canvas').focus()`);
-    await a.clickAt(at.x, at.y);
+    const at = await clickGui(a, travelRow(attempt));
     await ctx.sleep(2500);
     const cell = String(await a.eval('window.omw.state.cell||""'));
     const pose = JSON.parse(await a.eval('window.omw.state.pose||"null"'));
     if (cell !== cell0 || (pose && dist(pose, pose0) > 4096)) travelled = true;
-    else ctx.log(`  click ${attempt} at y=${Math.round(at.y)}: no trip (uiMode=${await a.eval('window.omw.state.uiMode')})`);
+    else ctx.log(`  click ${attempt} at y=${at.y}: no trip (uiMode=${await a.eval('window.omw.state.uiMode')})`);
   }
   assert.ok(travelled, 'no click on the destination list took the strider');
 

@@ -75,6 +75,7 @@
 #include "../mwmechanics/spellcasting.hpp"
 
 #include "../mwrender/animation.hpp"
+#include "../mwmp/netmanager.hpp"
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 
@@ -296,7 +297,7 @@ namespace MWScript
             if (ptr.isEmpty() || !MWMP::isSimPeer() || !ptr.isInCell())
                 return false;
             const ESM::RefNum ref = ptr.getCellRef().getRefNum();
-            if (MWMP::phaseMaskOf(ref) != 0)
+            if (MWMP::phaseMaskOf(ref).any())
                 return true;
             return ref.hasContentFile() && MWMP::scriptGatesSelf(MWMP::runningScript());
         }
@@ -326,6 +327,8 @@ namespace MWScript
                 if (R::implicit && peerPhaseGated(ptr))
                     return;
                 if (!R::implicit && peerRefGated(ptr))
+                    return;
+                if (MWMP::viewHeldToggle(ptr, true)) // finding 812: the server holds it
                     return;
                 MWBase::Environment::get().getWorld()->enable(ptr);
             }
@@ -361,6 +364,10 @@ namespace MWScript
                     if (peerPhaseGated(ptr))
                         return;
                 }
+                if (MWMP::keepsWayOut(ptr)) // finding 813: the last door out of the room they stand in
+                    return;
+                if (MWMP::viewHeldToggle(ptr, false)) // finding 812: the server holds it
+                    return;
                 MWBase::Environment::get().getWorld()->disable(ptr);
             }
         };
@@ -372,7 +379,8 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
-                runtime.push(!ptr.getRefData().isEnabled());
+                const bool* own = MWMP::viewHeldState(ptr); // finding 812: as this character's scripts left it
+                runtime.push(own != nullptr ? !*own : !ptr.getRefData().isEnabled());
             }
         };
 
@@ -388,6 +396,7 @@ namespace MWScript
                 runtime.pop();
 
                 MWBase::Environment::get().getWindowManager()->playVideo(name, allowSkipping);
+                MWMP::NetManager::instance().movieStarted(name); // finding 1306: the world goes on, nobody is hurt meanwhile
             }
         };
 
@@ -1518,7 +1527,8 @@ namespace MWScript
         // empty = the caster itself (ExplodeSpell).
         static bool noteCastOrder(const MWWorld::Ptr& ptr, const ESM::RefId& spell, const ESM::RefId& target)
         {
-            if (!MWMP::notesEffectOn(ptr) || !MWMP::ordersPuppet(ptr))
+            // Finding 1375: or a dialogue result's cast at the player (a blessing bought in talk).
+            if (!MWMP::notesEffectOn(ptr) || !(MWMP::ordersPuppet(ptr) || MWMP::dialogueOrdersCast(ptr, target)))
                 return false;
             MWMP::ScriptNote note = MWMP::effectNote("cast", ptr);
             note.mOrder = true;

@@ -55,6 +55,32 @@ test('the peer\'s roll on an avatar\'s blow reaches its owner, a miss and a hit 
   await assert.rejects(b.waitEvent('SelfBlow', () => true, 200), 'a bystander hears no verdict');
 });
 
+test('finding 1918: the verdict says whom the blow struck, and only that', async (t) => {
+  const { peer, a } = await world(t);
+  const said = async (body: Record<string, unknown>) => {
+    peer.sendEvent('AvatarBlow', { id: a.playerId, ...body } as never);
+    return (await a.waitEvent('SelfBlow')).value;
+  };
+  const ref = { __refnum: { index: 4711, contentFile: 0 } };
+  assert.deepEqual(await said({ ok: false, ref }), { ok: false, ref });
+  assert.deepEqual(await said({ ok: true, net: 77 }), { ok: true, net: 77 });
+  assert.deepEqual(await said({ ok: false, pid: a.playerId }), { ok: false, pid: a.playerId });
+  assert.deepEqual(await said({ ok: false, pid: 9999 }), { ok: false }, 'nobody by that number');
+  assert.deepEqual(await said({ ok: false, net: 'x', more: 1 }), { ok: false }, 'nothing else is passed on');
+});
+
+test('finding 2061: a critical blow is told with the verdict on the blow that landed', async (t) => {
+  const { peer, a } = await world(t);
+  const said = async (body: Record<string, unknown>) => {
+    peer.sendEvent('AvatarBlow', { id: a.playerId, ...body } as never);
+    return (await a.waitEvent('SelfBlow')).value;
+  };
+  assert.deepEqual(await said({ ok: true, net: 77, crit: 3 }), { ok: true, net: 77, crit: 3 });
+  assert.deepEqual(await said({ ok: true, crit: 2 }), { ok: true, crit: 2 }, 'an arrow: the sound alone');
+  assert.deepEqual(await said({ ok: false, crit: 3 }), { ok: false }, 'a miss is never one');
+  assert.deepEqual(await said({ ok: true, crit: 9 }), { ok: true });
+});
+
 test('the per-owner budget caps a flood of verdicts at 10 per second', async (t) => {
   const { peer, a } = await world(t);
   for (let i = 0; i < 30; i++) peer.sendEvent('AvatarBlow', { id: a.playerId, ok: false });

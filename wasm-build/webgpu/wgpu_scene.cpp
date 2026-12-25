@@ -18,19 +18,26 @@
 #include "wgpu_scene.hpp"
 #include "wg_api.hpp"
 #include "wg_arena.hpp"
+#include "wg_gputime.hpp"
+#include "wg_graveyard.hpp"
 #include "wg_gui.hpp"
+#include "wg_losttrail.hpp"
 #include "wg_perf.hpp"
+#include "wg_rtscope.hpp"
 #include "wg_uniforms.hpp"
 
 #include <emscripten/emscripten.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <set>
+#include <tuple>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -90,6 +97,9 @@ namespace OmwWgpu
 {
     namespace
     {
+        // OT3-1793: textures the bridge could not convert (Conversion::Unsupported), a running total.
+        std::uint64_t gTexSkipped = 0;
+
         WGPUStringView sv(const char* s)
         {
             WGPUStringView v;
@@ -405,6 +415,13 @@ namespace OmwWgpu
         }
     }
 
+    // OT3-1792: outside the Scene so the loading screen can ask without creating one.
+    PrewarmState& prewarmState()
+    {
+        static PrewarmState st;
+        return st;
+    }
+
     struct Scene::Impl
     {
         struct Module
@@ -691,7 +708,9 @@ namespace OmwWgpu
                     std::uint32_t drawInstances = 0;
                 };
                 bool valid = false;
-                std::uint64_t epoch = 0, geometryVersion = 0;
+                mutable std::uint64_t epoch = 0; // (matchRecord brings it up to date)
+                std::uint64_t geometryVersion = 0;
+                omw::wg::keep::Names names; // finding 1321: its shaders and index lists, asked when the epoch moved
                 const void* vsId = nullptr;
                 const void* fsId = nullptr;
                 bool clip = false;
@@ -711,6 +730,7 @@ namespace OmwWgpu
             };
             std::array<DrawRecord, 2> records;
             std::uint8_t nextRecord = 0;
+            SeenPasses seen; // finding 827: the kinds of pass it was drawn in
         };
         // OT3-983: scratch for the per-draw paths (capacity kept across draws).
         GeometryLayout scratchLayout;
@@ -734,10 +754,55 @@ namespace OmwWgpu
         // OT3-1029 (round 8): moved by every forgetObject (VertexBuf::DrawRecord: a module, program
         // or index list it names may be gone).
         std::uint64_t recordEpoch = 1;
+        // Finding 1321: which objects moved the epochs (recordEpoch, bindGroupEpoch, texGen): beside each of their
+        // increments. ?wgkeepnames=0: any of them refuses every record, as before.
+        omw::wg::keep::Moved moved;
+        // In a function: clang takes no EM_ASM in a member's own initialiser (the early bake of 2026-12-23 stopped here).
+        static bool keepNamesWanted()
+        {
+            return EM_ASM_INT({
+                return typeof location !== "undefined" && (new RegExp("[?&]wgkeepnames=0(&|#|$)")).test(location.search) ? 0 : 1;
+            }) != 0;
+        }
+        const bool keepNames = keepNamesWanted();
+        bool recordHolds(const VertexBuf::DrawRecord& r) const
+        {
+            if (r.epoch == recordEpoch)
+                return true;
+            if (!keepNames || !moved.holds(r.names))
+                return false;
+            r.epoch = recordEpoch;
+            return true;
+        }
+        // A bind group holds what its sources bound as then, so a source that binds as another texture now has moved.
+        bool keptHolds(KeptDraw& k)
+        {
+            if (k.epoch == recordEpoch && k.bindGroupEpoch == bindGroupEpoch && k.texGen == texGen)
+                return true;
+            if (!keepNames || !moved.holds(k.names))
+                return false;
+            k.epoch = recordEpoch;
+            k.bindGroupEpoch = bindGroupEpoch;
+            k.texGen = texGen;
+            ++perf.keptHeld;
+            return true;
+        }
         // OT3-1029 (round 11): the KeptDraw the draw in progress fills (Scene::draw with DrawSource::record),
         // and whether something of it cannot be kept (then it is left invalid).
         KeptDraw* recording = nullptr;
         bool recordFail = false;
+        omw::wg::perf::Unkept recordWhy = omw::wg::perf::Unkept::State; // OT3-2277
+        // OT3-1874: a uniform drawn states leave out stops every draw that reads it from being kept: named once
+        // each, as a frame member named here (binding 4, in every program) costs the whole frame.
+        std::vector<std::uint32_t> unkeepable;
+        void noteUnkeepable(std::uint32_t id, const std::string& name)
+        {
+            recordWhy = omw::wg::perf::Unkept::Unset;
+            if (unkeepable.size() >= 32 || std::find(unkeepable.begin(), unkeepable.end(), id) != unkeepable.end())
+                return;
+            unkeepable.push_back(id);
+            std::printf("[gpu] draws not kept: no value for %s in the state (an earlier draw's is read)\n", name.c_str());
+        }
         std::vector<std::uint32_t> keptOffsets;
         std::vector<std::uintptr_t> keptKey;
 
@@ -769,6 +834,13 @@ namespace OmwWgpu
         // replay), 1 on.
         omw::wg::perf::PassCommands passCmds;
         int passBatching = -1;
+        // OT3-1514 (BR1): bindResources' same-state fast path: -1 not read yet (beginFrame), 0 off
+        // (?wgfastbind=0, __omwWgpuFastBind = false), 1 on; and what the last full bind of the scene pass bound.
+        int fastBind = -1;
+        omw::wg::perf::LastBind lastBind;
+        // Finding 827's off switch: -1 not read yet (beginFrame), 0 off (?wgappear=0, __omwWgpuAppear = false: the
+        // first new pipelines of a frame are made on the spot, whatever they are for), 1 on.
+        int appearLate = -1;
         // OT3-983: views of textures released since the last bind: bind groups naming them are
         // purged once before the next lookup (a texture's release no longer drops every bind group).
         std::unordered_set<std::uintptr_t> releasedViews;
@@ -786,12 +858,32 @@ namespace OmwWgpu
         std::vector<std::uint64_t>* noteRecord = nullptr;
 
         std::map<std::pair<const void*, bool>, std::shared_ptr<Module>> moduleByShader;
+        // OT3-1801: the nearest-key fallback (scene_logic FallbackIndex, wgsl/out/fallback.idx), loaded on the
+        // first lookup; fallbackSet is the global define set of the latest indexed hit (the session's globals).
+        FallbackIndex fallbackIdx;
+        bool fallbackLoaded = false;
+        int fallbackSet = -1;
+        std::map<std::tuple<const void*, const void*, bool>, std::pair<std::shared_ptr<Module>, std::shared_ptr<Module>>> fallbackByPair;
         std::unordered_map<std::string, std::shared_ptr<Module>> moduleByPath;
         std::set<std::string> missingLogged;
         std::map<std::pair<const Module*, const Module*>, std::unique_ptr<Program>> programs;
         // By the hash of PipelineKey::encode(); each entry keeps the encoding (OT3-983: one encode
         // per primitive, compared as bytes, instead of hash() + operator== encoding both sides).
-        std::unordered_map<std::uint64_t, std::vector<std::pair<std::vector<std::uint8_t>, WGPURenderPipeline>>> pipelines;
+        struct PipelineSlot
+        {
+            std::vector<std::uint8_t> key;
+            WGPURenderPipeline pipeline = nullptr; // null: createRenderPipelineAsync in flight or refused (OT3-1789)
+            bool noted = false; // OT3-1836: a draw of this session is in the prewarm list
+            bool failed = false; // the async creation was refused (OT3-2084): the next draw makes it
+            PipelineWait wait; // finding 830: an answer that never comes
+            PipelineSlot(std::vector<std::uint8_t> k, WGPURenderPipeline p, bool n)
+                : key(std::move(k))
+                , pipeline(p)
+                , noted(n)
+            {
+            }
+        };
+        std::unordered_map<std::uint64_t, std::vector<PipelineSlot>> pipelines;
         std::unordered_map<std::vector<std::uintptr_t>, WGPUBindGroup, VecHash> bindGroups;
         std::unordered_map<const void*, Tex> textures;
         std::unordered_map<std::uint32_t, WGPUSampler> samplers;
@@ -832,7 +924,8 @@ namespace OmwWgpu
         // OT3-1020: the geometry arenas (wg_arena.hpp). Static geometry and index lists are
         // sub-allocated in one buffer per kind, so a pass binds each once and a draw names its data
         // by firstIndex/baseVertex instead of a setVertexBuffer and a setIndexBuffer of its own.
-        // Each starts at `initial` and doubles up to `max` (256 MiB: WebGPU's default maxBufferSize);
+        // Each starts at `initial` and doubles up to `max` (256 MiB, or the device's maxBufferSize when
+        // that is smaller: beginFrame, OT3-1821);
         // a geometry they cannot hold keeps a buffer of its own. arenaMode: -1 not read yet
         // (beginFrame reads the setting), 0 off (?wgarena=0, __omwWgpuArena = false: every geometry
         // and primitive set has a buffer of its own, as before), 1 on.
@@ -908,6 +1001,24 @@ namespace OmwWgpu
         bool occlusionUnavailable = false;
         WGPUBuffer occlusionResolve = nullptr;
         WGPUBuffer occlusionRead[kOcclusionSlots] = {};
+
+        // OT3-1893: the GPU's time per frame (wg_gputime.hpp): one frame every half second is timed.
+        enum class GpuTiming
+        {
+            Unset,
+            Off, // ?gputime=0
+            Queries, // timestamp-query
+            Estimate, // the device has no timestamps
+        };
+        GpuTiming gpuTiming = GpuTiming::Unset;
+        omw::wg::gputime::Sampler gpuTime;
+        omw::wg::gputime::Window gpuWindow;
+        double gpuWindowStart = 0.0, gpuSubmitMs = 0.0;
+        bool gpuDonePending = false;
+        WGPUQuerySet timeSet = nullptr;
+        WGPUBuffer timeResolve = nullptr, timeRead = nullptr;
+        WGPUPassTimestampWrites timeWrites = {};
+        static constexpr std::uint32_t kTimeQueries = 2 * omw::wg::gputime::Sampler::kMaxPasses;
         std::vector<OcclusionResult> occlusionResults;
         bool passQueries = false; // the open pass carries occlusionSet
         std::uint8_t passSamples = 1; // pipelines' multisample count (the post scene pass may be 4)
@@ -916,6 +1027,11 @@ namespace OmwWgpu
         static constexpr int kPostSlots = 7; // UnitSource::SceneColour .. ::Neutral
         omw::wg::post::PostTargets post;
         PostSceneConfig postCfg;
+        // OT3-1822 (W5): the caps after a render target the GPU could not make (wg_rtguard.hpp).
+        omw::wg::rtguard::Caps rtCaps;
+        bool rtReady = false; // the guard knows this scene
+        bool postStale = false; // the post targets are made again although the config is the same
+        bool passMuted = false; // a cascade pass with shadows off: cleared to lit, never drawn into
         bool postScenePass = false;      // the open pass is the scene camera's, on the post targets
         bool postSceneThisFrame = false;
         bool postDepthResolved = false;
@@ -934,9 +1050,13 @@ namespace OmwWgpu
         // OT3-983: the per-frame cost breakdown ("[gpu] perf" every 5 s, globalThis.__omwWgpuPerf).
         omw::wg::perf::FramePerf perf;
         omw::wg::perf::PerfWindow perfWindow{ 5000.0 };
+        // OT3-1793: the [telemetry] health fields, window sums (missModules= missTextures= ... texSkipped=).
+        HealthWindow health;
         double frameStartMs = 0;
         // OT3-1023: which Scene::draw calls are timed (drawMs, gatherMs, bindMs).
         omw::wg::perf::DrawTimeSampler drawTimes;
+        // OT3-1503: -1 not read yet; beginFrame reads ?wgperf / __omwWgpuPerfTimers once.
+        int drawTimers = -1;
         std::uint64_t glSkippedSeen = 0; // OT3-983: omw::wg::hiddenGlSkippedCalls() at the last frame end
         std::uint64_t keptSeen = 0; // OT3-1025: omw::wg::perf::gUniformAnswersKept at the last frame end
         std::uint64_t leavesSeen = 0; // OT3-1029: omw::wg::perf::gFastLeaves at the last frame end
@@ -944,11 +1064,12 @@ namespace OmwWgpu
         std::uint64_t sameGraphSeen = 0, sameMeshSeen = 0; // OT3-1029 (round 9): gSameGraphLeaves, gSameMeshLeaves
         std::array<std::uint64_t, 8> keepMissesSeen{}; // OT3-1029 (round 11): gKeepMisses
         std::uint64_t keepRecordsSeen = 0; // and gKeepRecords
+        omw::wg::perf::UnkeptCounts unkeptSeen{}; // OT3-2277: gUnkept at the last perf line
         std::uint64_t osgFindsSeen = 0; // OT3-983 (5e0d6f72 follow-up): omw::wg::perf::gOsgFinds then
         // Increments at every beginFrame (a second scene frame with the same OSG frame number too).
         std::uint64_t frameSerial = 0;
         double lastLogTime = 0;
-        std::uint64_t lastCountersFrame = 0; // the frame of the last '[gpu] frame N:' line
+        CountersLogGate countersLog; // OT3-1841: when the '[gpu] frame N:' line is due
         // OT3-248 diagnosis: ?wgdump=1 logs the first draws of frame 600 (modules, constant-filled
         // vertex inputs, every texture binding, the lighting/material/fog uniforms), once.
         int dumpWanted = -1; // -1 unknown, 0 no, 1 yes
@@ -956,11 +1077,186 @@ namespace OmwWgpu
         bool dumping() const { return dumpWanted == 1 && frameNumber >= firstFrame + 600 && dumpedDraws < 64; }
         std::uint64_t framesWithoutCreation = 0;
         std::uint64_t createdAtFrameStart = 0;
+        std::uint64_t waitingAtFrameStart = 0; // finding 829
+        bool pictureWaiting = false;
 
         void logOnce(const std::string& key, const std::string& line)
         {
             if (missingLogged.insert(key).second)
                 std::printf("%s\n", line.c_str());
+        }
+
+        // ---- OT3-1792: loading-screen pipeline prewarm ----------------------------------------
+        // Recorded: every pipeline this session drew with, over the list it started from (PrewarmList:
+        // capped, least recently seen out first), saved to localStorage under the hash of the baked WGSL
+        // (OT3-1836: a new engine with the same shaders keeps it).
+        PrewarmList prewarmKept;
+        std::string prewarmKey;
+        bool prewarmDirty = false, prewarmLoaded = false;
+        double prewarmSavedAt = 0;
+        std::vector<PrewarmEntry> prewarmList; // to start at boot, most recently seen first
+        bool shippedRead = false; // finding 830: the page's answer about the shipped list is in
+
+        void recordPipeline(const Program& prog, const std::vector<std::uint8_t>& bytes)
+        {
+            if (prog.vs && prog.fs && prewarmKept.use(prog.vs->path, prog.fs->path, bytes))
+                prewarmDirty = true;
+        }
+
+        void prewarmSave(double now)
+        {
+            if (!prewarmDirty || !prewarmLoaded || now - prewarmSavedAt < 2000.0)
+                return;
+            prewarmDirty = false;
+            prewarmSavedAt = now;
+            const std::string text = prewarmKept.text();
+            // The lists of other shaders go first: each engine build used to leave one behind for good.
+            // clang-format off
+            EM_ASM({
+                try {
+                    var mine = UTF8ToString($0);
+                    var prefix = UTF8ToString($1);
+                    for (var i = localStorage.length - 1; i >= 0; i--) {
+                        var k = localStorage.key(i);
+                        if (k && k !== mine && k.indexOf(prefix) === 0) localStorage.removeItem(k);
+                    }
+                    localStorage.setItem(mine, UTF8ToString($2));
+                } catch (e) {}
+            }, prewarmKey.c_str(), kPrewarmStoragePrefix, text.c_str());
+            // clang-format on
+        }
+
+        // Finding 830: the shipped list goes behind this browser's own (shippedPrewarm), once the page has it. The page
+        // fetches it beside the engine; until it is here nothing waits for it.
+        void shippedTick(PrewarmState& st)
+        {
+            // clang-format off
+            char* raw = static_cast<char*>(EM_ASM_PTR({
+                var l = globalThis.__omwGpuList;
+                if (l && l.state === "loading") return 0;
+                var t = "";
+                if (l && l.state === "here") { t = l.variant + "\n" + l.text; l.state = "taken"; l.text = ""; }
+                return stringToNewUTF8(t);
+            }));
+            // clang-format on
+            if (!raw)
+                return;
+            shippedRead = true;
+            const std::string text = raw;
+            std::free(raw);
+            const std::size_t eol = text.find('\n');
+            if (eol == std::string::npos)
+                return;
+            const std::string variant = text.substr(0, eol);
+            const std::vector<PrewarmEntry> more = shippedPrewarm(text.substr(eol + 1), variant,
+                omw::wg::hasFeature(WGPUFeatureName_ClipDistances), prewarmKept.entries(),
+                kPrewarmMaxEntries - std::min(kPrewarmMaxEntries, prewarmList.size()));
+            std::printf("[gpu] prewarm: %zu shipped pipelines for %s\n", more.size(), variant.c_str());
+            if (more.empty())
+                return;
+            st.inFlight = prewarmInFlightFor(variant);
+            st.add(more.size(), prewarmList.empty() ? kShippedHold : 0, fallbackSet >= 0);
+            prewarmList.insert(prewarmList.end(), more.begin(), more.end());
+            shippedState("running");
+        }
+
+        // The page keeps a mark while the shipped list is being made (index.html omwGpuListStart): a card that is lost or
+        // a tab that dies meanwhile does not get it again.
+        static void shippedState(const char* state)
+        {
+            EM_ASM({ var l = globalThis.__omwGpuList; if (l && l.on) l.on(UTF8ToString($0)); }, state);
+        }
+
+        // Finding 830: an entry the device refuses is skipped. Without a scope of its own the error would reach the page,
+        // which sends the tab to WebGL2 for a shader or a pipeline that cannot be made (index.html omwGpuErrorFatal).
+        static void onPrewarmScope(
+            WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message, void* self, void*)
+        {
+            if (status == WGPUPopErrorScopeStatus_Success && type != WGPUErrorType_NoError)
+                static_cast<Impl*>(self)->logOnce("prewarm-refused",
+                    "[gpu] prewarm: refused, left to the draws: " + std::string(message.data ? message.data : "",
+                        message.data ? (message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length) : 0));
+        }
+
+        // Once per frame: the first call reads the recorded list and starts the prewarm; each call
+        // tops up the async creations (at most kPrewarmInFlight in flight).
+        void prewarmTick()
+        {
+            PrewarmState& st = prewarmState();
+            if (!prewarmLoaded)
+            {
+                prewarmLoaded = true;
+                // clang-format off
+                char* ver = static_cast<char*>(EM_ASM_PTR({ return stringToNewUTF8(String(globalThis.__ENGINE_VER || "")); }));
+                std::string stamp;
+                readFile(wgslRoot + "/content.hash", stamp); // wgsl-bake.mjs
+                prewarmKey = prewarmStorageKey(stamp, ver ? ver : "");
+                std::free(ver);
+                char* raw = static_cast<char*>(EM_ASM_PTR({
+                    var t = "";
+                    try {
+                        if (!/[?&]wgprewarm=0(&|$)/.test(location.search))
+                            t = localStorage.getItem(UTF8ToString($0)) || "";
+                    } catch (e) {}
+                    return stringToNewUTF8(t);
+                }, prewarmKey.c_str()));
+                // clang-format on
+                prewarmKept.load(raw ? raw : "");
+                std::free(raw);
+                prewarmList = prewarmKept.entries();
+                if (!prewarmList.empty())
+                {
+                    st.begin(prewarmList.size());
+                    std::printf("[gpu] prewarm: %zu recorded pipelines\n", prewarmList.size());
+                }
+            }
+            if (!shippedRead)
+                shippedTick(st);
+            const std::size_t now = st.toStart(pipelineStats.asyncPending, fallbackSet >= 0);
+            if (now > 0)
+                wgpuDevicePushErrorScope(omw::wg::device(), WGPUErrorFilter_Validation);
+            for (std::size_t n = now; n > 0; --n)
+            {
+                const PrewarmEntry& e = prewarmList[st.started];
+                PipelineKey key;
+                const std::uint64_t h = omw::wg::perf::wordHash(e.key.data(), e.key.size());
+                auto& bucket = pipelines[h];
+                bool have = false;
+                for (const PipelineSlot& slot : bucket)
+                    have = have || slot.key == e.key;
+                const auto vs = have ? nullptr : loadModule(e.vertexPath);
+                const auto fs = have ? nullptr : loadModule(e.fragmentPath);
+                if (have || !vs || !fs || !decodePipelineKey(e.key.data(), e.key.size(), key))
+                {
+                    st.onSkipped();
+                    continue;
+                }
+                const Program* prog = programFor(vs, fs);
+                if (!prog || !prog->layout)
+                {
+                    st.onSkipped();
+                    continue;
+                }
+                bucket.emplace_back(e.key, nullptr, false);
+                st.onStarted();
+                withDescriptor(key, *prog,
+                    [&](const WGPURenderPipelineDescriptor& d) { startAsync(h, e.key, d, *prog, true); });
+            }
+            if (now > 0)
+            {
+                WGPUPopErrorScopeCallbackInfo cb = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+                cb.mode = WGPUCallbackMode_AllowSpontaneous;
+                cb.callback = onPrewarmScope;
+                cb.userdata1 = this;
+                wgpuDevicePopErrorScope(omw::wg::device(), cb);
+            }
+            if (shippedRead && st.phase == PrewarmState::Ready && !prewarmList.empty())
+            {
+                shippedState("done");
+                std::printf("[gpu] prewarm: ready (%zu of %zu landed, %zu failed)\n", st.done - st.failed, st.total,
+                    st.failed);
+                prewarmList.clear();
+            }
         }
 
         // ---- buffers ----------------------------------------------------------------------
@@ -1011,6 +1307,101 @@ namespace OmwWgpu
                 kOcclusionQueries, kOcclusionSlots);
         }
 
+        void beginGpuTiming()
+        {
+            const double now = emscripten_get_now();
+            if (gpuTiming == GpuTiming::Unset)
+            {
+                gpuWindowStart = now;
+                const bool off = EM_ASM_INT({ return /[?&]gputime=0(&|#|$)/.test(location.search) ? 1 : 0; }) != 0;
+                gpuTiming = off ? GpuTiming::Off : GpuTiming::Estimate;
+                if (!off && omw::wg::hasFeature(WGPUFeatureName_TimestampQuery))
+                {
+                    WGPUQuerySetDescriptor qd = {};
+                    qd.label = sv("omw-gpu-time");
+                    qd.type = WGPUQueryType_Timestamp;
+                    qd.count = kTimeQueries;
+                    timeSet = wgpuDeviceCreateQuerySet(omw::wg::device(), &qd);
+                    timeResolve = createBuffer(std::uint64_t(kTimeQueries) * 8,
+                        WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc, "omw-gpu-time-resolve");
+                    timeRead = createBuffer(std::uint64_t(kTimeQueries) * 8, WGPUBufferUsage_MapRead, "omw-gpu-time-read");
+                    if (timeSet && timeResolve && timeRead)
+                        gpuTiming = GpuTiming::Queries;
+                }
+                std::printf("[gpu] frame time: %s\n",
+                    gpuTiming == GpuTiming::Queries ? "measured (one frame every half second; ?gputime=0 to stop)"
+                        : gpuTiming == GpuTiming::Estimate ? "estimated (no timestamp-query on this device)"
+                                                           : "off (?gputime=0)");
+            }
+            if (gpuTiming != GpuTiming::Off)
+                gpuTime.beginFrame(now);
+        }
+
+        // The timestamps of the pass about to begin, or null: not timed.
+        const WGPUPassTimestampWrites* timePass(omw::wg::gputime::Part part)
+        {
+            const int query = gpuTiming == GpuTiming::Queries ? gpuTime.pass(part) : -1;
+            if (query < 0)
+                return nullptr;
+            timeWrites.querySet = timeSet;
+            timeWrites.beginningOfPassWriteIndex = static_cast<std::uint32_t>(query);
+            timeWrites.endOfPassWriteIndex = static_cast<std::uint32_t>(query) + 1;
+            return &timeWrites;
+        }
+
+        // Finding 831: after the frame's submit, in one of its own and in an error scope: a submit with one bad command
+        // is refused as a whole, and an error the page hears of counts towards WebGL2 (index.html omwGpuErrorTrip).
+        void readGpuTime(std::uint32_t queries)
+        {
+            const std::uint64_t bytes = std::uint64_t(queries) * 8;
+            wgpuDevicePushErrorScope(omw::wg::device(), WGPUErrorFilter_Validation);
+            WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
+            wgpuCommandEncoderResolveQuerySet(enc, timeSet, 0, queries, timeResolve, 0);
+            wgpuCommandEncoderCopyBufferToBuffer(enc, timeResolve, 0, timeRead, 0, bytes);
+            WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
+            wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);
+            wgpuCommandBufferRelease(cmd);
+            wgpuCommandEncoderRelease(enc);
+            WGPUBufferMapCallbackInfo cb = {};
+            cb.mode = WGPUCallbackMode_AllowSpontaneous;
+            cb.callback = onTimeMapped;
+            cb.userdata1 = this;
+            cb.userdata2 = reinterpret_cast<void*>(static_cast<std::uintptr_t>(bytes));
+            wgpuBufferMapAsync(timeRead, WGPUMapMode_Read, 0, static_cast<std::size_t>(bytes), cb);
+            WGPUPopErrorScopeCallbackInfo pop = WGPU_POP_ERROR_SCOPE_CALLBACK_INFO_INIT;
+            pop.mode = WGPUCallbackMode_AllowSpontaneous;
+            pop.callback = [](WGPUPopErrorScopeStatus status, WGPUErrorType type, WGPUStringView message, void* u1, void*) {
+                if (status != WGPUPopErrorScopeStatus_Success || type == WGPUErrorType_NoError)
+                    return;
+                Impl& I = *static_cast<Impl*>(u1);
+                I.gpuTiming = GpuTiming::Estimate; // no more queries; the submit-to-done estimate goes on
+                I.logOnce("gpu-time-refused", "[gpu] frame time: not measured any more, refused: "
+                        + std::string(message.data ? message.data : "",
+                            message.data ? (message.length == WGPU_STRLEN ? std::strlen(message.data) : message.length) : 0));
+            };
+            pop.userdata1 = this;
+            wgpuDevicePopErrorScope(omw::wg::device(), pop);
+        }
+
+        static void onTimeMapped(WGPUMapAsyncStatus status, WGPUStringView, void* u1, void* u2)
+        {
+            Impl& I = *static_cast<Impl*>(u1);
+            const std::size_t bytes = reinterpret_cast<std::uintptr_t>(u2);
+            const bool ok = status == WGPUMapAsyncStatus_Success;
+            I.gpuWindow.add(I.gpuTime.mapped(
+                ok ? static_cast<const std::uint64_t*>(wgpuBufferGetConstMappedRange(I.timeRead, 0, bytes)) : nullptr));
+            if (ok)
+                wgpuBufferUnmap(I.timeRead);
+        }
+
+        static void onWorkDone(WGPUQueueWorkDoneStatus status, WGPUStringView, void* u1, void*)
+        {
+            Impl& I = *static_cast<Impl*>(u1);
+            I.gpuDonePending = false;
+            if (status == WGPUQueueWorkDoneStatus_Success)
+                I.gpuWindow.latency(emscripten_get_now() - I.gpuSubmitMs);
+        }
+
         static void onOcclusionMapped(WGPUMapAsyncStatus status, WGPUStringView, void* u1, void* u2)
         {
             Impl& I = *static_cast<Impl*>(u1);
@@ -1055,7 +1446,7 @@ namespace OmwWgpu
             {
                 flushPass(); // OT3-1017: (none at a frame start) a recorded call may name one
                 for (WGPUBuffer b : r.buffers)
-                    wgpuBufferRelease(b);
+                    bufGraveyard.drop(b, frameOpen);
                 r.buffers.clear();
                 r.mirrors.clear();
                 if (bindGroupsNameIt)
@@ -1106,6 +1497,7 @@ namespace OmwWgpu
                 wgpuBindGroupRelease(bg);
             bindGroups.clear();
             ++bindGroupEpoch; // OT3-1023: every Program::GroupMemo is stale
+            moved.all();
             releasedViews.clear();
             encState.reset();
         }
@@ -1135,6 +1527,7 @@ namespace OmwWgpu
                 if (names)
                 {
                     wgpuBindGroupRelease(it->second);
+                    moved.one(it->second);
                     it = bindGroups.erase(it);
                     ++bindGroupEpoch; // OT3-1023: a Program::GroupMemo may hold it
                 }
@@ -1145,11 +1538,23 @@ namespace OmwWgpu
             encState.reset(); // a released group's address may come back as a new one
         }
 
+        // Finding 1041: a buffer's GPU memory goes when it is destroyed; released only, it waited for the
+        // page's garbage collector. Emptied after the frame's submit (endFrame), like texGraveyard.
+        struct DestroyBuffer
+        {
+            void operator()(WGPUBuffer b) const
+            {
+                wgpuBufferDestroy(b);
+                wgpuBufferRelease(b);
+            }
+        };
+        omw::wg::Graveyard<WGPUBuffer, DestroyBuffer> bufGraveyard;
+
         // A vertex or index buffer the open pass may have bound is released.
         void releaseBuffer(WGPUBuffer b)
         {
             flushPass(); // OT3-1017: a recorded call may name it
-            wgpuBufferRelease(b);
+            bufGraveyard.drop(b, frameOpen);
             encState.reset();
         }
 
@@ -1201,7 +1606,7 @@ namespace OmwWgpu
             {
                 a->alloc.release();
                 for (WGPUBuffer b : a->retired)
-                    wgpuBufferRelease(b);
+                    bufGraveyard.drop(b, false);
                 a->retired.clear();
             }
         }
@@ -1248,7 +1653,7 @@ namespace OmwWgpu
                 return nullptr; // an upload comes first
             for (const VertexBuf::DrawRecord& r : v.records)
             {
-                if (!r.valid || r.epoch != recordEpoch || r.geometryVersion != d.geometryVersion || r.vsId != d.vertex.id
+                if (!r.valid || !recordHolds(r) || r.geometryVersion != d.geometryVersion || r.vsId != d.vertex.id
                     || r.fsId != d.fragment.id || r.clip != clip || r.primCount != d.primitives.size()
                     || !recordPassMatches(r) || !sameGlState(r.gl, d.gl))
                     continue;
@@ -1407,7 +1812,7 @@ namespace OmwWgpu
             return m;
         }
 
-        std::shared_ptr<Module> moduleFor(const ShaderSource& s, bool clipDistances)
+        std::shared_ptr<Module> moduleFor(const ShaderSource& s, bool clipDistances, bool quiet = false)
         {
             const auto cacheKey = std::make_pair(s.id, clipDistances);
             if (auto it = moduleByShader.find(cacheKey); it != moduleByShader.end())
@@ -1416,12 +1821,82 @@ namespace OmwWgpu
             for (const std::string& rel : wgslModuleCandidates(s.templateName, s.hash16, clipDistances, s.stage))
                 if ((m = loadModule(rel)))
                     break;
-            if (!m)
+            if (m && !s.key.empty())
+            {
+                // OT3-1801: which global define set this session's shaders come from.
+                loadFallbackIndex();
+                // Finding 1354: a source several sets share tells nothing once one of this session's own was seen.
+                if (const int set = fallbackIdx.setOf(s.hash16); set >= 0 && (fallbackSet < 0 || fallbackIdx.oneSet(s.hash16)))
+                    fallbackSet = set;
+            }
+            if (!m && !quiet)
+                logMiss(s);
+            moduleByShader[cacheKey] = m;
+            return m;
+        }
+
+        void loadFallbackIndex()
+        {
+            if (fallbackLoaded)
+                return;
+            fallbackLoaded = true;
+            std::string text;
+            if (readFile(wgslRoot + "/fallback.idx", text))
+                fallbackIdx.parse(text);
+        }
+
+        // OT3-1801: a scene program whose exact modules the bake lacks draws with the nearest baked key of
+        // the same template pair and global define set (FallbackIndex::choose), logged once per key; a pair
+        // with no such key is a true miss (logMiss: "[gpu] wgsl miss", which sends the page to WebGL2).
+        std::pair<std::shared_ptr<Module>, std::shared_ptr<Module>> fallbackPair(
+            const ShaderSource& v, const ShaderSource& f, bool clipDistances)
+        {
+            const auto cacheKey = std::make_tuple(v.id, f.id, clipDistances);
+            if (auto it = fallbackByPair.find(cacheKey); it != fallbackByPair.end())
+                return it->second;
+            std::pair<std::shared_ptr<Module>, std::shared_ptr<Module>> out;
+            loadFallbackIndex();
+            if (const auto c = fallbackIdx.choose(v.key, f.key, fallbackSet))
+            {
+                ShaderSource fv = v, ff = f;
+                fv.hash16 = c->vertHash;
+                ff.hash16 = c->fragHash;
+                std::shared_ptr<Module> vm, fm;
+                for (const std::string& rel : wgslModuleCandidates(fv.templateName, fv.hash16, clipDistances, fv.stage))
+                    if ((vm = loadModule(rel)))
+                        break;
+                for (const std::string& rel : wgslModuleCandidates(ff.templateName, ff.hash16, false, ff.stage))
+                    if ((fm = loadModule(rel)))
+                        break;
+                if (vm && fm)
+                {
+                    out = { vm, fm };
+                    logOnce("fallback:" + std::string(f.key),
+                        "[gpu] wgsl fallback: " + std::string(f.templateName) + " " + std::string(f.hash16) + " -> "
+                            + c->fragHash + (c->nearest ? " (nearest; asked: " : " (asked: ") + shortKey(f.key) + "; drawn: "
+                            + shortKey(std::string("|") + c->defines) + ")");
+                }
+            }
+            if (!out.first)
+            {
+                if (!moduleFor(v, clipDistances, true))
+                    logMiss(v);
+                if (!moduleFor(f, false, true))
+                    logMiss(f);
+            }
+            fallbackByPair[cacheKey] = out;
+            return out;
+        }
+
+        void logMiss(const ShaderSource& s)
+        {
             {
                 // The WG5 corpus input: what a WebGPU run asked for and the bake did not have, in
                 // the omw-shaderlog/1 source shape (window.omwShaderDump can merge it).
                 const std::string templateName(s.templateName), hash16(s.hash16);
-                logOnce("miss:" + templateName + hash16, "[gpu] wgsl miss: " + templateName + " " + hash16);
+                const std::string asked = shortKey(s.key); // finding 1354: the hash alone names nothing
+                logOnce("miss:" + templateName + hash16,
+                    "[gpu] wgsl miss: " + templateName + " " + hash16 + (asked.empty() ? "" : " (asked: " + asked + ")"));
                 static const std::string empty;
                 const std::string& glsl = s.glsl ? *s.glsl : empty;
                 // clang-format off
@@ -1432,8 +1907,6 @@ namespace OmwWgpu
                 }, templateName.c_str(), hash16.c_str(), glsl.c_str());
                 // clang-format on
             }
-            moduleByShader[cacheKey] = m;
-            return m;
         }
 
         // ---- programs (bind group + pipeline layouts) ---------------------------------------
@@ -1723,7 +2196,7 @@ namespace OmwWgpu
 
         void releaseTex(Tex& t)
         {
-            ++texGen; // OT3-1029: a kept texture group may name its view
+            ++texGen; // OT3-1029: a kept texture group may name its view (finding 1321: its group goes, purgeReleasedViews)
             if (t.attachView && t.attachView != t.view)
                 wgpuTextureViewRelease(t.attachView);
             if (t.view)
@@ -1752,7 +2225,8 @@ namespace OmwWgpu
         }
 
         Tex createTexture(TextureDim dim, TexFormat format, std::uint32_t w, std::uint32_t h, std::uint32_t layers,
-            std::uint32_t mips, WGPUTextureUsage usage, const char* label)
+            std::uint32_t mips, WGPUTextureUsage usage, const char* label,
+            omw::wg::rtguard::Target guard = omw::wg::rtguard::Target::None, const void* guardKey = nullptr)
         {
             Tex t;
             WGPUTextureDescriptor d = {};
@@ -1763,7 +2237,7 @@ namespace OmwWgpu
             d.format = toWgpu(format);
             d.mipLevelCount = mips;
             d.sampleCount = 1;
-            t.texture = wgpuDeviceCreateTexture(omw::wg::device(), &d);
+            t.texture = omw::wg::rtguard::createTarget(guard, guardKey, d);
             WGPUTextureViewDescriptor vd = {};
             vd.format = d.format;
             vd.dimension = toWgpu(dim);
@@ -1985,6 +2459,8 @@ namespace OmwWgpu
             }
             if (it != textures.end())
                 releaseTexKeepingBindGroups(it->second);
+            if (it != textures.end())
+                moved.one(src->id); // finding 1321: beside releaseTex's texGen: a source may get no texture below
             Tex t;
             if (src->renderTarget)
             {
@@ -2012,7 +2488,9 @@ namespace OmwWgpu
                     ? renderTargetMipLevels(src->fillsOwnMips, src->sampler.mipmapped, e.width, e.height)
                     : 1u;
                 t = createTexture(src->dim, f, e.width, e.height, src->depthOrLayers, mips, usage,
-                    mips > 1 ? "omw-rtt-mips" : "omw-rtt");
+                    mips > 1 ? "omw-rtt-mips" : "omw-rtt",
+                    // OT3-1822: the water cameras are the ones with a clip plane.
+                    passClip ? omw::wg::rtguard::Target::Water : omw::wg::rtguard::Target::Rtt, src->id);
                 want.format = static_cast<std::uint32_t>(f);
                 want.mips = mips;
                 // OT3-959: GL samples an RGB-family target (MyGUI's 1x1 GL_RGB dummy, an RGB
@@ -2025,6 +2503,7 @@ namespace OmwWgpu
             {
                 if (plan.conversion == Conversion::Unsupported)
                 {
+                    ++gTexSkipped; // OT3-1793: texSkipped= on [telemetry]
                     logOnce("fmt:" + plan.reason, "[gpu] texture skipped: " + plan.reason);
                     return nullptr;
                 }
@@ -2046,6 +2525,7 @@ namespace OmwWgpu
             Tex& slot = textures[src->id];
             slot = t;
             ++texGen; // OT3-1029: a source binds as another texture now
+            moved.one(src->id);
             return &slot;
         }
 
@@ -2151,6 +2631,7 @@ namespace OmwWgpu
                 shadowGraveyard.push_back(it->second.map);
             shadowArrays.erase(it);
             ++texGen; // OT3-1029: its cascades bind as defaults now
+            moved.all();
             dropBindGroups();
         }
 
@@ -2161,17 +2642,93 @@ namespace OmwWgpu
             shadowGraveyard.clear();
         }
 
+        // OT3-1822: the guard's calls, between frames.
+        static void dropTarget(void* user, omw::wg::rtguard::Target target, const void* key)
+        {
+            using omw::wg::rtguard::Target;
+            Impl& I = *static_cast<Impl*>(user);
+            switch (target)
+            {
+                case Target::Shadow:
+                    I.dropShadowArrays();
+                    break;
+                case Target::PostScene:
+                case Target::PostMsaa:
+                case Target::PostPingPong:
+                case Target::OpaqueDepth:
+                    I.postStale = true;
+                    break;
+                case Target::Water:
+                case Target::Rtt:
+                    if (auto it = I.textures.find(key); it != I.textures.end())
+                    {
+                        ++I.texGen;
+                        I.moved.one(key);
+                        I.releaseTexKeepingBindGroups(it->second);
+                        I.textures.erase(it);
+                    }
+                    break;
+                case Target::Depth:
+                    if (auto it = I.ownedDepth.find(key); it != I.ownedDepth.end())
+                    {
+                        wgpuTextureViewRelease(it->second.view);
+                        wgpuTextureDestroy(it->second.texture);
+                        wgpuTextureRelease(it->second.texture);
+                        I.ownedDepth.erase(it);
+                    }
+                    break;
+                case Target::Surface: // omw_webgpu.cpp's
+                case Target::None:
+                    break;
+            }
+        }
+
+        static void capsChanged(void* user)
+        {
+            Impl& I = *static_cast<Impl*>(user);
+            const omw::wg::rtguard::Caps was = I.rtCaps;
+            I.rtCaps = omw::wg::rtguard::caps();
+            if (I.rtCaps.msaaOff != was.msaaOff)
+                I.postStale = true;
+            if (I.rtCaps.shadowsHalved != was.shadowsHalved || I.rtCaps.shadowsOff != was.shadowsOff)
+                I.dropShadowArrays();
+        }
+
+        static omw::wg::rtguard::Facts rtFacts(void* user)
+        {
+            const Impl& I = *static_cast<Impl*>(user);
+            omw::wg::rtguard::Facts f;
+            f.samples = omw::wg::post::planPostScene(
+                I.postCfg.requestedSamples, I.postCfg.normals, I.postCfg.reversedZ).sceneSamples;
+            f.shadowArrays = static_cast<int>(I.shadowArrays.size());
+            f.scenePixels = std::uint64_t(I.postCfg.width) * I.postCfg.height;
+            f.hdr = renderTargetFormat(I.postCfg.colourInternalFormat) == TexFormat::RGBA16Float;
+            return f;
+        }
+
+        // Every cascade array, now: the smaller ones must not be made beside them.
+        void dropShadowArrays()
+        {
+            while (!shadowArrays.empty())
+                retireShadowArray(shadowArrays.begin()->first);
+            if (!frameOpen)
+                destroyShadowGraveyard();
+        }
+
         // The layer a cascade pass renders into. The group's array is (re)created when it needs
         // more layers or another size than it has (first frames, a settings change).
         const Tex* cascadeTarget(const TextureSource& src)
         {
             using namespace omw::wg::shadows;
-            const int res = static_cast<int>(src.width);
+            const int res = omw::wg::rtguard::shadowResolution(static_cast<int>(src.width), rtCaps); // OT3-1822
             CascadeSlot before;
             const bool had = cascades.find(src.id, before);
             const CascadeSlot slot = cascades.assign(src.id, res);
             if (!had || before.group != slot.group || before.layer != slot.layer)
+            {
                 ++texGen; // OT3-1029: the source binds another cascade layer (shadowTexture) now
+                moved.one(src.id);
+            }
             // Arrays of groups that emptied (a resolution change moves every cascade) go too.
             for (auto it = shadowArrays.begin(); it != shadowArrays.end();)
             {
@@ -2187,6 +2744,7 @@ namespace OmwWgpu
                 if (a.map.texture)
                     shadowGraveyard.push_back(a.map);
                 ++texGen; // OT3-1029: the group's layers are other views now
+                moved.all();
                 a = ShadowArray();
                 const std::string label = "omw-shadow-array-" + std::to_string(slot.group);
                 if (!createShadowMap(a.map, res, need, label.c_str()))
@@ -2337,12 +2895,14 @@ namespace OmwWgpu
             namespace post_ = omw::wg::post;
             // The scene pass keeps the engine's depth convention per draw (OT3-922: reverse-Z in
             // Chrome), so the depth resolve keeps the nearest sample under THAT convention.
-            const post_::MsaaPlan plan = post_::planPostScene(cfg.requestedSamples, cfg.normals, cfg.reversedZ);
+            const post_::MsaaPlan plan
+                = post_::planPostScene(rtCaps.msaaOff ? 1 : cfg.requestedSamples, cfg.normals, cfg.reversedZ);
             TexFormat f = renderTargetFormat(cfg.colourInternalFormat);
             if (f != TexFormat::RGBA16Float && f != TexFormat::RGBA8Unorm)
                 f = TexFormat::RGBA8Unorm;
-            if (post.sceneColour && postCfg == cfg)
+            if (post.sceneColour && postCfg == cfg && !postStale)
                 return true;
+            postStale = false;
             for (int i = 0; i < kPostSlots - 1; ++i) // the neutral texture stays
                 wrapPostTexture(static_cast<post_::UnitSource>(static_cast<int>(post_::UnitSource::SceneColour) + i),
                     nullptr, TexFormat::Undefined, false);
@@ -2399,7 +2959,7 @@ namespace OmwWgpu
             td.format = toWgpu(format);
             td.mipLevelCount = 1;
             td.sampleCount = 1;
-            d.texture = wgpuDeviceCreateTexture(omw::wg::device(), &td);
+            d.texture = omw::wg::rtguard::createTarget(omw::wg::rtguard::Target::Depth, id, td);
             d.view = wgpuTextureCreateView(d.texture, nullptr);
             d.width = w;
             d.height = h;
@@ -2498,7 +3058,7 @@ namespace OmwWgpu
         }
 
         // ---- pipelines ----------------------------------------------------------------------
-        WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog)
+        WGPURenderPipeline pipelineFor(const PipelineKey& key, const Program& prog, PipelineNeed need)
         {
             // OT3-983 (5e0d6f72 follow-up): encoded into kept capacity (a fresh vector per primitive
             // before), and a run of one material finds the previous primitive's key without the hash
@@ -2512,13 +3072,85 @@ namespace OmwWgpu
             // OT3-1029 (round 7): 8 bytes a step (the map's own index; PipelineKey::hash keeps fnv1a64).
             const std::uint64_t h = omw::wg::perf::wordHash(scratchKeyBytes.data(), scratchKeyBytes.size());
             auto& bucket = pipelines[h];
-            for (const auto& [k, p] : bucket)
-                if (k == scratchKeyBytes)
+            for (PipelineSlot& slot : bucket)
+                if (slot.key == scratchKeyBytes)
                 {
-                    lastPipeline.remember(scratchKeyBytes, p);
-                    return p;
+                    if (slot.pipeline == nullptr)
+                    {
+                        if (!slot.failed && need != PipelineNeed::Now) // OT3-1789: still in flight
+                        {
+                            if (!slot.wait.over(frameSerial))
+                            {
+                                pipelineStats.onWaitingDraw(); // OT3-2084
+                                return nullptr;
+                            }
+                            logOnce("pipeline-overdue", "[gpu] a pipeline has not landed in "
+                                    + std::to_string(kPipelineWaitFrames) + " frames: made by the draw");
+                        }
+                        // OT3-2084: this pass is drawn once and cannot wait for the one in flight (the
+                        // prewarm's, at a load): made now; onPipelineAsync drops the late one.
+                        // Finding 825: and one refused off the main thread is made here, once. A rejected
+                        // promise is no WebGPU error: its draws stayed skipped for the session, and the page
+                        // did not know. This one is kept, valid or not; if not, the page hears of it.
+                        withDescriptor(key, prog, [&](const WGPURenderPipelineDescriptor& d) {
+                            slot.pipeline = createNow(d);
+                        });
+                        if (slot.pipeline == nullptr)
+                            return nullptr;
+                    }
+                    if (!slot.noted) // OT3-1836: a prewarmed one, drawn with for the first time this session
+                    {
+                        slot.noted = true;
+                        recordPipeline(prog, scratchKeyBytes);
+                    }
+                    lastPipeline.remember(scratchKeyBytes, slot.pipeline);
+                    return slot.pipeline;
                 }
 
+            WGPURenderPipeline p = nullptr;
+            withDescriptor(key, prog, [&](const WGPURenderPipelineDescriptor& d) {
+                if (!pipelineStats.createSync(need))
+                {
+                    const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
+                    // OT3-1789, finding 827: new in the picture, or past this frame's sync budget: compile
+                    // off the main thread. The entry
+                    // stays null (its draws are skipped, never recorded) until the callback fills it.
+                    bucket.emplace_back(scratchKeyBytes, nullptr, true); // recorded when it lands
+                    pipelineStats.onAsyncStart();
+                    pipelineStats.onWaitingDraw(); // OT3-2084
+                    startAsync(h, scratchKeyBytes, d, prog, false);
+                    perf.pipelineMs += emscripten_get_now() - t0;
+                    return;
+                }
+                p = createNow(d);
+            });
+            if (p == nullptr)
+                return nullptr;
+            bucket.emplace_back(scratchKeyBytes, p, true);
+            lastPipeline.remember(scratchKeyBytes, p);
+            recordPipeline(prog, scratchKeyBytes); // OT3-1792
+            return p;
+        }
+
+        // The scene's one synchronous creation (null when the device refuses it).
+        WGPURenderPipeline createNow(const WGPURenderPipelineDescriptor& d)
+        {
+            const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
+            WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
+            perf.pipelineMs += emscripten_get_now() - t0;
+            if (p != nullptr)
+            {
+                pipelineStats.onSyncCreate();
+                ++perf.pipelinesCreated;
+            }
+            return p;
+        }
+
+        // The render pipeline descriptor for a key (pipelineFor, and the OT3-1792 prewarm, which
+        // rebuilds it from a recorded key): `use` sees it while its arrays are alive.
+        template <class Use>
+        void withDescriptor(const PipelineKey& key, const Program& prog, Use&& use)
+        {
             // Vertex buffers: up to four, attributes sorted by location within each.
             std::vector<WGPUVertexAttribute> attrs[VertexBufferCount];
             std::uint64_t strides[VertexBufferCount] = { 0, 0, 16, 0 };
@@ -2596,14 +3228,87 @@ namespace OmwWgpu
             d.multisample.mask = 0xFFFFFFFF;
             d.multisample.alphaToCoverageEnabled = s.alphaToCoverage ? 1 : 0;
             d.fragment = &frag;
-            const double t0 = emscripten_get_now(); // OT3-1074 follow-up: pipelineMs
-            WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(omw::wg::device(), &d);
-            perf.pipelineMs += emscripten_get_now() - t0;
-            pipelineStats.onCreate();
-            ++perf.pipelinesCreated;
-            bucket.emplace_back(scratchKeyBytes, p);
-            lastPipeline.remember(scratchKeyBytes, p);
-            return p;
+            use(d);
+        }
+
+        // OT3-1789: createRenderPipelineAsync for one key; the callback files it under `bytes`
+        // (an entry the caller already put in the bucket, null until then).
+        void startAsync(std::uint64_t h, const std::vector<std::uint8_t>& bytes, const WGPURenderPipelineDescriptor& d,
+            const Program& prog, bool prewarm)
+        {
+            auto* pend = new PendingPipeline{ this, h, bytes, d.label, prewarm, &prog };
+            WGPUCreateRenderPipelineAsyncCallbackInfo cb = {};
+            cb.mode = WGPUCallbackMode_AllowSpontaneous;
+            cb.callback = onPipelineAsync;
+            cb.userdata1 = pend;
+            wgpuDeviceCreateRenderPipelineAsync(omw::wg::device(), &d, cb);
+        }
+
+        // OT3-1789: an async pipeline creation in flight (the key to file the result under).
+        struct PendingPipeline
+        {
+            Impl* impl;
+            std::uint64_t hash;
+            std::vector<std::uint8_t> key;
+            WGPUStringView label;
+            bool prewarm = false; // OT3-1792: started by the loading-screen prewarm
+            const Program* prog = nullptr; // programs are never released
+        };
+        static void onPipelineAsync(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline pipeline,
+            WGPUStringView message, void* u1, void* /*u2*/)
+        {
+            std::unique_ptr<PendingPipeline> pend(static_cast<PendingPipeline*>(u1));
+            Impl& I = *pend->impl;
+            const bool ok = status == WGPUCreatePipelineAsyncStatus_Success && pipeline != nullptr;
+            if (!ok)
+            {
+                if (pipeline)
+                    wgpuRenderPipelineRelease(pipeline);
+                pipeline = nullptr;
+                std::string why = message.data && message.length != WGPU_STRLEN
+                    ? std::string(message.data, message.length)
+                    : std::string(message.data ? message.data : "");
+                I.logOnce(pend->prewarm ? "pipeline-prewarm" : "pipeline-async",
+                    std::string(pend->prewarm ? "[gpu] prewarm" : "[gpu] async") + " pipeline creation failed (" + why
+                        + (pend->prewarm ? "): left to the first draw that needs it" : "): the next draw makes it"));
+            }
+            if (pend->prewarm)
+            {
+                prewarmState().onDone(ok);
+                if (!ok)
+                {
+                    // OT3-1836: a draw with this key makes it itself (a placeholder kept here would hide the
+                    // draw for the whole session), and the next boot does not try it again.
+                    auto& bucket = I.pipelines[pend->hash];
+                    bucket.erase(std::remove_if(bucket.begin(), bucket.end(),
+                                     [&](const PipelineSlot& s) { return s.key == pend->key && !s.pipeline; }),
+                        bucket.end());
+                    if (status != WGPUCreatePipelineAsyncStatus_CallbackCancelled && I.prewarmKept.drop(pend->key))
+                        I.prewarmDirty = true;
+                    return;
+                }
+            }
+            else
+            {
+                I.pipelineStats.onAsyncDone(ok);
+                ++I.perf.pipelinesCreated;
+                if (ok)
+                    I.recordPipeline(*pend->prog, pend->key);
+            }
+            for (PipelineSlot& slot : I.pipelines[pend->hash])
+                if (slot.key == pend->key)
+                {
+                    if (slot.pipeline)
+                    {
+                        // OT3-2084: a pass that could not wait made its own meanwhile, and draws hold it.
+                        if (pipeline)
+                            wgpuRenderPipelineRelease(pipeline);
+                        break;
+                    }
+                    slot.pipeline = pipeline;
+                    slot.failed = !ok;
+                    break;
+                }
         }
 
         // ---- ?wgdump=1 (OT3-248 diagnosis) ---------------------------------------------------
@@ -2842,6 +3547,7 @@ namespace OmwWgpu
             if (plan.matrices)
             {
                 recordFail = !direct;
+                recordWhy = omw::wg::perf::Unkept::Block;
                 return;
             }
             bool unsetHere = false; // (round 13: a member of this block GL answers from the program's last value)
@@ -2854,6 +3560,7 @@ namespace OmwWgpu
                     if ((!v.source && !v.token) || (!v.floats && !v.ints))
                     {
                         recordFail = true;
+                        recordWhy = omw::wg::perf::Unkept::Value;
                         return;
                     }
                     KeptDraw::Source& src = r.sources.emplace_back();
@@ -2866,6 +3573,7 @@ namespace OmwWgpu
                 else if (prog.wasSet(mem.id))
                 {
                     recordFail = true;
+                    noteUnkeepable(mem.id, mem.m->reflection.uniforms[mem.ui].name);
                     return;
                 }
                 else
@@ -2880,6 +3588,7 @@ namespace OmwWgpu
                 if (plan.opaqueMembers)
                 {
                     recordFail = true;
+                    recordWhy = omw::wg::perf::Unkept::Block;
                     return;
                 }
                 kb.layoutId = plan.layoutId;
@@ -2906,6 +3615,7 @@ namespace OmwWgpu
                 if (!tp.found[k] || !v.source)
                 {
                     recordFail = true;
+                    recordWhy = omw::wg::perf::Unkept::Value;
                     return;
                 }
                 KeptDraw::Source& src = r.sources.emplace_back();
@@ -2982,6 +3692,21 @@ namespace OmwWgpu
         bool bindResources(const Program& prog, const DrawInputs& inputs, WGPURenderPassEncoder rp,
             WGPUComputePassEncoder cp)
         {
+            // OT3-1514 (BR1): under the state the previous draw left (the bridge says so) with the program the
+            // last full bind of this pass bound, at the same frame, bind group epoch and texture generation
+            // (views released since are purged first: that moves the epoch), the blocks and texture groups
+            // that full bind recorded as reusable are bound again without an ask; the rest (the per-draw
+            // matrices, any answer without a token, groups resolved the slow way) as always. A draw being
+            // recorded for a later frame takes the full path. Otherwise a full bind is recorded for the next.
+            bool fast = false;
+            if (rp && fastBind == 1 && !recording && inputs.sameStateAsPrevious())
+            {
+                purgeReleasedViews();
+                fast = lastBind.matches(omw::wg::perf::LastBind::Key{ &prog, rp, frameSerial, bindGroupEpoch, texGen });
+            }
+            const bool capture = rp && !fast;
+            if (capture)
+                lastBind.begin(prog.groups.size());
             for (std::uint32_t g = 0; g < prog.groups.size(); ++g)
             {
                 const BindGroupLayoutInfo& info = prog.groups[g];
@@ -2992,6 +3717,54 @@ namespace OmwWgpu
                 dynamicOffsets.clear();
                 key.clear();
                 key.push_back(reinterpret_cast<std::uintptr_t>(info.layout));
+                // OT3-1514 (BR1): a texture group the last full bind found kept (TextureBindMemo) is bound
+                // again as that hit was, its notes replayed as a hit replays them.
+                if (fast)
+                    if (const omw::wg::perf::LastBind::Group* lg = lastBind.textureGroup(g))
+                    {
+                        Program::TextureGroupPlan& t = prog.texturePlan(g);
+                        if (!(t.pendingDraws && t.pendingNotes == lg->notes))
+                        {
+                            flushTextureNotes(t);
+                            t.pendingNotes = lg->notes;
+                        }
+                        if (!lg->notes.empty() && t.pendingDraws++ == 0 && !t.queued)
+                        {
+                            t.queued = true;
+                            notedGroups.emplace_back(&prog, g);
+                        }
+                        ++perf.textureGroupMemo;
+                        ++perf.fastBindGroups;
+                        WGPUBindGroup kept = static_cast<WGPUBindGroup>(const_cast<void*>(lg->bindGroup));
+                        if (encState.bindGroup(g, kept, nullptr, 0))
+                            passSetBindGroup(g, kept, 0, nullptr);
+                        continue;
+                    }
+                // A block's slice bound: its dynamic offset and ring buffer in the group's key.
+                auto bindSlice = [&](std::size_t bi, const ReflectedBlock& b, BlockPlan& plan, std::uint32_t chunk,
+                                     std::uint64_t offset) {
+#ifdef OMW_WGPU_BLOCK_SUM
+                    // OT3-1029 (round 9), osg-bench only: what each draw's shaders read from each block (the
+                    // bytes at its bound slice), folded in draw order: the same for two builds that bind the
+                    // same contents, wherever the slices are.
+                    omw::wg::perf::gBlockSum = (omw::wg::perf::gBlockSum ^ (std::uint64_t(g) << 56 | std::uint64_t(bi) << 48))
+                            * 0x100000001b3ull
+                        ^ omw::wg::perf::wordHash(uniformRing.mirrors[chunk].data() + offset, b.size);
+                    if (omw::wg::perf::gBlockSumLog)
+                        std::fprintf(omw::wg::perf::gBlockSumLog, "F %u %zu %016llx\n", g, bi,
+                            (unsigned long long)omw::wg::perf::wordHash(uniformRing.mirrors[chunk].data() + offset, b.size));
+                    for (const BlockPlan::Member& mem : plan.members) // round 12: by name
+                        omw::wg::perf::namedMember(mem.m->reflection.uniforms[mem.ui].name,
+                            uniformRing.mirrors[chunk].data() + offset + mem.layout.offset, mem.layout.extent);
+#else
+                    (void)bi;
+                    (void)b;
+                    (void)plan;
+#endif
+                    WGPUBuffer ringBuffer = uniformRing.buffers[chunk];
+                    dynamicOffsets.push_back(static_cast<std::uint32_t>(offset));
+                    key.push_back(reinterpret_cast<std::uintptr_t>(ringBuffer));
+                };
 
                 for (std::size_t bi = 0; bi < info.blocks.size(); ++bi)
                 {
@@ -3029,6 +3802,26 @@ namespace OmwWgpu
                     }
                     if (!plan.unusedLive.empty() && plan.unusedDraws++ == 0)
                         unusedPlans.push_back(&plan);
+                    // OT3-1514 (BR1): the slice the last full bind bound for this block, again: its asks would
+                    // all find their last write's token (nothing applied since). The unfound ones are counted
+                    // as member() counts them, so the misses per frame are the full path's.
+                    if (fast)
+                        if (const omw::wg::perf::LastBind::Block* lb = lastBind.reusableBlock(g, bi))
+                        {
+                            for (const std::uint32_t k : plan.unfound)
+                            {
+                                const BlockPlan::Member& mem = plan.members[plan.asked[k]];
+                                if (prog.wasSet(mem.id))
+                                    continue;
+                                if (const std::uint8_t seen = mem.m->uniformLogged[mem.ui])
+                                    noteMiss(false, static_cast<MissKind>(seen - 1), mem.id);
+                            }
+                            perf.uniformsSame += plan.foundCount;
+                            ++perf.uniformBlocks;
+                            ++perf.fastBindBlocks;
+                            bindSlice(bi, b, plan, lb->chunk, lb->offset);
+                            continue;
+                        }
                     // OT3-983: every uniform by the scene's name id: the bridge resolves a name once,
                     // not per draw. OT3-1025: the block's asks in one call.
                     const std::size_t asked = plan.asked.size();
@@ -3060,10 +3853,13 @@ namespace OmwWgpu
                     // One ask of the batch: kept (its last write's token), written, or not found (the
                     // program's last value kept, its miss counted).
                     std::uint64_t same = 0, written = 0;
+                    bool untokened = false; // OT3-1514: an answer every draw asks again (a builtin matrix)
                     auto member = [&](std::size_t k, bool missesToo) {
                         BlockPlan::Member& mem = plan.members[plan.asked[k]];
                         const UniformValue& v = plan.answers[k];
                         const bool found = plan.found[k];
+                        if (found && v.token == 0)
+                            untokened = true;
                         // OT3-1025: the values of the member's last write (its token): its bytes are
                         // already in the mirror, nothing to compare (and it was marked set then).
                         if (found && omw::wg::uniforms::sameToken(mem.token, v.token))
@@ -3225,25 +4021,13 @@ namespace OmwWgpu
                             blockSlices.keep(plan.layoutId, plan.identHash, plan.idents.data(), plan.idents.size(),
                                 frameSerial, chunk, offset);
                     }
-#ifdef OMW_WGPU_BLOCK_SUM
-                    // OT3-1029 (round 9), osg-bench only: what each draw's shaders read from each block (the
-                    // bytes at its bound slice), folded in draw order: the same for two builds that bind the
-                    // same contents, wherever the slices are.
-                    omw::wg::perf::gBlockSum = (omw::wg::perf::gBlockSum ^ (std::uint64_t(g) << 56 | std::uint64_t(bi) << 48))
-                            * 0x100000001b3ull
-                        ^ omw::wg::perf::wordHash(uniformRing.mirrors[chunk].data() + offset, b.size);
-                    if (omw::wg::perf::gBlockSumLog)
-                        std::fprintf(omw::wg::perf::gBlockSumLog, "F %u %zu %016llx\n", g, bi,
-                            (unsigned long long)omw::wg::perf::wordHash(uniformRing.mirrors[chunk].data() + offset, b.size));
-                    for (const BlockPlan::Member& mem : plan.members) // round 12: by name
-                        omw::wg::perf::namedMember(mem.m->reflection.uniforms[mem.ui].name,
-                            uniformRing.mirrors[chunk].data() + offset + mem.layout.offset, mem.layout.extent);
-#endif
                     if (recording)
                         recordKeptBlock(prog, g, bi, b, plan, direct);
-                    WGPUBuffer ringBuffer = uniformRing.buffers[chunk];
-                    dynamicOffsets.push_back(static_cast<std::uint32_t>(offset));
-                    key.push_back(reinterpret_cast<std::uintptr_t>(ringBuffer));
+                    // OT3-1514 (BR1): bound again by a same-state draw unless it holds the per-draw matrices or
+                    // an answer without a token (asked again every draw), or its unfound asks are not tracked.
+                    if (capture)
+                        lastBind.block(g, bi, !plan.matrices && !direct && !untokened && plan.tracked, chunk, offset);
+                    bindSlice(bi, b, plan, chunk, offset);
                 }
 #ifdef OMW_WGPU_BLOCK_SUM
                 omw::wg::perf::namedFold();
@@ -3300,6 +4084,8 @@ namespace OmwWgpu
                         ++perf.textureGroupMemo;
                         if (recording)
                             recordKeptTextures(*tp, info, e->bindGroup, e->notes);
+                        if (capture) // OT3-1514 (BR1)
+                            lastBind.textures(g, e->bindGroup, e->notes);
                         WGPUBindGroup kept = static_cast<WGPUBindGroup>(e->bindGroup);
                         if (encState.bindGroup(g, kept, nullptr, 0))
                             passSetBindGroup(g, kept, 0, nullptr);
@@ -3488,6 +4274,8 @@ namespace OmwWgpu
                     noteRecord = nullptr;
                     if (keepGroup)
                         tp->memo.keep(tp->now.data(), tp->asks.size(), texGen, bindGroupEpoch, bg, tp->notes);
+                    if (capture && keepGroup) // OT3-1514 (BR1): the next draw finds it kept: bound as that hit
+                        lastBind.textures(g, bg, tp->notes);
                 }
                 // OT3-1029 (round 11): a kept draw binds this group again as a texture group kept with its
                 // sources, or as blocks only (looked up again from the frame's slices); nothing else.
@@ -3496,7 +4284,10 @@ namespace OmwWgpu
                     if (tp && keepGroup)
                         recordKeptTextures(*tp, info, bg, tp->notes);
                     else if (!info.textures.empty() || !info.samplers.empty() || !info.storage.empty() || !rp)
+                    {
                         recordFail = true;
+                        recordWhy = omw::wg::perf::Unkept::Block;
+                    }
                     else
                         recording->groups.emplace_back();
                 }
@@ -3514,6 +4305,13 @@ namespace OmwWgpu
                     wgpuComputePassEncoderSetBindGroup(cp, g, bg, dynamicOffsets.size(), dynamicOffsets.data());
                 }
             }
+            // OT3-1514 (BR1): at the generations the lookups above may have moved.
+            if (capture)
+                lastBind.commit(omw::wg::perf::LastBind::Key{ &prog, rp, frameSerial, bindGroupEpoch, texGen });
+            if (fast)
+                ++perf.fastBinds;
+            if (rp)
+                ++omw::wg::perf::gPassBinds; // OT3-2367
             return true;
         }
 
@@ -3632,6 +4430,59 @@ namespace OmwWgpu
         return mImpl->frameOpen;
     }
 
+    void Scene::samplersChanged()
+    {
+        ++mImpl->texGen;
+        mImpl->moved.all();
+    }
+
+    bool Scene::pictureWaiting() const
+    {
+        return mImpl->pictureWaiting;
+    }
+
+    std::uint64_t Scene::waitingDraws() const
+    {
+        return mImpl->pipelineStats.waitingDraws;
+    }
+
+    std::uint64_t Scene::deferredDraws() const
+    {
+        return mImpl->pipelineStats.deferredDraws;
+    }
+
+    bool Scene::textureUploaded(const TextureSource& src) const
+    {
+        const auto it = mImpl->textures.find(src.id);
+        return it != mImpl->textures.end() && it->second.version == src.version;
+    }
+
+    bool Scene::bakedNames(const std::string& glsl, std::vector<omw::wg::gllink::Name>& out) const
+    {
+        out.clear();
+        if (!ready() || glsl.empty())
+            return false;
+        const std::string hash16 = sha256Hex(glsl).substr(0, 16);
+        // The clip variant of a vertex shader too: it reads the plane its base may not.
+        for (const char* stage : { "vert", "frag" })
+        {
+            bool found = false;
+            for (const char* variant : { "", ".clip" })
+            {
+                const std::string path = mImpl->wgslRoot + "/" + hash16 + "." + stage + variant + ".wgsl";
+                std::string code, reflect, error;
+                Reflection r;
+                if (!readFile(path, code) || !readFile(path + ".reflect", reflect) || !parseReflection(reflect, r, error))
+                    continue;
+                found = true;
+                namesRead(r, code, out);
+            }
+            if (found)
+                return true;
+        }
+        return false;
+    }
+
     void Scene::setWgslRoot(std::string root)
     {
         mImpl->wgslRoot = std::move(root);
@@ -3662,11 +4513,20 @@ namespace OmwWgpu
             endFrame();
         if (!omw::wg::device())
             return false;
+        if (!I.rtReady)
+        {
+            omw::wg::rtguard::setOwner({ &I, Impl::dropTarget, Impl::capsChanged, Impl::rtFacts });
+            I.rtCaps = omw::wg::rtguard::caps(); // what an earlier session had to step down to
+            I.rtReady = true;
+        }
+        if (omw::wg::rtguard::halted())
+            return false; // OT3-1822: the page is reloading
         int sw = 0, sh = 0;
         if (!omw::wg::acquireSurfaceTexture(I.surfaceTexture, sw, sh))
             return false;
         I.surfaceWidth = static_cast<std::uint32_t>(sw);
         I.surfaceHeight = static_cast<std::uint32_t>(sh);
+        omw::wg::rtguard::frameOpened(); // OT3-1822: before the first use of a texture that may be poisoned
         I.surfaceView = wgpuTextureCreateView(I.surfaceTexture, nullptr);
         if (!I.presentedOnce)
         {
@@ -3693,6 +4553,60 @@ namespace OmwWgpu
                 I.passBatching ? "on (the scene pass's encoder calls replayed by one JS call per pass; ?wgbatch=0 for direct calls)"
                                : "off (direct emdawnwebgpu calls: ?wgbatch=0 or __omwWgpuBatch = false)");
         }
+        if (I.drawTimers < 0)
+        {
+            // OT3-1503 (WT1): the per-draw timers cost 0.6-0.8 ms a frame in Chrome; only a reader of
+            // drawMs/gatherMs/bindMs pays for them.
+            const int url = EM_ASM_INT({
+                var m = /[?&]wgperf=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+                return m ? (m[1] === "1" ? 1 : 0) : -1;
+            });
+            const int flag = EM_ASM_INT({
+                var b = globalThis.__omwWgpuPerfTimers;
+                return b === true ? 1 : b === false ? 0 : -1;
+            });
+#ifdef OMW_TEST_HOOKS
+            const int testBuild = 1;
+#else
+            const int testBuild = 0;
+#endif
+            I.drawTimers = omw::wg::perf::drawTimersWanted(url, flag, testBuild) ? 1 : 0;
+            I.drawTimes.enabled = I.drawTimers == 1;
+            std::printf("[gpu] draw timers: %s\n",
+                I.drawTimers ? "on (drawMs/gatherMs/bindMs sampled; ?wgperf=0 to stop)"
+                             : "off (drawMs/gatherMs/bindMs not measured; ?wgperf=1 to time draws)");
+        }
+        if (I.appearLate < 0)
+        {
+            const int url = EM_ASM_INT({
+                var m = /[?&]wgappear=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+                return m ? (m[1] === "1" ? 1 : 0) : -1;
+            });
+            const int flag = EM_ASM_INT({
+                var b = globalThis.__omwWgpuAppear;
+                return b === true ? 1 : b === false ? 0 : -1;
+            });
+            I.appearLate = omw::wg::perf::passBatchingWanted(url, flag) ? 1 : 0;
+            std::printf("[gpu] new things: %s\n",
+                I.appearLate ? "appear when their pipeline is ready (?wgappear=0 makes two a frame on the spot)"
+                             : "two pipelines a frame on the spot (?wgappear=0 or __omwWgpuAppear = false)");
+        }
+        if (I.fastBind < 0)
+        {
+            // OT3-1514 (BR1): on unless ?wgfastbind=0 or globalThis.__omwWgpuFastBind === false (every draw asks all).
+            const int url = EM_ASM_INT({
+                var m = /[?&]wgfastbind=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+                return m ? (m[1] === "1" ? 1 : 0) : -1;
+            });
+            const int flag = EM_ASM_INT({
+                var b = globalThis.__omwWgpuFastBind;
+                return b === true ? 1 : b === false ? 0 : -1;
+            });
+            I.fastBind = omw::wg::perf::fastBindWanted(url, flag) ? 1 : 0;
+            std::printf("[gpu] same-state bind fast path: %s\n",
+                I.fastBind ? "on (a draw under the previous draw's state asks only its matrices; ?wgfastbind=0 for all)"
+                           : "off (every draw asks every uniform and texture: ?wgfastbind=0 or __omwWgpuFastBind = false)");
+        }
         if (I.arenaMode < 0)
         {
             // OT3-1020: on unless ?wgarena=0 or globalThis.__omwWgpuArena === false (a buffer per
@@ -3707,6 +4621,8 @@ namespace OmwWgpu
                 return b === true ? 1 : b === false ? 0 : -1;
             });
             I.arenaMode = omw::wg::arena::arenaWanted(url, flag) ? 1 : 0;
+            for (Impl::GpuArena* a : { &I.vertexArena, &I.index16Arena, &I.index32Arena })
+                a->max = omw::wg::arena::arenaCap(omw::wg::maxBufferSize());
             std::printf("[gpu] geometry arenas: %s\n",
                 I.arenaMode ? "on (static vertices and indices sub-allocated in shared buffers, bound once per pass; ?wgarena=0 for a buffer each)"
                             : "off (a buffer per geometry and per primitive set: ?wgarena=0 or __omwWgpuArena = false)");
@@ -3715,6 +4631,7 @@ namespace OmwWgpu
         I.ensureOcclusion();
         I.occlusion.beginFrame();
         I.encoder = wgpuDeviceCreateCommandEncoder(omw::wg::device(), nullptr);
+        I.beginGpuTiming(); // OT3-1893
         I.cascades.beginFrame();
         I.postSceneThisFrame = I.postDepthResolved = false;
         I.inner = Impl::InnerPass(); // OT3-963: an inner pass never spans frames
@@ -3735,7 +4652,9 @@ namespace OmwWgpu
         ++I.frameSerial;
         I.clearMisses(); // OT3-982: this frame's misses by name id
         I.createdAtFrameStart = I.pipelineStats.created;
+        I.waitingAtFrameStart = I.pipelineStats.waitingDraws;
         I.pipelineStats.beginFrame(frameNumber);
+        I.prewarmTick(); // OT3-1792
         I.frameOpen = true;
         return true;
     }
@@ -3758,11 +4677,27 @@ namespace OmwWgpu
             wgpuCommandEncoderCopyBufferToBuffer(I.encoder, I.occlusionResolve, 0,
                 I.occlusionRead[I.occlusion.frameSlot()], 0, std::uint64_t(queries) * 8);
         }
+        const bool timedFrame = I.gpuTime.timing(); // OT3-1893
+        const std::uint32_t timeQueries = I.gpuTime.endFrame();
         // WG9-WG12 hooks (readback of the surface, ...) with this frame's encoder and surface.
         omw::wg::runBeforeSubmitHooks(I.encoder, I.surfaceTexture, static_cast<int>(I.surfaceWidth),
             static_cast<int>(I.surfaceHeight));
         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(I.encoder, nullptr);
         wgpuQueueSubmit(omw::wg::queue(), 1, &cmd);
+        omw::wg::rtguard::frameSubmitted(); // OT3-1822
+        if (omw::wg::lost::gTrail.submitted({ I.frameSerial, emscripten_get_now(), I.stats.draws, I.stats.passes,
+                I.pipelineStats.created - I.createdAtFrameStart }))
+        {
+            WGPUQueueWorkDoneCallbackInfo done = {};
+            done.mode = WGPUCallbackMode_AllowSpontaneous;
+            done.callback = [](WGPUQueueWorkDoneStatus status, WGPUStringView, void*, void*) {
+                if (status == WGPUQueueWorkDoneStatus_Success)
+                    omw::wg::lost::gTrail.finished(emscripten_get_now());
+                else
+                    omw::wg::lost::gTrail.gaveUp(); // finding 1319
+            };
+            wgpuQueueOnSubmittedWorkDone(omw::wg::queue(), done);
+        }
         if (const int slot = I.occlusion.submitted(); slot >= 0)
         {
             WGPUBufferMapCallbackInfo cb = {};
@@ -3772,9 +4707,22 @@ namespace OmwWgpu
             cb.userdata2 = reinterpret_cast<void*>(static_cast<std::intptr_t>(slot));
             wgpuBufferMapAsync(I.occlusionRead[slot], WGPUMapMode_Read, 0, std::size_t(Impl::kOcclusionQueries) * 8, cb);
         }
+        if (timeQueries)
+            I.readGpuTime(timeQueries);
+        if (timedFrame && !I.gpuDonePending)
+        {
+            I.gpuDonePending = true;
+            I.gpuSubmitMs = emscripten_get_now();
+            WGPUQueueWorkDoneCallbackInfo cb = {};
+            cb.mode = WGPUCallbackMode_AllowSpontaneous;
+            cb.callback = Impl::onWorkDone;
+            cb.userdata1 = &I;
+            wgpuQueueOnSubmittedWorkDone(omw::wg::queue(), cb);
+        }
         omw::wg::runAfterSubmitHooks();
         I.destroyShadowGraveyard(); // WG9: arrays replaced this frame, now that its commands are queued
         I.destroyTexGraveyard(); // OT3-982: textures replaced this frame, likewise
+        I.bufGraveyard.submitted(); // finding 1041: and buffers
         I.retireArenas(); // OT3-1020: arena ranges freed this frame are reusable, grown-out buffers go
         wgpuCommandBufferRelease(cmd);
         wgpuCommandEncoderRelease(I.encoder);
@@ -3786,6 +4734,8 @@ namespace OmwWgpu
         I.frameOpen = false;
         I.flushAllUnused(); // OT3-1029 (round 9): this frame's draws' unused names, before the counts are read
         I.last = I.stats;
+        I.pictureWaiting = I.pipelineStats.waitingDraws != I.waitingAtFrameStart;
+        I.health.addFrame(I.stats.missingModules, I.stats.missingTextures, I.stats.missingUniforms, I.stats.skipped);
         // OT3-983: the frame's cost breakdown, averaged over 5 s.
         {
             const double now = emscripten_get_now();
@@ -3825,6 +4775,12 @@ namespace OmwWgpu
                 using omw::wg::perf::FramePerf;
                 const omw::wg::perf::PerfWindow& w = I.perfWindow;
                 std::printf("%s\n", w.line(I.frameNumber, now).c_str());
+                // OT3-2277: the leaves drawn in full, by why (with the kept draws: leaves=)
+                const std::string unkept
+                    = omw::wg::perf::unkeptText(I.unkeptSeen, omw::wg::perf::gUnkept, w.frames());
+                I.unkeptSeen = omw::wg::perf::gUnkept;
+                if (!unkept.empty())
+                    std::printf("[gpu] draws not kept a frame: %s\n", unkept.c_str());
                 const double v[17] = { double(I.frameNumber), double(w.frames()), w.avg(&FramePerf::draws),
                     w.avgMs(&FramePerf::drawMs), w.avgMs(&FramePerf::frameMs), w.maxFrameMs(),
                     w.avgMs(&FramePerf::submitMs), w.avg(&FramePerf::pipelinesCreated),
@@ -3843,6 +4799,21 @@ namespace OmwWgpu
                 // EM_ASM takes at most 16 arguments ($0..$15): a $16 is "ReferenceError: $16 is not defined"
                 // every publish (s992 on 6ad759d4), so the 17th value is set by a call of its own.
                 EM_ASM({ globalThis.__omwWgpuPerf.opaqueDepth = $0; }, v[16]);
+                if (I.gpuTiming != Impl::GpuTiming::Off) // OT3-1893: null = no reading in this window
+                {
+                    using omw::wg::gputime::Part;
+                    const omw::wg::gputime::Window& t = I.gpuWindow;
+                    EM_ASM(
+                        {
+                            var n = function(x) { return x < 0 ? null : x; };
+                            Object.assign(globalThis.__omwWgpuPerf, { gpuMs: n($0), gpuMaxMs: n($1), gpuTimed: $2, gpuEstMs: n($3),
+                                gpuShadow: n($4), gpuBefore: n($5), gpuScene: n($6), gpuPost: n($7), gpuCanvas: n($8) });
+                        },
+                        t.ms(), t.maxMs(), double(t.count()), t.estimateMs(now - I.gpuWindowStart, w.frames()),
+                        t.part(Part::Shadow), t.part(Part::Before), t.part(Part::Scene), t.part(Part::Post), t.part(Part::Canvas));
+                    I.gpuWindow.reset();
+                    I.gpuWindowStart = now;
+                }
                 EM_ASM({ globalThis.__omwWgpuPerf.glSkipped = $0; }, w.avg(&FramePerf::glSkipped));
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { osgFinds: $0, plans: $1, keyMemo: $2 }); },
                     w.avg(&FramePerf::osgFinds), w.avg(&FramePerf::attributePlansReused),
@@ -3861,6 +4832,8 @@ namespace OmwWgpu
                 // the bind groups found by their program group's memo.
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { timed: $0, bgMemo: $1 }); },
                     w.avg(&FramePerf::timedDraws), w.avg(&FramePerf::bindGroupMemo));
+                // OT3-1503: drawTimers 0 = drawMs/gatherMs/bindMs are not measurements, only zeros.
+                EM_ASM({ globalThis.__omwWgpuPerf.drawTimers = $0; }, I.drawTimers);
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { same: $0, kept: $1, leaves: $2, texMemo: $3, sparse: $4 }); },
                     w.avg(&FramePerf::uniformsSame), w.avg(&FramePerf::uniformsKept), w.avg(&FramePerf::fastLeaves),
                     w.avg(&FramePerf::textureGroupMemo), w.avg(&FramePerf::uniformBatchesSparse));
@@ -3871,10 +4844,23 @@ namespace OmwWgpu
                 // OT3-1029 (round 11): kept draws, and why the others were not (wg_keep.hpp Verdict; keepScene: the
                 // scene refused a checked record).
                 EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { keptDraws: $0, keepMiss: $1, keepRecords: $2, keepNone: $3,
-                    keepEpoch: $4, keepGeometry: $5, keepChain: $6, keepTexture: $7, keepUniform: $8, keepScene: $9 }); },
+                    keepEpoch: $4, keepGeometry: $5, keepChain: $6, keepTexture: $7, keepUniform: $8, keepScene: $9, keptHeld: $10 }); },
                     w.avg(&FramePerf::keptDraws), w.keepMissesAvg(), w.avg(&FramePerf::keepRecords), w.keepMissesAvg(1),
                     w.keepMissesAvg(2), w.keepMissesAvg(3), w.keepMissesAvg(4), w.keepMissesAvg(5), w.keepMissesAvg(6),
-                    w.keepMissesAvg(8));
+                    w.keepMissesAvg(8), w.avg(&FramePerf::keptHeld)); // keptHeld: finding 1321
+                EM_ASM({ globalThis.__omwWgpuPerf.unkept = UTF8ToString($0); }, unkept.c_str()); // OT3-2277
+                EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { graphNodes: $0, graphMade: $1 }); },
+                    double(omw::wg::perf::gGraphNodes), double(omw::wg::perf::gGraphMade)); // OT3-2413
+                // OT3-1793: the window's health sums for [telemetry] (missModules= ... texSkipped=), not per frame.
+                I.health.addTotals(I.pipelineStats.deferredDraws, I.pipelineStats.asyncFailed, gTexSkipped);
+                {
+                    const HealthWindow::Sums h = I.health.take();
+                    EM_ASM({ Object.assign(globalThis.__omwWgpuPerf, { missModules: $0, missTextures: $1, missUniforms: $2,
+                        skippedDraws: $3, keptSum: $4, pendingPipelines: $5, deferredDraws: $6, asyncFail: $7, texSkipped: $8 }); },
+                        double(h.missModules), double(h.missTextures), double(h.missUniforms), double(h.skippedDraws),
+                        w.sum(&FramePerf::keptDraws), double(I.pipelineStats.asyncPending), double(h.deferredDraws),
+                        double(h.asyncFail), double(h.texSkipped));
+                }
                 // clang-format on
                 I.perfWindow.restart(now);
             }
@@ -3883,6 +4869,7 @@ namespace OmwWgpu
         // Warm-up: the harness can call omw_wgpu_mark_warm(); otherwise 600 frames (about 10 s)
         // in a row with no new pipeline count as warm.
         I.pipelineStats.endFrame();
+        I.prewarmSave(emscripten_get_now()); // OT3-1792
         if (I.pipelineStats.created == I.createdAtFrameStart)
             ++I.framesWithoutCreation;
         else
@@ -3896,13 +4883,17 @@ namespace OmwWgpu
             const std::string line = I.pipelineStats.takeLogLine();
             if (!line.empty())
                 std::printf("%s\n", line.c_str());
-            // OT3-248: also every 600 frames, so a capture shows steady-state counters.
-            // OT3-982: and once a second while a draw misses something GL has (missing*), with the
-            // names behind every count (real misses, GL defaults, GL-unused), most draws first.
-            if (I.frameNumber == I.firstFrame || I.last.skipped || I.last.missingUniforms || I.last.missingTextures
-                || I.frameNumber >= I.lastCountersFrame + 600)
+            // OT3-248: every 600 frames, so a capture shows steady-state counters.
+            // OT3-982: and when a draw misses something GL has (missing*), with the names behind every
+            // count (real misses, GL defaults, GL-unused), most draws first. OT3-1841: each set of
+            // names once, not once a second (a test build keeps that: the harness reads it per view).
+#ifdef OMW_TEST_HOOKS
+            constexpr bool everySecond = true;
+#else
+            constexpr bool everySecond = false;
+#endif
+            if (I.countersLog.due(I.frameNumber, I.last.skipped != 0, I.missCounts.missingSet(), everySecond))
             {
-                I.lastCountersFrame = I.frameNumber;
                 std::printf("[gpu] frame %llu: draws=%llu skipped=%llu passes=%llu missingModules=%llu "
                             "missingUniforms=%llu missingTextures=%llu glDefaultUniforms=%llu unusedUniforms=%llu "
                             "glDefaultTextures=%llu unusedTextures=%llu\n",
@@ -3939,6 +4930,7 @@ namespace OmwWgpu
         I.passColorCount = 0;
         I.passOpaqueAlpha = 0;
         I.postScenePass = false; // WG10: beginPostScenePass sets it
+        I.passMuted = false;
         I.passSamples = 1;
         I.passConv = passConvention(t);
         I.lastTarget = t;
@@ -3994,6 +4986,12 @@ namespace OmwWgpu
             {
                 depthView = tex->attachView;
                 I.passDepth = tex->format;
+                if (cascade) // OT3-1822: a cascade may be smaller than the engine's texture
+                {
+                    w = tex->width;
+                    h = tex->height;
+                    I.passMuted = I.rtCaps.shadowsOff;
+                }
             }
         }
         else
@@ -4029,22 +5027,28 @@ namespace OmwWgpu
         d.colorAttachments = colors;
         d.depthStencilAttachment = depthView ? &depth : nullptr;
         d.occlusionQuerySet = I.occlusionSet; // WG7: any camera may draw the sun's queries
+        d.timestampWrites = I.timePass(omw::wg::gputime::partOf(cascade, t.surface, I.postSceneThisFrame)); // OT3-1893
         I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
         I.encState.reset(); // OT3-983: a new encoder has nothing bound
+        I.lastBind.invalidate(); // OT3-1514: a pass handle may come back at an earlier one's address
         I.passQueries = I.occlusionSet != nullptr;
         ++I.stats.passes;
         I.passViewport[0] = I.passViewport[1] = 0.f;
         I.passViewport[2] = static_cast<float>(w);
         I.passViewport[3] = static_cast<float>(h);
-        if (t.viewport[2] > 0 && t.viewport[3] > 0)
+        int vp[4] = { t.viewport[0], t.viewport[1], t.viewport[2], t.viewport[3] };
+        if (cascade && I.passDepth != TexFormat::Undefined && t.depth->width != w && t.depth->width > 0)
+            for (int& v : vp) // the engine's viewport, in the halved cascade
+                v = static_cast<int>(std::int64_t(v) * w / t.depth->width);
+        if (vp[2] > 0 && vp[3] > 0)
         {
             // GL's viewport origin is bottom-left, WebGPU's top-left. In a texture pass clip y
             // is flipped (rows keep GL order), so GL's y is already the texture's row: no flip.
             // WG11: glRectToWebGpu also keeps the rect inside the attachment (WebGPU rejects a
             // viewport past it), e.g. a global-map overlay cell (globalmap.cpp: one camera per
             // explored cell, viewport = the cell's rect in the overlay texture).
-            const omw::wg::gui::Rect r = omw::wg::gui::glRectToWebGpu(t.viewport[0], t.viewport[1], t.viewport[2],
-                t.viewport[3], static_cast<int>(w), static_cast<int>(h),
+            const omw::wg::gui::Rect r = omw::wg::gui::glRectToWebGpu(vp[0], vp[1], vp[2],
+                vp[3], static_cast<int>(w), static_cast<int>(h),
                 t.surface ? omw::wg::Surface::Canvas : omw::wg::Surface::RenderTexture);
             if (r.w > 0 && r.h > 0)
             {
@@ -4086,6 +5090,8 @@ namespace OmwWgpu
     bool Scene::draw(const DrawSource& draw)
     {
         Impl& I = *mImpl;
+        if (I.pass && I.passMuted)
+            return true; // OT3-1822: shadows are off
         if (!I.pass || !draw.inputs)
         {
             ++I.stats.skipped;
@@ -4129,9 +5135,11 @@ namespace OmwWgpu
         // OT3-1029 (round 11): the KeptDraw this draw fills for a later frame (bindResources' blocks and
         // groups, the primitives below), left invalid when anything of it cannot be kept.
         KeptDraw* const kr = draw.record;
+        using omw::wg::perf::Unkept;
         if (kr)
         {
             kr->valid = false;
+            kr->refused = static_cast<std::uint8_t>(Unkept::State);
             kr->sources.clear();
             kr->textures.clear();
             kr->blocks.clear();
@@ -4146,6 +5154,7 @@ namespace OmwWgpu
         } recordingEnd{ I };
         I.recording = kr && recordable ? kr : nullptr;
         I.recordFail = false;
+        I.recordWhy = Unkept::State;
         Impl::ProgramMemo& pm = I.programMemo;
         if (rec)
         {
@@ -4155,12 +5164,20 @@ namespace OmwWgpu
         else if (!(pm.prog && draw.vertex.id && draw.fragment.id && pm.vsId == draw.vertex.id && pm.fsId == draw.fragment.id
                 && pm.clip == clipHw))
         {
-            const auto vsp = I.moduleFor(draw.vertex, clipHw);
-            const auto fsp = I.moduleFor(draw.fragment, false);
+            auto vsp = I.moduleFor(draw.vertex, clipHw, true);
+            auto fsp = I.moduleFor(draw.fragment, false, true);
             if (!vsp || !fsp)
             {
-                ++I.stats.missingModules;
-                return skip();
+                // OT3-1801: the nearest baked key before a skip (missingModules counts true misses only).
+                auto fb = I.fallbackPair(draw.vertex, draw.fragment, clipHw);
+                if (!fb.first)
+                {
+                    ++I.stats.missingModules;
+                    return skip();
+                }
+                ++I.stats.fallbackDraws;
+                vsp = std::move(fb.first);
+                fsp = std::move(fb.second);
             }
             pm = Impl::ProgramMemo{ draw.vertex.id, draw.fragment.id, clipHw, vsp.get(), fsp.get(), I.programFor(vsp, fsp) };
         }
@@ -4434,7 +5451,18 @@ namespace OmwWgpu
                 maxDepth);
         const bool queried = draw.occlusion.geometry && I.passQueries;
 
+        // Finding 827: a mesh this kind of pass has drawn is on the screen, and so is the ground (its pieces
+        // take each other's place, each one a new geometry).
+        const std::uint64_t passSig = rec ? 0
+                                          : passSignature(I.passColor.data(), I.passColorCount, I.passOpaqueAlpha, I.passSamples,
+                                              I.passDepth, I.passConv.flipY);
+        const PipelineNeed need = draw.gui || I.lastTarget.syncPipelines ? PipelineNeed::Now
+            : I.appearLate == 0 || cached.seen.has(passSig)
+                || draw.fragment.templateName.substr(0, 21) == "compatibility/terrain"
+            ? PipelineNeed::OnScreen
+            : PipelineNeed::Appears;
         bool drew = false;
+        bool pipelinePending = false; // OT3-1789
         // OT3-1029 (round 8): what this draw derives, kept for the next one like it (no record yet).
         Impl::VertexBuf::DrawRecord* keep = nullptr;
         if (recordable && !rec)
@@ -4482,7 +5510,16 @@ namespace OmwWgpu
                     = ib && (key.topology == Topology::TriangleStrip || key.topology == Topology::LineStrip)
                     ? ib->format
                     : IndexFormat::Undefined;
-                pipe = I.pipelineFor(key, *prog);
+                pipe = I.pipelineFor(key, *prog, need);
+                if (pipe == nullptr)
+                {
+                    // OT3-1789: compiling off the main thread; drawn from the frame it lands. Nothing
+                    // of this draw is kept, so the next frame derives it again.
+                    ++I.pipelineStats.deferredDraws;
+                    pipelinePending = true;
+                    I.recordFail = true;
+                    continue;
+                }
                 if (kp)
                 {
                     kp->skip = false;
@@ -4524,7 +5561,7 @@ namespace OmwWgpu
         }
         if (depthRanged)
             I.passSetViewport(I.passViewport[0], I.passViewport[1], I.passViewport[2], I.passViewport[3], 0.f, 1.f);
-        if (keep)
+        if (keep && !pipelinePending) // OT3-1789: a skipped primitive must not be kept as skipped
         {
             // OT3-1029 (round 8): every primitive gone through (pipelines and index lists found or made).
             keep->primCount = static_cast<std::uint8_t>(draw.primitives.size());
@@ -4547,9 +5584,17 @@ namespace OmwWgpu
             keep->reads = reads;
             keep->usesConstant = usesConstant;
             keep->usesInstance = usesInstance;
+            keep->names.clear(); // finding 1321: (its geometry is what holds it)
+            omw::wg::keep::Moved::name(keep->names, draw.vertex.id);
+            omw::wg::keep::Moved::name(keep->names, draw.fragment.id);
+            for (const PrimitiveSource& p : draw.primitives)
+                omw::wg::keep::Moved::name(keep->names, p.id);
+            I.moved.seal(keep->names);
             keep->valid = true;
         }
-        if (I.recording && drew && !I.recordFail && kr->groups.size() == prog->groups.size())
+        if (I.recording) // OT3-2277: for the record this does not make
+            kr->refused = static_cast<std::uint8_t>(pipelinePending ? Unkept::Pipeline : I.recordWhy);
+        if (I.recording && drew && !I.recordFail && !pipelinePending && kr->groups.size() == prog->groups.size())
         {
             // OT3-1029 (round 11): what Scene::drawKept checks and binds again.
             kr->program = prog;
@@ -4573,12 +5618,24 @@ namespace OmwWgpu
             kr->usesConstant = usesConstant;
             kr->usesInstance = usesInstance;
             kr->primCount = static_cast<std::uint8_t>(draw.primitives.size());
+            kr->names.clear(); // finding 1321
+            for (const void* id : { draw.geometryId, draw.vertex.id, draw.fragment.id })
+                omw::wg::keep::Moved::name(kr->names, id);
+            for (const PrimitiveSource& p : draw.primitives)
+                omw::wg::keep::Moved::name(kr->names, p.id);
+            for (const KeptDraw::Texture& t : kr->textures)
+                omw::wg::keep::Moved::name(kr->names, t.src ? t.src->id : nullptr);
+            for (const KeptDraw::Group& kg : kr->groups)
+                omw::wg::keep::Moved::name(kr->names, kg.bindGroup);
+            I.moved.seal(kr->names);
             kr->valid = true;
         }
         if (drew)
         {
             ++I.stats.draws;
             ++I.perf.draws;
+            if (!rec && !pipelinePending)
+                cached.seen.add(passSig);
         }
         if (I.passCmds.full())
             I.flushPass(); // OT3-1017: a long pass replays in pieces of ~kFlushWords
@@ -4631,7 +5688,8 @@ namespace OmwWgpu
     bool Scene::drawKept(KeptDraw& k, const DrawInputs& matrices)
     {
         Impl& I = *mImpl;
-        if (!k.valid || !I.pass || I.dumping())
+        I.lastBind.invalidate(); // OT3-1514 (BR1): a kept draw binds its record's groups, not the last full bind's
+        if (!k.valid || !I.pass || I.passMuted || I.dumping())
             return false;
         auto refuse = [&]() {
             k.valid = false;
@@ -4642,7 +5700,7 @@ namespace OmwWgpu
         // first, so the epochs below say whether any bind group the record names is gone.
         I.purgeReleasedViews();
         const bool clipHw = I.passClip && omw::wg::hasFeature(WGPUFeatureName_ClipDistances);
-        if (k.epoch != I.recordEpoch || k.bindGroupEpoch != I.bindGroupEpoch || k.texGen != I.texGen || k.clip != clipHw
+        if (!I.keptHolds(k) || k.clip != clipHw
             || k.colorCount != I.passColorCount || k.opaqueAlpha != I.passOpaqueAlpha || k.samples != I.passSamples
             || k.depth != I.passDepth || k.reversedZ != I.passConv.reversedZ || k.flipY != I.passConv.flipY)
             return refuse();
@@ -5026,7 +6084,9 @@ namespace OmwWgpu
         const bool resume = I.pass != nullptr;
         const bool resumePost = resume && I.postScenePass;
         endPass();
-        WGPUComputePassEncoder cp = wgpuCommandEncoderBeginComputePass(I.encoder, nullptr);
+        WGPUComputePassDescriptor cd = {};
+        cd.timestampWrites = I.timePass(omw::wg::gputime::partOf(false, false, I.postSceneThisFrame)); // OT3-1893
+        WGPUComputePassEncoder cp = wgpuCommandEncoderBeginComputePass(I.encoder, &cd);
         wgpuComputePassEncoderSetPipeline(cp, pipe);
         const bool bound = I.bindResources(*prog, *c.inputs, nullptr, cp);
         if (bound)
@@ -5164,6 +6224,7 @@ namespace OmwWgpu
         if (!I.frameOpen)
             return;
         endPass();
+        I.passMuted = false;
         if (!I.ensurePostTargets(cfg))
         {
             I.logOnce("post:targets", "[gpu] post targets could not be created: the scene draws nothing this frame");
@@ -5183,8 +6244,10 @@ namespace OmwWgpu
         d.colorAttachments = colour;
         d.depthStencilAttachment = &depth;
         d.occlusionQuerySet = I.occlusionSet; // WG7: the sun's queries draw in the scene camera's pass
+        d.timestampWrites = I.timePass(omw::wg::gputime::Part::Scene); // OT3-1893
         I.pass = wgpuCommandEncoderBeginRenderPass(I.encoder, &d);
         I.encState.reset(); // OT3-983: a new encoder has nothing bound
+        I.lastBind.invalidate(); // OT3-1514: a pass handle may come back at an earlier one's address
         I.passQueries = I.occlusionSet != nullptr;
         omw::wg::post::releaseViews(views); // the pass holds its own references
         ++I.stats.passes;
@@ -5283,11 +6346,17 @@ namespace OmwWgpu
         }
         I.moduleByShader.erase({ id, false });
         I.moduleByShader.erase({ id, true });
+        for (auto it = I.fallbackByPair.begin(); it != I.fallbackByPair.end();) // OT3-1801: same address rule
+            it = (std::get<0>(it->first) == id || std::get<1>(it->first) == id) ? I.fallbackByPair.erase(it) : std::next(it);
         I.programMemo = Impl::ProgramMemo(); // OT3-983: a new shader may come back at this address
         ++I.recordEpoch; // OT3-1029 (round 8): no kept draw record names what went
+        I.moved.one(id);
         // WG9: a cascade texture; its array goes when it held the last cascade.
         if (omw::wg::shadows::CascadeSlot slot; I.cascades.find(id, slot))
+        {
             ++I.texGen; // OT3-1029: its slot may go to another source
+            I.moved.all();
+        }
         if (const int g = I.cascades.forget(id); g >= 0)
         {
             I.retireShadowArray(g);
@@ -5313,5 +6382,42 @@ extern "C"
     EMSCRIPTEN_KEEPALIVE double omw_wgpu_pipelines_after_warmup()
     {
         return static_cast<double>(OmwWgpu::Scene::instance().pipelineStats().createdAfterWarmup);
+    }
+
+    // OT3-1789: async pipeline creations still in flight, started, and draws skipped meanwhile
+    // (which: 0 pending, 1 started, 2 deferred draws, 3 failed).
+    EMSCRIPTEN_KEEPALIVE double omw_wgpu_pipelines_async(int which)
+    {
+        const auto& st = OmwWgpu::Scene::instance().pipelineStats();
+        return static_cast<double>(which == 0 ? st.asyncPending
+                : which == 1                  ? st.asyncStarted
+                : which == 2                  ? st.deferredDraws
+                                              : st.asyncFailed);
+    }
+
+    // Finding 829: MWGui::ScreenFader keeps the screen black while the last frame left something out.
+    EMSCRIPTEN_KEEPALIVE int omw_wgpu_picture_waiting()
+    {
+        return OmwWgpu::Scene::instance().pictureWaiting() ? 1 : 0;
+    }
+
+    // OT3-1792: the loading-screen pipeline prewarm, for the harness (which: 0 phase: 0 idle (no
+    // recorded list), 1 running, 2 ready, 3 timed out; 1 recorded keys to prewarm, 2 started, 3
+    // landed or skipped, 4 failed).
+    EMSCRIPTEN_KEEPALIVE double omw_wgpu_prewarm(int which)
+    {
+        const OmwWgpu::PrewarmState& st = OmwWgpu::prewarmState();
+        return static_cast<double>(which == 0 ? static_cast<std::size_t>(st.phase)
+                : which == 1                  ? st.total
+                : which == 2                  ? st.started
+                : which == 3                  ? st.done
+                                              : st.failed);
+    }
+
+    // OT3-1792: MWGui::LoadingScreen asks whether to keep the loading screen up (1) while the
+    // prewarm runs; `heldMs` is how long it has held. Past kPrewarmHoldMs: 0 for good.
+    EMSCRIPTEN_KEEPALIVE int omw_wgpu_prewarm_hold(double heldMs)
+    {
+        return OmwWgpu::prewarmState().holdLoadingScreen(heldMs) ? 1 : 0;
     }
 }

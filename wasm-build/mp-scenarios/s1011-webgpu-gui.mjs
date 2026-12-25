@@ -35,7 +35,9 @@
 // created after warm-up" (webgpu-accept.mjs guiBufferProblems); the first tour's lines are logged,
 // not judged. Also on WebGPU: "[gpu] MyGUI batches recorded through the scene" once, and no
 // validation error, "not recorded" or device-lost line.
-// FAILS on: a client on the other renderer; a window whose uiMode never came up; a shot that is
+// VERDICT 3074 (OT3-3074): the player's figure is in the inventory window on WebGPU as on WebGL2, in both tours (figureShare: the box
+// judged alone, the pair of whole frames does not see it). The race window's figure is judged the same way, a line of its own.
+// FAILS on: no figure in one of these boxes (NOT JUDGED, red, when WebGL2 shows none either); a client on the other renderer; a window whose uiMode never came up; a shot that is
 // not a rendered scene; a click on the World button that never changed the map window, or a menu
 // click that never closed the main menu (the mouse); a first-tour WebGL2/WebGPU pair outside
 // ssim >= 0.80 / <= 10 % differ (PAIR, provisional) or the clients more than 64 u apart; the
@@ -51,7 +53,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compareImages, decodePng, encodePng } from '../image-diff.mjs';
-import { GUI_BOOT_QUERY, GUI_CELL, GUI_NPC, GUI_POSE, GUI_STEPS, MYGUI_RE, PAIR, RING_CHAINED_RE, RING_GROWN_RE, PIPELINES_LATE_RE, boxFile, cropImage,
+import { FIGURE_BOXES, GUI_BOOT_QUERY, GUI_CELL, GUI_NPC, GUI_POSE, GUI_STEPS, MYGUI_RE, PAIR, RING_CHAINED_RE, RING_GROWN_RE, PIPELINES_LATE_RE, boxFile, cropImage, figureShare, figureVerdict,
   guiBufferProblems, guiSceneProblem, mapBack, mapBox, mapToggled, menuScanPoints, pairBoxPx, retryFirst, shotFile, worldButtonPoints } from '../webgpu-accept.mjs';
 import { goodbye, talkTo } from './_dialogue.mjs';
 import { RENDERERS, acceptSkip, apart, atPose, bootClient, errMsg, faultLines, pairRow, sameWorld, shoot, writeReport } from './_abrun.mjs';
@@ -225,10 +227,23 @@ export default async function run(ctx) {
     if (!row.pass) failures.push(`pair ${step.name}: ${row.reasons.join('; ')}`);
     return row;
   });
+  const share = (run, pass, name) => {
+    const f = join(OUT, shotFile(run.renderer, pass === 0 ? 'gui' : 'gui2', name));
+    return run.tours[pass].some((x) => x.step === name && x.stats) && existsSync(f) ? figureShare(decodePng(readFileSync(f)), name) : null;
+  };
+  const figures = [];
+  for (const name of Object.keys(FIGURE_BOXES)) {
+    const seen = [0, 1].map((pass) => { const [a, b] = [share(gl, pass, name), share(gpu, pass, name)]; return a === null || b === null ? { pass: null, text: 'a shot is missing' } : figureVerdict(a, b); });
+    const said = seen.some((s) => s.pass === false) ? 'FAIL' : seen.every((s) => s.pass) ? 'PASS' : 'NOT JUDGED';
+    const line = `${name === 'inventory' ? 'VERDICT 3074' : `FIGURE ${name}`} ${said}: ${seen.map((s, i) => `tour ${i + 1}: ${s.text}`).join('; ')}`;
+    ctx.log(line);
+    figures.push(line);
+    if (said !== 'PASS') failures.push(line);
+  }
   writeReport(OUT, { title: 's1011 WebGPU GUI and maps', intro: 'OT3-253 (WG11) acceptance: every window of the tour on WebGL2 and WebGPU, the World button and the main menu clicked with the mouse. '
     + 'Judge by eye too: text, the fog of war, the explored overlay, the race preview.', rows,
   extra: { runs: runs.map(({ state, tours, ...r }) => ({ ...r, clicked: state ?? null, tours: tours.map((t) => t.map(({ stats, ...x }) => ({ ...x, colours: stats?.colours, meanLum: stats?.meanLum }))) })),
-    pass: failures.length === 0, failures } });
+    figures, pass: failures.length === 0, failures } });
   for (const f of failures) ctx.log(`FAIL: ${f}`);
   ctx.log(`RESULT: ${failures.length ? 'FAIL' : 'PASS'}: ${rows.filter((r) => r.pass).length}/${rows.length} pairs -> ${join(OUT, 'index.html')}`);
   assert.equal(failures.length, 0, failures.slice(0, 12).join('; '));

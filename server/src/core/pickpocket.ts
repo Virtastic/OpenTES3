@@ -34,6 +34,7 @@ import { objRefToJs, type ObjRef } from '../proto/ref';
 import { metrics } from '../metrics';
 import { log } from '../log';
 import type { Player } from './players';
+import { guardedTimeout } from './beat';
 
 export type PickpocketMode = 'off' | 'observe' | 'enforce';
 export type PickVerdict = 'clear' | 'detected' | 'unrolled';
@@ -102,7 +103,7 @@ export class PickpocketRolls {
         resolve('unrolled');
       };
       const timer = this.deps.schedule ? this.deps.schedule(timeout, PickpocketRolls.TIMEOUT_MS) : (() => {
-        const t = setTimeout(timeout, PickpocketRolls.TIMEOUT_MS);
+        const t = guardedTimeout('pickpocket', timeout, PickpocketRolls.TIMEOUT_MS);
         (t as { unref?: () => void }).unref?.();
         return { cancel: () => clearTimeout(t) };
       })();

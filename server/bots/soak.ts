@@ -48,6 +48,11 @@
 //                        written to a temp dir and handed to the spawned server. REQUIRED with
 //                        --attach (a server without the table shares the refs).
 //   --iso-quests a,b     quest ids to use from --iso-tables (default: the 3 with most refs here).
+//   --iso-journal a,b    more quests, journal and story global only, for bots whose cell has no quest refs.
+//   --iso-settle s       how long nothing may change in a quest cell before its start counts (default 15 with
+//                        --attach, 0 without: no sim peer there). Before the fleet joins, so before the window.
+//   --dressed            (needs a server with retail data) each bot has a race, a face and clothes or armour, as a player has.
+//                        Without it a browser draws the bare template body: fewer parts, so a crowd looks cheaper than it is.
 //   --admin-token <t>    admin API bearer token for the facts listing under --attach
 //                        (standalone creates the first-run owner itself).
 //   --layout with --cellkeys/--mixed: cluster = every bot within 1800 of its cell centre,
@@ -90,9 +95,9 @@ import { fileURLToPath } from 'node:url';
 import { MANIFEST, TestClient } from '../test/helpers';
 import { containerCycle, dropOp, pickOp } from './soak-ops';
 import { assignGroups, detectLeaks, inBatches, liveLeak, mixedShape, parseFraction, parseGroups, peerRegions, questPlan, SOAK_MEMBER_VAR,
-  type PlacementGroup, type QuestPlan, type RegionSample } from './soak-plan';
+  outfit, type PlacementGroup, type QuestPlan, type RegionSample } from './soak-plan';
 import { MSG_PLAYER_MOVE_BATCH, MSG_ACTOR_MOVE_BATCH } from '../src/proto/envelope';
-import { formatViolation, IsoSession, isoTableFromPhaseDir, syntheticIsoTable, writeIsoTableDir, type IsoTable } from './isolation';
+import { formatViolation, questLine, IsoSession, withJournalQuests, isoTableFromPhaseDir, syntheticIsoTable, writeIsoTableDir, type IsoTable } from './isolation';
 import { unpackActorMoveBatch, unpackMoveBatch, type ActorEntry } from '../src/proto/movement';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -143,6 +148,7 @@ const LAYOUT = (() => {
   if (v !== 'cluster' && v !== 'spread') throw new Error(`--layout must be cluster|spread, got ${String(v)}`);
   return v;
 })();
+const DRESSED = flag('dressed');
 const LAYOUT_EXPLICIT = process.argv.includes('--layout');
 const CLUSTER_RADIUS = 1800; // max pairwise 3600 < lodNearRadius 4096
 const SPREAD_PITCH = 6000; // neighbours mid-tier, diagonals far-tier, corners culled
@@ -289,6 +295,8 @@ const QUEST_NPC_KEY = `c:${QUEST_NPC.index}:${QUEST_NPC.contentFile}`;
 const JOIN_BATCH = Math.max(1, Math.floor(arg('join-batch', 8)));
 const ISOLATION = flag('isolation');
 const ISO_TABLES = strArg('iso-tables');
+const ISO_JOURNAL = strArg('iso-journal') ? strArg('iso-journal').split(',').map((q) => q.trim()).filter(Boolean) : [];
+const ISO_SETTLE_S = arg('iso-settle', arg('attach', 0) ? 15 : 0);
 const ISO_QUESTS = strArg('iso-quests') ? strArg('iso-quests').split(',').map((q) => q.trim()).filter(Boolean) : [];
 const ADMIN_TOKEN = strArg('admin-token');
 const CELLS = ONECELL ? 1 : CELL_KEYS.length || arg('cells', 4);
@@ -318,6 +326,8 @@ const IN_CELL_RADIUS = !LAYOUT_EXPLICIT ? 2500 : LAYOUT === 'cluster' ? CLUSTER_
 function spreadPos(cellKey: string, i: number): { x: number; y: number } {
   const [cx, cy] = cellKey.split(',').map(Number) as [number, number];
   const th = i * 2.399963229728653;
+  // A room (its key is a name) has no place on the map: they stand round its middle.
+  if (!/^-?\d+,-?\d+$/.test(cellKey)) return { x: 40 * Math.sqrt(i % 16) * Math.cos(th), y: 40 * Math.sqrt(i % 16) * Math.sin(th) };
   const r = IN_CELL_RADIUS * Math.sqrt((i % 16) / 16);
   return { x: (cx + 0.5) * CELL_SIZE + r * Math.cos(th), y: (cy + 0.5) * CELL_SIZE + r * Math.sin(th) };
 }
@@ -674,6 +684,7 @@ async function main(): Promise<void> {
       isoTable = isoTableFromPhaseDir(ISO_TABLES, [...keys], isoContent, ISO_QUESTS);
       if (!isoTable) throw new Error(`--iso-tables ${ISO_TABLES}: no phase-refs.json / phase-ref-effects.json there`);
       if (!isoTable.refs.length) throw new Error(`--iso-tables: no single-stage quest ref with a supported op in the bots' cells (${[...keys].slice(0, 6).join('; ')}...); pick other --cellkeys or --iso-quests`);
+      isoTable = withJournalQuests(isoTable, ISO_TABLES, ISO_JOURNAL);
       isoTableDir = ISO_TABLES;
     } else if (ATTACH) {
       throw new Error('--isolation with --attach needs --iso-tables <the dir the server loaded as OMW_PHASE_TABLES>: a server without the table treats the refs as shared world');
@@ -749,7 +760,8 @@ async function main(): Promise<void> {
 
     if (isoTable) {
       iso = new IsoSession({
-        port, table: isoTable, manifest: CONTENT_MANIFEST,
+        everyQuest: ISO_JOURNAL.length > 0,
+        port, table: isoTable, manifest: CONTENT_MANIFEST, settleMs: ISO_SETTLE_S * 1000,
         metricsToken: ATTACH ? (SCRAPE_TOKEN_ARG || undefined) : METRICS_TOKEN,
         adminToken: ATTACH ? (ADMIN_TOKEN || undefined) : 'auto',
       });
@@ -800,7 +812,7 @@ async function main(): Promise<void> {
     // own account until it is let in or the run ends.
     const REDIAL_MS = [5_000, 10_000, 20_000, 30_000];
     const watchClose = (bot: Bot, client: TestClient): void => {
-      void client.closed.then(() => {
+      void client.whenClosed.then(() => {
         if (bot.client !== client) return; // a superseded session
         bot.disconnected = true;
         if (ADMIT_RETRY && !stopping && /SessionDisconnect SERVER_FULL/.test(client.closeInfo)) {
@@ -871,6 +883,12 @@ async function main(): Promise<void> {
       client.simulatesActors = !ATTACH;
       const { playerId } = await client.joinAsNew(name, undefined, CONTENT_MANIFEST);
       const welcomeMs = Date.now() - t;
+      if (DRESSED) { // the pack first: the server takes off what it does not hold
+        const o = outfit(i);
+        client.sendEvent('PlayerAppearance', { ...o.appearance, name });
+        client.sendEvent('PlayerInventory', { items: o.worn.map(([, id]) => ({ id, n: 1 })) });
+        client.sendEvent('PlayerEquipment', { slots: new Map<number, string>(o.worn) });
+      }
       // Laid out against the FINAL fleet size so positions never shift as the ramp grows —
       // a moving layout would change every pairwise distance mid-run and make the LOD tier
       // mix incomparable between steps.
@@ -1598,8 +1616,9 @@ async function main(): Promise<void> {
     if (iso) {
       const r = await iso.finish(JOIN_BATCH);
       console.log(`[iso] ${r.bots} bots ${JSON.stringify(r.cohorts)}; turns=${r.actions.turns} journal=${r.actions.journal} globals=${r.actions.globals} `
-        + `effects=${r.actions.effects}; checked live=${r.checks.liveEvents} snapshots=${r.checks.snapshots} admin=${r.checks.adminListings} `
+        + `effects=${r.actions.effects} ${JSON.stringify(r.actions.kinds)}; checked live=${r.checks.liveEvents} snapshots=${r.checks.snapshots} admin=${r.checks.adminListings} `
         + `readbacks=${r.checks.readbacks} (own-lag ${r.checks.ownLag}); crossovers=${r.crossovers} persistence=${r.persistence}; metrics ${JSON.stringify(r.metrics)}`);
+      for (const q of r.quests) console.log(`[iso] ${questLine(q)}`);
       for (const l of r.limits) console.log(`[iso] limit: ${l}`);
       for (const v of r.violations.slice(0, 50)) failures.push(`ISOLATION ${formatViolation(v)}`);
       if (r.violations.length > 50) failures.push(`ISOLATION ... and ${r.violations.length - 50} more violations (--json has them all)`);

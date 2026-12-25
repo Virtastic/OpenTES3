@@ -64,6 +64,7 @@
 
 #include "../wg_api.hpp"
 #include "../wg_device.hpp"
+#include "../wg_gllink.hpp"
 #include "../wg_glquiet.hpp"
 #include "../wg_gui.hpp"
 #include "../wg_keep.hpp"
@@ -72,6 +73,7 @@
 #include "../wg_post.hpp"
 #include "../wg_shadows.hpp"
 #include "../wgpu_scene.hpp"
+#include "fast_uniforms.hpp"
 
 #include <osg/BlendEquation>
 #include <osg/BlendFunc>
@@ -90,6 +92,7 @@
 #include <osg/observer_ptr>
 #include <osg/PolygonOffset>
 #include <osg/Program>
+#include <osg/ValueObject>
 #include <osg/State>
 #include <osg/Texture2D>
 #include <osg/Texture2DArray>
@@ -110,6 +113,7 @@
 #include <apps/openmw/mwrender/postprocessor.hpp>
 #include <apps/openmw/mwrender/ripples.hpp>
 #include <components/fx/technique.hpp>
+#include <components/resource/imagemanager.hpp>
 #include <components/settings/settings.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/myguiplatform/myguiwebgpu.hpp>
@@ -120,10 +124,12 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -166,12 +172,9 @@ namespace
     {
         friend auto get(RipplesTexturesTag);
     };
-    // OT3-248: what the GL program last received per uniform location (Program.cpp
-    // PerContextProgram::apply(const Uniform&)), i.e. GL's own per-program uniform state.
-    struct LastAppliedUniformsTag
-    {
-        friend auto get(LastAppliedUniformsTag);
-    };
+    // OT3-248: what the GL program last received per uniform location (fast_uniforms.hpp appliedListOf,
+    // defined in fast_uniforms.cpp: UA1 step 2).
+    using omw::fastuniforms::appliedListOf;
     // WG7 (OT3-249): NifOsg::ParticleSystem's constant normal (0.3, 0.3, 0.3), which its
     // drawImplementation binds BIND_OVERALL before osgParticle draws: without it the lit particle
     // shaders normalize a zero normal.
@@ -191,7 +194,6 @@ namespace
     template struct ExposeAuto<NifParticleNormalTag, &NifOsg::ParticleSystem::mNormalArray>;
     template struct ExposeAuto<QueryResultsTag, &osg::QueryGeometry::_results>;
     template struct ExposeAuto<QueryMutexTag, &osg::QueryGeometry::_mapMutex>;
-    template struct ExposeAuto<LastAppliedUniformsTag, &osg::Program::PerContextProgram::_lastAppliedUniformList>;
     template struct ExposeAuto<RipplesStateTag, &MWRender::RipplesSurface::mState>;
     template struct ExposeAuto<RipplesTexturesTag, &MWRender::RipplesSurface::mTextures>;
     // WG10: PingPongCanvas's per-frame switches and the render targets PostProcessor marked dirty
@@ -353,8 +355,7 @@ namespace
     // (the epoch: wg_glquiet.hpp LinkCounter on the context's GLExtensions, installed at the first
     // recorded frame; the GL path's resetAppliedUniforms moves it too, RecorderCallback). Until the
     // counter is installed, and for an ask by name, the searches run as before.
-    using AppliedUniformList
-        = std::decay_t<decltype(std::declval<const osg::Program::PerContextProgram&>().*get(LastAppliedUniformsTag{}))>;
+    using omw::fastuniforms::AppliedUniformList;
     struct PcpUniform
     {
         GLint location = -1;
@@ -402,7 +403,7 @@ namespace
         if (slot.location < 0)
             return nullptr;
         const auto* entry
-            = slot.applied.find(a.pcp->*get(LastAppliedUniformsTag{}), static_cast<unsigned int>(slot.location));
+            = slot.applied.find(appliedListOf(a.pcp), static_cast<unsigned int>(slot.location));
         const osg::Uniform* u = entry ? entry->first.get() : nullptr;
         if (location && u)
             *location = slot.location; // OT3-1029: where the answer came from
@@ -429,7 +430,7 @@ namespace
         const GLint location = pcp->getUniformLocation(name.osgId);
         if (location < 0)
             return nullptr;
-        const auto& applied = pcp->*get(LastAppliedUniformsTag{});
+        const auto& applied = appliedListOf(pcp);
         const auto it = applied.find(static_cast<unsigned int>(location));
         return it != applied.end() ? it->second.first.get() : nullptr;
     }
@@ -455,6 +456,7 @@ namespace
     {
         std::string templateName;
         std::string hash16;
+        std::string key; // OT3-1801: ShaderManager's permutation key (user value "omwKey"), empty for others
         std::string source; // as WebGL compiles it (for the miss record)
         const void* id = nullptr; // the module cache key: the osg::Shader, or this entry for a define variant
         std::string stage; // from the shader type: omwfx passes are named "main", no extension
@@ -493,6 +495,11 @@ namespace
         info.source = withShaderDefines(std::move(info.source), defineStr);
         if (!info.source.empty())
             info.hash16 = sha256Hex(info.source).substr(0, 16);
+        // A StateSet define variant (FORCE_OPAQUE, DISTORTION) has a key of its own: the permutation's, then
+        // "|#FORCE_OPAQUE=1" (finding 1354; permutations.mjs keyIndex writes the same).
+        sh->getUserValue("omwKey", info.key);
+        if (!info.key.empty())
+            info.key += variantKey(defineStr);
         // std::map nodes do not move, so a variant's address is a stable cache key; forgotten in
         // installSceneBridge's onDeleted with the shader.
         info.id = defineStr.empty() ? static_cast<const void*>(sh) : static_cast<const void*>(&info);
@@ -505,6 +512,7 @@ namespace
         ShaderSource s;
         s.templateName = info.templateName;
         s.hash16 = info.hash16;
+        s.key = info.key;
         s.glsl = &info.source;
         s.id = info.id;
         s.stage = info.stage;
@@ -516,6 +524,10 @@ namespace
     {
         TextureSource src;
         std::uint64_t stamp = ~0ull;
+        // OT3-1653: the image this texture has uploaded (counted in gImageUploads), and the file decoded
+        // again for it when its image had been freed before it was first drawn (held until uploaded).
+        const osg::Image* image = nullptr;
+        osg::ref_ptr<const osg::Image> reloaded;
     };
     std::unordered_map<const osg::Texture*, TextureEntry> gTextures;
     // OT3-248: the textures of the terrain composite maps compileCompositeMap has seen. A
@@ -532,6 +544,93 @@ namespace
     };
     std::array<TextureMemo, 256> gTextureMemo;
     std::uint64_t gTextureMemoGen = 1;
+
+    // OT3-1653 (?wgunref=1): the CPU copy of a file texture is freed once every texture showing the image
+    // has uploaded it (components/resource/imagerelease.hpp has the rule).
+    bool unrefOn()
+    {
+        static const bool on = std::getenv("OPENMW_WG_UNREF") != nullptr;
+        return on;
+    }
+    struct PendingRelease
+    {
+        unsigned tries = 0;
+        std::uint64_t next = 0; // the look it is asked again at
+    };
+    std::unordered_map<const osg::Texture*, PendingRelease> gPendingReleases;
+    std::unordered_map<const osg::Image*, int> gImageUploads; // live textures that have uploaded it
+    struct UnrefStats
+    {
+        unsigned images = 0, reloads = 0;
+        double bytes = 0.0;
+    } gUnrefStats;
+
+    void forgetUpload(TextureEntry& e)
+    {
+        if (!e.image)
+            return;
+        if (const auto it = gImageUploads.find(e.image); it != gImageUploads.end() && --it->second <= 0)
+            gImageUploads.erase(it);
+        e.image = nullptr;
+    }
+
+    // Every 30th frame, after its submit: each new file texture until its bytes are freed or cannot be.
+    // One still held by somebody else is asked again after 1, 2, 4 ... 64 looks.
+    void releaseUploadedTextures()
+    {
+        static std::uint64_t frames = 0, look = 0;
+        if (!unrefOn() || ++frames % 30 != 0)
+            return;
+        ++look;
+        const auto& release = Resource::uploadedImageHooks().mRelease;
+        bool changed = false;
+        for (auto it = gPendingReleases.begin(); it != gPendingReleases.end();)
+        {
+            PendingRelease& p = it->second;
+            const auto found = gTextures.find(it->first);
+            if (!release || found == gTextures.end() || it->first->getNumImages() != 1 || !it->first->getImage(0))
+            {
+                it = gPendingReleases.erase(it);
+                continue;
+            }
+            TextureEntry& e = found->second;
+            if (p.next > look || !Scene::instance().textureUploaded(e.src))
+            {
+                ++it;
+                continue;
+            }
+            osg::Image* const image = const_cast<osg::Image*>(it->first->getImage(0));
+            if (e.image != image)
+            {
+                forgetUpload(e);
+                e.image = image;
+                ++gImageUploads[image];
+            }
+            const double bytes = image->data() ? double(image->getTotalSizeInBytesIncludingMipmaps()) : 0.0;
+            const Resource::ImageRelease result = release(*image, gImageUploads[image]);
+            if (result == Resource::ImageRelease::Later)
+            {
+                p.next = look + (std::uint64_t(1) << std::min(p.tries++, 6u));
+                ++it;
+                continue;
+            }
+            if (!image->data())
+            {
+                e.src.layers.clear(); // they pointed into the bytes
+                e.reloaded = nullptr;
+            }
+            if (result == Resource::ImageRelease::Released)
+            {
+                ++gUnrefStats.images;
+                gUnrefStats.bytes += bytes;
+                changed = true;
+            }
+            it = gPendingReleases.erase(it);
+        }
+        if (changed)
+            EM_ASM({ globalThis.__omwUnref = ({ images: $0, mb: $1, reloads: $2 }); }, gUnrefStats.images,
+                gUnrefStats.bytes / 1048576.0, gUnrefStats.reloads);
+    }
 
     void fillLayer(const osg::Image* img, TextureLayerData& layer)
     {
@@ -586,6 +685,12 @@ namespace
         if (e.stamp == stamp)
             return &e.src;
         e.stamp = stamp;
+        // OT3-1653: the bytes were freed after this texture's upload, and only its size or a count moved:
+        // the GPU has it, there is nothing to read again.
+        if (e.image && tex->getNumImages() == 1 && tex->getImage(0) == e.image && !e.image->data())
+            return &e.src;
+        forgetUpload(e);
+        e.reloaded = nullptr;
         TextureSource& s = e.src;
         s = TextureSource();
         s.id = tex;
@@ -632,6 +737,23 @@ namespace
                     + std::to_string(tex->getTextureWidth()) + "x" + std::to_string(tex->getTextureHeight()));
             return nullptr;
         }
+        if (unrefOn() && s.dim == TextureDim::D2 && tex->getNumImages() == 1 && first)
+        {
+            // OT3-1653: a texture made from an image that was freed after another texture's upload (a
+            // copied osg::Texture2D). Not a render target: the file is decoded again.
+            if (!first->data() && !first->getFileName().empty() && Resource::uploadedImageHooks().mReload)
+            {
+                e.reloaded = Resource::uploadedImageHooks().mReload(*first);
+                if (e.reloaded.valid() && e.reloaded->data())
+                {
+                    ++gUnrefStats.reloads;
+                    logOnce("unrefreload:" + first->getFileName(), "[gpu] unref: decoded again " + first->getFileName());
+                    first = e.reloaded.get();
+                }
+            }
+            if (first->data())
+                gPendingReleases[tex] = PendingRelease();
+        }
         if (!first || !first->data())
         {
             // An RTT target (water, shadow, local map, ripples), allocated by size and format.
@@ -654,7 +776,7 @@ namespace
         const unsigned layers = s.dim == TextureDim::D2 ? 1u : s.depthOrLayers;
         s.layers.resize(layers);
         for (unsigned l = 0; l < layers; ++l)
-            fillLayer(l < tex->getNumImages() ? tex->getImage(l) : nullptr, s.layers[l]);
+            fillLayer(l == 0 ? first : l < tex->getNumImages() ? tex->getImage(l) : nullptr, s.layers[l]);
         return &s;
     }
 
@@ -728,7 +850,14 @@ namespace
             t.clearDepthValue = static_cast<float>(cam->getClearDepth());
             // water.cpp publishes the GLES clip plane as a camera uniform (WG8).
             t.clipPlane = cam->getStateSet() && cam->getStateSet()->getUniform("clipPlane");
-            if (const osg::Viewport* vp = cam->getViewport())
+            // OT3-2084: globalmap.cpp draws an overlay camera once (and reads it back for the save).
+            t.syncPipelines = cam->getName() == "GlobalMap";
+            // OT3-3074: a viewport in the camera's state set is what GL draws with. The inventory's figure
+            // sets its size there and not on the camera (characterpreview.cpp setViewport), so it was drawn
+            // over the whole texture and the window showed an empty corner of it.
+            const osg::StateSet* const set = cam->getStateSet();
+            const osg::StateAttribute* const own = set ? set->getAttribute(osg::StateAttribute::VIEWPORT) : nullptr;
+            if (const osg::Viewport* vp = own ? static_cast<const osg::Viewport*>(own) : cam->getViewport())
             {
                 t.viewport[0] = static_cast<std::int32_t>(vp->x());
                 t.viewport[1] = static_cast<std::int32_t>(vp->y());
@@ -966,6 +1095,10 @@ namespace
     // GLExtensions now (gQuietExtensions, below).
     bool hiddenGlQuietNow();
 
+    // OT3-1514 (BR1): armed by the WebGPU leaf for the draw it hands the drawable (WgRenderLeaf::render),
+    // read by StateInputs::sameStateAsPrevious at the scene's ask.
+    omw::wg::perf::SameStateGate gSameState;
+
     // ---- uniforms --------------------------------------------------------------------------------
     class StateInputs : public DrawInputs
     {
@@ -1011,6 +1144,10 @@ namespace
 
         // OT3-1029 (round 8): the per-draw matrices' block (OmwDrawUniforms) without a batch: the same
         // values builtin() answers for the three (a subclass with values of its own asks them).
+        bool sameStateAsPrevious() const override
+        {
+            return gSameState.holds(omw::wg::glquiet::gUniformApplies, omw::wg::glquiet::gTextureBinds);
+        }
         bool drawMatrices(DrawMatrices& out) const override
         {
             if (mSpecial)
@@ -1460,7 +1597,7 @@ namespace
             const GLint location = pcp->getUniformLocation(std::string(name));
             if (location < 0)
                 return GlBinding::Inactive;
-            const auto& applied = pcp->*get(LastAppliedUniformsTag{});
+            const auto& applied = appliedListOf(pcp);
             return applied.find(static_cast<unsigned int>(location)) != applied.end() ? GlBinding::Set
                                                                                        : GlBinding::NeverSet;
         }
@@ -1700,6 +1837,8 @@ namespace
     void flushKeepReplays();
     void dropKeepReplay(omw::wg::keep::Record& r);
     void sweepSharedBlocks(); // OT3-1029 (round 13)
+    void sweepKeptDraws(); // OT3-1875
+    void startGraphChurn(); // OT3-2413
 
     // ---- the recorder ----------------------------------------------------------------------------
     struct Recorder
@@ -1710,6 +1849,7 @@ namespace
         bool preGuiDone = false;
         const osg::Camera* camera = nullptr;
         bool passOpen = false;
+        std::uint64_t passesOpened = 0; // OT3-2145: by ensureFrameAndPass
         PassConvention conv;
         bool swapHooked = false;
         bool frameFailed = false;
@@ -1724,6 +1864,7 @@ namespace
         unsigned rttDraws = 0;
         bool rttOpen = false;
         std::map<std::string, int> rttReported; // 1: a pass reported, 2: a pass with draws too
+        OneShotPasses oneShots; // OT3-2084: which cameras' newest picture is not whole
 
         void reportRttPass()
         {
@@ -1758,9 +1899,12 @@ namespace
         {
             reportRttPass();
             flushKeepReplays(); // OT3-1029 (round 11): while the uniforms the kept draws read are alive
+            oneShots.end(Scene::instance().waitingDraws());
+            oneShots.newFrame();
             Scene& scene = Scene::instance();
             if (scene.inFrame())
                 scene.endFrame();
+            releaseUploadedTextures(); // OT3-1653
             camera = nullptr;
             passOpen = false;
             keepUntilSubmit.clear();
@@ -1809,6 +1953,27 @@ namespace
     // (loud again) restores them even when nothing is recorded any more.
     omw::wg::glquiet::QuietExtensions<osg::GLExtensions> gQuietExtensions;
 
+    // Finding 826 (OT3-2219): a program the bake holds is neither compiled nor linked in the hidden context
+    // (wg_gllink.hpp): both wait for the driver's compiler on the main thread, about 25 times in the first
+    // world frame. ?wgrealgl=1 / __omwWgpuRealGl = true: compiled as before, to compare.
+    omw::wg::gllink::Programs<osg::GLExtensions> gPrograms;
+
+    void quietPrograms(osg::GLExtensions& ext, bool quiet)
+    {
+        static const bool real = EM_ASM_INT({
+            var m = /[?&]wgrealgl=([01])(&|#|$)/.exec(typeof location !== "undefined" ? location.search : "");
+            return m ? (m[1] === "1" ? 1 : 0) : globalThis.__omwWgpuRealGl === true ? 1 : 0;
+        });
+        if (real)
+            return;
+        if (quiet
+            && gPrograms.install(ext, [](const std::string& glsl, std::vector<omw::wg::gllink::Name>& out) {
+                   return Scene::instance().bakedNames(glsl, out);
+               }))
+            std::printf("[gpu] hidden GL quiet: baked programs are not compiled in WebGL (?wgrealgl=1 compiles them)\n");
+        gPrograms.quiet(quiet);
+    }
+
     bool hiddenGlQuietNow()
     {
         return gQuietExtensions.quiet();
@@ -1844,6 +2009,7 @@ namespace
         osg::GLExtensions* ext = osg::GLExtensions::Get(state->getContextID(), false);
         if (!ext)
             return;
+        quietPrograms(*ext, quiet); // before silence(): what it saves for a loud context is this glUseProgram
         if (quiet)
         {
             gQuietExtensions.silence(*ext);
@@ -1910,7 +2076,9 @@ namespace
             endFrame();
             frame = f;
             ++gKeepFrame; // OT3-1029 (round 11): the kept draws' per-frame memos start over
+            sweepKeptDraws(); // OT3-1875 (before the blocks they share)
             sweepSharedBlocks(); // OT3-1029 (round 13)
+            startGraphChurn(); // OT3-2413
             ++gKeepSerial;
             applyOcclusionResults(); // WG7: finished readbacks, for the next cull's getVisibleRatio
             frameFailed = !scene.beginFrame(f); // no surface this frame: skip its draws, retry next
@@ -2063,7 +2231,10 @@ namespace
     bool Recorder::ensureFrameAndPass(osg::RenderInfo& info)
     {
         if (!ensureFrame(info))
+        {
+            oneShots.lost(info.getCurrentCamera());
             return false;
+        }
         Scene& scene = Scene::instance();
         osg::State& state = *info.getState();
         osg::Camera* cam = info.getCurrentCamera();
@@ -2071,6 +2242,10 @@ namespace
         {
             const PassTarget t = targetFor(cam, state, &info);
             openRttReport(cam, t);
+            // OT3-2084
+            oneShots.begin(cam, scene.waitingDraws(), t.surface || t.color.empty() ? nullptr : t.color.front()->id);
+            if (cam)
+                observer().watch(cam);
             if (!beginPostScene(cam, state, t)) // WG10: the scene camera renders into the post targets
             {
                 scene.beginPass(t);
@@ -2079,6 +2254,7 @@ namespace
             }
             camera = cam;
             passOpen = true;
+            ++passesOpened;
             ++gKeepSerial; // OT3-1029 (round 11)
         }
         return true;
@@ -2197,6 +2373,7 @@ namespace
         omw::wg::keep::Record record;
         OmwWgpu::KeptDraw scene;
         omw::wg::keep::Backoff backoff;
+        omw::wg::perf::Unkept why = omw::wg::perf::Unkept::New; // OT3-2277: why it has no record that holds
         bool zeroToOne = false; // the GL clip control the draw's projection was remapped with
         std::vector<std::shared_ptr<SharedEntry>> shared; // OT3-1029 (round 13): the blocks its record shares
     };
@@ -2328,6 +2505,14 @@ namespace
         }
     } gKeepMemo;
 
+    omw::wg::keep::GraphChurn gGraphChurn; // OT3-2413
+    void startGraphChurn()
+    {
+        gGraphChurn.start(gKeepFrame);
+        omw::wg::perf::gGraphNodes = gGraphChurn.nodes();
+        omw::wg::perf::gGraphMade = gGraphChurn.made();
+    }
+
     omw::wg::keep::SetHash keepSetHash(const osg::StateSet& ss)
     {
         bool fresh = false;
@@ -2358,6 +2543,8 @@ namespace
             osg::StateAttribute::TEXTURE, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, out);
         if (!parent) // AutoDepth mirrors every depth function under the engine's reverse-Z (glStateOf)
             out.structure = omw::wg::keep::mix(out.structure, SceneUtil::AutoDepth::isReversed() ? 1 : 2);
+        if (gGraphChurn.collecting() && !out.overflow) // OT3-2413
+            gGraphChurn.add(out.sets.data(), out.depth);
         return out;
     }
 
@@ -2437,12 +2624,14 @@ namespace
     }
 
     // A bin with a StateSet of its own inserts it into OSG's stack under the leaf's chain: a leaf drawn in
-    // one is never kept (none in OpenMW's frame that the scene draws through the WebGPU leaf).
+    // one is never kept (the distortion bin's). OT3-2250: unless it holds nothing: OSG gives its back-to-front
+    // bin one for the fixed-function alpha test, empty in this build, so no transparent draw was ever kept.
     bool keepableBins(osg::RenderInfo& info)
     {
         for (const osgUtil::RenderBin* bin : info.getRenderBinStack())
-            if (bin && bin->getStateSet())
-                return false;
+            if (const osg::StateSet* ss = bin ? bin->getStateSet() : nullptr)
+                if (!omw::wg::keep::holdsNothing(*ss))
+                    return false;
         return true;
     }
 
@@ -2505,17 +2694,21 @@ namespace
         r.textures.clear();
         r.shared.clear(); // (OT3-1029 round 13: the blocks it shared go with its sources)
         slot.shared.clear();
-        auto refused = [&]() { slot.backoff.refused(gKeepFrame); };
+        using omw::wg::perf::Unkept;
+        auto refused = [&](Unkept why) {
+            slot.why = why; // OT3-2277
+            slot.backoff.refused(gKeepFrame);
+        };
         if (!slot.scene.valid)
-            return refused();
+            return refused(static_cast<Unkept>(slot.scene.refused));
         const omw::wg::keep::Chain& chain = keepChain(graph);
         const osg::Program::PerContextProgram* pcp = state.getLastAppliedProgramObject();
         if (chain.overflow || !pcp || !gLinkCounter.installed())
-            return refused();
+            return refused(chain.overflow ? Unkept::Depth : Unkept::State);
         const osg::StateSet* sets[omw::wg::keep::kMaxDepth];
         for (std::uint32_t l = 0; l < chain.depth; ++l)
             sets[l] = static_cast<const osg::StateSet*>(chain.sets[l]);
-        const AppliedUniformList& applied = pcp->*get(LastAppliedUniformsTag{});
+        const AppliedUniformList& applied = appliedListOf(pcp);
         r.sources.reserve(slot.scene.sources.size());
         for (std::uint32_t i = 0; i < slot.scene.sources.size(); ++i)
         {
@@ -2526,23 +2719,23 @@ namespace
             const osg::Uniform* top = static_cast<const osg::Uniform*>(omw::wg::keep::uniformTop(
                 sets, chain.depth, s.name, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, level));
             if (!top || level < 0)
-                return refused();
+                return refused(Unkept::Value);
             const GLint location = pcp->getUniformLocation(top->getNameID());
             const auto entry = location >= 0 ? applied.find(static_cast<unsigned>(location)) : applied.end();
             if (ks.value.source)
             {
                 if (ks.value.source != top || ks.value.version != top->getModifiedCount())
-                    return refused();
+                    return refused(Unkept::Value);
             }
             else if (s.name == "projectionMatrix" && ks.value.token && !ks.texture)
             {
                 // answered remapped from the program's value: that value must be the chain's
                 if (entry == applied.end() || entry->second.first.get() != top)
-                    return refused();
+                    return refused(Unkept::Value);
                 s.projection = true;
             }
             else
-                return refused();
+                return refused(Unkept::Value);
             s.level = static_cast<std::uint8_t>(level);
             s.uniform = top;
             s.version = top->getModifiedCount();
@@ -2557,26 +2750,27 @@ namespace
         for (const OmwWgpu::KeptDraw::Texture& t : slot.scene.textures)
         {
             if (t.unit >= omw::wg::keep::kUnits)
-                return refused();
+                return refused(Unkept::Unit);
             const osg::StateAttribute* top = static_cast<const osg::StateAttribute*>(chain.textures[t.unit]);
             if (textureSource(gCasts.texture.cast(top)) != t.src)
-                return refused(); // (the opaque depth copy, or a unit the state answers otherwise)
+                return refused(Unkept::Texture); // (the opaque depth copy, or a unit the state answers otherwise)
             r.textures.push_back(omw::wg::keep::TextureUse{ static_cast<std::uint8_t>(t.unit), top, t.src });
         }
         shareKeptBlocks(slot, chain); // OT3-1029 (round 13): its frame and light blocks, shared with the records reading the same
         if (!r.sortSources())
-            return refused();
+            return refused(Unkept::State);
         r.geometry = geometryStamp(g);
         r.epoch = gLinkCounter.links();
         r.program = pcp;
         r.setChain(chain);
         if (chain.structure != slot.structure)
-            return refused();
+            return refused(Unkept::Structure);
         for (std::uint32_t l = 0; l < omw::wg::keep::kMaxDepth; ++l)
             pinLevel(slot, l, l < chain.depth ? sets[l] : nullptr);
         pinGeometry(slot, g);
         slot.zeroToOne = inputs.zeroToOne();
         r.valid = true;
+        slot.why = Unkept::New;
         ++omw::wg::perf::gKeepRecords;
     }
 
@@ -2951,9 +3145,8 @@ namespace
             q.rgba[1] = c.g();
             q.rgba[2] = c.b();
             q.rgba[3] = c.a() * p->getCurrentAlpha();
-            q.rotation = p->getAngle().z();
-            if (p->getAngle().x() != 0.f || p->getAngle().y() != 0.f)
-                logOnce("pangle", "[gpu] particle x/y rotation not reproduced (only z)");
+            for (int k = 0; k < 3; ++k)
+                q.rotation[k] = p->getAngle()[k];
             q.s = p->getSTexCoord();
             q.t = p->getTTexCoord();
             q.sTile = p->getSTexTile();
@@ -3226,6 +3419,7 @@ namespace
         d.geometryId = &gGuiGeometryId;
         d.geometryVersion = 0;
         d.dynamic = true;
+        d.gui = true;
         PrimitiveSource p;
         p.id = &gGuiGeometryId;
         p.glMode = Gl::TRIANGLES;
@@ -3486,6 +3680,7 @@ namespace
         // The composite camera's pass (if open) ends; the next camera's draw reopens its own.
         scene.endPass();
         passOpen = false;
+        oneShots.end(scene.waitingDraws());
         PassTarget t;
         t.id = dst->id;
         t.surface = false;
@@ -3516,7 +3711,17 @@ namespace
                 d.gl = glStateOf(state);
                 CompositeInputs inputs(state, passConv);
                 d.inputs = &inputs;
+                const std::uint64_t waiting = scene.waitingDraws();
                 scene.draw(d);
+                if (scene.waitingDraws() != waiting)
+                {
+                    // OT3-2084: this layer's pipeline is still compiling. The layers blend in order, so
+                    // the map stops here and stays queued (compositemaprenderer.cpp puts a map back that
+                    // is not finished); drawn on without it, the far land lacked the layer for good.
+                    if (stateset)
+                        state.popStateSet();
+                    break;
+                }
             }
             else
                 logOnce("composite:pass", "[gpu] terrain composite pass without geometry or program: skipped");
@@ -3527,9 +3732,10 @@ namespace
         }
         gLeaf = leaf;
         scene.endPass();
-        if (plan.complete)
+        const bool complete = plan.complete && map.mCompiled == map.mDrawables.size();
+        if (complete)
             map.mDrawables = std::vector<osg::ref_ptr<osg::Drawable>>();
-        if (plan.generateMips)
+        if (complete && plan.generateMips)
             scene.generateMips(dst);
         logOnce("composite:first", "[gpu] terrain composite maps recorded into WebGPU textures");
     }
@@ -4004,6 +4210,7 @@ namespace
         const osg::Texture* distortionTex = pp->getTexture(MWRender::PostProcessor::Tex_Distortion, frame % 2).get();
         const TextureSource* distortion
             = distortionMark.holds(distortionTex, frame) ? textureSource(distortionTex) : nullptr;
+        const std::uint64_t skipped = scene.deferredDraws();
         std::size_t k = 0;
         for (std::size_t index : filtered)
         {
@@ -4013,6 +4220,15 @@ namespace
             for (const Fx::DispatchNode::SubPass& p : node.mPasses)
                 recordPostPass(state, p, plan[k++], distortion);
             state.popStateSet();
+        }
+        if (scene.deferredDraws() != skipped)
+        {
+            // OT3-2100: a pass has no pipeline yet (it compiles off the main thread, OT3-1789) and drew
+            // nothing. The last one had cleared the canvas to black, a middle one left the next pass an old
+            // texture. The scene covers both, as for a missing module, until the pipelines are there.
+            logOnce("post:wait", "[gpu] post: a pass is still compiling: the scene is shown without post-processing");
+            scene.presentPostScene();
+            return;
         }
         logOnce("post:chain", "[gpu] post: omwfx chain recorded (" + std::to_string(filtered.size()) + " techniques)");
     }
@@ -4028,15 +4244,16 @@ namespace
     class RecorderCallback final : public osg::Drawable::DrawCallback
     {
     public:
-        explicit RecorderCallback(osg::Drawable::DrawCallback* original)
+        RecorderCallback(osg::Drawable::DrawCallback* original, const osg::Drawable* owner)
             : mOriginal(original)
+            , mOwner(owner)
             , mReadback(original && isReadbackCallback(*original)) // OT3-983: once, not per draw
         {
         }
         ~RecorderCallback() override
         {
-            for (std::size_t i = 0; i < mKeepCount; ++i) // OT3-1029 (round 11): never replayed once the drawable goes
-                dropKeepReplay(mKeep[i]->record);
+            keepOwners().remove(this);
+            mKeep.forEach([](KeepSlot& slot) { dropKeepReplay(slot.record); }); // never replayed once the drawable goes
         }
 
         void drawImplementation(osg::RenderInfo& info, const osg::Drawable* drawable) const override
@@ -4081,71 +4298,96 @@ namespace
 
         bool readback() const { return mReadback; }
 
+        // Finding 1422 (wg_keep.hpp ownCallback): the drawable it was made for, an address to compare and no more.
+        const osg::Drawable* owner() const { return mOwner; }
+        osg::Drawable::DrawCallback* original() const { return mOriginal.get(); }
+
         // OT3-1029 (round 11): the kept-draw record of this drawable's next leaf with this chain structure in
         // `camera`'s pass this frame (a drawable drawn under several states, by several cameras, or several
-        // times under one state has one each, up to kSlots; a new one takes the least recently used slot not
-        // taken this frame). Null: none (or none free). The keys sit together, apart from the records.
-        static constexpr std::size_t kSlots = 8;
-        KeepSlot* keepSlot(std::uint64_t structure, const osg::Camera* camera, bool create) const
+        // times under one state has one each: wg_keep.hpp SlotTable). Null: none.
+        KeepSlot* keepSlot(std::uint64_t structure, const osg::Camera* camera) const
         {
-            for (std::size_t i = 0; i < mKeepCount; ++i)
+            if (mKeep.size() == 0)
+                keepOwners().add(this);
+            return mKeep.take(structure, camera, gKeepFrame, [&](KeepSlot& slot) {
+                flushKeepReplay(slot.record);
+                slot.structure = structure;
+                slot.record.valid = false;
+                slot.scene.valid = false;
+                slot.backoff = omw::wg::keep::Backoff();
+                slot.why = omw::wg::perf::Unkept::New;
+            });
+        }
+
+        // OT3-1875: the drawables with records. Those of leaves not drawn for kKeepAge frames go (a record is
+        // several KiB: a cell walked out of kept all of its until its meshes left the resource cache), an
+        // eighth of the drawables every 8 frames. Locked: a drawable may be freed on the unref thread.
+        static constexpr std::uint64_t kKeepAge = 120;
+        struct KeepOwners
+        {
+            std::mutex mutex;
+            std::vector<const RecorderCallback*> list;
+            void add(const RecorderCallback* cb)
             {
-                SlotKey& k = mKeys[i];
-                if (k.structure == structure && k.camera == camera && k.seen != gKeepFrame)
-                {
-                    k.seen = gKeepFrame;
-                    return mKeep[i].get();
-                }
+                const std::lock_guard<std::mutex> lock(mutex);
+                if (cb->mOwnerAt != kNoOwner)
+                    return;
+                cb->mOwnerAt = list.size();
+                list.push_back(cb);
             }
-            if (!create)
-                return nullptr;
-            std::size_t pick = mKeepCount;
-            if (mKeepCount < kSlots)
-                mKeep[mKeepCount++] = std::make_unique<KeepSlot>();
-            else
+            void remove(const RecorderCallback* cb)
             {
-                for (std::size_t i = 0; i < kSlots; ++i)
-                    if (mKeys[i].seen != gKeepFrame && (pick == kSlots || mKeys[i].seen < mKeys[pick].seen))
-                        pick = i;
-                if (pick == kSlots)
-                    return nullptr;
+                const std::lock_guard<std::mutex> lock(mutex);
+                if (cb->mOwnerAt == kNoOwner)
+                    return;
+                list[cb->mOwnerAt] = list.back();
+                list[cb->mOwnerAt]->mOwnerAt = cb->mOwnerAt;
+                list.pop_back();
+                cb->mOwnerAt = kNoOwner;
             }
-            KeepSlot* slot = mKeep[pick].get();
-            flushKeepReplay(slot->record);
-            mKeys[pick] = SlotKey{ structure, camera, gKeepFrame };
-            slot->structure = structure;
-            slot->record.valid = false;
-            slot->scene.valid = false;
-            slot->backoff = omw::wg::keep::Backoff();
-            return slot;
+        };
+        static KeepOwners& keepOwners()
+        {
+            static KeepOwners* const owners = new KeepOwners; // never destroyed: drawables may outlive it at exit
+            return *owners;
+        }
+        static void sweepKept()
+        {
+            if (gKeepFrame & 7)
+                return;
+            // Freed after the lock: what a record holds may be the last reference to another drawable.
+            std::vector<std::unique_ptr<KeepSlot>> gone;
+            {
+                KeepOwners& owners = keepOwners();
+                const std::lock_guard<std::mutex> lock(owners.mutex);
+                for (std::size_t i = (gKeepFrame >> 3) & 7; i < owners.list.size(); i += 8)
+                    owners.list[i]->mKeep.sweep(gKeepFrame, kKeepAge, gone);
+            }
+            for (const auto& slot : gone)
+                flushKeepReplay(slot->record);
         }
 
         // OT3-1029 (round 11): the drawable's geometry stamp, once a pass (its leaves in the pass share it).
         std::uint64_t keepStamp(const osg::Geometry& g) const
         {
-            if (mStampSerial != gKeepSerial)
-            {
-                mStamp = geometryStamp(g);
-                mStampSerial = gKeepSerial;
-            }
-            return mStamp;
+            return mStamp.of(gKeepSerial, [&] { return geometryStamp(g); });
         }
 
     private:
         osg::ref_ptr<osg::Drawable::DrawCallback> mOriginal;
+        const osg::Drawable* const mOwner;
         const bool mReadback;
         osg::ref_ptr<const osg::StateSet> mLeaf;
-        struct SlotKey
-        {
-            std::uint64_t structure = 0;
-            const osg::Camera* camera = nullptr;
-            std::uint64_t seen = ~0ull; // the keep frame it was taken in (then the least recently used)
-        };
-        mutable std::array<SlotKey, kSlots> mKeys{};
-        mutable std::array<std::unique_ptr<KeepSlot>, kSlots> mKeep{};
-        mutable std::size_t mKeepCount = 0;
-        mutable std::uint64_t mStampSerial = ~0ull, mStamp = 0;
+        mutable omw::wg::keep::SlotTable<KeepSlot> mKeep;
+        static constexpr std::size_t kNoOwner = ~std::size_t(0);
+        mutable std::size_t mOwnerAt = kNoOwner; // in KeepOwners::list
+        mutable omw::wg::keep::PassStamp mStamp;
     };
+
+    void sweepKeptDraws()
+    {
+        RecorderCallback::sweepKept();
+    }
 
     // OT3-983: the drawable's callback as the recorder's, or null. Called twice per culled drawable
     // per cull (every camera: shadow cascades, water, the scene): RecorderCallback is final, so its
@@ -4153,6 +4395,13 @@ namespace
     RecorderCallback* recorderOf(osg::Drawable::DrawCallback* cb)
     {
         return cb && typeid(*cb) == typeid(RecorderCallback) ? static_cast<RecorderCallback*>(cb) : nullptr;
+    }
+
+    // Finding 1422: the drawable's own, not the one of the mesh it was copied from. At its cull, on the thread that draws.
+    void ownRecorder(osg::Drawable& drawable)
+    {
+        omw::wg::keep::ownCallback(drawable, recorderOf,
+            [](osg::Drawable::DrawCallback* original, const osg::Drawable* owner) { return new RecorderCallback(original, owner); });
     }
 
     // ---- OT3-1029: the WebGPU draw traversal's own leaf -------------------------------------------
@@ -4173,7 +4422,7 @@ namespace
     //     glUniform* calls in the same order, the same last-applied list.
     // Only while the scene records and the hidden context is quiet (fastLeafNow): before that, and on
     // any other page or after a loss, OSG's own render. ?wgleaf=0 / __omwWgpuLeaf = false: OSG's.
-    using AppliedEntry = AppliedUniformList::mapped_type;
+    using omw::fastuniforms::AppliedEntry;
 
     // OT3-1029 (round 11): a kept draw's applies, into its program's last-applied list (wg_keep.hpp
     // replayApplies) with the WebGPU leaf's record of each (LocationGenerations), unless a link since
@@ -4239,13 +4488,42 @@ namespace
             && Scene::instance().ready();
     }
 
-    // The program's last-applied list (outside FastState: osg::State::get<T> would hide the accessor).
-    AppliedUniformList& appliedListOf(const osg::Program::PerContextProgram* pcp)
+    // UA1 step 1: the WebGPU side of FastUniformState's uniform walk (fast_uniforms.hpp), one per
+    // applyUniformsFast call: the bridge's slots under gLinkCounter's epoch, the program's kept draws'
+    // applies first, the leaf's share of the quiet stubs' count and its per-location record.
+    struct WgUniformHooks
     {
-        return const_cast<osg::Program::PerContextProgram*>(pcp)->*get(LastAppliedUniformsTag{});
-    }
+        const osg::Program::PerContextProgram* pcp;
+        decltype(gAppliedSlots.of(nullptr, 0)) owner;
+        omw::wg::leaf::LocationGenerations& gens;
 
-    struct FastState : osg::State
+        explicit WgUniformHooks(const osg::Program::PerContextProgram* program)
+            : pcp(program)
+            , owner(gAppliedSlots.of(pcp, gLinkCounter.links()))
+            , gens(gLocationGens.of(pcp))
+        {
+            // OT3-1029 (round 11): the program's kept draws' applies first, as if each had applied them.
+            if (const PendingReplays::Slot* pending = gPendingReplay.of(pcp, false); pending && pending->record)
+                flushKeepReplay(*pending->record);
+        }
+        omw::wg::leaf::AppliedSlot<AppliedEntry>& slot(unsigned id, bool& fresh)
+        {
+            return gAppliedSlots.in(owner, id, fresh);
+        }
+        void found() { ++omw::wg::perf::gOsgFinds; }
+        void issue(const osg::Uniform& u, const osg::GLExtensions* ext, int location)
+        {
+            // the quiet stub counts it (gUniformApplies): this leaf's share, by location
+            const std::uint64_t before = omw::wg::glquiet::gUniformApplies;
+            u.apply(ext, location);
+            gLeafUniformApplies += omw::wg::glquiet::gUniformApplies - before;
+            // OT3-1029 (round 8): with what was applied and a token of its own, so a kept
+            // batch answers this location from here (StateInputs::uniformsId).
+            gens.issued(location, &u, omw::wg::perf::newValueToken());
+        }
+    };
+
+    struct FastState : omw::fastuniforms::FastUniformState<WgUniformHooks>
     {
         // State::applyProjectionMatrix / applyModelViewMatrix without the builtin uniforms.
         void setMatrices(const osg::RefMatrix* projection, const osg::RefMatrix* modelView)
@@ -4274,152 +4552,45 @@ namespace
                 _modelViewMatrixUniform->set(*_modelView);
             updateModelViewAndProjectionMatrixUniforms();
         }
-
-        // PerContextProgram::apply for each uniform of the merged stack (`list`: the StateSet's; null:
-        // the stack alone, State::applyUniformMap), through the per-(program, name id) slots.
-        void applyUniformsFast(const osg::StateSet::UniformList* list)
-        {
-            const osg::Program::PerContextProgram* pcp = _lastAppliedProgramObject;
-            if (!pcp)
-                return;
-            auto* owner = gAppliedSlots.of(pcp, gLinkCounter.links());
-            AppliedUniformList& applied = appliedListOf(pcp);
-            const osg::GLExtensions* ext = _glExtensions.get();
-            omw::wg::leaf::LocationGenerations& gens = gLocationGens.of(pcp);
-            // OT3-1029 (round 11): the program's kept draws' applies first, as if each had applied them.
-            if (const PendingReplays::Slot* pending = gPendingReplay.of(pcp, false); pending && pending->record)
-                flushKeepReplay(*pending->record);
-            auto apply = [&](const osg::Uniform& u) {
-                bool fresh = false;
-                const unsigned id = u.getNameID();
-                auto& slot = gAppliedSlots.in(owner, id, fresh);
-                omw::wg::leaf::applyThrough(
-                    slot, fresh, u,
-                    [&] {
-                        ++omw::wg::perf::gOsgFinds;
-                        return static_cast<int>(pcp->getUniformLocation(id));
-                    },
-                    [&](int location) -> AppliedEntry& { return applied[static_cast<unsigned int>(location)]; },
-                    [&](int location) {
-                        // the quiet stub counts it (gUniformApplies): this leaf's share, by location
-                        const std::uint64_t before = omw::wg::glquiet::gUniformApplies;
-                        u.apply(ext, location);
-                        gLeafUniformApplies += omw::wg::glquiet::gUniformApplies - before;
-                        // OT3-1029 (round 8): with what was applied and a token of its own, so a kept
-                        // batch answers this location from here (StateInputs::uniformsId).
-                        gens.issued(location, &u, omw::wg::perf::newValueToken());
-                    });
-            };
-            static omw::wg::leaf::MergeById byId;
-            if (list)
-                byId.merge(_uniformMap, *list, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, apply);
-            else
-                omw::wg::leaf::mergeUniformMap(_uniformMap, apply);
-        }
-
-        // State::apply(const StateSet*) (OSG 3.6.5), its uniforms through applyUniformsFast.
-        void applyFast(const osg::StateSet* dstate)
-        {
-            if (!dstate)
-            {
-                apply(); // OSG's (a leaf graph without a StateSet: no such graph in OpenMW's frame)
-                return;
-            }
-            if (_checkGLErrors == ONCE_PER_ATTRIBUTE)
-                checkGLErrors("start of State::apply(StateSet*)");
-            _stateStateStack.push_back(dstate);
-            _currentShaderCompositionUniformList.clear();
-
-            const osg::StateSet::TextureModeList& ds_textureModeList = dstate->getTextureModeList();
-            const osg::StateSet::TextureAttributeList& ds_textureAttributeList = dstate->getTextureAttributeList();
-            unsigned int unitMax = std::max(static_cast<unsigned int>(ds_textureModeList.size()),
-                static_cast<unsigned int>(ds_textureAttributeList.size()));
-            unitMax = std::max(unitMax, static_cast<unsigned int>(_textureModeMapList.size()));
-            unitMax = std::max(unitMax, static_cast<unsigned int>(_textureAttributeMapList.size()));
-            for (unsigned int unit = 0; unit < unitMax; ++unit)
-            {
-                if (unit < ds_textureModeList.size())
-                    applyModeListOnTexUnit(unit, getOrCreateTextureModeMap(unit), ds_textureModeList[unit]);
-                else if (unit < _textureModeMapList.size())
-                    applyModeMapOnTexUnit(unit, _textureModeMapList[unit]);
-
-                if (unit < ds_textureAttributeList.size())
-                    applyAttributeListOnTexUnit(unit, getOrCreateTextureAttributeMap(unit), ds_textureAttributeList[unit]);
-                else if (unit < _textureAttributeMapList.size())
-                    applyAttributeMapOnTexUnit(unit, _textureAttributeMapList[unit]);
-            }
-
-            const osg::Program::PerContextProgram* previousLastAppliedProgramObject = _lastAppliedProgramObject;
-
-            applyModeList(_modeMap, dstate->getModeList());
-            pushDefineList(_defineMap, dstate->getDefineList());
-            applyAttributeList(_attributeMap, dstate->getAttributeList());
-
-            if ((_lastAppliedProgramObject != nullptr) && (previousLastAppliedProgramObject == _lastAppliedProgramObject)
-                && _defineMap.changed)
-                _lastAppliedProgramObject->getProgram()->apply(*this);
-
-            if (_shaderCompositionEnabled)
-            {
-                if (previousLastAppliedProgramObject == _lastAppliedProgramObject || _lastAppliedProgramObject == nullptr)
-                    applyShaderComposition();
-            }
-
-            if (dstate->getUniformList().empty())
-            {
-                if (_currentShaderCompositionUniformList.empty())
-                    applyUniformsFast(nullptr);
-                else
-                    applyUniformsFast(&_currentShaderCompositionUniformList);
-            }
-            else
-            {
-                if (_currentShaderCompositionUniformList.empty())
-                    applyUniformsFast(&dstate->getUniformList());
-                else
-                {
-                    _currentShaderCompositionUniformList.insert(
-                        dstate->getUniformList().begin(), dstate->getUniformList().end());
-                    applyUniformsFast(&_currentShaderCompositionUniformList);
-                }
-            }
-
-            popDefineList(_defineMap, dstate->getDefineList());
-            _stateStateStack.pop_back();
-            if (_checkGLErrors == ONCE_PER_ATTRIBUTE)
-                checkGLErrors("end of State::apply(StateSet*)");
-        }
     };
 
     // OT3-1029 (round 11): OSG's state owes the leaves drawn since it was last applied: a kept leaf applies
     // nothing (OSG's State only diffs what it last applied against its stacks, so the next leaf drawn in
     // full applies its own StateSet even under the same StateGraph, and everything is as if each had).
     bool gOwedApply = false;
+    // OT3-1514 (BR1): the last leaf, when it drew in full (null after a kept leaf, OSG's own or an empty one): a leaf
+    // whose previous leaf is this one is drawn right after it, with the groups it bound still bound.
+    const osgUtil::RenderLeaf* gLastDrawnLeaf = nullptr;
     // The leaf's draw kept from its record, when the record holds (wg_keep.hpp check, then the scene's
     // side: Scene::drawKept). Asks for a record to be made by the full draw otherwise (gKeepAsk).
     bool keepDraw(osg::RenderInfo& info, FastState& state, osgUtil::RenderLeaf& leaf)
     {
+        using omw::wg::perf::Unkept;
+        using omw::wg::perf::unkept;
         gKeepAsk = KeepAsk();
         if (keepMode() <= 0)
             return false;
         const osg::Drawable* drawable = leaf._drawable.get();
         const std::type_info& type = typeid(*drawable);
         if (type != typeid(osg::Geometry) && type != typeid(Terrain::TerrainDrawable))
-            return false;
+            return unkept(Unkept::Kind);
         const RecorderCallback* cb = recorderOf(const_cast<osg::Drawable*>(drawable)->getDrawCallback());
-        if (!cb || cb->readback() || !keepableBins(info))
-            return false;
+        if (!cb || cb->readback() || cb->owner() != drawable) // (1422: another's would be a copy no cull has seen)
+            return unkept(Unkept::Kind);
+        if (!keepableBins(info))
+            return unkept(Unkept::Bin);
         // The frame first: its start moves the keep frame the chain and slot memos go by.
         if (!gRecorder.ensureFrameAndPass(info))
             return false;
         const osg::Camera* camera = info.getCurrentCamera();
         const omw::wg::keep::Chain& chain = keepChain(leaf._parent);
         if (chain.overflow)
-            return false;
-        KeepSlot* slot = cb->keepSlot(chain.structure, camera, true);
+            return unkept(Unkept::Depth);
+        KeepSlot* slot = cb->keepSlot(chain.structure, camera);
         if (!slot)
-            return false;
+            return unkept(Unkept::Slot);
         auto record = [&]() {
+            omw::wg::perf::unkept(slot->why);
             if (slot->backoff.ready(gKeepFrame))
                 gKeepAsk = KeepAsk{ slot, drawable, leaf._parent };
             return false;
@@ -4429,6 +4600,7 @@ namespace
             if (v != omw::wg::keep::Verdict::None)
             {
                 slot->record.valid = false;
+                slot->why = Unkept::Moved;
                 slot->backoff.refused(gKeepFrame);
             }
             return record();
@@ -4479,6 +4651,7 @@ namespace
         if (!Scene::instance().drawKept(slot->scene, matrices))
         {
             slot->record.valid = false;
+            slot->why = Unkept::Moved;
             slot->backoff.refused(gKeepFrame);
             return record();
         }
@@ -4521,6 +4694,7 @@ namespace
             osg::State& state = *renderInfo.getState();
             if (!fastLeafNow())
             {
+                gLastDrawnLeaf = nullptr; // OT3-1514
                 if (gBuiltinsStale.takeStale())
                     static_cast<FastState&>(state).refreshBuiltins();
                 // OT3-1029 (round 11): OSG's leaf applies nothing under the previous leaf's StateGraph; when
@@ -4564,6 +4738,7 @@ namespace
             if (keepDraw(renderInfo, fast, *this))
             {
                 gOwedApply = needApply;
+                gLastDrawnLeaf = nullptr; // OT3-1514: the scene bound the record's groups
                 if (_dynamic)
                     state.decrementDynamicObjectCount();
                 return;
@@ -4571,10 +4746,51 @@ namespace
             if (needApply)
                 fast.applyFast(_parent->getStateSet());
             gOwedApply = false;
+            // OT3-1514 (BR1): nothing applied under the previous leaf's StateGraph (needApply covers an owed
+            // apply), the previous leaf drew in full just before, and the same projection (a builtin with a
+            // token: a reused block holds it): the scene may bind the previous draw's groups again.
+            const bool sameProjection = previous
+                && (previous->_projection == _projection
+                    || (previous->_projection.valid() && _projection.valid() && *previous->_projection == *_projection));
+            gSameState.arm(!needApply && previous && previous == gLastDrawnLeaf && sameProjection,
+                omw::wg::glquiet::gUniformApplies, omw::wg::glquiet::gTextureBinds);
+            const std::uint64_t binds = omw::wg::perf::gPassBinds;
             _drawable->draw(renderInfo);
+            gSameState.disarm();
+            // OT3-2367: one that drew nothing (a particle system without a living particle) bound nothing.
+            gLastDrawnLeaf = omw::wg::perf::gPassBinds != binds ? this : nullptr;
             gKeepAsk = KeepAsk();
             if (_dynamic)
                 state.decrementDynamicObjectCount();
+        }
+    };
+
+    // OT3-2145: a pre-render stage whose texture GL clears although nothing is drawn (scene_logic
+    // clearsUndrawnStage). OSG keeps one stage per camera and cull visitor, so this is set once for each.
+    class ClearUndrawnStage : public osgUtil::RenderBin::DrawCallback
+    {
+    public:
+        // After the camera's cull: its stage is the last one added for it to the stage it was culled in.
+        static void install(const osg::Camera& camera, osgUtil::RenderStage& parent)
+        {
+            // Without attachments of its own (the ripples, the composite maps) a pass would be the canvas'.
+            if (camera.getRenderTargetImplementation() != osg::Camera::FRAME_BUFFER_OBJECT
+                || camera.getBufferAttachmentMap().empty())
+                return;
+            for (const auto& [order, stage] : parent.getPreRenderList())
+                if (stage->getCamera() == &camera && !stage->getDrawCallback())
+                    stage->setDrawCallback(new ClearUndrawnStage);
+        }
+
+        void drawImplementation(
+            osgUtil::RenderBin* bin, osg::RenderInfo& info, osgUtil::RenderLeaf*& previous) override
+        {
+            const std::uint64_t opened = gRecorder.passesOpened;
+            bin->drawImplementation(info, previous);
+            if (Scene::instance().ready()
+                && clearsUndrawnStage(
+                    static_cast<std::uint32_t>(bin->getStage()->getClearMask()), opened, gRecorder.passesOpened))
+                gRecorder.ensureFrameAndPass(info);
         }
     };
 
@@ -4617,9 +4833,10 @@ namespace
         // clear here, where OSG reads it (stageClearOf / clearAtCull).
         void apply(osg::Camera& camera) override
         {
+            osgUtil::RenderStage* previous = nullptr;
             if (camera.getRenderOrder() != osg::Camera::NESTED_RENDER)
                 if (osgUtil::RenderBin* bin = getCurrentRenderBin())
-                    if (const osgUtil::RenderStage* previous = bin->getStage())
+                    if ((previous = bin->getStage()))
                     {
                         const auto [it, added] = gCulledInClear.try_emplace(&camera);
                         if (added)
@@ -4632,12 +4849,14 @@ namespace
                         it->second.mask = static_cast<std::uint32_t>(previous->getClearMask());
                     }
             osgUtil::CullVisitor::apply(camera);
+            if (previous && camera.getRenderOrder() == osg::Camera::PRE_RENDER && Scene::instance().ready())
+                ClearUndrawnStage::install(camera, *previous); // OT3-2145
         }
 
         void apply(osg::Drawable& drawable) override
         {
-            if (Scene::instance().ready() && !recorderOf(drawable.getDrawCallback()))
-                drawable.setDrawCallback(new RecorderCallback(drawable.getDrawCallback()));
+            if (Scene::instance().ready())
+                ownRecorder(drawable);
             osgUtil::CullVisitor::apply(drawable);
             // The leaf StateGraph's StateSet: the drawable's own, else the deepest one pushed on
             // the way down (the current StateGraph, back after the drawable's push/pop).
@@ -4671,8 +4890,14 @@ namespace omw::wg
                         Scene::instance().forgetObject(info.id); // a define variant's module cache entry
                 gShaders.erase(it);
             }
-            gTextures.erase(static_cast<const osg::Texture*>(object));
+            if (auto it = gTextures.find(static_cast<const osg::Texture*>(object)); it != gTextures.end())
+            {
+                forgetUpload(it->second); // OT3-1653
+                gPendingReleases.erase(it->first);
+                gTextures.erase(it);
+            }
             gCulledInClear.erase(static_cast<const osg::Camera*>(object));
+            gRecorder.oneShots.forget(object); // OT3-2084
             gCompositeTextures.erase(static_cast<const osg::Texture*>(object));
             ++gTextureMemoGen; // OT3-1023: textureSource's memo may hold either
             gQueryGeometries.erase(object);
@@ -4687,8 +4912,8 @@ namespace Terrain::WebGpu
 {
     void onCull(osg::Drawable& drawable)
     {
-        if (Scene::instance().ready() && !recorderOf(drawable.getDrawCallback()))
-            drawable.setDrawCallback(new RecorderCallback(drawable.getDrawCallback()));
+        if (Scene::instance().ready())
+            ownRecorder(drawable);
     }
 }
 
@@ -4730,6 +4955,56 @@ namespace MWRender::WebGpu
     bool holdOneShotRtt()
     {
         return omw::wg::deviceStarting();
+    }
+
+    // OT3-2084: the camera's newest WebGPU picture has a hole: a draw was skipped because its pipeline is
+    // still compiling, or the frame had no surface. The cameras that draw once and are then switched off
+    // (characterpreview.cpp, localmap.cpp) draw again until it is false. False on a WebGL2 page.
+    bool rttIncomplete(const osg::Camera* camera)
+    {
+        return Scene::instance().ready() && gRecorder.oneShots.incomplete(camera);
+    }
+
+    // OT3-2084: a render-to-texture picture that is to be copied once (a local map tile into the world map,
+    // globalmap.cpp) is not there yet, or has a hole.
+    bool rttTextureWaiting(const osg::Texture* texture)
+    {
+        return omw::wg::deviceStarting() || (Scene::instance().ready() && !gRecorder.oneShots.whole(texture));
+    }
+}
+
+// Finding 1772: the bridge half of the guard on PostProcessor::makeTargets (apps/openmw/mwrender/postprocessor.cpp,
+// OMW_WEBGPU only), which mends WebGL2's texture bindings. True while the device is coming up, while it runs and
+// after it is lost (the page then reloads). False on a WebGL2 page, and when no device ever came up: GL draws then.
+namespace MWRender::WebGpu
+{
+    bool ownsPicture()
+    {
+        static bool ran = false;
+        ran = ran || Scene::instance().ready();
+        return ran || omw::wg::deviceStarting();
+    }
+}
+
+// OT3-2095: the bridge half of the texture filter options (apps/openmw/mwrender/renderingmanager.cpp
+// updateTextureFiltering, OMW_WEBGPU only). textureSource keeps a texture's sampler with its upload, and a
+// filter set in place moves nothing it is checked against. Read again here, once per change of the option;
+// the pixels stay where they are.
+namespace MWRender::WebGpu
+{
+    void textureFiltersChanged()
+    {
+        bool changed = false;
+        for (auto& [tex, entry] : gTextures)
+        {
+            const SamplerDesc now = samplerOf(*tex);
+            if (now.key() == entry.src.sampler.key())
+                continue;
+            entry.src.sampler = now;
+            changed = true;
+        }
+        if (changed)
+            Scene::instance().samplersChanged();
     }
 }
 

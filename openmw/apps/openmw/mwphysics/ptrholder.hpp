@@ -11,7 +11,10 @@
 
 #include <BulletCollision/CollisionDispatch/btCollisionObject.h>
 
+#include "../mwmp/phasemask.hpp"
 #include "../mwworld/ptr.hpp"
+
+#include "../mwmp/bodypass.hpp"
 
 namespace MWPhysics
 {
@@ -52,18 +55,36 @@ namespace MWPhysics
 
         osg::Vec3d getPreviousPosition() const { return mPreviousPosition; }
 
-        /// OT3-207: the phases this object is present in (mwmp/phases.hpp); 0 = untagged, which
+        /// OT3-207: the phases this object is present in (mwmp/phases.hpp); empty = untagged, which
         /// meets everything. Atomic: set on the main thread, read by the physics workers.
-        void setPhaseMask(std::uint64_t mask) { mPhaseMask.store(mask, std::memory_order_relaxed); }
+        void setPhaseMask(const MWMP::PhaseMask& mask) { mPhaseMask.store(mask); }
 
-        std::uint64_t getPhaseMask() const { return mPhaseMask.load(std::memory_order_relaxed); }
+        MWMP::PhaseMask getPhaseMask() const { return mPhaseMask.load(); }
+
+        bool isPhased() const { return mPhaseMask.any(); }
 
         /// OT3-505: this body is a remote player's AVATAR on the sim peer (mwmp/puppets.hpp
-        /// setAvatar). Two avatar bodies do not block each other when the server's rule says
-        /// players do not collide (phasefilter.hpp bodiesCollide). Atomic like the mask.
+        /// setAvatar) or, on a client, our own or another player's copy (finding 688). Two of them
+        /// do not block each other when the server's rule says players do not collide
+        /// (phasefilter.hpp bodiesCollide). Atomic like the mask.
         void setAvatarBody(bool avatar) { mAvatarBody.store(avatar, std::memory_order_relaxed); }
 
         bool isAvatarBody() const { return mAvatarBody.load(std::memory_order_relaxed); }
+
+        /// Findings 1232, 1233 (mwmp/bodypass.hpp): an NPC that walks with a player, and one that people
+        /// keep from getting on. Set for every frame of the simulation (physicssystem.cpp
+        /// prepareSimulation), atomic like the mask.
+        void setCompanionBody(bool on) { mCompanionBody.store(on, std::memory_order_relaxed); }
+        void setHeldUp(bool on) { mHeldUp.store(on, std::memory_order_relaxed); }
+
+        /// Finding 1146: the player this body is or serves; asked about once a second (Actors::update).
+        void setMaster(int player) { mMaster.store(player, std::memory_order_relaxed); }
+
+        MWMP::BodySide getSide() const
+        {
+            return { mAvatarBody.load(std::memory_order_relaxed), mCompanionBody.load(std::memory_order_relaxed),
+                mHeldUp.load(std::memory_order_relaxed), mMaster.load(std::memory_order_relaxed) };
+        }
 
         /// OT3-874: the ROOM this object stands in (physicssystem.cpp roomOfCell): 0 for the
         /// exterior and on every engine but the sim peer, else one id per interior cell. The peer
@@ -81,8 +102,11 @@ namespace MWPhysics
         osg::Vec3f mSimulationPosition;
         osg::Vec3d mPosition;
         osg::Vec3d mPreviousPosition;
-        std::atomic<std::uint64_t> mPhaseMask{ 0 };
+        MWMP::AtomicPhaseMask mPhaseMask;
         std::atomic<bool> mAvatarBody{ false };
+        std::atomic<bool> mCompanionBody{ false };
+        std::atomic<bool> mHeldUp{ false };
+        std::atomic<int> mMaster{ 0 };
         std::atomic<std::uint32_t> mRoom{ 0 };
     };
 }

@@ -435,7 +435,8 @@ namespace MWLua
     }
 
     static std::pair<std::string_view, std::vector<ESM::IndexedENAMstruct>> getNameAndMagicEffects(
-        const MWWorld::Ptr& actor, ESM::RefId id, const sol::table& effects, bool quiet)
+        const MWWorld::Ptr& actor, ESM::RefId id, const sol::table& effects, bool quiet,
+        const sol::optional<sol::table>& rolled)
     {
         std::vector<int32_t> effectIndexes;
 
@@ -479,7 +480,14 @@ namespace MWLua
                 quiet = quiet || actor != MWMechanics::getPlayer();
                 for (uint32_t i = 0; i < effectIndexes.size(); i++)
                 {
-                    if (auto effect = MWMechanics::rollIngredientEffect(actor, ingredient, effectIndexes[i]))
+                    // Finding 1521: with `magnitudes` it was eaten on another engine and worked there.
+                    std::optional<float> told;
+                    if (rolled)
+                        if (const auto m = rolled->get<sol::optional<float>>(effectIndexes[i]); m && std::isfinite(*m))
+                            told = *m;
+                    if (auto effect = rolled
+                            ? MWMechanics::toldIngredientEffect(actor, ingredient, effectIndexes[i], told)
+                            : MWMechanics::rollIngredientEffect(actor, ingredient, effectIndexes[i]))
                         enams.push_back(effect->mList[0]);
                 }
                 if (enams.empty() && !quiet)
@@ -769,7 +777,7 @@ namespace MWLua
                 if (effects.empty())
                     throw std::runtime_error("Error:  Parameter 'effects': cannot be an empty list/table");
                 const MWWorld::ESMStore& esmStore = *MWBase::Environment::get().getESMStore();
-                auto [name, enams] = getNameAndMagicEffects(spells.mActor.ptr(), id, effects, quiet);
+                auto [name, enams] = getNameAndMagicEffects(spells.mActor.ptr(), id, effects, quiet, rolled);
                 name = options.get_or<std::string_view>("name", name);
 
                 MWWorld::Ptr casterPtr;

@@ -18,13 +18,14 @@
   var HIDE_AFTER_MS = 1000; // a calm moment before the overlay goes away (no flicker)
 
   /** One poll. prev = the last state ({kind, since, lastBad, readErrors}), obs = {online, sinceMs, n, retries,
-   *  readErrors}, now = ms. Returns the next state: {kind: 'ok'|'waiting'|'offline'|'failing', ...}. */
+   *  readErrors, single}, now = ms. single (finding 1083): a single-player game, which needs the network only
+   *  while a read of the hosted copy is waiting, and which a reload takes back to the last save. Returns the next state: {kind: 'ok'|'waiting'|'offline'|'failing', ...}. */
   function decide(prev, obs, now) {
     prev = prev || { kind: 'ok', since: now, lastBad: 0, readErrors: obs.readErrors || 0, retriesAtStart: 0 };
     var next = { kind: 'ok', since: prev.since, lastBad: prev.lastBad, readErrors: obs.readErrors || 0, retriesAtStart: prev.retriesAtStart };
     var errorsUp = (obs.readErrors || 0) > prev.readErrors;
     var bad = null;
-    if (obs.online === false) bad = 'offline';
+    if (obs.online === false && (!obs.single || (obs.n || 0) > 0 || errorsUp)) bad = 'offline';
     else if (errorsUp || (prev.kind === 'failing' && now - prev.since < FAIL_SHOW_MS)) bad = 'failing';
     else if ((obs.n || 0) > 0 && (obs.sinceMs || 0) >= WAIT_MS) bad = 'waiting';
     if (bad) {
@@ -34,11 +35,12 @@
       if (bad === 'waiting' && prev.kind !== 'waiting') next.retriesAtStart = obs.retries || 0;
       if (bad === 'failing' && errorsUp && prev.kind === 'failing') next.since = now; // another failure: show it again
       next.retries = Math.max(0, (obs.retries || 0) - (next.retriesAtStart || 0));
-      next.reload = bad === 'failing' || (bad === 'offline' && now - next.since >= OFFLINE_RELOAD_MS);
+      next.single = !!obs.single;
+      next.reload = bad === 'failing' || (bad === 'offline' && !obs.single && now - next.since >= OFFLINE_RELOAD_MS);
       return next;
     }
     // Nothing wrong now: the overlay lingers a moment, then goes.
-    if (prev.kind !== 'ok' && now - prev.lastBad < HIDE_AFTER_MS) { next.kind = prev.kind; next.since = prev.since; next.retries = prev.retries; next.reload = prev.reload; return next; }
+    if (prev.kind !== 'ok' && now - prev.lastBad < HIDE_AFTER_MS) { next.kind = prev.kind; next.since = prev.since; next.retries = prev.retries; next.reload = prev.reload; next.single = prev.single; return next; }
     next.since = prev.kind === 'ok' ? prev.since : now;
     return next;
   }
@@ -46,7 +48,8 @@
   var TEXT = {
     waiting: function (s) { return 'Waiting for game data' + (s.retries > 0 ? ' (retrying, attempt ' + (s.retries + 1) + ')' : '') + '...'; },
     offline: function () { return 'You are offline. The game will carry on when your connection returns.'; },
-    failing: function () { return 'Some game data did not arrive. Check your connection and reload: your character is saved and you rejoin where you were.'; },
+    failing: function (s) { return s.single ? 'Some game data did not arrive. Check your connection. Save your game, then reload the page.'
+      : 'Some game data did not arrive. Check your connection and reload: your character is saved and you rejoin where you were.'; },
   };
 
   function install() {
@@ -66,7 +69,8 @@
       btn.type = 'button'; btn.textContent = 'Reload';
       btn.className = 'mw-button mw-button-primary';
       btn.style.cssText = 'display:none;margin:10px auto 0';
-      btn.addEventListener('click', function () { g.__omwAllowLeave = true; location.reload(); });
+      // Online the character is on the server. In single player the page's own question about unsaved progress stays.
+      btn.addEventListener('click', function () { if (!g.__omwSpSource) g.__omwAllowLeave = true; location.reload(); });
       el.appendChild(msg); el.appendChild(btn);
       document.body.appendChild(el);
     }
@@ -74,7 +78,7 @@
       var w = null;
       try { w = g.StreamFS && g.StreamFS.waiting ? g.StreamFS.waiting() : null; } catch (e) { w = null; }
       var obs = { online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
-        n: w ? w.n : 0, sinceMs: w ? w.sinceMs : 0, retries: w ? w.retries : 0, readErrors: w ? w.readErrors : 0 };
+        single: !!g.__omwSpSource, n: w ? w.n : 0, sinceMs: w ? w.sinceMs : 0, retries: w ? w.retries : 0, readErrors: w ? w.readErrors : 0 };
       state = decide(state, obs, Date.now());
       if (state.kind === 'ok') { if (el) el.style.display = 'none'; return; }
       if (!el) build();
@@ -98,6 +102,7 @@
   // frame that never comes is what lets it finish. Not under the boot's own loading screen
   // (#loading), not in a hidden tab (no frames there), and paused, not running, while either holds.
   var STALL_MS = 3000;
+  var STALL_RESET_MS = 200;
   var STALL_TEXT = 'Still loading, please wait...';
   function stallArmed(doc) {
     if (doc.visibilityState === 'hidden') return false;
@@ -117,11 +122,17 @@
     el.textContent = STALL_TEXT;
     doc.body.appendChild(el);
     if (typeof el.animate !== 'function') return null; // no Web Animations: no blind notice
-    var anim = el.animate([{ opacity: 0 }, { opacity: 1 }], { delay: STALL_MS, duration: 250, fill: 'both' });
+    // Finding 1329: started over five times a second, not with every frame: each start had the page's styles worked out again.
+    // The delay is longer by as much, so the notice still never comes before STALL_MS without a frame.
+    var anim = el.animate([{ opacity: 0 }, { opacity: 1 }], { delay: STALL_MS + STALL_RESET_MS, duration: 250, fill: 'both' });
     anim.pause();
-    var frame = function () {
+    var resetAt = -Infinity, was = null;
+    var frame = function (t) {
+      var now = typeof t === 'number' ? t : performance.now(), armed = stallArmed(doc);
+      if (armed === was && now - resetAt < STALL_RESET_MS) { if (raf) raf(frame); return; }
+      resetAt = now; was = armed;
       try {
-        if (stallArmed(doc)) { anim.currentTime = 0; if (anim.playState !== 'running') anim.play(); }
+        if (armed) { anim.currentTime = 0; if (anim.playState !== 'running') anim.play(); }
         else { anim.pause(); anim.currentTime = 0; }
       } catch (e) { /* never let the notice break a frame */ }
       if (raf) raf(frame);
@@ -130,7 +141,7 @@
     return { el: el, anim: anim, frame: frame };
   }
 
-  var api = { decide: decide, install: install, installStall: installStall, stallArmed: stallArmed, STALL_MS: STALL_MS, STALL_TEXT: STALL_TEXT, WAIT_MS: WAIT_MS, FAIL_SHOW_MS: FAIL_SHOW_MS, OFFLINE_RELOAD_MS: OFFLINE_RELOAD_MS, HIDE_AFTER_MS: HIDE_AFTER_MS };
+  var api = { decide: decide, install: install, installStall: installStall, stallArmed: stallArmed, STALL_MS: STALL_MS, STALL_RESET_MS: STALL_RESET_MS, STALL_TEXT: STALL_TEXT, WAIT_MS: WAIT_MS, FAIL_SHOW_MS: FAIL_SHOW_MS, OFFLINE_RELOAD_MS: OFFLINE_RELOAD_MS, HIDE_AFTER_MS: HIDE_AFTER_MS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else { g.OmwWait = api; install(); }
 })(typeof globalThis !== 'undefined' ? globalThis : this);

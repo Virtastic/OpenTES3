@@ -11,7 +11,8 @@
 #define GROUNDCOVER
 
 attribute vec4 aOffset;
-attribute vec3 aRotation;
+attribute vec4 aRotation; // w: the land's vertex colour under the clump, packed r*65536 + g*256 + b (OT3-2070)
+varying vec3 passTint;
 
 #if @diffuseMap
 varying vec2 diffuseMapUV;
@@ -132,7 +133,7 @@ void main(void)
     vec3 position = aOffset.xyz;
     float scale = aOffset.w;
 
-    mat4 rotation = rotation(aRotation);
+    mat4 rotation = rotation(aRotation.xyz);
     vec4 displacedVertex = rotation * scale * gl_Vertex;
 
     displacedVertex = vec4(displacedVertex.xyz + position, 1.0);
@@ -156,6 +157,7 @@ void main(void)
     linearDepth = getLinearDepth(gl_Position.z, viewPos.z);
 
     passNormal = rotation3(rotation) * gl_Normal.xyz;
+    passTint = vec3(floor(aRotation.w / 65536.0), floor(mod(aRotation.w, 65536.0) / 256.0), mod(aRotation.w, 256.0)) / 255.0;
     normalToViewMatrix = gl_NormalMatrix;
 #if @normalMap
     normalToViewMatrix *= generateTangentSpace(gl_MultiTexCoord7.xyzw * rotation, passNormal);
@@ -186,6 +188,7 @@ void main(void)
     vec3 sunDiffuse, sunAmbient, unusedSpecular1, pointDiffuse, pointAmbient, unusedSpecular2;
     directionalLighting(viewDir, viewNormal, shininess, sunDiffuse, sunAmbient, unusedSpecular1);
     pointLighting(clipToScreen(gl_Position), viewDir, viewPos.xyz, viewNormal, shininess, pointDiffuse, pointAmbient, unusedSpecular2);
+    pointDiffuse = dayCapPoint(pointDiffuse, sunDiffuse + sunAmbient); // OT3-1269 (unshadowed per vertex)
     shadedLighting = pointDiffuse + pointAmbient + sunAmbient;
     passLighting = shadedLighting + sunDiffuse;
     clampLighting(shadedLighting);

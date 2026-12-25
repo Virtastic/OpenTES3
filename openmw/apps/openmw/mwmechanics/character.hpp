@@ -4,6 +4,7 @@
 #include <deque>
 
 #include <components/esm3/loadweap.hpp>
+#include <components/sceneutil/ghostshell.hpp>
 
 #include "../mwworld/ptr.hpp"
 
@@ -177,6 +178,7 @@ namespace MWMechanics
         MWWorld::Ptr mAttackVictim;
         osg::Vec3f mAttackHitPos;
         bool mAttackSuccess{ false };
+        bool mCopyThrew{ false }; // OT3-2733: a copy's hand is empty between its throw and the next weapon
 
         bool mSkipAnim{ false };
 
@@ -191,6 +193,8 @@ namespace MWMechanics
         }; // how long to continue playing turning animation after actor stopped turning
 
         std::string mAttackType; // slash, chop or thrust
+
+        SceneUtil::GhostFade mGhostFade; // OT3-2475
 
         bool mCanCast{ false };
 
@@ -291,6 +295,11 @@ namespace MWMechanics
         void skipAnim();
         bool isAnimPlaying(std::string_view groupName) const;
         bool isScriptedAnimPlaying() const;
+        /// OT3-1065 pass 333 (mwmp/puppetgesture.hpp): the plain idle, or with \a gesturing one gesture out of the
+        /// queue, has the whole body: no movement, turn, swim, jump or flinch, nothing in hand, nothing from a script.
+        bool standsFree(bool gesturing) const;
+        /// OT3-1063 finding 1970 (mwmp/puppetgesture.hpp): an idle that ends where it began does not move this body.
+        bool idleKeepsBody() const;
         void clearAnimQueue(bool clearScriptedAnims = false);
 
         enum KillResult
@@ -320,7 +329,7 @@ namespace MWMechanics
         bool isTurning() const;
         bool isAttackingOrSpell() const;
 
-        void setVisibility(float visibility) const;
+        void setVisibility(float visibility);
         void castSpell(const ESM::RefId& spellId, bool scriptedSpell = false);
         void setAIAttackType(std::string_view attackType);
         static std::string_view getRandomAttackType();

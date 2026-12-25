@@ -16,6 +16,7 @@
 #include <components/debug/debuglog.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/strings/algorithm.hpp>
+#include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/unrefqueue.hpp>
 
@@ -179,6 +180,7 @@ namespace MWRender
     {
         insertBegin(ptr);
         ptr.getRefData().getBaseNode()->setNodeMask(Mask_Actor);
+        SceneUtil::capActorLight(*ptr.getRefData().getBaseNode()); // OT3-2871
 #ifdef __EMSCRIPTEN__
         countWebActorDraws(ptr.getRefData().getBaseNode()); // OT3-1108
 #endif
@@ -205,6 +207,7 @@ namespace MWRender
     {
         insertBegin(ptr);
         ptr.getRefData().getBaseNode()->setNodeMask(Mask_Actor);
+        SceneUtil::capActorLight(*ptr.getRefData().getBaseNode()); // OT3-2871
 #ifdef __EMSCRIPTEN__
         countWebActorDraws(ptr.getRefData().getBaseNode()); // OT3-1108
 #endif

@@ -9,9 +9,11 @@
 #include <limits>
 
 #include <osg/BlendFunc>
+#include <osg/ColorMask>
 #include <osg/Material>
 #include <osg/Matrix>
 #include <osg/MatrixTransform>
+#include <osg/Multisample>
 #include <osg/Switch>
 
 #include <osg/Vec4f>
@@ -21,9 +23,12 @@
 #include <osgAnimation/Bone>
 #include <osgAnimation/UpdateBone>
 
+#include <osgUtil/CullVisitor>
+
 #include <components/debug/debuglog.hpp>
 
 #include <components/resource/animblendrulesmanager.hpp>
+#include <components/resource/imagemanager.hpp>
 #include <components/resource/keyframemanager.hpp>
 #include <components/resource/scenemanager.hpp>
 
@@ -42,6 +47,10 @@
 #include <components/vfs/pathutil.hpp>
 #include <components/vfs/recursivedirectoryiterator.hpp>
 
+#include <components/nifosg/particle.hpp>
+
+#include <components/sceneutil/depth.hpp>
+#include <components/sceneutil/ghostshell.hpp>
 #include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/lightcommon.hpp>
 #include <components/sceneutil/lightmanager.hpp>
@@ -51,6 +60,7 @@
 #include <components/sceneutil/statesetupdater.hpp>
 #include <components/sceneutil/util.hpp>
 #include <components/sceneutil/visitor.hpp>
+#include <components/sceneutil/webclamps.hpp>
 
 #include <components/settings/values.hpp>
 
@@ -64,6 +74,7 @@
 
 #include "../mwmechanics/character.hpp" // FIXME: for MWMechanics::Priority
 #include "../mwmechanics/weapontype.hpp"
+#include "../mwmp/puppetgesture.hpp"
 
 #include "actorutil.hpp"
 #include "rotatecontroller.hpp"
@@ -445,6 +456,24 @@ namespace MWRender
         }
 
         void setAlpha(const float alpha) { mAlpha = alpha; }
+        void setGhost(float ghost, float fade) { mGhostLook.set(ghost, fade); }
+
+        // OT3-2475: a ghost has a look of its own (cullGhost). The shadow pass keeps the one below: who casts
+        // goes by its material's alpha (shadowsbin.cpp).
+        bool run(osg::Object* object, osg::Object* data) override
+        {
+            osg::NodeVisitor* nv = data->asNodeVisitor();
+            if (mGhostLook.x() > 0.f && nv->getVisitorType() == osg::NodeVisitor::CULL_VISITOR)
+            {
+                auto* cv = static_cast<osgUtil::CullVisitor*>(nv);
+                if (cv->getCurrentCamera()->getName() != "ShadowCamera")
+                {
+                    cullGhost(static_cast<osg::Node*>(object), cv);
+                    return true;
+                }
+            }
+            return SceneUtil::StateSetUpdater::run(object, data);
+        }
 
     protected:
         void setDefaults(osg::StateSet* stateset) override
@@ -494,7 +523,108 @@ namespace MWRender
         }
 
     private:
+        struct GhostStates
+        {
+            osg::ref_ptr<osg::Uniform> mLook = new osg::Uniform("ghostLook", osg::Vec2f(0.f, 1.f));
+            std::array<osg::ref_ptr<osg::StateSet>, 2> mSets; // the parts once, twice
+        };
+
+        // The parts keep their own material: the fade is ghostLook's (lib/material/ghost.glsl).
+        static GhostStates makeGhostStates()
+        {
+            constexpr auto on = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE;
+            GhostStates out;
+            for (osg::ref_ptr<osg::StateSet>& set : out.mSets)
+            {
+                set = new osg::StateSet;
+                set->setAttributeAndModes(new osg::BlendFunc, on);
+                set->setMode(GL_SAMPLE_ALPHA_TO_COVERAGE_ARB, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+                set->setRenderingHint(osg::StateSet::TRANSPARENT_BIN);
+                set->setRenderBinMode(osg::StateSet::OVERRIDE_RENDERBIN_DETAILS);
+                set->addUniform(out.mLook, on);
+            }
+            // the depth is there already
+            out.mSets[1]->setAttributeAndModes(new SceneUtil::AutoDepth(osg::Depth::LEQUAL, 0.0, 1.0, false), on);
+            return out;
+        }
+
+        // One for every ghost of the run: WebGPU keeps a draw whose state stays the same (wg_keep.hpp).
+        static const osg::StateSet& ghostDepthOnly()
+        {
+            static const osg::ref_ptr<osg::StateSet> set = [] {
+                constexpr auto on
+                    = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED;
+                osg::ref_ptr<osg::StateSet> out = new osg::StateSet;
+                out->setAttributeAndModes(new osg::ColorMask(false, false, false, false), on);
+                out->setAttributeAndModes(new SceneUtil::AutoDepth, on);
+                out->addUniform(new osg::Uniform("ghostLook", osg::Vec2f(-1.f, 1.f)), on);
+                return out;
+            }();
+            return *set;
+        }
+
+        // Up from the part to the ghost's own state: the nearest attribute is the one drawn with.
+        static SceneUtil::GhostPart ghostPart(
+            const osgUtil::StateGraph* graph, const osgUtil::StateGraph* ghost, const osgUtil::RenderLeaf& leaf)
+        {
+            if (dynamic_cast<const osgParticle::ParticleSystem*>(leaf.getDrawable()))
+                return SceneUtil::GhostPart::Apart;
+            const osg::StateAttribute* depth = nullptr;
+            const osg::StateAttribute* blend = nullptr;
+            for (; graph && graph != ghost; graph = graph->_parent)
+            {
+                const osg::StateSet* set = graph->getStateSet();
+                if (!depth)
+                    depth = set->getAttribute(osg::StateAttribute::DEPTH);
+                if (!blend)
+                    blend = set->getAttribute(osg::StateAttribute::BLENDFUNC);
+            }
+            const bool adds = blend && static_cast<const osg::BlendFunc*>(blend)->getDestinationRGB() == GL_ONE;
+            const bool noDepth = depth && !static_cast<const osg::Depth*>(depth)->getWriteMask();
+            return adds || noDepth ? SceneUtil::GhostPart::Over : SceneUtil::GhostPart::Body;
+        }
+
+        // Whether this ghost gets its depth first: near enough, and not one too many in this view.
+        static bool drawTwice(osgUtil::CullVisitor* cv)
+        {
+            if (cv->getDistanceToViewPoint(osg::Vec3f(), false) > SceneUtil::sGhostShellRange)
+                return false;
+            static const osg::Camera* sView = nullptr;
+            static unsigned sFrame = 0;
+            static unsigned sShells = 0;
+            const unsigned frame = cv->getTraversalNumber();
+            if (sView != cv->getCurrentCamera() || sFrame != frame)
+            {
+                sView = cv->getCurrentCamera();
+                sFrame = frame;
+                sShells = 0;
+            }
+            return sShells++ < SceneUtil::sGhostShellsPerView;
+        }
+
+        void cullGhost(osg::Node* node, osgUtil::CullVisitor* cv)
+        {
+            auto states = mGhostStates.find(cv);
+            if (states == mGhostStates.end())
+                states = mGhostStates.emplace(cv, makeGhostStates()).first;
+            osg::Vec2f look;
+            if (states->second.mLook->get(look) && look != mGhostLook)
+                states->second.mLook->set(mGhostLook); // set only on a change: a kept draw goes by it
+
+            const bool twice = drawTwice(cv);
+            cv->pushStateSet(states->second.mSets[twice ? 1 : 0]);
+            traverse(node, cv);
+            osgUtil::StateGraph* ghost = cv->getCurrentStateGraph();
+            SceneUtil::layGhostShell(*cv, *ghost, ghostDepthOnly(), twice,
+                [&](const osgUtil::StateGraph& graph, const osgUtil::RenderLeaf& leaf) {
+                    return ghostPart(&graph, ghost, leaf);
+                });
+            cv->popStateSet();
+        }
+
         float mAlpha;
+        osg::Vec2f mGhostLook{ 0.f, 1.f };
+        std::map<osgUtil::CullVisitor*, GhostStates> mGhostStates;
     };
 
     struct Animation::AnimSource
@@ -553,7 +683,8 @@ namespace MWRender
         {
             osg::Matrix mat = transform->getMatrix();
             osg::Vec3f position = mat.getTrans();
-            position = osg::componentMultiply(mResetAxes, position);
+            for (int i = 0; i < 3; ++i)
+                position[i] = MWMP::rootInPicture(position[i], mFirst[i], mResetAxes[i] == 0.f, mShowsWay);
             mat.setTrans(position);
             transform->setMatrix(mat);
 
@@ -568,8 +699,19 @@ namespace MWRender
             mResetAxes.z() = accumulate.z() != 0.f ? 0.f : 1.f;
         }
 
+        // OT3-1063 finding 1970: the way from its first place, instead of none
+        void showWay(const osg::Vec3f& first)
+        {
+            mFirst = first;
+            mShowsWay = true;
+        }
+
+        void hideWay() { mShowsWay = false; }
+
     private:
         osg::Vec3f mResetAxes;
+        osg::Vec3f mFirst;
+        bool mShowsWay = false;
     };
 
     Animation::Animation(
@@ -616,9 +758,26 @@ namespace MWRender
     void Animation::setAccumulation(const osg::Vec3f& accum)
     {
         mAccumulate = accum;
+        updateRootInPicture();
+    }
 
-        if (mResetAccumRootCallback)
-            mResetAccumRootCallback->setAccumulate(mAccumulate);
+    void Animation::showRootTravel(std::string_view groupname)
+    {
+        if (groupname == mShownRootGroup)
+            return;
+        mShownRootGroup = groupname;
+        updateRootInPicture();
+    }
+
+    void Animation::updateRootInPicture()
+    {
+        if (!mResetAccumRootCallback)
+            return;
+        mResetAccumRootCallback->setAccumulate(mAccumulate);
+        if (mShownRootGroup.empty())
+            mResetAccumRootCallback->hideWay();
+        else
+            mResetAccumRootCallback->showWay(getRootWay(mShownRootGroup).mFirst);
     }
 
     // controllerName is used for Collada animated deforming models
@@ -825,6 +984,7 @@ namespace MWRender
         mAnimSources.clear();
 
         mAnimVelocities.clear();
+        mRootWays.clear();
     }
 
     bool Animation::hasAnimation(std::string_view anim) const
@@ -1275,7 +1435,7 @@ namespace MWRender
                         if (!mResetAccumRootCallback)
                         {
                             mResetAccumRootCallback = new ResetAccumRootCallback;
-                            mResetAccumRootCallback->setAccumulate(mAccumulate);
+                            updateRootInPicture();
                         }
                         mAccumRoot->addUpdateCallback(mResetAccumRootCallback);
                         mActiveControllers.emplace_back(mAccumRoot, mResetAccumRootCallback);
@@ -1416,6 +1576,50 @@ namespace MWRender
         mAnimVelocities.emplace(groupname, velocity);
 
         return velocity;
+    }
+
+    float Animation::getRootTravel(std::string_view groupname) const
+    {
+        const RootWay& way = getRootWay(groupname);
+        return osg::Vec2f(way.mLast.x() - way.mFirst.x(), way.mLast.y() - way.mFirst.y()).length();
+    }
+
+    const Animation::RootWay& Animation::getRootWay(std::string_view groupname) const
+    {
+        const auto found = mRootWays.find(groupname);
+        if (found != mRootWays.end())
+            return found->second;
+
+        RootWay way;
+        // In reverse, as play() does: the last-inserted source that has the group plays it.
+        for (auto source = mAnimSources.rbegin(); mAccumRoot && source != mAnimSources.rend(); ++source)
+        {
+            const SceneUtil::TextKeyMap& keys = (*source)->getTextKeys();
+            if (!keys.hasGroupStart(groupname))
+                continue;
+            float start = -1.f;
+            float stop = -1.f;
+            for (auto key = keys.begin(); key != keys.end(); ++key)
+            {
+                if (start < 0.f && equalsParts(key->second, groupname, ": start"))
+                    start = key->first;
+                else if (start >= 0.f && equalsParts(key->second, groupname, ": stop"))
+                {
+                    stop = key->first;
+                    break;
+                }
+            }
+            for (const auto& [bone, controller] : (*source)->mControllerMap[0])
+            {
+                if (stop > start && Misc::StringUtils::ciEqual(bone, mAccumRoot->getName()))
+                {
+                    way = { controller->getTranslation(start), controller->getTranslation(stop) };
+                    break;
+                }
+            }
+            break;
+        }
+        return mRootWays.emplace(groupname, way).first->second;
     }
 
     void Animation::updatePosition(float oldtime, float newtime, osg::Vec3f& position)
@@ -1603,6 +1807,9 @@ namespace MWRender
             Cache::iterator found = cache.find(model);
             if (found == cache.end())
             {
+                // Finding 665: a read cut off here gives the error marker (SceneManager::getTemplate), which
+                // must not stand in for this skeleton until the page is reloaded.
+                const unsigned failures = Resource::transientLoadFailures();
                 osg::ref_ptr<osg::Node> created = sceneMgr->getInstance(VFS::Path::toNormalized(model));
 
                 if (inject)
@@ -1615,7 +1822,8 @@ namespace MWRender
                 created->accept(removeDrawableVisitor);
                 removeDrawableVisitor.remove();
 
-                cache.insert(std::make_pair(model, created));
+                if (Resource::transientLoadFailures() == failures)
+                    cache.insert(std::make_pair(model, created));
 
                 return sceneMgr->getInstance(created);
             }
@@ -1645,6 +1853,18 @@ namespace MWRender
                 mObjectRoot->removeCullCallback(mLightListCallback);
             if (mTransparencyUpdater)
                 mObjectRoot->removeCullCallback(mTransparencyUpdater);
+            // OT3-2751: the new root takes this state over, but not the callback that would end a cast's glow: its last
+            // picture stayed on the body for good, and with mGlowUpdater never done, no cast glowed on this one again.
+            for (osg::Callback* cb = mObjectRoot->getUpdateCallback(); cb != nullptr; cb = cb->getNestedCallback())
+            {
+                auto* glow = dynamic_cast<SceneUtil::GlowUpdater*>(cb);
+                if (glow == nullptr || glow->isDone() || mObjectRoot->getStateSet() == nullptr)
+                    continue;
+                osg::ref_ptr<osg::StateSet> stateset
+                    = new osg::StateSet(*mObjectRoot->getStateSet(), osg::CopyOp::SHALLOW_COPY);
+                glow->finish(stateset);
+            }
+            mGlowUpdater = nullptr; // on the old root or on a part of it; updateParts gives a new one for enchanted gear
             previousStateset = mObjectRoot->getStateSet();
             mObjectRoot->getParent(0)->removeChild(mObjectRoot);
         }
@@ -1861,6 +2081,7 @@ namespace MWRender
         {
             // Morrowind has a white ambient light attached to the root VFX node of the scenegraph
             SceneUtil::configureSunAmbientOverride(osg::Vec4f(1, 1, 1, 1), node->getOrCreateStateSet());
+            SceneUtil::capEffectLight(node->getOrCreateStateSet());
         }
 
         mResourceSystem->getSceneManager()->setUpNormalsRTForStateSet(node->getOrCreateStateSet(), false);
@@ -1958,11 +2179,13 @@ namespace MWRender
             return found->second;
     }
 
-    void Animation::setAlpha(float alpha)
+    void Animation::setAlpha(float alpha, float ghost, float ghostFade)
     {
-        if (alpha == mAlpha || !mObjectRoot)
+        if ((alpha == mAlpha && ghost == mGhost && ghostFade == mGhostFade) || !mObjectRoot)
             return;
         mAlpha = alpha;
+        mGhost = ghost;
+        mGhostFade = ghostFade;
 
         // TODO: we use it to fade actors away too, but it would be nice to have a dithering shader instead.
         if (alpha != 1.f)
@@ -1974,6 +2197,7 @@ namespace MWRender
             }
             else
                 mTransparencyUpdater->setAlpha(alpha);
+            mTransparencyUpdater->setGhost(ghost, ghostFade);
         }
         else
         {
@@ -2192,6 +2416,11 @@ namespace MWRender
             mObjectRoot->accept(visitor);
             visitor.remove();
         }
+
+        // OT3-1296: indoors there is no hour to follow, and a cave is dark: the smoke there keeps its own light.
+        if (mObjectRoot && Settings::shaders().mWebPlumeLight && SceneUtil::WebClamps::isPlume(model)
+            && (ptr.getCell()->isExterior() || ptr.getCell()->isQuasiExterior()))
+            NifOsg::lightPlume(*mObjectRoot);
 
         if (Settings::game().mDayNightSwitches && SceneUtil::hasUserDescription(mObjectRoot, Constants::NightDayLabel))
         {

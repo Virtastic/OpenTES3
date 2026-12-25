@@ -47,6 +47,7 @@ local tab = 'players' -- players | friends | chars
 
 local roster = {} -- everyone in the world: {id, name}
 local trade, tradeSeq = nil, 0 -- OT3-177
+local tripOf = nil -- acct whose place is to be read ahead once a party frame says where it is
 local mailSeq, mailUnseenSaid = 0, -1 -- OT3-650
 local friends = {} -- {acct, name, online, playerId, cellKey}
 local blocked = {} -- {acct, name}: who I have blocked, so the panel can offer unblock
@@ -56,12 +57,17 @@ local invites = {} -- acct -> {name=} (world invites: come stand next to me)
 local invitesSaid = {} -- acct -> true once toasted; forgotten when the invite leaves the snapshot
 local party = { id = 0, leader = '', members = {} } -- OT3-106: the server's PartyState, verbatim
 local partyInvites = {} -- acct -> name (pending party invites)
+local partyInvitesSaid = {} -- same as invitesSaid
 -- OT3-650: the fellowship (socialchan.fellowship of the server's FellowshipState).
 local fellowship = socialchan.fellowship(nil)
 local fellowshipInvitesSaid = {} -- fellowship id -> true once toasted
 local factionChannels = {} -- OT3-650: socialchan.factionChannels of the server's FactionChannels
 local finderSeq = 0 -- OT3-73: bumped per PartyFinder so the overlay sees a fresh nudge
 local followSeq = 0 -- OT3-79: bumped per follow prompt
+local lastFollow = nil -- finding 461: the prompt whose card is up
+-- OT3-1063 finding 461: refusals that pass. The server keeps the offer (social.ts partyFollow), so its card
+-- comes back: the page takes a card away as soon as it is clicked.
+local FOLLOW_LATER = { in_combat = true, not_allowed = true, cannot_afford = true }
 local inspectSeq = 0 -- OT3-450: bumped per inspect answer
 local requestsSaid = {} -- same, for friend requests (the snapshot is their only cross-world path)
 local presence = 'friends'
@@ -139,6 +145,7 @@ local SOCIAL_FAIL_BY_OP = {
     PartyFollow = {
         no_request = 'cl.social.fail.PartyFollow.no_request',
         not_online = 'cl.social.fail.PartyFollow.not_online',
+        not_allowed = 'cl.social.fail.PartyFollow.not_allowed',
         cannot_afford = 'cl.social.fail.PartyFollow.cannot_afford',
         in_combat = 'cl.social.fail.PartyFollow.in_combat',
         jailed = 'cl.social.fail.PartyFollow.jailed',
@@ -245,6 +252,27 @@ end
 -- The MyGUI window is gone; the overlay renders. Kept as a no-op so the handlers below
 -- read the same as when they redrew a window.
 local render = function() end
+
+-- What the trade card and the letter form can give from: {id, name, n}, one row per ITEM. The engine keeps
+-- the dagger in hand (or a worn-down one) as a stack of its own; as two rows with one id, an offer of 1 stood
+-- in both and Lock sent their sum (finding 1102). Read-only: the server checks against the stored pack.
+local function packRows()
+    local rows, byId = {}, {}
+    pcall(function()
+        for _, item in ipairs(require('openmw.types').Actor.inventory(self):getAll()) do
+            local key, n = tostring(item.recordId):lower(), item.count or 1
+            if byId[key] then
+                byId[key].n = byId[key].n + n
+            else
+                local ok, rec = pcall(function() return item.type.record(item) end)
+                byId[key] = { id = item.recordId, name = ok and rec and rec.name or item.recordId, n = n }
+                rows[#rows + 1] = byId[key]
+            end
+        end
+    end)
+    return rows
+end
+-- end packRows
 
 -- The Social hub is now presented by the HTML overlay (index.html), not MyGUI. This script
 -- is the BRIDGE: it maintains social state from server events and MIRRORS it to JS via
@@ -364,6 +392,9 @@ return guard.script({
             muted = data.muted or {}
             mentor = tostring(data.mentor or 'off')
             novice = data.novice == true
+            -- Finding 1101: the settings the server keeps (absent from an older server: ours stay).
+            presence = data.presence or presence
+            availability = data.availability or availability
             -- REBUILT FROM THE SNAPSHOT, not merged into it. The live FriendRequestReceived
             -- only fires when the sender is in this world, so a request from a friend sitting
             -- in their own game arrives ONLY here. The server's list is authoritative, which
@@ -382,6 +413,24 @@ return guard.script({
             end
             for acct in pairs(invitesSaid) do
                 if not invites[acct] then invitesSaid[acct] = nil end -- a fresh invite later toasts again
+            end
+            -- Finding 1100: party invites too. They were only ever added (by their event), so one that ran
+            -- out kept its card and the friend's next invite was taken for it and not said.
+            -- nil: a server from before the field; what the events brought stays.
+            if data.partyInvites ~= nil then
+                partyInvites = {}
+                for _, iv in ipairs(data.partyInvites) do
+                    if iv.acct then partyInvites[iv.acct] = iv.name or iv.acct end
+                end
+                for acct in pairs(partyInvitesSaid) do
+                    if not partyInvites[acct] then partyInvitesSaid[acct] = nil end
+                end
+                for acct, name in pairs(partyInvites) do
+                    if not partyInvitesSaid[acct] then
+                        partyInvitesSaid[acct] = true
+                        notice(l10n.msg('cl.party.invite', { name = tostring(name) }))
+                    end
+                end
             end
             -- Drop any pending request from someone who is now a friend. Clearing it only in
             -- the accept handler left the same person listed as BOTH a friend and a pending
@@ -533,20 +582,16 @@ return guard.script({
         -- being simulated right now (the peer is restarting, or has not picked the cell up yet).
         -- Without this the attack just does nothing, which reads as a broken game rather than a
         -- momentary one.
+        -- OT3-1063 (finding 201): no chat notice either way (handover / unsimulated is machinery,
+        -- and the HUD stays vanilla); the refusal is logged on the client and by the server.
         MP_CombatRefused = function(data)
-            local why = tostring(data.reason or '')
-            if why == 'stale epoch' then
-                status = l10n.msg('cl.combat.handover')
-            else
-                status = l10n.msg('cl.combat.unsimulated')
-            end
-            notice(status)
+            print('[mp] combat refused: ' .. tostring(data.reason or ''))
         end,
         -- OT3-106: the whole party view, pushed on every change and on join.
         MP_PartyState = function(data)
             party = { id = data.id or 0, leader = data.leader or '', youLead = data.youLead == true,
                 members = data.members or {}, phase = data.phase }
-            if party.id ~= 0 then partyInvites = {} end -- in a party: other invites are moot
+            if party.id ~= 0 then partyInvites, partyInvitesSaid = {}, {} end -- in a party: other invites are moot
             if party.id == 0 then mp.set('partyFrame', '[]') end -- left or disbanded: frame and compass go
             mirror()
         end,
@@ -587,15 +632,30 @@ return guard.script({
         -- Mirrored verbatim; the page draws the party frame and the compass from it.
         MP_PartyUpdate = function(data)
             mp.set('partyFrame', json.encode(data.members or {}))
+            -- OT3-1697: the page fetches the place behind a Follow card while the player reads it. The frame's cell
+            -- can be a step ahead of its position: such a frame is let pass, the next is 2 s away.
+            for _, m in ipairs(tripOf and mp.prefetchPlace and data.members or {}) do
+                if m.acct == tripOf and m.cell and tonumber(m.x) and tonumber(m.y) then
+                    local key = tostring(m.cell)
+                    local outside = key:match('^%-?%d+,%-?%d+$') ~= nil
+                    if not outside or key == math.floor(m.x / 8192) .. ',' .. math.floor(m.y / 8192) then
+                        tripOf = nil
+                        pcall(mp.prefetchPlace, outside and '' or key, m.x, m.y, tonumber(m.z) or 0)
+                    end
+                    break
+                end
+            end
         end,
         -- OT3-73: who is looking for a group. nudge = we just left the census office.
         -- OT3-79: the party leader took a strider/boat/guide from here.
         MP_PartyFollowPrompt = function(data)
             followSeq = followSeq + 1
-            mp.set('partyFollow', json.encode({
+            tripOf = data.leaderAcct
+            lastFollow = {
                 seq = followSeq, acct = data.leaderAcct, name = data.leaderName, fare = data.fare or 0,
                 summon = data.summon == true, -- OT3-450: they asked us to come to them
-            }))
+            }
+            mp.set('partyFollow', json.encode(lastFollow))
             if data.summon == true then
                 notice(l10n.msg('cl.party.summon_ask', { name = tostring(data.leaderName) }))
             else
@@ -623,14 +683,16 @@ return guard.script({
                 seq = finderSeq, nudge = data.nudge == true, lfg = data.lfg == true,
                 players = data.players or {},
             }))
-            if data.nudge == true then
-                notice(l10n.msg('cl.party.finder_nudge'))
-            end
+            -- OT3-1063 (finding 201): the nudge is mirrored (partyFinder.nudge) for the O panel,
+            -- never said in chat: an unprompted notice on a vanilla HUD.
         end,
         MP_PartyInviteReceived = function(data)
-            if data.fromAcct and not partyInvites[data.fromAcct] then
+            if data.fromAcct then
+                -- fresh: none stood when it was sent, so it is news even beside the last one's card (finding 1100).
+                local new = data.fresh == true or not partyInvitesSaid[data.fromAcct]
                 partyInvites[data.fromAcct] = data.fromName or data.fromAcct
-                notice(l10n.msg('cl.party.invite', { name = tostring(partyInvites[data.fromAcct]) }))
+                partyInvitesSaid[data.fromAcct] = true
+                if new then notice(l10n.msg('cl.party.invite', { name = tostring(partyInvites[data.fromAcct]) })) end
                 mirror()
             end
         end,
@@ -642,17 +704,9 @@ return guard.script({
             notice(l10n.msg('cl.trade.ask', { name = tostring(data.fromName) }))
         end,
         MP_TradeState = function(data)
-            -- What we could offer: the page picks from this. Read-only here; the server checks
-            -- every offer against the persisted inventory anyway.
-            local types = require('openmw.types')
-            local inv = {}
-            for _, item in ipairs(types.Actor.inventory(self):getAll()) do
-                local ok, rec = pcall(function() return item.type.record(item) end)
-                inv[#inv + 1] = { id = item.recordId, name = ok and rec and rec.name or item.recordId, n = item.count or 1 }
-            end
             tradeSeq = tradeSeq + 1
             trade = { seq = tradeSeq, phase = 'open', with = data.with, mine = data.mine or {},
-                theirs = data.theirs or {}, myStage = data.myStage or 0, theirStage = data.theirStage or 0, inv = inv }
+                theirs = data.theirs or {}, myStage = data.myStage or 0, theirStage = data.theirStage or 0, inv = packRows() }
             mp.set('trade', json.encode(trade))
         end,
         MP_TradeEnd = function(data)
@@ -685,17 +739,9 @@ return guard.script({
         -- OT3-650: the whole mailbox, mirrored to the page's Mail tab with what we could attach
         -- (read-only: the server checks every attachment against the persisted pack).
         MP_MailBox = function(data)
-            local types = require('openmw.types')
-            local inv = {}
-            pcall(function()
-                for _, item in ipairs(types.Actor.inventory(self):getAll()) do
-                    local ok, rec = pcall(function() return item.type.record(item) end)
-                    inv[#inv + 1] = { id = item.recordId, name = ok and rec and rec.name or item.recordId, n = item.count or 1 }
-                end
-            end)
             mailSeq = mailSeq + 1
             local unseen = tonumber(data.unseen) or 0
-            mp.set('mail', json.encode({ seq = mailSeq, unseen = unseen, mails = data.mails or {}, inv = inv }))
+            mp.set('mail', json.encode({ seq = mailSeq, unseen = unseen, mails = data.mails or {}, inv = packRows() }))
             if unseen > 0 and unseen ~= mailUnseenSaid then
                 notice(unseen == 1 and l10n.msg('cl.mail.waiting_one') or l10n.msg('cl.mail.waiting', { n = unseen }))
             end
@@ -730,12 +776,19 @@ return guard.script({
             -- OK and refused alike reach the feed (#32): "Invitation sent." lived only in the
             -- panel's status line, so a player who closed the panel never saw whether it went.
             -- A declined card goes (the server echoes the inviter's acct as the detail).
-            if data.op == 'PartyDecline' and data.ok == true then partyInvites[tostring(data.detail)] = nil end
+            if data.op == 'PartyDecline' and data.ok == true then
+                partyInvites[tostring(data.detail)], partyInvitesSaid[tostring(data.detail)] = nil, nil
+            end
             if not SOCIAL_SILENT[data.op] then notice(status) end
             -- OT3-927: the page's status line shows the SAME sentence, rendered here in the
             -- player's language (its own English table missed most codes and said "Op: code").
             mp.set('socialResult', json.encode({ op = data.op, ok = data.ok, detail = data.detail,
                 text = (not SOCIAL_SILENT[data.op]) and l10n.render(status) or nil }))
+            if data.op == 'PartyFollow' and data.ok ~= true and lastFollow and FOLLOW_LATER[data.detail] then
+                followSeq = followSeq + 1
+                lastFollow.seq, lastFollow.again = followSeq, true
+                mp.set('partyFollow', json.encode(lastFollow))
+            end
             mirror()
             render()
         end,

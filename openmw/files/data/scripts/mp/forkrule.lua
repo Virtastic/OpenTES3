@@ -9,7 +9,7 @@
 --              starting health. Only ever on the ORIGINAL content actor: a variant (a runtime
 --              copy, no content file) is the fight itself and takes the blow normally.
 --   nil     -- an ordinary hit.
--- info = { story, licensed, open, content, dead, respawning, follower, phaseOnly (booleans), fight, friendlyHits (numbers) }.
+-- info = { story, licensed, open, content, dead, respawning, follower, party, phaseOnly (booleans), fight, friendlyHits (numbers) }.
 --
 -- OT3-270: every unique content actor dies per character, not only story actors. Unique = placed
 -- by a content file (a levelled spawn or a summon is a runtime object: no content file) and not
@@ -24,10 +24,13 @@ forkrule.HOSTILE_FIGHT = 80
 -- OT3-551: vanilla forgives a follower this many hits from its leader (MWMechanics::friendlyHit:
 -- it complains instead of fighting, and the 4th turns it). `follower` = the actor follows or
 -- escorts the attacker; `friendlyHits` = that attacker's blows on it so far, this one included.
+-- `party` (OT3-1063, finding 525): the attacker is not its leader but a member of the leader's party,
+-- and the two are not in a duel. A companion never turns on its leader's friend: the first three
+-- blows land as friendly hits, and any later one that would fork (a copy fighting the friend) is
+-- withheld, so the friend can neither turn it nor kill it.
 forkrule.FRIENDLY_HITS = 4
 
-function forkrule.decide(i)
-    if type(i) ~= 'table' then return nil end
+local function decideFight(i)
     if i.story and not i.licensed and not i.open then return 'spare' end
     if i.dead or not i.content then return nil end
     -- OT3-806 (s723 on 846a5381): A COPY ONLY SOME PHASES HOLD IS ALREADY THEIRS. Bloodmoon's
@@ -44,13 +47,21 @@ function forkrule.decide(i)
     return 'fork'
 end
 
+function forkrule.decide(i)
+    if type(i) ~= 'table' then return nil end
+    local verdict = decideFight(i)
+    if verdict == 'fork' and i.follower and i.party then return 'spare' end -- finding 525
+    return verdict
+end
+
 -- OT3-1063 (finding 018): WHOSE FRIENDLY HIT. Vanilla forgives a follower its leader's first three
 -- blows (MWMechanics::friendlyHit); nobody else is a leader in single player. With friends, the
 -- other members of the leader's PARTY fight beside the same companion, and one stray swing of theirs
 -- forked it (a copy fighting them, its death permanent for the whole party: a quest companion lost)
 -- or, where nothing forks, made it an assault and a fight. A party member's blow is a friendly hit as
 -- the leader's own is, counted per attacker (a friend's blows never use up the leader's grace, so a
--- friend can never make it turn on its leader); the 4th of that member's blows turns it on them.
+-- friend can never make it turn on its leader). Finding 525: nor on them; the 4th and later of that
+-- member's blows are withheld (decide, `party`).
 -- `leaders`: the player ids of the avatars the actor follows or escorts; `attacker`: the striking
 -- player; `parties`: {[player id string] = party id} (PvpPairs pt). Returns 'leader', 'party' or nil.
 function forkrule.friendlyBy(leaders, attacker, parties)
@@ -110,7 +121,7 @@ function forkrule.siderJoins(i)
     if type(i) ~= 'table' then return false end
     local j = {}
     for k, v in pairs(i) do j[k] = v end
-    j.follower, j.friendlyHits = nil, nil
+    j.follower, j.friendlyHits, j.party = nil, nil, nil
     return forkrule.decide(j) == 'fork'
 end
 

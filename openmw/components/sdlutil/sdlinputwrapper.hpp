@@ -7,6 +7,9 @@
 #include <SDL_version.h>
 
 #include "events.hpp"
+#ifdef __EMSCRIPTEN__
+#include "webrelativemotion.hpp"
+#endif
 
 namespace osgViewer
 {
@@ -84,6 +87,9 @@ namespace SDLUtil
         // leaves mouse coordinates unscaled while the GUI scales correctly -> cursor/click offset.
         float mScaleX;
         float mScaleY;
+#ifdef __EMSCRIPTEN__
+        WebRelativeMotion mWebMotion;
+#endif
     };
 
 }

@@ -28,7 +28,7 @@
 // replaced. 2 = usage.
 
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, lchownSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
@@ -83,6 +83,13 @@ try {
   for (const f of walk(stage)) if (/[.](db|sqlite)-(wal|shm|journal)$/.test(f)) rmSync(f);
 
   if (apply) {
+    // Finding 1815: `docker run --entrypoint node` is root, and so is the hourly backup, whose archive says so. The
+    // server runs as the data dir's owner and could not open one database of what was put back.
+    const owner = lstatSync(data);
+    if (process.getuid?.() === 0 && owner.uid !== 0) {
+      const give = (p) => { lchownSync(p, owner.uid, owner.gid); if (lstatSync(p).isDirectory()) for (const n of readdirSync(p)) give(join(p, n)); };
+      give(stage);
+    }
     const incoming = readdirSync(stage);
     // backups/ is in an archive only when the backup's --out was somewhere else; then it is
     // ordinary data and is replaced like the rest.
@@ -94,6 +101,14 @@ try {
     mkdirSync(aside, { mode: 0o700 });
     for (const e of current) { renameSync(join(data, e.name), join(aside, e.name)); moved++; }
     for (const n of incoming) { renameSync(join(stage, n), join(data, n)); restored++; }
+    // Finding 1810: the simulator's navmesh is in no backup; what it had computed is still right, so it goes back.
+    for (const w of existsSync(join(aside, 'worlds')) ? readdirSync(join(aside, 'worlds')) : []) {
+      const from = join(aside, 'worlds', w, 'peer-userdata', 'navmesh.db'), to = join(data, 'worlds', w, 'peer-userdata', 'navmesh.db');
+      if (!existsSync(join(data, 'worlds', w)) || !existsSync(from) || existsSync(to)) continue;
+      const dir = join(data, 'worlds', w, 'peer-userdata');
+      if (!existsSync(dir)) { mkdirSync(dir); if (process.getuid?.() === 0) lchownSync(dir, owner.uid, owner.gid); }
+      renameSync(from, to);
+    }
   }
 } catch (err) {
   // Before the first move nothing in the data dir has changed. After it, say exactly where things are.

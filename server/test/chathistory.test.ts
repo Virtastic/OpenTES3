@@ -91,6 +91,39 @@ test('a muted speaker stays muted in the scrollback', async (t) => {
   assert.equal(leaked, null, 'a muted speaker reached the listener through the scrollback');
 });
 
+// Finding 1114: nobody hears a player whom staff muted, but the line was kept. The replay asks who is muted NOW, so
+// with the end of the mute everybody who joined was handed what it had kept from them.
+test('what a player said while muted by staff is not handed out when the mute ends', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { ...CFG, limits: { globalChatCooldownSec: 0 } } as never,
+  });
+  t.after(() => server.close());
+  const text = (v: unknown) => String((v as { text?: string }).text ?? '');
+
+  const loud = await TestClient.connect(server.port);
+  t.after(() => loud.close());
+  await loud.joinAsNew('Loud', 'hunter22');
+  loud.sendCellChange('0,0', 4096, 4096, 0);
+  await loud.waitUntil(() => server.roster.inWorld().some((p) => p.name === 'Loud'), 'Loud is in the world');
+  const key = server.roster.inWorld().find((p) => p.name === 'Loud')!.accountKey;
+  server.social.setServerMuted(key, true, Date.now() + 60_000, 'insults');
+  loud.sendEvent('ChatSend', { channel: 'global', text: 'an insult for everybody' });
+  loud.sendEvent('ChatSend', { channel: 'world', text: 'an insult for the world' });
+  await loud.waitEvent('ChatMessage', (v) => text(v) === 'an insult for the world');
+
+  server.social.setServerMuted(key, false); // the mute is over
+  loud.sendEvent('ChatSend', { channel: 'global', text: 'sorry about that' });
+  await loud.waitEvent('ChatMessage', (v) => text(v) === 'sorry about that');
+
+  const late = await TestClient.connect(server.port);
+  t.after(() => late.close());
+  await late.joinAsNew('Late', 'hunter22');
+  await late.waitEvent('ChatMessage', (v) => text(v) === 'sorry about that', 10_000); // the replay came, in order
+  const got = late.inbox.events.filter((e) => e.name === 'ChatMessage').map((e) => text(e.value));
+  assert.deepEqual(got.filter((l) => l.includes('insult')), [], 'a line said under the mute reached a newcomer');
+});
+
 // P6: a block silences LIVE chat in both directions, not only the replay on the next join.
 test('a block stops live chat both ways', async (t) => {
   const server = await startServer({

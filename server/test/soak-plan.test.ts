@@ -147,12 +147,18 @@ test('groups: exact totals, every prefix in proportion, stable, group-local roun
 });
 
 test('placement presets: real exterior keys, 25 spread areas, every area a separate 3x3 grid from every other and from the towns', () => {
-  const all = Object.values(GROUP_PRESETS).flat();
-  for (const k of all) srcMatch(k, /^-?\d+,-?\d+$/);
-  assert.equal(new Set(GROUP_PRESETS['spread25']).size, 25);
-  assert.equal(new Set(all).size, all.length, 'no key twice');
-  for (let i = 0; i < all.length; i++) {
-    for (let j = i + 1; j < all.length; j++) assert.ok(cellDistance(all[i]!, all[j]!) >= 3, `${all[i]!} and ${all[j]!} share grid cells`);
+  const { questcells, spread25, storycells, ...towns } = GROUP_PRESETS;
+  // storycells goes with the towns only: its two outdoor places are also in the other two lists.
+  const outdoors = storycells!.filter((k) => /^-?\d+,-?\d+$/.test(k));
+  assert.equal(outdoors.length, 2);
+  assert.equal(new Set(spread25).size, 25);
+  // questcells overlaps spread25 (the quest refs decide it), so the two are not used together.
+  for (const all of [[...Object.values(towns).flat(), ...spread25!], [...Object.values(towns).flat(), ...questcells!], [...Object.values(towns).flat(), ...outdoors]]) {
+    for (const k of all) srcMatch(k, /^-?\d+,-?\d+$/);
+    assert.equal(new Set(all).size, all.length, 'no key twice');
+    for (let i = 0; i < all.length; i++) {
+      for (let j = i + 1; j < all.length; j++) assert.ok(cellDistance(all[i]!, all[j]!) >= 3, `${all[i]!} and ${all[j]!} share grid cells`);
+    }
   }
   assert.equal(cellDistance('-2,-9', '0,-7'), 2); // Pelagiad would overlap Seyda Neen's grid: why it is not in spread25
 });

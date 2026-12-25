@@ -48,6 +48,8 @@ namespace MWGui
         void updateSkillArea();
 
         void onOpen() override { onWindowResize(mMainWidget->castType<MyGUI::Window>()); }
+        // OT3-2957: MyGUI tells a window of its new size only when the player drags its edge.
+        void onResChange(int, int) override { onOpen(); }
 
         std::string_view getWindowIdForLua() const override { return "Stats"; }
 

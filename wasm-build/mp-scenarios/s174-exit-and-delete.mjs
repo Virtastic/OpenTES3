@@ -18,6 +18,7 @@
 // A's avatar, and the delete must be accepted -- with numbers for how long each took.
 import assert from 'node:assert/strict';
 import { startGatewayAndClient, addClient, harnessSession, grantLockerSession, WORLD_ID } from './_gateway.mjs';
+import { EXIT_YES, clickExit, clickGui } from './_guiclick.mjs';
 
 export const managedPeer = true;
 // The harness respawn point is the Example Suite village (26,25): open sea in retail, where A
@@ -35,10 +36,6 @@ const STEP = 30_000;
 // is an ordinary interior (s201 starts there).
 const BOOT = { retail: true, joinTimeoutMs: 420_000, startCell: 'Seyda Neen, Census and Excise Warehouse' };
 const ESC = { key: 'Escape', code: 'Escape', keyCode: 27, text: '' };
-// The engine's own widgets at the default 640x360 harness window, as fractions of the canvas
-// (measured from a screenshot of the menu; mp-harness clickCanvas).
-const EXIT_BUTTON = [0.49, 0.68]; // Return / Options / Exit, centred; Exit at (315,186) of 640x273
-const CONFIRM_YES = [0.455, 0.54]; // "Quit Morrowind?" Yes at (291,147)
 
 export default async function run(ctx) {
   const gw = `http://127.0.0.1:${GW_PORT}`;
@@ -150,11 +147,10 @@ export default async function run(ctx) {
     for (let i = 0; i < 4 && String(await A.eval('window.omw.state.uiMode')) !== 'MainMenu'; i++) { await A.key(ESC); await ctx.sleep(2500); }
     assert.equal(String(await A.eval('window.omw.state.uiMode')), 'MainMenu', 'Escape never opened the main menu');
     await ctx.sleep(1500); // the menu fades in; a click before it is drawn lands on nothing
-    ctx.log(`Exit at ${JSON.stringify(await A.clickCanvas(...EXIT_BUTTON))}`);
-    await ctx.sleep(1500);
+    ctx.log(`Exit at ${JSON.stringify(await clickExit(A))}`);
     // Yes -- again if the first click landed before the box was drawn (a frame can take seconds).
     for (let i = 0; i < 3 && /index\.html/.test(String(await A.eval('location.pathname').catch(() => 'navigating'))); i++) {
-      ctx.log(`confirm at ${JSON.stringify(await A.clickCanvas(...CONFIRM_YES))}`);
+      ctx.log(`confirm at ${JSON.stringify(await clickGui(A, EXIT_YES))}`);
       await ctx.sleep(4000);
     }
     const t0 = Date.now();

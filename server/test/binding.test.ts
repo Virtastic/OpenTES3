@@ -55,6 +55,13 @@ test('a trade offer with a bound item is refused before anything locks', () => {
   assert.equal(end.body.open, true, 'OT3-941: refused inside a trade that stays open');
 });
 
+test('finding 2232: the hide a werewolf wears is neither traded nor sent with a letter', () => {
+  const b = new Binding(new Set(), new Set(), () => 0);
+  assert.equal(b.mayTrade('c1', 'c2', 'WerewolfRobe'), false);
+  assert.equal(b.mayTrade('c1', 'c2', 'common_robe_01'), true, 'any other robe is');
+  assert.equal(b.isBound('werewolfrobe'), false, 'and the engine takes it off at dawn as before');
+});
+
 test('economy fix 9: an open loot window survives a restart (a new Binding over the same store)', () => {
   const docs = new Map<string, import('../src/core/binding').LootWindows>();
   const store = { get: (c: string) => docs.get(c), set: (c: string, w: import('../src/core/binding').LootWindows) => { docs.set(c, w); } };

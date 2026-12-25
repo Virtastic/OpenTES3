@@ -13,7 +13,8 @@
 
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { DEFAULT_PEER_CLIENT_SCRIPTS, type Config } from './config';
+import { DEFAULT_OWN_LOCAL_SCRIPTS, DEFAULT_PEER_CLIENT_SCRIPTS, FX_EFFECTS, type Config } from './config';
+import { LEAST_MBIT_EACH } from './net/sharedline';
 import { PHASE_TABLE_FILES } from './core/content-table';
 import { checkSchema, checkStamp, describeProblem, readStamp } from './core/tables';
 import { isPrivateAddress, validateProxyTrust } from './net/http';
@@ -63,6 +64,8 @@ export interface CheckOptions {
 /** The soak that IS measured (server/README.md "Measured capacity"): 24 protocol-level bots, no
  *  sim peer. Nothing with the peer in the loop has been measured on an idle machine yet. */
 export const SOAK_TESTED_PLAYERS = 24;
+/** The maintainer's player limit for the live world (2026-12-22). */
+const DECIDED_PLAYERS = 128;
 
 /** Environment switches config.ts honours that weaken production checks (same list as
  *  deploy/deploy-compose.sh TEST_ONLY_ENV). */
@@ -262,6 +265,11 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
     `${cfg.limits.probationHours} h: a new account chats one line per 5 s and has no global chat (net/connection.ts, core/chat.ts); it may drop and sell (OT3-1102)${pt ? '. For a one-day playtest every tester is on probation the whole session: no global chat' : ''}`,
     pt ? 'probationHours = 0 for the playtest if global chat between testers is part of the plan' : undefined);
   else add('limits.probation', '[limits] probationHours', pt ? 'OK' : 'WARN', 'no probation', pt ? undefined : 'probationHours = 24 on an open server');
+  // Finding 1933. Under 1 Mbit/s for each a piece of 2 MB comes near the page's own limit for it.
+  const ceiling = cfg.limits.mwdataMbit ?? 0;
+  if (ceiling > 0 && ceiling < cfg.server.maxPlayers * LEAST_MBIT_EACH) add('limits.mwdata_ceiling', '[limits] mwdataMbit', 'WARN',
+    `${ceiling} Mbit/s for all downloads together is under ${LEAST_MBIT_EACH} Mbit/s for each of ${cfg.server.maxPlayers} places: with all of them downloading, pieces run into the page's own time limit`,
+    `mwdataMbit = ${cfg.server.maxPlayers * LEAST_MBIT_EACH} or more, below the speed of the server's line, or 0`);
   if (cfg.limits.itemSourceCheck === 'off') add('limits.item_source', '[limits] itemSourceCheck', 'WARN',
     'off: no record of where inventory increases came from (core/itemsource.ts); observe costs nothing visible', 'itemSourceCheck = "observe"');
 
@@ -373,9 +381,16 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
 
   // ---- capacity (config.ts effectiveMaxPlayers) -----------------------------------------------
   const measured = cfg.server.measuredCapacityPerRegion ?? 0;
-  if (measured === 0 && cfg.server.maxPlayers > SOAK_TESTED_PLAYERS * 2) add('server.capacity', '[server] maxPlayers', 'WARN',
-    `${cfg.server.maxPlayers}, and no capacity is measured with the sim peer (measuredCapacityPerRegion = 0; the soak ran ${SOAK_TESTED_PLAYERS} bots without a peer, server/README.md "Measured capacity")`,
-    pt ? 'maxPlayers = <number of invited testers> (30)' : 'measure (OT3-209) and set measuredCapacityPerRegion');
+  // The maintainer's number is 128 (2026-12-24, before that 256; DECISIONS-V2 OT3-535 decision 9). It was raised to 100 on
+  // 2026-11-16 and the live file was back at 30 a month later without anybody deciding that, so a lower one is said.
+  if (cfg.server.maxPlayers < DECIDED_PLAYERS && measured === 0) add('server.capacity', '[server] maxPlayers', 'WARN',
+    `${cfg.server.maxPlayers}: the decided number is ${DECIDED_PLAYERS} (DECISIONS-V2 OT3-535 decision 9), so the world turns people away early`,
+    `maxPlayers = ${DECIDED_PLAYERS}`);
+  else if (measured === 0 && admitCells === 0 && admitSim === 0) add('server.capacity', '[server] maxPlayers', 'WARN',
+    `${cfg.server.maxPlayers}, no capacity is measured with the sim peer and the admission valve is off: nothing keeps the world at real speed when it fills`,
+    'admitHeldCellsPerPeer = 72 and admitMinSimReal = 0.9, or measure (OT3-209) and set measuredCapacityPerRegion');
+  else if (measured === 0) add('server.capacity', '[server] maxPlayers', 'INFO',
+    `${cfg.server.maxPlayers} heads, not measured with the sim peer; the admission valve queues whoever would open a new area when it is full (docs/CAPACITY-2026-11-16.md)`);
   else add('server.capacity', '[server] maxPlayers', 'OK', `${cfg.server.maxPlayers}${measured ? ` (measured ${measured}/region)` : ''}`);
 
   // ---- content / rules ------------------------------------------------------------------------
@@ -456,6 +471,7 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   if (!cfg.phases.requireMatchingTables) add('phases.matching_tables', '[phases] requireMatchingTables', 'WARN',
     'false: players are admitted while the table set was built for another content list (content_table.stamp_mismatch); per-character facts are then keyed against the wrong data', 'requireMatchingTables = true (the default outside the harness)');
   add('limits.coalesce', '[limits] coalesceWrites', 'INFO', `${cfg.limits.coalesceWrites ?? true ? 'on' : 'off'} (OT3-525 open decision: on saved no CPU at 80 bots, cut p99; bench at 200+ bots, then decide)`);
+  if (cfg.limits.compressMessages === false) add('limits.compress', '[limits] compressMessages', 'INFO', 'off: messages to players go out as they are (finding 1950: in a crowd answers wait behind the compressor; more bytes for each player)');
   if (cfg.persist.viewIdleDays === 0) add('persist.view_idle', '[persist] viewIdleDays', 'INFO', '0: idle characters\' per-cell copies are kept forever (cell docs grow with every character that ever played)');
   if ((cfg.moderation.appealContact ?? '') === '') add('moderation.appeal', '[moderation] appealContact', o.profile === 'production' ? 'WARN' : 'INFO',
     'empty: a banned player is told to contact the operators but not how (net/connection.ts banDetail)', 'appealContact = "<an email, Discord invite or URL>"');
@@ -471,6 +487,11 @@ export function checkConfig(cfg: Config, o: CheckOptions): Finding[] {
   if (rs && rs.busyHours < 4) add('respawn.busy_hours', '[respawn] busyHours', 'WARN',
     `${rs.busyHours} game hours${(cfg.time?.scale ?? 0) > 0 ? ` (${Math.round(rs.busyHours * 600 / cfg.time.scale) / 10} real minutes at this [time] scale)` : ''}: hostiles in a busy cell return almost as fast as they are killed; loot is per character, so each return is a fresh payout for everyone there`,
     'busyHours = 12 (the default), 4 at least');
+  // Finding 1795: the one switch that lets players hurt each other without a duel. Said either way; the running
+  // server says it of config.toml and config.dashboard.toml together (config.profile_check).
+  if (cfg.rules.pvp) add('rules.pvp', '[rules] pvp', 'WARN',
+    'true: players can hurt each other without a duel (both flagged, or both in the Vivec Arena pit, where quests send people to fight)', 'pvp = false (the default); [rules] duels stays');
+  else add('rules.pvp', '[rules] pvp', 'OK', 'false: only a duel both accepted lets players hurt each other');
   // Product keys whose shipping value is a maintainer decision: report any that moved.
   for (const d of productKeys(cfg)) if (d.value !== d.ships) add('product.changed', d.key, 'INFO', `${JSON.stringify(d.value)} (ships ${JSON.stringify(d.ships)}): ${d.why}`);
 
@@ -520,7 +541,9 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[rules] restClock', value: r.restClock ?? 'character', ships: 'character', why: 'a rest moves the resting character\'s own clock in full for their scripts and dialogue ("come back tomorrow", night-only quest steps) while the sky stays shared (OT3-1096); "sky" = the clock follows the sky' },
     { key: '[rules] duels', value: r.duels, ships: true, why: 'a duel both accepted is the only player damage' },
     { key: '[rules] playerCollision', value: r.playerCollision ?? 'off', ships: 'off', why: 'strangers do not block doorways' },
-    { key: '[rules] partyCredit', value: r.partyCredit ?? 'adjacent', ships: 'adjacent', why: 'party quest credit only for a member one stage behind (OT3-409)' },
+    { key: '[rules] partyCredit', value: r.partyCredit ?? 'adjacent', ships: 'adjacent', why: 'party quest credit only for a member one step behind the writer (OT3-409)' },
+    { key: '[rules] partyTarget', value: r.partyTarget ?? 'leader', ships: 'leader', why: 'whose world a room shows a party whose leader has already killed the one a friend\'s quest wants dead: "needed" = that friend\'s, while they are there (finding 1802); "story" = also for somebody a friend must still speak with (finding 2270); the maintainer\'s decision' },
+    { key: '[rules] partyKill', value: r.partyKill ?? 'shared', ships: 'shared', why: 'two friends with the same order to kill, one strikes: "needed" = the other keeps the person while another quest they have begun still needs them to speak (finding 2097); the maintainer\'s decision' },
     { key: '[social] inspect', value: so?.inspect ?? 'party', ships: 'party', why: 'who may inspect a character (OT3-450)' },
     { key: '[mail] enabled', value: cfg.mail?.enabled ?? false, ships: false, why: 'letters with items and gold in escrow between characters (OT3-650); a new way for items to move, opened by the maintainer' },
     { key: '[presence] plateLevel', value: pr?.plateLevel ?? 'party', ships: 'party', why: 'who sees a player\'s level on the nameplate (OT3-504)' },
@@ -533,11 +556,12 @@ export function productKeys(cfg: Config): { key: string; value: unknown; ships: 
     { key: '[respawn] windowHours', value: cfg.respawn?.windowHours ?? 24, ships: 24, why: 'how long an entry counts as traffic (OT3-641)' },
     { key: '[respawn] killerHoldHours', value: cfg.respawn?.killerHoldHours ?? 24, ships: 24, why: 'a due respawn waits this long at most while its killer is still in the cell (OT3-641); 0 = respawns on top of them' },
     { key: '[economy] handUnlocksShared', value: e.handUnlocksShared ?? false, ships: false, why: 'a lock one player opened stays locked for others (OT3-381); true is the old shared rule' },
-    { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? ['pub_*']).join(','), ships: 'pub_*', why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
+    { key: '[sharing] ownLocalScripts', value: (cfg.sharing.ownLocalScripts ?? DEFAULT_OWN_LOCAL_SCRIPTS).join(','), ships: DEFAULT_OWN_LOCAL_SCRIPTS.join(','), why: 'NPC locals filed per character outside conversations (the publicans\' rent scripts)' },
     { key: '[sharing] personalDayCounters', value: cfg.sharing.personalDayCounters ?? true, ships: true, why: 'the day counters (WaitOneDay, the smiths Bols Indalen and Brynjolfr ...) run per character, so a personal rest advances "come back tomorrow" as in single player (OT3-777, OT3-1063); false = the peer\'s shared clock' },
     { key: '[setup] singlePlayer', value: cfg.setup.singlePlayer, ships: true, why: 'the front page offers single player' },
     { key: '[renderer] webgpu', value: cfg.renderer?.webgpu ?? 'opt-in', ships: 'opt-in', why: 'WebGL2 for everyone unless a player opts in to WebGPU; "default" + webgpuFor flips browser families, "off" (or a webgpu-off file) stops it (OT3-258)' },
     { key: '[renderer] webgpuFor', value: (cfg.renderer?.webgpuFor ?? []).join(','), ships: '', why: 'no browser family defaults to WebGPU for the playtest (OT3-258)' },
+    { key: '[fx] off', value: (cfg.fx?.off ?? []).join(','), ships: '', why: `every look effect stays on per tier; listing one (${FX_EFFECTS.join(', ')}) turns it off for every browser at its next page load, like ?x=0, after a restart (OT3-1743)` },
     { key: '[phases] forkAssaultCrime', value: cfg.phases.forkAssaultCrime ?? true, ships: true, why: 'assaulting a peaceful NPC in a forked fight raises vanilla\'s assault bounty (OT3-540)' },
     { key: '[phases] forkAllies', value: cfg.phases.forkAllies ?? true, ships: true, why: 'a forked victim\'s followers and escorts join its fight, as vanilla\'s ally aid (OT3-553)' },
   ];

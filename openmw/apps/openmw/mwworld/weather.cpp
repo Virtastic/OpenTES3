@@ -13,6 +13,8 @@
 #include <components/esm3/weatherstate.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwmp/puppets.hpp"
+#include "../mwmp/torchlight.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/world.hpp"
 
@@ -26,7 +28,9 @@
 
 #include "cellstore.hpp"
 #include "esmstore.hpp"
+#include "nightlight.hpp"
 #include "player.hpp"
+#include "timeofdaycurve.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -46,6 +50,14 @@ namespace MWWorld
         osg::Vec4f lerp(const osg::Vec4f& x, const osg::Vec4f& y, float factor)
         {
             return x * (1 - factor) + y * factor;
+        }
+
+        osg::Vec4f timeOfDayCurve(const osg::Vec4f& before, const osg::Vec4f& middle, const osg::Vec4f& after, float t)
+        {
+            osg::Vec4f result;
+            for (int i = 0; i < 4; ++i)
+                result[i] = MWWorld::timeOfDayCurve(before[i], middle[i], after[i], t);
+            return result;
         }
 
         osg::Vec3f calculateStormDirection(const std::string& particleEffect)
@@ -84,6 +96,10 @@ namespace MWWorld
             float duration = timeSettings.mDayStart + postSunriseTime - timeSettings.mNightEnd + preSunriseTime;
             float middle = timeSettings.mNightEnd - preSunriseTime + duration / 2.f;
 
+            if (timeSettings.mEase && duration > 0)
+                return timeOfDayCurve(
+                    mNightValue, mSunriseValue, mDayValue, 1.f + (gameHour - middle) / duration * 2.f);
+
             if (gameHour <= middle)
             {
                 // fade in
@@ -112,6 +128,10 @@ namespace MWWorld
         {
             float duration = timeSettings.mNightStart + postSunsetTime - timeSettings.mDayEnd + preSunsetTime;
             float middle = timeSettings.mDayEnd - preSunsetTime + duration / 2.f;
+
+            if (timeSettings.mEase && duration > 0)
+                return timeOfDayCurve(
+                    mDayValue, mSunsetValue, mNightValue, 1.f + (gameHour - middle) / duration * 2.f);
 
             if (gameHour <= middle)
             {
@@ -642,6 +662,7 @@ namespace MWWorld
         mTimeSettings.mNightEnd = mSunriseTime;
         mTimeSettings.mDayStart = mSunriseTime + mSunriseDuration;
         mTimeSettings.mDayEnd = mSunsetTime;
+        mTimeSettings.mEase = Settings::game().mWebEaseTimeOfDay;
 
         mTimeSettings.addSetting("Sky");
         mTimeSettings.addSetting("Ambient");
@@ -718,6 +739,7 @@ namespace MWWorld
             if (rIt != mRegions.end())
             {
                 rIt->second.setWeather(wIt->mScriptId);
+                mToldWeather[regionID] = wIt->mScriptId;
                 regionalWeatherChanged(rIt->first, rIt->second);
             }
         }
@@ -740,6 +762,7 @@ namespace MWWorld
             if (it != mRegions.end())
             {
                 it->second.setWeather(weatherID);
+                mToldWeather[regionID] = static_cast<int>(weatherID);
                 regionalWeatherChanged(it->first, it->second);
             }
         }
@@ -862,6 +885,7 @@ namespace MWWorld
         else
             mRendering.getSkyManager()->sunEnable();
 
+        bool night = false;
         // Update the sun direction.  Run it east to west at a fixed angle from overhead.
         // The sun's speed at day and night may differ, since mSunriseTime and mNightStart
         // mark when the sun is level with the horizon.
@@ -894,6 +918,7 @@ namespace MWWorld
             const osg::Vec3f sunDir(-400.f * orbit, 75.f, -100.f);
             mRendering.setSunDirection(sunDir);
             mRendering.setNight(isNight);
+            night = isNight;
         }
 
         float underwaterFog = mUnderwaterFog.getValue(time.getHour(), mTimeSettings, "Fog");
@@ -917,7 +942,24 @@ namespace MWWorld
         mRendering.configureAerialHaze(mResult.mFogDepthRatio, mResult.mAerialHeight); // OT3-1186
         mRendering.setAmbientColour(mResult.mAmbientColor);
         mRendering.setSunColour(mResult.mSunColor, mResult.mSunColor, mResult.mGlareView * glareFade);
-        mRendering.setSunDirectness(mResult.mGlareView); // OT3-1187
+        // Finding 2076: the light under water. Not the glare: that is full at 13:00 alone and none in rain, and a dive at
+        // nine or in the rain was as dark as at night.
+        mRendering.setWaterDaylight(getSunPercentage(time.getHour()));
+        float directness = mResult.mGlareView;
+        if (Settings::shaders().mWebMoonLight) // OT3-1142: nightlight.hpp
+        {
+            directness *= NightLight::handover(time.getHour(), mSunriseTime, mTimeSettings.mNightStart);
+            if (night)
+            {
+                const MWRender::MoonState masser = mMasser.calculateState(time);
+                const NightLight::Light light = NightLight::fromMoon(masser.mRotationFromHorizon,
+                    masser.mRotationFromNorth, masser.mMoonAlpha, static_cast<int>(masser.mPhase));
+                directness *= light.mDirectness;
+                mRendering.setMoonLight(
+                    osg::Vec3f(light.mX, light.mY, light.mZ), directness, mResult.mGlareView);
+            }
+        }
+        mRendering.setSunDirectness(directness); // OT3-1187
 
         mRendering.getSkyManager()->setWeather(mResult);
 
@@ -1012,7 +1054,21 @@ namespace MWWorld
     {
         bool isDark = hour < mSunriseTime || hour > mTimeSettings.mNightStart;
 
-        return isDark && !mPrecipitation;
+        return MWMP::torchesOutdoors(isDark, mPrecipitation);
+    }
+
+    bool WeatherManager::useTorchesIn(const ESM::RefId& region, float hour) const
+    {
+        const bool isDark = hour < mSunriseTime || hour > mTimeSettings.mNightStart;
+        bool precipitation = false;
+        const auto it = mToldWeather.find(region);
+        if (it != mToldWeather.end() && it->second >= 0 && static_cast<size_t>(it->second) < mWeatherSettings.size())
+        {
+            const Weather& weather = mWeatherSettings[it->second]; // an ash storm is none, as for mPrecipitation
+            precipitation = !(weather.mParticleEffect.empty() && weather.mRainEffect.empty())
+                && weather.mParticleEffect != Settings::models().mWeatherashcloud.get();
+        }
+        return MWMP::torchesOutdoors(isDark, precipitation);
     }
 
     float WeatherManager::getSunPercentage(float hour) const
@@ -1035,6 +1091,17 @@ namespace MWWorld
                 + t * mWeatherSettings[mNextWeather].mGlareView;
         }
         return mWeatherSettings[mCurrentWeather].mGlareView;
+    }
+
+    float WeatherManager::getSunVisibilityIn(const ESM::RefId& region) const
+    {
+        // Finding 1092: single player has one sky, and a region told a weather once has long moved on.
+        if (!MWMP::isSimPeer() && !MWMP::isClient())
+            return getSunVisibility();
+        const auto it = mToldWeather.find(region);
+        if (it == mToldWeather.end() || it->second < 0 || static_cast<size_t>(it->second) >= mWeatherSettings.size())
+            return getSunVisibility();
+        return mWeatherSettings[it->second].mGlareView;
     }
 
     void WeatherManager::write(ESM::ESMWriter& writer, Loading::Listener& progress)
@@ -1103,6 +1170,7 @@ namespace MWWorld
         mWeatherUpdateTime = 0.0f;
         forceWeather(0);
         mRegions.clear();
+        mToldWeather.clear();
         importRegions();
     }
 
@@ -1148,6 +1216,9 @@ namespace MWWorld
             auto it = mRegions.begin();
             for (; it != mRegions.end(); ++it)
             {
+                // Finding 1291: what a shared world told this client stays until it says the next.
+                if (mToldWeather.contains(it->first) && MWMP::keepsToldWeather(it->first))
+                    continue;
                 it->second.setWeather(invalidWeatherID);
             }
 

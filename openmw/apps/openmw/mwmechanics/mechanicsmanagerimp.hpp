@@ -101,6 +101,7 @@ namespace MWMechanics
         ///< Return the number of deaths for actors with the given ID.
 
         void setDeaths(const ESM::RefId& id, int count) override;
+        void deathCounted(const MWWorld::Ptr& body) override;
 
         std::vector<StolenItem> getStolenItems() const override;
         void setStolenItems(const std::vector<StolenItem>& items) override;
@@ -165,6 +166,7 @@ namespace MWMechanics
 
         void getObjectsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects) override;
         void getActorsInRange(const osg::Vec3f& position, float radius, std::vector<MWWorld::Ptr>& objects) override;
+        void getAvatarBodies(std::vector<MWWorld::Ptr>& objects) override;
 
         /// Check if there are actors in selected range
         bool isAnyActorInRange(const osg::Vec3f& position, float radius) override;
@@ -256,7 +258,7 @@ namespace MWMechanics
     private:
         // ignorePhases (OT3-451): every rule but the phase ones (OT3-270, crime-law F6).
         bool canReportCrime(const MWWorld::Ptr& actor, const MWWorld::Ptr& victim,
-            std::set<MWWorld::Ptr>& playerFollowers, bool ignorePhases = false);
+            std::set<MWWorld::Ptr>& playerFollowers, const MWWorld::Ptr& criminal, bool ignorePhases = false);
         // reportCrime's murder bookkeeping: the victim's murdered flag (OnMurder) and, for an
         // avatar, the record the peer forwards to the murderer's client.
         void markMurdered(const MWWorld::Ptr& player, const MWWorld::Ptr& victim);

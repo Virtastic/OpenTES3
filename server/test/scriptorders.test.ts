@@ -18,6 +18,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ContentTable } from '../src/core/content-table';
 import { GreetOwners } from '../src/core/greetowners';
+import { scriptEffectArgsOk } from '../src/core/worldstate';
 
 // ------------------------------------------------------------------ unit: the rules
 
@@ -56,9 +57,9 @@ function rig(opts: { holder?: number; absent?: Set<string>; owned?: Map<string, 
   const add = (id: number, name: string, cellKey = '0,0') => { const p = fakePlayer(id, name, cellKey); players.set(id, p); return p; };
   const tick = (ms: number) => { clock += ms; };
   const toPeer = () => peer.sent.filter((s) => s.name === 'ScriptOrder');
-  return { orders, peer, add, tick, toPeer, owned };
+  return { orders, peer, add, tick, toPeer, owned, players };
 }
-const o = (kind: string, args: Record<string, JsLike>, ref = REF, script = 'ambushscript'): OrderInput =>
+const o = (kind: string, args: Record<string, JsLike>, ref: ObjRef = REF, script = 'ambushscript'): OrderInput =>
   ({ kind, cellKey: '0,0', ref, args: { ...args, order: true }, script });
 
 test('ScriptOrders: forwarded to the holder with by = the reporter, never the order flag', async () => {
@@ -93,7 +94,8 @@ test('ScriptOrders: reach, holder, phase, peer and unknown kinds are refused and
   const b0 = { far: before('cast', 'out_of_reach'), unk: before('unknown', 'unknown'), ph: before('ai', 'absent_in_phase') };
   const r = rig({ absent: new Set(['char-Brannoc|c:4242:0']) });
   const far = r.add(8, 'Faraway', '20,20');
-  assert.equal(await r.orders.handle(far, o('cast', { spell: 'fireball', target: 'player' })), 'out_of_reach');
+  assert.equal(await r.orders.handle(far, o('cast', { spell: 'fireball', target: 'player' })), 'early', 'finding 2462: the page may say its cell a frame later');
+  assert.equal(await r.orders.handle(far, o('cast', { spell: 'fireball', target: 'player' }), false, true), 'out_of_reach', 'it did not');
   const a = r.add(7, 'Avis');
   assert.equal(await r.orders.handle(a, o('teleport', {})), 'unknown');
   const b = r.add(9, 'Brannoc');
@@ -150,6 +152,42 @@ test('ScriptOrders: finding 124 a clan vampire\'s ModRestoration 75 (Vampire_Aun
   assert.equal(await r.orders.handle(a, g(2000)), 'forwarded');
   r.tick(120_000);
   assert.equal(await r.orders.handle(b, g(2000)), 'mod_applied');
+});
+
+test('ScriptOrders: finding 1572 a risen spriggan has its resistances on the simulator, once however many are there, again at its next rising, and they never crowd out its Resurrect', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis'), b = r.add(8, 'Brin');
+  const res = (stat: string, value = 100, op = 'mod') => o('stat', { op, stat, value }, REF, 'colonyspriggan1');
+  for (const s of ['resistpoison', 'resistparalysis', 'resistfire']) assert.equal(await r.orders.handle(a, res(s)), 'forwarded', s);
+  r.tick(ScriptOrders.ORDER_REPEAT_MS + 1);
+  assert.equal(await r.orders.handle(b, res('resistpoison')), 'mod_applied', 'the friend\'s page says the same');
+  r.orders.forgetActor(REF.key);
+  assert.equal(await r.orders.handle(a, res('resistpoison')), 'forwarded', 'the second rising');
+  assert.ok(orderArgsOk('stat', res('resistpoison').args as never));
+  for (const bad of [res('resistpoison', 101), res('resistpoison', 0.5), res('resistpoison', 50, 'set'), res('resisteverything')]) assert.ok(!orderArgsOk('stat', bad.args as never), JSON.stringify(bad.args));
+  for (let i = 0; i < 80; i++) { await r.orders.handle(b, o('stat', { op: 'mod', stat: ['resistfire', 'resistfrost', 'resistshock', 'resistmagicka'][i % 4]!, value: 1 + i }, { kind: 'ref', key: `c:${100 + (i >> 2)}:1` } as ObjRef, 'spriggan')); }
+  assert.equal(await r.orders.handle(b, o('resurrect', {}, REF2, 'spriggan')), 'forwarded', 'its rising is not refused for their number');
+});
+
+test('ScriptOrders: finding 1454 Gedna Relvel has the health the strongest visitor gives her, never the sum of all of them', async () => {
+  const r = rig();
+  const visit = async (id: number, level: number): Promise<void> => {
+    const p = r.add(id, `Lv${level}`);
+    for (const times of [100, 400, 300]) await r.orders.handle(p, o('stat', { op: 'mod', stat: 'health', value: times * level }, REF2, 'Plague_Gedna'));
+    r.tick(600_000);
+  };
+  const given = () => r.toPeer().reduce((sum, s) => sum + Number((s.body.args as { value: number }).value), 0);
+  await visit(7, 20);
+  assert.equal(given(), 16_000, 'the first visitor: as in the single-player game');
+  await visit(8, 10);
+  assert.equal(given(), 16_000, 'a weaker one later adds nothing (8000 more before)');
+  await visit(9, 25);
+  assert.equal(given(), 20_000, 'a stronger one makes up the difference');
+  await visit(7, 20); // a page that forgot it had done so
+  assert.equal(given(), 20_000);
+  r.orders.forgetActor(REF2.key);
+  await visit(8, 10);
+  assert.equal(given(), 28_000, 'her next life starts from her own health');
 });
 
 test('ScriptOrders: finding 125 ModFight and ModCurrent<stat> from a one-shot script are the actor\'s once; a dialogue line is not deduped', async () => {
@@ -221,6 +259,84 @@ test('ScriptOrders: a per-frame order is one order; repeats come back after the 
   assert.equal(await rr.orders.handle(c, o('stat', { op: 'mod', stat: 'fatigue', value: -50 })), 'forwarded', 'the minute passes');
 });
 
+// Finding 634: trackerScript stops the Skaal's three hunters (AiWander 0) while the player is more than 500
+// units behind and then gives them the SAME AiTravel again. Within ten seconds that was a repeat, and
+// the script, which orders each leg once, waited for an arrival that never came.
+const settled = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+test('finding 634: an order given again after a different one is no repeat; a flicker ends in the last one asked', async (t) => {
+  const step = ScriptOrders.RETURN_SETTLE_MS;
+  ScriptOrders.RETURN_SETTLE_MS = 5;
+  t.after(() => { ScriptOrders.RETURN_SETTLE_MS = step; });
+  const walk = o('ai', { package: 'travel', x: 100, y: 200, z: 0 }), stop = o('ai', { package: 'wander', range: 0, duration: 0 });
+  const last = (r: ReturnType<typeof rig>) => (r.toPeer().at(-1)?.body['args'] as Record<string, JsLike> | undefined)?.['package'];
+
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  assert.equal(await r.orders.handle(a, walk), 'forwarded');
+  r.tick(4000);
+  assert.equal(await r.orders.handle(a, stop), 'forwarded', 'too far behind: they wait');
+  r.tick(2000);
+  assert.equal(await r.orders.handle(a, walk), 'deferred', 'back beside them: the same leg again');
+  assert.equal(await r.orders.handle(a, walk), 'duplicate', 'still one order, however often the script repeats it');
+  await settled();
+  assert.equal(r.toPeer().length, 3);
+  assert.equal(last(r), 'travel', 'they walk on');
+
+  // At 500 to 512 units the script stops and starts them every frame.
+  const j = rig();
+  const c = j.add(7, 'Avis');
+  await j.orders.handle(c, walk);
+  for (let i = 0; i < 21; i++) { j.tick(16); await j.orders.handle(c, i % 2 === 0 ? stop : walk); }
+  await settled();
+  assert.equal(last(j), 'wander', 'it ended stopped');
+  assert.ok(j.toPeer().length <= 4, `a flicker is not a flood: ${j.toPeer().length}`);
+  j.tick(300);
+  await j.orders.handle(c, walk);
+  await settled();
+  assert.equal(last(j), 'travel', 'and started again');
+
+  // A fight stopped and started again.
+  const f = rig();
+  const d = f.add(7, 'Avis');
+  for (const [i, args] of [{ on: true, target: 'player' }, { on: false }, { on: true, target: 'player' }].entries()) {
+    f.tick(1000);
+    await f.orders.handle(d, o('combat', args as Record<string, JsLike>));
+    await settled();
+    assert.equal(f.toPeer().length, i + 1);
+  }
+});
+
+test('finding 634: a friend\'s copy of the same script, a moment behind, still changes nothing', async (t) => {
+  const step = ScriptOrders.RETURN_SETTLE_MS;
+  ScriptOrders.RETURN_SETTLE_MS = 5;
+  t.after(() => { ScriptOrders.RETURN_SETTLE_MS = step; });
+  const leg = (x: number) => o('ai', { package: 'travel', x, y: 0, z: 0 }), stop = o('ai', { package: 'wander', range: 0, duration: 0 });
+  const r = rig();
+  const a = r.add(7, 'Avis'), b = r.add(8, 'Brannoc');
+  assert.equal(await r.orders.handle(a, leg(1)), 'forwarded');
+  assert.equal(await r.orders.handle(b, leg(1)), 'idempotent');
+  r.tick(1000);
+  assert.equal(await r.orders.handle(a, stop), 'forwarded');
+  r.tick(100);
+  assert.equal(await r.orders.handle(a, leg(2)), 'forwarded');
+  r.tick(500);
+  assert.equal(await r.orders.handle(b, stop), 'idempotent', 'B is behind: A\'s stop came after B\'s last order');
+  assert.equal(await r.orders.handle(b, leg(2)), 'idempotent');
+  await settled();
+  assert.equal(r.toPeer().length, 3);
+  // The minute's bound holds a returning order back; it is not lost.
+  const m = rig();
+  const c = m.add(7, 'Avis');
+  for (let i = 0; i < ScriptOrders.MAX_AI_PER_REF_PER_MIN; i++) { m.tick(10); assert.equal(await m.orders.handle(c, leg(i)), 'forwarded'); }
+  assert.equal(await m.orders.handle(c, leg(0)), 'deferred');
+  await settled();
+  assert.equal(m.toPeer().length, ScriptOrders.MAX_AI_PER_REF_PER_MIN, 'over the bound: held');
+  m.tick(60_000);
+  await settled();
+  assert.equal(m.toPeer().length, ScriptOrders.MAX_AI_PER_REF_PER_MIN + 1, 'sent once the minute allows');
+  m.orders.close();
+});
+
 test('ScriptOrders: argument bounds -- no lethal SetHealth, casts at the player or self only, travel within two cells', async () => {
   assert.equal(orderArgsOk('stat', { op: 'set', stat: 'health', value: 0 }), false, 'SetHealth 0 is a kill, never an order');
   assert.equal(orderArgsOk('stat', { op: 'set', stat: 'health', value: 50 }), true);
@@ -255,6 +371,17 @@ test('ScriptOrders: two players near one ambush -> two orders, each naming its o
   assert.equal(await r.orders.handle(a, combat), 'forwarded');
   assert.equal(await r.orders.handle(b, combat), 'forwarded', 'player-relative: not the same order');
   assert.deepEqual(r.toPeer().map((s) => s.body.by), [7, 8]);
+});
+
+test('finding 2062: a sneaking walk is another order than an upright one to the same spot, and says so', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const leg = { package: 'travel', x: 100, y: 200, z: 0 };
+  assert.equal(await r.orders.handle(a, o('ai', leg)), 'forwarded');
+  assert.equal(await r.orders.handle(a, o('ai', { ...leg, sneak: true })), 'forwarded');
+  assert.equal(scriptEffectArgsOk('ai', { ...leg, sneak: true }), true);
+  assert.equal(scriptEffectArgsOk('ai', { ...leg, sneak: 'yes' }), false);
+  assert.deepEqual(r.toPeer().map((s) => (s.body.args as { sneak?: boolean }).sneak), [undefined, true]);
 });
 
 test('ScriptOrders: two copies sending one NPC to the same spot -> one walk', async () => {
@@ -395,6 +522,46 @@ test('ScriptOrders: OT3-357 travel / wander waits while another character talks 
     r.tick(ScriptOrders.ORDER_DEFER_MAX_MS + 1);
     await new Promise((res) => setTimeout(res, 30));
     assert.equal(r.toPeer().length, 2);
+    r.orders.close();
+  } finally { ScriptOrders.ORDER_DEFER_STEP_MS = step; }
+});
+
+test('ScriptOrders: finding 517: a stranger who ordered the same NPC after you and logged out does not take your waiting order along', async () => {
+  const step = ScriptOrders.ORDER_DEFER_STEP_MS;
+  ScriptOrders.ORDER_DEFER_STEP_MS = 5;
+  try {
+    let talking = true;
+    const r = rig({ extra: { phaseRelevant: () => true, talkedToByOther: () => talking } });
+    const a = r.add(7, 'Avis'), b = r.add(8, 'Bo');
+    const travel = (x: number) => o('ai', { package: 'travel', x, y: 600, z: 0 });
+    const xs = () => r.toPeer().map((e) => (e.body.args as Record<string, JsLike>).x);
+    assert.equal(await r.orders.handle(a, travel(500)), 'deferred');
+    assert.equal(await r.orders.handle(b, travel(700)), 'deferred');
+    r.players.delete(b.id); // Bo logs out while a third player still talks to the NPC
+    talking = false;
+    await new Promise((res) => setTimeout(res, 30));
+    assert.deepEqual(xs(), [500], 'the NPC walks where Avis\'s dialogue sent them');
+
+    // Both still here: one body, so the newest order wins and goes out once.
+    talking = true;
+    r.players.set(b.id, b);
+    r.tick(60_000);
+    assert.equal(await r.orders.handle(a, travel(510)), 'deferred');
+    assert.equal(await r.orders.handle(b, travel(710)), 'deferred');
+    talking = false;
+    await new Promise((res) => setTimeout(res, 30));
+    assert.deepEqual(xs(), [500, 710]);
+
+    // Out of reach for a moment while the conversation lasts: the order still waits.
+    talking = true;
+    r.tick(60_000);
+    assert.equal(await r.orders.handle(a, travel(520)), 'deferred');
+    (a as { cellKey?: string }).cellKey = '9,9';
+    await new Promise((res) => setTimeout(res, 30));
+    (a as { cellKey?: string }).cellKey = '0,0';
+    talking = false;
+    await new Promise((res) => setTimeout(res, 30));
+    assert.deepEqual(xs(), [500, 710, 520]);
     r.orders.close();
   } finally { ScriptOrders.ORDER_DEFER_STEP_MS = step; }
 });
@@ -790,4 +957,101 @@ test('ScriptOrders: finding 188 an absolute Fight/Alarm order the privateAi hook
   assert.equal(await r.orders.handle(a, o('aisetting', { op: 'set', setting: 'fight', value: 0 }, REF, '@dialogue:x')), 'forwarded');
   assert.deepEqual(kept, ['karrodfightstopScript:alarm=0']);
   assert.equal(r.toPeer().length, 2);
+});
+
+// Finding 625: girasScript's OnDeath runs `"Tidros Indaram"->SetFight 100` on his two brothers. One duellist's
+// kill turned the shared brothers on everybody who walked into the room, for good (the peer's snapshot keeps it).
+test('ScriptOrders: finding 625: a script that turns a peaceful quest NPC hostile turns the reporter\'s own copy, never the shared one', async () => {
+  const raise = (value = 100, script = 'girasScript') => o('aisetting', { op: 'set', setting: 'fight', value }, REF, script);
+  const copies = new Map<string, string>(), forks: string[] = [];
+  let answer: 'forked' | 'refused' | 'not_forkable' = 'forked', fight: number | undefined = 30;
+  const r = rig({
+    fork: (p) => { forks.push(p.charId); if (answer === 'forked') copies.set(p.charId, `fk-${p.name}`); return answer; },
+    extra: { variantRoute: (p) => copies.get(p.charId), sharedFight: () => fight },
+  });
+  const [a, b, c, d, e] = ['Avis', 'Bo', 'Cy', 'Dee', 'Eno'].map((n, i) => r.add(7 + i, n));
+  assert.equal(await r.orders.handle(a!, raise()), 'forwarded');
+  assert.equal(await r.orders.handle(b!, raise()), 'forwarded', 'the next duellist gets their own');
+  assert.deepEqual(r.toPeer().map((s) => [s.body.by, s.body.vphase]), [[7, 'fk-Avis'], [8, 'fk-Bo']]);
+  assert.equal(await r.orders.handle(a!, raise(90)), 'forwarded');
+  assert.deepEqual(forks, ['char-Avis', 'char-Bo'], 'a copy they already have is not asked for again');
+  answer = 'refused'; // he is dead in their world, say
+  assert.equal(await r.orders.handle(c!, raise(95)), 'fork_refused');
+  assert.equal(r.toPeer().length, 3, 'and the shared NPC is left alone');
+  answer = 'not_forkable'; // no quest NPC: as before
+  assert.equal(await r.orders.handle(d!, raise(96)), 'forwarded');
+  forks.length = 0;
+  assert.equal(await r.orders.handle(d!, raise(70)), 'forwarded', 'not hostile at 70');
+  fight = 90; // hostile to everybody already (a vampire clan)
+  assert.equal(await r.orders.handle(e!, raise(100, 'Vampire_Aundae')), 'forwarded');
+  assert.deepEqual(forks, []);
+});
+
+test('ScriptOrders: finding 514: two characters at the same quest step order their OWN copies of an NPC within seconds; both copies are ordered', async () => {
+  const mine: Record<string, string | undefined> = { 'char-Avis': 'fkA', 'char-Bo': 'fkB' };
+  const r = rig({ extra: { variantRoute: (p) => mine[p.charId] } });
+  const a = r.add(7, 'Avis'), b = r.add(8, 'Bo'), c = r.add(9, 'Cy'), d = r.add(10, 'Dee');
+  const walk = () => o('ai', { package: 'travel', x: 4000, y: 4000, z: 0 }, REF, '@dialogue:nadene');
+  assert.equal(await r.orders.handle(a, walk()), 'forwarded');
+  r.tick(2_000);
+  assert.equal(await r.orders.handle(b, walk()), 'forwarded', "b's copy is ordered too");
+  assert.deepEqual(r.toPeer().map((s) => s.body.vphase), ['fkA', 'fkB']);
+  // The shared original (nobody's copy) still takes the same order once, whoever sends it.
+  assert.equal(await r.orders.handle(c, walk()), 'forwarded');
+  assert.equal(await r.orders.handle(d, walk()), 'idempotent');
+});
+
+// Finding 672: the order meter kept a row per (character, actor, kind) for as long as the world ran.
+// Runtime actors get a new id each, so on a world up for weeks the map never stopped growing.
+test('ScriptOrders: the rate meter forgets what is over a minute old, and nothing newer', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const size = (): number => (r.orders as unknown as { rates: Map<string, number[]> }).rates.size;
+  let most = 0;
+  for (let i = 0; i < 40_000; i++) { // one order on a new actor every 1.5 s: seventeen hours
+    r.tick(1_500);
+    await r.orders.handle(a, o('combat', { on: true, target: 'player' }, { kind: 'net', netId: i, key: `n:${i}` } as unknown as ObjRef));
+    most = Math.max(most, size());
+  }
+  assert.ok(most <= 4_200, `the meter reached ${most} rows`);
+  // A meter still counting is never dropped, or the limit would lift: fill one actor's minute, crowd
+  // the map with others past the point where it is swept, and the next order is still refused.
+  const b = r.add(8, 'Bo');
+  for (let i = 0; i < ScriptOrders.MAX_AI_PER_REF_PER_MIN; i++) {
+    assert.equal(await r.orders.handle(b, o('ai', { package: 'travel', x: i * 10, y: 5, z: 0 })), 'forwarded');
+  }
+  for (let i = 0; i < 9_000; i++) {
+    const c = r.add(100 + i, `C${i}`);
+    await r.orders.handle(c, o('combat', { on: true, target: 'player' }, { kind: 'net', netId: 50_000 + i, key: `n:${50_000 + i}` } as unknown as ObjRef));
+  }
+  assert.equal(await r.orders.handle(b, o('ai', { package: 'travel', x: 990, y: 5, z: 0 })), 'rate');
+});
+
+// Finding 1361: lookoutScript as it runs (MS_Lookout): AiTravel to a place, on GetAiPackageDone an AiWander 0 a frame
+// for three seconds, then the next AiTravel. The distances are the script's own, the pace that of an NPC walking.
+test('finding 1361: Fargoth is sent on every one of his seven legs, also when three short ones follow each other', async () => {
+  const r = rig(), a = r.add(7, 'Watcher');
+  const legs = [[-11468, -71511, 173], [-11410, -72057, 133], [-11809, -72958, 36], [-11869, -71553, 141], [-12592, -71155, -43], [-11296, -70331, 246], [-11683, -67847, 298]];
+  let [px, py] = [4701, 5881]; // his door
+  for (const [lx, ly, z] of legs as [number, number, number][]) {
+    const x = lx + 16384, y = ly + 73728; // laid into the rig's cell
+    await r.orders.handle(a, o('ai', { package: 'travel', x, y, z }, REF, 'lookoutscript'));
+    const last = r.toPeer().at(-1)!.body['args'] as { package: string; x?: number };
+    assert.deepEqual([last.package, last.x], ['travel', x], `the leg to ${x},${y} reaches the peer`);
+    r.tick(Math.hypot(x - px, y - py) / 145 * 1000);
+    [px, py] = [x, y];
+    for (let t = 0; t < 3000; t += 100) { await r.orders.handle(a, o('ai', { package: 'wander', range: 0, duration: 0 }, REF, 'lookoutscript')); r.tick(100); }
+  }
+  r.orders.close();
+});
+
+test('the orders of a minute are counted by kind and result, the kinds without a log line too, and once only', async () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  await r.orders.handle(a, o('combat', { on: true, target: 'player' }));
+  await r.orders.handle(a, o('nonsense', {}));
+  const t = r.orders.takeTally();
+  assert.equal(t['combat.forwarded'], 1);
+  assert.equal(Object.entries(t).filter(([k]) => k.startsWith('unknown.')).reduce((n, [, v]) => n + v, 0), 1);
+  assert.deepEqual(r.orders.takeTally(), {});
 });

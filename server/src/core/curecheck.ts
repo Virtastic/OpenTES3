@@ -67,7 +67,7 @@
 //             false-positives F6) a potion drunk whose effects restore it: an instant Restore
 //             potion may never show up as an active spell. An item the table cannot describe
 //             explains a mid-fight cure only when no effect table is loaded at all;
-//   protected (H2, spells) a curse, ability, vampirism, lycanthropy or corprus a bare
+//   protected (H2, spells) a curse, ability, vampirism, lycanthropy (not their blood disease: 1783) or corprus a bare
 //             declaration removes (playerstate.ts spellRemovable; only a journal write lets one go).
 // In `enforce` also: a cure with no cause (`*_nocause`) or only causes that cure something else
 // (`*_mismatch`: a Restore Strength for an Agility cure, a Restore effect for a disease). In
@@ -104,6 +104,7 @@ export const ATTRS = ['strength', 'intelligence', 'willpower', 'agility', 'speed
 const EFFECT_BY_NAME: Record<string, number> = Object.assign(Object.create(null), {
   curecommondisease: 69, cureblightdisease: 70, curecorprusdisease: 71, curepoison: 72, cureparalyzation: 73,
   restoreattribute: 74, restorehealth: 75, restoremagicka: 76, restorefatigue: 77, restoreskill: 78, removecurse: 100,
+  levitate: 10, dispel: 57, // finding 965 (combat.ts FRIENDS_ONLY)
 });
 
 export const CURE_CAUSE_MS = 20_000;

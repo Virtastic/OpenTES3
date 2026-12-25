@@ -129,9 +129,9 @@ function toast(message, kind = 'success') {
 /**
  * One confirmation path for every irreversible action. `typeToConfirm` demands the operator
  * retypes an exact string, reserved for things with no undo at all, where a mis-aimed
- * click on a phone would otherwise be enough.
+ * click on a phone would otherwise be enough. `needs` names a field of the body that must be filled in.
  */
-function confirmAction({ title, body, danger = 'Confirm', typeToConfirm = null }) {
+function confirmAction({ title, body, danger = 'Confirm', typeToConfirm = null, needs = null }) {
   return new Promise((resolve) => {
     $('#confirmTitle').textContent = title;
     $('#confirmBody').innerHTML = body;
@@ -142,9 +142,11 @@ function confirmAction({ title, body, danger = 'Confirm', typeToConfirm = null }
     if (typeToConfirm) $('#confirmTypeLabel').textContent = `Type “${typeToConfirm}” to confirm`;
     const go = $('#confirmGo');
     go.textContent = danger;
-    go.disabled = !!typeToConfirm;
-    const onInput = () => { go.disabled = input.value !== typeToConfirm; };
+    const field = needs ? $(needs) : null;
+    const onInput = () => { go.disabled = (!!typeToConfirm && input.value !== typeToConfirm) || (!!field && !field.value.trim()); };
+    onInput();
     input.addEventListener('input', onInput);
+    if (field) field.addEventListener('input', onInput); // it goes away with the body
 
     const modalEl = $('#confirmModal');
     const modal = new bootstrap.Modal(modalEl);
@@ -2369,16 +2371,36 @@ async function pageReports() {
   const reports = await worldApi('/reports?limit=100');
   // The fields /admin/api/reports actually sends (server.ts): ts, reporter, target, reason.
   // This read at/by/about/text, so every column was blank whenever a report existed.
+  // Finding 2072: number, place, state and the chat before it were sent and not shown.
   const reportRows = (reports.reports || []).map((r) => html`
-    <tr><td class="small text-secondary text-nowrap">${(r.ts || '').slice(5, 16).replace('T', ' ')}</td>
-      <td>${r.reporter}</td><td>${r.target || '-'}</td><td class="small">${r.reason}</td></tr>`).join('');
+    <tr><td class="small text-secondary text-nowrap">#${r.id} ${(r.ts || '').slice(5, 16).replace('T', ' ')}</td>
+      <td>${r.reporter}</td><td>${r.target || '-'}</td><td class="small">${r.reason}</td>
+      <td class="small text-secondary">${r.cell || 'offline'}</td>
+      <td class="small">${r.status}${r.assignee ? `, ${r.assignee}` : ''}</td>
+      <td class="text-end text-nowrap">
+        <button class="btn btn-sm btn-outline-secondary" data-find="${r.target}" title="Show them on the Players page">find</button>
+        ${raw(r.status === 'open' ? html`<button class="btn btn-sm btn-outline-secondary" data-triage="claim" data-id="${r.id}">take</button>` : '')}
+        <button class="btn btn-sm btn-outline-secondary" data-triage="${r.status === 'closed' ? 'open' : 'close'}" data-id="${r.id}">${r.status === 'closed' ? 'reopen' : 'close'}</button>
+      </td></tr>
+    <tr><td></td><td colspan="6" class="small text-secondary">${raw((r.context || []).map((l) =>
+      html`<div>${(l.ts || '').slice(11, 16)} ${l.name} (${l.channel}): ${l.text}</div>`).join('') || 'No chat in the minutes before it.')}</td></tr>`).join('');
 
   view().innerHTML = html`
     <div class="card card-outline card-warning mb-3">
       <div class="table-responsive"><table class="table table-sm mb-0">
-        <thead><tr><th>When</th><th>From</th><th>About</th><th>Report</th></tr></thead>
-        <tbody>${raw(reportRows || html`<tr><td colspan="4" class="vt-empty">No reports. Good.</td></tr>`)}</tbody>
+        <thead><tr><th>When</th><th>From</th><th>About</th><th>Report</th><th>Where they were</th><th>State</th><th></th></tr></thead>
+        <tbody>${raw(reportRows || html`<tr><td colspan="7" class="vt-empty">No reports. Good.</td></tr>`)}</tbody>
       </table></div></div>`;
+  view().querySelectorAll('[data-find]').forEach((b) => { b.onclick = () => { findPlayer = b.dataset.find; go('#console'); }; });
+  view().querySelectorAll('[data-triage]').forEach((b) => {
+    b.onclick = async () => {
+      try {
+        const r = await worldApi('/command', { method: 'POST', body: { cmd: 'triage', args: [b.dataset.id, b.dataset.triage] } });
+        toast(r.message, r.ok ? 'success' : 'danger');
+        await pageReports();
+      } catch (e) { toast(e.message, 'danger'); }
+    };
+  });
 }
 
 const fmtTs = (iso) => (iso || '').slice(5, 16).replace('T', ' ');
@@ -2416,9 +2438,10 @@ async function pageEconomy() {
 /** New accounts, H2 probation, the sign-up limiter, shared addresses and bans (OT3-192). */
 async function pageSignups() {
   setTitle('Signups & abuse', 'Who joined lately, who is still on probation, and who shares an address.');
-  const s = await worldApi('/signups?days=7');
+  // Who was turned away is known where people sign in (finding 2131): the front door, not the world.
+  const [s, turned] = await Promise.all([worldApi('/signups?days=7'), api('/signups/refused')]);
   const onProb = s.accounts.filter((a) => a.probationUntil).length;
-  const refused = Object.entries(s.refused).map(([k, n]) => html`<span class="badge text-bg-secondary me-2">${k.replace(/_/g, ' ')}: ${n}</span>`).join('');
+  const refused = Object.entries(turned.refused).map(([k, n]) => html`<span class="badge text-bg-secondary me-2">${k.replace(/_/g, ' ')}: ${n}</span>`).join('');
   const acctRows = s.accounts.map((a) => html`
     <tr><td class="small text-secondary text-nowrap">${fmtTs(a.createdAt)}</td><td>${a.username || a.account}</td>
       <td class="small">${raw(a.banned ? '<span class="badge text-bg-danger">banned</span>'
@@ -2442,7 +2465,7 @@ async function pageSignups() {
     <div class="row"><div class="col-12">
       <p class="small text-secondary">${s.total} new accounts in the last 7 days, ${onProb} still on probation
         (${s.probationHours} h: no global chat and slower chat; drops and sales are allowed and a new account's sales are watched, OT3-1102).
-        Sign-ups refused since ${fmtTs(s.processSince)}: ${raw(refused)}</p>
+        Sign-ups refused since ${fmtTs(turned.since)}: ${raw(refused)}</p>
     </div><div class="col-lg-6">
       ${raw(table('New accounts, last 7 days', 'bi-person-plus', ['Created', 'Account', 'Status', 'Last address'], acctRows, 'No new accounts.', 4))}
     </div><div class="col-lg-6">
@@ -2451,14 +2474,18 @@ async function pageSignups() {
     </div></div>`;
 }
 
+const banDetail = (span, why) => `${span} ${why.trim()}`;
+
+let findPlayer = ''; // what is typed over the list; Reports puts a name in (finding 2073: 256 rows and no way to find one)
+
 async function pageConsole() {
   setTitle('Players', 'Who is here, and everything you can do about it.');
-  const o = await worldApi('/overview');
+  let o = await worldApi('/overview');
   const owner = can('owner');
 
-  const rosterRows = o.players.length ? o.players.map((p) => html`
+  const rosterRow = (p) => html`
     <tr><td>${p.name}</td><td class="text-secondary small">${p.cellKey || '-'}</td>
-      <td class="small">${rankLabel(p.rank)}</td><td>${raw(playerFlags(p))}</td>
+      <td class="small text-nowrap">${rankLabel(p.rank)}</td><td>${raw(playerFlags(p))}</td>
       <td class="text-end text-nowrap">
         <button class="btn btn-sm btn-outline-secondary" data-act="kick" data-t="${p.account}" data-n="${p.name}"
           title="Disconnect them; they can rejoin">kick</button>
@@ -2470,19 +2497,31 @@ async function pageConsole() {
         ${raw(owner ? html`<button class="btn btn-sm btn-outline-secondary" data-act="respawnHere"
           data-t="${p.account}" data-n="${p.name}"
           title="Everyone who dies wakes up where this player is standing. Walk to the spot, then press this — it beats typing cell coordinates.">respawn here</button>` : '')}
-      </td></tr>`).join('')
-    : html`<tr><td colspan="5" class="vt-empty">Nobody is playing right now.</td></tr>`;
+      </td></tr>`;
+  const drawRoster = () => {
+    const q = $('#plFind').value.trim().toLowerCase();
+    const shown = o.players.filter((p) => [p.name, p.account, p.cellKey || ''].some((x) => x.toLowerCase().includes(q)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    $('#plCount').textContent = `In the world, ${o.players.length} of ${o.maxPlayers}${q ? `, ${shown.length} shown` : ''}`;
+    $('#plRows').innerHTML = shown.map(rosterRow).join('')
+      || html`<tr><td colspan="5" class="vt-empty">${o.players.length ? 'Nobody here is called that.' : 'Nobody is playing right now.'}</td></tr>`;
+  };
+  /** Read the list again and leave the rest of the page as it is: the search, the output, the place on the page. */
+  const again = async () => { o = await worldApi('/overview'); if ($('#plRows')) drawRoster(); };
 
   view().innerHTML = html`
     <div class="row">
       <div class="col-lg-7">
         <div class="card card-outline card-primary mb-3">
           <div class="card-header"><h3 class="card-title">
-            <i class="bi bi-people me-2"></i>In the world, ${o.players.length}
-            of ${o.maxPlayers}</h3></div>
+            <i class="bi bi-people me-2"></i><span id="plCount"></span></h3></div>
+          <div class="input-group p-2">
+            <input class="form-control" id="plFind" type="search" placeholder="find by name or place" aria-label="Find a player" value="${findPlayer}">
+            <button class="btn btn-outline-secondary" id="plAgain" title="Read the list again">refresh</button>
+          </div>
           <div class="table-responsive"><table class="table table-hover mb-0">
             <thead><tr><th>Player</th><th>Where</th><th>Rank</th><th>Flags</th><th></th></tr></thead>
-            <tbody>${raw(rosterRows)}</tbody></table></div>
+            <tbody id="plRows"></tbody></table></div>
         </div>
 
         ${raw(factsPanel())}
@@ -2574,17 +2613,30 @@ async function pageConsole() {
 
   // Roster buttons, through the same /action contract the old dashboard used. OT3-295: the
   // target is the ACCOUNT KEY (what /action looks the player up by); the name is for people.
-  view().querySelectorAll('[data-act]').forEach((b) => {
-    b.onclick = async () => {
+  drawRoster();
+  $('#plFind').oninput = () => { findPlayer = $('#plFind').value; drawRoster(); };
+  $('#plAgain').onclick = () => again().catch((e) => toast(e.message, 'danger'));
+  $('#plRows').onclick = async (ev) => {
+      const b = ev.target.closest('[data-act]');
+      if (!b) return;
       const kind = b.dataset.act, target = b.dataset.t, name = b.dataset.n || target;
+      let detail;
       if (kind === 'ban') {
         const ok = await confirmAction({
           title: `Ban ${name}?`,
-          body: html`<p>They are disconnected now and the account is refused from now on,
-            until someone lifts the ban here.</p>`,
+          body: html`<p>They are disconnected now and the account is refused until the ban ends
+            or someone lifts it here (Bans).</p>
+            <div class="row g-2">
+              <div class="col-4"><select class="form-select" id="banSpan" aria-label="For how long">
+                <option value="1h">1 hour</option><option value="1d" selected>1 day</option>
+                <option value="7d">7 days</option><option value="perm">for good</option></select></div>
+              <div class="col-8"><input class="form-control" id="banWhy" maxlength="200" placeholder="reason (the player reads it)"></div>
+            </div>`,
           danger: 'Ban',
+          needs: '#banWhy',
         });
         if (!ok) return;
+        detail = banDetail($('#banSpan').value, $('#banWhy').value); // finding 2038: /ban refuses a ban without a reason
       }
       if (kind === 'respawnHere') {
         // Confirmed, because it changes where EVERYONE wakes up and the person clicking it may
@@ -2598,12 +2650,11 @@ async function pageConsole() {
         if (!ok) return;
       }
       try {
-        const r = await worldApi('/action', { method: 'POST', body: { kind, target } });
+        const r = await worldApi('/action', { method: 'POST', body: { kind, target, ...(detail ? { detail } : {}) } });
         toast(r.message || `${kind} done.`, r.ok === false ? 'danger' : 'success');
-        if (kind === 'kick' || kind === 'ban') route();
+        if (kind !== 'respawnHere') await again();
       } catch (e) { toast(e.message, 'danger'); }
-    };
-  });
+  };
 
   $('#clGo').onclick = () => {
     const n = $('#clName').value.trim();
@@ -4552,10 +4603,23 @@ async function pageAudit() {
   await draw();
 }
 
+// The front door and the world each keep a log and counters of their own. The world's are what an operator looks for: who
+// came, what happened to them, the simulator. Both pages showed the front door's only.
+// Owners only: the world's lines carry addresses.
+let logFrom = 'world';
+const fromSelect = () => !can('owner') ? '' : html`<select class="form-select form-select-sm me-2" id="logFrom" aria-label="Whose" style="width:auto">
+  <option value="world" ${raw(logFrom === 'world' ? 'selected' : '')}>the world</option>
+  <option value="door" ${raw(logFrom === 'door' ? 'selected' : '')}>the front door</option></select>`;
+const fromApi = (path) => (logFrom === 'world' && can('owner') ? worldApi : api)(path);
+
 async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity from this server.') {
   setTitle(title, lead);
-  const draw = async () => {
-    const { entries } = await api(`/logs?limit=500&filter=${encodeURIComponent(filter)}`);
+  let search = ''; // Enter: everything that is kept, not the last 500 lines
+  let busy = 0; // finding 2130: the timer waits for the answer before it asks again
+  const draw = async (ev) => { busy++; try { await drawNow(ev); } finally { busy--; } };
+  const drawNow = async (ev) => {
+    if (ev?.type === 'input') search = '';
+    const { entries } = await fromApi(`/logs?limit=500&filter=${encodeURIComponent(filter)}${search ? `&text=${encodeURIComponent(search)}` : ''}`);
     // #381b: a text box narrows the 500 lines in the browser; matched against the whole
     // rendered line (event and fields), case-insensitively.
     const needle = ($('#logFind')?.value ?? '').trim().toLowerCase();
@@ -4575,7 +4639,8 @@ async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity fro
       <div class="card-header">
         <h3 class="card-title"><i class="bi ${raw(filter ? 'bi-clipboard-check' : 'bi-journal-text')} me-2"></i>${title}</h3>
         <div class="card-tools d-flex align-items-center">
-          <input class="form-control form-control-sm me-2" id="logFind" placeholder="filter" style="width:12em">
+          ${raw(fromSelect())}
+          <input class="form-control form-control-sm me-2" id="logFind" placeholder="filter; Enter searches all" style="width:15em">
           <label class="me-2 small text-secondary">
             <input type="checkbox" class="form-check-input me-1" id="logAuto">auto-refresh</label>
           <button class="btn btn-tool" id="logRefresh" title="Refresh"><i class="bi bi-arrow-clockwise"></i></button>
@@ -4584,10 +4649,12 @@ async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity fro
       <div class="card-body"><div class="vt-log vt-mono" id="logBox">Loading…</div></div></div>`;
   $('#logRefresh').onclick = draw;
   $('#logFind').oninput = draw;
+  $('#logFind').onkeydown = (e) => { if (e.key === 'Enter') { search = $('#logFind').value.trim(); void draw(); } };
+  if ($('#logFrom')) $('#logFrom').onchange = () => { logFrom = $('#logFrom').value; void draw(); };
   // A live tail without a websocket: poll while the box is ticked and the page is open.
   let timer = null;
   $('#logAuto').onchange = (e) => {
-    if (e.target.checked) timer = setInterval(() => { if ($('#logBox')) draw(); else clearInterval(timer); }, 3000);
+    if (e.target.checked) timer = setInterval(() => { if (!$('#logBox')) clearInterval(timer); else if (!busy) void draw().catch(() => {}); }, 3000);
     else clearInterval(timer);
   };
   await draw();
@@ -4595,9 +4662,9 @@ async function pageLogs(filter = '', title = 'Logs', lead = 'Recent activity fro
 
 async function pageMetrics() {
   setTitle('Metrics', 'Counters this server keeps about itself.');
-  const m = await api('/metrics');
+  const m = await fromApi('/metrics');
   const groups = Object.entries(m.groups || {});
-  view().innerHTML = groups.length ? html`
+  view().innerHTML = html`<div class="mb-2">${raw(fromSelect())}</div>${raw(groups.length ? html`
     <div class="row">${raw(groups.map(([name, rows]) => html`
       <div class="col-lg-6"><div class="card card-info card-outline mb-3">
         <div class="card-header"><h3 class="card-title">
@@ -4607,7 +4674,8 @@ async function pageMetrics() {
             <td class="vt-mono small">${r.name}</td>
             <td class="text-end">${r.value}</td></tr>`).join(''))}</tbody>
         </table></div></div></div>`).join(''))}</div>`
-    : html`<div class="vt-empty">No metrics recorded yet.</div>`;
+    : html`<div class="vt-empty">No metrics recorded yet.</div>`)}`;
+  if ($('#logFrom')) $('#logFrom').onchange = () => { logFrom = $('#logFrom').value; void pageMetrics(); };
 }
 
 // ---------------------------------------------------------------------------------------

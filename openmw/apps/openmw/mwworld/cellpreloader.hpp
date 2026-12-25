@@ -89,6 +89,9 @@ namespace MWWorld
 
     private:
         void clearAllTasks();
+#ifdef __EMSCRIPTEN__
+        void dropTerrainPreload();
+#endif
 
         Resource::ResourceSystem* mResourceSystem;
         Resource::BulletShapeManager* mBulletShapeManager;

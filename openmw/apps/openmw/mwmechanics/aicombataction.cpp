@@ -7,6 +7,8 @@
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "../mwworld/actionequip.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
@@ -460,7 +462,9 @@ namespace MWMechanics
         const MWWorld::Store<ESM::GameSetting>& gmst
             = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
 
-        const int flee = stats.getAiSetting(AiSetting::Flee).getModified();
+        // Finding 983: what this player's character did to him (mwmp/puppets.hpp avatarDread).
+        const int flee = std::max(stats.getAiSetting(AiSetting::Flee).getModified(),
+            MWMP::avatarDread(actor.getCellRef().getRefNum(), enemy.getCellRef().getRefNum()));
         if (flee >= 100)
             return static_cast<float>(flee);
 

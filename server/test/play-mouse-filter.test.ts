@@ -19,12 +19,14 @@ const slice = (from: string, to: string) => {
 test('a single locked spike is withheld from SDL; real motion and a second big event pass', opts, () => {
   const src = slice('  var mouseHist = []', '  // -- mouse filter end');
   assert.ok(src.includes('function mouseFilter'), 'the filter was found in the page');
-  const canvas = {};
+  const sent: number[][] = [];
+  const canvas = { dispatchEvent: (e: Record<string, number>) => { assert.equal(filter(e), true); sent.push([e.movementX!, e.movementY!]); } };
+  class MouseEvent { constructor(public type: string, init: object) { Object.assign(this, init); } }
   const document = { pointerLockElement: canvas as unknown };
   const stats = { big: 0, max: 0, drop: 0, free: 0, raw: '-' };
   const window = { omw: { state: { uiMode: 'none' } } as unknown, __omwUiHold: false };
-  const filter = new Function('document', 'window', 'canvasEl', 'mouseStats', `${src}; return mouseFilter;`)(
-    document, window, canvas, stats) as (e: unknown) => boolean;
+  const filter = new Function('document', 'window', 'canvasEl', 'mouseStats', 'MouseEvent', `${src}; return mouseFilter;`)(
+    document, window, canvas, stats, MouseEvent) as (e: unknown) => boolean;
   let t = 0, stopped = 0;
   const move = (x: number, y = 0, target: unknown = canvas) =>
     filter({ movementX: x, movementY: y, timeStamp: (t += 16), target, stopImmediatePropagation: () => stopped++ });
@@ -33,10 +35,16 @@ test('a single locked spike is withheld from SDL; real motion and a second big e
   assert.equal(move(-420, 30), false, 'a 420 px jump out of 12 px motion is withheld');
   assert.equal(stopped, 1);
   assert.equal(move(10), true, 'motion resumes');
+  assert.deepEqual(sent, [], 'and the spike is gone');
   assert.equal(move(380), false);
   assert.equal(move(400), true, 'never two in a row: a second big event is a hand moving');
+  assert.deepEqual(sent, [[380, 0]], 'finding 1739: and the first piece of the turn is not lost');
   for (let i = 0; i < 5; i++) assert.equal(move(150 + i * 40), true, 'a fast flick that ramps up passes');
-  assert.deepEqual([stats.big, stats.max, stats.drop], [6, 420, 2]);
+  assert.deepEqual([stats.big, stats.max, stats.drop], [6, 420, 1]);
+  t += 500; move(-300, 0); move(350, 0);
+  assert.equal(sent.length, 1, 'a jump the hand does not follow stays out');
+  t += 500; move(600, 80); move(90, 10);
+  assert.deepEqual(sent[1], [600, 80], 'the end of a short quick turn');
 
   document.pointerLockElement = null;
   assert.equal(move(900), true, 'no lock: nothing is filtered');

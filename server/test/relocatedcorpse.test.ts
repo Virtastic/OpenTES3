@@ -49,7 +49,9 @@ async function world(t: test.TestContext, opts: { contentTable?: Record<string, 
   process.env.OMW_PHASE_TABLES = dataDir;
   const server = await startServer({
     requireGameData: false, dataDir, port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PASS }, limits: { harness: true }, time: { scale: 0 }, ...(opts.economy ? { economy: opts.economy } : {}) } as never,
+    configOverride: { server: { password: PASS }, limits: { harness: true }, time: { scale: 0 },
+      // The peer here is this process too: a machine that stands still for 2.5 s (the default) let the server give up on an answer that was there.
+      economy: { containerSeedWaitMs: 60_000, ...opts.economy } } as never,
   });
   if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
   t.after(async () => { await server.flush(); await server.close(); });
@@ -236,4 +238,134 @@ test('the body opened before the holder\'s read arrives: the opener waits for it
   assert.ok(st, 'A got no state');
   assert.equal(countIn(st.items, 'gold_001'), 0, 'A\'s own claim became the body\'s contents');
   assert.equal(countIn(st.items, SHIRT), 1);
+});
+
+test('finding 566: what a quest handed him goes with him: his copy has it in the fight, his killer finds it on the body, nobody else does', async (t) => {
+  const SWORD = 'chrysamere';
+  const { server, peer, join, relocate, enter, take } = await world(t);
+  const handIn = async (who: Awaited<ReturnType<typeof join>>) => {
+    who.c.sendEvent('ScriptEffect', { ref: R(INDEX), cellKey: HOME, kind: 'additem', args: { item: SWORD, count: 1 }, script: '@dialogue:brallion' });
+    await who.c.waitUntil(() => server.world.viewerFacts?.(who.charId, HOME)?.[BRALLION] !== undefined, 'the gift');
+  };
+  const kill = async (who: Awaited<ReturnType<typeof join>>, epoch: number, phase: string, deathNo: number, contents: Items) => {
+    peer.inbox.events.length = 0;
+    peer.sendEvent('ActorDeath', { ref: R(INDEX), cellKey: DEST, epoch, vphase: phase, deathNo, killedRecordId: 'brallion', killerPlayerId: who.id });
+    await peer.waitEvent('ContainerSeedAsk');
+    peer.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST, vphase: phase, contents });
+    await settle(300);
+  };
+  const open = async (who: Awaited<ReturnType<typeof join>>): Promise<Items> => {
+    who.c.inbox.events.length = 0;
+    who.c.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST });
+    return ((await who.c.waitEvent('ContainerState')).value as { items: Items }).items;
+  };
+  const a = await join('gs-a');
+  await handIn(a);
+  await relocate(a);
+  const { epoch, row } = await enter(a, DEST);
+  assert.ok(row);
+  assert.deepEqual((row as { inv?: unknown }).inv, { [SWORD]: 1 }, 'he stands in the arena without the sword he was handed');
+
+  // Alive: the holder reads him with the sword; A is shown one, and the row everybody shares has none.
+  a.c.inbox.events.length = 0;
+  a.c.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST });
+  await peer.waitEvent('ContainerSeedAsk');
+  peer.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST, vphase: row.phase, contents: [{ id: SHIRT, n: 1 }, { id: SWORD, n: 1 }] });
+  assert.equal(countIn(((await a.c.waitEvent('ContainerState')).value as { items: Items }).items, SWORD), 1, 'counted twice: on the copy and as the gift');
+
+  await kill(a, epoch, row.phase, 1, [{ id: SHIRT, n: 1 }, { id: SWORD, n: 1 }]);
+  assert.equal(countIn(await open(a), SWORD), 1, 'the sword is not on the body');
+  assert.equal((await take(a, 1, SWORD)).ok, true);
+  assert.equal((await take(a, 2, SWORD)).ok, false, 'a second sword');
+  assert.equal(countIn(await open(a), SHIRT), 1);
+
+  // B's quest put him there too, but B handed him nothing.
+  const b = await join('gs-b');
+  await relocate(b);
+  const his = await enter(b, DEST);
+  assert.ok(his.row);
+  await kill(b, his.epoch, his.row.phase, 2, [{ id: SHIRT, n: 1 }]);
+  assert.deepEqual((await open(b)).map((i) => i.id), [SHIRT], 'B finds A\'s sword');
+});
+
+test('finding 567: who only saw him fall takes nothing from the body: he stands there again for them in a moment', async (t) => {
+  const { server, peer, join, relocate, enter, take } = await world(t);
+  const a = await join('gs-a'), b = await join('gs-b');
+  await relocate(a); await relocate(b);
+  await enter(b, DEST);
+  const { epoch, row } = await enter(a, DEST);
+  assert.ok(row);
+  peer.sendEvent('ActorHitBy', { ref: R(INDEX), cellKey: DEST, epoch, vphase: row.phase, by: a.id });
+  await settle(100);
+  peer.sendEvent('ActorDeath', { ref: R(INDEX), cellKey: DEST, epoch, vphase: row.phase, deathNo: 1, killedRecordId: 'brallion' });
+  await peer.waitEvent('ContainerSeedAsk');
+  peer.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST, vphase: row.phase, contents: [{ id: RING, n: 1 }] });
+  await settle(200);
+  assert.equal(server.world.viewerFacts?.(b.charId, HOME)?.[BRALLION]?.t, 'moved', 'B did not kill him');
+  assert.equal((await take(b, 1, RING)).ok, false, 'B took the ring from A\'s kill');
+  assert.equal((await take(a, 1, RING)).ok, true);
+});
+
+// Finding 1143: HIS BODY LIES WHERE IT FELL. The loot was kept with the cell, but no game was told of a body: at the
+// next load of the cell he was nowhere, neither here (dead) nor at home (hidden).
+const FELL = { x: 91, y: 104, z: 140, rotZ: 2 };
+type World = Awaited<ReturnType<typeof world>>;
+type Player = Awaited<ReturnType<World['join']>>;
+async function slay(w: World, who: Player, deathNo = 1): Promise<void> {
+  const { epoch } = await w.enter(who, DEST);
+  const copy = () => w.server.world.variants.inCell(DEST).find((v) => v.refKey === BRALLION && v.state === 'live'
+    && v.phase === w.server.world.avatarPhaseKey(w.server.roster.get(who.id)!, DEST));
+  await w.peer.waitUntil(() => copy() !== undefined, `the copy ${who.name} meets`);
+  const phase = copy()!.phase;
+  w.peer.inbox.events.length = 0;
+  w.peer.sendEvent('ActorDeath', { ref: R(INDEX), cellKey: DEST, epoch, vphase: phase, deathNo, killedRecordId: 'brallion', killerPlayerId: who.id, ...FELL });
+  await w.peer.waitEvent('ContainerSeedAsk');
+  w.peer.sendEvent('ContainerOpen', { ref: R(INDEX), cellKey: DEST, vphase: phase, contents: [{ id: RING, n: 1 }, { id: SHIRT, n: 1 }] });
+  await settle(300);
+}
+async function sees(w: World, who: Player, cellKey: string): Promise<{ body: Body | undefined; dead: boolean; hidden: boolean }> {
+  let s: Body = {};
+  for (const to of [cellKey === DEST ? HOME : DEST, cellKey]) { // the peer holds both already
+    who.c.inbox.events.length = 0;
+    who.c.sendCellChange(to, 100, 100, 0);
+    s = (await who.c.waitEvent('WorldCellState', (v) => (v as Body)['cellKey'] === to)).value as Body;
+  }
+  return { body: (s['foreign'] as Record<string, Body> | undefined)?.[BRALLION], dead: ((s['deaths'] ?? []) as string[]).includes(BRALLION), hidden: ((s['disabled'] ?? []) as string[]).includes(BRALLION) };
+}
+
+test('finding 1143: the body of an NPC a quest had moved lies where it fell when the killer comes back, with what is left on it', async (t) => {
+  const w = await world(t);
+  const a = await w.join('gs-a'), b = await w.join('gs-b');
+  await w.relocate(a);
+  await slay(w, a);
+  assert.equal((await w.take(a, 1, RING)).ok, true);
+  assert.deepEqual(await sees(w, a, DEST), { body: { from: HOME, ...FELL }, dead: true, hidden: false });
+  assert.equal((await w.take(a, 2, SHIRT)).ok, true, 'and it can still be searched');
+  assert.equal((await w.take(a, 3, RING)).ok, false, 'but not twice');
+  assert.deepEqual(await sees(w, a, HOME), { body: undefined, dead: false, hidden: true }, 'he does not lie at home as well');
+  assert.deepEqual(await sees(w, b, DEST), { body: undefined, dead: false, hidden: false }, 'a stranger sees no body');
+  assert.deepEqual(await sees(w, b, HOME), { body: undefined, dead: false, hidden: false }, 'and has him at home');
+});
+
+test('finding 1143: who kills him later has their own body, and the first killer keeps theirs', async (t) => {
+  const w = await world(t);
+  const a = await w.join('gs-a'), b = await w.join('gs-b');
+  await w.relocate(a);
+  await slay(w, a);
+  await sees(w, a, HOME);
+  await w.relocate(b);
+  await slay(w, b, 2);
+  for (const p of [a, b]) assert.equal((await sees(w, p, DEST)).dead, true, `${p.name}'s body`);
+});
+
+for (const how of ['Disable', 'SetDelete'] as const) test(`finding 1143: a body a quest's script clears away (${how}) stays away`, async (t) => {
+  const w = await world(t);
+  const a = await w.join('gs-a');
+  await w.relocate(a);
+  await slay(w, a);
+  assert.equal((await sees(w, a, DEST)).dead, true);
+  if (how === 'Disable') a.c.sendEvent('ObjectEnabled', { ref: R(INDEX), cellKey: DEST, enabled: false, script: 'brallionscript' });
+  else a.c.sendEvent('ScriptEffect', { ref: R(INDEX), cellKey: DEST, kind: 'setdelete', args: { deleted: true }, script: 'brallionscript' });
+  await settle(300);
+  assert.equal((await sees(w, a, DEST)).body, undefined);
 });

@@ -23,6 +23,8 @@ local retry = require('scripts.mp.retry')
 local shared = require('scripts.mp.shared')
 local guard = require('scripts.mp.guard') -- OT3-278
 local variants = require('scripts.mp.variants') -- OT3-268
+variants.toLocal = worldmp.toLocal -- finding 740: a pack names items as the server does
+variants.toNet = worldmp.toNet -- finding 905: so does what a copy wears
 local scriptfx = require('scripts.mp.scriptfx') -- OT3-307
 
 local objects = {}
@@ -48,14 +50,6 @@ local DOOR_READ_DELAY = 0.4 -- door starts turning on activation; read the resul
 -- Reported as a plant that opens blank and stays blank. Read it a beat later instead.
 local CONTAINER_OPEN_DELAY = 0.2
 local ECHO_GUARD_SECONDS = 5
-local peerRules = false -- objects.setPeerRules
-
-local AMMO = { [types.Weapon.TYPE.Arrow] = true, [types.Weapon.TYPE.Bolt] = true, [types.Weapon.TYPE.MarksmanThrown] = true }
-local function isAmmo(obj)
-    local ok, t = pcall(function() return types.Weapon.record(obj).type end)
-    return ok and AMMO[t] == true
-end
-
 local netActorCount = 0 -- runtime actors built here from the holder's naming (mirror: netActors)
 local recentTakes = {} -- netId -> realTime of our granted take (its delete echo is ours)
 local netToObj = {} -- netId -> GameObject
@@ -102,6 +96,11 @@ local openRetries = {} -- obj.id -> attempts so far
 local equipPending = {}
 -- Containers whose rewrite is not finished (adds in flight): rerun next frame (backlog R5).
 local containerRedo = {}
+-- Finding 671: a rewrite settles in two or three passes (the adds of one frame are read in the
+-- next). One still not settled after this many has a list this engine can never hold, and ran every
+-- frame until the page closed, wherever the player went: each pass makes an object and leaves a
+-- zero-count item in the store, which every later pass walks (live: 8 -> 55 ms a frame).
+local REWRITE_PASSES = 30
 local reconcile = require('scripts.mp.reconcile') -- global context only (see run.lua)
 -- OT3-278: one-shots that change saved state wait in the outbox until acknowledged.
 local outbox = require('scripts.mp.outbox')
@@ -113,6 +112,13 @@ local lockWatch = {} -- obj.id -> {obj=, locked=, level=, until_=}
 -- of the player's own cell rather than a watch window. Entries double as the echo mute:
 -- a network apply writes the new value here before touching the object.
 local enableWatch = {}
+-- Finding 712: the poll reads a cell's objects only when the engine's stamp of the cell moved
+-- (mp.cellWatch). That is right only while enableWatch, scriptLockWatch and trapWatch hold what the
+-- last poll read, so whoever else writes one of them does it through poll.know: every cell is read again.
+local poll = { at = 0, stamps = {} } -- stamps: cell key -> the stamp the last poll left settled
+function poll.know(watch, id, value)
+    if watch[id] ~= value then watch[id] = value; poll.stamps = {} end
+end
 -- OT3-612: obj.id -> { want, polls } for a network apply not yet landed. `obj.enabled = x` is a
 -- DEFERRED action (mwlua/objectbindings.cpp addAction): it lands after this Lua update, so the
 -- enable poll running in the same frame read the OLD value against the new enableWatch and
@@ -163,12 +169,36 @@ end
 -- Every network enable/disable goes through here: the mute first, then the (deferred) apply.
 -- OT3-1580: obj.id -> true once a network apply set the ref this session (undoPreRestoreToggle).
 local netApplied = {}
+-- Finding 1531: never the copy in a pack. A thing taken from the world keeps that place's number (inWorld), so word about the
+-- place found it: switched off in the pack, it was invisible once laid down.
 local function applyEnabled(obj, want)
+    local okP, parent = pcall(function() return obj.parentContainer end)
+    if okP and parent ~= nil then return end
     netApplied[obj.id] = true
     noteEcho(obj, want) -- OT3-1027: before the watch moves (it reads the last queued value)
     enableWatch[obj.id] = want
     enablePending[obj.id] = { want = want, polls = 0 }
+    poll.stamps = {} -- the poll counts it until it lands
     pcall(function() obj.enabled = want end)
+end
+-- OT3-1063 finding 812: A REF OF ANOTHER CHARACTER'S WORLD, HELD AGAINST OUR OWN SCRIPTS. A party
+-- follower sees the leader's world, a guest the host's, and some 320 scripts show or hide their own
+-- object from OUR journal and globals on every frame (Raven Rock's houses, the strongholds, the
+-- Ghostfence): each undid what the server had shown and was corrected again, without end. The server
+-- names such a ref with `own`, how it stands in our own world. While it is held the engine leaves it alone
+-- (mwmp/viewhold.hpp): our scripts read and change `own`, and a change is reported as `held`.
+-- obj.id -> { obj =, cellKey = }. Kept over a lost link, like the engine's own list: the next cell
+-- state says what is still held.
+local heldRefs = {}
+local function holdView(obj, own, cellKey)
+    heldRefs[obj.id] = { obj = obj, cellKey = cellKey }
+    mp.holdView(obj, own == true)
+end
+-- Ends it. The value our own scripts left, nil when it was not held.
+local function releaseView(obj)
+    if not heldRefs[obj.id] then return nil end
+    heldRefs[obj.id] = nil
+    return mp.releaseView(obj)
 end
 -- OT3-1580 (s1555 on 4af9ae17, both tries): A PRE-RESTORE TOGGLE THAT IS NOT REPORTED MUST NOT
 -- STAY ON THIS ENGINE EITHER. A relogged browser boots into its arrival cell and runs that cell's
@@ -239,8 +269,6 @@ local trapWatch = {}
 -- relays nothing (only the activating player does), so the puppet hit a shut door and
 -- snapped through (#289). obj.id -> open (boolean); doubles as the echo mute.
 local doorStateWatch = {}
-local nextEnablePoll = 0
-local ENABLE_POLL = 1.0 -- seconds; a reveal appearing within a second reads as instant
 local containerWatch = {} -- obj.id -> {obj=, last={id->n}, nextPoll=, until_=}
 local containerData = {} -- refKey -> {items={id->n}, seq=number} (server truth mirror)
 -- OT3-272: obj.id -> true once this session's local copy holds our world's quest delta for a ref
@@ -355,6 +383,7 @@ end
 -- refKey -> the cell it was relocated to this session (a home-cell `disabled` for it is then
 -- about a cell it is no longer in, and is not applied to it where it stands now).
 local relocated = {}
+objects.relocatedFrom = {} -- finding 773: refKey -> its home cell
 
 local function loadCellStore(cellKey)
     if type(cellKey) ~= 'string' then return end
@@ -382,13 +411,47 @@ local function relocate(refKey, from, cellKey, m)
         or type(m.x) ~= 'number' or type(m.y) ~= 'number' or type(m.z) ~= 'number' then return false end
     local obj = resolveRelocated(refKey, from)
     if not obj or not inWorld(obj) then return false end
-    relocated[refKey] = cellKey
+    relocated[refKey], objects.relocatedFrom[refKey] = cellKey, from
     applyEnabled(obj, true)
     retry.teleport(obj, cellArgFor(cellKey), util.vector3(m.x, m.y, m.z), nil,
         { rotation = util.transform.rotateZ(m.rotZ or 0) })
     return true
 end
 objects.relocate = relocate
+-- Finding 1460: a body a cell state held off at home is in our world after all: its copy walks in (actors.lua).
+function objects.showBody(obj) applyEnabled(obj, true) end
+-- Finding 2157: told to switch on, and not on yet: the engine does it after this frame's events (actors.standsHere).
+function objects.comesOn(obj) return enablePending[obj.id] ~= nil and enablePending[obj.id].want == true end
+
+-- Finding 773: IT STANDS AT HOME AGAIN. The world we see changed (we left the party whose leader's quest had
+-- brought it here, or lost the leader) or a quest took the move back. The object went back to its place only at
+-- the next session: until then it was missing at home. Not a companion's: that one walks with the stream.
+function objects.takeHome(refKey, from)
+    if type(refKey) ~= 'string' or not deps.homeFromQuestFn then return false end
+    local obj = resolveRelocated(refKey, from or objects.relocatedFrom[refKey])
+    if not obj or not inWorld(obj) or deps.homeFromQuestFn(obj) == false then return false end
+    relocated[refKey], objects.relocatedFrom[refKey] = nil, nil
+    applyEnabled(obj, true)
+    return true
+end
+-- What a cell state says of the refs we have moved: its home cell does not hide it any more (it is there), or the
+-- cell it was brought to does not name it (it is not here).
+function objects.settleRelocated(data)
+    local hidden, back = {}, {}
+    for _, refKey in ipairs(type(data.disabled) == 'table' and data.disabled or {}) do hidden[refKey] = true end
+    local foreign = type(data.foreign) == 'table' and data.foreign or {}
+    for refKey, at in pairs(relocated) do
+        local from = objects.relocatedFrom[refKey]
+        if from ~= nil and from ~= at then
+            if from == data.cellKey and not hidden[refKey] then back[#back + 1] = refKey
+            elseif at == data.cellKey and not foreign[refKey] then
+                local obj = resolveRefKey(refKey)
+                if obj and obj:isValid() and obj.cell and shared.cellKeyOf(obj.cell) == at then applyEnabled(obj, false) end
+            end
+        end
+    end
+    for _, refKey in ipairs(back) do objects.takeHome(refKey) end
+end
 
 -- OT3-1063 (finding 048): A SHARED ACTOR AWAY FROM ITS HOME CELL (actors.lua atContentHome). The
 -- cell state of the cell it stands in names it in `visitors` (refKey -> {from = home, x, y, z,
@@ -431,6 +494,8 @@ function objects.homeUnlessFiled(data)
     for refKey in pairs(type(data.visitors) == 'table' and data.visitors or {}) do note(refKey) end
     for refKey in pairs(type(data.away) == 'table' and data.away or {}) do note(refKey) end
     for refKey in pairs(relocated) do note(refKey) end
+    -- Finding 1471: a body we made, in the cell where it fell: its home says where it is. Not taken home with those who stand again.
+    for refKey in pairs(type(data.elsewhere) == 'table' and data.elsewhere or {}) do note(refKey) end
     return deps.homeUnlessFiledFn(data.cellKey, filed)
 end
 
@@ -474,6 +539,13 @@ function objects.chargenMayLeave(eventName, obj, extra)
     if not isEvidenceChest(obj) then return false end
     if eventName == 'ContainerOpen' or eventName == 'ContainerOpRequest' then return true end
     return eventName == 'ObjectLock' and type(extra) == 'table' and extra.hand == true and extra.lockLevel == nil
+end
+
+-- OT3-1063 finding 2240: AFTER CREATION NOTHING STAYS IN A CHARGEN ROOM. The room is this page's own, so what a finished
+-- character puts into a chest there would be in no record: gone from the pack, and from the chest at the next login. True
+-- for such a container (the evidence chest is the server's): what is put in comes straight back (objects.giveBack).
+function objects.keepsNothing(obj)
+    return deps.creationOverFn ~= nil and deps.creationOverFn() == true and isChargenCell(cellKeyOfObj(obj)) and not isEvidenceChest(obj)
 end
 
 local function sendAddressed(eventName, obj, extra)
@@ -528,6 +600,8 @@ local function isLootable(obj)
     return lootStore(obj) ~= nil
 end
 objects.isLootable = isLootable -- OT3-592: the chest:open test hook adopts only a lootable body
+-- Finding 2102: is somebody reading this pack now (a theft, a trade)? What changes in it is then told as theirs.
+function objects.packWatched(obj) return containerWatch[obj.id] ~= nil or containerOpenPending[obj.id] ~= nil end
 
 -- OT3-972: `statesOut`, when given, gets each record's units by state (recordId -> stateKey ->
 -- { n, st }: reconcile.countState), so a diff can say WHICH stack moved, not only how many.
@@ -628,7 +702,16 @@ local function setContainerContents(obj, items)
             inventory = content, items = list, key = 'c:' .. tostring(obj.id), shed = true,
             createObject = function(rid, n) return world.createObject(rid, n) end,
         })
-        if r.pending then containerRedo[obj.id] = { obj = obj, items = items, gen = reconcile.generation() }
+        -- `again`: this call is the tick's next pass of the same list, not a new word from the server.
+        local before = containerRedo[obj.id]
+        local pass = (before and before.again) and before.pass + 1 or 1
+        local settled = not r.pending
+        if not settled and pass >= REWRITE_PASSES then
+            settled = true
+            print('[mp] container rewrite of ' .. guard.rid(obj) .. ' did not settle in ' .. guard.int(pass)
+                .. ' passes; left as it is')
+        end
+        if not settled then containerRedo[obj.id] = { obj = obj, items = items, gen = reconcile.generation(), pass = pass }
         else
             containerRedo[obj.id] = nil
             -- OT3-972: THE ROW'S STATES, ONCE THE COUNTS HAVE LANDED. The objects the reconcile
@@ -671,6 +754,26 @@ local function setContainerContents(obj, items)
     end
 end
 
+-- Finding 905: THE ENGINE DRESSES AN NPC who is given armour or clothes, or whose worn piece is taken
+-- (InventoryStore::add / remove), but not for Lua's moveInto and remove. On the sim peer, whose body fights
+-- and is the one everybody sees, a mercenary carried the cuirass he was given in his bag. Players' copies
+-- follow the peer (ActorEquip). A merchant is left as they are: what is sold to them stays for sale.
+-- Asked before the change; returns what to do after it.
+function objects.dressAfter(obj, itemId, dn)
+    if not mp.isSystem() or not mp.dressActor then return nil end
+    local ok, due = pcall(function()
+        if not types.NPC.objectIsInstance(obj) or types.Actor.isDead(obj) then return false end
+        if not (types.Armor.records[itemId] or types.Clothing.records[itemId]) then return false end
+        if types.NPC.record(obj).servicesOffered.Barter then return false end
+        if dn > 0 then return true end
+        for _, item in pairs(types.Actor.getEquipment(obj)) do
+            if item.recordId == itemId then return true end
+        end
+        return false
+    end)
+    return ok and due and function() pcall(mp.dressActor, obj) end or nil
+end
+
 local function applyContainerDelta(obj, itemId, dn, st)
     local content = lootStore(obj, true)
     if not content then return end
@@ -685,8 +788,10 @@ local function applyContainerDelta(obj, itemId, dn, st)
     itemId = worldmp.toLocal(itemId)
     -- OT3-975: the delta's stateful stacks (st): a filled gem sold in by another player lands
     -- filled here, and a take removes the stack that was bought (reconcile.applyDelta).
+    local dress = objects.dressAfter and objects.dressAfter(obj, itemId, dn)
     pcall(reconcile.applyDelta, content, itemId, dn, st, types.Item.itemData,
         function(rid, n) return world.createObject(rid, n) end)
+    if dress then dress() end
     local watch = containerWatch[obj.id]
     if watch then
         -- The expected store is the old baseline plus this delta; with no baseline there is
@@ -884,6 +989,34 @@ local function diffContainer(obj, watch, final)
     end
     watch.last, watch.lastSt = current, currentSt
     watch.pack = pack
+    if watch.give then objects.giveBack(obj, watch) end -- finding 2240
+end
+
+-- Finding 2240: the puts of this diff go back into the pack, the very stacks that went in, as a refused put does.
+function objects.giveBack(obj, watch)
+    local gives, player, store = watch.give, deps.playerFn(), lootStore(obj, true)
+    watch.give = nil
+    if not (player and store) then return end
+    local expect, back = {}, 0
+    for id, n in pairs(watch.last or {}) do expect[id] = n end
+    for _, g in ipairs(gives) do
+        pcall(function()
+            local mine = {}
+            for _, item in ipairs(store:getAll()) do if item.recordId == g.id then mine[#mine + 1] = item end end
+            for _, pick in ipairs(reconcile.pickNamed(mine, g.stacks or { { n = g.n } }, types.Item.itemData)) do
+                local piece = pick.n < pick.item.count and pick.item:split(pick.n) or pick.item
+                piece:moveInto(types.Actor.inventory(player))
+                expect[g.id] = (expect[g.id] or 0) - pick.n
+                if expect[g.id] <= 0 then expect[g.id] = nil end
+                watch.pack[g.id] = (watch.pack[g.id] or 0) + pick.n -- its baseline too, or the return reads as a take
+                back = back + pick.n
+            end
+        end)
+    end
+    if back == 0 then return end
+    watch.last, watch.lastSt, watch.rebase, watch.nextPoll = nil, nil, true, core.getRealTime() + CONTAINER_POLL
+    watch.expect, watch.expectFrame = expect, frameNo + EXPECT_FRAMES
+    if deps.noticeFn then deps.noticeFn(l10n.msg('cl.container.put_failed')) end
 end
 
 local function trackContainerData(key, items, seq)
@@ -925,6 +1058,10 @@ local function onItemActivate(object, actor)
     local player = deps.playerFn()
     if not player or actor.id ~= player.id then return nil end
     if not types.Item.isCarriable(object) then return nil end
+    -- Finding 2413: a werewolf picks nothing up (Class::defaultItemActivate refuses, with its own line and growl). Asked for
+    -- first, the thing was written down as taken, or gone for everybody if somebody had dropped it, and was in no pack.
+    local okW, wolf = pcall(function() return types.NPC.isWerewolf(player) end)
+    if okW and wolf == true then return nil end
     local ck = cellKeyOfObj(object)
     if isChargenCell(ck) then return nil end -- tutorial cells are local-only, by design
     local addr = addrOf(object)
@@ -949,8 +1086,13 @@ local function onItemActivate(object, actor)
     local okB, isBook = pcall(function() return types.Book ~= nil and types.Book.objectIsInstance(object) end)
     if okB and isBook then
         bookReads[object.id] = { obj = object, ck = ck, addr = addr, rec = object.recordId,
-            before = packSnapshot()[object.recordId] or 0, at = core.getRealTime() }
+            before = packSnapshot()[object.recordId] or 0, at = core.getRealTime(), owner = objects.ownerOf(object) }
         return nil
+    end
+    -- Finding 912: a second click while the answer is on its way. Asked again, the server says "gone"
+    -- (this character took it a moment ago) and the player read "Someone got there first".
+    for _, op in pairs(pendingTakes) do
+        if op.obj and op.obj.id == object.id then return false end
     end
     opCounter = opCounter + 1
     pendingTakes[opCounter] = { obj = object, at = core.getRealTime() }
@@ -959,11 +1101,34 @@ local function onItemActivate(object, actor)
     return false -- hold the native take until the server answers
 end
 
+-- Finding 1301: whose goods the engine marks a take from `obj` as (MechanicsManager::itemTaken): a
+-- living actor's own, else the owner or the faction of the container or loose item. Nil: nobody's.
+function objects.ownerOf(obj)
+    local ok, owner = pcall(function()
+        if types.Actor.objectIsInstance(obj) then
+            return not types.Actor.isDead(obj) and { id = obj.recordId } or nil
+        end
+        if obj.owner.recordId then return { id = obj.owner.recordId } end
+        return obj.owner.factionId and { id = obj.owner.factionId, faction = true } or nil
+    end)
+    return ok and owner or nil
+end
+
+-- Finding 1301: `n` copies the server refused have left the pack again: their stolen marks go too.
+function objects.unmarkStolen(player, rec, n, owner)
+    if not (owner and player) or n < 1 then return end
+    pcall(function()
+        player:sendEvent('MP_StolenUndo', { item = rec, n = n, owner = owner.id, faction = owner.faction })
+    end)
+end
+
 -- OT3-600: the half of a book read that ends in its window's Take. The book is gone from the
 -- world (deleted: count 0, or no longer valid) and our pack holds more of it than when it was
 -- opened: that was our take, already made natively, so the server is asked now. A refusal
 -- removes the copy again (MP_ObjectTakeResult). Gone with no gain in the pack: someone else
 -- took it, or a script removed it, and there is nothing of ours to report.
+-- Finding 2002: what the game has moved into the pack before the server is asked (`native`) is said until it is heard, like a chest's take:
+-- said once into a dead line, it was in the pack and still in the world. A click asks first and moves nothing: that one is asked once.
 function objects.pollBookReads(now)
     for id, r in pairs(bookReads) do
         -- Finding 140: a Take that does not stack (no copy of the book in the pack yet) is not a
@@ -981,12 +1146,12 @@ function objects.pollBookReads(now)
             local gained = (packSnapshot()[r.rec] or 0) - r.before
             if gained > 0 then
                 opCounter = opCounter + 1
-                pendingTakes[opCounter] = { obj = r.obj, at = now, taken = { rec = r.rec, n = gained } }
-                local body = { opId = opCounter, cellKey = r.ck }
+                pendingTakes[opCounter] = { obj = r.obj, at = now, taken = { rec = r.rec, n = gained, owner = r.owner } }
+                local body = { opId = opCounter, cellKey = r.ck, native = true } -- finding 915: in the pack already
                 for k, v in pairs(r.addr) do body[k] = v end
                 body.itemId = worldmp.toNet(r.rec)
                 body.n = math.floor(gained)
-                mp.sendEvent('ObjectTakeRequest', body)
+                outbox.send('ObjectTakeRequest', body) -- finding 2002
             end
         elseif now - r.at > BOOK_READ_WATCH_S then
             bookReads[id] = nil -- read and put down, long ago
@@ -1021,12 +1186,13 @@ function objects.pollWindowPickups(now)
             elseif addr then
                 local n = math.max(1, math.floor(tonumber(pk.count) or 1))
                 opCounter = opCounter + 1
-                pendingTakes[opCounter] = { obj = obj, at = now, taken = { rec = pk.recordId, n = n } }
-                local body = { opId = opCounter, cellKey = pk.cellKey }
+                pendingTakes[opCounter] = { obj = obj, at = now, taken = { rec = pk.recordId, n = n,
+                    owner = pk.owner and { id = pk.owner, faction = pk.ownerFaction or nil } } }
+                local body = { opId = opCounter, cellKey = pk.cellKey, native = true } -- finding 915
                 for k, v in pairs(addr) do body[k] = v end
                 body.itemId = worldmp.toNet(pk.recordId)
                 body.n = n
-                mp.sendEvent('ObjectTakeRequest', body)
+                outbox.send('ObjectTakeRequest', body) -- finding 2002
             end
         end
     end
@@ -1047,7 +1213,7 @@ end
 local function askUnackedTake(u, netId)
     opCounter = opCounter + 1
     pendingTakes[opCounter] = { obj = u.obj, at = core.getRealTime(), taken = { rec = u.rec, n = u.n } }
-    mp.sendEvent('ObjectTakeRequest', { opId = opCounter, cellKey = u.ck, net = netId,
+    outbox.send('ObjectTakeRequest', { opId = opCounter, cellKey = u.ck, net = netId, native = true, -- findings 915, 2002
         itemId = worldmp.toNet(u.rec), n = u.n })
 end
 
@@ -1105,7 +1271,7 @@ function objects.onActivate(object, actor)
     preActivateLock[object.id] = nil
     if types.Lockable.objectIsInstance(object) and lockBefore
         and not lockCauser[object.id] and not types.Lockable.isLocked(object) then
-        scriptLockWatch[object.id] = false
+        poll.know(scriptLockWatch, object.id, false)
         sendAddressed('ObjectLock', object, { lockLevel = nil, hand = true }) -- OT3-381: a key opened it: the character's own
     end
 
@@ -1187,7 +1353,7 @@ function objects.preArmContents(snapshot, contentsAtOpen, packAtOpen, packNow)
     return out, moved -- moved: something went between the pack and the container before the arm
 end
 
-local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen)
+local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtOpen, goldAtOpen, byScript)
     if not (object and object:isValid()) then return end
     local snapSt = {} -- OT3-972: the open's reading by state (the watch's first lastSt)
     local snapshot = snapshotContainer(object, live, snapSt)
@@ -1247,13 +1413,16 @@ local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtO
         local rec = types.Container.record(object)
         isOrganic = rec.isOrganic == true or rec.isRespawning == true
     end)
-    local armed = snapshot and sendAddressed('ContainerOpen', object,
-        { contents = countsToItems(sent), gold = gold, restocking = restocking, organic = isOrganic or nil })
+    -- Finding 908: `script`: a script changed it, wherever the player stands, so the open is no reach.
+    local armed = snapshot and sendAddressed('ContainerOpen', object, { script = byScript,
+        contents = countsToItems(sent), gold = gold, restocking = restocking, organic = isOrganic or nil })
+    local keepsNothing = snapshot and not armed and not pick and not (live and objects.tradingWith(object)) and objects.keepsNothing(object) or nil -- finding 2240: watched, never told
+    armed = armed or keepsNothing
     if not armed then
         local tries = (openRetries[object.id] or 0) + 1
         if object:isValid() and tries <= CONTAINER_OPEN_RETRIES then
             openRetries[object.id] = tries
-            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick, contents = contentsAtOpen, gold = goldAtOpen }
+            containerOpenPending[object.id] = { obj = object, at = now + CONTAINER_OPEN_DELAY, live = live, pack = packAtOpen, pick = pick, contents = contentsAtOpen, gold = goldAtOpen, script = byScript }
             harvestTaken[object.id] = harvested
         else
             openRetries[object.id] = nil
@@ -1287,6 +1456,7 @@ local function openContainerNow(object, now, live, packAtOpen, pick, contentsAtO
             pack = (not harvested and packAtOpen) or packSnapshot(),
             live = live, -- a merchant stays alive while we watch it; a corpse does not
             pick = pick or nil, -- OT3-386: a pickpocket's Container window, not a Barter
+            keepsNothing = keepsNothing, -- finding 2240
             gold = gold, -- baseline to diff the purse against when the window closes
             -- Poll on the NEXT tick, not a quarter second from now. A harvest can resolve and the
             -- object can go away inside that gap, and the take is then unreportable.
@@ -1337,6 +1507,8 @@ end
 -- player's gold delta, against the merchant ref. One session per conversation: a Training or
 -- Travel window opened from the same dialogue keeps the pack the BARTER started from.
 local barterSession = nil -- { obj=, barter=bool, pack={recordId->n} }
+-- Finding 2240: a thing SOLD in the Census office stays sold: the purse has its price.
+function objects.tradingWith(obj) return barterSession ~= nil and barterSession.obj == obj and barterSession.barter == true end
 local BARTER_REPORT_MAX = 32 -- entries per side; a bigger trade is reported truncated
 function objects.onBarterOpen(merchant, mode)
     if not (merchant and merchant:isValid()) then return end
@@ -1356,6 +1528,7 @@ function objects.onBarterOpen(merchant, mode)
     else
         barterSession = { obj = merchant, barter = mode == 'Barter', pack = pack }
     end
+    if mode == 'Barter' and containerWatch[merchant.id] then containerWatch[merchant.id].keepsNothing = nil end -- finding 2240
     -- OT3-1063 finding 113: what the Barter window also sells, as it stands before any trade.
     if mode == 'Barter' and not barterSession.owned then
         barterSession.owned = objects.ownedSources(merchant)
@@ -1491,9 +1664,9 @@ function objects.reportOwnedSources(session, packNow, linkWatch)
                 linkWatch.takes = linkWatch.takes or {}
                 linkWatch.takes[#linkWatch.takes + 1] = opCounter
             end
-            local body = { opId = opCounter, cellKey = s.ck, itemId = worldmp.toNet(s.rec), n = tk.n }
+            local body = { opId = opCounter, cellKey = s.ck, itemId = worldmp.toNet(s.rec), n = tk.n, native = true } -- finding 915
             for k, v in pairs(s.addr) do body[k] = v end
-            mp.sendEvent('ObjectTakeRequest', body)
+            outbox.send('ObjectTakeRequest', body) -- finding 2002
         end
     end
     if #t.crates + #t.shelf > 0 then
@@ -1553,6 +1726,7 @@ local scriptItemOps = {} -- obj.id -> {obj=, at=, d={recordId->delta}}
 local packGains = {}  -- recordId -> { d=, why=, script= }
 local packCandidates = {} -- recordId -> n: engine-made pack adds this frame, a harvest if a plant lost them
 local packGainAt = nil
+local scriptGot = {} -- finding 1159: recordId -> { n=, at= }, what scripts put in and no credit has named yet
 local ITEM_GAIN_MAX = 16 -- entries per ItemGain (the server's cap)
 local uiState = { mode = nil, arg = nil } -- the player's window (player.lua UiModeChanged)
 function objects.setUiMode(mode, arg)
@@ -1575,6 +1749,7 @@ local function gainScript(scriptId)
     end
     return nil
 end
+local SCRIPT_GOT_S = 5
 local function notePackChange(recordId, count, added, script, scriptId)
     if mp.isSystem() then return end -- the peer's pack is a dummy's
     local why = nil
@@ -1595,6 +1770,11 @@ local function notePackChange(recordId, count, added, script, scriptId)
     end
     g.d = g.d + (added and count or -count)
     g.why = g.why or why
+    if why == 'script' then
+        local s, t = scriptGot[recordId], core.getRealTime()
+        if not s or t - s.at > SCRIPT_GOT_S then s = { n = 0 } scriptGot[recordId] = s end
+        s.n, s.at = math.max(0, s.n + (added and count or -count)), t
+    end
     if why == 'script' then g.script = gainScript(scriptId) or g.script end
     packGainAt = core.getRealTime() + SCRIPT_OP_DELAY
 end
@@ -1628,6 +1808,16 @@ local function notePlantTaken(container, recordId, count)
     harvestTaken[container.id] = h
 end
 
+-- Finding 1159: of `n` more `recordId` in the pack, how many a script gave (asked once per credit).
+function objects.scriptGave(recordId, n)
+    local s = scriptGot[recordId]
+    if not s or type(n) ~= 'number' then return 0 end
+    scriptGot[recordId] = nil
+    if core.getRealTime() - s.at > SCRIPT_GOT_S then return 0 end
+    if s.n > n then scriptGot[recordId] = { n = s.n - n, at = s.at } end
+    return math.min(s.n, n)
+end
+
 function objects.flushPackGains(now)
     if not packGainAt or now < packGainAt then return end
     packGainAt = nil
@@ -1636,7 +1826,7 @@ function objects.flushPackGains(now)
     -- and every later flush threw on it again (no ItemGain for the rest of the session).
     local gains = packGains
     packGains = {}
-    local items = {}
+    local items, took = {}, {}
     local ids = {}
     for id in pairs(gains) do ids[#ids + 1] = id end
     table.sort(ids)
@@ -1648,9 +1838,11 @@ function objects.flushPackGains(now)
             else
                 print(string.format('[mp] item gain: %s x %s (%s) over the %d-entry report, not said', guard.int(g.d), id, tostring(g.why), ITEM_GAIN_MAX))
             end
+        elseif g.d < 0 and g.why == 'script' and #took < ITEM_GAIN_MAX then
+            took[#took + 1] = { id = worldmp.toNet(id), n = -g.d } -- finding 1159: for a page that has to play it back (reconcile.withStoredPack)
         end
     end
-    if #items > 0 then outbox.send('ItemGain', { items = items }) end
+    if #items > 0 or #took > 0 then outbox.send('ItemGain', { items = items, took = #took > 0 and took or nil }) end
 end
 
 function objects.onItemTransferred(container, recordId, count, added, script, scriptId)
@@ -1714,7 +1906,7 @@ function objects.flushScriptItemOps(now)
                             end
                         end
                     else
-                        containerOpenPending[id] = { obj = obj, at = now, live = true, once = true }
+                        containerOpenPending[id] = { obj = obj, at = now, live = true, once = true, script = true }
                     end
                 end
             end
@@ -1726,7 +1918,7 @@ end
 -- the gold and the items at once; the server answers each item op on its own, and a refused one
 -- is undone (a bought item leaves the pack again, a sold one comes back). Its price is the
 -- trade's own: the delta split over the record values of what moved (exact for a buy-only or
--- sell-only trade, up to rounding; a mixed trade assumes one factor for both sides).
+-- sell-only trade, up to rounding; a mixed one: barterSettle).
 local BARTER_SETTLE_S = 10
 local barterOpen = {} -- watch -> true: closed trades waiting for their ops
 local function recordValue(id)
@@ -1740,33 +1932,46 @@ local function recordValue(id)
     return 0
 end
 -- (pure) The purse delta to send and the player's gold change for a settled trade: `moved` lists
--- every op of the trade { op=, value=, refused= }; `delta` is the merchant's gain.
-function objects.barterSettle(delta, moved)
+-- every op of the trade { op=, value=, refused= }; `delta` is the merchant's gain, `both` 2 for a creature.
+function objects.barterSettle(delta, moved, both)
     local vb, vs = 0, 0
     for _, m in ipairs(moved) do
         if m.op == 'take' then vb = vb + m.value else vs = vs + m.value end
     end
-    local f = 1
-    if vs == 0 and vb > 0 then f = delta / vb
-    elseif vb == 0 and vs > 0 then f = -delta / vs
-    elseif vb ~= vs then f = delta / (vb - vs) end
-    if not (f > 0) then f = 1 end -- also NaN
-    f = math.min(f, 10)
+    -- `fb`, `fs`: what the merchant asked and paid per gold of value.
+    local fb, fs = 1, 1
+    if vs == 0 and vb > 0 then fb = delta / vb
+    elseif vb == 0 and vs > 0 then fs = -delta / vs
+    elseif vb > 0 then
+        -- Finding 1693: BOTH SIDES AT ONCE. What an NPC asks and what they pay for a thing worth 1 come to 1.5 together,
+        -- however they like the player (getBarterOffer; the 75% caps of the trade window meet at the same point); a
+        -- creature that trades asks and pays 1. So the total tells both. (A haggled total moves them a little.)
+        both = both or 1.5
+        fb = math.max(both / 2, math.min(both, (delta + both * vs) / (vb + vs)))
+        fs = both - fb
+    end
+    if not (fb > 0) then fb = 1 end -- also NaN
+    if not (fs >= 0) then fs = 1 end
+    fb, fs = math.min(fb, 10), math.min(fs, 10)
     -- OT3-1063 finding 030: ROUNDED ONCE, for the refused value as a whole. Rounded per item, a
     -- sale refused whole came back a coin short or over: live on release 3c (2026-12-01 11:45:18,
     -- Ra'Virr) a new account's 14-item sale, every put refused (containment), left a purse op of
     -- -1 that the server refused as exceeds_sold and noted against the honest player as a
     -- merchant_gold_refused anomaly. Rounded once, a trade refused whole is undone exactly.
-    local refusedNet = 0
+    local refused, kept = 0, false
     for _, m in ipairs(moved) do
-        if m.refused then
-            if m.op == 'take' then refusedNet = refusedNet + m.value else refusedNet = refusedNet - m.value end
-        end
+        if not m.refused then kept = true
+        elseif m.op == 'take' then refused = refused + m.value * fb
+        else refused = refused - m.value * fs end
     end
-    local player = math.floor(refusedNet * f + 0.5)
-    -- Never refund more than the trade paid in, nor claw back more than it paid out.
-    if delta >= 0 then player = math.min(player, delta) else player = math.max(player, delta) end
-    return delta - player, player
+    local player = math.floor(refused + 0.5)
+    if #moved > 0 and not kept then player = delta end -- nothing of it stands
+    -- One side only: never refund more than the trade paid in, nor claw back more than it paid out.
+    if vs == 0 or vb == 0 then
+        if delta >= 0 then player = math.min(player, delta) else player = math.max(player, delta) end
+    end
+    -- The purse moves no further than the trade said (BarterDone): the server refuses the whole op past that.
+    return math.max(math.min(delta, 0), math.min(math.max(delta, 0), delta - player)), player
 end
 local function settleBarter(w)
     barterOpen[w] = nil
@@ -1774,7 +1979,8 @@ local function settleBarter(w)
     w.settled = true
     local moved = {}
     for _, m in ipairs(w.moved or {}) do moved[#moved + 1] = m end
-    local send, toPlayer = objects.barterSettle(w.goldDelta or 0, moved)
+    local okC, beast = pcall(function() return types.Creature.objectIsInstance(w.obj) end)
+    local send, toPlayer = objects.barterSettle(w.goldDelta or 0, moved, okC and beast == true and 2 or nil)
     if toPlayer ~= 0 then
         local player = deps.playerFn()
         pcall(function()
@@ -1798,17 +2004,25 @@ local function settleBarter(w)
         print(string.format('[mp] barter settled: purse %+d, %+d gold back to the player for refused items', send, toPlayer))
         if deps.noticeFn and toPlayer > 0 then deps.noticeFn(l10n.msg('cl.barter.gold_returned', { gold = guard.int(toPlayer) })) end
     end
-    if send ~= 0 and w.obj and w.obj:isValid() then objects.sendGoldOp(w.obj, send) end
+    if send ~= 0 and w.obj and w.obj:isValid() then objects.sendGoldOp(w.obj, send, w.fee) end
 end
 function objects.barterSettleCheck(w)
     if not w or not w.closed or w.settled then return end
     for _, id in ipairs(w.ops or {}) do
         local p = pendingOps[id]
-        if p and not p.resolved then barterOpen[w] = true return end
+        if p and not p.resolved then
+            if p.kept then w.deadline = core.getRealTime() + BARTER_SETTLE_S end -- finding 1501: said again, the answers come one by one
+            barterOpen[w] = true
+            return
+        end
     end
     -- OT3-1063 finding 114: a shelf purchase's take (ObjectTakeRequest) is waited for too.
     for _, id in ipairs(w.takes or {}) do
-        if pendingTakes[id] then barterOpen[w] = true return end
+        if pendingTakes[id] then
+            if pendingTakes[id].kept then w.deadline = core.getRealTime() + BARTER_SETTLE_S end -- finding 2002
+            barterOpen[w] = true
+            return
+        end
     end
     settleBarter(w)
 end
@@ -1851,6 +2065,7 @@ function objects.onBarterClose()
                 local okg, nowGold = pcall(function() return types.Actor.getBarterGold(watch.obj) end)
                 if okg and type(nowGold) == 'number' then
                     watch.closed, watch.goldDelta = true, math.floor(nowGold - watch.gold)
+                    watch.fee = not (session and session.barter)
                     watch.deadline = now + BARTER_SETTLE_S
                     objects.barterSettleCheck(watch)
                 end
@@ -1895,12 +2110,19 @@ function objects.takeOrderDrop(item, now)
     return false
 end
 
+local guardianCame -- below, with the items' own state
+
 -- GLOBAL onItemActive: an item object appeared in the world. Content items fire this on
 -- cell load (contentFile ~= nil -> ignore) and network spawns are pre-marked — what is
 -- left is a runtime item near OUR player = the local player dropped it from inventory.
 function objects.onItemActive(item)
     if item.contentFile ~= nil then return end
     if netSpawned[item.id] then return end
+    -- Finding 1495: a net object of the session a reconnect ended, in a room we come into now: the server's list of the room
+    -- is on its way and names it again (readopt) or not (dropStalePrev). Nobody dropped it.
+    for _, p in pairs(prevNet) do
+        if p.obj.id == item.id then return end
+    end
     for _, obj in pairs(pendingSpawns) do
         if obj.id == item.id then return end
     end
@@ -1938,26 +2160,19 @@ function objects.onItemActive(item)
     end
     local player = deps.playerFn()
     if not player then return end
-    local ok, dist = pcall(function() return (item.position - player.position):length() end)
-    if not ok or dist > DROP_DETECT_RANGE then return end
-    -- Backlog 109: under input authority our engine still launches the projectile locally
-    -- while the peer's avatar launches the real one. A missed arrow then lands on BOTH
-    -- engines and each reported it as a placement (ours with fromInventory=true, the peer's
-    -- with false): a friend saw two arrows. The peer's copy is the one that counts; drop ours.
-    if peerRules and isAmmo(item) then
-        pcall(function() item:remove() end)
-        return
-    end
+    local ok, dist, below = pcall(function()
+        local d = item.position - player.position
+        -- Finding 1529: a drop falls straight down, however far: from a tower or in the air it lies under us.
+        return d:length(), d.z ~= nil and d.z < 0 and d.x * d.x + d.y * d.y <= 100 * 100
+    end)
+    if not ok or (dist > DROP_DETECT_RANGE and not below) then return end
+    -- Finding 1527: ammunition too. Backlog 109 deleted it here as our engine's copy of a missed shot, but no
+    -- engine leaves a shot lying (projectilemanager.cpp): what lay here was laid down, and it was gone for good.
     -- SAID: this is the line that turned a corpse's crab meat into a 'drop' on prod (2026-10-15,
     -- the take credited, then a world.spawn by the player debited it). clientlog ships it.
     print(string.format('[mp] drop: %d x %s appeared %.0f u from us, reported as dropped from our pack', item.count or 1, tostring(item.recordId), dist))
+    guardianCame(item)
     objects.requestSpawn(item, nil, nil, true) -- came OUT of our inventory: conservation applies
-end
-
--- global.lua localSummonsTick: true while a holder (or the server's simulated flag) rules
--- our body, i.e. while the peer's avatar fires the real projectiles.
-function objects.setPeerRules(v)
-    peerRules = v == true
 end
 
 -- Register a locally-created runtime object with the server (drops, test chests). The
@@ -1991,6 +2206,18 @@ local function applyItemState(obj, st)
         if type(st.condition) == 'number' then d.condition = st.condition end
         if type(st.charge) == 'number' then d.enchantmentCharge = st.charge end
         if type(st.soul) == 'string' and st.soul ~= '' then d.soul = st.soul end
+    end)
+end
+
+-- Finding 1447: picked up from its shrine or tomb, a cursed thing brings its guardian (PlaceAtPC), once: its script's `done`.
+-- One that came out of a pack has been picked up before, but on the page of whoever finds it, and on its owner's after a new
+-- login, a chest or a trade, it is a new object with done = 0: every hand-over brought another Dremora Lord. Only these three:
+-- a quest book's own first time is each character's (finding 053).
+local GUARDED = { bill_marksdaedrasummon = true, bill_marksdwvghostsummon = true, bill_marksspiritsummon = true }
+guardianCame = function(obj)
+    pcall(function()
+        local script = world.mwscript.getLocalScript(obj)
+        if script and GUARDED[string.lower(script.recordId)] then script.variables.done = 1 end
     end)
 end
 
@@ -2063,6 +2290,12 @@ end
 handlers.MP_ObjectSpawnRefused = function(data)
     local obj = data and pendingSpawns[data.tempId]
     local drop = data and data.tempId ~= nil and pendingDrops[data.tempId] == true
+    -- OT3-1063 finding 460: tempId 0 is a script's PlaceAtPC (onScriptNote). The player summoned and
+    -- dropped nothing, so there is nothing to tell them.
+    if data and data.tempId == 0 then
+        print('[mp] a script\'s actor spawn was refused: ' .. tostring(data.reason))
+        return
+    end
     if data and data.tempId ~= nil then pendingSpawns[data.tempId] = nil; pendingDrops[data.tempId] = nil end
     if obj and obj:isValid() and types.Actor.objectIsInstance(obj) then
         -- The holder's naming of a runtime actor was refused (a full cell): it stays a local
@@ -2081,10 +2314,20 @@ handlers.MP_ObjectSpawnRefused = function(data)
     end
     local player = deps.playerFn()
     if obj and obj:isValid() and player then
-        local okM, errM = pcall(function() obj:moveInto(types.Actor.inventory(player)) end)
-        if not okM then
-            print(string.format('[mp] refused drop of %s could not go back into the pack: %s',
-                guard.rid(obj), tostring(errM)))
+        -- Finding 1501: taken on the same dead line, and that was refused: it lies where it was, this one goes.
+        local gone = false
+        pcall(function()
+            local n = math.max(obj.count or 1, 1)
+            local owed = objects.undoPaid(reconcile.packId(obj.recordId), n)
+            if owed > 0 then obj:remove(owed) end
+            gone = owed >= n
+        end)
+        if not gone then
+            local okM, errM = pcall(function() obj:moveInto(types.Actor.inventory(player)) end)
+            if not okM then
+                print(string.format('[mp] refused drop of %s could not go back into the pack: %s',
+                    guard.rid(obj), tostring(errM)))
+            end
         end
     end
     if deps.noticeFn then
@@ -2095,10 +2338,9 @@ handlers.MP_ObjectSpawnRefused = function(data)
             bound = 'cl.drop.bound',
             trade_locked = 'cl.drop.trade_locked',
             hub_copy = 'cl.drop.hub_copy', -- OT3-503
-            -- #399: a human ObjectSpawnRequest{actor} (a PlaceAtPC the engine declined) has tempId 0
-            -- and no drop behind it; reach/rate are its refusals, not a drop's.
-            reach = 'cl.drop.reach',
-            rate = 'cl.drop.rate',
+            reach = 'cl.drop.reach', -- a cell out of sight
+            rate = 'cl.drop.rate', -- WorldState.MAX_HUMAN_PLACES_PER_MIN
+            refused = 'cl.drop.refused', -- finding 2240: the two rooms of the opening
         }
         local code = why[tostring(data and data.reason or '')] or 'cl.drop.refused' -- OT3-721: message codes
         deps.noticeFn(l10n.msg(code))
@@ -2170,6 +2412,13 @@ local function dropStalePrev(cellKey)
     prevKept, prevDropped = 0, 0
 end
 
+-- OT3-2680: is this body a summoned creature on a player's screen? (effectfx.lua summonSet)
+function objects.isSummon(obj)
+    if mp.isSystem() then return false end
+    objects.summons = objects.summons or require('scripts.mp.effectfx').summonSet(core.getGMST)
+    return objects.summons[guard.rid(obj):lower()] == true
+end
+
 handlers.MP_ObjectPlace = function(data)
     if not data.netId or netToObj[data.netId] then return end -- own echo: already mapped
     if readopt(data) then return end -- OT3-611: the object we had before a reconnect
@@ -2194,11 +2443,15 @@ handlers.MP_ObjectPlace = function(data)
         end
         pcall(function() obj:teleport(cellArg, util.vector3(data.x, data.y, data.z),
             { rotation = util.transform.rotateZ(data.rotZ or 0) }) end)
+        -- Finding 903: on the peer, a private spawn from before a restart: its owner's world only.
+        if type(data.own) == 'string' and mp.isSystem() and mp.setRefPhases then pcall(mp.setRefPhases, obj, { data.own }) end
         netToObj[data.netId] = obj
         objIdToNet[obj.id] = data.netId
         netSpawned[obj.id] = true
         -- OT3-1477: puppeted now, not by the next attach sweep: a blow in between landed here.
         if deps.netActorPlacedFn then pcall(deps.netActorPlacedFn, obj, data.cellKey) end
+        -- OT3-2680: its flash of light, on its own body (puppet.lua), for who sees it come.
+        if not data.standing then pcall(function() if objects.isSummon(obj) then obj:sendEvent('MP_Summoned', {}) end end) end
         netActorCount = netActorCount + 1
         pcall(function() mp.set('netActors', tostring(netActorCount)) end) -- scenario mirror
         return
@@ -2229,6 +2482,7 @@ handlers.MP_ObjectPlace = function(data)
         return
     end
     if ok then applyItemState(obj, data.state) end -- the dropper's wear/charge/soul, not a fresh copy's
+    if ok then guardianCame(obj) end
     netToObj[data.netId] = obj
     objIdToNet[obj.id] = data.netId
     netSpawned[obj.id] = true
@@ -2243,10 +2497,20 @@ handlers.MP_ObjectDelete = function(data)
     -- keyed on the object id read as our stale echo and left the item lying on our screen
     -- after they had it in their pocket. Trading back within the guard window did exactly this.
     if isOwnEcho(data) or (data.net ~= nil and recentTakes[data.net]) then return end
+    -- Finding 1531: a place in the world, not what we took from it. By net id it is meant: someone else has that thing.
+    if data.net == nil and not inWorld(obj) then return end
     local netId = objIdToNet[obj.id]
     if netId then
         netToObj[netId] = nil
         objIdToNet[obj.id] = nil
+    end
+    -- OT3-2680: ...and the flash where a summoned creature stood.
+    if netId and netSpawned[obj.id] then
+        pcall(function()
+            if not objects.isSummon(obj) then return end
+            local static = types.Static.record('VFX_Summon_End')
+            if static then world.vfx.spawn(static.model, obj.position) end
+        end)
     end
     retry.remove(obj) -- refused mid-teleport: disabled now (no pickup), removed next frames
 end
@@ -2285,6 +2549,7 @@ handlers.MP_ObjectTakeResult = function(data)
                 unreachable = 'cl.take.unreachable',
                 cell_full = 'cl.take.cell_full',
                 guest = 'cl.take.guest',
+                not_yours = 'cl.take.not_yours', -- finding 330: someone's drop in their stronghold
                 hub_copy = 'cl.take.hub_copy', -- OT3-503
                 absent_in_phase = 'cl.take.absent_in_phase', -- OT3-273
             }
@@ -2295,10 +2560,16 @@ handlers.MP_ObjectTakeResult = function(data)
         -- the pack (the world copy returns with the cell's next load; a net one was someone else's).
         if op.taken then
             local player = deps.playerFn()
+            local back, packed = 0, reconcile.packId(op.taken.rec) -- a pile is coins in the pack (finding 1496)
             local okR, err = pcall(function()
-                local item = types.Actor.inventory(player):find(op.taken.rec)
-                if item then item:remove(math.min(op.taken.n, item.count)) end
+                local item = types.Actor.inventory(player):find(packed)
+                if item then
+                    back = math.min(op.taken.n, item.count)
+                    item:remove(back)
+                end
             end)
+            objects.unmarkStolen(player, op.taken.rec, back, op.taken.owner)
+            if op.kept then objects.undoOwes(packed, op.taken.n - back) end -- finding 2002: put away or dropped since
             print(string.format('[mp] native take refused (%s): %s x %s %s', tostring(data.reason), tostring(op.taken.rec),
                 guard.int(op.taken.n), okR and 'removed from the pack' or ('NOT removed: ' .. tostring(err))))
         end
@@ -2314,6 +2585,7 @@ handlers.MP_ObjectTakeResult = function(data)
             netToObj[netId] = nil
             objIdToNet[obj.id] = nil
         end
+        if obj then netSpawned[obj.id] = nil end -- finding 1530: ours to drop, as below
         return
     end
     if not player or not obj or not obj:isValid() then return end
@@ -2336,6 +2608,7 @@ end
 -- OT3-271: a quest moved this NPC to another cell for our character (live; the cell state's
 -- `foreign` says the same on every load).
 handlers.MP_ObjectRelocate = function(data)
+    if data.home == true then objects.takeHome(data.refKey, data.from) return end -- finding 773
     relocate(data.refKey, data.from, data.cellKey, data)
 end
 
@@ -2345,7 +2618,7 @@ handlers.MP_VariantRehome = function(data) variants.rehome(data) end
 handlers.MP_ObjectMove = function(data)
     if isOwnEcho(data) then return end
     local obj = resolveBody(data)
-    if not obj then return end
+    if not obj or not inWorld(obj) then return end -- finding 1531: not out of a pack
     retry.teleport(obj, cellArgFor(data.cellKey), util.vector3(data.x, data.y, data.z), nil,
         { rotation = util.transform.rotateZ(data.rotZ or 0) })
 end
@@ -2354,7 +2627,7 @@ end
 -- not see the change as a script's and report it a second time. That duplicate arrived after a
 -- friend's unlock on a slow client and locked the door again under them (s32, #144/#147).
 function objects.noteLockSent(obj, level)
-    if obj then scriptLockWatch[obj.id] = level or false end
+    if obj then poll.know(scriptLockWatch, obj.id, level or false) end
 end
 
 -- OT3-366: one poll step for one lockable: a trap that was there and is gone is reported once.
@@ -2373,7 +2646,7 @@ end
 local function removeTrap(obj)
     local okI, isLock = pcall(function() return obj and types.Lockable.objectIsInstance(obj) end)
     if not (okI and isLock) then return false end
-    trapWatch[obj.id] = false -- the poll must not report it back
+    poll.know(trapWatch, obj.id, false) -- the poll must not report it back
     return (pcall(types.Lockable.setTrapSpell, obj, nil))
 end
 handlers.MP_ObjectTrap = function(data)
@@ -2389,7 +2662,7 @@ handlers.MP_ObjectLock = function(data)
     if not (okI and isLock) then return end
     -- Mute the lock watchers: a network apply must not bounce back as a local change.
     lockWatch[obj.id] = nil
-    scriptLockWatch[obj.id] = data.lockLevel or false
+    poll.know(scriptLockWatch, obj.id, data.lockLevel or false)
     if data.lockLevel then
         pcall(function() types.Lockable.lock(obj, data.lockLevel) end)
     else
@@ -2411,13 +2684,14 @@ end
 handlers.MP_ObjectEnabled = function(data)
     if isOwnEcho(data) then return end
     local obj = resolveBody(data)
-    if not (obj and obj:isValid()) then return end
+    if not (obj and obj:isValid() and inWorld(obj)) then return end -- finding 1531
     local want = data.enabled ~= false
     sayActorEnabled(obj, want, 'ObjectEnabled')
     -- A PROPERTY, NOT A METHOD. A global script turns a ref on and off by assigning
     -- `obj.enabled` (mwlua/objectbindings.cpp); there is no obj:setEnabled, so this and the
     -- snapshot paths below threw inside their pcalls and no enable or disable ever landed
     -- on another client.
+    if data.own ~= nil then holdView(obj, data.own, data.cellKey) else releaseView(obj) end -- finding 812
     applyEnabled(obj, want) -- records the mute BEFORE applying: the poll must not re-report this
     -- OT3-277: a per-character death taken back (staff `/facts clear`) on an actor alive in the
     -- shared world. Our body may be a LOCAL CORPSE (a fork's copy that died on our screen is left
@@ -2437,22 +2711,49 @@ function objects.reviveBody(obj)
     return true
 end
 
+-- Finding 452: IS THE DOOR OPEN, OR ON ITS WAY? types.Door.isOpen is false for as long as it swings,
+-- so a "shut" that arrived inside the one-second swing found nothing to do and the door opened on.
+function objects.doorOpens(obj)
+    local st = types.Door.getDoorState(obj)
+    if st == types.Door.STATE.Opening then return true end
+    return st ~= types.Door.STATE.Closing and types.Door.isOpen(obj)
+end
+
+-- Finding 524: locked or trapped in this engine.
+function objects.isShutToOthers(obj)
+    local ok, shut = pcall(function()
+        return types.Lockable.isLocked(obj) or types.Lockable.getTrapSpell(obj) ~= nil
+    end)
+    return ok and shut == true
+end
+
 handlers.MP_DoorState = function(data)
-    if isOwnEcho(data) then return end
     local obj = resolveBody(data)
+    if isOwnEcho(data) then
+        -- Finding 452: the server has our touch: whatever it says next about this door is newer.
+        local mine = obj and doorPending[obj.id]
+        if mine and mine.sent == data.open then mine.heard = true end
+        return
+    end
     local okI, isDoor = pcall(function() return obj and types.Door.objectIsInstance(obj) end) -- OT3-278: as ObjectLock
     if not (okI and isDoor) then return end
     -- Network wins over a pending local read -- except the stale-open race: a DoorState
     -- for a door WE just activated that contradicts what we already sent is the other
     -- side's echo of the state before our touch (#199); keep ours.
+    -- Finding 524: opened by a player though it is locked (or trapped) here: their own unlock. Whoever walks
+    -- with them opens it too (AiPackage::openDoors).
+    if data.open == true and mp.isSystem() and objects.isShutToOthers(obj) and mp.noteDoorOpened then
+        local body = deps.avatarOfFn and deps.avatarOfFn(data.byId)
+        if body then pcall(mp.noteDoorOpened, obj, body) end
+    end
     local pending = doorPending[obj.id]
-    if pending and pending.sent ~= nil and pending.sent ~= data.open
+    if pending and pending.sent ~= nil and pending.sent ~= data.open and not pending.heard
         and core.getRealTime() - (pending.activatedAt or 0) < 1.5 then
         return
     end
     doorPending[obj.id] = nil
     if type(data.open) == 'boolean' then doorStateWatch[obj.id] = data.open end -- the poll must not re-report this
-    local okO, isOpen = pcall(types.Door.isOpen, obj)
+    local okO, isOpen = pcall(objects.doorOpens, obj)
     if type(data.open) == 'boolean' and okO and isOpen ~= data.open then
         pcall(function() types.Door.activateDoor(obj, data.open) end)
         -- activateDoor swings it silently (the sound lives in Door::activate): backlog 135.
@@ -2526,9 +2827,10 @@ end
 -- consumed as our own echo. Applied raw, the state put the taken item (a harvested plant's
 -- yield) back into the store for good. (pure: key + items -> items)
 function objects.withPendingOps(key, items)
-    local adj = nil
-    for _, op in pairs(pendingOps) do
-        if not op.resolved and op.key == key and key ~= nil and type(op.itemId) == 'string' then
+    local adj, unheard = nil, nil
+    for opId, op in pairs(pendingOps) do
+        if op.kept then unheard = unheard or outbox.pendingBy('ContainerOpRequest', 'opId') end -- finding 1501: heard after all, it is in the list
+        if not op.resolved and op.key == key and key ~= nil and type(op.itemId) == 'string' and not (op.kept and not unheard[opId]) then
             adj = adj or {}
             adj[op.itemId] = (adj[op.itemId] or 0) + (op.op == 'take' and -(op.n or 0) or (op.n or 0))
         end
@@ -2602,6 +2904,16 @@ handlers.MP_ContainerSeedAsk = function(data)
         print('[mp] container seed ask: ref not resolvable here, the server falls back')
         return
     end
+    -- Finding 780: THE BODY OF AN ACTOR A QUEST BROUGHT IN. It is the killers' alone, and the next
+    -- message from the server stands this one object up again, so it is read and answered HERE (as a
+    -- copy's is, above), under the ask's own number.
+    if data.corpse ~= nil then
+        local snapshot = snapshotContainer(obj, true)
+        if snapshot then
+            mp.sendEvent('ContainerOpen', { ref = data.ref, cellKey = data.cellKey, corpse = data.corpse, contents = countsToItems(snapshot) })
+        end
+        return
+    end
     local live = false
     if types.Actor.objectIsInstance(obj) then
         local okd, dead = pcall(function() return types.Actor.isDead(obj) end)
@@ -2623,6 +2935,15 @@ handlers.MP_ContainerSeedAsk = function(data)
 end
 
 handlers.MP_ContainerUpdate = function(data)
+    if data.vphase ~= nil then
+        -- Finding 740: the pack of one character's copy of a follower (the peer only). Never the
+        -- original: everybody else meets that one, and a sword handed to a companion was laid on it.
+        local d = data.delta or {}
+        if not mp.isSystem() or type(d.itemId) ~= 'string' or type(d.dn) ~= 'number' then return end
+        local copy = variants.packDelta(data, d.itemId, d.dn)
+        if copy then applyContainerDelta(copy, d.itemId, d.dn, type(d.st) == 'table' and d.st or nil) end
+        return
+    end
     local obj = resolveBody(data)
     local key = data.net and netKey(data.net) or (obj and refKeyOfObj(obj))
     applyMerchantGold(obj, data.gold)
@@ -2660,6 +2981,31 @@ handlers.MP_ContainerUpdate = function(data)
     end
 end
 
+-- Finding 1501: a put said again after a dead line was refused, and the chest is out of sight or shows the server's contents
+-- again: the piece itself is gone, so it comes back as a new one, with the wear, charge and soul it was put away with. Answers how many.
+function objects.returnKept(op, player)
+    local localId = worldmp.toLocal(op.itemId)
+    local n = op.n - objects.undoPaid(localId, op.n)
+    local back = reconcile.applyDelta(types.Actor.inventory(player), localId, n, op.stacks, types.Item.itemData, world.createObject)
+    if back < n then print('[mp] a refused put could not go back into the pack: ' .. tostring(back) .. ' of ' .. tostring(n) .. ' ' .. tostring(localId)) end
+    local watch = op.obj and containerWatch[op.obj.id]
+    if watch and watch.pack and back > 0 then watch.pack[localId] = (watch.pack[localId] or 0) + back end
+end
+-- ...and what a refused take could not find in the pack: it was put away or dropped again on the same dead line. That move is
+-- refused next, and then there is nothing to give back (the thing never left where it was taken from).
+objects.undoOwed = {}
+function objects.undoOwes(localId, n)
+    if n <= 0 then return end
+    local o, now = objects.undoOwed[localId], core.getRealTime()
+    objects.undoOwed[localId] = { n = n + (o and now - o.at <= 20 and o.n or 0), at = now }
+end
+function objects.undoPaid(localId, n) -- how many of `n` stay out of the pack
+    local o = objects.undoOwed[localId]
+    if not o or core.getRealTime() - o.at > 20 then return 0 end
+    local use = math.min(o.n, n)
+    o.n = o.n - use
+    return use
+end
 handlers.MP_ContainerOpResult = function(data)
     local op = pendingOps[data.opId]
     if not op then return end
@@ -2731,6 +3077,8 @@ handlers.MP_ContainerOpResult = function(data)
                     end
                 end
             end)
+            if op.kept then objects.undoOwes(localId, op.n - removed) end
+            if not op.barter then objects.unmarkStolen(player, localId, removed, objects.ownerOf(op.obj)) end
             -- The pack's baseline still holds the +n this take was reported from, and a rebase
             -- keeps the pack's (OT3-529): without this the undo books p=-n, a retake inside
             -- MATCH_WINDOW_S nets against it, no take is sent, and the item sits in our pack while
@@ -2748,7 +3096,9 @@ handlers.MP_ContainerOpResult = function(data)
         -- condition and charge come with it.
         local player = deps.playerFn()
         local store = lootStore(op.obj, true)
-        if player and store then
+        if player and op.kept then
+            objects.returnKept(op, player)
+        elseif player and store then
             local localId = worldmp.toLocal(op.itemId)
             local watch = op.obj and containerWatch[op.obj.id]
             if watch then
@@ -2798,6 +3148,12 @@ handlers.MP_CellSnapshotReplace = function(data)
     for _, refKey in ipairs(data.disabled or {}) do disabled[refKey] = true end
     local player = deps.playerFn()
     local cell = player and player.cell
+    -- Finding 776: the cell the frame is about. A neighbouring one's showed whoever a quest hides where we stand.
+    if cell and type(data.cellKey) == 'string' and shared.cellKeyOf(cell) ~= data.cellKey:lower() then
+        local x, y = data.cellKey:match('^(%-?%d+),(%-?%d+)$')
+        local ok, named = pcall(function() return x and world.getExteriorCell(tonumber(x), tonumber(y)) or world.getCellByName(data.cellKey) end)
+        cell = ok and named or nil
+    end
     if cell then
         for _, obj in ipairs(cell:getAll()) do
             if obj:isValid() and not obj.enabled and not disabled[refKeyOfObj(obj)] then
@@ -2807,6 +3163,7 @@ handlers.MP_CellSnapshotReplace = function(data)
     end
     -- Containers in the snapshot carry the RESTOCKED contents, so the normal state apply
     -- (setContainerContents) refills the chest the player is standing in front of.
+    data.replaced = true -- finding 773: such a frame does not name `foreign`
     handlers.MP_WorldCellState(data)
 end
 
@@ -2824,7 +3181,7 @@ local phaseTagged = {} -- cellKey -> { refKey -> { obj = GameObject, keys = { ..
 -- not know its tags (duma gro-lag2, A's alone, wandered from -9,4 into -9,5 and every client
 -- puppeted him there). Peer only, like the tags.
 local phaseHome = {}
-function objects.phaseHomeOf(obj) return phaseHome[obj.id] end -- a valid object: no closure at 20 Hz
+function objects.phaseHomeOf(obj, id) return phaseHome[id or obj.id] end -- a valid object: no closure at 20 Hz
 function objects.anyPhaseHome() return next(phaseHome) ~= nil end
 local function applyPhaseRefs(cellKey, phaseRefs)
     if not (mp.isSystem() and mp.setRefPhases) or type(cellKey) ~= 'string' then return end
@@ -2866,6 +3223,17 @@ end
 -- refused teleport used to throw out of the handler and lose every death, delete, lock, door,
 -- container and enabled ref after it in the cell -- on every resend. A section that is not a
 -- table at all is skipped (sectionOf), the others still apply.
+-- Finding 1162: a state the server built before it heard this page's un-acknowledged script locals must not put them
+-- back: `into` (refKey -> name -> value, may be nil) takes ours where it names the same local.
+local function oursOverMembers(cellKey, into)
+    if type(into) ~= 'table' then return end
+    for refKey, vars in pairs(outbox.pendingMembers(cellKey)[cellKey] or {}) do
+        for name, value in pairs(vars) do
+            if type(into[refKey]) == 'table' and into[refKey][name] ~= nil then into[refKey][name] = value end
+        end
+    end
+end
+
 local function sectionOf(t) return type(t) == 'table' and t or {} end
 
 -- OT3-1676: crossState= on the page's [telemetry] line: real ms from this client's cell change
@@ -2885,12 +3253,28 @@ local function noteCellStateApplied(cellKey)
     pcall(function() mp.set('crossState', tostring(crossState.n) .. ':' .. tostring(math.floor(crossState.ms + 0.5))) end)
 end
 
+-- A cell state names everything still held in its cell (`hold`: refKey -> own); the rest is ours again,
+-- as our scripts left it, before the state's own lists are laid over it.
+function objects.releaseHeld(cellKey, hold)
+    local gone = {}
+    for _, h in pairs(heldRefs) do
+        if h.cellKey == cellKey and h.obj:isValid() and hold[refKeyOfObj(h.obj)] == nil then gone[#gone + 1] = h.obj end
+    end
+    for _, obj in ipairs(gone) do
+        local own = releaseView(obj)
+        if own ~= nil then applyEnabled(obj, own) end
+    end
+end
 handlers.MP_WorldCellState = function(data)
     local named = {}
     for _, place in ipairs(sectionOf(data.placed)) do
         guard.entry('WorldCellState.placed', function()
+            -- Finding 445: the peer's own named body, in a cell it takes again.
+            local had = place.actor and place.netId and mp.isSystem() and netToObj[place.netId]
+            place.standing = true -- OT3-2680: it was here before us
             handlers.MP_ObjectPlace(place)
             if place.actor and place.netId then named[place.netId] = true end
+            if had and deps.netActorHeldFn then deps.netActorHeldFn(had, place.netId, data.cellKey) end
         end)
     end
     -- COPIES THE WORLD NO LONGER HAS. A peer restart or a cell release purges the named actors
@@ -2947,7 +3331,7 @@ handlers.MP_WorldCellState = function(data)
             local obj = resolveRefKey(refKey)
             if obj and obj:isValid() and types.Lockable.objectIsInstance(obj) then
                 lockWatch[obj.id] = nil
-                scriptLockWatch[obj.id] = lockInfo.lockLevel or false
+                poll.know(scriptLockWatch, obj.id, lockInfo.lockLevel or false)
                 if lockInfo.lockLevel then
                     pcall(function() types.Lockable.lock(obj, lockInfo.lockLevel) end)
                 else
@@ -2965,11 +3349,30 @@ handlers.MP_WorldCellState = function(data)
     for refKey, open in pairs(sectionOf(data.doors)) do
         guard.entry('WorldCellState.doors', function()
             local obj = resolveRefKey(refKey)
+            local mine = obj and doorPending[obj.id]
+            if mine and mine.sent ~= nil and not mine.heard then return end -- finding 452: older than our touch
             if obj and obj:isValid() and types.Door.objectIsInstance(obj)
-                and type(open) == 'boolean' and types.Door.isOpen(obj) ~= open then
-                pcall(function() types.Door.activateDoor(obj, open) end)
+                and type(open) == 'boolean' and objects.doorOpens(obj) ~= open then
+                -- OT3-2695: it was left so before we came: it stands there, it does not swing before us.
+                if mp.standDoor and not mp.isSystem() then pcall(mp.standDoor, obj, open)
+                else pcall(function() types.Door.activateDoor(obj, open) end) end
             end
         end)
+    end
+    -- OT3-271: refs of other cells that stand here for us: moved in before the lists below. Finding 760:
+    -- and before what they carry (containers, invDeltas): at a login here nothing had loaded their home cell.
+    if type(data.foreign) == 'table' then
+        for refKey, m in pairs(data.foreign) do
+            guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
+        end
+        -- Finding 1142: one of them may be dead (the body of a companion who fell here). At a login its ref
+        -- resolves only now that its home is loaded, so the dead are named once more.
+        for _, refKey in ipairs(sectionOf(data.deaths)) do
+            if data.foreign[refKey] and deps.cellDeathsFn then
+                guard.entry('WorldCellState.deaths', deps.cellDeathsFn, data.cellKey, data.deaths)
+                break
+            end
+        end
     end
     for refKey, cont in pairs(sectionOf(data.containers)) do
         guard.entry('WorldCellState.containers', function()
@@ -2978,16 +3381,11 @@ handlers.MP_WorldCellState = function(data)
             if obj then setContainerContents(obj, cont.items or {}) end
         end)
     end
+    if not data.replaced then guard.entry('WorldCellState.relocated', objects.settleRelocated, data) end -- finding 773
     if type(data.invDeltas) == 'table' then guard.entry('WorldCellState.invDeltas', objects.applyInvDeltas, data.invDeltas) end -- OT3-272
     -- Phase 4: refs a script disabled, and (backlog 218) refs a script re-enabled after a
     -- persisted disable -- a reveal the content files do not know about. Everything absent
     -- from both keeps whatever the content files say.
-    -- OT3-271: refs of other cells that stand here for us: moved in before the lists below.
-    if type(data.foreign) == 'table' then
-        for refKey, m in pairs(data.foreign) do
-            guard.entry('WorldCellState.foreign', relocate, refKey, type(m) == 'table' and m.from or nil, data.cellKey, m)
-        end
-    end
     for refKey, m in pairs(sectionOf(data.visitors)) do -- OT3-1063 (finding 048)
         guard.entry('WorldCellState.visitors', objects.applyVisitor, refKey, data.cellKey, m)
     end
@@ -2995,11 +3393,16 @@ handlers.MP_WorldCellState = function(data)
         guard.entry('WorldCellState.away', objects.applyAway, refKey, data.cellKey, m)
     end
     guard.entry('WorldCellState.home', objects.homeUnlessFiled, data) -- OT3-1063 (finding 049)
+    local hold = sectionOf(data.hold)
+    guard.entry('WorldCellState.release', objects.releaseHeld, data.cellKey, hold) -- finding 812
     for _, refKey in ipairs(sectionOf(data.disabled)) do
         guard.entry('WorldCellState.disabled', function()
             local obj = resolveRefKey(refKey)
             -- OT3-271: the home cell hides a ref we relocated: it is not here, leave it where it is.
             if relocated[refKey] ~= nil and relocated[refKey] ~= data.cellKey then obj = nil end
+            -- Finding 1460: nor one that walked there with us (a private copy's crossings are no relocation).
+            local at = sectionOf(data.elsewhere)[refKey]
+            if obj and at ~= nil and deps.bodyCellFn and deps.bodyCellFn(obj) == at then obj = nil end
             if obj and obj:isValid() then
                 sayActorEnabled(obj, false, 'cell state')
                 applyEnabled(obj, false)
@@ -3014,11 +3417,21 @@ handlers.MP_WorldCellState = function(data)
             end
         end)
     end
+    for refKey, own in pairs(hold) do -- finding 812: the other way round in the world we see
+        guard.entry('WorldCellState.hold', function()
+            local obj = resolveRefKey(refKey)
+            if obj and obj:isValid() and inWorld(obj) then -- finding 1531
+                holdView(obj, own, data.cellKey)
+                applyEnabled(obj, own ~= true)
+            end
+        end)
+    end
     guard.entry('WorldCellState.phaseRefs', applyPhaseRefs, data.cellKey, data.phaseRefs)
     guard.entry('WorldCellState.variants', variants.applyCellState, data.cellKey, data.variants) -- OT3-268: phase-only copies (peer only)
     -- M6 per-object script locals: the same apply path as a live MemberVarUpdate (quests.lua),
     -- one call per variable, so a late arrival's scripted objects resume where the cell left off.
     if deps.memberVarFn then
+        if not mp.isSystem() then oursOverMembers(data.cellKey, data.memberVars) end -- finding 1162
         for refKey, vars in pairs(sectionOf(data.memberVars)) do
             guard.entry('WorldCellState.memberVars', function()
                 local obj = resolveRefKey(refKey)
@@ -3028,7 +3441,20 @@ handlers.MP_WorldCellState = function(data)
             end)
         end
     end
+    if deps.cellStateFn then deps.cellStateFn(data.cellKey) end -- finding 1280
     noteCellStateApplied(data.cellKey) -- OT3-1676
+    -- Finding 1412: with all of it in place the cell's scripts may run (mwmp/awaitedrecord.hpp).
+    if mp.isSystem() and mp.cellRecorded and type(data.cellKey) == 'string' then mp.cellRecorded(data.cellKey) end
+end
+
+-- Finding 1412, sim peer only: THE RECORD OF EVERY CELL THIS ENGINE HAS JUST LOADED. SimAnchors only asks for
+-- a cell; the grant's own ResyncRequest is answered before a slow one is loaded, and what it says about refs that
+-- are not here is dropped. The first living actor of the cell asked again (actors.lua broadcastCell), so a crypt or a
+-- vault with nobody alive in it never got its locks, doors and script memories back. The engine holds the
+-- cell's scripts until the answer is applied.
+function objects.askRecords()
+    if not (mp.isSystem() and mp.takeLoadedCells) then return end
+    for _, cellKey in ipairs(mp.takeLoadedCells()) do mp.sendEvent('ResyncRequest', { cellKey = cellKey }) end
 end
 
 -- OT3-723: MIRROR THE CHARACTER'S VIEW INTO THIS ENGINE. World::enable records a script note
@@ -3096,6 +3522,11 @@ local function applyViewMembers(cellKey, refs)
     end
 end
 
+-- Finding 1162: what the closed page's stored tail holds of objects' own locals (cellKey -> refKey -> name -> value).
+function objects.applyMemberTail(cells)
+    for cellKey, refs in pairs(cells) do applyViewMembers(cellKey, refs) end
+end
+
 handlers.MP_PhaseView = function(data)
     if mp.isSystem() or type(data) ~= 'table' or type(data.cells) ~= 'table' then return end
     if data.full == true then
@@ -3122,6 +3553,7 @@ handlers.MP_PhaseView = function(data)
         if type(data.members) == 'table' then -- finding 117 (OT3-1580)
             for cellKey, refs in pairs(data.members) do
                 if type(cellKey) == 'string' and type(refs) == 'table' then
+                    oursOverMembers(cellKey, refs) -- finding 1162
                     -- OT3-1580: first, ahead of the 150-odd far cells: the arrival cell's scripts
                     -- read these as soon as the restore gate opens.
                     table.insert(viewQueue, 1, { cellKey = cellKey, members = refs })
@@ -3166,6 +3598,32 @@ function objects.resolveInCell(cellKey, refKey)
     obj = resolveRefKey(refKey)
     if obj and obj:isValid() then return obj end
     return nil
+end
+
+-- Finding 498 (OT3-1882): THE FAR CHESTS OUR SCRIPTS COUNT, at join and before GlobalScriptsSync. A chest's
+-- contents reach this engine with its cell's state only, so after a relog boneScript (a global) counted the
+-- content default in Jeanne's shop from anywhere and ended EB_Bone; staceyScript in Vivec saw nothing in the
+-- chest at Ghostgate. The server sends our own copy of each; the store is loaded and written where it is.
+-- The adds land a frame or more later: quests.lua holds the scripts' locals back until they have.
+local farContainers = {} -- obj.id -> true
+handlers.MP_FarContainers = function(data)
+    if mp.isSystem() or type(data) ~= 'table' or type(data.c) ~= 'table' then return end
+    for _, row in ipairs(data.c) do
+        if type(row) == 'table' and type(row.cellKey) == 'string' and type(row.ref) == 'string' then
+            local obj = objects.resolveInCell(row.cellKey, row.ref)
+            if obj then
+                farContainers[obj.id] = true
+                guard.entry('FarContainers', setContainerContents, obj, row.items or {})
+            else print('[mp] far container ' .. row.ref .. ' of "' .. row.cellKey .. '" not found') end
+        end
+    end
+end
+function objects.farContainersSettled()
+    for id in pairs(farContainers) do
+        if containerRedo[id] then return false end
+        farContainers[id] = nil
+    end
+    return true
 end
 
 function objects.viewMirror(refKey)
@@ -3221,6 +3679,7 @@ function objects.claimEnableNote(n)
     if n._claimed ~= nil then return n._claimed end
     local obj = n.ref
     if not obj or type(n.cellKey) ~= 'string' or n.cellKey == '' then n._claimed = false; return false end
+    if n.held then n._claimed = true; return true end -- finding 812: the ref here did not change
     local on = n.on == true
     -- OT3-855: a stale network apply landing over the script toggle that overtook it. Decided
     -- here, as the note is taken (OT3-869), so a note the meter holds cannot outlive the window.
@@ -3246,7 +3705,7 @@ function objects.claimEnableNote(n)
     if othersNet(obj) then
         local pendN = enablePending[obj.id]
         if pendN and pendN.want == on then enablePending[obj.id] = nil end
-        if not muted then enableWatch[obj.id] = on end
+        if not muted then poll.know(enableWatch, obj.id, on) end
         n._claimed = false
         return false
     end
@@ -3256,9 +3715,19 @@ function objects.claimEnableNote(n)
     -- which read like the cause of a bystander's broken view. The server already knows the variant
     -- (it asked for it); nothing goes out and nothing is logged.
     if variants.isVariant(obj) then
-        enableWatch[obj.id] = on
+        poll.know(enableWatch, obj.id, on)
         n._claimed = false
         return false
+    end
+    -- FINDINGS 419 AND 450: AN ITEM ON ITS WAY INTO A PACK WAS NOT DISABLED BY ANYBODY. Every item Lua makes
+    -- and moves into an inventory leaves the draft cell through World::disable, which notes it.
+    -- Nothing can address such an item, so the note was dropped at the send, after it had held a
+    -- slot of the 20-a-second meter: every pack restored or avatar dressed held the scripts' own
+    -- notes back a second for each 20 stacks. A placed object still waiting for its net id is not
+    -- in a pack and has a count, so it passes.
+    if not on and addrOf(obj) == nil then
+        local okI, inPack = pcall(function() return obj.count == 0 or obj.parentContainer ~= nil end)
+        if okI and inPack then n._claimed = false; return false end
     end
     -- OT3-278: the ref usually does NOT resolve here (unloaded cell): obj.recordId needs the
     -- live object and throws "Object is not available"; obj.id does not. Read it guarded.
@@ -3272,7 +3741,7 @@ function objects.claimEnableNote(n)
     keepScriptValue(obj, on) -- OT3-855: this script's value outlives the apply still in flight
     -- The watch takes the script's value now, so the poll reads no change of its own while the
     -- note waits for the meter (OT3-869).
-    enableWatch[obj.id] = on
+    poll.know(enableWatch, obj.id, on)
     n._claimed = true
     return true
 end
@@ -3282,7 +3751,8 @@ function objects.onScriptNote(n)
         if not objects.claimEnableNote(n) then return end
         local obj, on = n.ref, n.on == true
         -- OT3-286: which script did it ("@dialogue:<speaker>" for a dialogue result).
-        sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by) })
+        sendAddressed('ObjectEnabled', obj, { enabled = on, cellKey = n.cellKey, script = n.script, by = causerArg(n.by),
+            held = n.held or nil }) -- finding 812
     elseif n.kind == 'spawn' then
         if type(n.recordId) ~= 'string' or type(n.cellKey) ~= 'string' or isChargenCell(n.cellKey) then return end
         -- OT3-278: a script's PlaceAtPC runs once, so its request is held until acknowledged.
@@ -3295,11 +3765,28 @@ function objects.onScriptNote(n)
         -- on this engine (MechanicsManager::confiscateStolenItems). The chest is far away and
         -- nobody opened it, so nothing reported it: the goods were gone after the session. The
         -- server files them under this character's own view of that chest.
-        if not n.ref or type(n.recordId) ~= 'string' or n.recordId == '' or type(n.cellKey) ~= 'string'
-            or n.cellKey == '' then return end
-        sendAddressed('Confiscated', n.ref, { cellKey = n.cellKey, itemId = worldmp.toNet(n.recordId),
-            n = math.max(1, math.floor(tonumber(n.count) or 1)) })
+        objects.noteConfiscated({ n })
     end
+end
+-- Finding 1536: ALL OF ONE ARREST AT ONCE, up to CONFISCATED_AT_ONCE stacks a message. It was a message a
+-- stack, and the server takes 64 a minute: what a thief with a full bag lost beyond that was in no evidence chest. Nor may
+-- they wait behind the note meter (20 a second): the server counts goods as held for 5 s after the pack was declared without them.
+objects.CONFISCATED_AT_ONCE = 100
+function objects.noteConfiscated(notes)
+    local open = {} -- chest -> the message being filled; by id, the engine hands out a new object for every note
+    local order = {}
+    for _, n in ipairs(notes) do
+        if n.ref and type(n.recordId) == 'string' and n.recordId ~= '' and type(n.cellKey) == 'string' and n.cellKey ~= '' then
+            local at = tostring(n.ref.id) .. '|' .. n.cellKey
+            local m = open[at]
+            if not m or #m.items >= objects.CONFISCATED_AT_ONCE then
+                m = { ref = n.ref, cellKey = n.cellKey, items = {} }
+                open[at], order[#order + 1] = m, m
+            end
+            m.items[#m.items + 1] = { id = worldmp.toNet(n.recordId), n = math.max(1, math.floor(tonumber(n.count) or 1)) }
+        end
+    end
+    for _, m in ipairs(order) do sendAddressed('Confiscated', m.ref, { cellKey = m.cellKey, items = m.items }) end
 end
 
 -- WHAT A QUEST SCRIPT DID TO A REF (OT3-286, mwmp/puppets.hpp ScriptNote effect kinds). The
@@ -3335,14 +3822,20 @@ local function effectArgs(n)
         return { package = n.recordId, target = n.target, destCellKey = n.destCellKey, x = n.x, y = n.y, z = n.z,
             -- OT3-291: what the holder needs to rebuild the package (wander range, follow time)
             range = (tonumber(n.level) or 0) ~= 0 and math.floor(n.level) or nil,
-            duration = (tonumber(n.value) or 0) ~= 0 and n.value or nil }
+            duration = (tonumber(n.value) or 0) ~= 0 and n.value or nil,
+            sneak = n.on == true or nil } -- finding 2062
     elseif k == 'combat' then
         return { on = n.on == true, target = n.target }
     elseif k == 'aisetting' then -- OT3-291: recordId "set:fight" | "mod:hello" ...
         local op, name = tostring(n.recordId or ''):match('^(%a+):(%a+)$')
-        return { op = op, setting = name, value = math.floor(tonumber(n.count) or 0) }
+        -- target: the actor's record, only on a calm of an actor of a cell not loaded here (finding 620)
+        return { op = op, setting = name, value = math.floor(tonumber(n.count) or 0), target = n.target }
     elseif k == 'cast' then
-        return { spell = n.recordId, target = n.target }
+        -- Finding 1376: an actor that names itself (GaenorScript's `Cast, gaenor_spell, "Gaenor"`) casts on
+        -- itself, the engine's own rule (AiCast). The server refuses a cast at any other actor.
+        local own = n.ref and type(n.ref.recordId) == 'string' and type(n.target) == 'string'
+            and n.ref.recordId:lower() == n.target:lower()
+        return { spell = n.recordId, target = not own and n.target or nil }
     elseif k == 'spell' then
         return { spell = n.recordId, added = n.on == true }
     elseif k == 'werewolf' then -- OT3-1652
@@ -3376,7 +3869,9 @@ local function orderSig(args)
 end
 function objects.orderRepeated(kind, obj, args, now)
     if (kind == 'aisetting' or kind == 'stat') and tostring(args.op or ''):sub(1, 3) == 'mod' then return false end
-    local key = kind .. '|' .. tostring(obj and obj.id) .. '|' .. tostring(args.package or args.setting or args.stat or args.spell or '')
+    -- Finding 634: an AI package replaces the one before, so only the LAST package is repeated: trackerScript's
+    -- AiTravel, AiWander (the player lags behind), the same AiTravel are three orders, not two.
+    local key = kind .. '|' .. tostring(obj and obj.id) .. '|' .. tostring(args.setting or args.stat or args.spell or '')
     local sig = orderSig(args)
     local prev = sentOrders[key]
     if prev and prev.sig == sig and now - prev.at < ORDER_REPEAT_S then return true end
@@ -3386,6 +3881,14 @@ function objects.orderRepeated(kind, obj, args, now)
     end
     sentOrders[key] = { sig = sig, at = now }
     return false
+end
+-- Finding 2424: it died: what a script orders for its next life is no repeat. ColonySpriggan1-4 order the same bare Resurrect
+-- after the first and the second death, once each: killed again within ten seconds, she lay there for good.
+function objects.forgetOrders(obj)
+    local tag = '|' .. tostring(obj and obj.id) .. '|'
+    for key in pairs(sentOrders) do
+        if key:find(tag, 1, true) then sentOrders[key] = nil; sentOrderCount = sentOrderCount - 1 end
+    end
 end
 
 -- OT3-272: A QUEST GIFT ON A REF THE SERVER HAS NO ROW FOR (nobody opened that NPC / chest).
@@ -3462,6 +3965,21 @@ end
 
 -- ---------------------------------------------------------------- tick
 
+-- Finding 1890: THE TAKE BEFORE ITS REPORT. The player script sees a gain on a 0.25 s beat of its own, a chest is looked into on
+-- another, so about every second report went out before the take it tells of. A line that died between the two left the server with
+-- a gain from nowhere, and the take said again after it brought the same thing a second time. global.lua asks for this first. Not a
+-- chest whose contents the server is just replacing: that reading has to wait for its frame (watch.rebase).
+function objects.takesFirst()
+    if objects.takesFirstAt == frameNo then return end
+    objects.takesFirstAt = frameNo
+    for _, watch in pairs(containerWatch) do
+        if watch.last and not watch.rebase and watch.obj:isValid() then
+            watch.nextPoll = core.getRealTime() + CONTAINER_POLL
+            guard.entry('containerWatch.first', diffContainer, watch.obj, watch)
+        end
+    end
+end
+
 function objects.tick(now)
     frameNo = frameNo + 1
     -- OT3-278: each section runs isolated (guard.step, '[mp] onUpdate tick objects.<section>
@@ -3471,22 +3989,40 @@ function objects.tick(now)
         -- Finish container rewrites whose adds have landed since (setContainerContents).
         for id, redo in pairs(containerRedo) do
             if redo.gen < reconcile.generation() then
-                containerRedo[id] = nil
+                redo.again = true
                 if redo.obj:isValid() then setContainerContents(redo.obj, redo.items) end
+                if containerRedo[id] == redo then containerRedo[id] = nil end -- nothing was applied: gone
             end
         end
     end)
+    guard.step('objects.askRecords', objects.askRecords) -- finding 1412
     guard.step('objects.viewTick', objects.viewTick) -- OT3-723
     guard.step('objects.enablePoll', function()
         -- Phase 4: watch the player's cell for scripted enable/disable. Cheap (a boolean read
         -- per object at 1 Hz) and only for the cell we are standing in. The fallback behind
         -- onScriptNote above, for an engine baked before the choke-point hook existed.
-        if now >= nextEnablePoll then
-            nextEnablePoll = now + ENABLE_POLL
+        if now >= poll.at then
+            poll.at = shared.nextBeat(now, 'poll')
             local player = deps.playerFn()
             local cell = player and player.cell
             if cell then
-                for _, obj in ipairs(cell:getAll()) do
+                local peer = mp.isSystem()
+                local function keyOf(c) return c.isExterior and (c.gridX .. ',' .. c.gridY) or c.name end
+                -- Finding 712: these reads were the longest Lua a client ran: 650 objects of Seyda Neen
+                -- in one frame, every second, to find them as they were. Forgotten first, so a poll that
+                -- throws reads everything the next time, as it did. A cell of an earlier poll is read
+                -- again too: an object carried there and back may have been read elsewhere meanwhile.
+                local before, settled = poll.stamps, {}
+                poll.stamps = {}
+                local function unchanged(c, key, own)
+                    local stamp = not peer and mp.cellWatch and mp.cellWatch(c, own) or nil
+                    settled[key] = stamp
+                    return stamp ~= nil and before[key] == stamp
+                end
+                local ownKey = keyOf(cell)
+                local ownStamp = 'own ' .. ownKey
+                local ownSame = unchanged(cell, ownStamp, true)
+                for _, obj in ipairs(ownSame and {} or cell:getAll()) do
                     if obj:isValid() and not types.Player.objectIsInstance(obj) then
                         local on = obj.enabled
                         local was = enableWatch[obj.id]
@@ -3517,14 +4053,14 @@ function objects.tick(now)
                                 sendAddressed('ObjectEnabled', obj, { enabled = on })
                             end
                         end
+                        if enablePending[obj.id] then settled[ownStamp] = nil end -- to be counted again
                     end
                 end
                 -- Locks, over the 3x3 (doors and containers only, so it stays cheap): the door a
                 -- script locks is often in the NEXT cell over from where the player stands --
                 -- an exterior loads its neighbours, and a village straddles a cell line.
                 -- On the peer, every held cell too (the dummy's 3x3 is not where the NPCs are).
-                local function keyOf(c) return c.isExterior and (c.gridX .. ',' .. c.gridY) or c.name end
-                local cells, seen = { cell }, { [keyOf(cell)] = true }
+                local cells, seen = { cell }, { [ownKey] = true }
                 local function addCell(c)
                     local k = keyOf(c)
                     if not seen[k] then seen[k] = true; cells[#cells + 1] = c end
@@ -3539,26 +4075,32 @@ function objects.tick(now)
                         end
                     end
                 end
-                local peer = mp.isSystem()
                 if peer and deps.heldCellsFn then
                     for _, c in ipairs(deps.heldCellsFn()) do addCell(c) end
                 end
-                for _, c in ipairs(cells) do
-                    for _, kind in ipairs({ types.Door, types.Container }) do
+                for i, c in ipairs(cells) do
+                    local key = i == 1 and ownStamp or not peer and keyOf(c) or ''
+                    local same = ownSame
+                    if i > 1 then same = unchanged(c, key, false) end
+                    for _, kind in ipairs(same and {} or { types.Door, types.Container }) do
                         local okL, list = pcall(function() return c:getAll(kind) end)
                         for _, obj in ipairs(okL and list or {}) do
                             if obj:isValid() then
                                 if peer and kind == types.Door and not types.Door.isTeleport(obj) then
-                                    -- Door swing (#289): report once settled (Idle), like doorPending.
-                                    local okS, st = pcall(types.Door.getDoorState, obj)
-                                    if okS and st == types.Door.STATE.Idle then
-                                        local open = not types.Door.isClosed(obj)
+                                    -- Door swing (#289). Finding 453: said as it STARTS. Reported once
+                                    -- settled, a door an escort opened moved on screen up to two seconds
+                                    -- later: they had walked through it shut.
+                                    local okS, open = pcall(objects.doorOpens, obj)
+                                    if okS then
                                         local had = doorStateWatch[obj.id]
                                         if had == nil then
                                             doorStateWatch[obj.id] = open
                                         elseif had ~= open then
                                             doorStateWatch[obj.id] = open
-                                            sendAddressed('DoorState', obj, { open = open })
+                                            -- Finding 524: a walker opened a door that is still locked here:
+                                            -- it goes with somebody who may. Heard, not kept for the world.
+                                            sendAddressed('DoorState', obj, { open = open,
+                                                own = open and objects.isShutToOthers(obj) or nil })
                                         end
                                     end
                                 end
@@ -3572,11 +4114,14 @@ function objects.tick(now)
                                     local by = lockCauser[obj.id] -- OT3-283
                                     lockCauser[obj.id] = nil
                                     sendAddressed('ObjectLock', obj, { lockLevel = level or nil, by = by })
+                                elseif had ~= level then
+                                    settled[key] = nil -- the watch's to report; ours if it ends first
                                 end
                             end
                         end
                     end
                 end
+                poll.stamps = settled
             end
         end
     end)
@@ -3586,7 +4131,7 @@ function objects.tick(now)
             if now >= pending.at then
                 containerOpenPending[id] = nil
                 local hadWatch = containerWatch[id]
-                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick, pending.contents, pending.gold)
+                openContainerNow(pending.obj, now, pending.live, pending.pack, pending.pick, pending.contents, pending.gold, pending.script)
                 -- OT3-72: a script-op first report is a one-shot canonical read, not a window.
                 if pending.once and not hadWatch then containerWatch[id] = nil end
             end
@@ -3595,7 +4140,14 @@ function objects.tick(now)
     guard.step('objects.flushScriptItemOps', objects.flushScriptItemOps, now)
     guard.step('objects.barterDeadline', function()
         for w in pairs(barterOpen) do
-            if now >= (w.deadline or 0) then settleBarter(w) end -- an op never answered: settle what we know
+            if now >= (w.deadline or 0) then
+                local unheard, waits = outbox.pendingBy('ContainerOpRequest', 'opId'), false
+                for _, id in ipairs(w.ops or {}) do waits = waits or (pendingOps[id] ~= nil and not pendingOps[id].resolved and unheard[id] ~= nil) end
+                local takes = outbox.pendingBy('ObjectTakeRequest', 'opId') -- finding 2002
+                for _, id in ipairs(w.takes or {}) do waits = waits or (pendingTakes[id] ~= nil and takes[id] ~= nil) end
+                if waits then w.deadline = now + BARTER_SETTLE_S -- finding 1501: nobody heard it yet
+                else settleBarter(w) end -- an op never answered: settle what we know
+            end
         end
     end)
 
@@ -3644,7 +4196,8 @@ function objects.tick(now)
                         pending.at = now + 0.3
                         doorPending[id] = pending
                     else
-                        local open = not types.Door.isClosed(obj)
+                        -- Finding 452: one still held by somebody in its way is where it is going.
+                        local open = objects.doorOpens(obj)
                         if pending.sent ~= open then sendAddressed('DoorState', obj, { open = open }) end
                     end
                 end
@@ -3666,7 +4219,7 @@ function objects.tick(now)
                 elseif locked ~= watch.locked then
                     watch.locked = locked
                     local level = locked and types.Lockable.getLockLevel(obj) or nil
-                    scriptLockWatch[id] = level or false -- the cell poll must not report it again
+                    poll.know(scriptLockWatch, id, level or false) -- the cell poll must not report it again
                     sendAddressed('ObjectLock', obj, { lockLevel = level, hand = level == nil or nil }) -- OT3-381: opened inside the activation window (lockpick, key, spell): the character's own
                 end
             end
@@ -3715,10 +4268,16 @@ function objects.tick(now)
     end
 
     for opId, op in pairs(pendingOps) do
-        if op.at and now - op.at > 10 then pendingOps[opId] = nil end
+        if op.at and now - op.at > 10 then
+            if not op.resolved and outbox.pendingBy('ContainerOpRequest', 'opId')[opId] then op.at = now -- finding 1501: not heard yet (a line is found dead after 12 s)
+            else pendingOps[opId] = nil end
+        end
     end
     for opId, op in pairs(pendingTakes) do
-        if now - op.at > 10 then pendingTakes[opId] = nil end -- an unanswered take is a native no-op
+        if now - op.at > 10 then
+            if op.taken and outbox.pendingBy('ObjectTakeRequest', 'opId')[opId] then op.at = now -- finding 2002: not heard yet
+            else pendingTakes[opId] = nil end -- an unanswered take is a native no-op
+        end
     end
     guard.step('objects.windowPickups', function() objects.pollWindowPickups(now) end) -- finding 060, before the book reads
     guard.step('objects.bookReads', function() objects.pollBookReads(now) end) -- OT3-600
@@ -3730,8 +4289,12 @@ function objects.tick(now)
         if not (okV and v) then pendingSpawns[tempId] = nil; pendingDrops[tempId] = nil end
     end
 
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+    -- Finding 711: for the scenarios only. The page reads none of it, and a player paid for it twice a second.
     guard.step('objects.mirror', function()
-        if now - lastMirror >= 0.5 then
+        -- Finding 611: for the page only. On the peer it wrote every net object and every container
+        -- the world ever opened out as JSON, twice a second, for a call that does nothing there.
+        if now - lastMirror >= 0.5 and not (mp.isSystem and mp.isSystem()) then
             lastMirror = now
             local netObjs = {}
             for netId, obj in pairs(netToObj) do
@@ -3755,6 +4318,7 @@ function objects.tick(now)
             mp.set('containerItems', json.encode(conts))
         end
     end)
+    -- @testhook end
 end
 
 -- OT3-972: `stacks`, the moved units by state as this engine saw them in the container
@@ -3764,6 +4328,11 @@ function objects.sendContainerOp(obj, op, itemId, n, watch, script, stacks)
     -- SAID, so a lost loot can be followed on prod (clientlog ships '[mp] loot:' lines).
     print(string.format('[mp] loot: %s %s x %s %s %s', tostring(op), guard.int(n or 0), tostring(itemId), op == 'take' and 'from' or 'into', guard.rid(obj)))
     if isChargenCell(cellKeyOfObj(obj)) and not objects.chargenMayLeave('ContainerOpRequest', obj) then
+        if op == 'put' and watch and watch.keepsNothing and not script then -- finding 2240
+            watch.give = watch.give or {}
+            watch.give[#watch.give + 1] = { id = itemId, n = n, stacks = stacks }
+            return nil
+        end
         dropOut('ContainerOpRequest', 'chargen-cell', guard.rid(obj))
         return nil -- tutorial cells are local-only, by design (the evidence chest aside: finding 019)
     end
@@ -3777,7 +4346,7 @@ function objects.sendContainerOp(obj, op, itemId, n, watch, script, stacks)
     end
     itemId = worldmp.toNet(itemId) -- net form: the Update echo names it in net form and consumes this op
     pendingOps[opCounter] = { op = op, itemId = itemId, n = n, key = refKeyOfObj(obj), obj = obj, at = core.getRealTime(),
-        script = script == true or nil }
+        script = script == true or nil, stacks = stacks }
     -- OT3-278: an op a barter window made settles with that barter's purse delta (settleBarter).
     -- OT3-617: the watch that diffed it, when given: onBarterClose lets the watch go BEFORE its last
     -- diff, so a take that diff found was linked to no barter: a lost race ('gone') took the item
@@ -3800,7 +4369,8 @@ end
 -- Direct-address variant for test commands driving a container we only know by netId.
 -- Merchant purse delta. Same addressing and refusal protocol as a take/put, so it inherits the
 -- chargen-cell and unaddressable guards rather than needing its own.
-function objects.sendGoldOp(obj, delta)
+-- `fee` (finding 1692): the window was no Barter, so the server must not judge it by the trade before it.
+function objects.sendGoldOp(obj, delta, fee)
     if delta == 0 then return nil end
     if isChargenCell(cellKeyOfObj(obj)) then return nil end
     local addr = addrOf(obj)
@@ -3809,7 +4379,7 @@ function objects.sendGoldOp(obj, delta)
         return nil
     end
     opCounter = opCounter + 1
-    local body = { opId = opCounter, op = 'gold', goldDelta = delta, cellKey = cellKeyOfObj(obj) }
+    local body = { opId = opCounter, op = 'gold', goldDelta = delta, cellKey = cellKeyOfObj(obj), fee = fee or nil }
     for k, v in pairs(addr) do body[k] = v end
     outbox.send('ContainerOpRequest', body) -- OT3-278: the item already moved here
     return opCounter
@@ -3823,8 +4393,8 @@ function objects.sendContainerOpByNet(netId, op, itemId, n, cellKey)
     return opCounter
 end
 
-function objects.netIdOf(obj)
-    return objIdToNet[obj.id]
+function objects.netIdOf(obj, id) -- `id`: obj.id, when the caller has it (finding 618)
+    return objIdToNet[id or obj.id]
 end
 
 -- OT3-611: an open of this object is still waiting to arm its watch (CONTAINER_OPEN_DELAY, or the
@@ -3861,7 +4431,7 @@ function objects.forgetCell(cellKey)
 end
 
 function objects.reset()
-    relocated = {} -- OT3-271
+    relocated, objects.relocatedFrom = {}, {} -- OT3-271, finding 773
     -- OT3-723: a queued view is the old link's; viewOff is this ENGINE's state and is kept (the
     -- next full view turns back on what it no longer lists).
     viewQueue = {}
@@ -3887,9 +4457,19 @@ function objects.reset()
     local keptDrops = {}
     for tempId in pairs(keptSpawns) do keptDrops[tempId] = pendingDrops[tempId] end
     pendingDrops = keptDrops
-    pendingOps = {}
+    -- Finding 1501: so does a take or put still in the outbox. It is said again and may be refused then: without its entry
+    -- the refusal was passed over, and what was taken stayed in the pack while the chest still had it.
+    local heldOps, keptOps = outbox.pendingBy('ContainerOpRequest', 'opId'), {}
+    for opId, op in pairs(pendingOps) do
+        if heldOps[opId] then keptOps[opId] = op op.kept = true op.at = core.getRealTime() end
+    end
+    pendingOps = keptOps
     recentPickups = {}
-    pendingTakes = {}
+    local heldTakes, keptTakes = outbox.pendingBy('ObjectTakeRequest', 'opId'), {} -- finding 2002: and what was taken before the ask
+    for opId, op in pairs(pendingTakes) do
+        if heldTakes[opId] then keptTakes[opId] = op op.kept = true op.at = core.getRealTime() end
+    end
+    pendingTakes = keptTakes
     bookReads = {} -- OT3-600
     unackedTakes = {} -- finding 074
     doorPending = {}
@@ -3912,7 +4492,7 @@ function objects.reset()
     enableEchoes = {} -- OT3-1027
     netApplied = {} -- OT3-1580
     doorStateWatch = {}
-    nextEnablePoll = 0
+    poll.at, poll.stamps = 0, {}
     containerWatch = {}
     containerData = {}
     invDeltaApplied = {} -- OT3-272

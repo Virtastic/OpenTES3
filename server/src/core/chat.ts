@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // ChatSend -> ChatMessage broadcast. The channel is explicit on the wire; a "/" line is plain chat.
 
+import { msSince } from './clock';
 import type { LValue } from '../proto/lser';
 import { fanOut } from '../proto/fanout';
 import type { Player, Roster } from './players';
@@ -9,11 +10,13 @@ import type { Moderation } from './moderation';
 import { msg as tr, type Msg, type MsgArgs, type MsgCode } from '../l10n'; // `msg` is a local name here
 
 /** What chat delivery needs to know about the world it runs in. */
+interface Budget { tokens: number; at: number }
+
 export interface ChatContext {
   roster: Roster;
   /** Record a delivered line for SCROLLBACK. Optional so a partial context in a test still
    *  constructs, and absent simply means no history is kept. */
-  history?(player: Player, channel: string, text: string, scope?: string): void;
+  history?(player: Player, channel: string, text: string, scope?: string, at?: number): void;
   // Phase 2.5: mute lookup for chat delivery (see broadcastChat). Optional so a partial
   // context in a test still constructs.
   isMuted?(listenerAcct: string, speakerAcct: string): boolean;
@@ -32,7 +35,16 @@ export interface ChatContext {
   lastGlobalAt?: Map<string, number>;
   globalCooldownMs?: number;
   // OT3-583: accountKey -> its budget for lines the whole server hears (world, world-scoped say).
-  wideChat?: Map<string, { tokens: number; at: number }>;
+  wideChat?: Map<string, Budget>;
+  // Finding 1835: accountKey -> its budget for lines people nearby hear, and for whispers to strangers.
+  nearChat?: Map<string, Budget>;
+  strangerWhispers?: Map<string, Budget>;
+  /** Who whispered to whom, and when (`from>to`). */
+  whispered?: Map<string, number>;
+  /** Finding 2290: a whisper went out (account keys): the writer sees them in any crowd. */
+  onWhisper?(from: string, to: string): void;
+  /** Friends, or in one party or fellowship. */
+  knowEachOther?(a: string, b: string): boolean;
   // OT3-67: may this player read and post on the Novice channel? Absent = nobody may.
   noviceOk?(player: Player): boolean;
   // OT3-185: the public-channel filter (makeChatFilter). Absent = no filtering.
@@ -98,6 +110,16 @@ export const CHAT_REPLAY_LINES = 50;
 export function replayWindow<T extends { ts: number }>(...sources: T[][]): T[] {
   return sources.flat().sort((a, b) => a.ts - b.ts).slice(-CHAT_REPLAY_LINES);
 }
+
+/** Finding 1105: the channels whose lines are kept and sent again on the next join (server.ts chatCtx.history). */
+const REPLAYED = new Set(['world', 'global', 'fellowship', 'faction']);
+let lastChatAt = 0;
+/** When a replayed line was said, in ms, never the same twice: the line carries it live and in the replay, so a
+ *  client that kept its chat over a reload or a redial knows which replayed lines it already shows. */
+function chatAt(): number {
+  lastChatAt = Math.max(Date.now(), lastChatAt + 1);
+  return lastChatAt;
+}
 // GLOBAL reaches every player on the server, so it is held to a tighter budget than say or
 // world chat (OT3-23): a shorter line, one line per account per cooldown -- keyed on the
 // ACCOUNT, so reconnecting does not reset it -- and nothing at all while on probation.
@@ -133,7 +155,7 @@ const WIDE_PROBATION_EVERY_MS = 5_000;
 function wideRefusal(budget: Map<string, { tokens: number; at: number }>, player: Player, now: number): Msg | null {
   const every = (player.probationUntil ?? 0) > now ? WIDE_PROBATION_EVERY_MS : WIDE_EVERY_MS;
   const b = budget.get(player.accountKey) ?? { tokens: WIDE_BURST, at: now };
-  b.tokens = Math.min(WIDE_BURST, b.tokens + (now - b.at) / every);
+  b.tokens = Math.min(WIDE_BURST, b.tokens + msSince(b.at, now) / every);
   b.at = now;
   if (b.tokens < 1) {
     budget.set(player.accountKey, b);
@@ -146,6 +168,48 @@ function wideRefusal(budget: Map<string, { tokens: number; at: number }>, player
     for (const [k, v] of budget) if (v.tokens + (now - v.at) / WIDE_EVERY_MS >= WIDE_BURST) budget.delete(k);
   }
   return null;
+}
+
+// Finding 1835: one connection may send five lines a second. That was all that held somebody who whispers to a
+// stranger, or shouts and waves beside them. Lines people nearby hear: a pasted
+// paragraph at once (20, as the connection allows), then one in two seconds. Whispers to people
+// who are no friends, share no party or fellowship and have not whispered back in the last ten minutes: a few, then
+// one in twenty seconds, counted over all of them together. The answer is the same whether a block or a mute holds.
+const NEAR_BURST = 20;
+const STRANGER_WHISPERS = 6;
+const STRANGER_WHISPER_EVERY_MS = 20_000;
+const ANSWERED_MS = 10 * 60_000;
+
+function spend(budget: Map<string, Budget>, key: string, burst: number, every: number, now: number): boolean {
+  const b = budget.get(key) ?? { tokens: burst, at: now };
+  b.tokens = Math.min(burst, b.tokens + msSince(b.at, now) / every);
+  b.at = now;
+  budget.set(key, b);
+  if (b.tokens < 1) return false;
+  b.tokens -= 1;
+  if (budget.size > 10_000) for (const [k, v] of budget) if (v.tokens + (now - v.at) / every >= burst) budget.delete(k);
+  return true;
+}
+
+function nearRefused(ctx: ChatContext, player: Player, line: string): boolean {
+  if (spend(ctx.nearChat ??= new Map(), player.accountKey, NEAR_BURST, WIDE_EVERY_MS, Date.now())) return false;
+  refuseLine(player, tr('srv.chat.rate'), line);
+  log('info', 'chat.near_refused', { from: player.name });
+  return true;
+}
+
+function whisperRefused(ctx: ChatContext, player: Player, to: string, line: string): boolean {
+  const now = Date.now(), from = player.accountKey;
+  const sent = ctx.whispered ??= new Map();
+  if (ctx.knowEachOther?.(from, to) !== true && now - (sent.get(`${to}>${from}`) ?? -Infinity) >= ANSWERED_MS
+    && !spend(ctx.strangerWhispers ??= new Map(), from, STRANGER_WHISPERS, STRANGER_WHISPER_EVERY_MS, now)) {
+    refuseLine(player, tr('srv.chat.rate'), line);
+    log('info', 'chat.whisper_refused', { from: player.name });
+    return true;
+  }
+  sent.set(`${from}>${to}`, now);
+  if (sent.size > 10_000) for (const [k, at] of sent) if (now - at >= ANSWERED_MS) sent.delete(k);
+  return false;
 }
 
 // Type alias (not interface) so it structurally satisfies JsLike's index signature.
@@ -170,9 +234,14 @@ export type ChatMessageBody = {
   // render "-> Name: text" instead of "Name: text". Absent on the recipient's copy.
   to?: string;
   text: string;
+  // Finding 1105: when a line that is kept for the replay was said (chatAt), and whether this is the replay.
+  at?: number;
+  replay?: boolean;
   // OT3-721: a line the SERVER wrote (a notice, a refusal, a canned emote) also carries its
   // message code and parameters; the client renders it in the player's language and falls back
   // to `text`. Player chat carries none: what a player typed is not translated.
+  /** Finding 1111: on a refusal, the player's own line that was not delivered. */
+  line?: string;
   code?: MsgCode;
   args?: MsgArgs;
   // OT3-103: an action line ("Alice waves"): the client draws it as "* Alice waves" and, for a
@@ -243,12 +312,18 @@ export function serverWhisper(player: Player, m: Msg): void {
   player.peer.sendEvent('ChatMessage', serverLine(m));
 }
 
+/** Finding 1111: a chat line that is not delivered. The page emptied its field when it sent the line, so
+ *  the refusal brings it back (`line`) and the page puts it in the field again. */
+export function refuseLine(player: Player, m: Msg, line: string): void {
+  player.peer.sendEvent('ChatMessage', { ...serverLine(m), line: line.slice(0, MAX_CHAT_CHARS) } satisfies ChatMessageBody);
+}
+
 interface ChatHooks {
   // false = a plugin vetoed the line.
   onChat(player: Player, text: string): boolean;
   /** Record a line for SCROLLBACK (distinct from the moderation log, which is an archive
    *  answering a different question). Absent = no history kept. */
-  history?(player: Player, channel: string, text: string): void;
+  history?(player: Player, channel: string, text: string, scope?: string, at?: number): void;
 }
 
 // A4: the durable moderation stream. Slash commands are recorded too (channel 'command')
@@ -278,12 +353,12 @@ function deliverWhisper(
   mod?: Moderation,
 ): void {
   if (toAcct === '' || toAcct === player.accountKey) {
-    serverWhisper(player, tr('srv.chat.whisper_pick'));
+    refuseLine(player, tr('srv.chat.whisper_pick'), line);
     return;
   }
   const target = ctx.roster.activeForAccount(toAcct) ?? ctx.roster.findByName(toAcct);
   if (target === player) {
-    serverWhisper(player, tr('srv.chat.whisper_pick'));
+    refuseLine(player, tr('srv.chat.whisper_pick'), line);
     return;
   }
   if (!target || !target.inWorld) {
@@ -298,9 +373,11 @@ function deliverWhisper(
       log('info', 'chat.whisper', { from: player.name, to: relayed, chars: line.length, relayed: true });
       return;
     }
-    serverWhisper(player, tr('srv.chat.whisper_nobody', { name: toAcct }));
+    refuseLine(player, tr('srv.chat.whisper_nobody', { name: toAcct }), line);
     return;
   }
+  if (whisperRefused(ctx, player, target.accountKey, line)) return; // finding 1835
+  ctx.onWhisper?.(player.accountKey, target.accountKey);
   recordChat(mod, player, 'whisper', line);
   const muted = ctx.isMuted?.(target.accountKey, player.accountKey) === true;
   if (!muted) {
@@ -356,6 +433,7 @@ export function handleChatSend(
   const emote = channel === 'say' || channel === 'world' || channel === 'global' ? parseEmote(line) : undefined;
   if (emote !== undefined) {
     if ('empty' in emote) { serverWhisper(player, tr('srv.chat.me_usage')); return; }
+    if (nearRefused(ctx, player, line)) return; // finding 1835
     recordChat(mod, player, 'say', line);
     const shown = ctx.filter ? ctx.filter(emote.text) : emote.text;
     const msg: ChatMessageBody = {
@@ -371,7 +449,7 @@ export function handleChatSend(
   if (channel === 'global') {
     const refused = globalRefusal(ctx.lastGlobalAt ??= new Map(), ctx.globalCooldownMs ?? 0, player, Date.now());
     if (refused !== null) {
-      serverWhisper(player, refused);
+      refuseLine(player, refused, line);
       log('info', 'chat.global_refused', { from: player.name });
       return;
     }
@@ -379,12 +457,12 @@ export function handleChatSend(
   } else if (channel === 'world' || (channel === 'say' && ctx.sayProximity !== true)) {
     const refused = wideRefusal(ctx.wideChat ??= new Map(), player, Date.now());
     if (refused !== null) {
-      serverWhisper(player, refused);
+      refuseLine(player, refused, line);
       log('info', 'chat.wide_refused', { from: player.name, channel });
       return;
     }
     line = line.slice(0, MAX_GLOBAL_CHARS);
-  }
+  } else if (channel === 'say' && nearRefused(ctx, player, line)) return; // finding 1835
 
   if (channel === 'whisper') {
     deliverWhisper(ctx, player, whisperTo, line, mod);
@@ -397,7 +475,7 @@ export function handleChatSend(
     return;
   }
   if (channel === 'novice' && ctx.noviceOk?.(player) !== true) {
-    serverWhisper(player, tr('srv.chat.novice_only', { level: NOVICE_MAX_LEVEL }));
+    refuseLine(player, tr('srv.chat.novice_only', { level: NOVICE_MAX_LEVEL }), line);
     return;
   }
   // OT3-110: 'party' means the party now. A client from before the rename sends its world
@@ -406,11 +484,11 @@ export function handleChatSend(
     : channel === 'party' ? ctx.partyMembers?.(player.accountKey) ?? []
     : channel === 'fellowship' ? ctx.fellowshipMembers?.(player.accountKey) ?? [] : [];
   if (channel === 'party' && members.length === 0) {
-    serverWhisper(player, tr('srv.chat.no_party'));
+    refuseLine(player, tr('srv.chat.no_party'), line);
     return;
   }
   if (channel === 'fellowship' && members.length === 0) {
-    serverWhisper(player, tr('srv.chat.no_fellowship'));
+    refuseLine(player, tr('srv.chat.no_fellowship'), line);
     return;
   }
   recordChat(mod, player, channel, line);
@@ -422,12 +500,13 @@ export function handleChatSend(
       line = shown;
     }
   }
-  const msg: ChatMessageBody = { channel, from: player.name, fromId: player.id, text: line };
+  const at = REPLAYED.has(channel) ? chatAt() : undefined;
+  const msg: ChatMessageBody = { channel, from: player.name, fromId: player.id, text: line, ...(at !== undefined ? { at } : {}) };
   if (channel === 'world' || channel === 'party' || channel === 'fellowship') {
     // WORLD: the people in your world (server.ts commandCtx). PARTY / FELLOWSHIP: its members
     // here (a member offline reads the channel's scrollback on their next join).
     if (members.length === 0) {
-      serverWhisper(player, tr('srv.chat.nobody_hears'));
+      refuseLine(player, tr('srv.chat.nobody_hears'), line);
       return;
     }
     // OT3-124: one pass with a Set; includes() per recipient was O(N^2) on world chat.
@@ -460,7 +539,7 @@ export function handleChatSend(
     broadcastChat(ctx.roster, msg, ctx.isMuted, player.accountKey);
   }
   // Scrollback, after delivery: a line nobody received is not part of the conversation.
-  ctx.history?.(player, channel, line);
+  ctx.history?.(player, channel, line, undefined, at);
   log('info', 'chat.' + channel, { from: player.name, chars: line.length });
 }
 
@@ -471,12 +550,12 @@ export function handleChatSend(
 function deliverFaction(ctx: ChatContext, player: Player, factionId: string, rawLine: string, mod?: Moderation): void {
   const me = ctx.factionStanding?.(player, factionId);
   if (!me) {
-    serverWhisper(player, tr('srv.chat.not_in_faction'));
+    refuseLine(player, tr('srv.chat.not_in_faction'), rawLine);
     return;
   }
   const refused = wideRefusal(ctx.wideChat ??= new Map(), player, Date.now());
   if (refused !== null) {
-    serverWhisper(player, refused);
+    refuseLine(player, refused, rawLine);
     log('info', 'chat.wide_refused', { from: player.name, channel: 'faction' });
     return;
   }
@@ -490,7 +569,8 @@ function deliverFaction(ctx: ChatContext, player: Player, factionId: string, raw
       line = shown;
     }
   }
-  const msg: ChatMessageBody = { channel: 'faction', faction: me.id, rank: me.rank, from: player.name, fromId: player.id, text: line };
+  const at = chatAt();
+  const msg: ChatMessageBody = { channel: 'faction', faction: me.id, rank: me.rank, from: player.name, fromId: player.id, text: line, at };
   let heard = 0;
   fanOut(msg, (m) => {
     for (const p of ctx.roster.inWorld()) {
@@ -501,7 +581,7 @@ function deliverFaction(ctx: ChatContext, player: Player, factionId: string, raw
       heard++;
     }
   });
-  ctx.history?.(player, 'faction', line, scope);
+  ctx.history?.(player, 'faction', line, scope, at);
   log('info', 'chat.faction', { from: player.name, faction: me.id, chars: line.length, heard });
 }
 

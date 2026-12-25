@@ -215,6 +215,10 @@
 -- @function [parent=#camera] getBaseViewDistance
 -- @return #number
 
+--- Whether the player picked the base view distance in the settings (OpenTES3), rather than it being a default.
+-- @function [parent=#camera] isBaseViewDistancePicked
+-- @return #boolean
+
 --- Return the current view distance.
 -- @function [parent=#camera] getViewDistance
 -- @return #number

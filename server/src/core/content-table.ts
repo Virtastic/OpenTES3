@@ -21,7 +21,11 @@
 // (content_table.missing / sections_missing), and the table set's stamp is checked against the
 // world's content list (src/core/tables.ts).
 
+import type { FollowGift } from './handovers';
+import type { DeathStages } from './deathscene';
 import type { ContentLock } from '../phase/inventory';
+import type { CellFacts } from '../phase/facts';
+import { layer } from '../phase/layers';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -58,14 +62,16 @@ export const CONTENT_TABLE_SECTIONS: readonly { key: string; impact: string; che
   { key: 'magic', impact: 'the enchanting floor (a custom enchantment\'s cost and its fit in the item\'s capacity are unchecked)',
     check: (d) => nonEmpty((d.magic as { costs?: unknown } | undefined)?.costs) },
 ];
+/** Finding 1870: points of Intelligence, multiples of Intelligence, and whether wearing it is enough. */
+export interface MagickaRaise { int: number; mult: number; worn: boolean }
 const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object.keys(v).length > 0;
 /** Sections only the generator writes: in a set's own content-table.json they win over an
  *  operator's <shared>/content-table.json (a hand-kept copy of them goes stale silently). */
 // integration (OT3-278): questCarriers/questContainers are derived from the data too (quest-items.mjs).
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
-const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCalms', 'constantCures', 'itemMax', 'itemValues', 'ownKinds', 'factions',
-  'questCarriers', 'questContainers', 'npcNames', 'rewardArtifacts', 'magic']);
+const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'questAttacks', 'dialogueCalms', 'constantCures', 'magickaRaises', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
+  'questCarriers', 'questContainers', 'itemAsks', 'handsOver', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'loneItems', 'soldKept', 'magic']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -73,6 +79,10 @@ interface ContentTableDoc {
   // quest items it holds (lowercase). Carriers drive the per-character corpse loot.
   questCarriers?: Record<string, string[]>;
   questContainers?: Record<string, string[]>;
+  /** Finding 1849: item of a carrier -> [quest, stage, from]: the stages that having it leads to. */
+  itemAsks?: Record<string, [string, number, number][]>;
+  /** Finding 1389: carrier -> quest item it hands over in talk -> the stages ("quest:index") those lines write. */
+  handsOver?: Record<string, Record<string, string[]>>;
   uniqueActors?: string[];
   notableItems?: string[];
   // OT3-450 (tools/gen-content-table.mjs): every NPC display name exactly one NPC record carries
@@ -80,13 +90,21 @@ interface ContentTableDoc {
   npcNames?: string[];
   // OT3-445 (quest-items.mjs): quest-reward artifacts, bound at once (binding.ts).
   rewardArtifacts?: string[];
+  // OT3-1063 finding 497 (quest-items.mjs): peaceful Respawn-flagged quest speakers placed once.
+  respawnQuestActors?: string[];
+  killedOnce?: string[]; // finding 942
+  /** Finding 783: keys of placed locks that an actor carries: each character lifts their own. */
+  keyItems?: string[];
+  loneItems?: string[]; // finding 1840
+  /** Finding 1163: quest items the game has one or a few of, not bound: a merchant keeps one sold to them. */
+  soldKept?: string[];
   // Every carryable item record id in the deployment's content (tools/gen-content-table.mjs).
   // Absent = no whitelist: inventory ids are taken as declared, as before.
   items?: string[];
   // OT3-9 (same tool): spell id -> its record's largest magnitude and duration; race base
   // attributes per sex and skill bonuses; class favoured attributes, specialization (0 combat,
   // 1 magic, 2 stealth) and skills. Keys are OpenMW Lua ids. Absent = unchecked, as items.
-  spells?: Record<string, { mag: number; dur: number; t?: number }>; // t: SPDT type (OT3-322; absent in older tables)
+  spells?: Record<string, { mag: number; dur: number; t?: number; free?: boolean }>; // t: SPDT type (OT3-322; absent in older tables)
   races?: Record<string, { male: Record<string, number>; female: Record<string, number>; skills: Record<string, number>; spells?: string[] }>;
   /** OT3-1090: birthsign id -> its spell ids (BSGN NPCS). */
   birthsigns?: Record<string, string[]>;
@@ -106,14 +124,27 @@ interface ContentTableDoc {
   // ("Therana->StartCombat \"Ra'Zahr\"" in Ra'Zahr's "new clothes": ["ra'zahr", "therana",
   // "ra'zahr"]). Only these may come as a dialogue result's combat order (worldstate.ts).
   dialogueFights?: [string, string, string][];
+  // Finding 1375 (same tool): the spells a dialogue result has an actor cast at the player, as
+  // [speaker ('*' = any speaker), the caster, the spell] lower case (Mehra Helas's Almalexia's Blessing).
+  dialogueCasts?: [string, string, string][];
+  // Finding 1379 (same tool): the quest lines that set an actor on the player and cannot be said again, as
+  // [speaker ('*' = any speaker), the actor, the quest whose stage bars the line] lower case.
+  questAttacks?: [string, string, string][];
   // Finding 056 (same tool): the CALMING lines of the global scripts dialogue results start, as
   // [script, actor, 'fight' | 'stopcombat', value] lower case (PrisonSafe's "ervas aradil"->SetFight
   // 10: ["prisonsafe", "ervas aradil", "fight", 10]). With no class table these come as orders from
   // the talker's client and only these are admitted (worldstate.ts dialogueCalmOf).
+  // Finding 620: also a result's own line on an actor other than its speaker, as '@dialogue:<speaker>'.
   dialogueCalms?: [string, string, string, number][];
+  // Finding 621 (same tool): faction id -> the most ranks one dialogue result gives in it, where that
+  // is more than one. Absent (an older table) = one.
+  factionSteps?: Record<string, number>;
   // OT3-946 (same tool; absent in older tables): item ids whose CONSTANT-effect enchantment cures
   // (Restore Attribute, Cure Disease, Remove Curse): a cause while worn. Vanilla has none.
   constantCures?: string[];
+  // Finding 1870 (same tool; absent in older tables): potion, spell or enchanted item -> [points of Fortify
+  // Intelligence, multiples of Intelligence (Fortify Maximum Magicka), 1 = while worn], at their largest.
+  magickaRaises?: Record<string, [number, number, number]>;
   // OT3-322 (M1): item id -> its true maximum condition (h: weapon/armor health, tool uses) and
   // enchantment charge (ch; only for a non-autocalc enchantment).
   itemMax?: Record<string, { h?: number; ch?: number }>;
@@ -218,6 +249,13 @@ const DEFAULT_NOTABLE_ITEMS = [
   'dagger_fang_unique', 'bloodworm_helm_unique', 'claymore_iceblade_unique',
   'spell_breaker_unique', 'dragonbone_cuirass_unique',
 ];
+/** Finding 2468: actor -> [the quest item it carries, what is paid with it]. aspect1Script to aspect3Script take the body away 1.5 s after
+ *  the player has the key: in the original it comes from that body, and the prize is in the same open window. The server pays the
+ *  key at the death. No other body's own script does this (all scripts of the three masters looked through). */
+const PAID_WITH: Readonly<Record<string, readonly [key: string, prize: string]>> = {
+  bm_hircine_straspect: ['key_hircine3', 'bm_amulstr1'], bm_hircine_spdaspect: ['key_hircine3', 'bm_amulspd1'], bm_hircine_huntaspect: ['key_hircine3', 'bm_hunterspear_unique'],
+};
+export const PAID_PRIZES: ReadonlySet<string> = new Set(Object.values(PAID_WITH).map(([, prize]) => prize));
 // OT3-445 (decision OT3-410): quest-reward artifacts bind to the character at once (no loot
 // window: binding.ts). The generator derives the full list from the data (quest-items.mjs
 // rewardArtifacts); these Daedric shrine and main-quest rewards are always in it.
@@ -300,6 +338,17 @@ export function ownLocalScriptIds(table: ScriptClassLists | undefined, patterns:
   return table.client.filter((id) => hit(id.toLowerCase()));
 }
 
+/** Scripts no rule of the scanner names that must not forget either.
+ *  Finding 1457: Taren Andoren (MS_Adulterer) hides while his memory is empty and shows himself at stage 10 only: a login
+ *  during his walk, at stage 20, hid him for good.
+ *  Finding 1458: Hircine in the Huntsman's Hall begins at BM_WildHunt 82 only, and writes 85 before he asks his question.
+ *  Finding 1459: the trackers' marker (BM_BearHunt2) sets trackercount to 3 once, at the start of the hunt.
+ *  Finding 2126: the marker that leads the Ristaag (BM_BearHunt1) goes from one scene to the next by its `state` alone. */
+const FORGETFUL: ReadonlySet<string> = new Set(['tarenscript', 'hircine2script', 'weretrackerscript', 'trackerscript']);
+/** What the page has to know before such a script's first frame, where the scanner does not say. */
+const BEFORE_FIRST_FRAME: Readonly<Record<string, readonly string[]>> = {
+  trackerscript: ['state', 'moving', 'sattirdone', 'greriddone', 'rolfdone', 'statereset', 'movingreset', 'paused', 'wolfcount'] };
+
 const MOVE_OPS = new Set(['positioncell', 'position', 'setpos', 'setatstart', 'moveworld']);
 
 /** OT3-716: a guild member stash: the owning faction (lower-case id) and the rank a member needs,
@@ -317,6 +366,9 @@ export function guildStashMember(g: GuildStash | undefined,
   return !!hit && !hit.expelled && hit.rank >= g.rank + 1;
 }
 
+/** When a click on a loose thing picks it up (tools/scan-quests.mjs CLICK_RULES); neither field = never. */
+export interface KeptClick { from?: { quest: string; stage: number; took: number }; asks?: { quest: string; stage: number } }
+
 export class ContentTable {
   readonly questItems: ReadonlySet<string>;
   readonly uniqueActors: ReadonlySet<string>;
@@ -326,8 +378,18 @@ export class ContentTable {
   readonly rewardArtifacts: ReadonlySet<string>;
   readonly items: ReadonlySet<string> | undefined;
   readonly storyActors: ReadonlyMap<string, string[]>;
+  /** Finding 497: story actors that respawn: their death in a character's own world passes (phase/respawndead.ts). */
+  readonly respawnQuestActors: ReadonlySet<string>;
+  /** Finding 942: actors something asks exactly one death of, and that can die once only. */
+  readonly killedOnce: ReadonlySet<string>;
+  readonly keyItems: ReadonlySet<string>;
+  /** Finding 1840: what an actor carries and there is one of in the world. */
+  readonly loneItems: ReadonlySet<string>;
+  readonly soldKept: ReadonlySet<string>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
-  private storyKills = new Map<string, { quest: string; index: number }[]>();
+  private storyKills = new Map<string, { quest: string; index: number; from?: number; asks?: number; n?: number; fails?: true; place?: string; by?: string }[]>();
+  // Finding 500: actors whose kill only an item of a script asks for (story-kills.json rows with `reward`).
+  private rewardKills: ReadonlySet<string> = new Set();
   readonly stashes: ReadonlySet<string>;
   /** OT3-282: where each MWScript runs (script-classes.json `run`), lowercased ids; undefined = no table. */
   scriptClasses: ScriptClassLists | undefined = undefined;
@@ -340,6 +402,9 @@ export class ContentTable {
   /** OT3-278 (wire F2): scripts whose analysis.refWrites include a teleporting op (PositionCell,
    *  Position, SetPos, SetAtStart, MoveWorld), lowercased; undefined = no table. */
   moveScripts: ReadonlySet<string> | undefined = undefined;
+  /** Finding 635: client-run scripts that roll a global and place somebody by it (analysis.rolledPlace:
+   *  ColonyReportTimer), lowercased. Each character's roll is their own; a party never shares it. */
+  rolledPlaceScripts: ReadonlySet<string> = new Set();
   /** OT3-284: the GLOBs a client-class (quest) script reads or writes (script-classes.json
    *  analysis.globalsRead/globalsWritten of `run: client` rows), lowercased; undefined = no table.
    *  These are character story state: the peer is never seeded with them (quests.ts). */
@@ -351,13 +416,22 @@ export class ContentTable {
   /** OT3-902: client-run script id -> the story globals it reads or writes (as actorStoryGlobals,
    *  by script), lowercased; empty with no table. */
   scriptStoryGlobals = new Map<string, Set<string>>();
+  /** Finding 698: client-run script -> the quests whose stage it asks for (GetJournalIndex), lower case. */
+  scriptJournalRead = new Map<string, Set<string>>();
+  /** Finding 1418: the scripts that set somebody on the player only because the player struck (scan-quests.mjs answersBlow). */
+  answersBlow = new Set<string>();
   /** Finding 189: client-run scripts whose analysis.refWrites include startcombat, lowercased
    *  (vivecArenaScript, artoriaScript). Their Fight raise on a shared actor is carried by the
    *  StartCombat's per-player fork instead. Empty with no table. */
   combatScripts: ReadonlySet<string> = new Set();
+  /** Finding 1281: client-run scripts that readmit to a faction with nobody talking (PCClearExpelled:
+   *  expelledMG, on a ring in each hall of the Mages Guild), lowercased. */
+  forgivingScripts: ReadonlySet<string> = new Set();
   /** OT3-292: actor record id -> the globals an OnDeath-reading local script attached to it
    *  writes (script-classes.json analysis.onDeath / globalsWritten / attachedTo). */
   onDeathGlobals = new Map<string, Set<string>>();
+  /** Finding 1554: the globals that some script without an OnDeath writes too (`huntercount`: the one that places the hunters). */
+  private otherGlobals = new Set<string>();
   /** OT3-319: actor record id -> what else an OnDeath script attached to it does to the player:
    *  item (AddItem with a player ref), faction (PCRaiseRank / PCExpell / ModPCFacRep ...), topic
    *  (AddTopic; only from a table that records analysis.addsTopic). */
@@ -367,6 +441,17 @@ export class ContentTable {
    *  lowercased; 'any' from a table built before the scanner listed them (AddSpell + a player
    *  ref somewhere in the script: which spell is not known). */
   onDeathSpells = new Map<string, Set<string> | 'any'>();
+  /** Finding 691: the actors whose own OnDeath script IS what a character fights them for, though no
+   *  quest stage names them: a client-class script that writes a story global (the Grahl of Castle
+   *  Karstaag: trollsdead) or gives to / moves the player (Lord Dregas Volar: the Crescent and the
+   *  only way out of his room); or the actors an object's OnActivate script counts (finding 694: the
+   *  Imperfect's door). Their shared death is a story death (server.ts storyRelevant). */
+  private deathStory = new Set<string>();
+  /** The first of these alone: whose own death script does it (finding 1554). */
+  private ownDeathStory = new Set<string>();
+  /** Finding 638: the actors a character's quest script sets on each other (analysis.fights of the
+   *  client-run scripts, and what those scripts hang on). */
+  private scriptFighters = new Set<string>();
   /** OT3-265: lowercased cellKey -> the refKeys some quest can change (phase-refs.json). Empty =
    *  no table = no ref is phase-relevant, and every object event takes today's shared path. */
   private phaseRefs = new Map<string, Set<string>>();
@@ -383,8 +468,15 @@ export class ContentTable {
     this.rewardArtifacts = lower([...DEFAULT_REWARD_ARTIFACTS, ...(doc.rewardArtifacts ?? [])]);
     this.items = doc.items ? lower(doc.items) : undefined;
     this.stashes = lower(doc.stashes ?? []);
-    this.storyActors = new Map(Object.entries(doc.storyActors ?? DEFAULT_STORY_ACTORS)
-      .map(([id, qs]) => [id.toLowerCase(), qs.map((q) => q.toLowerCase())]));
+    this.killedOnce = lower(Array.isArray(doc.killedOnce) ? doc.killedOnce : []);
+    this.respawnQuestActors = lower(Array.isArray(doc.respawnQuestActors) ? doc.respawnQuestActors : []);
+    this.keyItems = lower(Array.isArray(doc.keyItems) ? doc.keyItems : []);
+    this.loneItems = lower(Array.isArray(doc.loneItems) ? doc.loneItems : []);
+    this.soldKept = lower(Array.isArray(doc.soldKept) ? doc.soldKept : []);
+    // Finding 497: the peer forks a blow on a story actor whatever its Respawn flag says.
+    this.storyActors = new Map([...[...this.respawnQuestActors].map((id): [string, string[]] => [id, []]),
+      ...Object.entries(doc.storyActors ?? DEFAULT_STORY_ACTORS)
+        .map(([id, qs]): [string, string[]] => [id.toLowerCase(), qs.map((q) => q.toLowerCase())])]);
   }
 
   /** OT3-451 (mwscript #13, the OT3-440 census): what the scanner says about a script the sim
@@ -399,10 +491,31 @@ export class ContentTable {
    *  (`why` names story-global): their outcome is one character's (MournWeather, ...). */
   storyGlobalScript(id: string): boolean { return this.storyGlobalScripts.has(id.toLowerCase()); }
   private storyGlobalScripts = new Set<string>();
+  /** OT3-1063 finding 727: world-class scripts whose locals nobody's word can set (`why` names self-kept: Mehra
+   *  Milo's `travelDone`): what the peer notes in them is the world's, never one character's. */
+  selfKeptScript(id: string): boolean { return this.selfKeptScripts.has(id.toLowerCase()); }
+  private selfKeptScripts = new Set<string>();
+  /** ...and who carries one (record id): the shared one walks, for a private copy's locals are told to nobody. */
+  selfKeptActor(id: string | undefined): boolean { return id !== undefined && this.selfKeptActors.has(id.toLowerCase()); }
+  private selfKeptActors = new Set<string>();
 
   /** OT3-777: the world-only day counters the scanner marks `day-counter` (WaitOneDay, NarisaAdus,
    *  BolsIndalen, BrynjolfrScript), lowercased, whatever personalDayCounters says. */
   dayCounterScripts: ReadonlySet<string> = new Set();
+  /** Finding 1280: client-class scripts on an object that read the calendar's Day, lowercased. Each notes the day it last
+   *  saw the player (the ring of the Mages Guild's expulsions, Ahnassi, Nibani Maesa, Caius, the innkeepers): with the
+   *  class table off they are filed per character too, or the count starts again at every login. */
+  dayKeeperScripts: ReadonlySet<string> = new Set();
+  /** Finding 1391: client-class scripts on an object that hide it once (887: Hircine at the Wild Hunt, the statues of his maze)
+   *  or would hand something over again (1390: Maryn's chest), if they forgot that they did. Lowercased. */
+  private onceScripts: ReadonlySet<string> = new Set();
+  /** Finding 1391: every script a page files by itself although the class table is off: those that note the day, `onceScripts`,
+   *  and the script of an object whose local a stage hands on to a friend (787, 1270: the server waits for its report). */
+  scriptsToKeep(): string[] {
+    const credited = [...(this.effectTables?.stageLocals?.values() ?? [])].flat()
+      .map((x) => this.clientLocalScripts.get(x.slice(x.indexOf('@') + 1))).filter((x): x is string => x !== undefined);
+    return [...new Set([...this.dayKeeperScripts, ...this.onceScripts, ...credited])];
+  }
   /** OT3-777: [sharing] personalDayCounters, read at the next setScriptClasses (load sets it first). */
   personalDayCounters = false;
 
@@ -411,11 +524,15 @@ export class ContentTable {
    *  (lists and census): each character's client runs it on that character's own calendar, so a
    *  personal rest advances that character's "come back tomorrow" count, and its locals are filed
    *  on the character (the client-class watch; with the class table off, ownLocalScripts). */
-  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
+  setScriptClasses(table: Record<string, { run?: unknown; why?: unknown; attachedTo?: unknown; analysis?: { onActivate?: unknown; onDeath?: unknown; deadCounts?: unknown; journalRead?: unknown; hidesOnce?: unknown; globalsRead?: unknown; globalsWritten?: unknown; readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; playerSpells?: unknown } }>): void {
     const out: ScriptClassLists = { world: [], client: [], both: [] };
     this.onDeathGlobals = new Map();
+    this.otherGlobals = new Set();
     this.onDeathKinds = new Map();
     this.onDeathSpells = new Map();
+    this.deathStory = new Set();
+    this.ownDeathStory = new Set();
+    this.scriptFighters = new Set();
     const onActivate: string[] = [];
     const story = new Set<string>();
     const worldWritten = new Set<string>();
@@ -424,17 +541,43 @@ export class ContentTable {
     const actorGlobals = new Map<string, Set<string>>();
     const scriptGlobals = new Map<string, Set<string>>();
     const combats = new Set<string>(); // finding 189
+    const rolledPlaces = new Set<string>(); // finding 635
     const local = new Set<string>();
     const carriers = new Map<string, Set<string>>();
     const storyScripts = new Set<string>();
+    const selfKept = new Set<string>(), selfKeptBy = new Set<string>();
     const dayCounters = new Set<string>();
+    const dayKeepers = new Set<string>(); // finding 1280
+    const onces = new Set<string>(); // finding 1391
+    this.onceHidden = new Map();
+    this.ways = new Map();
+    this.wakers = new Map();
+    this.fromZero = new Map();
+    const forgiving = new Set<string>(); // finding 1281
+    this.talkGated = new Set();
     for (const [id, row] of Object.entries(table)) {
+      const gates = (row?.analysis as { readsPlayer?: unknown } | undefined)?.readsPlayer;
+      if (row?.run === 'client' && Array.isArray(gates) && gates.includes('talk-gate') && Array.isArray(row.attachedTo)) {
+        for (const a of row.attachedTo) if (typeof a === 'string') this.talkGated.add(a.toLowerCase());
+      }
+      const once = row?.run === 'client' ? row.analysis?.hidesOnce : undefined;
+      if (once && typeof once === 'object') this.onceHidden.set(id.toLowerCase(), new Map(Object.entries(once).map(([k, v]) => [k.toLowerCase(), Number(v)])));
+      const wakes = row?.run === 'client' ? (row.analysis as { wakesOnShow?: unknown } | undefined)?.wakesOnShow : undefined; // finding 1410
+      if (wakes && typeof wakes === 'object') this.wakers.set(id.toLowerCase(), Object.keys(wakes).map((k) => k.toLowerCase()));
+      const way = (row?.analysis as { wayOpened?: { shown?: unknown; gone?: unknown } } | undefined)?.wayOpened; // finding 886
+      if (way && Array.isArray(way.shown) && Array.isArray(way.gone) && way.gone.length > 0) this.ways.set(id.toLowerCase(), { shown: way.shown.map(String), gone: way.gone.map(String) });
       const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
       if (dayCounter) dayCounters.add(id.toLowerCase());
       if (row?.run === 'client' && Array.isArray(row?.why) && row.why.includes('story-global')) storyScripts.add(id.toLowerCase());
+      if (row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('self-kept')) { // finding 727
+        selfKept.add(id.toLowerCase());
+        for (const a of Array.isArray(row.attachedTo) ? row.attachedTo : []) if (typeof a === 'string') selfKeptBy.add(a.toLowerCase());
+      }
       // OT3-681: a LOCAL script (attached to an object): it runs wherever that object's cell is loaded.
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
+        if (row.run === 'client' && Array.isArray(row.analysis?.globalsRead) && row.analysis.globalsRead.includes('day')) dayKeepers.add(id.toLowerCase());
+        if (row.run === 'client' && (row.analysis?.hidesOnce || wakes || (row.analysis as { locksAgain?: unknown } | undefined)?.locksAgain === true || Array.isArray((row.analysis as { givesAgain?: unknown } | undefined)?.givesAgain) || FORGETFUL.has(id.toLowerCase()))) onces.add(id.toLowerCase());
         carriers.set(id.toLowerCase(), new Set(row.attachedTo.filter((a): a is string => typeof a === 'string').map((a) => a.toLowerCase()))); // OT3-900
       }
       const run = dayCounter && this.personalDayCounters ? 'client' : row?.run;
@@ -442,10 +585,18 @@ export class ContentTable {
       const why0 = Array.isArray(row?.why) ? row.why[0] : undefined;
       if (run === 'world' || run === 'client') census.set(id.toLowerCase(), run);
       else if (run === 'both') census.set(id.toLowerCase(), why0 === 'unreferenced' || why0 === 'ambient' ? why0 : 'both');
+      const zero = (row?.analysis as { actsFromZero?: unknown } | undefined)?.actsFromZero ?? BEFORE_FIRST_FRAME[id.toLowerCase()];
+      if (run === 'client' && Array.isArray(zero)) this.fromZero.set(id.toLowerCase(), new Set(zero.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase())));
       const rw = row?.analysis?.refWrites;
       if (Array.isArray(rw) && rw.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()))) moves.add(id.toLowerCase());
       if (run === 'world' || run === 'client' || run === 'both') out[run].push(id.toLowerCase());
+      if (run === 'client' && (row?.analysis as { rolledPlace?: unknown } | undefined)?.rolledPlace === true) rolledPlaces.add(id.toLowerCase());
+      const fights = (row?.analysis as { fights?: unknown } | undefined)?.fights;
+      if (run === 'client' && Array.isArray(fights)) for (const a of [...fights, ...(Array.isArray(row?.attachedTo) ? row.attachedTo : [])]) {
+        if (typeof a === 'string') this.scriptFighters.add(a.toLowerCase());
+      }
       if (run === 'client' && Array.isArray(rw) && rw.some((w) => typeof w === 'string' && w.toLowerCase() === 'startcombat')) combats.add(id.toLowerCase());
+      if (run === 'client' && Array.isArray(rw) && rw.some((w) => typeof w === 'string' && w.toLowerCase() === 'pcclearexpelled')) forgiving.add(id.toLowerCase());
       if (run === 'client') {
         const mine: string[] = [];
         for (const list of [row?.analysis?.globalsRead, row?.analysis?.globalsWritten]) {
@@ -460,6 +611,9 @@ export class ContentTable {
           actorGlobals.set(a.toLowerCase(), set);
         }
       }
+      if (row?.analysis?.onDeath !== true && Array.isArray(row?.analysis?.globalsWritten)) {
+        for (const g of row.analysis.globalsWritten) if (typeof g === 'string') this.otherGlobals.add(g.toLowerCase());
+      }
       // A global a world-run script writes is the world's, whoever reads it: it stays shared.
       if ((run === 'world' || run === 'both') && Array.isArray(row?.analysis?.globalsWritten)) {
         for (const g of row.analysis.globalsWritten) if (typeof g === 'string') worldWritten.add(g.toLowerCase());
@@ -472,6 +626,14 @@ export class ContentTable {
           for (const g of row.analysis.globalsWritten) if (typeof g === 'string') set.add(g.toLowerCase());
           if (set.size > 0) this.onDeathGlobals.set(a.toLowerCase(), set);
         }
+      }
+      // Finding 694: an object that answers its user by a kill (the Imperfect's door, the Koal Cave
+      // shrine): that death has to be there for every character to earn.
+      if (row?.analysis?.onActivate === true && Array.isArray(row.attachedTo) && row.attachedTo.length > 0 && Array.isArray(row.analysis.deadCounts)) {
+        for (const a of row.analysis.deadCounts) if (typeof a === 'string') this.deathStory.add(a.toLowerCase());
+      }
+      if (run === 'client' && row?.analysis?.onDeath === true && Array.isArray(row.attachedTo) && deathIsStory(row.analysis)) {
+        for (const a of row.attachedTo) if (typeof a === 'string') { this.deathStory.add(a.toLowerCase()); this.ownDeathStory.add(a.toLowerCase()); }
       }
       if (row?.analysis?.onDeath === true && Array.isArray(row.attachedTo)) {
         const kinds = onDeathKindsOf(row.analysis);
@@ -499,10 +661,16 @@ export class ContentTable {
     if (onActivate.length > 0) out.worldOnActivate = onActivate;
     this.censusClasses = census;
     this.dayCounterScripts = dayCounters;
+    this.dayKeeperScripts = dayKeepers;
+    this.onceScripts = onces;
     this.storyGlobalScripts = storyScripts;
+    this.selfKeptScripts = selfKept;
+    this.selfKeptActors = selfKeptBy;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
     this.moveScripts = this.scriptClasses ? moves : undefined;
     this.combatScripts = this.scriptClasses ? combats : new Set();
+    this.forgivingScripts = forgiving;
+    this.rolledPlaceScripts = this.scriptClasses ? rolledPlaces : new Set();
     this.localScripts = local;
     this.scriptCarriers = carriers;
     for (const g of worldWritten) story.delete(g);
@@ -517,6 +685,12 @@ export class ContentTable {
       for (const g of worldWritten) set.delete(g);
       if (set.size > 0) this.scriptStoryGlobals.set(id, set);
     }
+    this.answersBlow = new Set(Object.entries(table).filter(([, row]) => (row?.analysis as { answersBlow?: unknown } | undefined)?.answersBlow === true).map(([id]) => id.toLowerCase()));
+    this.scriptJournalRead = new Map();
+    if (this.scriptClasses) for (const [id, row] of Object.entries(table)) {
+      const quests = row?.run === 'client' && Array.isArray(row.analysis?.journalRead) ? row.analysis.journalRead.filter((q): q is string => typeof q === 'string') : [];
+      if (quests.length > 0) this.scriptJournalRead.set(id.toLowerCase(), new Set(quests.map((q) => q.toLowerCase())));
+    }
   }
 
   /** OT3-265: phase-refs.json (cellKey -> refKey -> {id, ops, stages, home?}). Only the keys
@@ -527,9 +701,14 @@ export class ContentTable {
     this.phaseRefTable = table;
     this.phaseRefs = new Map();
     this.phaseRefIds = new Map();
+    this.speakers = undefined;
     this.phaseRefStages = new Map();
+    this.phaseRefCells = new Map();
     this.phaseRefsById = new Map();
     this.phaseEnableRefs = new Map();
+    this.phaseRiseRefs = new Set();
+    this.phaseRefMovedIn = new Set();
+    this.phaseRefPlacedIn = new Map();
     for (const [cell, refs] of Object.entries(table)) {
       if (!refs || typeof refs !== 'object') continue;
       const lc = cell.toLowerCase();
@@ -537,11 +716,14 @@ export class ContentTable {
       for (const [r, row] of Object.entries(refs)) {
         // OT3-723: a ref some script Enables (the client's engine must hold the character's view of it).
         const ops = (row as { ops?: unknown })?.ops;
+        if (Array.isArray(ops) && ops.includes('resurrect')) this.phaseRiseRefs.add(`${lc}|${r}`); // finding 630
         if (Array.isArray(ops) && ops.includes('enable')) {
           let set = this.phaseEnableRefs.get(cell);
           if (!set) this.phaseEnableRefs.set(cell, (set = new Set()));
           set.add(r);
         }
+        if (typeof (row as { home?: unknown })?.home === 'string') this.phaseRefMovedIn.add(`${lc}|${r}`);
+        else this.phaseRefPlacedIn.set(r, lc);
         if (typeof row?.id === 'string') this.phaseRefIds.set(`${lc}|${r}`, row.id.toLowerCase());
         // OT3-277: the stages that can change the ref ("quest:idx"), for the staff fact tools.
         if (Array.isArray(row?.stages)) {
@@ -553,7 +735,9 @@ export class ContentTable {
           const id = row.id.toLowerCase();
           let a = this.phaseRefsById.get(id);
           if (!a) this.phaseRefsById.set(id, (a = []));
-          a.push({ cellKey: cell, refKey: r, stages: this.phaseRefStages.get(`${lc}|${r}`) ?? [] });
+          const home = (row as { home?: unknown }).home; // finding 1556: this row is where a quest takes them
+          if (typeof home !== 'string') this.phaseRefCells.set(r, cell);
+          a.push({ cellKey: cell, refKey: r, stages: this.phaseRefStages.get(`${lc}|${r}`) ?? [], ...(typeof home === 'string' ? { home } : {}) });
         }
       }
     }
@@ -561,12 +745,43 @@ export class ContentTable {
   private phaseRefIds = new Map<string, string>();
   /** OT3-723: cellKey (as written) -> the phase refs some script Enables (phase-refs.json ops). */
   private phaseEnableRefs = new Map<string, Set<string>>();
+  private phaseRiseRefs = new Set<string>();
+  /** Finding 1498: `<cell>|<ref>` rows of cells a quest moves the ref to; it is placed elsewhere (`home`). */
+  private phaseRefMovedIn = new Set<string>();
+  /** Finding 1498: ref -> the cell (lower case) the content files place it in. */
+  private phaseRefPlacedIn = new Map<string, string>();
+  /** Finding 2467: the cell a quest ref is placed in, asked with a cell its quests only bring it to. undefined = `cellKey` is no such
+   *  cell, or the tables do not list it at home. */
+  movedInFrom(cellKey: string, refKey: string): string | undefined {
+    return this.phaseRefMovedIn.has(`${cellKey.toLowerCase()}|${refKey}`) ? this.phaseRefCells.get(refKey) : undefined;
+  }
+  /** Finding 630: does some script Resurrect this phase ref (phase-refs.json ops)? Retail: nine
+   *  (two of Raven Rock's spriggans, the seed grove's five, the Rite's innocent, Karrod). */
+  risesByScript(cellKey: string, refKey: string): boolean { return this.phaseRiseRefs.has(`${cellKey.toLowerCase()}|${refKey}`); }
+  /** Finding 1464: those of them that are `recordId` in that cell. */
+  riseRefs(cellKey: string, recordId: string): string[] {
+    const at = `${cellKey.toLowerCase()}|`;
+    return [...this.phaseRiseRefs].filter((k) => k.startsWith(at)).map((k) => k.slice(at.length)).filter((k) => this.phaseRefId(cellKey, k)?.toLowerCase() === recordId);
+  }
   /** OT3-723: the phase refs some script Enables, per cell (phase/viewmirror.ts). */
   enableTargets(): ReadonlyMap<string, ReadonlySet<string>> { return this.phaseEnableRefs; }
   private phaseRefStages = new Map<string, string[]>();
-  private phaseRefsById = new Map<string, { cellKey: string; refKey: string; stages: readonly string[] }[]>();
+  private phaseRefCells = new Map<string, string>();
+  /** Finding 1602: whom a quest switches on: the cell they are placed in, and the stages that do it. A quest that only moves them, has
+   *  them follow or sends them away brings nobody: they stand in everybody's world. */
+  comesWith(refKey: string): { cellKey: string; stages: readonly string[] } | undefined {
+    const cellKey = this.phaseRefCells.get(refKey), id = cellKey === undefined ? undefined : this.phaseRefId(cellKey, refKey);
+    if (cellKey === undefined || id === undefined) return undefined;
+    const by = (op: string): { quest?: string; index?: number }[] => this.effectTables?.byOpTarget.get(`${op}|${id}`) ?? [];
+    const on = by('enable');
+    if (on.length === 0) return undefined;
+    // A script that shows them at no stage we know (Ragash gra-Shuzgub): from the stage on that ends her hiding.
+    const stages = [...on, ...by('disable').filter((d) => !on.some((e) => e.quest === d.quest))].filter((l) => l.quest !== undefined).map((l) => `${l.quest}:${l.index}`);
+    return { cellKey, stages };
+  }
+  private phaseRefsById = new Map<string, { cellKey: string; refKey: string; stages: readonly string[]; home?: string }[]>();
   /** OT3-295: the phase-refs.json rows of one record id (lowercase), as written. */
-  phaseRefsOf(id: string): readonly { cellKey: string; refKey: string; stages: readonly string[] }[] {
+  phaseRefsOf(id: string): readonly { cellKey: string; refKey: string; stages: readonly string[]; home?: string }[] {
     return this.phaseRefsById.get(id.toLowerCase()) ?? [];
   }
   /** OT3-277: display names from phase-quests.json / phase-cells.json (lowercased keys). */
@@ -610,6 +825,13 @@ export class ContentTable {
   phaseLock(cellKey: string, refKey: string): ContentLock | undefined {
     return this.phaseLocks.get(`${cellKey.toLowerCase()}|${refKey}`);
   }
+  /** Finding 1185: the same as a lock level, null = the content files have it unlocked. undefined = no table, a ref no
+   *  quest touches, or one that only names a key. */
+  phaseLockLevel(cellKey: string, refKey: string): number | null | undefined {
+    if (this.phaseLocks.size === 0 || !this.isPhaseRef(cellKey, refKey)) return undefined;
+    const lock = this.phaseLock(cellKey, refKey);
+    return lock === undefined ? null : lock.level > 0 ? lock.level : undefined;
+  }
   get phaseLockCount(): number { return this.phaseLocks.size; }
 
   /** OT3-278 (wire F3): ref-positions.json -- where the content files put each interactable ref
@@ -627,8 +849,17 @@ export class ContentTable {
     // OT3-585: a scan that records the Organic/Respawn flag marks those refs [x, y, z, 1]; a table
     // with no mark at all predates it (vanilla has thousands of plants) and says nothing.
     this.organicKnown = Object.values(lower).some((refs) => Object.values(refs).some((p) => Array.isArray(p) && p[3] === 1));
+    this.containersKnown = Object.values(lower).some((refs) => Object.values(refs).some((p) => Array.isArray(p) && p[3] === 0));
   }
   private organicKnown = false;
+  /** OT3-1063 finding 655: the scan marks plain containers too ([x, y, z, 0]). */
+  private containersKnown = false;
+  /** Finding 655: does the content place a CONTAINER as this ref? false = it is a door, an activator or
+   *  an item; undefined = the table does not list the ref (an actor, a net object) or predates the mark. */
+  refContainer(cellKey: string, refKey: string): boolean | undefined {
+    const p = this.containersKnown ? this.refPositions[cellKey.toLowerCase()]?.[refKey] : undefined;
+    return Array.isArray(p) ? p[3] === 0 || p[3] === 1 : undefined;
+  }
   /** OT3-585: is this ref an organic or respawning container (it refills per character)? undefined
    *  = the table cannot say; false for any ref it does not mark, net objects included. */
   refOrganic(cellKey: string, refKey: string): boolean | undefined {
@@ -718,6 +949,24 @@ export class ContentTable {
     }
     this.actorHomes = out;
   }
+  /** Finding 1802: victim-refs.json -- cellKey -> refKey -> record id of the placed actors whose death a quest asks for.
+   *  Empty without the table: no party ever changes its world for one. */
+  private rawVictimRefs: Record<string, Record<string, unknown>> | undefined = undefined;
+  private victims = new Map<string, Map<string, string>>();
+  private victimIds = new Map<string, string>();
+  setVictimRefs(table: Record<string, Record<string, unknown>>): void {
+    this.rawVictimRefs = table;
+    this.victims = new Map(); this.victimIds = new Map(); this.speakers = undefined;
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (!refs || typeof refs !== 'object') continue;
+      const row = new Map(Object.entries(refs).filter((e): e is [string, string] => typeof e[1] === 'string').map(([r, id]) => [r, id.toLowerCase()]));
+      this.victims.set(cell.toLowerCase(), row);
+      for (const [r, id] of row) this.victimIds.set(r, id);
+    }
+  }
+  victimsIn(cellKey: string): ReadonlyMap<string, string> | undefined { return this.victims.get(cellKey.toLowerCase()); }
+  victimId(refKey: string): string | undefined { return this.victimIds.get(refKey); }
+  get victimCount(): number { return this.victimIds.size; }
   /** The cell (lower-cased key) the content files load a placed actor in; undefined = not one. */
   actorHome(refKey: string): string | undefined { return this.actorHomes.get(refKey); }
   get actorHomeCount(): number { return this.actorHomes.size; }
@@ -761,17 +1010,74 @@ export class ContentTable {
    *  attached script is client class (tools/scan-quests.mjs clientLocalRefs). Unset = no table. */
   private rawClientLocalRefs: Record<string, Record<string, unknown>> | undefined = undefined;
   private clientLocalScripts = new Map<string, string>();
+  private scriptsInCell = new Map<string, Set<string>>(); // finding 1281: cell key -> the scripts of clientLocalScripts there
+  private refsInCell = new Map<string, Map<string, string>>(); // finding 1410: cell key -> script -> its ref there (the last)
   setClientLocalRefs(table: Record<string, Record<string, unknown>>): void {
     this.rawClientLocalRefs = table;
     const out = new Map<string, string>();
-    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+    this.scriptsInCell = new Map();
+    this.refsInCell = new Map();
+    for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
       if (!refs || typeof refs !== 'object') continue;
-      for (const [r, v] of Object.entries(refs)) if (typeof v === 'string' && v.length > 0 && v.length <= 64) out.set(r, v.toLowerCase());
+      const here = new Set<string>(), at = new Map<string, string>();
+      for (const [r, v] of Object.entries(refs)) if (typeof v === 'string' && v.length > 0 && v.length <= 64) { out.set(r, v.toLowerCase()); here.add(v.toLowerCase()); at.set(v.toLowerCase(), r); }
+      this.scriptsInCell.set(cell.toLowerCase(), here);
+      this.refsInCell.set(cell.toLowerCase(), at);
     }
     this.clientLocalScripts = out;
   }
+  /** Finding 1281: does a script stand in this cell that readmits an expelled member by itself? */
+  forgivesIn(cellKey: string): boolean {
+    for (const s of this.scriptsInCell.get(cellKey.toLowerCase()) ?? []) if (this.forgivingScripts.has(s)) return true;
+    return false;
+  }
+  /** The one place a script of that table stands (findings 1457 to 1459), undefined when there is none or more than one. */
+  clientLocalPlace(script: string): { cellKey: string; refKey: string } | undefined {
+    const at = [...this.refsInCell].filter(([, m]) => m.has(script)).map(([cellKey, m]) => ({ cellKey, refKey: m.get(script)! }));
+    return at.length === 1 ? at[0] : undefined;
+  }
   /** The attached script of `refKey` when the table lists it (a client-class or day-counter script). */
   clientLocalScriptOf(refKey: string): string | undefined { return this.clientLocalScripts.get(refKey); }
+  /** Finding 887: client-run script -> the local and value that say it has hidden its own object for good
+   *  (script-classes.json analysis.hidesOnce: the Heart of Lorkhan, the statues of Hircine's maze). */
+  private onceHidden = new Map<string, Map<string, number>>();
+  /** ...and whether `vars`, a character's own locals of `refKey`, say so. A ref some quest changes is
+   *  left to the character's facts. */
+  hidByOwnScript(cellKey: string, refKey: string, vars: Record<string, number>): boolean {
+    const once = this.onceHidden.get(this.clientLocalScripts.get(refKey) ?? '');
+    return once !== undefined && !this.isPhaseRef(cellKey, refKey) && Object.entries(vars).some(([k, v]) => once.get(k.toLowerCase()) === v);
+  }
+  /** Finding 1410: script -> the locals that say it has shown its object and gone on from there (script-classes.json
+   *  analysis.wakesOnShow: Azura at the end of the main quest and of Tribunal, the riekling of BM_Trees). */
+  private wakers = new Map<string, string[]>();
+  /** ...the refs of this cell whose script has not begun for the character whose own locals `vars` are: it waits
+   *  for its object to be hidden, and shows it itself when the time has come. */
+  asleepIn(cellKey: string, vars: Record<string, Record<string, number>> | undefined): string[] {
+    const refs = this.wakers.size > 0 ? this.refsInCell.get(cellKey.toLowerCase()) : undefined, out: string[] = [];
+    if (refs) for (const [id, locals] of this.wakers) {
+      const ref = refs.get(id);
+      if (ref !== undefined && !Object.entries(vars?.[ref] ?? {}).some(([k, v]) => v !== 0 && locals.includes(k.toLowerCase()))) out.push(ref);
+    }
+    return out;
+  }
+  /** Does the script on this ref show it, each character's page for itself? Then no friend is shown it by another's. */
+  wakesByItself(refKey: string): boolean { return this.wakers.has(this.clientLocalScripts.get(refKey) ?? ''); }
+  /** Finding 886: script -> what it shows once for its player, and what it hides for good in the same breath
+   *  (script-classes.json analysis.wayOpened: the Puzzle Canal's bridges; the glow and the force field). */
+  private ways = new Map<string, { shown: string[]; gone: string[] }>();
+  /** The refs of this cell that stay shown to a character with these facts: they opened that way (every
+   *  ref it hides for good is hidden for them). `script`: only the ways of that script. */
+  openedWay(cellKey: string, facts: CellFacts | undefined, script?: string): ReadonlySet<string> {
+    const out = new Set<string>();
+    if (!facts) return out;
+    const here = (id: string): string[] => this.phaseRefsOf(id).filter((r) => r.cellKey.toLowerCase() === cellKey.toLowerCase()).map((r) => r.refKey);
+    for (const [id, way] of this.ways) {
+      if (script !== undefined && script.toLowerCase() !== id) continue;
+      if (!way.gone.every((g) => { const refs = here(g); return refs.length > 0 && refs.every((r) => layer(facts[r], 'disabled') !== undefined); })) continue;
+      for (const s of way.shown) for (const r of here(s)) out.add(r);
+    }
+    return out;
+  }
   get clientLocalRefCount(): number { return this.clientLocalScripts.size; }
   /** Finding 130 (OT3-1594): member-writes.json -- writer cellKey -> target cellKey -> refKey ->
    *  [locals]: the cross-cell object locals an attached client-class script writes (tools/scan-
@@ -807,13 +1113,28 @@ export class ContentTable {
     return this.memberWriteIdx.get(`${from.toLowerCase()}|${cellKey}|${refKey}`)?.has(name.toLowerCase()) === true;
   }
   get memberWriteList(): readonly MemberWriteRow[] { return this.memberWriteRows; }
-  /** Finding 130: the locals restored at login for `refKey`: member-reads plus member-writes. */
+  /** Finding 1390: client-run script -> its locals, where its first frame on a new page does a lasting thing again unless
+   *  it knows them (script-classes.json analysis.actsFromZero: a chest filled twice, a greeting said twice). */
+  private fromZero = new Map<string, Set<string>>();
+  /** The locals restored at login for `refKey`, before the player can come near it: what a script elsewhere reads (finding
+   *  117) or writes (130), and the memory of a script that must not start from zero (1390). */
   memberRestoreOf(refKey: string): ReadonlySet<string> | undefined {
-    const r = this.memberReadVars.get(refKey), w = this.memberWriteVars.get(refKey);
-    if (!r || !w) return r ?? w;
-    return new Set([...r, ...w]);
+    const sets = [this.memberReadVars.get(refKey), this.memberWriteVars.get(refKey), this.fromZero.get(this.clientLocalScripts.get(refKey) ?? '')]
+      .filter((x): x is Set<string> => x !== undefined);
+    return sets.length > 1 ? new Set(sets.flatMap((x) => [...x])) : sets[0];
   }
   get guardRefCount(): number { return this.guardRefKeys?.size ?? 0; }
+
+  /** Finding 498 (OT3-1882): container-reads.json -- cellKey -> refKey -> [items]: the containers a
+   *  client-class script counts from another cell (tools/scan-quests.mjs containerReads). */
+  private rawContainerReads: Record<string, Record<string, unknown>> | undefined = undefined;
+  private containerReadRows: { cellKey: string; refKey: string }[] = [];
+  setContainerReads(table: Record<string, Record<string, unknown>>): void {
+    this.rawContainerReads = table;
+    this.containerReadRows = Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})
+      .flatMap(([cellKey, refs]) => (refs && typeof refs === 'object' ? Object.keys(refs) : []).map((refKey) => ({ cellKey, refKey })));
+  }
+  get containerReadList(): readonly { cellKey: string; refKey: string }[] { return this.containerReadRows; }
 
   /** OT3-1063 (finding 171): menu-locals.json -- cellKey -> refKey -> {local: [values]}: the values a
    *  placed object's script holds only while its own MessageBox waits for an answer (tools/
@@ -911,6 +1232,93 @@ export class ContentTable {
   dialogueSaleOf(id: string): number | undefined { return this.dialogueSaleMap.get(id.toLowerCase()); }
   get dialogueSaleCount(): number { return this.dialogueSaleMap.size; }
 
+  /** Finding 1180: story-talk.json -- actor -> [quest, from, to]: the stages (0 = not begun) at which that actor has a line
+   *  that moves the quest on (tools/scan-quests.mjs storyTalk). */
+  private storyTalkRows = new Map<string, [string, number, number][]>();
+  setStoryTalk(table: Record<string, unknown>): void {
+    const out = new Map<string, [string, number, number][]>();
+    for (const [actor, rows] of Object.entries(table ?? {})) {
+      if (!Array.isArray(rows)) continue;
+      const good = rows.filter((r): r is [string, number, number] => Array.isArray(r) && typeof r[0] === 'string' && typeof r[1] === 'number' && typeof r[2] === 'number')
+        .map(([q, lo, hi]): [string, number, number] => [q.toLowerCase(), lo, hi]);
+      if (good.length > 0) out.set(actor.toLowerCase(), good);
+    }
+    this.storyTalkRows = out;
+    this.speakers = undefined;
+  }
+  get storyTalkCount(): number { return this.storyTalkRows.size; }
+  hasStoryTalk(actor: string): boolean { return this.storyTalkRows.has(actor.toLowerCase()); }
+  /** Finding 1605: has `actor` a line that moves on a quest this character is in, at the stage it stands at now? `begins` (finding 2270):
+   *  or one that begins a quest they do not have yet? Journal keyed lower case. */
+  talkAhead(actor: string, journal: Readonly<Record<string, number>>, begins = false): boolean {
+    return (this.storyTalkRows.get(actor.toLowerCase()) ?? []).some(([q, lo, hi]) => journal[q] === undefined ? begins && lo <= 0
+      : journal[q]! >= lo && journal[q]! <= hi && this.effectTables?.questFinishing?.get(q)?.has(journal[q]!) !== true);
+  }
+  /** Finding 2270: the placed people with such a line whom a quest can send away or wants dead, by cell (phase-refs.json, victim-refs.json):
+   *  nobody else can be gone from one character's world and stand in another's. */
+  private speakers: Map<string, Map<string, string>> | undefined;
+  speakersIn(cellKey: string): ReadonlyMap<string, string> | undefined {
+    if (!this.speakers) {
+      const out = this.speakers = new Map<string, Map<string, string>>();
+      const add = (cell: string, refKey: string, id: string): void => { if (this.storyTalkRows.has(id)) (out.get(cell) ?? out.set(cell, new Map()).get(cell)!).set(refKey, id); };
+      for (const [at, id] of this.phaseRefIds) add(at.slice(0, at.lastIndexOf('|')), at.slice(at.lastIndexOf('|') + 1), id);
+      for (const [cell, refs] of this.victims) for (const [r, id] of refs) add(cell, r, id);
+    }
+    return this.speakers.get(cellKey.toLowerCase());
+  }
+
+  /** Finding 1180: a party member stood by while a friend killed `actor`: does their own story with the dead go on? True when
+   *  the actor still has a line that moves a quest of theirs on (begun or not: the guild boss a rival guild wants dead)
+   *  and the kill was not for them too. It was when a quest of theirs under way wants this death and a fighter is on
+   *  that quest as well; on another quest, only when the dead had nothing left to say in theirs. A stage somebody's
+   *  death writes is as often the failure (Krish, a pilgrim, `deathEndings`) as the goal: a friend spared by mistake can still
+   *  kill them, one who took the death by mistake has lost the quest. A kill no quest of the fighters asked for stays
+   *  shared, as before, between friends on one quest with the actor, or on any quest when the body carries a quest item
+   *  (it may be what they came for; not of somebody without whom another quest of theirs cannot begin). Finding 1181: a friend may not be there yet. A line of a later step counts too, and a
+   *  death that writes their stage only `from` a later one on (OnDeath is true once) is no use to them now; of a quest they
+   *  have not begun only when the kill was asked for (1286: and no line asks after the death before that stage: Svenja sends
+   *  nobody after an Udyrfrykte who is dead already, a writ counts a dead man), or (finding 1164) when no quest has a use for this
+   *  death: then it is a murder, and not only a quest's first giver can be murdered beside them. Finding 1273: nor does a quest want the death before anybody in it asks
+   *  after it (`asks`): Carnius wants Hroldar dead from CO_9a 50 on, and at 10 only Hroldar can move it. Finding 1284: `wanted`,
+   *  a kill no stage names was asked for all the same (a fighter's own line began the fight, or it makes them a guild's head).
+   *  Finding 1288: a death whose own script ends their quest badly (`fails`: Graring at CO_8 10, Falco at CO_12 10) is no wish of theirs.
+   *  Finding 1008: a death that writes their stage only where they stand in one `place` (the duels of Vivec's arena) is no use to
+   *  them anywhere else, `where` they are now: nothing brings a dead opponent into the pit.
+   *  Finding 2097: `keepNeeded` ([rules] partyKill = "needed"): also on a quest that wants this death and a fighter is on too, when ANOTHER quest
+   *  they have begun still needs the dead to speak. Not when nobody asked for the kill and the body carries a quest item.
+   *  Finding 2263: no `fighters`: nobody fought the dead. Whose quest under way asks for this death has it, whatever else they need them for.
+   *  Journals keyed lower case. */
+  storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[], wanted = false, where?: string, keepNeeded = false): boolean {
+    const id = actor.toLowerCase(), kills = this.storyKills.get(id) ?? [], endings = this.effectTables?.deathEndings;
+    const at = (q: string): number => journal[q] ?? 0;
+    const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
+    const orders = (j: Readonly<Record<string, number>>) => kills.filter((k) => on(j, k.quest) && j[k.quest]! < k.index && j[k.quest]! >= (k.from ?? 0));
+    const asked = wanted || fighters.some((f) => orders(f).length > 0);
+    const elsewhere = (k: { place?: string }): boolean => k.place !== undefined && where !== undefined && !where.toLowerCase().startsWith(k.place); // GetPCCell compares the beginning
+    if (fighters.length === 0 && orders(journal).some((k) => !elsewhere(k) && journal[k.quest]! >= (k.asks ?? 0) && k.fails !== true && endings?.get(k.quest)?.has(k.index) !== true)) return false;
+    // Finding 1619: only the thing in the fighter's hand (the Fork of Horripilation) hears of this death. Whoever strikes no blow gets
+    // nothing from it, or (55: the Fork was in the pack) the failure. In step with the fighter, party credit brings them the stage.
+    if (kills.some((k) => k.by !== undefined && (journal[k.quest] === undefined || on(journal, k.quest)) && at(k.quest) < k.index)) return true;
+    const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => at(q) <= hi && (at(q) >= lo || on(journal, q) || ((asked || kills.length === 0) && journal[q] === undefined)));
+    const asksLater = (q: string, i: number): boolean => kills.some((r) => r.quest === q && r.from === undefined && (r.asks ?? 0) < i);
+    const tooSoon = kills.some((k) => (on(journal, k.quest) || (asked && journal[k.quest] === undefined && !asksLater(k.quest, k.index)))
+      && at(k.quest) < (k.from ?? 0) && endings?.get(k.quest)?.has(k.index) !== true) || orders(journal).some(elsewhere);
+    if (lines.length === 0 && !tooSoon) return false;
+    const theKills = (q: string): boolean => kills.some((k) => k.quest === q) && fighters.some((f) => on(f, q));
+    // A quest of the friend's that wants this death itself is no other quest, unless the person has a word for them there right now.
+    const ordered = (q: string): boolean => orders(journal).some((k) => k.quest === q);
+    if (keepNeeded && lines.some(([q, lo]) => on(journal, q) && !theKills(q) && (at(q) >= lo || !ordered(q))) && (asked || this.questItemsCarriedBy(id).length === 0)) return true;
+    if (orders(journal).some((k) => !elsewhere(k) && journal[k.quest]! >= (k.asks ?? 0) && (fighters.some((f) => on(f, k.quest))
+      || (k.fails !== true && endings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q, lo]) => q === k.quest && at(q) >= lo))))) return false;
+    if (asked) return true;
+    const together = (q: string): boolean => on(journal, q) && fighters.some((f) => on(f, q));
+    const begins = lines.some(([q, , hi]) => hi === 0 && journal[q] === undefined); // only while they live: 1005
+    // Finding 2271: a fighter who is past all this one had to say there is no friend on the same quest any more: they have finished it, and strike
+    // down somebody only the friend still needs.
+    const inStep = ([q, , hi]: [string, number, number]): boolean => on(journal, q) && fighters.some((f) => on(f, q) && f[q]! <= hi);
+    return (tooSoon || !lines.some(inStep)) && (begins || !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together)));
+  }
+
   /** OT3-951: speaker-refs.json -- cellKey -> refKey -> record id of every placed NPC whose own
    *  dialogue results cast at or remove a spell from the player (tools/scan-quests.mjs speakerRefs:
    *  Divayth Fyr, the temple healers), in the world's key space. The cure check takes a
@@ -929,6 +1337,24 @@ export class ContentTable {
     }
     this.speakerRefs = out;
   }
+  /** Finding 1431: follow-gifts.json -- the lines that make somebody else than their speaker follow the player, and where
+   *  those speakers stand (tools/scan-quests.mjs followGifts). Unset = none: only who is talked to can be recruited. */
+  private rawFollowGifts: { gives?: unknown; speakers?: unknown } | undefined = undefined;
+  private giftSpeakers = new Map<string, string>();
+  followGifts: readonly FollowGift[] = [];
+  setFollowGifts(table: { gives?: unknown; speakers?: unknown }): void {
+    this.rawFollowGifts = table;
+    const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase()) : []);
+    this.followGifts = (Array.isArray(table.gives) ? table.gives as Record<string, unknown>[] : []).filter((g) => typeof g?.speaker === 'string' && typeof g.actor === 'string')
+      .map((g) => ({ speaker: String(g.speaker).toLowerCase(), actor: String(g.actor).toLowerCase(),
+        ...(typeof g.stage === 'string' && /:\d+$/.test(g.stage) ? { stage: g.stage.toLowerCase(), held: ids(g.held) } : {}) }));
+    const out = new Map<string, string>();
+    for (const refs of Object.values(remapTableKeys((table.speakers ?? {}) as Record<string, Record<string, unknown>>, this.scanIdxMap) ?? {})) {
+      for (const [r, id] of Object.entries(refs ?? {})) if (typeof id === 'string') out.set(r, id.toLowerCase());
+    }
+    this.giftSpeakers = out;
+  }
+  giftSpeaker(refKey: string): string | undefined { return this.giftSpeakers.get(refKey); }
   /** OT3-974: ref-souls.json -- cellKey -> refKey -> {id, soul} of every placed object the content
    *  files fill with a soul (tools/scan-quests.mjs refSouls), in the world's key space. A pickup of
    *  one hands its soul to the picker's record (worldstate.ts take). Unset = no table: a content
@@ -953,6 +1379,32 @@ export class ContentTable {
     return this.refSouls.get(refKey);
   }
   get refSoulCount(): number { return this.refSouls.size; }
+  /** Findings 2411, 2412: kept-clicks.json -- cellKey -> refKey -> {id, from?, asks?} of the loose things that a click does not
+   *  always pick up (tools/scan-quests.mjs keptClicks). Unset = no table: a click on one is a pickup, as before. */
+  private rawKeptClicks: Record<string, Record<string, unknown>> | undefined = undefined;
+  private keptClicks = new Map<string, KeptClick>();
+  private keptRecords = new Map<string, KeptClick>(); // those with `from`, by record: one a player dropped has the same script
+  setKeptClicks(table: Record<string, Record<string, unknown>>): void {
+    this.rawKeptClicks = table;
+    const out = new Map<string, KeptClick>(), records = new Map<string, KeptClick>();
+    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      if (refs && typeof refs === 'object') for (const [r, v] of Object.entries(refs)) {
+        const row = v as { id?: unknown; from?: unknown; asks?: unknown } | null;
+        if (typeof row?.id !== 'string') continue;
+        const f = row.from, a = row.asks, k: KeptClick = {};
+        if (Array.isArray(f) && typeof f[0] === 'string' && typeof f[1] === 'number' && typeof f[2] === 'number') k.from = { quest: f[0].toLowerCase(), stage: f[1], took: f[2] };
+        if (Array.isArray(a) && typeof a[0] === 'string' && typeof a[1] === 'number') k.asks = { quest: a[0].toLowerCase(), stage: a[1] };
+        if ((f !== undefined && !k.from) || (a !== undefined && !k.asks)) continue; // a malformed rule is none: "never" would leave the thing there for good
+        out.set(r, k);
+        if (k.from) records.set(row.id.toLowerCase(), k);
+      }
+    }
+    this.keptClicks = out;
+    this.keptRecords = records;
+  }
+  keptClick(refKey: string): KeptClick | undefined { return this.keptClicks.get(refKey); }
+  keptClickOf(recordId: string): KeptClick | undefined { return this.keptRecords.get(recordId.toLowerCase()); }
+  get keptClickCount(): number { return this.keptClicks.size; }
   /** OT3-951: the record id of this placed speaker and the cell the content files put it in; undefined = not one (or no table). */
   speakerRef(refKey: string): { cell: string; id: string } | undefined {
     return this.speakerRefs.get(refKey);
@@ -1014,16 +1466,18 @@ export class ContentTable {
   private rawPhaseLocks: Record<string, Record<string, { level?: unknown; key?: unknown; trap?: unknown }>> = {};
   /** The scanner's content file names in its index order (phase-load-order.json); undefined = old tables. */
   scanOrder: string[] | undefined = undefined;
+  /** effectTables.stageLocals as scanned (finding 1002). */
+  private rawStageLocals: ReadonlyMap<string, string[]> | undefined = undefined;
   /** scanner file index -> the world's contentFile index; undefined = no list yet (keys as scanned). */
   private scanIdxMap: Map<number, number> | undefined = undefined;
 
-  /** The world's content list (names in contentFile order): re-key the phase tables into it. */
-  adoptContentList(names: readonly string[]): void {
+  /** The world's content list (names in contentFile order): re-key the phase tables into it. True = the keys changed. */
+  adoptContentList(names: readonly string[]): boolean {
     this.verifyStamp(names, 'content_list');
     const map = scanIndexMap(this.scanOrder, names);
     const same = this.scanIdxMap !== undefined && map.size === this.scanIdxMap.size
       && [...map].every(([k, v]) => this.scanIdxMap!.get(k) === v);
-    if (same) return;
+    if (same) return false;
     this.scanIdxMap = map;
     this.setPhaseRefs(this.rawPhaseRefs);
     this.setPhaseLocks(this.rawPhaseLocks);
@@ -1033,17 +1487,27 @@ export class ContentTable {
     if (this.rawGuardRefs) this.setGuardRefs(this.rawGuardRefs); // OT3-780
     if (this.rawMemberReads) this.setMemberReads(this.rawMemberReads); // finding 117 (OT3-1580)
     if (this.rawMemberWrites) this.setMemberWrites(this.rawMemberWrites); // finding 130 (OT3-1594)
+    if (this.rawContainerReads) this.setContainerReads(this.rawContainerReads); // finding 498 (OT3-1882)
     if (this.rawClientLocalRefs) this.setClientLocalRefs(this.rawClientLocalRefs); // finding 185
     if (this.rawActorHomes) this.setActorHomes(this.rawActorHomes); // OT3-1063 (finding 048)
+    if (this.rawVictimRefs) this.setVictimRefs(this.rawVictimRefs); // finding 1802
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
     if (this.rawMenuLocals) this.setMenuLocals(this.rawMenuLocals); // finding 171
     if (this.rawStatRaiseRefs) this.setStatRaiseRefs(this.rawStatRaiseRefs); // finding 192
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
+    if (this.rawKeptClicks) this.setKeptClicks(this.rawKeptClicks); // finding 2411
+    if (this.rawFollowGifts) this.setFollowGifts(this.rawFollowGifts); // finding 1431
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
+    // Finding 1002: the credited locals name their object too (`state@c:14127:1`, finding 395).
+    if (this.effectTables?.stageLocals) {
+      this.rawStageLocals ??= this.effectTables.stageLocals;
+      this.effectTables.stageLocals = remapStageLocals(this.rawStageLocals, map);
+    }
     if (this.phaseRefCount > 0 || this.phaseLockCount > 0) {
       log('info', 'content_table.phase_rekeyed', { map: Object.fromEntries(map), byName: this.scanOrder !== undefined, refs: this.phaseRefCount });
     }
+    return true;
   }
 
   /** OT3-265: can some quest change this ref? (false for everything without a table) */
@@ -1054,6 +1518,37 @@ export class ContentTable {
   /** The record id of a phase-relevant ref, as the scanner saw it. */
   phaseRefId(cellKey: string, refKey: string): string | undefined {
     return this.phaseRefIds.get(`${cellKey.toLowerCase()}|${refKey}`);
+  }
+
+  /** Finding 1570: the refs of this cell whose own script hides them on a fresh journal (OT3-794:
+   *  EffectTables.baseSelfDisabled, read from the scripts' own conditions), in the server's index space.
+   *  Finding 1498: in the cell they are placed in only. A cell a quest moves one to lists it too (`home`), and hidden
+   *  by that cell's record it was gone for the one whose quest had moved it there. */
+  selfHiddenRefs(cellKey: string): readonly string[] {
+    const hidden = this.effectTables?.baseSelfDisabled;
+    if (!hidden || hidden.size === 0 || !this.contentListAdopted) return []; // the scanner's own keys would name other objects
+    return [...(this.phaseRefs.get(cellKey.toLowerCase()) ?? [])].filter((r) => hidden.has(this.phaseRefId(cellKey, r) ?? '') && !this.phaseRefMovedIn.has(`${cellKey.toLowerCase()}|${r}`));
+  }
+
+  /** Finding 1498: an object that hides itself (selfHiddenRefs), placed in another cell than this one. */
+  selfHiddenElsewhere(cellKey: string, refKey: string): boolean {
+    const home = this.contentListAdopted ? this.phaseRefPlacedIn.get(refKey) : undefined;
+    return home !== undefined && home !== cellKey.toLowerCase() && this.effectTables?.baseSelfDisabled.has(this.phaseRefId(home, refKey) ?? '') === true;
+  }
+
+  /** Finding 941: the objects whose own client-class script hides them once a conversation says so
+   *  (script-classes.json `talk-gate`: slaveScript, finding 641), by record id. */
+  private talkGated = new Set<string>();
+
+  /** Finding 941: does this ref only ever hide itself, for the character who talked to it? */
+  hidesAfterTalk(cellKey: string, refKey: string): boolean {
+    const id = this.phaseRefId(cellKey, refKey);
+    return id !== undefined && this.talkGated.has(id.toLowerCase());
+  }
+
+  /** Finding 496: the quests whose stages change this ref (phase-refs.json `stages`; [] without a table). */
+  phaseRefQuests(cellKey: string, refKey: string): string[] {
+    return [...new Set((this.phaseRefStages.get(`${cellKey.toLowerCase()}|${refKey}`) ?? []).map((s) => s.slice(0, s.lastIndexOf(':'))))];
   }
 
   /** OT3-445: how many refs of this cell some quest can change (0 without a table). */
@@ -1067,24 +1562,103 @@ export class ContentTable {
     return n;
   }
 
+  /** Finding 567: is `actor`'s death still to come in a quest this character has begun (story-kills.json)? Journal keyed lower case. */
+  /** `have`: how many of them the character has killed; a stage that asks for no more than that wants nothing (finding 1470). */
+  killAhead(actor: string, journal: Readonly<Record<string, number>>, have = 0): boolean {
+    return (this.storyKills.get(actor.toLowerCase()) ?? []).some((k) => have < (k.n ?? 1) && journal[k.quest] !== undefined && journal[k.quest]! < k.index
+      && journal[k.quest]! >= Math.max(k.from ?? 0, k.asks ?? 0)); // a death that writes nothing yet is of no use to them
+  }
+
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
-  setStoryKills(table: Record<string, { quest: string; index: number }[]>): void {
+  setStoryKills(table: Record<string, { quest?: string; index?: number; source?: string; from?: number; asks?: number; n?: number; fails?: boolean; place?: string; by?: string; reward?: string }[]>): void {
+    this.rewardKills = new Set(Object.entries(table).filter(([, ks]) => ks.some((k) => typeof k?.reward === 'string')).map(([a]) => a.toLowerCase()));
+    this.deathScripts = new Map();
+    this.deathScriptOf = new Map();
+    for (const [a, ks] of Object.entries(table)) for (const k of ks) { // finding 1430
+      if (typeof k?.quest !== 'string' || typeof k.index !== 'number' || typeof k.source !== 'string' || !k.source.startsWith('script:')) continue;
+      const id = a.toLowerCase(), s = k.source.slice(7).toLowerCase(), q = k.quest.toLowerCase();
+      const add = (m: Map<string, DeathStages>, key: string): void => {
+        const row = m.get(key) ?? { quests: new Map<string, Set<number>>(), recs: [] };
+        row.quests.set(q, (row.quests.get(q) ?? new Set<number>()).add(k.index!));
+        (row.from ??= new Map()).set(q, Math.min(row.from.get(q) ?? Infinity, k.from ?? 0));
+        if (!row.recs.includes(id)) row.recs.push(id);
+        m.set(key, row);
+      };
+      add(this.deathScripts, s);
+      add(this.deathScriptOf, id);
+    }
+    for (const row of [...this.deathScripts.values(), ...this.deathScriptOf.values()]) {
+      const asked = row.recs.flatMap((a) => table[a] ?? []).filter((k) => typeof k?.quest === 'string' && typeof k.index === 'number' && k.source?.startsWith('info:') && !row.quests.has(k.quest.toLowerCase()));
+      if (asked.length > 0) row.asked = asked.map((k) => [k.quest!.toLowerCase(), k.index!]);
+    }
     this.storyKills = new Map(Object.entries(table).map(([a, ks]) =>
-      [a.toLowerCase(), ks.filter((k) => typeof k?.quest === 'string' && Number.isFinite(k.index))
-        .map((k) => ({ quest: k.quest.toLowerCase(), index: k.index }))]));
+      [a.toLowerCase(), ks.flatMap((k) => (typeof k?.quest === 'string' && typeof k.index === 'number' && Number.isFinite(k.index)
+        ? [{ quest: k.quest.toLowerCase(), index: k.index, ...(typeof k.from === 'number' ? { from: k.from } : {}), ...(typeof k.asks === 'number' ? { asks: k.asks } : {}), ...(typeof k.n === 'number' ? { n: k.n } : {}), ...(k.fails === true ? { fails: true as const } : {}), ...(typeof k.by === 'string' ? { by: k.by.toLowerCase() } : {}), ...(typeof k.place === 'string' ? { place: k.place.toLowerCase() } : {}) }] : []))]));
+  }
+
+  /** Finding 1430: what a script writes to the journal when an actor dies, by script id and by actor. */
+  private deathScripts = new Map<string, DeathStages>();
+  private deathScriptOf = new Map<string, DeathStages>();
+  deathStagesOf(actor: string): DeathStages | undefined { return this.deathScriptOf.get(actor.toLowerCase()); }
+  /** The same for the script on a placed ref (client-local-refs.json); not one that has to show its object itself (1410). */
+  deathStagesAt(refKey: string): DeathStages | undefined {
+    return this.wakesByItself(refKey) ? undefined : this.deathScripts.get(this.clientLocalScripts.get(refKey) ?? '');
+  }
+
+  /** Finding 2270: is no death of `actor` still ahead in this journal anybody's wish: each only ends its quest badly (BM_Beasts 105), or its quest
+   *  is over (Ragash gra-Shuzgub, brought home at IL_RescueRagash 100; killed after that: 200)? talkAhead asks the same of a line. */
+  nobodysQuarry(actor: string, journal: Readonly<Record<string, number>>): boolean {
+    const ahead = (this.storyKills.get(actor.toLowerCase()) ?? []).filter((k) => (journal[k.quest] ?? Infinity) < k.index && journal[k.quest]! >= Math.max(k.from ?? 0, k.asks ?? 0));
+    return ahead.length > 0 && this.questItemsCarriedBy(actor).length === 0
+      && ahead.every((k) => k.fails === true || this.effectTables?.questFinishing?.get(k.quest)?.has(journal[k.quest]!) === true);
   }
 
   /** OT3-511: does the game data reach any quest stage through `actor`'s death (a Dead filter, a
    *  GetDeadCount gate or an OnDeath block that sets a stage)? Such an actor matters to a story
-   *  even when no script references its ref (HR_MudcrabNest's mudcrab_hrmudcrabnest). */
+   *  even when no script references its ref (HR_MudcrabNest's mudcrab_hrmudcrabnest). So does one
+   *  whose kill a script rewards with an item and no stage (finding 500: Koal Cave's Dreugh Warlord). */
   hasKillStage(actor: string): boolean {
-    return (this.storyKills.get(actor.toLowerCase())?.length ?? 0) > 0;
+    return (this.storyKills.get(actor.toLowerCase())?.length ?? 0) > 0 || this.rewardKills.has(actor.toLowerCase());
+  }
+
+  /** Finding 691/694: does `actor`'s own death script pay or move the character who killed it, or
+   *  count the kill in a story global, or does an object a player uses ask for that kill? (false for everything without a script-classes table) */
+  hasDeathStory(actor: string): boolean {
+    return this.deathStory.has(actor.toLowerCase());
+  }
+
+  /** Does this ref, or this actor's death, belong to a character's quest rather than to the open world?
+   *  OT3-270: a phase-relevant ref or a story actor. OT3-511: an actor whose death a quest stage needs.
+   *  Finding 632: and one whose own OnDeath counts a global kept per character (Aesliip's ten frost
+   *  atronachs: `set deaddaedra to deaddaedra + 1`, and the tenth writes the journal), or whose own
+   *  death script pays or moves its killer (finding 691: Lord Dregas Volar), or whom a line sets others on
+   *  (finding 626: Athyn Sarethi, set upon in HR_GuardSarethi), or a quest's script (finding 638: the
+   *  Skaal guards in BM_SkaalAttack, the plaza guards the fabricants attack in TR_MHAttack).
+   *  Finding 1849: or one who carries a thing a quest asks for (Dahrk Mezalf's ring, Sul-Senipul's bow). */
+  storyRelevant(cellKey: string, refKey: string, recordId: string | undefined): boolean {
+    return this.isPhaseRef(cellKey, refKey)
+      || (recordId !== undefined && (this.storyActors.has(recordId) || this.hasKillStage(recordId) || this.hasDeathStory(recordId) || this.countsForCharacter(recordId)
+        || this.inDialogueFight(recordId) || this.scriptFighters.has(recordId.toLowerCase()) || this.questItemsCarriedBy(recordId).length > 0));
+  }
+
+  countsForCharacter(actor: string): boolean {
+    const set = this.onDeathGlobals.get(actor.toLowerCase());
+    return set !== undefined && [...set].some((g) => this.storyGlobals?.has(g) === true);
   }
 
   /** OT3-292: is stage `quest:index` one the game data reaches through `actor`'s death? */
   isKillStage(actor: string, quest: string, index: number): boolean {
     const q = quest.toLowerCase();
     return (this.storyKills.get(actor.toLowerCase()) ?? []).some((k) => k.quest === q && k.index === index);
+  }
+  /** Finding 1554: does a write of `name` say that `actor`'s death was read? One that only deaths write, if its script has such a one. */
+  countsDeathOf(actor: string, name: string): boolean {
+    const set = this.onDeathGlobals.get(actor.toLowerCase()), n = name.toLowerCase();
+    return set?.has(n) === true && (!this.otherGlobals.has(n) || [...set].every((g) => this.otherGlobals.has(g)));
+  }
+  /** Finding 1554: does `actor`'s own OnDeath do something for one character, and write no stage the scan sees? */
+  deathDoesMore(actor: string): boolean {
+    return this.deathStagesOf(actor) === undefined && (this.countsForCharacter(actor) || this.ownDeathStory.has(actor.toLowerCase()));
   }
   /** OT3-319: does an OnDeath script on `actor` give the player this kind of effect? */
   isKillEffect(actor: string, kind: OnDeathKind): boolean {
@@ -1142,6 +1716,11 @@ export class ContentTable {
     return typeof t === 'number' ? t : undefined;
   }
 
+  /** Casting it spends no magicka: a power, or (finding 1874) a spell the game gives the cost 0. */
+  castsFree(id: string): boolean {
+    return this.spellType(id) === 5 || this.doc.spells?.[id.toLowerCase()]?.free === true;
+  }
+
   // OT3-322: what an id's magic does ([effect, attribute] pairs). undefined = the table does not
   // know (an older table, a custom record, an unknown id): the cure check falls back to "a cause
   // of this kind happened".
@@ -1152,6 +1731,11 @@ export class ContentTable {
   /** OT3-946: is this a content item whose constant-effect enchantment cures (its effects: effectsOf)? */
   isConstantCure(id: string): boolean {
     return this.doc.constantCures?.some((x) => x === id.toLowerCase()) === true;
+  }
+  /** Finding 1870: what a content potion, spell or enchanted item adds to the magicka maximum. */
+  magickaRaise(id: string): MagickaRaise | undefined {
+    const r = ownOf(this.doc.magickaRaises, id);
+    return r && { int: r[0], mult: r[1], worn: r[2] === 1 };
   }
   /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (dialogueFights);
    *  empty when the data has no such line (or the table predates it). */
@@ -1164,6 +1748,31 @@ export class ContentTable {
       if ((r[0] === sp || r[0] === '*') && r[2] === tg && !out.includes(r[1])) out.push(r[1]);
     }
     return out;
+  }
+  /** Finding 1375: the actors a dialogue result of `speaker` has cast `spell` at the player
+   *  (dialogueCasts); empty when the data has no such line (or the table predates it). */
+  dialogueCastActors(speaker: string, spell: string): string[] {
+    const sp = speaker.toLowerCase(), id = spell.toLowerCase();
+    const rows = Array.isArray(this.doc.dialogueCasts) ? this.doc.dialogueCasts : [];
+    const out: string[] = [];
+    for (const r of rows) {
+      if (!Array.isArray(r) || r.length !== 3 || !r.every((x) => typeof x === 'string')) continue;
+      if ((r[0] === sp || r[0] === '*') && r[2] === id && !out.includes(r[1])) out.push(r[1]);
+    }
+    return out;
+  }
+  /** Finding 1379: the quests of `speaker`'s lines that set `actor` on the player once and for all (questAttacks). */
+  questAttackQuests(speaker: string, actor: string): string[] {
+    const sp = speaker.toLowerCase(), ac = actor.toLowerCase();
+    const rows = Array.isArray(this.doc.questAttacks) ? this.doc.questAttacks : [];
+    return rows.filter((r) => Array.isArray(r) && (r[0] === sp || r[0] === '*') && r[1] === ac && typeof r[2] === 'string').map((r) => r[2]);
+  }
+  /** Finding 626: does a dialogue result set this actor on another NPC, or another NPC on it (dialogueFights)?
+   *  Its death there is a quest's: dead for the characters whose fight it was, back for the others soon. */
+  inDialogueFight(recordId: string): boolean {
+    const id = recordId.toLowerCase();
+    const rows = Array.isArray(this.doc.dialogueFights) ? this.doc.dialogueFights : [];
+    return rows.some((r) => Array.isArray(r) && r.length === 3 && (r[1] === id || r[2] === id));
   }
   /** Finding 056: the actors whose calm `script` may order: a 'stopcombat' line, or a 'fight' line
    *  setting exactly `fight`. Empty when the data has none (or the table predates it). */
@@ -1213,6 +1822,12 @@ export class ContentTable {
   factionRanks(id: string): number | undefined | 'unchecked' {
     if (!this.doc.factions) return 'unchecked';
     return this.doc.factions[id.toLowerCase()];
+  }
+
+  /** Finding 621: how many ranks one conversation may raise in this faction (1 to 20). */
+  factionSteps(id: string): number {
+    const n = this.doc.factionSteps?.[id.toLowerCase()];
+    return typeof n === 'number' && Number.isInteger(n) && n > 1 && n <= 20 ? n : 1;
   }
 
   // Engine-minted ids pass, as for items; a custom (spellmaker) record is the RecordStore's to judge.
@@ -1288,9 +1903,29 @@ export class ContentTable {
   }
 
   /** OT3-278: the quest items an actor record carries (questCarriers), lowercased; [] = none. */
+  /** Finding 1389: the stages of the lines in which this actor hands this item to the player; undefined: it never does. */
+  handOverStages(recordId: string, item: string): string[] | undefined {
+    const row = this.doc.handsOver?.[recordId.toLowerCase()]?.[item.toLowerCase()];
+    return Array.isArray(row) ? row.filter((s) => typeof s === 'string') : undefined;
+  }
   questItemsCarriedBy(recordId: string): string[] {
     const list = this.doc.questCarriers?.[recordId.toLowerCase()];
-    return Array.isArray(list) ? list.filter((i) => typeof i === 'string').map((i) => i.toLowerCase()) : [];
+    const own = Array.isArray(list) ? list.filter((i) => typeof i === 'string').map((i) => i.toLowerCase()) : [];
+    const more = PAID_WITH[recordId.toLowerCase()]; // finding 2468: after its key
+    return more && own.includes(more[0]) && !own.includes(more[1]) ? [...own, more[1]] : own;
+  }
+  /** Finding 2468: the item this one is paid together with, or undefined: it is paid for itself. */
+  paidWith(recordId: string, item: string): string | undefined {
+    const more = PAID_WITH[recordId.toLowerCase()];
+    return more?.[1] === item.toLowerCase() ? more[0] : undefined;
+  }
+
+  /** Finding 1849: does a quest this character has begun still ask for a thing this actor carries, and they have none? */
+  thingAhead(actor: string, journal: Readonly<Record<string, number>>, has: (item: string) => boolean): boolean {
+    return this.questItemsCarriedBy(actor).some((item) => {
+      const rows = this.doc.itemAsks?.[item];
+      return Array.isArray(rows) && rows.some(([q, index, from]) => journal[q] !== undefined && journal[q]! >= from && journal[q]! < index) && !has(item);
+    });
   }
 
   isQuestItem(recordId: string): boolean {
@@ -1409,6 +2044,12 @@ export class ContentTable {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_actor_homes', { error: String(err) });
       }
+      try { // finding 1802
+        table.setVictimRefs(JSON.parse(await readFile(join(phaseDir, 'victim-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.victim_refs', { refs: table.victimCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_victim_refs', { error: String(err) });
+      }
       // OT3-780: every placed guard. Missing = none: only arresting guards count, as before.
       try {
         table.setGuardRefs(JSON.parse(await readFile(join(phaseDir, 'guard-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
@@ -1437,6 +2078,13 @@ export class ContentTable {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_member_writes', { error: String(err) });
       }
+      // Finding 498 (OT3-1882): the containers a client script counts from another cell. Missing = none.
+      try {
+        table.setContainerReads(JSON.parse(await readFile(join(phaseDir, 'container-reads.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.container_reads', { refs: table.containerReadList.length });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_container_reads', { error: String(err) });
+      }
       // OT3-945: the objects whose scripts cast at the player. Missing = none: a blessing a shrine's
       // script casts on the client is refused as an unknown active spell, as before.
       try {
@@ -1458,6 +2106,20 @@ export class ContentTable {
         log('info', 'content_table.dialogue_sales', { items: table.dialogueSaleCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_dialogue_sales', { error: String(err) });
+      }
+      // finding 1180: who still has something to tell whom. Missing = a party shares every kill, as before.
+      try {
+        table.setStoryTalk(JSON.parse(await readFile(join(phaseDir, 'story-talk.json'), 'utf8')) as Record<string, unknown>);
+        log('info', 'content_table.story_talk', { actors: table.storyTalkCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_story_talk', { error: String(err) });
+      }
+      // finding 1431: whose line gives somebody else away. Missing = nobody's, as before.
+      try {
+        table.setFollowGifts(JSON.parse(await readFile(join(phaseDir, 'follow-gifts.json'), 'utf8')) as { gives?: unknown; speakers?: unknown });
+        log('info', 'content_table.follow_gifts', { lines: table.followGifts.length });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_follow_gifts', { error: String(err) });
       }
       // finding 192: the objects whose scripts raise a player stat by an amount. Missing = none.
       try {
@@ -1481,6 +2143,13 @@ export class ContentTable {
         log('info', 'content_table.ref_souls', { refs: table.refSoulCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_ref_souls', { error: String(err) });
+      }
+      // Finding 2411: the loose things nobody can pick up. Missing = none.
+      try {
+        table.setKeptClicks(JSON.parse(await readFile(join(phaseDir, 'kept-clicks.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.kept_clicks', { refs: table.keptClickCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_kept_clicks', { error: String(err) });
       }
       // OT3-616: the content's value of every global. Missing = none: a refused write of a global
       // the character never stored is not corrected on the client, as before.
@@ -1649,6 +2318,31 @@ function remapTableKeys<T>(table: Record<string, Record<string, T>>, map: Map<nu
     out[cell] = o;
   }
   return out;
+}
+
+/** Finding 1002: `<local>@<refKey>` with the key re-indexed through `map`; a bare local as it is. */
+function remapStageLocals(raw: ReadonlyMap<string, string[]>, map: Map<number, number>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [stage, names] of raw) {
+    const to = names.flatMap((n) => {
+      const at = n.indexOf('@');
+      if (at < 0) return [n];
+      const key = remapRefKey(n.slice(at + 1), map);
+      return key === null ? [] : [`${n.slice(0, at)}@${key}`];
+    });
+    if (to.length > 0) out.set(stage, to);
+  }
+  return out;
+}
+
+/** Finding 691: an OnDeath script whose effect is the killer's own: a global written, or the player
+ *  given something, taught a topic, ranked or moved. A script that only arms or revives its own body
+ *  (rieklingsword, the colony's spriggans) is not one. */
+function deathIsStory(a: { readsPlayer?: unknown; refWrites?: unknown; addsTopic?: unknown; globalsWritten?: unknown }): boolean {
+  if (Array.isArray(a.globalsWritten) && a.globalsWritten.length > 0) return true;
+  if (onDeathKindsOf(a).size > 0) return true;
+  return Array.isArray(a.refWrites) && Array.isArray(a.readsPlayer) && a.readsPlayer.includes('player-ref')
+    && a.refWrites.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()));
 }
 
 /** OT3-319: what an OnDeath script does to the player besides globals and journal stages. */

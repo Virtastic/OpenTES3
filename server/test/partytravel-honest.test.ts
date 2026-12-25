@@ -251,3 +251,25 @@ test('finding 151: the leader still in the trip\'s cell: the member lands on the
   const go = (await mate.c.waitEvent('PartyFollowGo')).value as Spot;
   assert.deepEqual([go.cellKey, go.x], [BALMORA.cellKey, BALMORA.x + 300], 'beside the leader, where they stand now');
 });
+
+// Finding 802 (OT3-2082): a dead friend lying out the 60 s wait ([rules] downed = false, the default)
+// pressed Follow: the fare was taken, the corpse was moved to the leader, and the respawn then took
+// them to the last town. Down is down (as trades have it since finding 370): refused, nothing taken,
+// and the card stays for the rest of its minute.
+test('finding 802: a dead member cannot be carried along or charged; the offer waits', async (t) => {
+  const { lead, mate, gold } = await boot(t, SEYDA);
+  await leaderTravels(lead, SEYDA, BALMORA, 'jump-first');
+  const prompt = (await mate.c.waitEvent('PartyFollowPrompt')).value as Prompt;
+  mate.c.sendEvent('PlayerStatsDynamic', { hp: { c: 0, b: 50 }, mp: { c: 0, b: 30 }, ft: { c: 0, b: 100 } });
+  await sleep(300);
+  mate.c.sendEvent('PlayerDeath', {});
+  await mate.c.waitEvent('PlayerDeathWait');
+  mate.c.sendEvent('PartyFollow', { acct: prompt.leaderAcct });
+  const r = await Promise.race([
+    mate.c.waitEvent('SocialResult', (v) => (v as { op: string }).op === 'PartyFollow').then((e) => e.value as { ok: boolean; detail: string }),
+    mate.c.waitEvent('PartyFollowGo').then(() => ({ ok: true, detail: 'the corpse was moved' })),
+  ]);
+  assert.deepEqual([r.ok, r.detail], [false, 'in_combat']);
+  assert.equal(await gold(mate, PURSE), PURSE, 'no fare taken from the dead');
+  assert.equal(mate.me().serverMove, undefined);
+});

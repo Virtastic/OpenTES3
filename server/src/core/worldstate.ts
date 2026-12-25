@@ -7,9 +7,12 @@
 // are transactional: first-opener contents become canonical, take/put conserve items,
 // the losing racer gets ok=false.
 
+import { msSince, steadyNow } from './clock';
+import type { StageActRef } from '../phase/stageenable';
+import { randomUUID } from 'node:crypto';
 import { serverLine } from './chat';
 import { msg } from '../l10n';
-import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike } from '../proto/lser';
+import { lToJs, lserNodeCount, str, finite, type LTable, type LValue, type JsLike, PROTO_KEYS, jsToL } from '../proto/lser';
 import { parseObjRef, objRefToJs, netRefKey, parseRefKey, contentRefKey, type ObjRef } from '../proto/ref';
 import { WEAKEN_SCRIPT, type Weakening } from './deathweakens';
 import { GOLD_PEAK_MS, INPUT_DRIVING_MS, type Player, type Roster } from './players';
@@ -17,45 +20,61 @@ import { noteUnpaidFee, purseRose, unpaidFee } from './feepair';
 import { cellsVisible, lodStride, parseExterior, MAX_ABS_COORD, type InterestSettings, loadedCells, isChargenCell } from './movement';
 import { MONTH_DAYS } from './worldtime';
 import { cellsAround, CellTraffic, CORPSE_RESPAWN_HOURS, DEFAULT_RESPAWN_RULES, respawnDelayHours, type RespawnRules } from './respawnpace';
-import { peekActorMoveBatchEpoch } from '../proto/movement';
+import { peekActorMoveBatchEpoch, unpackMove, unquantYaw } from '../proto/movement';
 import { MSG_ACTOR_MOVE_BATCH, packEnvelope, nextBroadcastSeq } from '../proto/envelope';
 import { Authority, snapshotEntryKey, snapshotWithHomes, withoutSnapshotActor, type ActorSnapshot } from './authority';
 import { CellQueue } from '../world/cellqueue';
-import { CellStore, cellMapFull, depositsOver, emptyCellDoc, type CellDoc, type ContainerItems } from '../persist/cellstore';
+import { CellStore, cellMapFull, depositsOver, emptyCellDoc, pruneCharacters, type CellDoc, type ContainerItems } from '../persist/cellstore';
 import { log } from '../log';
 import { levStockIds } from './organic-loot';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
 import { fanOut, eventPayload, pinPayload } from '../proto/fanout';
-import { hintGold, notePursePaid } from './economy';
+import { hintGold, notePickup, notePursePaid } from './economy';
 import { refusals } from './refusals';
 import { itemSources } from './itemsource';
-import { addStates, takeStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
-import type { ItemStateDoc } from '../persist/playerstore';
+import { openTake, resumeTakes, takeLeft, type OpenTake } from './opentakes'; // OT3-1063 finding 915
+import type { KeptClick } from './content-table'; // finding 2411
+import type { SavedTake } from '../persist/playerstore';
+import { addStates, dropOldStates, takeNamed, parseNamedStacks, wireItems, deltaStates, type NamedStack, type ItemMax } from './containerstates';
+import type { ItemStateDoc, OwedSpawn } from '../persist/playerstore';
 import { notePickedSoul } from './pickedsouls';
 import { peerPhaseView, BASE_PHASE, type PhaseOverlay } from '../phase/peertags';
 import { PhaseStreamState } from '../phase/stream';
+import { RecentBlows } from './blows';
+import { CATTLE_SCRIPT, SUBMISSION } from './cattle';
 import { Ghosts, ghostBatch, isGhostNetRef, LOOT_LINGER_MS, type EngageKind } from '../phase/ghosts';
-import { VariantRegistry, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantStats } from '../phase/variants';
+import { layBodies, packCounts, type FollowerPack, type FollowerPacks, type PackOf, type StolenLot } from '../phase/followerpack';
+import { VariantRegistry, type Variant, type BlowOpts, type ForeignOpts, withPeerVariants, variantTagSets, variantPhaseOf, withoutVariantField, VARIANT_FIELD, type VariantDeath, type VariantPose, type VariantStats } from '../phase/variants';
 import { forkLandsBlow, type ForkOutcome, type ForkRequest } from '../phase/fork';
-import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, canonical, type CellFacts, type Fact } from '../phase/facts';
-import { crossCell, type ArrivalRow } from '../phase/relocate';
+import { applyViewerFacts, factDelta, factGoverns, phaseKeyOf, heldOwn, canonical, type CellFacts, type Fact, type Lies, MAX_INV_DELTA_ITEMS } from '../phase/facts';
+import { bodyHere, crossCell, stands, type ArrivalRow, type FarBody } from '../phase/relocate';
 import { causerOf, countedCauserOf } from './causer';
 import type { CaptureEvent, PhaseCapture } from '../phase/capture';
-import { ScriptOrders, ORDER_ONLY_KINDS, orderArgsOk } from './scriptorders';
+import { WalkQueue, type WalkCopy } from './walkqueue';
+import { Unheard } from './unheard';
+import type { WalkOrders, WalkPlace } from './walkorders';
+import { AiWaits } from './aiwaits';
+import { ScriptOrders, ORDER_ONLY_KINDS, exteriorCellOf, orderArgsOk, type OrderInput, type OrderResult } from './scriptorders';
+import type { MadeOrder } from './scriptmade';
 import { PickpocketRolls } from './pickpocket';
 import { ScriptFx, SCRIPT_FX_EVENTS } from './scriptfx';
 import { isWorldSetupScript } from './worldsetup';
 import { takeSent, takeDone } from './takesinflight';
 import { moveStolen, type StolenEntry } from './stolen';
+import { itemsOf, layer, put, withLock, laid } from '../phase/layers';
+import { guardedTimeout } from './beat';
 import { InvEcho, invDeltaOf, withInvDelta, planTake, consumeDelta, deltaCount, lockedByFact, lockRefused, privateSwing, doorOpenRelayed,
   refHiddenFor, variantInvDelta, negateDelta, type ContentLock } from '../phase/inventory';
 
 const MAX_RECORD_ID = 64;
+const LEFT_CELL_MS = 5_000; // finding 1501 (sawCell)
 // Kill credit (killeffects.ts): the players the PEER saw land a blow on the actor in its last
 // 30 s (ActorDeath `hitters`: melee, arrows, their summons and followers -- none of which reach
 // the server). Only a sim peer's list is believed: a degraded-mode human holder could name anyone.
-const MAX_HITTERS = 32;
+// Finding 513: the peer lists ids in ascending order, so a cap below the fighters there can be
+// dropped the players who joined last (at 32: 29 of 61 fighters had no kill). Room for a whole world.
+const MAX_HITTERS = 1024;
 function hittersOf(from: Player, body: LTable): number[] | undefined {
   if (from.system !== true) return undefined;
   const v = body.get('hitters');
@@ -97,7 +116,9 @@ const MAX_CONTAINER_ENTRIES = 512;
 // (Creeper, Mudcrab) is 5,000-10,000. Stacks are bounded by MAX_CONTAINER_ENTRIES only
 // (backlog 344): a 64-stack cap silently refused every bigger merchant or corpse forever.
 const MAX_FIRST_OPEN_GOLD = 50_000;
-// OT3-278 (containers): openers / ops one container's pending seed ask holds (askSeed).
+// OT3-278 (containers): ops ONE PLAYER may park on a container's pending seed ask (parkOnSeed).
+// Finding 513: it was 32 for everyone together, openers included, so in a crowd the 33rd opener of a
+// fresh chest or corpse was never answered. An opener is parked once per player: no cap needed.
 const SEED_ASK_MAX_PARKED = 32;
 // OT3-678: how long past the seed wait the holder's read of a copy it was asked about at its
 // death is still taken (the copy itself is gone from the registry by then).
@@ -126,13 +147,34 @@ const FAR_DISABLE_FREE = 256;
 const FAR_DISABLE_WINDOW_MS = 60_000;
 const MAX_FAR_DISABLES_PER_WINDOW = 12;
 const MAX_HUMAN_ACTOR_SPAWN_COUNT = 10; // backlog 338
+/** Finding 1761: the only items a retail script places: rings that cast a light and are gone three seconds later. Nobody ever
+ *  holds one, so every player who got there was marked for a forged drop. */
+const SCRIPT_LIGHTS: ReadonlySet<string> = new Set(['hroldar_ring', 'ulfgar_ring', 'ritual_ring', 'glenmoril_ring_bm']);
 // #365: one stack in a first-open roll. No levelled list or merchant stocks more than a few
 // dozen of one thing; "64 stacks x 10,000 daedric" was legit for friends via server take.
 const MAX_FIRST_OPEN_STACK = 100;
+// Finding 1762: BUT THE GAME DOES. Missun Akin sells 200 bonemold arrows, two chests in the Vivec cantons hold 500 chitin
+// arrows, a closet in the Corprusarium 246 Dwemer coins: 19 records hold more than a hundred of one thing. A stack up to the
+// largest of those, and worth no more than a purse may hold, is a list, not a claim.
+const MAX_CONTENT_STACK = 500;
+const MAX_CONTENT_STACK_WORTH = 15_000; // the dearest, the 246 coins: 12,300
 // #364: how far a player may reach for a loose object whose position the server knows
 // (spawned or moved refs; content refs have no server-side pose). A little past activation
 // distance plus the pose stream's lag.
 const OBJECT_REACH = 512;
+/** Finding 1446: how long after a join a claim may come from the page before. */
+const STORED_FOLLOW_MS = 60_000;
+/** Finding 1444: from this Fight on an actor attacks whoever comes near, whatever it thinks of them. */
+const HOSTILE_ON_SIGHT = 70;
+const STOPPED_WITH_CALM_MS = 3_000;
+/** Finding 1444: whose own story script calms somebody whose record attacks on sight (all of them in the three games, the ones below left
+ *  out). The simulator tells an NPC's Fight a moment after the place has loaded and a creature's never (actors.lua: it goes with the
+ *  disposition), while the script says its calm once, in its first frame: Krish and the spriggans were never calm toward anybody. */
+const HOSTILE_BY_RECORD = new Set(['krishscript', 'treesprigscript', 'spuriousscript', 'smugscript', 'mandasguards']);
+/** Not a story's calm: the vampires' scripts go by the body in front of them (mwmp/clanlair.hpp), a mine's blighted workers
+ *  (one record in twenty mines) by the queen of the mine. */
+const NO_STORY_CALM = new Set(['vampire_aundae', 'vampire_berne', 'vampire_quarra', 'mararascript', 'mertascript', 'irarakscript',
+  'diseaseashchancrekw']);
 // OT3-1063 (sp-with-friends 005): what Telekinesis lets an honest hand take or open. OpenMW adds the
 // effect's magnitude in feet (22.1 units each) to iMaxActivateDist (192): a 100 ft custom spell
 // reaches ~2400 units. A loose object's TAKE or LOCK (an Open spell cast at it) up to this far is
@@ -146,6 +188,10 @@ const REACH_FAR = 3000;
 // #364: an actor the holder has streamed is not loot. Refs seen in ActorMoveBatch are
 // remembered per cell for this long; take/delete/move on one is refused as `actor_ref`.
 const ACTOR_REF_TTL_MS = 10 * 60_000;
+/** Finding 1757: how long an honest page may still show an actor in the cell it left. */
+const ACTOR_LEFT_MS = 5_000;
+/** Finding 1759: the horker of BM_Water: the only actor placed by the three masters whose record has a package about the player. */
+const RECORD_ESCORTS_PLAYER = 'bm_horker_swim_unique';
 // #363: scripted "this NPC is now there" claims per player per minute (a Heart-chamber
 // script fires once; a modified client teleporting every quest NPC into the void does not).
 const MAX_POSITION_CLAIMS_PER_MIN = 5;
@@ -164,6 +210,9 @@ const PERSUADE_PER_S = 40;
 // needed only an addressable ref, which for content objects the server cannot check exists.
 // Two thousand each is far past any honest cell and leaves half the ceiling for the rest.
 const MAX_PLACED_PER_CELL = 2000;
+// OT3-1063 finding 650: what a human may send about a spawned (net) object only in the cell whose
+// doc holds it. A take and the container family answer for themselves ('gone', the seed ask).
+const NET_HERE_ONLY: ReadonlySet<string> = new Set(['ObjectDelete', 'ObjectMove', 'ObjectLock', 'ObjectTrap', 'ObjectEnabled']);
 const MAX_DELETED_PER_CELL = 2000;
 // OT3-167: litter caps. What players drop (not what the world peer places) is bounded per
 // account per cell and per cell; at a cap the OLDEST such drop expires to make room, so a
@@ -185,10 +234,23 @@ const MAX_MEMBER_VARS_PER_CELL = 2000;
 // trimmed, least essential first, and logged. 60k leaves the envelope and the rest of the
 // event some room under the ceiling.
 export const CELL_STATE_NODE_BUDGET = 60_000;
-function memberVarEntries(doc: CellDoc): number {
+/** Finding 2153: what of a place's script values goes out. One value over the cap (an actor who walked in with five into a place
+ *  that held 1,999) and NONE went, without a word: after a restart of the simulator every script there began from nothing.
+ *  Now the cap's worth goes, whole rows, the game's own people and things (`c:`) before creatures made on the way. */
+function memberVarsToSend(doc: CellDoc, cellKey: string): CellDoc['memberVars'] {
+  const rows = Object.entries(doc.memberVars ?? {});
   let n = 0;
-  for (const vars of Object.values(doc.memberVars ?? {})) n += Object.keys(vars).length;
-  return n;
+  for (const [, vars] of rows) n += Object.keys(vars).length;
+  if (n <= MAX_MEMBER_VARS_PER_CELL) return doc.memberVars;
+  const out: NonNullable<CellDoc['memberVars']> = {};
+  let sent = 0;
+  for (const own of [true, false]) for (const [ref, vars] of rows) {
+    const k = Object.keys(vars).length;
+    if (ref.startsWith('c:') !== own || sent + k > MAX_MEMBER_VARS_PER_CELL) continue;
+    out[ref] = vars; sent += k;
+  }
+  log('warn', 'world.cell_vars_trimmed', { cellKey, values: n, sent, cap: MAX_MEMBER_VARS_PER_CELL });
+  return out;
 }
 // A single barter window cannot move more gold than the richest vendor in the game holds many
 // times over. This does not stop a player selling honestly; it bounds GRIEFING -- a negative
@@ -207,6 +269,7 @@ const GOLD_RESTOCK_HOURS = 24;
 // larger than the unsettled one, so the exceeds_* bounds still hold.
 const GOLD_OPS_PER_MIN = 30;
 const BARTER_PAIR_MS = 20_000;
+const TOLD_BEFORE_MS = 1000; // a pack told this shortly before the BarterDone, its gold changed by as much: that trade's
 // OT3-1063 finding 040: an item op that failed this long before the BarterDone still counts as the
 // trade's own (the client sends the BarterDone first, but a put refused at request time is answered
 // before the BarterDone's lane runs).
@@ -254,14 +317,16 @@ const UNIQUE_OPEN_WORLD_HOURS = CORPSE_RESPAWN_HOURS;
 // and a merchant whose restock fell due around a month boundary was simply not restocked
 // until the calendar caught up again. MONTH_DAYS is imported rather than restated for that
 // reason: one copy of the calendar, or it drifts again.
-function absGameHours(t: { gameHour: number; day: number; month: number; year: number }): number {
+export function absGameHours(t: { gameHour: number; day: number; month: number; year: number }): number {
   let days = t.year * 365 + (t.day - 1); // sum(MONTH_DAYS) === 365; no leap years in-game
   for (let m = 0; m < t.month - 1; m++) days += MONTH_DAYS[m] ?? 30;
   return days * 24 + t.gameHour;
 }
 
-/** OT3-475: Confiscated messages one player may file in a minute (one per stolen stack). */
+/** OT3-475: Confiscated messages one player may file in a minute; finding 1536: with this many stacks in one (a page sends 100). */
 const MAX_CONFISCATED_PER_MIN = 64;
+const MAX_PACK_LOTS = 64;
+const MAX_CONFISCATED_AT_ONCE = 128;
 
 const WORLD_EVENTS = new Set([
   'ObjectSpawnRequest',
@@ -279,6 +344,8 @@ const WORLD_EVENTS = new Set([
   'ResyncRequest',
   'ScriptEffect',
   'BarterDone', // OT3-314
+  'PeerArrowStuck', // OT3-1063 finding 294
+  'FollowerUsed', // OT3-1063 finding 751
 ]);
 
 // OT3-286: WHAT A QUEST SCRIPT DID TO A REF (mwmp/puppets.hpp ScriptNote effect kinds, sent by
@@ -331,12 +398,16 @@ export interface CausedObjectEvent {
 // ActorEffects (#296): the magic that SHOWS on an NPC (invisibility, chameleon, paralyze,
 // levitate...), diffed by the holder; puppets add/remove the same active effects.
 // ActorSay (#217): a scripted Say the peer's engine played to nobody; puppets play the line.
+// ActorProjectile (finding 537): a shot or spell bolt an NPC or creature loosed on the peer; the
+// viewers' engines fly a cosmetic copy from its puppet (combat.ts projectile() is the players').
+// ActorCast (finding 538): the spell an NPC or creature starts, for its gesture, sound and glow.
 const ACTOR_RELAY_EVENTS = new Set([
   'ActorStatsDynamic', 'ActorEquip', 'ActorAI', 'ActorDisposition', 'ActorCellChange', 'ActorEffects', 'ActorSay',
+  'ActorProjectile', 'ActorCast',
 ]);
 // ActorRevive (#293) is ActorDeath's inverse: the doc forgets the death, then it relays.
 // ActorRerolled (OT3-664): the holder's answer to an ActorReroll (a levelled list re-rolled, or not).
-const ACTOR_EVENTS = new Set([...ACTOR_RELAY_EVENTS, 'ActorSnapshot', 'ActorDeath', 'ActorRevive', 'ActorRerolled']);
+const ACTOR_EVENTS = new Set([...ACTOR_RELAY_EVENTS, 'ActorSnapshot', 'ActorDeath', 'ActorRevive', 'ActorRerolled', 'ActorHitBy']);
 
 function coord(v: LValue | undefined): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= MAX_ABS_COORD ? v : undefined;
@@ -345,13 +416,43 @@ function coord(v: LValue | undefined): number | undefined {
 // OT3-1220: where the holder's actor took the blow that this bar report carries, so a watcher's
 // puppet bleeds at the contact point. Cosmetic: only a finite in-world x/y/z, in whole units,
 // travels; anything else is stripped and the bars relay without it.
+const ARMOUR_SOUNDS = new Set(['Light Armor Hit', 'Medium Armor Hit', 'Heavy Armor Hit']); // omw/combat/local.lua applyArmor
 function boundHitPos(out: Record<string, JsLike>): void {
+  const was = out['was']; // finding 639: what an NPC last wounded it with
+  if (was !== undefined && !(typeof was === 'string' && was.length > 0 && was.length <= 64)) delete out['was'];
+  if (out['kd'] !== undefined && out['kd'] !== true) delete out['kd']; // finding 1977: the blow threw it down
+  if (out['blk'] !== undefined && !ARMOUR_SOUNDS.has(out['blk'] as string)) delete out['blk']; // finding 1978: a shield stopped it
+  if (out['pn'] !== undefined && out['pn'] !== true) delete out['pn']; // finding 1979: a punch landed
+  if (out['arm'] !== undefined && !ARMOUR_SOUNDS.has(out['arm'] as string)) delete out['arm']; // finding 2100: the armour it met
   const h = out['hit'];
   if (h === undefined) return;
   const t = h !== null && typeof h === 'object' && !Array.isArray(h) ? h as Record<string, JsLike> : undefined;
   const x = coord(t?.['x'] as LValue), y = coord(t?.['y'] as LValue), z = coord(t?.['z'] as LValue);
   if (x === undefined || y === undefined || z === undefined) delete out['hit'];
-  else out['hit'] = { x: Math.round(x), y: Math.round(y), z: Math.round(z) };
+  else {
+    const by = t?.['by']; // finding 633: the record id of what an NPC struck with
+    out['hit'] = { x: Math.round(x), y: Math.round(y), z: Math.round(z), ...(typeof by === 'string' && by.length > 0 && by.length <= 64 ? { by } : {}) };
+  }
+}
+
+// Finding 537: a shot as combat.ts projectile() bounds a player's: a known kind, a short id, a launch
+// point in the world, a unit direction and a sane speed. undefined = malformed.
+const SHOT_KINDS = new Set(['arrow', 'bolt', 'thrown', 'magic']);
+function actorShot(body: LTable): Record<string, JsLike> | undefined {
+  const vec = (k: string): { x: number; y: number; z: number } | undefined => {
+    const t = body.get(k);
+    if (!(t instanceof Map)) return undefined;
+    const x = coord((t as LTable).get('x')), y = coord((t as LTable).get('y')), z = coord((t as LTable).get('z'));
+    return x === undefined || y === undefined || z === undefined ? undefined : { x, y, z };
+  };
+  const kind = body.get('kind');
+  const from = vec('from'), dir = vec('dir'), speed = finite(body.get('speed'));
+  if (typeof kind !== 'string' || !SHOT_KINDS.has(kind) || !from || !dir || speed === undefined || speed < 0 || speed > 10_000) return undefined;
+  const len = Math.hypot(dir.x, dir.y, dir.z);
+  const idKey = kind === 'magic' ? 'spellId' : 'recordId';
+  const id = str(body.get(idKey), 64);
+  if (!id || len < 0.9 || len > 1.1) return undefined;
+  return { kind, [idKey]: id, from, dir: { x: dir.x / len, y: dir.y / len, z: dir.z / len }, speed };
 }
 
 // GOLD IS A STACK (see playerstate.ts): 10,001 gold dropped or stashed was silently invalid
@@ -375,7 +476,7 @@ const GOLD = 'gold_001';
 // excluded: its [] can be the unique no-drop strip (actorDeath), which must stand.
 // OT3-286: the args each ScriptEffect kind carries (objects.lua effectArgs). Loose on optional
 // fields, strict on types, so a malformed sender is told apart from an old one.
-function scriptEffectArgsOk(kind: string, a: Record<string, JsLike>): boolean {
+export function scriptEffectArgsOk(kind: string, a: Record<string, JsLike>): boolean {
   const num = (v: JsLike | undefined, opt = true) => (v === undefined ? opt : typeof v === 'number' && Number.isFinite(v));
   const s = (v: JsLike | undefined, max: number, opt = true) => (v === undefined ? opt : typeof v === 'string' && v.length <= max);
   switch (kind) {
@@ -391,7 +492,8 @@ function scriptEffectArgsOk(kind: string, a: Record<string, JsLike>): boolean {
         && s(a.destCellKey, MAX_CELL_KEY) && s(a.cellName, MAX_CELL_KEY);
     case 'ai':
       return typeof a.package === 'string' && AI_PACKAGES.has(a.package) && s(a.target, MAX_RECORD_ID)
-        && s(a.destCellKey, MAX_CELL_KEY) && num(a.x) && num(a.y) && num(a.z);
+        && s(a.destCellKey, MAX_CELL_KEY) && num(a.x) && num(a.y) && num(a.z)
+        && (a.sneak === undefined || typeof a.sneak === 'boolean'); // finding 2062: the walk of somebody told to sneak
     case 'combat': return (a.on === undefined || typeof a.on === 'boolean') && s(a.target, MAX_RECORD_ID);
   }
   return orderArgsOk(kind, a); // OT3-291
@@ -418,6 +520,16 @@ function isUnseededContainer(c: CellDoc['containers'][string], dead: boolean): b
   return c.stateSeq === 1 && c.items.length === 0 && c.gold === undefined && !dead;
 }
 
+/** A killer's own part of a body's record goes (not `chars`). */
+function forgetBody(fc: NonNullable<CellDoc['forkCorpses']>[string], charId: string): void {
+  for (const k of ['views', 'gifts', 'since', 'laid'] as const) {
+    const m = fc[k];
+    if (m?.[charId] === undefined) continue;
+    delete m[charId];
+    if (Object.keys(m).length === 0) delete fc[k];
+  }
+}
+
 /** OT3-82: PER-CHARACTER LOOT. Every corpse and chest is looted from the character's own copy,
  *  so three players who killed one mudcrab each find its loot, and a take never empties anyone
  *  else's view. Merchants (a purse) stay shared -- their stock is one shop -- and so does the
@@ -435,6 +547,22 @@ export function containerView(cont: CellDoc['containers'][string], charId: strin
   return (cont.views[charId] = { items: (organicRoll ?? cont.items).map((i) => ({ ...i })), stateSeq: cont.stateSeq,
     ...(cont.organic && nowH !== undefined ? { atH: nowH } : {}),
     ...(organicRoll ? { roll: organicRoll.map((i) => ({ ...i })) } : {}) });
+}
+
+/** Finding 1721: `items` on top of what `to` holds, their wear and charge with them. */
+function addItems(to: { items: ContainerItems }, items: ContainerItems): void {
+  for (const i of items) {
+    let have = to.items.find((x) => x.id.toLowerCase() === i.id.toLowerCase());
+    if (have) have.n += i.n; else to.items.push(have = { id: i.id, n: i.n });
+    if (i.st) addStates(have, i.st);
+  }
+}
+/** Finding 1721: what each character has PUT into a row: over what it holds and first held. */
+function laidBy(cont: CellDoc['containers'][string], had?: (charId: string, itemId: string) => boolean): [string, ContainerItems][] {
+  const base = [...cont.items, ...depositsOver(cont.items, cont.origin ?? [])];
+  // `had` (finding 1722): an artifact they have taken from it before can only be there because they put it back.
+  return Object.entries(cont.views ?? {}).map(([c, v]): [string, ContainerItems] =>
+    [c, depositsOver(had ? base.filter((i) => !had(c, i.id)) : base, v.items)]).filter(([, i]) => i.length > 0);
 }
 
 /** OT3-380: a plant regrows. A character's view of an organic container older than this many
@@ -496,12 +624,56 @@ export function actorStreamed(p: Pick<Player, 'system' | 'inChargen'>): boolean 
   return p.system === true || p.inChargen !== true;
 }
 
+/** OT3-1063 finding 270: WHY A PRIVATE SPAWN IS SWEPT, or undefined to keep it. A script's actor
+ *  spawn is private to its character's world (OT3-278) and goes when its owner leaves or after
+ *  the TTL: an ambusher, a summoned guard. But a spawn that FOLLOWS its own character is a
+ *  companion the player paid for: Rerlas Mon's pets (MS_BadPets: PlaceAtPC rat_pack_rerlas for
+ *  100 gold, the pack rat whose inventory is a companion share, and the rat and scrib) vanished
+ *  15 minutes after the purchase or at the owner's logout, with everything stored in the pack
+ *  rat. It is kept while its follow claim names its owner's character (`followCharId`).
+ *  Finding 636: and a LIVING spawn its owner's quest counts (`countedAlive`): hunterScript adds one
+ *  to `huntercount` for the Skaal hunter it places, the hunter's OnDeath takes it back and BM_Ceremony2
+ *  waits for zero. The count is saved with the character, so the hunter waits for them too. */
+export function privateSpawnSweep(s: { charId: string; at: number; by?: string; pet?: true }, gone: string | undefined, online: ReadonlySet<string>,
+  now: number, ttlMs: number, followCharId: string | undefined, countedAlive = false): 'owner_left' | 'timeout' | undefined {
+  if (followCharId !== undefined && followCharId === (s.by ?? s.charId)) return undefined;
+  // Finding 746: a pet that was told to stay, or was killed, is still its buyer's, with what it carries
+  // (the body goes by the rule for bodies, liveDeaths). `at` = the last time it was told anything.
+  if (countedAlive || s.pet) return now - s.at > COUNTED_SPAWN_TTL_MS ? 'timeout' : undefined;
+  const here = (c: string | undefined): boolean => c !== undefined && c !== gone && online.has(c);
+  if (!here(s.charId) && !here(s.by)) return 'owner_left';
+  return now - s.at > ttlMs ? 'timeout' : undefined;
+}
+
+type PrivateAsk = { id: number; charId: string; by: string; also?: string[]; ask?: number; left: number; at: number; x: number; y: number; z: number; to?: number };
+
+/** Finding 1756: "Stay" this fresh belongs to the talk the last session was cut in. */
+const STAY_TALK_MS = 2 * 60_000;
+
+/** Finding 636: how long a counted spawn waits for a character who does not come back. */
+const COUNTED_SPAWN_TTL_MS = 60 * 24 * 3600_000;
+
+/** OT3-1063 finding 271: may this character claim the follow of this private spawn without a
+ *  conversation with it? Only its own (a pet its PlaceAtPC bought: nobody else can see it). */
+export function ownPrivateSpawnClaim(s: { charId: string; by?: string } | undefined, charId: string): boolean {
+  return s !== undefined && (s.by ?? s.charId) === charId;
+}
+
+/** OT3-1063 finding 704: is this private spawn in the world of `viewChar` (viewerOf)? It stands in the
+ *  world its asker saw (finding 120: a party follower's is the leader's) AND in the asker's own (`by`):
+ *  when the leader went, the hunters a follower's own script placed and counts, their pet, their
+ *  assassin were gone for them, with nothing to bring them back. */
+export function spawnInWorld(s: { charId: string; by?: string }, viewChar: string | undefined): boolean {
+  return viewChar !== undefined && (s.charId === viewChar || s.by === viewChar);
+}
+
 /** OT3-278: a cell body for one human viewer: another character's private spawns left out
- *  (`viewChar` = the character whose world they see). The same object when the cell has none. */
+ *  (`viewChar` = the character whose world they see). The same object when the cell has none.
+ *  `shown` (finding 744): worldstate's own answer for one, undefined = it does not know it. */
 export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc, viewChar: string | undefined,
-  viewPhase?: string): Record<string, JsLike> {
-  const hidden = Object.values(doc.placed).filter((p) => (p.owner !== undefined && p.owner.charId !== viewChar)
-    || (p.phases !== undefined && viewPhase !== undefined && !p.phases.includes(viewPhase))); // OT3-805
+  viewPhase?: string, shown?: (netId: number) => boolean | undefined): Record<string, JsLike> {
+  const hidden = Object.values(doc.placed).filter((p) => (p.owner !== undefined && !(shown?.(p.netId) ?? spawnInWorld(p.owner, viewChar)))
+    || (p.phases !== undefined && viewPhase !== undefined && !p.phases.includes(viewPhase) && shown?.(p.netId) !== true)); // OT3-805, finding 777
   if (hidden.length === 0) return body;
   const gone = new Set(hidden.map((p) => p.netId));
   return { ...body, placed: (body['placed'] as { netId: number }[]).filter((p) => !gone.has(p.netId)) as unknown as JsLike };
@@ -509,7 +681,7 @@ export function withoutPrivateSpawns(body: Record<string, JsLike>, doc: CellDoc,
 
 /** OT3-805: the phase keys a sim peer's summon inherited from its summoner (ObjectSpawnRequest
  *  `phases`), bounded; undefined = none (it is in every phase, as before). */
-const MAX_SPAWN_PHASES = 32;
+const MAX_SPAWN_PHASES = 256; // as many as the engine tells apart (phasemask.hpp); at 32 the 33rd phase in the cell showed the summon to all (finding 1876)
 export function spawnPhasesOf(body: LTable): string[] | undefined {
   const v = body.get('phases');
   if (!(v instanceof Map)) return undefined;
@@ -527,6 +699,13 @@ const CELL_BASE_MAX = 256;
 /** OT3-452: does this viewer get exactly the viewer-less cellStateBody of this cell? True when
  *  nothing in it is theirs: no ref they took or opened by hand, no container copy of their own,
  *  no own NPC locals (pass undefined when the body carries none), no facts, no arrivals. */
+/** Finding 1140: where the sim peer says an actor fell (ActorDeath x/y/z/rotZ). */
+function fellAt(body: LTable): VariantPose | undefined {
+  const [x, y, z] = [finite(body.get('x')), finite(body.get('y')), finite(body.get('z'))];
+  if (x === undefined || y === undefined || z === undefined || Math.max(Math.abs(x), Math.abs(y), Math.abs(z)) > MAX_ABS_COORD) return undefined;
+  return { x, y, z, rotZ: finite(body.get('rotZ')) ?? 0 };
+}
+
 export function viewerFree(doc: CellDoc, charId: string | undefined, ownMemberVars: Record<string, unknown> | undefined,
   facts: CellFacts | undefined, arrivals: readonly ArrivalRow[] | undefined): boolean {
   if (ownMemberVars && Object.keys(ownMemberVars).length > 0) return false;
@@ -537,19 +716,22 @@ export function viewerFree(doc: CellDoc, charId: string | undefined, ownMemberVa
   for (const who of Object.values(doc.unlocked ?? {})) if (who.includes(charId)) return false;
   for (const who of Object.values(doc.disarmed ?? {})) if (who.includes(charId)) return false; // finding 021
   for (const c of Object.values(doc.containers)) if (c.views?.[charId] !== undefined) return false;
+  for (const b of Object.values(doc.forkCorpses ?? {})) if (b.chars.includes(charId)) return false; // finding 1140
   return true;
 }
 
+type SharedWaits = (cellKey: string, vars: CellDoc['memberVars']) => CellDoc['memberVars'];
+
 export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], withMemberVars: boolean,
   charId?: string, ownMemberVars?: Record<string, Record<string, number>>, facts?: CellFacts,
-  arrivals?: readonly ArrivalRow[], corpse?: (refKey: string) => boolean, ownOverFacts = false,
-  staleShared?: (refKey: string) => boolean): Record<string, JsLike> {
+  arrivals?: readonly ArrivalRow[], corpse?: (refKey: string) => boolean | VariantPose, ownOver: readonly string[] = [],
+  staleShared?: (refKey: string) => boolean, waits?: SharedWaits): Record<string, JsLike> {
   const locks: Record<string, JsLike> = {};
   for (const [key, level] of Object.entries(doc.locks)) locks[key] = level === null ? {} : { lockLevel: level };
   for (const key of unlockedBy(doc, charId)) locks[key] = {}; // OT3-381: what this character opened by hand
   const body: Record<string, JsLike> = {
     cellKey,
-    placed: Object.values(doc.placed).map(({ byAccount: _owner, owner: _private, phases: _phases, stolen: _stolen, ...p }) => p), // the owner (and OT3-805 phases) stay server-side
+    placed: Object.values(doc.placed).map(({ byAccount: _owner, owner: _private, phases: _phases, stolen: _stolen, engine: _engine, ...p }) => p), // the owner (and OT3-805 phases) stay server-side
     deleted: [...doc.deleted, ...takenBy(doc, charId)],
     moved: { ...doc.moved },
     locks,
@@ -575,9 +757,10 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
     ...(doc.awayActors && Object.keys(doc.awayActors).length > 0 ? { away: { ...doc.awayActors } } : {}),
     ...(doc.visitors && Object.keys(doc.visitors).length > 0 ? { visitors: { ...doc.visitors } } : {}),
   };
-  // Bounded like placed/deleted; past the cap the cell simply sends none.
   if (withMemberVars) {
-    const mv: Record<string, Record<string, number>> = memberVarEntries(doc) <= MAX_MEMBER_VARS_PER_CELL ? { ...(doc.memberVars ?? {}) } : {};
+    // Finding 818: without what is no longer filed (a skull's "already moved"): old rows would reach every new sim peer.
+    const saved = memberVarsToSend(doc, cellKey);
+    const mv: Record<string, Record<string, number>> = { ...(waits ? waits(cellKey, saved) : saved) };
     // OT3-1063 (finding 185): a client-class script's locals in the SHARED record are the sim peer's
     // dummy run from before OT3-792 (live 2026-11-16..28; hircine2Script speech 11 polls a box that
     // never opens). Nobody writes them any more (scriptClasses on, or peerClientLocals "drop"), so
@@ -591,8 +774,8 @@ export function cellStateBody(cellKey: string, doc: CellDoc, deaths: string[], w
   applyViewerFacts(cellKey, body, facts, arrivals, corpse); // OT3-271 (+ OT3-1481 corpse): + refs moved in from other cells
   // OT3-1619 (finding 150): `facts` are another character's world (a party follower sees the
   // anchor's) and `charId` is the player's own rows: a lock they opened by hand stays open for
-  // them over the anchor's quest lock, as every server check reads it (WorldState.lockView).
-  if (ownOverFacts) for (const key of unlockedBy(doc, charId)) locks[key] = {};
+  // them over the anchor's quest lock, as every server check reads it (WorldState.lockView): `ownOver`, from ownOpened.
+  for (const key of ownOver) locks[key] = {};
   let nodes = lserNodeCount(body);
   if (nodes <= CELL_STATE_NODE_BUDGET) return body;
   const dropped: Record<string, number> = {};
@@ -752,36 +935,69 @@ export function noteStockShort(cont: CellDoc['containers'][string], itemId: stri
 
 /** OT3-367: SOLD-IN STOCK EXPIRES. A shared merchant kept everything every player ever sold it,
  *  so its stock (and the cell doc) only grew, up to the 512-entry cap past which every sale of a
- *  new kind is refused. At each 24h restock, per record id, the surplus over the first-seen
- *  stock (`origin`; 0 for an id it never held) that was ALSO a surplus at the previous restock
- *  is removed: a sale stays buyable back for at least one restock period (one to two game days).
- *  Quest items are never touched. `seen` is the previous restock's surplus ids; returns the
- *  units removed and this restock's surplus ids (what is still over, after the trim). */
-export function expireSoldStock(items: ContainerItems, origin: ContainerItems, seen: readonly string[] | undefined,
-  keep: (id: string) => boolean = () => false): { removed: number; seen: string[] } {
+ *  new kind is refused. At each 24h restock, per record id, the units over the first-seen stock
+ *  (`origin`; 0 for an id it never held) that were ALSO over it at the previous restock are
+ *  removed: a sale stays buyable back for at least one restock period (one to two game days).
+ *  Quest items are never touched. `seen` is what was over at the previous restock and has not been
+ *  bought since (noteSoldTaken); returns the units removed and what is still over, after the trim.
+ *  Finding 917: UNITS, NOT IDS. `seen` named the ids only, so at a trader where others sell the same
+ *  thing every day a sale of a minute ago went with yesterday's (an older build's list, `soldSeen`, counts for nothing). */
+export function expireSoldStock(items: ContainerItems, origin: ContainerItems, seen: Readonly<Record<string, number>> | undefined,
+  keep: (id: string) => boolean = () => false): { removed: number; seen: Record<string, number> } {
   const base = new Map<string, number>();
   for (const o of origin) base.set(o.id.toLowerCase(), (base.get(o.id.toLowerCase()) ?? 0) + o.n);
   const have = new Map<string, number>();
   for (const i of items) have.set(i.id.toLowerCase(), (have.get(i.id.toLowerCase()) ?? 0) + i.n);
-  const before = new Set(seen ?? []);
-  const next: string[] = [];
+  const before = new Map(Object.entries(seen ?? {}));
+  const next: Record<string, number> = {};
   let removed = 0;
   for (const [k, n] of have) {
     if (k === GOLD || keep(k)) continue;
-    let over = n - (base.get(k) ?? 0);
+    const over = n - (base.get(k) ?? 0);
     if (over <= 0) continue;
-    if (!before.has(k)) { next.push(k); continue; }
-    // Trim the surplus from the last stacks first (a put appends; the roll's stack comes first).
-    for (let j = items.length - 1; j >= 0 && over > 0; j--) {
+    const old = Math.min(over, before.get(k) ?? 0);
+    if (over > old) next[k] = over - old;
+    // Trim from the last stacks first (a put appends; the roll's stack comes first).
+    let left = old;
+    for (let j = items.length - 1; j >= 0 && left > 0; j--) {
       const it = items[j]!;
       if (it.id.toLowerCase() !== k) continue;
-      const cut = Math.min(it.n, over);
-      takeStates(it, cut); // OT3-969: the sold-in stacks (put last) are the surplus, their states with them
-      it.n -= cut; over -= cut; removed += cut;
+      const cut = Math.min(it.n, left);
+      dropOldStates(it, cut, over - old); // OT3-969: the sold-in stacks are the surplus, their states with them
+      it.n -= cut; left -= cut; removed += cut;
       if (it.n === 0) items.splice(j, 1);
     }
   }
   return { removed, seen: next };
+}
+
+/** Finding 917: some of `itemId` just left a merchant's row: of what was over its first-seen stock at the last restock,
+ *  no more is left than is over it now. */
+export function noteSoldTaken(cont: Pick<CellDoc['containers'][string], 'items' | 'origin' | 'soldOver'>, itemId: string): void {
+  const k = itemId.toLowerCase();
+  if (cont.soldOver?.[k] === undefined) return;
+  const count = (list: ContainerItems | undefined): number => (list ?? []).reduce((n, i) => n + (i.id.toLowerCase() === k ? i.n : 0), 0);
+  const over = count(cont.items) - count(cont.origin);
+  if (over > 0) cont.soldOver[k] = Math.min(cont.soldOver[k], over); else delete cont.soldOver[k];
+  if (Object.keys(cont.soldOver).length === 0) delete cont.soldOver;
+}
+
+/** Finding 788: A TRADER WHO DIED IS A BODY. The purse is what makes a row one shop for everybody (containerView), and
+ *  every living actor somebody traded with or pickpocketed has one. It stayed on the body: the first character to loot it
+ *  left nothing for the friends who fought beside them. The row loses its shop at the death and is looted like any other
+ *  body, each from their own copy. Not while it holds more than it was first seen with: that is what players sold or
+ *  stored there, one thing each, and copies would multiply it. True = changed. */
+export function traderToBody(cont: CellDoc['containers'][string]): boolean {
+  if (cont.gold === undefined || !cont.origin) return false;
+  const own = new Map<string, number>();
+  for (const o of cont.origin) own.set(o.id.toLowerCase(), (own.get(o.id.toLowerCase()) ?? 0) + o.n);
+  for (const i of cont.items) own.set(i.id.toLowerCase(), (own.get(i.id.toLowerCase()) ?? 0) - i.n);
+  const rolled = levStockIds(cont.levStock); // a restock's fresh roll is the trader's own
+  for (const [id, left] of own) if (left < 0 && !rolled.has(id)) return false;
+  for (const k of ['gold', 'goldOrigin', 'goldRestockAt', 'purses', 'restock', 'soldSeen', 'soldOver', 'fixedOutAt', 'levStock'] as const) delete cont[k];
+  cont.origin = cont.items.map((i) => ({ ...i }));
+  cont.stateSeq += 1;
+  return true;
 }
 
 /** OT3-126: the client's list of restocking record ids (strings), bounded like contents. */
@@ -795,6 +1011,13 @@ function parseIdList(v: LValue | undefined): Set<string> | undefined {
   return out;
 }
 
+/** The same things in the same numbers, whatever the order, the spelling or the split into entries. */
+export function sameContents(a: ContainerItems, b: ContainerItems): boolean {
+  const n = new Map<string, number>();
+  for (const i of a) n.set(i.id.toLowerCase(), (n.get(i.id.toLowerCase()) ?? 0) + i.n);
+  for (const i of b) n.set(i.id.toLowerCase(), (n.get(i.id.toLowerCase()) ?? 0) - i.n);
+  return [...n.values()].every((v) => v === 0);
+}
 function parseItems(v: LValue | undefined): ContainerItems | undefined {
   if (!(v instanceof Map) || v.size > MAX_CONTAINER_ENTRIES) return undefined;
   const out: ContainerItems = [];
@@ -806,6 +1029,13 @@ function parseItems(v: LValue | undefined): ContainerItems | undefined {
     out.push({ id, n });
   }
   return out;
+}
+
+/** Finding 1435: the players of an ActorAI's `also`, or undefined: none, or not a list of player ids. */
+function alsoOf(body: LTable): number[] | undefined {
+  const ids = lToJs(body.get('also'));
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_HITTERS) return undefined;
+  return ids.every((id) => Number.isInteger(id) && (id as number) >= 0) ? ids as number[] : undefined;
 }
 
 export class WorldState {
@@ -825,21 +1055,44 @@ export class WorldState {
   // stand still can then be told apart from a peer that is not streaming, a holder/epoch
   // mismatch, and a relay that skips the player -- without enabling /metrics.
   private relayStats = { accepted: new Map<string, number>(), rejected: new Map<string, number>(), sent: new Map<string, number>(), shed: new Map<string, number>(), phaseWait: new Map<string, number>() };
+  // OT3-1063 finding 351: the per-RECIPIENT counts (sent, shed, phaseWait) are kept by Player and
+  // cell, not by a `${name}@${cell}` string: that string, its Map bump and a clock read ran once
+  // per recipient per actor batch (~40% of the relay's CPU) for a line written twice a minute.
+  // Named only when the line is written (flushRelayStats), so the line is unchanged.
+  private relayTo = { sent: new Map<Player, Map<string | undefined, number>>(), shed: new Map<Player, Map<string | undefined, number>>(), phaseWait: new Map<Player, Map<string | undefined, number>>() };
   private relayStatsAt = Date.now();
-  private noteRelay(kind: 'accepted' | 'rejected' | 'sent' | 'shed' | 'phaseWait', key: string): void {
+  private noteRelay(kind: 'accepted' | 'rejected', key: string): void {
     const m = this.relayStats[kind];
     m.set(key, (m.get(key) ?? 0) + 1);
     const now = Date.now();
     if (now - this.relayStatsAt < 30_000) return;
+    for (const k of ['sent', 'shed', 'phaseWait'] as const) {
+      for (const [p, byCell] of this.relayTo[k]) {
+        for (const [cell, n] of byCell) {
+          const key2 = `${p.name}@${cell}`;
+          this.relayStats[k].set(key2, (this.relayStats[k].get(key2) ?? 0) + n);
+        }
+      }
+    }
     const obj = (x: Map<string, number>) => Object.fromEntries([...x].sort());
     log('info', 'actor.relay_stats', { secs: Math.round((now - this.relayStatsAt) / 1000),
       accepted: obj(this.relayStats.accepted), rejected: obj(this.relayStats.rejected), sent: obj(this.relayStats.sent), shed: obj(this.relayStats.shed),
       ...(this.relayStats.phaseWait.size ? { phaseWait: obj(this.relayStats.phaseWait) } : {}) });
     this.relayStats = { accepted: new Map(), rejected: new Map(), sent: new Map(), shed: new Map(), phaseWait: new Map() };
+    this.relayTo = { sent: new Map(), shed: new Map(), phaseWait: new Map() };
     this.relayStatsAt = now;
+  }
+  /** Finding 351: one recipient's count, no allocation once the (player, cell) entry exists. */
+  private noteRelayTo(kind: 'sent' | 'shed' | 'phaseWait', p: Player, cellKey: string | undefined): void {
+    const m = this.relayTo[kind];
+    let byCell = m.get(p);
+    if (!byCell) m.set(p, (byCell = new Map()));
+    byCell.set(cellKey, (byCell.get(cellKey) ?? 0) + 1);
   }
   // #364: cellKey -> refKey -> last time the holder streamed it as an actor.
   private readonly actorRefs = new Map<string, Map<string, number>>();
+  /** Finding 1757: refKey -> the cell the holder last said it left, and when. */
+  private readonly actorLeft = new Map<string, { from: string; at: number }>();
   private isActorRef(cellKey: string, refKey: string): boolean {
     const at = this.actorRefs.get(cellKey)?.get(refKey);
     return at !== undefined && Date.now() - at <= ACTOR_REF_TTL_MS;
@@ -869,6 +1122,10 @@ export class WorldState {
   // world): dropping that entry would refuse a talk with the original there until its next sample.
   private actorRefMoved(from: string, to: string, refKey: string, keepFrom = false): void {
     if (from === to) return;
+    if (!keepFrom) {
+      if (this.actorLeft.size > 4096) this.actorLeft.clear();
+      this.actorLeft.set(refKey, { from, at: Date.now() });
+    }
     const left = keepFrom ? undefined : this.actorRefs.get(from);
     if (left) { left.delete(refKey); if (left.size === 0) this.actorRefs.delete(from); }
     // Only into a cell someone stands in (a follower follows a player; onCellVacated clears it):
@@ -878,15 +1135,25 @@ export class WorldState {
     there.set(refKey, Date.now());
     this.actorRefs.set(to, there);
   }
-  actorStreamedElsewhere(cellKey: string, refKey: string): boolean {
+  actorStreamedElsewhere(cellKey: string, refKey: string, player?: Player): boolean {
     if (this.isActorRef(cellKey, refKey)) return false;
+    if (player && this.refHome(player, cellKey, refKey) !== undefined) return false; // finding 1990
     const now = Date.now();
     for (const [k, refs] of this.actorRefs) {
       if (k === cellKey) continue;
       const at = refs.get(refKey);
-      if (at !== undefined && now - at <= ACTOR_REF_TTL_MS) return true;
+      if (at !== undefined && now - at <= ACTOR_REF_TTL_MS && !(player && this.othersCopyOnly(player, k, cellKey, refKey))) return true;
     }
     return false;
+  }
+  /** Finding 1990: THE STREAM IS REMEMBERED BY THE PERSON, NOT BY WHOSE WORLD IT WAS SEEN FOR. One a quest moved for A only is
+   *  streamed at home (for B) and in the new place (for A) under one key, so seen in one, the other's true claim read as "streamed
+   *  in another cell": no talk, no blow, no script local, until the next sample there. A copy in `seen` that `player` does not
+   *  have says nothing about where the person stands for them; the files say where that is. */
+  private othersCopyOnly(player: Player, seen: string, claimed: string, refKey: string): boolean {
+    if (this.variantRouteFor(player, seen, refKey) !== undefined || !this.variants.inCell(seen).some((v) => v.refKey === refKey)) return false;
+    const home = this.contentActorCell?.(refKey);
+    return home === undefined || cellsVisible(home.toLowerCase(), claimed.toLowerCase());
   }
 
   /** OT3-566: where the content files place a ref, whatever cell a claim names
@@ -895,6 +1162,8 @@ export class WorldState {
   /** OT3-1063 (finding 048): the cell the content files load a placed ACTOR in (ContentTable.actorHome,
    *  actor-homes.json). contentRefCell cannot say: ref-positions.json holds interactables only. */
   contentActorCell?: (refKey: string) => string | undefined;
+  /** Finding 2467: the cell a ref is placed in, asked with one a quest brings it to (ContentTable.movedInFrom). */
+  movedInFrom?: (cellKey: string, refKey: string) => string | undefined;
   /**
    * OT3-566: DOES WHAT THE WORLD KNOWS CONTRADICT A HUMAN'S CLAIM ABOUT WHERE A REF IS? Quest
    * events (ScriptActivate, MemberVarUpdate, DialogueLock) reach-checked only the cell the client
@@ -916,6 +1185,7 @@ export class WorldState {
     const near = (other: string): boolean => (mode === 'see'
       ? cellsVisible(viewer, other) : cellsVisible(lc, other));
     // 1. An actor the holder streams (a moved actor is where the stream says, not where the files do).
+    if (near(lc) && this.refHome(player, cellKey, ref.key) !== undefined) return undefined; // finding 1990: it stands there in their world
     const now = Date.now();
     let streamed = false;
     for (const [k, refs] of this.actorRefs) {
@@ -923,9 +1193,20 @@ export class WorldState {
       if (at === undefined || now - at > ACTOR_REF_TTL_MS) continue;
       // The same cell, or outdoors a neighbouring one (an actor that just crossed a border).
       if (near(k.toLowerCase())) return undefined;
+      if (this.othersCopyOnly(player, k, cellKey, ref.key)) continue; // finding 1990
       streamed = true;
     }
-    if (streamed) return this.refClaimMiss(player, name, cellKey, ref, 'elsewhere', 'actor streamed in another cell');
+    if (streamed) {
+      // Finding 1757: it left this very room a moment ago (a friend's follower gone through the door with them), and the page had not
+      // heard yet. Refused, as it is not there; no forged claim.
+      const left = this.actorLeft.get(ref.key);
+      if (left && now - left.at <= ACTOR_LEFT_MS && near(left.from.toLowerCase())) {
+        metrics.wireChecks.inc({ check: 'ref_cell', result: 'refused' });
+        log('debug', 'quest.ref_just_left', { from: player.name, name, cellKey, key: ref.key });
+        return 'elsewhere';
+      }
+      return this.refClaimMiss(player, name, cellKey, ref, 'elsewhere', 'actor streamed in another cell');
+    }
     const pose = player.pose;
     const dist = (at: { x: number; y: number; z: number }): number | undefined => (pose
       ? Math.sqrt((at.x - pose.x) ** 2 + (at.y - pose.y) ** 2 + (at.z - pose.z) ** 2) : undefined);
@@ -997,16 +1278,59 @@ export class WorldState {
 
   /** Integration (OT3-278): the quest items an actor record carries (content table questCarriers). */
   questItemsCarriedBy?: (recordId: string) => string[];
+  /** A quest item (questloot.ts pays it at its carrier's death). */
+  isQuestItem(id: string): boolean { return this.questItems.has(id.toLowerCase()); }
 
-  setQuestItems(ids: Iterable<string>): void {
+  setQuestItems(ids: Iterable<string>, keys: Iterable<string> = [], sold: Iterable<string> = []): void {
     this.questItems = new Set([...ids].map((s) => s.toLowerCase()));
+    this.keptItems = new Set([...this.questItems, ...[...keys].map((s) => s.toLowerCase())]);
+    this.soldKept = new Set([...this.questItems, ...[...sold].map((s) => s.toLowerCase())]);
   }
+  /** What a shared row (a living NPC's pocket, a merchant) keeps for the next character: the quest
+   *  items, and the keys actors carry (finding 783). A key is not bound: only `questItems` are. */
+  private keptItems: ReadonlySet<string> = new Set();
+  /** Finding 1163: what a merchant's clear-out (expireSoldStock) leaves: the one copy there is, sold by mistake. */
+  private soldKept: ReadonlySet<string> = new Set();
 
   // OT3-51: each character's own GetDeadCount tally, kept on its doc. Absent (tests) = humans
   // get the world tally like the peer.
   private charKills?: { bump(charId: string, refId: string): number; all(charId: string): [string, number][] };
   setCharacterKills(k: NonNullable<WorldState['charKills']>): void {
     this.charKills = k;
+  }
+  /** One more kill on `p`'s own tally (GetDeadCount, the Dead filters); returns the new count.
+   *  OT3-1063 finding 642: NOT for an actor already dead in their own world. A party member stands in
+   *  the anchor's world (partyphase.ts), so one who had killed a quest's target saw it alive again beside
+   *  a friend on the same quest, and the friend's kill made their tally 2. Quests ask `Dead <X> = 1` of
+   *  some 110 targets that stand once in the world: no line fitted any more, the quest could not end.
+   *  The unchanged count still goes to their engine, whose own counter moved with the death it saw. A
+   *  `dead` fact written within the capture window is THIS death (a script's kill arrives first). */
+  /** Finding 1802: is `p` in a room lent to a friend whose quest needs a kill there (partyphase.ts)? */
+  lentRoom?: (p: Player) => boolean;
+  /** Finding 1802: whom they killed and have not searched yet, `charId|cellKey|refKey` -> when. Memory only, and only with `lentRoom`. */
+  static UNSEARCHED_MS = 120_000;
+  private readonly unsearched = new Map<string, number>();
+  /** Finding 1802: did they kill somebody `of` here just now, whom they have not searched yet? The room stays theirs for that long. */
+  awaitsSearch(p: Player, of: (refKey: string) => boolean): boolean {
+    const now = Date.now();
+    for (const [k, at] of this.unsearched) {
+      if (now - at > WorldState.UNSEARCHED_MS) { this.unsearched.delete(k); continue; }
+      const [c, cellKey, refKey] = k.split('|') as [string, string, string];
+      if (c === p.charId && cellsVisible(p.cellKey, cellKey) && of(refKey)) return true;
+    }
+    return false;
+  }
+  private tallyKill(p: Player, cellKey: string, refKey: string, recordId: string): number {
+    const home = this.refHome(p, cellKey, refKey) ?? cellKey;
+    if (this.viewerFacts?.(p.charId, home)?.[refKey]?.t === 'dead' && this.phaseCapture?.fresh(home, refKey, 'death', p.charId) !== true) {
+      const have = this.charKills!.all(p.charId).find(([id]) => id === recordId)?.[1] ?? 0;
+      if (have > 0) { if (this.lentRoom?.(p)) this.noShare(p.charId, cellKey, refKey); return have; }
+    }
+    if (this.lentRoom && refKey.startsWith('c:')) {
+      if (this.unsearched.size >= 1024) this.unsearched.delete(this.unsearched.keys().next().value!);
+      this.unsearched.set(`${p.charId}|${cellKey}|${refKey}`, Date.now());
+    }
+    return this.charKills!.bump(p.charId, recordId);
   }
   /** OT3-319: may this witness's own tally count the death? (core/killeffects.ts tallyCredit:
    *  the killer, the party sharing it and, OT3-319 assists, who fought it; [sharing]
@@ -1018,6 +1342,8 @@ export class WorldState {
   /** OT3-715: a HUMAN's state for `cellKey` was just sent: the fought actors there and whether
    *  their forced greetings are this player's (quests.ts replayForcedGreetings). */
   cellStateSent?: (player: Player, cellKey: string) => void;
+  /** Finding 1431 (core/handovers.ts): the one this player talks to has just given them this actor. */
+  handedOver?: (player: Player, home: string, refKey: string) => boolean;
 
   // Public-realm rules: unique NPCs respawn (the world is stateless) and therefore must
   // not be farmable. Off by default — a private or party campaign keeps vanilla loot.
@@ -1092,6 +1418,32 @@ export class WorldState {
       p?.peer.sendEvent('TradeApply', { id: 0, remove: [], add: [], stolen: list as unknown as JsLike });
     tell(player, taker);
     tell(this.roster.inWorld().find((p) => !p.system && p.charId === carried.from), giver);
+  }
+
+  /** Finding 1861: what goes through a companion's pack that friends share: as on the floor, the mark stays with who put the
+   *  thing in, and goes to another who takes it out. */
+  private packMarks(player: Player, pack: FollowerPack, op: 'put' | 'take', id: string, n: number): void {
+    const same = (l: StolenLot): boolean => l.marks[0]!.item.toLowerCase() === id.toLowerCase();
+    let lots = pack.stolen ?? [];
+    if (op === 'put') {
+      const sum = (l: readonly StolenEntry[]): number => l.reduce((k, e) => k + (e.item.toLowerCase() === id.toLowerCase() ? e.count : 0), 0);
+      const inside = lots.reduce((k, l) => k + (l.from === player.charId ? sum(l.marks) : 0), 0); // each mark goes in once
+      const k = Math.min(n, sum(this.stolenStore?.stolenOf(player.charId) ?? []) - inside);
+      const lot = k > 0 ? this.dropMarks(player, id, k).stolen : undefined;
+      if (lot) lots = [...lots, lot].slice(-MAX_PACK_LOTS);
+    } else {
+      let left = n;
+      for (const lot of [...lots].sort((a, b) => Number(b.from === player.charId) - Number(a.from === player.charId))) { // one's own first
+        if (left <= 0 || !same(lot)) continue;
+        const k = Math.min(left, lot.marks.reduce((sum, e) => sum + e.count, 0));
+        this.takeMarks(player, id, k, lot);
+        lot.marks = moveStolen(lot.marks, [], [{ id, n: k }]).from;
+        left -= k;
+      }
+      const gone = !pack.items.some((i) => i.id.toLowerCase() === id.toLowerCase() && i.n > 0);
+      lots = lots.filter((l) => l.marks.length > 0 && !(gone && same(l)));
+    }
+    if (lots.length) pack.stolen = lots; else delete pack.stolen;
   }
 
   setInventoryOracle(fn: (player: Player, recordId: string) => number | undefined): void {
@@ -1236,9 +1588,30 @@ export class WorldState {
   onHolderGained?: (cellKey: string) => void;
   /** OT3-113: a character's own NPC locals in one cell (refKey -> name -> value). */
   charMemberVars?: (charId: string, cellKey: string) => Record<string, Record<string, number>> | undefined;
+  /** OT3-3047 (server.ts): is this local of a script that players' pages alone run what this very login filed (quests.ts filedByPage)? */
+  filedByPage?: (player: Player, refKey: string, name: string, value: number) => boolean;
+  private withoutOwnFiled(player: Player, body: Record<string, JsLike>, own: Record<string, Record<string, number>>): Record<string, JsLike> {
+    let mv: Record<string, Record<string, number>> | undefined;
+    for (const [ref, vars] of Object.entries(own)) for (const [name, value] of Object.entries(vars)) {
+      if (!this.filedByPage!(player, ref, name, value)) continue;
+      mv ??= { ...(body['memberVars'] as Record<string, Record<string, number>>) };
+      const { [name]: _, ...rest } = mv[ref] ?? {};
+      if (Object.keys(rest).length > 0) mv[ref] = rest; else delete mv[ref];
+    }
+    return mv ? { ...body, memberVars: mv } : body;
+  }
   /** OT3-1063 (finding 185): true for a ref whose shared-record locals are stale peer residue (its
    *  script is client class and peer writes of it are no longer filed). Unset = none. */
   staleSharedLocal?: (refKey: string) => boolean;
+  /** Finding 818: a cell's shared script locals without the values that are never filed (findings 171, 187). */
+  sharedWaits?: SharedWaits;
+  /** Finding 887: do a character's own locals of this ref say its script has hidden it for good? */
+  hidByOwnScript?: (cellKey: string, refKey: string, vars: Record<string, number>) => boolean;
+  /** Finding 886: takes back what hides a way this character has opened for good, before the cell is told to them. */
+  keepWays?: (charId: string, cellKey: string) => void;
+  /** Finding 1410: the refs of this cell whose story has not begun on this character's page (ContentTable.asleepIn). */
+  asleepIn?: (cellKey: string, vars: Record<string, Record<string, number>> | undefined) => string[];
+  wakesByItself?: (refKey: string) => boolean;
   /** OT3-1063 (finding 046): an actor walked from one cell to another: each character's own
    *  locals of it move with it (quests.ts rehomeCharMemberVars). */
   moveCharMemberVars?: (fromCell: string, toCell: string, refKey: string) => void;
@@ -1246,7 +1619,11 @@ export class WorldState {
    *  character, when the server knows it): both docs are persisted together (persist/atomic.ts). */
   /** OT3-969: a take's `states` (the row's stacks it moved) land on the character's record; a
    *  debit returns the record's stacks it took off (for the row). */
-  valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[]; named?: readonly NamedStack[] }) => ItemStateDoc[] | void;
+  /** Finding 915: how many of a record the character holds: the doc plus the credits not declared yet. */
+  packCount?: (player: Player, recordId: string) => number;
+  /** Finding 915: the open takes into the character's record (the commit of the take writes it). */
+  saveOpenTakes?: (player: Player) => void;
+  valueMoved?: (player: Player, cellKey: string, credit?: { id: string; n: number; states?: readonly ItemStateDoc[]; named?: readonly NamedStack[]; more?: boolean }) => ItemStateDoc[] | void;
   /** OT3-965: the state a human's placement of `recordId` gets, from the server's record of the
    *  stack it came out of (server.ts, core/dropstate.ts); `fromInventory`: that stack leaves the
    *  pack now (the debit right after takes it). Unset: the bounded claim, as before. OT3-992:
@@ -1260,19 +1637,42 @@ export class WorldState {
   /** OT3-207: this character's phase key for a cell, when the cell has active overlays. The
    *  peer tags the avatar with it, so the body only collides with that phase's refs. Unset
    *  or undefined: the avatar stays untagged and collides with everything, as today. */
-  playerPhaseKey?: (charId: string, cellKey: string) => string | undefined;
+  /** `anyIn` false (finding 1022): the peer holds this cell in the base phase only, so there is no key for anybody and
+   *  whose world a viewer sees need not be found out (it is asked for every receiver of every NPC frame). */
+  playerPhaseKey?: ((charId: string, cellKey: string) => string | undefined) & { anyIn?: (cellKey: string) => boolean };
   // Is this player (one of) those talking to an NPC (quests.ts)? Wired by server.ts; the
   // actor facts a non-holder may state hang off it (see actorEvent, ActorDisposition).
   talkingTo?: (refKey: string, playerId: number) => boolean;
-  talkedBeforeDrop?: (refKey: string, player: Player) => boolean; // OT3-278 outbox (quests.takeDroppedTalk)
+  talkedBeforeDrop?: (refKey: string, player: Player, what?: string) => boolean; // OT3-278 outbox (quests.takeDroppedTalk)
+  /** OT3-1063 finding 222: a service window's traffic keeps the talker's conversation (quests.touchTalk). */
+  touchTalk?: (refKey: string, playerId: number) => void;
   /** Finding 055: the actors a dialogue result of `speaker` may set on `target` (content table
    *  dialogueFights). Unset = none: every dialogue combat order is refused, as before. */
   dialogueFightActors?: (speaker: string, target: string) => string[];
+  /** Finding 1375: the actors a dialogue result of `speaker` has cast `spell` at the player
+   *  (content-table.json dialogueCasts). Unset = none: every dialogue cast order is refused. */
+  dialogueCastActors?: (speaker: string, spell: string) => string[];
+  /** Finding 1379: the quests of `speaker`'s lines that set `actor` on the player and cannot be said again (questAttacks). */
+  questAttackQuests?: (speaker: string, actor: string) => string[];
   /** Finding 056: the actors a dialogue-started script may calm (content table dialogueCalms).
    *  Unset = none: such an order is refused without a class table, as before. */
   dialogueCalmActors?: (script: string, what: 'stopcombat' | 'fight', fight?: number) => string[];
+  /** Finding 620: keep a calm on an actor of a cell the talker is not in, on the character's record. */
+  farCalm?: (charId: string, recordId: string, fight: number) => void;
+  /** Finding 1444: a character's own calm on a quest actor that attacks everybody on sight (server.ts: kept on the record
+   *  as farCalm's, the holders told at once). `fight` undefined: it is over. Returns whom it covers: them and their party. */
+  ownCalm?: (p: Player, recordId: string, fight: number | undefined) => Player[];
+  /** Finding 1444: does this client-run script ask the player's journal (scriptJournalRead)? */
+  orderScriptJournal?: (script: string) => boolean;
+  /** Finding 1444: the records a local script is attached to (script-classes.json attachedTo). */
+  scriptCarriers?: (script: string) => string[];
+  /** Finding 1453 (server.ts, party phase): the friends who share this character's story right now. */
+  partySharers?: (charId: string) => string[];
   // OT3-155: a conversation's disposition is the talker's own (quests.ts notePersonalDisposition).
-  personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number) => void;
+  personalDisposition?: (player: Player, ref: ObjRef, cellKey: string, disposition: number, mod?: number, mercantile?: number) => void;
+  /** Finding 564: the holder spoke of this NPC's disposition: it is told how the NPC feels about the
+   *  characters near him (quests.tellHolderOfNpc). */
+  holderSeesNpc?: (holder: Player, ref: ObjRef, cellKey: string) => void;
   /** OT3-446: when the talker's live conversation began and their modifier then (quests.ts). */
   conversationStart?: (refKey: string, playerId: number) => { since: number; m?: number } | undefined;
   /** OT3-278: refKey -> the shared base disposition the cell's holder last broadcast. */
@@ -1286,12 +1686,24 @@ export class WorldState {
    *    combat with someone else still talks to you), but WALKING, never parked, so a third party's
    *    greeting cannot freeze a fight. It used to refuse with busy_combat: in s728 Arrille joined
    *    an assassin's fight against A and B could not greet him for as long as A was in the world;
-   *  - 'follow': it follows or escorts another character (talked to walking, as before). */
-  npcBusyFor(refKey: string, player: Player): 'combat' | 'fighting' | 'follow' | undefined {
+   *  - 'follow': it follows or escorts another character (talked to walking, as before);
+   *  - 'chase' (finding 1863): a guard on the way to arrest another player. Parked for a talker, he stood still: whoever
+   *    greeted him, a friend of the thief's or by chance, held up the arrest for as long as they talked. */
+  npcBusyFor(refKey: string, player: Player, copy?: { cellKey: string; vphase: string }): 'combat' | 'fighting' | 'follow' | 'chase' | undefined {
+    if (copy) { // finding 904: a private fight's or an escort's copy has its own foe and its own leader
+      const v = this.variants.get(copy.cellKey, refKey, copy.vphase);
+      if (v?.state !== 'live') return undefined;
+      if (v.also?.includes(player.id)) return 'combat'; // finding 1435
+      if (v.foe !== undefined && this.roster.get(v.foe)?.inWorld) return v.foe === player.id ? 'combat' : 'fighting';
+      return v.follow !== undefined && v.follow !== player.id && this.roster.get(v.follow)?.inWorld ? 'follow' : undefined;
+    }
+    if (this.alsoFights.get(refKey)?.includes(player.id)) return 'combat'; // finding 1435
     const foe = this.combatOf.get(refKey);
     if (foe !== undefined && this.roster.get(foe)?.inWorld) return foe === player.id ? 'combat' : 'fighting';
     const f = this.followedBy.get(refKey);
     if (f && f.charId !== player.charId) return 'follow';
+    const hunted = this.roster.get(this.chaseOf.get(refKey) ?? -1);
+    if (hunted?.inWorld && hunted.id !== player.id && (hunted.bounty ?? 0) > 0 && cellsVisible(hunted.cellKey, player.cellKey)) return 'chase';
     return undefined;
   }
   /** OT3-278 (dialogue F7): refKey -> the Fight/Flee/Alarm the holder last broadcast. */
@@ -1312,17 +1724,22 @@ export class WorldState {
   onActorSnapshot?: (p: Player, cellKey: string) => void;
   /** OT3-199/200: an actor of `recordId` died in `cellKey`. `killerId` when a player was
    *  named; `witnesses` are the humans credited with it (the killer and everyone who saw it). */
-  onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[]; refKey?: string; foe?: number; hitters?: number[] }) => void;
+  onKill?: (kill: { recordId: string; cellKey: string; killerId?: number; witnesses: number[]; refKey?: string; foe?: number; hitters?: number[]; holders?: number[] }) => void;
   /** OT3-292: the same death and its witnesses, with the actor's address and who fought it, for
    *  OnDeath delivery (server.ts narrows the witnesses to the killer and the party sharing it).
-   *  Called BEFORE onKill: onKill forgets the actor's recent fights (killeffects noteKill). */
+   *  Called BEFORE onKill: onKill forgets the actor's recent fights (killeffects noteKill). `took` (finding 1006): who has
+   *  just taken this death as a fact of their own, so it is theirs, whatever the world they look at says by now. */
   onDeathCredit?: (cellKey: string, ref: Record<string, JsLike>, witnesses: number[],
-    kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] }) => void;
+    kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[]; took?: ReadonlySet<number>; holders?: number[] }) => void;
   /** OT3-672: [sharing] killEffectCheck = "enforce" only: the player ids among `viewers` that are
    *  bystanders of this death (killeffects.deathOwners). Their ActorDeath carries `mute`, so their
    *  engine's OnDeath reads 0 and the dead actor's script runs its consequences on the owners'
    *  engines only. Undefined (unset, observe, off) = nobody is muted. */
   deathBystanders?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] },
+    viewers: Player[]) => Set<number> | undefined;
+  /** Finding 1552, script classes off: asked before a death is sent. Whoever it belongs to is freed from OT3-718's hold;
+   *  returned are the viewers for whom the dead one's own script must not read it, in every killEffectCheck mode. */
+  deathPages?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[]; took?: ReadonlySet<number> },
     viewers: Player[]) => Set<number> | undefined;
   /** OT3-812: the player ids among `viewers` that own this death (killeffects.deathOwners: a
    *  fighter, a party member sharing it, or everyone when no human fought it), in every
@@ -1330,38 +1747,168 @@ export class WorldState {
   killOwnerIds?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] },
     viewers: Player[]) => Set<number>;
   /** OT3-270: a unique content actor died in the shared world; `witnesses` = the credited humans. */
-  onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string) => void;
+  onSharedUniqueDeath?: (cellKey: string, refKey: string, witnesses: number[], recordId?: string, respawns?: boolean) => string[] | void;
+  /** Finding 1470: does a quest this character is on still need `recordId` dead, by a kill they have not made (server.ts)? */
+  stillToKill?: (charId: string, recordId: string) => boolean;
+  /** Finding 1605: or has it a word to say in one, right now? */
+  stillToHear?: (charId: string, recordId: string) => boolean;
+  /** Finding 2263: no player is known to have fought this death (killeffects.ts unfought). */
+  unfought?: (kill: { recordId: string; cellKey: string; killerId?: number; refKey?: string; foe?: number; hitters?: number[] }) => boolean;
+  /** Finding 2450: the friends of these characters, whose kill it is, who are here and to whom it does not count (finding 1180). */
+  stoodBy?: (by: readonly string[], cellKey: string) => string[];
+  /** Finding 1802: is `p` the friend this room is lent to, so that everybody there sees their world (partyphase.ts lentTo)? */
+  ownRoom?: (p: Player) => boolean;
+  /** ... and it rises for `wanters`: for the others who see it (but not who is in a party with one of them) it stays dead
+   *  until they have left. Returns the characters who keep it dead. */
+  lendDeath?: (cellKey: string, refKey: string, others: Player[], wanters: Player[], waits: readonly Player[]) => string[]; // `waits` (2450): he comes back to them after two hours, there or not
   /** OT3-278: a character took a quest item from a container or corpse (it never depletes). */
   onQuestItemTaken?: (p: Player, cellKey: string, refKey: string, itemId: string) => void;
   /** OT3-386: has this character already taken this quest item from this ref (questloot.ts ledger)? */
-  questItemTakenBefore?: (p: Player, cellKey: string, refKey: string, itemId: string) => boolean;
+  questItemTakenBefore?: (p: Pick<Player, 'charId'>, cellKey: string, refKey: string, itemId: string) => boolean;
   /** OT3-270: does this unique actor matter to a story (phase-relevant ref or story actor)? Unset = no. */
   storyRelevant?: (cellKey: string, refKey: string, recordId: string | undefined) => boolean;
   /** OT3-272: a ref's lock in the content files (content-table.ts phaseLock, phase-locks.json).
    *  Unset/undefined = unknown: only a lock FACT is enforced on it, as before. */
   contentLock?: (cellKey: string, refKey: string) => ContentLock | undefined;
+  /** Finding 1185: the lock a quest's ref has in the content files as a screen shows it: a level, null = it is
+   *  not locked. undefined = not known (no table, or a ref no quest touches). */
+  contentLockLevel?: (cellKey: string, refKey: string) => number | null | undefined;
   /** OT3-314: a content ref's record id where the server knows it (phase-refs.json: the refs a
    *  quest touches). Unset/undefined = unknown. */
   contentRefId?: (cellKey: string, refKey: string) => string | undefined;
   /** OT3-974: the record id and soul of a content ref the content files fill with a soul
    *  (ContentTable.refSoul); undefined = none, or no table. */
   contentRefSoul?: (refKey: string) => { id: string; soul: string } | undefined;
+  /** Findings 2411, 2412: the loose things whose script does not always hand a click on (ContentTable.keptClick), by placed ref
+   *  and, for one somebody dropped, by record. A take the script cannot have allowed is not written down. Unset = none. */
+  keptClick?: (refKey: string) => KeptClick | undefined;
+  keptClickOf?: (recordId: string) => KeptClick | undefined;
+  /** The stage this character's own journal has reached (0 = not begun); the quest in lower case. */
+  stageAt?: (charId: string, quest: string) => number;
+  /** ...and what was written down as taken before that was known, and never was, is there again: for everybody where nobody can take
+   *  it; the puzzle box for `player`, whose journal lacks the stage that its script writes with every real take. */
+  private returnKept(player: Player, doc: CellDoc, cellKey: string): void {
+    if (player.system || !doc.taken || !this.keptClick) return;
+    let back = 0;
+    for (const [k, who] of Object.entries(doc.taken)) {
+      const rule = this.keptClick(k);
+      if (!rule || rule.asks) continue;
+      let left: string[] = [];
+      if (rule.from) {
+        if (!who.includes(player.charId) || (this.stageAt?.(player.charId, rule.from.quest) ?? rule.from.took) >= rule.from.took) continue;
+        if (player.openTakes?.some((t) => t.ref === k)) continue; // taken this moment
+        left = who.filter((c) => c !== player.charId);
+      }
+      if (left.length) doc.taken[k] = left; else delete doc.taken[k];
+      back++;
+    }
+    if (back === 0) return;
+    if (Object.keys(doc.taken).length === 0) delete doc.taken;
+    this.cells.markDirty(cellKey);
+    log('info', 'world.kept_clicks_returned', { cellKey, charId: player.charId, refs: back });
+  }
   /** OT3-794: is this (lowercased) script one whose implicit Disable runs on a fresh journal
    *  (EffectTables.baseSelfDisablers)? Unset = none. */
   baseSelfDisable?: (script: string) => boolean;
   /** OT3-803: a phase copy's death became its witnesses' private fact (quests.greetOwners.forget). */
   onPhaseCopyDeath?: (cellKey: string, refKey: string) => void;
+  /** Finding 770: a phase copy goes on under another key, or in another cell: whoever talks to it still does. */
+  onVariantRenamed?: (fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string) => void;
   /** OT3-815 (s716): a shared death row was forgotten (liveDeaths: its reset, a respawn): the actor
    *  stands again for everyone, so the fight that killed it is over (quests.fightOver). */
   onDeathForgotten?: (cellKey: string, refKey: string) => void;
   /** OT3-817 (s718): is `refKey` a ref some script of the cell Enables (ContentTable.enableTargets)?
    *  Unset = none. */
   scriptEnableTarget?: (cellKey: string, refKey: string) => boolean;
+  /** Finding 630: is `refKey` a ref some script Resurrects (ContentTable.risesByScript)? Unset = none. */
+  scriptRiseTarget?: (cellKey: string, refKey: string) => boolean;
   /** OT3-1481: a viewer's `dead` fact on a ref some script of the cell Enables is sent as a corpse
    *  (phase/facts.ts applyViewerFacts), not a hide that script would undo. */
   private corpseIn(cellKey: string): ((refKey: string) => boolean) | undefined {
     const t = this.scriptEnableTarget;
     return t ? (refKey) => t(cellKey, refKey) : undefined;
+  }
+  /** Finding 1140: which `dead` refs of `p`'s world lie there as bodies when they load the cell: `corpseIn`'s,
+   *  and whoever they killed in a private fight, where it fell, for as long as its loot is kept. */
+  private corpseFor(p: Player, doc: CellDoc, cellKey: string): (refKey: string) => boolean | VariantPose {
+    const kept = this.corpseIn(cellKey);
+    const walked = this.followerPacks?.fallen(p, cellKey) ?? []; // finding 1142
+    return (refKey) => {
+      const body = this.bodyRow(p, doc, cellKey, refKey) ?? walked.find((b) => b.refKey === refKey);
+      return body ? body.fell ?? true : kept?.(refKey) === true;
+    };
+  }
+  /** Finding 1143: the NPCs a quest had brought here from another cell whom `p` killed: as long as their loot is kept
+   *  (finding 1140), and while the world `p` stands in has them dead. */
+  private farBodiesOf(p: Player, doc: CellDoc, cellKey: string): Parameters<typeof layBodies>[1] {
+    if (p.system === true || !p.charId) return [];
+    const viewer = this.viewerOf(p, cellKey);
+    const laid = [...(viewer === undefined ? [] : this.viewerBodies?.(viewer, cellKey) ?? [])]; // finding 1490
+    // Finding 1723: whoever was lured here and killed, and has stood up again for the others: the body is a killer's own now
+    // (finding 1720). Without its home a page that was not here at the death does not have the actor to lay down.
+    for (const [refKey, fc] of Object.entries(doc.forkCorpses ?? {})) {
+      const home = fc.fell && this.contentActorCell?.(refKey);
+      if (!home || home === cellKey || viewer === undefined || laid.some((b) => b.refKey === refKey) || !this.bodyRow(p, doc, cellKey, refKey)) continue;
+      if (this.viewerFacts?.(viewer, cellKey)?.[refKey]?.t === 'dead') laid.push({ refKey, home, fell: { ...fc.fell! } });
+    }
+    // Finding 1471: and before that, in the two hours the death is everybody's: a page whose home cell hid them has them nowhere.
+    for (const [refKey, d] of Object.entries(doc.actorDeaths ?? {})) {
+      const home = d.by?.includes(p.charId) ? this.contentActorCell?.(refKey) : undefined, spot = this.deathSpots.get(`${cellKey}|${refKey}`)?.at[0];
+      const fell = d.fell ?? (spot && { x: spot.x, y: spot.y, z: spot.z, rotZ: 0 });
+      if (!home || home === cellKey || !fell || viewer === undefined || laid.some((b) => b.refKey === refKey)) continue;
+      if ([cellKey, home].every((c) => this.viewerFacts?.(viewer, c)?.[refKey]?.t === 'dead')) laid.push({ refKey, home, fell: { x: fell.x, y: fell.y, z: fell.z, rotZ: fell.rotZ } });
+    }
+    if (!doc.farBodies) return laid;
+    return [...laid, ...Object.entries(doc.farBodies).flatMap(([refKey, by]) => {
+      const b = by[p.charId];
+      if (!b || doc.containers[refKey] === undefined || Date.now() - b.at > this.bodyLies(doc.containers[refKey]!, p.charId)) return [];
+      if (viewer === undefined || this.viewerFacts?.(viewer, b.from)?.[refKey]?.t !== 'dead') return [];
+      if (this.viewerFacts?.(viewer, cellKey)?.[refKey]?.t === 'disabled') return []; // a script's Disable, filed where the body lies
+      return [{ refKey, home: b.from, fell: { x: b.x, y: b.y, z: b.z, rotZ: b.rotZ } }];
+    })];
+  }
+  private noteFarBody(cellKey: string, refKey: string, from: string, chars: string[], fell: VariantPose): void {
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey), all = (doc.farBodies ??= {}), at = Date.now();
+      for (const [k, by] of Object.entries(all)) for (const [c, b] of Object.entries(by)) { // farBodiesOf judges the shorter time; finding 1845
+        if (at - b.at > WorldState.KEPT_CORPSE_TTL_MS && !(doc.containers[k] && this.holdsOnly(doc.containers[k]!, c))) delete by[c];
+      }
+      for (const c of chars) (all[refKey] ??= {})[c] = { from, x: fell.x, y: fell.y, z: fell.z, rotZ: fell.rotZ, at };
+      for (const [k, by] of Object.entries(all)) if (Object.keys(by).length === 0) delete all[k];
+      this.cells.markDirty(cellKey);
+    }, cellKey);
+  }
+  /** A frame of `cellKey` for `p` with the bodies from other cells laid in it (findings 1142, 1143). */
+  private withBodies<T extends Record<string, unknown>>(p: Player, doc: CellDoc, cellKey: string, body: T): T {
+    return this.notHereButThere(p, cellKey, layBodies(this.followerPacks?.withFallen(p, cellKey, body) ?? body, this.farBodiesOf(p, doc, cellKey)));
+  }
+  /** Finding 1723: the cell besides `cellKey` where `charId` holds `refKey` dead (the one it fell in). Unset = none. */
+  diedAt?: (charId: string, cellKey: string, refKey: string) => string | undefined;
+  /** Finding 1723: hidden at home because they killed it next door: the page has ONE object for it, and that one is the body
+   *  (`elsewhere`, finding 1460: not switched off where it lies). */
+  private notHereButThere<T extends Record<string, unknown>>(p: Player, cellKey: string, body: T): T {
+    const viewer = p.system === true ? undefined : this.viewerOf(p, cellKey), facts = viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey);
+    if (!facts || !this.diedAt) return body;
+    const there = (body['disabled'] as string[] | undefined ?? []).flatMap((r) => {
+      const at = facts[r]?.t === 'dead' && this.contentActorCell?.(r) === cellKey ? this.diedAt!(viewer!, cellKey, r) : undefined;
+      return at === undefined ? [] : [[r, at] as const];
+    });
+    return there.length === 0 ? body : { ...body, elsewhere: { ...Object.fromEntries(there), ...(body['elsewhere'] as Record<string, string> | undefined) } };
+  }
+  /** Finding 1140: a quest's script cleared this body away (Disable, SetDelete): it is not shown to them again. */
+  clearBody(charIds: string[], cellKey: string, refKey: string): void {
+    for (const at of new Set(this.roster.inWorld().flatMap((p) => (charIds.includes(p.charId) && p.cellKey ? [p.cellKey] : [])))) {
+      const by = this.cells.getCached(at)?.farBodies?.[refKey]; // finding 1143: the ref's facts, and `cellKey`, are its home's
+      for (const c of charIds) if (by?.[c]) { delete by[c]; this.cells.markDirty(at); }
+    }
+    for (const [k, ask] of this.forkCorpseAsks) if (k.startsWith(`${cellKey}|${refKey}|`)) (ask.cleared ??= []).push(...charIds); // finding 2364
+    const doc = this.cells.getCached(cellKey);
+    const row = doc?.forkCorpses?.[refKey];
+    if (!row || !charIds.some((c) => row.chars.includes(c))) return;
+    row.chars = row.chars.filter((c) => !charIds.includes(c));
+    if (row.chars.length === 0) delete doc!.forkCorpses![refKey];
+    this.cells.markDirty(cellKey);
+    log('info', 'phase.fork_corpse_cleared', { cellKey, refKey, chars: charIds.length });
   }
   /** OT3-799: a captured script kill of a quest carrier: these characters hold its `dead` fact. */
   onCapturedDeath?: (charIds: string[], cellKey: string, refKey: string, recordId: string, hide: boolean) => void;
@@ -1375,7 +1922,9 @@ export class WorldState {
     const chars = new Set<string>();
     for (const p of this.roster.inWorld()) {
       if (p.system === true || p.bot === true || !p.charId) continue;
-      if (p.charId === causer || this.factsFor(p, cellKey)?.[refKey]?.t === 'dead') chars.add(p.charId);
+      // Finding 1006: their own fact as well. A party follower is shown the anchor's world, and the anchor may
+      // not hold a death the follower took (the anchor's own quest still needs the actor).
+      if (p.charId === causer || this.factsFor(p, cellKey)?.[refKey]?.t === 'dead' || this.viewerFacts?.(p.charId, cellKey)?.[refKey]?.t === 'dead') chars.add(p.charId);
     }
     if (chars.size === 0) return;
     log('info', 'quest.captured_death_loot', { cellKey, refKey, recordId: recordId.toLowerCase(), chars: chars.size, via });
@@ -1385,8 +1934,22 @@ export class WorldState {
   }
   /** OT3-792 (s719): with script classes off, a script whose outcome is one character's (client-class,
    *  reads a story global): the [sharing] peerClientLocals mode for the peer's toggles it makes;
-   *  undefined = not such a script (or classes on). */
+   *  undefined = not such a script. With classes on, every client-class script: 'drop' (finding 1587). */
   peerPlayerScoped?: (script: string) => 'drop' | 'observe' | undefined;
+  /** Finding 1587: the invisible walls round the prison ship (CharGenDisable). They stand while a character is being made and
+   *  go when that is over: every engine's own business. The sim peer's "gone" was filed as everybody's (live 2026-11-16 to
+   *  -28, before OT3-792), and nothing would ever have put them back. */
+  staleSharedToggle?: (refKey: string) => boolean;
+  private readonly togglesChecked = new WeakSet<CellDoc>();
+  private dropStaleToggles(doc: CellDoc, cellKey: string): void {
+    if (!doc.enabled || !this.staleSharedToggle || this.togglesChecked.has(doc)) return;
+    this.togglesChecked.add(doc);
+    const stale = Object.keys(doc.enabled).filter((k) => this.staleSharedToggle!(k));
+    if (stale.length === 0) return;
+    for (const k of stale) delete doc.enabled[k];
+    this.cells.markDirty(cellKey);
+    log('info', 'world.stale_toggles_dropped', { cellKey, refs: stale.length });
+  }
   /** OT3-794 (s717): is this record hidden by such a Disable (EffectTables.baseSelfDisabled)? */
   baseSelfDisabledRecord?: (recordId: string) => boolean;
 
@@ -1397,12 +1960,15 @@ export class WorldState {
    *  cleared each other), and the peer's later Disable, filed as the base row, hid Almalexia from
    *  A and B alike, 140 ms after B's enable. Read as disabled, the enable is their `enabled` fact,
    *  which the base row never overrides. Undefined = the content default, as before. */
-  private baseOnOf(doc: CellDoc, cellKey: string, refKey: string): boolean | undefined {
+  private baseOnOf(doc: Pick<CellDoc, 'enabled'>, cellKey: string, refKey: string): boolean | undefined {
     const row = doc.enabled?.[refKey];
     if (row !== undefined || !this.baseSelfDisabledRecord) return row;
     const rec = this.contentRefId?.(cellKey, refKey);
     return rec !== undefined && this.baseSelfDisabledRecord(rec.toLowerCase()) ? false : undefined;
   }
+  /** Finding 2270: switched off in the world everybody shares (Tarvyn Faren before HH_EscortMerchant 10): whoever has no fact of their own about
+   *  them does not see them. */
+  hiddenInBase(cellKey: string, refKey: string): boolean { return this.baseOnOf(this.cells.getCached(cellKey) ?? {}, cellKey, refKey) === false; }
   /** OT3-278 (wire F3): where the content files put a ref (ContentTable.refPosition). */
   contentRefPos?: (cellKey: string, refKey: string) => { x: number; y: number; z: number } | undefined;
   /** OT3-574: is this ref a `stolen_goods` evidence chest (evidence-chests.json)? undefined = no
@@ -1413,9 +1979,18 @@ export class WorldState {
   /** OT3-585: is this content ref an organic / respawning container (ContentTable.refOrganic)?
    *  undefined = the tables cannot say (no table, or one scanned before the flag was recorded). */
   contentOrganic?: (cellKey: string, refKey: string) => boolean | undefined;
+  /** OT3-1063 finding 655: is this content ref a container at all (ContentTable.refContainer)?
+   *  false = a door, an activator or an item; undefined = the tables cannot say. */
+  contentContainer?: (cellKey: string, refKey: string) => boolean | undefined;
+  /** OT3-1063 finding 656: does this world run a simulator (it holds, or is about to hold, every cell a
+   *  player stands in but the two chargen rooms)? */
+  simExpected: () => boolean = () => false;
+  /** Finding 656: is a ref-positions table loaded, so that a ref it does not list is no container? */
+  contentRefsKnown: () => boolean = () => false;
   /** OT3-1607 (finding 137): this character's own roll of a plant (organic-loot.json at their
-   *  level); undefined = the tables do not know the ref, so the copy is the shared row's. */
-  organicRoll?: (cellKey: string, refKey: string, player: Player) => ContainerItems | undefined;
+   *  level); undefined = the tables do not know the ref, so the copy is the shared row's. `claim`:
+   *  what their engine shows in it, which is their roll when the plant could give it (finding 451). */
+  organicRoll?: (cellKey: string, refKey: string, player: Player, claim?: ContainerItems) => ContainerItems | undefined;
   /** OT3-1608 (finding 138): a merchant ref's restocking levelled entries (organic-loot.json restock);
    *  the first-seen units they spawned (seedLevStock); the 24h restock's re-roll at the opener's
    *  level (restockLevelled), returning the units added. Unset = levelled stock refills as fixed stock. */
@@ -1441,6 +2016,9 @@ export class WorldState {
   /** OT3-198: whose copy of this cell a human sees, and whether they may only look. Undefined
    *  (or absent) = their own, as before. A stronghold guest sees the owner's and takes nothing. */
   viewAs?: (player: Player, cellKey: string) => { charId: string; readOnly: boolean } | undefined;
+  /** OT3-1063 finding 330: is this cell a player's home (a stronghold interior), where a drop stays
+   *  its dropper's and no litter cap deletes it? Absent = nowhere. */
+  ownedHome?: (cellKey: string) => boolean;
   /** OT3-503 slice 7 (core/hubcells.ts): a hub cell this layer serves as an overflow COPY of
    *  another layer's. Nothing there is written back, so a human's value move (take, put, purse,
    *  pickup, drop) is refused 'hub_copy'. Unset (the default) = no copies. */
@@ -1453,12 +2031,16 @@ export class WorldState {
   /** OT3-271: the character's refs of other cells moved INTO this one (phase/relocate.ts
    *  MovedIndex). Unset/undefined = none. */
   viewerArrivals?: (charId: string, cellKey: string) => readonly ArrivalRow[] | undefined;
+  /** Finding 1490: the bodies a quest's script laid INTO this cell from another one, for this character. */
+  viewerBodies?: (charId: string, cellKey: string) => readonly FarBody[];
   /** OT3-271: the arrival row behind an active peer key's `arrived` ref in a cell (the pose its
    *  at-rest variant stands at). */
   arrivalFor?: (cellKey: string, phase: string, refKey: string) => ArrivalRow | undefined;
   /** OT3-271: a variant walked into another cell (escort.ts). True = it keeps going there. */
   onVariantCellChange?: (from: Player, cellKey: string, refKey: string, phase: string, toCellKey: string,
     pose: { x: number; y: number; z: number; rotZ: number }) => boolean;
+  /** Finding 2461: a fact written without a word to the screens: they have followed the body (server.ts changeFact, `quiet`). */
+  fileQuietly?: (charId: string, cellKey: string, refKey: string, fact: Fact) => boolean;
   /** OT3-265: quest effects on phase-relevant refs become the causer's facts (phase/capture.ts).
    *  Unset (tests, no phase table) = every object event takes the shared path, as before. */
   phaseCapture?: PhaseCapture;
@@ -1477,24 +2059,77 @@ export class WorldState {
    *  body's alive copy on the peer (stood up at once) is not streamed to them meanwhile: their
    *  `dead` fact already makes the ref absent from their phase. */
   static DEATH_SHOW_MS = 8000;
+  static DRAWN_OFF_MS = 120_000; // finding 1472
   /** OT3-814: `${charId}|${cellKey}|${refKey}` -> Date.now() until which the `dead`-fact hide waits. */
   private readonly deathShown = new Map<string, number>();
   /** OT3-814: send `p` the events that hide `refKey` for `charId`'s new `dead` fact; held until the
    *  copy's death was on their screen for DEATH_SHOW_MS, and then only if the fact is still `dead`. */
   private sendDeadHide(p: Player, charId: string, cellKey: string, refKey: string, out: [string, JsLike][]): void {
     const k = `${charId}|${cellKey}|${refKey}`;
+    // Finding 1483: a body kept for them (its loot, or a script that would only show it again: 071) lies there on their next
+    // visit, so it is not taken from under their eyes either.
+    const seen = this.deathShown.has(k);
+    const lies = (): boolean => seen && this.viewerOf(p, cellKey) === charId && this.corpseFor(p, this.cells.getCached(cellKey) ?? emptyCellDoc(), cellKey)(refKey) !== false;
+    const send = (): void => { if (!lies()) for (const [name, body] of out) this.sendDelta(p, this.cells.getCached(cellKey) ?? emptyCellDoc(), cellKey, refKey, name, body); };
     const until = this.deathShown.get(k);
     const wait = until === undefined ? 0 : until - Date.now();
     if (wait <= 0) {
       if (until !== undefined) this.deathShown.delete(k);
-      for (const [name, body] of out) p.peer.sendEvent(name, body);
+      send();
       return;
     }
-    const timer = setTimeout(() => {
+    const tk = `${k}|${p.id}`;
+    clearTimeout(this.hideTimers.get(tk));
+    const timer = guardedTimeout('late_hide', () => {
+      this.hideTimers.delete(tk);
       if (!p.inWorld || this.viewerFacts?.(charId, cellKey)?.[refKey]?.t !== 'dead') return;
-      for (const [name, body] of out) p.peer.sendEvent(name, body);
+      send();
     }, wait);
     timer.unref?.();
+    this.hideTimers.set(tk, timer);
+  }
+  /** Finding 1430: is `refKey` still dead for this character: their own fact, or (a script's spawn has none) the shared row?
+   *  undefined: it is in a fight of theirs, also when their copy has fallen and somebody else fights on (finding 771): not settled. */
+  deadFor(charId: string, cellKey: string, refKey: string): boolean | undefined {
+    const t = this.viewerFacts?.(charId, cellKey)?.[refKey]?.t;
+    if (t === 'dead') return true;
+    if (t === 'forked') return undefined;
+    return !refKey.startsWith('c:') && this.cells.getCached(cellKey)?.actorDeaths?.[refKey] !== undefined;
+  }
+  /** Finding 1481: does `p` stand in somebody else's world here (a party's leader's), in which `refKey` is alive? */
+  livesInTheirWorld(p: Player, cellKey: string, refKey: string): boolean {
+    const viewer = this.viewerOf(p, cellKey);
+    return viewer !== undefined && viewer !== p.charId && this.deadFor(viewer, cellKey, refKey) === false
+      && this.cells.getCached(cellKey)?.actorDeaths?.[refKey] === undefined
+      && this.variants.get(cellKey, refKey, this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE)?.state !== 'dead';
+  }
+  /** Finding 1430 (deathscene.ts): `p`'s own kill dies once more on their page, so that its script reads the death. The body is
+   *  shown and stood up, dies unmuted, and is hidden again after DEATH_SHOW_MS unless it lies there for them anyway.
+   *  false: they see somebody else's world here (a party's leader's), and there it is not dead. */
+  replayDeath(p: Player, cellKey: string, refKey: string): boolean {
+    const ref = parseRefKey(refKey), viewer = this.viewerOf(p, cellKey);
+    if (!ref || p.system === true || viewer === undefined || (viewer !== p.charId && this.deadFor(viewer, cellKey, refKey) !== true)) return false;
+    const doc = this.cells.getCached(cellKey) ?? emptyCellDoc();
+    const lies = !refKey.startsWith('c:') || this.corpseFor(p, doc, cellKey)(refKey) !== false;
+    const at = { ...objRefToJs(ref), cellKey };
+    p.peer.sendEvent('ObjectEnabled', { ...at, byId: 0, enabled: true, revive: true });
+    p.peer.sendEvent('ActorDeath', { ...at, epoch: this.authority.currentEpoch(cellKey) ?? 0, deathNo: doc.actorDeaths?.[refKey]?.deathNo ?? 1 });
+    if (!lies) {
+      this.deathShown.set(`${p.charId}|${cellKey}|${refKey}`, Date.now() + WorldState.DEATH_SHOW_MS);
+      this.sendDeadHide(p, p.charId, cellKey, refKey, [['ObjectEnabled', { ...at, byId: 0, enabled: false }]]);
+    }
+    return true;
+  }
+  /** `${charId}|${cellKey}|${refKey}|${session}` -> the hide still waiting for that death. */
+  private readonly hideTimers = new Map<string, NodeJS.Timeout>();
+  /** Finding 630: a script stood `refKey` up again: the hides of the death it rose from are off.
+   *  Kept, one fired on the body of its NEXT death, before that death's OnDeath could run. */
+  private dropDeadHides(cellKey: string, refKey: string): void {
+    const at = `|${cellKey}|${refKey}`;
+    // Another character's own death of it keeps its hide: their `dead` fact still stands.
+    const risen = (k: string): boolean => this.viewerFacts?.(k.slice(0, k.indexOf(at)), cellKey)?.[refKey]?.t !== 'dead';
+    for (const [k, t] of this.hideTimers) if (k.includes(`${at}|`) && risen(k)) { clearTimeout(t); this.hideTimers.delete(k); }
+    for (const k of this.deathShown.keys()) if (k.endsWith(at) && risen(k)) this.deathShown.delete(k);
   }
 
   /** OT3-265: run one object event or ScriptEffect through the capture. 'world' = go on as before. */
@@ -1504,11 +2139,22 @@ export class WorldState {
     const { causerCharId } = causerOf(player, body, this.roster);
     // OT3-271: an effect on a ref that, for this viewer, stands here although it belongs to
     // another cell (a relocated NPC) is about the ref of its HOME cell, where its fact lives.
-    const home = this.refHome(player, ev.cellKey, ev.refKey);
-    if (home !== undefined) ev = { ...ev, cellKey: home };
+    const home = this.effectHome(player, causerCharId, ev.cellKey, ev.refKey);
+    if (home !== ev.cellKey) ev = { ...ev, cellKey: home };
     const v = this.phaseCapture.capture({ ...ev, fromId: player.id, system: player.system === true,
       ...(causerCharId !== undefined ? { causerCharId } : {}) }, applyWorld);
     return v !== 'world';
+  }
+
+  /** Finding 651: a human's enable/disable of a content ref no quest lists, written as their own fact.
+   *  False = no quest tables (or a character-less account): the caller's shared path. */
+  private ownToggle(player: Player, body: LTable, cellKey: string, refKey: string, on: boolean, baseOn: boolean | undefined): boolean {
+    if (!this.phaseCapture || !player.charId) return false;
+    const { causerCharId } = causerOf(player, body, this.roster);
+    const script = body.get('script');
+    return this.phaseCapture.captureOwn({ kind: on ? 'enable' : 'disable', origin: 'object', cellKey, refKey, args: {}, fromId: player.id, system: false,
+      ...(baseOn !== undefined ? { baseOn } : {}), ...(causerCharId !== undefined ? { causerCharId } : {}),
+      ...(typeof script === 'string' ? { script } : {}) }) !== 'world';
   }
 
   /** OT3-676: THE SERVER'S OWN ENABLE, DERIVED FROM A JOURNAL STAGE (phase/stageenable.ts).
@@ -1519,21 +2165,65 @@ export class WorldState {
    *  the capture exactly as that client's ObjectEnabled would be (same base row, same rank and
    *  party rules), so a report that does arrive is the same fact again. */
   stageEnable(player: Player, cellKey: string, refKey: string, stage: string): void {
+    if (this.wakesByItself?.(refKey) === true) return; // finding 1410: its own script has to show it
     if (!this.phaseCapture || player.system === true || !player.charId) return;
     const charId = player.charId;
     this.enqueue(async () => {
       if (!this.phaseCapture?.relevant(cellKey, refKey)) return;
       const cur = this.viewerFacts?.(charId, cellKey)?.[refKey];
-      if (cur?.t === 'enabled') return; // the client's report came first
-      // No doc = nobody ever changed the cell: the ref is at the content default (cells.get
-      // would create one).
-      const baseOn = this.cells.has(cellKey) ? this.baseOnOf(await this.cells.get(cellKey), cellKey, refKey) : undefined; // OT3-794
+      if (layer(cur, 'enabled') && cur?.t !== 'disabled') return; // the client's report came first
+      // No doc = nobody ever changed the cell (cells.get would create one): the ref is at the content default, or
+      // hidden by its own script (finding 1647: Constans Atrius, for whoever took his stage while his room was empty).
+      const baseOn = this.baseOnOf(this.cells.has(cellKey) ? await this.cells.get(cellKey) : {}, cellKey, refKey); // OT3-794
       // Only where it changes what this character sees: a base that holds the ref disabled
       // (Startup), or their own `disabled` fact. A ref that stands anyway gets no fact.
       if (baseOn !== false && cur?.t !== 'disabled') return;
       this.phaseCapture.capture({ kind: 'enable', origin: 'object', cellKey, refKey, args: {}, baseOn,
         causerCharId: charId, fromId: player.id, system: false, derived: true, script: `stage:${stage}` });
     }, cellKey);
+  }
+
+  /** Finding 1414: ...and what the same lines hide in its place (the old door of Rigmor's hut, where the door of the house the
+   *  player was given stands now). The script does both only if it finds its own object hidden. */
+  stageHide(player: Player, cellKey: string, refKey: string, stage: string): void {
+    if (!this.phaseCapture || player.system === true || !player.charId) return;
+    const charId = player.charId;
+    this.enqueue(async () => {
+      if (!this.phaseCapture?.relevant(cellKey, refKey) || this.viewerFacts?.(charId, cellKey)?.[refKey] !== undefined) return;
+      this.phaseCapture.capture({ kind: 'disable', origin: 'object', cellKey, refKey, args: {},
+        causerCharId: charId, fromId: player.id, system: false, derived: true, script: `stage:${stage}` });
+    }, cellKey);
+  }
+
+  /** Finding 1556: ...and whom the line that wrote the stage placed elsewhere or took away. `missed`: only where they have no fact yet. */
+  stageAct(player: Player, r: StageActRef, missed: boolean): void {
+    if (!this.phaseCapture || player.system === true || !player.charId) return;
+    const charId = player.charId, { cellKey, refKey } = r;
+    this.enqueue(async () => {
+      if (!this.phaseCapture?.relevant(cellKey, refKey) || (missed && this.viewerFacts?.(charId, cellKey)?.[refKey] !== undefined)) return;
+      const baseOn = this.cells.has(cellKey) ? this.baseOnOf(await this.cells.get(cellKey), cellKey, refKey) : undefined;
+      this.phaseCapture.capture({ kind: r.op, origin: r.op === 'disable' ? 'object' : 'effect', cellKey, refKey, args: r.to ?? {}, ...(baseOn !== undefined ? { baseOn } : {}),
+        causerCharId: charId, fromId: 0, system: false, derived: true, script: `stage:${r.stage}` });
+      log('info', 'phase.stage_act', { charId, cellKey, refKey, stage: r.stage, op: r.op, missed });
+    }, cellKey);
+  }
+
+  /** Finding 1920: AT THE JOIN, THE NPCS A QUEST PLACED WITHIN THEIR OWN CELL BEFORE THE RELEASE OF 2026-12-25. The build of 16 November
+   *  stored the place without `here` (finding 763), and without it the NPC stands on its first spot. The same rule as for a placing that
+   *  happens now; one the world hides, and this character's quest has not brought in, stays as it is. */
+  placedBefore(player: Player, facts: Record<string, Record<string, Fact>> | undefined): void {
+    const charId = player.charId;
+    if (player.system === true || !charId) return;
+    const old = (home: string, f: Fact | undefined): f is Extract<Fact, { t: 'moved' }> => f?.t === 'moved' && f.cell === home && f.id === undefined && f.here !== true;
+    for (const [cellKey, refs] of Object.entries(facts ?? {})) for (const refKey of Object.keys(refs)) {
+      if (!old(cellKey, refs[refKey]) || this.contentActorCell?.(refKey)?.toLowerCase() !== cellKey.toLowerCase()) continue;
+      this.enqueue(async () => {
+        const baseOn = this.baseOnOf(this.cells.has(cellKey) ? await this.cells.get(cellKey) : {}, cellKey, refKey);
+        const f = this.viewerFacts?.(charId, cellKey)?.[refKey];
+        if (!old(cellKey, f) || (baseOn === false && !layer(f, 'enabled')) || !this.placedApart(player, cellKey, refKey)) return;
+        if (this.writeFact?.(charId, cellKey, refKey, { ...f, here: true })) log('info', 'phase.placed_before', { charId, cellKey, refKey });
+      }, cellKey);
+    }
   }
 
   /** OT3-266: whose world a human sees in this cell (a stronghold guest: the host's; OT3-273 a
@@ -1559,10 +2249,20 @@ export class WorldState {
   private lockView(p: Player, doc: CellDoc, cellKey: string, refKey: string): { docLock: number | null | undefined; fact: Fact | undefined } {
     if (p.system) return { docLock: doc.locks[refKey], fact: undefined };
     const rows = this.rowsCharOf(p, cellKey);
-    const docLock = docLockFor(doc, refKey, rows);
     const fact = this.factsFor(p, cellKey)?.[refKey];
-    const ownOver = fact?.t === 'lock' && rows !== undefined && rows !== this.viewerOf(p, cellKey) && doc.unlocked?.[refKey]?.includes(rows) === true;
-    return { docLock, fact: ownOver ? undefined : fact };
+    if (rows !== this.viewerOf(p, cellKey) && this.opened(doc, cellKey, refKey, rows)) return { docLock: null, fact: withLock(fact, undefined) };
+    return { docLock: docLockFor(doc, refKey, rows), fact };
+  }
+  /** Did `rows` open it, by hand or (finding 1567) by a script of their own story: the room they paid for? Beside a leader who
+   *  never rented it the door was locked again before them, and the gold was gone. Their day over, the script's lock ends it. */
+  private opened(doc: CellDoc, cellKey: string, refKey: string, rows: string | undefined): boolean {
+    return rows !== undefined && (doc.unlocked?.[refKey]?.includes(rows) === true || layer(this.viewerFacts?.(rows, cellKey)?.[refKey], 'lock')?.level === 0);
+  }
+  /** The locks `p` opened themself and sees open in another character's world as well; none in their own (its facts say it). */
+  private ownOpened(p: Player, doc: CellDoc, cellKey: string): string[] {
+    const rows = this.rowsCharOf(p, cellKey);
+    if (rows === undefined || rows === this.viewerOf(p, cellKey)) return [];
+    return [...new Set([...unlockedBy(doc, rows), ...Object.keys(this.viewerFacts?.(rows, cellKey) ?? {})])].filter((r) => this.opened(doc, cellKey, r, rows));
   }
   /** OT3-271: `refKey`'s home cell when, in the world `p` sees, it stands in `cellKey` although it
    *  belongs to another cell; undefined otherwise (the usual case, one lookup). */
@@ -1570,6 +2270,33 @@ export class WorldState {
     if (!this.viewerArrivals) return undefined;
     const c = this.viewerOf(p, cellKey);
     return c === undefined ? undefined : this.viewerArrivals(c, cellKey)?.find((r) => r.refKey === refKey)?.from;
+  }
+  /** The cell a quest effect on `refKey`, reported from `cellKey`, is filed under: its home when it
+   *  stands here for the reporter, or (the peer's report of a copy it runs) for the causer. */
+  private effectHome(player: Player, causerCharId: string | undefined, cellKey: string, refKey: string, movedTo?: string): string {
+    if (player.system !== true) return this.refHome(player, cellKey, refKey) ?? this.lyingBody(player, cellKey, refKey)?.home ?? this.movedOnFrom(cellKey, refKey, movedTo) ?? cellKey;
+    return (causerCharId === undefined ? undefined : this.viewerArrivals?.(causerCharId, cellKey)?.find((r) => r.refKey === refKey)?.from ?? this.movedOnFrom(cellKey, refKey, movedTo)) ?? cellKey;
+  }
+  /** Finding 2467: the home of somebody sent on to `movedTo` from a cell a quest had only brought them to. Two friends' pages run the
+   *  same script; when the second one's report comes the first has moved them on already: they stand in `cellKey` for nobody any more,
+   *  yet it is not their home. undefined = no such cell by the tables, or no move out of it. */
+  private movedOnFrom(cellKey: string, refKey: string, movedTo: string | undefined): string | undefined {
+    return movedTo === undefined || movedTo === cellKey ? undefined : this.movedInFrom?.(cellKey, refKey);
+  }
+  /** Finding 760: the fact the world `p` sees holds on `refKey`, which stands in `cellKey` for them, and
+   *  the cell it is filed under (a relocated NPC's home: what a quest gave it went with it). */
+  private factAt(p: Player, cellKey: string, refKey: string): { home: string; fact: Fact | undefined } {
+    const c = this.viewerOf(p, cellKey);
+    const home = this.refHome(p, cellKey, refKey) ?? cellKey;
+    return { home, fact: c === undefined ? undefined : this.viewerFacts?.(c, home)?.[refKey] };
+  }
+  /** Finding 1490: the body of `refKey` that a quest's script left in `cellKey` in the world `p` sees. */
+  private lyingBody(p: Player, cellKey: string, refKey: string): { home: string; lies: Lies } | undefined {
+    const c = this.viewerOf(p, cellKey);
+    if (c === undefined) return undefined;
+    const home = this.viewerBodies?.(c, cellKey).find((b) => b.refKey === refKey)?.home ?? cellKey;
+    const f = this.viewerFacts?.(c, home)?.[refKey];
+    return f?.t === 'dead' && f.lies && (f.lies.cell ?? home) === cellKey ? { home, lies: f.lies } : undefined;
   }
   private factsFor(p: Player, cellKey: string): CellFacts | undefined {
     const c = this.viewerOf(p, cellKey);
@@ -1599,25 +2326,41 @@ export class WorldState {
       // hide it (the hide would find the object wherever it stands and switch it off there).
       if (crossCell(cellKey, after)) {
         const to = after.cell;
+        // Finding 760: only what it carries changed (a gift to an NPC that stands there): it is there already.
+        if (crossCell(cellKey, before) && before.cell === to && canonical([before.pos, before.rot]) === canonical([after.pos, after.rot])) return;
         const more = this.roster.inWorld().filter((p) => p.system !== true && p.id !== skipPlayerId && !viewers.includes(p)
           && cellsVisible(p.cellKey, to) && this.viewerOf(p, to) === charId);
         const ev = { ...objRefToJs(ref), refKey, cellKey: to, from: cellKey, x: after.pos[0], y: after.pos[1], z: after.pos[2], rotZ: after.rot[2] };
         for (const p of [...viewers, ...more]) if (p.id !== skipPlayerId) p.peer.sendEvent('ObjectRelocate', ev); // OT3-993: never a move back to its reporter
         return;
       }
-      if (crossCell(cellKey, before)) log('info', 'world.fact_delta_unrestorable', { cellKey, refKey, fields: ['home'], why: 'back from a relocation: the home pose is the content file\'s; the next session places it' });
+      // Finding 760: hidden where it stands: whoever sees the cell it was moved to is told too.
+      if (crossCell(cellKey, before) && after?.t === 'disabled') {
+        for (const p of this.roster.inWorld()) {
+          if (p.system === true || p.id === skipPlayerId || viewers.includes(p) || !cellsVisible(p.cellKey, before.cell) || this.viewerOf(p, before.cell) !== charId) continue;
+          p.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey: before.cell, byId: 0, enabled: false });
+        }
+      } else if (crossCell(cellKey, before)) await this.sendHomeAgain(charId, cellKey, refKey, before.cell, after, skipPlayerId);
       // OT3-1453 (finding 070): a fork dropped while its member is away (the 2 s sweep retires the copy
       // as soon as they take a door). The OT3-816 restore below reaches only screens that show the
       // cell, and their next WorldCellState says nothing about a ref they hold no fact on, so their
       // engine kept the body as the copy's fight left it. Owed to each such session, paid on its
       // next WorldCellState of the cell (payForkRestore).
-      if (before?.t === 'forked' && after === undefined) {
+      if (before?.t === 'forked' && stands(cellKey, after)) {
         for (const p of this.roster.inWorld()) {
           if (p.system === true || viewers.includes(p) || this.viewerOf(p, cellKey) !== charId) continue;
           let set = this.forkRestoreOwed.get(p);
           if (!set) this.forkRestoreOwed.set(p, (set = new Set()));
           if (set.size < 64) set.add(`${cellKey}\0${refKey}`);
         }
+      }
+      // Finding 1492: killed by a quest's script on one page: a friend in the same world sees them fall too. The simulator tells
+      // nobody of such a death, so they went out like a light, or stood on for good if the script had first sent them off.
+      if (after?.t === 'dead' && after.lies && before?.t !== 'dead') {
+        const at = after.lies.cell ?? cellKey, there = at === cellKey ? viewers : this.roster.inWorld().filter((p) => p.system !== true
+          && p.id !== skipPlayerId && cellsVisible(p.cellKey, at) && this.viewerOf(p, at) === charId);
+        for (const p of there) p.peer.sendEvent('ActorDeath', { ...objRefToJs(ref), cellKey: at, epoch: this.authority.currentEpoch(at) ?? 0, deathNo: 1, mute: true });
+        return;
       }
       if (viewers.length === 0) return;
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
@@ -1628,11 +2371,27 @@ export class WorldState {
           // a script walking an object would be pulled back to a pose it has left.
           const again = out.filter(([name]) => name === 'ObjectEnabled' || name === 'ObjectLock');
           if (again.length) log('info', 'phase.reporter_view_resent', { cellKey, refKey, charId, player: p.name, after: after?.t ?? null });
-          for (const [name, body] of again) p.peer.sendEvent(name, body);
+          for (const [name, body] of again) this.sendDelta(p, doc, cellKey, refKey, name, body);
         } else if (after?.t === 'dead') this.sendDeadHide(p, charId, cellKey, refKey, out); // OT3-814
-        else for (const [name, body] of out) p.peer.sendEvent(name, body);
+        else for (const [name, body] of out) this.sendDelta(p, doc, cellKey, refKey, name, body);
       }
     });
+  }
+
+  /** Finding 2211: AN NPC STANDS AT HOME AGAIN FOR `charId`, and their page has it where it went. A page never fetches a body for the
+   *  poses of its copy, and no cell state sends home one that walked with a copy (actors.lua phaseMoved): Krish stood at the castle door
+   *  for the server, and in no room the player could enter for the rest of that session. Said to their page wherever they are: he comes
+   *  back to the door while they are out of the castle. Not to a friend beside whom he stands. */
+  private async sendHomeAgain(charId: string, home: string, refKey: string, was: string, after: Fact | undefined, skipPlayerId?: number): Promise<void> {
+    const ref = parseRefKey(refKey);
+    if (!ref || (after?.t !== 'forked' && !stands(home, after)) || layer(after, 'moved')) return; // a pose at home is an ObjectMove of its own
+    const doc = this.cells.getCached(home) ?? (await this.cells.get(home)) ?? emptyCellDoc();
+    if (doc.enabled?.[refKey] === false && !layer(after, 'enabled')) return; // nobody is there in the world's own state
+    const to = this.roster.inWorld().filter((p) => p.system !== true && p.id !== skipPlayerId && this.viewerOf(p, home) === charId
+      && (p.charId === charId || cellsVisible(p.cellKey, home) || cellsVisible(p.cellKey, was))
+      && (p.cellKey === undefined || this.refHome(p, p.cellKey, refKey) === undefined));
+    for (const p of to) p.peer.sendEvent('ObjectRelocate', { ...objRefToJs(ref), refKey, cellKey: home, from: home, home: true });
+    if (to.length) log('info', 'world.home_again', { cellKey: home, refKey, charId, was, to: to.map((p) => p.name) });
   }
 
   /** OT3-1453: per session, the fork restores (cellKey \0 refKey) owed since the fork was dropped
@@ -1649,9 +2408,10 @@ export class WorldState {
       if (k.slice(0, at) !== cellKey) continue;
       set.delete(k);
       const refKey = k.slice(at + 1);
-      if (this.factsFor(p, cellKey)?.[refKey] !== undefined) continue;
+      const fact = this.factsFor(p, cellKey)?.[refKey];
+      if (!stands(cellKey, fact)) continue;
       const doc = this.cells.getCached(cellKey);
-      if (doc && (doc.actorDeaths?.[refKey] !== undefined || doc.enabled?.[refKey] === false)) continue; // the shared world hides it
+      if (doc && (doc.actorDeaths?.[refKey] !== undefined || (doc.enabled?.[refKey] === false && !layer(fact, 'enabled')))) continue; // the shared world hides it
       const ref = parseRefKey(refKey);
       if (!ref) continue;
       p.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey, byId: 0, enabled: true, revive: true });
@@ -1702,7 +2462,7 @@ export class WorldState {
     const ref = parseRefKey(refKey);
     if (!ref) return [];
     const placed = doc.placed[refKey];
-    const lock = ownUnlocked ? null : doc.locks[refKey]; // OT3-1619: opened by hand for this recipient
+    const lock = ownUnlocked ? null : doc.locks[refKey] === undefined ? this.contentLockLevel?.(cellKey, refKey) : doc.locks[refKey]; // OT3-1619: opened by hand for this recipient; finding 1185
     const { events, unrestorable } = factDelta(cellKey, {
       enabled: doc.enabled?.[refKey],
       dead: doc.actorDeaths?.[refKey] !== undefined,
@@ -1730,14 +2490,10 @@ export class WorldState {
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
       // OT3-1501: a `dead` fact gained here on a ref some script Enables would be a hide that
       // script undoes; only the cell state sends it as the corpse it is (OT3-1481).
-      const corpse = this.corpseIn(cellKey);
-      const corpseGained = corpse !== undefined && refs.some((r) => after?.[r]?.t === 'dead' && before?.[r]?.t !== 'dead' && corpse(r));
+      const corpse = this.corpseFor(p, doc, cellKey); // finding 1140: and for a body of their own fight
+      const corpseGained = refs.some((r) => after?.[r]?.t === 'dead' && before?.[r]?.t !== 'dead' && (corpse(r) !== false || bodyHere(cellKey, after[r]) !== false));
       if (refs.length > cap || corpseGained) {
-        const rows = this.rowsCharOf(p, cellKey); // OT3-1619: the snapshot keeps their own rows
-        const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, after, undefined, this.corpseIn(cellKey),
-          rows !== this.viewerOf(p, cellKey));
-        p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(body, doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)));
-        this.noteViewFrame(p, cellKey); // OT3-993
+        this.sendViewNow(p, doc, cellKey, after);
         sent = 'snapshot';
         return;
       }
@@ -1746,12 +2502,159 @@ export class WorldState {
       const rows = this.rowsCharOf(p, cellKey);
       const foreign = rows !== this.viewerOf(p, cellKey);
       for (const r of refs) {
-        const own = rows !== undefined && doc.unlocked?.[r]?.includes(rows) === true;
-        const to = own && foreign && after?.[r]?.t === 'lock' ? undefined : after?.[r];
-        for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, before?.[r], to, own)) p.peer.sendEvent(name, body);
+        if (this.sendMoveShift(p, cellKey, r, before?.[r], after?.[r])) continue;
+        const own = foreign ? this.opened(doc, cellKey, r, rows) : rows !== undefined && doc.unlocked?.[r]?.includes(rows) === true;
+        const to = own && foreign ? withLock(after?.[r], undefined) : after?.[r];
+        // Finding 779: a fight or a walk of the world they leave, and dead in the one they see now. Only a copy that
+        // died on this screen needs no word more (factDelta); this one stood there alive.
+        const was = to?.t === 'dead' ? laid(before?.[r], undefined) : before?.[r];
+        for (const [name, body] of this.refDeltaEvents(doc, cellKey, r, was, to, own)) this.sendDelta(p, doc, cellKey, r, name, body);
       }
+      this.noteViewFrame(p, cellKey); // finding 1486: a report of theirs already on its way is older than this, and is said again
       sent = 'deltas';
     }).then(() => sent);
+  }
+
+  /** One CellSnapshotReplace of `cellKey` for `p` alone, as they see it now. */
+  private sendViewNow(p: Player, doc: CellDoc, cellKey: string, after?: CellFacts): void {
+    const rows = this.rowsCharOf(p, cellKey); // OT3-1619: the snapshot keeps their own rows
+    // Finding 1484: a picture of the whole cell needs all that the world they see says of it; `after` may name one ref only
+    // (server.ts settle), and everybody else the leader's quests had hidden, moved or killed stood there again.
+    const whole = this.viewerFacts ? this.factsFor(p, cellKey) : after;
+    const body = cellStateBody(cellKey, doc, this.liveDeaths(doc, cellKey), false, rows, undefined, whole, undefined, this.corpseFor(p, doc, cellKey),
+      this.ownOpened(p, doc, cellKey));
+    this.holdView(p, cellKey, doc, body); // finding 812
+    p.peer.sendEvent('CellSnapshotReplace', p.system ? body : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, this.withShownLocks(p, cellKey, body))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))));
+    this.noteViewFrame(p, cellKey); // OT3-993
+    if (p.system !== true) this.notePetsShown(p, cellKey, doc);
+  }
+  /** Finding 1566: the same for whoever's view of a whole cell changed, facts, chests and what was taken. */
+  sendView(p: Player, cellKey: string): Promise<void> {
+    return this.inCellQueue(cellKey, async () => {
+      const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
+      if (p.cellKey === cellKey) this.sendViewNow(p, doc, cellKey);
+    });
+  }
+
+  /** Finding 773: a quest of one of the two worlds has this NPC in another cell: `p`'s own object goes there, or comes back
+   *  from there. The hide at home (refDeltaEvents) would switch it off wherever it stands. False: nothing more to say
+   *  than about any other ref. */
+  private sendMoveShift(p: Player, home: string, refKey: string, before: Fact | undefined, after: Fact | undefined): boolean {
+    const ref = parseRefKey(refKey), was = crossCell(home, before) ? before.cell : undefined;
+    if (!ref) return false;
+    if (crossCell(home, after)) {
+      const at = layer(before, 'moved');
+      if (at && at.cell === after.cell && was !== undefined && canonical([at.pos, at.rot]) === canonical([after.pos, after.rot])) return true;
+      p.peer.sendEvent('ObjectRelocate', { ...objRefToJs(ref), refKey, cellKey: after.cell, from: home, x: after.pos[0], y: after.pos[1], z: after.pos[2], rotZ: after.rot[2] });
+      return true;
+    }
+    if (was === undefined) return false;
+    if (after?.t !== 'forked' && !stands(home, after)) { p.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey: was, byId: 0, enabled: false }); return true; }
+    p.peer.sendEvent('ObjectRelocate', { ...objRefToJs(ref), refKey, cellKey: home, from: home, home: true });
+    return after === undefined;
+  }
+
+  // OT3-1063 finding 812: A WORLD THAT IS NOT THE VIEWER'S OWN HOLDS AGAINST THEIR SCRIPTS. Some 320 scripts
+  // show or hide their own object from the character's journal or globals on every frame, so what a party
+  // follower (or a stronghold guest) was shown of another's world, their own script undid on the next frame,
+  // and the correction for that was undone too, without end. Each ref that stands the other way round in the
+  // two worlds goes out with `own`, how it stands in the viewer's: their engine keeps it as the server
+  // says and lets their scripts read and change `own` alone (mwmp/viewhold.hpp). An ObjectEnabled without
+  // `own`, and a cell state that does not name the ref in `hold`, end it.
+  /** How `refKey` stands in `p`'s own world where the one they see has it the other way round. */
+  private heldFor(p: Player, doc: CellDoc, cellKey: string, refKey: string): boolean | undefined {
+    const viewer = p.system === true ? undefined : this.viewerOf(p, cellKey);
+    if (viewer === undefined || viewer === p.charId || this.phaseCapture?.relevant(cellKey, refKey) !== true) return undefined;
+    return heldOwn(cellKey, { enabled: doc.enabled?.[refKey], dead: doc.actorDeaths?.[refKey] !== undefined },
+      this.baseOnOf(doc, cellKey, refKey) ?? true, this.corpseIn(cellKey)?.(refKey) === true, this.viewerFacts?.(p.charId, cellKey)?.[refKey], this.viewerFacts?.(viewer, cellKey)?.[refKey]);
+  }
+
+  /** Adds `hold` to a cell state built for `p` (never to a frame shared with others). */
+  private holdView(p: Player, cellKey: string, doc: CellDoc, body: Record<string, JsLike>): void {
+    const hold = this.holdsFor(p, cellKey, doc);
+    if (hold) body['hold'] = hold;
+  }
+
+  /** Finding 1410: a script that begins its story when it shows its own object finds the object hidden until it has: Azura at the
+   *  end of the main quest, shown already on a new page or by a friend's page, stood there for ever. In a world that is
+   *  not their own (a party's leader) the ref stands as that world has it, held against their own, which is hidden. */
+  private withAsleep(p: Player, cellKey: string, body: Record<string, JsLike>, own: Record<string, Record<string, number>> | undefined): Record<string, JsLike> {
+    const asleep = this.asleepIn?.(cellKey, own) ?? [];
+    if (asleep.length === 0) return body;
+    const disabled = body['disabled'] as string[], viewer = this.viewerOf(p, cellKey);
+    if (viewer !== undefined && viewer !== p.charId) {
+      const hold = { ...(body['hold'] as Record<string, boolean> | undefined) };
+      for (const r of asleep) if (disabled.includes(r)) delete hold[r]; else hold[r] = false;
+      return { ...body, hold };
+    }
+    return { ...body, enabled: (body['enabled'] as string[]).filter((r) => !asleep.includes(r)), disabled: [...new Set([...disabled, ...asleep])] };
+  }
+
+  private holdsFor(p: Player, cellKey: string, doc: CellDoc): Record<string, boolean> | undefined {
+    const viewer = p.system === true ? undefined : this.viewerOf(p, cellKey);
+    if (viewer === undefined || viewer === p.charId) return undefined;
+    const hold: Record<string, boolean> = {};
+    for (const r of new Set([...Object.keys(this.viewerFacts?.(p.charId, cellKey) ?? {}), ...Object.keys(this.viewerFacts?.(viewer, cellKey) ?? {})])) {
+      const own = this.heldFor(p, doc, cellKey, r);
+      if (own !== undefined) hold[r] = own;
+    }
+    return Object.keys(hold).length ? hold : undefined;
+  }
+
+  /** One live event of a fact delta, with `own` on an ObjectEnabled `p` is to hold. */
+  // OT3-1063 finding 1185: A LOCK STAYS ON THE ENGINE THAT WAS SHOWN IT. A cell state names the locks that differ from
+  // the content files, so a door locked in the leader's story stayed locked on a friend's screen after they had left
+  // the party somewhere else: their own cell state said nothing about it. Each lock a session was shown is kept here,
+  // and a later state that does not name it says how the content files have it.
+  private readonly shownLocks = new WeakMap<Player, Map<string, Set<string>>>();
+  private noteLocks(p: Player, cellKey: string, refs: string[]): void {
+    if (p.system || refs.length === 0) return;
+    let cells = this.shownLocks.get(p);
+    if (!cells) this.shownLocks.set(p, cells = new Map());
+    const set = cells.get(cellKey);
+    if (set) for (const r of refs) set.add(r); else cells.set(cellKey, new Set(refs));
+  }
+  /** `body` (a cell state or snapshot for `p`), with the locks this session was shown and it does not name. */
+  private withShownLocks(p: Player, cellKey: string, body: Record<string, JsLike>): Record<string, JsLike> {
+    if (p.system) return body;
+    const locks = body['locks'] as Record<string, JsLike>, shown = this.shownLocks.get(p)?.get(cellKey);
+    let out = body;
+    for (const r of shown ?? []) {
+      if (locks[r] !== undefined) continue;
+      const level = this.contentLockLevel?.(cellKey, r);
+      if (level === undefined) continue;
+      if (out === body) out = { ...body, locks: { ...locks } };
+      (out['locks'] as Record<string, JsLike>)[r] = level === null ? {} : { lockLevel: level };
+      shown!.delete(r);
+    }
+    this.noteLocks(p, cellKey, Object.keys(locks).filter((r) => this.phaseCapture?.relevant(cellKey, r) === true));
+    return out;
+  }
+
+  private sendDelta(p: Player, doc: CellDoc, cellKey: string, refKey: string, name: string, body: JsLike): void {
+    if (name === 'ObjectLock') this.noteLocks(p, cellKey, [refKey]);
+    const own = name === 'ObjectEnabled' ? this.heldFor(p, doc, cellKey, refKey) : undefined;
+    // Finding 1485: alive in the world they see, dead in their own: their page may have the body, and showing it stands nobody up.
+    const up = name === 'ObjectEnabled' && (body as Record<string, JsLike>)['enabled'] === true && this.raisedFor(p, doc, cellKey, refKey);
+    p.peer.sendEvent(name, own === undefined && !up ? body : { ...(body as Record<string, JsLike>), ...(own === undefined ? {} : { own }), ...(up ? { revive: true } : {}) });
+  }
+
+  /** Has `p` killed `refKey` in a game of their own, while it lives in the world of whoever they are with? */
+  private raisedFor(p: Player, doc: CellDoc, cellKey: string, refKey: string): boolean {
+    const viewer = p.system === true ? undefined : this.viewerOf(p, cellKey);
+    return viewer !== undefined && viewer !== p.charId && this.viewerFacts?.(p.charId, cellKey)?.[refKey]?.t === 'dead'
+      && doc.actorDeaths?.[refKey] === undefined && this.viewerFacts?.(viewer, cellKey)?.[refKey]?.t !== 'dead';
+  }
+
+  /** `p`'s own script made a held ref `on` for their character alone (their fact is written): nothing
+   *  changed on that screen. When the world they see has it so as well, the hold ends. */
+  settleHeld(p: Player, cellKey: string, refKey: string, on: boolean): Promise<void> {
+    const ref = parseRefKey(refKey);
+    if (!ref) return Promise.resolve();
+    return this.inCellQueue(cellKey, async () => {
+      const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
+      if (this.heldFor(p, doc, cellKey, refKey) === undefined) p.peer.sendEvent('ObjectEnabled', { ...objRefToJs(ref), cellKey, byId: 0, enabled: on });
+    });
   }
 
   /** Backlog 298: the peer's manifest just became the world's content list (connection.ts
@@ -1800,8 +2703,10 @@ export class WorldState {
       grant: (playerId, cellKey, epoch, snapshot) => {
         const withHomes = snapshotWithHomes(snapshot, cellKey, this.contentActorCell); // OT3-1063 (finding 048)
         this.roster.get(playerId)?.peer.sendEvent('ActorAuthorityGrant', { cellKey, epoch, snapshot: withHomes });
+        this.blows.cellHeld(cellKey); // finding 860
         if (withHomes !== snapshot) this.enqueue(() => this.fileAwayFromGrant(cellKey, withHomes), cellKey);
         this.replayFollows(playerId, cellKey); // a new holder (a restarted peer) learns who follows whom
+        this.replayFights(playerId, cellKey, epoch, withHomes); // findings 615, 863
         // A cell that just got a simulator may have swings parked on it (combat.ts `hold`),
         // from the window where it had none. Deliver them now rather than having cost those
         // players the attack.
@@ -1825,6 +2730,7 @@ export class WorldState {
         const doc = await this.cells.get(cellKey);
         doc.actorOverrides = snapshot;
         this.cells.markDirty(cellKey);
+        this.blows.cellLost(cellKey); // finding 860: the fights there stand still until a peer holds it again
       },
     }, {
       // SERVER-AUTHORITATIVE ONLY: the sole entity that may hold a cell's actor authority is
@@ -1868,6 +2774,33 @@ export class WorldState {
   }
 
   // Tests/shutdown: resolves when every enqueued op so far has applied.
+  /** OT3-1063 finding 410: before a graceful stop kills the sim peers, ask each for a fresh
+   *  ActorSnapshot of every cell it holds (SimFreeze, actors.lua MP_SimFreeze; the handover's
+   *  request), so the fold at shutdown keeps where the NPCs stand now, not the periodic snapshot
+   *  up to 5 s old. Resolves once every asked cell has answered or after `timeoutMs`. */
+  async freezeSimCells(peers: Player[], timeoutMs: number): Promise<{ asked: number; missing: number }> {
+    const pending = new Set<string>();
+    for (const p of peers) {
+      const cells = this.authority.cellsHeldBy(p.id);
+      if (cells.length === 0) continue;
+      for (const c of cells) pending.add(`${p.id}|${c}`);
+      try { p.peer.sendEvent('SimFreeze', { cells }); } catch { for (const c of cells) pending.delete(`${p.id}|${c}`); }
+    }
+    const asked = pending.size;
+    if (asked === 0) return { asked, missing: 0 };
+    const prev = this.onActorSnapshot;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, timeoutMs);
+      timer.unref?.();
+      this.onActorSnapshot = (p, cellKey) => {
+        prev?.(p, cellKey);
+        if (pending.delete(`${p.id}|${cellKey}`) && pending.size === 0) { clearTimeout(timer); resolve(); }
+      };
+    });
+    this.onActorSnapshot = prev;
+    return { asked, missing: pending.size };
+  }
+
   drain(): Promise<void> {
     return this.queue.drain();
   }
@@ -1933,11 +2866,13 @@ export class WorldState {
     present: (v, cellKey, refKey, vphase) => vphase !== undefined
       ? (this.viewerPhaseKey(v, cellKey) ?? BASE_PHASE) === vphase
       : this.refPresentFor(v, cellKey, refKey),
+    // A content ref no phase changes is there for all; a runtime one may be somebody's own (refPresentFor).
+    forAll: (cellKey, refKey) => refKey.charCodeAt(0) === 99 /* c */ && !this.phaseStream.tagged(this.phaseStream.judgeCell(cellKey, refKey), refKey),
     setIdOf: (cellKey, refKey, vphase) => this.phaseStream.setIdOf(cellKey, refKey, vphase),
     dead: (cellKey, refKey, vphase) => vphase !== undefined && this.variants.get(cellKey, refKey, vphase)?.state === 'dead',
     refBody: (refKey) => { const r = parseRefKey(refKey); return r ? objRefToJs(r) as Record<string, JsLike> : undefined; },
     now: () => Date.now(),
-    setTimer: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; },
+    setTimer: (fn, ms) => { const t = guardedTimeout('world_timer', fn, ms); t.unref?.(); return t; },
     clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
   });
 
@@ -1973,10 +2908,10 @@ export class WorldState {
     // OT3-271: escorts of phase-relevant NPCs fork (phase/escort.ts); a copy is what an order reaches.
     escort: (p, ref, cellKey, escort) => this.onEscortOrder?.(p, this.refHome(p, cellKey, ref.key) ?? cellKey, cellKey, ref.key, escort) ?? 'not_relevant',
     variantRoute: (p, cellKey, refKey) => this.variantRouteFor(p, cellKey, refKey),
+    comingCopy: (p, cellKey, refKey) => this.comingCopy(p, cellKey, refKey), // finding 1992
     escortOrderEnd: (p, refKey) => this.onEscortOrderEnd?.(p, refKey) === true,
     // OT3-358: only a phase-listed / story NPC forks on a scripted StartCombat.
-    forkForCombat: (p, ref, cellKey) => (this.storyRelevant?.(this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key, undefined) === true
-      ? this.onCombatOrderFork?.(p, this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key) : undefined) ?? 'not_forkable',
+    forkForCombat: (p, ref, cellKey) => this.forkForOrder(p, ref, cellKey),
     // OT3-357: travel / wander on a phase-listed NPC (scriptorders.ts).
     phaseRelevant: (p, cellKey, refKey) => this.phaseCapture?.relevant(this.refHome(p, cellKey, refKey) ?? cellKey, refKey) === true,
     relocateForOrder: (p, ref, cellKey, dest, script) => {
@@ -1985,18 +2920,165 @@ export class WorldState {
       // under the ref's home cell. fromId 0: no session is skipped, the reporter's own screen
       // never applied the withheld order and needs the relocation too.
       const v = this.phaseCapture.capture({
-        kind: 'move', origin: 'effect', cellKey: this.refHome(p, cellKey, ref.key) ?? cellKey, refKey: ref.key,
+        kind: 'move', origin: 'effect', cellKey: this.refHome(p, cellKey, ref.key) ?? this.movedOnFrom(cellKey, ref.key, dest.cellKey) ?? cellKey, refKey: ref.key,
         fromId: 0, system: false, causerCharId: p.charId, ...(script !== undefined ? { script } : {}),
         args: { x: dest.x, y: dest.y, z: dest.z, rotZ: 0, destCellKey: dest.cellKey },
       });
       return v === 'captured';
     },
+    walk: (p, ref, cellKey, later) => { // findings 1360 and 1400
+      const got = this.walkCopy(p, ref.key, cellKey);
+      if (got === 'full') this.walkQueue.add(p, ref, cellKey, later); else this.walkQueue.drop(p.charId, ref.key);
+      return got;
+    },
+    walkWaits: (p, refKey) => this.walkQueue.holds(p.charId, refKey),
+    walkDrop: (p, refKey) => this.walkQueue.drop(p.charId, refKey),
+    walkEnd: (p, ref, cellKey) => this.onWalkEnd?.(p, cellKey, ref.key) === true,
     talkedToByOther: (p, refKey) => this.talkedToByOther?.(refKey, p.id) === true,
-    storyConflict: (p, cellKey, refKey, script) => this.orderStoryConflict?.(p, cellKey, refKey, script),
+    storyConflict: (p, cellKey, refKey, script, stages) => this.orderStoryConflict?.(p, cellKey, refKey, script, stages),
     privateAi: (p, cellKey, ref, setting, value, script) => this.privateAiOrder(p, cellKey, ref, setting, value, script), // finding 188
+    calmOnRecord: (p, cellKey, ref, value, script) => this.calmOnRecord(p, cellKey, ref, value, script), // finding 1444
     serverComputed: (script) => this.orderServerComputed?.(script) === true, // OT3-900
+    sharedFight: (refKey) => this.sharedAi.get(refKey)?.fight, // finding 625
     orderedFight: (p, refKey, target) => this.onOrderedFight?.(refKey, target, p.id), // finding 054
+    unheard: (p, o) => { // findings 2001 and 1476
+      if (!this.simExpected()) return;
+      this.unheard.add(p.charId, o);
+      if (o.kind === 'ai') this.walkOrders?.ordered(p, o);
+    },
+    heard: (p, o) => this.unheard.said(p.charId, o),
+    aiOrdered: (p, ref, vphase, cellKey, home, sig, walk) => { // finding 703
+      if (p.system || !p.charId) return;
+      this.aiWaits.ordered(p.charId, ref, vphase, sig, walk);
+      log('info', 'npc.walk_ordered', { player: p.id, cellKey, key: ref.key, phase: vphase ?? null, order: sig });
+      if (vphase !== undefined) this.onCopyOrdered?.(cellKey, ref.key, vphase, home); // finding 1360
+    },
+    aiKept: (p, o) => this.walkOrders?.ordered(p, o), // finding 1476
+    aiRepeated: (p, ref, vphase, cellKey, sig) => { // finding 1475
+      if (p.system || !p.charId) return;
+      const before = this.aiWaits.about(p.charId, ref.key, vphase), over = this.aiWaits.repeated(p.charId, ref, vphase, sig, cellKey);
+      if (over || before['waits'] !== sig) this.logArrived(over ? 'repeat' : 'repeat_waits', p, cellKey, ref.key, vphase, { asked: sig, ...before });
+      if (!over) return;
+      p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+      this.aiWaits.toldNow(p.charId, p.id, ref.key, vphase);
+    },
+    fightBegun: (p, o) => { if (!p.system && p.charId) this.onQuestFight?.begun(p, o); }, // finding 1378
+    fightOver: (p, refKey) => { if (!p.system && p.charId) this.onQuestFight?.over(p, refKey); },
+    made: (p, o) => { // finding 2260
+      if (!p.system && p.charId && this.phaseCapture?.relevant(this.refHome(p, o.cellKey, o.ref.key) ?? o.cellKey, o.ref.key) === true) this.scriptMade?.note(p, o);
+    },
+    broughtIn: (p, cellKey, refKey) => { // finding 1453
+      const home = this.refHome(p, cellKey, refKey) ?? cellKey;
+      const shown = (x: Player): boolean => layer(this.viewerFacts?.(this.viewerOf(x, home) ?? x.charId, home)?.[refKey], 'enabled') !== undefined;
+      if (!shown(p)) return undefined;
+      const mates = new Set(this.partySharers?.(p.charId) ?? []);
+      return this.roster.inWorld().filter((x) => x.id !== p.id && x.system !== true && x.cellKey === p.cellKey && mates.has(x.charId) && shown(x));
+    },
+    onePerson: (script) => { const n = script === undefined ? 0 : this.scriptCarriers?.(script).length ?? 0; return n > 0 && n <= 8; },
   });
+  /** Finding 703: the walks characters' scripts wait for (core/aiwaits.ts). */
+  private readonly aiWaits = new AiWaits();
+  /** Finding 2001: what scripts said while no simulator was up (core/unheard.ts). */
+  private readonly unheard = new Unheard();
+  /** Finding 2001 (server.ts): does the actor go with this character (phase/escort.ts)? */
+  escorting?: (charId: string, refKey: string) => boolean;
+  /** Finding 2001: cellKey -> its simulator's session, and when a pass first saw it there. */
+  private readonly heldSince = new Map<string, { id: number; at: number }>();
+  /** How long a simulator has a cell before it is told what the last one was, or nobody: it loads the cell first. */
+  static TELL_AFTER_MS = 3_000;
+  /** Finding 2001, every sim-peer pass: what a quest script told an NPC and no simulator knows is told to the one there is
+   *  now. Through the same checks as at first, and never what the simulator that has it was told. */
+  sweepOrders(): void {
+    const now = Date.now(), settled = new Map<string, boolean>();
+    const ready = (cellKey: string): boolean => {
+      let r = settled.get(cellKey);
+      if (r !== undefined) return r;
+      const id = this.authority.holderOf(cellKey);
+      if (id === undefined || this.roster.get(id)?.system !== true) { this.heldSince.delete(cellKey); r = false; } else {
+        const s = this.heldSince.get(cellKey);
+        if (s?.id !== id) this.heldSince.set(cellKey, { id, at: now });
+        r = s?.id === id && now - s.at >= WorldState.TELL_AFTER_MS;
+      }
+      settled.set(cellKey, r);
+      return r;
+    };
+    this.unheard.sweep(now);
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || !p.charId) continue;
+      const can = (o: OrderInput): boolean => cellsVisible(p.cellKey, o.cellKey) && ready(o.cellKey);
+      // Who goes with them by now was sent on that walk before: told of it again, he left them.
+      const adrift = this.aiWaits.adrift(p.charId, (id) => this.roster.get(id) !== undefined).filter(({ o }) => can(o) && !this.unheard.newer(p.charId, o)
+        && this.escorting?.(p.charId, o.ref.key) !== true && this.followedBy.get(o.ref.key)?.charId !== p.charId);
+      const walks = new Map(adrift.map((w) => [w.o, w]));
+      for (const o of [...this.unheard.take(p.charId, can), ...walks.keys()]) {
+        // Dead since, for everybody: there is nobody to tell.
+        if (o.kind !== 'resurrect' && this.cells.getCached(o.cellKey)?.actorDeaths?.[o.ref.key] !== undefined && this.variantRouteFor(p, o.cellKey, o.ref.key) === undefined) continue;
+        void this.orderAgain(p, { ...o, again: true }).then((result) => {
+          const walk = walks.get(o);
+          if (walk && result !== 'no_holder') walk.tries = (walk.tries ?? 0) + 1; // told, it has a new entry
+          if (result === 'no_holder' && !this.unheard.newer(p.charId, o)) this.unheard.add(p.charId, o); // it is gone again
+          log('info', 'world.script_order_again', { from: p.name, kind: o.kind, cellKey: o.cellKey, key: o.ref.key, script: o.script ?? null, result });
+        });
+      }
+    }
+    for (const k of this.heldSince.keys()) if (!settled.has(k)) this.heldSince.delete(k);
+  }
+  /** Finding 1378 (server.ts): the fights quest scripts ordered against their player (core/calledout.ts). */
+  onQuestFight?: { begun(p: Player, o: OrderInput, quests?: string[]): void; over(p: Player, refKey: string): void };
+  /** Finding 2260 (server.ts): what characters' scripts made of story actors (core/scriptmade.ts). */
+  scriptMade?: { note(p: Player, o: OrderInput): void; of(charId: string, refKey: string): readonly MadeOrder[] | undefined };
+  /** A new copy stands up: as the scripts of whoever fights him made him, or else those of a friend who is in it. */
+  private remakeCopy(cellKey: string, refKey: string, phase: string, first: number | undefined): void {
+    const ref = parseRefKey(refKey), holderId = this.authority.holderOf(cellKey);
+    const holder = holderId === undefined ? undefined : this.roster.get(holderId);
+    if (!ref || holder?.system !== true) return;
+    const theirs = this.roster.inWorld().filter((p) => p.system !== true && (p.id === first || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === phase));
+    for (const p of theirs.sort((a, b) => Number(b.id === first) - Number(a.id === first))) {
+      const orders = this.scriptMade?.of(p.charId, refKey);
+      if (!orders?.length) continue;
+      this.scriptOrders.remake(holder, p, cellKey, ref, phase, orders);
+      return;
+    }
+  }
+  /** Finding 1378: one of them given again; past the repeat checks, it is not the script's own repeat. */
+  orderAgain(p: Player, o: OrderInput): Promise<OrderResult> {
+    return new Promise((done) => this.enqueue(async () => { done(p.inWorld ? await this.giveOrder(p, o, true) : 'out_of_reach'); }));
+  }
+  /** Finding 1476: the walks as the characters' records keep them (core/walkorders.ts); wired by server.ts. */
+  walkOrders?: WalkOrders;
+  /** A walk from before this process: told by the pass above, like all that no simulator has heard; a later word of theirs counts. */
+  walkAgain(p: Player, o: OrderInput): void { if (!this.unheard.newer(p.charId, o)) this.unheard.add(p.charId, o); }
+  /** He goes with them by now, or is dead in the world they stand in. */
+  walkGone(p: Player, cellKey: string, refKey: string): boolean {
+    return this.escorting?.(p.charId, refKey) === true || this.followedBy.get(refKey)?.charId === p.charId
+      || this.deadFor(this.viewerOf(p, cellKey) ?? p.charId, cellKey, refKey) === true;
+  }
+  walkWait(charId: string, refKey: string): 'out' | 'done' | undefined { return this.aiWaits.stateOf(charId, refKey); }
+  walkOver(charId: string, ref: ObjRef, cellKey: string): void { this.aiWaits.overBefore(charId, ref, cellKey); }
+  /** Where this character's own copy of the actor stands. */
+  copyPlace(p: Player, cellKey: string, refKey: string): WalkPlace | undefined {
+    const phase = this.variantRouteFor(p, cellKey, refKey), v = phase === undefined ? undefined : this.variants.get(cellKey, refKey, phase);
+    return v?.seenAt ?? v?.pose;
+  }
+  /** Finding 1400: the walks that wait for a copy of their own (core/walkqueue.ts); server.ts sweeps it. */
+  readonly walkQueue: WalkQueue = new WalkQueue({
+    online: (charId) => this.roster.inWorld().find((p) => p.charId === charId && p.system !== true),
+    sees: (p, cellKey) => this.hears(p, cellKey),
+    copy: (p, refKey, cellKey) => this.walkCopy(p, refKey, cellKey),
+    waiting: (charId, ref) => this.aiWaits.ordered(charId, ref, undefined),
+    arrived: (charId, ref, cellKey) => {
+      this.aiWaits.arrivedFor(charId, ref.key, cellKey);
+      const p = this.roster.inWorld().find((x) => x.charId === charId);
+      if (!p || !this.hears(p, cellKey)) return;
+      this.logArrived('queue', p, cellKey, ref.key, undefined);
+      p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+      this.aiWaits.toldNow(charId, p.id, ref.key, undefined);
+    },
+  });
+  /** Finding 1360 (server.ts): a walk of a character's own copy of an NPC (phase/fork.ts): begin, end, go on. */
+  onWalkOrder?: (p: Player, cellKey: string, refKey: string) => ForkOutcome;
+  onWalkEnd?: (p: Player, cellKey: string, refKey: string) => boolean;
+  onCopyOrdered?: (cellKey: string, refKey: string, phase: string, home?: boolean) => void;
   /** Finding 054 (server.ts): a character's script ordered one NPC to fight another (killeffects.ts). */
   onOrderedFight?: (refKey: string, targetRecordId: string, playerId: number) => void;
   /** OT3-900 (server.ts): a script whose orders on other actors the server computes itself. */
@@ -2028,6 +3110,9 @@ export class WorldState {
       && this.orderScriptCombat?.(script) === true && this.privateAi.get(refKey)?.get(p.id)?.fight === undefined) {
       return true;
     }
+    if (script.toLowerCase() === CATTLE_SCRIPT) return false; // finding 1262: the one being struck must hold still
+    if (setting === 'fight' && !NO_STORY_CALM.has(script.toLowerCase())
+      && (this.orderScriptStory?.(script) === true || this.orderScriptJournal?.(script) === true) && this.calmHostile(p, cellKey, ref, value, script)) return true;
     if (this.orderScriptStory?.(script) !== true) return false;
     const shared = this.sharedAi.get(refKey)?.[setting];
     if (shared === undefined) return false; // no holder beat seen yet: the shared order, as before
@@ -2035,7 +3120,7 @@ export class WorldState {
     const mine = views?.get(p.id);
     if (value < shared && this.combatOf.get(refKey) === undefined) {
       const m = this.privateAi.get(refKey) ?? new Map<number, Record<string, number>>();
-      if (m.size >= 64 && !m.has(p.id)) return false;
+      if (m.size >= MAX_HITTERS && !m.has(p.id)) return false; // finding 1876: at 64 the 65th calmed it for everybody
       m.set(p.id, { ...m.get(p.id), [setting]: value });
       this.privateAi.set(refKey, m);
       this.sendPrivateAi(p, cellKey, ref, { [setting]: value });
@@ -2050,11 +3135,63 @@ export class WorldState {
     return true;
   }
 
+  private calmedRecs(p: Player, cellKey: string, ref: ObjRef, script?: string): readonly string[] {
+    const rec = this.contentRefId?.(this.refHome(p, cellKey, ref.key) ?? cellKey, ref.key)?.toLowerCase();
+    // Who carries the script, when no table names this one (Mandas' guards): each of them says the same of itself.
+    return rec !== undefined ? [rec] : script !== undefined ? this.scriptCarriers?.(script) ?? [] : [];
+  }
+  /** Finding 1444, from the review: a friend's script says its calm while the party's one copy stands, and once only. It went to that copy
+   *  alone: with the leader gone, the friend's next copy had its record's Fight again and struck the one it followed. */
+  private calmOnRecord(p: Player, cellKey: string, ref: ObjRef, value: number, script: string): void {
+    if (p.system === true || !HOSTILE_BY_RECORD.has(script.toLowerCase())) return;
+    const recs = this.calmedRecs(p, cellKey, ref, script);
+    if (recs.length === 0 || recs.length > 8) return;
+    for (const r of recs) this.ownCalm?.(p, r, value >= HOSTILE_ON_SIGHT ? undefined : value);
+    log('info', 'world.hostile_calmed', { from: p.name, cellKey, key: ref.key, recs, fight: value, copy: true });
+  }
+  /** Finding 1444: AN ACTOR THAT ATTACKS EVERYBODY ON SIGHT, CALMED BY ONE CHARACTER'S STORY (Gualtierus Spurius and his four
+   *  smugglers, Krish). Finding 188's view was drawn on that player's screen only, and the simulator's actor struck them all
+   *  the same; in a fight, or by a line of a talk, the shared actor went calm for everybody. The calm is the character's own,
+   *  as finding 620's from afar, and their party's. Handled = nothing about the shared actor changes. */
+  private calmHostile(p: Player, cellKey: string, ref: ObjRef, value: number, script?: string): boolean {
+    const shared = this.sharedAi.get(ref.key)?.fight ?? (script !== undefined && HOSTILE_BY_RECORD.has(script.toLowerCase()) ? HOSTILE_ON_SIGHT : undefined);
+    const recs = this.calmedRecs(p, cellKey, ref, script);
+    if (shared === undefined || shared < HOSTILE_ON_SIGHT || recs.length === 0 || recs.length > 8 || !this.ownCalm) return false;
+    const views = this.privateAi.get(ref.key);
+    if (value >= HOSTILE_ON_SIGHT) { // the story turned him on them again
+      for (const r of recs) this.ownCalm(p, r, undefined);
+      if (views?.get(p.id)?.fight === undefined) return false;
+      delete views.get(p.id)!.fight;
+      return false;
+    }
+    const m = views ?? new Map<number, Record<string, number>>();
+    if (m.size >= MAX_HITTERS && !m.has(p.id)) return false;
+    m.set(p.id, { ...m.get(p.id), fight: value });
+    this.privateAi.set(ref.key, m);
+    this.sendPrivateAi(p, cellKey, ref, { fight: value });
+    let spared: Player[] = [];
+    for (const r of recs) spared = this.ownCalm(p, r, value);
+    // A fight he is in does not end by being calm: the script's StopCombat came a moment before the calm did.
+    const foe = this.combatOf.get(ref.key), stop = this.stoppedBy.get(`${ref.key}|${p.id}`);
+    if (spared.some((q) => q.id === foe) || (stop !== undefined && Date.now() - stop <= STOPPED_WITH_CALM_MS)) this.standDownFor(spared, cellKey, ref);
+    log('info', 'world.hostile_calmed', { from: p.name, cellKey, key: ref.key, recs, fight: value, shared, spared: spared.length });
+    return true;
+  }
+  /** Finding 1444: refKey|player -> when that player's script or line last stopped the actor's fight with them. */
+  private readonly stoppedBy = new Map<string, number>();
+  private standDownFor(players: Player[], cellKey: string, ref: ObjRef): void {
+    const holder = this.roster.get(this.authority.holderOf(cellKey) ?? -1);
+    if (holder?.system !== true) return;
+    for (const q of players) {
+      if (cellsVisible(q.cellKey, cellKey)) holder.peer.sendEvent('ScriptOrder', { ...objRefToJs(ref), cellKey, kind: 'combat', args: { on: false }, by: q.id });
+    }
+  }
+
   private sendPrivateAi(p: Player, cellKey: string, ref: ObjRef, ai: Record<string, number>): void {
     p.peer.sendEvent('ActorDisposition', { ...objRefToJs(ref), cellKey, epoch: 0, ai });
   }
 
-  orderStoryConflict?: (p: Player, cellKey: string, refKey: string, script: string) => { global: string; fighter: string } | undefined;
+  orderStoryConflict?: (p: Player, cellKey: string, refKey: string, script: string, stages?: boolean) => { global: string; fighter: string } | undefined;
   /** OT3-900: hands the SHARED actor's ash vampire weakening (core/deathweakens.ts) to the cell's
    *  holder, as a server-made ScriptOrder of kind `weaken` (no `by`: no player issued it), which the
    *  peer's scriptorders.lua gives to the actor's own script. False = no peer holds the cell. */
@@ -2066,21 +3203,37 @@ export class WorldState {
       args: { steps: w.steps, attributes: { ...w.attributes }, dynamic: { ...w.dynamic } } });
     return true;
   }
+  /** Finding 1262: the cattle `p` struck holds still for them (core/cattle.ts). */
+  sendSubmission(p: Player, cellKey: string, ref: ObjRef, vphase?: string): void {
+    const id = this.authority.holderOf(cellKey);
+    const holder = id === undefined ? undefined : this.roster.get(id);
+    if (holder?.system !== true) return;
+    for (const { kind, args } of SUBMISSION) {
+      holder.peer.sendEvent('ScriptOrder', { ...objRefToJs(ref), cellKey, kind, args: { ...args }, by: p.id, script: CATTLE_SCRIPT, ...(vphase !== undefined ? { vphase } : {}) });
+    }
+    log('info', 'world.cattle_submits', { charId: p.charId, cellKey, key: ref.key });
+  }
   /** OT3-902: the human the holder last said the actor fights (ActorAI combat); undefined = none. */
   combatTargetOf(refKey: string): number | undefined { return this.combatOf.get(refKey); }
   /** OT3-357: is a player other than `playerId` in conversation with the ref? (quests.ts) */
   talkedToByOther?: (refKey: string, playerId: number) => boolean;
+  /** Finding 1284: a line of `playerId`'s own set this actor on them. */
+  onTalkFight?: (refKey: string, playerId: number) => void;
   /** OT3-358 (phase/fork.ts): fork `refKey` (home `home`) for `p` ahead of a scripted StartCombat. */
   onCombatOrderFork?: (p: Player, home: string, refKey: string) => 'forked' | 'already' | 'capped' | 'unlicensed' | 'not_forkable' | 'no_player' | 'refused';
   /** OT3-271 (phase/escort.ts): a quest script's follow / escort order on a ref (home `home`,
    *  standing in `cellKey` for the player), and a non-follow order on an escorted one. */
   onEscortOrder?: (p: Player, home: string, cellKey: string, refKey: string,
     escort?: { x: number; y: number; z: number; duration: number }) => 'forked' | 'already' | 'capped' | 'refused' | 'not_relevant';
-  onEscortOrderEnd?: (p: Player, refKey: string) => boolean;
+  /** Finding 1463: does `p` lead `refKey` already, on the way to another place than `to`? */
+  escortSentOn?: (p: Player, refKey: string, to: { x: number; y: number; z: number }) => boolean;
+  /** `spoken` false: the client's own report, outside a conversation (escort.ts orderOnEscorted). */
+  onEscortOrderEnd?: (p: Player, refKey: string, spoken?: boolean) => boolean;
 
   /** A viewer's phase key for a cell: their character's (a stronghold guest: the host's);
    *  undefined = base. A system peer has none (it holds every phase). */
   private viewerPhaseKey(p: Player, cellKey: string): string | undefined {
+    if (this.playerPhaseKey?.anyIn?.(cellKey) === false) return undefined; // finding 1022
     const c = this.viewerOf(p, cellKey);
     return c === undefined ? undefined : this.playerPhaseKey?.(c, cellKey);
   }
@@ -2096,19 +3249,35 @@ export class WorldState {
     if (p.system === true) return true;
     if (refKey.charCodeAt(0) === 110 /* n */ && isGhostNetRef(refKey)) return false; // OT3-274: a ghost is nobody's to touch
     if (refKey.charCodeAt(0) === 110 /* n */ && this.privateSpawns.size > 0) { // OT3-278: another character's private spawn
-      const own = this.privateSpawns.get(refKey);
-      if (own && this.viewerOf(p, cellKey) !== own.charId) return false;
+      if (this.spawnShown(p, cellKey, refKey) === false) return false;
     }
     if (refKey.charCodeAt(0) === 110 /* n */) { // OT3-805: a phase spawn is in its phases only
       const phases = this.cells.getCached(cellKey)?.placed[refKey]?.phases;
-      if (phases && !phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE)) return false;
+      if (phases && !phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE) && !this.summonedIn(p, cellKey, refKey)) return false;
     }
     // OT3-1165: a tagged actor that wandered out of the cell whose phase view tagged it (its tag
     // home) is judged there, with the viewer's key FOR THAT CELL: the cell it stands in has no tag
     // for it, and read as untagged it reached every viewer (duma gro-lag2 in -9,5).
     const judge = this.phaseStream.judgeCell(cellKey, refKey);
-    if (!this.phaseStream.phased(judge)) return true;
-    return this.phaseStream.present(judge, refKey, this.viewerPhaseKey(p, judge) ?? BASE_PHASE);
+    // Finding 1763: no place for their world on the peer (budget.ts): their key is in no tag for as long as that lasts. Judged as the
+    // base, the quest person on their own screen was refused to them once somebody else at that step had a place.
+    if (this.waitsForPlace(p, judge)) return this.ownFactsSay(p, judge, refKey) ?? this.phaseStream.present(judge, refKey, BASE_PHASE);
+    if (!this.phaseStream.tagged(judge, refKey)) return true; // unphased cell, or a ref no phase changes (finding 1035: said before the viewer's key is worked out)
+    const key = this.viewerPhaseKey(p, judge) ?? BASE_PHASE;
+    // Finding 1060: the character's phase changed a moment ago (a stage just written) and the peer,
+    // whose tags these are, has not been sent it: the key is in no tag, and every actor somebody
+    // else has dead or turned on read as absent. Their own fact, else the base world, says it.
+    if (!this.phaseStream.answersFor(judge, refKey, key)) {
+      return this.ownFactsSay(p, judge, refKey) ?? this.phaseStream.present(judge, refKey, BASE_PHASE);
+    }
+    return this.phaseStream.present(judge, refKey, key);
+  }
+  /** Does `refKey` stand in `cellKey` in the world `p` sees, by the facts of that world? Undefined: they say nothing about it. */
+  private ownFactsSay(p: Player, cellKey: string, refKey: string): boolean | undefined {
+    const fact = this.factsFor(p, cellKey)?.[refKey];
+    if (fact?.t === 'enabled') return true;
+    if (fact?.t === 'dead' || fact?.t === 'disabled' || (fact?.t === 'moved' && fact.cell !== cellKey)) return false;
+    return this.refHome(p, cellKey, refKey) !== undefined ? true : undefined; // a quest moved it here
   }
 
   /** OT3-1063 finding 066: does `p`'s OWN world agree with the world they are looking at about
@@ -2119,26 +3288,30 @@ export class WorldState {
   ownWorldAgrees(p: Player, cellKey: string, refKey: string): boolean {
     const seen = this.viewerOf(p, cellKey);
     if (p.system === true || seen === undefined || seen === p.charId) return true;
-    const theirs = this.viewerFacts?.(seen, cellKey)?.[refKey], mine = this.viewerFacts?.(p.charId, cellKey)?.[refKey];
+    const home = this.refHome(p, cellKey, refKey) ?? cellKey;
+    const theirs = this.viewerFacts?.(seen, home)?.[refKey], mine = this.viewerFacts?.(p.charId, home)?.[refKey];
     // OT3-1063 FINDING 197 (OT3-1691): a `forked` fact is the same actor, alive, in a fight copy (fork.ts): a
     // friend who partied up mid-fight and followed the anchor into the fork has that actor in their
     // own world too (the untouched original). Read as "not theirs", a Morag Tong writ holder who
     // helped kill the copy was refused its OnDeath (BILL_MT_Writ*: Journal 80/90) while finding 196
     // wrote the death into their world: the target dead for them, the writ stranded at 10.
-    const kind = (f: { t: string } | undefined): string | null => (f === undefined || f.t === 'forked' ? null : f.t);
+    // Finding 760: and so is one a quest gave something, unlocked or set down elsewhere in its own cell:
+    // only whether it stands there counts, not what it carries.
+    const kind = (f: Fact | undefined): string | null => (f?.t === 'dead' || f?.t === 'disabled' ? f.t
+      : crossCell(home, f) ? `moved:${f.cell}` : layer(f, 'enabled') ? 'enabled' : null);
     return kind(theirs) === kind(mine);
   }
 
-  /** OT3-400: is the phase key `p` sees `cellKey` with capped right now (server.ts: PhaseBudget.isCapped)? */
-  phaseCapped?: (cellKey: string, key: string) => boolean;
+  /** OT3-400: does the world of this character in `cellKey` wait for a place on the peer right now (server.ts: PhaseBudget)?
+   *  Finding 1763: asked by character. The key of a waiting world is withheld (facts.ts keyOf), so asked by key it was never true. */
+  phaseWaits?: (cellKey: string, whose: () => string | undefined) => boolean;
+  private waitsForPlace(p: Player, cellKey: string): boolean { return this.phaseWaits?.(cellKey, () => this.viewerOf(p, cellKey)) === true; }
 
   /** OT3-400 (decision OT3-423): a capped viewer's own facts have `refKey` dead or disabled. Their
    *  peer key fell back to BASE, where the ref stands, so their hits on it are dropped at the
    *  combat router. False for the sim peer, an uncapped viewer, and any ref their world shows. */
   cappedHides(p: Player, cellKey: string, refKey: string): boolean {
-    if (p.system === true || !this.phaseCapped) return false;
-    const key = this.viewerPhaseKey(p, cellKey);
-    if (key === undefined || !this.phaseCapped(cellKey, key)) return false;
+    if (p.system === true || !this.waitsForPlace(p, cellKey)) return false;
     const t = this.factsFor(p, cellKey)?.[refKey]?.t;
     return t === 'dead' || t === 'disabled';
   }
@@ -2173,9 +3346,13 @@ export class WorldState {
   /** A request on a ref absent from the requester's phase: refused, logged and counted. True =
    *  refused (the caller answers with its own refusal shape). */
   phaseRefused(p: Player, name: string, cellKey: string, refKey: string): boolean {
-    if (this.refPresentFor(p, cellKey, refKey)) return false;
+    // Finding 567: a copy at rest that fell to somebody else is theirs to search; for `p` it rises in a moment.
+    const v = p.system === true || !this.variants.hasAny(cellKey) ? undefined : this.variants.get(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
+    const theirs = v?.state !== 'dead' || !v.owners || v.owners.has(p.charId);
+    // Finding 1991: moved here in their own world, it is here, whichever cell the simulator was last sent its tag with (judgeCell: next door).
+    if (theirs && (this.refPresentFor(p, cellKey, refKey) || this.refHome(p, cellKey, refKey) !== undefined)) return false;
     metrics.phaseRefused.inc({ event: name });
-    log('warn', 'phase.refused', { from: p.name, name, cellKey, refKey, reason: PHASE_REFUSED });
+    log('warn', 'phase.refused', { from: p.name, name, cellKey, refKey, reason: theirs ? PHASE_REFUSED : 'not_their_kill' });
     return true;
   }
 
@@ -2190,9 +3367,13 @@ export class WorldState {
   // echo of ActorPhaseSets.gen) gets none of the cell's actor batches until it has. A peer that
   // never acknowledges (an older build) is trusted after PHASE_ACK_FALLBACK_MS, logged.
   static PHASE_ACK_FALLBACK_MS = 2_000;
+  // OT3-1063 finding 459: a wait nobody has asked about for this long belongs to a viewer who left
+  // before the answer. The key is a hash of the facts, so it comes back whenever somebody holds
+  // those facts again, and the old wait read as "timed out" on their first frame (live: 5 days).
+  static PHASE_WAIT_STALE_MS = 10_000;
   private phaseSetsGen = 0;
-  private readonly peerAck = new Map<string, { peerId: number; held: Set<string>; pending?: { gen: number; keys: Set<string> }; waiting: Map<string, number> }>();
-  private peerAckOf(peer: Player, cellKey: string): { peerId: number; held: Set<string>; pending?: { gen: number; keys: Set<string> }; waiting: Map<string, number> } {
+  private readonly peerAck = new Map<string, { peerId: number; held: Set<string>; pending?: { gen: number; keys: Set<string> }; waiting: Map<string, { since: number; last: number }> }>();
+  private peerAckOf(peer: Player, cellKey: string): { peerId: number; held: Set<string>; pending?: { gen: number; keys: Set<string> }; waiting: Map<string, { since: number; last: number }> } {
     let a = this.peerAck.get(cellKey);
     // Another peer (a restart, a region handoff) has applied nothing of what the last one held.
     if (!a || a.peerId !== peer.id) this.peerAck.set(cellKey, (a = { peerId: peer.id, held: new Set(), waiting: new Map() }));
@@ -2217,12 +3398,17 @@ export class WorldState {
     const a = this.peerAckOf(holder, cellKey);
     if (a.held.has(key)) return false;
     const now = Date.now();
-    const since = a.waiting.get(key);
-    if (since === undefined) { a.waiting.set(key, now); return true; }
-    if (now - since < WorldState.PHASE_ACK_FALLBACK_MS) return true;
+    const w = a.waiting.get(key);
+    if (w === undefined || now - w.last > WorldState.PHASE_WAIT_STALE_MS) {
+      for (const [k, v] of a.waiting) if (now - v.last > WorldState.PHASE_WAIT_STALE_MS) a.waiting.delete(k);
+      a.waiting.set(key, { since: now, last: now });
+      return true;
+    }
+    w.last = now;
+    if (now - w.since < WorldState.PHASE_ACK_FALLBACK_MS) return true;
     a.waiting.delete(key);
     a.held.add(key);
-    log('warn', 'phase.peer_ack_timeout', { cellKey, key, waitedMs: now - since, pending: a.pending?.keys.has(key) === true });
+    log('warn', 'phase.peer_ack_timeout', { cellKey, key, waitedMs: now - w.since, pending: a.pending?.keys.has(key) === true });
     return false;
   }
 
@@ -2235,8 +3421,11 @@ export class WorldState {
     // OT3-829: the peer keys this state holds; the ones the peer has not acknowledged yet wait for
     // its ActorPhaseSetsApplied (echoing `gen`). A key dropped from the state stops counting at once.
     const keys = new Set(Object.keys(this.phaseOverlays?.(cellKey) ?? {}));
+    this.phaseStream.noteKeys(cellKey, keys);
     const ack = this.peerAckOf(peer, cellKey);
     for (const k of [...ack.held]) if (!keys.has(k)) ack.held.delete(k);
+    // Finding 447: nor does a wait for it go on: counted from an earlier visit, it was over at once.
+    for (const k of [...ack.waiting.keys()]) if (!keys.has(k)) ack.waiting.delete(k);
     const fresh = [...keys].some((k) => !ack.held.has(k));
     const gen = ++this.phaseSetsGen;
     if (fresh) ack.pending = { gen, keys };
@@ -2255,7 +3444,7 @@ export class WorldState {
   private relayActor(cellKey: string, exceptId: number, name: string, body: JsLike, refKey: string, tagCell = cellKey,
     alt?: { body: JsLike | null; to: (p: Player) => boolean }): void {
     const vphase = variantPhaseOf(body); // OT3-268: an event about a variant reaches its phase only
-    if (vphase !== undefined) { this.relayVariant(cellKey, exceptId, name, body as Record<string, JsLike>, vphase, tagCell); return; }
+    if (vphase !== undefined) { this.relayVariant(cellKey, exceptId, name, body as Record<string, JsLike>, vphase, tagCell, alt); return; }
     // OT3-278: never to a character in creation -- it runs these actors itself (authorityEnter).
     const phased = this.phaseStream.phased(this.phaseStream.judgeCell(tagCell, refKey)); // OT3-1165: or its tag home
     const send = (b: JsLike, a: JsLike | null) => this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
@@ -2279,15 +3468,36 @@ export class WorldState {
   /** A variant died on the peer. Not written to the shared cell doc: P7/P8 record the fact for
    *  the characters in its phase from this (refKey is the ORIGINAL's). */
   onVariantDeath?: (death: VariantDeath) => void;
+  /** OT3-1063 finding 496: does `p` only walk along with this escort copy (escort.ts guestOf)? */
+  variantGuest?: (p: Player, cellKey: string, refKey: string, phase: string, recordId?: string) => boolean;
+  /** Finding 1180: did `p` only stand by at the death of this fight copy, their own story with the dead going on? */
+  variantSpared?: (p: Player, phase: string, kill: { recordId: string; cellKey: string; refKey: string; killerId?: number; foe?: number; hitters?: number[] }) => boolean;
+  /** Finding 740: what the NPCs who walk with a character carry (phase/followerpack.ts). */
+  followerPacks?: FollowerPacks;
+  /** Finding 630: a script stood a variant up again (forks.noteRevive). */
+  onVariantRevive?: (cellKey: string, refKey: string, phase: string) => void;
 
   /** The peer's view of a cell: every active phase side by side (OT3-206), then the variants
    *  (the original retagged "every phase but K", a `variants` row per live one). */
   private withPeerView(cellKey: string, body: Record<string, JsLike>,
     overlays: Record<string, PhaseOverlay> | undefined = this.phaseOverlays?.(cellKey)): void {
     withPeerPhases(body, overlays);
+    // Finding 903: a private spawn this engine builds from its row stands in its owner's world only
+    // (finding 120), as one it places itself does (QuestSpawn `phase`).
+    const doc = this.cells.getCached(cellKey);
+    if (doc && Object.values(doc.placed).some((p) => p.owner)) {
+      body['placed'] = (body['placed'] as Record<string, JsLike>[]).map((p) => {
+        const owner = doc.placed[netRefKey(p['netId'] as number)]?.owner;
+        return owner ? { ...p, own: WorldState.ownKey(owner.charId) } : p;
+      });
+    }
     this.syncArrivalVariants(cellKey, overlays);
     if (this.variants.hasAny(cellKey)) withPeerVariants(body, this.variants.inCell(cellKey), Object.keys(overlays ?? {}),
-      (refKey, phase) => this.variantInv(cellKey, refKey, phase));
+      (refKey, phase) => this.variantInv(cellKey, refKey, phase), (v) => {
+        const pack = this.followerPacks?.carried(cellKey, v.refKey, v.phase);
+        if (pack) v.ownThings = (pack.origin ?? []).map((i) => ({ id: i.id, n: i.n }));
+        return pack && packCounts(pack);
+      });
   }
 
   /** OT3-271: every active key whose overlay holds a ref moved in from another cell gets an
@@ -2295,20 +3505,15 @@ export class WorldState {
    *  any more (the fact changed) goes. Escort variants (escort.ts) are left alone. Runs while
    *  the peer's body is built, so the rows below already reflect it. */
   private syncArrivalVariants(cellKey: string, overlays: Record<string, PhaseOverlay> | undefined): void {
-    const want = new Set<string>();
+    const want = new Map<string, { k: string; r: string; row: ArrivalRow }>();
     for (const [k, o] of Object.entries(overlays ?? {})) {
       for (const r of o.arrived ?? []) {
         const row = this.arrivalFor?.(cellKey, k, r);
-        if (!row || row.id !== undefined) continue; // an escort still walking it owns its variant
-        want.add(`${r}|${k}`);
-        const pose = { x: row.pos[0], y: row.pos[1], z: row.pos[2], rotZ: row.rot[2] };
-        const have = this.variants.get(cellKey, r, k);
-        if (have?.kind === 'escort') continue;
-        const res = this.variants.request(cellKey, r, k, { from: row.from, pose, kind: 'rest' });
-        if (!res.ok) log('warn', 'phase.variant_refused', { cellKey, key: r, phase: k, reason: res.reason, why: 'relocated' });
-        else if (res.created) log('info', 'phase.relocated_variant', { cellKey, key: r, phase: k, from: row.from });
+        if (row && row.id === undefined) want.set(`${r}|${k}`, { k, r, row }); // an escort still walking it owns its variant
       }
     }
+    // Finding 2154: who goes, goes first. In a cell with all sixteen copies out the place of one that was no longer needed came
+    // free after the newcomer had been refused, and nothing looked again until something else in the cell changed.
     for (const v of this.variants.inCell(cellKey)) {
       if (v.kind === 'rest' && !want.has(`${v.refKey}|${v.phase}`)) {
         this.variants.retire(cellKey, v.refKey, v.phase);
@@ -2316,6 +3521,109 @@ export class WorldState {
         log('info', 'phase.variant_retire', { cellKey, key: v.refKey, phase: v.phase, why: 'relocation_gone', state: v.state });
       }
     }
+    for (const { k, r, row } of want.values()) {
+      const have = this.variants.get(cellKey, r, k);
+      if (have?.kind === 'escort') continue;
+      if (have?.kind === 'rest') { // finding 765: it stands where it was last seen, not back at the quest's spot
+        if (this.restRises(cellKey, have)) this.raiseRest(cellKey, have);
+        have.viewers = this.phaseChars(cellKey, k);
+        continue;
+      }
+      const pose = { x: row.pos[0], y: row.pos[1], z: row.pos[2], rotZ: row.rot[2] };
+      const res = this.variants.request(cellKey, r, k, { from: row.from, pose, kind: 'rest' });
+      if (!res.ok) { log('warn', 'phase.variant_refused', { cellKey, key: r, phase: k, reason: res.reason, why: 'relocated' }); continue; }
+      res.variant.place = row.pos.join();
+      res.variant.viewers = this.phaseChars(cellKey, k);
+      if (res.created) log('info', 'phase.relocated_variant', { cellKey, key: r, phase: k, from: row.from });
+    }
+  }
+
+  /** Finding 765: how long a copy at rest lies dead for those whose kill it was not. */
+  static REST_RISE_MS = 2000;
+
+  /** Finding 567: a cell state says a copy of `p`'s world that lies dead lies there. The facts say where the quest put
+   *  it, or that it fights: whoever walked in met it on its feet, and a client stands up a body no state lists. */
+  private withFallenCopies(p: Player, cellKey: string, body: Record<string, JsLike>): Record<string, JsLike> {
+    if (p.system === true || !this.variants.hasAny(cellKey)) return body;
+    const phase = this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE;
+    const gone = body['disabled'] as string[] | undefined;
+    const down = this.variants.inCell(cellKey).filter((v) => v.state === 'dead' && v.phase === phase && gone?.includes(v.refKey) !== true);
+    if (down.length === 0) return body;
+    const out: Record<string, JsLike> = { ...body, deaths: [...new Set([...((body['deaths'] as string[] | undefined) ?? []), ...down.map((v) => v.refKey)])] };
+    for (const at of ['foreign', 'moved']) for (const v of down) {
+      const spots = out[at] as Record<string, Record<string, JsLike>> | undefined;
+      if (v.pose && spots?.[v.refKey]) out[at] = { ...spots, [v.refKey]: { ...spots[v.refKey], ...v.pose } };
+    }
+    return out;
+  }
+
+  /** Finding 567: ...and not before the eyes of who killed it: a killer who stands in the world of a friend
+   *  whose kill it was not (the friend leads) had two seconds to search the body. */
+  private restRises(cellKey: string, v: Variant): boolean {
+    if (v.kind !== 'rest' || v.state !== 'dead' || steadyNow() - (v.diedAt ?? 0) < WorldState.REST_RISE_MS) return false;
+    return !v.owners || ![...this.phaseChars(cellKey, v.phase)].some((c) => v.owners!.has(c));
+  }
+
+  /** Finding 765: a copy at rest somebody else killed stands up again, a new body on the holder (the dead
+   *  one went with the cell state in between), for those who still have the NPC there. */
+  private raiseRest(cellKey: string, v: Variant): void {
+    this.variants.noteRevive(cellKey, v.refKey, v.phase);
+    this.calmVariantFight(cellKey, v);
+    for (const k of ['stats', 'foe', 'fighting', 'fightSeenBy', 'diedAt', 'owners'] as const) delete v[k];
+    const ref = parseRefKey(v.refKey);
+    if (ref) this.relayVariant(cellKey, this.authority.holderOf(cellKey) ?? 0, 'ActorRevive', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: v.phase, script: true }, v.phase, cellKey);
+    log('info', 'phase.rest_risen', { cellKey, key: v.refKey, phase: v.phase });
+  }
+
+  /** The characters (humans, in world) in phase `phase` of `cellKey`, in or beside it. */
+  private phaseChars(cellKey: string, phase: string): Set<string> {
+    const out = new Set<string>();
+    for (const p of this.roster.inWorld()) {
+      if (p.system !== true && cellsVisible(p.cellKey, cellKey) && (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === phase) out.add(p.charId);
+    }
+    return out;
+  }
+
+  /** Finding 765: a quest effect gave the viewers of a copy at rest another key here. The body they talk to
+   *  or fight goes with them, before the holder is told the new keys: with the one it fights, else with
+   *  most of them. Whoever stays behind gets a copy of their own from the next cell state. Finding 769: when
+   *  their quest sets down anew the one they fight, that one goes there, as in a private fight. */
+  rekeyRest(cellKey: string): void {
+    const holder = this.authority.holderOf(cellKey);
+    const peer = holder === undefined ? undefined : this.roster.get(holder);
+    if (peer?.system !== true || !this.variants.hasAny(cellKey)) return;
+    let moved = false;
+    for (const v of this.variants.inCell(cellKey)) {
+      if (v.kind !== 'rest' || v.state !== 'live' || !v.viewers) continue;
+      const votes = new Map<string, number>();
+      let to: string | undefined, at: ArrivalRow | undefined;
+      for (const p of this.roster.inWorld()) {
+        if (p.system === true || !v.viewers.has(p.charId) || !cellsVisible(p.cellKey, cellKey)) continue;
+        const k = this.viewerPhaseKey(p, cellKey);
+        const row = k === undefined ? undefined : this.arrivalFor?.(cellKey, k, v.refKey);
+        if (k === undefined || !row || row.id !== undefined || (row.pos.join() !== v.place && p.id !== v.foe)) continue;
+        votes.set(k, (votes.get(k) ?? 0) + 1);
+        if (p.id === v.foe) { to = k; at = row; }
+      }
+      to ??= votes.has(v.phase) ? v.phase : [...votes].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
+      if (to === undefined || to === v.phase) continue;
+      const there = this.variants.get(cellKey, v.refKey, to);
+      if (there && (there.kind !== 'rest' || there.fighting || !v.fighting)) continue;
+      const phase = v.phase;
+      if (!this.variants.rehome(cellKey, v.refKey, phase, cellKey, to)) continue;
+      peer.peer.sendEvent('VariantRehome', { ref: v.refKey, phase, toCellKey: cellKey, toPhase: to });
+      this.onVariantRenamed?.(cellKey, v.refKey, phase, cellKey, to);
+      this.scriptOrders.forgetCopyFight(v.refKey, phase, true); // finding 1479
+      const ref = parseRefKey(v.refKey);
+      if (ref && at && at.pos.join() !== v.place) {
+        const [x, y, z] = at.pos, rotZ = at.rot[2];
+        v.place = at.pos.join(); v.pose = { x, y, z, rotZ }; delete v.seenAt;
+        peer.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, position: { x, y, z, rotZ }, [VARIANT_FIELD]: to });
+      }
+      log('info', 'phase.rest_rekeyed', { cellKey, key: v.refKey, phase, toPhase: to });
+      moved = true;
+    }
+    if (moved) this.resendPeerCell(cellKey);
   }
 
   /** OT3-272: the invDelta a variant of `refKey` for `phase` carries: what its members (humans
@@ -2325,9 +3633,24 @@ export class WorldState {
     const deltas: (Record<string, number> | undefined)[] = [];
     for (const p of this.roster.inWorld()) {
       if (p.system === true || !cellsVisible(p.cellKey, cellKey) || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== phase) continue;
-      deltas.push(invDeltaOf(this.factsFor(p, cellKey), refKey));
+      deltas.push(itemsOf(this.factAt(p, cellKey, refKey).fact));
     }
     return variantInvDelta(deltas);
+  }
+
+  /** Finding 763: does a quest that places the actor `refKey` within `cellKey` for `p` leave the running
+   *  one alone and give them a copy at the place? Not in a fight: a private one's copy, or the shared
+   *  one while it fights (Dagoth Ur goes to the Heart in the middle of his), is moved itself. Finding 768:
+   *  one that quests brought in for them and for a stranger alike is moved only by whose fight it is. */
+  placedApart(p: Player, cellKey: string, refKey: string): boolean {
+    if (this.contentActorCell?.(refKey) === undefined) return false; // a door, a crate: no copy of those
+    const phase = this.variantRouteFor(p, cellKey, refKey);
+    const kind = phase === undefined ? undefined : this.variants.get(cellKey, refKey, phase)?.kind;
+    if (phase !== undefined) return kind !== undefined;
+    const foe = this.combatOf.get(refKey);
+    if (foe === undefined) return true;
+    if (!layer(this.factAt(p, cellKey, refKey).fact, 'enabled')) return false;
+    return this.killOwnerIds?.({ recordId: '', cellKey, refKey, foe, hitters: this.recentHitters(refKey) }, [p]).has(p.id) === false;
   }
 
   /** The variant a human's request about `refKey` is routed to: its phase, or undefined (the
@@ -2337,15 +3660,50 @@ export class WorldState {
     return this.variants.route(cellKey, refKey, this.viewerPhaseKey(p, cellKey));
   }
 
+  /** Finding 1992: a quest moved `refKey` here in `p`'s world and their copy does not run yet (or there is no room for it): the
+   *  name it will have. The simulator keeps what is asked of a copy it does not know yet for ten seconds, in order (scriptorders.lua
+   *  holdOrder); asked without a name it finds the body by its number, at home, beside a stranger. Null: they have no world of
+   *  their own there, so there is nobody to ask. Undefined: not moved here, or the copy runs. */
+  comingCopy(p: Player, cellKey: string, refKey: string): string | null | undefined {
+    if (p.system === true || this.refHome(p, cellKey, refKey) === undefined || this.variantRouteFor(p, cellKey, refKey) !== undefined) return undefined;
+    const key = this.viewerPhaseKey(p, cellKey);
+    return key === undefined || key === BASE_PHASE ? null : key;
+  }
+
+  /** OT3-3528 (s2242): THE ONE ACROSS THE LINE. A page names its player's own cell when it asks for a talk (quests.lua requestLock). Rolf Long-Tooth
+   *  stands 72 units over the edge of a cell: to whoever came from the other side he was "not here in the story you are in", at every click.
+   *  The outdoor cell next to `cellKey` in which `p`'s own world has `refKey`: their living copy runs there, or a quest of theirs put it
+   *  there. Undefined: it is in the named cell, or they have none next door, and the named cell answers as ever. */
+  ownCopyNextDoor(p: Player, cellKey: string, refKey: string): string | undefined {
+    const at = p.system === true ? undefined : parseExterior(cellKey);
+    if (!at || this.variantRouteFor(p, cellKey, refKey) !== undefined || this.refHome(p, cellKey, refKey) !== undefined) return undefined;
+    let sent: string | undefined;
+    for (let x = at.x - 1; x <= at.x + 1; x++) for (let y = at.y - 1; y <= at.y + 1; y++) {
+      const near = `${x},${y}`;
+      if (near === cellKey || !cellsVisible(p.cellKey, near)) continue;
+      const v = this.variantRouteFor(p, near, refKey);
+      if (v !== undefined && this.variants.get(near, refKey, v)?.state === 'live') return near;
+      if (v === undefined && this.refHome(p, near, refKey) !== undefined) sent = near;
+    }
+    return sent;
+  }
+
   /** An event about a variant: to the system peers as is, to the humans in its phase without the
    *  variant's name, to nobody else. Discrete and low-rate (the poses ride the K-tagged batch). */
-  private relayVariant(cellKey: string, exceptId: number, name: string, body: Record<string, JsLike>, vphase: string, tagCell: string): void {
+  private relayVariant(cellKey: string, exceptId: number, name: string, body: Record<string, JsLike>, vphase: string, tagCell: string,
+    alt?: { body: JsLike | null; to: (p: Player) => boolean }): void {
     const plain = withoutVariantField(body);
+    const altPlain = alt?.body ? withoutVariantField(alt.body as Record<string, JsLike>) : undefined;
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
       if (p.id === exceptId) return;
       if (p.system === true) { p.peer.sendEvent(name, body); return; }
-      if ((this.viewerPhaseKey(p, tagCell) ?? BASE_PHASE) !== vphase) return;
-      p.peer.sendEvent(name, plain);
+      if ((this.viewerPhaseKey(p, tagCell) ?? BASE_PHASE) !== vphase) {
+        // Finding 2211: it comes in where they stand, and they see the world of its walker here (their party's leader's): in the room it left they
+        // are judged by their own. The friend up in the hall had Krish taken home when the leader came up, and the leader's never came in.
+        const c = tagCell === cellKey ? undefined : this.viewerOf(p, cellKey);
+        if (c === undefined || c === p.charId || this.playerPhaseKey?.(c, tagCell) !== vphase) return;
+      }
+      p.peer.sendEvent(name, altPlain && alt!.to(p) ? altPlain : plain);
     });
   }
 
@@ -2364,7 +3722,7 @@ export class WorldState {
     switch (name) {
       case 'ActorDeath': this.variantDeath(player, cellKey, ref, body, vphase); return true;
       case 'ActorRevive':
-        this.variants.noteRevive(cellKey, ref.key, vphase);
+        if (this.variants.noteRevive(cellKey, ref.key, vphase)) this.onVariantRevive?.(cellKey, ref.key, vphase);
         this.relayActor(cellKey, player.id, name, out, ref.key);
         return true;
       case 'ActorCellChange': { // OT3-271: an escort walking its player through a door / border
@@ -2375,7 +3733,7 @@ export class WorldState {
         // escorting viewers still hold K; their client carries its one object across.
         // OT3-1063 (finding 049): `phased` tells that client the move is its phase's, filed as a
         // fact and never as a shared away/visitor row: no cell state's silence sends it home.
-        const moved = { ...out, phased: true };
+        const moved = { ...out, ...this.homeIfElsewhere(cellKey, ref.key), phased: true };
         this.relayActor(cellKey, player.id, name, moved, ref.key);
         if (to !== cellKey) this.relayActor(to, player.id, name, moved, ref.key, cellKey);
         // OT3-1063 (finding 020): the reach checks find the copy in the room it entered at once, as
@@ -2399,6 +3757,8 @@ export class WorldState {
         return true;
       }
       case 'ActorAI': // never the original's combatOf / handoff bookkeeping
+        if (out['done'] === true) this.walkDone(ref.key, vphase, cellKey); // finding 703
+        if (out['also'] !== undefined && alsoOf(body) === undefined) delete out['also'];
         this.relayActor(cellKey, player.id, name, out, ref.key);
         if (body.has('combat')) this.noteVariantFight(cellKey, ref.key, vphase, body);
         return true;
@@ -2411,33 +3771,59 @@ export class WorldState {
   private variantDeath(player: Player, cellKey: string, ref: ObjRef, body: LTable, vphase: string): void {
     const deathNo = finite(body.get('deathNo'));
     if (deathNo === undefined) { this.invalid(player, 'ActorDeath'); return; }
-    if (!this.variants.noteDeath(cellKey, ref.key, vphase, deathNo)) return; // duplicate
-    this.relayActor(cellKey, player.id, 'ActorDeath', lToJs(body) as Record<string, JsLike>, ref.key);
+    if (!this.variants.noteDeath(cellKey, ref.key, vphase, deathNo, fellAt(body))) return; // duplicate
+    // OT3-1063 finding 496: an escort's guest (escort.ts) sees it die; the death is not theirs: no
+    // OnDeath on their engine (a stage of a quest they never took), no tally, no credit.
     const killer = finite(body.get('killerPlayerId'));
     const recordId = str(body.get('killedRecordId'), MAX_RECORD_ID);
+    const v = this.variants.get(cellKey, ref.key, vphase);
+    const vfoe = v?.kind === 'rest' ? v.foe : this.combatOf.get(ref.key); // OT3-319
+    const vhitters = this.hittersFor(player, body, ref.key, vphase);
+    this.blows.forget(ref.key, vphase);
+    const vkill = { recordId: (recordId ?? '').toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
+      refKey: ref.key, all: true as const, ...(vfoe !== undefined ? { foe: vfoe } : {}), ...(vhitters ? { hitters: vhitters } : {}) };
+    const spared: number[] = []; // finding 1180: they see it die as a guest does, and their story with the dead goes on
+    if (recordId && this.variantSpared) for (const p of this.roster.inWorld()) {
+      if (p.system !== true && !p.bot && (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === vphase && this.variantSpared(p, vphase, vkill)) spared.push(p.id);
+    }
+    const guest = (p: Player): boolean => this.variantGuest?.(p, cellKey, ref.key, vphase, recordId) === true || spared.includes(p.id);
+    const present: Player[] = [];
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || p.bot || !actorStreamed(p) || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== vphase) continue;
+      if (p.id !== killer && !cellsVisible(p.cellKey, cellKey)) continue;
+      if (!guest(p)) present.push(p);
+    }
+    this.scriptOrders.forgetCopyLife(ref.key, vphase, present.map((p) => p.charId)); // finding 2424
+    // Finding 765: a copy at rest is everybody's at that stage, strangers too. As for a quest's own spawn
+    // (finding 163) the death is the fighters' and their party's: the others see it fall, no more.
+    const owners = v?.kind === 'rest' && recordId ? this.killOwnerIds?.(vkill, present) : undefined;
+    if (v && owners) v.owners = new Set(present.filter((p) => owners.has(p.id)).map((p) => p.charId)); // finding 567
+    const looksOn = (p: Player): boolean => guest(p) || (owners !== undefined && !owners.has(p.id));
+    const out = lToJs(body) as Record<string, JsLike>;
+    const muted = recordId ? this.deathPages?.(vkill, present.filter((p) => !looksOn(p))) : undefined; // finding 1552
+    this.relayActor(cellKey, player.id, 'ActorDeath', out, ref.key, cellKey, { body: { ...out, mute: true }, to: (p) => looksOn(p) || muted?.has(p.id) === true });
     // OT3-549: the holder's engine bumped its own death counter for the copy's record, and the
     // peer's GetDeadCount is the WORLD's tally (its scripts read it). The world lost nobody: the
     // unchanged tally goes back, and actors.lua (authKills) holds the peer to it.
-    if (recordId) player.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.cells.killCount(recordId) });
+    if (recordId) player.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.cells.killCount(recordId), ...objRefToJs(ref), vphase });
     const witnesses: number[] = [];
-    for (const p of this.roster.inWorld()) {
-      if (p.system === true || p.bot || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) !== vphase) continue;
-      if (p.id !== killer && !cellsVisible(p.cellKey, cellKey)) continue;
+    for (const p of present) {
+      if (looksOn(p)) continue;
       witnesses.push(p.id);
       // Per-character tallies only: the shared tally (and the peer's) did not lose that NPC.
-      if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.charKills.bump(p.charId, recordId) });
+      if (recordId && this.charKills) p.peer.sendEvent('WorldKillCount', { refId: recordId, count: this.tallyKill(p, cellKey, ref.key, recordId), ...objRefToJs(ref) });
     }
-    const vfoe = this.combatOf.get(ref.key); // OT3-319
-    const vhitters = hittersOf(player, body);
-    const vkill = { recordId: (recordId ?? '').toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
-      refKey: ref.key, ...(vfoe !== undefined ? { foe: vfoe } : {}), ...(vhitters ? { hitters: vhitters } : {}) };
     // OT3-269/292: OnDeath for the phase's credited only; before onKill, which forgets the fights.
-    this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, vkill);
-    if (recordId) this.onKill?.({ ...vkill, witnesses });
-    const from = this.variants.get(cellKey, ref.key, vphase)?.from; // OT3-678: a relocated copy's home cell
+    // Finding 1469: these are the ones who keep the death for good, so each of them reads its OnDeath.
+    this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, { ...vkill, holders: witnesses });
+    if (recordId) this.onKill?.({ ...vkill, witnesses, holders: witnesses });
+    const from = v?.from; // OT3-678: a relocated copy's home cell
     this.onVariantDeath?.({ cellKey, refKey: ref.key, phase: vphase, ...(recordId ? { recordId } : {}),
-      ...(killer !== undefined ? { killerId: killer } : {}), witnesses, deathNo, ...(from !== undefined ? { from } : {}) });
-    log('info', 'phase.variant_death', { cellKey, key: ref.key, phase: vphase, refId: recordId ?? null, witnesses: witnesses.length });
+      ...(killer !== undefined ? { killerId: killer } : {}), witnesses, ...(spared.length > 0 ? { spared } : {}), deathNo, ...(from !== undefined ? { from } : {}) });
+    if (owners && owners.size < present.length + spared.length) { // the cell state after the wait stands it up for the others (raiseRest)
+      guardedTimeout('rest_rise', () => this.enqueue(async () => { this.resendPeerCell(cellKey); }, cellKey), WorldState.REST_RISE_MS + 100).unref();
+    }
+    log('info', 'phase.variant_death', { cellKey, key: ref.key, phase: vphase, refId: recordId ?? null, witnesses: witnesses.length, ...(spared.length > 0 ? { spared: spared.length } : {}) });
     this.ghosts.releaseRef(cellKey, ref.key, vphase); // OT3-274: the fight's ghosts fade; the corpse ghost shows dead
   }
 
@@ -2468,6 +3854,7 @@ export class WorldState {
     this.resendPeerCell(cellKey);
     const fighter = opts.combat !== undefined ? this.roster.get(opts.combat) : undefined; // OT3-274
     if (fighter) this.ghosts.engage(fighter.id, 'fight', cellKey, refKey, { vphase: phase, actor: true });
+    if (r.created) this.remakeCopy(cellKey, refKey, phase, opts.combat); // finding 2260
     return { ok: true };
   }
 
@@ -2475,14 +3862,50 @@ export class WorldState {
    *  peer that reported it re-files its body (VariantRehome) BEFORE the new cell's state reaches
    *  it, so the row there matches the body it already has; both cells are re-sent. */
   rehomeVariant(peerId: number, fromCell: string, refKey: string, phase: string, toCell: string, toPhase: string,
-    pose: { x: number; y: number; z: number; rotZ: number }): boolean {
+    pose?: { x: number; y: number; z: number; rotZ: number }): boolean {
     const v = this.variants.rehome(fromCell, refKey, phase, toCell, toPhase, pose);
     if (!v) return false;
+    if (phase !== toPhase) this.aiWaits.rekeyed(refKey, phase, toPhase); // finding 1360
     const peer = this.roster.get(peerId);
     if (peer?.system === true) peer.peer.sendEvent('VariantRehome', { ref: refKey, phase, toCellKey: toCell, toPhase });
+    this.onVariantRenamed?.(fromCell, refKey, phase, toCell, toPhase);
+    if (phase !== toPhase) this.scriptOrders.forgetCopyFight(refKey, phase, true); // finding 1479
     log('info', 'phase.variant_rehome', { from: fromCell, to: toCell, key: refKey, phase, toPhase });
     this.resendPeerCell(toCell);
     if (toCell !== fromCell) this.resendPeerCell(fromCell);
+    return true;
+  }
+
+  /** Finding 2461: A COPY A QUEST PUT SOMEWHERE WENT OVER THE EDGE OF THE CELL (Rolf Long-Tooth's second walk in the Ristaag leads
+   *  back into his home cell). Its row stayed where the quest had put it: from the new cell nobody heard that it arrived and no order
+   *  found it, and the next stage stood it up at the old place. Its place goes with it for everybody whose quest had put it there: to
+   *  where the walk leads when that is in the new cell (as OT3-357 files a walk out of a cell), else to where it went over. False =
+   *  nobody has it there any more (a quest has moved it since). */
+  restCrossed(peerId: number, cellKey: string, refKey: string, phase: string, toCell: string, pose: { x: number; y: number; z: number; rotZ: number }): boolean {
+    const v = this.variants.get(cellKey, refKey, phase);
+    if (v?.kind !== 'rest' || v.state !== 'live') return false;
+    if (toCell === cellKey) return true;
+    const home = v.from ?? cellKey, to = this.aiWaits.leadsTo(refKey, phase);
+    const pos: [number, number, number] = to && exteriorCellOf(to[0], to[1]) === toCell ? [...to] : [pose.x, pose.y, pose.z];
+    const seers = this.roster.inWorld().filter((p) => p.system !== true && (cellsVisible(p.cellKey, cellKey) || cellsVisible(p.cellKey, toCell))
+      && this.viewerPhaseKey(p, cellKey) === phase);
+    const chars = new Set(seers.flatMap((p) => [this.viewerOf(p, cellKey) ?? p.charId, p.charId]));
+    let filed = 0;
+    for (const c of chars) {
+      const f = this.viewerFacts?.(c, home)?.[refKey];
+      if (f?.t !== 'moved' || f.id !== undefined || f.cell !== cellKey || f.pos.join() !== v.place) continue;
+      if (this.fileQuietly?.(c, home, refKey, put(f, { t: 'moved', cell: toCell, pos, rot: [0, 0, pose.rotZ], ...(toCell === home ? { here: true as const } : {}) }))) { filed++; this.walkOrders?.crossed(c, refKey, cellKey, toCell); }
+    }
+    if (filed === 0) return false;
+    this.aiWaits.crossed(refKey, phase, toCell);
+    const votes = new Map<string, number>();
+    for (const p of seers) { const k = this.viewerPhaseKey(p, toCell); if (k !== undefined) votes.set(k, (votes.get(k) ?? 0) + 1); }
+    const toPhase = [...votes].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0]?.[0];
+    log('info', 'phase.rest_crossed', { from: cellKey, to: toCell, key: refKey, phase, toPhase: toPhase ?? null, filed });
+    if (toPhase === undefined) return true; // no place for their world there now: the cell state stands it up when there is
+    if (!this.rehomeVariant(peerId, cellKey, refKey, phase, toCell, toPhase, pose)) return true;
+    v.place = pos.join();
+    v.viewers = this.phaseChars(toCell, toPhase);
     return true;
   }
 
@@ -2494,6 +3917,15 @@ export class WorldState {
     this.resendPeerCell(cellKey);
     this.ghosts.releaseRef(cellKey, refKey, phase); // OT3-274
     this.calmVariantFight(cellKey, v); // OT3-679
+    if (v.state === 'live' && (why === 'phase_empty' || why === 'walk_quiet' || why === 'staff')) { // finding 1360
+      const waiting = new Set(this.aiWaits.lost(refKey, phase, cellKey)), ref = parseRefKey(refKey);
+      if (ref && waiting.size > 0) for (const p of this.roster.inWorld()) {
+        if (!p.charId || !waiting.has(p.charId) || !this.hears(p, cellKey)) continue;
+        this.logArrived('copy_gone', p, cellKey, refKey, undefined, { copy: phase, why });
+        p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+        this.aiWaits.toldNow(p.charId, p.id, refKey, undefined);
+      }
+    }
     return true;
   }
 
@@ -2513,6 +3945,8 @@ export class WorldState {
     v.fighting = fighting;
     const foe = finite(body.get('combat'));
     if (foe !== undefined) v.foe = foe; else delete v.foe; // OT3-1614: whom (a player id), for variantFollowClaim
+    const also = alsoOf(body);
+    if (also) v.also = also; else delete v.also;
     if (!fighting) { delete v.fightSeenBy; return; }
     const seen = new Set(v.fightSeenBy ?? []);
     for (const p of this.roster.inWorld()) {
@@ -2522,7 +3956,8 @@ export class WorldState {
     }
     v.fightSeenBy = [...seen].slice(-32);
   }
-  private calmVariantFight(cellKey: string, v: { refKey: string; fighting?: boolean; fightSeenBy?: number[] }): void {
+  private calmVariantFight(cellKey: string, v: { refKey: string; phase: string; fighting?: boolean; fightSeenBy?: number[] }): void {
+    this.scriptOrders.forgetCopyFight(v.refKey, v.phase); // finding 1479: gone, or on its feet again
     if (v.fighting !== true || !v.fightSeenBy?.length) return;
     const ref = parseRefKey(v.refKey);
     if (!ref) return;
@@ -2555,17 +3990,47 @@ export class WorldState {
     }
   }
 
+  /** The holder says a walk is over: noted, and that the relay which follows tells whoever hears the cell (finding 1475). */
+  private walkDone(refKey: string, vphase: string | undefined, cellKey: string): void {
+    const before = this.aiWaits.about(undefined, refKey, vphase), told: number[] = [];
+    this.aiWaits.finished(refKey, vphase, cellKey);
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || !p.charId || !this.hears(p, cellKey)) continue;
+      if (vphase === undefined || (this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE) === vphase) { this.aiWaits.toldNow(p.charId, p.id, refKey, vphase); told.push(p.id); }
+    }
+    // Every guard's and trader's walk ends here too: only one that a script ordered is worth a line.
+    if (before['order'] !== null) log('info', 'npc.arrived', { why: 'simulator', players: told.slice(0, 16), cellKey, key: refKey, phase: vphase ?? null, ...before });
+  }
+  /** OT3-3047: one page alone hears "arrived", or a friend's same order is told to wait: the order it asked for, the one it answers. */
+  private logArrived(why: string, p: Player, cellKey: string, refKey: string, vphase: string | undefined, more: Record<string, unknown> = {}): void {
+    log('info', 'npc.arrived', { why, player: p.id, cellKey, key: refKey, phase: vphase ?? null, ...this.aiWaits.about(p.charId, refKey, vphase), ...more });
+  }
+  /** Finding 703: the actors here that finished what this character's script told them to do. */
+  private sayArrived(p: Player, cellKey: string): void {
+    if (!p.charId) return;
+    this.walkOrders?.restored(p.charId); // finding 1476
+    for (const ref of this.aiWaits.arrived(p.charId, cellKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE, p.id)) {
+      const mine = this.aiWaits.waitOf(p.charId, ref.key);
+      this.logArrived('cell', p, cellKey, ref.key, mine);
+      p.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, done: true });
+    }
+  }
+
   /** Retires every variant whose phase has nobody in or beside its cell. Cheap when there are
    *  none (the usual case); called on the sim-peer pass (server.ts). */
   sweepVariants(): number {
     if (this.variants.size === 0) return 0;
     let n = 0;
+    const rises = new Set<string>(); // finding 567: whoever killed it has gone
     for (const cellKey of this.variants.cellKeys()) {
       for (const v of this.variants.inCell(cellKey)) {
         if (v.kind === 'escort') continue; // OT3-271: escort.ts keeps it through a grace (abandonment)
+        if (v.kind === 'rest') v.viewers = this.phaseChars(cellKey, v.phase); // finding 765: who came or left since
         if (!this.phaseHasMembers(cellKey, v.phase) && this.retireVariant(cellKey, v.refKey, v.phase, 'phase_empty')) n++;
+        else if (v.owners && this.restRises(cellKey, v)) rises.add(cellKey);
       }
     }
+    for (const cellKey of rises) this.resendPeerCell(cellKey);
     return n;
   }
 
@@ -2592,7 +4057,8 @@ export class WorldState {
     const rawAlly = body.get('allyOf');
     const ally = rawAlly === undefined ? undefined : parseObjRef(new Map<LValue, LValue>([['ref', rawAlly]]));
     if (ally === null) { this.invalid(player, 'ActorForkRequest'); return; }
-    const outcome = this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, ...(ally ? { allyOf: ally.key } : { blow: true }), ...(recordId ? { recordId } : {}),
+    const fought = body.get('fought'); // finding 1615
+    const outcome = this.onForkRequest?.({ cellKey, refKey: ref.key, playerId, ...(ally ? { allyOf: ally.key } : { blow: true, ...(fought === 'self' || fought === 'creature' ? { fought } : {}) }), ...(recordId ? { recordId } : {}),
       ...(c !== undefined && b !== undefined && b > 0 ? { hp: { c: Math.max(1, Math.min(c, b)), b } } : {}) });
     // OT3-808: the peer held the blow back for this fork; answer it, so a refusal that leaves
     // nothing to fork lands the blow on the peer's actor (combat.lua MP_ActorForkResult) instead
@@ -2620,7 +4086,7 @@ export class WorldState {
     }
     if (ACTOR_EVENTS.has(name)) {
       const body = value instanceof Map ? value : undefined;
-      if (!body) this.invalid(player, name);
+      if (!body || (name === 'ActorAI' && body.get('key') !== undefined && !this.storedFollow(player, body))) this.invalid(player, name);
       else this.enqueue(() => this.actorEvent(player, name, body));
       return true;
     }
@@ -2635,6 +4101,9 @@ export class WorldState {
       this.invalid(player, name);
       return true;
     }
+    // OT3-1063 finding 222: trading at the NPC the player talks to is that conversation going on.
+    if ((name === 'BarterDone' || name === 'ContainerOpen' || name === 'ContainerOpRequest')
+      && !player.system && player.lastTalkKey !== undefined) this.touchTalk?.(player.lastTalkKey, player.id);
     switch (name) {
       case 'ObjectSpawnRequest': {
         // ECONOMY FIX 2: an item offered in an open trade cannot leave the pack (wire order).
@@ -2662,8 +4131,14 @@ export class WorldState {
       // OT3-278 (F1): a LOAD door was activated (a same-cell trapdoor's jump is then explained).
       case 'DoorUsed': if (!player.system) player.lastTeleportDoorAt = Date.now(); break;
       case 'ScriptEffect': this.scriptEffect(player, body); break;
-      case 'BarterDone': this.enqueue(() => this.barterDone(player, body), this.laneOf(body)); break; // OT3-314
+      case 'BarterDone': { // OT3-314
+        const then = { packs: player.packsTold ?? 0, reports: player.itemsReported ?? 0 }, told = player.goldTold;
+        this.enqueue(() => this.barterDone(player, body, then, told), this.laneOf(body));
+        break;
+      }
       case 'ContainerOpen': this.enqueue(() => this.containerOpen(player, body), this.laneOf(body)); break;
+      case 'PeerArrowStuck': this.arrowStuck(player, body); break; // OT3-1063 finding 294
+      case 'FollowerUsed': this.enqueue(async () => this.followerUsed(player, body), this.laneOf(body)); break; // finding 751
       case 'ContainerOpRequest': {
         // ECONOMY FIX 2: a put takes the item out of the server's copy of the pack NOW, in wire
         // order, not when the cell lane gets to it: a trade confirmed in between was checked
@@ -2740,15 +4215,15 @@ export class WorldState {
     const key = `${player.id}|${cellKey}`;
     const now = Date.now();
     const b = this.resyncBuckets.get(key) ?? { tokens: WorldState.RESYNC_BURST, at: now };
-    b.tokens = Math.min(WorldState.RESYNC_BURST, b.tokens + (now - b.at) / WorldState.RESYNC_EVERY_MS);
+    b.tokens = Math.min(WorldState.RESYNC_BURST, b.tokens + msSince(b.at, now) / WorldState.RESYNC_EVERY_MS);
     b.at = now;
     this.resyncBuckets.set(key, b);
     if (b.tokens >= 1) { b.tokens -= 1; this.sendCellState(player, cellKey); return; }
     metrics.wireChecks.inc({ check: 'resync', result: 'refused' });
     if (b.pending) return; // already coalesced
-    b.pending = setTimeout(() => {
+    b.pending = guardedTimeout('resync', () => {
       b.pending = undefined;
-      b.tokens = Math.max(0, Math.min(WorldState.RESYNC_BURST, b.tokens + (Date.now() - b.at) / WorldState.RESYNC_EVERY_MS) - 1);
+      b.tokens = Math.max(0, Math.min(WorldState.RESYNC_BURST, b.tokens + msSince(b.at, Date.now()) / WorldState.RESYNC_EVERY_MS) - 1);
       b.at = Date.now();
       const p = this.roster.get(player.id);
       if (p && p === player && cellsVisible(p.cellKey, cellKey)) this.sendCellState(p, cellKey);
@@ -2802,7 +4277,11 @@ export class WorldState {
       && (player.system !== true || this.peerMayHold === undefined || this.peerMayHold(player, c)));
     if (cells.length === 0) return;
     this.enqueue(async () => {
-      for (const c of cells) await this.authority.onEnter(player.id, c);
+      for (const c of cells) {
+        // Finding 445: a peer taking a cell nobody holds has only the bodies it named itself.
+        if (player.system === true && this.authority.holderOf(c) === undefined) await this.purgeNamedActors(c, this.engineOf(player));
+        await this.authority.onEnter(player.id, c);
+      }
     });
   }
 
@@ -2852,9 +4331,15 @@ export class WorldState {
   // foreign holder exists), so after any peer crash the world was unsimulated except where
   // the peer happened to be standing.
   authorityReleaseEverything(playerId: number, cellKey: string | undefined, connected: boolean): void {
+    // Finding 2171: a companion waits FOLLOW_IDLE_MS from now, not from the last door its leader went through.
+    for (const f of this.followedBy.values()) if (f.follow === playerId) f.at = Date.now();
     // Finding 188: a character's private calming of a shared actor ends with their session.
     for (const [k, m] of this.privateAi) if (m.delete(playerId) && m.size === 0) this.privateAi.delete(k);
-    const cells = new Set<string>(this.authority.cellsHeldBy(playerId));
+    // Finding 350: the session's rate buckets go with it (they leaked until the 16-bit id wrapped,
+    // and a recycled id inherited a stranger's window).
+    for (const m of [this.actorSpawnsBy, this.placesBy, this.positionClaimsBy, this.travelClaimsBy, this.crimeClaimsBy, this.confiscations]) m.delete(playerId);
+    // Finding 445: and the ones it had let go: its engine kept their creatures, and is gone now.
+    const cells = new Set<string>([...this.authority.cellsHeldBy(playerId), ...this.authority.cellsLetGoBy(playerId)]);
     if (cellKey) for (const c of loadedCells(cellKey)) cells.add(c);
     for (const c of cells) this.authorityLeave(playerId, c, connected);
   }
@@ -2862,28 +4347,70 @@ export class WorldState {
   authorityLeave(playerId: number, cellKey: string, connected: boolean): void {
     this.enqueue(async () => {
       await this.authority.onLeave(playerId, cellKey, connected);
-      // NAMED RUNTIME ACTORS DIE WITH THEIR HOLDER. A levelled-list creature the peer named
-      // exists on the peer's engine; when the peer leaves the cell or restarts, nothing
-      // simulates it, and the next holder rolls and names its own. Left in the doc they
-      // would pile up, one generation per restart, as statues on every client.
-      if (this.authority.holderOf(cellKey) === undefined) await this.purgeNamedActors(cellKey);
+      // NAMED RUNTIME ACTORS DIE WITH THEIR ENGINE. A levelled-list creature the peer named exists
+      // on the peer's engine; when the peer is gone nothing has it, and the next one rolls and names
+      // its own. Left in the doc they would pile up, one generation per restart, as statues on
+      // every client.
+      // OT3-1063 (finding 445): NOT WITH THE HOLD. A peer that only lets the cell go (its last
+      // player went next door, or two minutes indoors) keeps every creature of it, unloaded, as the
+      // retail game does. Purged here, a room taken again was streamed under names no client had
+      // (creatures nobody could see, that still attack), and outdoors the delete reached the peer:
+      // the list rolled again, so what was killed two minutes ago stood alive, its corpse gone.
+      if (this.authority.holderOf(cellKey) !== undefined) return;
+      this.peerAck.delete(cellKey); // finding 447: what it had applied, and the waits for it, are of this hold
+      if (!connected) await this.purgeNamedActors(cellKey);
     });
   }
 
-  private async purgeNamedActors(cellKey: string): Promise<void> {
+  /** Finding 445: which engine has the body of an actor `player` names: this process's session of
+   *  that peer. A row of an earlier process, or of a peer that is gone, names nobody's body. */
+  private readonly engineRun = randomUUID().slice(0, 8);
+  private engineOf(player: Player): string { return `${this.engineRun}:${player.id}`; }
+
+  /** Finding 2053: a runtime actor's name is never used again: what was noted under it goes with its row. A death clears its
+   *  fight only, and one that goes without dying (its engine gone, a spell over, a list rolled again) cleared nothing.
+   *  Its script's variables stayed in the cell's own record, on disk too, and count against the cell's limit. */
+  private forgetNet(doc: CellDoc, key: string): void {
+    if (!key.startsWith('n:')) return;
+    delete doc.memberVars?.[key];
+    for (const m of [this.sharedDisp, this.sharedAi, this.combatOf, this.alsoFights, this.chaseOf, this.fightToldBy, this.peerEnabledAt, this.followWaiters, this.privateAi]) m.delete(key);
+  }
+
+  /** Drops the cell's named runtime actors, except those whose body `keep` (an engineOf) has. */
+  private async purgeNamedActors(cellKey: string, keep?: string): Promise<void> {
     const doc = await this.cells.get(cellKey);
     let n = 0;
     for (const [key, p] of Object.entries(doc.placed)) {
-      if ((p as { actor?: boolean }).actor !== true) continue;
+      if (p.actor !== true || (keep !== undefined && p.engine === keep)) continue;
+      // A private spawn from before a restart is built again by the new engine from its row, and
+      // swept by its own rule (OT3-278, sendCellState). Findings 705, 903: so the row stays when the old
+      // engine goes, too: a bought pack rat was deleted with all it carried at every peer restart and
+      // every deploy. What a private spawn conjured ends with the engine that ran the spell.
+      if (p.owner && p.owner.summon !== true) { if (keep !== undefined) p.engine = keep; continue; }
       delete doc.placed[key];
       delete doc.moved[key];
+      this.privateSpawns.delete(key); // finding 481: a purged body is not a live one
+      this.forgetNet(doc, key);
+      // Its death and loot are of a body nobody has (net ids are never used again).
+      if (doc.actorDeaths) delete doc.actorDeaths[key];
+      delete doc.containers[key];
+      delete doc.stuckArrows?.[key];
       n++;
-      this.relayCell(cellKey, 'ObjectDelete', { net: p.netId, cellKey, byId: 0 });
+      this.relayActorDelete(cellKey, p.netId);
     }
     if (n > 0) {
       this.cells.markDirty(cellKey);
       log('info', 'world.named_actors_purged', { cellKey, n });
     }
+  }
+
+  /** A named runtime actor is gone from the record: every viewer's copy goes, and the body on every
+   *  sim peer -- one that let the cell go does not hear it, and would stream the body unnamed when it
+   *  takes the cell again (finding 445). A peer that never had it ignores the id. */
+  private relayActorDelete(cellKey: string, netId: number): void {
+    const body = { net: netId, cellKey, byId: 0 };
+    this.relayCell(cellKey, 'ObjectDelete', body, (p) => p.system === true);
+    for (const p of this.roster.systemsInWorld()) p.peer.sendEvent('ObjectDelete', body);
   }
 
   // Validates {cellKey, epoch} against the current authority for the sender's cell.
@@ -2929,6 +4456,31 @@ export class WorldState {
   // crossing hands the actor to another peer, whose copy was an AI-off puppet that may never
   // have heard the fight start; the new holder is told again so the chase goes on.
   private readonly combatOf = new Map<string, number>();
+  /** Finding 1435: the other players it fights (ActorAI `also`): they are next on its list, or it strikes at a companion. */
+  private readonly alsoFights = new Map<string, number[]>();
+  // Finding 863: whom a guard is on its way to arrest (the holder's `ap`: Pursue, a player), and which
+  // holder last said whom an actor fights or chases.
+  private readonly chaseOf = new Map<string, number>();
+  private readonly fightToldBy = new Map<string, number>();
+  /** Finding 860: who landed blows on which actor, kept past the peer that saw them. */
+  private readonly blows = new RecentBlows();
+
+  /** Finding 860: a relayed spell's blow (server.ts combat actorHit). */
+  noteBlow(p: Player, cellKey: string, refKey: string): void {
+    if (p.charId) this.blows.note(cellKey, refKey, this.variantRouteFor(p, cellKey, refKey), p.charId);
+  }
+
+  /** The players online who struck this actor in its last 30 s: what the server heard (finding 860). */
+  recentHitters(refKey: string, vphase?: string): number[] {
+    return this.blows.of(refKey, vphase).flatMap((c) => this.roster.activeForChar(c)?.id ?? []);
+  }
+
+  /** The hitters of a death: the peer's own list and the blows an earlier peer reported (finding 860). */
+  private hittersFor(from: Player, body: LTable, refKey: string, vphase?: string): number[] | undefined {
+    if (from.system !== true) return undefined;
+    const all = new Set([...(hittersOf(from, body) ?? []), ...this.recentHitters(refKey, vphase)]);
+    return all.size > 0 ? [...all] : undefined;
+  }
   // OT3-634: content actors whose shared death the server just FORGOT (liveDeaths: a `reset`
   // unique's 2 h, an open-world mob's 72 h, a legacy story death) but whose body the holder may
   // still have dead. Nothing else stands them up: the engine's own respawn is for Respawn-flagged
@@ -3001,6 +4553,33 @@ export class WorldState {
     if (here && !k.held) { k.held = true; metrics.actorRespawnHeld.inc(); }
     return here;
   }
+  /** OT3-1063 finding 1145: NOR ON TOP OF ANYBODY ELSE. By "<cellKey>|<refKey>", where the body of each recorded death
+   *  lies and where it will rise (its own place, finding 529). Is somebody within RISE_CLEAR of either who did not come in
+   *  just now? A cell is judged whenever anybody is sent it, so a friend who walked in late stood the strangers' dead up
+   *  around the party already inside, out of the body it was searching. The original brings a place back as you enter it,
+   *  never around you. It waits killerHoldHours from the first time it had to (`heldH`), not from when it was due: when
+   *  that is changes with every visitor. Memory only, as `killers`. */
+  private readonly deathSpots = new Map<string, { at: { x: number; y: number; z: number }[]; heldH?: number }>();
+  private static readonly RISE_CLEAR = 1_500; // about a room
+  private noteDeathSpot(cellKey: string, refKey: string, body: LTable): void {
+    const home = body.get('home');
+    const at = [fellAt(body), home instanceof Map ? fellAt(home as LTable) : undefined].filter((p) => p !== undefined);
+    const k = `${cellKey}|${refKey}`;
+    this.deathSpots.delete(k);
+    if (at.length === 0) return;
+    if (this.deathSpots.size >= WorldState.KILLERS_MAX) this.deathSpots.delete(this.deathSpots.keys().next().value!);
+    this.deathSpots.set(k, { at });
+  }
+  private somebodyBeside(cellKey: string, refKey: string, nowH: number): boolean {
+    const spot = this.deathSpots.get(`${cellKey}|${refKey}`), hold = this.respawnRules.killerHoldHours;
+    if (!spot || hold <= 0 || (spot.heldH !== undefined && nowH - spot.heldH >= hold)) return false;
+    const since = Date.now() - WorldState.SETTLED_IN_MS;
+    const here = this.roster.humansInWorld().some((p) => p.pose !== undefined && cellsVisible(p.cellKey, cellKey)
+      && Math.max(p.cellChangedAt ?? 0, p.joinedWorldAt ?? 0) <= since
+      && spot.at.some((at) => Math.hypot(p.pose!.x - at.x, p.pose!.y - at.y, p.pose!.z - at.z) <= WorldState.RISE_CLEAR));
+    if (here && spot.heldH === undefined) { spot.heldH = nowH; metrics.actorRespawnHeld.inc(); }
+    return here;
+  }
   /** Distinct characters using `cellKey` (an exterior: its 3x3): whoever entered within the
    *  window, and whoever stands there now (their entry is refreshed). */
   private visitorsOf(cellKey: string, nowH: number): number {
@@ -3010,6 +4589,8 @@ export class WorldState {
     }
     return this.traffic.visitors(cellKey, nowH, this.respawnRules.windowHours);
   }
+  /** Finding 1145: whoever came in less than this ago is an entrant: what is due stands up for them, as in vanilla. */
+  static SETTLED_IN_MS = 10_000;
   private static readonly REVIVE_DUE_MAX = 512;
   private static readonly REVIVE_DUE_MS = 10 * 60_000;
   private static readonly MAX_FOLLOWERS = 16; // per player
@@ -3033,6 +4614,9 @@ export class WorldState {
   private async expireFollows(): Promise<void> {
     for (const [key, f] of [...this.followedBy]) {
       if (!this.followStale(f)) continue;
+      // Finding 270: a private spawn following its own character (a pet bought from Rerlas Mon)
+      // is nobody else's to free: it waits for its owner, as in single player.
+      if (this.privateSpawnAsker(key) === f.charId) continue;
       this.followedBy.delete(key);
       await this.storeFollow(f.cellKey, key);
       if (f.follow >= 0) this.ghosts.release(f.follow, 'follow', key); // OT3-274
@@ -3045,25 +4629,219 @@ export class WorldState {
   static readonly MAX_HUMAN_PLACES_PER_MIN = 120; // OT3-560: drops and item placements
   private placesBy = new Map<number, number[]>(); // playerId -> recent placement times
   private static readonly SCRIPT_SPAWN_DEDUPE_MS = 5_000; // OT3-109: one script, N clients
-  private recentScriptSpawns = new Map<string, { at: number; by: number }>(); // cellKey|recordId -> first asker
+  private recentScriptSpawns = new Map<string, { at: number; by: number; ask: number }>(); // cellKey|recordId -> first asker; `ask` is on its asks and bodies too (finding 2170)
+  private lastAsk = 0;
   /** OT3-278: [sharing] privateScriptSpawns: a human's script actor spawn is private to its
    *  character's world (server.ts sets it from config; default on). */
   privateScriptSpawns = false;
   /** How long a private spawn (alive or a corpse not looted) outlives its request. */
   static PRIVATE_SPAWN_TTL_MS = 15 * 60_000;
   /** OT3-278: net refKey -> the private spawn's owner. */
-  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number }>();
-  /** OT3-278: the private asks forwarded to a holder and not named yet: cellKey|recordId -> asks. */
-  private privateAsks = new Map<string, { id: number; charId: string; left: number; at: number }[]>();
+  private privateSpawns = new Map<string, { cellKey: string; charId: string; ownerId: number; at: number; recordId: string; by?: string; also?: string[]; ask?: number; pet?: true; owed?: true; uncounted?: true }>();
+  /** Finding 746: this private spawn follows, or has followed, the character it was made for. Kept with
+   *  its row, so that it is known after a restart too. `stays` (finding 1756): it was told to. */
+  private async notePet(cellKey: string, refKey: string, stays: boolean): Promise<void> {
+    const s = this.privateSpawns.get(refKey), owner = (await this.cells.get(cellKey)).placed[refKey]?.owner;
+    if (!s || !owner) return;
+    s.pet = owner.pet = true;
+    if (stays) owner.stays = Date.now(); else delete owner.stays;
+    s.at = owner.at = Date.now();
+    this.cells.markDirty(cellKey);
+  }
+  /** Finding 637: the character whose script placed this private spawn (a party follower's stands in
+   *  the anchor's world, so not always the world's), undefined for anything else. */
+  privateSpawnAsker(refKey: string): string | undefined {
+    const s = this.privateSpawns.get(refKey);
+    return s?.by ?? s?.charId;
+  }
+  /** Finding 2119: did this character's own script ask for this private spawn: placed for them, or one body for a party that slept together (`also`)? */
+  askedForSpawn(charId: string, refKey: string): boolean {
+    const s = this.privateSpawns.get(refKey);
+    return s !== undefined && ((s.by ?? s.charId) === charId || s.also?.includes(charId) === true);
+  }
+  /** ... `charId`'s script asked for what was asked for as `ask` a moment ago: the same body, standing or about to, kept with its row. False: there is none any more. */
+  private shareSpawn(charId: string, ask: number): boolean {
+    const add = (o: { also?: string[] }): void => { if (!o.also?.includes(charId)) (o.also ??= []).push(charId); };
+    let n = 0;
+    for (const list of this.privateAsks.values()) for (const a of list) if (a.ask === ask) { add(a); n++; }
+    for (const [key, s] of this.privateSpawns) {
+      if (s.ask !== ask) continue;
+      add(s); n++;
+      const row = this.cells.getCached(s.cellKey)?.placed[key]?.owner;
+      if (row) { row.also = [...s.also!]; this.cells.markDirty(s.cellKey); }
+    }
+    return n > 0;
+  }
+  /** Finding 2120: somebody a script sent to a player, whose own greeting sets them on whoever hears it (Lucan Ostorius's second
+   *  self): is that greeting this character's? Undefined for everybody else. */
+  sentGreeting(charId: string, refKey: string): boolean | undefined {
+    const rec = this.privateSpawns.size > 0 ? this.privateSpawns.get(refKey)?.recordId : undefined;
+    return rec === undefined || !this.questAttackQuests?.(rec, rec).length ? undefined : this.askedForSpawn(charId, refKey);
+  }
+  /** ... and their page is told right after it was shown him, before his script runs there. */
+  private tellSentGreeting(p: Player, cellKey: string, refKey: string): void {
+    const mine = p.system === true ? undefined : this.sentGreeting(p.charId, refKey), ref = parseRefKey(refKey);
+    if (mine !== undefined && ref) this.onSentGreeting?.(p, { cellKey, ref }, mine);
+  }
+  onSentGreeting?: (p: Player, at: { cellKey: string; ref: ObjRef }, mine: boolean) => void;
+  /** OT3-1063 finding 744: A PET IS IN THE WORLD ITS OWNER STANDS IN. A private spawn is in the worlds it
+   *  was asked in (spawnInWorld). One that follows the character it was made for (Rerlas Mon's pack rat)
+   *  goes with them: once its owner joined a party and stood in the leader's world, their own rat was
+   *  hidden from them and refused them, with all it carried. Its owner always sees it, and so does
+   *  everybody in the world the owner stands in now. undefined = no private spawn we know. */
+  private spawnShown(p: Player, cellKey: string, refKey: string): boolean | undefined {
+    const s = this.privateSpawns.get(refKey);
+    if (!s) return this.summonedIn(p, cellKey, refKey) || undefined; // finding 777
+    const pet = this.petOwner(refKey), view = this.viewerOf(p, cellKey), askers = [s.by ?? s.charId, ...((pet === undefined && s.also) || [])]; // finding 2170: each of those it came for
+    // Finding 774: one that is no pet goes with whom it was placed for as well (the assassin sent for them when they join
+    // a friend); it also stays in the world it was asked in.
+    return askers.some((a) => p.charId === a || view === this.petWorld(a)) || (pet === undefined && spawnInWorld(s, view));
+  }
+  /** The character whose pet this private spawn is: it was made for them and follows them, or did (finding 746). */
+  private petOwner(refKey: string): string | undefined {
+    const asker = this.privateSpawnAsker(refKey);
+    return this.privateSpawns.get(refKey)?.pet || (asker !== undefined && this.followedBy.get(refKey)?.charId === asker) ? asker : undefined;
+  }
+  /** Finding 777: a summon's row holds the KEYS of the worlds its summoner stood in (OT3-805), and a world gets another key
+   *  with any quest effect in the cell: the fighter could not touch what their opponent had called up any more, and
+   *  who joined them was not shown it. net refKey -> the characters whose worlds those were. */
+  private readonly summonWorlds = new Map<string, { cellKey: string; worlds: Set<string> }>();
+  private summonedIn(p: Player, cellKey: string, refKey: string): boolean {
+    const w = this.summonWorlds.size > 0 ? this.viewerOf(p, cellKey) ?? p.charId : undefined;
+    return w !== undefined && this.summonWorlds.get(refKey)?.worlds.has(w) === true;
+  }
+  /** Where a spawn that is not everybody's stands. */
+  private spawnCell(refKey: string): string | undefined { return this.privateSpawns.get(refKey)?.cellKey ?? this.summonWorlds.get(refKey)?.cellKey; }
+  private petWorld(owner: string): string {
+    const o = this.roster.activeForChar(owner);
+    return (o?.inWorld === true && o.cellKey ? this.viewerOf(o, o.cellKey) : undefined) ?? owner;
+  }
+  /** playerId -> the private spawns of others on their screen (a pet; finding 774: an ambusher): shown as soon as they and the owner share a world,
+   *  taken away when they part. A client that has one already ignores the place. */
+  private readonly petsShown = new Map<number, Set<string>>();
+  /** Finding 1488: a picture of the whole cell shows them as well. Left to the next pass, one who parted from the owner before it kept them. */
+  private notePetsShown(p: Player, cellKey: string, doc: CellDoc): void {
+    if (this.privateSpawns.size === 0 && this.summonWorlds.size === 0) return;
+    for (const key of Object.keys(doc.placed)) {
+      if (this.spawnCell(key) === undefined || this.privateSpawnAsker(key) === p.charId || this.spawnShown(p, cellKey, key) !== true) continue;
+      const had = this.petsShown.get(p.id);
+      if (had) had.add(key); else this.petsShown.set(p.id, new Set([key]));
+    }
+  }
+  private showSpawn(p: Player, at: string, key: string): void {
+    const doc = this.cells.getCached(at), row = doc?.placed[key], dead = doc?.actorDeaths?.[key];
+    if (!row) return;
+    p.peer.sendEvent('ObjectPlace', { netId: row.netId, recordId: row.recordId, cellKey: at, x: row.x, y: row.y, z: row.z, rotZ: row.rotZ, count: row.count, byId: 0, actor: true });
+    this.tellSentGreeting(p, at, key); // finding 2120
+    if (dead) p.peer.sendEvent('ActorDeath', { ...objRefToJs(parseRefKey(key)!), cellKey: at, epoch: this.authority.currentEpoch(at) ?? 0, deathNo: dead.deathNo, mute: true });
+  }
+  private syncPets(p: Player, here: readonly string[]): void {
+    const had = this.petsShown.get(p.id);
+    if (!had && here.length === 0) return;
+    const now = new Set<string>();
+    for (const key of here) {
+      const at = this.spawnCell(key);
+      if (at === undefined || this.privateSpawnAsker(key) === p.charId || !cellsVisible(p.cellKey, at)) continue;
+      now.add(key);
+      if (!had?.has(key)) this.showSpawn(p, at, key);
+    }
+    for (const key of had ?? []) {
+      const at = this.spawnCell(key), ref = parseRefKey(key);
+      if (!now.has(key) && at !== undefined && ref && cellsVisible(p.cellKey, at)) p.peer.sendEvent('ObjectDelete', { ...objRefToJs(ref), cellKey: at, byId: 0 });
+    }
+    if (now.size > 0) this.petsShown.set(p.id, now); else this.petsShown.delete(p.id);
+  }
+  /** Finding 636: does a character's quest count this actor's death (ContentTable.countsForCharacter)? */
+  countsForCharacter?: (recordId: string) => boolean;
+  /** Finding 1555: it fell a moment ago, and its character's page has not counted it yet. */
+  spawnUncounted?: (refKey: string) => boolean;
+  /** OT3-1063 finding 481: A SCRIPT-PLACED KILL TARGET IS OWED UNTIL IT IS KILLED. Navil Ienith's
+   *  script places Ranes Ienith once (its doOnce persists) and Ranes stands nowhere in the content, so
+   *  a private spawn that went (15 min, the owner's logout, a released cell, a restart) left
+   *  MT_WritNavil 75..100 and TG_KillIenith 100 out of reach for good. `needed` = a quest stage needs
+   *  this record dead (story-kills.json); `killed` = this character's own tally has it. */
+  owedSpawns?: {
+    needed(recordId: string): boolean;
+    killed(charId: string, recordId: string): boolean;
+    /** Finding 1432: killed, but its killer had left before its script had read the death: it is owed once more. */
+    unread?(charId: string, recordId: string): boolean;
+    all(charId: string): Record<string, OwedSpawn> | undefined;
+    set(charId: string, recordId: string, at: OwedSpawn | undefined): void;
+  };
+  static readonly MAX_OWED_SPAWNS = 16; // per character; retail has seven such records in all
+  private spawnOwed(charId: string, recordId: string): boolean {
+    return this.owedSpawns?.all(charId)?.[recordId] !== undefined && !this.owedSpawns.killed(charId, recordId);
+  }
+  private noteOwedSpawn(charId: string, recordId: string, at: OwedSpawn): void {
+    const o = this.owedSpawns;
+    if (!o || !o.needed(recordId) || o.killed(charId, recordId)) return;
+    const all = o.all(charId) ?? {};
+    if (all[recordId] || Object.keys(all).length >= WorldState.MAX_OWED_SPAWNS) return; // the first place it stood is where it waits
+    o.set(charId, recordId, at);
+  }
+  /** Finding 481, every sim-peer pass: a character back at the spot of a target they still have to
+   *  kill, whose body is gone, gets it placed again as their script placed it: private, by the holder,
+   *  in the world they see (finding 704: with a party, the leader's; one body there is enough). */
+  private restoreOwedSpawns(): void {
+    const o = this.owedSpawns;
+    if (!o || !this.privateScriptSpawns) return;
+    for (const p of this.roster.inWorld()) {
+      if (p.system === true || p.bot || p.inChargen === true) continue;
+      const all = o.all(p.charId);
+      if (!all) continue;
+      for (const [recordId, at] of Object.entries(all)) {
+        if (o.killed(p.charId, recordId)) { o.set(p.charId, recordId, undefined); continue; }
+        if (!cellsVisible(p.cellKey, at.cellKey)) continue;
+        const world = this.viewerOf(p, at.cellKey) ?? p.charId;
+        this.enqueue(async () => {
+          const doc = await this.cells.get(at.cellKey);
+          for (const [k, pl] of Object.entries(doc.placed)) { // still standing since before a restart
+            if (pl.owner && (spawnInWorld(pl.owner, world) || pl.owner.also?.includes(p.charId)) && pl.recordId.toLowerCase() === recordId && !this.privateSpawns.has(k)) {
+              this.privateSpawns.set(k, { cellKey: at.cellKey, charId: pl.owner.charId, ownerId: p.id, at: pl.owner.at, recordId,
+                ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.also ? { also: [...pl.owner.also] } : {}), ...(pl.owner.pet ? { pet: true } : {}), ...(pl.owner.owed ? { owed: true } : {}), ...(pl.owner.uncounted ? { uncounted: true } : {}) });
+            }
+          }
+          const shown = [...this.privateSpawns].filter(([k, s]) => s.recordId === recordId && this.spawnShown(p, at.cellKey, k) === true);
+          // Finding 1432: what lies there is the body whose death was missed: it makes room, and the next pass places it anew.
+          if (shown.length > 0 && o.unread?.(p.charId, recordId) === true && shown.every(([k]) => doc.actorDeaths?.[k] !== undefined)) {
+            for (const [k] of shown) this.takePrivateSpawn(doc, at.cellKey, k, 'unread_death');
+            return;
+          }
+          if (shown.length > 0) return;
+          const now = Date.now();
+          const asked = this.privateAsks.get(`${at.cellKey}|${recordId}`)?.some((a) => (spawnInWorld(a, world) || a.also?.includes(p.charId)) && (a.to === undefined || now - a.at < 60_000));
+          const holder = this.authority.holderOf(at.cellKey);
+          const to = holder === undefined ? undefined : this.roster.get(holder);
+          if (asked || to?.system !== true || p.inWorld !== true) return;
+          this.notePrivateAsk(p, at.cellKey, recordId, 1, at, to.id);
+          to.peer.sendEvent('QuestSpawn', { recordId, cellKey: at.cellKey, x: at.x, y: at.y, z: at.z, count: 1, forId: p.id,
+            private: true, phase: WorldState.ownKey(world) });
+          log('info', 'world.owed_spawn_restored', { recordId, cellKey: at.cellKey, by: p.name });
+        }, at.cellKey);
+      }
+    }
+  }
+  /** OT3-278: the private asks forwarded to a holder and not named yet: cellKey|recordId -> asks. `to`: the
+   *  sim peer that has it; undefined while none does (finding 889, replayPrivateAsks). */
+  private privateAsks = new Map<string, PrivateAsk[]>();
   /** Finding 120 (OT3-1584): the peer tag a private spawn of `world` stands under; the avatars
    *  that see that world carry it too while it has one (reconcileOwnTags), and nobody else. */
   static ownKey(world: string): string { return `own:${world}`; }
-  private ownSent = new Map<number, string>(); // playerId -> the own key last sent to the peers
+  private ownSent = new Map<number, string>(); // playerId -> the own keys last sent to the peers, one per line
   private ownPeers = '';
   /** Finding 120: every human whose world (viewerOf, in their cell) has a live private spawn is
-   *  tagged with that world's own key on the sim peer; the rest are untagged. Only changes go out. */
+   *  tagged with that world's own key on the sim peer; the rest are untagged. Only changes go out.
+   *  Finding 704: a spawn stands under the key of the world it was asked in and is in its asker's own
+   *  world too (spawnInWorld), so a world can need more than one key: then `own` is a list.
+   *  Finding 744: a pet's key goes with its owner (spawnShown). */
   reconcileOwnTags(): void {
-    const worlds = new Set([...this.privateSpawns.values()].map((s) => s.charId));
+    const within = new Map<string, string[]>(), mine = new Map<string, string[]>(); // world -> the spawns in it | whom they were placed for -> theirs
+    for (const [key, s] of this.privateSpawns) {
+      const asker = s.by ?? s.charId, pet = this.petOwner(key) !== undefined, askers = new Set([asker, ...((!pet && s.also) || [])]); // finding 774: any of them goes with its character, not only a pet; 2170: with each it came for
+      for (const a of askers) mine.set(a, [...(mine.get(a) ?? []), key]);
+      for (const w of new Set([...[...askers].map((a) => this.petWorld(a)), ...(pet ? [] : [s.charId, asker])])) within.set(w, [...(within.get(w) ?? []), key]);
+    }
+    for (const [key, s] of this.summonWorlds) if (this.cells.getCached(s.cellKey)?.placed[key] === undefined) this.summonWorlds.delete(key); // its time was up
     const all = this.roster.inWorld();
     const peers = all.filter((p) => p.system === true);
     // A peer that (re)joined has no tags: everything is told again.
@@ -3074,23 +4852,103 @@ export class WorldState {
       if (p.system === true) continue;
       seen.add(p.id);
       const w = p.cellKey ? this.viewerOf(p, p.cellKey) : undefined;
-      const want = w !== undefined && worlds.has(w) ? WorldState.ownKey(w) : '';
+      const here = (w !== undefined && within.get(w)) || [];
+      this.syncPets(p, this.summonWorlds.size === 0 ? here : [...here, ...[...this.summonWorlds].filter(([k, s]) => cellsVisible(p.cellKey, s.cellKey) && this.refPresentFor(p, s.cellKey, k)).map(([k]) => k)]);
+      const list = [...new Set([...[...here, ...(mine.get(p.charId) ?? [])].map((k) => this.privateSpawns.get(k)!)
+        .filter((s) => !s.also || cellsVisible(p.cellKey, s.cellKey)).map((s) => WorldState.ownKey(s.charId))])].sort();
+      const want = list.join('\n');
       if ((this.ownSent.get(p.id) ?? '') === want) continue;
       if (want) this.ownSent.set(p.id, want); else this.ownSent.delete(p.id);
-      for (const peer of peers) peer.peer.sendEvent('AvatarOwn', { id: p.id, own: want });
+      for (const peer of peers) peer.peer.sendEvent('AvatarOwn', { id: p.id, own: list.length > 1 ? list : want });
     }
     for (const id of [...this.ownSent.keys()]) if (!seen.has(id)) this.ownSent.delete(id);
+    for (const id of [...this.petsShown.keys()]) if (!seen.has(id)) this.petsShown.delete(id);
   }
-  private notePrivateAsk(player: Player, cellKey: string, recordId: string, count: number): void {
+  private notePrivateAsk(player: Player, cellKey: string, recordId: string, count: number, at: { x: number; y: number; z: number }, to?: number, ask?: number): void {
     const k = `${cellKey}|${recordId.toLowerCase()}`;
     const now = Date.now();
-    const list = (this.privateAsks.get(k) ?? []).filter((a) => now - a.at < 60_000);
+    const list = (this.privateAsks.get(k) ?? []).filter((a) => a.to === undefined || now - a.at < 60_000);
     // Finding 120: the spawn belongs to the WORLD the asker sees (a party follower: the anchor's),
     // the one it is shown in; owned by the follower's own character it was shown to nobody.
-    list.push({ id: player.id, charId: this.viewerOf(player, cellKey) ?? player.charId, left: Math.max(1, Math.min(count, MAX_HUMAN_ACTOR_SPAWN_COUNT)), at: now });
+    list.push({ id: player.id, charId: this.viewerOf(player, cellKey) ?? player.charId, by: player.charId, left: Math.max(1, Math.min(count, MAX_HUMAN_ACTOR_SPAWN_COUNT)), at: now,
+      x: at.x, y: at.y, z: at.z, ...(to !== undefined ? { to } : {}), ...(ask !== undefined ? { ask } : {}) });
     this.privateAsks.set(k, list.slice(-16));
   }
-  private takePrivateAsk(forId: number | undefined, cellKey: string, recordId: string): { id: number; charId: string } | undefined {
+  /** Finding 890: a counted spawn (`huntercount`) died and the character whose script placed it was not there
+   *  to have it come off their count: it is owed to them, with its row, until they are back. */
+  oweCountedKill(cellKey: string, refKey: string, uncounted = false): void {
+    const s = this.privateSpawns.get(refKey), owner = this.cells.getCached(cellKey)?.placed[refKey]?.owner;
+    if (!s || !owner) return;
+    s.owed = owner.owed = true;
+    if (uncounted) s.uncounted = owner.uncounted = true;
+    this.cells.markDirty(cellKey);
+    log('info', 'world.counted_spawn_owed', { cellKey, refKey, recordId: s.recordId });
+  }
+  /** Finding 1555: the page had counted it, and the report came with its next session: nothing is owed. */
+  forgiveCountedKill(cellKey: string, refKey: string): void {
+    const s = this.privateSpawns.get(refKey), owner = this.cells.getCached(cellKey)?.placed[refKey]?.owner;
+    if (s?.uncounted !== true) return;
+    delete s.owed;
+    delete s.uncounted;
+    delete owner?.owed;
+    delete owner?.uncounted;
+    this.cells.markDirty(cellKey);
+  }
+  /** Finding 1555: what this character is owed because their page left first. Read from the rows, so also after a restart. */
+  uncountedOf(charId: string): { cell: string; ref: string; rec: string }[] {
+    return [...this.privateSpawns].filter(([, s]) => s.uncounted === true && (s.by ?? s.charId) === charId).map(([ref, s]) => ({ cell: s.cellKey, ref, rec: s.recordId }));
+  }
+  stoodAgain?: (refKey: string) => void;
+  /** Findings 1554 and 1555: a page that is back first sends what its last session could not: at most 400 events, 30 at once, then
+   *  20 a second (outbox.lua). Until then a count may still be on its way. */
+  static UNSENT_MS = 20_000;
+  static allSent(p: Player): boolean { return Date.now() - (p.replayFrom ?? p.joinedWorldAt ?? 0) >= WorldState.UNSENT_MS; }
+  /** Finding 890, every sim-peer pass: the owed one stands again where it was placed, for its character
+   *  alone to count, once they are in sight of the place. */
+  private standAgain(): void {
+    for (const [key, s] of this.privateSpawns) {
+      if (s.owed !== true) continue;
+      const p = this.roster.activeForChar(s.by ?? s.charId);
+      if (p?.inWorld !== true || !cellsVisible(p.cellKey, s.cellKey)) continue;
+      if (s.uncounted && !WorldState.allSent(p)) continue;
+      this.enqueue(async () => {
+        const doc = await this.cells.get(s.cellKey), row = doc.placed[key];
+        if (this.privateSpawns.get(key) !== s || s.owed !== true) return;
+        this.privateSpawns.delete(key);
+        this.stoodAgain?.(key);
+        if (!row) return;
+        delete doc.placed[key];
+        delete doc.moved[key];
+        delete doc.actorDeaths?.[key];
+        delete doc.containers[key];
+        this.cells.markDirty(s.cellKey);
+        this.relayActorDelete(s.cellKey, row.netId);
+        this.notePrivateAsk(p, s.cellKey, s.recordId, 1, row); // the next pass asks the holder (finding 889)
+        log('info', 'world.counted_spawn_again', { cellKey: s.cellKey, recordId: s.recordId, by: p.name });
+      }, s.cellKey);
+    }
+  }
+  /** Finding 889, every sim-peer pass: AN ACTOR A SCRIPT PLACED WHILE NOBODY SIMULATED THE CELL. The script asks
+   *  once. An ask made in an outage, or one its peer had not named when it died, was forgotten: a hunter
+   *  `huntercount` already held never stood, and BM_Ceremony2 waits for zero. The next holder is asked for it. */
+  private replayPrivateAsks(): void {
+    const now = Date.now();
+    for (const [k, all] of [...this.privateAsks]) {
+      const cut = k.lastIndexOf('|'), cellKey = k.slice(0, cut), recordId = k.slice(cut + 1);
+      const holder = this.authority.holderOf(cellKey), to = holder === undefined ? undefined : this.roster.get(holder);
+      const list = all.filter((a) => now - a.at < (a.to === undefined ? WorldState.PRIVATE_SPAWN_TTL_MS : 60_000));
+      for (const a of list) {
+        if (a.to !== undefined && this.roster.get(a.to) === undefined) delete a.to; // it died with the ask
+        if (a.to !== undefined || to?.system !== true) continue;
+        a.to = to.id;
+        a.at = now;
+        to.peer.sendEvent('QuestSpawn', { recordId, cellKey, x: a.x, y: a.y, z: a.z, count: a.left, forId: a.id, private: true, phase: WorldState.ownKey(a.charId) });
+        log('info', 'world.actor_spawn_after_outage', { recordId, cellKey, to: to.name, count: a.left });
+      }
+      if (list.length > 0) this.privateAsks.set(k, list); else this.privateAsks.delete(k);
+    }
+  }
+  private takePrivateAsk(forId: number | undefined, cellKey: string, recordId: string): { id: number; charId: string; by?: string; also?: string[]; ask?: number } | undefined {
     if (forId === undefined) return undefined;
     const k = `${cellKey}|${recordId.toLowerCase()}`;
     const list = this.privateAsks.get(k);
@@ -3101,13 +4959,14 @@ export class WorldState {
     }
     if (--a.left <= 0) list.splice(list.indexOf(a), 1);
     if (list.length === 0) this.privateAsks.delete(k);
-    return { id: a.id, charId: a.charId };
+    return { id: a.id, charId: a.charId, ...(a.by !== a.charId ? { by: a.by } : {}), ...(a.also ? { also: [...a.also] } : {}), ...(a.ask !== undefined ? { ask: a.ask } : {}) };
   }
   /** OT3-278: private spawns whose owner left the world or that outlived the TTL are removed
    *  (the peer's object with them: the ObjectDelete reaches the holder). `gone`: a character
    *  that just left; called on the sim-peer pass with none. */
   sweepPrivateSpawns(gone?: string): number {
     const n = this.sweepPrivateSpawnsOnly(gone);
+    if (gone === undefined) { this.replayPrivateAsks(); this.standAgain(); this.restoreOwedSpawns(); this.sweepDueResets(); } // findings 481, 483
     this.reconcileOwnTags(); // finding 120: also follows party and cell changes, within a pass
     return n;
   }
@@ -3117,27 +4976,56 @@ export class WorldState {
     const online = new Set(this.roster.inWorld().filter((p) => p.system !== true).map((p) => p.charId));
     let n = 0;
     for (const [key, s] of [...this.privateSpawns]) {
-      const why = s.charId === gone || !online.has(s.charId) ? 'owner_left'
-        : now - s.at > WorldState.PRIVATE_SPAWN_TTL_MS ? 'timeout' : undefined;
+      const counted = s.recordId !== undefined && this.countsForCharacter?.(s.recordId) === true
+        && (s.owed === true || this.spawnUncounted?.(key) === true || this.cells.getCached(s.cellKey)?.actorDeaths?.[key] === undefined);
+      if (s.pet && this.cells.getCached(s.cellKey)?.placed[key] === undefined && this.cells.getCached(s.cellKey)) { this.privateSpawns.delete(key); continue; } // its body is gone
+      const why = privateSpawnSweep(s, gone, online, now, WorldState.PRIVATE_SPAWN_TTL_MS, this.followedBy.get(key)?.charId, counted);
       if (!why) continue;
+      if (why === 'owner_left' && this.petOwner(key) === undefined && this.inheritSpawn(key, s)) continue; // finding 2170
+      // Finding 481: a target they still have to kill is not taken away under their eyes.
+      if (why === 'timeout' && this.roster.inWorld().some((p) => p.system !== true && cellsVisible(p.cellKey, s.cellKey)
+        && this.spawnShown(p, s.cellKey, key) === true && this.spawnOwed(p.charId, s.recordId))) continue;
       this.privateSpawns.delete(key);
       n++;
       metrics.privateSpawns.inc({ result: why });
-      this.enqueue(async () => {
-        const doc = await this.cells.get(s.cellKey);
-        const p = doc.placed[key];
-        if (!p) return;
-        delete doc.placed[key];
-        delete doc.moved[key];
-        this.cells.markDirty(s.cellKey);
-        this.relayCell(s.cellKey, 'ObjectDelete', { net: p.netId, cellKey: s.cellKey, byId: 0 });
-        log('info', 'world.private_spawn_removed', { cellKey: s.cellKey, netId: p.netId, recordId: p.recordId, why });
-      }, s.cellKey);
+      this.enqueue(async () => this.takePrivateSpawn(await this.cells.get(s.cellKey), s.cellKey, key, why), s.cellKey);
     }
     return n;
   }
+  /** Finding 2170: ONE BODY FOR TWO WHO ASKED. Friends' scripts asked for the same person in the same moment and one body served both
+   *  (OT3-109, finding 2119). It was the first one's: when they left the game it was taken from the other, whose script never asks again. It
+   *  is the other's from then on, under the tag it has on the simulator; whoever left finds it there if they are back in time. */
+  private passOn(s: { charId: string; by?: string; also?: string[] }): Player | undefined {
+    const heir = s.also?.map((c) => this.roster.activeForChar(c)).find((p) => p?.inWorld === true);
+    if (!heir) return undefined;
+    s.also = [...s.also!.filter((c) => c !== heir.charId), s.by ?? s.charId];
+    s.by = heir.charId;
+    return heir;
+  }
+  private inheritSpawn(key: string, s: { cellKey: string; charId: string; ownerId: number; recordId: string; by?: string; also?: string[] }): boolean {
+    const heir = this.passOn(s);
+    if (!heir) return false;
+    s.ownerId = heir.id;
+    const row = this.cells.getCached(s.cellKey)?.placed[key]?.owner;
+    if (row) { row.by = heir.charId; row.also = [...s.also!]; this.cells.markDirty(s.cellKey); }
+    if (!this.petsShown.get(heir.id)?.delete(key) && cellsVisible(heir.cellKey, s.cellKey)) this.showSpawn(heir, s.cellKey, key); // on their screen it was the other's until now
+    log('info', 'world.private_spawn_inherited', { cellKey: s.cellKey, key, recordId: s.recordId, by: heir.name });
+    return true;
+  }
+  private takePrivateSpawn(doc: CellDoc, cellKey: string, key: string, why: string): void {
+    this.privateSpawns.delete(key);
+    const p = doc.placed[key];
+    this.forgetNet(doc, key);
+    if (!p) return;
+    delete doc.placed[key];
+    delete doc.moved[key];
+    this.cells.markDirty(cellKey);
+    this.relayActorDelete(cellKey, p.netId);
+    log('info', 'world.private_spawn_removed', { cellKey, netId: p.netId, recordId: p.recordId, why });
+  }
   private positionClaimsBy = new Map<number, number[]>(); // #363: playerId -> recent lock-less claims
   private travelClaimsBy = new Map<number, number[]>(); // scripted travel legs, same shape
+  private crimeClaimsBy = new Map<number, number[]>(); // finding 1757: witnesses of a crime, same shape
   /** OT3-278 (wire F2): a human's position claim needs a cause the server saw. 'enforce' drops a
    *  claim without one; 'observe' counts and logs it and lets it through; 'off' = the old rule. */
   positionClaimCheck: 'enforce' | 'observe' | 'off' = 'enforce';
@@ -3152,12 +5040,12 @@ export class WorldState {
   /** #363: lock-less ActorAI claims (position, crime) share one MAX_POSITION_CLAIMS_PER_MIN
    *  bucket per player -- a script fires once, a loop does not. */
   private claimWithinRate(player: Player, name: string, cellKey: string, note: string,
-    max = MAX_POSITION_CLAIMS_PER_MIN, by = this.positionClaimsBy): boolean {
+    max = MAX_POSITION_CLAIMS_PER_MIN, by = this.positionClaimsBy, mark = true): boolean {
     const nowMs = Date.now();
     const recent = (by.get(player.id) ?? []).filter((t) => nowMs - t < 60_000);
     if (recent.length >= max) {
       log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: note.replace('_', ' ') + ' rate' });
-      this.moderationNote?.(player.accountKey, note);
+      if (mark) this.moderationNote?.(player.accountKey, note);
       return false;
     }
     recent.push(nowMs);
@@ -3188,7 +5076,7 @@ export class WorldState {
     if (decide(false)) return;
     const prev = this.pendingPositions.get(key);
     if (prev) clearTimeout(prev.timer); // a newer claim on the same NPC supersedes it
-    const timer = setTimeout(() => { this.pendingPositions.delete(key); decide(true); }, WorldState.POSITION_CAUSE_WAIT_MS);
+    const timer = guardedTimeout('position_claim', () => { this.pendingPositions.delete(key); decide(true); }, WorldState.POSITION_CAUSE_WAIT_MS);
     timer.unref?.();
     this.pendingPositions.set(key, { timer, decide: () => { clearTimeout(timer); this.pendingPositions.delete(key); decide(true); } });
   }
@@ -3200,7 +5088,7 @@ export class WorldState {
     const eff = this.moveEffects.get(`${player.id}|${refKey}`);
     const effect = eff && Date.now() - eff.at <= WorldState.MOVE_EFFECT_TTL_MS ? eff : undefined;
     if (!talking && !effect) return 'wait';
-    const interior = parseExterior(cellKey) === undefined;
+    const interior = parseExterior(cellKey) === null;
     const crossCell = cell !== '' && cell.toLowerCase() !== cellKey.toLowerCase();
     const home = parseExterior(cellKey) ?? { x: 0, y: 0 };
     const far = !interior && cell === ''
@@ -3223,6 +5111,44 @@ export class WorldState {
     for (const f of this.followedBy.values()) {
       if (f.cellKey !== cellKey || f.follow < 0) continue; // < 0: hydrated, character not back yet (rebindFollows)
       holder.peer.sendEvent('ActorAI', { ...objRefToJs(f.ref), cellKey, epoch: 0, follow: f.follow, ...(f.escort ? { escort: f.escort } : {}) });
+    }
+  }
+  // Findings 615, 863: A CELL THAT GETS ANOTHER ENGINE BRINGS ITS FIGHTS. The new holder (a peer that took
+  // the patch over, or the only one, started again) has the snapshot, but who was fighting or chasing
+  // whom lived in the old engine: an NPC a player had provoked stood down in the middle of the fight, and
+  // hitting it back was a fresh assault. An engine that reported the fight itself still has it (the cell
+  // only slept), and a player who is not near is not attacked for something long past.
+  private replayFights(holderId: number, cellKey: string, epoch: number, snapshot: ActorSnapshot): void {
+    const holder = this.roster.get(holderId);
+    const actors = (snapshot as { actors?: unknown } | null | undefined)?.actors;
+    if (holder?.system !== true || !Array.isArray(actors)) return;
+    for (const a of actors as JsLike[]) {
+      const key = snapshotEntryKey(a);
+      if (key === undefined || this.fightToldBy.get(key) === holderId) continue;
+      const claim = this.fightClaim(key, cellKey), ref = claim && parseRefKey(key);
+      if (ref) holder.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, epoch, ...claim });
+    }
+  }
+  /** Whom an actor is fighting, or on its way to arrest, as an order for another engine. `again`: one that has
+   *  noticed the player by itself keeps the one fight it has. `crime`: they owe a fine, so paying it
+   *  ends this too (the crime's own mark stayed in the old engine). */
+  private fightClaim(key: string, nearCell?: string): Record<string, JsLike> | undefined {
+    const foe = this.combatOf.get(key), who = foe ?? this.chaseOf.get(key);
+    const p = who === undefined ? undefined : this.roster.get(who);
+    if (!p?.inWorld || (nearCell !== undefined && !cellsVisible(p.cellKey, nearCell))) return undefined;
+    const owes = (p.bounty ?? 0) > 0;
+    if (foe === undefined) return owes ? { combat: who!, pursue: true, crime: true, again: true } : undefined;
+    return { combat: foe, again: true, ...(owes ? { crime: true } : {}) };
+  }
+  /** Finding 2004: this player's fine is paid. A simulator that is up ends the fights over it itself and reports that. A fight whose
+   *  simulator is gone waits here for the next one, which would be told to go on with it and that no fine is about it: over, as it
+   *  would be had they paid after it was told. Not a fight with them that a quest's script ordered (`quest`, finding 1378; `foe`: one with somebody else). */
+  finePaid(player: Player, quest?: Record<string, { foe?: string }>): void {
+    for (const [key, foe] of [...this.combatOf]) {
+      const by = this.fightToldBy.get(key);
+      if (foe !== player.id || (by !== undefined && this.roster.get(by) !== undefined) || (quest?.[key] && quest[key].foe === undefined)) continue;
+      this.combatOf.delete(key);
+      log('info', 'actor.fight_paid_off', { player: player.name, key });
     }
   }
   // THE COMPANION SURVIVES THE WORLD'S RESTART. replayFollows only ever helped a restarted
@@ -3255,8 +5181,8 @@ export class WorldState {
   rebindFollows(player: Player): void {
     if (player.system) return;
     this.enqueue(() => this.expireFollows());
-    for (const f of this.followedBy.values()) {
-      if (f.charId !== player.charId || this.followStale(f)) continue;
+    for (const [key, f] of this.followedBy) {
+      if (f.charId !== player.charId || (this.followStale(f) && this.privateSpawnAsker(key) !== f.charId)) continue; // a pet waits as long as it takes (270)
       f.at = Date.now();
       if (f.follow === player.id) continue;
       f.follow = player.id;
@@ -3269,6 +5195,19 @@ export class WorldState {
   // The four non-holder claims below accept a content ref OR the net id of a runtime actor
   // the holder named: a quest NPC placed by a script is a net actor, and it can be talked
   // to, recruited, taunted and sent walking like any other.
+  /** Finding 745: where the escorts' copies in this batch stand (escort.ts, WHERE IT STANDS); finding 1491: and the walkers'. */
+  private noteEscortPoses(cellKey: string, tagKeys: readonly string[], payload: Buffer): void {
+    for (const v of this.variants.inCell(cellKey)) {
+      if ((v.follow === undefined && v.walks !== true) || v.state !== 'live' || !tagKeys.includes(v.phase)) continue;
+      const m = /^c:(\d+):(\d+)$/.exec(v.refKey)!;
+      for (let i = 0, off = 5, n = payload.readUInt8(4); i < n; i++, off += 28) {
+        if (payload.readUInt32LE(off) !== Number(m[1]) || payload.readInt32LE(off + 4) !== Number(m[2])) continue;
+        const { x, y, z, yaw } = unpackMove(payload.subarray(off + 8, off + 28));
+        if ([x, y, z].every((c) => Number.isFinite(c) && Math.abs(c) <= MAX_ABS_COORD)) v.seenAt = { x, y, z, rotZ: unquantYaw(yaw) };
+        break;
+      }
+    }
+  }
   /** OT3-1063 (finding 083): a follow claim about a VARIANT the claimant sees (variantRouteFor set
    *  `vphase`). A dialogue result runs on the talker's client, on the copy's puppet, and only the
    *  claim (companion.lua -> ActorAI) tells the server. The copy is their escort's (escort.ts):
@@ -3290,13 +5229,9 @@ export class WorldState {
         log('info', 'actor.variant_follow_end_in_fight', { from: player.name, cellKey, key: ref.key });
         return;
       }
-      const ended = this.onEscortOrderEnd?.(player, ref.key) === true;
+      const talking = this.talkingTo?.(ref.key, player.id) === true || this.talkedBeforeDrop?.(ref.key, player, 'follow') === true;
+      const ended = this.onEscortOrderEnd?.(player, ref.key, talking) === true;
       log('info', 'actor.variant_follow_end', { from: player.name, cellKey, key: ref.key, ended });
-      return;
-    }
-    if (!this.talkingTo?.(ref.key, player.id)) {
-      // The copy's own report again (a door crossed, a reload): its escort already stands.
-      log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'variant follow claim without the conversation', key: ref.key });
       return;
     }
     const rawEscort = body.get('escort');
@@ -3306,6 +5241,14 @@ export class WorldState {
     const escort = ex !== undefined && ey !== undefined && ez !== undefined && ed !== undefined && ed >= 0
       && Math.abs(ex) <= MAX_ABS_COORD && Math.abs(ey) <= MAX_ABS_COORD && Math.abs(ez) <= MAX_ABS_COORD
       ? { x: ex, y: ey, z: ez, duration: ed } : undefined;
+    // Finding 1431: handed over by another speaker's line; finding 1442: or agreed as the line died (single use, so asked last);
+    // finding 1463: or it is theirs already and its script sends it on to the next halt, minutes after the talk.
+    if (!this.talkingTo?.(ref.key, player.id) && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
+      && !(escort && this.escortSentOn?.(player, ref.key, escort)) && !this.agreedAsLineDied(player, cellKey, ref)) {
+      // The copy's own report again (a door crossed, a reload): its escort already stands.
+      log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'variant follow claim without the conversation', key: ref.key });
+      return;
+    }
     const forked = this.onEscortOrder?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, cellKey, ref.key, escort) ?? 'not_relevant';
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow, escort: escort !== undefined, by: 'variant', fork: forked });
     if (forked !== 'forked' && forked !== 'already') { // their client takes its puppet's package back off
@@ -3313,9 +5256,34 @@ export class WorldState {
     }
   }
 
+  /** Finding 1442: is this the "I come along" of the talk the last session was cut in (single use)? The player has run on since
+   *  and the engine starts a Follow only near its leader and in sight: the holder is told, ahead of the order itself, that
+   *  this one starts from where they are (actors.lua startsNow). */
+  private agreedAsLineDied(player: Player, cellKey: string, ref: ObjRef): boolean {
+    if (this.talkedBeforeDrop?.(ref.key, player, 'follow') !== true) return false;
+    this.roster.get(this.authority.holderOf(cellKey) ?? -1)?.peer.sendEvent('ActorAI', { ...objRefToJs(ref), cellKey, epoch: 0, late: player.id });
+    return true;
+  }
+
+  /** Finding 1446: A FOLLOW CLAIM FROM A CLOSED PAGE'S STORED TAIL (outbox.lua) names the NPC by its refKey: an engine handle does
+   *  not outlive a page. Only first thing in a session, and only an object of the game files; the rest is the claim's
+   *  own rules (the talk the last session was cut in, the cell). True = it names its NPC now as any claim does. */
+  private storedFollow(player: Player, body: LTable): boolean {
+    const ref = parseRefKey(str(body.get('key'), 64) ?? '');
+    body.delete('key');
+    if (ref?.kind !== 'ref' || body.get('mine') !== true || player.system === true) return false;
+    const from = player.replayFrom ?? player.joinedWorldAt;
+    if (from === undefined || Date.now() - from > STORED_FOLLOW_MS) return false;
+    for (const [k, v] of jsToL(objRefToJs(ref)) as LTable) body.set(k, v);
+    body.set('stored', true); // the page that says it has no package on its copy: it is told like the others
+    return true;
+  }
+
   private async followClaim(player: Player, body: LTable): Promise<void> {
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     const ref = parseObjRef(body);
+    // Finding 1442: `mine` = whoever says it. A claim the outbox says again names the id of the session that died.
+    if (body.get('mine') === true && body.has('follow')) body.set('follow', player.id);
     const rawFollow = body.get('follow');
     const follow = rawFollow === undefined ? undefined : finite(rawFollow);
     if (!cellKey || !ref || (rawFollow !== undefined && follow !== player.id)) {
@@ -3340,7 +5308,40 @@ export class WorldState {
     // #363: RECRUITING IS A CONVERSATION, like travel: the player who holds (or just held,
     // 5 s) this NPC's dialogue lock may say it follows them. A claim already theirs may be
     // updated or dismissed without one (a scripted escort ends by script, not by talking).
-    if (follow !== undefined && !this.talkingTo?.(ref.key, player.id) && this.followedBy.get(ref.key)?.follow !== player.id) {
+    // Finding 271: A PET'S OWN FOLLOW IS ITS OWNER'S CLAIM. Rerlas Mon's pets (MS_BadPets) carry a
+    // built-in AI Follow of the player and are placed by the buyer's PlaceAtPC as a private spawn
+    // (OT3-278). The conversation was with Rerlas Mon, never the new pet, so the buyer's client
+    // reporting its puppet's record follow was refused here (and noted for moderation), no claim
+    // ever named the buyer, and finding 270's exemption never fired.
+    const ownPet = ownPrivateSpawnClaim(this.privateSpawns.get(ref.key), player.charId);
+    // Finding 1756: BUT NOT AFTER "STAY". A page that builds its copy anew (a reload, another computer, a walk away and back) reads
+    // the follow off its record again, and the pet walked after its owner. Once told to stay, only a talk with it takes it along. The
+    // page takes the follow off its copy (scriptorders.lua), so that a later "Come" is a change it reports. A talk the last session was
+    // cut in vouches for a "Come" (finding 1442), but not when "Stay" was said in it: a page reloaded right after the word.
+    const stays = follow !== undefined && ownPet && !this.talkingTo?.(ref.key, player.id) && !this.followedBy.has(ref.key)
+      ? (await this.cells.get(cellKey)).placed[ref.key]?.owner?.stays : undefined;
+    if (stays !== undefined && (Date.now() - stays < STAY_TALK_MS || !this.agreedAsLineDied(player, cellKey, ref))) {
+      log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'the pet was told to stay', key: ref.key });
+      player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: 'follower_owned' });
+      return;
+    }
+    // Finding 1431: or somebody else's line gave it to them (Relam Arinith hands over Rabinna: core/handovers.ts).
+    if (follow !== undefined && !ownPet && !this.talkingTo?.(ref.key, player.id) && this.followedBy.get(ref.key)?.follow !== player.id
+      && !this.handedOver?.(player, this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
+      && !this.agreedAsLineDied(player, cellKey, ref)) { // finding 1442: or agreed as the line died
+      // Finding 1757: a friend who sees somebody's pet has it from the same record: on their page it follows them. No forged claim.
+      // (Who does not see it is turned away before this: phaseRefused.)
+      if (this.privateSpawns.has(ref.key)) {
+        log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'somebody else\'s private spawn', key: ref.key });
+        player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: 'follower_owned' });
+        return;
+      }
+      // Finding 1759: the one placed actor whose own record escorts the player: every page that sees it reads that and says so. Its
+      // script's order (swimmerscript) is what starts the swim; this is refused as before, but it is no forged claim.
+      if (body.has('escort') && this.contentRefId?.(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key) === RECORD_ESCORTS_PLAYER) {
+        log('debug', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'the escort of its own record', key: ref.key });
+        return;
+      }
       // Named so a red like s123 says WHICH conversation was missing: the claim's key against
       // who the server thinks is (or just was) talking to it.
       log('warn', 'actor.dropped', { from: player.name, name: 'ActorAI', cellKey, why: 'follow claim without the conversation',
@@ -3363,12 +5364,15 @@ export class WorldState {
       escort = { x, y, z, duration };
     }
     if (follow === undefined) {
-      if (this.followedBy.get(ref.key)?.follow !== player.id) return; // not yours to dismiss
+      if (this.followedBy.get(ref.key)?.charId !== player.charId) return; // not yours to dismiss (by character: finding 1442)
+      // Before the sweep can find it without a claim. An end that no talk with it explains is not "Stay" (finding 1756).
+      if (ownPet) await this.notePet(cellKey, ref.key, this.talkingTo?.(ref.key, player.id) === true || this.talkedBeforeDrop?.(ref.key, player, 'follow') === true);
       this.followedBy.delete(ref.key);
       await this.storeFollow(cellKey, ref.key);
       this.ghosts.release(player.id, 'follow', ref.key); // OT3-274
       this.tellFollowWaiters(ref.key);
     } else {
+      this.walkQueue.drop(player.charId, ref.key); // finding 1400: it goes with them, nowhere else
       // OT3-119: ONE OWNER. The server arbitrates: a companion already following someone else
       // (a claim not yet expired, OT3-118) refuses the second recruiter.
       const owner = this.followedBy.get(ref.key);
@@ -3378,13 +5382,19 @@ export class WorldState {
       // out of his hut after A, and B, on the same case later, found him "streamed in another
       // cell" (DialogueLock dropped) and never got to talk to him. A phase-relevant NPC with no
       // owner now becomes the recruiter's escort copy; the original stays at its post for everyone
-      // else. Anything escort.ts does not start (not phase-relevant, refused, no phase slot) keeps
-      // the shared one-owner claim below.
-      if (!owner && this.onEscortOrder) {
+      // else. Anything escort.ts does not start (not phase-relevant, refused) keeps the shared
+      // one-owner claim below. Finding 515: but not when it is only out of phase slots: in a crowd
+      // the shared quest NPC then left with one player, gone for everyone else. escort.ts told them
+      // and starts their own copy when a slot frees.
+      if (!owner && !ownPet && this.onEscortOrder) {
         const forked = this.onEscortOrder(player, this.refHome(player, cellKey, ref.key) ?? cellKey, cellKey, ref.key,
           escort ? { x: escort['x']!, y: escort['y']!, z: escort['z']!, duration: escort['duration']! } : undefined);
         if (forked === 'forked' || forked === 'already') {
           log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow, escort: escort !== undefined, by: 'fork' });
+          return;
+        }
+        if (forked === 'capped') {
+          player.peer.sendEvent('ScriptOrderRefused', { ...objRefToJs(ref), cellKey, kind: 'ai', why: 'escort_capped' });
           return;
         }
       }
@@ -3422,10 +5432,11 @@ export class WorldState {
       }
       this.followedBy.set(ref.key, { ref, cellKey, follow, charId: player.charId, at: Date.now(), ...(escort ? { escort } : {}) });
       await this.storeFollow(cellKey, ref.key, { charId: player.charId, ...(escort ? { escort } : {}) });
+      if (ownPet) { await this.notePet(cellKey, ref.key, false); this.reconcileOwnTags(); } // finding 744: it goes with them from now
       this.engageGhost(player, 'follow', cellKey, ref.key); // OT3-274
     }
     log('info', 'actor.follow_claim', { from: player.name, cellKey, key: ref.key, follow: follow ?? null, escort: escort !== undefined });
-    this.relayCellExcept(cellKey, player.id, 'ActorAI', aiClaimBody(body, ['follow', 'escort']), true); // OT3-278: not into a chargen view; OT3-577: checked fields only
+    this.relayCellExcept(cellKey, body.get('stored') === true ? -1 : player.id, 'ActorAI', aiClaimBody(body, ['follow', 'escort']), true); // OT3-278: not into a chargen view; OT3-577: checked fields only
   }
 
   /** OT3-563: the actor `refKey` turned on the character it follows or escorts (a fork of it by
@@ -3495,6 +5506,27 @@ export class WorldState {
     return 'ok';
   }
 
+  /** Finding 864: the snapshot's private copies: where each stands, its own mood, what it is under. */
+  private noteCopies(cellKey: string, copies: LValue | undefined): void {
+    if (!(copies instanceof Map)) return;
+    for (const row of copies.values()) {
+      const ref = row instanceof Map ? parseObjRef(row) : undefined;
+      if (!ref || !(row instanceof Map)) continue;
+      const phase = str(row.get(VARIANT_FIELD), 128);
+      const [x, y, z] = [finite(row.get('x')), finite(row.get('y')), finite(row.get('z'))];
+      if (!phase || x === undefined || y === undefined || z === undefined) continue;
+      const ai: Record<string, number> = {};
+      const mood = row.get('ai'), fx = row.get('fx'), disp = finite(row.get('disp'));
+      if (mood instanceof Map) for (const k of ['fight', 'flee', 'alarm', 'hello']) {
+        const n = finite(mood.get(k));
+        if (n !== undefined) ai[k] = Math.max(0, Math.min(100, n));
+      }
+      this.variants.noteSeen(cellKey, ref.key, phase, { x, y, z, rotZ: finite(row.get('rotZ')) ?? 0 }, {
+        ...(Object.keys(ai).length > 0 ? { ai } : {}), ...(disp !== undefined ? { disp } : {}),
+        ...(fx instanceof Map && fx.size > 0 ? { fx: Object.values(lToJs(fx) as Record<string, JsLike>).slice(0, 8) } : {}) });
+    }
+  }
+
   private async actorEvent(player: Player, name: string, body: LTable): Promise<void> {
     if (name === 'ActorSnapshot') {
       // Snapshot has no single ref; validate cell+epoch+holder directly, then store.
@@ -3510,7 +5542,16 @@ export class WorldState {
         return;
       }
       this.authority.setSnapshot(cellKey, { actors: lToJs(actors) as JsLike });
+      if (player.system === true) this.noteCopies(cellKey, body.get('copies'));
       this.onActorSnapshot?.(player, cellKey);
+      return;
+    }
+    if (name === 'ActorHitBy') { // finding 860: a player landed a blow on an actor the peer simulates
+      const cellKey = str(body.get('cellKey'), MAX_CELL_KEY), ref = parseObjRef(body), by = finite(body.get('by'));
+      if (player.system !== true || !cellKey || !ref || by === undefined) { this.invalid(player, name); return; }
+      const fighter = this.roster.get(by);
+      if (this.authority.holderOf(cellKey) !== player.id || !fighter?.inWorld || fighter.system === true || fighter.bot === true || !fighter.charId) return;
+      this.blows.note(cellKey, ref.key, str(body.get(VARIANT_FIELD), MAX_RECORD_ID), fighter.charId);
       return;
     }
     // OT3-278: A CHARACTER IN CREATION TALKS ONLY TO ITS OWN ACTORS. It never holds a cell
@@ -3534,7 +5575,14 @@ export class WorldState {
         if (isGhostNetRef(r.key)) { this.ghostRefused(player, name, r.key); return; } // OT3-274
         const vphase = this.variantRouteFor(player, ck, r.key);
         if (vphase !== undefined) { body.set(VARIANT_FIELD, vphase); this.engageGhost(player, 'fight', ck, r.key, { vphase }); }
-        else if (this.phaseRefused(player, name, ck, r.key)) return;
+        else {
+          const coming = this.comingCopy(player, ck, r.key); // finding 1992
+          const walks = coming !== undefined && name === 'ActorAI' && body.get('position') === undefined && body.get('travel') !== undefined; // waits in the line below (1400)
+          const comes = name === 'ActorAI' && ['position', 'travel', 'combat'].every((k) => body.get(k) === undefined); // "come along", "stay": their escort's, by any name
+          if (coming === null && !walks && !comes) { log('info', 'actor.dropped', { from: player.name, name, why: 'own copy not there yet' }); return; }
+          if (coming !== undefined) { if (!walks) body.set(VARIANT_FIELD, coming ?? BASE_PHASE); }
+          else if (this.phaseRefused(player, name, ck, r.key)) return;
+        }
       }
     }
     if (name === 'ActorAI' &&this.authority.holderOf(str(body.get('cellKey'), MAX_CELL_KEY) ?? '') !== player.id) {
@@ -3566,15 +5614,20 @@ export class WorldState {
         // #363: NOT dialogue-gated -- these come from scripts (216: Dagoth Ur to the Heart,
         // OnActivate, CellChanged) with no conversation to hold a lock on -- but rate-bounded
         // per player, same shape as actor spawns: a script fires once, a loop does not.
-        if (!this.claimWithinRate(player, name, cellKey, 'position_claim')) return;
         // OT3-271: a phase-relevant NPC moved by a quest is the CAUSER's move (the ScriptEffect
         // `move` capture writes their fact); the shared actor stays where it is for everyone else.
-        // Same-cell moves still reach the holder (a same-cell `moved` fact does not project to the peer).
-        if (typeof cell === 'string' && cell !== '' && cell !== cellKey
-          && this.phaseCapture?.relevant(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)) {
+        // Finding 763: one within the cell too (their own copy stands there, facts.ts overlayOf), but
+        // the one a fight goes on with is moved in the fight. The engine names an interior in the
+        // content's own letters, the cell key is lower case.
+        const inCell = typeof cell !== 'string' || cell === '' || cell.toLowerCase() === cellKey.toLowerCase();
+        if (this.phaseCapture?.relevant(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key)
+          && (!inCell || this.placedApart(player, cellKey, ref.key))) {
           log('info', 'actor.dropped', { from: player.name, name, cellKey, why: 'position claim on a phase ref (a fact)', key: ref.key });
           return;
         }
+        // Finding 1758: counted only now. Raven Rock's ColonyAssassin moves seven people in one frame, each a fact of the character's own:
+        // the claims past the fifth were marks, and a script's move that does go to the holder had no allowance left for that minute.
+        if (!this.claimWithinRate(player, name, cellKey, 'position_claim')) return;
         const forward = (): void => {
           const holder = this.authority.holderOf(cellKey);
           const to = holder === undefined ? undefined : this.roster.get(holder);
@@ -3618,7 +5671,33 @@ export class WorldState {
           log('warn', 'actor.dropped', { from: player.name, name, cellKey, why: 'travel destination beyond reach', x, y });
           return;
         }
-        this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['travel']), ref.key); // OT3-577
+        // Finding 1360: a line that sends the speaker across the room (Mehra Milo to the back of the library), and with
+        // script classes off a script's walk, are this character's: their own copy walks, the others keep theirs.
+        // Finding 1461: a room has no neighbours, whatever the sign of its coordinates.
+        const leaves = parseExterior(cellKey) !== null && (Math.floor(x / 8192) !== home.x || Math.floor(y / 8192) !== home.y);
+        const walk = (p: Player, own = true): void => {
+          const phase = own && !body.has(VARIANT_FIELD) ? this.variantRouteFor(p, cellKey, ref.key) : undefined;
+          if (phase !== undefined) body.set(VARIANT_FIELD, phase);
+          else if (!body.has(VARIANT_FIELD)) { // finding 1992: out of the cell, before their copy stands
+            const coming = this.comingCopy(p, cellKey, ref.key);
+            if (coming === null) return;
+            if (coming !== undefined) body.set(VARIANT_FIELD, coming);
+          }
+          const copy = str(body.get(VARIANT_FIELD), 128);
+          const holder = this.authority.holderOf(cellKey);
+          const o: OrderInput = { kind: 'ai', cellKey, ref, args: { package: 'travel', x, y, z, ...(tt!.get('sneak') === true ? { sneak: true } : {}) } }; // finding 2062
+          if (holder !== undefined) this.unheard.said(p.charId, o); else if (p.system !== true && this.simExpected()) this.unheard.add(p.charId, o); // finding 2001
+          if (copy !== undefined && p.charId) {
+            this.aiWaits.ordered(p.charId, ref, copy, undefined, holder === undefined ? undefined : { o, holder }); this.onCopyOrdered?.(cellKey, ref.key, copy);
+            this.walkOrders?.ordered(p, o); // finding 1476
+          }
+          this.relayActor(cellKey, p.id, name, aiClaimBody(body, ['travel']), ref.key); // OT3-577
+        };
+        const got = !body.has(VARIANT_FIELD) && ref.kind === 'ref' && !leaves
+          && this.phaseCapture?.relevant(this.refHome(player, cellKey, ref.key) ?? cellKey, ref.key) === true ? this.walkCopy(player, ref.key, cellKey) : 'none';
+        if (got === 'full') { this.walkQueue.add(player, ref, cellKey, walk); return; } // finding 1400
+        this.walkQueue.drop(player.charId, ref.key);
+        walk(player, got === 'copy');
         return;
       }
       if (body.get('combat') !== undefined) {
@@ -3640,7 +5719,9 @@ export class WorldState {
         }
         // A lock-less claim is rate-bounded like a position claim (#363's bucket): one crime
         // aggroes one witness; a loop aggroing every guard in town onto itself does not.
-        if (crime && !this.claimWithinRate(player, name, cellKey, 'crime_claim')) return;
+        // Finding 1757: one theft in front of six guards (or a friend's followers) is six honest claims. Past the rate they are dropped as
+        // ever, without a mark: a claim names only its claimant. And they no longer use up the bucket of the scripts' moves.
+        if (crime && !this.claimWithinRate(player, name, cellKey, 'crime_claim', MAX_POSITION_CLAIMS_PER_MIN, this.crimeClaimsBy, false)) return;
         // OT3-795 (s728): A DIALOGUE THAT TURNS A PEACEFUL NPC HOSTILE IS THE SPEAKER'S OWN FIGHT. The
         // INFO "Begone, fiend" (Morrowind.esm, to a vampire) runs ModFight 50: Arrille went from 30
         // to 80 and the fight with A ran on the shared copy, in everyone's world, and he killed A
@@ -3661,7 +5742,8 @@ export class WorldState {
         // the shared NPC. A hostile-by-default NPC, a crime claim and the arresting guard's fight
         // (resisting arrest: a guard's fight is the world's) keep the old path.
         this.talkerFightRaise.delete(`${ref.key}|${player.id}`);
-        const arrest = player.arrestBy !== undefined && player.arrestBy.key === ref.key; // the arresting guard's fight: shared
+        const arrest = player.arrestBy !== undefined && (player.arrestBy.key === ref.key || player.arrestBy.others?.includes(ref.key) === true); // the arresting guard's fight: shared
+        if (!crime && !arrest) this.onTalkFight?.(ref.key, player.id); // finding 1284
         const eligible = !crime && !arrest && ref.kind === 'ref' && body.has(VARIANT_FIELD) === false && this.onCombatOrderFork !== undefined;
         // OT3-802 (s716 on 31b30b2e): AN UNKNOWN FIGHT IS NOT "NOT HOSTILE". Lich Barilzar is Fight 90,
         // but the holder's `ai` report had not arrived when A's claim did, so "unknown" forked him:
@@ -3673,7 +5755,7 @@ export class WorldState {
         const decide = (waitedMs: number): void => {
           const fight = this.sharedAi.get(ref.key)?.fight;
           if (eligible && fight === undefined && waitedMs < TALK_FIGHT_WAIT_MS) {
-            setTimeout(() => decide(waitedMs + TALK_FIGHT_POLL_MS), TALK_FIGHT_POLL_MS).unref?.();
+            guardedTimeout('talk_fight', () => decide(waitedMs + TALK_FIGHT_POLL_MS), TALK_FIGHT_POLL_MS).unref?.();
             return;
           }
           if (eligible && fight !== undefined && fight < TALK_HOSTILE_FIGHT) {
@@ -3688,7 +5770,8 @@ export class WorldState {
             log('info', 'actor.talker_fight_shared', { from: player.name, cellKey, key: ref.key, fight: fight ?? null, waitedMs });
           }
           if (!player.inWorld) return; // left while the holder's report was awaited
-          this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['combat', 'crime', 'pursue']), ref.key); // OT3-577
+          // `seen` (finding 1868): whether this one saw a crime, or a quest's script sent them at the player. The simulator files the former.
+          this.relayActor(cellKey, player.id, name, aiClaimBody(body, ['combat', 'crime', 'pursue', ...(typeof body.get('seen') === 'boolean' ? ['seen'] : [])]), ref.key); // OT3-577
         };
         decide(0);
         return;
@@ -3714,6 +5797,9 @@ export class WorldState {
       // OT3-278: the talker's modifier over the shared base (absent from older clients).
       const rawMod = body.get('mod');
       const mod = rawMod === undefined ? undefined : finite(rawMod);
+      // Finding 732: the merchant's Mercantile as a line of this talk left it (Elbert Nermarc, Gadayn Andarys).
+      const rawMc = body.get('mc');
+      const mc = rawMc === undefined ? undefined : finite(rawMc);
       // `ai` (#229): the Fight/Flee/Alarm a result script or a taunt wrote, same trust, same bound.
       const ai = body.get('ai');
       const aiOk = ai === undefined || (ai instanceof Map && [...ai.values()].every((v) => {
@@ -3721,7 +5807,8 @@ export class WorldState {
         return n !== undefined && n >= 0 && n <= 100;
       }));
       if (!cellKey || !ref || disposition === undefined || disposition < 0 || disposition > 100 || !aiOk
-        || (rawMod !== undefined && (mod === undefined || mod < -100 || mod > 100))) {
+        || (rawMod !== undefined && (mod === undefined || mod < -100 || mod > 100))
+        || (rawMc !== undefined && (mc === undefined || !Number.isInteger(mc) || mc < 0 || mc > 100))) {
         this.invalid(player, name);
         return;
       }
@@ -3748,9 +5835,9 @@ export class WorldState {
           m = bounded;
         }
       }
-      this.personalDisposition?.(player, ref, cellKey, d, m);
+      this.personalDisposition?.(player, ref, cellKey, d, m, mc);
       if (ai !== undefined) {
-        const { disposition: _mine, mod: _myMod, cm: _cm, ap: _ap, ...rest } = lToJs(body) as Record<string, JsLike>; // cm (OT3-505), ap (OT3-356) are the holder's to state
+        const { disposition: _mine, mod: _myMod, mc: _mc, cm: _cm, ap: _ap, ...rest } = lToJs(body) as Record<string, JsLike>; // cm (OT3-505), ap (OT3-356) are the holder's to state
         // OT3-568: and only the ref, the cell and the `ai` travel. `personal` / `personalFor` /
         // `own` set a RECIPIENT's modifier (actors.lua): relayed from a talker they let one
         // player set how the NPC feels about everyone else in the cell, or the peer's for a victim.
@@ -3759,19 +5846,27 @@ export class WorldState {
         // OT3-278 (dialogue F7): A TAUNT IS BETWEEN THE NPC AND THE TAUNTER. A raised Fight or
         // Alarm on the shared NPC turned it on every player whose (unchanged) disposition no
         // longer outweighed it. The fight itself reaches the holder as the talker's combat claim
-        // (ActorAI combat=talker, a StartCombat on that avatar only), so only a LOWERED Fight/
-        // Alarm, and Flee, stay shared. Unknown holder value = treated as a raise.
+        // (ActorAI combat=talker, a StartCombat on that avatar only), so only a LOWERED value
+        // stays shared. Unknown holder value = treated as a raise.
+        // Finding 983: nor a raised Flee. "Get away from me, vampire!" is ModFlee 100: shared, the
+        // townsman or the guard ran from every fight from then on. The holder hears it as this
+        // player's (actors.lua personalFor), and there he runs from their avatar only.
         if (this.talkerAiRaise === 'private' && shared['ai'] !== null && typeof shared['ai'] === 'object') {
           const known = this.sharedAi.get(ref.key);
           const kept: Record<string, JsLike> = {};
           for (const [k, v] of Object.entries(shared['ai'] as Record<string, JsLike>)) {
-            const raise = (k === 'fight' || k === 'alarm') && (known?.[k] === undefined || (v as number) > known[k]!);
+            const raise = known?.[k] === undefined || (v as number) > known[k]!;
+            if (raise && k === 'flee') {
+              this.roster.get(this.authority.holderOf(cellKey) ?? -1)?.peer.sendEvent('ActorDisposition',
+                { ...objRefToJs(ref), cellKey, epoch: 0, personalFor: player.id, flee: v });
+            }
             // OT3-795: a dialogue result raised the NPC's Fight to hostile for this talker: their
             // combat claim that follows is their own fight (a fork), not the shared NPC's.
             if (raise && k === 'fight' && (v as number) >= TALK_HOSTILE_FIGHT) {
               if (this.talkerFightRaise.size > 1024) this.talkerFightRaise.clear();
               this.talkerFightRaise.set(`${ref.key}|${player.id}`, Date.now());
             }
+            if (k === 'fight' && known?.[k] !== undefined && this.calmHostile(player, cellKey, ref, v as number)) continue; // finding 1444
             if (raise) log('info', 'actor.talker_ai_private', { from: player.name, cellKey, key: ref.key, setting: k, value: v as number, shared: known?.[k] ?? null });
             else kept[k] = v;
           }
@@ -3801,12 +5896,22 @@ export class WorldState {
       // the peer never sent from one it sent that never stood the viewer's copy up.
       log('info', 'world.revive_done', { cellKey, refKey: ref.key, from: player.name });
       this.reviveDone(cellKey, ref.key); // OT3-634
+      this.blows.forget(ref.key, undefined);
+      this.phaseCapture?.risen(cellKey, ref.key); // finding 781
       const doc = await this.cells.get(cellKey);
       if (doc.actorDeaths?.[ref.key] !== undefined) {
         delete doc.actorDeaths[ref.key];
+        // Finding 788: a raised actor has its record's things again (the engine drops its old pack), and its purse:
+        // the body's row goes, as when a death is forgotten, or a raised trader has no shop.
+        this.keepLaid(doc, cellKey, ref.key);
+        if (doc.containers[ref.key]?.gold === undefined) delete doc.containers[ref.key];
         this.cells.markDirty(cellKey);
       }
-      this.relayActor(cellKey, player.id, name, lToJs(body) as Record<string, JsLike>, ref.key);
+      // Finding 1482: the copy of an actor only quests bring in stands up for the next character, never for whoever killed it.
+      // Alone, their `dead` fact leaves no tag in the cell (dead and not brought in are the same to the simulator), so the
+      // event went to everybody: their kill got up on their screen, before its script could read the death.
+      this.relayActor(cellKey, player.id, name, lToJs(body) as Record<string, JsLike>, ref.key, cellKey,
+        { body: null, to: (p) => this.factsFor(p, this.phaseStream.judgeCell(cellKey, ref.key))?.[ref.key]?.t === 'dead' });
       return;
     }
     if (name === 'ActorCellChange') {
@@ -3819,7 +5924,7 @@ export class WorldState {
         this.invalid(player, name);
         return;
       }
-      const payload = { ...lToJs(body) as Record<string, JsLike> };
+      const payload = { ...lToJs(body) as Record<string, JsLike>, ...this.homeIfElsewhere(cellKey, ref.key) };
       // OT3-267: both relays judge presence by the cell the actor LEFT (its tag lives there; the
       // destination has no tag for it until a P6 variant exists there).
       this.relayActor(cellKey, player.id, name, payload, ref.key);
@@ -3835,9 +5940,11 @@ export class WorldState {
       if (toCellKey !== cellKey) await this.rehomeEnabledRow(cellKey, toCellKey, ref.key); // OT3-1063 (finding 047)
       if (toCellKey !== cellKey && ref.kind === 'ref') { // OT3-1063 (finding 048)
         const x = finite(body.get('x')), y = finite(body.get('y')), z = finite(body.get('z'));
-        if (x !== undefined && y !== undefined && z !== undefined) await this.noteActorAway(cellKey, toCellKey, ref.key, { x, y, z, rotZ: finite(body.get('rotZ')) ?? 0 });
+        if (x !== undefined && y !== undefined && z !== undefined) await this.noteActorAway(cellKey, toCellKey, ref.key, { x, y, z, rotZ: finite(body.get('rotZ')) ?? 0 },
+          this.combatOf.has(ref.key) || this.chaseOf.has(ref.key) || body.get('led') === true); // finding 2422: under a Command
       }
       this.actorRefMoved(cellKey, toCellKey, ref.key); // OT3-1063 (finding 014)
+      this.blows.moved(ref.key, toCellKey);
       const f = this.followedBy.get(ref.key);
       if (f && f.cellKey !== toCellKey) {
         await this.storeFollow(f.cellKey, ref.key);
@@ -3852,11 +5959,17 @@ export class WorldState {
     // OT3-1652 (finding 176 follow-up): the holder's NPC in a werewolf's form (actors.lua equip
     // beat); a puppet calls setWerewolf on it, so only a boolean travels.
     if (name === 'ActorEquip' && out['ww'] !== undefined && typeof out['ww'] !== 'boolean') delete out['ww'];
+    // Finding 1146: the player this creature serves (a summon's caster): only the peer knows, and only a player's id travels.
+    if (name === 'ActorEquip' && !(player.system === true && Number.isInteger(out['serves']) && (out['serves'] as number) > 0)) delete out['serves'];
+    if (name === 'ActorAI' && out['done'] === true) this.walkDone(ref.key, undefined, cellKey); // finding 703
     if (name === 'ActorAI' && body.get('combat') !== undefined) {
       const foe = finite(body.get('combat'));
-      if (foe !== undefined) { this.combatOf.set(ref.key, foe); this.onFight?.(ref.key, foe); }
+      if (foe !== undefined) { this.combatOf.set(ref.key, foe); this.fightToldBy.set(ref.key, player.id); this.onFight?.(ref.key, foe); }
       else this.combatOf.delete(ref.key);
+      const also = alsoOf(body);
+      if (also) this.alsoFights.set(ref.key, also); else this.alsoFights.delete(ref.key);
     }
+    if (name === 'ActorAI' && out['also'] !== undefined && alsoOf(body) === undefined) delete out['also'];
     // #401: the holder's ActorDisposition.ai is bounded like the dialogue path's (0..100 per key).
     // OT3-278: the holder's disposition is the SHARED base; remembered to turn an older
     // client's absolute value into a modifier. A holder never states anyone's modifier.
@@ -3867,6 +5980,7 @@ export class WorldState {
       delete out['personal']; delete out['personalFor']; delete out['own']; delete out['mod'];
       const d = out['disposition'];
       if (typeof d === 'number' && Number.isFinite(d) && !ofCopy) this.sharedDisp.set(ref.key, Math.max(0, Math.min(100, d)));
+      if (player.system && !ofCopy) this.holderSeesNpc?.(player, ref, cellKey); // finding 564
     }
     // OT3-505: the holder's combat memory (dialogue filters FriendHit/Attacked/Alarmed):
     // three bounded fields or nothing.
@@ -3876,10 +5990,10 @@ export class WorldState {
         const m = cm as Record<string, JsLike>;
         const fh = typeof m['fh'] === 'number' && Number.isFinite(m['fh']) ? Math.max(0, Math.min(4, Math.floor(m['fh']))) : 0;
         // OT3-1063 (finding 015): `alp`, the players the witness is alarmed ABOUT (each client
-        // reads Alarmed as "about me"): up to 32 player ids. Absent = an older holder (the shared flag).
+        // reads Alarmed as "about me"). Absent = an older holder (the shared flag).
         const rawAlp = m['alp'];
         const alpIn = Array.isArray(rawAlp) ? rawAlp : rawAlp !== null && typeof rawAlp === 'object' ? Object.values(rawAlp) : undefined;
-        const alp = alpIn?.filter((v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0).slice(0, 32);
+        const alp = alpIn?.filter((v): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0).slice(0, MAX_HITTERS);
         out['cm'] = { fh, att: m['att'] === true, al: m['al'] === true, ...(alp !== undefined ? { alp } : {}) };
       } else delete out['cm'];
     }
@@ -3892,7 +6006,15 @@ export class WorldState {
         const t = typeof a['t'] === 'number' && Number.isInteger(a['t']) && a['t'] >= -1 && a['t'] <= 32 ? a['t'] : -1;
         const tr = typeof a['tr'] === 'string' && a['tr'].length > 0 && a['tr'].length <= 64 ? a['tr'] : undefined;
         const tp = typeof a['tp'] === 'number' && Number.isInteger(a['tp']) && a['tp'] > 0 ? a['tp'] : undefined;
-        out['ap'] = { t, ...(tr !== undefined ? { tr } : {}), ...(tp !== undefined ? { tp } : {}) };
+        // Finding 1752: the package of a guard on its way to arrest somebody never was in `t` (the engine keeps the last one a
+        // script may ask for), so the chase below was never known. It has a field of its own: the player's id.
+        const ch = typeof a['ch'] === 'number' && Number.isInteger(a['ch']) && a['ch'] > 0 ? a['ch'] : undefined;
+        // Finding 1233: `w`, it walks with a player: every client hears it (bystanderView hides only the package), for it stops nobody.
+        out['ap'] = { t, ...(tr !== undefined ? { tr } : {}), ...(tp !== undefined ? { tp } : {}), ...(a['w'] === true ? { w: true } : {}), ...(ch !== undefined ? { ch } : {}) };
+        if (player.system === true && !ofCopy) { // finding 863
+          if (ch !== undefined) { this.chaseOf.set(ref.key, ch); this.fightToldBy.set(ref.key, player.id); }
+          else this.chaseOf.delete(ref.key);
+        }
       } else delete out['ap'];
     }
     if (name === 'ActorDisposition' && out['ai'] !== null && typeof out['ai'] === 'object') {
@@ -3915,6 +6037,16 @@ export class WorldState {
       const about = body.get('about');
       if (typeof about === 'number' && Number.isInteger(about) && about > 0) out['about'] = about; else delete out['about'];
     }
+    // Findings 537, 538: the peer's alone, and rebuilt: an address, a shot or a spell, nothing else.
+    if (name === 'ActorProjectile' || name === 'ActorCast') {
+      const spellId = name === 'ActorCast' ? str(body.get('spellId'), 64) : undefined;
+      const shot = player.system !== true ? undefined : name === 'ActorProjectile' ? actorShot(body) : spellId ? { spellId } : undefined;
+      if (!shot) { this.invalid(player, name); return; }
+      const vphase = out[VARIANT_FIELD];
+      this.relayActor(cellKey, player.id, name, { ...objRefToJs(ref), cellKey, epoch: out['epoch'] as JsLike, ...shot,
+        ...(vphase !== undefined ? { [VARIANT_FIELD]: vphase } : {}) }, ref.key);
+      return;
+    }
     // OT3-530: A SHARED FOLLOWER'S ESCORT IS ITS OWNER'S. The first character to recruit a
     // phase-relevant NPC in dialogue walks the SHARED original (followClaim; only a second one
     // forks), and the NPC's follow script (madurafollow, huleeyafollow, ~30 retail escorts) is
@@ -3929,6 +6061,16 @@ export class WorldState {
       const alt = bystanderView(name, out);
       if (alt !== out) {
         this.relayActor(cellKey, player.id, name, out, ref.key, cellKey, { body: alt, to: (p) => p.charId !== f.charId });
+        return;
+      }
+    }
+    if (name === 'ActorStatsDynamic' && !ofCopy) {
+      // Finding 1466: ...and as with the revive (finding 1482), the health of the copy that stands again is not told to whoever
+      // killed it: it filled the bar of their dead one, and a bar that comes later than 1.5 s stands a body up (actors.lua).
+      const bar = (out['hp'] as Record<string, JsLike> | undefined)?.['c'];
+      if (typeof bar === 'number' && bar > 0) {
+        this.relayActor(cellKey, player.id, name, out, ref.key, cellKey,
+          { body: null, to: (p) => this.factsFor(p, this.phaseStream.judgeCell(cellKey, ref.key))?.[ref.key]?.t === 'dead' });
         return;
       }
     }
@@ -3950,10 +6092,14 @@ export class WorldState {
     if (!toHolder) return;
     const addr = objRefToJs(ref);
     from.peer.sendEvent('ActorHandoff', { ...addr, cellKey: toCellKey, holderId: toHolderId });
-    const foe = this.combatOf.get(ref.key);
-    if (foe !== undefined && this.roster.get(foe)?.inWorld) {
-      toHolder.peer.sendEvent('ActorAI', { ...addr, cellKey: toCellKey, epoch: this.authority.currentEpoch(toCellKey) ?? 0, combat: foe });
+    // Finding 615: and whom it follows. The claim went to the peers near the place it was made; one
+    // further on, already holding this cell, never heard it, and the companion stopped at the border.
+    const f = this.followedBy.get(ref.key);
+    if (f !== undefined && f.follow >= 0) {
+      toHolder.peer.sendEvent('ActorAI', { ...addr, cellKey: toCellKey, epoch: 0, follow: f.follow, ...(f.escort ? { escort: f.escort } : {}) });
     }
+    const foe = this.combatOf.get(ref.key), claim = this.fightClaim(ref.key); // the fight, or the chase (finding 863)
+    if (claim) toHolder.peer.sendEvent('ActorAI', { ...addr, cellKey: toCellKey, epoch: this.authority.currentEpoch(toCellKey) ?? 0, ...claim });
     metrics.actorHandoffs.inc();
     log('info', 'actor.region_handoff', { key: ref.key, from: cellKey, to: toCellKey, fromHolder: from.id, toHolder: toHolderId,
       combat: foe ?? null });
@@ -3991,13 +6137,31 @@ export class WorldState {
     if (taken !== undefined && to.taken?.[refKey] === undefined) { (to.taken ??= {})[refKey] = taken; delete from.taken![refKey]; }
     const priv = this.privateSpawns.get(refKey);
     if (priv) priv.cellKey = toCell;
+    const summon = this.summonWorlds.get(refKey); // finding 777: a note left at the old cell is swept away, and its fighter cannot strike it any more
+    if (summon) summon.cellKey = toCell;
     this.cells.markDirty(fromCell);
     this.cells.markDirty(toCell);
     metrics.netRehomed.inc();
     // A wandering creature crosses often (a fish along a corner: every few seconds): debug. A row
     // re-filed by a death is one a crossing missed: said.
     log(why === 'died' ? 'info' : 'debug', 'world.net_rehomed', { refKey, from: fromCell, to: toCell, why });
+    this.placeForNewEyes(fromCell, toCell, refKey);
     return true;
+  }
+
+  /** Finding 2057: A SPAWNED CREATURE IS TOLD TO WHO SEES THE CELL IT COMES INTO. Its ObjectPlace went to the hearers of the cell it was
+   *  spawned in, and the cell states are for who enters: a friend who waited at the mouth of the cave was never told that what chased
+   *  the runner out exists, and every pose of it named nobody. A page that has it already ignores the row. A private one goes to whom it was made for; its
+   *  other viewers are told by syncPets. */
+  private placeForNewEyes(fromCell: string, toCell: string, refKey: string): void {
+    const row = this.cells.getCached(toCell)?.placed[refKey];
+    if (!row || row.actor !== true) return;
+    const { netId, recordId, x, y, z, rotZ, count, phases, owner } = row, asker = this.privateSpawnAsker(refKey) ?? owner?.charId;
+    const seen = (p: Player) => (owner ? p.charId === asker : !phases || phases.includes(this.avatarPhaseKey(p, toCell) ?? BASE_PHASE) || this.summonedIn(p, toCell, refKey));
+    for (const p of this.roster.humansInWorld()) {
+      if (!actorStreamed(p) || !this.hears(p, toCell) || this.hears(p, fromCell) || !seen(p)) continue;
+      p.peer.sendEvent('ObjectPlace', { netId, recordId, cellKey: toCell, x, y, z, rotZ, count, byId: 0, actor: true, standing: true });
+    }
   }
 
   /**
@@ -4038,7 +6202,7 @@ export class WorldState {
    * came from (`visitors`); a return home clears both. Both reach the cell states (cellStateBody).
    */
   private async noteActorAway(fromCell: string, toCell: string, refKey: string,
-    pose: { x: number; y: number; z: number; rotZ: number }): Promise<void> {
+    pose: { x: number; y: number; z: number; rotZ: number }, fighting = false): Promise<void> {
     const home = this.contentActorCell?.(refKey)?.toLowerCase(); // never contentRefCell: it knows no actor
     if (home === undefined) return;
     const from = fromCell.toLowerCase(), to = toCell.toLowerCase();
@@ -4051,6 +6215,10 @@ export class WorldState {
       }
     }
     const homeDoc = await this.cells.get(home);
+    // Finding 1472: drawn off by a fight (finding 2422: or a Command spell), and by nobody who had it walk along or left it somewhere before.
+    const drawn = to !== home && !this.followedBy.has(refKey) && (homeDoc.drawnOff?.[refKey] !== undefined || (fighting && homeDoc.awayActors?.[refKey] === undefined));
+    if (drawn) (homeDoc.drawnOff ??= {})[refKey] = Date.now();
+    else if (homeDoc.drawnOff) { delete homeDoc.drawnOff[refKey]; if (Object.keys(homeDoc.drawnOff).length === 0) delete homeDoc.drawnOff; }
     if (to === home) {
       if (homeDoc.awayActors?.[refKey] !== undefined) {
         delete homeDoc.awayActors[refKey];
@@ -4073,6 +6241,53 @@ export class WorldState {
     }
     log('debug', 'world.actor_away', { refKey, home, from: fromCell, to: toCell });
   }
+
+  /** Finding 2057: a page finds a content actor only once it has loaded the cell the content files place it in. ActorCellChange names
+   *  the cell it left; for an actor two rooms from home that is another one, so the relay says its home as well. */
+  private homeIfElsewhere(cellKey: string, refKey: string): { home?: string } {
+    const home = this.contentActorCell?.(refKey);
+    return home !== undefined && home.toLowerCase() !== cellKey.toLowerCase() ? { home } : {};
+  }
+
+  /** Finding 1472: THE ENEMY A RUNNER LEFT BEHIND GOES HOME. A fight had drawn it over a border and the runner is out of its sight. Nobody
+   *  loads that place, so it walks nowhere (and a new simulator has forgotten the way), and who comes to its home for it finds
+   *  nobody. As `p` comes into sight of either end, it is put back, unless somebody else sees it or `p` had it behind them. */
+  private async bringDrawnHome(p: Player, cellKey: string): Promise<void> {
+    const was = this.stoodIn.get(p);
+    this.stoodIn.set(p, cellKey);
+    const at = parseExterior(cellKey), ring = at ? [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => `${at.x + dx},${at.y + dy}`)) : [cellKey];
+    const cands = new Map<string, string>(); // refKey -> its home
+    for (const ck of ring) {
+      const doc = await this.cells.get(ck);
+      for (const r of Object.keys(doc.drawnOff ?? {})) cands.set(r, ck);
+      for (const [r, v] of Object.entries(doc.visitors ?? {})) cands.set(r, v.from);
+    }
+    for (const [refKey, home] of cands) {
+      const doc = await this.cells.get(home), row = doc.awayActors?.[refKey], since = doc.drawnOff?.[refKey];
+      if (!row || since === undefined || Date.now() - since < WorldState.DRAWN_OFF_MS || this.followedBy.has(refKey)) continue;
+      if (was !== undefined && cellsVisible(was, row.cell)) continue;
+      if (this.roster.humansInWorld().some((q) => q.id !== p.id && !!q.cellKey && cellsVisible(q.cellKey, row.cell))) continue;
+      const there = await this.cells.get(row.cell);
+      if (there.actorDeaths?.[refKey] !== undefined) continue; // it lies there: finding 529 has it rise at home
+      const ref = parseRefKey(refKey);
+      if (!ref || ref.kind !== 'ref') continue;
+      const from = row.cell;
+      this.combatOf.delete(refKey); this.chaseOf.delete(refKey);
+      await this.rehomeActorRow(from, home, refKey);
+      await this.forgetSnapshotActor(from, refKey);
+      await this.rehomeMemberVars(from, home, refKey);
+      await this.rehomeEnabledRow(from, home, refKey);
+      await this.noteActorAway(from, home, refKey, row);
+      this.actorRefMoved(from, home, refKey);
+      this.blows.moved(refKey, home);
+      for (const q of this.roster.inWorld()) {
+        if (q.system === true) q.peer.sendEvent('ActorGoHome', { ...objRefToJs(ref), cellKey: home });
+        else if (q.id !== p.id && !!q.cellKey && cellsVisible(q.cellKey, home)) void this.sendCellState(q, home); // their page has it away
+      }
+      log('info', 'world.drawn_off_home', { refKey, home, from, awaySec: Math.round((Date.now() - since) / 1000) });
+    }
+  }
+  private readonly stoodIn = new WeakMap<Player, string>();
 
   /** OT3-1063 (finding 048): an actor the grant names away from home with no row filed for it yet
    *  (it crossed before the rows existed, or the crossing was missed) is filed now, at its pose. */
@@ -4129,12 +6344,9 @@ export class WorldState {
     if (vars !== undefined) {
       const to = await this.cells.get(toCell);
       const there = (to.memberVars ??= {});
-      let total = 0;
-      for (const v of Object.values(there)) total += Object.keys(v).length;
-      if (!cellMapFull(there, refKey, toCell, 'memberVars', 'actor_cell_change', total)) {
-        there[refKey] = { ...(there[refKey] ?? {}), ...vars };
-        this.cells.markDirty(toCell);
-      }
+      // Finding 2153: whatever that cell holds already. They exist, so nothing grows, and with no room they were lost here.
+      there[refKey] = { ...(there[refKey] ?? {}), ...vars };
+      this.cells.markDirty(toCell);
       // Left behind either way: in the cell it left, the row only ever rewinds it.
       delete from.memberVars![refKey];
       this.cells.markDirty(fromCell);
@@ -4156,7 +6368,9 @@ export class WorldState {
   private async rehomeEnabledRow(fromCell: string, toCell: string, refKey: string): Promise<void> {
     const from = await this.cells.get(fromCell);
     const on = from.enabled?.[refKey];
-    if (on === undefined) return;
+    // Finding 1498: the hide of an object that hides itself belongs to the place it is put in: who walks here is the copy
+    // of somebody whose quest has brought it in, and everybody else's stays hidden at home.
+    if (on === undefined || (!on && this.cells.hiddenByOwnScript(fromCell, refKey))) return;
     const to = await this.cells.get(toCell);
     const there = (to.enabled ??= {});
     if (!cellMapFull(there, refKey, toCell, 'enabled', 'actor_cell_change')) {
@@ -4226,6 +6440,7 @@ export class WorldState {
     if (ref.kind === 'net') await this.netHomeHere(cellKey, ref.key);
     // Finding 124: its next life (a spriggan's resurrect, a reset) takes its scripts' changes again.
     this.scriptOrders.forgetActor(ref.key);
+    this.aiWaits.forgetActor(ref.key); // finding 703
     this.privateAi.delete(ref.key); // finding 188
     const doc = await this.cells.get(cellKey);
     const nowH = absGameHours(this.cells.worldM7().time);
@@ -4241,6 +6456,8 @@ export class WorldState {
       return;
     }
     this.reviveDone(cellKey, ref.key); // OT3-634: it died again; nothing to stand up
+    const hitters = this.hittersFor(player, body, ref.key); // every player a peer saw land a blow (finding 860)
+    this.blows.forget(ref.key, undefined);
     // OT3-265: the death of a script kill just captured as a character's fact is theirs, not the
     // world's: not recorded in the shared doc and not relayed (the tally below still counts it).
     let phased = this.captured(player, body, { kind: 'death', origin: 'object', cellKey, refKey: ref.key, args: {} });
@@ -4258,6 +6475,7 @@ export class WorldState {
     // fact dies in their phase as well; then only the characters holding that fact take the death
     // (a base-phase witness's world holds the ESM ref, not this copy).
     const copyDeathSeen = new Set<number>(); // OT3-814: the humans shown this phase copy's death
+    const copyTook = new Set<number>(); // finding 1006: those who took it as their own `dead` fact
     // OT3-817 (s718 on 991aa2e6): the real order leaves no `enabled` fact. Each character's Sotha_Alma
     // first writes `disable`, then A's speech writes `enable`, and capture.ts takes enable-after-disable
     // as "back to the world's state" and CLEARS the fact. So at the kill A held nothing and this branch
@@ -4266,16 +6484,16 @@ export class WorldState {
     const enableTarget = this.scriptEnableTarget?.(cellKey, ref.key) === true;
     const copyHeld = (p: Player | undefined): boolean => {
       if (p === undefined) return false;
-      const t = this.factsFor(p, cellKey)?.[ref.key]?.t;
-      if (t === 'enabled') return true;
+      const f = this.factsFor(p, cellKey)?.[ref.key];
+      if (layer(f, 'enabled') && f?.t !== 'disabled') return true;
       return enableTarget && this.refPresentFor(p, cellKey, ref.key);
     };
     const inBase = !phased && player.system === true && this.phaseCapture !== undefined && this.refInBase(cellKey, ref.key);
-    const copyKill = inBase && [finite(body.get('killerPlayerId')), ...(hittersOf(player, body) ?? [])]
+    const copyKill = inBase && [finite(body.get('killerPlayerId')), ...(hitters ?? [])]
       .some((id) => id !== undefined && copyHeld(this.roster.get(id)));
     if (!phased && player.system === true && this.phaseCapture && (!inBase || copyKill)) {
       const killerId = finite(body.get('killerPlayerId'));
-      const hit = hittersOf(player, body) ?? [];
+      const hit = hitters ?? [];
       let n = 0;
       const took: Player[] = [];
       // OT3-1472 (s1344 on 91d737a5): who sees the copy is read BEFORE any death is written. A party
@@ -4283,10 +6501,19 @@ export class WorldState {
       // already absent for the follower and they dropped out: the friend who landed the killing
       // blows on the anchor's Hircine aspect was no witness (no death on their screen, no OnDeath
       // judgement, so finding 066's quest.ondeath_not_own_world never named them).
-      const sees = this.roster.inWorld().filter((p) => p.system !== true && p.bot !== true && !!p.charId && this.refPresentFor(p, cellKey, ref.key));
+      const sees = this.roster.inWorld().filter((p) => p.system !== true && p.bot !== true && actorStreamed(p) && !!p.charId && this.refPresentFor(p, cellKey, ref.key));
+      // Finding 631: and so is whether a follower's own world has the copy too. Compared after the
+      // anchor's `dead` fact was written, the friend's untouched fact no longer matched it: whenever
+      // the leader had joined the server before the friend, the friend took no death and no OnDeath
+      // of any quest-enabled actor the two of them killed (the Skaal's werewolves, the hunters...).
+      const notTheirs = new Set(sees.filter((p) => this.viewerOf(p, cellKey) !== p.charId && !this.ownWorldAgrees(p, cellKey, ref.key)));
+      // Finding 1006: and so is whose world holds a copy the base holds as well: a follower's view is the anchor's,
+      // and after the anchor's `dead` fact it held none, so the friend saw no death and took neither count nor OnDeath.
+      const holds = new Set(inBase ? sees.filter(copyHeld) : sees);
       // A viewer of someone else's world whose own world never held the copy (finding 066) is shown
       // the death but takes no fact of it: the death is the world owner's.
       const shownOnly: Player[] = [];
+      const spared: Player[] = [];
       // OT3-1637 (finding 163): THE COPY'S DEATH IS ITS OWNERS'. Two friends NOT in a party share one
       // phase while their facts agree (TR_MHAttack: both enabled the same 8 fabricants). Every witness
       // took the `dead` fact of A's kill while only A's tally counted it (OT3-319), so a split of the
@@ -4297,18 +6524,23 @@ export class WorldState {
         ...(this.combatOf.get(ref.key) !== undefined ? { foe: this.combatOf.get(ref.key)! } : {}), ...(hit.length ? { hitters: hit } : {}) };
       const copyOwners = this.killOwnerIds && deadRecord ? this.killOwnerIds(deathFor, sees) : undefined;
       for (const p of sees) {
-        if (inBase && !copyHeld(p)) continue;
-        if (!(p.id === killerId || hit.includes(p.id) || cellsVisible(p.cellKey, cellKey))) continue;
-        if (copyOwners && !copyOwners.has(p.id)) { log('info', 'phase.copy_death_bystander', { cellKey, refKey: ref.key, name: p.name }); continue; }
-        if (this.viewerOf(p, cellKey) !== p.charId && !this.ownWorldAgrees(p, cellKey, ref.key)) { shownOnly.push(p); continue; }
+        if (!holds.has(p)) continue;
+        // Finding 693: in sight, or its killer. A hitter who has fallen and respawned elsewhere is neither:
+        // their engine runs no OnDeath for it, so the death would only take the boss from them.
+        if (!(p.id === killerId || cellsVisible(p.cellKey, cellKey))) continue;
+        if (copyOwners && !copyOwners.has(p.id)) { spared.push(p); log('info', 'phase.copy_death_bystander', { cellKey, refKey: ref.key, name: p.name }); continue; }
+        if (notTheirs.has(p)) { shownOnly.push(p); continue; }
         // OT3-814: the hide the write queues waits for the death to be shown (set before the write).
         const shown = `${p.charId}|${cellKey}|${ref.key}`;
         if (this.deathShown.size > 256) for (const [k, t] of this.deathShown) if (t <= Date.now()) this.deathShown.delete(k);
         this.deathShown.set(shown, Date.now() + WorldState.DEATH_SHOW_MS);
         const v = this.phaseCapture.capture({ kind: 'death', origin: 'effect', cellKey, refKey: ref.key, args: {}, fromId: player.id,
           system: false, causerCharId: p.charId, derived: true });
-        if (v === 'captured') { n++; took.push(p); } else this.deathShown.delete(shown);
+        if (v === 'captured') { n++; took.push(p); copyTook.add(p.id); } else this.deathShown.delete(shown);
       }
+      // Finding 1955: a friend whose own story keeps him (finding 1180) stands in the leader's world here. If he is dead in that
+      // one, they see him fall there as well: told nothing, he went on standing on their screen beside the leader.
+      shownOnly.push(...spared.filter((p) => { const world = this.viewerOf(p, cellKey); return world !== p.charId && took.some((o) => o.charId === world); }));
       if (n > 0) {
         phased = true;
         log('info', 'phase.phase_copy_death', { cellKey, refKey: ref.key, recordId: deadRecord ?? null, chars: n, names: took.map((p) => p.name) });
@@ -4320,7 +6552,7 @@ export class WorldState {
         // hide waits DEATH_SHOW_MS (sendDeadHide): a disabled ref's local script does not run. They are
         // this death's witnesses in the tally below (kill count, OnDeath credit), as a variant's phase is.
         const out = lToJs(body) as Record<string, JsLike>;
-        const alt = this.deathMuteAlt(cellKey, ref.key, body, out, this.combatOf.get(ref.key), hittersOf(player, body));
+        const alt = this.deathMuteAlt(cellKey, ref.key, body, out, this.combatOf.get(ref.key), hitters, copyTook);
         for (const p of took.concat(shownOnly)) {
           copyDeathSeen.add(p.id);
           p.peer.sendEvent('ActorDeath', alt && alt.to(p) ? alt.body : out);
@@ -4331,6 +6563,7 @@ export class WorldState {
         // from A), so the peer stands its copy up again (the OT3-634 resurrect, re-sent until it
         // answers), and the ended fight's greeting record is forgotten.
         if (ref.kind === 'ref') {
+          this.seedCopyCorpse(cellKey, ref.key, took.map((p) => p.charId), deadRecord, fellAt(body)); // finding 780: before the revive
           this.noteReviveDue(cellKey, ref.key);
           this.flushRevives(cellKey);
         }
@@ -4350,7 +6583,10 @@ export class WorldState {
     const respawns = body.get('respawns') === true;
     // OT3-270: a unique actor's shared death resets for the world (the credited keep it dead).
     const unique = !phased && !respawns && ref.key.startsWith('c:');
-    const storied = unique && this.storyRelevant?.(cellKey, ref.key, deadRecord) === true;
+    // Finding 985: or one that respawns and that a character's quest counts one by one (the clan war's
+    // vampires, VampKills). It is the counting that makes it a quest's, not a stage: an Ordinator respawns too.
+    const counted = !phased && respawns && ref.key.startsWith('c:') && deadRecord !== undefined && this.countsForCharacter?.(deadRecord) === true;
+    const storied = counted || (unique && this.storyRelevant?.(cellKey, ref.key, deadRecord) === true);
     // OT3-641: an ordinary content actor that comes back anyway (Respawn-flagged, or an open-world
     // mob) is `paced`: sooner in a busy cell. Not a named actor (the content table's unique list),
     // not a quest item's carrier, not one whose record the holder did not name: those keep 72 h.
@@ -4363,15 +6599,20 @@ export class WorldState {
     if (!phased) deaths[ref.key] = { deathNo, atH: nowH, ...(respawns ? { respawns: true } : {}),
       ...(storied ? { reset: true } : unique ? { openWorld: true } : {}), ...(paced ? { paced: true } : {}), ...(lev ? { lev: true } : {}) };
     if (!phased) metrics.actorDeathsShared.inc({ kind: deathKind(ref.key, deaths[ref.key]!) });
+    const row = phased ? undefined : doc.containers[ref.key];
+    if (row && traderToBody(row)) log('info', 'world.trader_body', { cellKey, key: ref.key, stacks: row.items.length }); // finding 788
     if (!phased) this.noteRefWriter(cellKey, ref.key, 'death', player, finite(body.get('killerPlayerId')));
     this.cells.markDirty(cellKey);
     // A corpse follows nobody: a restarted peer replayed the claim and stood the companion up.
     this.followedBy.delete(ref.key);
     this.followWaiters.delete(ref.key); // a corpse is free for nobody
     const foe = this.combatOf.get(ref.key); // OT3-319: who it was fighting is a fighter of its death
-    const hitters = hittersOf(player, body); // ...and every player the peer saw land a blow
     if (!phased) this.noteKillers(cellKey, ref.key, [...(hitters ?? []), foe]); // OT3-641: no respawn on top of them
+    if (!phased) this.noteDeathSpot(cellKey, ref.key, body); // finding 1145
     this.combatOf.delete(ref.key);
+    this.alsoFights.delete(ref.key);
+    this.chaseOf.delete(ref.key);
+    this.fightToldBy.delete(ref.key);
     delete doc.follows?.[ref.key];
     if (!phased) {
       const out = lToJs(body) as Record<string, JsLike>;
@@ -4424,21 +6665,25 @@ export class WorldState {
       const credited: number[] = [];
       for (const p of this.roster.inWorld()) {
         // OT3-267: a human whose phase lacks the actor neither saw it die nor gets credit for it.
-        const inPhase = copyDeathSeen.has(p.id) || this.refPresentFor(p, cellKey, ref.key); // OT3-814: they saw it die
+        // Finding 1506: nor has a character in creation, who runs these actors on their own page and is not told (actorStreamed).
+        const inPhase = actorStreamed(p) && (copyDeathSeen.has(p.id) || this.refPresentFor(p, cellKey, ref.key)); // OT3-814: they saw it die
         const witness = !p.system && !p.bot && inPhase && (p.id === killer || cellsVisible(p.cellKey, cellKey));
         if (witness) witnesses.push(p.id);
         if (witness && !this.charKills) credited.push(p.id);
         if (p.system || !this.charKills) {
-          if (p.system || inPhase) p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count });
+          if (p.system || inPhase) p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count, ...objRefToJs(ref) });
           continue;
         }
         if (p.bot || !inPhase || (p.id !== killer && !cellsVisible(p.cellKey, cellKey))) continue;
         // OT3-319: a "kill N of X" gate (GetDeadCount, a Dead dialogue filter) is the killer's
         // and their party's, not every stranger's in sight -- unless nobody human killed it.
         if (this.tallyCredit && !this.tallyCredit(p, { recordId: killedRecordId.toLowerCase(), cellKey, refKey: ref.key,
-          ...(killer !== undefined ? { killerId: killer } : {}), ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) })) continue;
+          ...(killer !== undefined ? { killerId: killer } : {}), ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) })) {
+          p.peer.sendEvent('KillNotCounted', objRefToJs(ref)); // finding 1465: their engine sees the fall too
+          continue;
+        }
         credited.push(p.id);
-        p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.charKills.bump(p.charId, killedRecordId) });
+        p.peer.sendEvent('WorldKillCount', { refId: killedRecordId, count: this.tallyKill(p, cellKey, ref.key, killedRecordId), ...objRefToJs(ref) });
       }
       const kill = { recordId: killedRecordId.toLowerCase(), cellKey, ...(killer !== undefined ? { killerId: killer } : {}),
         refKey: ref.key, ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) };
@@ -4452,10 +6697,31 @@ export class WorldState {
         ? this.killOwnerIds(kill, credited.map((id) => this.roster.get(id)).filter((p): p is Player => p !== undefined))
         : undefined;
       const storiedCredit = owners ? credited.filter((id) => owners.has(id)) : credited;
+      // Finding 2263: nobody fought it, and these keep a storied dead for their own story. What killed him may stand there still: they wait as in 2450.
+      const kept = this.unfought?.(kill) === true ? witnesses.filter((id) => storied && !storiedCredit.includes(id)) : undefined;
       // OT3-292: before onKill, which forgets the actor's recent fights (the OnDeath credit reads them).
-      this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, kill);
+      this.onDeathCredit?.(cellKey, objRefToJs(ref), witnesses, copyTook.size > 0 ? { ...kill, took: copyTook } : kill);
       this.onKill?.({ ...kill, witnesses });
-      if (storied) this.onSharedUniqueDeath?.(cellKey, ref.key, storiedCredit, killedRecordId); // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
+      const by = storied ? this.onSharedUniqueDeath?.(cellKey, ref.key, storiedCredit, killedRecordId, respawns) : undefined;
+      if (!phased && deaths[ref.key] && ref.key.startsWith('c:')) { // finding 1470: who may have to stand up again, and whose body it is
+        deaths[ref.key]!.rec = killedRecordId.toLowerCase();
+        if (by?.length) {
+          deaths[ref.key]!.by = by.slice(0, MAX_HITTERS); // finding 1847: a whole world may have fought him
+          const fell = fellAt(body);
+          if (fell) deaths[ref.key]!.fell = fell; // finding 1720: kept, a restart may lie in between
+          this.clearBody(by, cellKey, ref.key); // a body of his earlier life is not theirs any more
+        }
+        // Finding 2450: not from `by`: who has him dead already (he stood up for the one they follow, and they killed him again) is not in it.
+        const mates = kept?.flatMap((id) => this.roster.get(id)?.charId || []) ?? this.stoodBy?.(storiedCredit.map((id) => this.roster.get(id)?.charId ?? ''), cellKey) ?? [];
+        if (mates.length > 0) deaths[ref.key]!.mates = mates.slice(0, MAX_HITTERS);
+        // ... and his quest things are not on his body for them: they are to be had from him alive, or once at a kill of their own.
+        const his = kept?.length ? this.questItemsCarriedBy?.(killedRecordId.toLowerCase()) ?? [] : [];
+        if (his.length > 0) for (const c of mates) ((deaths[ref.key]!.paid ??= {})[c] ??= []).push(...his);
+        const host = mates.find((c) => { const m = this.roster.activeForChar(c); return m !== undefined && this.ownRoom?.(m) === true; });
+        if (host !== undefined) deaths[ref.key]!.host = host;
+        this.noteFellNow(cellKey, ref.key);
+      }
+      // OT3-270: phase-relevant / story only; OT3-783: credited only; OT3-812: owners only
       log('info', 'world.kill', { refId: killedRecordId, count, by: killer !== undefined ? player.name : 'unattributed' });
     }
   }
@@ -4464,7 +6730,7 @@ export class WorldState {
    *  "enforce": the same ActorDeath with `mute` (actors.lua MP_ActorDeath mutes OnDeath instead of
    *  lifting it). Undefined when nobody is muted. */
   private deathMuteAlt(cellKey: string, refKey: string, body: LTable, out: Record<string, JsLike>, foe: number | undefined,
-    hitters: number[] | undefined): { body: JsLike; to: (p: Player) => boolean } | undefined {
+    hitters: number[] | undefined, took?: ReadonlySet<number>): { body: JsLike; to: (p: Player) => boolean } | undefined {
     if (!this.deathBystanders) return undefined;
     const recordId = str(body.get('killedRecordId'), MAX_RECORD_ID)?.toLowerCase();
     if (!recordId) return undefined;
@@ -4472,9 +6738,10 @@ export class WorldState {
     const viewers: Player[] = [];
     for (const p of this.roster.inWorld()) if (p.system !== true && this.hears(p, cellKey)) viewers.push(p);
     if (viewers.length === 0) return undefined;
-    const mute = this.deathBystanders({ recordId, cellKey, refKey, ...(killer !== undefined ? { killerId: killer } : {}),
-      ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}) }, viewers);
-    if (!mute || mute.size === 0) return undefined;
+    const kill = { recordId, cellKey, refKey, ...(killer !== undefined ? { killerId: killer } : {}),
+      ...(foe !== undefined ? { foe } : {}), ...(hitters ? { hitters } : {}), ...(took ? { took } : {}) };
+    const mute = new Set([...(this.deathPages?.(kill, viewers) ?? []), ...(this.deathBystanders(kill, viewers) ?? [])]);
+    if (mute.size === 0) return undefined;
     log('info', 'world.death_muted', { cellKey, refKey, refId: recordId, muted: mute.size });
     return { body: { ...out, mute: true }, to: (p) => mute.has(p.id) };
   }
@@ -4551,6 +6818,7 @@ export class WorldState {
         seen.set(contentRefKey(payload.readUInt32LE(off), payload.readInt32LE(off + 4)), nowMs);
       }
       this.actorRefs.set(cellKey, seen);
+      if (tagKeys) this.noteEscortPoses(cellKey, tagKeys, payload); // finding 745
     }
     // Distance is only comparable between exterior cells (same reason as pose interest
     // management); interiors keep the flat cell-granular stream. Measured from the STREAMED
@@ -4566,7 +6834,7 @@ export class WorldState {
     const out = payload;
     const deliver = (p: Player): void => {
       if (p.id === player.id || !actorStreamed(p)) return; // OT3-278: chargen is a private view
-      if (this.awaitsPeerPhase(player, p, cellKey)) { this.noteRelay('phaseWait', `${p.name}@${cellKey}`); return; } // OT3-829
+      if (this.awaitsPeerPhase(player, p, cellKey)) { this.noteRelayTo('phaseWait', p, cellKey); return; } // OT3-829
       // LOD: a player across the cell does not need 15 Hz NPC updates. The recipient's own
       // cell is never strided or culled: those are the NPCs standing next to them.
       // OT3-280: beyond actorCullRadius nothing is sent. Actors have no leave-view signal, so
@@ -4584,7 +6852,7 @@ export class WorldState {
       }
       frame ??= packEnvelope(MSG_ACTOR_MOVE_BATCH, nextBroadcastSeq(), out);
       const ok = p.peer.sendBinaryFrame(MSG_ACTOR_MOVE_BATCH, frame);
-      this.noteRelay(ok ? 'sent' : 'shed', `${p.name}@${p.cellKey}`);
+      this.noteRelayTo(ok ? 'sent' : 'shed', p, p.cellKey);
     };
     // OT3-267: an untagged batch goes to everyone near, exactly as before. A tagged one goes only
     // to the near recipients whose phase key for THIS cell is in its tag set (and to near system
@@ -4656,7 +6924,11 @@ export class WorldState {
 
   private async spawn(player: Player, body: LTable): Promise<void> {
     const tempId = finite(body.get('tempId'));
-    const recordId = str(body.get('recordId'), MAX_RECORD_ID);
+    // Finding 1528: a purse on the ground is one pile, gold_005 to gold_100 by its size, and its count is the money
+    // (mwclass/misc.cpp createGold). In every pack and record it is gold_001: by the pile's name the pack held none,
+    // and each drop of five gold or more was refused.
+    const named = str(body.get('recordId'), MAX_RECORD_ID);
+    const recordId = named !== undefined && /^gold_(005|010|025|100)$/i.test(named) ? GOLD : named;
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
     const x = coord(body.get('x'));
     const y = coord(body.get('y'));
@@ -4713,14 +6985,30 @@ export class WorldState {
       // OT3-278: a private spawn is one per requesting CHARACTER: no cross-player dedupe (two
       // sleepers in one inn get an assassin each), only the same client's double report.
       const isPrivate = this.privateScriptSpawns && player.system !== true;
-      const dupKey = isPrivate ? `${this.viewerOf(player, cellKey) ?? player.charId}|${cellKey}|${recordId}` : `${cellKey}|${recordId}`;
+      // Finding 637: nor inside a party for an actor the asker's quest counts: each friend's hunterScript
+      // has added the hunter it asks for to its own `huntercount`.
+      const dupWorld = this.countsForCharacter?.(recordId) === true ? player.charId : this.viewerOf(player, cellKey) ?? player.charId;
+      const dupKey = isPrivate ? `${dupWorld}|${cellKey}|${recordId}` : `${cellKey}|${recordId}`;
       for (const [k, v] of this.recentScriptSpawns) if (now - v.at > WorldState.SCRIPT_SPAWN_DEDUPE_MS) this.recentScriptSpawns.delete(k);
-      const first = this.recentScriptSpawns.get(dupKey);
+      let first = this.recentScriptSpawns.get(dupKey);
+      if (isPrivate && first && first.by !== player.id) { // finding 1777: it went with a friend who has parted from this world since
+        const by = this.roster.get(first.by);
+        if (by && by.charId !== player.charId && (this.viewerOf(by, cellKey) ?? by.charId) !== dupWorld) first = undefined;
+      }
+      const shared = isPrivate && first !== undefined && first.by !== player.id && this.shareSpawn(player.charId, first.ask); // finding 2119
+      if (isPrivate && first && first.by !== player.id && !shared && !this.roster.get(first.by)) first = undefined; // finding 2170: it went with whoever has left the game since
       if (first && first.by !== player.id) {
+        // Finding 704: the one body serves the party, but this friend's script has asked for the only
+        // time it ever will: a target their own quest needs dead is owed to them as well.
+        if (isPrivate) {
+          this.noteOwedSpawn(player.charId, recordId.toLowerCase(), { cellKey, x, y, z });
+          for (const [k, s] of this.privateSpawns) if (s.recordId === recordId.toLowerCase() && this.spawnShown(player, s.cellKey, k)) this.tellSentGreeting(player, s.cellKey, k); // finding 2120
+        }
         log('debug', 'world.actor_spawn_deduped', { recordId, cellKey, by: player.name });
         return;
       }
-      this.recentScriptSpawns.set(dupKey, first ?? { at: now, by: player.id });
+      first ??= { at: now, by: player.id, ask: ++this.lastAsk };
+      this.recentScriptSpawns.set(dupKey, first);
       // OT3-278: A CHARACTER IN CREATION SPAWNS INTO ITS OWN VIEW. Its opening runs on its own
       // engine (authorityEnter), so a script's PlaceAtPC there is that engine's to place, never
       // the holder's: forwarded to the peer it would put a chargen actor in everyone's town.
@@ -4730,14 +7018,17 @@ export class WorldState {
         return;
       }
       const holder = this.authority.holderOf(cellKey);
-      if (holder === undefined && this.outageHolds(cellKey, player)) { // OT3-278: the peer spawns it once it is back
+      if (holder === undefined && (this.outageHolds(cellKey, player) || (isPrivate && this.simExpected()))) { // OT3-278: the peer spawns it once it is back
+        // Finding 889: the script asks once, and may have counted it (hunterScript: `huntercount`).
+        if (isPrivate) this.notePrivateAsk(player, cellKey, recordId, count, { x, y, z }, undefined, first.ask);
+        log('info', 'world.actor_spawn_unsimulated', { recordId, cellKey, by: player.name, count, kept: isPrivate });
         player.peer.sendEvent('ObjectSpawnRefused', { tempId, ok: false, reason: 'unsimulated' });
         return;
       }
       const to = (holder === undefined ? undefined : this.roster.get(holder)) ?? player; // no simulator: the asker's own engine
       if (isPrivate && to.system === true) {
         // OT3-278: the holder names it back with `forId`; only an ask we forwarded is honoured.
-        this.notePrivateAsk(player, cellKey, recordId, count);
+        this.notePrivateAsk(player, cellKey, recordId, count, { x, y, z }, to.id, first.ask);
         // Finding 120: tagged with its world's own key, not the phase key friends may share (or
         // none in an unphased cell, which met every avatar): only the avatars shown it meet it.
         const phase = WorldState.ownKey(this.viewerOf(player, cellKey) ?? player.charId);
@@ -4755,7 +7046,7 @@ export class WorldState {
     // script's PlaceAtPC lands beside the player, so the cell must be one they can see, and a
     // per-player rate bounds the rest.
     if (!player.system) {
-      if (!cellsVisible(player.cellKey, cellKey)) {
+      if (!cellsVisible(player.cellKey, cellKey) && !(fromInventory && this.sawCell(player, cellKey))) {
         log('warn', 'object.place_out_of_reach', { from: player.name, recordId, cellKey, at: player.cellKey ?? null });
         this.refuseDrop(player, tempId, 'reach', fromInventory ? { recordId, count } : undefined);
         return;
@@ -4793,10 +7084,15 @@ export class WorldState {
       : this.refuseDrop(player, tempId, reason, fromInventory && !actor ? { recordId, count } : undefined);
     // OT3-503 slice 7: a drop into an overflow copy of a hub cell would never be written.
     if (fromInventory && !player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy'); return; }
+    // Finding 2240: nor in the two rooms of the opening: no page shows what the server keeps there, so it was gone at the next login.
+    // During creation what is laid down stays on their own page, as before.
+    if (fromInventory && !player.system && player.inChargen !== true && isChargenCell(cellKey)) { reply(false, 'refused'); return; }
     // The world peer owns nothing and drops nothing: what it places is the world's (a missed
     // arrow, a creature's death drop, a scripted item, a named runtime actor). Never judged.
     const held = actor || player.system === true ? undefined : this.heldCount?.(player, recordId);
-    if (held !== undefined && held < count) {
+    // Finding 1761: a light ring of four Bloodmoon scripts. By name: other things worth nothing (a report to hand in, a key) matter.
+    const effectOnly = !fromInventory && SCRIPT_LIGHTS.has(recordId.toLowerCase());
+    if (held !== undefined && held < count && !effectOnly) {
       metrics.unownedDrops.inc();
       this.moderationNote?.(player.accountKey, 'unowned_drop');
       log('warn', 'object.unowned_drop', {
@@ -4842,7 +7138,9 @@ export class WorldState {
     }
     // The drop is going ahead, so whatever credit backed it is now spent (see setInventoryDebit).
     const doc = await this.cells.get(cellKey);
-    if (!player.system && !actor) this.expireLitter(doc, cellKey, player.accountKey, player);
+    // Finding 330: never in a stronghold, where a drop is a display, not litter (the 2000 cap
+    // below still bounds the cell, and refuses instead of deleting).
+    if (!player.system && !actor && !this.ownedHome?.(cellKey)) this.expireLitter(doc, cellKey, player.accountKey, player);
     // Refused BEFORE the debit: a drop that is not going ahead must not spend the credit that
     // backed it, or the item is gone from the count and never appears on the ground.
     if (Object.keys(doc.placed).length >= MAX_PLACED_PER_CELL) {
@@ -4864,12 +7162,15 @@ export class WorldState {
     // picker's record (OT3-961). Before the debit, which takes the stack this names.
     if (!player.system && !actor && this.dropState) state = this.dropState(player, recordId, state, fromInventory, count);
     if (fromInventory) this.debitAcquired?.(player, recordId, count, undefined, !player.system && !actor && this.dropState !== undefined);
+    else if (!player.system && takeLeft(player, recordId, count)) this.saveOpenTakes?.(player); // finding 2411: the debit does it for the pack's own
     // A runtime-spawned ACTOR the holder is naming (levelled-list creature, script spawn).
     // Holder-only by construction: a client's actor placement would be a body it can then
     // steer nowhere; the flag is carried so every client builds an actor, not an item.
     const netId = this.cells.allocNetId();
     // OT3-278: the holder naming a private spawn it made for `forId` (one we forwarded).
-    let owner: { id: number; charId: string } | undefined = actor ? this.takePrivateAsk(finite(body.get('forId')), cellKey, recordId) : undefined;
+    let owner: { id: number; charId: string; by?: string; also?: string[]; ask?: number } | undefined = actor ? this.takePrivateAsk(finite(body.get('forId')), cellKey, recordId) : undefined;
+    const asker = owner && (owner.by ?? owner.charId);
+    if (owner && this.roster.activeForChar(asker!)?.inWorld !== true) owner.id = this.passOn(owner)?.id ?? owner.id; // finding 2170: gone before it stood
     // OT3-805: a summon of a phase-tagged actor stands in its summoner's phases (actors.lua).
     let phases = actor && !owner ? spawnPhasesOf(body) : undefined;
     // Finding 121 (OT3-1063): a summon of a PRIVATE spawn inherits its `own:<world>` tag (finding
@@ -4879,30 +7180,42 @@ export class WorldState {
     const ownKey = player.system === true ? phases?.find((k) => k.startsWith('own:')) : undefined;
     if (ownKey !== undefined) {
       const world = ownKey.slice(4);
-      const live = [...this.privateSpawns.values()].find((s) => s.charId === world);
+      const every = [...this.privateSpawns.values()].filter((s) => s.charId === world), near = every.filter((s) => cellsVisible(s.cellKey, cellKey)), all = near.length ? near : every, live = all[0];
       const rest = phases!.filter((k) => !k.startsWith('own:'));
       phases = rest.length > 0 ? rest : undefined;
-      if (live) owner = { id: live.ownerId, charId: world };
+      if (live) { // which of them called it up is not said: it is whose they all are (finding 2170)
+        const also = live.also?.filter((c) => all.every((s) => s.also?.includes(c) === true));
+        owner = { id: live.ownerId, charId: world, ...(live.by !== undefined && all.every((s) => s.by === live.by) ? { by: live.by } : {}), ...(also?.length ? { also } : {}) };
+      }
     }
-    const placed = { netId, recordId, cellKey, x, y, z, rotZ, count, byId: player.id, ...(player.system ? {} : { byAccount: player.accountKey }), ...(actor ? { actor: true } : {}), ...(Object.keys(state).length ? { state } : {}),
-      ...(owner ? { owner: { charId: owner.charId, at: Date.now() } } : {}), ...(phases ? { phases } : {}),
+    const placed = { netId, recordId, cellKey, x, y, z, rotZ, count, byId: player.id, ...(player.system ? {} : { byAccount: player.accountKey }), ...(actor ? { actor: true, engine: this.engineOf(player) } : {}), ...(Object.keys(state).length ? { state } : {}),
+      ...(owner ? { owner: { charId: owner.charId, at: Date.now(), ...(owner.by !== undefined ? { by: owner.by } : {}), ...(owner.also ? { also: [...owner.also] } : {}) } } : {}), ...(phases ? { phases } : {}),
       ...(fromInventory && !player.system && !actor ? this.dropMarks(player, recordId, count) : {}) };
     doc.placed[netRefKey(netId)] = placed;
     this.cells.markDirty(cellKey);
     if (owner) {
-      this.privateSpawns.set(netRefKey(netId), { cellKey, charId: owner.charId, ownerId: owner.id, at: Date.now() });
+      this.privateSpawns.set(netRefKey(netId), { cellKey, charId: owner.charId, ownerId: owner.id, at: Date.now(), recordId: recordId.toLowerCase(),
+        ...(owner.by !== undefined ? { by: owner.by } : {}), ...(owner.also ? { also: owner.also } : {}), ...(owner.ask !== undefined ? { ask: owner.ask } : {}) });
+      if (ownKey === undefined) this.noteOwedSpawn(asker!, recordId.toLowerCase(), { cellKey, x, y, z }); // finding 481; not its summons
+      else doc.placed[netRefKey(netId)]!.owner!.summon = true; // finding 903
       metrics.privateSpawns.inc({ result: 'placed' });
       this.reconcileOwnTags(); // finding 120: its world's avatars meet it from now
+    }
+    if (phases) { // finding 777
+      const worlds = new Set(this.roster.inWorld().filter((p) => p.system !== true && cellsVisible(p.cellKey, cellKey) && phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE)).map((p) => this.viewerOf(p, cellKey) ?? p.charId));
+      this.summonWorlds.set(netRefKey(netId), { cellKey, worlds });
+      this.reconcileOwnTags(); // whom it is shown to, and taken from when they part
     }
     if (fromInventory && !player.system) this.valueMoved?.(player, cellKey); // OT3-278: debited above
     // Ack first: the requester is in the cell-scoped broadcast set, and per-connection
     // WS FIFO guarantees it maps tempId->netId before its own ObjectPlace arrives.
     player.peer.sendEvent('ObjectSpawnAck', { tempId, netId });
-    const { byAccount: _owner, owner: _private, phases: _phases, stolen: _stolen, ...wire } = placed;
+    const { byAccount: _owner, owner: _private, phases: _phases, stolen: _stolen, engine: _engine, ...wire } = placed;
     // A private spawn is shown to its owner's world only (them, party members following them);
     // OT3-805: a phase spawn to the viewers of its phases only.
-    this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && this.viewerOf(p, cellKey) !== owner.charId
-      : phases ? (p) => p.system !== true && !phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE) : undefined);
+    this.relayCell(cellKey, 'ObjectPlace', wire, owner ? (p) => p.system !== true && (this.spawnShown(p, cellKey, netRefKey(netId)) !== true || this.petsShown.get(p.id)?.has(netRefKey(netId)) === true) // finding 774: told above
+      : phases ? (p) => p.system !== true && (!phases.includes(this.avatarPhaseKey(p, cellKey) ?? BASE_PHASE) || this.petsShown.get(p.id)?.has(netRefKey(netId)) === true) : undefined);
+    if (owner) for (const p of this.roster.inWorld()) if (cellsVisible(p.cellKey, cellKey) && this.spawnShown(p, cellKey, netRefKey(netId)) === true) this.tellSentGreeting(p, cellKey, netRefKey(netId)); // finding 2120
     log('info', 'world.spawn', { netId, recordId, cellKey, by: player.name, ...(phases ? { phases } : {}) });
   }
 
@@ -4912,16 +7225,26 @@ export class WorldState {
   // OT3-167: make room for one more human drop. Oldest = lowest netId (allocNetId is monotonic).
   private expireLitter(doc: CellDoc, cellKey: string, accountKey: string, dropper?: Player): void {
     let ownExpired = 0;
+    // Finding 2361: of one account's drops the CHEAPEST goes first, the oldest of those that are worth the same: a hundred
+    // bottles threw away the sword that was laid down first. What has no price or is worth nothing (papers, keys), and what there is one of, goes last.
+    const worth = new Map<string, number>();
     const litter = Object.entries(doc.placed)
-      .filter(([, p]) => p.byAccount !== undefined && (p as { actor?: boolean }).actor !== true)
-      .sort(([, a], [, b]) => a.netId - b.netId);
-    const mine = litter.filter(([, p]) => p.byAccount === accountKey);
-    const expire = [
-      ...mine.slice(0, Math.max(0, mine.length - MAX_LITTER_PER_ACCOUNT + 1)),
-      ...litter.slice(0, Math.max(0, litter.length - MAX_LITTER_PER_CELL + 1)),
-    ];
+      .filter(([, p]) => p.byAccount !== undefined && (p as { actor?: boolean }).actor !== true);
+    for (const [k, p] of litter) worth.set(k, this.isOnly({ id: p.recordId }) ? Infinity : (this.itemValue?.(p.recordId) || Infinity) * Math.max(1, p.count));
+    litter.sort(([i, a], [j, b]) => { const x = worth.get(i)!, y = worth.get(j)!; return x === y ? a.netId - b.netId : x < y ? -1 : 1; });
+    // OT3-1063 finding 653: a full CELL makes room from the account with the most drops there (a tie: whose
+    // first to go is older). By age alone, a few players with a hundred bottles each
+    // threw away the one thing somebody else had laid down.
+    const piles = new Map<string, typeof litter>(); // each account's, in the order they go
+    for (const e of litter) { const k = e[1].byAccount!; const l = piles.get(k); if (l) l.push(e); else piles.set(k, [e]); }
+    const mine = piles.get(accountKey) ?? [];
+    const expire = mine.splice(0, Math.max(0, mine.length - MAX_LITTER_PER_ACCOUNT + 1));
+    for (let over = litter.length - expire.length - MAX_LITTER_PER_CELL + 1; over > 0; over--) {
+      let most = mine;
+      for (const l of piles.values()) if (l.length > most.length || (l.length === most.length && l.length > 0 && l[0]![1].netId < most[0]![1].netId)) most = l;
+      expire.push(most.shift()!);
+    }
     for (const [key, p] of expire) {
-      if (!(key in doc.placed)) continue; // in both lists
       delete doc.placed[key];
       delete doc.moved[key];
       delete doc.locks[key];
@@ -4930,6 +7253,7 @@ export class WorldState {
       delete doc.disarmed?.[key];
       delete doc.doors[key];
       delete doc.containers[key];
+      delete doc.stuckArrows?.[key];
       this.relayCell(cellKey, 'ObjectDelete', { net: p.netId, cellKey, byId: 0 });
       log('info', 'world.litter_expired', { cellKey, netId: p.netId, recordId: p.recordId, account: p.byAccount });
       if (p.byAccount === accountKey) ownExpired++;
@@ -4947,6 +7271,15 @@ export class WorldState {
   }
 
   // Loads the doc and parses the union; drops ops addressing tombstoned objects.
+  /** Finding 1501: WHAT WAS DONE JUST BEFORE THE DOOR IS HEARD BEHIND IT. A thing taken, put away or dropped, and then a door:
+   *  at once, or while the line was dead (then it is said again in the first minute back, from the room they stand in by now).
+   *  The cell just left, for a few seconds, and the one the line died in. */
+  private sawCell(player: Player, cellKey: string): boolean {
+    const now = Date.now();
+    return (now - (player.cellChangedAt ?? 0) <= LEFT_CELL_MS && player.prevCellKey !== undefined && cellsVisible(player.prevCellKey, cellKey))
+      || ((player.replaysUntil ?? 0) > now && player.replayCell !== undefined && cellsVisible(player.replayCell, cellKey));
+  }
+
   private async docAndRef(
     player: Player, body: LTable, name: string,
   ): Promise<{ doc: CellDoc; ref: ObjRef; cellKey: string } | undefined> {
@@ -4977,12 +7310,27 @@ export class WorldState {
     // session names no more than MAX_FAR_ENABLE_CELLS distinct far cells. An interior needs
     // no prior visit (backlog 384): a quest enable into a never-visited interior is the
     // ordinary case, and refusing it left the enable on one client only.
+    // Finding 2002: a take the game made before the ask (a window was open, the book's own window, a shelf) is in the pack already, and is
+    // said again after a dead line, from wherever they have walked to meanwhile.
+    const inPack = name === 'ObjectTakeRequest' && body.get('native') === true;
+    const again = inPack && (player.replaysUntil ?? 0) > Date.now();
     const farOk = name === 'ObjectEnabled' && (player.system === true || this.farEnableAllowed(player, cellKey, body.get('enabled') === false));
-    if (!player.system && !fare && !farOk && !cellsVisible(player.cellKey, cellKey)) {
+    if (!player.system && !fare && !farOk && !cellsVisible(player.cellKey, cellKey) && !((name === 'ContainerOpRequest' || name === 'BarterDone' || inPack) && this.sawCell(player, cellKey))) {
       log('warn', 'object.out_of_reach', { from: player.name, name, at: player.cellKey ?? null, cellKey });
       return undefined;
     }
     const doc = await this.cells.get(cellKey);
+    // OT3-1063 finding 650: A SPAWNED OBJECT IS TOUCHED IN THE CELL THAT HOLDS IT. "Only its placer"
+    // (mayAlter) was asked of the cell the sender named, and an id that cell does not hold passed as
+    // "already gone, nothing to grief". Every client resolves a net id wherever it stands, so naming
+    // a neighbouring cell removed, moved, locked or hid anybody's drop (or a quest's spawned actor)
+    // on every screen around and on the peer; and a row stored for an id not given out yet waited for
+    // that later object. Gone from here = nothing to do: no row, no relay. (A take answers 'gone'.)
+    if (!player.system && ref.kind === 'net' && NET_HERE_ONLY.has(name) && doc.placed[ref.key] === undefined) {
+      metrics.wireChecks.inc({ check: 'net_not_here', result: 'refused' });
+      log('debug', 'object.net_not_here', { from: player.name, name, cellKey, key: ref.key });
+      return undefined;
+    }
     // #364: WHAT A HUMAN MAY TOUCH. An actor the holder streams is not an object (deleting
     // Caius, "taking" a guard); and a loose object the server knows the position of (spawned
     // or moved) must be within reach of the player's last pose -- exterior neighbours
@@ -5003,7 +7351,7 @@ export class WorldState {
         // reach: a dropped or spawned item lifted with it was refused and the player flagged.
         const telekinetic = (name === 'ObjectTakeRequest' || name === 'ObjectLock')
           && d2 > OBJECT_REACH * OBJECT_REACH && d2 <= LOOSE_TELEKINESIS_REACH * LOOSE_TELEKINESIS_REACH;
-        if (telekinetic) {
+        if (telekinetic || (again && d2 > OBJECT_REACH * OBJECT_REACH)) {
           metrics.wireChecks.inc({ check: 'reach', result: 'observed' });
           log('info', 'object.telekinetic_reach', { from: player.name, name, cellKey, key: ref.key, dist: Math.round(Math.sqrt(d2)) });
         } else if (d2 > OBJECT_REACH * OBJECT_REACH) {
@@ -5018,14 +7366,14 @@ export class WorldState {
     // Graded: within REACH_NEAR is a hand's reach plus lag; up to REACH_FAR is what Telekinesis
     // allows (vanilla tops out near 50 ft, a custom spell at 100 ft = ~2200 units), counted as
     // observed and let through; past that the claim is refused under 'enforce'.
-    if (!player.system && this.reachCheck !== 'off' && !fare && REACH_CHECKED.has(name)
+    if (!player.system && this.reachCheck !== 'off' && !fare && cellsVisible(player.cellKey, cellKey) && REACH_CHECKED.has(name)
       && doc.placed[ref.key] === undefined && doc.moved[ref.key] === undefined && ref.kind === 'ref') {
       const at = this.contentRefPos?.(cellKey, ref.key);
       const pose = player.pose;
-      if (at && pose && (cellKey === player.cellKey || parseExterior(cellKey) !== null)) {
+      if (at && pose && !this.tradingIn(player, name, cellKey) && !this.scriptsHand(name, cellKey, ref.key, body) && (cellKey === player.cellKey || parseExterior(cellKey) !== null)) {
         const d = Math.sqrt((at.x - pose.x) ** 2 + (at.y - pose.y) ** 2 + (at.z - pose.z) ** 2);
         if (d > REACH_NEAR) {
-          const refuse = this.reachCheck === 'enforce' && d > REACH_FAR;
+          const refuse = this.reachCheck === 'enforce' && d > REACH_FAR && !again;
           metrics.wireChecks.inc({ check: 'reach', result: refuse ? 'refused' : 'observed' });
           log(refuse ? 'warn' : 'info', 'object.content_out_of_reach', { from: player.name, name, cellKey, key: ref.key, dist: Math.round(d), refused: refuse });
           if (refuse) { this.moderationNote?.(player.accountKey, 'object_reach'); return undefined; }
@@ -5037,6 +7385,25 @@ export class WorldState {
     if (name !== 'ObjectDelete' && name !== 'ObjectTakeRequest' && doc.deleted.includes(ref.key))
       return undefined; // dead object
     return { doc, ref, cellKey };
+  }
+
+  /** OT3-1063 finding 908: a container a SCRIPT changed, reported by the player's engine wherever the
+   *  player stands (Fargoth fills the stump while they watch from the lighthouse). What it holds and
+   *  what went in cost nobody anything; a take is one only where a quest does move items. */
+  private scriptsHand(name: string, cellKey: string, refKey: string, body: LTable): boolean {
+    if (body.get('script') !== true) return false;
+    return name === 'ContainerOpen' || (name === 'ContainerOpRequest'
+      && (body.get('op') === 'put' || this.phaseCapture?.relevant(cellKey, refKey) === true));
+  }
+
+  /** OT3-1063 finding 901: a trader sells from their own crates and shelves, wherever the content files
+   *  stand them (Arrille's crates are 5400 units off, outside the walls). Whoever talks to somebody in this cell, or has
+   *  just closed a trade there, may be buying from one: their hand reaches nothing. */
+  private tradingIn(player: Player, name: string, cellKey: string): boolean {
+    if (!(name.startsWith('Container') || name === 'ObjectTakeRequest') || cellKey !== player.cellKey) return false;
+    const bd = player.lastBarter;
+    return (player.lastTalkKey !== undefined && this.talkingTo?.(player.lastTalkKey, player.id) === true)
+      || (bd?.cellKey === cellKey && Date.now() - bd.at <= BARTER_PAIR_MS);
   }
 
   private farEnableAllowed(player: Player, cellKey: string, hiding: boolean): boolean {
@@ -5093,6 +7460,8 @@ export class WorldState {
     delete doc.disarmed?.[ref.key];
     delete doc.doors[ref.key];
     delete doc.containers[ref.key];
+    delete doc.stuckArrows?.[ref.key];
+    this.forgetNet(doc, ref.key);
     if (!doc.deleted.includes(ref.key)) this.tombstone(doc, ref.key, cellKey, player.name);
     this.cells.markDirty(cellKey);
     this.relayCell(cellKey, 'ObjectDelete', { ...objRefToJs(ref), cellKey, byId: player.id });
@@ -5124,6 +7493,7 @@ export class WorldState {
       reply(false, 'unreachable'); // out of reach or unaddressable -- never leave a client waiting
       return;
     }
+    if (player.takesClosed) return; // finding 915: the session ended while this waited: it did not happen
     const { doc, ref, cellKey } = got;
     if (this.phaseRefused(player, 'ObjectTakeRequest', cellKey, ref.key)) { reply(false, PHASE_REFUSED); return; } // OT3-267
     if (!player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy'); return; } // OT3-503: an overflow copy
@@ -5140,9 +7510,23 @@ export class WorldState {
     // stand -- is there once PER CHARACTER. A human's take is recorded against their
     // character and answered to them alone: nobody else's copy goes, so a griefer camping
     // the spot denies no one. Spawned (net) objects and the peer's takes stay shared.
-    if (!player.system && this.viewAs?.(player, cellKey)?.readOnly) {
+    // Finding 397: except their OWN drop. A guest's drop is not refused (it is one shared world
+    // object, not the owner's copy), so refusing its take stranded it: the owner gets not_yours.
+    const ownDrop = ref.kind === 'net' && doc.placed[ref.key]?.byAccount === player.accountKey;
+    if (!player.system && !ownDrop && this.viewAs?.(player, cellKey)?.readOnly) {
       reply(false, 'guest'); // OT3-198: a stronghold guest may look, not take
       return;
+    }
+    // OT3-1063 finding 330: a stronghold is its builder's (OT3-422), but a drop is one shared world
+    // object. What a player left there (a trophy on a shelf) is taken back by its dropper only:
+    // a passer-by or a co-builder taking it emptied the owner's display.
+    if (!player.system && ref.kind === 'net' && this.ownedHome?.(cellKey)) {
+      const p = doc.placed[ref.key];
+      if (p?.byAccount !== undefined && p.byAccount !== player.accountKey && (p as { actor?: boolean }).actor !== true) {
+        log('info', 'world.home_drop_not_yours', { player: player.name, cellKey, netId: p.netId, recordId: p.recordId });
+        reply(false, 'not_yours');
+        return;
+      }
     }
     // OT3-272: a content ref hidden in the taker's world (a note only someone else's quest
     // placed, one their own quest removed) is not theirs to take. Enabled by their fact: it is.
@@ -5151,6 +7535,25 @@ export class WorldState {
       reply(false, PHASE_REFUSED);
       return;
     }
+    const placed = ref.kind === 'net' ? doc.placed[ref.key] : undefined;
+    const rule = player.system ? undefined : placed ? this.keptClickOf?.(placed.recordId) : this.keptClick?.(ref.key);
+    if (rule && ref.kind === 'ref' && body.get('native') === true
+      && (rule.from ? this.stageAt !== undefined && this.stageAt(player.charId, rule.from.quest) < rule.from.took : !rule.asks)) {
+      // Picked up past its script, with a window open: the page takes the copy out of the pack again. Written down, returnKept
+      // would put the thing back while the copy stayed: a new one at every visit.
+      log('info', 'world.kept_click_native_refused', { player: player.name, cellKey, key: ref.key });
+      reply(false);
+      return;
+    }
+    const kept = body.get('native') === true ? undefined : rule;
+    if (kept && !kept.from && !kept.asks) { // finding 2411: its script answers the click, and it stays
+      player.questTriggerAt = Date.now();
+      reply(true);
+      return;
+    }
+    // Finding 2412: too early: its script does nothing with the click. No answer either: the page forgets an unanswered click,
+    // and a refusal would put a line on the screen that the game does not have.
+    if (kept?.from && this.stageAt && this.stageAt(player.charId, kept.from.quest) < kept.from.stage) return;
     if (ref.kind === 'ref' && !player.system) {
       let total = 0;
       let mine = 0;
@@ -5165,6 +7568,7 @@ export class WorldState {
       }
       ((doc.taken ??= {})[ref.key] ??= []).push(player.charId);
       this.cells.markDirty(cellKey);
+      this.openContentTake(player, body, cellKey, ref.key, kept?.asks); // finding 915: in the commit below
       this.valueMoved?.(player, cellKey); // OT3-278: the record is client-claimed: no credit here
       player.questTriggerAt = Date.now();
       this.creditContentPickup(player, body, cellKey, ref.key);
@@ -5195,11 +7599,47 @@ export class WorldState {
     delete doc.disarmed?.[ref.key];
     delete doc.doors[ref.key];
     delete doc.containers[ref.key];
+    delete doc.stuckArrows?.[ref.key];
     this.cells.markDirty(cellKey);
+    if (!player.system && placedObj && body.get('native') !== true) // finding 915
+      openTake(player, { id: placedObj.recordId, n: placedObj.count, base: this.packCount?.(player, placedObj.recordId) ?? 0, at: Date.now() });
     if (!player.system) this.valueMoved?.(player, cellKey, placedObj ? { id: placedObj.recordId, n: placedObj.count } : undefined); // OT3-278
     if (!player.system) player.questTriggerAt = Date.now(); // a pickup runs OnPCAdd (quests.ts guestWriteUnbacked)
     reply(true);
     this.relayCell(cellKey, 'ObjectDelete', { ...objRefToJs(ref), cellKey, byId: player.id });
+  }
+
+  // Finding 915: until the client shows the item, the take can still be taken back (opentakes.ts). `native`:
+  // the item was in the pack before the ask (a book window's Take, the cursor, a shelf purchase).
+  private openContentTake(player: Player, body: LTable, cellKey: string, refKey: string, asks?: KeptClick['asks']): void {
+    const id = str(body.get('itemId'), MAX_RECORD_ID);
+    if (!id || body.get('native') === true) return;
+    const n = body.get('n') === undefined ? 1 : itemCount(body.get('n'), id.toLowerCase());
+    if (n === undefined) return;
+    const unanswered = (): boolean => !!asks && (this.stageAt?.(player.charId, asks.quest) ?? asks.stage) < asks.stage;
+    openTake(player, { id, n, base: this.packCount?.(player, id) ?? 0, at: Date.now(), ...this.takeAt(player.charId, cellKey, refKey),
+      ...(asks && unanswered() ? { waits: unanswered } : {}) }); // the stage there before the click (a friend's credit) answers nothing
+    this.saveOpenTakes?.(player);
+  }
+
+  /** Finding 915: a login after the server was killed (opentakes.ts resumeTakes). */
+  resumeOpenTakes(player: Player, saved: readonly SavedTake[], inv: readonly { id: string; n: number }[]): void {
+    const undone = resumeTakes(player.charId, saved.map((t) => ({ id: t.id, n: t.n, base: t.b, at: 0, ...this.takeAt(player.charId, t.c, t.r) })), inv);
+    if (undone.length) log('info', 'state.open_takes_resumed', { player: player.name, undone });
+  }
+
+  private takeAt(charId: string, cellKey: string, refKey: string): Pick<OpenTake, 'cell' | 'ref' | 'undo' | 'redo'> {
+    const file = (taken: boolean): void => {
+      const change = (doc: CellDoc): void => {
+        const list = (doc.taken?.[refKey] ?? []).filter((c) => c !== charId);
+        if (taken) list.push(charId);
+        if (list.length) (doc.taken ??= {})[refKey] = list; else if (doc.taken) delete doc.taken[refKey];
+        this.cells.markDirty(cellKey);
+      };
+      const now = this.cells.getCached(cellKey);
+      if (now) change(now); else void this.cells.get(cellKey).then(change).catch(() => {});
+    };
+    return { cell: cellKey, ref: refKey, undo: () => file(false), redo: () => file(true) };
   }
 
   // OT3-314: WHAT A CONTENT PICKUP CREDITS. The server does not have the content's refs (only
@@ -5229,6 +7669,7 @@ export class WorldState {
       return;
     }
     itemSources.reportCredits(player, 'pickup', [{ id: itemId, n }], cellKey);
+    notePickup(player, itemId, n, known === itemId); // finding 2066
   }
 
   // OT3-314: A COMPLETED BARTER, reported once at the window's close: what came into the pack
@@ -5237,7 +7678,7 @@ export class WorldState {
   // Checked where the server can check it: the ref is a merchant the server holds a purse for
   // (a ContainerOpen with gold, reach-checked by docAndRef), the lists are bounded, and items
   // bought with nothing sold must have cost gold. A report failing a check credits nothing.
-  private async barterDone(player: Player, body: LTable): Promise<void> {
+  private async barterDone(player: Player, body: LTable, then: { packs: number; reports: number }, told: Player['goldTold']): Promise<void> {
     if (player.system) return;
     const got = await this.docAndRef(player, body, 'BarterDone');
     if (!got) return;
@@ -5265,7 +7706,8 @@ export class WorldState {
     const merchant = doc.containers[ref.key];
     // The purse op that follows (same close, same lane) is checked against this (merchantGold).
     // OT3-1063 finding 040: where, so a session that drops before its purse op is settled here.
-    player.lastBarter = { key: ref.key, gold, at: Date.now(), cellKey, ref };
+    const shown = told !== undefined && Date.now() - told.at <= TOLD_BEFORE_MS && (gold < 0 ? told.by <= gold : told.by >= gold);
+    player.lastBarter = { key: ref.key, gold, at: Date.now(), cellKey, ref, reports: then.reports, ...(shown ? {} : { packs: then.packs }) };
     const why = merchant?.gold === undefined ? 'not_a_merchant'
       : (bought.length > 0 && sold.length === 0 && gold >= 0) ? 'free_goods' : undefined;
     if (why) {
@@ -5275,17 +7717,18 @@ export class WorldState {
     }
     if (gold > 0) hintGold(player, 'merchant'); // a sale's gold, as the purse op hints it
     itemSources.reportCredits(player, 'barter', bought, cellKey);
+    for (const s of sold) if (takeLeft(player, s.id, s.n)) this.saveOpenTakes?.(player); // finding 2411
   }
 
   // H3: A HUMAN DELETES OR LOCKS ONLY WHAT IT DROPPED. Both used to accept any object in
   // sight, persisted: a delete tombstoned world content forever, a lock sealed any door at any
   // level. A content ref leaves through take() (reach-checked, first asker wins) and is
-  // relocked by the sim peer, which runs the cell's scripts. A net ref already gone from
-  // placed stays an idempotent no-op -- it carries no tombstone and nothing left to grief.
-  /** A net object this human dropped (or one already gone): theirs to lock and unlock for all. */
+  // relocked by the sim peer, which runs the cell's scripts. A net ref this cell does not hold
+  // is a no-op before it gets here (docAndRef, finding 650).
+  /** A net object this human dropped, in the cell that holds it: theirs to lock and unlock for all.
+   *  (One this cell does not hold never gets here: docAndRef, finding 650.) */
   private ownDrop(player: Player, doc: CellDoc, ref: ObjRef): boolean {
-    const placed = doc.placed[ref.key];
-    return ref.kind === 'net' && (!placed || placed.byAccount === player.accountKey);
+    return ref.kind === 'net' && doc.placed[ref.key]?.byAccount === player.accountKey;
   }
 
   private mayAlter(player: Player, doc: CellDoc, ref: ObjRef, cellKey: string, name: string): boolean {
@@ -5319,7 +7762,7 @@ export class WorldState {
       if (ref.kind === 'ref') {
         const holder = this.authority.holderOf(cellKey);
         if ((holder !== undefined && this.roster.get(holder)?.system === true)
-            || (holder === undefined && this.outageHolds(cellKey, player))) {
+            || (holder === undefined && (this.outageHolds(cellKey, player) || this.simExpected()))) { // finding 656: nor before it holds the cell
           log('debug', 'world.move_peer_only', { key: ref.key, cellKey, from: player.name });
           return;
         }
@@ -5413,7 +7856,7 @@ export class WorldState {
       }
       if (mine) this.onUnlock?.(player, cellKey);
       if (this.viewerOf(player, cellKey) === player.charId
-        && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, undefined);
+        && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, withLock(this.viewerFacts?.(player.charId, cellKey)?.[ref.key], undefined));
       this.noteCaused(player, body, 'ObjectLock', cellKey, ref.key);
       return;
     }
@@ -5423,7 +7866,7 @@ export class WorldState {
     if (lockLevel === null && !player.system && !alreadyOpen) this.onUnlock?.(player, cellKey);
     // OT3-272: a hand unlock stays shared; a lock THEIR quest put there is opened for them too.
     if (lockLevel === null && !player.system && this.viewerOf(player, cellKey) === player.charId
-      && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, undefined);
+      && lockedByFact(this.viewerFacts?.(player.charId, cellKey)?.[ref.key])) this.writeFact?.(player.charId, cellKey, ref.key, withLock(this.viewerFacts?.(player.charId, cellKey)?.[ref.key], undefined));
     this.noteCaused(player, body, 'ObjectLock', cellKey, ref.key);
     this.relayCell(cellKey, 'ObjectLock', {
       ...objRefToJs(ref),
@@ -5492,9 +7935,17 @@ export class WorldState {
     if (player.system || !player.charId) return;
     const ref = parseObjRef(body);
     const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
-    const itemId = str(body.get('itemId'), MAX_RECORD_ID);
-    const n = itemCount(body.get('n'), itemId);
-    if (!ref || ref.kind !== 'ref' || !cellKey || !itemId || n === undefined) {
+    // Finding 1536: `items`, all that one arrest took; an older page says one stack a message.
+    const list = body.get('items');
+    const lots: { itemId: string; n: number }[] = [];
+    if (!(list instanceof Map) || list.size <= MAX_CONFISCATED_AT_ONCE) {
+      for (const lot of list instanceof Map ? [...list.values()].map((v) => (v instanceof Map ? { id: v.get('id'), n: v.get('n') } : {})) : [{ id: body.get('itemId'), n: body.get('n') }]) {
+        const itemId = str(lot.id, MAX_RECORD_ID);
+        const n = itemCount(lot.n, itemId);
+        if (itemId && n !== undefined) lots.push({ itemId, n });
+      }
+    }
+    if (!ref || ref.kind !== 'ref' || !cellKey || lots.length === 0) {
       this.invalid(player, 'Confiscated');
       return;
     }
@@ -5503,16 +7954,23 @@ export class WorldState {
     if (this.confiscations.size > 4096) this.confiscations.clear();
     if (!rate || now - rate.from > 60_000) this.confiscations.set(player.id, { from: now, n: 1 });
     else if (++rate.n > MAX_CONFISCATED_PER_MIN) {
-      log('warn', 'world.confiscated_rate', { player: player.name, cellKey, itemId });
+      log('warn', 'world.confiscated_rate', { player: player.name, cellKey, stacks: lots.length });
       return;
     }
     const evidence = this.evidenceChest?.(cellKey, ref.key);
     if (evidence !== true) {
-      log('warn', 'world.confiscated_refused', { player: player.name, cellKey, key: ref.key, itemId, n,
+      log('warn', 'world.confiscated_refused', { player: player.name, cellKey, key: ref.key, stacks: lots.length,
         reason: evidence === false ? 'not_evidence_chest' : 'no_table' });
       if (evidence === false) this.moderationNote?.(player.accountKey, 'confiscated_not_evidence');
       return;
     }
+    const doc = await this.cells.get(cellKey);
+    // No wait between two (the pack is declared without them next), and one write for them all: at 4 ms each a full bag held up everybody.
+    for (const lot of lots) this.confiscatedLot(player, ref, cellKey, doc, lot.itemId, lot.n);
+    if (doc.containers[ref.key]) this.valueMoved?.(player, cellKey);
+  }
+
+  private confiscatedLot(player: Player, ref: ObjRef, cellKey: string, doc: CellDoc, itemId: string, n: number): void {
     if (this.wasStolen?.(player, itemId) !== true) {
       // Finding 062: an arrest DURING character creation (a theft in the Census and Excise Office
       // before its back door) confiscates goods the server never heard of: the client sends neither
@@ -5532,7 +7990,6 @@ export class WorldState {
       log('warn', 'world.confiscated_refused', { player: player.name, cellKey, key: ref.key, itemId, n, reason: 'not_held' });
       return;
     }
-    const doc = await this.cells.get(cellKey);
     let cont = doc.containers[ref.key];
     if (!cont) {
       if (cellMapFull(doc.containers, ref.key, cellKey, 'containers', player.name)) return;
@@ -5553,7 +8010,7 @@ export class WorldState {
       if (left.length) doc.unlocked![ref.key] = left; else delete doc.unlocked![ref.key];
     }
     this.cells.markDirty(cellKey);
-    const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: -take }); // off the pack, both docs journalled
+    const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: -take, more: true }); // off the pack; confiscated() journals both docs
     if (debited && debited.length) { const at = view.items.find((i) => i.id === itemId); if (at) addStates(at, debited); } // OT3-969
     log('info', 'world.confiscated', { player: player.name, cellKey, key: ref.key, itemId, n: take, ...(take < n ? { claimed: n } : {}) });
   }
@@ -5645,7 +8102,9 @@ export class WorldState {
     if (!bypassCapture && this.captured(player, body, {
       kind: on ? 'enable' : 'disable', origin: 'object', cellKey, refKey: ref.key, args: {}, baseOn: this.baseOnOf(doc, cellKey, ref.key),
       ...(typeof body.get('script') === 'string' ? { script: body.get('script') as string } : {}),
+      ...(player.system !== true && body.get('held') === true ? { held: true } : {}), // finding 812
     }, player.system ? () => this.enqueue(() => this.enabled(player, body, true), cellKey) : undefined)) return;
+    if (player.system !== true && body.get('held') === true) return; // finding 812: it changed nothing there
     const nowMs = Date.now();
     if (player.system === true) this.peerEnabledAt.set(ref.key, nowMs);
     else {
@@ -5664,6 +8123,12 @@ export class WorldState {
         log('debug', 'world.enabled_peer_owned', { key: ref.key, cellKey, from: player.name });
         return;
       }
+      // OT3-1063 finding 651: NOR IS IT THE WORLD'S WHERE NOBODY SIMULATES. A far cell's content ref
+      // that no quest touches took a human's toggle as the shared, stored row, so a merchant or a
+      // door disabled from the other end of the island was gone for everyone, for good (backlog 368's
+      // budget only slowed it). It is the sender's own fact, like a quest's effect (OT3-265) and an
+      // unflagged unlock (OT3-576): their world shows what their script did, nobody else's changes.
+      if (ref.kind === 'ref' && this.ownToggle(player, body, cellKey, ref.key, on, this.baseOnOf(doc, cellKey, ref.key))) return;
     }
     // BOTH STATES PERSIST (backlog 218). "Enabled is the vanilla default" was true until a
     // human's Startup disables were persisted (213): now a ref the content files ship ENABLED
@@ -5714,7 +8179,8 @@ export class WorldState {
     if (!ref) return undefined;
     const doc = await this.cells.get(cellKey);
     const wasDead = doc.actorDeaths?.[refKey] !== undefined;
-    const wasDisabled = doc.enabled?.[refKey] === false;
+    // Finding 1570: a hide by the object's own script is nobody's leak (with the class table off the peer makes it again at once).
+    const wasDisabled = doc.enabled?.[refKey] === false && !this.cells.hiddenByOwnScript(cellKey, refKey);
     if (wasDead) { delete doc.actorDeaths![refKey]; delete doc.placed[refKey]; }
     if (wasDisabled) delete doc.enabled![refKey];
     if (!wasDead && !wasDisabled) return { wasDead, wasDisabled };
@@ -5722,6 +8188,21 @@ export class WorldState {
     this.relayCell(cellKey, 'ObjectEnabled', { ...objRefToJs(ref), cellKey, enabled: true, ...(wasDead ? { revive: true } : {}), byId: 0 });
     log('warn', 'world.ref_staff_cleared', { cellKey, refKey, by, wasDead, wasDisabled });
     return { wasDead, wasDisabled };
+  }
+
+  /** Finding 1230: the server's own Enable or Disable of a content ref, for everybody (core/skyfall.ts). */
+  setSharedEnabled(cellKey: string, refKey: string, on: boolean): void {
+    const ref = parseRefKey(refKey);
+    if (!ref) return;
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey);
+      const map = (doc.enabled ??= {});
+      if (map[refKey] === on || cellMapFull(map, refKey, cellKey, 'enabled', 'server')) return;
+      map[refKey] = on;
+      this.cells.markDirty(cellKey);
+      this.relayCell(cellKey, 'ObjectEnabled', { ...objRefToJs(ref), cellKey, enabled: on, byId: 0 });
+      log('info', 'world.enabled_by_server', { cellKey, key: refKey, enabled: on });
+    }, cellKey);
   }
 
   // OT3-283: who caused an applied object event, in the one shape later tickets read.
@@ -5735,6 +8216,12 @@ export class WorldState {
   // what happened in a cell it can see, one the world already knows (a dialogue result moves
   // an NPC into a quest cell the server has a doc for) or on a ref the game files place there
   // (OT3-1458: a dialogue result's AddItem on a chest in another cell); the peer reports anywhere.
+  /** Finding 1464 (core/leftdead.ts): an order their script gave once and that was lost, on the road it takes from their page. */
+  scriptOrderFor(player: Player, cellKey: string, refKey: string, kind: string, args: Record<string, JsLike>, script: string): void {
+    const ref = parseRefKey(refKey);
+    if (ref) this.scriptEffect(player, jsToL({ ...objRefToJs(ref), cellKey, kind, args, script }) as LTable);
+  }
+
   private scriptEffect(player: Player, body: LTable): void {
     const kind = str(body.get('kind'), 16);
     const ref = parseObjRef(body);
@@ -5753,19 +8240,39 @@ export class WorldState {
     // OT3-322: a dialogue result ran: its speaker's results' effects (the table's), causes only without one.
     // OT3-951: the speaker of the conversation the server granted, never the one the script names.
     if (!player.system && script?.startsWith('@dialogue:')) cureCheck.noteDialogueResult(player);
+    // Finding 620: a dialogue-started script's calm on an actor of a cell this client has not loaded
+    // (ShishiOdirniranFights): no holder has that actor awake, so there is nobody to order. It is the
+    // character's own (server.ts pushCalms). The actor is named by its record, and only a line the
+    // content has counts, so the ref and the cell need no check.
+    if (kind === 'aisetting' && args.order === true && !player.system && typeof args.target === 'string') {
+      const actor = args.target.toLowerCase();
+      const ok = script !== undefined && this.dialogueCalmOf(player, kind, args, script)?.includes(actor) === true;
+      metrics.scriptEffects.inc({ kind, result: ok ? 'accepted' : 'order_refused' });
+      log(ok ? 'info' : 'debug', 'world.far_calm', { from: player.name, actor, fight: args.value ?? null, script: script ?? null, ok });
+      if (ok) this.farCalm?.(player.charId, actor, args.value as number);
+      return;
+    }
     // OT3-1458 (s1124): or a ref the game files place in that cell. Aengoth's result runs
     // `"chest_small_02_anararen"->AddItem "devil_tanto_tgamg" 1` in the Rat in the Pot, on a chest
     // in the Guild of Mages, a cell nobody had loaded yet: the effect was dropped here, so the job's
     // tanto never became the thief's fact, the peer seeded the chest with its 25 gold and the take
     // of the tanto A's engine holds was refused ('gone'). A placed ref is a real one (the fallback
     // seed's rule, fallbackSeedable), and the effect only ever becomes its causer's own fact.
+    // Finding 622: an actor is not in that table (it lists what a player activates), so a ref a quest
+    // touches (phase-refs.json) counts too: Neminda's orders, the slaves Savile Imayn sells.
     if (!player.system && !cellsVisible(player.cellKey, cellKey) && !this.cells.has(cellKey)
-        && this.contentRefPos?.(cellKey, ref.key) === undefined) {
+        && this.contentRefPos?.(cellKey, ref.key) === undefined && this.contentRefId?.(cellKey, ref.key) === undefined
+        && this.refHome(player, cellKey, ref.key) === undefined) { // finding 760: it stands there in their world
       metrics.scriptEffects.inc({ kind, result: 'out_of_reach' });
       log('warn', 'object.out_of_reach', { from: player.name, name: 'ScriptEffect', at: player.cellKey ?? null, cellKey });
       return;
     }
     metrics.scriptEffects.inc({ kind, result: 'accepted' });
+    if (kind === 'combat' && !player.system && player.charId) this.noteLineFight(player, cellKey, ref, args, script);
+    if (kind === 'combat' && !player.system && args.on !== true) { // finding 1444
+      if (this.stoppedBy.size > 1024) this.stoppedBy.clear();
+      this.stoppedBy.set(`${ref.key}|${player.id}`, Date.now());
+    }
     if (kind === 'move' && !player.system) { // OT3-278 (wire F2): the cause a position claim needs
       const mk = `${player.id}|${ref.key}`;
       this.moveEffects.delete(mk); // re-inserted last: the map is pruned oldest-first
@@ -5782,27 +8289,48 @@ export class WorldState {
     log(kind === 'move' || kind === 'ai' ? 'debug' : 'info', 'world.script_effect', {
       from: player.name, kind, cellKey, key: ref.key, script: script ?? null, causer: causerCharId ?? null,
     });
+    // Finding 630: is this a Resurrect of an actor that is dead in the causer's own world only?
+    // Only a ref the content's scripts do resurrect: a made-up order would stand any quest actor a
+    // player killed up again, to be looted again.
+    const mayRise = kind === 'resurrect' && args.order === true && !player.system && this.acceptScriptOrders
+      && this.scriptRiseTarget?.(cellKey, ref.key) === true;
+    const row = mayRise ? this.cells.getCached(cellKey) : undefined;
+    const rises = mayRise && causerCharId !== undefined && row?.actorDeaths?.[ref.key] === undefined
+      && this.viewerFacts?.(causerCharId, cellKey)?.[ref.key]?.t === 'dead';
+    const home = this.effectHome(player, causerCharId, cellKey, ref.key, kind === 'move' && typeof args.destCellKey === 'string' ? args.destCellKey : undefined); // OT3-271, finding 760
+    const homeDoc = kind === 'move' || kind === 'kill' ? this.cells.getCached(home) : undefined;
+    const riseInBase = rises && row?.enabled?.[ref.key] !== false && this.refInBase(cellKey, ref.key);
     // OT3-265: an effect on a phase-relevant ref becomes the causer's fact.
-    const verdict = this.phaseCapture?.capture({
-      kind: kind as CaptureEvent['kind'], origin: 'effect', cellKey, refKey: ref.key, fromId: player.id, system: player.system === true,
+    // Finding 645: an item put on an escort's body away from home is judged as at home, where the ref is known.
+    const bodyHome = kind === 'additem' && causerCharId === player.charId ? this.escortBodyHome(player, cellKey, ref.key) : undefined;
+    const verdict = kind === 'resurrect' && !rises ? undefined : this.phaseCapture?.capture({
+      kind: kind as CaptureEvent['kind'], origin: 'effect', cellKey: bodyHome ?? home, refKey: ref.key, fromId: player.id, system: player.system === true,
       ...(causerCharId !== undefined ? { causerCharId } : {}), ...(script !== undefined ? { script } : {}),
+      ...(rises ? { baseOn: riseInBase } : {}),
+      // Finding 760: placed while the world does not show it (Startup hid it): it is still hidden.
+      ...(homeDoc && this.baseOnOf(homeDoc, home, ref.key) === false ? { baseOn: false } : {}),
       args: {
         ...(typeof args.level === 'number' ? { level: args.level } : {}), ...(typeof args.item === 'string' ? { item: args.item } : {}),
         ...(typeof args.count === 'number' ? { count: args.count } : {}), ...(typeof args.x === 'number' ? { x: args.x } : {}),
         ...(typeof args.y === 'number' ? { y: args.y } : {}), ...(typeof args.z === 'number' ? { z: args.z } : {}),
         ...(typeof args.rotZ === 'number' ? { rotZ: args.rotZ } : {}),
-        ...(typeof args.destCellKey === 'string' ? { destCellKey: args.destCellKey } : {}),
+        ...(typeof args.destCellKey === 'string' ? { destCellKey: args.destCellKey } : home !== cellKey ? { destCellKey: cellKey } : {}),
         ...(typeof args.deleted === 'boolean' ? { deleted: args.deleted } : {}),
       },
     });
     // OT3-272: remember it, so the engine's own report of the same item move (OT3-72) does not
     // land in a container on top of the fact (phase/inventory.ts InvEcho).
-    if ((kind === 'additem' || kind === 'removeitem') && this.phaseCapture?.relevant(cellKey, ref.key) === true
+    if ((kind === 'additem' || kind === 'removeitem') && (bodyHome !== undefined || this.phaseCapture?.relevant(home, ref.key) === true)
       && typeof args.item === 'string' && typeof args.count === 'number' && Number.isInteger(args.count) && args.count > 0) {
       this.invEcho.note(cellKey, ref.key, args.item, kind === 'additem' ? args.count : -args.count, {
         system: player.system === true, fromId: player.id,
         ...(causerCharId !== undefined && (verdict === 'captured' || verdict === 'refused') ? { charId: causerCharId, fact: verdict === 'captured' } : {}),
       });
+      if (kind === 'additem' && verdict === 'captured' && causerCharId !== undefined && !player.system
+        && this.factsFor(player, bodyHome ?? home)?.[ref.key]?.t === 'dead') { // finding 482
+        const { item, count } = args as { item: string; count: number };
+        this.enqueue(() => this.deathGift(causerCharId, cellKey, ref.key, item, count), cellKey);
+      }
       // The peer seeded the row before this attributed report arrived: its seed held this effect.
       const late = causerCharId !== undefined && verdict === 'captured'
         ? this.invEcho.lateSeed(cellKey, ref.key, args.item, kind === 'additem' ? args.count : -args.count) : 0;
@@ -5825,6 +8353,20 @@ export class WorldState {
       if (rec !== undefined) this.payCapturedDeath(cellKey, ref.key, rec, 'kill', causerCharId);
     }
     this.onScriptEffect?.(effect);
+    // Finding 630: A SCRIPT STANDS UP AN ACTOR THIS CHARACTER KILLED IN THEIR OWN WORLD. Colony-
+    // Spriggan1-4 and treesprigScript die three times and RitualTransform's innocent twice: 1 s after
+    // the death the script orders Resurrect, then a fight and stronger stats. The death was the
+    // character's `dead` fact, so the order was refused (absent_in_phase) and the fact stood: she
+    // never rose, `deathvar` never reached 3, and CO_10, BM_Trees' seeds and the Rite's cure ended
+    // there. The capture above took the fact back. An actor the shared world shows too rises as
+    // this character's own copy (the fork StartCombat makes next, OT3-358), at once: the orders
+    // that follow (BecomeWerewolf, ModHealth) must not land on the body every other player sees.
+    if (rises && verdict === 'captured') {
+      this.dropDeadHides(cellKey, ref.key);
+      const forked = riseInBase ? this.forkForOrder(player, ref, cellKey) : undefined;
+      log('info', 'phase.risen', { cellKey, refKey: ref.key, name: player.name, script: script ?? null, inBase: riseInBase, fork: forked ?? null });
+      if (forked === 'forked' || forked === 'already') return; // the copy stands up alive
+    }
     // Finding 115: A SCRIPT'S SetDelete OF A PLACEMENT IT MADE ENDS THE PLACEMENT. Retail's
     // effect rings (glenmoril_ring_bm, hroldar_ring, ulfgar_ring, ritual_ring) are PlaceAtPC'd,
     // cast their visual, disable and SetDelete themselves 3 s later. The placement (OT3-75) was
@@ -5846,6 +8388,8 @@ export class WorldState {
         delete doc.disarmed?.[ref.key];
         delete doc.doors[ref.key];
         delete doc.containers[ref.key];
+    delete doc.stuckArrows?.[ref.key];
+        delete doc.stuckArrows?.[ref.key];
         this.cells.markDirty(cellKey);
         this.relayCell(cellKey, 'ObjectDelete', { net: ref.netId, cellKey, byId: player.id });
         log('info', 'world.placed_script_deleted', { cellKey, netId: ref.netId, recordId: p.recordId, by: player.name, script: script ?? null });
@@ -5861,14 +8405,14 @@ export class WorldState {
       // content has, from a player in (or just out of) a conversation; the peer checks the actor.
       delete args.actors;
       if (!player.system && script?.startsWith('@dialogue:')) {
-        const actors = this.dialogueFightOf(player, kind, args, script);
+        const actors = this.dialogueFightOf(player, kind, args, script) ?? this.dialogueCastOf(player, kind, args, script);
         if (!actors) {
           metrics.scriptEffects.inc({ kind, result: 'order_refused' });
-          log('warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key, script, why: 'not a dialogue fight' });
+          log('warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key, script, why: 'not a dialogue fight or cast' });
           return;
         }
         args.actors = actors;
-        this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
+        this.enqueue(() => this.giveOrder(player, { kind, cellKey, ref, args, script }).then(() => undefined));
         return;
       }
       if (!this.acceptScriptOrders && !player.system) {
@@ -5878,7 +8422,7 @@ export class WorldState {
         const calm = script !== undefined && !script.startsWith('@') ? this.dialogueCalmOf(player, kind, args, script) : undefined;
         if (calm) {
           args.actors = calm;
-          this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
+          this.enqueue(() => this.giveOrder(player, { kind, cellKey, ref, args, script }).then(() => undefined));
           return;
         }
         metrics.scriptEffects.inc({ kind, result: 'order_refused' });
@@ -5888,8 +8432,41 @@ export class WorldState {
         log(fromGlobal ? 'debug' : 'warn', 'world.script_order_forged', { from: player.name, kind, cellKey, key: ref.key, ...(fromGlobal ? { script, why: 'not a content calm' } : {}) });
         return;
       }
-      this.enqueue(() => this.scriptOrders.handle(player, { kind, cellKey, ref, args, script }).then(() => undefined));
+      this.enqueue(() => this.giveOrder(player, { kind, cellKey, ref, args, script }).then(() => undefined));
     }
+  }
+
+  /** Finding 2157: SWITCHED ON, THEN ORDERED. A script's Enable and its next line leave a page in one frame. The switch
+   *  asks for the cell state on the cell's lane, and an order (the global lane) already queued goes before it: the simulator
+   *  gave the order to an actor that was still switched off. What the simulator is owed of this cell is sent first. Orders
+   *  run one at a time, so they keep their own order. */
+  private async giveOrder(p: Player, o: OrderInput, settledReturn?: boolean): Promise<OrderResult> {
+    await this.giveHeld(p); // theirs that waited for this cell were said before this one
+    const holder = this.roster.get(this.authority.holderOf(o.cellKey) ?? -1);
+    if (holder?.system === true && this.stateOwed.has(`${holder.id}|${o.cellKey}`)) await this.sendCellStateNow(holder, o.cellKey);
+    return this.scriptOrders.handle(p, o, settledReturn);
+  }
+  private async giveHeld(p: Player): Promise<void> {
+    for (const o of this.scriptOrders.takeArrived(p)) { // one that fails takes no other along
+      await this.giveOrder(p, o).catch((err) => log('error', 'world.script_order_cell_failed', { from: p.name, key: o.ref.key, error: String(err) }));
+    }
+  }
+  /** Finding 2462 (server.ts): `p` is in a new cell: what its scripts ordered a frame too early (scriptorders.ts). */
+  ordersArrived(p: Player): void { this.enqueue(() => this.giveHeld(p)); }
+  /** `<player id>|<cell>`: a cell state asked for (sendCellState) and not begun yet. Simulators only. */
+  private readonly stateOwed = new Set<string>();
+
+  /** OT3-358: this character's own copy of a story actor, for a fight their script orders. */
+  private forkForOrder(p: Player, ref: ObjRef, cellKey: string) {
+    const home = this.refHome(p, cellKey, ref.key) ?? cellKey;
+    return (this.storyRelevant?.(home, ref.key, undefined) === true ? this.onCombatOrderFork?.(p, home, ref.key) : undefined) ?? 'not_forkable' as const;
+  }
+
+  /** Finding 1360: does this character now have a copy of the NPC for a walk? Only where the original itself stands. */
+  private walkCopy(p: Player, refKey: string, cellKey: string): WalkCopy {
+    if (this.comingCopy(p, cellKey, refKey) !== undefined) return 'full'; // moved here for them, and their copy does not run yet (1992)
+    const got = (this.refHome(p, cellKey, refKey) ?? cellKey) === cellKey ? this.onWalkOrder?.(p, cellKey, refKey) : undefined;
+    return got === 'forked' || got === 'already' ? 'copy' : got === 'capped' ? 'full' : 'none';
   }
 
   /** Finding 055: the actors this dialogue-result combat order may move (a fight the content's
@@ -5902,6 +8479,28 @@ export class WorldState {
     const talking = player.lastTalkKey !== undefined && this.talkingTo?.(player.lastTalkKey, player.id) === true;
     if (!talking) return undefined;
     const actors = this.dialogueFightActors?.(script.slice('@dialogue:'.length), target) ?? [];
+    return actors.length > 0 ? actors : undefined;
+  }
+
+  /** Finding 1379: a quest line that cannot be said again set its NPC on the player (the fight itself is their combat
+   *  claim), or a line called him off. Only a line the content has, from a conversation the server granted. */
+  private noteLineFight(player: Player, cellKey: string, ref: ObjRef, args: Record<string, JsLike>, script: string | undefined): void {
+    if (args.on === false) { this.onQuestFight?.over(player, ref.key); return; }
+    if (args.on !== true || script?.startsWith('@dialogue:') !== true || String(args.target).toLowerCase() !== 'player') return;
+    if (player.lastTalkKey === undefined || this.talkingTo?.(player.lastTalkKey, player.id) !== true) return;
+    const speaker = script.slice('@dialogue:'.length);
+    const actor = this.contentRefId?.(cellKey, ref.key) ?? (ref.key === player.lastTalkKey ? speaker : undefined);
+    const quests = actor === undefined ? [] : this.questAttackQuests?.(speaker, actor) ?? [];
+    if (quests.length > 0) this.onQuestFight?.begun(player, { kind: 'combat', cellKey, ref, args: { on: true, target: 'player' }, script }, quests);
+  }
+
+  /** Finding 1375: the actors that may carry out this dialogue-result cast order (a spell the speaker's
+   *  results have them cast at the player), or undefined: not a cast at the player, no such line, or no
+   *  conversation behind it. */
+  private dialogueCastOf(player: Player, kind: string, args: Record<string, JsLike>, script: string): string[] | undefined {
+    if (kind !== 'cast' || typeof args.spell !== 'string' || typeof args.target !== 'string' || args.target.toLowerCase() !== 'player') return undefined;
+    if (player.lastTalkKey === undefined || this.talkingTo?.(player.lastTalkKey, player.id) !== true) return undefined;
+    const actors = this.dialogueCastActors?.(script.slice('@dialogue:'.length), args.spell) ?? [];
     return actors.length > 0 ? actors : undefined;
   }
 
@@ -5945,11 +8544,14 @@ export class WorldState {
     const skip = !open ? undefined : (p: Player) => p.system !== true && p.id !== player.id
       && !doorOpenRelayed(docLockFor(doc, ref.key, p.charId), mine, this.factsFor(p, cellKey)?.[ref.key], content);
     // OT3-381: opened by hand for this character only: their swing is theirs too (not stored).
-    if (privateSwing(mine) || (!player.system && myLock !== doc.locks[ref.key])) {
+    // Finding 524: and so is the peer's when a companion opens a door only its leader has unlocked (`own`).
+    if (privateSwing(mine) || (!player.system && myLock !== doc.locks[ref.key]) || (player.system && open && body.get('own') === true)) {
       this.relayCell(cellKey, 'DoorState', { ...objRefToJs(ref), cellKey, open, byId: player.id }, skip);
       return;
     }
-    if (cellMapFull(doc.doors, ref.key, cellKey, 'doors', player.name)) return;
+    // OT3-1063 finding 654: a full map forgets its oldest swing, it does not stop the doors. Refusing
+    // here left every door not listed yet shut on the others' screens and for the sim peer.
+    if (cellMapFull(doc.doors, ref.key, cellKey, 'doors', player.name)) delete doc.doors[Object.keys(doc.doors)[0]!];
     doc.doors[ref.key] = open;
     this.cells.markDirty(cellKey);
     this.relayCell(cellKey, 'DoorState', { ...objRefToJs(ref), cellKey, open, byId: player.id }, skip);
@@ -5971,23 +8573,62 @@ export class WorldState {
   private readonly seedAsks = new Map<string, {
     waiters: { player: Player; body: LTable }[];
     ops: { player: Player; body: LTable }[];
-    timer: ReturnType<typeof setTimeout>;
+    timer?: ReturnType<typeof setTimeout>;
   }>();
+  /** OT3-1063 finding 552: a creation started again: what its first run took, opened or unlocked in
+   *  these cells is there again (the ring in the courtyard barrel, which the captain's door asks for). */
+  forgetCharacter(charId: string, cellKeys: Iterable<string>): void {
+    for (const cellKey of cellKeys) this.enqueue(async () => { // behind the first run's own last ops there
+      if (!this.cells.has(cellKey)) return;
+      const n = pruneCharacters(await this.cells.get(cellKey), (id) => id === charId);
+      if (n === 0) return;
+      this.cells.markDirty(cellKey);
+      log('info', 'world.creation_restarted', { charId, cellKey, entries: n });
+    }, cellKey);
+  }
+
+  /** Finding 656: how often, and how many times, an ask looks for the holder its cell has not got yet. A
+   *  joining player's cell is held about 2-4 s after they arrive (server.ts JOIN_SETTLE_MS + a pass). */
+  private static readonly SEED_HOLDER_POLL_MS = 250;
+  private static readonly SEED_HOLDER_POLLS = 40;
   setContainerSeeding(waitMs: number, fallback: boolean): void {
     this.seedWaitMs = Math.max(0, waitMs);
     this.seedFallback = fallback;
   }
 
-  private askSeed(player: Player, body: LTable, cellKey: string, ref: ObjRef, refKey: string, holder: number): void {
+  private askSeed(player: Player, body: LTable, cellKey: string, ref: ObjRef, refKey: string, holder: number | undefined): void {
     const k = `${cellKey}|${refKey}`;
     const ask = this.seedAsks.get(k);
     if (ask) {
-      if (!ask.waiters.some((w) => w.player === player) && ask.waiters.length < SEED_ASK_MAX_PARKED) ask.waiters.push({ player, body });
+      if (!ask.waiters.some((w) => w.player === player)) ask.waiters.push({ player, body });
       return;
     }
-    const timer = setTimeout(() => this.enqueue(() => this.seedTimedOut(k, cellKey), cellKey), this.seedWaitMs);
-    (timer as { unref?: () => void }).unref?.();
-    this.seedAsks.set(k, { waiters: [{ player, body }], ops: [], timer });
+    this.seedAsks.set(k, { waiters: [{ player, body }], ops: [] });
+    if (holder === undefined) this.awaitSeedHolder(player, cellKey, ref, refKey, 0); else this.sendSeedAsk(player, cellKey, ref, refKey, holder);
+  }
+
+  /** OT3-1063 finding 656: nobody holds the cell yet: the ask goes out when somebody does. */
+  private awaitSeedHolder(player: Player, cellKey: string, ref: ObjRef, refKey: string, polls: number): void {
+    const k = `${cellKey}|${refKey}`;
+    const ask = this.seedAsks.get(k);
+    if (!ask) return;
+    const next = async (): Promise<void> => {
+      if (this.seedAsks.get(k) !== ask) return; // answered meanwhile
+      const holder = this.authority.holderOf(cellKey);
+      if (holder !== undefined) this.sendSeedAsk(player, cellKey, ref, refKey, holder);
+      else if (polls + 1 >= WorldState.SEED_HOLDER_POLLS || !ask.waiters.some((w) => this.online(w.player))) await this.seedTimedOut(k, cellKey);
+      else this.awaitSeedHolder(player, cellKey, ref, refKey, polls + 1);
+    };
+    ask.timer = guardedTimeout('seed_poll', () => this.enqueue(next, cellKey), WorldState.SEED_HOLDER_POLL_MS);
+    ask.timer.unref?.();
+  }
+
+  private sendSeedAsk(player: Player, cellKey: string, ref: ObjRef, refKey: string, holder: number): void {
+    const k = `${cellKey}|${refKey}`;
+    const ask = this.seedAsks.get(k);
+    if (!ask) return;
+    ask.timer = guardedTimeout('seed_timeout', () => this.enqueue(() => this.seedTimedOut(k, cellKey), cellKey), this.seedWaitMs);
+    ask.timer.unref?.();
     const hp = this.roster.get(holder);
     // OT3-678: the opener's copy of a ref that stands here from another cell is the holder's
     // variant of it (phase/relocate.ts), so the holder is asked about THAT body.
@@ -6016,21 +8657,26 @@ export class WorldState {
     return vphase !== undefined && this.variants.get(cellKey, refKey, vphase)?.from !== undefined ? vphase : undefined;
   }
   /** cell|ref|phase -> a corpse the holder was asked about at its death (seedVariantCorpse). */
-  private readonly variantSeeds = new Map<string, { until: number; recordId?: string }>();
+  private readonly variantSeeds = new Map<string, { until: number; recordId?: string; own?: ContainerItems; laid?: Record<string, number>; gifts?: { charId: string; items: Record<string, number> }[] }>();
 
   /** OT3-678: a relocated copy just died and its phase is about to lose it (the killers' `dead`
    *  fact takes the place of `moved`, so the holder drops the body with its next cell state).
    *  Ask the holder for the corpse NOW, before that state is sent: its answer is the row the
    *  killers loot from the body still lying on their screens. No answer (an older peer): no row,
-   *  as before. */
-  seedVariantCorpse(cellKey: string, refKey: string, phase: string, recordId?: string): boolean {
+   *  as before. Finding 566: `gifts` = what each killer's own quests had handed the NPC (or taken from it):
+   *  theirs to find on the body, and not in the row, which is everybody's. */
+  seedVariantCorpse(cellKey: string, refKey: string, phase: string, recordId?: string, gifts?: { charId: string; items: Record<string, number> }[], chars: string[] = []): boolean {
     const ref = parseRefKey(refKey);
     const holder = this.authority.holderOf(cellKey);
     const hp = holder === undefined ? undefined : this.roster.get(holder);
     if (!ref || hp?.system !== true || this.variants.get(cellKey, refKey, phase)?.from === undefined) return false;
+    const { from, pose } = this.variants.get(cellKey, refKey, phase)!;
+    if (from !== undefined && pose && chars.length > 0) this.noteFarBody(cellKey, refKey, from, chars, pose); // finding 1143
     const now = Date.now();
     if (this.variantSeeds.size > 256) for (const [k, v] of this.variantSeeds) if (v.until < now) this.variantSeeds.delete(k);
-    this.variantSeeds.set(`${cellKey}|${refKey}|${phase}`, { until: now + this.seedWaitMs + VARIANT_SEED_GRACE_MS, ...(recordId ? { recordId } : {}) });
+    const own = this.variants.get(cellKey, refKey, phase)?.ownThings; // finding 740
+    this.variantSeeds.set(`${cellKey}|${refKey}|${phase}`, { until: now + this.seedWaitMs + VARIANT_SEED_GRACE_MS, ...(recordId ? { recordId } : {}), ...(own ? { own } : {}),
+      laid: this.variantInv(cellKey, refKey, phase) ?? {}, ...(gifts?.length ? { gifts } : {}) });
     hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: phase });
     log('info', 'world.container_seed_ask', { player: null, cellKey, key: refKey, holder, phase, why: 'relocated_corpse' });
     return true;
@@ -6048,58 +8694,159 @@ export class WorldState {
   // it. No answer by FORK_CORPSE_WAIT_MS, or nothing left to take: the body is taken off their
   // screens (OT3-758's hide), so it never invites a take the server must refuse.
   static FORK_CORPSE_WAIT_MS = 8000;
-  static FORK_CORPSE_TTL_MS = 6 * 3600_000; // the body goes at their next load of the cell anyway
+  static FORK_CORPSE_TTL_MS = 6 * 3600_000; // finding 1140: the body lies there as long (7 game days; vanilla: 3)
+  static KEPT_CORPSE_TTL_MS = 14 * 86400_000; // after this only what there is one of is still on it (finding 1844)
   static MAX_FORK_CORPSES = 32; // per cell (the oldest goes)
-  private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>;
-    waiters: { player: Player; body: LTable }[] }>();
+  static MAX_FORK_CORPSE_CHARS = 256; // (a full world: finding 1847) earlier killers whose body a new kill of the actor keeps (finding 782), beside those of `bodyWaits`
+  private readonly forkCorpseAsks = new Map<string, { chars: string[]; recordId?: string; fell?: VariantPose; script?: Record<string, number>; walk?: Parameters<FollowerPacks['bury']>[0]; timer: ReturnType<typeof setTimeout>;
+    waiters: { player: Player; body: LTable }[]; gifts?: { charId: string; item: string; n: number }[]; late?: boolean; cleared?: string[] }>();
+  /** Finding 2364: how long an answer that missed FORK_CORPSE_WAIT_MS is still taken. He is dead for his killers for good, so
+   *  what he had on him was lost with it. The simulator reads the body when it comes to the ask, before the order after it that
+   *  takes the body away or stands him up again, so its answer is about that body however late it is.
+   *  Less than the four minutes after which somebody a quest needs stands again. */
+  static FORK_CORPSE_LATE_MS = 3 * 60_000;
+
+  /** OT3-1063 (finding 482): AN ITEM THE ACTOR'S OWN DEATH SCRIPT PUTS ON THE BODY. girasscript (the 2000
+   *  gold HR_BillCollect asks for), enohlaaluscript (the Sanguine items handed in), staceyscript
+   *  (Skeleton_key): OnDeath runs on each killer's engine once the server has written their `dead` fact, and an
+   *  invDelta cannot stand beside that fact, so the gift was lost. It goes on that killer's own copy of the
+   *  body, or waits for the holder's answer. One gift per item, killer and body: OnDeath runs once. */
+  private async deathGift(charId: string, cellKey: string, refKey: string, itemId: string, n: number): Promise<void> {
+    const item = itemId.toLowerCase();
+    if (PROTO_KEYS.has(item) || itemCount(n, item) === undefined) return;
+    for (const [k, ask] of this.forkCorpseAsks) {
+      if (!k.startsWith(`${cellKey}|${refKey}|`) || !ask.chars.includes(charId)) continue;
+      const gifts = (ask.gifts ??= []);
+      if (gifts.length < MAX_INV_DELTA_ITEMS * ask.chars.length && !gifts.some((g) => g.charId === charId && g.item === item)) gifts.push({ charId, item, n });
+      return;
+    }
+    const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey));
+    const row = doc?.forkCorpses?.[refKey];
+    if (row?.chars.includes(charId)) this.giveToCorpse(cellKey, refKey, row, charId, item, n);
+    else if (this.followerPacks?.gift(charId, refKey, item, n)) log('info', 'phase.fork_corpse_gift', { cellKey, refKey, item, n }); // finding 743
+    else {
+      // Finding 1621: a body everybody shares (the clans' vampires are Fight 90): nobody had the dust he turns to. It waits for
+      // this character's own copy (openBody), once for this death.
+      const d = doc?.actorDeaths?.[refKey];
+      if (typeof d !== 'object') return;
+      const mine = ((d.gifts ??= {})[charId] ??= {});
+      if (Object.hasOwn(mine, item) || Object.keys(mine).length >= MAX_INV_DELTA_ITEMS) return;
+      mine[item] = n;
+      this.cells.markDirty(cellKey);
+      log('info', 'world.shared_corpse_gift', { cellKey, refKey, item, n });
+    }
+  }
+  /** Findings 645, 743: the home cell of an NPC whose body lies in `cellKey` (or is being asked for) since it
+   *  died walking with this character: the `dead` fact is filed there, and the ref may be no phase ref here. */
+  private escortBodyHome(p: Player, cellKey: string, refKey: string): string | undefined {
+    if (p.system === true || !p.charId) return undefined;
+    const pack = this.followerPacks?.row(p.charId, refKey);
+    if (pack?.dead === cellKey) return pack.home;
+    for (const [k, ask] of this.forkCorpseAsks) if (ask.walk && k.startsWith(`${cellKey}|${refKey}|`) && ask.chars.includes(p.charId)) return ask.walk.home;
+    return undefined;
+  }
+  private giveToCorpse(cellKey: string, refKey: string, row: NonNullable<CellDoc['forkCorpses']>[string], charId: string, item: string, n: number): void {
+    const had = ((row.gifts ??= {})[charId] ??= []);
+    if (had.includes(item) || had.length >= MAX_INV_DELTA_ITEMS) return;
+    had.push(item);
+    // Finding 646: with script classes off the holder ran the same script on its copy, and its answer
+    // (`origin`) holds the item already. An actor who owned that many of it from the start loses one gift.
+    const held = (row.origin ?? []).reduce((sum, i) => sum + (i.id.toLowerCase() === item ? i.n : 0), 0);
+    if (held >= n) { log('info', 'phase.fork_corpse_gift_held', { cellKey, refKey, item, n, held }); this.cells.markDirty(cellKey); return; }
+    const view = containerView(row, charId, false, true);
+    const stack = view.items.find((i) => i.id.toLowerCase() === item && !i.st);
+    if (stack) stack.n += n; else view.items.push({ id: item, n });
+    view.stateSeq += 1;
+    this.cells.markDirty(cellKey);
+    log('info', 'phase.fork_corpse_gift', { cellKey, refKey, item, n });
+  }
 
   /** True while the holder's answer for this fork corpse is awaited (questloot's hide waits for it). */
   forkCorpseAsked(cellKey: string, refKey: string): boolean {
-    for (const k of this.forkCorpseAsks.keys()) if (k.startsWith(`${cellKey}|${refKey}|`)) return true;
+    for (const [k, ask] of this.forkCorpseAsks) if (!ask.late && k.startsWith(`${cellKey}|${refKey}|`)) return true;
     return false;
   }
 
   /** The fork copy (cellKey, refKey, phase) just died, `chars` are the fork's members: ask the
    *  holder for its body now. False = nothing asked (no holder, no such copy). */
-  seedForkCorpse(cellKey: string, refKey: string, phase: string, chars: string[], recordId?: string): boolean {
+  seedForkCorpse(cellKey: string, refKey: string, phase: string, chars: string[], recordId?: string, walk?: Parameters<FollowerPacks['bury']>[0]): boolean {
     const ref = parseRefKey(refKey);
     const holder = this.authority.holderOf(cellKey);
     const hp = holder === undefined ? undefined : this.roster.get(holder);
     const members = [...new Set(chars.filter(Boolean))];
+    const fell = this.variants.get(cellKey, refKey, phase)?.pose;
     if (!ref || hp?.system !== true || members.length === 0 || this.variants.get(cellKey, refKey, phase) === undefined) return false;
     const k = `${cellKey}|${refKey}|${phase}`;
     const had = this.forkCorpseAsks.get(k);
     if (had) clearTimeout(had.timer);
-    const timer = setTimeout(() => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
+    const timer = guardedTimeout('fork_corpse', () => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
     (timer as { unref?: () => void }).unref?.();
-    this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), timer, waiters: had?.waiters ?? [] });
+    this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), ...(fell ? { fell } : {}), ...(walk ? { walk } : {}), timer, waiters: had?.waiters ?? [] });
     hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, [VARIANT_FIELD]: phase });
     log('info', 'world.container_seed_ask', { player: null, cellKey, key: refKey, holder, phase, why: 'fork_corpse', members: members.length });
     return true;
   }
 
+  // OT3-1063 (finding 780): A PHASE COPY'S BODY IS ITS KILLERS' TOO. An actor only some characters'
+  // worlds hold (an `enabled` fact, or a ref a script Enables: Almalexia in the Clockwork City,
+  // Hircine's aspects, Solstheim's draugr and hunters) is no fork: its death writes the killers'
+  // `dead` fact and the peer stands its one object up again for the next character. The body lay on
+  // the killers' screens and every open was dropped (absent_in_phase); Almalexia's holds the Mazed
+  // Band, the only way out of Sotha Sil. The holder is asked for the body before it is told to
+  // stand it up; `corpse` names the ask (the object has no phase of its own) and comes back with the answer.
+  private copyCorpseNo = 0;
+  private static copyCorpseKey(cellKey: string, refKey: string, no: number): string { return `${cellKey}|${refKey}|copy:${no}`; }
+  private seedCopyCorpse(cellKey: string, refKey: string, chars: string[], recordId?: string, fell?: VariantPose, script?: Record<string, number>): void {
+    const ref = parseRefKey(refKey);
+    const holder = this.authority.holderOf(cellKey);
+    const hp = holder === undefined ? undefined : this.roster.get(holder);
+    const members = [...new Set(chars.filter(Boolean))];
+    if (!ref || hp?.system !== true || members.length === 0) return;
+    const no = ++this.copyCorpseNo;
+    const k = WorldState.copyCorpseKey(cellKey, refKey, no);
+    const timer = guardedTimeout('fork_corpse', () => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_WAIT_MS);
+    (timer as { unref?: () => void }).unref?.();
+    this.forkCorpseAsks.set(k, { chars: members, ...(recordId ? { recordId } : {}), ...(fell ? { fell } : {}), ...(script ? { script } : {}), timer, waiters: [] });
+    hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey, corpse: no });
+    log('info', 'world.container_seed_ask', { player: null, cellKey, key: refKey, holder, why: 'copy_corpse', members: members.length });
+  }
+
   private async forkCorpseUnanswered(k: string, cellKey: string, refKey: string): Promise<void> {
     const ask = this.forkCorpseAsks.get(k);
     if (!ask) return;
-    this.forkCorpseAsks.delete(k);
+    if (ask.late || ask.walk || ask.script) this.forkCorpseAsks.delete(k); // an escort's is its followers' (finding 743); a script's is asked for again (1490)
+    if (ask.late) return;
+    if (!ask.walk && !ask.script) { // finding 2364
+      ask.late = true;
+      ask.waiters = [];
+      ask.timer = guardedTimeout('fork_corpse', () => this.enqueue(() => this.forkCorpseUnanswered(k, cellKey, refKey), cellKey), WorldState.FORK_CORPSE_LATE_MS);
+      (ask.timer as { unref?: () => void }).unref?.();
+    }
     metrics.phaseRefused.inc({ event: 'ForkCorpseUnanswered' });
     log('warn', 'phase.fork_corpse_unanswered', { cellKey, refKey, members: ask.chars.length });
-    await this.hideCorpseForNow(ask.chars, cellKey, refKey);
+    if (!ask.script) await this.hideCorpseForNow(ask.chars, cellKey, refKey); // finding 1490: that one is there to be found
   }
 
   /** The holder's read of a fork copy's body: it becomes the members' corpse row. */
   private forkCorpseAnswered(k: string, doc: CellDoc, cellKey: string, refKey: string, contents: ContainerItems,
-    ask: { chars: string[]; recordId?: string; timer: ReturnType<typeof setTimeout>; waiters: { player: Player; body: LTable }[] }): { hide: boolean } {
+    ask: { chars: string[]; recordId?: string; fell?: VariantPose; script?: Record<string, number>; timer: ReturnType<typeof setTimeout>; waiters: { player: Player; body: LTable }[];
+      gifts?: { charId: string; item: string; n: number }[]; late?: boolean; cleared?: string[] }): { hide: boolean } {
     clearTimeout(ask.timer);
     this.forkCorpseAsks.delete(k);
-    // questloot.ts paid its quest items at the death, so they are not in the row.
+    if (ask.late) { // finding 2364: not for whom a script has cleared him away, and nobody's body is filled a second time
+      ask.chars = ask.chars.filter((c) => ask.cleared?.includes(c) !== true && doc.forkCorpses?.[refKey]?.chars.includes(c) !== true);
+      if (ask.chars.length === 0) return { hide: false };
+    }
+    // questloot.ts paid the quest items of its own record at the death, so they are not in the row. Finding 790:
+    // one that somebody HANDED the actor (Widowmaker to Botrir, a line's AddItem) is paid to nobody: it lies there.
     // OT3-1103 (DECISIONS-V2, 2026-12-02, delegated): the unique no-drop rule does NOT apply here.
     // A fork is a licensed, per-character fight (OT3-269/644): each member can kill this actor once,
     // in their own world, so the copy's body is no faucet. Almalexia's Hopesfire and Vivec's Muatra
     // were emptied from it (`unique ? []`), and every named actor's killers found a bare body.
     // Each member loots their own copy once (containerView, OT3-82); nobody else is a member.
     const unique = this.noDrop && ask.recordId !== undefined && this.uniqueActors.has(ask.recordId.toLowerCase());
-    const items = contents.filter((i) => !this.questItems.has(i.id.toLowerCase())).map((i) => ({ ...i }));
+    const paid = new Set((ask.recordId !== undefined && this.questItemsCarriedBy?.(ask.recordId.toLowerCase())) || []);
+    const items = (ask.script ? withInvDelta(contents, ask.script) : contents).filter((i) => !paid.has(i.id.toLowerCase())).map((i) => ({ ...i }));
     // OT3-1103: a named NPC's corpse keeps its unique items, one copy per killer (no `unique` strip).
     // OT3-1445: AN EMPTY BODY IS HIDDEN ONLY WHERE OT3-758 HID IT: a quest carrier, whose items
     // questloot.ts just paid. Any other body is the scene its own OnDeath still plays on the
@@ -6107,47 +8854,226 @@ export class WorldState {
     // disabled before DagothUrCreature1's OnDeath swung the akula doors open (s963 on 2cdbf4ea:
     // 90 -> 90 deg, both tries; 0ed264dd: 90 -> 135). It stays as an empty row the killers may
     // open (nothing refused), as vanilla's body with nothing on it.
-    const carrier = ask.recordId !== undefined && (this.questItemsCarriedBy?.(ask.recordId.toLowerCase()) ?? []).length > 0;
-    if (items.length === 0 && carrier) {
+    // Finding 1842: nor one a script enables, which is not hidden (hideCorpseForNow): without an empty row of their own the killers
+    // opened the pack of the one who stands there for the next, and had the thing a second time.
+    if (items.length === 0 && paid.size > 0 && !ask.gifts?.length && !ask.script && this.corpseIn(cellKey)?.(refKey) !== true) {
       log('info', 'phase.fork_corpse_empty', { cellKey, refKey, members: ask.chars.length, unique });
       return { hide: true };
     }
-    const rows = (doc.forkCorpses ??= {});
-    rows[refKey] = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now() };
-    const keys = Object.keys(rows);
-    if (keys.length > WorldState.MAX_FORK_CORPSES) {
-      keys.sort((a, b) => rows[a]!.at - rows[b]!.at);
-      for (const old of keys.slice(0, keys.length - WorldState.MAX_FORK_CORPSES)) delete rows[old];
-    }
+    const row = { items, stateSeq: 2, origin: items.map((i) => ({ ...i })), chars: [...ask.chars], at: Date.now(), ...(ask.script ? { script: true } : {}), ...(ask.fell ? { fell: { ...ask.fell } } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
+    for (const c of ask.chars) this.laterBody(row, c, cellKey, refKey); // finding 2212
+    this.putForkCorpse(doc, cellKey, refKey, row);
+    for (const g of ask.gifts ?? []) this.giveToCorpse(cellKey, refKey, row, g.charId, g.item, g.n); // finding 482
     this.cells.markDirty(cellKey);
     log('info', 'phase.fork_corpse_seeded', { cellKey, refKey, members: ask.chars.length, stacks: items.length });
     return { hide: false };
   }
+  private putForkCorpse(doc: CellDoc, cellKey: string, refKey: string, row: NonNullable<CellDoc['forkCorpses']>[string]): void {
+    const rows = (doc.forkCorpses ??= {});
+    const old = rows[refKey];
+    rows[refKey] = row;
+    // Finding 782: ANOTHER CHARACTER'S KILL OF THE SAME ACTOR LEAVES THE FIRST KILLER'S BODY ALONE. The
+    // row was replaced, so whoever had not looted theirs yet was refused. What is left on each
+    // earlier killer's body goes along as their own copy.
+    if (old?.script) row.script = true;
+    // Each keeps their own time (`since`), or a busy boss's bodies would never grow old. Finding 1846: whoever still has something
+    // to fetch there does not lose it to the 65th killer after them.
+    const before = old ? old.chars.filter((c) => !row.chars.includes(c) && !this.bodyAged(old, c, cellKey, refKey)) : [];
+    const rest = before.filter((c) => !this.bodyWaits(old!, c, cellKey, refKey)), drop = new Set(rest.slice(0, Math.max(0, rest.length - WorldState.MAX_FORK_CORPSE_CHARS)));
+    for (const c of before) {
+      if (drop.has(c)) continue;
+      (row.since ??= {})[c] = old!.since?.[c] ?? old!.at;
+      (row.views ??= {})[c] = containerView(old!, c, false, true);
+      if (old!.gifts?.[c]) (row.gifts ??= {})[c] = old!.gifts[c]!;
+      if (old!.laid?.[c]) (row.laid ??= {})[c] = old!.laid[c]!;
+      row.chars.push(c);
+    }
+    for (const [c, items] of Object.entries(doc.leftOn?.[refKey] ?? {})) if (row.chars.includes(c)) this.noteLaid(row, c, items.map((i) => i.id)); // finding 2362
+    this.applyLaid(doc, cellKey, refKey, row, row.chars); // finding 1721
+    const keys = Object.keys(rows);
+    if (keys.length > WorldState.MAX_FORK_CORPSES) {
+      const spare = keys.filter((k) => !rows[k]!.chars.some((c) => this.bodyWaits(rows[k]!, c, cellKey, k))).sort((a, b) => rows[a]!.at - rows[b]!.at);
+      for (const k of spare.slice(0, keys.length - WorldState.MAX_FORK_CORPSES)) delete rows[k];
+    }
+  }
 
   /** The fork corpse row `p` may loot here, if any: a member, whose own world has the actor
    *  dead (or still in the fight), while the row is fresh. */
-  private forkCorpseOf(p: Player, doc: CellDoc, cellKey: string, refKey: string): (CellDoc['containers'][string] & { chars: string[]; at: number }) | undefined {
+  private forkCorpseOf(p: Player, doc: CellDoc, cellKey: string, refKey: string): NonNullable<CellDoc['forkCorpses']>[string] | undefined {
+    const fc = this.bodyRow(p, doc, cellKey, refKey, false);
+    const t = fc && this.factsFor(p, cellKey)?.[refKey]?.t;
+    if (t === 'dead' || t === 'forked' || (fc && this.lyingBody(p, cellKey, refKey))) return fc;
+    // Finding 567: their kill, lying in the world of a friend for whom it was not one.
+    const v = fc && this.variants.get(cellKey, refKey, this.viewerPhaseKey(p, cellKey) ?? BASE_PHASE);
+    return v?.state === 'dead' && v.owners?.has(p.charId) ? fc : undefined;
+  }
+  /** Finding 1840: WHAT THERE IS ONE OF WAITS FOR ITS KILLER. Six hours are seven days of the world's clock, and an evening
+   *  away from it: whoever fell to the next enemy, or had to go, came back to an empty floor and the Daedric Crescent, the
+   *  only key of a chest or a named ring was gone for that character for ever (in the original the clock stands while they are
+   *  away). A copy that still holds such a thing lies there until they have taken it (finding 1845). */
+  onlyOne?: (itemId: string) => boolean;
+  private readonly isOnly = (i: { id: string }): boolean => this.keptItems.has(i.id.toLowerCase()) || this.onlyOne?.(i.id) === true;
+  /** Finding 2362: and what they PUT on a body themselves (`laid`): he is dead for them for good, so no next body of his (finding
+   *  1721) will ever have it. */
+  private staysOn(row: CellDoc['containers'][string] & { laid?: Record<string, string[]> }, charId: string): (i: { id: string }) => boolean {
+    const own = row.laid?.[charId];
+    return (i) => this.isOnly(i) || own?.includes(i.id.toLowerCase()) === true;
+  }
+  private noteLaid(row: CellDoc['containers'][string] & { laid?: Record<string, string[]> }, charId: string, ids: string[]): void {
+    const own = ((row.laid ??= {})[charId] ??= []);
+    for (const id of ids) if (!own.includes(id.toLowerCase()) && own.length < MAX_CONTAINER_ENTRIES) own.push(id.toLowerCase());
+  }
+  private holdsOnly(row: CellDoc['containers'][string], charId: string): boolean { return containerView(row, charId, false, false).items.some(this.staysOn(row, charId)); }
+  private bodyLies(row: CellDoc['containers'][string], charId: string): number {
+    return this.holdsOnly(row, charId) ? Infinity : WorldState.FORK_CORPSE_TTL_MS;
+  }
+  /** Findings 1844, 1845: A BODY THAT MUST NOT BE FORGOTTEN, however long its killer is away. A body some script keeps lies there at every
+   *  load: without its row it was full again after 14 days (Danar's ring, the amulets of Hircine's aspects). And one with something
+   *  on it that there is one of: its killer has him dead for good, so there is no second try. */
+  private bodyWaits(row: NonNullable<CellDoc['forkCorpses']>[string], charId: string, cellKey: string, refKey: string): boolean {
+    return row.script === true || this.corpseIn(cellKey)?.(refKey) === true || this.holdsOnly(row, charId); // `script`: the facts of somebody who is away are not in memory
+  }
+  private bodyAge(fc: NonNullable<CellDoc['forkCorpses']>[string], charId: string): number { return Date.now() - (fc.since?.[charId] ?? fc.at); }
+  /** Is this killer's body gone? One that waits keeps only what there is one of once it is old: the rows stay small. */
+  private bodyAged(fc: NonNullable<CellDoc['forkCorpses']>[string], charId: string, cellKey: string, refKey: string): boolean {
+    const age = this.bodyAge(fc, charId);
+    if (age <= WorldState.FORK_CORPSE_TTL_MS) return false;
+    if (!this.bodyWaits(fc, charId, cellKey, refKey)) return true;
+    if (age > WorldState.KEPT_CORPSE_TTL_MS && containerView(fc, charId, false, false).items.some((i) => !this.staysOn(fc, charId)(i))) {
+      const view = containerView(fc, charId, false, true);
+      view.items = view.items.filter(this.staysOn(fc, charId));
+      view.stateSeq += 1;
+      this.cells.markDirty(cellKey);
+    }
+    return false;
+  }
+  /** The row of a body `p` earned, while it is fresh. It goes when they load the cell (`visit`), never under their hands: with the
+   *  one thing taken out of it, the rest is still in the window they have open (finding 1840). */
+  private bodyRow(p: Player, doc: CellDoc, cellKey: string, refKey: string, visit = true): NonNullable<CellDoc['forkCorpses']>[string] | undefined {
     const fc = doc.forkCorpses?.[refKey];
     if (!fc || p.system === true || !p.charId || !fc.chars.includes(p.charId)) return undefined;
-    if (Date.now() - fc.at > WorldState.FORK_CORPSE_TTL_MS) {
-      delete doc.forkCorpses![refKey];
-      if (Object.keys(doc.forkCorpses!).length === 0) delete doc.forkCorpses;
-      this.cells.markDirty(cellKey);
-      return undefined;
+    if (visit && this.bodyAge(fc, p.charId) > WorldState.FORK_CORPSE_TTL_MS) {
+      if (!fc.script && this.lyingBody(p, cellKey, refKey)) { fc.script = true; this.cells.markDirty(cellKey); } // a row from an earlier fight, before a script laid them there
+      const keep = fc.chars.filter((c) => !this.bodyAged(fc, c, cellKey, refKey)); // finding 1840: each their own time
+      if (keep.length < fc.chars.length) {
+        for (const c of fc.chars) if (!keep.includes(c)) forgetBody(fc, c);
+        fc.chars = keep;
+        if (fc.chars.length === 0) delete doc.forkCorpses![refKey];
+        if (Object.keys(doc.forkCorpses!).length === 0) delete doc.forkCorpses;
+        this.cells.markDirty(cellKey);
+      }
+      return keep.includes(p.charId) ? fc : undefined;
     }
-    const t = this.factsFor(p, cellKey)?.[refKey]?.t;
-    return t === 'dead' || t === 'forked' ? fc : undefined;
+    return fc;
   }
 
   /** A member's open while the holder's answer is on its way: it waits for it. */
   private parkOnForkCorpse(p: Player, body: LTable, cellKey: string, refKey: string): boolean {
     if (p.system === true || !p.charId) return false;
     for (const [k, ask] of this.forkCorpseAsks) {
-      if (!k.startsWith(`${cellKey}|${refKey}|`) || !ask.chars.includes(p.charId)) continue;
-      if (!ask.waiters.some((w) => w.player === p) && ask.waiters.length < SEED_ASK_MAX_PARKED) ask.waiters.push({ player: p, body });
+      if (ask.late || !k.startsWith(`${cellKey}|${refKey}|`) || !ask.chars.includes(p.charId)) continue;
+      if (!ask.waiters.some((w) => w.player === p)) ask.waiters.push({ player: p, body });
       return true;
     }
     return false;
+  }
+
+  // Finding 740 (phase/followerpack.ts): nobody has looked into this follower's pack yet: the holder
+  // reads the copy that walks (never its original), and that is the pack. Asked again while somebody
+  // waits: the copy may still be on its way up.
+  static PACK_ASK_TRIES = 4;
+  private readonly packAsks = new Map<string, { waiters: { player: Player; body: LTable }[]; ops: { player: Player; body: LTable }[]; timer?: ReturnType<typeof setTimeout> }>();
+  private askFollowerPack(v: PackOf, ref: ObjRef, tries = 1): { waiters: { player: Player; body: LTable }[]; ops: { player: Player; body: LTable }[] } {
+    const k = `${v.owner}|${ref.key}`;
+    const had = this.packAsks.get(k);
+    if (had && tries === 1) return had;
+    const ask: NonNullable<typeof had> = had ?? { waiters: [], ops: [] };
+    this.packAsks.set(k, ask);
+    const e = this.followerPacks!.walk(v.owner, ref.key);
+    const hp = e && this.roster.get(this.authority.holderOf(e.cellKey) ?? -1);
+    if (e && hp?.system === true) hp.peer.sendEvent('ContainerSeedAsk', { ...objRefToJs(ref), cellKey: e.cellKey, [VARIANT_FIELD]: e.phase });
+    log('info', 'world.follower_pack_ask', { key: ref.key, owner: v.owner, cellKey: e?.cellKey ?? null, holder: hp?.id ?? null, tries });
+    ask.timer = guardedTimeout('seed_ask', () => this.enqueue(async () => {
+      if (this.packAsks.get(k) !== ask) return;
+      if (tries < WorldState.PACK_ASK_TRIES && ask.waiters.some((w) => this.online(w.player))) { this.askFollowerPack(v, ref, tries + 1); return; }
+      this.packAsks.delete(k);
+      log('warn', 'world.follower_pack_unanswered', { key: ref.key, owner: v.owner });
+      for (const o of ask.ops) if (this.online(o.player)) await this.replayParkedOp(o.player, o.body); // answered: nostate
+    }, v.cellKey ?? v.home), this.seedWaitMs);
+    ask.timer.unref?.();
+    return ask;
+  }
+  /** OT3-126: of a trader's first-seen goods, those its record marks as restocking (never a quest or bound item). */
+  private restockingOf(items: ContainerItems, body: LTable): ContainerItems {
+    const ids = parseIdList(body.get('restocking'));
+    if (!ids?.size) return [];
+    return items.filter((i) => i.id.toLowerCase() !== GOLD && ids.has(i.id.toLowerCase())
+      && !this.questItems.has(i.id.toLowerCase()) && !this.binding?.isBound(i.id)).map((i) => ({ ...i }));
+  }
+  /** Finding 1764: the 24 h restock of a trader who walked with a player and sells from that player's pack since. Only
+   *  the restocking goods: what a player gave them stays. The purse has its own clock (purseOf). */
+  private restockPack(by: Player, v: PackOf, ref: ObjRef, pack: FollowerPack): void {
+    if (!pack.restock || pack.goldRestockAt === undefined || pack.dead !== undefined) return;
+    const nowH = absGameHours(this.cells.worldM7().time);
+    if (nowH < pack.goldRestockAt) return;
+    pack.goldRestockAt = nowH + GOLD_RESTOCK_HOURS;
+    for (const g of pack.restock) {
+      const dn = restockStock(pack.items, [g]);
+      if (dn === 0) continue;
+      pack.stateSeq += 1;
+      this.relayFollowerPack(by, v, ref.key, { ...objRefToJs(ref), delta: { itemId: g.id, dn }, stateSeq: pack.stateSeq });
+    }
+    this.followerPacks!.touch(v.owner);
+  }
+  private async followerPackAnswered(cellKey: string, refKey: string, phase: string, body: LTable): Promise<boolean> {
+    const e = this.followerPacks?.walkAt(cellKey, refKey, phase);
+    const ask = e && this.packAsks.get(`${e.owner}|${refKey}`);
+    if (!e || !ask) return false;
+    const items = body.get('contents') === undefined ? [] : parseItems(body.get('contents'));
+    if (items === undefined) return false;
+    clearTimeout(ask.timer);
+    this.packAsks.delete(`${e.owner}|${refKey}`);
+    const gold = finite(body.get('gold'));
+    if (!this.followerPacks!.row(e.owner, refKey)) {
+      const restock = gold === undefined ? [] : this.restockingOf(items, body);
+      this.followerPacks!.open(e, refKey, { home: e.home, items, stateSeq: 1,
+        ...(gold !== undefined && gold >= 0 ? { gold: Math.floor(gold), goldOrigin: Math.floor(gold) } : {}),
+        ...(restock.length ? { restock, goldRestockAt: absGameHours(this.cells.worldM7().time) + GOLD_RESTOCK_HOURS } : {}) });
+      log('info', 'world.follower_pack_seeded', { key: refKey, owner: e.owner, cellKey, stacks: items.length });
+    }
+    for (const w of ask.waiters) if (this.online(w.player)) await this.containerOpen(w.player, w.body, 'answered');
+    for (const o of ask.ops) if (this.online(o.player)) await this.replayParkedOp(o.player, o.body);
+    return true;
+  }
+  /** Finding 751: the arrows a character's companion shot, the potions it drank and the scrolls it read, as its body
+   *  on the sim peer reports them (variants.lua usedUp). Off the pack; the body has them no more already. */
+  static MAX_USED = 32;
+  private followerUsed(player: Player, body: LTable): void {
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    const phase = str(body.get(VARIANT_FIELD), 64);
+    const named = body.get('used');
+    if (player.system !== true || !ref || !cellKey || !phase || !(named instanceof Map) || named.size > WorldState.MAX_USED) { this.invalid(player, 'FollowerUsed'); return; }
+    if (this.authority.holderOf(cellKey) !== player.id) return;
+    const used: [string, number][] = [];
+    for (const [k, v] of named) {
+      const id = str(k, MAX_RECORD_ID), n = finite(v);
+      if (id && n !== undefined && n >= 1) used.push([id, Math.floor(n)]);
+    }
+    const was = this.followerPacks?.used(cellKey, ref.key, phase, used);
+    if (!was?.off.length) return;
+    log('info', 'world.follower_used', { cellKey, key: ref.key, owner: was.owner, used: Object.fromEntries(was.off) });
+    for (const id of this.followerPacks!.sharers(was.owner, ref.key)) {
+      for (const [itemId, n] of was.off) this.roster.get(id)?.peer.sendEvent('ContainerUpdate', { ...objRefToJs(ref), delta: { itemId, dn: -n }, stateSeq: was.pack.stateSeq });
+    }
+  }
+
+  /** What went in or out of the pack, for the friends on the same walk and for the body that carries it. */
+  private relayFollowerPack(by: Player, v: PackOf, refKey: string, update: Record<string, JsLike>): void {
+    for (const id of this.followerPacks!.sharers(v.owner, refKey)) if (id !== by.id) this.roster.get(id)?.peer.sendEvent('ContainerUpdate', update);
+    if (v.cellKey === undefined || v.phase === undefined) return;
+    const hp = this.roster.get(this.authority.holderOf(v.cellKey) ?? -1);
+    if (hp?.system === true) hp.peer.sendEvent('ContainerUpdate', { ...update, cellKey: v.cellKey, [VARIANT_FIELD]: v.phase });
   }
 
   /** hideCorpseFor from inside the cell's queue (the caller already holds it). */
@@ -6175,7 +9101,7 @@ export class WorldState {
   /** A take/put/gold op on a container whose seed is being asked for waits for it. */
   private parkOnSeed(player: Player, body: LTable, cellKey: string, refKey: string): boolean {
     const ask = player.system ? undefined : this.seedAsks.get(`${cellKey}|${refKey}`);
-    if (!ask || ask.ops.length >= SEED_ASK_MAX_PARKED) return false;
+    if (!ask || ask.ops.filter((o) => o.player === player).length >= SEED_ASK_MAX_PARKED) return false;
     ask.ops.push({ player, body });
     return true;
   }
@@ -6251,19 +9177,48 @@ export class WorldState {
     // original's, and a read that outlived both the copy and the ask is stale.
     const vphase = player.system === true ? variantPhaseOf(Object.fromEntries(body)) : undefined;
     let corpseStrip = false;
+    let corpseGifts: { charId: string; items: Record<string, number> }[] = []; // finding 566
+    const copyNo = player.system === true && vphase === undefined ? finite(body.get('corpse')) : undefined; // finding 780
+    if (copyNo !== undefined) {
+      const k = WorldState.copyCorpseKey(cellKey, ref.key, copyNo);
+      const ask = this.forkCorpseAsks.get(k);
+      const contents = body.get('contents') === undefined ? [] : parseItems(body.get('contents'));
+      if (contents === undefined) { this.invalid(player, 'ContainerOpen'); return; }
+      if (!ask) return; // answered too late: never the shared row's contents
+      const { hide } = this.forkCorpseAnswered(k, doc, cellKey, ref.key, contents, ask);
+      if (hide) await this.hideCorpseForNow(ask.chars, cellKey, ref.key);
+      for (const w of ask.waiters) if (this.online(w.player)) await this.containerOpen(w.player, w.body, 'answered');
+      return;
+    }
     if (vphase !== undefined) {
       const k = `${cellKey}|${ref.key}|${vphase}`;
+      if (await this.followerPackAnswered(cellKey, ref.key, vphase, body)) return; // finding 740
       const fork = this.forkCorpseAsks.get(k); // OT3-1063 (finding 069): a fork copy's body
       if (fork) {
         const contents = body.get('contents') === undefined ? [] : parseItems(body.get('contents'));
         if (contents === undefined) { this.invalid(player, 'ContainerOpen'); return; }
-        const { hide } = this.forkCorpseAnswered(k, doc, cellKey, ref.key, contents, fork);
-        if (hide) await this.hideCorpseForNow(fork.chars, cellKey, ref.key);
+        if (fork.walk) { // finding 743: an escort's body: kept with each of them (followerpack.ts)
+          clearTimeout(fork.timer);
+          this.forkCorpseAsks.delete(k);
+          this.followerPacks?.bury(fork.walk, cellKey, contents, fork.fell);
+          for (const g of fork.gifts ?? []) this.followerPacks?.gift(g.charId, ref.key, g.item, g.n); // finding 482
+        } else {
+          const { hide } = this.forkCorpseAnswered(k, doc, cellKey, ref.key, contents, fork);
+          if (hide) await this.hideCorpseForNow(fork.chars, cellKey, ref.key);
+        }
         for (const w of fork.waiters) if (this.online(w.player)) await this.containerOpen(w.player, w.body, 'answered');
         return;
       }
       const asked = this.variantSeeds.get(k);
       this.variantSeeds.delete(k);
+      // Finding 740: this body carries what one character gave it; for everybody else it has its own things.
+      const own = asked?.own ?? this.variants.get(cellKey, ref.key, vphase)?.ownThings;
+      // Finding 566: and so does one a quest handed something before it moved him: the row is without it.
+      const laid = own ? undefined : asked?.laid ?? this.variantInv(cellKey, ref.key, vphase);
+      const read = laid && Object.keys(laid).length > 0 ? parseItems(body.get('contents')) : undefined;
+      const plain = own ?? (read && withInvDelta(read, negateDelta(laid!)));
+      if (plain) body.set('contents', jsToL(plain.map((i) => ({ id: i.id, n: i.n }))));
+      corpseGifts = asked?.gifts ?? [];
       if (this.variants.get(cellKey, ref.key, vphase)?.from === undefined && !(asked && asked.until >= Date.now())) {
         log('info', 'phase.variant_stale', { name: 'ContainerOpen', cellKey, key: ref.key, phase: vphase });
         return;
@@ -6282,11 +9237,27 @@ export class WorldState {
     const forkCorpse = vphase === undefined ? this.forkCorpseOf(player, doc, cellKey, ref.key) : undefined;
     if (forkCorpse) {
       const view = containerView(forkCorpse, player.charId, false, false);
+      this.unsearched.delete(`${player.charId}|${cellKey}|${ref.key}`); // finding 1802
       player.peer.sendEvent('ContainerState', { ...objRefToJs(ref), items: wireItems(view.items), stateSeq: view.stateSeq });
       log('info', 'phase.fork_corpse_open', { player: player.name, cellKey, key: ref.key });
       return;
     }
     if (vphase === undefined && this.parkOnForkCorpse(player, body, cellKey, ref.key)) return;
+    // Finding 1490: nobody has looked at this body yet. The living one on the sim peer has the same things on it.
+    const lying = vphase === undefined && !player.system ? this.lyingBody(player, cellKey, ref.key) : undefined;
+    if (lying) {
+      this.seedCopyCorpse(cellKey, ref.key, [player.charId], this.contentRefId?.(lying.home, ref.key), undefined, lying.lies.items ?? {});
+      if (this.parkOnForkCorpse(player, body, cellKey, ref.key)) return;
+    }
+    const packOf = player.system ? undefined : this.followerPacks?.of(player, cellKey, ref.key); // finding 740
+    if (packOf) {
+      const pack = this.followerPacks!.row(packOf.owner, ref.key);
+      if (!pack) { this.askFollowerPack(packOf, ref).waiters.push({ player, body }); return; }
+      this.restockPack(player, packOf, ref, pack);
+      const purse = pack.gold === undefined ? undefined : this.purseOf(player, pack, cellKey);
+      player.peer.sendEvent('ContainerState', { ...objRefToJs(ref), items: wireItems(pack.items), stateSeq: pack.stateSeq, ...(purse ? { gold: purse.gold } : {}) });
+      return;
+    }
     if (!this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpen', cellKey, ref.key)) return; // OT3-267: no state for a ref not in their phase; OT3-785: but the shared corpse they killed
     this.engageGhost(player, 'loot', cellKey, ref.key, { pulse: true, linger: LOOT_LINGER_MS }); // OT3-274
     // OT3-272: locked in their world (their quest's lock, or a content lock only someone else's
@@ -6347,6 +9318,30 @@ export class WorldState {
         log('info', 'world.container_seed_not_holder', { player: player.name, cellKey, key: ref.key, holder });
         return;
       }
+      // OT3-1063 finding 656: NOBODY HOLDS IT YET IS NOT "NOBODY WILL". For a second or two after a login
+      // the player's cell has no holder, and their list was believed there, for any ref at all, real
+      // or made up. It waits for the holder like any first open. The chargen rooms are never held:
+      // there the opener's own engine rolls the loot, but only of something the files put there.
+      if (player.system !== true && mode !== 'fallback' && holder === undefined && this.simExpected()) {
+        if (!isChargenCell(cellKey)) {
+          this.askSeed(player, body, cellKey, ref, ref.key, undefined);
+          return;
+        }
+        if (this.contentRefsKnown() && this.contentActorCell?.(ref.key)?.toLowerCase() !== cellKey.toLowerCase() && !(await this.fallbackSeedable(cellKey, ref.key))) {
+          metrics.wireChecks.inc({ check: 'seed_fallback_unknown_ref', result: 'refused' });
+          log('warn', 'world.container_seed_refused', { player: player.name, cellKey, key: ref.key, why: 'unknown_ref' });
+          return;
+        }
+      }
+      // OT3-1063 finding 655: A DOOR HOLDS NOTHING. The holder never answers for a ref that is no
+      // container (it has no contents to read), so the fallback made a human's list the contents of a
+      // door, a lever or a cup, and any item could be taken out of it.
+      if (player.system !== true && ref.kind === 'ref' && this.contentContainer?.(cellKey, ref.key) === false) {
+        metrics.wireChecks.inc({ check: 'seed_not_a_container', result: 'refused' });
+        log('warn', 'world.container_seed_refused', { player: player.name, cellKey, key: ref.key, why: 'not_a_container' });
+        this.moderationNote?.(player.accountKey, 'container_first_open');
+        return;
+      }
       // First opener's contents are the leveled-loot roll and become canonical; an
       // absent list captures an empty container. Later opens never overwrite -- except an
       // untouched empty row (isUnseededContainer), which a non-empty open re-seeds.
@@ -6374,17 +9369,19 @@ export class WorldState {
         // #365: no levelled list or merchant stocks more than a few dozen of one thing; a
         // stack past MAX_FIRST_OPEN_STACK is clamped, not trusted, and the gold is stripped
         // as before (#344 keeps the stack COUNT unbounded -- big containers become canonical).
-        const bigStack = contents.find((i) => i.id !== 'gold_001' && i.n > MAX_FIRST_OPEN_STACK);
+        const over = (i: { id: string; n: number }) => i.id !== GOLD && i.n > MAX_FIRST_OPEN_STACK
+          && !(i.n <= MAX_CONTENT_STACK && i.n * (this.itemValue?.(i.id) ?? Infinity) <= MAX_CONTENT_STACK_WORTH);
+        const bigStack = contents.find(over);
         if (goldIn > MAX_FIRST_OPEN_GOLD || (gold ?? 0) > MAX_FIRST_OPEN_GOLD || bigStack) {
           log('warn', 'world.container_first_open_implausible', { player: player.name, cellKey, key: ref.key, stacks: contents.length, gold: goldIn, purse: gold ?? 0, ...(bigStack ? { stack: bigStack.id, n: bigStack.n } : {}) });
           this.moderationNote?.(player.accountKey, 'container_first_open');
-          items = contents.filter((i) => i.id !== 'gold_001').map((i) => (i.n > MAX_FIRST_OPEN_STACK ? { ...i, n: MAX_FIRST_OPEN_STACK } : i));
+          items = contents.filter((i) => i.id !== 'gold_001').map((i) => (over(i) ? { ...i, n: MAX_FIRST_OPEN_STACK } : i));
           gold = undefined;
         }
       }
       // OT3-272: a human opener's client already shows its world's delta on its own copy
       // (invDeltas, or its engine ran the AddItem): that part of its contents is not the world's.
-      const ownDelta = player.system === true ? undefined : invDeltaOf(this.factsFor(player, cellKey), ref.key);
+      const ownDelta = player.system === true ? undefined : itemsOf(this.factAt(player, cellKey, ref.key).fact);
       if (ownDelta) items = withInvDelta(items, negateDelta(ownDelta));
       if (player.system === true && relevant) this.invEcho.noteSeed(cellKey, ref.key);
       // An unseeded row opened empty again stays as it is. A re-seed climbs past stateSeq 1,
@@ -6403,13 +9400,8 @@ export class WorldState {
           // first-seen counts. Trusted on the same first-opener rule as the stock it names, and
           // intersected with it: an id the merchant was not seen holding never restocks, and a
           // quest or bound (notable) item never does, whatever the client claims.
-          const restocking = parseIdList(body.get('restocking'));
-          if (restocking?.size) {
-            const restock = items.filter((i) => i.id.toLowerCase() !== GOLD && restocking.has(i.id.toLowerCase())
-              && !this.questItems.has(i.id.toLowerCase()) && !this.binding?.isBound(i.id))
-              .map((i) => ({ ...i }));
-            if (restock.length) cont.restock = restock;
-          }
+          const restock = this.restockingOf(items, body);
+          if (restock.length) cont.restock = restock;
           // OT3-1608 (finding 138): the record's restocking LEVELLED entries (the tables'), and
           // which first-seen units each spawned: the 24h restock rolls the sold ones again.
           const lev = this.merchantLevEntries?.(cellKey, ref.key);
@@ -6426,7 +9418,16 @@ export class WorldState {
     }
     // OT3-678: the copy's read is not the original's state: the holder is sent nothing (a
     // ContainerState naming R would be laid over the original in its home cell).
-    if (vphase !== undefined) { await this.seedAnswered(cellKey, ref.key); return; }
+    if (vphase !== undefined) {
+      for (const g of cont && cont.gold === undefined ? corpseGifts : []) { // finding 566
+        const view = containerView(cont!, g.charId, false, true);
+        view.items = withInvDelta(view.items, g.items);
+        view.stateSeq += 1;
+        this.cells.markDirty(cellKey);
+      }
+      await this.seedAnswered(cellKey, ref.key);
+      return;
+    }
     // OT3-380: a client-reported plant (organic) regrows for a character after 30 game days.
     if (!player.system && cont.gold === undefined) {
       // OT3-585: whether it regrows is the CONTENT's word (the container record's Organic or
@@ -6445,7 +9446,7 @@ export class WorldState {
       // rolls a plant at each regrowth. The shared row stays as the peer rolled it.
       if (cont.organic && !cont.stash && own && !cont.views?.[own.charId]
           && (this.viewAs?.(player, cellKey)?.charId ?? player.charId) === own.charId) {
-        const roll = this.organicRoll?.(cellKey, ref.key, player);
+        const roll = this.organicRoll?.(cellKey, ref.key, player, parseItems(body.get('contents')) ?? []);
         if (roll) {
           containerView(cont, own.charId, false, true, own.nowH, roll); this.cells.markDirty(cellKey);
           // s1561: each character's roll, beside the shared row it leaves alone.
@@ -6458,7 +9459,11 @@ export class WorldState {
     // this a merchant drained on day one stays drained for the life of the world: the engine
     // restocks on the client's own calendar, which only ever moved that client's LOCAL value,
     // and canonical is set once by the first opener and never again.
-    if (cont.goldOrigin !== undefined && cont.goldRestockAt !== undefined) {
+    // OT3-1063 finding 900: ...of a SHOP, which the content files place. Every live actor has a purse, so
+    // a bought pack animal's share (a runtime actor) is such a row too: its owner's goods were "sold-in
+    // stock", thrown away at the second restock.
+    const shop = ref.kind === 'ref';
+    if (shop && cont.goldOrigin !== undefined && cont.goldRestockAt !== undefined) {
       const nowH = absGameHours(this.cells.worldM7().time);
       if (nowH >= cont.goldRestockAt) {
         // Snapped forward from NOW rather than advanced by one period: a world left alone for
@@ -6482,8 +9487,9 @@ export class WorldState {
         }
         // OT3-367: what players sold in, still there a restock later, goes (stock stays bounded).
         if (cont.origin) {
-          const exp = expireSoldStock(cont.items, cont.origin, cont.soldSeen, (k) => this.questItems.has(k));
-          if (exp.seen.length) cont.soldSeen = exp.seen; else delete cont.soldSeen;
+          const exp = expireSoldStock(cont.items, cont.origin, cont.soldOver, (k) => this.soldKept.has(k));
+          if (Object.keys(exp.seen).length) cont.soldOver = exp.seen; else delete cont.soldOver;
+          delete cont.soldSeen; // the list an older build left
           this.cells.markDirty(cellKey);
           if (exp.removed > 0) {
             changed = true;
@@ -6499,7 +9505,7 @@ export class WorldState {
     }
     // OT3-640: the FIXED stock (first-seen, not a restocking entry) on its own per-item timer,
     // checked on every open like the 24h restock. Not on a corpse: a dead merchant sells nothing.
-    if (cont.gold !== undefined && this.fixedStockHours > 0 && doc.actorDeaths?.[ref.key] === undefined) {
+    if (shop && cont.gold !== undefined && this.fixedStockHours > 0 && doc.actorDeaths?.[ref.key] === undefined) {
       const fixed = restockFixedStock(cont, absGameHours(this.cells.worldM7().time), this.fixedStockHours, this.neverRestocks);
       if (fixed.changed) this.cells.markDirty(cellKey);
       if (fixed.added > 0) {
@@ -6508,14 +9514,22 @@ export class WorldState {
         log('debug', 'world.merchant_fixed_restock', { cellKey, key: ref.key, units: fixed.added });
       }
     }
+    if (doc.actorDeaths?.[ref.key] !== undefined && this.openBody(player, doc, cellKey, ref.key, cont)) this.cells.markDirty(cellKey); // findings 294, 1721, 1722
+    if (this.chestWithoutTaken(player, cont, cellKey, ref.key)) this.cells.markDirty(cellKey); // finding 1722
     const view = containerView(cont, player.system ? player.charId : (this.viewAs?.(player, cellKey)?.charId ?? player.charId), player.system === true, false);
     const purse = cont.gold === undefined ? undefined : this.purseOf(player, cont, cellKey);
+    const given = player.system ? view.items : withInvDelta(view.items, itemsOf(this.factAt(player, cellKey, ref.key).fact));
+    // Said, not judged: the page rolls a crate itself and shows that until this answer is there. On a slow line that is seconds,
+    // and a crate closed before it is emptied again by the engine ("not ours, not reported" in the page's log, live 2026-12-22).
+    const shown = player.system || cont.gold !== undefined ? undefined : parseItems(body.get('contents'));
+    if (shown && !sameContents(shown, given)) log('info', 'container.page_differed', { player: player.name, cellKey, refKey: ref.key,
+      page: shown.reduce((a, i) => a + i.n, 0), given: given.reduce((a, i) => a + i.n, 0), seeded: mode === 'answered' });
     player.peer.sendEvent('ContainerState', {
       ...objRefToJs(ref),
       // OT3-272: plus what their world's quests gave to / took from it (phase/inventory.ts).
       // OT3-972: each entry carries its stateful stacks (st): the client writes them onto the
       // objects it rebuilds, so a stored filled gem shows filled (an older client reads id and count).
-      items: wireItems(player.system ? view.items : withInvDelta(view.items, invDeltaOf(this.factsFor(player, cellKey), ref.key))),
+      items: wireItems(given),
       stateSeq: view.stateSeq,
       ...(purse !== undefined ? { gold: purse.gold } : {}),
       // OT3-179: the client clears the chest's owner, so taking back what you stored is no theft.
@@ -6547,6 +9561,10 @@ export class WorldState {
    *  merchant ref key, the purse delta applied, when. Spent by the late purse op of a resumed
    *  session (merchantGold), or forgotten after BARTER_PAIR_MS. */
   private readonly droppedBarters = new Map<string, { key: string; delta: number; at: number }>();
+  /** charId -> a trade cut off before any of its goods were heard. */
+  private readonly cutBarters = new Map<string, NonNullable<Player['lastBarter']>>();
+  /** `n` coins of a trade its session never showed go to (or off) the character's record, unless they are back already. */
+  tradeGold?: (player: Player, cellKey: string, n: number) => void;
 
   /**
    * OT3-1063 finding 040: A BARTER WHOSE SESSION DROPPED BEFORE ITS PURSE OP IS SETTLED HERE. The
@@ -6562,27 +9580,46 @@ export class WorldState {
    * needs the client's refund, which the server cannot make for it.
    */
   settleDroppedBarter(player: Player): void {
+    const untold = player.goldUntold;
+    delete player.goldUntold;
+    if (!player.system && untold && untold.n !== 0 && untold.packs === (player.packsTold ?? 0)) this.tradeGold?.(player, untold.cellKey, untold.n);
     const bd = player.lastBarter;
     if (player.system || !bd || !bd.cellKey || !bd.ref || bd.gold === 0) return;
     const cellKey = bd.cellKey;
     const ref = bd.ref;
-    this.enqueue(async () => {
+    const settle = (doc: CellDoc): void => {
       if (player.lastBarter !== bd) return; // its purse op came after all
       const now = Date.now();
       if (now - bd.at > BARTER_PAIR_MS) return;
+      if (!bd.goods && (player.itemsReported ?? 0) === (bd.reports ?? 0)) { // nothing of it was heard: it never was, unless the same page comes back and says the rest
+        if (player.charId) {
+          for (const [k, b] of this.cutBarters) if (now - b.at > BARTER_PAIR_MS) this.cutBarters.delete(k);
+          this.cutBarters.set(player.charId, { key: bd.key, gold: bd.gold, at: now, cellKey, ref });
+        }
+        log('info', 'world.dropped_barter_unsettled', { by: player.name, gold: bd.gold, why: 'no_goods', cellKey });
+        return;
+      }
       const failed = player.containerOpFailed;
       if (failed && failed.key === bd.key && failed.at >= bd.at - DROPPED_BARTER_SLACK_MS) {
         log('info', 'world.dropped_barter_unsettled', { by: player.name, gold: bd.gold, why: 'item_op_failed', cellKey });
         return;
       }
-      const doc = await this.cells.get(cellKey);
       const cont = doc.containers[bd.key];
       if (!cont) return;
       let landed = false;
       this.merchantGold(player, cont, ref, cellKey, -bd.gold, (ok) => { landed = ok; }, true);
+      // The page tells its pack up to a quarter of a second after the trade: cut in between, the record had the thing bought and
+      // the gold it was paid with.
+      const due = Math.min(0, bd.gold);
+      if (landed && due !== 0 && bd.packs !== undefined && bd.packs === (player.packsTold ?? 0)) this.tradeGold?.(player, cellKey, due);
       log('info', 'world.dropped_barter_settled', { by: player.name, goldDelta: -bd.gold, landed, cellKey });
       if (landed && player.charId) this.droppedBarters.set(player.charId, { key: bd.key, delta: -bd.gold, at: now });
-    }, cellKey);
+    };
+    // At once when no op of the merchant's cell is under way: a login that takes the character over reads its record in this very
+    // turn, and began with the old gold (finding 1899).
+    const doc = this.queue.idle(cellKey) ? this.cells.getCached(cellKey) : undefined;
+    if (doc) settle(doc);
+    else this.enqueue(async () => settle(await this.cells.get(cellKey)), cellKey);
   }
 
   /** MERCHANT PURSE OP (economy finding 1). The delta is client-stated, so: only a player in
@@ -6592,12 +9629,14 @@ export class WorldState {
    *  by at least as much), and never below 0; at most GOLD_OPS_PER_MIN. Refused ops change
    *  nothing (the client's local figure is corrected by the next ContainerState). */
   private merchantGold(player: Player, cont: CellDoc['containers'][string], ref: ObjRef, cellKey: string,
-    goldDelta: number, reply: (ok: boolean, reason: string | undefined, stateSeq: number) => void, dropped = false): void {
+    goldDelta: number, reply: (ok: boolean, reason: string | undefined, stateSeq: number) => void, dropped = false, feeOnly = false): void {
     // OT3-1063 finding 040: the purse op of a barter the server already settled when the session
     // dropped (settleDroppedBarter), sent late by the same client once its session resumed: it is
     // that same trade, so it is answered as landed and changes nothing (a sale's fall would be
     // refused as no_barter and noted; a purchase's rise would be paid twice).
-    if (!player.system && !dropped && player.charId) {
+    if (!player.system && !dropped && !feeOnly && player.charId) {
+      const cut = this.cutBarters.get(player.charId);
+      if (cut && cut.key === ref.key) { this.cutBarters.delete(player.charId); if (Date.now() - cut.at <= BARTER_PAIR_MS) player.lastBarter ??= cut; }
       const d = this.droppedBarters.get(player.charId);
       const bd = player.lastBarter;
       const ownPair = bd && bd.key === ref.key && Date.now() - bd.at <= BARTER_PAIR_MS;
@@ -6615,14 +9654,18 @@ export class WorldState {
     // OT3-539: the claim is the client's own, so it counts only up to gold the server saw in the
     // pack: what it holds now, or held before a recent snapshot showed it fall (the payment
     // itself). No pack doc to judge by (never treated as guilt): the claim as stated.
-    const bd = player.lastBarter;
+    // Finding 1692: `feeOnly`: the client says no Barter window made this rise (training, a spell, a repair, a trip).
+    // The trade before it is another matter: an even swap sends no purse op of its own, and a sale's waits for its
+    // items' answers. Judged by that trade, the fee was refused, or it used up the sale's half. A fee is held to the
+    // pack like any other (feepair.ts), so the word buys nothing.
+    const bd = feeOnly ? undefined : player.lastBarter;
     const claimed = bd && bd.key === ref.key && Date.now() - bd.at <= BARTER_PAIR_MS ? Math.max(0, -bd.gold) : 0;
     const heldGold = claimed > 0 ? this.heldCount?.(player, GOLD) : undefined;
     const peak = player.goldPeak && Date.now() - player.goldPeak.at <= GOLD_PEAK_MS ? player.goldPeak.n : 0;
     const paidIn = heldGold === undefined ? claimed : Math.min(claimed, Math.max(heldGold, peak));
     // OT3-585: what the server saw this player sell here since the last purse op (closed by this one).
-    const sale = player.system || this.goldCheck === 'off' ? undefined : this.closeSaleTally(player, ref.key, Date.now());
-    const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta, sale, dropped);
+    const sale = player.system || feeOnly || this.goldCheck === 'off' ? undefined : this.closeSaleTally(player, ref.key, Date.now());
+    const why = player.system ? undefined : this.goldOpRefusal(player, ref.key, goldDelta, sale, dropped, feeOnly);
     if (why) {
       metrics.merchantGoldRefused.inc({ why, mode: this.goldCheck });
       log('warn', 'world.merchant_gold_refused', { by: player.name, account: player.accountKey, goldDelta, why, mode: this.goldCheck, cellKey });
@@ -6639,6 +9682,7 @@ export class WorldState {
     // A DELTA, not an absolute: deltas from two players at one shared purse commute.
     const purse = this.purseOf(player, cont, cellKey);
     const before = purse.gold ?? 0;
+    const packs = player.packsTold ?? 0;
     // OT3-278 (false-positives F3): the purse FELL = the merchant paid the player that much (a
     // sale): a server-seen gold credit for the inventory budget. From the purse this character
     // sees (economy's per-character view), never more than it holds.
@@ -6679,11 +9723,16 @@ export class WorldState {
       const fee = gated ? goldDelta - paid : 0;
       const seen = Math.max(this.heldCount?.(player, GOLD) ?? 0, peak);
       if (fee > seen) anomaly = true;
-      else purseRose(player, paid, fee, { cellKey, goldDelta, ...(cont.goldOrigin !== undefined ? { goldOrigin: cont.goldOrigin } : {}) });
+      else purseRose(player, paid, fee, { cellKey, goldDelta, ...(cont.goldOrigin !== undefined ? { goldOrigin: cont.goldOrigin } : {}) }, Date.now(), ref.key); // finding 220
     }
     if (anomaly) {
       this.moderationNote?.(player.accountKey, 'merchant_gold_delta');
       log('warn', 'world.merchant_gold_anomaly', { by: player.name, account: player.accountKey, goldDelta, goldOrigin: cont.goldOrigin, cellKey });
+    }
+    if (!player.system && !dropped && goldDelta > 0 && bd && bd.key === ref.key && bd.packs === packs) { // the pack is told after the purse
+      const n = -Math.min(goldDelta, claimed);
+      const had = player.goldUntold?.packs === packs ? player.goldUntold.n : 0;
+      player.goldUntold = { n: had + n, packs, cellKey };
     }
     if (purse !== cont) {
       // This character's own view: nobody else sees it, so nothing is relayed.
@@ -6769,16 +9818,18 @@ export class WorldState {
   }
 
   /** Why this purse op is not one a barter/service makes, or undefined. Off: never. */
-  private goldOpRefusal(player: Player, key: string, goldDelta: number, sale?: { sold: number }, dropped = false): string | undefined {
+  private goldOpRefusal(player: Player, key: string, goldDelta: number, sale?: { sold: number }, dropped = false, feeOnly = false): string | undefined {
     if (this.goldCheck === 'off') return undefined;
     const now = Date.now();
     const w = player.goldOpWindow && now - player.goldOpWindow.at < 60_000 ? player.goldOpWindow : { at: now, n: 0 };
     w.n += 1;
     player.goldOpWindow = w;
     if (w.n > GOLD_OPS_PER_MIN) return 'rate';
-    if (!dropped && !this.talkingTo?.(key, player.id)) return 'not_talking'; // a dropped session's talk is released
     const bd = player.lastBarter;
-    const paired = bd && bd.key === key && now - bd.at <= BARTER_PAIR_MS ? bd : undefined;
+    const paired = !feeOnly && bd && bd.key === key && now - bd.at <= BARTER_PAIR_MS ? bd : undefined;
+    // Finding 1501: nor does a trade said again after a dead line have its talk any more (bounded below by what it says).
+    const again = paired !== undefined && (player.replaysUntil ?? 0) > now;
+    if (!dropped && !again && !this.talkingTo?.(key, player.id)) return 'not_talking'; // a dropped session's talk is released
     if (goldDelta < 0) {
       // The merchant paid out: only a sale does that, and a sale is a Barter window, which
       // reports the player's own gold rise first (objects.lua onBarterClose).
@@ -6844,10 +9895,221 @@ export class WorldState {
   }
 
   /** Resolves true when a human put landed (its item left the pack for good: see handleEvent). */
+  // OT3-1063 finding 294: AN ARROW LEFT IN A PEER NPC IS THE SHOOTER'S. Vanilla stores a shot arrow
+  // in the victim (fProjectileThrownStoreChance) for the shooter to take back from the body. The
+  // peer stored an avatar's arrow in the SHARED actor, so the holder's seed carried it into every
+  // character's copy of the corpse (OT3-82): a friend looted it, and the shooter got it back too.
+  // The peer now stores nothing (combat.cpp projectileHit) and reports the arrow here; it waits,
+  // per character, until the corpse is opened or looted and then lands in the shooter's own copy.
+  // Peer only; bounded; in memory (a restart forgets unlooted stuck arrows, as a respawn would).
+  // Finding 295: the held arrows are in the cell doc (stuckArrows), saved with it: kept in memory
+  // only, a restart before the corpse was looted lost them.
+  static MAX_STUCK_KEYS = 256; // per cell
+  static MAX_STUCK_PER_CHAR = 64;
+  private arrowStuck(player: Player, body: LTable): void {
+    if (player.system !== true) { this.invalid(player, 'PeerArrowStuck'); return; }
+    const ref = parseObjRef(body);
+    const cellKey = str(body.get('cellKey'), MAX_CELL_KEY);
+    const item = str(body.get('item'), MAX_RECORD_ID)?.toLowerCase();
+    const by = finite(body.get('by'));
+    const shooter = by === undefined ? undefined : this.roster.get(by);
+    if (!ref || !cellKey || !item || this.isKnownItem?.(item) === false) { this.invalid(player, 'PeerArrowStuck'); return; }
+    if (!shooter || shooter.system === true || !shooter.charId) return; // nobody to keep it for
+    const charId = shooter.charId;
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey);
+      if (!doc) return;
+      const all = (doc.stuckArrows ??= {});
+      let byChar = all[ref.key];
+      if (!byChar) {
+        const keys = Object.keys(all);
+        if (keys.length >= WorldState.MAX_STUCK_KEYS) delete all[keys[0]!];
+        all[ref.key] = byChar = {};
+      }
+      const items = (byChar[charId] ??= {});
+      let total = 0;
+      for (const v of Object.values(items)) total += v;
+      if (total >= WorldState.MAX_STUCK_PER_CHAR) return;
+      items[item] = (items[item] ?? 0) + 1;
+      this.cells.markDirty(cellKey);
+      log('info', 'world.arrow_stuck', { cellKey, key: ref.key, by: shooter.name, item }); // s1681
+    }, cellKey);
+  }
+
+  /** Finding 1721: WHAT A CHARACTER PUT ON A BODY IS THEIRS WHEN HE STANDS AGAIN. The body's row goes when the death is forgotten
+   *  (in a busy cave after 24 minutes), and with it went what somebody too heavily laden had left there to fetch; the
+   *  original leaves such a body lying for good. As at a cell's reset (CellStore.resetCell), what was PUT rides through: he
+   *  carries it, and whoever kills him next finds their own on their own copy of the body. */
+  private static MAX_LAID_KEYS = 256; // per cell
+  private keepLaid(doc: CellDoc, cellKey: string, refKey: string, own: readonly string[] = [], cont: CellDoc['containers'][string] | undefined = doc.containers[refKey]): void {
+    if (!refKey.startsWith('c:') || !cont?.views || cont.gold !== undefined) return;
+    for (const [c, items] of laidBy(cont, (ch, id) => this.artifactTaken?.(ch, cellKey, refKey, id) === true)) {
+      if (own.includes(c)) continue; // finding 1720: they keep the body itself
+      const all = (doc.leftOn ??= {});
+      const keys = Object.keys(all);
+      if (!all[refKey] && keys.length >= WorldState.MAX_LAID_KEYS) delete all[keys[0]!];
+      const at = (all[refKey] ??= {}), have = { items: at[c] ?? [] };
+      addItems(have, items);
+      at[c] = have.items;
+      this.cells.markDirty(cellKey);
+    }
+  }
+  private applyLaid(doc: CellDoc, cellKey: string, refKey: string, cont: CellDoc['containers'][string], only?: readonly string[]): boolean {
+    const byChar = doc.leftOn?.[refKey];
+    if (!byChar || cont.gold !== undefined) return false;
+    let any = false;
+    for (const [c, items] of Object.entries(byChar)) {
+      if (only && !only.includes(c)) continue;
+      const view = this.bodyCopy(cont, c, cellKey, refKey);
+      addItems(view, items);
+      view.stateSeq += 1;
+      delete byChar[c];
+      any = true;
+    }
+    if (Object.keys(byChar).length === 0) delete doc.leftOn![refKey];
+    if (Object.keys(doc.leftOn!).length === 0) delete doc.leftOn;
+    return any;
+  }
+
+  /** Finding 1722: AN ARTIFACT IS EARNED ONCE BY EACH CHARACTER (DECISIONS-V2 OT3-410). Whoever is no quest's stands again for
+   *  everybody, his killer too: Dreveni Hlaren had a Staff of Magnus for the same character every three days. The questloot
+   *  ledger knows what they have had from him; their copy of his next body is without it. */
+  isArtifact?: (itemId: string) => boolean;
+  artifactTaken?: (charId: string, cellKey: string, refKey: string, itemId: string) => boolean;
+  private bodyCopy(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string): ReturnType<typeof containerView> {
+    const old = cont.views?.[charId], view = containerView(cont, charId, false, true);
+    if (!old && view !== cont) view.items = view.items.filter((i) => this.artifactTaken?.(charId, cellKey, refKey, i.id) !== true);
+    return view;
+  }
+  /** Makes their copy when the row has something they have had from him already. */
+  private withoutTaken(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string): boolean {
+    if (cont.gold !== undefined || cont.views?.[charId] || !cont.items.some((i) => this.artifactTaken?.(charId, cellKey, refKey, i.id) === true)) return false;
+    this.bodyCopy(cont, charId, cellKey, refKey).stateSeq += 1;
+    return true;
+  }
+  /** ... and a chest's copy goes when its owner has been away for long (pruneIdleViews): the artifact is not in the next one. */
+  private chestWithoutTaken(player: Player, cont: CellDoc['containers'][string], cellKey: string, refKey: string): boolean {
+    return !player.system && !!player.charId && !cont.stash && !cont.views?.[player.charId]
+      && !cont.items.some((i) => this.keptItems.has(i.id.toLowerCase())) && this.withoutTaken(cont, player.charId, cellKey, refKey);
+  }
+  /** Finding 1722: it lies there again, so they have not had it (what they put back can look like the untouched row, and go). */
+  onArtifactReturned?: (charId: string, cellKey: string, refKey: string, itemId: string) => void;
+  /** Finding 1841: WHAT THEY WERE HANDED IS OFF THEIR COPY OF THE BODY. A quest's thing nobody has picked up is given to every
+   *  killer after three minutes (questloot.ts), and it lay on the body too, for a minute or for hours: whoever searched it then
+   *  had two. Theirs only: the row and the others' copies are as they were. */
+  offTheBody(player: Player, cellKey: string, refKey: string, itemId: string): void {
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey), d = doc.actorDeaths?.[refKey], cont = doc.containers[refKey];
+      if (typeof d !== 'object' || !player.charId || cont?.gold !== undefined) return;
+      if (!cont) ((d.paid ??= {})[player.charId] ??= []).push(itemId);
+      else {
+        const seq = this.lessPaid(cont, player.charId, cellKey, refKey, itemId);
+        const ref = parseRefKey(refKey);
+        if (seq !== undefined && ref) player.peer.sendEvent('ContainerUpdate', { ...objRefToJs(ref), delta: { itemId, dn: -1 }, stateSeq: seq });
+      }
+      this.cells.markDirty(cellKey);
+    }, cellKey);
+  }
+  /** Finding 1802: they killed this one before and searched that body. This one is their friends': their own copy of it is empty.
+   *  Not when that was just now, nobody has given them a body of their own (keepKillersBody) and they have not looked: then this is it. */
+  private noShare(charId: string, cellKey: string, refKey: string): void {
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey), d = doc.actorDeaths?.[refKey], cont = doc.containers[refKey];
+      if (typeof d !== 'object' || cont?.gold !== undefined) return;
+      const own = doc.forkCorpses?.[refKey]?.chars.includes(charId) === true
+        || [...this.forkCorpseAsks].some(([k, ask]) => !ask.late && k.startsWith(`${cellKey}|${refKey}|`) && ask.chars.includes(charId));
+      if (!own && Date.now() - (this.unsearched.get(`${charId}|${cellKey}|${refKey}`) ?? 0) <= WorldState.UNSEARCHED_MS) return;
+      if (cont) this.emptyCopy(cont, charId, cellKey, refKey); else (d.had ??= []).push(charId);
+      this.cells.markDirty(cellKey);
+    }, cellKey);
+  }
+  /** Finding 2212: did this one stand up again for them once, because their quest needs him? His own things were on the first body,
+   *  so there is nothing of his on any later one, whoever killed him. */
+  stoodUp?: (charId: string, refKey: string) => boolean;
+  /** ... so they have a copy of their own of it, with nothing on it yet. True = made now. */
+  private laterBody(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string): boolean {
+    if (cont.gold !== undefined || cont.views?.[charId] || this.stoodUp?.(charId, refKey) !== true) return false;
+    this.emptyCopy(cont, charId, cellKey, refKey);
+    return true;
+  }
+  private emptyCopy(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string): void {
+    const view = this.bodyCopy(cont, charId, cellKey, refKey);
+    view.items = []; view.stateSeq += 1;
+  }
+  private lessPaid(cont: CellDoc['containers'][string], charId: string, cellKey: string, refKey: string, itemId: string): number | undefined {
+    const view = this.bodyCopy(cont, charId, cellKey, refKey), at = view.items.findIndex((i) => i.id.toLowerCase() === itemId.toLowerCase());
+    if (at < 0) return undefined;
+    if (--view.items[at]!.n <= 0) view.items.splice(at, 1);
+    return ++view.stateSeq;
+  }
+  private openBody(player: Player, doc: CellDoc, cellKey: string, refKey: string, cont: CellDoc['containers'][string]): boolean {
+    if (!player.system) this.unsearched.delete(`${player.charId}|${cellKey}|${refKey}`); // finding 1802
+    const late = typeof doc.actorDeaths?.[refKey] === 'object' && !player.system && !!player.charId && this.laterBody(cont, player.charId, cellKey, refKey); // finding 2212: before anything is laid on it for them
+    let any = this.applyStuck(doc, cellKey, refKey, cont) || late;
+    const d = doc.actorDeaths?.[refKey], paid = typeof d === 'object' ? d.paid : undefined;
+    if (paid && cont.gold === undefined) {
+      for (const [c, items] of Object.entries(paid)) for (const i of items) this.lessPaid(cont, c, cellKey, refKey, i);
+      delete (d as { paid?: unknown }).paid;
+      any = true;
+    }
+    any = this.applyGifts(d, cellKey, refKey, cont) || any;
+    if (typeof d === 'object' && d.had && cont.gold === undefined) {
+      for (const c of d.had) this.emptyCopy(cont, c, cellKey, refKey);
+      delete d.had;
+      any = true;
+    }
+    return (!player.system && !!player.charId && this.withoutTaken(cont, player.charId, cellKey, refKey)) || any;
+  }
+
+  /** Finding 1621: what his own death script puts on him, into each killer's copy of the shared body. */
+  private applyGifts(d: NonNullable<CellDoc['actorDeaths']>[string] | undefined, cellKey: string, refKey: string, cont: CellDoc['containers'][string]): boolean {
+    if (typeof d !== 'object' || !d.gifts || cont.gold !== undefined) return false;
+    let any = false;
+    for (const [c, items] of Object.entries(d.gifts)) for (const [item, n] of Object.entries(items)) {
+      if (n <= 0) continue;
+      items[item] = 0; // laid: the same report again adds nothing
+      any = true;
+      // Finding 646: with script classes off the holder's body ran the same script and holds it already.
+      if ((cont.origin ?? cont.items).reduce((sum, i) => sum + (i.id.toLowerCase() === item ? i.n : 0), 0) >= n) continue;
+      const view = this.bodyCopy(cont, c, cellKey, refKey), stack = view.items.find((i) => i.id.toLowerCase() === item && !i.st);
+      if (stack) stack.n += n; else view.items.push({ id: item, n });
+      view.stateSeq += 1;
+    }
+    return any;
+  }
+
+  /** Finding 294: the stuck arrows waiting for this corpse, into each shooter's own copy. */
+  private applyStuck(doc: CellDoc, cellKey: string, refKey: string, cont: CellDoc['containers'][string]): boolean {
+    const laid = this.applyLaid(doc, cellKey, refKey, cont);
+    const byChar = doc.stuckArrows?.[refKey];
+    if (!byChar || cont.gold !== undefined) return laid;
+    delete doc.stuckArrows![refKey];
+    for (const [charId, items] of Object.entries(byChar)) {
+      const view = this.bodyCopy(cont, charId, cellKey, refKey);
+      for (const [id, n] of Object.entries(items)) {
+        const have = view.items.find((i) => i.id.toLowerCase() === id && !i.st);
+        if (have) have.n += n; else view.items.push({ id, n });
+      }
+      view.stateSeq += 1;
+    }
+    return true;
+  }
+
   private async containerOp(player: Player, body: LTable, held = false,
     pre?: { held?: number; n?: number; debited?: boolean; states?: ItemStateDoc[]; named?: NamedStack[] }): Promise<boolean | void> {
     const got = await this.docAndRef(player, body, 'ContainerOpRequest');
-    if (!got) return;
+    if (!got) {
+      // Finding 1501: never in silence. Unanswered, what was taken stayed in the pack and in the chest, and a thing put away
+      // was in neither.
+      const id = finite(body.get('opId')), what = body.get('op');
+      if (!player.system && id !== undefined && (what === 'take' || what === 'put')) {
+        const took = what === 'take' ? str(body.get('itemId'), MAX_RECORD_ID) : undefined, n = itemCount(body.get('n'), took);
+        if (took && n !== undefined) this.undoAcquired(player, took, n);
+        player.containerOpFailed = { key: parseObjRef(body)?.key ?? '', at: Date.now() };
+        player.peer.sendEvent('ContainerOpResult', { opId: id, ok: false, reason: 'refused', stateSeq: 0 });
+      }
+      return;
+    }
     const { doc, ref, cellKey } = got;
     if (this.parkOnSeed(player, body, cellKey, ref.key)) { // its first seed is on its way
       if (!player.system) player.containerOpFailed = { key: ref.key, at: Date.now() }; // OT3-1063 finding 040: undecided
@@ -6855,7 +10117,15 @@ export class WorldState {
     }
     const opId = finite(body.get('opId'));
     const forkCorpse = this.forkCorpseOf(player, doc, cellKey, ref.key); // OT3-1063 (finding 069): their own copy of it
-    if (opId !== undefined && !forkCorpse && !this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267; OT3-785
+    const packOf = forkCorpse || player.system ? undefined : this.followerPacks?.of(player, cellKey, ref.key); // finding 740
+    const pack = packOf && this.followerPacks!.row(packOf.owner, ref.key);
+    const packAsk = packOf && !pack ? this.packAsks.get(`${packOf.owner}|${ref.key}`) : undefined;
+    if (packAsk && packAsk.ops.filter((o) => o.player === player).length < SEED_ASK_MAX_PARKED) {
+      packAsk.ops.push({ player, body });
+      player.containerOpFailed = { key: ref.key, at: Date.now() }; // undecided, as below
+      return;
+    }
+    if (opId !== undefined && !forkCorpse && !packOf && !this.sharedCorpseOf(player, doc, cellKey, ref.key) && this.phaseRefused(player, 'ContainerOpRequest', cellKey, ref.key)) { // OT3-267; OT3-785
       if (!player.system) player.containerOpFailed = { key: ref.key, at: Date.now() }; // OT3-1063 finding 040
       player.peer.sendEvent('ContainerOpResult', { opId, ok: false, reason: PHASE_REFUSED, stateSeq: doc.containers[ref.key]?.stateSeq ?? 0 });
       return;
@@ -6874,23 +10144,26 @@ export class WorldState {
       this.invalid(player, 'ContainerOpRequest');
       return;
     }
-    const cont = forkCorpse ?? doc.containers[ref.key];
+    const cont = forkCorpse ?? (packOf ? pack : doc.containers[ref.key]);
     const reply = (ok: boolean, reason: string | undefined, stateSeq: number) => {
       // OT3-1063 finding 040: a take or put that did not land, for settleDroppedBarter.
       if (!ok && !isGold && !player.system) player.containerOpFailed = { key: ref.key, at: Date.now() };
+      // Finding 902: the client puts a refused sale back into the pack, as it does a refused drop
+      // (059): credited up to what the record held (pre.n), classification only.
+      if (!ok && op === 'put' && !player.system && pre?.debited && pre.n) itemSources.credit(player, 'returned', itemId, pre.n, player.cellKey, Date.now(), true);
       player.peer.sendEvent('ContainerOpResult', { opId, ok, ...(reason ? { reason } : {}), stateSeq });
     };
     // OT3-503 slice 7: an overflow copy of a hub cell writes nothing back, so nothing changes hands.
     if (!player.system && this.cellCopy?.(cellKey)) { reply(false, 'hub_copy', cont?.stateSeq ?? 0); return; }
     // OT3-272 (phase/inventory.ts): the lock their quest put there, the echo of a quest's item
     // move, and a quest gift recovered from a ref that has no row.
-    const viewerFacts = player.system ? undefined : this.factsFor(player, cellKey);
+    const { home, fact: ownFact } = this.factAt(player, cellKey, ref.key); // finding 760: a relocated NPC's gift is under its home
     if (!isGold && !player.system && ((v) => lockRefused(v.docLock, v.fact, this.contentLock?.(cellKey, ref.key)))(this.lockView(player, doc, cellKey, ref.key))) { // OT3-1619
       log('info', 'world.container_op_locked', { player: player.name, cellKey, key: ref.key, op, itemId }); // OT3-1063 pass 80: never silent
       reply(false, 'locked', cont?.stateSeq ?? 0);
       return;
     }
-    if (!isGold && itemId && n !== undefined && this.phaseCapture?.relevant(cellKey, ref.key)) {
+    if (!isGold && itemId && n !== undefined && (this.phaseCapture?.relevant(home, ref.key) || this.escortBodyHome(player, cellKey, ref.key) !== undefined)) {
       const signed = op === 'put' ? n : -n;
       const echo = player.system !== true
         ? this.invEcho.humanEcho(player.charId, cellKey, ref.key, itemId, signed, body.get('script') === true)
@@ -6909,21 +10182,23 @@ export class WorldState {
         // explained a forged take of an item a refused removeitem had named.
         log('info', 'world.container_script_echo', { from: player.name, cellKey, key: ref.key, op, itemId, n });
         reply(true, undefined, cont?.stateSeq ?? 0);
-        return true;
+        // Finding 910: nor did it come OUT of the pack. prePut took it off the server's record as for
+        // any put, and "landed" kept it off: Fargoth's 300 gold in the stump cost the player 300.
+        return body.get('script') !== true;
       }
-      if (player.system === true && !held) {
+      if (player.system === true && !held && this.phaseCapture) {
         // Its attributed copy may still be on its way: decide one window from now.
-        const t = setTimeout(() => this.enqueue(async () => { await this.containerOp(player, body, true); }, cellKey), this.phaseCapture.windowMs);
+        const t = guardedTimeout('container_put_wait', () => this.enqueue(async () => { await this.containerOp(player, body, true); }, cellKey), this.phaseCapture.windowMs);
         (t as { unref?: () => void }).unref?.();
         return;
       }
     }
-    const delta = player.system ? undefined : invDeltaOf(viewerFacts, ref.key);
+    const delta = player.system || packOf ? undefined : itemsOf(ownFact); // finding 708: a pack has them in it
     const owner = this.viewerOf(player, cellKey) === player.charId;
     if (!cont && op === 'take' && delta && itemId && n !== undefined) {
       const plan = planTake(0, deltaCount(delta, itemId), n, owner);
       if (plan.ok) {
-        this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta, itemId, plan.fromDelta, viewerFacts?.[ref.key]));
+        this.writeFact?.(player.charId, home, ref.key, consumeDelta(delta, itemId, plan.fromDelta, ownFact));
         player.questTriggerAt = Date.now();
         itemSources.credit(player, 'container', itemId, n, cellKey); // OT3-278
         if (player.charId) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
@@ -6937,7 +10212,8 @@ export class WorldState {
       return;
     }
     if (isGold) {
-      this.merchantGold(player, cont, ref, cellKey, goldDelta ?? 0, reply);
+      this.merchantGold(player, cont, ref, cellKey, goldDelta ?? 0, reply, false, body.get('fee') === true && (goldDelta ?? 0) > 0);
+      if (packOf) this.followerPacks!.touch(packOf.owner);
       return;
     }
     // Past the gold branch this is take/put, so both are present -- but the validation above is
@@ -6963,7 +10239,8 @@ export class WorldState {
     // into this character's own per-character copy of a chest or corpse reaches nobody (containerView:
     // only a purse, the peer and a character-less account share the row), so a new account may store its
     // things; only a SHARED row (merchant, system) stays contained.
-    const ownCopy = !player.system && !!player.charId && cont.gold === undefined;
+    // Finding 740: a companion's pack is its owner's own; for a friend on the same walk it is somebody else's.
+    const ownCopy = !player.system && !!player.charId && (packOf ? packOf.owner === player.charId : cont.gold === undefined);
     if (op === 'put' && !ownCopy && this.contained(player)) {
       metrics.containedActions.inc({ action: 'put' });
       log('warn', 'contain.put_refused', { player: player.name, account: player.accountKey, itemId });
@@ -6971,11 +10248,16 @@ export class WorldState {
       return;
     }
     // OT3-82: take/put land on this character's own copy (shared for merchants and the peer).
-    const sharedRow = player.system === true || !player.charId || cont.gold !== undefined; // containerView returns the row
+    const sharedRow = !ownCopy; // containerView returns the row
     // OT3-178: a bound item never reaches anyone else, so it may not go into a SHARED row (a
     // merchant's stock, the peer's). OT3-367: a character's OWN copy of a chest is seen by
     // nobody else (a stronghold guest only looks), so an artifact can be stored at home.
     if (op === 'put' && !player.system && sharedRow && this.binding?.isBound(itemId)) {
+      reply(false, 'bound', cont.stateSeq);
+      return;
+    }
+    if (op === 'take' && packOf && sharedRow && this.binding?.isBound(itemId)) { // the owner's artifact stays the owner's
+      this.undoAcquired(player, itemId, n);
       reply(false, 'bound', cont.stateSeq);
       return;
     }
@@ -6989,7 +10271,7 @@ export class WorldState {
       const unowned = pre.held !== undefined && pre.held < n;
       if (unknown || unowned) {
         const tradeHeld = player.tradeHoldUntil !== undefined && Date.now() < player.tradeHoldUntil;
-        const refuse = this.refuseUnownedPuts && (sharedRow || tradeHeld);
+        const refuse = this.refuseUnownedPuts && (sharedRow || tradeHeld || packOf !== undefined); // a friend can take it out
         metrics.unownedPuts.inc({ row: sharedRow ? 'shared' : 'private', result: refuse ? 'refused' : 'counted' });
         this.moderationNote?.(player.accountKey, 'unowned_put');
         log('warn', 'world.unowned_put', { player: player.name, account: player.accountKey, cellKey, key: ref.key, itemId, n, held: pre.held ?? null, unknown, shared: sharedRow, tradeHeld, refused: refuse });
@@ -7003,8 +10285,10 @@ export class WorldState {
     const worldHView = absGameHours(this.cells.worldM7().time);
     const nowHView = worldHView + (player.system ? 0 : (this.personalOffsetHours?.(player) ?? 0));
     if (!player.system && expireOrganicViews(cont, worldHView, player.charId ? { charId: player.charId, nowH: nowHView } : undefined)) this.cells.markDirty(cellKey);
-    const view = containerView(cont, player.charId, player.system === true, true, nowHView);
-    const shared = view === cont;
+    if (doc.actorDeaths?.[ref.key] !== undefined && this.openBody(player, doc, cellKey, ref.key, cont)) this.cells.markDirty(cellKey); // findings 294, 1721, 1722
+    if (this.chestWithoutTaken(player, cont, cellKey, ref.key)) this.cells.markDirty(cellKey); // finding 1722
+    const view = packOf ? cont : containerView(cont, player.charId, player.system === true, true, nowHView);
+    const shared = view === cont && !packOf;
     const item = view.items.find((i) => i.id === itemId);
     let fromBase = n; // OT3-272: of a take, what the row gives (the rest is the taker's quest gift)
     let moved: ItemStateDoc[] = []; // OT3-969: the row's stacks a take hands the taker's record
@@ -7028,7 +10312,7 @@ export class WorldState {
       // A pickpocket repeat is a free copy and is refused; any other repeat from a shared row (a
       // merchant: buy, sell back, buy again is honest) is only counted. A quest gift the
       // character's own world added (fromDelta) is theirs to take.
-      if (shared && plan.fromDelta === 0 && this.questItems.has(itemId.toLowerCase()) && !player.system && player.charId
+      if (shared && plan.fromDelta === 0 && this.keptItems.has(itemId.toLowerCase()) && !player.system && player.charId
           && this.questItemTakenBefore?.(player, cellKey, ref.key, itemId.toLowerCase())) {
         const pick = body.get('pick') === true;
         metrics.pickpocketChecks.inc({ result: pick ? 'quest_repeat_refused' : 'quest_repeat_observed' });
@@ -7044,7 +10328,7 @@ export class WorldState {
       fromBase = plan.fromBase;
       if (plan.fromDelta > 0) {
         // Recovered once: the fact goes down by what was taken from it, the row is not touched.
-        this.writeFact?.(player.charId, cellKey, ref.key, consumeDelta(delta!, itemId, plan.fromDelta, viewerFacts?.[ref.key]));
+        this.writeFact?.(player.charId, home, ref.key, consumeDelta(delta!, itemId, plan.fromDelta, ownFact));
         if (fromBase === 0) {
           if (player.charId) this.binding?.noteLoot(player.charId, itemId, this.lootParty?.(player) ?? []);
           reply(true, undefined, view.stateSeq);
@@ -7064,8 +10348,8 @@ export class WorldState {
       // and again (a sellable dupe).
       // (OT3-278 worldevents: every quest-item take is noted, kept or depleted, for the quest
       // corpse-loot rule's "already looted it".)
-      const questItem = this.questItems.has(itemId.toLowerCase());
-      if (questItem && !player.system) this.onQuestItemTaken?.(player, cellKey, ref.key, itemId.toLowerCase());
+      const questItem = this.keptItems.has(itemId.toLowerCase());
+      if ((questItem || this.isArtifact?.(itemId) === true) && !player.system) this.onQuestItemTaken?.(player, cellKey, ref.key, itemId.toLowerCase());
       if (shared && questItem) {
         reply(true, undefined, view.stateSeq);
         log('debug', 'world.quest_item_kept', { itemId, by: player.name, cellKey });
@@ -7082,7 +10366,8 @@ export class WorldState {
       item!.n -= fromBase;
       if (item!.n === 0) view.items.splice(view.items.indexOf(item!), 1);
       // OT3-640: a merchant's fixed stock just went short: its return timer starts at the sale.
-      if (shared && this.fixedStockHours > 0) noteStockShort(cont, itemId, nowHView, this.neverRestocks);
+      if (shared) noteSoldTaken(cont, itemId); // finding 917
+      if (shared && this.fixedStockHours > 0) noteStockShort(cont, itemId, worldHView, this.neverRestocks); // finding 1489: the shelf is everybody's, its clock the world's
       // OT3-367: taking back what this character stored in its own copy is not loot: no new
       // trade window for a bound item (only an id the container's own roll has opens one).
       if (player.charId && !player.system && (shared || cont.items.some((i) => i.id === itemId))) {
@@ -7095,11 +10380,14 @@ export class WorldState {
         return;
       }
       if (!item && view.items.length >= MAX_CONTAINER_ENTRIES) {
+        log('info', 'world.container_full', { cellKey, key: ref.key, by: player.name, itemId, cap: MAX_CONTAINER_ENTRIES, merchant: cont.gold !== undefined });
         reply(false, 'full', view.stateSeq);
         return;
       }
       if (item) item.n += n;
       else view.items.push({ id: itemId, n });
+      if (!player.system && (forkCorpse || doc.farBodies?.[ref.key]?.[player.charId])) this.noteLaid(cont, player.charId, [itemId]); // finding 2362
+      if (!player.system && !shared && this.isArtifact?.(itemId) === true && !this.keptItems.has(itemId.toLowerCase())) this.onArtifactReturned?.(player.charId, cellKey, ref.key, itemId);
       if (!player.system && cont.gold !== undefined) this.noteSold(player, ref.key, itemId, n); // OT3-585: a sale the server saw
       // OT3-969: the stacks the putter's record gave up at the request (prePut's debit) land here;
       // what is debited only now (no request-time debit) lands after valueMoved, below.
@@ -7110,12 +10398,14 @@ export class WorldState {
       }
     }
     view.stateSeq++;
-    this.cells.markDirty(cellKey);
+    if (packOf && !player.system) this.packMarks(player, cont as FollowerPack, op, itemId, n);
+    if (packOf) this.followerPacks!.touch(packOf.owner); else this.cells.markDirty(cellKey);
     // OT3-278: journal the move. Integration: a put prePut already took off the server's pack
     // copy (economy fix 2, at request time) is not debited a second time here; a parked op
     // replayed after its seed carries no `pre` (its request-time debit was given back) and is.
     const preDebit = op === 'put' && pre?.debited ? Math.min(n, pre.n ?? 0) : 0;
     if (!player.system) {
+      if (player.lastBarter) player.lastBarter.goods = true;
       const late = op === 'put' && !pre?.debited ? parseNamedStacks(body.get('stacks'), n) : undefined; // OT3-972
       const debited = this.valueMoved?.(player, cellKey, { id: itemId, n: op === 'take' ? fromBase : -(n - preDebit),
         ...(op === 'take' && moved.length ? { states: moved } : {}), ...(late ? { named: late } : {}) }); // OT3-278; OT3-969: the states move too
@@ -7146,6 +10436,7 @@ export class WorldState {
       player.peer.sendEvent('ContainerUpdate', update);
     } else if (shared) this.relayCell(cellKey, 'ContainerUpdate', update);
     else player.peer.sendEvent('ContainerUpdate', update);
+    if (packOf) this.relayFollowerPack(player, packOf, ref.key, update);
     return true;
   }
 
@@ -7153,6 +10444,23 @@ export class WorldState {
 
   // Sent on every PlayerCellChange and ResyncRequest — ALWAYS, even for an untouched
   // cell (empty maps): the client gets one deterministic "cell delta applied" point.
+  /** Finding 498 (OT3-1882): the containers a client-class script counts from another cell
+   *  (content-table.ts containerReadList). Unset = none. */
+  farContainerRefs?: () => readonly { cellKey: string; refKey: string }[];
+  /** ...and the character's OWN copy of each, at join and before their scripts start: a chest's
+   *  contents reach an engine with its cell's state only, so boneScript, with its locals restored,
+   *  counted the content default from wherever the player stood and wrote EB_Bone 100. A container
+   *  the character has no copy of is what the content (or that cell's state) says: not sent. */
+  sendFarContainers(player: Player): void {
+    if (player.system === true || !player.charId) return;
+    const c: JsLike[] = [];
+    for (const { cellKey, refKey } of this.farContainerRefs?.() ?? []) {
+      const view = this.cells.peekContainer(cellKey, refKey)?.views?.[player.charId];
+      if (view) c.push({ cellKey, ref: refKey, items: wireItems(view.items) } as unknown as JsLike);
+    }
+    if (c.length > 0) player.peer.sendEvent('FarContainers', { c });
+  }
+
   /** THE KILL TALLY, AT JOIN. bumpKill persisted it and nothing ever sent it back: on a
    *  fresh engine GetDeadCount read 0, so "kill X and report back" could not be completed
    *  once the session that made the kill ended. */
@@ -7171,10 +10479,12 @@ export class WorldState {
     if (!player.system && player.charId) {
       this.traffic.note(cellKey, player.charId, absGameHours(this.cells.worldM7().time));
       this.killerMoved(player.charId, cellKey);
+      this.aiWaits.left(player.charId, (seen) => cellsVisible(cellKey, seen)); // finding 1475
     }
     // The entered cell first: it is the one the client waits on. Each cell now has its own lane
     // (OT3-98), so the burst is chained explicitly to keep its order on the wire.
-    let prev = this.sendCellState(player, cellKey);
+    const drawn = player.system === true ? undefined : this.bringDrawnHome(player, cellKey).catch((e: unknown) => log('warn', 'world.drawn_off_failed', { cellKey, err: String(e) })); // finding 1472
+    let prev = this.sendCellState(player, cellKey, drawn);
     const at = parseExterior(cellKey);
     if (!at) return;
     for (let dx = -1; dx <= 1; dx++) {
@@ -7189,6 +10499,7 @@ export class WorldState {
   sendCellState(player: Player, cellKey: string, after?: Promise<void>): Promise<void> {
     // OT3-452: read-only on its lane. A send writes nothing a rollback must undo (an expired death
     // it forgets is marked dirty and stays forgotten), so it skips the per-op doc snapshot.
+    if (player.system === true) this.stateOwed.add(`${player.id}|${cellKey}`); // finding 2157: giveOrder
     return new Promise<void>((resolve) => void this.queue.run(cellKey, async () => {
       try { await this.sendCellStateNow(player, cellKey, after); } finally { resolve(); }
     }, { readOnly: true }));
@@ -7197,7 +10508,10 @@ export class WorldState {
   private async sendCellStateNow(player: Player, cellKey: string, after?: Promise<void>): Promise<void> {
     {
       if (after) await after;
+      this.stateOwed.delete(`${player.id}|${cellKey}`); // before the doc is read: a change from here on asks again
       const doc = this.cells.getCached(cellKey) ?? (await this.cells.get(cellKey)) ?? emptyCellDoc();
+      this.dropStaleToggles(doc, cellKey);
+      this.returnKept(player, doc, cellKey);
       const deaths = this.liveDeaths(doc, cellKey); // before placed is read: an expired corpse takes its spawn entry with it
       // The body carries: placed/deleted/moved/locks/doors/containers; Phase 4 disabled and
       // (backlog 218) enabled refKeys -- an absent key means whatever the content files say;
@@ -7210,26 +10524,46 @@ export class WorldState {
       const viewer = this.viewerOf(player, cellKey);
       // OT3-278: private spawns standing from before a server restart are swept like new ones.
       for (const [k, pl] of Object.entries(doc.placed)) {
-        if (pl.owner && !this.privateSpawns.has(k)) this.privateSpawns.set(k, { cellKey, charId: pl.owner.charId, ownerId: 0, at: pl.owner.at });
+        if (pl.owner && !this.privateSpawns.has(k)) this.privateSpawns.set(k, { cellKey, charId: pl.owner.charId, ownerId: 0, at: pl.owner.at, recordId: pl.recordId.toLowerCase(),
+          ...(pl.owner.by !== undefined ? { by: pl.owner.by } : {}), ...(pl.owner.also ? { also: [...pl.owner.also] } : {}), ...(pl.owner.pet ? { pet: true } : {}), ...(pl.owner.owed ? { owed: true } : {}), ...(pl.owner.uncounted ? { uncounted: true } : {}) });
       }
       const withMv = player.inChargen !== true;
       const ownMv = player.system ? undefined : this.charMemberVars?.(player.charId, cellKey);
+      if (viewer !== undefined && !player.system) this.keepWays?.(viewer, cellKey);
       const facts = viewer === undefined ? undefined : this.viewerFacts?.(viewer, cellKey);
       const arrivals = viewer === undefined ? undefined : this.viewerArrivals?.(viewer, cellKey);
       // OT3-452: a viewer with nothing of their own in this cell gets the cell's shared base, built
       // and encoded once for everyone (most cells of a nine-cell entry, for most players).
       const rows = this.rowsCharOf(player, cellKey); // OT3-1619: their own taken/unlocked/disarmed/copies
-      const body = !player.system && this.shareCellBase && viewerFree(doc, rows, withMv ? ownMv : undefined, facts, arrivals)
+      const opened = this.ownOpened(player, doc, cellKey);
+      let body = !player.system && this.shareCellBase && opened.length === 0 && viewerFree(doc, rows, withMv ? ownMv : undefined, facts, arrivals)
         ? this.sharedCellBase(cellKey, doc, deaths, withMv)
-        : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseIn(cellKey), rows !== viewer, this.staleSharedLocal);
+        : cellStateBody(cellKey, doc, deaths, withMv, rows, ownMv, facts, arrivals, player.system ? undefined : this.corpseFor(player, doc, cellKey), opened, this.staleSharedLocal, this.sharedWaits);
+      if (ownMv && withMv && this.filedByPage) body = this.withoutOwnFiled(player, body, ownMv); // OT3-3047 (s2066)
       if (player.system) this.withPeerView(cellKey, body); // OT3-206 phases, OT3-268 variants
-      player.peer.sendEvent('WorldCellState', player.system ? body : withoutPrivateSpawns(body, doc, viewer, this.avatarPhaseKey(player, cellKey)));
+      else {
+        const hold = this.holdsFor(player, cellKey, doc); // finding 812 (a copy: the base is everybody's)
+        if (hold) body = { ...body, hold };
+        // Finding 887: the script ran on their client only, its Disable is refused where the peer holds
+        // the cell, and the local that says "done" comes back with every login: hidden with it. From
+        // their own locals, never a fact: a friend who follows them has their own Heart to strike.
+        const off = withMv && ownMv ? Object.keys(ownMv).filter((r) => this.hidByOwnScript?.(cellKey, r, ownMv[r]!) === true
+          && !(body['disabled'] as string[]).includes(r)) : [];
+        if (off.length > 0) body = { ...body, disabled: [...(body['disabled'] as string[]), ...off] };
+        if (withMv) body = this.withAsleep(player, cellKey, body, ownMv);
+        body = this.withShownLocks(player, cellKey, body); // finding 1185
+      }
+      player.peer.sendEvent('WorldCellState', player.system ? body
+        : withoutPrivateSpawns(this.withFallenCopies(player, cellKey, this.notHereButThere(player, cellKey, layBodies(this.followerPacks?.inCellState(player, cellKey, body) ?? body, this.farBodiesOf(player, doc, cellKey)))), doc, viewer, this.avatarPhaseKey(player, cellKey), (n) => this.spawnShown(player, cellKey, netRefKey(n))));
       if (player.system) this.notePeerPhases(player, cellKey, body); // OT3-267
       else {
         this.noteViewFrame(player, cellKey); // OT3-993: a fact its own script reports now is echoed
+        this.notePetsShown(player, cellKey, doc);
         this.scriptFx.replay(player, cellKey); // OT3-307: the gate as it stands on the peer
         this.payCalm(player, cellKey); // OT3-679
         this.payForkRestore(player, cellKey); // OT3-1453
+        this.sayArrived(player, cellKey); // finding 703
+        for (const [k, s] of this.privateSpawns) if (s.cellKey === cellKey && this.spawnShown(player, cellKey, k) === true) this.tellSentGreeting(player, cellKey, k); // finding 2120
         this.cellStateSent?.(player, cellKey); // OT3-715: the fought actors' forced greetings
       }
     }
@@ -7256,7 +10590,7 @@ export class WorldState {
     if (hit && hit.doc === doc && hit.gen === gen && hit.mv === withMv && hit.deaths === deathsKey) {
       this.cellBaseStats.reused++;
       if (this.cellBaseVerifyEvery <= 0 || this.cellBaseStats.reused % this.cellBaseVerifyEvery !== 0) return hit.body;
-      const fresh = cellStateBody(cellKey, doc, deaths, withMv, undefined, undefined, undefined, undefined, undefined, false, this.staleSharedLocal);
+      const fresh = cellStateBody(cellKey, doc, deaths, withMv, undefined, undefined, undefined, undefined, undefined, undefined, this.staleSharedLocal, this.sharedWaits);
       if (eventPayload('WorldCellState', fresh).equals(eventPayload('WorldCellState', hit.body))) return hit.body;
       this.cellBaseStats.stale++;
       log('warn', 'world.cell_base_stale', { cellKey });
@@ -7264,7 +10598,7 @@ export class WorldState {
       hit.body = fresh;
       return fresh;
     }
-    const body = cellStateBody(cellKey, doc, deaths, withMv, undefined, undefined, undefined, undefined, undefined, false, this.staleSharedLocal);
+    const body = cellStateBody(cellKey, doc, deaths, withMv, undefined, undefined, undefined, undefined, undefined, undefined, this.staleSharedLocal, this.sharedWaits);
     pinPayload(body);
     this.cellBaseStats.built++;
     // Bounded, oldest first: a ring cell nobody stands in is never vacated, and an entry holds its
@@ -7282,7 +10616,7 @@ export class WorldState {
   // the engine's CellStore::respawn once the server stops saying it is dead; any other one only
   // by the holder's resurrect, which flushRevives asks for (OT3-634). Read at send time rather than
   // on a timer: cell entry is the only moment the answer is observable.
-  private liveDeaths(doc: CellDoc, cellKey: string): string[] {
+  private liveDeaths(doc: CellDoc, cellKey: string, resetsOnly = false): string[] {
     if (!doc.actorDeaths) return [];
     const nowH = absGameHours(this.cells.worldM7().time);
     const deaths = this.deathsOf(doc, nowH);
@@ -7291,6 +10625,10 @@ export class WorldState {
       // OT3-269: a death the OT3-164 stopgap recorded as a story death (`story: true`) is cleared
       // once: the actor stands again for everyone; its killer's world keeps it dead only through
       // a fact from now on (a fork's), so nobody's story waits on a shared body any more.
+      const wanters = resetsOnly && d.story !== true ? this.wantersOf(cellKey, key, d) : []; // finding 1470
+      const wanted = wanters.length > 0;
+      if (resetsOnly && d.reset !== true && !wanted) continue; // finding 483: nobody is being sent the cell
+      if (doc.placed[key]?.owner?.owed) continue; // finding 890
       const legacyStory = d.story === true;
       // OT3-10: a content actor stays dead unless it respawns; OT3-270: or it is a unique actor's
       // shared death (`reset`), which the credited characters keep through their own fact.
@@ -7301,14 +10639,21 @@ export class WorldState {
       const rules = this.respawnRules;
       if (!legacyStory && d.paced === true && rules.busyHours < after && nowH - d.atH >= rules.busyHours) {
         after = respawnDelayHours(rules, (visitors ??= this.visitorsOf(cellKey, nowH)));
+        // Finding 1721: a list's creature never comes back as itself: what was put on it lies there as long as in the original.
+        if (key.startsWith('n:') && doc.containers[key]?.views && laidBy(doc.containers[key]!).length > 0) after = CORPSE_RESPAWN_HOURS;
       }
-      if (!legacyStory && nowH - d.atH < after) continue;
+      if (!legacyStory && !wanted && nowH - d.atH < after) continue;
       // OT3-641: NOT ON TOP OF ITS KILLER. A due respawn waits while a character that fought it
       // is still in the cell, for at most killerHoldHours (nobody keeps a cell dead by standing
       // in it). A `reset` death is its witnesses' own fact already.
-      if (!legacyStory && d.reset !== true && nowH - d.atH < after + rules.killerHoldHours && this.killerHere(cellKey, key)) continue;
+      if (!legacyStory && !wanted && d.reset !== true && nowH - d.atH < after + rules.killerHoldHours && this.killerHere(cellKey, key)) continue;
+      if (!legacyStory && !wanted && d.reset !== true && this.somebodyBeside(cellKey, key, nowH)) continue; // finding 1145
+      if (!legacyStory && this.bodyUnread(doc, cellKey, key, d)) continue; // finding 1720
+      if (wanted) log('info', 'world.wanted_rises', { cellKey, key, refId: d.rec ?? null, afterH: Math.round((nowH - d.atH) * 100) / 100, killers: d.by?.length ?? 0, wanters: wanters.length });
+      this.keepLaid(doc, cellKey, key, this.keepKillersBody(doc, cellKey, key, d, wanters)); // findings 1470, 1720, 1721
       delete deaths[key];
       this.dropKillers(`${cellKey}|${key}`);
+      this.deathSpots.delete(`${cellKey}|${key}`);
       // OT3-815 (s716): and the record of who fought it (OT3-715 greetOwners, kept 6 h and replayed
       // on every entry): kept, it told B's client B was a bystander of A's old fight with the actor
       // that now stands again, and B's own forced greeting from it (Barilzar) was refused for good.
@@ -7319,7 +10664,7 @@ export class WorldState {
       // (CellStore::respawn, on a cell load) waits the full fCorpseRespawnDelay. At 72 h it stays
       // the engine's, as before: a revive request left pending there read a fresh kill of the
       // actor the engine had already respawned as its old corpse (actor.test.ts).
-      if (key.startsWith('c:') && (d.respawns !== true || after < CORPSE_RESPAWN_HOURS)) this.noteReviveDue(cellKey, key);
+      if (key.startsWith('c:') && (d.respawns !== true || wanted || after < CORPSE_RESPAWN_HOURS)) this.noteReviveDue(cellKey, key);
       // OT3-664: a levelled list's spawn: the holder re-rolls the list now (paced or at 72 h: a
       // cell the peer keeps loaded never reloads, so the engine's own re-roll never comes).
       if (d.lev === true && key.startsWith('n:')) this.noteDue(this.rerollDue, cellKey, key);
@@ -7329,10 +10674,127 @@ export class WorldState {
       // looter left (nothing, or a no-drop strip), and its next corpse was that row again.
       // Without it the peer's onCorpse seeds the next death afresh.
       delete doc.containers[key];
+      delete doc.stuckArrows?.[key];
+      this.forgetNet(doc, key);
       this.cells.markDirty(cellKey);
     }
     this.flushRevives(cellKey);
     return Object.keys(deaths);
+  }
+
+  /** OT3-1063 (finding 483), every sim-peer pass: A QUEST'S KILL TARGET THAT IS DUE AGAIN STANDS UP FOR WHOEVER
+   *  WAITS THERE. A due death was judged only when a cell state went out (liveDeaths), so the next player on
+   *  the same writ saw a corpse until somebody else came in. Story resets only (`reset`: their killers keep
+   *  them dead by their own fact); every other corpse keeps the cell-entry rule, as vanilla's does. */
+  private sweepDueResets(): void {
+    this.passJournals = new Map();
+    try { this.sweepDeadHere(); } finally { this.passJournals = undefined; }
+  }
+  /** Finding 2451: the journals looked at in this pass, in lower case (server.ts stillToKill, stillToHear): once for each player, not
+   *  once for each dead person beside them. Set only while the pass runs; nothing in it writes a journal. */
+  passJournals?: Map<string, Record<string, number>>;
+  private sweepDeadHere(): void {
+    const nowH = absGameHours(this.cells.worldM7().time);
+    const cells = new Set(this.roster.inWorld().filter((p) => p.system !== true && !p.bot && p.cellKey).flatMap((p) => cellsAround(p.cellKey!)));
+    for (const cellKey of cells) {
+      const rows = this.cells.getCached(cellKey)?.actorDeaths;
+      if (!rows || !Object.entries(rows).some(([key, d]) => (d.reset === true && nowH - d.atH >= UNIQUE_RESET_HOURS) || this.wantersOf(cellKey, key, d).length > 0)) continue;
+      this.enqueue(async () => { const doc = this.cells.getCached(cellKey); if (doc) this.liveDeaths(doc, cellKey, true); }, cellKey);
+    }
+  }
+
+  // OT3-1063 finding 1470: A STRANGER'S KILL OF THE ONE YOUR QUEST SENDS YOU TO. Whoever attacks on sight dies in the
+  // shared world, and lay there for two game hours (four real minutes; a Respawn-flagged one for up to three days) for the
+  // next player on the same writ, contract or main quest step. Now it stands up as soon as somebody is here whose own
+  // quest still needs that death (stillToKill). It is the shared actor that rises, so there is never a second one, however
+  // many come for it. For its killers nothing changes: their `dead` fact keeps it dead, and the body goes on as their own
+  // (forkCorpses, as findings 069 and 780). Whoever else stands there keeps seeing the body too, and is not attacked by
+  // somebody they saw die (lendDeath, as finding 1180). Finding 1605: the same for whoever's quest has them TALK to the dead
+  // one now (Krish, Barilzar: they attack on sight and still have the next line). Judged on the 2 s pass only, never while a cell state is made.
+  static WANTED_RISE_MS = 4_000; // long enough for everybody there to have seen it fall
+  private readonly fellNow = new Map<string, number>(); // the last seconds' deaths; memory only
+  private noteFellNow(cellKey: string, refKey: string): void {
+    const now = Date.now();
+    if (this.fellNow.size > 256) for (const [k, t] of this.fellNow) if (now - t > WorldState.WANTED_RISE_MS) this.fellNow.delete(k);
+    this.fellNow.set(`${cellKey}|${refKey}`, now);
+  }
+  private wantersOf(cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string]): Player[] {
+    const rec = typeof d === 'object' && refKey.startsWith('c:') ? d.rec ?? this.contentRefId?.(cellKey, refKey) : undefined;
+    if (!rec || !this.stillToKill || Date.now() - (this.fellNow.get(`${cellKey}|${refKey}`) ?? 0) < WorldState.WANTED_RISE_MS) return [];
+    return this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !d.by?.includes(p.charId) && !this.waitsForHim(p, d)
+      && (this.stillToKill!(p.charId, rec) || this.stillToHear?.(p.charId, rec) === true) && this.refPresentFor(p, cellKey, refKey));
+  }
+  /** Finding 2450: THEIR OWN FRIEND KILLED HIM BESIDE THEM, and the death is not theirs (finding 1180). Whoever follows them sees their
+   *  world: he stood up before his killer too, attacked again, fell again with a full pack, every few seconds for as long as they stood
+   *  there. For them he comes after the ordinary two hours; strangers' quests still get him at once.
+   *  And a friend to whom the room has been lent since (finding 1802): he is what it was lent for. Once: who falls in their room (`host`)
+   *  stays down as above. */
+  private waitsForHim(p: Player, d: NonNullable<CellDoc['actorDeaths']>[string]): boolean {
+    return d.mates?.includes(p.charId) === true && (d.host === p.charId || this.ownRoom?.(p) !== true) && absGameHours(this.cells.worldM7().time) - d.atH < UNIQUE_RESET_HOURS;
+  }
+  /** Finding 1720: nobody has looked at his killers' body yet, and nobody holds the cell who could say what is on it: he stays down
+   *  until the sim peer has it (the next 2 s passes), but for seconds only: somebody may be waiting for him (finding 1470). */
+  static UNREAD_WAIT_MS = 10_000;
+  private readonly unreadSince = new Map<string, number>(); // memory only
+  private bodyUnread(doc: CellDoc, cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string]): boolean {
+    const k = `${cellKey}|${refKey}`, now = Date.now(), since = this.unreadSince.get(k) ?? now;
+    if (!d.by?.length || !refKey.startsWith('c:') || doc.containers[refKey] || this.authority.holderOf(cellKey) !== undefined || now - since >= WorldState.UNREAD_WAIT_MS) {
+      this.unreadSince.delete(k);
+      return false;
+    }
+    if (this.unreadSince.size >= 1024) this.unreadSince.delete(this.unreadSince.keys().next().value!);
+    this.unreadSince.set(k, since);
+    return true;
+  }
+  /** Findings 1470, 1720: THE BODY OF A QUEST'S ENEMY STAYS ITS KILLERS'. He dies in the shared world and stands again for
+   *  everybody else after four minutes (UNIQUE_RESET_HOURS), or at once for whoever's quest needs him (`wanters`). His things went
+   *  with the shared row, and the killers' `dead` fact is for good: a friend still fighting, a death on the way, a reload, and the
+   *  Daedric Crescent or an ash vampire's amulet was lost to them for ever. What each has left on him is laid down as a private
+   *  fight's body is; the quest items of his record are paid by questloot.ts, as there. Returns whose body it now is. */
+  private keepKillersBody(doc: CellDoc, cellKey: string, refKey: string, d: NonNullable<CellDoc['actorDeaths']>[string], wanters: Player[]): string[] {
+    const others = wanters.length === 0 ? [] : this.roster.humansInWorld().filter((p) => !!p.charId && !p.bot && actorStreamed(p) && cellsVisible(p.cellKey, cellKey) && !wanters.includes(p)
+      && !d.by?.includes(p.charId) && this.refPresentFor(p, cellKey, refKey));
+    const lent = others.length ? this.lendDeath?.(cellKey, refKey, others, wanters, others.filter((p) => this.waitsForHim(p, d))) ?? [] : [];
+    const chars = [...new Set([...(d.by ?? []), ...lent])].slice(0, MAX_HITTERS), shared = doc.containers[refKey];
+    if (chars.length === 0 || shared?.gold !== undefined) return [];
+    const spot = this.deathSpots.get(`${cellKey}|${refKey}`)?.at[0], fell = d.fell ?? (spot && { x: spot.x, y: spot.y, z: spot.z, rotZ: 0 });
+    if (!shared) { // nobody has looked yet: the holder is asked before it stands
+      this.seedCopyCorpse(cellKey, refKey, chars, d.rec, fell);
+      for (const [c, items] of Object.entries(d.gifts ?? {})) for (const [item, n] of Object.entries(items)) if (n > 0) void this.deathGift(c, cellKey, refKey, item, n); // finding 1621
+      return chars;
+    }
+    for (const c of chars) this.laterBody(shared, c, cellKey, refKey); // finding 2212: they never looked, and it is kept for them now
+    this.applyStuck(doc, cellKey, refKey, shared); // finding 294
+    this.applyGifts(d, cellKey, refKey, shared); // finding 1621
+    for (const c of chars) this.withoutTaken(shared, c, cellKey, refKey); // finding 1722
+    const paid = new Set((d.rec !== undefined && this.questItemsCarriedBy?.(d.rec)) || []);
+    const left = (items: ContainerItems): ContainerItems => items.filter((i) => !paid.has(i.id.toLowerCase())).map((i) => ({ ...i }));
+    const row = { items: left(shared.items), stateSeq: shared.stateSeq + 1, origin: left(shared.origin ?? shared.items), chars, at: Date.now(),
+      ...(fell ? { fell: { ...fell } } : {}) } as NonNullable<CellDoc['forkCorpses']>[string];
+    // Finding 2390: his own quest things are paid once and so taken off, but not the one a killer has had already and laid back on him, nor what
+    // lies there over his own.
+    const his = (id: string): number => shared.items.reduce((n, i) => n + (i.id.toLowerCase() === id ? i.n : 0), 0);
+    const theirs = (c: string, items: ContainerItems): ContainerItems => items.map((i) => {
+      const id = i.id.toLowerCase();
+      return !paid.has(id) || this.questItemTakenBefore?.({ charId: c }, cellKey, refKey, id) === true ? { ...i } : { ...i, n: i.n - his(id) };
+    }).filter((i) => i.n > 0);
+    for (const c of chars) { const v = shared.views?.[c]; if (v) (row.views ??= {})[c] = { ...v, items: theirs(c, v.items), stateSeq: v.stateSeq + 1 }; }
+    for (const [c, items] of laidBy(shared, (ch, id) => this.artifactTaken?.(ch, cellKey, refKey, id) === true)) if (chars.includes(c)) this.noteLaid(row, c, items.map((i) => i.id)); // finding 2362
+    this.putForkCorpse(doc, cellKey, refKey, row);
+    this.cells.markDirty(cellKey);
+    return chars;
+  }
+  /** Finding 1721: this character's death of him ends (a loan, finding 1470; a Respawn-flagged one, finding 985): he stands again for
+   *  them, and what they had put on the body goes with him. */
+  endBody(charId: string, cellKey: string, refKey: string): void {
+    this.enqueue(async () => {
+      const doc = await this.cells.get(cellKey), fc = doc.forkCorpses?.[refKey];
+      if (!fc?.chars.includes(charId)) return;
+      const view = fc.views?.[charId];
+      if (view) this.keepLaid(doc, cellKey, refKey, [], { ...fc, views: { [charId]: view } });
+      if (fc.views) delete fc.views[charId];
+      this.clearBody([charId], cellKey, refKey);
+    }, cellKey);
   }
 
   private noteReviveDue(cellKey: string, refKey: string): void {
@@ -7459,7 +10921,13 @@ export class WorldState {
       // their container copy) gets their own frame, as on entry (sendCellState): the shared one
       // offered a taken unique floor item back to its taker until the next cell load.
       const rows = this.rowsCharOf(p, cellKey); // OT3-1619
-      if (!viewerFree(doc, rows, undefined, undefined, undefined)) return cellStateBody(cellKey, doc, deaths, false, rows, undefined, facts, undefined, this.corpseIn(cellKey), rows !== this.viewerOf(p, cellKey));
+      const hold = this.holdsFor(p, cellKey, doc); // finding 812
+      const opened = this.ownOpened(p, doc, cellKey);
+      if (hold || opened.length > 0 || !viewerFree(doc, rows, undefined, undefined, undefined) || this.followerPacks?.fallen(p, cellKey).length) {
+        const mine = cellStateBody(cellKey, doc, deaths, false, rows, undefined, facts, undefined, this.corpseFor(p, doc, cellKey), opened);
+        if (hold) mine['hold'] = hold;
+        return mine;
+      }
       const key = phaseKeyOf(facts) ?? '';
       let b = groups.get(key);
       if (!b) { b = cellStateBody(cellKey, doc, deaths, false, undefined, undefined, facts, undefined, this.corpseIn(cellKey)); groups.set(key, b); }
@@ -7467,7 +10935,7 @@ export class WorldState {
     };
     // hears, not cellsVisible: the far holder keeps stale litter otherwise (346)
     this.roster.interest.hearers(cellKey, (peer) => this.hears(peer, cellKey), (p) => {
-      const f = p.system ? frameFor(p) : withoutPrivateSpawns(frameFor(p), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey)); // OT3-278
+      const f = p.system ? frameFor(p) : withoutPrivateSpawns(this.withFallenCopies(p, cellKey, this.withBodies(p, doc, cellKey, this.withShownLocks(p, cellKey, frameFor(p)))), doc, this.viewerOf(p, cellKey), this.avatarPhaseKey(p, cellKey), (n) => this.spawnShown(p, cellKey, netRefKey(n))); // OT3-278
       p.peer.sendEvent('CellSnapshotReplace', f);
       if (p.system) this.notePeerPhases(p, cellKey, f); // OT3-267
       else this.noteViewFrame(p, cellKey); // OT3-993

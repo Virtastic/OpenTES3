@@ -10,6 +10,7 @@
 #include <emscripten.h>
 #endif
 
+#include <osg/Texture2D>
 #include <osg/AlphaFunc>
 #include <osg/Capability>
 #include <osg/ColorMaski>
@@ -55,6 +56,7 @@
 #include <components/sceneutil/textureatlas.hpp>
 #include <components/sceneutil/riggeometryosgaextension.hpp>
 #include <components/sceneutil/util.hpp>
+#include <components/sceneutil/windsway.hpp>
 #include <components/sceneutil/visitor.hpp>
 
 #include <components/shader/shadermanager.hpp>
@@ -626,6 +628,12 @@ namespace Resource
         mPbrPainted = painted;
     }
 
+    bool SceneManager::hasSelfGrain(const osg::Texture2D* diffuse) const
+    {
+        return mSelfGrain && diffuse != nullptr && diffuse->getImage(0) != nullptr
+            && sharedMaterials(mVFS).hasGrain(diffuse->getImage(0)->getFileName());
+    }
+
     void SceneManager::setSpecularMapPattern(const std::string& pattern)
     {
         mSpecularMapPattern = pattern;
@@ -1116,7 +1124,8 @@ namespace Resource
             // OT3-211: before filtering, shaders and the optimizer, so the atlas texture is filtered
             // like any other and the now-identical state sets get shared and merged. Only where the
             // optimizer runs: without MERGE_GEOMETRY the atlas would cost memory and save nothing.
-            if (mTextureAtlas && canOptimize(path.value()))
+            // Finding 1350: nor with a stand-in for a texture still to come, whose purple would stay in the atlas.
+            if (mTextureAtlas && canOptimize(path.value()) && transientLoadFailures() == failures)
             {
                 // OT3-1069: a texture the shader visitor will pair with a namesake normal or specular
                 // map (found by its file name, which an atlas does not have) stays as it is.
@@ -1156,6 +1165,9 @@ namespace Resource
             }
             else
                 shareState(loaded);
+
+            if (mWindSway)
+                SceneUtil::addWindSway(*loaded, path.value());
 
             if (compile && mIncrementalCompileOperation)
                 mIncrementalCompileOperation->add(loaded);
@@ -1372,6 +1384,7 @@ namespace Resource
         shaderVisitor->setAutoUseSpecularMaps(mAutoUseSpecularMaps);
         shaderVisitor->setSpecularMapPattern(mSpecularMapPattern);
         shaderVisitor->setPbrLite(mPbrLite, mPbrPainted);
+        shaderVisitor->setSelfGrain(mSelfGrain);
         shaderVisitor->setConvertAlphaTestToAlphaToCoverage(mConvertAlphaTestToAlphaToCoverage);
         shaderVisitor->setAdjustCoverageForAlphaTest(mAdjustCoverageForAlphaTest);
         shaderVisitor->setSupportsNormalsRT(mSupportsNormalsRT);

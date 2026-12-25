@@ -14,6 +14,12 @@
 // spellbook is its owner's, avatars.lua). Other players keep the shared Fight 90; a fight the
 // vampire is already in (the clan player struck first) stands. DECISIONS-V2 OT3-1454.
 //
+// Finding 980: MARARA SPARES EVERY VAMPIRE (vampireSpares). mararaScript sets Fight 30 when PCVampire
+// is 1, a global the peer's own player never has, so the vampire who comes to talk about her unlife
+// was attacked at the door. A body with any clan's Specials is one: Vampire_<Clan>_PC gives them and
+// sets PCVampire in the same run, and the cure takes both. mertaScript and irarakScript look the
+// same and are not: a frame later both read "Vampire Aundae Specials" and set Fight 90 again.
+//
 // Pure: compiled with the host c++ by server/test/clanlair.test.ts.
 
 #include <cctype>
@@ -21,25 +27,40 @@
 
 namespace MWMP
 {
+    /** `a` is `lower` (already lower case), whatever its case. */
+    inline bool sameScript(std::string_view a, std::string_view lower)
+    {
+        if (a.size() != lower.size())
+            return false;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (std::tolower(static_cast<unsigned char>(a[i])) != lower[i])
+                return false;
+        return true;
+    }
+
     /** The clan Specials spell id (lower case) that makes an actor running `script` passive, or
      *  empty when `script` is not one of the three clan scripts. Case-insensitive. */
     inline std::string_view clanSpecialsFor(std::string_view script)
     {
-        const auto eq = [](std::string_view a, std::string_view b) {
-            if (a.size() != b.size())
-                return false;
-            for (std::size_t i = 0; i < a.size(); ++i)
-                if (std::tolower(static_cast<unsigned char>(a[i])) != b[i])
-                    return false;
-            return true;
-        };
-        if (eq(script, "vampire_aundae"))
+        if (sameScript(script, "vampire_aundae"))
             return "vampire aundae specials";
-        if (eq(script, "vampire_berne"))
+        if (sameScript(script, "vampire_berne"))
             return "vampire berne specials";
-        if (eq(script, "vampire_quarra"))
+        if (sameScript(script, "vampire_quarra"))
             return "vampire quarra specials";
         return {};
+    }
+
+    /** Whether an actor running `script` leaves a body alone for being a vampire: `has(spell id)`
+     *  tells whether that body carries the spell. */
+    template <class Has>
+    bool vampireSpares(std::string_view script, Has&& has)
+    {
+        if (const std::string_view specials = clanSpecialsFor(script); !specials.empty())
+            return has(specials);
+        if (!sameScript(script, "mararascript"))
+            return false;
+        return has("vampire aundae specials") || has("vampire berne specials") || has("vampire quarra specials");
     }
 }
 

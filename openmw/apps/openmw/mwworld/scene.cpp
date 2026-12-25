@@ -20,9 +20,11 @@
 #include <components/esm/esmterrain.hpp>
 #include <components/esm/records.hpp>
 #include <components/esm3/loadcell.hpp>
+#include <components/esm3/loadligh.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/crosstiming.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/resource/resourcesystem.hpp>
@@ -39,17 +41,28 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/luamanager.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
+#include "../mwbase/scriptmanager.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmechanics/npcstats.hpp"
+#include "../mwmechanics/spelleffects.hpp"
+#include "../mwmechanics/summoning.hpp"
+
+#include "../mwrender/actorutil.hpp"
 #include "../mwrender/landmanager.hpp"
+#include "../mwrender/npcanimation.hpp"
 #include "../mwrender/postprocessor.hpp"
 #include "../mwrender/renderingmanager.hpp"
 
+#include "../mwmp/clientnavmesh.hpp"
+#include "../mwmp/gridloadcells.hpp"
 #include "../mwmp/levelledprefetch.hpp"
+#include "../mwmp/navrooms.hpp"
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
+#include "../mwmp/scriptplaces.hpp"
 #include "../mwphysics/actor.hpp"
 #include "../mwphysics/heightfield.hpp"
 #include "../mwphysics/object.hpp"
@@ -61,8 +74,11 @@
 #include "cellstore.hpp"
 #include "cellvisitors.hpp"
 #include "class.hpp"
+#include "containerstore.hpp"
 #include "esmstore.hpp"
+#include "inventorystore.hpp"
 #include "localscripts.hpp"
+#include "manualref.hpp"
 #include "player.hpp"
 #include "waterplane.hpp"
 #include "worldimp.hpp"
@@ -136,7 +152,7 @@ namespace
     // StreamFS stall the crossing waited (the page's StreamFS.stats().stallMs, read twice per
     // crossing), and the exclusive ms of NIF template misses, image misses and physics/navmesh
     // inserts (Misc::CrossTiming). Published to globalThis.__omwCross as running totals; the page
-    // turns their 5 s deltas into crossMs= crossSfs= crossNif= crossTex= crossPhys=. A nested
+    // turns their 5 s deltas into crossMs= crossSfs= crossNif= crossTex= crossPhys= and OT3-2405's. A nested
     // change (changeToExteriorCell -> changeCellGrid) is part of the outer crossing.
     double crossSfsStallMs()
     {
@@ -155,8 +171,9 @@ namespace
     class CrossingTimer
     {
     public:
-        CrossingTimer()
+        explicit CrossingTimer(std::string to)
             : mOwn(Misc::CrossTiming::begin())
+            , mTo(std::move(to))
         {
             if (!mOwn)
                 return;
@@ -172,6 +189,22 @@ namespace
                 = std::chrono::duration<double, std::milli>(Misc::CrossTiming::Clock::now() - mStart).count();
             const double sfs = std::max(0.0, crossSfsStallMs() - mSfs0);
             const double* phase = Misc::CrossTiming::state().mMs;
+            // OT3-1697: one line a load, so a door or a trip can be read from the log. The telemetry has only sums.
+            Log(Debug::Info) << "[cell] load to=" << mTo << " ms=" << static_cast<int>(ms)
+                             << " sfsStallMs=" << static_cast<int>(sfs)
+                             << " nifMs=" << static_cast<int>(phase[Misc::CrossTiming::Nif])
+                             << " texMs=" << static_cast<int>(phase[Misc::CrossTiming::Tex])
+                             << " physMs=" << static_cast<int>(phase[Misc::CrossTiming::Phys])
+                             << " landMs=" << static_cast<int>(phase[Misc::CrossTiming::Land])
+                             << " pageMs=" << static_cast<int>(phase[Misc::CrossTiming::Page])
+                             << " objMs=" << static_cast<int>(phase[Misc::CrossTiming::Obj])
+                             << " actMs=" << static_cast<int>(phase[Misc::CrossTiming::Act])
+                             << " outMs=" << static_cast<int>(phase[Misc::CrossTiming::Out])
+                             << " scrMs=" << static_cast<int>(phase[Misc::CrossTiming::Screen])
+                             << " nameMs=" << static_cast<int>(phase[Misc::CrossTiming::Names])
+                             << " refMs=" << static_cast<int>(phase[Misc::CrossTiming::Refs])
+                             << " navMs=" << static_cast<int>(phase[Misc::CrossTiming::Nav])
+                             << " mapMs=" << static_cast<int>(phase[Misc::CrossTiming::Map]);
 #ifdef __EMSCRIPTEN__
             EM_ASM(
                 {
@@ -182,10 +215,18 @@ namespace
                     c.nif = (c.nif || 0) + $2;
                     c.tex = (c.tex || 0) + $3;
                     c.phys = (c.phys || 0) + $4;
+                    c.land = (c.land || 0) + $5;
+                    c.page = (c.page || 0) + $6;
+                    c.obj = (c.obj || 0) + $7;
+                    c.act = (c.act || 0) + $8;
+                    c.out = (c.out || 0) + $9;
+                    c.scr = (c.scr || 0) + $10;
                     c.t = performance.now();
                 },
                 ms, sfs, phase[Misc::CrossTiming::Nif], phase[Misc::CrossTiming::Tex],
-                phase[Misc::CrossTiming::Phys]);
+                phase[Misc::CrossTiming::Phys], phase[Misc::CrossTiming::Land], phase[Misc::CrossTiming::Page],
+                phase[Misc::CrossTiming::Obj], phase[Misc::CrossTiming::Act], phase[Misc::CrossTiming::Out],
+                phase[Misc::CrossTiming::Screen]);
 #else
             (void)ms;
             (void)sfs;
@@ -199,6 +240,7 @@ namespace
         bool mOwn;
         Misc::CrossTiming::Clock::time_point mStart;
         double mSfs0 = 0.0;
+        std::string mTo;
     };
 
     // Null node meant to distinguish objects that aren't in the scene from paged objects
@@ -214,6 +256,15 @@ namespace
             return;
         }
 
+        // Finding 1513: whatever is put into the scene comes through here. One thing with a place or a size that is
+        // not a number makes the whole scene infinite (findings 1398, 1511). Both callers say it and go on without it.
+        if (!Misc::usable3(ptr.getRefData().getPosition().asVec3())
+            || !Misc::usable3(ptr.getRefData().getPosition().asRotationVec3())
+            || !Misc::usable(ptr.getCellRef().getScale()))
+            throw std::runtime_error("Refused, not a number: its place, its turn or its size");
+
+        const Misc::CrossTiming::Scope crossBody(
+            ptr.getClass().isActor() ? Misc::CrossTiming::Act : Misc::CrossTiming::Obj); // OT3-2405
         const VFS::Path::Normalized model = getModel(ptr);
         const auto rotation = makeDirectNodeRotation(ptr);
 
@@ -248,6 +299,8 @@ namespace
         float& lowestPoint, bool isInterior, DetourNavigator::Navigator& navigator,
         const DetourNavigator::UpdateGuard* navigatorUpdateGuard = nullptr)
     {
+        const MWWorld::CellStore* const cell = ptr.getCell();
+        const bool inNavmesh = MWMP::inNavmesh(MWMP::isSimPeer(), cell->getCell()->isExterior(), cell); // finding 1751
         if (const auto object = physics.getObject(ptr))
         {
             // Find the lowest point of this collision object in world space from its AABB if interior
@@ -263,6 +316,9 @@ namespace
 
             const DetourNavigator::ObjectTransform objectTransform{ ptr.getRefData().getPosition(),
                 ptr.getCellRef().getScale() };
+
+            if (!inNavmesh)
+                return;
 
             if (ptr.getClass().isDoor() && !ptr.getCellRef().getTeleport())
             {
@@ -302,7 +358,7 @@ namespace
             // of it: other phases path straight through, and its own phase walks around it by
             // collision (World::phaseTagChanged keeps this in step on a retag).
             else if (object->getShapeInstance()->mVisualCollisionType == Resource::VisualCollisionType::None
-                && MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()) == 0)
+                && !MWMP::phaseMaskOf(ptr.getCellRef().getRefNum()).any())
             {
                 navigator.addObject(DetourNavigator::ObjectId(object),
                     DetourNavigator::ObjectShapes(object->getShapeInstance(), objectTransform), object->getTransform(),
@@ -386,55 +442,190 @@ namespace
     }
 
 #ifdef __EMSCRIPTEN__
-    // OT3-762: THE EXTERIOR CELLS ONE GRID LOAD AROUND `pos` READS, in the order they are wanted.
-    // The grid around `centre` first (nearest to `pos` first), then, with distant terrain on,
-    // every cell within the viewing distance (nearest first, at most three cells out): the
-    // terrain LOD and object paging read those cells' ground textures and static models inside
-    // the same blocking load (preloadTerrain(sync) in changeCellGrid). .second: a ring cell, of
-    // which only the paged models (statics, activators, doors, containers) are read.
-    std::vector<std::pair<osg::Vec2i, bool>> cellsReadByGridLoad(
-        const osg::Vec3f& pos, const osg::Vec2i& centre, int halfGrid, int cellSize)
-    {
-        const float size = static_cast<float>(cellSize);
-        const float reach = Settings::terrain().mDistantTerrain
-            ? std::min(Settings::camera().mViewingDistance.get(), 3.f * size)
-            : 0.f;
-        const int outer = halfGrid + static_cast<int>(std::ceil(reach / size));
-        std::vector<std::pair<float, std::pair<osg::Vec2i, bool>>> cells;
-        for (int dx = -outer; dx <= outer; ++dx)
-        {
-            for (int dy = -outer; dy <= outer; ++dy)
-            {
-                const osg::Vec2i c(centre.x() + dx, centre.y() + dy);
-                const bool ring = std::abs(dx) > halfGrid || std::abs(dy) > halfGrid;
-                // Distance from pos to the cell's square (0 inside it).
-                const float x0 = static_cast<float>(c.x()) * size;
-                const float y0 = static_cast<float>(c.y()) * size;
-                const float ex = std::max({ x0 - pos.x(), 0.f, pos.x() - (x0 + size) });
-                const float ey = std::max({ y0 - pos.y(), 0.f, pos.y() - (y0 + size) });
-                const float d = std::sqrt(ex * ex + ey * ey);
-                if (ring && d >= reach)
-                    continue;
-                cells.emplace_back((ring ? 1e9f : 0.f) + d, std::make_pair(c, ring));
-            }
-        }
-        std::stable_sort(
-            cells.begin(), cells.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        std::vector<std::pair<osg::Vec2i, bool>> out;
-        out.reserve(cells.size());
-        for (const auto& c : cells)
-            out.push_back(c.second);
-        return out;
-    }
+    constexpr double kAreaPrefetchBudgetMs = 3.0; // Scene::prefetchQueuedCells, per call
 
     // To the page (index.html __omwPrefetch -> StreamFS.prefetchPaths). mode 0: background (a
     // cell the player may enter); 1: urgent (the load that is starting now, OT3-482); 2:
     // background, the surroundings of a nearby door's exterior destination (OT3-762; the page
-    // drops these under ?pfarea=0, for an A/B on one bake).
+    // drops these under ?pfarea=0, for an A/B on one bake); 3: background, where a trip or a Recall
+    // may take the player (OT3-1697; ?pftravel=0 drops these); 4: urgent, the place a returning
+    // character is about to be put in (OT3-2220; Module.__omwArrived says when all of it is here); 5: urgent, a
+    // body about to be shown (Scene::prefetchBodies; Module.__omwBodyHere); 6: idle, after everything else and one
+    // file at a time, what the player may need any moment; 7: idle too, but first: it lies in an open window
+    // (OT3-2369; ?idleahead=0 drops both); 8: background, what a levelled list may give to those who stand in a cell
+    // named before it (Scene::postCellFiles; ?gearahead=0 drops these).
     void postPrefetch(const std::string& files, int mode)
     {
         if (!files.empty())
             EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0), $1); }, files.c_str(), mode);
+    }
+
+    // What a piece of clothing or armour, a weapon or a torch adds to the body that wears it.
+    // `arms`: the parts seen in first person too.
+    void addWornModels(const MWWorld::ESMStore& store, const ESM::RefId& item, bool female,
+        std::vector<std::string_view>& models, bool arms = false)
+    {
+        const auto addParts = [&](const std::vector<ESM::PartReference>& parts) {
+            for (const ESM::PartReference& partRef : parts)
+            {
+                const bool useFemale = (female && !partRef.mFemale.empty()) || (!female && partRef.mMale.empty());
+                const ESM::RefId& name = useFemale ? partRef.mFemale : partRef.mMale;
+                if (const ESM::BodyPart* part = store.get<ESM::BodyPart>().search(name))
+                    models.push_back(part->mModel.getOriginal());
+                if (!arms || name.empty())
+                    continue;
+                if (const ESM::BodyPart* part
+                    = store.get<ESM::BodyPart>().search(ESM::RefId::stringRefId(name.getRefIdString() + ".1st")))
+                    models.push_back(part->mModel.getOriginal());
+            }
+        };
+        if (const ESM::Clothing* c = store.get<ESM::Clothing>().search(item))
+            addParts(c->mParts.mParts);
+        else if (const ESM::Armor* a = store.get<ESM::Armor>().search(item))
+            addParts(a->mParts.mParts);
+        else if (const ESM::Weapon* w = store.get<ESM::Weapon>().search(item))
+            models.push_back(w->mModel.getOriginal());
+        else if (const ESM::Light* l = store.get<ESM::Light>().search(item))
+            models.push_back(l->mModel.getOriginal());
+    }
+
+    // The models one reference loads when it is put into the scene.
+    void collectRefModels(
+        const MWWorld::ESMStore& store, const MWWorld::ConstPtr& ptr, std::vector<std::string_view>& models)
+    {
+        ptr.getClass().getModelsToPreload(ptr, models);
+        // OT3-1089: A LEVELLED CREATURE REF HAS NO MODEL until the cell loads and the roll picks
+        // one (on the sim peer, then on every client as its puppet), so the creatures of the
+        // 132 levelled refs around Seyda Neen were blocking misses on arrival, never named.
+        // Every creature the list can roll is named (mwmp/levelledprefetch.hpp).
+        if (ptr.getType() == ESM::CreatureLevList::sRecordId)
+        {
+            const auto& lists = store.get<ESM::CreatureLevList>();
+            const auto& creatures = store.get<ESM::Creature>();
+            MWMP::forEachLevelledLeaf(
+                ptr.getCellRef().getRefId(),
+                [&](const ESM::RefId& id, const auto& visit) {
+                    const ESM::CreatureLevList* list = lists.search(id);
+                    if (list == nullptr)
+                        return false;
+                    for (const auto& item : list->mList)
+                        visit(item.mId);
+                    return true;
+                },
+                [&](const ESM::RefId& id) {
+                    if (const ESM::Creature* creature = creatures.search(id))
+                        models.push_back(creature->mModel.getOriginal());
+                });
+        }
+        // OT3-1697: getModelsToPreload names the skeleton of a man for every race that is not a beast, and never
+        // the swimming animation every Argonian loads (npcanimation.cpp).
+        if (ptr.getType() == ESM::NPC::sRecordId)
+        {
+            const ESM::NPC* npc = ptr.get<ESM::NPC>()->mBase;
+            const ESM::Race* race = store.get<ESM::Race>().search(npc->mRace);
+            const bool beast = race != nullptr && (race->mData.mFlags & ESM::Race::Beast);
+            // The settings carry the folder, the records' models do not.
+            if (!beast && (npc->mFlags & ESM::NPC::Female))
+                models.push_back(
+                    Misc::ResourceHelpers::meshPathForESM3(Settings::models().mBaseanimfemale.get().value()));
+            else if (beast && npc->mRace.contains("argonian"))
+                models.push_back(
+                    Misc::ResourceHelpers::meshPathForESM3(Settings::models().mXargonianswimkna.get().value()));
+        }
+        // AN NPC IN A CELL NEVER VISITED HAS NO INVENTORY YET, so getModelsToPreload names no
+        // worn parts. Its base inventory's clothing, armour and weapons are what it will wear.
+        if (ptr.getType() == ESM::NPC::sRecordId && !ptr.getRefData().getCustomData())
+        {
+            const ESM::NPC* npc = ptr.get<ESM::NPC>()->mBase;
+            const bool female = npc->mFlags & ESM::NPC::Female;
+            for (const ESM::ContItem& item : npc->mInventory.mList)
+                addWornModels(store, item.mItem, female, models);
+        }
+    }
+
+    // Finding 1766: WHAT A LEVELLED LIST MAY PUT ON THEM, and the weapon and shield of a creature. addWornModels passes a
+    // list over, and what was rolled was read by the frame that showed it. Every leaf: the roll is the simulator's.
+    void collectRolledGear(
+        const MWWorld::ESMStore& store, const MWWorld::ConstPtr& ptr, std::vector<std::string_view>& models)
+    {
+        if (ptr.getRefData().getCustomData())
+            return; // rolled already: getModelsToPreload has named what it was
+        const auto& lists = store.get<ESM::ItemLevList>();
+        const auto items = [&](const ESM::RefId& id, const auto& visit) {
+            const ESM::ItemLevList* list = lists.search(id);
+            if (list == nullptr)
+                return false;
+            for (const auto& item : list->mList)
+                visit(item.mId);
+            return true;
+        };
+        const auto addCreature = [&](const ESM::Creature* creature) {
+            if (creature == nullptr || !(creature->mFlags & ESM::Creature::Weapon))
+                return;
+            const auto add = [&](const ESM::RefId& id) {
+                const ESM::Armor* armor = store.get<ESM::Armor>().search(id);
+                if (armor != nullptr ? armor->mData.mType == ESM::Armor::Shield
+                                     : store.get<ESM::Weapon>().search(id) != nullptr)
+                    addWornModels(store, id, false, models);
+            };
+            for (const ESM::ContItem& item : creature->mInventory.mList)
+            {
+                add(item.mItem);
+                MWMP::forEachLevelledLeaf(item.mItem, items, add);
+            }
+        };
+        if (ptr.getType() == ESM::NPC::sRecordId)
+        {
+            const ESM::NPC* npc = ptr.get<ESM::NPC>()->mBase;
+            const bool female = npc->mFlags & ESM::NPC::Female;
+            for (const ESM::ContItem& item : npc->mInventory.mList)
+                MWMP::forEachLevelledLeaf(
+                    item.mItem, items, [&](const ESM::RefId& id) { addWornModels(store, id, female, models); });
+        }
+        else if (ptr.getType() == ESM::Creature::sRecordId)
+            addCreature(ptr.get<ESM::Creature>()->mBase);
+        else if (ptr.getType() == ESM::CreatureLevList::sRecordId)
+            MWMP::forEachLevelledLeaf(
+                ptr.getCellRef().getRefId(),
+                [&](const ESM::RefId& id, const auto& visit) {
+                    const ESM::CreatureLevList* list = store.get<ESM::CreatureLevList>().search(id);
+                    if (list == nullptr)
+                        return false;
+                    for (const auto& item : list->mList)
+                        visit(item.mId);
+                    return true;
+                },
+                [&](const ESM::RefId& id) { addCreature(store.get<ESM::Creature>().search(id)); });
+    }
+
+    // Their files, one a line, for the page; an actor's animation beside its model.
+    void nameModels(const std::vector<std::string_view>& models, std::set<std::string>& seen, std::string& out)
+    {
+        const VFS::Manager* vfs = MWBase::Environment::get().getResourceSystem()->getVFS();
+        for (std::string_view model : models)
+        {
+            if (model.empty())
+                continue;
+            VFS::Path::Normalized mesh = Misc::ResourceHelpers::correctMeshPath(VFS::Path::Normalized(model));
+            mesh = Misc::ResourceHelpers::correctActorModelPath(mesh, vfs);
+            if (!seen.insert(mesh.value()).second)
+                continue;
+            out += mesh.value();
+            out += '\n';
+            // OT3-1089: an actor's animated model (r/xrust rat.nif) loads its keyframes beside it
+            // (r/xrust rat.kf), often from another chunk; no mesh scan names a .kf.
+            const std::string_view value = mesh.value();
+            if (value.size() > 4 && value.ends_with(".nif"))
+            {
+                std::string kf(value.substr(0, value.size() - 4));
+                kf += ".kf";
+                if (vfs->exists(VFS::Path::Normalized(kf)) && seen.insert(kf).second)
+                {
+                    out += kf;
+                    out += '\n';
+                }
+            }
+        }
     }
 #endif
 
@@ -516,6 +707,11 @@ namespace MWWorld
             mChangeCellGridRequest.reset();
         }
 
+        // OT3-2064: a stage reached far from its buildings (a journal entry, a house's days) shows within a second.
+        mSelfStateAge += duration;
+        if (mSelfStateAge > 1.f)
+            updateSelfStates();
+
         loadSimAnchorQueue();
 
         mPreloader->updateCache(mRendering.getReferenceTime());
@@ -578,6 +774,7 @@ namespace MWWorld
     {
         if (mActiveCells.find(cell) == mActiveCells.end())
             return;
+        const Misc::CrossTiming::Scope crossOut(Misc::CrossTiming::Out); // OT3-2405
         Log(Debug::Info) << "Unloading cell " << cell->getCell()->getDescription();
 #ifdef __EMSCRIPTEN__
         // Named again on a later approach (prefetchCellFiles): the page skips chunks it already holds.
@@ -615,7 +812,10 @@ namespace MWWorld
             mPhysics->removeHeightField(cellX, cellY);
         }
 
-        if (cell->getCell()->hasWater())
+        // Finding 1751: what is not in the navmesh is not taken out of it: every room without a place on the map
+        // has the water of cell 0,0 for its own.
+        const bool inNavmesh = MWMP::inNavmesh(MWMP::isSimPeer(), cell->getCell()->isExterior(), cell);
+        if (cell->getCell()->hasWater() && inNavmesh)
             mNavigator.removeWater(osg::Vec2i(cellX, cellY), navigatorUpdateGuard);
 
         ESM::visit(ESM::VisitOverload{
@@ -629,10 +829,13 @@ namespace MWWorld
 
         MWBase::Environment::get().getMechanicsManager()->drop(cell);
 
+        if (mRendering.pagingCellLeft(*cell))
+            reloadTerrain();
         mRendering.removeCell(cell);
         MWBase::Environment::get().getWindowManager()->removeCell(cell);
 
         mWorld.getLocalScripts().clearCell(cell);
+        MWMP::peerCellUnloaded(*cell); // finding 1412
 
         MWBase::Environment::get().getSoundManager()->stopSound(cell);
         mActiveCells.erase(cell);
@@ -716,6 +919,7 @@ namespace MWWorld
 
         assert(mActiveCells.find(&cell) == mActiveCells.end());
         mActiveCells.insert(&cell);
+        MWMP::peerCellLoaded(cell); // finding 1412: its scripts wait for the world's record of it
 
         // OT3-912: on the sim peer the one physics water plane belongs to the held exteriors
         // (waterplane.hpp), and it is set before insertCell so the door rays in addObject
@@ -775,8 +979,11 @@ namespace MWWorld
             }
         }
 
+        const bool inNavmesh = MWMP::inNavmesh(MWMP::isSimPeer(), cellVariant.isExterior(), &cell); // finding 1751
         ESM::visit(ESM::VisitOverload{
                        [&](const ESM::Cell& c) {
+                           if (!inNavmesh)
+                               return;
                            if (const auto pathgrid = mWorld.getStore().get<ESM::Pathgrid>().search(c))
                                mNavigator.addPathgrid(c, *pathgrid);
                        },
@@ -811,7 +1018,7 @@ namespace MWWorld
                     mNavigator.addWater(
                         osg::Vec2i(cellX, cellY), ESM::Land::REAL_SIZE, waterLevel, navigatorUpdateGuard);
             }
-            else
+            else if (inNavmesh)
             {
                 mNavigator.addWater(
                     osg::Vec2i(cellX, cellY), std::numeric_limits<int>::max(), waterLevel, navigatorUpdateGuard);
@@ -919,6 +1126,10 @@ namespace MWWorld
         // checks, and a stale anchor position is the one thing that reintroduces frozen NPCs.
         // Idle anchors are deliberately NOT here (OT3-288): nobody is near them to see a tick.
         mSimAnchorGrid.assign(anchors);
+        // Finding 1750: the navmesh goes with the players too. Outdoors only: in a room of its own the peer's
+        // body has the mesh to itself (changeToInteriorCell).
+        if (mCurrentCell != nullptr && mCurrentCell->getCell()->isExterior())
+            mNavigator.setSimPlayers(anchors);
 
         // Grid work is gated on the DERIVED cell-coordinate set: positions change every
         // resend (players move), and rebuilding the cell grid every 5 s for no reason is
@@ -996,7 +1207,7 @@ namespace MWWorld
         // nothing changed, which is the common case (the server resends the same list).
         // changeEvent=true is what changeCellGrid passes to loadCell as `respawn` (same reason
         // as the interior load above); its other effect, one frame of mCellChanged, only
-        // makes MWScript `CellChanged` read 1 on the peer for that frame.
+        // makes MWScript `CellChanged` read 1 on the peer for that frame, outdoors (finding 729).
         if (exteriorsChanged && mCurrentCell != nullptr && mCurrentCell->getCell()->isExterior())
             requestChangeCellGrid(mLastPlayerPos, mCurrentGridCenter, true);
     }
@@ -1040,7 +1251,8 @@ namespace MWWorld
 
     void Scene::changeCellGrid(const osg::Vec3f& pos, ESM::ExteriorCellLocation playerCellIndex, bool changeEvent)
     {
-        const CrossingTimer crossing; // OT3-1676
+        const CrossingTimer crossing(
+            std::to_string(playerCellIndex.mX) + "," + std::to_string(playerCellIndex.mY)); // OT3-1676
         const int halfGridSize
             = isEsm4Ext(playerCellIndex.mWorldspace) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius;
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
@@ -1093,16 +1305,20 @@ namespace MWWorld
         anchorGrids.reserve(mSimAnchors.size());
         for (const osg::Vec2i& a : mSimAnchors)
         {
-            // The navmesh tile pool is split evenly between the player and the anchors
-            // (shouldAddTile, backlog 483): an anchor on the player's own cell would draw the
-            // same circle twice and halve everyone's share for nothing.
+            // The player's own range covers it already.
             if (a == cellGridBounds.mCenter)
                 continue;
             anchorGrids.push_back({ .mCenter = a, .mHalfSize = halfGridSize });
         }
         mNavigator.setSimAnchorGrids(std::move(anchorGrids));
+        mNavigator.setSimPlayers(mSimAnchorGrid.positions());
+        MWMP::navigatedRoom() = nullptr; // finding 1751, and as below: what was loaded is out by now
+        mNavigator.setBuilding(MWMP::plansPaths(MWMP::isClient(), true, {})); // finding 1040
 
-        mNavigator.updateBounds(playerCellIndex.mWorldspace, cellGridBounds, pos, navigatorUpdateGuard.get());
+        {
+            const Misc::CrossTiming::Scope crossNav(Misc::CrossTiming::Nav); // OT3-3249
+            mNavigator.updateBounds(playerCellIndex.mWorldspace, cellGridBounds, pos, navigatorUpdateGuard.get());
+        }
 
         mHalfGridSize = halfGridSize;
         mCurrentGridCenter = osg::Vec2i(playerCellX, playerCellY);
@@ -1117,8 +1333,12 @@ namespace MWWorld
         // textures of the whole area first, and used to do it with nothing named; and the ring of
         // cells within the viewing distance is named too (the same load reads its statics). One
         // message, the grid first, so the nearest cells' chunks lead.
+        mAreaPrefetch.clear(); // the area behind a door not taken, or this one, named in full now
+        mWalkAhead.reset();
+        mBootRoom = false;
         try
         {
+            const Misc::CrossTiming::Scope crossNames(Misc::CrossTiming::Names); // OT3-3249
             prefetchGridArea(pos, playerCellIndex, halfGridSize, 1);
         }
         catch (const std::exception&)
@@ -1126,19 +1346,30 @@ namespace MWWorld
         }
 #endif
 
-        // NOTE: setActiveGrid must be after enableTerrain, otherwise we set the grid in the old exterior worldspace
-        mRendering.enableTerrain(true, playerCellIndex.mWorldspace);
-        mRendering.setActiveGrid(newGrid);
+        {
+            const Misc::CrossTiming::Scope crossRefs(Misc::CrossTiming::Refs); // OT3-3249
+            updateSelfStates(); // before any distant chunk of this place is built
+        }
 
-        mPreloader->setTerrain(mRendering.getTerrain());
-        if (mRendering.pagingUnlockCache())
-            mPreloader->abortTerrainPreloadExcept(nullptr);
-        if (!mPreloader->isTerrainLoaded(PositionCellGrid{ pos, newGrid }, mRendering.getReferenceTime()))
-            preloadTerrain(pos, playerCellIndex.mWorldspace, true);
-        mPagedRefs.clear();
-        mRendering.getPagedRefnums(newGrid, mPagedRefs);
+        {
+            const Misc::CrossTiming::Scope crossLand(Misc::CrossTiming::Land); // OT3-2405
+            // NOTE: setActiveGrid must be after enableTerrain, otherwise we set the grid in the old exterior worldspace
+            mRendering.enableTerrain(true, playerCellIndex.mWorldspace);
+            mRendering.setActiveGrid(newGrid);
 
-        addPostponedPhysicsObjects();
+            mPreloader->setTerrain(mRendering.getTerrain());
+            if (mRendering.pagingUnlockCache())
+                mPreloader->abortTerrainPreloadExcept(nullptr);
+            if (!mPreloader->isTerrainLoaded(PositionCellGrid{ pos, newGrid }, mRendering.getReferenceTime()))
+                preloadTerrain(pos, playerCellIndex.mWorldspace, true);
+        }
+        {
+            const Misc::CrossTiming::Scope crossRefs(Misc::CrossTiming::Refs); // OT3-3249
+            mPagedRefs.clear();
+            mRendering.getPagedRefnums(newGrid, mPagedRefs);
+
+            addPostponedPhysicsObjects();
+        }
 
         std::size_t refsToLoad = 0;
         std::vector<std::pair<int, int>> cellsPositionsToLoad;
@@ -1204,12 +1435,18 @@ namespace MWWorld
             }
         }
 
-        mNavigator.update(pos, navigatorUpdateGuard.get());
+        {
+            const Misc::CrossTiming::Scope crossNav(Misc::CrossTiming::Nav); // OT3-3249
+            mNavigator.update(pos, navigatorUpdateGuard.get());
 
-        navigatorUpdateGuard.reset();
+            navigatorUpdateGuard.reset();
+        }
 
         CellStore& current = mWorld.getWorldModel().getExterior(playerCellIndex);
-        MWBase::Environment::get().getWindowManager()->changeCell(&current);
+        {
+            const Misc::CrossTiming::Scope crossMap(Misc::CrossTiming::Map); // OT3-3249
+            MWBase::Environment::get().getWindowManager()->changeCell(&current);
+        }
 
         if (changeEvent)
             mCellChanged = true;
@@ -1440,6 +1677,15 @@ namespace MWWorld
         return mCellChanged;
     }
 
+    bool Scene::hasCellChangedFor(const CellStore* cell) const
+    {
+        // Outdoors the peer's own flag is near enough: it is 1 whenever the exteriors it holds change, which
+        // is when somebody out there walks into another cell.
+        if (!MWMP::isSimPeer() || cell == nullptr || cell->getCell()->isExterior())
+            return mCellChanged;
+        return mRoomEntry.entered(cell->getCell()->getId());
+    }
+
     const Scene::CellStoreCollection& Scene::getActiveCells() const
     {
         return mActiveCells;
@@ -1448,7 +1694,7 @@ namespace MWWorld
     void Scene::changeToInteriorCell(
         std::string_view cellName, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent)
     {
-        const CrossingTimer crossing; // OT3-1676
+        const CrossingTimer crossing(std::string{ cellName }); // OT3-1676
         CellStore& cell = mWorld.getWorldModel().getInterior(cellName);
         bool useFading = (mCurrentCell != nullptr);
         if (useFading)
@@ -1486,11 +1732,16 @@ namespace MWWorld
         // The anchor grids are exterior cells of the worldspace just left; carrying them into an
         // interior's navmesh would build tiles at exterior coordinates nobody stands on (479).
         mNavigator.setSimAnchorGrids({});
+        mNavigator.setSimPlayers({});
+        MWMP::navigatedRoom() = &cell; // finding 1751
+        mNavigator.setBuilding(
+            MWMP::plansPaths(MWMP::isClient(), cell.getCell()->isExterior(), cell.getCell()->getNameId())); // finding 1040
         mNavigator.updateBounds(
             cell.getCell()->getWorldSpace(), std::nullopt, position.asVec3(), navigatorUpdateGuard.get());
 
 #ifdef __EMSCRIPTEN__
         // OT3-482: the room's files, named to the page before its blocking reads (see changeCellGrid).
+        mBootRoom = false;
         try
         {
             prefetchCellFiles(cell, true);
@@ -1556,6 +1807,22 @@ namespace MWWorld
     void Scene::markCellAsUnchanged()
     {
         mCellChanged = false;
+        if (!MWMP::isSimPeer())
+            return;
+        // Finding 729. A body can be in a room that is not loaded yet, or whose scripts still wait for the
+        // room's record (finding 1412): the visit begins when they run, or the frame would pass unseen.
+        std::vector<RoomEntry<ESM::RefId, ESM::RefNum>::Stands> bodies;
+        for (const ESM::RefNum& ref : MWMP::avatarRefs())
+        {
+            const Ptr body = mWorld.getWorldModel().getPtr(ref);
+            if (body.isEmpty() || !body.isInCell())
+                continue;
+            CellStore* const cell = body.getCell();
+            bodies.push_back({ ref, cell->getCell()->getId(),
+                !cell->getCell()->isExterior() && mActiveCells.find(cell) != mActiveCells.end()
+                    && !MWMP::awaitsRecord(cell) });
+        }
+        mRoomEntry.update(bodies);
     }
 
     void Scene::insertCell(
@@ -1671,6 +1938,11 @@ namespace MWWorld
     {
         if (dt <= 1e-06)
             return;
+#ifdef __EMSCRIPTEN__
+        // OT3-2220: the door of the boot room leads out to an area nobody goes to, up to 80 cells of it.
+        if (mBootRoom)
+            return;
+#endif
         std::vector<PositionCellGrid> exteriorPositions;
 
         const MWWorld::ConstPtr player = mWorld.getPlayerPtr();
@@ -1685,7 +1957,10 @@ namespace MWWorld
         mLastPlayerPos = playerPos;
 
 #ifdef __EMSCRIPTEN__
-        prefetchNearbyFiles(playerPos, predictedPos);
+        prefetchNearbyFiles(playerPos, predictedPos, dt);
+        mPlayerTimer -= dt;
+        if (mPlayerTimer <= 0.f)
+            prefetchPlayer(); // sets the timer
 #endif
 
         if (mPreloadEnabled)
@@ -1746,10 +2021,11 @@ namespace MWWorld
     // -- teleport doors within reach, the ring of exterior cells past the loaded grid -- are named
     // to the page once per cell, as model paths; it fetches their bytes (and the textures those
     // models name) into the chunk store without blocking anything.
-    void Scene::prefetchNearbyFiles(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos)
+    void Scene::prefetchNearbyFiles(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos, float dt)
     {
         // Further than the preloader's reach: a download needs more lead time than a parse.
         const float reach = std::max(mPreloadDistance, 3000.f);
+        prefetchQueuedCells();
         for (const MWWorld::CellStore* cellStore : mActiveCells)
         {
             for (const auto& door : cellStore->getReadOnlyDoors().mList)
@@ -1820,6 +2096,366 @@ namespace MWWorld
                 }
             }
         }
+
+        // Finding 1662: the distant cells that come into the terrain's reach on the way. ?pfwalk=0: as before.
+        static const bool sWalk
+            = EM_ASM_INT({ return new RegExp('[?&]pfwalk=0(?:&|#|$)').test(location.search) ? 0 : 1; }) != 0;
+        if (!sWalk || ESM::isEsm4Ext(worldspace))
+            return;
+        for (const MWMP::GridLoadCell& c : mWalkAhead.look(playerPos.x(), playerPos.y(), dt, mCurrentGridCenter.x(),
+                 mCurrentGridCenter.y(), mHalfGridSize, cellSize,
+                 [&] { return mRendering.getTerrainReach(worldspace, mRendering.getViewDistance()); }))
+            mAreaPrefetch.add(ESM::ExteriorCellLocation(c.mX, c.mY, worldspace), c.mRing);
+    }
+
+    // OT3-1697: A TRIP LANDS IN THE FRAME IT IS CHOSEN. A door's area is named while the player walks up to it; the
+    // place behind a row of the Travel window, a Recall or a party leader's strider was named by nobody until the
+    // loading screen stood there. Listed a few cells a tick, as a door's area is.
+    void Scene::prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole)
+    {
+        CellStore* cell = mWorld.getWorldModel().findCell(cellId, false);
+        if (cell == nullptr || mActiveCells.count(cell) || !mAreaPrefetch.startTrip(cellId))
+            return;
+        const MWWorld::Cell& record = *cell->getCell();
+        if (!record.isExterior())
+            mAreaPrefetch.add(cellId, false, cellId);
+        else
+            prefetchGridArea(pos, record.getExteriorCellLocation(),
+                ESM::isEsm4Ext(record.getWorldSpace()) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius, 3,
+                cellId, whole);
+    }
+
+    // OT3-2220: HOME, WHILE A RETURNING PLAYER WAITS FOR IT. The restore's teleport named home as its own load
+    // began, so nearly all of it was read a piece at a time with the page frozen. The same list, a little earlier:
+    // bootroom.lua holds the teleport until the page has it all, or for a few seconds at most.
+    void Scene::prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos)
+    {
+        CellStore* cell = mWorld.getWorldModel().findCell(cellId, false);
+        if (cell == nullptr)
+            return;
+        const MWWorld::Cell& record = *cell->getCell();
+        if (!record.isExterior())
+        {
+            std::set<std::string> seen;
+            std::string out;
+            collectCellFiles(*cell, false, seen, out);
+            postCellFiles(out, 4);
+        }
+        else
+            prefetchGridArea(pos, record.getExteriorCellLocation(),
+                ESM::isEsm4Ext(record.getWorldSpace()) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius, 4);
+    }
+
+    void Scene::prefetchBodies(
+        const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key)
+    {
+        const MWWorld::ESMStore& store = mWorld.getStore();
+        std::vector<std::string_view> models;
+        // Finding 1767: a spell, or a thing used for its magic, stands for the creatures it calls.
+        const auto addCalled = [&](const ESM::EffectList& effects) {
+            for (const ESM::IndexedENAMstruct& effect : effects.mList)
+                if (MWMechanics::isSummoningEffect(effect.mData.mEffectID))
+                    if (const ESM::Creature* creature = store.get<ESM::Creature>().search(
+                            MWMechanics::getSummonedCreature(effect.mData.mEffectID)))
+                        models.push_back(creature->mModel.getOriginal());
+        };
+        for (const ESM::RefId& id : records)
+        {
+            if (const ESM::Spell* spell = store.get<ESM::Spell>().search(id))
+            {
+                addCalled(spell->mEffects);
+                continue;
+            }
+            try
+            {
+                const ManualRef ref(store, id);
+                const ConstPtr ptr = ref.getPtr();
+                if (const ESM::Enchantment* magic
+                    = store.get<ESM::Enchantment>().search(ptr.getClass().getEnchantment(ptr)))
+                {
+                    addCalled(magic->mEffects);
+                    continue;
+                }
+                collectRefModels(store, ptr, models);
+            }
+            catch (const std::exception&)
+            {
+                continue; // a record this load order does not have
+            }
+            const ESM::NPC* npc = store.get<ESM::NPC>().search(id);
+            for (const ESM::RefId& item : worn)
+                addWornModels(store, item, npc != nullptr && (npc->mFlags & ESM::NPC::Female), models);
+        }
+        std::set<std::string> seen;
+        std::string out;
+        nameModels(models, seen, out);
+        if (key.empty())
+            postPrefetch(out, 0);
+        else if (!out.empty())
+            EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0), 5, UTF8ToString($1)); },
+                out.c_str(), key.c_str());
+    }
+
+    void Scene::prefetchShown(const std::vector<ESM::RefId>& items)
+    {
+        const Ptr player = mWorld.getPlayerPtr();
+        const ESM::NPC* npc = player.get<ESM::NPC>()->mBase;
+        std::vector<std::string_view> models;
+        for (const ESM::RefId& item : items)
+            if (mIdleNamed.insert(item).second)
+                addWornModels(mWorld.getStore(), item, !npc->isMale(), models, true);
+        std::set<std::string> seen;
+        std::string out;
+        nameModels(models, seen, out);
+        postPrefetch(out, 7);
+    }
+
+    // The body of a werewolf, its skeletons and the hide it wears (NpcAnimation::updateNpcBase).
+    static void addWerewolf(const MWWorld::ESMStore& store, const ESM::NPC& npc, std::vector<std::string_view>& models)
+    {
+        const ESM::RefId race = ESM::RefId::stringRefId("werewolf");
+        for (const bool arms : { false, true })
+        {
+            for (const ESM::BodyPart* part : MWRender::NpcAnimation::getBodyParts(race, !npc.isMale(), arms, true))
+                if (part != nullptr)
+                    models.push_back(part->mModel.getOriginal());
+            models.push_back(Misc::ResourceHelpers::meshPathForESM3(
+                MWRender::getActorSkeleton(arms, !npc.isMale(), false, true)));
+        }
+        for (const std::string_view name : { "WerewolfHead", "WerewolfHair" })
+            if (const ESM::BodyPart* part = store.get<ESM::BodyPart>().search(ESM::RefId::stringRefId(name)))
+                models.push_back(part->mModel.getOriginal());
+        addWornModels(store, ESM::RefId::stringRefId("werewolfrobe"), !npc.isMale(), models);
+    }
+
+    bool Scene::playerKitHere()
+    {
+        const Ptr player = mWorld.getPlayerPtr();
+        const InventoryStore& inventory = player.getClass().getInventoryStore(player);
+        const ESM::RefId wolf = ESM::RefId::stringRefId("werewolf"); // finding 931: the whole body is new
+        std::vector<ESM::RefId> worn;
+        for (int slot = 0; slot < InventoryStore::Slots; ++slot)
+            if (const auto item = inventory.getSlot(slot); item != inventory.end())
+                worn.push_back(item->getCellRef().getRefId());
+        if (player.getClass().getNpcStats(player).isWerewolf())
+            worn.push_back(wolf);
+        const double now
+            = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (const std::vector<ESM::RefId> missing = mKitHold.ask(worn, now); !missing.empty())
+        {
+            const ESM::NPC* npc = player.get<ESM::NPC>()->mBase;
+            std::vector<std::string_view> models;
+            for (const ESM::RefId& item : missing)
+                if (item == wolf)
+                    addWerewolf(mWorld.getStore(), *npc, models);
+                else
+                    addWornModels(mWorld.getStore(), item, !npc->isMale(), models, true);
+            std::set<std::string> seen;
+            std::string out;
+            nameModels(models, seen, out);
+            if (!out.empty())
+                EM_ASM({ if (Module.__omwPrefetch) Module.__omwPrefetch(UTF8ToString($0), 5, 'me'); }, out.c_str());
+        }
+        return mKitHold.here(
+            EM_ASM_INT({ return Module.__omwBodyHere ? Module.__omwBodyHere('me') : 1; }) != 0, now);
+    }
+
+    void Scene::prefetchPlayer()
+    {
+        mPlayerTimer = 10.f;
+        const Ptr player = mWorld.getPlayerPtr();
+        const MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
+        // Every effect the player's spells and enchanted things have.
+        std::set<ESM::RefId> effects;
+        const auto add = [&](const ESM::EffectList& list) {
+            for (const ESM::IndexedENAMstruct& effect : list.mList)
+                effects.insert(effect.mData.mEffectID);
+        };
+        for (const ESM::Spell* spell : stats.getSpells())
+            add(spell->mEffects);
+        const ContainerStore& pack = player.getClass().getContainerStore(player);
+        for (auto item = pack.cbegin(); item != pack.cend(); ++item)
+            if (const ESM::RefId id = item->getClass().getEnchantment(*item); !id.empty())
+                if (const ESM::Enchantment* enchantment = mWorld.getStore().get<ESM::Enchantment>().search(id))
+                    add(enchantment->mEffects);
+        prefetchIdle(effects);
+        if (!prefetchMagicTrips(effects))
+            mPlayerTimer = 0.2f;
+    }
+
+    bool Scene::prefetchMagicTrips(const std::set<ESM::RefId>& effects)
+    {
+        const Ptr player = mWorld.getPlayerPtr();
+        const MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
+        if (effects.count(ESM::MagicEffect::Recall) && !stats.getMarkedCell().empty())
+            prefetchDestination(stats.getMarkedCell(), stats.getMarkedPosition().asVec3(), true);
+        // Finding 930. Only the cells around the landing: up to 110 MB that nobody asked for yet, and the
+        // distant land beyond them is half as much again.
+        bool found = true;
+        const std::pair<ESM::RefId, std::string_view> interventions[]
+            = { { ESM::MagicEffect::DivineIntervention, "divinemarker" },
+                  { ESM::MagicEffect::AlmsiviIntervention, "templemarker" } };
+        for (const auto& [effect, marker] : interventions)
+        {
+            if (!effects.count(effect))
+                continue;
+            const std::optional<ConstPtr> landing = mWorld.findClosestMarker(ESM::RefId::stringRefId(marker), 2.0);
+            if (!landing)
+                found = false;
+            else if (!landing->isEmpty())
+                prefetchDestination(landing->getCell()->getCell()->getId(),
+                    landing->getRefData().getPosition().asVec3(), false);
+        }
+        return found;
+    }
+
+    // Finding 929: the creature an effect calls, or the gear it puts on the player.
+    void Scene::addSummoned(const ESM::RefId& effect, std::vector<std::string_view>& models)
+    {
+        const MWWorld::ESMStore& store = mWorld.getStore();
+        // Asked of a summons only: the table behind it wants every one of Morrowind's settings, and the demo has none.
+        if (MWMechanics::isSummoningEffect(effect))
+            if (const ESM::RefId id = MWMechanics::getSummonedCreature(effect); mIdleNamed.insert(id).second)
+                if (const ESM::Creature* creature = store.get<ESM::Creature>().search(id))
+                    models.push_back(creature->mModel.getOriginal());
+        const Ptr player = mWorld.getPlayerPtr();
+        for (const ESM::RefId& item : MWMechanics::getBoundItems(effect))
+            if (mIdleNamed.insert(item).second)
+                addWornModels(store, item, !player.get<ESM::NPC>()->mBase->isMale(), models, true);
+    }
+
+    // Finding 932: WHO MAY YET APPEAR IN A CELL AND STANDS IN NO LIST: whom its scripts place, whom its casters summon.
+    // They are not held back when they appear: what is said about them meanwhile (a blow, a death) would be lost.
+    void Scene::addBrought(CellStore& cell, std::vector<std::string_view>& models)
+    {
+        const MWWorld::ESMStore& store = mWorld.getStore();
+        const auto addSpells = [&](const ESM::SpellList& spells) {
+            for (const ESM::RefId& id : spells.mList)
+                if (const ESM::Spell* spell = store.get<ESM::Spell>().search(id))
+                    for (const ESM::IndexedENAMstruct& effect : spell->mEffects.mList)
+                        if (MWMechanics::isSummoningEffect(effect.mData.mEffectID))
+                            addSummoned(effect.mData.mEffectID, models);
+        };
+        cell.forEachConst([&](const MWWorld::ConstPtr& ptr) {
+            if (ptr.getType() == ESM::NPC::sRecordId)
+                addSpells(ptr.get<ESM::NPC>()->mBase->mSpells);
+            else if (ptr.getType() == ESM::Creature::sRecordId)
+                addSpells(ptr.get<ESM::Creature>()->mBase->mSpells);
+            const ESM::RefId scriptId = ptr.getClass().getScript(ptr);
+            if (scriptId.empty() || !mIdleNamed.insert(scriptId).second)
+                return true;
+            const ESM::Script* script = store.get<ESM::Script>().search(scriptId);
+            if (script == nullptr)
+                return true;
+            for (const std::string& name : MWMP::placedByScript(script->mScriptText))
+            {
+                const ESM::RefId id = ESM::RefId::stringRefId(name);
+                if ((store.get<ESM::NPC>().search(id) == nullptr && store.get<ESM::Creature>().search(id) == nullptr)
+                    || !mIdleNamed.insert(id).second)
+                    continue;
+                const ManualRef ref(store, id);
+                collectRefModels(store, ref.getPtr(), models);
+            }
+            return true;
+        });
+    }
+
+    void Scene::prefetchIdle(const std::set<ESM::RefId>& effects)
+    {
+        const MWWorld::ESMStore& store = mWorld.getStore();
+        const VFS::Manager* vfs = mRendering.getResourceSystem()->getVFS();
+        const Ptr player = mWorld.getPlayerPtr();
+        const ESM::NPC* npc = player.get<ESM::NPC>()->mBase;
+        std::vector<std::string_view> models;
+        std::set<std::string> seen;
+        std::string out;
+        const auto addTexture = [&](const VFS::Path::Normalized& path) {
+            if (seen.insert(path.value()).second)
+                out += path.value() + '\n';
+        };
+        // THE GAME'S SPELL EFFECTS, WHOEVER CASTS: what is cast, flies, hits, bursts and calls (all named VFX_), their
+        // particles and the shimmer of enchanted things. 28 MB of the archives, 12 of it not in a new game's own list.
+        if (mIdleRound == 0)
+        {
+            for (const ESM::Static& object : store.get<ESM::Static>())
+                if (object.mId.startsWith("vfx_"))
+                    models.push_back(object.mModel.getOriginal());
+            for (const ESM::Weapon& bolt : store.get<ESM::Weapon>())
+                if (bolt.mId.startsWith("vfx_"))
+                    models.push_back(bolt.mModel.getOriginal());
+            nameModels(models, seen, out);
+            models.clear();
+            for (const ESM::MagicEffect& effect : store.get<ESM::MagicEffect>())
+                if (!effect.mParticle.empty())
+                    addTexture(Misc::ResourceHelpers::correctTexturePath(effect.mParticle.getNormalized(), *vfs));
+            for (int i = 0; i < 32; ++i)
+                addTexture(VFS::Path::Normalized(
+                    "textures/magicitem/caust" + std::string(i < 10 ? "0" : "") + std::to_string(i) + ".dds"));
+        }
+        // The pictures of things in the menus: 8 MB, 2 of it new.
+        else if (mIdleRound == 1)
+        {
+            const auto addIcons = [&](const auto& records) {
+                for (const auto& record : records)
+                    if (!record.mIcon.empty())
+                        addTexture(Misc::ResourceHelpers::correctIconPath(record.mIcon.getNormalized(), *vfs));
+            };
+            addIcons(store.get<ESM::Weapon>());
+            addIcons(store.get<ESM::Armor>());
+            addIcons(store.get<ESM::Clothing>());
+            addIcons(store.get<ESM::Miscellaneous>());
+            addIcons(store.get<ESM::Book>());
+            addIcons(store.get<ESM::Ingredient>());
+            addIcons(store.get<ESM::Potion>());
+            addIcons(store.get<ESM::Apparatus>());
+            addIcons(store.get<ESM::Light>());
+            addIcons(store.get<ESM::Lockpick>());
+            addIcons(store.get<ESM::Probe>());
+            addIcons(store.get<ESM::Repair>());
+        }
+        ++mIdleRound;
+
+        const ContainerStore& pack = player.getClass().getContainerStore(player);
+        for (auto item = pack.cbegin(); item != pack.cend(); ++item)
+            if (const ESM::RefId& id = item->getCellRef().getRefId(); mIdleNamed.insert(id).second)
+                addWornModels(store, id, !npc->isMale(), models, true);
+        for (const ESM::RefId& effect : effects)
+            addSummoned(effect, models);
+
+        // Finding 931: Sanies Lupinus breaks out at night, and on Solstheim others change.
+        static const std::set<ESM::RefId> solstheim{ ESM::RefId::stringRefId("Moesring Mountains Region"),
+            ESM::RefId::stringRefId("Felsaad Coast Region"), ESM::RefId::stringRefId("Isinfier Plains Region"),
+            ESM::RefId::stringRefId("Brodir Grove Region"), ESM::RefId::stringRefId("Thirsk Region"),
+            ESM::RefId::stringRefId("Hirstaang Forest Region") };
+        const GlobalVariableName pcWerewolf{ std::string_view("pcwerewolf") }; // Bloodmoon's; the demo has none
+        const MWMechanics::NpcStats& stats = player.getClass().getNpcStats(player);
+        const ESM::Spell* lupinus = store.get<ESM::Spell>().search(ESM::RefId::stringRefId("werewolf blood"));
+        if ((stats.isWerewolf() || (lupinus != nullptr && stats.getSpells().hasSpell(lupinus))
+                || (mWorld.getGlobalVariableType(pcWerewolf) != ' ' && mWorld.getGlobalInt(pcWerewolf) != 0)
+                || solstheim.count(player.getCell()->getCell()->getRegion()))
+            && mIdleNamed.insert(ESM::RefId::stringRefId("werewolf")).second)
+        {
+            addWerewolf(store, *npc, models);
+            addTexture(VFS::Path::Normalized("textures/werewolfoverlay.dds"));
+        }
+
+        // Each cell once while it is loaded.
+        std::erase_if(mIdleCells, [&](const CellStore* cell) { return !mActiveCells.count(const_cast<CellStore*>(cell)); });
+        for (CellStore* cell : mActiveCells)
+            if (mIdleCells.insert(cell).second)
+                addBrought(*cell, models);
+
+        nameModels(models, seen, out);
+        postPrefetch(out, 6);
+    }
+
+    void Scene::postCellFiles(const std::string& files, int mode)
+    {
+        postPrefetch(files, mode);
+        std::string gear;
+        nameModels(mGearModels, mGearNamed, gear);
+        mGearModels.clear();
+        postPrefetch(gear, 8);
     }
 
     void Scene::prefetchCellFiles(CellStore& cell, bool urgent)
@@ -1829,34 +2465,75 @@ namespace MWWorld
         std::set<std::string> seen;
         std::string out;
         collectCellFiles(cell, false, seen, out);
-        postPrefetch(out, urgent ? 1 : 0);
+        postCellFiles(out, urgent ? 1 : 0);
     }
 
-    void Scene::prefetchGridArea(
-        const osg::Vec3f& pos, const ESM::ExteriorCellLocation& centre, int halfGrid, int mode)
+    void Scene::prefetchGridArea(const osg::Vec3f& pos, const ESM::ExteriorCellLocation& centre, int halfGrid,
+        int mode, const std::optional<ESM::RefId>& trip, bool whole)
     {
+        // Finding 661: every cell the terrain reads, by its own rule (mwmp/gridloadcells.hpp). A door's
+        // area is wanted later, when a lowered viewing distance (viewdist.lua) may be back at the
+        // setting's; the load that starts now reads at the distance of now.
+        const bool now = mode == 1 || mode == 4;
+        const float distance = now
+            ? mRendering.getViewDistance()
+            : std::max(mRendering.getViewDistance(), Settings::camera().mViewingDistance.get());
+        const std::vector<MWMP::GridLoadCell> cells
+            = MWMP::cellsReadByGridLoad(pos.x(), pos.y(), centre.mX, centre.mY, halfGrid,
+                ESM::getCellSize(centre.mWorldspace), mRendering.getTerrainReach(centre.mWorldspace, distance));
+        // In the background a few cells a tick: listing a cell loads its references, and an area is
+        // up to 84 cells at the high tier's distance, all in one frame beside a door otherwise.
+        if (!now)
+        {
+            for (const MWMP::GridLoadCell& c : cells)
+                if (whole || !c.mRing)
+                    mAreaPrefetch.add(ESM::ExteriorCellLocation(c.mX, c.mY, centre.mWorldspace), c.mRing, trip);
+            return;
+        }
         std::set<std::string> seen;
         std::string out;
-        for (const auto& [c, ring] : cellsReadByGridLoad(
-                 pos, osg::Vec2i(centre.mX, centre.mY), halfGrid, ESM::getCellSize(centre.mWorldspace)))
+        for (const MWMP::GridLoadCell& c : cells)
+            collectAreaCell(ESM::ExteriorCellLocation(c.mX, c.mY, centre.mWorldspace), c.mRing, false, seen, out);
+        postCellFiles(out, mode);
+    }
+
+    void Scene::prefetchQueuedCells()
+    {
+        if (mAreaPrefetch.empty())
+            return;
+        std::set<std::string> seen;
+        std::string out;
+        const auto start = std::chrono::steady_clock::now();
+        const bool trip = mAreaPrefetch.nextIsTrip();
+        do
         {
-            try
-            {
-                CellStore& cell
-                    = mWorld.getWorldModel().getExterior(ESM::ExteriorCellLocation(c.x(), c.y(), centre.mWorldspace));
-                if (mActiveCells.count(&cell))
-                    continue; // in memory already
-                // A grid cell named in full counts as prefetched (prefetchNearbyFiles skips it); a
-                // ring cell's paged models are not all of it, so it does not.
-                if (mode != 1 && !ring)
-                    mPrefetchedCells.insert(cell.getCell()->getId());
-                collectCellFiles(cell, ring, seen, out);
-            }
-            catch (const std::exception&)
-            {
-            }
+            const auto entry = mAreaPrefetch.take();
+            collectAreaCell(entry.mCell, entry.mRing, true, seen, out);
+        } while (!mAreaPrefetch.empty() && mAreaPrefetch.nextIsTrip() == trip
+            && std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()
+                < kAreaPrefetchBudgetMs);
+        postCellFiles(out, trip ? 3 : 2);
+    }
+
+    void Scene::collectAreaCell(
+        const AreaCell& location, bool ring, bool remember, std::set<std::string>& seen, std::string& out)
+    {
+        try
+        {
+            const auto* exterior = std::get_if<ESM::ExteriorCellLocation>(&location);
+            CellStore& cell = exterior ? mWorld.getWorldModel().getExterior(*exterior)
+                                       : mWorld.getWorldModel().getCell(std::get<ESM::RefId>(location));
+            if (mActiveCells.count(&cell))
+                return; // in memory already
+            // A grid cell named in full counts as prefetched (prefetchNearbyFiles skips it); a
+            // ring cell's paged models are not all of it, so it does not.
+            if (remember && !ring)
+                mPrefetchedCells.insert(cell.getCell()->getId());
+            collectCellFiles(cell, ring, seen, out);
         }
-        postPrefetch(out, mode);
+        catch (const std::exception&)
+        {
+        }
     }
 
     void Scene::collectCellFiles(CellStore& cell, bool pagedOnly, std::set<std::string>& seen, std::string& out)
@@ -1867,87 +2544,17 @@ namespace MWWorld
             // OT3-762: a ring cell past the grid is read only by object paging (objectpaging.cpp:
             // statics, activators, doors, containers); its actors and items wait for its own load.
             if (pagedOnly && ptr.getType() != ESM::Static::sRecordId && ptr.getType() != ESM::Activator::sRecordId
-                && ptr.getType() != ESM::Door::sRecordId && ptr.getType() != ESM::Container::sRecordId)
+                && ptr.getType() != ESM::Door::sRecordId && ptr.getType() != ESM::Container::sRecordId
+                && !(ptr.getType() == ESM::Light::sRecordId && Settings::terrain().mObjectPagingLamps)) // OT3-1406
                 return true;
-            ptr.getClass().getModelsToPreload(ptr, models);
-            // OT3-1089: A LEVELLED CREATURE REF HAS NO MODEL until the cell loads and the roll picks
-            // one (on the sim peer, then on every client as its puppet), so the creatures of the
-            // 132 levelled refs around Seyda Neen were blocking misses on arrival, never named.
-            // Every creature the list can roll is named (mwmp/levelledprefetch.hpp).
-            if (ptr.getType() == ESM::CreatureLevList::sRecordId)
-            {
-                const auto& lists = store.get<ESM::CreatureLevList>();
-                const auto& creatures = store.get<ESM::Creature>();
-                MWMP::forEachLevelledLeaf(
-                    ptr.getCellRef().getRefId(),
-                    [&](const ESM::RefId& id, const auto& visit) {
-                        const ESM::CreatureLevList* list = lists.search(id);
-                        if (list == nullptr)
-                            return false;
-                        for (const auto& item : list->mList)
-                            visit(item.mId);
-                        return true;
-                    },
-                    [&](const ESM::RefId& id) {
-                        if (const ESM::Creature* creature = creatures.search(id))
-                            models.push_back(creature->mModel.getOriginal());
-                    });
-            }
-            // AN NPC IN A CELL NEVER VISITED HAS NO INVENTORY YET, so getModelsToPreload names no
-            // worn parts. Its base inventory's clothing, armour and weapons are what it will wear.
-            if (ptr.getType() == ESM::NPC::sRecordId && !ptr.getRefData().getCustomData())
-            {
-                const ESM::NPC* npc = ptr.get<ESM::NPC>()->mBase;
-                const bool female = npc->mFlags & ESM::NPC::Female;
-                const auto addParts = [&](const std::vector<ESM::PartReference>& parts) {
-                    for (const ESM::PartReference& partRef : parts)
-                    {
-                        const bool useFemale
-                            = (female && !partRef.mFemale.empty()) || (!female && partRef.mMale.empty());
-                        const ESM::RefId& name = useFemale ? partRef.mFemale : partRef.mMale;
-                        if (const ESM::BodyPart* part = store.get<ESM::BodyPart>().search(name))
-                            models.push_back(part->mModel.getOriginal());
-                    }
-                };
-                for (const ESM::ContItem& item : npc->mInventory.mList)
-                {
-                    if (const ESM::Clothing* c = store.get<ESM::Clothing>().search(item.mItem))
-                        addParts(c->mParts.mParts);
-                    else if (const ESM::Armor* a = store.get<ESM::Armor>().search(item.mItem))
-                        addParts(a->mParts.mParts);
-                    else if (const ESM::Weapon* w = store.get<ESM::Weapon>().search(item.mItem))
-                        models.push_back(w->mModel.getOriginal());
-                }
-            }
+            collectRefModels(store, ptr, models);
+            collectRolledGear(store, ptr, mGearModels);
             return true;
         });
-        const VFS::Manager* vfs = MWBase::Environment::get().getResourceSystem()->getVFS();
-        for (std::string_view model : models)
-        {
-            if (model.empty())
-                continue;
-            VFS::Path::Normalized mesh = Misc::ResourceHelpers::correctMeshPath(VFS::Path::Normalized(model));
-            mesh = Misc::ResourceHelpers::correctActorModelPath(mesh, vfs);
-            if (!seen.insert(mesh.value()).second)
-                continue;
-            out += mesh.value();
-            out += '\n';
-            // OT3-1089: an actor's animated model (r/xrust rat.nif) loads its keyframes beside it
-            // (r/xrust rat.kf), often from another chunk; no mesh scan names a .kf.
-            const std::string_view value = mesh.value();
-            if (value.size() > 4 && value.ends_with(".nif"))
-            {
-                std::string kf(value.substr(0, value.size() - 4));
-                kf += ".kf";
-                if (vfs->exists(VFS::Path::Normalized(kf)) && seen.insert(kf).second)
-                {
-                    out += kf;
-                    out += '\n';
-                }
-            }
-        }
+        nameModels(models, seen, out);
         // THE GROUND'S TEXTURES (exterior cells): the land record's VTEX indices, resolved the way
         // ESMTerrain::Storage::getTextureName does. The model scan never finds these: no mesh names them.
+        const VFS::Manager* vfs = MWBase::Environment::get().getResourceSystem()->getVFS();
         const MWWorld::Cell& cellVariant = *cell.getCell();
         if (cellVariant.isExterior() && !ESM::isEsm4Ext(cellVariant.getWorldSpace()))
         {
@@ -2077,6 +2684,14 @@ namespace MWWorld
         loadingListener->setLabel("#{OMWEngine:InitializingData}");
 
         mPreloader->syncTerrainLoad(*loadingListener);
+    }
+
+    void Scene::updateSelfStates()
+    {
+        mSelfStateAge = 0.f;
+        if (mRendering.pagingAsksScripts()
+            && mRendering.pagingSetSelfStates(MWBase::Environment::get().getScriptManager()->getSelfStates()))
+            reloadTerrain();
     }
 
     void Scene::reloadTerrain()

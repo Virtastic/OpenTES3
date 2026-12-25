@@ -1,5 +1,8 @@
 # Loading: cell-to-cell travel (doors, travel services, exterior crossings) (pass 256, 2026-12-09)
 
+> **Pass 321:** on live, only 23% of hitches fall in a window with a cell change; 78% have a blocked streamed read, mostly
+> while walking and talking. Voice lines lead. See [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md).
+
 Notes only (OT3-1065). No harness run, no bake. Evidence: code on `b1da83bb4` and the live client
 telemetry of 2026-12-01 (`~/opentes3-work/logs/live-chargen-20261201/*.log`, 3055 telemetry windows).
 Related: `first-boot.md` (page load to the dock, OT3-1683/1684/1685), `perf-memory-loading-caches.md`
@@ -79,3 +82,11 @@ the cell prefetch. Proof: a scenario that cold-starts (`sfsStore` cleared), open
 strider window, waits 20 s, travels to Balmora, and asserts `sfsSlowPf` unnamed = 0 for that
 window and the new `[cell] load ms=` under a bound; A/B with `?pfarea=0`-style flag `?pftravel=0`.
 T3 is the follow-up once M1 (used-heap telemetry) says the memory is there.
+
+## Filed (pass 257)
+
+T0+T1+T2 filed as **OT3-1697** with the draft `~/opentes3-work/gfx-diffs-combined/t012-travel-prefetch.diff` and the
+proof scenario `s1612-travel-prefetch-strider.mjs` (unrun). Recall and Intervention resolve on the cast frame, so their
+targets are named once per cell change instead (when the player knows such a spell or, since r2 `t012-travel-prefetch-r2.diff` pass 258, carries a Cast Once or Cast When Used item with the effect;
+constant-effect items skipped). The actor gap T2 closes is the skeleton and race skin parts: heads, hair, worn parts and levelled
+creatures were already named (OT3-1089).

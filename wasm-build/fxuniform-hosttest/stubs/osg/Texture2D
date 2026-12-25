@@ -1,0 +1,6 @@
+#pragma once
+namespace osg
+{
+    struct Texture2D {};
+    template <class T> struct ref_ptr { T* p = nullptr; ref_ptr(T* q = nullptr) : p(q) {} };
+}

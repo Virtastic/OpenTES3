@@ -47,6 +47,7 @@ handlers.MP_AdminGive = function(data)
         return
     end
     item:moveInto(types.Actor.inventory(player))
+    if type(data.k) == 'string' and deps.givenFn then deps.givenFn(data.k) end -- finding 1381
     lastGive = recordId .. 'x' .. count
     mp.set('adminGive', lastGive)
     -- OT3-721: the server's note is coded ({note, noteCode, noteArgs}); an older server's is plain.

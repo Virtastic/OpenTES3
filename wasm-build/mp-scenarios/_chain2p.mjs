@@ -8,8 +8,10 @@
 //
 // A spec (see s1410-s1419):
 //   { tag, start: { cell, npc }, marks: [a, b], expansion?: 'Bloodmoon.esm', peerAt?: '-3,-2',
-//     places: { key: { npc, cell, x, y, z } },   -- where a step moves BOTH players (the NPC the
-//                                                  spot is 60 u from; the plan test pins it)
+//     places: { key: { npc, cell, x, y, z, door? } },   -- where a step moves BOTH players (the NPC the
+//                                                  spot is 60 u from; the plan test pins it).
+//                                                  `door`: a door record of the cell, to leave it by
+//                                                  when its NPC is dead or disabled for a character
 //     quests: [lower-case journal ids tracked for leaks], globals?: [story globals tracked],
 //     joins?: [{ faction, npc, steps } | { faction, seam: rank }],
 //     dress?, prepare?: async (ctx, c) => ...,    -- once per character after the joins
@@ -22,10 +24,11 @@
 //   { seam: 'local', npc, name, value, who?, why }  the mvar: hook (an NPC script local), logged
 //   { seam: 'disp', npc, value, who?, why }         ModDisposition up to `value`, logged
 //   { move: key, who? }                             PositionCell/Position beside places[key].npc
-//   { kill: npc, at?: key, who?: 'a', toughen?: n, why? }   real blows (hitn:) until the body is down,
+//   { kill: npc, at?: key, who?: 'a', toughen?: n, why?, shared? }   real blows (hitn:) until the body is down,
 //                                                   then bounty:0; a death the SHARED world records
 //                                                   (world.kill) is a finding; the other player's
 //                                                   view of the NPC is checked in `check`
+//                                                   (shared: a victim hostile by default, see killStep)
 //   { run: async (ctx, { a, b, f, expected, handle, moveTo, places }) => ... }   anything else
 //   { talk: npc, topic?, greets?, expectInfo?, choices?: [{ n, expectInfo }], who?, reaches?:
 //     [quest, stage], notInfo?: [INFO ids this character must NOT be answered with], gets?: [[item, n]], takes?: [[item, n]], b?: { ...overrides for B },
@@ -42,10 +45,11 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { BOOT, RETAIL, ROOT, killUntil, srvEvents, standingExpr } from './_phase.mjs';
-import { STEP, countOf, hasExpr, give, relogFresh, toughen } from './_journey.mjs';
+import { STEP, countOf, countUntil, hasExpr, give, relogFresh, toughen } from './_journey.mjs';
 import { closeAll, dispositionOf, goodbye, stageExpr, stageOf } from './_dialogue.mjs';
 import { MARK, converse, handOver, joinFaction, scriptMove, seam, seamRank, standingOf } from './_contract.mjs';
 import { findings, stageNow, stored, storedStage } from './_trib.mjs';
+import { sharedKill } from './_mqk.mjs';
 
 const sees = (npc) => `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(npc)}]`;
 const reOf = (cell) => {
@@ -114,6 +118,7 @@ export async function runChain(ctx, spec) {
   const handle = (w) => (w === 'a' ? a : b);
   const expected = { a: {}, b: {} };
   const here = { a: spec.start.npc, b: spec.start.npc };
+  const spot = { a: null, b: null }; // the places key each player was last moved to
   const places = spec.places ?? {};
   const tracked = [...new Set(spec.quests)];
 
@@ -145,8 +150,12 @@ export async function runChain(ctx, spec) {
 
   const viaOf = async (c, w) => {
     const names = [here[w], spec.start.npc, ...Object.values(places).map((p) => p.npc)];
-    for (const n of names) if (await c.eval(sees(n))) return n;
-    return here[w];
+    for (const n of names) if (await c.eval(standingExpr(n))) return n;
+    // A private kill or a per-character Disable can leave none of them here, and the mwscript: hook
+    // runs only on an enabled ref: the cell's door, else anyone standing here.
+    if (places[spot[w]]?.door) return places[spot[w]].door;
+    const any = await c.eval('(function(){var p=JSON.parse(window.omw.state.actorProbe||"{}");for(var k in p)if(p[k].dead!==true)return k;return "";})()');
+    return any || here[w];
   };
   /** Beside places[key].npc; { wait: false } for an NPC the character may NOT see (a per-viewer enable). */
   async function moveTo(c, w, key, { wait = true } = {}) {
@@ -159,6 +168,7 @@ export async function runChain(ctx, spec) {
     }
     if (wait) await c.waitFor(sees(p.npc), 120_000, `${c.name} sees ${p.npc}`);
     here[w] = p.npc;
+    spot[w] = key;
   }
 
   async function seamStep(s) {
@@ -177,7 +187,10 @@ export async function runChain(ctx, spec) {
       } else if (s.seam === 'item') {
         seam(ctx, c, `${s.n ?? 1} ${s.id} given with give: (${s.why ?? 'not played'})`);
         const n0 = await countOf(c, s.id);
-        await give(ctx, c, s.id, s.n ?? 1);
+        if (s.id === 'gold_001' && s.n % 100 === 0) { // by the hundred (s483): 2500 single coins do not arrive in time
+          for (let i = 0; i < s.n / 100; i++) await c.cmd('give:gold_100');
+          await countUntil(ctx, c, s.id, (x) => x >= n0 + s.n, 30_000);
+        } else await give(ctx, c, s.id, s.n ?? 1);
         assert.ok((await countOf(c, s.id)) >= n0 + (s.n ?? 1), `${c.name}: give:${s.id} did not arrive`);
       } else if (s.seam === 'local') {
         seam(ctx, c, `${s.npc}'s local ${s.name} = ${s.value} by the mvar: hook (${s.why ?? 'not played'})`);
@@ -258,18 +271,29 @@ export async function runChain(ctx, spec) {
   }
 
   const tough = new Set();
+  const killedBy = {}; // record -> who killed it (shared steps)
+  // `shared: true` = the victim is hostile by default (AI Fight >= 80, forkrule.lua HOSTILE_FIGHT): no
+  // blow forks it, its death is the shared world's (world.kill), the tally is the killer's alone, and the
+  // body lies there for everybody until it is due again two game hours on (four minutes at timescale
+  // 30). The next killer waits for that. Without `shared` a world.kill of the victim is a finding.
   async function killStep(s) {
     for (const w of (s.who ?? 'a').split('')) {
       const c = handle(w);
       if (s.at) await moveTo(c, w, s.at);
       if (!tough.has(w)) { tough.add(w); await toughen(ctx, c, s.toughen ?? 3); }
-      await c.waitFor(standingExpr(s.kill), 120_000, `${c.name} sees ${s.kill} standing`);
+      await c.waitFor(standingExpr(s.kill), s.shared ? 360_000 : 120_000, `${c.name} sees ${s.kill} standing`);
       const kills0 = srvEvents(ctx, 'world.kill').length;
       const k = await killUntil(ctx, c, s.kill, { dmg: 400, every: 1_500, budgetMs: 240_000 });
       assert.ok(k.n >= 0, `${c.name} never killed ${s.kill} (${k.how}${k.why ? `: ${k.why}` : ''})`);
       await c.cmd('bounty:0');
       const shared = srvEvents(ctx, 'world.kill').slice(kills0).filter((e) => String(e.refId).toLowerCase() === s.kill.toLowerCase()).length;
-      if (shared) f.add(`the shared world recorded ${shared} death(s) of ${s.kill} (world.kill) when ${c.name} killed it: one character's kill ${s.why ?? ''}was everyone's`);
+      if (s.shared) {
+        if (!shared) f.add(`${s.kill} is hostile to everybody and its death at ${c.name}'s hands is not the shared world's (no world.kill)`);
+        const o = handle(w === 'a' ? 'b' : 'a');
+        const had = killedBy[s.kill]?.has(w === 'a' ? 'b' : 'a');
+        await sharedKill(ctx, c, had ? [] : [o], s.kill);
+        (killedBy[s.kill] ??= new Set()).add(w);
+      } else if (shared) f.add(`the shared world recorded ${shared} death(s) of ${s.kill} (world.kill) when ${c.name} killed it: one character's kill ${s.why ?? ''}was everyone's`);
       ctx.log(`ok: ${c.name} killed ${s.kill} (${k.n} blows, ${k.how})`);
     }
   }
@@ -281,8 +305,9 @@ export async function runChain(ctx, spec) {
     else if (s.move) {
       await Promise.all((s.who ?? 'ab').split('').map((w) => moveTo(handle(w), w, s.move)));
     } else if (s.talk) await talkStep(s);
+    else if (s.kill) await killStep(s);
     else if (s.run) await s.run(ctx, { ...people(), f, expected, handle, moveTo, places });
-    else throw new Error(`step ${n}: not a seam, move, talk or run`);
+    else throw new Error(`step ${n}: not a seam, move, talk, kill or run`);
     if (s.log) ctx.log(`ok: ${s.log}`);
   }
 

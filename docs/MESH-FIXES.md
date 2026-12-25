@@ -37,7 +37,7 @@ The first batch of vertex and triangle entries (OT3-214, 2026-11-30) is the seco
 far edge's ends, under 1 u) or a z-fighting duplicate face in one shape (the later dropped), each keyed
 by its retail hash and listed with what was wrong in `docs/MESH-HANDFIX.md` "Hand fixes". The retail
 test applies every entry to its file the way `Nif::applyMeshFixes` does and checks nothing is left.
-The whole list (170 meshes, 78 KB since OT3-1075) parses in about 18 ms once, on the first NIF load (gtest
+The whole list (358 meshes, 149 KB since OT3-2480; 55 ms of CPU on a busy machine, 46 before it) parses once, on the first NIF load (gtest
 `shippedListLoadsCheaply`, -O1 host build).
 The gtest runs natively with `ci/capped.sh 4 -- bash wasm-build/nif-hosttest/run.sh`.
 
@@ -204,9 +204,56 @@ dump holds retail vertex data: write it outside the repo and delete it after.
 generated blocks: the alpha test for every placed world mesh on binary blending (135 more meshes) and
 the flora collision pass (`collision: none`, server-decided, off by default).
 
+## Drawn faces (OT3-2480)
+
+Faults found where a player stands, not in the file alone: our own tools place every retail cell, walk its
+path grid at eye height and trace rays from there (`server/tools/mesh-faults.mjs`: 20,520 views, 4000 rays
+each). Nothing is taken from a community patch. The repairs are the third generated block of the list
+(`server/tools/mesh-repairs.mjs`), a sixth kind:
+
+    - mesh: meshes/i/...
+      hash: ...
+      drawn_only: true
+      fixes:
+        - {shape: <name>, patch: "uv 3 0.5 0.25; copy 7 0 1; back 2; tri 12 3 4 40; add 1 2 3; drop 9"}
+
+`uv` moves a texture coordinate, `copy` and `back` append a vertex (with other coordinates, or with the
+normal turned round), `tri` points a triangle at other vertices, `add` and `drop` add and remove one. One
+string for many steps, because each YAML node costs time at the first load. Every step but `uv` needs
+`drawn_only: true`: the shape then keeps its retail triangles for collision (`NiTriShape::mCollisionData`),
+so walking, picking and the sim peer do not change. The whole kind follows `[Models] mesh cleanup`.
+
+| repair | what a player saw | meshes | how it is decided |
+|---|---|---|---|
+| back | a wall or beam seen through from behind | 7, the table `BACKS` | seen from behind in the scan, no path crosses it, and looked at before and after |
+| twin | two faces of one texture in one place, cut differently: they flicker (the Raven Rock bar, smith and Factor's Estate, the Godsreach platform; tiny in the daedric corner and the calcinator). The 89 of the Hlaalu hall corner lie corner on corner, so the later one always won: dropping the other only saves its drawing | 7, every one the scan saw | the others cover all of it; the one lit from outside stays (normals as the cleanup leaves them), then the one drawn last, which the original shows; exact repeats are left to the cleanup pass (OT3-1015) |
+| smear | the texture runs out in streaks | 21, the table `SMEARS` | stretch and texture roughness by numbers, then looked at before and after |
+
+What was looked at and left alone:
+
+- **Backs** on about 100 other meshes: the next rock or beam is a hand's width behind, so a back changes
+  nothing, or it draws an edge nobody should see (thatch rings, the Raven Rock roofs, Akulakhan's cave). The
+  Telvanni window ledge (`in_t_housepod_pole_04`) would hide a basket.
+- **Smears** on trims, beams and door edges: laid out square, their bands run across instead of along (Hlaalu
+  stair trim, jail door, plank stairs). The Ascadian and grazeland boulders show no difference.
+- **Holes between placed pieces:** nearly none. Without points outside the rooms, 57 views have any ray that
+  leaves an interior, and all but the Mournhold palace courtyard and Sotha Sil's hall of Sallaemu are at 0.1% or less.
+- **Placed objects** (the same mesh placed twice, floating, sunk: `server/tools/mesh-loose.mjs`): these are
+  references in the masters, not meshes, and need another kind of repair.
+- Skinned and animated shapes, body parts and creatures are not scanned.
+
+Checks: `server/test/meshfaults.test.ts` (with the retail files: every entry is for the retail hash, no
+drawn position moves, a dropped face is covered by others, an added face is the exact back of one there, no
+face is smeared worse) and the gtests `parsesAndRejectsPatches`, `aDrawnOnlyPatchLeavesTheCollisionData`,
+`aPatchStepThatDoesNotMatchIsSkipped`.
+
+An engine from before this kind refuses the whole list, so the list and the engine ship together. An engine that
+refuses the list or does not find it says so in one error line, `Mesh fix list ... ignored, error: ...`; the server passes
+the sim peer's on to its log, and the harness fails any scenario in which a client or the peer said it. s2005 with
+`S2005_LOOKS=...,meshes` takes the engine's own pictures of three repairs and checks the list's size.
+
 ## Not covered
 
-- Seams, broken UV islands and vertex-normal discontinuities that are not NaN or zero: need
-  rendering, not a file scan. Start from player reports and the MOP / Patch for Purists
+- Seams and vertex-normal discontinuities that are not NaN or zero: need rendering, not a file scan. Start from player reports and the MOP / Patch for Purists
   changelogs (not fetched here; no network was used).
 - The 322 early-stopped files (mostly `r/` creature particles and `e/` effects).

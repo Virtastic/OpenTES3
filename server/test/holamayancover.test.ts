@@ -7,13 +7,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 // @ts-expect-error plain ESM tool, no types
 import { readRecords, zstr, sub, decode } from '../tools/esm-reader.mjs';
 // @ts-expect-error plain ESM tool, no types
 import { scriptTextHash } from '../tools/scan-quests.mjs';
 
 const OVERRIDES = fileURLToPath(new URL('../tools/script-class-overrides.json', import.meta.url));
-const MW = fileURLToPath(new URL('../../play/mwdata/Morrowind.esm', import.meta.url));
+const MW = join(process.env.OMW_MWDATA ?? fileURLToPath(new URL('../../play/mwdata', import.meta.url)), 'Morrowind.esm');
 const ov = () => JSON.parse(readFileSync(OVERRIDES, 'utf8')) as { overrides: Record<string, { run: string; textHash?: string }> };
 
 test('finding 128: HolamayanCover runs on the character\'s client', () => {

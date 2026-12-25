@@ -56,12 +56,15 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setFact, type Fact, type FactStore } from '../src/phase/facts';
-import { RANK } from '../src/phase/capture';
 import { readFullDoc, writeFullDoc, type PlayerDoc } from '../src/persist/playerstore';
 import type { CellDoc } from '../src/persist/cellstore';
 import { rekeyPhaseTable } from '../src/core/content-table';
 import { sameContentList } from '../src/proto/ref';
 import { envValue } from '../src/envnames';
+import { logToStderr } from '../src/log';
+
+/** One fact per ref comes out of a shared doc: the highest (finding 760 stacks later ones over it). */
+const RANK: Record<Fact['t'], number> = { dead: 5, disabled: 4, enabled: 4, moved: 3, lock: 2, invDelta: 2, forked: 1 };
 
 export type ChangeKind = 'disabled' | 'enabled' | 'deleted' | 'dead' | 'moved' | 'lock';
 type Cond = { quest?: string; global?: string; cmp?: string; value?: number };
@@ -183,7 +186,7 @@ function loadTables(dir: string, world: readonly string[]): Tables {
     if (typeof e?.op === 'string' && typeof e.target === 'string') add(e.target, { op: e.op.toLowerCase(), when: e.when, source: e.source });
   }
   for (const [actor, ks] of Object.entries(sk)) {
-    for (const k of ks ?? []) add(actor, { op: 'kill', quest: k.quest.toLowerCase(), index: k.index, source: k.source, story: true });
+    for (const k of ks ?? []) if (typeof k.quest === 'string') add(actor, { op: 'kill', quest: k.quest.toLowerCase(), index: k.index, source: k.source, story: true });
   }
   return { refs, byTarget, count };
 }
@@ -424,7 +427,7 @@ function run(o: MigrateOptions, tables: Tables, contentList: string[], overrides
       const listings = tables.byTarget.get(id) ?? [];
       const ov = overrides[`${cell.cellKey}|${refKey}`] ?? overrides[`${cell.cellKey.toLowerCase()}|${refKey}`];
 
-      // Highest rank first: a ref holds one fact, the highest (capture.ts RANK).
+      // Highest rank first: a ref holds one fact, the highest (RANK).
       found.sort((a, b) => RANK[b.fact.t] - RANK[a.fact.t]);
       for (const f of found) {
         const { ops } = opsOf(f.kind, f.shared);
@@ -564,6 +567,7 @@ export function formatReport(r: Report): string {
 }
 
 function cli(argv: string[]): number {
+  logToStderr();
   const opt = (k: string) => { const i = argv.indexOf(k); return i === -1 ? undefined : argv[i + 1]; };
   const flag = (k: string) => argv.includes(k);
   const data = opt('--data');

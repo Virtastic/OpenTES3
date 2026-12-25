@@ -100,15 +100,15 @@ test('OT3-1068: loadChain appends the pass after the user chain, internal, kept 
   const user = load.indexOf('Settings::postProcessing().mChain.get()');
   const aa = load.indexOf('if (Settings::postProcessing().mEdgeAntialiasing)');
   assert.ok(user > 0 && aa > user, 'after the user chain');
-  srcMatch(load, /std::erase\(mTechniques, edgeAA\);\s*mTechniques\.push_back\(std::move\(edgeAA\)\);/, 'once, last');
+  srcMatch(load, /std::erase_if\(mTechniques, \[\]\(const auto& t\) \{ return isEdgeAntialiasing\(t->getName\(\)\); \}\);[\s\S]*mTechniques\.push_back\(std::move\(edgeAA\)\);/, 'once, last');
   assert.ok(load.indexOf('dirtyTechniques();') > aa, 'before the chain is built');
   srcMatch(load, /\[pp\] edge antialiasing /, 'the line s1068 reads');
   // Internal: not in Lua's getChain or the HUD's list, never saved into 'chain'.
-  srcMatch(body(pp, 'std::shared_ptr<Fx::Technique> PostProcessor::edgeAntialiasingTechnique()'), /loadTechnique\(sEdgeAntialiasingTechnique\);\s*technique->setInternal\(true\);/);
+  srcMatch(body(pp, 'std::shared_ptr<Fx::Technique> PostProcessor::edgeAntialiasingTechnique()'), /loadTechnique\([\s\S]*: sEdgeAntialiasingTechnique\);\s*technique->setInternal\(true\);/);
   srcMatch(body(pp, 'void PostProcessor::saveChain()'), /technique->getDynamic\(\) \|\| technique->getInternal\(\)/);
   // A technique the HUD or Lua enables goes before it.
   const en = body(pp, 'PostProcessor::Status PostProcessor::enableTechnique(');
-  srcMatch(en, /mTechniques\.back\(\)->getName\(\) == sEdgeAntialiasingTechnique[\s\S]*--pos;[\s\S]*mTechniques\.insert\(mTechniques\.begin\(\) \+ pos, technique\);/);
+  srcMatch(en, /isEdgeAntialiasing\(mTechniques\.back\(\)->getName\(\)\) && !isEdgeAntialiasing\(technique->getName\(\)\)\)\s*--pos;[\s\S]*mTechniques\.insert\(mTechniques\.begin\(\) \+ pos, technique\);/);
   const live = body(pp, 'void PostProcessor::setEdgeAntialiasing(bool enabled)');
   srcMatch(live, /enableTechnique\(technique\)/);
   srcMatch(live, /disableTechnique\(technique\)/);
@@ -168,8 +168,9 @@ test('OT3-1068: every tier runs the pass (the engine default stands), the chain 
   for (const tier of ['low', 'mid', 'high']) {
     const pp = pageSettings(`?tier=${tier}`).get('Post Processing')!;
     assert.equal(pp.get('enabled'), 'true');
-    // OT3-1115's god rays are off by default until the tier defaults are on (OT3-1065 integration).
-    assert.equal(pp.get('chain'), 'adjustments', 'the user chain (s1010 and the HUD see adjustments)');
+    // Maintainer 2026-12-09: SSAO on mid and high, god rays on high (OT3-1192, OT3-1115); low keeps adjustments only.
+    const want = { low: 'adjustments', mid: 'ssao,adjustments', high: 'ssao,godrays,adjustments' }[tier];
+    assert.equal(pp.get('chain'), want, `${tier}: the user chain`);
     assert.equal(pp.has('edge antialiasing'), false, `${tier}: nothing written, the default (on) stands`);
   }
   for (const s of ['?postaa=0', '?tier=low&postaa=0', '?postaa=0&tier=high', '?ppchain=bloomlinear,adjustments&postaa=0']) {
@@ -213,7 +214,7 @@ test('OT3-1068: with the pinned tools, the pass translates to WGSL and validates
   try {
     for (const [stage, source] of [['vert', tech.passes[0].vert], ['frag', tech.passes[0].frag]]) {
       const entry = { hash: b.hashSource(source), stage, source, template: `omwfx/edgeaa.omwfx:main.${stage}` };
-      const r = b.translate(entry, tools, work);
+      const r = await b.translate(entry, tools, work);
       assert.ok(r.wgsl, `${stage}: ${r.step}: ${String(r.error).slice(0, 600)}`);
       if (stage === 'frag') {
         srcMatch(r.wgsl, /omw_SamplerLastShader/);
@@ -265,8 +266,10 @@ test('s1068 plan: six fixed views of Seyda Neen and Balmora (+ three extra on hi
   assert.throws(() => m.edgeAaPlan({ views: ['vivec-canton'] }), /unknown view/);
   assert.throws(() => m.edgeAaPlan({ tiers: ['high', 'high'] }), /twice/);
   assert.equal(m.shotName('high', 'seyda-street', 'on'), 'high-seyda-street-on');
-  assert.equal(m.PP_OFF, 'pp:off:edgeaa');
-  assert.equal(m.PP_ON, 'pp:on:edgeaa');
+  // OT3-2069: the pass is toggled by the name the engine gave it.
+  assert.equal(m.techniqueOf([]), 'edgeaa');
+  assert.equal(m.techniqueOf(['[pp] anti-aliasing pass edgeaa', 'x', '[pp] anti-aliasing pass smaa']), 'smaa');
+  assert.deepEqual(m.ppToggle('smaa'), { off: 'pp:off:smaa', on: 'pp:on:smaa' });
   assert.ok(m.runMinutes(p.runs[0]) > m.runMinutes(p.runs[1]));
 });
 
@@ -279,9 +282,10 @@ test('OT3-1295 (AA3): the water-and-sky views are flagged sparse; the rest are n
 
 test('OT3-1295 (AA3): isScene judges a sparse water-and-sky frame a scene and a blank one not', wb, async () => {
   const w = await import(join(ROOT, 'wasm-build', 'webgpu-walk.mjs'));
-  // release 5's seyda-coast: 182 colours, 21% in one 4-bit colour: "not a rendered scene" by the day rule.
+  // release 5's seyda-coast: 182 colours, 21% in one 4-bit colour. s1002's hill-ground: 199 and 24%.
   const water = { colours: 182, dominant: 0.21, fineDominant: 0.1, meanLum: 120 };
-  assert.equal(w.isScene(water), false, 'the day rule (200 colours) fails it, which is the bug');
+  assert.equal(w.isScene(water), true, 'under 200 colours, but no colour holds a quarter of the frame');
+  assert.equal(w.isScene({ ...water, dominant: 0.4 }), false, 'a fog fill');
   assert.equal(w.isScene(water, { sparse: true }), true);
   assert.equal(w.isScene({ colours: 1, dominant: 1, fineDominant: 1, meanLum: 0 }, { sparse: true }), false, 'black');
   assert.equal(w.isScene({ colours: 3, dominant: 0.98, fineDominant: 0.98, meanLum: 128 }, { sparse: true }), false, 'one colour');
@@ -479,8 +483,8 @@ test('s1068 scenario: toggles the pass live through pp:, checks the HUD with Tog
   const s = readFileSync(join(dir, 's1068-edge-aa.mjs'), 'utf8');
   srcMatch(s, /if \(!measuring\(\)\)/);
   srcMatch(s, /openPass\(ctx, \{ dir: 'edge-aa'/);
-  srcMatch(s, /await toggle\(c, PP_OFF\)/);
-  srcMatch(s, /await toggle\(c, PP_ON\)/);
+  srcMatch(s, /await toggle\(c, PP\.off\)/);
+  srcMatch(s, /await toggle\(c, PP\.on\)/);
   srcMatch(s, /runLine\(ctx, c, 'fargoth', 'ToggleMenus'\)/);
   srcMatch(s, /edgeChange\(b\.img, a\.img, \{ back \}\)/, 'OT3-1283: still pixels only');
   srcMatch(s, /hudCheck\(\{ hudOn, hudOff, bareOn, bareOff, hudOff2, bareOff2 \}\)/, 'OT3-1289');

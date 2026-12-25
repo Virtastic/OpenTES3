@@ -264,12 +264,16 @@ test('OT3-1651: the Solstheim poses -- opt-in, in their Bloodmoon cells, Moesrin
   assert.equal(m.placeNamed('solstheim-moesring-blizzard').region, 'Moesring Mountains Region');
   assert.equal(m.BLIZZARD, 9);
   assert.equal(m.placeWeather(m.placeNamed('solstheim-moesring-blizzard')), 9);
+  assert.equal(m.placeNamed('solstheim-moesring-blizzard').yaw, 90, 'towards the slope: over the valley a blizzard is one grey, 6 colours (2026-12-23)');
   assert.equal(m.placeWeather(m.placeNamed('solstheim-skaal')), m.CLEAR);
   assert.equal(m.placeWeather(m.placeNamed('seyda-street')), m.CLEAR);
   const rw = new Map(m.regionWeathers());
   assert.equal(rw.get('Moesring Mountains Region'), 9);
   for (const r of m.REGIONS) if (r !== 'Moesring Mountains Region') assert.equal(rw.get(r), m.CLEAR, r);
   assert.throws(() => m.regionWeathers([{ name: 'a', region: 'Ashlands Region', weather: 9 }, { name: 'b', region: 'Ashlands Region', weather: 6 }]), /two weathers/);
+  const snow = new Map(m.regionWeathers(['solstheim-moesring-blizzard', 'solstheim-skaal-snow'].map(m.placeNamed)));
+  assert.deepEqual([snow.get('Moesring Mountains Region'), snow.get('Felsaad Coast Region')], [m.BLIZZARD, m.SNOW], 'both skies in one run');
+  assert.throws(() => m.regionWeathers(['solstheim-skaal', 'solstheim-skaal-snow'].map(m.placeNamed)), /another weather/);
   // Opt-in: the default pass never visits Solstheim; naming them runs only them.
   assert.ok(!m.drawupPlan().places.some((n: string) => n.startsWith('solstheim-')));
   const sol = m.drawupPlan({ places: m.SOLSTHEIM_PLACES, hours: ['noon', 'night'] });
@@ -277,6 +281,19 @@ test('OT3-1651: the Solstheim poses -- opt-in, in their Bloodmoon cells, Moesrin
   assert.equal(sol.segments.length, 6);
   assert.ok(sol.segments.some((s: Any) => s.key === 'solstheim-ravenrock-shore-night'));
   assert.ok(sol.segments.some((s: Any) => s.key === 'solstheim-skaal-night'));
+});
+
+test('three towns at night: opt-in, each outside its house door, and naming them runs only them', opts, async () => {
+  const m = await lib();
+  const cells: Record<string, string> = { 'aldruhn-street': '-2,6', 'sadrith-street': '18,4', 'vivec-walk': '4,-11' };
+  assert.deepEqual(m.NIGHT_TOWN_PLACES, Object.keys(cells));
+  for (const n of m.NIGHT_TOWN_PLACES) {
+    const p = m.placeNamed(n);
+    assert.ok(p.optIn && !p.interior, n);
+    assert.equal(`${Math.floor(p.spot.x / 8192)},${Math.floor(p.spot.y / 8192)}`, cells[n], n);
+    assert.ok(!m.drawupPlan().places.includes(n), `${n} is not in the default pass`);
+  }
+  assert.deepEqual(m.drawupPlan({ places: m.NIGHT_TOWN_PLACES, hours: ['night'] }).places, m.NIGHT_TOWN_PLACES);
 });
 
 test('OT3-1106: DRAWUP_QUERY -- page switches pass, anything that could break the URL or set the tier is refused', opts, async () => {

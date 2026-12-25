@@ -70,7 +70,8 @@ namespace MWMechanics
     {
         bool isInEscortRange(const MWWorld::Ptr& follower, const MWWorld::Ptr& actor, float maxDist)
         {
-            if (follower.isEmpty())
+            // Finding 1882: nor is one near who stands in another room the sim peer holds.
+            if (follower.isEmpty() || !MWMP::roomsMeet(follower, actor))
                 return false;
             const osg::Vec3f leaderPos = actor.getRefData().getPosition().asVec3();
             const osg::Vec3f followerPos = follower.getRefData().getPosition().asVec3();

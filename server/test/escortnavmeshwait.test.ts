@@ -61,11 +61,13 @@ test('the navigator says whether tiles between two points are still queued or be
   srcMatch(mgr, /toNavMeshTilePosition\(mSettings\.mRecast, end\)/, 'the end\'s tile');
   srcMatch(mgr, /std::min\(a\.x\(\), b\.x\(\)\) - 1/, 'the box around both, one tile of margin');
   srcMatch(mgr, /std::max\(a\.y\(\), b\.y\(\)\) \+ 1/, 'the box around both, one tile of margin');
+  srcMatch(mgr, /return mAsyncNavMeshUpdater\.hasPendingTiles\(agentBounds, min, max\);\s*\}$/, 'the manager asks the updater');
+  srcNoMatch(mgr, /return (?:true|false)/, 'and never answers by itself');
   const upd = code(body(read(DN, 'asyncnavmeshupdater.cpp'), 'bool AsyncNavMeshUpdater::hasPendingTiles('));
-  srcMatch(upd, /std::get<0>\(v\) == agentBounds/, 'this agent\'s navmesh only');
-  srcMatch(upd, /std::scoped_lock lock\(mMutex\);\s*if \(std::any_of\(mPushed\.begin\(\), mPushed\.end\(\), inRange\)\)\s*return true;/,
+  // hasTileInRange (tilelookup.hpp, finding 1324) looks at this agent's tiles only; navreview.test.ts runs it on the host.
+  srcMatch(upd, /^\{\s*\{\s*const std::scoped_lock lock\(mMutex\);\s*if \(hasTileInRange\(mPushed, agentBounds, min, max\)\)\s*return true;\s*\}/,
     'a tile pushed for (re)generation counts, read under the updater\'s mutex');
-  srcMatch(upd, /mProcessingTiles\.lockConst\(\);\s*return std::any_of\(locked->begin\(\), locked->end\(\), inRange\);/,
+  srcMatch(upd, /\}\s*return hasTileInRange\(\*mProcessingTiles\.lockConst\(\), agentBounds, min, max\);\s*\}$/,
     'a tile being built now counts');
   srcNoMatch(upd, /mPresentTiles/, 'an absent tile nobody pushed is empty space, not pending');
   srcNoMatch(upd, /wait/, 'never blocks on the worker (the browser main thread calls it)');

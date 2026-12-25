@@ -60,6 +60,172 @@ local function mirror()
     mpApi().set('outboxNext', tostring(nextSeq))
 end
 
+-- OT3-1063 finding 405: THE TAB CLOSED WITH ONE-SHOTS UN-ACKNOWLEDGED. The queue lived in this
+-- page's Lua memory only: a closed or crashed tab, or one that slept into a dead link, took the
+-- un-acknowledged tail with it, and the next login's sync rolled the character back (a journal
+-- stage, a story global, an item gain from the last seconds of play). The page cannot flush a
+-- WebSocket on pagehide (sendBeacon/keepalive carry HTTP only), so the tail is written through
+-- to the browser's storage on every change, per character (mp.setOutboxJournal: localStorage,
+-- synchronous), and the next page's first Welcome replays the entries above the server's ack.
+-- Only plain values are stored: an entry carrying an engine object (a GObject ref) cannot
+-- outlive the page, and a script local is re-sent by the next diff anyway.
+local function plainValue(v, depth)
+    local t = type(v)
+    if t == 'string' or t == 'boolean' then return true end
+    if t == 'number' then return v == v and v ~= math.huge and v ~= -math.huge end
+    if t ~= 'table' or depth > 6 then return false end
+    for k, x in pairs(v) do
+        if (type(k) ~= 'string' and type(k) ~= 'number') or not plainValue(x, depth + 1) then return false end
+    end
+    return true
+end
+
+-- What may outlive the page: character facts named by record or quest ids. Object-addressed
+-- events (a container take, a lock, a spawn, a script local by net id, a record net id) name
+-- things a later session (or a restarted server) may number differently: those are not stored.
+local DURABLE = { JournalEntry = true, JournalWritten = true, GlobalVarUpdate = true, FactionUpdate = true, CrimeUpdate = true,
+    FactionReactions = true, -- finding 1507
+    TopicsLearned = true, WorldMapExplored = true, MapShown = true, ItemGain = true,
+    GlobalScriptsUpdate = true, GlobalScriptVars = true, -- finding 1156: the scripts a stage's line started
+    PartyTravel = true, -- finding 2000: the friends' card hangs on it
+    DialogueMenu = true, -- finding 436: kept with the stage it belongs to
+    PlayerSpellbook = true } -- finding 987: the spells a stage or a transformation gives and takes
+
+-- Finding 1159: and the credit of what a SCRIPT put in the pack (a line's reward): its stage is stored and is never
+-- written twice, so nobody would give it again. Any other gain is not: the chest, the ground or the
+-- merchant it came from never heard of it either, and still has it.
+--
+-- Finding 1162: and a script local of an object the game files place (`set "Aldam Berendus".factorestate to 2`, said once
+-- with CO_Estate 40). The body names the object by an engine handle; stored, it names it by its place in the files
+-- (`key`, the server's own refKey), which the next page and the server both know. A runtime object's is not stored.
+local function refKeyOf(obj)
+    local ok, id = pcall(function() return obj.id end)
+    local n = ok and type(id) == 'string' and tonumber(id:match('^0x(%x+)$') or '', 16)
+    return n and string.format('c:%.0f:%.0f', n % 0x1000000, math.floor(n / 0x1000000)) or nil
+end
+
+local function memberKeyOf(body)
+    if type(body) ~= 'table' or type(body.name) ~= 'string' or type(body.cellKey) ~= 'string' or body.net ~= nil then return nil end
+    if type(body.key) == 'string' then return body.key end
+    return body.ref ~= nil and refKeyOf(body.ref) or nil
+end
+
+-- Finding 1446: and "they follow me now" / "wait here" (actors.lua noteFollow), said once with the stage of the same line: the
+-- next page's journal had them on their way, and they stood there. By their place in the game files, as above.
+local function followKeyOf(body)
+    if type(body) ~= 'table' or body.mine ~= true or type(body.cellKey) ~= 'string' or body.net ~= nil then return nil end
+    if type(body.key) == 'string' then return body.key end
+    return body.ref ~= nil and refKeyOf(body.ref) or nil
+end
+
+local function outlives(name, body)
+    if name == 'ActorAI' then return followKeyOf(body) ~= nil end
+    if name == 'MemberVarUpdate' then return memberKeyOf(body) ~= nil end
+    return DURABLE[name] == true or (name == 'PlayerItemAcquired' and type(body) == 'table' and body.script == true)
+end
+
+-- Finding 987: a record this engine made is known by its own number here ("$dynamic3", "Generated:0x1"),
+-- which names another thing on the next page. The body to store, or nil for none.
+local function storedBody(name, body)
+    if not outlives(name, body) then return nil end
+    if name == 'MemberVarUpdate' then body = { key = memberKeyOf(body), name = body.name, value = body.value, cellKey = body.cellKey, cross = body.cross } end
+    if name == 'ActorAI' then body = { key = followKeyOf(body), cellKey = body.cellKey, epoch = 0, mine = true, follow = body.follow, escort = body.escort } end
+    if not plainValue(body, 0) then return nil end
+    if name ~= 'PlayerSpellbook' then return body end
+    local out, n = {}, 0
+    for _, field in ipairs({ 'add', 'remove' }) do
+        out[field] = {}
+        for _, id in ipairs(type(body[field]) == 'table' and body[field] or {}) do
+            if type(id) == 'string' and id:sub(1, 1) ~= '$' and id:sub(1, 10) ~= 'Generated:' then
+                n = n + 1
+                out[field][#out[field] + 1] = id
+            end
+        end
+    end
+    return n > 0 and out or nil
+end
+
+-- OT3-1063 finding 406: ONE SLOT, MANY TABS. localStorage is per origin, so every tab of this
+-- character writes the same key. Opening the character in tab B supersedes tab A and B's first
+-- Welcome takes A's tail, but A's page lives on (behind its modal, or unaware on a dead link) and
+-- a one-shot its scripts queued rewrote the slot with A's queue: B's own tail was lost, and the
+-- next page replayed events from a session the server had ended. So each page signs what it
+-- stores (`tab`), claims the slot at its Welcome, and never writes over another page's journal;
+-- a session that ended (SUPERSEDED, KICKED, BANNED) writes nothing at all.
+local tabId = nil
+local slotLost = false -- another page holds the slot, or this session was ended
+local function myTab()
+    if not tabId then
+        local okT, t = pcall(now)
+        tabId = tostring(math.floor(((okT and type(t) == 'number') and t or 0) * 1000) % 2147483647)
+            .. '-' .. tostring(math.random(1, 1073741823))
+    end
+    return tabId
+end
+
+-- OT3-2711: the text one entry is stored as, or false when it is not stored; made once. The tail is written at
+-- every send and every ack, and encoding all of it each time cost 100 stages at once some 100 ms of one frame.
+local function storedText(e)
+    if e.text == nil then
+        local body = storedBody(e.name, e.body)
+        local ok, enc = pcall(require('scripts.mp.json').encode, body and { seq = e.seq, name = e.name, body = body })
+        e.text = body and ok and enc or false
+    end
+    return e.text
+end
+
+local function persist(claim)
+    if not enabled or type(charId) ~= 'string' or charId == '' then return end
+    local api = mpApi()
+    if type(api.setOutboxJournal) ~= 'function' then return end
+    if slotLost then return end
+    if not claim and type(api.getOutboxJournal) == 'function' then
+        local okGet, cur = pcall(api.getOutboxJournal, charId)
+        if okGet and type(cur) == 'string' and cur ~= '' and string.find(cur, '"tab":', 1, true)
+            and not string.find(cur, '"tab":"' .. myTab() .. '"', 1, true) then
+            slotLost = true
+            print('[mp] outbox: another tab holds this character now; this one stops storing its tail')
+            return
+        end
+    end
+    local entries = {}
+    for _, e in ipairs(queue) do entries[#entries + 1] = storedText(e) or nil end
+    -- OT3-1806 (finding 408): an EMPTY tail is still signed. Clearing the slot to '' erased the
+    -- claim with it, and an older tab that had not written since the newer one took over (so it
+    -- never saw the signature) then wrote its stale tail into the empty slot.
+    local ok, enc = pcall(require('scripts.mp.json').encode, { v = 1, char = charId, tab = myTab() })
+    if not ok then return end
+    pcall(api.setOutboxJournal, charId, enc:sub(1, -2) .. ',"entries":[' .. table.concat(entries, ',') .. ']}')
+end
+
+-- The stored tail of `character` (the closed tab's), entries above `ackSeq` only. A tail the
+-- server is already past (its ack covers the newest stored seq: another session has played this
+-- character since, or this one's ack was lost) is stale and is dropped; seqs at or below the ack
+-- were applied.
+local function restore(character, ackSeq)
+    local api = mpApi()
+    if type(api.getOutboxJournal) ~= 'function' or type(character) ~= 'string' then return end
+    local okGet, raw = pcall(api.getOutboxJournal, character)
+    if not okGet or type(raw) ~= 'string' or raw == '' then return end
+    local ok, j = pcall(require('scripts.mp.json').decode, raw)
+    if not ok or type(j) ~= 'table' or j.v ~= 1 or j.char ~= character or type(j.entries) ~= 'table' then return end
+    local n = 0
+    for _, e in ipairs(j.entries) do
+        if type(e) == 'table' and type(e.seq) == 'number' and e.seq > ackSeq and outlives(e.name, e.body)
+            and type(e.body) == 'table' and (#queue == 0 or e.seq > queue[#queue].seq) then
+            e.body.oseq = e.seq
+            if e.name == 'JournalEntry' or e.name == 'PartyTravel' then e.body.stored = true end -- findings 736, 2000: this page did not run the line, or make the trip
+            queue[#queue + 1] = { seq = e.seq, name = e.name, body = e.body, bytes = estimate(e.body, 0) + #e.name, stored = true }
+            bytes = bytes + queue[#queue].bytes
+            if nextSeq <= e.seq then nextSeq = e.seq + 1 end
+            n = n + 1
+        end
+    end
+    if n > 0 then
+        print('[mp] outbox: restored ' .. tostring(n) .. ' event(s) a closed tab never had acknowledged (from #' .. tostring(queue[1].seq) .. ')')
+    end
+end
+
 -- OT3-1417: WHAT A FULL OUTBOX MAY LOSE. A script local's newest value is re-sent by the next
 -- diff and refiled at every cell entry; a journal stage, a faction rank or a container take is
 -- said once. Dropping strictly the oldest lost the latter behind a burst of the former (s1101 on
@@ -87,6 +253,8 @@ end
 function M.enabled() return enabled end
 function M.depth() return #queue end
 function M.nextSeq() return nextSeq end
+-- Finding 1417: something is queued that has not gone out on this connection yet (the replay is paced).
+function M.behind() return enabled and live and cursor <= #queue end
 
 -- Send what the cursor has reached, paced. Returns how many went out.
 function M.pump(t)
@@ -102,6 +270,24 @@ function M.pump(t)
         if not ok then print('[mp] outbox: ' .. e.name .. ' #' .. e.seq .. ' could not be sent: ' .. tostring(r)) end
         cursor = cursor + 1
         tokens = tokens - 1
+        sent = sent + 1
+    end
+    return sent
+end
+
+-- OT3-1063 finding 404: A DELIBERATE EXIT SENDS THE TAIL FIRST. The pace above holds back what
+-- a burst queued (a quest's stages, globals, item gains); PlayerLeaving straight onto the wire
+-- overtook that tail, the server ended the session on it, and the page that held the tail
+-- navigated away: those one-shots were lost for good. Everything not yet on this connection goes
+-- now, unpaced (the server handles a message over its burst; only a 3 s sustained overrun kicks).
+function M.drain()
+    if not live then return 0 end
+    local sent = 0
+    while cursor <= #queue do
+        local e = queue[cursor]
+        local ok, r = pcall(mpApi().sendEvent, e.name, e.body)
+        if ok and r == false then live = false; break end
+        cursor = cursor + 1
         sent = sent + 1
     end
     return sent
@@ -124,6 +310,7 @@ function M.ack(seq)
             pcall(mpApi().sendEvent, 'ResyncRequest', { cellKey = cellKey })
         end
     end
+    if n > 0 then persist() end
     mirror()
 end
 
@@ -138,7 +325,13 @@ function M.onWelcome(ackSeq, character)
     end
     if type(ackSeq) == 'number' then
         enabled = true
+        local fresh = #queue == 0
         M.ack(ackSeq)
+        -- Finding 405: a page (or a character) that holds nothing takes back the tail a closed tab
+        -- left in storage. A page that still holds events keeps its own: they are the newer ones.
+        if fresh then restore(character, ackSeq) end
+        slotLost = false
+        persist(true) -- finding 406: this page's session holds the character now: it claims the slot
     else
         -- An older server: it cannot dedupe, so what is held goes once, unstamped, and the
         -- outbox stays off for this session.
@@ -148,6 +341,13 @@ function M.onWelcome(ackSeq, character)
     end
     cursor = 1
     mirror()
+end
+
+-- Finding 406: the server ended this session for good (SUPERSEDED: the character opened in another
+-- tab or device; KICKED; BANNED). What this page still holds was refused or belongs to a session
+-- that is over: it must never be stored for a later page to replay.
+function M.onEnded()
+    slotLost = true
 end
 
 -- SessionReady is on the wire: everything un-acknowledged goes again, oldest first, ahead of
@@ -188,7 +388,7 @@ end
 -- takes the newer value in place: the server files only the latest anyway.
 local function memberKey(body)
     if type(body) ~= 'table' or type(body.name) ~= 'string' then return nil end
-    local who = body.net
+    local who = body.net or memberKeyOf(body)
     if who == nil and body.ref ~= nil then
         local ok, id = pcall(function() return body.ref.id end)
         who = ok and id or nil
@@ -206,6 +406,7 @@ local function coalesce(name, body)
         if q.name == name and memberKey(q.body) == key then
             q.body.value = body.value
             if body.script ~= nil then q.body.script = body.script end
+            q.text = nil -- OT3-2711
             return true
         end
     end
@@ -217,6 +418,7 @@ function M.send(name, body)
     body = body or {}
     if coalesce(name, body) then
         M.pump()
+        persist()
         return true
     end
     body.oseq = nextSeq
@@ -226,6 +428,7 @@ function M.send(name, body)
     bytes = bytes + e.bytes
     while #queue > M.MAX_COUNT or (bytes > M.MAX_BYTES and #queue > 1) do dropOldest() end
     M.pump()
+    persist()
     mirror()
     return true
 end
@@ -249,6 +452,74 @@ function M.pendingBy(name, field, since)
     return out
 end
 
+-- Every un-acknowledged body of `name` above `since`, oldest first.
+function M.pending(name, since, storedOnly)
+    local out = {}
+    since = type(since) == 'number' and since or 0
+    for _, e in ipairs(queue) do
+        if e.name == name and e.seq > since and (e.stored or not storedOnly) then out[#out + 1] = e.body end
+    end
+    return out
+end
+
+-- Finding 1162: the un-acknowledged script locals of `cellKey` (nil: every cell), newest value each: cellKey -> refKey ->
+-- name -> value. What the server sends meanwhile about them is older.
+function M.pendingMembers(cellKey, storedOnly)
+    local out = {}
+    for _, b in ipairs(M.pending('MemberVarUpdate', nil, storedOnly)) do
+        local key = (cellKey == nil or b.cellKey == cellKey) and memberKeyOf(b)
+        if key and type(b.value) == 'number' then
+            out[b.cellKey] = out[b.cellKey] or {}
+            out[b.cellKey][key] = out[b.cellKey][key] or {}
+            out[b.cellKey][key][b.name] = b.value
+        end
+    end
+    return out
+end
+
+-- Finding 1157: only those that came from storage (restore). This page's engine never ran them, so
+-- "keep mine" is not enough for these: the receiver has to apply them.
+function M.stored(name, since) return M.pending(name, since, true) end
+-- Finding 678: ...once. From then on this page's engine has them like its own: a second drop before the ack
+-- must not apply them again over what the player has done since. They are still sent.
+function M.storedTaken(...)
+    for _, name in ipairs({ ... }) do
+        for _, e in ipairs(queue) do if e.name == name then e.stored = nil end end
+    end
+end
+-- Finding 679: the same for the entries about one thing only (`body[field]` is `value`, in lower case).
+function M.storedTakenOf(name, field, value)
+    for _, e in ipairs(queue) do
+        if e.name == name and string.lower(tostring(e.body[field])) == value then e.stored = nil end
+    end
+end
+
+-- Finding 987: the Welcome's character is older than a stored tail that gives or takes spells. The page would
+-- build it from the old book, and the next diff would be made against that. `spells` becomes the book as the
+-- closed page left it; `statSpells` keeps the one the record's numbers were taken with (an ability's points
+-- are inside them: identity.abilityRestoreShift).
+function M.storedBook(record)
+    if type(record) ~= 'table' then return end
+    local tail = M.stored('PlayerSpellbook')
+    if #tail == 0 then return end
+    local was, book = {}, {}
+    for _, id in ipairs(type(record.spells) == 'table' and record.spells or {}) do
+        was[#was + 1], book[#book + 1] = id, id
+    end
+    local function drop(id)
+        for i = #book, 1, -1 do
+            if string.lower(tostring(book[i])) == string.lower(id) then table.remove(book, i) end
+        end
+    end
+    for _, b in ipairs(tail) do
+        for _, id in ipairs(type(b.remove) == 'table' and b.remove or {}) do if type(id) == 'string' then drop(id) end end
+        for _, id in ipairs(type(b.add) == 'table' and b.add or {}) do
+            if type(id) == 'string' then drop(id); book[#book + 1] = id end
+        end
+    end
+    record.spells, record.statSpells = book, was
+end
+
 -- Any un-acknowledged event called `name` above `since`?
 function M.hasPending(name, since)
     since = type(since) == 'number' and since or 0
@@ -262,6 +533,7 @@ end
 function M._reset()
     queue, bytes, nextSeq, enabled, live, cursor = {}, 0, 1, false, false, 1
     tokens, tokensAt, charId, dropped, resync, plain = M.REPLAY_BURST, nil, nil, 0, {}, nil
+    tabId, slotLost = nil, false
 end
 
 return M

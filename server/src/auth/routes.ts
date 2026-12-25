@@ -29,10 +29,14 @@ import { IdentityStore, LoginTicketStore, SessionIndex, LockerSessionStore, reso
 import { log } from '../log';
 import { metrics } from '../metrics';
 import { allowSignup } from './signup';
-import { checkInvite, inviteRequired } from './invite';
+import { checkInvite, inviteRequired, inviteWaitSec } from './invite';
 import { setMwdataCookie } from '../data/locker-routes';
 
 const STATE_COOKIE = 'omwmp_oauth';
+// Finding 1254: ONE COOKIE PER ROUND TRIP, named after its state. With a single one, a second tab's sign-in wrote
+// over the first's: whichever came back first was refused and cleared the other's cookie, so both failed. The value
+// is still the whole state and still compared with the callback's (oidc.ts claim); the name only finds it.
+const stateCookie = (state: string): string | undefined => (/^[\w-]{12,128}$/.test(state) ? `${STATE_COOKIE}_${state.slice(0, 12)}` : undefined);
 const COOKIE_PATH = '/auth'; // sent on the callback, on nothing else
 const STATE_COOKIE_MAX_AGE = 600;
 
@@ -115,7 +119,7 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
   // A failure the player caused (or a provider refused) goes back to the game page as a
   // machine-readable code; the human-readable reason stays in the server log. Nothing the
   // provider wrote is ever reflected into the response.
-  const fail = (req: IncomingMessage, res: ServerResponse, code: string, detail: string, ip: string): true => {
+  const fail = (req: IncomingMessage, res: ServerResponse, code: string, detail: string, ip: string, more = ''): true => {
     log('warn', 'auth.sso_failed', { code, detail, ip });
     if (code === 'signup_limited' || code === 'email_unverified' || code === 'registration_disabled'
       || code === 'invite_required' || code === 'invite_locked')
@@ -123,7 +127,7 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
     metrics.auth.inc({ op: 'sso', result: 'AUTH_FAILED' });
     const back = resolveReturn(config.auth.returnUrl, req, null);
     if (back === '') sendText(res, 400, `sso error: ${code}`);
-    else redirect(res, returnTo(back, `mperror=${encodeURIComponent(code)}`));
+    else redirect(res, returnTo(back, `mperror=${encodeURIComponent(code)}${more}`));
     return true;
   };
 
@@ -142,13 +146,8 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
     if (!oidc.enabled(provider)) return fail(req, res, 'provider_disabled', `provider ${provider} is not enabled`, ip);
     let started;
     try {
-      started = await oidc.start(provider, link, requestOrigin(req), ip); // OT3-96: per-domain callback; OT3-586: per-address cap
+      started = await oidc.start(provider, link, requestOrigin(req), ip, url.searchParams.get('pick') === '1'); // OT3-96: per-domain callback; OT3-586: per-address cap
     } catch (err) {
-      // OT3-586: too many round trips in flight from this address: a rate refusal, not an outage.
-      if (err instanceof OidcError && err.code === 'busy') {
-        metrics.rateLimited.inc({ budget: 'login' });
-        return fail(req, res, 'rate', String(err), ip);
-      }
       // Discovery/JWKS reachability problems are the operator's, not the player's.
       log('error', 'auth.start_failed', { provider, error: String(err) });
       return fail(req, res, 'provider_unreachable', String(err), ip);
@@ -172,9 +171,10 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
         // (never required) when it signs in an existing one.
         const invite = url.searchParams.get('invite');
         if (invite !== null && invite.trim() !== '') pending.invite = invite.slice(0, 128);
+        if (url.searchParams.get('second') === '1') pending.second = true;
       }
     }
-    setCookie(res, STATE_COOKIE, started.state, {
+    setCookie(res, stateCookie(started.state)!, started.state, {
       maxAgeSec: STATE_COOKIE_MAX_AGE,
       path: COOKIE_PATH,
       secure: isSecureRequest(req),
@@ -185,14 +185,15 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
 
   const callback = async (req: IncomingMessage, res: ServerResponse, url: URL, provider: ProviderId): Promise<boolean> => {
     const ip = clientIp(req);
-    const cookieState = readCookie(req, STATE_COOKIE);
+    const state = url.searchParams.get('state') ?? '';
+    const cookieName = stateCookie(state);
+    const cookieState = cookieName ? readCookie(req, cookieName) : '';
     // Clear it whatever happens: a state cookie outliving its round trip is only useful
     // to an attacker replaying the callback.
-    setCookie(res, STATE_COOKIE, '', { maxAgeSec: 0, path: COOKIE_PATH, secure: isSecureRequest(req) });
+    if (cookieName) setCookie(res, cookieName, '', { maxAgeSec: 0, path: COOKIE_PATH, secure: isSecureRequest(req) });
 
     const providerError = url.searchParams.get('error');
     if (providerError !== null) return fail(req, res, 'provider_refused', providerError.slice(0, 200), ip);
-    const state = url.searchParams.get('state') ?? '';
     const code = url.searchParams.get('code') ?? '';
     if (state === '' || code === '') return fail(req, res, 'bad_callback', 'callback is missing state or code', ip);
     if (cookieState === '') return fail(req, res, 'state', 'callback carried no state cookie', ip);
@@ -228,6 +229,15 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
     const known = identities.get(identity.iss, identity.sub);
     let redeemed = false; // OT3-700: this sign-in presented the right invite code
     if (!known) {
+      // Finding 1253: THE OTHER SIGN-IN. This person proved an e-mail address that already has an account here,
+      // made with the other provider: they came back and picked the wrong button. They used to be asked for an
+      // invite code, or given a second, empty account. Told, never let in: an e-mail is not a key (H6).
+      if (identity.email && !pending.second && !pending.adminMode) {
+        const theirs = accounts.keysByVerifiedEmail(identity.email)
+          .flatMap((k) => identities.listForAccount(k)).map((r) => oidc.providerOf(r.iss)).find((p) => p !== undefined && p !== provider);
+        if (theirs)
+          return fail(req, res, 'other_provider', `this verified email has an account made with ${theirs}`, ip, `&mpwith=${theirs}&mpfor=${provider}`);
+      }
       if (!config.login.allowRegistration)
         return fail(req, res, 'registration_disabled', 'this server does not accept new accounts', ip);
       // Google and Discord tell us whether the address is verified (oidc.ts keeps it only
@@ -237,13 +247,17 @@ export function createAuthRoutes(deps: AuthDeps, also?: HttpRoute): HttpRoute {
       // OT3-700: an invite-only server. Budgeted per IP, per identity and server-wide
       // (auth/invite.ts); a sign-in with no code spends nothing.
       if (inviteRequired(config)) {
-        const invite = checkInvite(config.login.inviteCode, pending.invite,
-          [`ip:${ip}`, `id:${identity.iss}|${identity.sub}`]);
-        if (invite === 'locked')
-          return fail(req, res, 'invite_locked', 'too many invite code attempts', ip);
-        if (invite === 'wrong')
-          return fail(req, res, 'invite_required', pending.invite?.trim()
-            ? `wrong invite code (${pending.invite.trim().length} chars)` : 'no invite code', ip);
+        const keys = [`ip:${ip}`, `id:${identity.iss}|${identity.sub}`];
+        const invite = checkInvite(config.login.inviteCode, pending.invite, keys);
+        if (invite === 'locked') // finding 1251: the page says how long
+          return fail(req, res, 'invite_locked', 'too many invite code attempts', ip, `&mpwait=${inviteWaitSec(keys)}`);
+        if (invite === 'wrong') {
+          // The code is never logged. Its length and how much of it is letters and digits say what
+          // kind of thing people type instead (finding 1250), and nothing about the right one.
+          const typed = pending.invite?.trim() ?? '';
+          return fail(req, res, 'invite_required', typed === '' ? 'no invite code'
+            : `wrong invite code (${typed.length} chars, ${typed.replace(/[^\p{L}\p{N}]+/gu, '').length} letters and digits)`, ip);
+        }
         redeemed = true;
       }
       // Last, so a wrong invite or a refused email does not spend the budget.

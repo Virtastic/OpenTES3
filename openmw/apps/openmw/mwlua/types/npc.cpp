@@ -14,6 +14,7 @@
 #include "apps/openmw/mwbase/mechanicsmanager.hpp"
 #include "apps/openmw/mwbase/world.hpp"
 #include "apps/openmw/mwmechanics/npcstats.hpp"
+#include "apps/openmw/mwmp/puppets.hpp"
 #include "apps/openmw/mwworld/class.hpp"
 #include "apps/openmw/mwworld/esmstore.hpp"
 
@@ -294,7 +295,7 @@ namespace MWLua
                 "setWerewolfKillsAction");
         };
 
-        npc["setWerewolf"] = [context](const Object& obj, bool werewolf) -> void {
+        npc["setWerewolf"] = [context](const Object& obj, bool werewolf, sol::optional<bool> restored) -> void {
             if (obj.isLObject() && !obj.isSelfObject())
                 throw std::runtime_error("Local scripts can modify only self");
 
@@ -302,7 +303,9 @@ namespace MWLua
             if (!ptr.getClass().isNpc())
                 throw std::runtime_error("NPC or Player expected");
             context.mLuaManager->addAction(
-                [obj = Object(ptr), werewolf] {
+                [obj = Object(ptr), werewolf, restored = restored.value_or(false)] {
+                    // Finding 1781: a login's restore of the form has no witnesses.
+                    const MWMP::WolfFormRestore quiet(restored);
                     MWBase::Environment::get().getMechanicsManager()->setWerewolf(obj.ptr(), werewolf);
                 },
                 "setWerewolfAction");

@@ -21,10 +21,10 @@
 // cannot drive the OS folder dialog) and its `change` handler runs the real pipeline: classify,
 // hash (SubtleCrypto), attest, authorize, upload, verify.
 //   a. MISSING EXPANSION: Morrowind.esm and Tribunal.esm, no Bloodmoon.esm. The red note names
-//      Bloodmoon.esm; nothing is attested or uploaded; the wizard stays open and can retry.
+//      Bloodmoon; nothing is attested or uploaded; the wizard stays open and can retry.
 //   b. WRONG VERSION: all three, but Morrowind.esm with other bytes (a different release, a
 //      modified file). Its row reads "not accepted", the other two "uploaded", the red note
-//      names Morrowind.esm and says to use genuine files; the page did not reboot into the game.
+//      names Morrowind.esm and says to use an unchanged copy; the page did not reboot into the game.
 //   c. CANCELLED PICK: the folder dialog dismissed (the picker's AbortError). No error, the
 //      wizard stays as it was and the button still works.
 // PART 2, WHAT THE SERVER KEPT (the gateway's HTTP routes, with the same session):
@@ -92,6 +92,7 @@ export default async function run(ctx) {
     // ---------------------------------------------------------------- PART 1: the wizard.
     const page = await ctx.launchClient('upl-wizard', '', {
       rawPath: `/index.html?nomw&skipintro=1#locker=${encodeURIComponent(base)}&mplocker=${encodeURIComponent(token)}`,
+      anyRenderer: true, // the wizard stands before the game
       noAuto: true, noJoin: true,
     });
     await page.waitFor(`document.getElementById('lkwiz').classList.contains('show')`, 60_000,
@@ -123,25 +124,27 @@ export default async function run(ctx) {
         if (t.indexOf('[locker] wizard:') >= 0) window.__s432wiz.push(t); }); }); }).observe(el, { childList: true }); return 'observing'; })()`);
     // a. a folder without Bloodmoon.
     await pick([{ name: 'Morrowind.esm', body: GENUINE['Morrowind.esm'] }, { name: 'Tribunal.esm', body: GENUINE['Tribunal.esm'] }]);
-    await page.waitFor(`/Bloodmoon\\.esm/.test(document.getElementById('lkwiz-note').textContent)`, STEP, `a folder with no Bloodmoon.esm drew no message naming it (note: "${(await note()).text}")`);
+    // Finding 2159 (549fcf3b7): Morrowind there and an expansion not: the page names the expansion, not a file, and does not
+    // send the player back to the folder they have just picked.
+    await page.waitFor(`/Bloodmoon/.test(document.getElementById('lkwiz-note').textContent)`, STEP, 'a folder with no Bloodmoon.esm drew no message naming it');
     const na = await note();
     ctx.log(`a. missing expansion: "${na.text}"`);
-    assert.match(na.text, /missing/i, 'the note does not say the folder is MISSING a file');
+    assert.match(na.text, /^Morrowind is in that folder, but Bloodmoon is not\./, `the note does not say what is there and what is not: "${na.text}"`);
+    assert.match(na.text, /needs this expansion/, `the note does not say that the server needs it: "${na.text}"`);
+    assert.ok(!/Tribunal/.test(na.text), `the note names an expansion that is there: "${na.text}"`);
     assert.match(na.cls, /\berr\b/, 'the missing-file note is not shown as an error');
-    const listed = (na.text.match(/missing:\s*(.*?)\.\s*Pick/) || [])[1];
-    assert.equal(listed, 'Bloodmoon.esm', `the note should list exactly the file that is not there; it lists "${listed}" ("${na.text}")`);
     assert.equal((await api('GET', '/locker/files')).body.files.length, 0, 'files were uploaded from a folder the wizard called incomplete');
     await stillWizard('a');
     assert.equal(await page.eval(`document.getElementById('lkwiz-pick').disabled`), false, 'after an incomplete folder the button is dead: the player cannot try again');
 
     // b. all three, Morrowind.esm from another release.
     await pick([{ name: 'Morrowind.esm', body: OTHER_RELEASE }, { name: 'Tribunal.esm', body: GENUINE['Tribunal.esm'] }, { name: 'Bloodmoon.esm', body: GENUINE['Bloodmoon.esm'] }]);
-    await page.waitFor(`/Could not add/.test(document.getElementById('lkwiz-note').textContent)`, 60_000,
+    await page.waitFor(`/not a file the server knows/.test(document.getElementById('lkwiz-note').textContent)`, 60_000,
       `a Morrowind.esm with the wrong bytes drew no refusal (note: "${(await note()).text}"; rows: ${JSON.stringify(await rowState())})`);
     const nb = await note(), rb = await rowState();
     ctx.log(`b. wrong version: "${nb.text}" rows ${JSON.stringify(rb)}`);
     assert.match(nb.text, /Morrowind\.esm/, 'the refusal does not name the refused file');
-    assert.match(nb.text, /genuine/i, 'the refusal does not say what to do (use genuine files)');
+    assert.match(nb.text, /unchanged copy, then try again/i, 'the refusal does not say what to do (use an unchanged copy)'); // finding 1715
     assert.ok(!/Tribunal\.esm|Bloodmoon\.esm/.test(nb.text), `the refusal blames files that were accepted: "${nb.text}"`);
     const row = (n) => rb.find((r) => r.name === n) || {};
     assert.match(row('Morrowind.esm').cls || '', /\berr\b/, `the Morrowind.esm row is not marked refused: ${JSON.stringify(row('Morrowind.esm'))}`);
@@ -150,8 +153,8 @@ export default async function run(ctx) {
     await stillWizard('b');
     assert.equal(await page.eval(`document.getElementById('lkwiz-pick').textContent`), 'Try again', 'after a refusal the button does not offer to try again');
     const wizLines = JSON.parse(await page.eval(`JSON.stringify(window.__s432wiz || [])`));
-    assert.ok(page.logMatches(/\[locker\] wizard: Could not add/).length > 0 || wizLines.some((t) => /Could not add/.test(t))
-      || /Could not add/.test(await page.eval(`(document.getElementById('log')||{}).textContent||''`)),
+    assert.ok(page.logMatches(/\[locker\] wizard: This is not a file the server knows/).length > 0 || wizLines.some((t) => /not a file the server knows/.test(t))
+      || /not a file the server knows/.test(await page.eval(`(document.getElementById('log')||{}).textContent||''`)),
       `the refusal was not written to the page log (the operator would never see it); wizard lines appended: ${JSON.stringify(wizLines)}`);
 
     // c. the folder dialog dismissed.
@@ -164,7 +167,7 @@ export default async function run(ctx) {
     assert.equal(nc.text, before.text, 'cancelling the folder dialog changed the message (a cancel is not an error)');
     await stillWizard('c');
     assert.equal(await page.eval(`document.getElementById('lkwiz-pick').disabled`), false, 'cancelling the folder dialog left the button disabled');
-    assert.equal(await page.eval(`String(location.hash).indexOf('mwdata=1')`), -1, 'the page rebooted onto the hosted data without ownership');
+    assert.equal(await page.eval(`(location.hash + ' ' + (window.__omwBootFrag || '')).indexOf('mwdata=1')`), -1, 'the page rebooted onto the hosted data without ownership');
 
     // ---------------------------------------------------------------- PART 2: what the server kept.
     // d. not an owner.

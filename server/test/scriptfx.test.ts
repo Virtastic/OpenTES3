@@ -42,7 +42,8 @@ function rig(opts: { holder?: number; absent?: Set<string> } = {}) {
   };
   const fx = new ScriptFx(deps);
   const add = (id: number, name: string) => { const p = fakePlayer(id, name); players.set(id, p); return p; };
-  return { fx, peer, add, relayed, tick: (ms: number) => { clock += ms; }, setEpoch: (e: number) => { epoch = e; } };
+  return { fx, peer, add, relayed, tick: (ms: number) => { clock += ms; }, setEpoch: (e: number) => { epoch = e; },
+    restart: () => { players.set(1, fakePlayer(1, 'simpeer', true)); epoch++; } };
 }
 const pose = (rotX: number) => L({ ref: GATE, cellKey: CELL, x: 100, y: 200, z: 30, rotX, rotY: 0, rotZ: 1.5, script: 'bardoor' });
 const count = (event: string, result: string) => metrics.scriptFx.get({ event, result }) ?? 0;
@@ -58,7 +59,7 @@ test('ScriptFx: the holder\'s pose reaches every viewer of the cell, all three a
   assert.equal(r.relayed[0]!.refKey, 'c:4242:0');
 });
 
-test('ScriptFx: a later entrant is shown the pose the peer left; a new holder epoch forgets it', () => {
+test('ScriptFx: a later entrant is shown the pose the peer left, also after the room stood empty; a new sim peer forgets it', () => {
   const r = rig();
   r.fx.handle(r.peer, 'ObjectPose', pose(0.5));
   r.fx.handle(r.peer, 'ObjectPose', pose(1.92)); // the latest wins
@@ -69,7 +70,11 @@ test('ScriptFx: a later entrant is shown the pose the peer left; a new holder ep
   assert.equal(c.sent[0]!.body.rotX, 1.92);
   r.fx.replay(r.peer, CELL);
   assert.equal(r.peer.sent.length, 0, 'never replayed to a peer');
-  r.setEpoch(4); // the peer restarted: its script locals (Open) are back at their defaults
+  r.setEpoch(4); // finding 817: the room stood empty and is held again by the same peer, whose script remembers
+  c.sent.length = 0;
+  r.fx.replay(c, CELL);
+  assert.equal(c.sent[0]?.body.rotX, 1.92);
+  r.restart(); // a new sim peer: its script locals (Open) are back at their defaults
   c.sent.length = 0;
   r.fx.replay(c, CELL);
   assert.equal(c.sent.length, 0);
@@ -157,4 +162,18 @@ test('ScriptFx: bounded per cell (the oldest pose is forgotten)', () => {
   }
   assert.equal(r.fx.poses.get(CELL)!.size, ScriptFx.MAX_KEPT_PER_CELL);
   assert.equal(r.fx.poses.get(CELL)!.has('c:1:0'), false);
+});
+
+// OT3-1063 finding 731: how long the peer's script took for it goes with the pose, so the viewers' copy turns in that time.
+test('ScriptFx: a pose says how long the turn took to those who saw it, not to a later entrant', () => {
+  const r = rig();
+  const a = r.add(7, 'Avis');
+  const turned = (t: number) => L({ ref: GATE, cellKey: CELL, x: 100, y: 200, z: 30, rotX: 1, rotY: 0, rotZ: 1.5, t });
+  r.fx.handle(r.peer, 'ObjectPose', turned(1.96));
+  assert.equal(a.sent[0]!.body.t, 1.96);
+  r.fx.handle(r.peer, 'ObjectPose', turned(900));
+  assert.equal(a.sent[1]!.body.t, 3, 'bounded');
+  const c = r.add(9, 'Caius');
+  r.fx.replay(c, CELL);
+  assert.equal('t' in c.sent[0]!.body, false, 'a room walked into shows the gate as it stands');
 });

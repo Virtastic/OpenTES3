@@ -67,10 +67,10 @@ test('pre-flight: every branch is routed, specific and says what to do', opts, (
   const want: [string, RegExp][] = [
     ['insecure-context', /https:\/\//],
     ['unsupported-browser', /Chrome or Edge 133 or later, or Firefox 134 or later/],
-    ['not-isolated', /tell '\s*\+ 'whoever runs this server|tell whoever runs this server/],
-    ['no-memory64', /Chrome and Edge 133 or later and Firefox '\s*\+ '134 or later/],
+    ['not-isolated', /private window without add-ons[\s\S]*another browser or another network[\s\S]*tell whoever runs this server/],
+    ['no-memory64', /Chrome or Edge 133 or later, or Firefox 134 or later\. '/],
     ['touch-only', /keyboard and mouse/],
-    ['no-webgl2', /hardware '\s*\+ 'acceleration/],
+    ['no-webgl2', /graphics \(or hardware\) '\s*\+ 'acceleration/],
   ];
   for (const [check, says] of want) {
     const i = html.indexOf(`omwPreflightFail('${check}'`);
@@ -88,7 +88,7 @@ test('the refusal panel is announced to screen readers and takes focus', opts, (
   srcMatch(html, /o\.setAttribute\('aria-labelledby', 'omw-fatal-t'\); o\.setAttribute\('aria-describedby', 'omw-fatal-d'\)/);
   srcMatch(html, /h\.id = 'omw-fatal-t'/);
   srcMatch(html, /d\.id = 'omw-fatal-d'/);
-  srcMatch(html, /if \(fb\) \{ try \{ fb\.focus\(\); \}/);
+  srcMatch(html, /if \(fb\) \{ try \{ fb\.focus\([^)]*\); \}/);
   srcMatch(html, /w\.id = 'omw-gl-warn'; w\.setAttribute\('role', 'status'\)/);
 });
 
@@ -113,4 +113,25 @@ test('OT3-326: the game page\'s unsupported-browser panel is a message code nami
   const i = html.indexOf("omwPreflightFail('unsupported-browser'");
   srcMatch(html.slice(i, i + 400), /omwPfT\('page\.preflight\.browser_title'[^]*omwPfT\('page\.preflight\.browser_body'/, 'both lines come from the string table');
   assert.ok(html.indexOf('<script src="l10n.js">') < i, 'and the table is loaded before the check runs');
+});
+
+// Finding 2065 (OT3-1063): five visitors were told that this server is not set up and that nothing on their side would help. It was
+// set up; the line in the log did not say so either.
+test('finding 2065: a page that lost its isolation does not blame the server, and the log says what the server answered', opts, async () => {
+  srcNoMatch(html, /not set up to run the game|Nothing on '\s*\+ 'your side/);
+  const run = async (answer: Record<string, string> | null) => {
+    const logs: string[] = [], asked: unknown[] = [];
+    const self = { crossOriginIsolated: false } as Record<string, unknown>; self['top'] = self;
+    const why = new Function('append', 'self', 'navigator', 'location', 'fetch', 'SharedArrayBuffer', `${block('ISOWHY')}; return omwIsolationWhy;`)(
+      (t: string) => logs.push(t), self, {}, { pathname: '/play' },
+      (u: string, o: unknown) => { asked.push([u, o]); return answer ? Promise.resolve({ status: 200, headers: { get: (k: string) => answer[k] ?? null } }) : Promise.reject(new Error('offline')); }, undefined) as () => void;
+    why(); await new Promise((r) => setImmediate(r));
+    assert.deepEqual(asked, [['/play', { method: 'HEAD', cache: 'no-store' }]], 'the address without its query: nothing secret goes along');
+    return logs;
+  };
+  const here = ' isolated=false sab=false framed=false worker=false';
+  assert.deepEqual(await run({ 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' }),
+    [`[preflight] not-isolated: answer=200 coop=same-origin coep=require-corp${here}`]);
+  assert.deepEqual(await run({}), [`[preflight] not-isolated: answer=200 coop=none coep=none${here}`]);
+  assert.deepEqual(await run(null), [`[preflight] not-isolated: answer=none${here}`]);
 });

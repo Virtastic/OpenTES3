@@ -42,8 +42,53 @@ static void software()
     CHECK(refuse("fallback", false));
 }
 
+static void textureLimit()
+{
+    CHECK(wantedMaxTexture2D(16384) == 16384); // the live adapter that hit the 9144 px canvas
+    CHECK(wantedMaxTexture2D(32768) == 16384);
+    CHECK(wantedMaxTexture2D(10240) == 10240);
+    CHECK(wantedMaxTexture2D(8192) == 8192);
+    CHECK(wantedMaxTexture2D(0) == 8192); // GetLimits failed: the default, which every device has
+    CHECK(wantedMaxTexture2D(16384) >= 9144);
+}
+
+// Finding 820: a refused device is asked for again, with a fresh adapter each time, the last time without
+// the optional features; then the page falls back.
+static void startRetry()
+{
+    int total = 0;
+    for (int failed = 1; failed < kStartTries; ++failed)
+    {
+        const StartRetry r = startAgain(failed);
+        CHECK(r.again);
+        CHECK(r.delayMs >= 200); // the GPU process needs a moment
+        CHECK(r.plain == (failed == kStartTries - 1));
+        total += r.delayMs;
+    }
+    CHECK(kStartTries >= 3);
+    CHECK(total <= 4000); // behind the loading screen, never a long wait
+    CHECK(!startAgain(kStartTries).again);
+    CHECK(!startAgain(99).again);
+    CHECK(startAgain(0).again); // nothing failed yet: never "give up"
+}
+
+// Finding 1316: the engine never destroys the device it runs on, so "destroyed" about that one is a loss too
+// (WebKit says it for a device that was lost before anybody listened). Not about one given back at a refused start.
+static void lossCounts()
+{
+    CHECK(lossIsReal(Loss::Unknown, true, true));
+    CHECK(lossIsReal(Loss::Unknown, false, true)); // before the first frame: startAgain or the page
+    CHECK(lossIsReal(Loss::Destroyed, true, true));
+    CHECK(!lossIsReal(Loss::Destroyed, false, true)); // asking for the next one
+    CHECK(!lossIsReal(Loss::Destroyed, true, false)); // the next one runs already
+    CHECK(!lossIsReal(Loss::Teardown, true, true));
+}
+
 int main()
 {
+    lossCounts();
+    startRetry();
+    textureLimit();
     hardware();
     software();
     CHECK(kSoftwareNameCount == 6);

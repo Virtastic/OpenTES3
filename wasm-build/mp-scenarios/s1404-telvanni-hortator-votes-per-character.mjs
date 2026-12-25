@@ -130,7 +130,7 @@ export default async function run(ctx) {
 
   // --- 5. B's own kill.
   await both(TOWER, 'back to the tower for B', ARYON);
-  for (const c of [a, b]) await sees(c, GOTHREN, 'in the upper tower (he stands for B)');
+  await sees(b, GOTHREN, 'in the upper tower (he stands for B; for A he is dead)');
   await toughenFor(ctx, b, 3);
   const forksB = forkCount(ctx);
   const hitsB = await killThrough(ctx, b, GOTHREN, 1, { budgetMs: 120_000 });

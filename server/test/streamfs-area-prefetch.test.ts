@@ -34,7 +34,7 @@ function page(search = '') {
     onerror: unknown = null;
     onmessageerror: unknown = null;
     constructor() { worker = this; }
-    postMessage(m: Msg) { if (!m.init) sent.push(m); }
+    postMessage(m: Msg) { if (m.init) Atomics.add(new Int32Array(m.ctrl), 7, 1); else sent.push(m); }
   }
   const node = () => ({ node_ops: { getattr: () => ({}) }, stream_ops: {} });
   const location = { href: 'https://play.example/', origin: 'https://play.example', search };
@@ -44,7 +44,7 @@ function page(search = '') {
     Worker: FakeWorker, Blob: class { constructor(public parts: unknown[]) {} },
     URL: Object.assign(class extends URL {}, { createObjectURL: () => 'blob:x' }),
     SharedArrayBuffer, Atomics, Int32Array, Uint8Array, Map, Set, Math, Date, JSON, Object, String, Number, RegExp, Error, Promise,
-    performance, setTimeout, clearTimeout, console,
+    performance, setTimeout, clearTimeout, console, Float64Array,
     FS: { createFile: node, ErrnoError: class {} },
   });
   vm.runInContext(readFileSync(SFS, 'utf8'), ctx);
@@ -67,21 +67,19 @@ test('OT3-762: an urgent prefetch names a chunk once, however many of its paths 
   assert.deepEqual([...m.files[0].offs], [0, CHUNK, 2 * CHUNK], 'each chunk once');
 });
 
-test('OT3-762: the texture pass of an urgent prefetch is urgent too, not queued behind the game\'s reads', { skip }, () => {
+// Finding 666: the worker fetches the textures itself (streamfs-texture-urgent.test.ts runs it); the page,
+// blocked in the load, has told it beforehand where they are.
+test('OT3-762: the textures of an urgent prefetch are urgent too: the worker knows where they are before the request', { skip }, () => {
   const p = page();
   p.mount('meshes/x/ex_dock.nif', 1000);
   p.mount('textures/tx_dock.dds', 5000);
   p.SF.prefetchPaths(['meshes/x/ex_dock.nif'], undefined, true);
-  const first = p.sent[0]!;
-  assert.equal(first.urgent, 1);
-  assert.equal(first.meshes.length, 1, 'the model is scanned for the textures it names');
-  // The worker answers with the texture names it found in the model.
-  p.reply({ prefetched: first.id, fetched: 1, chunks: 1, tex: ['tx_dock.tga'] });
-  assert.equal(p.sent.length, 2, 'the texture pass went straight to the worker');
-  const tex = p.sent[1]!;
-  assert.equal(tex.urgent, 1, 'urgent: fetched four at a time beside the loading screen\'s reads');
-  assert.equal(tex.files.length, 1);
-  assert.equal(tex.files[0].url, 'https://play.example/mwdata/textures/tx_dock.dds', '.dds preferred, as the engine resolves it');
+  p.SF.prefetchPaths(['meshes/x/ex_dock.nif'], undefined, true);
+  assert.equal(p.sent.length, 3, 'told once');
+  assert.equal(p.sent[0]!.texDir.names, 'textures/tx_dock.dds');
+  assert.equal(p.sent[0]!.texDir.srcs[0].url, 'https://play.example/mwdata/textures/tx_dock.dds');
+  assert.equal(p.sent[1]!.urgent, 1);
+  assert.equal(p.sent[1]!.meshes.length, 1, 'the model is scanned for the textures it names');
 });
 
 test('OT3-762: an area prefetch is background (queued, one at a time) and counted in stats().pfArea', { skip }, () => {
@@ -106,11 +104,11 @@ test('OT3-762: an area prefetch is background (queued, one at a time) and counte
 /** index.html's Module.__omwPrefetch, run against a recording StreamFS. */
 function omwPrefetch(search: string) {
   const html = readFileSync(HTML, 'utf8');
-  const m = /__omwPrefetch: (function\(text, mode\)\{[\s\S]*?\n   \}),\n/.exec(html);
-  assert.ok(m, 'index.html: __omwPrefetch(text, mode) not found');
+  const m = /__omwPrefetch: (function\(text, mode, who\)\{[\s\S]*?\n   \}),\n/.exec(html);
+  assert.ok(m, 'index.html: __omwPrefetch(text, mode, who) not found');
   const calls: unknown[][] = [];
   const window = { StreamFS: { prefetchPaths: (...a: unknown[]) => { calls.push(a); return 1; } } };
-  const fn = vm.runInNewContext(`(${m[1]!})`, { window, StreamFS: window.StreamFS, location: { search }, String });
+  const fn = vm.runInNewContext(`(${m[1]!})`, { window, StreamFS: window.StreamFS, location: { search }, String, performance });
   return { fn: fn as (text: string, mode: number) => void, calls };
 }
 
@@ -146,4 +144,44 @@ test('OT3-762: the engine names a grid load\'s area before its synchronous terra
   assert.ok(named < grid.indexOf('loadCell(cell, loadingListener'), 'before the cells are loaded');
   const near = body('prefetchNearbyFiles');
   srcMatch(near, /isExterior\(\)\)\s*\{[\s\S]*?prefetchGridArea\([\s\S]*?getDoorDest\(\)[\s\S]*?, 2\);/, 'a door out to an exterior names its landing\'s area (mode 2)');
+});
+
+// Finding 668, second part: the queue on a line that is slow or drops.
+test('finding 668: a piece that never arrived is named again by the next prefetch', { skip }, () => {
+  const p = page();
+  p.mount('meshes/x/a.nif', 2 * CHUNK);
+  assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif'], undefined, false), 2);
+  assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif'], false, false), 0, 'under way: not named twice');
+  const key = p.sent[0]!.files[0].key;
+  p.reply({ prefetched: p.sent[0]!.id, fetched: 1, chunks: 2, tex: [], lost: [`${key}:${CHUNK}`] });
+  assert.equal(p.SF.prefetchPaths(['meshes/x/a.nif'], false, false), 1, 'the lost piece, and only that');
+});
+
+test('finding 668: the cells around the player go before the area behind a door', { skip }, () => {
+  const p = page();
+  for (const n of ['a', 'b', 'c', 'near', 'near2']) p.mount(`meshes/x/${n}.nif`, 100);
+  for (const n of ['a', 'b', 'c']) p.SF.prefetchPaths([`meshes/x/${n}.nif`], false, false, 'area');
+  for (const n of ['near', 'near2']) p.SF.prefetchPaths([`meshes/x/${n}.nif`], false, false);
+  const order = [];
+  for (let i = 0; i < 5; i++) {
+    const m = p.sent[i]!;
+    order.push(/(\w+)\.nif/.exec(m.files[0].url)![1]);
+    p.reply({ prefetched: m.id, fetched: 1, chunks: 1, tex: [] });
+  }
+  assert.deepEqual(order, ['a', 'near', 'near2', 'b', 'c']);
+});
+
+test('OT3-1697: where a trip may take the player goes before the area behind a door, after the cells around them', { skip }, () => {
+  const p = page();
+  for (const n of ['a', 'b', 'c', 'near', 'trip', 'trip2']) p.mount(`meshes/x/${n}.nif`, 100);
+  for (const n of ['a', 'b', 'c']) p.SF.prefetchPaths([`meshes/x/${n}.nif`], false, false, 'area');
+  for (const n of ['trip', 'trip2']) p.SF.prefetchPaths([`meshes/x/${n}.nif`], false, false, 'trip');
+  p.SF.prefetchPaths(['meshes/x/near.nif'], false, false);
+  const order = [];
+  for (let i = 0; i < 6; i++) {
+    const m = p.sent[i]!;
+    order.push(/(\w+)\.nif/.exec(m.files[0].url)![1]);
+    p.reply({ prefetched: m.id, fetched: 1, chunks: 1, tex: [] });
+  }
+  assert.deepEqual(order, ['a', 'near', 'trip', 'trip2', 'b', 'c']);
 });

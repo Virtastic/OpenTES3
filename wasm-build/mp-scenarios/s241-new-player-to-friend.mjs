@@ -13,12 +13,16 @@
 //   ESM      -> the in-game locker wizard (#lkwiz): the three ownership boxes ticked, the folder
 //               picked, three ESMs uploaded and verified by hash. The files are TEST-SIZED (a few
 //               bytes each, made here) and their sha256s are this server's [locker] esmHashes;
-//               the folder pick is window.showDirectoryPicker answered with those files (the
-//               only browser dialog a headless Chrome cannot click).
+//               the folder pick is window.showDirectoryPicker answered with a real folder of the
+//               browser's private storage (the dialog itself a headless Chrome cannot click).
 //   CHARGEN  -> the real character windows (s183's clicks): name typed, race, class, birthsign,
-//               then chargenstate -1 as the census office's exit does.
-//   FRIEND   -> a friend request by handle, accepted; an invite, accepted; the newcomer lands
-//               within 600 u of the friend (s170's step 5).
+//               then out of the ship's hatch (s405's way) and chargenstate -1 as the census
+//               office's exit does.
+//   FRIEND   -> a friend request by handle, accepted; the friend goes through a door into a
+//               house; an invite, accepted; the newcomer lands in that room, within 600 u of the
+//               friend. (Until 2026-12-22 both stood on the prison ship from start to end: an
+//               invite is refused there, summonBlocked, and two people on the spot every new
+//               game starts at are 0 u apart. "Landed beside the friend" passed without a landing.)
 //
 // THE LAUNCHER IS TOLD THE SERVER DOES NOT HOST THE DATA. On this harness the play server answers
 // /mwdata-manifest.json itself (play/ carries the retail manifest), so the launcher would boot
@@ -38,7 +42,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { adminApi } from './_gateway.mjs';
+import { adminApi, withRunConfig } from './_gateway.mjs';
+import { cellOf, leaveShip } from './_dayone.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const GW_PORT = 18700; // run-fresh-install.sh's port: the play server is proxied at it
@@ -75,16 +80,31 @@ const NEW_DOC_SCRIPT = `(function(){
       location.replace(location.pathname + '?novid&skipintro=1' + location.hash);
       return;
     }
+    // Firefox has no folder handles: there the page opens its own folder input (#lkwiz-dir) and gets a list of every file with
+    // its path. That way is played there: the input's dialog is answered with such a list, with a file nobody asked for in it.
+    if (!window.showDirectoryPicker) {
+      var click = HTMLInputElement.prototype.click;
+      HTMLInputElement.prototype.click = function(){
+        if (this.id !== 'lkwiz-dir') return click.apply(this, arguments);
+        var list = Object.keys(ESM).concat('readme.txt').map(function(k){
+          var f = new File([new TextEncoder().encode(ESM[k] || 'not asked for')], k);
+          Object.defineProperty(f, 'webkitRelativePath', { value: 'Data Files/' + k }); return f; });
+        Object.defineProperty(this, 'files', { configurable: true, value: list });
+        this.dispatchEvent(new Event('change'));
+      };
+      return;
+    }
     // The folder pick: a Data Files folder holding the three test-sized ESMs and nothing else.
+    // A real folder of the browser's own (its private storage), so that the page's search runs on real handles: it lists the
+    // folder since finding 2158, and a made-up one with an empty list hid from it (gate round of 2026-12-24, 18:21).
     window.showDirectoryPicker = async function(){
-      return { kind: 'directory', name: 'Data Files',
-        getFileHandle: async function(n){
-          var k = Object.keys(ESM).find(function(x){ return x.toLowerCase() === String(n).toLowerCase(); });
-          if (!k) throw new DOMException('not here', 'NotFoundError');
-          return { kind: 'file', name: k, getFile: async function(){ return new File([new TextEncoder().encode(ESM[k])], k); } };
-        },
-        getDirectoryHandle: async function(){ throw new DOMException('not here', 'NotFoundError'); },
-        entries: async function*(){} };
+      var mine = await (await navigator.storage.getDirectory()).getDirectoryHandle('s241', { create: true });
+      var data = await mine.getDirectoryHandle('Data Files', { create: true });
+      for (var k of Object.keys(ESM)) {
+        var w = await (await data.getFileHandle(k, { create: true })).createWritable();
+        await w.write(new TextEncoder().encode(ESM[k])); await w.close();
+      }
+      return data;
     };
   }
 })();`;
@@ -184,13 +204,20 @@ async function uploadEsms(ctx, c) {
   await c.waitFor(shown('lkwiz'), 120_000, `${c.name}: the locker wizard asks for the Morrowind files (a new account owns nothing yet)`);
   for (const id of ['eula-own', 'eula-legal', 'eula-understand']) await c.click(`#${id}`);
   await c.waitFor("!document.getElementById('lkwiz-pick').disabled", 10_000, `${c.name}: the three ownership boxes unlock the folder pick`);
+  const way = await c.eval("window.showDirectoryPicker ? 'a real folder' : 'the list of the folder input'");
   await c.click('#lkwiz-pick');
   const note = "String((document.getElementById('lkwiz-note')||{}).textContent||'')";
-  await c.waitFor(`/mwdata=1/.test(location.hash) || ${note}.length > 0 && /err/.test(document.getElementById('lkwiz-note').className)`, 120_000, `${c.name}: the upload finished or failed`);
+  await c.waitFor(`/mwdata=1/.test(location.hash + ' ' + (window.__omwBootFrag || '')) || ${note}.length > 0 && /err/.test(document.getElementById('lkwiz-note').className)`, 120_000, `${c.name}: the upload finished or failed`);
   const err = await c.eval(`(/err/.test((document.getElementById('lkwiz-note')||{}).className||'') ? ${note} : '')`).catch(() => '');
   assert.equal(err, '', `${c.name}: the locker refused the test-sized ESMs: ${err}`);
-  await c.waitFor('/mwdata=1/.test(location.hash)', 120_000, `${c.name}: ownership verified, the game reboots onto the server's copy`);
-  ctx.log(`${c.name}: three ESMs uploaded and verified`);
+  await c.waitFor(`/mwdata=1/.test(location.hash + ' ' + (window.__omwBootFrag || ''))`, 120_000, `${c.name}: ownership verified, the game reboots onto the server's copy`);
+  // The folder goes again; everything else in that storage is the game's. The page may still be on its way to the reboot.
+  let gone = '';
+  for (let i = 0; i < 15 && gone !== 'gone'; i++) {
+    if (i) await ctx.sleep(1_000);
+    gone = await c.evalAsync("(async function(){ try { var r = await navigator.storage.getDirectory(); await r.removeEntry('s241', { recursive: true }).catch(function(e){ if (e.name !== 'NotFoundError') throw e; }); return 'gone'; } catch (e) { return String(e && e.message || e); } })()").catch((e) => String(e?.message ?? e));
+  }
+  ctx.log(`${c.name}: three ESMs picked from ${way}, uploaded and verified (the folder afterwards: ${gone})`);
 }
 
 // s183's helpers: a point inside a centred MyGUI window; open a chargen window by its UI mode;
@@ -247,9 +274,10 @@ async function realChargen(ctx, c, name) {
   const made = JSON.parse(String(await c.eval('window.omw.state.whoami||"{}"')) || '{}');
   assert.equal(made.name, name, `${c.name}: the typed name is the character's`);
   assert.ok(made.race && made.class && made.sign, `${c.name}: race, class and birthsign are all set: ${JSON.stringify(made)}`);
+  const out = await leaveShip(ctx, c); // nobody may be invited to or from the prison ship
   await c.cmd('gvar:chargenstate:-1'); // the census office's exit script
   await c.waitFor('window.omw.state.chargenDone === "1"', STEP, `${c.name}: chargen is over`);
-  ctx.log(`${c.name}: made ${JSON.stringify(made)}`);
+  ctx.log(`${c.name}: made ${JSON.stringify(made)}, ashore in ${out}`);
 }
 
 export default async function run(ctx) {
@@ -272,7 +300,7 @@ export default async function run(ctx) {
     // --- the server: the operator's game files in place (s170 proves the upload), the stub
     // Discord, the test-sized ESM hashes; then the wizard and its restart, as s170 runs them.
     symlinkSync(mwdata, join(dataDir, 'gamedata'));
-    writeFileSync(join(dataDir, 'config.toml'), [
+    writeFileSync(join(dataDir, 'config.toml'), withRunConfig([
       // No [auth] returnUrl: config refuses a loopback pin with SSO on (ac3ba2d4, it once sent
       // every public sign-in to 127.0.0.1) and the gateway never booted. The round trip names its
       // return per request instead (signUp's ?return=, same-origin, allowed by resolveReturn).
@@ -282,7 +310,7 @@ export default async function run(ctx) {
       // Finding 061: the scriptClasses proof run (HARNESS_SCRIPT_CLASSES=1) reaches this hand-written
       // config too, as production's would carry it (the wizard writes config.dashboard.toml only).
       ...(/^(1|true|on|yes)$/i.test(process.env.HARNESS_SCRIPT_CLASSES ?? '') ? ['[sharing]', 'scriptClasses = true', ''] : []),
-    ].join('\n'));
+    ].join('\n')));
     let gw = bootGateway(ctx, dataDir);
     assert.ok(await waitHttp(`${gwBase}/healthz`, 60_000), 'the gateway must come up');
     const api = adminApi(GW_PORT);
@@ -324,6 +352,12 @@ export default async function run(ctx) {
     await newbie.cmd(`social:FriendAccept:${FRIEND}`);
     await friend.waitFor(`JSON.parse(window.omw.state.friends||'[]').length === 1`, STEP, 'they are friends');
     const acct = JSON.parse(await friend.eval("window.omw.state.friends||'[]'"))[0].acct;
+    // Apart first: the friend goes through the nearest door, so only the invite can bring them together.
+    await friend.cmd('door:enter');
+    await friend.waitFor(`!/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||'')) && String(window.omw.state.cell||'') !== ''`, STEP, 'the friend is indoors');
+    const room = await cellOf(friend);
+    assert.notEqual(await cellOf(newbie), room, `the newcomer is in "${room}" before any invite`);
+    ctx.log(`the friend is in "${room}" (${await friend.eval('window.omw.state.doorEnter||""')}), the newcomer in ${await cellOf(newbie)}`);
     await friend.eval("window.omw.state.socialResult = ''; 'cleared'");
     await friend.cmd(`social:InviteSend:${acct}`);
     await friend.waitFor(`JSON.parse(window.omw.state.socialResult||'{}').op === 'InviteSend'`, STEP, 'the invite is answered');
@@ -332,6 +366,9 @@ export default async function run(ctx) {
     const card = JSON.parse(await newbie.eval("window.omw.state.invites||'[]'"))[0];
     assert.equal(card.name, FRIEND, `the invite card names the friend by handle: ${JSON.stringify(card)}`);
     await newbie.cmd(`social:InviteAccept:${card.acct}`);
+    await newbie.waitFor(`String(window.omw.state.cell||'') === ${JSON.stringify(room)}`, 60_000, `the accepted invite takes the newcomer into "${room}"`).catch(async (e) => {
+      throw new Error(`${e.message}; the server's answer: ${await newbie.eval("window.omw.state.socialResult||'none'")}, invitedTo=${await newbie.eval("window.omw.state.invitedTo||'none'")}, cell=${await cellOf(newbie)}`);
+    });
     const fp = await poseOf(friend);
     let np = await poseOf(newbie);
     for (const until = Date.now() + 60_000; Date.now() < until && Math.hypot(fp.x - np.x, fp.y - np.y) >= 600;) { await ctx.sleep(1000); np = await poseOf(newbie); }

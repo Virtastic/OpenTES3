@@ -55,6 +55,8 @@ wasm-build/webgpu/tools
 wasm-build/webgpu/permutations.mjs
 wasm-build/webgpu/wgsl-prep.mjs
 wasm-build/webgpu/wgsl-bake.mjs
+wasm-build/webgpu/pipeline-list.mjs
+wasm-build/pipeline-tour.mjs
 wasm-build/webgpu/fetch-shader-tools.sh
 wasm-build/webgpu/wgsl/corpus.host.json
 wasm-build/webgpu/wgsl/captured-keys.txt

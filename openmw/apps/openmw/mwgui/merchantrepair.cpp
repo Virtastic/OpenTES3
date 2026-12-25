@@ -13,6 +13,7 @@
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/creaturestats.hpp"
+#include "../mwmechanics/leftpack.hpp"
 
 #include "../mwworld/class.hpp"
 #include "../mwworld/containerstore.hpp"
@@ -154,6 +155,11 @@ namespace MWGui
 
         // repair
         MWWorld::Ptr item = *sender->getUserData<MWWorld::Ptr>();
+        if (MWMechanics::leftPack(item)) // finding 911
+        {
+            setPtr(mActor);
+            return;
+        }
         item.getCellRef().setCharge(item.getClass().getItemMaxHealth(item));
 
         player.getClass().getContainerStore(player).restack(item);

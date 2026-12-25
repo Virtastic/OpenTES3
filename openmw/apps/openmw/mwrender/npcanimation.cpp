@@ -697,8 +697,9 @@ namespace MWRender
 
         if (mViewMode != VM_FirstPerson)
         {
-            if (mPartPriorities[ESM::PRT_Head] < 1 && !mHeadModel.empty())
-                addOrReplaceIndividualPart(ESM::PRT_Head, -1, 1, mHeadModel);
+            if (mPartPriorities[ESM::PRT_Head] < 1 && !mHeadModel.empty()
+                && addOrReplaceIndividualPart(ESM::PRT_Head, -1, 1, mHeadModel) && mObjectParts[ESM::PRT_Head])
+                setSkinAmount(mObjectParts[ESM::PRT_Head]->getNode(), 1.f); // OT3-1065 C1: the face
             if (mPartPriorities[ESM::PRT_Hair] < 1 && mPartPriorities[ESM::PRT_Head] <= 1 && !mHairModel.empty())
                 addOrReplaceIndividualPart(ESM::PRT_Hair, -1, 1, mHairModel);
         }
@@ -732,13 +733,30 @@ namespace MWRender
             if (mPartPriorities[part] < 1)
             {
                 if (const ESM::BodyPart* bodypart = parts[part])
-                    addOrReplaceIndividualPart(static_cast<ESM::PartReferenceType>(part), -1, 1,
-                        Misc::ResourceHelpers::correctMeshPath(bodypart->mModel.getNormalized()));
+                {
+                    // OT3-1065 C1: a race body part (MT_Skin) is bare skin; equipment never comes through here.
+                    if (addOrReplaceIndividualPart(static_cast<ESM::PartReferenceType>(part), -1, 1,
+                            Misc::ResourceHelpers::correctMeshPath(bodypart->mModel.getNormalized()))
+                        && bodypart->mData.mType == ESM::BodyPart::MT_Skin && mObjectParts[part])
+                        setSkinAmount(mObjectParts[part]->getNode(), 1.f);
+                }
             }
         }
 
         if (wasArrowAttached)
             attachArrow();
+    }
+
+    void setSkinAmount(osg::Node* node, float amount)
+    {
+        if (node == nullptr || !Settings::shaders().mActorSkin)
+            return;
+        // Instances may share state sets with the scene cache (shallow copy): copy before adding.
+        osg::ref_ptr<osg::StateSet> stateset = node->getStateSet()
+            ? new osg::StateSet(*node->getStateSet(), osg::CopyOp::SHALLOW_COPY)
+            : new osg::StateSet;
+        stateset->addUniform(new osg::Uniform("skinAmount", amount));
+        node->setStateSet(stateset);
     }
 
     PartHolderPtr NpcAnimation::insertBoundedPart(VFS::Path::NormalizedView model, std::string_view bonename,
@@ -1001,6 +1019,9 @@ namespace MWRender
     void NpcAnimation::showWeapons(bool showWeapon)
     {
         mShowWeapons = showWeapon;
+        if (showWeapon && holdKit())
+            return;
+
         mAmmunition.reset();
         if (showWeapon)
         {
@@ -1064,6 +1085,9 @@ namespace MWRender
     void NpcAnimation::showCarriedLeft(bool show)
     {
         mShowCarriedLeft = show;
+        if (show && holdKit())
+            return;
+
         const MWWorld::InventoryStore& inv = mPtr.getClass().getInventoryStore(mPtr);
         MWWorld::ConstContainerStoreIterator iter = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
         if (show && iter != inv.end())
@@ -1172,8 +1196,28 @@ namespace MWRender
         mWeaponAnimationTime->setGroup(group, relativeDuration);
     }
 
+    // Finding 928: the player's own new gear waits for its files (World::playerKitHere), the game does not.
+    bool NpcAnimation::holdKit()
+    {
+        if (mPtr != MWMechanics::getPlayer() || MWBase::Environment::get().getWorld()->playerKitHere())
+            return false;
+        mKitHeld = true;
+        return true;
+    }
+
+    void NpcAnimation::showKitWhenHere()
+    {
+        if (!mKitHeld || !MWBase::Environment::get().getWorld()->playerKitHere())
+            return;
+        mKitHeld = false;
+        equipmentChanged(); // the weapon in hand with it (updateParts)
+    }
+
     void NpcAnimation::equipmentChanged()
     {
+        if (holdKit())
+            return;
+
         if (Settings::game().mShieldSheathing)
         {
             int weaptype = ESM::Weapon::None;

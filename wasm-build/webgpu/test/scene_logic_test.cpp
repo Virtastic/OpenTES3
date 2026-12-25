@@ -12,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 #include <cstring>
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <vector>
@@ -262,6 +263,182 @@ int main()
         st.onCreate();
         CHECK_EQ(st.takeLogLine(), std::string("[gpu] pipelines created after warm-up: 1 (total 3)"));
         CHECK(st.takeLogLine().empty()); // logged once
+    });
+
+    run("something new on the screen never waits for its shader on the main thread (finding 827)", [] {
+        // Walking and looking around, new pipelines come one at a time: the budget of two made each of
+        // them on the spot, a hitch of the driver's compile time for something nobody had seen yet.
+        PipelineStats st;
+        for (std::uint64_t f = 1; f < 20; ++f)
+        {
+            st.beginFrame(f);
+            CHECK(!st.createSync(PipelineNeed::Appears));
+        }
+        // A person on the screen who gets a glow (another shader): made now, or they vanish until it
+        // lands. In a frame that met new things first too.
+        st.beginFrame(20);
+        for (int i = 0; i < 10; ++i)
+            if (!st.createSync(PipelineNeed::Appears))
+                st.onAsyncStart();
+        CHECK(st.createSync(PipelineNeed::OnScreen));
+        CHECK(st.createSync(PipelineNeed::Now));
+    });
+
+    run("what a geometry was drawn in is remembered by pass (finding 827)", [] {
+        SeenPasses seen;
+        CHECK(!seen.has(7));
+        CHECK(!seen.has(0)); // no pass
+        seen.add(7);
+        seen.add(7);
+        seen.add(8);
+        CHECK(seen.has(7) && seen.has(8) && !seen.has(9));
+        seen.add(9); // the scene, the shadow maps and the water's reflection
+        CHECK(seen.has(7) && seen.has(8) && seen.has(9));
+        seen.add(10); // a fourth takes the oldest one's place
+        CHECK(!seen.has(7) && seen.has(8) && seen.has(9) && seen.has(10));
+        const std::array<TexFormat, 4> rgba{ TexFormat::RGBA8Unorm, TexFormat::RGBA8Unorm };
+        const std::uint64_t a = passSignature(rgba.data(), 1, 0, 1, TexFormat::Depth32Float, true);
+        CHECK(a != 0);
+        CHECK_EQ(a, passSignature(rgba.data(), 1, 0, 1, TexFormat::Depth32Float, true));
+        CHECK(a != passSignature(rgba.data(), 2, 0, 1, TexFormat::Depth32Float, true));
+        CHECK(a != passSignature(rgba.data(), 1, 0, 4, TexFormat::Depth32Float, true));
+        CHECK(a != passSignature(rgba.data(), 1, 1, 1, TexFormat::Depth32Float, true));
+        CHECK(a != passSignature(rgba.data(), 1, 0, 1, TexFormat::Undefined, true));
+        CHECK(a != passSignature(rgba.data(), 1, 0, 1, TexFormat::Depth32Float, false));
+    });
+
+    run("new pipelines past the per-frame budget are created async (OT3-1789)", [] {
+        PipelineStats st;
+        st.beginFrame(1);
+        // 40 things on the screen that change their shaders at once: only kSyncPerFrame block the main thread.
+        std::uint64_t sync = 0, async = 0;
+        for (int i = 0; i < 40; ++i)
+        {
+            if (st.createSync(PipelineNeed::OnScreen))
+            {
+                st.onSyncCreate();
+                ++sync;
+            }
+            else
+            {
+                st.onAsyncStart();
+                ++async;
+            }
+        }
+        CHECK_EQ(sync, PipelineStats::kSyncPerFrame);
+        CHECK(PipelineStats::kSyncPerFrame <= 2u); // 2 x 500 ms worst case stays under the ~1 s prompt
+        CHECK_EQ(async, 40u - PipelineStats::kSyncPerFrame);
+        CHECK_EQ(st.asyncPending, async);
+        st.endFrame();
+        st.beginFrame(2);
+        CHECK(st.createSync(PipelineNeed::OnScreen)); // the budget is per frame
+        for (std::uint64_t i = 0; i < async; ++i)
+            st.onAsyncDone(i != 0);
+        CHECK_EQ(st.asyncPending, 0u);
+        CHECK_EQ(st.asyncFailed, 1u);
+        CHECK_EQ(st.created, 40u);
+    });
+
+    run("a picture drawn once waits for what is still compiling (OT3-2084)", [] {
+        // The inventory doll with 6 kinds of material nobody drew before: 2 pipelines are made at once,
+        // 4 land three frames later. DrawOnceCallback drew frame 1 only: 4 pieces were missing for good.
+        PipelineStats st;
+        OneShotPasses passes;
+        int doll = 0, map = 0;
+        CHECK(!passes.incomplete(&doll)); // never drawn on WebGPU (a WebGL2 page): nothing to wait for
+        auto pass = [&](const void* camera, int waits) {
+            passes.newFrame();
+            passes.begin(camera, st.waitingDraws);
+            for (int i = 0; i < waits; ++i)
+                st.onWaitingDraw();
+            passes.end(st.waitingDraws);
+        };
+        pass(&doll, 4);
+        CHECK(passes.incomplete(&doll));
+        CHECK(!passes.incomplete(&map));
+        pass(&map, 0); // another camera's pass changes nothing for the doll
+        CHECK(passes.incomplete(&doll));
+        pass(&doll, 1); // three of the four landed
+        CHECK(passes.incomplete(&doll));
+        pass(&doll, 0); // all of them: this frame's picture is whole, the camera may stop
+        CHECK(!passes.incomplete(&doll));
+
+        // A pass whose frame had no surface drew nothing at all.
+        passes.lost(&map);
+        CHECK(passes.incomplete(&map));
+        pass(&map, 0);
+        CHECK(!passes.incomplete(&map));
+
+        // begin() without end() (the next camera's pass) closes the one before.
+        passes.newFrame();
+        passes.begin(&doll, st.waitingDraws);
+        st.onWaitingDraw();
+        passes.begin(&map, st.waitingDraws);
+        passes.end(st.waitingDraws);
+        CHECK(passes.incomplete(&doll));
+        CHECK(!passes.incomplete(&map));
+        // A camera of two passes in one frame (it continues after a dispatch or an inner pass): both count.
+        passes.newFrame();
+        passes.begin(&doll, st.waitingDraws);
+        st.onWaitingDraw();
+        passes.end(st.waitingDraws);
+        passes.begin(&doll, st.waitingDraws);
+        passes.end(st.waitingDraws);
+        CHECK(passes.incomplete(&doll));
+        pass(&doll, 0);
+        CHECK(!passes.incomplete(&doll));
+        // A deleted camera's address may come back as another camera.
+        pass(&doll, 1);
+        passes.forget(&doll);
+        CHECK(!passes.incomplete(&doll));
+        passes.end(st.waitingDraws); // nothing open
+        CHECK(!passes.incomplete(&doll));
+    });
+
+    run("the world map copies a minimap tile once the tile is whole (OT3-2084)", [] {
+        PipelineStats st;
+        OneShotPasses passes;
+        int camera = 0, tile = 0;
+        CHECK(!passes.whole(&tile)); // not drawn yet: the overlay would copy an empty texture
+        auto pass = [&](int waits) {
+            passes.newFrame();
+            passes.begin(&camera, st.waitingDraws, &tile);
+            for (int i = 0; i < waits; ++i)
+                st.onWaitingDraw();
+            passes.end(st.waitingDraws);
+        };
+        pass(2);
+        CHECK(!passes.whole(&tile));
+        pass(0);
+        CHECK(passes.whole(&tile));
+        passes.forget(&camera); // the tile outlives its camera (LocalMap::cleanupCameras)
+        CHECK(passes.whole(&tile));
+        pass(1); // drawn again, with a hole
+        CHECK(!passes.whole(&tile));
+        pass(0);
+        passes.forget(&tile);
+        CHECK(!passes.whole(&tile));
+    });
+
+    run("a camera with nothing to draw still clears its texture (OT3-2145)", [] {
+        constexpr std::uint32_t depth = 0x100, stencil = 0x400, color = 0x4000; // GL_*_BUFFER_BIT
+        // GlobalMap::clear(): a camera with no quad at all, there for its clear.
+        CHECK(clearsUndrawnStage(color, 7, 7));
+        CHECK(clearsUndrawnStage(color | depth | stencil, 0, 0)); // the sky's picture indoors
+        CHECK(clearsUndrawnStage(depth, 3, 3)); // a shadow map without casters
+        CHECK(!clearsUndrawnStage(color | depth, 7, 8)); // its first draw opened the pass, which cleared
+        CHECK(!clearsUndrawnStage(0, 7, 7)); // the overlay's other cameras keep what is there
+        CHECK(!clearsUndrawnStage(stencil, 7, 7)); // no target of ours is read for stencil
+    });
+
+    run("a one-shot pass of a small program makes its pipeline at once (OT3-2084)", [] {
+        PipelineStats st;
+        st.beginFrame(1);
+        for (std::uint64_t i = 0; i < PipelineStats::kSyncPerFrame; ++i)
+            st.onSyncCreate();
+        CHECK(!st.createSync(PipelineNeed::Appears));
+        CHECK(!st.createSync(PipelineNeed::OnScreen));
+        CHECK(st.createSync(PipelineNeed::Now)); // the world map overlay: drawn once, then read back into the save
     });
 
     run("pipeline creation is counted per frame after warm-up (OT3-248 acceptance)", [] {
@@ -715,6 +892,29 @@ int main()
         CHECK(r.inputs.size() == 3 && r.inputs[2].slot == VertexSlot::TexCoord && r.inputs[2].index == 0);
         CHECK(r.writesClipDistances);
 
+        // OT3-2219: of those, what the module's WGSL reads (a member it only declares is not), once each.
+        {
+            std::vector<omw::wg::gllink::Name> names;
+            const char* wgsl = "struct A { osg_ProjectionMatrix: mat4x4<f32>, clipPlane: vec4<f32>, }\n"
+                               "struct B { osg_ModelViewMatrix: mat4x4<f32>, osg_NormalMatrix: mat3x3<f32>, }\n"
+                               "var diffuseMap: texture_2d<f32>;\n"
+                               "fn main_1() { let a = u.osg_ProjectionMatrix; let b = v.osg_ModelViewMatrix;\n"
+                               " let c = textureLoad(diffuseMap, p, 0); }\n";
+            namesRead(r, wgsl, names);
+            namesRead(r, wgsl, names); // the other variant of the same source
+            CHECK_EQ(names.size(), 3u);
+            CHECK(names.size() == 3 && names[0].name == "osg_ProjectionMatrix" && names[0].type == 0x8B5C && names[0].size == 1);
+            CHECK(names.size() == 3 && names[1].name == "osg_ModelViewMatrix");
+            CHECK(names.size() == 3 && names[2].name == "diffuseMap" && names[2].type == 0x8B5E);
+            Reflection lights;
+            CHECK(parseReflection("omw-wgsl-reflect 1\nstage fragment\nblock 0 3 2064\nuniform 0 3 0 int 0 PointLightCount\n"
+                                  "uniform 0 3 16 mat4 32 LightBuffer\n", lights, err));
+            names.clear();
+            namesRead(lights, "struct L { PointLightCount: i32, LightBuffer: array<mat4x4<f32>, 32>, }\n"
+                              "fn f() { let m = l.LightBuffer[i]; }", names);
+            CHECK(names.size() == 1 && names[0].name == "LightBuffer" && names[0].size == 32);
+        }
+
         const char* comp = "omw-wgsl-reflect 1\nstage compute\nworkgroup 16 16 1\n"
                            "storage 0 0 0 rgba16float write imageOut\n"
                            "storage 0 1 1 rgba16float read imageIn\n";
@@ -799,6 +999,91 @@ int main()
         CHECK((comp == std::vector<std::string>{ "templates/core/ripples_simulate.comp.wgsl" }));
     });
 
+    run("OT3-1801: nearest baked key for a missed scene shader", [] {
+        const std::string D = "alphaToCoverage=0|diffuseMap=1|diffuseMapUV=0|glowMap=0|glowMapUV=0|normalMap=1|normalMapUV=1|"
+                              "reconstructNormalZ=1|specularMap=1|specularMapUV=2|specularMapFollowsDiffuse=0";
+        const std::vector<std::string> sets = fallbackDefineSets(D);
+        // specular first, then normal (with reconstructNormalZ); unchanged steps are left out
+        CHECK_EQ(sets.size(), std::size_t(2));
+        CHECK(sets[0].find("specularMap=0|specularMapUV=0") != std::string::npos && sets[0].find("normalMap=1") != std::string::npos);
+        CHECK(sets[1].find("normalMap=0|normalMapUV=0|reconstructNormalZ=0") != std::string::npos);
+        CHECK(fallbackDefineSets("").empty());
+        CHECK((splitShaderKey("compatibility/objects.frag|a=1") == std::pair<std::string_view, std::string_view>{ "compatibility/objects.frag", "a=1" }));
+
+        FallbackIndex idx;
+        const std::string plain = sets[1];
+        const std::string text = "0\taaaaaaaaaaaaaaaa\tcompatibility/objects.vert|" + plain + "\n"
+            + "0\tbbbbbbbbbbbbbbbb\tcompatibility/objects.frag|" + plain + "\n"
+            + "1\tcccccccccccccccc\tcompatibility/objects.vert|" + plain + "\n"
+            + "1\tdddddddddddddddd\tcompatibility/objects.frag|" + plain + "\n"
+            + "0\teeeeeeeeeeeeeeee\tcompatibility/objects.frag|" + sets[0] + "\n" // frag only: not a program
+            + "x\tffffffffffffffff\tbad\nmalformed line\n";
+        CHECK_EQ(idx.parse(text), std::size_t(5));
+        CHECK_EQ(idx.setOf("cccccccccccccccc"), 1);
+        CHECK_EQ(idx.setOf("0000000000000000"), -1);
+        const auto c0 = idx.choose("compatibility/objects.vert|" + D, "compatibility/objects.frag|" + D, 0);
+        CHECK(c0 && c0->vertHash == "aaaaaaaaaaaaaaaa" && c0->fragHash == "bbbbbbbbbbbbbbbb" && c0->defines == plain);
+        const auto c1 = idx.choose("compatibility/objects.vert|" + D, "compatibility/objects.frag|" + D, 1);
+        CHECK(c1 && c1->vertHash == "cccccccccccccccc");
+        // unknown set, mismatched stage defines, nothing left to drop: no fallback (a true miss)
+        CHECK(!idx.choose("compatibility/objects.vert|" + D, "compatibility/objects.frag|" + D, 2));
+        CHECK(!idx.choose("compatibility/objects.vert|" + D, "compatibility/objects.frag|" + plain, 0));
+        // finding 1351: the same key, whose source missed for one number among the global defines (the grass's
+        // fade distance): that pair, not a page sent to WebGL2
+        const auto same = idx.choose("compatibility/objects.vert|" + plain, "compatibility/objects.frag|" + plain, 0);
+        CHECK(same && same->fragHash == "bbbbbbbbbbbbbbbb" && same->defines == plain);
+        CHECK(!idx.choose("", "", 0));
+    });
+
+    run("finding 1354: a key no dropped map leads to draws with the nearest one there is", [] {
+        // The campfire's smoke: additive AND alpha tested, baked neither way together.
+        const std::string tail = "|diffuseMap=1|diffuseMapUV=0|forcePPL=0|particle=1|softParticles=1";
+        const std::string fire = "additiveBlending=1|adjustCoverage=0|alphaFunc=516" + tail + "|useGPUShader4=1";
+        const std::string add = "additiveBlending=1|adjustCoverage=0|alphaFunc=519" + tail;
+        const std::string tested = "additiveBlending=0|adjustCoverage=0|alphaFunc=516" + tail + "|useGPUShader4=1";
+        const std::string solid = "additiveBlending=0|adjustCoverage=0|alphaFunc=519|diffuseMap=1|diffuseMapUV=0|particle=0|softParticles=0";
+        CHECK_EQ(nearestCost(fire, fire), 0);
+        CHECK_EQ(nearestCost(fire, add), 3); // a blended texel of no alpha shows nothing: the test is the smaller loss
+        CHECK_EQ(nearestCost(fire, tested), 5);
+        CHECK(nearestCost(fire, solid) > 20);
+        CHECK_EQ(nearestCost(add, fire), -1); // no alpha reference on that draw
+        CHECK_EQ(nearestCost(solid, add), -1); // no depth for the soft edge
+        // maps: never one the draw has not; the same map on another unit reads other coordinates
+        CHECK_EQ(nearestCost("diffuseMap=1|diffuseMapUV=0", "diffuseMap=1|diffuseMapUV=0|envMap=1|envMapUV=3"), -1);
+        CHECK_EQ(nearestCost("normalMap=1|normalMapUV=2", "normalMap=1|normalMapUV=1"), -1);
+        CHECK_EQ(nearestCost("glowMap=1|glowMapUV=4", "glowMap=1|glowMapUV=1"), 0);
+        CHECK_EQ(nearestCost("darkMap=1|darkMapUV=0", "diffuseMap=1|diffuseMapUV=0"), 9); // the picture on unit 0 all the same
+        CHECK_EQ(nearestCost("darkMap=1|darkMapUV=1", "diffuseMap=1|diffuseMapUV=0"), -1);
+        // texture matrices: a unit the draw does not set would read a matrix of zeros
+        const std::string two = "darkMap=1|darkMapUV=1|diffuseMap=1|diffuseMapUV=0|textureMatrixUniforms=0,1";
+        CHECK_EQ(nearestCost(two, "darkMap=0|darkMapUV=0|diffuseMap=1|diffuseMapUV=0|textureMatrixUniforms=0"), 4);
+        CHECK_EQ(nearestCost(two, "darkMap=0|darkMapUV=0|diffuseMap=1|diffuseMapUV=0"), 10);
+        CHECK_EQ(nearestCost("diffuseMap=1|diffuseMapUV=0", "diffuseMap=1|diffuseMapUV=0|textureMatrixUniforms=0"), -1);
+        // what this list does not judge must be the same: the ground's layers
+        CHECK_EQ(nearestCost("blendMap=1|layerCount=2", "blendMap=1|layerCount=3"), -1);
+
+        FallbackIndex idx;
+        const auto lines = [](const std::string& set, const std::string& v, const std::string& f, const std::string& d, const std::string& variant = "") {
+            return set + "\t" + v + "\tcompatibility/objects.vert|" + d + "\n" + set + "\t" + f + "\tcompatibility/objects.frag|" + d + variant + "\n";
+        };
+        idx.parse(lines("0", "aaaaaaaaaaaaaaa0", "bbbbbbbbbbbbbbb0", add) + lines("0", "aaaaaaaaaaaaaaa1", "bbbbbbbbbbbbbbb1", tested)
+            + lines("1", "aaaaaaaaaaaaaaa1", "bbbbbbbbbbbbbbb2", tested) + lines("0", "aaaaaaaaaaaaaaa0", "bbbbbbbbbbbbbbb3", add, "|#FORCE_OPAQUE=0"));
+        const std::string V = "compatibility/objects.vert|", F = "compatibility/objects.frag|";
+        const auto c = idx.choose(V + fire, F + fire, 0);
+        CHECK(c && c->fragHash == "bbbbbbbbbbbbbbb0" && c->vertHash == "aaaaaaaaaaaaaaa0" && c->defines == add && c->nearest);
+        const auto other = idx.choose(V + fire, F + fire, 1); // that set has only the tested one
+        CHECK(other && other->fragHash == "bbbbbbbbbbbbbbb2");
+        // the character preview's own variant, and nothing of the world's for one it lacks
+        const auto doll = idx.choose(V + fire, F + fire + "|#FORCE_OPAQUE=0", 0);
+        CHECK(doll && doll->fragHash == "bbbbbbbbbbbbbbb3");
+        CHECK(!idx.choose(V + fire, F + fire + "|#FORCE_OPAQUE=1", 0));
+        CHECK_EQ(variantKey("#define FORCE_OPAQUE 1\n"), std::string("|#FORCE_OPAQUE=1"));
+        CHECK_EQ(variantKey(""), std::string());
+        CHECK_EQ(shortKey(F + fire), std::string("additiveBlending alphaFunc=516 diffuseMap particle softParticles useGPUShader4"));
+        // a vertex shader two sets share does not tell which one this session is in
+        CHECK(!idx.oneSet("aaaaaaaaaaaaaaa1") && idx.oneSet("bbbbbbbbbbbbbbb2") && !idx.oneSet("0000000000000000"));
+    });
+
     run("particle quads (WG7: rain/snow through the vertex ring)", [] {
         ParticleIn p;
         p.center[0] = 10;
@@ -826,7 +1111,7 @@ int main()
         CHECK(near(uv[0], 0.25f) && near(uv[2], 0.5f) && near(uv[5], 1.f));
         CHECK(col[3] == 0.5f && col[15] == 0.5f);
         // A quarter turn about z maps X onto Y (FIXED axes in the xy plane: the ripples).
-        p.rotation = 1.5707963f;
+        p.rotation[2] = 1.5707963f;
         pos.clear();
         ParticleFrame flat;
         flat.billboard = false;
@@ -850,7 +1135,8 @@ int main()
         rain.alignX[1] = 0;
         rain.alignY[1] = 0;
         rain.alignY[2] = -1;
-        particleAxes(rain, 1.5707963f, x, y);
+        const float none[3] = { 0, 0, 0 }, quarterZ[3] = { 0, 0, 1.5707963f };
+        particleAxes(rain, quarterZ, x, y);
         CHECK(near(x[0], 0.f) && near(x[1], 0.1f) && near(x[2], 0.f));
         CHECK(near(y[0], 0.f) && near(y[1], 0.f) && near(y[2], -1.f));
         // BILLBOARD, the system under a uniform scale 2 (a NIF node scale; the view itself is a
@@ -863,24 +1149,51 @@ int main()
         // MV*X*h has length h / 2 in local units and h in eye/world units. The old code
         // normalised (LOCAL), drawing every scaled billboard emitter s times too large.
         bb.worldScale = true;
-        particleAxes(bb, 0.f, x, y);
+        particleAxes(bb, none, x, y);
         // X = MV * ((1,0,0) * 1/4) = (MV(0,0), MV(1,0), MV(2,0)) / 4 = (0, 0, 0.5)
         CHECK(near(x[0], 0.f) && near(x[1], 0.f) && near(x[2], 0.5f));
         CHECK(near(y[0], 0.f) && near(y[1], 0.5f) && near(y[2], 0.f));
         bb.worldScale = false; // LOCAL: unit axes in local space
-        particleAxes(bb, 0.f, x, y);
+        particleAxes(bb, none, x, y);
         CHECK(near(x[2], 1.f) && near(y[1], 1.f));
         // The eye's x/y axes in local space for the default align vectors (columns of MV).
         CHECK(near(x[0], 0.f) && near(y[0], 0.f));
         // A billboard's rotation turns within the eye plane: a quarter turn, X becomes the eye's Y.
         bb.worldScale = false;
-        particleAxes(bb, 1.5707963f, x, y);
+        particleAxes(bb, quarterZ, x, y);
         CHECK(near(x[1], 1.f) && near(x[2], 0.f) && near(y[2], -1.f));
+        // OT3-2056: rain falls slanted by the wind: RainShooter::shoot gives each drop the angle
+        // (-mAngle, 0, 0), and OSG turns the align vectors about local x by it (v * R(x) * R(y) * R(z)).
+        const float tilt = 0.15f; // a thunderstorm: atan(windSpeed / 50)
+        const float ax3[3] = { tilt, 0, 0 };
+        particleAxes(rain, ax3, x, y);
+        CHECK(near(x[0], 0.1f) && near(x[1], 0.f) && near(x[2], 0.f)); // the drop's width stays level
+        CHECK(near(y[0], 0.f) && near(y[1], std::sin(tilt)) && near(y[2], -std::cos(tilt)));
+        // All three: x first, then y, then z, as osg::Matrix::makeRotate(ax, X, ay, Y, az, Z) for row vectors.
+        ParticleFrame unit;
+        unit.billboard = false;
+        const float quarter = 1.5707963f;
+        const float xy[3] = { quarter, quarter, 0 }, xz[3] = { quarter, 0, quarter }, yz[3] = { 0, quarter, quarter };
+        particleAxes(unit, xy, x, y); // Y -> Z -> X
+        CHECK(near(x[2], -1.f) && near(y[0], 1.f));
+        particleAxes(unit, xz, x, y); // X -> X -> Y; Y -> Z -> Z
+        CHECK(near(x[1], 1.f) && near(y[2], 1.f));
+        particleAxes(unit, yz, x, y); // X -> -Z -> -Z; Y -> Y -> -X
+        CHECK(near(x[2], -1.f) && near(y[0], -1.f));
+        // ... and it reaches the quads.
+        {
+            ParticleIn drop;
+            drop.halfExtent = 10;
+            drop.rotation[0] = tilt;
+            std::vector<float> pos, col, uv;
+            buildParticleQuads(&drop, 1, rain, pos, col, uv);
+            CHECK(near(pos[10], 10 * std::sin(tilt)) && near(pos[11], -10 * std::cos(tilt))); // corner -x+y
+        }
         // A degenerate modelview draws nothing rather than dividing by zero.
         ParticleFrame zero;
         for (double& m : zero.mv)
             m = 0;
-        particleAxes(zero, 0.f, x, y);
+        particleAxes(zero, none, x, y);
         CHECK(x[0] == 0.f && x[1] == 0.f && x[2] == 0.f && y[1] == 0.f);
     });
 
@@ -1427,6 +1740,34 @@ int main()
         CHECK_EQ(kc.size(), 2u);
     });
 
+    run("OT3-1841: a set of missing names is logged once, not every second", [] {
+        // A scene that keeps missing the same thing printed two lines every second for
+        // the whole session (live: about half of every log line the clients sent).
+        MissCounts a, b;
+        a.add(true, MissKind::Missing, 7); a.add(false, MissKind::Missing, 3, 9); a.add(false, MissKind::Unused, 5);
+        b.add(false, MissKind::Missing, 3); b.add(true, MissKind::Missing, 7, 40); b.add(true, MissKind::GlDefault, 5);
+        CHECK(a.missingSet() == b.missingSet()); // the names, not the counts, the order or what GL lacks too
+        b.add(true, MissKind::Missing, 3);
+        CHECK(a.missingSet() != b.missingSet());
+        CHECK(MissCounts().missingSet() == 0);
+
+        CountersLogGate g;
+        int lines = 0;
+        for (std::uint64_t f = 1; f <= 600; f += 60) // ten one-second looks at the same faults
+            lines += g.due(f, false, a.missingSet(), false) ? 1 : 0;
+        CHECK(lines == 1);
+        CHECK(g.due(601, false, a.missingSet(), false)); // and every 600 frames, steady
+        CHECK(g.due(661, false, b.missingSet(), false)); // a new set of faults at once
+        CHECK(!g.due(721, false, a.missingSet(), false)); // the player turning back and forth: both known
+        CHECK(!g.due(781, false, b.missingSet(), false));
+        CHECK(g.due(841, true, 0, false)); // the first look with skipped draws
+        CHECK(!g.due(901, true, 0, false));
+        CHECK(!g.due(961, false, 0, false)); // nothing missing: only the 600-frame line
+        CHECK(g.due(1021, false, a.missingSet(), true)); // a test build keeps one a second
+        CHECK(g.due(1081, false, a.missingSet(), true));
+        CHECK(!g.due(1141, false, 0, true));
+    });
+
     run("OT3-963: the distortion bin records into its own target, and the camera's pass reopens with loads", [] {
         // Vanilla: the bin exists only through postprocessor.cpp's dummy node (no leaves): nothing
         // splits, nothing is logged, and nothing is drawn into the scene pass.
@@ -1887,6 +2228,345 @@ int main()
             CHECK(!sameGlState(base, g) && !sameGlState(g, base));
             CHECK(sameGlState(g, g));
         }
+    });
+
+    run("OT3-1793: HealthWindow sums per-frame misses and the growth of running totals over one window", [] {
+        HealthWindow h;
+        h.addFrame(1, 12, 0, 3);
+        h.addFrame(0, 12, 2, 0);
+        h.addTotals(5, 0, 1);
+        h.addTotals(9, 1, 1);
+        HealthWindow::Sums s = h.take();
+        CHECK_EQ(s.missModules, 1u);
+        CHECK_EQ(s.missTextures, 24u);
+        CHECK_EQ(s.missUniforms, 2u);
+        CHECK_EQ(s.skippedDraws, 3u);
+        CHECK_EQ(s.deferredDraws, 9u);
+        CHECK_EQ(s.asyncFail, 1u);
+        CHECK_EQ(s.texSkipped, 1u);
+        h.addTotals(9, 1, 4); // next window: only the growth
+        s = h.take();
+        CHECK_EQ(s.missTextures, 0u);
+        CHECK_EQ(s.deferredDraws, 0u);
+        CHECK_EQ(s.texSkipped, 3u);
+        h.addTotals(2, 1, 4); // a reset total counts from 0
+        CHECK_EQ(h.take().deferredDraws, 2u);
+    });
+
+    run("OT3-1792: a recorded pipeline key decodes back to the same key; corrupt records are refused", [] {
+        PipelineKey k;
+        k.vertexModule = fnv1a64("objects_ab.vert.wgsl");
+        k.fragmentModule = fnv1a64("objects_ab.frag.wgsl");
+        k.attributes.push_back({ 0, VertexFormat::Float32x3, PerVertexBuffer, 0, 32 });
+        k.attributes.push_back({ 2, VertexFormat::Float32x2, PerVertexBuffer, 12, 32 });
+        k.attributes.push_back({ 5, VertexFormat::Float32x4, ConstantBuffer, 0, 16 });
+        k.topology = Topology::TriangleStrip;
+        k.stripIndexFormat = IndexFormat::Uint16;
+        k.state.blend = true;
+        k.state.color = { BlendOp::Add, BlendFactor::SrcAlpha, BlendFactor::OneMinusSrcAlpha };
+        k.state.depthBias = -3;
+        k.state.depthBiasSlopeScale = 1.5f;
+        k.state.cull = CullMode::Back;
+        k.colorCount = 2;
+        k.colorFormats[1] = TexFormat::RGBA16Float;
+        k.opaqueAlphaTargets = 2;
+        k.depthFormat = TexFormat::Depth32Float;
+        k.sampleCount = 4;
+        const std::vector<std::uint8_t> b = k.encode();
+        PipelineKey d;
+        CHECK(decodePipelineKey(b.data(), b.size(), d));
+        CHECK(d.encode() == b);
+        CHECK(d.attributes.size() == 3 && d.attributes[1].offset == 12 && d.state.depthBias == -3);
+        CHECK(d.sampleCount == 4 && d.colorCount == 2 && d.colorFormats[1] == TexFormat::RGBA16Float);
+        PipelineKey plain;
+        const std::vector<std::uint8_t> pb = plain.encode();
+        CHECK(decodePipelineKey(pb.data(), pb.size(), d) && d.encode() == pb);
+        for (std::size_t cut = 0; cut < b.size(); ++cut)
+            CHECK(!decodePipelineKey(b.data(), cut, d));
+        std::vector<std::uint8_t> longer = b;
+        longer.push_back(0);
+        CHECK(!decodePipelineKey(longer.data(), longer.size(), d));
+        std::vector<std::uint8_t> badBlend = pb;
+        // the blend flag of a no-blend key set to 2: decodes as blend on, which re-encodes differently
+        badBlend[16 + 4 + 2] = 2;
+        CHECK(!decodePipelineKey(badBlend.data(), badBlend.size(), d));
+    });
+
+    run("OT3-1792: the prewarm list round-trips, drops malformed, foreign and duplicate lines, and is capped", [] {
+        PrewarmEntry e;
+        e.vertexPath = "objects_ab.vert.wgsl";
+        e.fragmentPath = "objects_ab.frag.wgsl";
+        PipelineKey k;
+        k.vertexModule = fnv1a64(e.vertexPath);
+        k.fragmentModule = fnv1a64(e.fragmentPath);
+        e.key = k.encode();
+        const std::string line = formatPrewarmLine(e);
+        CHECK(line.back() == '\n' && std::count(line.begin(), line.end(), '\t') == 3);
+        PrewarmEntry e2 = e;
+        k.sampleCount = 4;
+        e2.key = k.encode();
+        const std::string line2 = formatPrewarmLine(e2);
+        PrewarmEntry wrongPath = e;
+        wrongPath.vertexPath = "other.vert.wgsl"; // the key's module hash names another file
+        const std::string text = line + "garbage\n" + line + "a\tb\tzz\t1\n" + formatPrewarmLine(wrongPath) + "\n" + line2;
+        const auto list = parsePrewarmList(text);
+        CHECK(list.size() == 2);
+        CHECK(list.size() == 2 && list[0].key == e.key && list[1].key == e2.key && list[1].vertexPath == e.vertexPath);
+        CHECK(parsePrewarmList(text, 1).size() == 1);
+        CHECK(parsePrewarmList("").empty());
+    });
+
+    run("OT3-1836: the prewarm list is kept per shader content, not per engine build", [] {
+        CHECK(prewarmStorageKey("0123456789abcdef\n", "eng1") == prewarmStorageKey("0123456789abcdef", "eng2"));
+        CHECK(prewarmStorageKey("0123456789abcdef", "e") != prewarmStorageKey("0123456789abcde0", "e"));
+        CHECK(prewarmStorageKey("0123456789abcdef", "e").rfind("omw.wgpu.prewarm/2-", 0) == 0);
+        CHECK(prewarmStorageKey("", "eng1") == "omw.wgpu.prewarm/2-eng1"); // no stamp in the bake
+        CHECK(prewarmStorageKey("<html>", "eng1") == "omw.wgpu.prewarm/2-eng1");
+        CHECK(prewarmStorageKey("", "") == "omw.wgpu.prewarm/2-dev");
+        // The stored bytes are PipelineKey::encode: a change there needs a new kPrewarmFormat.
+        PipelineKey k;
+        k.vertexModule = 1;
+        k.fragmentModule = 2;
+        k.attributes.push_back({ 3, VertexFormat::Float32x2, PerDrawBuffer, 12, 32 });
+        k.stripIndexFormat = IndexFormat::Uint16;
+        k.state.blend = true;
+        k.state.depthBias = -3;
+        k.depthFormat = TexFormat::Depth32Float;
+        const std::vector<std::uint8_t> b = k.encode();
+        CHECK(kPrewarmFormat == 2);
+        CHECK_EQ(fnv1a64(b.data(), b.size()), 955903805787400235ull);
+    });
+
+    run("OT3-1836: a full prewarm list lets go of what was drawn with longest ago; sessions age it", [] {
+        auto key = [](unsigned i) {
+            PipelineKey k;
+            k.vertexModule = fnv1a64("a.vert.wgsl");
+            k.fragmentModule = fnv1a64("a.frag.wgsl");
+            k.state.depthBias = static_cast<int>(i);
+            return k.encode();
+        };
+        auto use = [&](PrewarmList& l, unsigned i) { return l.use("a.vert.wgsl", "a.frag.wgsl", key(i)); };
+        auto has = [&](const PrewarmList& l, unsigned i) {
+            for (const PrewarmEntry& e : l.entries())
+                if (e.key == key(i))
+                    return true;
+            return false;
+        };
+        PrewarmList a;
+        a.load("");
+        CHECK(a.entries().empty() && a.session() == 1);
+        CHECK(use(a, 0));
+        CHECK(!use(a, 0)); // once a session is enough to know
+        for (unsigned i = 1; i < kPrewarmMaxEntries; ++i)
+            CHECK(use(a, i));
+        CHECK(a.entries().size() == 256);
+        CHECK(!use(a, 1000)); // one session's own keys do not push each other out
+        CHECK(a.entries().size() == 256 && !has(a, 1000) && has(a, 0));
+
+        // the next boot draws with some of them and meets new ones
+        PrewarmList b;
+        b.load(a.text());
+        CHECK(b.session() == 2 && b.entries().size() == 256);
+        for (unsigned i = 0; i < 200; ++i)
+            CHECK(use(b, i)); // seen again: worth a save
+        for (unsigned i = 1000; i < 1010; ++i)
+            CHECK(use(b, i));
+        CHECK(b.entries().size() == 256);
+        for (unsigned i = 0; i < 200; ++i)
+            CHECK(has(b, i));
+        for (unsigned i = 1000; i < 1010; ++i)
+            CHECK(has(b, i));
+        CHECK(b.drop(key(1000)) && !b.drop(key(1000)) && !has(b, 1000)); // it failed to compile
+
+        // boot order: the last session's keys first
+        PrewarmList c;
+        c.load(b.text());
+        CHECK(c.session() == 3 && c.entries().size() == 255);
+        bool older = false, ordered = true;
+        for (const PrewarmEntry& e : c.entries())
+        {
+            older = older || e.seen == 1;
+            ordered = ordered && (e.seen == (older ? 1u : 2u));
+        }
+        CHECK(ordered && older && c.entries().front().seen == 2);
+
+        // a key no session draws with goes after eight
+        PrewarmList d;
+        std::string text = b.text();
+        for (int n = 0; n < 9; ++n)
+        {
+            d.load(text);
+            use(d, 5);
+            text = d.text();
+        }
+        CHECK(d.session() == 11 && d.entries().size() == 1 && has(d, 5));
+
+        // damaged text: no session line, a session from the future, a number that is none
+        PrewarmList e;
+        std::string line = formatPrewarmLine({ "a.vert.wgsl", "a.frag.wgsl", key(1), 77 });
+        e.load(line);
+        CHECK(e.session() == 1 && e.entries().size() == 1 && e.entries()[0].seen == 0);
+        e.load("#5\n" + line);
+        CHECK(e.session() == 6 && e.entries().size() == 1 && e.entries()[0].seen == 5);
+        e.load("#5\n" + line.substr(0, line.size() - 3) + "x\n");
+        CHECK(e.entries().size() == 1 && e.entries()[0].seen == 0);
+        e.load("#zz\n");
+        CHECK(e.session() == 1 && e.entries().empty());
+    });
+
+    run("OT3-1836: a pipeline a draw waits for goes before the prewarm's, in one limit", [] {
+        PrewarmState st;
+        st.begin(20);
+        CHECK(st.toStart(3) == kPrewarmInFlight - 3);
+        for (int i = 0; i < 4; ++i)
+            st.onStarted();
+        CHECK(st.toStart(3) == 1);
+        CHECK(st.toStart(4) == 0);
+        CHECK(st.toStart(40) == 0); // a burst of draws: the prewarm waits, it never wraps around
+        st.onDone(true);
+        CHECK(st.toStart(4) == 1);
+    });
+
+    run("OT3-1792: the prewarm keeps at most 8 in flight and holds the loading screen at most 3 s", [] {
+        PrewarmState st;
+        CHECK(!st.holdLoadingScreen(0)); // a first boot: nothing recorded, nothing to wait for
+        st.begin(0);
+        CHECK(st.phase == PrewarmState::Ready && st.toStart() == 0);
+        st.begin(20);
+        CHECK(st.phase == PrewarmState::Running);
+        CHECK(st.toStart() == kPrewarmInFlight);
+        for (std::size_t i = 0; i < kPrewarmInFlight; ++i)
+            st.onStarted();
+        CHECK(st.toStart() == 0);
+        st.onDone(true);
+        st.onDone(false);
+        CHECK(st.toStart() == 2 && st.failed == 1);
+        CHECK(st.holdLoadingScreen(100.0));
+        CHECK(!st.holdLoadingScreen(kPrewarmHoldMs));
+        CHECK(st.phase == PrewarmState::TimedOut);
+        CHECK(!st.holdLoadingScreen(0)); // timed out stays out
+        while (st.started < st.total)
+        {
+            for (std::size_t n = st.toStart(); n > 0; --n)
+                st.onStarted();
+            while (st.done < st.started)
+                st.onDone(true);
+        }
+        CHECK(st.phase == PrewarmState::Ready && st.done == 20);
+        PrewarmState sk;
+        sk.begin(2);
+        sk.onSkipped();
+        sk.onSkipped();
+        CHECK(sk.phase == PrewarmState::Ready && !sk.holdLoadingScreen(0));
+    });
+
+    run("830: the shipped list: this variant's part, only what fits, nothing twice", [] {
+        auto entry = [](const std::string& v, const std::string& f, int bias) {
+            PipelineKey k;
+            k.vertexModule = fnv1a64(v);
+            k.fragmentModule = fnv1a64(f);
+            k.state.depthBias = bias;
+            return PrewarmEntry{ v, f, k.encode(), 1 };
+        };
+        const PrewarmEntry a = entry("a.vert.wgsl", "a.frag.wgsl", 0), clip = entry("b.vert.clip.wgsl", "b.frag.wgsl", 0),
+                           plain = entry("b.vert.wgsl", "b.frag.wgsl", 0), high = entry("c.vert.wgsl", "c.frag.wgsl", 0);
+        const std::string low = "= maps=1 pbr=0 hdr=0\n" + formatPrewarmLine(a) + formatPrewarmLine(clip) + formatPrewarmLine(plain);
+        const std::string text = "omw-pipelines 2\n# a note\n" + low + "= maps=2 pbr=1 hdr=1\n" + formatPrewarmLine(high);
+        const std::string v = "maps=1 pbr=0 hdr=0";
+        const auto got = shippedPrewarm(text, v, true, {}, 256);
+        CHECK(got.size() == 3 && got[0].key == a.key && got[1].key == clip.key && got[2].key == plain.key);
+        CHECK(shippedPrewarm(text, "maps=2 pbr=1 hdr=1", true, {}, 256).size() == 1);
+        // a variant nobody recorded, a prefix of one, none, another key format, a page instead of the file, nothing
+        CHECK(shippedPrewarm(text, "maps=2 pbr=0 hdr=0", true, {}, 256).empty());
+        CHECK(shippedPrewarm(text, "maps=1", true, {}, 256).empty() && shippedPrewarm(text, "", true, {}, 256).empty());
+        CHECK(shippedPrewarm("omw-pipelines 1\n" + low, v, true, {}, 256).empty());
+        CHECK(shippedPrewarm("omw-pipelines 22\n" + low, v, true, {}, 256).empty());
+        CHECK(shippedPrewarm(low, v, true, {}, 256).empty() && shippedPrewarm("", v, true, {}, 256).empty());
+        CHECK(shippedPrewarm("<!doctype html>\n" + low, v, true, {}, 256).empty());
+        // A card without clip distances: a module that asks for them is a WebGPU error there, and that sends the
+        // player to WebGL2. The same shader without them, once.
+        const auto noClip = shippedPrewarm(text, v, false, {}, 256);
+        CHECK(noClip.size() == 2 && noClip[0].key == a.key && noClip[1].key == plain.key && noClip[1].vertexPath == "b.vert.wgsl");
+        // what this browser has recorded itself is made already; the list as a whole never grows past the cap
+        CHECK(shippedPrewarm(text, v, true, { a }, 255).size() == 2 && shippedPrewarm(text, v, true, {}, 1).size() == 1);
+        CHECK(shippedPrewarm(text, v, true, {}, 0).empty());
+        // damaged lines go, the others stay; Windows line ends
+        CHECK(shippedPrewarm("omw-pipelines 2\r\n= " + v + "\r\ngarbage\n" + formatPrewarmLine(a), v, true, {}, 256).size() == 1);
+    });
+
+    run("830: a small card never has many pipelines in the making, and a player who plays only two", [] {
+        CHECK(prewarmInFlightFor("maps=1 pbr=0 hdr=0") == 4 && prewarmInFlightFor("maps=2 pbr=1 hdr=1") == kPrewarmInFlight);
+        for (const std::size_t limit : { std::size_t(4), kPrewarmInFlight })
+        {
+            PrewarmState st;
+            st.inFlight = limit;
+            st.begin(0);
+            st.add(200, kShippedHold, false);
+            CHECK(st.phase == PrewarmState::Running && st.total == 200);
+            std::size_t most = 0, held = 0;
+            for (int frame = 0; frame < 2000 && st.phase != PrewarmState::Ready; ++frame)
+            {
+                const bool screen = st.holdLoadingScreen(frame * 16.0);
+                held += screen;
+                const std::size_t before = st.started - st.done;
+                for (std::size_t n = st.toStart(0, true); n > 0; --n)
+                    st.onStarted();
+                const std::size_t now = st.started - st.done;
+                most = std::max(most, now);
+                CHECK(screen || now == before || now <= kPrewarmBehind);
+                st.onDone(true); // the driver finishes one a frame
+            }
+            CHECK(st.phase == PrewarmState::Ready && most == limit);
+            CHECK(held == kShippedHold); // the first 64 of them, not all 200
+        }
+    });
+
+    run("830: behind the player the list gives way: nothing of it starts while a draw waits", [] {
+        PrewarmState st;
+        st.begin(100);
+        CHECK(st.toStart(3, false) == kPrewarmInFlight - 3); // the world is loading: both go on
+        CHECK(st.holdLoadingScreen(0) && st.toStart(3, true) == kPrewarmInFlight - 3); // it is drawn behind the screen
+        CHECK(!st.holdLoadingScreen(kPrewarmHoldMs));
+        CHECK(st.toStart(1, true) == 0 && st.toStart(0, true) == kPrewarmBehind);
+    });
+
+    run("830: the loading screen waits for what is there: never for a file on its way, never twice", [] {
+        PrewarmState st;
+        st.begin(0); // no list of its own
+        CHECK(!st.holdLoadingScreen(0)); // the file is still on its way when the screen goes
+        st.add(150, kShippedHold, true); // it arrives while the player plays
+        CHECK(st.phase == PrewarmState::Running && !st.holdLoadingScreen(0)); // the next door does not wait for it
+        CHECK(st.toStart(0, true) == kPrewarmBehind);
+        PrewarmState own;
+        own.begin(10);
+        own.add(100, 0, false); // a browser with a list of its own waits for that one only
+        for (int i = 0; i < 10; ++i)
+        {
+            CHECK(own.holdLoadingScreen(0));
+            own.onSkipped();
+        }
+        CHECK(!own.holdLoadingScreen(0) && own.phase == PrewarmState::Running);
+        PrewarmState none;
+        none.begin(3);
+        none.add(0, 0, false);
+        CHECK(none.phase == PrewarmState::Running && none.total == 3 && none.holdLoadingScreen(0));
+        // The game's own data loads behind a loading screen of its own, before the world's: nothing drawn yet.
+        PrewarmState two;
+        two.begin(0);
+        two.add(100, kShippedHold, false);
+        CHECK(two.holdLoadingScreen(0)); // that screen is replaced by the next one at once, without another question
+        CHECK(two.toStart(0, false) == kPrewarmInFlight && two.holdLoadingScreen(0));
+    });
+
+    run("830: a mesh whose pipeline never lands is not left out for good", [] {
+        PipelineWait w;
+        int frames = 0;
+        for (std::uint64_t f = 5; !w.over(f); ++f, ++frames)
+            for (int draw = 0; draw < 50; ++draw)
+                CHECK(!w.over(f)); // counted once a frame, however many draws wait
+        CHECK(frames == static_cast<int>(kPipelineWaitFrames));
+        PipelineWait back; // the page slept an hour: one frame more, not an hour
+        CHECK(!back.over(1) && !back.over(2));
     });
 
     std::printf("%d checks, %d failed\n", gChecks, gFailures);

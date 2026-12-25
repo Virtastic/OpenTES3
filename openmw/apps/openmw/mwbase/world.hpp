@@ -16,6 +16,8 @@
 #include <components/misc/rng.hpp>
 #include <components/vfs/pathutil.hpp>
 
+#include "../mwmp/phasemask.hpp"
+
 #include "../mwworld/doorstate.hpp"
 #include "../mwworld/globalvariablename.hpp"
 #include "../mwworld/ptr.hpp"
@@ -302,6 +304,10 @@ namespace MWBase
             = 0;
         ///< Place an object. Makes a copy of the Ptr.
 
+        /// Where safePlaceObject puts an actor: the first direction with no wall between, a little above the
+        /// floor (adjustPosition sets it down). MP: also for whoever only names the spot (mwmp/placespot.hpp).
+        virtual osg::Vec3f spotBeside(const MWWorld::ConstPtr& reference, int direction, float distance) const = 0;
+
         virtual MWWorld::Ptr safePlaceObject(const MWWorld::ConstPtr& ptr, const MWWorld::ConstPtr& referenceObject,
             MWWorld::CellStore* referenceCell, int direction, float distance)
             = 0;
@@ -421,8 +427,10 @@ namespace MWBase
         virtual bool getLOS(const MWWorld::ConstPtr& actor, const MWWorld::ConstPtr& targetActor) = 0;
         ///< get Line of Sight (morrowind stupid implementation)
 
-        virtual float getDistToNearestRayHit(
-            const osg::Vec3f& from, const osg::Vec3f& dir, float maxDist, bool includeWater = false)
+        /// Finding 527: `caster` is whose way it is: the ray stays in that body's room. The sim peer holds every
+        /// occupied interior in one physics world; a ray for nobody meets the floors of all of them.
+        virtual float getDistToNearestRayHit(const MWWorld::ConstPtr& caster, const osg::Vec3f& from,
+            const osg::Vec3f& dir, float maxDist, bool includeWater = false)
             = 0;
 
         virtual void enableActorCollision(const MWWorld::Ptr& actor, bool enable) = 0;
@@ -506,9 +514,12 @@ namespace MWBase
 
         // Allow NPCs to use torches?
         virtual bool useTorches() const = 0;
+        /// OT3-2669, the sim peer: the same for somebody in \a cell, not for its own player's.
+        virtual bool useTorchesIn(const MWWorld::CellStore& cell) const = 0;
 
         virtual const osg::Vec4f& getSunLightPosition() const = 0;
         virtual float getSunVisibility() const = 0;
+        virtual float getSunVisibilityIn(const ESM::RefId& region) const = 0; // finding 597
         virtual float getSunPercentage() const = 0;
 
         virtual float getPhysicsFrameRateDt() const = 0;
@@ -518,6 +529,29 @@ namespace MWBase
         /// Teleports \a ptr to the closest reference of \a id (e.g. DivineMarker, PrisonMarker, TempleMarker)
         /// @note id must be lower case
         virtual void teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id) = 0;
+
+        /// OT3-1697: the player may soon be moved there: name to the page the files that landing reads
+        /// (browser build only). \a whole: the distant land too, not only the cells around the landing.
+        virtual void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole) = 0;
+
+        /// OT3-2220: the player is about to be moved there and waits behind the loading screen: name everything
+        /// that load reads to the page now, urgently. Module.__omwArrived says when it is here (browser build only).
+        virtual void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) = 0;
+
+        /// OT3-2279: actors no cell's list names: name to the page what these records (an NPC, a creature, a levelled
+        /// list) load, each wearing \a worn. With a \a key they are about to be shown: urgently, and
+        /// Module.__omwBodyHere(key) says when all of it is here; without one, in the background (browser build only).
+        virtual void prefetchBodies(
+            const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key)
+            = 0;
+
+        /// OT3-2369: items that lie in an open window: name what each loads when it is put on to the page, in idle time
+        /// (browser build only).
+        virtual void prefetchShown(const std::vector<ESM::RefId>& items) = 0;
+
+        /// OT3-2369: are the files of all the player wears here? No = keep showing what they wore, and ask again on the
+        /// next frame; yes after 6 s in any case, and always where no page streams the game files.
+        virtual bool playerKitHere() = 0;
 
         enum DetectionType
         {
@@ -611,7 +645,9 @@ namespace MWBase
 
         /// MP (OT3-207): ptr's phase tag changed (mwmp/phases.hpp); refresh what the scene
         /// caches of it. No-op for a ptr not in the scene: it reads the tag when it is added.
-        virtual void phaseTagChanged(const MWWorld::Ptr& ptr, std::uint64_t mask) = 0;
+        virtual void phaseTagChanged(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask) = 0;
+        /// Finding 1146: this actor may have begun or stopped serving a player (mwmp/bodypass.hpp).
+        virtual void refreshBodyMaster(const MWWorld::Ptr& ptr) = 0;
 
         /// MP: set those anchors. Server-driven; see MWWorld::Scene::setSimAnchors.
         /// Exteriors anchor by WORLD POSITION (a player's live pose, so coverage follows

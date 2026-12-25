@@ -106,6 +106,29 @@ namespace
         return rooms.try_emplace(cell->getCell()->getId(), next).first->second;
     }
 
+    // Whose body is this: a player's (phasefilter.hpp bodiesPass)? On the sim peer the avatars
+    // (OT3-505). Finding 688: on a client our own and every other player's copy. Party friends are not
+    // phase-tagged there (their heal bolts must land), so one who stood in a doorway shut it for us.
+    bool isPlayersBody(const MWWorld::Ptr& ptr)
+    {
+        const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+        return MWMP::isAvatar(ref) || MWMP::isPlayerPuppet(ref) || ptr == MWMechanics::getPlayer();
+    }
+
+    // Findings 1232, 1233 (mwmp/bodypass.hpp): who walks with a player, and whom people hold up. Nobody in
+    // single player.
+    void updateSide(const MWWorld::Ptr& ptr, MWPhysics::Actor& actor)
+    {
+        const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+        if (MWMP::isSimPeer())
+        {
+            actor.setCompanionBody(MWMechanics::walksWithPlayer(ptr));
+            actor.setHeldUp(MWMP::isHeldUp(ref));
+        }
+        else if (MWMP::isClient())
+            actor.setCompanionBody(MWMP::isPuppetCompanion(ref));
+    }
+
 }
 
 namespace MWPhysics
@@ -525,7 +548,7 @@ namespace MWPhysics
         }
     }
 
-    bool PhysicsSystem::setPhaseMask(const MWWorld::Ptr& ptr, std::uint64_t mask)
+    bool PhysicsSystem::setPhaseMask(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask)
     {
         if (auto found = mObjects.find(ptr.mRef); found != mObjects.end())
             found->second->setPhaseMask(mask);
@@ -533,11 +556,24 @@ namespace MWPhysics
         {
             foundActor->second->setPhaseMask(mask);
             // OT3-505: the avatar flag rides the same refresh (mp.setAvatar calls it).
-            foundActor->second->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum()));
+            foundActor->second->setAvatarBody(isPlayersBody(ptr));
+            if (isPlayersBody(ptr)) // finding 1146
+                foundActor->second->setMaster(MWMechanics::bodyMaster(ptr));
         }
         else
             return false;
         return true;
+    }
+
+    void PhysicsSystem::refreshBodyMaster(const MWWorld::Ptr& ptr)
+    {
+        const auto found = mActors.find(ptr.mRef);
+        if (found == mActors.end())
+            return;
+        const int master = MWMechanics::bodyMaster(ptr);
+        found->second->setMaster(master);
+        if (MWMP::isSimPeer() && !isPlayersBody(ptr)) // the pages are told when it changes (streamStamps)
+            MWMP::setServedPlayer(ptr.getCellRef().getRefNum(), master);
     }
 
     Actor* PhysicsSystem::getActor(const MWWorld::Ptr& ptr)
@@ -644,7 +680,9 @@ namespace MWPhysics
             ptr, shape, mTaskScheduler.get(), canWaterWalk, Settings::game().mActorCollisionShapeType);
 
         actor->setPhaseMask(MWMP::phaseMaskOf(ptr.getCellRef().getRefNum())); // OT3-207
-        actor->setAvatarBody(MWMP::isAvatar(ptr.getCellRef().getRefNum())); // OT3-505
+        actor->setAvatarBody(isPlayersBody(ptr)); // OT3-505
+        if (isPlayersBody(ptr)) // finding 1146: a creature's master is asked once a second (Actors::update)
+            actor->setMaster(MWMechanics::bodyMaster(ptr));
         actor->setRoom(roomOfCell(ptr.getCell())); // OT3-874
         mActors.emplace(ptr.mRef, std::move(actor));
     }
@@ -737,6 +775,7 @@ namespace MWPhysics
             }
 
             physicActor->setCanWaterWalk(waterCollision);
+            updateSide(ptr, *physicActor);
 
             // Slow fall reduces fall speed by a factor of (effect magnitude / 200)
             const float slowFall
@@ -777,8 +816,8 @@ namespace MWPhysics
                 changed = false;
             }
         }
-        for (auto& [_, object] : mObjects)
-            object->resetCollisions();
+        // What was touched in the last step no longer counts (finding 619: no walk over every object).
+        StepCollisions::nextStep();
 
 #ifndef BT_NO_PROFILE
         CProfileManager::Reset();

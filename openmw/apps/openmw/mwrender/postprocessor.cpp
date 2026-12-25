@@ -42,6 +42,16 @@
 #include "sky.hpp"
 #include "transparentpass.hpp"
 #include "vismask.hpp"
+#include "webrtcaps.hpp"
+
+#ifdef OMW_WEBGPU
+// Finding 1772: true from the moment the page has asked for WebGPU, and for good once its device has run
+// (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp defines this). False on a WebGL2 page and when WebGPU never came up.
+namespace MWRender::WebGpu
+{
+    bool ownsPicture();
+}
+#endif
 
 namespace
 {
@@ -62,6 +72,23 @@ namespace
 
         MWRender::PostProcessor* mPostProcessor;
     };
+
+#ifdef __EMSCRIPTEN__
+    struct MakeTargetsCallback : osg::Camera::DrawCallback
+    {
+        MakeTargetsCallback(const MWRender::PostProcessor* postProcessor)
+            : mPostProcessor(postProcessor)
+        {
+        }
+
+        void operator()(osg::RenderInfo& renderInfo) const override
+        {
+            mPostProcessor->makeTargets(*renderInfo.getState());
+        }
+
+        const MWRender::PostProcessor* mPostProcessor;
+    };
+#endif
 
     class HUDCullCallback : public SceneUtil::NodeCallback<HUDCullCallback, osg::Camera*, osgUtil::CullVisitor*>
     {
@@ -149,6 +176,7 @@ namespace MWRender
         mHUDCamera->setViewport(0, 0, mWidth, mHeight);
         mHUDCamera->setNodeMask(Mask_RenderToTexture);
         mHUDCamera->getOrCreateStateSet()->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
+        mSunShadow = new SceneUtil::PostSunShadow(*mHUDCamera->getStateSet(), Unit_SunShadow);
         mHUDCamera->addChild(mCanvases[0]);
         mHUDCamera->addChild(mCanvases[1]);
         mHUDCamera->setCullCallback(new HUDCullCallback);
@@ -268,6 +296,9 @@ namespace MWRender
         mViewer->getCamera()->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
         mViewer->getCamera()->getGraphicsContext()->setResizedCallback(new ResizedCallback(this));
         mViewer->getCamera()->setUserData(this);
+#ifdef __EMSCRIPTEN__
+        mViewer->getCamera()->setPreDrawCallback(new MakeTargetsCallback(this));
+#endif
 
         setCullCallback(mStateUpdater);
 
@@ -542,9 +573,13 @@ namespace MWRender
                             Settings::postProcessing().mWebWhitePoint.get(), WebScene::floatSceneActive()));
                     // OT3-1110 step 2: the filmic curve in place of the shoulder (float scene only).
                     setUniform(technique, "uFilmic",
-                        WebScene::filmic(Settings::postProcessing().mWebFilmic.get(), WebScene::floatSceneActive())
-                            ? 1.0f
-                            : 0.0f);
+                        WebScene::filmicMode(
+                            WebScene::filmic(Settings::postProcessing().mWebFilmic.get(), WebScene::floatSceneActive()),
+                            Settings::postProcessing().mWebLampColour.get()));
+                    // OT3-2529: the gamma lift keeps the strength of colours, and noon is dimmed less.
+                    const bool dayColour = Settings::postProcessing().mWebDayColour.get();
+                    setUniform(technique, "uKeepColour", dayColour ? 1.0f : 0.0f);
+                    setUniform(technique, "uKeyStrength", WebScene::keyStrength(dayColour));
                 }
                 else if (technique && technique->getName() == sEyeAdaptationTechnique)
                 {
@@ -769,6 +804,30 @@ namespace MWRender
         mCanvases[frameId]->dirty();
     }
 
+#ifdef __EMSCRIPTEN__
+    // Finding 1772: the scene's targets are thrown away and made anew whenever the chain or the picture's size
+    // changes. The first FrameBufferObject::apply after that makes the textures itself, on whatever texture unit is
+    // active, and does not tell osg::State: State goes on believing the unit still holds the texture it bound there.
+    // The first draws that want that texture are not given it: they sample the target they are drawing into, a
+    // feedback loop, which WebGL2 refuses (GL_INVALID_OPERATION, 3 to 5 draws for each change in s1010). So the
+    // textures are made here, before the scene's framebuffer is bound, through State, which then knows what it bound.
+    // Only where WebGL2 draws the picture: this callback also runs on a WebGPU page, whose GL context is a hidden one.
+    void PostProcessor::makeTargets(osg::State& state) const
+    {
+#ifdef OMW_WEBGPU
+        if (WebGpu::ownsPicture())
+            return;
+#endif
+        const auto& textures = mTextures[state.getFrameStamp()->getFrameNumber() % 2];
+        for (const TextureIndex index : { Tex_Scene, Tex_Depth, Tex_OpaqueDepth, Tex_Distortion })
+        {
+            const osg::Texture* texture = textures[index];
+            if (texture && !texture->getTextureObject(state.getContextID()))
+                state.applyTextureAttribute(0, texture);
+        }
+    }
+#endif
+
     void PostProcessor::dirtyTechniques(bool dirtyAttachments)
     {
         size_t frameId = frame() % 2;
@@ -951,8 +1010,7 @@ namespace MWRender
         // goes before it (anti-aliasing works on the finished picture, and a pass after it would
         // bring the jagged edges back).
         if (!mTechniques.empty() && pos == mTechniques.size()
-            && mTechniques.back()->getName() == sEdgeAntialiasingTechnique
-            && technique->getName() != sEdgeAntialiasingTechnique)
+            && isEdgeAntialiasing(mTechniques.back()->getName()) && !isEdgeAntialiasing(technique->getName()))
             --pos;
 
         mTechniques.insert(mTechniques.begin() + pos, technique);
@@ -975,6 +1033,25 @@ namespace MWRender
             dirtyTechniques();
 
         return Status_Toggled;
+    }
+
+    // OT3-1822 (web, R6): SSAO and god rays, with their half-size targets, for this session. The saved
+    // chain is not touched. OT3-2069: SMAA gives its two full-size targets back the same way, edgeaa takes its place.
+    void PostProcessor::dropScreenEffects()
+    {
+        const auto end = std::remove_if(mTechniques.begin(), mTechniques.end(),
+            [](const auto& t) { return t->getName() == "ssao" || t->getName() == "godrays"; });
+        const bool smaa = std::any_of(
+            mTechniques.begin(), end, [](const auto& t) { return t->getName() == sSmaaTechnique; });
+        if (end == mTechniques.end() && !smaa)
+            return;
+        mTechniques.erase(end, mTechniques.end());
+        if (smaa)
+        {
+            std::erase_if(mTechniques, [](const auto& t) { return isEdgeAntialiasing(t->getName()); });
+            mTechniques.push_back(edgeAntialiasingTechnique());
+        }
+        dirtyTechniques();
     }
 
     bool PostProcessor::isTechniqueEnabled(const std::shared_ptr<Fx::Technique>& technique) const
@@ -1057,6 +1134,15 @@ namespace MWRender
                                         ? "on"
                                         : "off");
         }
+        // OT3-1133: contact shadows of the sun, on the scene's own light and so before god rays and bloom
+        // (internal like the pass above).
+        if (Settings::postProcessing().mWebContactShadows)
+        {
+            auto technique = loadTechnique(sContactTechnique);
+            technique->setInternal(true);
+            mTechniques.push_back(std::move(technique));
+            Log(Debug::Info) << "[pp] contact shadows on";
+        }
 #endif
 
         for (const std::string& techniqueName : Settings::postProcessing().mChain.get())
@@ -1072,7 +1158,10 @@ namespace MWRender
         if (Settings::postProcessing().mEdgeAntialiasing)
         {
             auto edgeAA = edgeAntialiasingTechnique();
-            std::erase(mTechniques, edgeAA);
+            std::erase_if(mTechniques, [](const auto& t) { return isEdgeAntialiasing(t->getName()); });
+#ifdef __EMSCRIPTEN__
+            Log(Debug::Info) << "[pp] anti-aliasing pass " << edgeAA->getName(); // OT3-2069
+#endif
             mTechniques.push_back(std::move(edgeAA));
         }
 #ifdef __EMSCRIPTEN__
@@ -1086,7 +1175,10 @@ namespace MWRender
 
     std::shared_ptr<Fx::Technique> PostProcessor::edgeAntialiasingTechnique()
     {
-        auto technique = loadTechnique(sEdgeAntialiasingTechnique);
+        // OT3-2069: SMAA in the same slot on the high tier, unless the graphics memory ran out (R6).
+        auto technique = loadTechnique(Settings::postProcessing().mWebSmaa && !WebRtCaps::sNoScreenEffects
+                ? sSmaaTechnique
+                : sEdgeAntialiasingTechnique);
         technique->setInternal(true);
         return technique;
     }
@@ -1149,7 +1241,8 @@ namespace MWRender
         // targets) renders at a fraction of the canvas and the final canvas pass (mHUDCamera, still
         // at mWidth/mHeight) upscales it. The GUI is drawn outside this chain at native canvas
         // resolution, so lowering the Options resolution tier never blurs menus/text.
-        return std::max(1, static_cast<int>(mWidth * Settings::video().mInternalRenderScale + 0.5f));
+        return std::max(
+            1, static_cast<int>(mWidth * Settings::video().mInternalRenderScale * WebRtCaps::sSceneScale + 0.5f));
 #else
         return mWidth;
 #endif
@@ -1160,7 +1253,8 @@ namespace MWRender
         if (Stereo::getStereo())
             return Stereo::Manager::instance().eyeResolution().y();
 #ifdef __EMSCRIPTEN__
-        return std::max(1, static_cast<int>(mHeight * Settings::video().mInternalRenderScale + 0.5f));
+        return std::max(
+            1, static_cast<int>(mHeight * Settings::video().mInternalRenderScale * WebRtCaps::sSceneScale + 0.5f));
 #else
         return mHeight;
 #endif

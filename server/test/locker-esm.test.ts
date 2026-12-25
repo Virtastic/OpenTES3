@@ -109,8 +109,8 @@ test('esm: a genuine hash is authorized; wrong hash, wrong name and oversize are
       { ok: false, reason: 'not-recognized' });
     assert.deepEqual(await locker.authorizeUpload('alice', { ...rec('Morrowind.esm'), name: 'Evil.esm' }),
       { ok: false, reason: 'not-recognized' });
-    assert.deepEqual(await locker.authorizeUpload('alice', { ...rec('Morrowind.esm'), size: ESM_MAX_BYTES + 1 }),
-      { ok: false, reason: 'too-large' });
+    const big = await locker.authorizeUpload('alice', { ...rec('Morrowind.esm'), size: ESM_MAX_BYTES + 1 });
+    assert.equal(!big.ok && big.reason, 'too-large');
   } finally { await storage.stop(); }
 });
 
@@ -142,9 +142,9 @@ test('esm: a genuine claim over foreign bytes is refused and records nothing', a
     srcMatch(String((r as { detail?: string }).detail), /^Morrowind\.esm: yours is a 12-byte copy/);
     assert.deepEqual(await locker.filesOf('mallory'), []);
     assert.equal(storage.blobs.size, 0, 'refused bytes are deleted');
-    // Confirming an upload that never happened is refused the same way.
+    // Confirming an upload that never happened is refused too.
     const none = await locker.recordUploaded('mallory', rec('Tribunal.esm'));
-    assert.equal(!none.ok && none.reason, 'not-recognized');
+    assert.equal(!none.ok && none.reason, 'incomplete');
   } finally { await storage.stop(); }
 });
 
@@ -475,4 +475,31 @@ test('editions: the catalogue is consistent (three masters each, sizes match dat
     assert.ok(mine, `data-edition.json names "${h.name}", editions.ts does not`);
     for (const [n, size] of Object.entries(h.sizes)) assert.equal(mine!.sizes[n.toLowerCase()], size, `${h.name} ${n}`);
   }
+});
+
+test('2160: a changed copy of an accepted edition is called changed, not refused as what the server accepts', async () => {
+  const { locker, storage } = await mk();
+  try {
+    await locker.attest('nils', [], 'ip');
+    // Edited by a mod tool or spoiled on the disk: the size is the same, so the bytes are sent and then refused.
+    const changed = Buffer.alloc(9631798, 7), claim = { name: 'Bloodmoon.esm', size: changed.length, sha256: createHash('sha256').update(changed).digest('hex') };
+    const auth = await locker.authorizeUpload('nils', claim);
+    assert.ok(auth.ok, 'the size of a known edition');
+    storage.blobs.set(auth.key, changed);
+    const r = await locker.recordUploaded('nils', claim);
+    const said = String(!r.ok && r.detail);
+    srcMatch(said, /^Bloodmoon\.esm: .*English Game of the Year.*changed/);
+    assert.ok(!/this server accepts/.test(said), `not "yours is A; this server accepts A": ${said}`);
+  } finally { await storage.stop(); }
+});
+
+test('2160: an upload the server could not read back is no foreign file, and one that is far too big is named', async () => {
+  const { locker, storage } = await mk();
+  try {
+    await locker.attest('nils', [], 'ip');
+    assert.deepEqual(await locker.recordUploaded('nils', rec('Tribunal.esm')), { ok: false, reason: 'incomplete' });
+    const big = await locker.authorizeUpload('nils', { ...rec('Tribunal.esm'), size: ESM_MAX_BYTES + 1 });
+    assert.equal(!big.ok && big.reason, 'too-large');
+    srcMatch(String(!big.ok && big.detail), /^Tribunal\.esm: .*bigger than any edition/);
+  } finally { await storage.stop(); }
 });

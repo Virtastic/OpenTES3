@@ -1,5 +1,9 @@
 # Memory, resource caches and boot time (pass 83, 2026-12-04)
 
+> **Pass 321:** M1's reading (OT3-1547) was wrong and M2 is not P3: the 1.5 GiB start is what failed on every live
+> out-of-memory boot since 12-10. OT3-1819 fixes the reading, OT3-1820 the start size. See
+> [`used-memory-rebase.md`](used-memory-rebase.md).
+
 Notes only (OT3-1065). No frame profile covers these; the evidence is code plus the live client
 telemetry of 2026-12-01 (`~/opentes3-work/logs/live-chargen-20261201/*.log`: 8 `[boot]` timelines,
 3073 telemetry lines, tier high). No harness run was made.

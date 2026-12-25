@@ -26,7 +26,7 @@ test('content table: organic refs are the [x, y, z, 1] marks; an unmarked table 
   // The scanner writes the mark for a CONT flagged Organic / Respawns.
   const placed = new Map([['c:1:0', { id: 'flora_x', cell: '0,0', pos: [1.2, 2, 3] }], ['c:2:0', { id: 'chest_x', cell: '0,0', pos: [4, 5, 6] }]]);
   const kinds = new Map([['flora_x', 'CONT'], ['chest_x', 'CONT']]);
-  assert.deepEqual(refPositions(placed, kinds, new Set(['flora_x'])), { '0,0': { 'c:1:0': [1, 2, 3, 1], 'c:2:0': [4, 5, 6] } });
+  assert.deepEqual(refPositions(placed, kinds, new Set(['flora_x'])), { '0,0': { 'c:1:0': [1, 2, 3, 1], 'c:2:0': [4, 5, 6, 0] } }); // finding 655: a plain container is marked 0
 });
 
 test('ContainerOpen organic:true on a chest the content calls plain does not make it regrow', async (t) => {

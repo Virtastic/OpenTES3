@@ -17,7 +17,7 @@
 export const MAX_QUEST_LOOT = 512; // taken/granted keys kept per character
 export const MAX_QUEST_LOOT_OWED = 64; // owed bodies kept per character (oldest go first)
 
-export interface OwedLoot { cell: string; ref: string; items: string[]; due: number }
+export interface OwedLoot { cell: string; ref: string; items: string[]; due: number; rec?: string }
 
 export interface QuestLootDoc { questLoot?: string[]; questLootOwed?: OwedLoot[] }
 
@@ -30,7 +30,11 @@ export interface QuestLootDeps<P> {
   /** The character's in-world, non-system player, or undefined. */
   online(charId: string): P | undefined;
   give(p: P, cellKey: string, refKey: string, item: string): void;
-  metric(result: 'granted' | 'owed' | 'offline'): void;
+  /** Finding 1389: this character had the item from that actor in talk before: the body has none for them. */
+  hadInTalk?(charId: string, recordId: string, item: string): boolean;
+  /** Finding 2468: this item is only paid together with that one (the prize of Hircine's aspects with their key). */
+  paidWith?(recordId: string, item: string): string | undefined;
+  metric(result: 'granted' | 'owed' | 'offline' | 'had'): void;
   schedule(fn: () => void, ms: number): void;
   now(): number;
   /** OT3-758: take a private kill's body off its members' screens (the loot was just paid). */
@@ -38,6 +42,8 @@ export interface QuestLootDeps<P> {
 }
 
 export class QuestLoot<P> {
+  /** Finding 2005: charId -> when they are asked again. */
+  private readonly waits = new Map<string, number>();
   constructor(private readonly d: QuestLootDeps<P>) {}
 
   has(charId: string, key: string): boolean {
@@ -52,6 +58,12 @@ export class QuestLoot<P> {
   /** The character took this quest item from a container or corpse (it never depletes). */
   noteTaken(charId: string, cellKey: string, refKey: string, itemId: string): void {
     this.note(charId, `${cellKey}|${refKey}|${itemId.toLowerCase()}`);
+  }
+
+  /** Finding 1722: they laid it back where they had it from. */
+  forgetTaken(charId: string, cellKey: string, refKey: string, itemId: string): void {
+    const key = `${cellKey}|${refKey}|${itemId.toLowerCase()}`;
+    if (charId && this.has(charId, key)) this.d.update(charId, (doc) => { doc.questLoot = (doc.questLoot ?? []).filter((k) => k !== key); });
   }
 
   private note(charId: string, key: string): void {
@@ -77,7 +89,7 @@ export class QuestLoot<P> {
         const owed = (doc.questLootOwed ??= []);
         const at = owed.findIndex((o) => o.cell === cellKey && o.ref === refKey);
         if (at >= 0) owed.splice(at, 1);
-        owed.push({ cell: cellKey, ref: refKey, items: [...items], due });
+        owed.push({ cell: cellKey, ref: refKey, items: [...items], due, rec: recordId.toLowerCase() });
         if (owed.length > MAX_QUEST_LOOT_OWED) owed.splice(0, owed.length - MAX_QUEST_LOOT_OWED);
       });
       this.d.metric('owed');
@@ -100,6 +112,26 @@ export class QuestLoot<P> {
   /** Pay what is due to this character, if they are in the world. Called when a grace runs out
    *  and when the character joins (a restart dropped the timer, or they were away). */
   settle(charId: string): void {
+    this.payDue(charId);
+    this.askAgain(charId);
+  }
+
+  /** Finding 2005: WHAT IS NOT DUE YET IS ASKED FOR AGAIN WHEN IT IS. The timer that wakes a payment can be a millisecond ahead of
+   *  the clock (one kill in six); whoever was asked in that moment was skipped until their next join, and so was
+   *  whoever joined before the grace was over after a restart had taken the timer. */
+  private askAgain(charId: string): void {
+    const owed = this.d.doc(charId)?.questLootOwed;
+    if (!owed?.length || !this.d.online(charId)) return; // away: the join asks
+    const next = Math.min(...owed.map((o) => o.due)), set = this.waits.get(charId);
+    if (set !== undefined && set <= next) return;
+    this.waits.set(charId, next);
+    this.d.schedule(() => {
+      if (this.waits.get(charId) === next) this.waits.delete(charId);
+      this.settle(charId);
+    }, Math.min(3_600_000, Math.max(1, next - this.d.now()))); // at most an hour: a clock set back a year is no timer's length
+  }
+
+  private payDue(charId: string): void {
     const owed = this.d.doc(charId)?.questLootOwed;
     if (!owed?.length) return;
     const now = this.d.now();
@@ -108,10 +140,16 @@ export class QuestLoot<P> {
     const p = this.d.online(charId);
     if (!p) { this.d.metric('offline'); return; } // kept: paid at their next join
     for (const o of due) {
+      // Finding 2468: who had the key before (from the body, or paid by an earlier version, when a take of the prize was not noted) is
+      // paid no prize for it.
+      const before = new Set(o.items.filter((i) => this.has(charId, `${o.cell}|${o.ref}|${i}`)));
       for (const item of o.items) {
         const key = `${o.cell}|${o.ref}|${item}`;
         if (this.has(charId, key)) continue; // looted it themselves, or already given
+        const lead = o.rec === undefined ? undefined : this.d.paidWith?.(o.rec, item);
+        if (lead !== undefined && before.has(lead)) continue;
         this.note(charId, key);
+        if (o.rec !== undefined && this.d.hadInTalk?.(charId, o.rec, item) === true) { this.d.metric('had'); continue; } // finding 1389
         this.d.give(p, o.cell, o.ref, item);
         this.d.metric('granted');
       }

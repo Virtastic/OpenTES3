@@ -13,12 +13,11 @@
 
 namespace Resource
 {
-    const MaterialTable& sharedMaterials(const VFS::Manager* vfs)
+    const MaterialTable& sharedMaterials(const VFS::Manager* vfs, const char* path)
     {
         static MaterialTable table = MaterialTable::parse("");
         static std::once_flag once;
-        std::call_once(once, [vfs] {
-            static constexpr const char* path = "materials/materials.yaml";
+        std::call_once(once, [vfs, path] {
             const VFS::Path::NormalizedView view(path);
             if (vfs == nullptr || !vfs->exists(view))
             {

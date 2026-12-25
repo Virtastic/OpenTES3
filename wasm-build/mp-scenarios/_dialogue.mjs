@@ -67,7 +67,8 @@ export function crosshairZAt(me, npc, aim, { eye = EYE_Z } = {}) {
  *  stands on another side of it (townsfolk wander; a wall, a bed or the other player can fill one
  *  side: _qmrun.mjs approachSides); after the last, a logged WARP right beside it. A body more
  *  than FELL_DZ above or below us is not followed: that is the world's fault, said as such.
- *  `side` (radians) picks where around the NPC; two players should take different sides. OT3-870. */
+ *  `side` (radians) picks where around the NPC; two players should take different sides. OT3-870.
+ *  ctx.hopMs: the pause after a hop, before the look (s2073 shortens it: a miss is approached again). */
 export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3, at = null } = {}) {
   const seen = `!!JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(npc)}]`;
   let t = await probeOf(c, npc);
@@ -89,16 +90,22 @@ export async function moveNear(ctx, c, npc, { reach = 160, side = 0, tries = 3, 
       ctx.log(`  (${c.name}: "${npc}" stands ${Math.round(Math.abs(s.dz))} u ${s.dz < 0 ? 'below' : 'above'} us: ${describeStanding(t, me)})`);
     }
     await snapBeside(ctx, c, t, sd);
-    await ctx.sleep(500);
+    await ctx.sleep(ctx.hopMs ?? 500);
     await look();
   }
-  if (!s?.ok && t && !s?.fell) {
+  // A speaker who walks (Stentus Tullius: 180 units between the warp and the look) is followed: each warp
+  // goes to where the body is now, a little ahead of it, until it is within reach or stands still.
+  for (let warps = 0, was = null; !s?.ok && t && !s?.fell && warps < 8; warps++) {
     await look();
-    ctx.log(`  (${c.name}: WARP beside "${npc}" after ${tries} approaches: ${describeStanding(t, me)})`);
+    const ahead = was ? { x: Math.max(-120, Math.min(120, (t.x - was.x) / 2)), y: Math.max(-120, Math.min(120, (t.y - was.y) / 2)) } : { x: 0, y: 0 };
+    if (was && Math.hypot(t.x - was.x, t.y - was.y) < 30 && warps > 1) break; // it stands: another warp lands where the last did
+    was = { x: t.x, y: t.y };
+    if (warps) t = { ...t, x: t.x + ahead.x, y: t.y + ahead.y };
+    if (!warps) ctx.log(`  (${c.name}: WARP beside "${npc}" after ${tries} approaches: ${describeStanding(t, me)})`);
     const spot = { x: Math.round(t.x + 35 * Math.cos(side)), y: Math.round(t.y + 35 * Math.sin(side)), z: Math.round(t.z + 8) };
     await c.cmd(`snapto:${spot.x},${spot.y},${spot.z}`);
     await c.waitFor(`(function(){var p=JSON.parse(window.omw.state.pose||"null");return !!p&&Math.hypot(p.x-(${spot.x}),p.y-(${spot.y}),p.z-(${spot.z}))<80;})()`, 10_000, 'the warp landed').catch(() => {});
-    await ctx.sleep(500);
+    await ctx.sleep(ctx.hopMs ?? 500);
     await look();
   }
   if (s?.fell) throw fell();
@@ -155,6 +162,7 @@ export async function talkTo(ctx, c, npc, opts = {}) {
   // OT3-934: after a too-far Activate, the next approach aims at the body it measured, closer.
   let tooFar = 0, aim = null;
   for (let i = 0; i < 4; i++) {
+    if (i && opts.stop?.()) break; // the caller has seen enough (killed there twice)
     await clearWindows(ctx, c, `before talking to "${npc}"`);
     await moveNear(ctx, c, npc, tooFar ? { ...opts, at: aim, reach: retryReach(opts.reach, tooFar) } : opts);
     r = await bot(c, `talk:${npc}`, { timeoutMs: 45_000, allowFail: true });

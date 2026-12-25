@@ -30,7 +30,7 @@ writeFileSync(join(tables, 'weather-regions.json'), JSON.stringify({ regions: { 
 // Placeholder values only (documentation ranges, example domains).
 const CLEAN = `
 [server]
-maxPlayers = 30
+maxPlayers = 256
 [engine]
 pin = "0123456789ab"
 enforce = "refuse"
@@ -188,8 +188,13 @@ test('OT3-308: the admission valve off is a WARN; either knob on is OK (release 
   assert.deepEqual(sev(run({ simPeer: { admitHeldCellsPerPeer: '0' } }).findings, 'simpeer.admit'), ['OK']);
 });
 
-test('maxPlayers far above the soak-tested number: WARN', () => {
-  assert.deepEqual(sev(run({ server: { maxPlayers: '256' } }).findings, 'server.capacity'), ['WARN']);
+test('maxPlayers: 128 is the decided number; less is said, and so is a full world without the admission valve', () => {
+  const cap = (t: Parameters<typeof run>[0], profile?: 'production') => sev(run(t, profile).findings, 'server.capacity');
+  assert.deepEqual(cap({ server: { maxPlayers: '128' } }), ['INFO']);
+  assert.deepEqual(cap({ server: { maxPlayers: '127' } }), ['WARN']);
+  assert.deepEqual(cap({ server: { maxPlayers: '30' } }), ['WARN']);
+  assert.deepEqual(cap({ server: { maxPlayers: '30' } }, 'production'), ['WARN']);
+  assert.deepEqual(cap({ simPeer: { admitHeldCellsPerPeer: '0', admitMinSimReal: '0' } }), ['WARN']);
 });
 
 test('phase tables missing or empty: ERROR; not visible: INFO', () => {
@@ -275,7 +280,7 @@ test('OT3-327: every key config.default.toml states is a known key (none reporte
 });
 
 test('OT3-327: code-only keys and nested tables are known keys', () => {
-  const r = run({ limits: { coalesceWrites: 'false' }, 'gateway.layers': { enabled: 'false', leaseSec: '900' },
+  const r = run({ limits: { coalesceWrites: 'false', compressMessages: 'false' }, 'gateway.layers': { enabled: 'false', leaseSec: '900' },
     'simPeer.cluster': { enabled: 'false', peers: '4' }, simPeer: { wsUrl: '""' }, presence: { busyRenewSec: '60', afkMin: '15', arrivalCapSec: '20' },
     phases: { requireMatchingTables: 'true' }, content: { dataOrigin: '""' } });
   assert.deepEqual(r.findings.filter((f) => f.rule === 'config.unknown').map((f) => f.key), []);
@@ -290,6 +295,13 @@ test('OT3-586: a non-empty [content] dataOrigin is an ERROR for production and a
   // A v1-sized locker quota is reported as cut to the ceiling, not refused.
   assert.deepEqual(sev(run({ locker: { maxBytesPerAccount: '6442450944' } }, 'production').findings, 'locker.quota'), ['INFO']);
   assert.deepEqual(sev(run({}, 'production').findings, 'locker.quota'), []);
+});
+
+test('finding 1795: player fights without a duel are a WARN, and off is said', () => {
+  for (const p of ['production', 'playtest'] as const) {
+    assert.deepEqual(sev(run({}, p).findings, 'rules.pvp'), ['OK'], p);
+    assert.deepEqual(sev(run({ rules: { pvp: 'true' } }, p).findings, 'rules.pvp'), ['WARN'], p);
+  }
 });
 
 test('OT3-327: the checker\'s shipping modes and product values are the loader\'s defaults', () => {

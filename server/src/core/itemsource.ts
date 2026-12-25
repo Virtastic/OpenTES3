@@ -49,7 +49,8 @@ export type ItemSourceMode = 'observe' | 'off';
 export type CreditKind = 'pickup' | 'container' | 'trade' | 'staff' | 'reward' | 'quest' | 'script' | 'purchase'
   | 'sale' // OT3-278: a merchant purse fell (the player was paid) -- carries the gold amount
   | 'barter' | 'grant' | 'harvest' | 'alchemy' // OT3-314: client-reported (reportCredits)
-  | 'returned'; // finding 059: a refused drop the client put back into the pack (classification only)
+  | 'minted' // finding 399: this character's RecordCreate was acked (m7.ts): its first brew / enchant
+  | 'returned'; // findings 059, 902: a refused drop or put the client put back into the pack (classification only)
 export type ItemResult = 'explained' | 'unobservable-source-likely' | 'unexplained';
 /** OT3-314: what an `explained` rests on (exact id, a wildcard, or a benign class). */
 export type ExplainBasis = 'exact' | 'wildcard' | 'class';
@@ -70,6 +71,13 @@ export function goldUnits(id: string | undefined, n: number): { id: string | und
   const m = id === undefined ? null : /^gold_(005|010|025|100)$/i.exec(id);
   return m ? { id: 'gold_001', n: n * Number(m[1]) } : { id, n };
 }
+/** Finding 399: units a just-acked record of the character's own may arrive as. The engine makes
+ *  the first brews of a new potion (or a new enchanted item) under its local record id, whose
+ *  ItemGain names an id no content defines and is dropped; the ack names the server id the pack
+ *  then declares. The credit expires with the rest (CREDIT_BACK_MS), and it is classification only (THE INVARIANT).
+ *  Finding 1694: not eight: the alchemy window brews as many as its number says in one frame, and a quiver is
+ *  enchanted whole. */
+export const MINT_CREDIT_N = 1000;
 export const PENDING_MS = 10_000;     // a credit may land this long after the declaration
 export const RING = 32;               // credits kept per character
 export const MAX_PENDING = 16;        // unmatched increases held per character
@@ -254,6 +262,7 @@ export class ItemSources {
         this.count(s, 'unobservable-source-likely', 'chargen_cell'); continue;
       }
       if (isConjuredBound(id)) { this.count(s, 'explained', 'bound', 'class'); continue; } // conjured, temporary
+      if (id === 'werewolfrobe') { this.count(s, 'explained', 'form', 'class'); continue; } // finding 593: the engine's own hide on a werewolf
       if (isGenerated(id)) { this.count(s, 'explained', 'crafted', 'class'); continue; } // brewed / enchanted
       if (id === 'gold_001' && p.goldHint && now - p.goldHint.at <= CREDIT_BACK_MS) { this.count(s, 'explained', `gold_${p.goldHint.source}`, 'class'); continue; }
       const { left, kind, wild } = this.match(s, id, d, now);

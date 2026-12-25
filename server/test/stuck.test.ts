@@ -356,3 +356,35 @@ test('a real server: StuckRequest moves the player, the landing is not a cheat f
   assert.equal(server.playerStore.getCached(me.charId)?.lastDoor?.cellKey, '5,5');
   c.close();
 });
+
+// OT3-2082 (finding 802): dead and waiting for the respawn ([rules] downed = false) is down.
+test('finding 802: /stuck does not move a corpse in its death wait, nor spend the cooldown', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { time: { scale: 0 }, rules: { stuckChannelSec: 0 }, limits: { maxConnsPerIp: 64, loginPerMinPerIp: 240 } } });
+  t.after(() => server.close());
+  const c = await TestClient.connect(server.port);
+  t.after(() => c.close());
+  await c.joinAsNew('Fallen');
+  await c.waitEvent('PlayerList');
+  c.sendCellChange('5,5', 100, 200, 300);
+  c.sendCellChange('Some Cave', 10, 20, 30);
+  await c.waitEvent('PlayerCellChange', (v) => (v as { cellKey?: string }).cellKey === 'Some Cave');
+  c.sendEvent('PlayerDeath', {});
+  await c.waitEvent('PlayerDeathWait');
+  c.sendEvent('StuckRequest', {});
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(c.inbox.events.filter((e) => e.name === 'AdminTeleport').length, 0, 'the corpse stays');
+  assert.equal(server.admin.auditRecent(10, { cmd: 'stuck' }).filter((r) => r.outcome === 'ok').length, 0);
+});
+
+// OT3-2088 (finding 803): the page puts a followed or invited friend on the ground under the spot the
+// server named (the leader levitates, jumps or falls). Straight below it is that landing, however deep.
+test('finding 803: a landing straight below the ordered spot is that move; above it or beside it is not', () => {
+  const m = { cellKey: '-3,-3', x: 100, y: 200, z: 5000, at: 1000 };
+  assert.equal(serverMoveExplains(m, '-3,-3', 100, 200, 1200, 2000), true, 'on the ground 3800 below');
+  assert.equal(serverMoveExplains(m, '-3,-3', 130, 200, 1200, 2000), true, 'pushed a little by the floor');
+  assert.equal(serverMoveExplains(m, '-3,-3', 100, 200, 8800, 2000), false, 'not above');
+  assert.equal(serverMoveExplains(m, '-3,-3', 900, 200, 1200, 2000), false, 'not off to the side');
+  assert.equal(serverMoveExplains(m, '-3,-3', 100, 200, 1200, 20_000), false, 'not later');
+  assert.equal(serverMoveExplains(m, '-2,-3', 100, 200, 1200, 2000), false, 'not another cell');
+});

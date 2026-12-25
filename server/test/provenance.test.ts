@@ -305,3 +305,39 @@ test('what a declaration took off funds nothing once the grace window is over', 
   assert.equal(await tryDrop(c, 'iron dagger', 1, 41), false, 'a long-gone item was dropped');
   c.close();
 });
+
+// Finding 1528: A PURSE LAID DOWN IS A PILE. The engine makes one heap of it: gold_005, _010, _025 or _100 by its size, and
+// the count is the money (mwclass/misc.cpp createGold). Asked for by that name the pack holds none, so every drop of five
+// gold or more was refused, and noted against the player.
+test('finding 1528: gold laid on the ground as the engine names it lies there, and the friend has it', async (t) => {
+  const { readPlayerDoc } = await import('./helpers');
+  const dataDir = tmpDataDir();
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  t.after(() => server.close());
+  const join = async (name: string, gold: number) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const { welcome } = await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange(CELL, 0, 0, 0);
+    await c.waitEvent('WorldCellState');
+    c.sendEvent('PlayerInventory', { items: gold ? [{ id: 'gold_001', n: gold }] : [] });
+    return { c, id: welcome['characterId'] as string };
+  };
+  const giver = await join('Giver', 30_000), friend = await join('Friend', 0);
+  await new Promise((r) => setTimeout(r, 100));
+  let had = 0, left = 30_000, op = 50;
+  for (const [pile, n] of [['gold_005', 7], ['Gold_025', 60], ['gold_100', 12_000]] as const) {
+    assert.equal(await tryDrop(giver.c, pile, n, op), true, `${n} gold may be laid down`);
+    const placed = (await friend.c.waitEvent('ObjectPlace', (v) => (v as { count?: number }).count === n)).value as { netId: number };
+    friend.c.sendEvent('ObjectTakeRequest', { opId: op, net: placed.netId, cellKey: CELL });
+    const r = (await friend.c.waitEvent('ObjectTakeResult', (v) => (v as { opId: number }).opId === op)).value as { ok: boolean };
+    assert.equal(r.ok, true, `the friend takes the ${n}`);
+    had += n; left -= n; op++;
+  }
+  assert.equal(await tryDrop(giver.c, 'gold_100', left + 1, op), false, 'never more than the pack holds');
+  await server.flush();
+  const gold = (id: string) => JSON.stringify(readPlayerDoc(dataDir, id)?.['inventory']);
+  assert.equal(gold(giver.id), JSON.stringify([{ id: 'gold_001', n: left }]));
+  assert.equal(gold(friend.id), JSON.stringify([{ id: 'gold_001', n: had }]));
+});

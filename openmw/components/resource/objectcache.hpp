@@ -26,6 +26,8 @@
 #include <osg/Referenced>
 #include <osg/ref_ptr>
 
+#include <components/sceneutil/unrefqueue.hpp>
+
 #include <algorithm>
 #include <map>
 #include <mutex>
@@ -96,7 +98,12 @@ namespace Resource
                 });
             }
             // remove expired items from cache
+#ifdef __EMSCRIPTEN__
+            // Finding 1660: this is the main thread, and a town's models expire together 5 s after it is left.
+            SceneUtil::leftBehind().add(std::move(objectsToRemove));
+#else
             objectsToRemove.clear();
+#endif
         }
 
         /** Remove all objects in the cache regardless of having external references or expiry times.*/
@@ -134,6 +141,16 @@ namespace Resource
             if (Item* const item = find(key))
                 return item->mValue;
             return nullptr;
+        }
+
+        /** Calls f(osg::Object*) with the cache locked: the object under the key, or nullptr. While it runs no
+         * other thread can take a reference from the cache (OT3-1653). */
+        template <class F>
+        auto callLocked(const auto& key, F&& f)
+        {
+            const std::lock_guard<std::mutex> lock(mMutex);
+            Item* const item = find(key);
+            return f(item != nullptr ? item->mValue.get() : nullptr);
         }
 
         std::optional<osg::ref_ptr<osg::Object>> getRefFromObjectCacheOrNone(const auto& key)

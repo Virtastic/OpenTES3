@@ -75,18 +75,18 @@ export const DEFAULT_HOURS = ['noon', 'dusk', 'night'];
 /** Clear (core.weather.records order, the ChangeWeather argument). */
 export const CLEAR = 0;
 /** The regions the exterior places stand in (Morrowind.esm CELL RGNN): Clear is forced in all. */
-export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region', 'West Gash Region', 'Ashlands Region', 'Red Mountain Region',
+export const REGIONS = ['Bitter Coast Region', 'Ascadian Isles Region', 'West Gash Region', 'Ashlands Region', 'Red Mountain Region', "Azura's Coast Region",
   // OT3-1651: the Solstheim places (Bloodmoon.esm CELL RGNN): Raven Rock -25,19, the Skaal village -20,25, Moesring -24,25.
   'Hirstaang Forest Region', 'Felsaad Coast Region', 'Moesring Mountains Region'];
 /** OT3-1651: Blizzard (core.weather.records index 9, weather.cpp addWeather order). */
-export const BLIZZARD = 9;
+export const BLIZZARD = 9, SNOW = 8;
 /** The weather a place is shot in: its own `weather` (an index), else Clear. */
 export const placeWeather = (place) => (Number.isFinite(place?.weather) ? place.weather : CLEAR);
 /**
  * OT3-1651: the weather each region is forced to, [[region, index]] in REGIONS order: Clear, except a
  * region whose place carries its own weather (Moesring: Blizzard). Two places in one region must agree.
  */
-export function regionWeathers(places = PLACES) {
+export function regionWeathers(places = PLACES.filter((p) => !p.shares)) { // `shares`: the same spot in another weather, only when asked for by name
   const w = new Map(REGIONS.map((r) => [r, CLEAR]));
   const set = new Map();
   for (const p of places) {
@@ -116,6 +116,8 @@ const DOCK_A = { x: -9726.62, y: -72575.18 };
 const DOCK_B = { x: -8868.63, y: -73126.66 };
 const DOCK_YAW = yawFromTo(DOCK_A, DOCK_B);
 
+/** Three towns at night (opt-in: DRAWUP_PLACES names them). */
+export const NIGHT_TOWN_PLACES = ['aldruhn-street', 'sadrith-street', 'vivec-walk'];
 /** OT3-1651: the Solstheim poses (opt-in: DRAWUP_PLACES names them). */
 export const SOLSTHEIM_PLACES = ['solstheim-ravenrock-shore', 'solstheim-moesring-blizzard', 'solstheim-skaal'];
 /**
@@ -152,12 +154,23 @@ export const PLACES = [
     what: 'Solstheim: Raven Rock, the south shore over the inlet to the sea (cell -25,19): water, shore, sea ice at noon and night' },
   // Moesring (cell -24,25 by Hrothmund's Bane; land 1616 u, the ice field west of it at 856 u and
   // below 0): west over the ice, Blizzard forced in the Moesring Mountains Region.
-  { name: 'solstheim-moesring-blizzard', optIn: true, region: 'Moesring Mountains Region', weather: BLIZZARD, spot: { x: -197200, y: 209300, z: 2200 }, yaw: -90, pitch: 3, walkYaw: -90,
+  { name: 'solstheim-moesring-blizzard', optIn: true, region: 'Moesring Mountains Region', weather: BLIZZARD, slip: 60, spot: { x: -197200, y: 209300, z: 2200 }, // on a slope: one stood 11 units off (2026-12-23)
+    yaw: 90, pitch: 3, walkYaw: -90, // towards the slope (2 to 10 m): over the valley a blizzard is one grey, 6 colours
     what: 'Solstheim: the Moesring Mountains in a forced Blizzard (cell -25,25), west over the ice field: blizzard.nif particles, fog, snow' },
   // The Skaal village (cell -20,25, land 2968 u) south of the great hall (Ex_S_MainHall at
   // -158713,214202, cell -20,26): north to the hall and the houses; at night the window lights.
   { name: 'solstheim-skaal', optIn: true, region: 'Felsaad Coast Region', spot: { x: -159500, y: 212400, z: 3400 }, yaw: 23.6, pitch: 3, walkYaw: 23.6,
     what: 'Solstheim: the Skaal village (cell -20,25) north to the great hall: snow roofs, window lights at night' },
+  { name: 'solstheim-skaal-snow', optIn: true, shares: 'solstheim-skaal', region: 'Felsaad Coast Region', weather: SNOW, spot: { x: -159500, y: 212400, z: 3400 }, yaw: 23.6, pitch: 3, walkYaw: 23.6,
+    what: 'Solstheim: the Skaal village in plain snowfall: flakes, grey sky' }, // not in one run with solstheim-skaal: a region has one forced weather
+  // Towns at night (docs/graphics-overhaul/towns-at-night.md): outside a house door (the door's own goal, so there is room to stand),
+  // looking away from it to where most lamps are. Clear, `night` and `nightfall`; ?farlamps=1 beside it shows the posts from afar.
+  { name: 'aldruhn-street', optIn: true, region: 'Ashlands Region', spot: { x: -10936.6, y: 56504.8, z: 2700 }, yaw: -80.2, pitch: 3, walkYaw: -80.2,
+    what: "Ald-ruhn outside Bevene Releth's shop (cell -2,6), west over the town: three lamps in all, the darkest town" },
+  { name: 'sadrith-street', optIn: true, region: "Azura's Coast Region", spot: { x: 150640.4, y: 40050.4, z: 1145 }, yaw: -126.1, pitch: 3, walkYaw: -126.1,
+    what: "Sadrith Mora outside Rolis Garvon's house (cell 18,4), south-west: six lamps in view" },
+  { name: 'vivec-walk', optIn: true, region: 'Ascadian Isles Region', spot: { x: 36541.8, y: -88450.2, z: 1900 }, yaw: 180, pitch: 3, walkYaw: 180,
+    what: 'Vivec, on the walk outside the Arena waistworks (cell 4,-11), south: lamps over the walk, the next cantons' },
   { name: 'vivec-waistworks', interior: { cell: 'Vivec, Foreign Quarter Upper Waistworks', outsideCell: '3,-10', outside: { x: 32199, y: -79119, z: 3095 } },
     yaw: 90, pitch: 5, what: 'a Vivec canton interior with many lights (Foreign Quarter Upper Waistworks: 44 light refs)' },
   { name: 'balmora-mages', interior: { cell: 'Balmora, Guild of Mages', outsideCell: '-3,-2', outside: { x: -22067, y: -14040, z: 621 } },

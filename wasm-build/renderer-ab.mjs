@@ -173,6 +173,37 @@ export const AB_SCENES = [
       { name: 'slope', spot: 'north', yaw: 26.6, pitch: 15, what: 'north-east up the grassy slope' },
     ],
   },
+  // OT3-1073: the ash ground, asked for by name (drawup.mjs PLACES ghostgate).
+  {
+    scene: 'Ghostgate', ref: 'assantushansar', regions: ['Ashlands Region'],
+    spots: { court: { x: 19715, y: 38795, z: 1369 } },
+    views: [
+      { name: 'south', spot: 'court', yaw: 180, pitch: 3, what: 'outside the Tower of Dusk, south through the gate court; Red Mountain behind' },
+      { name: 'ground', spot: 'court', yaw: 180, pitch: 20, what: 'the same way, down onto the ground' },
+    ],
+  },
+  // OT3-1065 (low tier interiors): rooms, asked for by name. The client boots at `start`, walks in through the
+  // door at the spot (_journey.mjs enterDoor; the doors are drawup.mjs PLACES', whose file imports this one), and every view is from where it arrives.
+  {
+    scene: 'Balmora Mages Guild', start: 'Balmora', ref: 'a_siltstrider', regions: ['West Gash Region'],
+    interior: { cell: 'Balmora, Guild of Mages', outsideCell: '-3,-2', outside: { x: -22067, y: -14040, z: 621 } },
+    spots: { door: { x: -22067, y: -14040, z: 621 } },
+    views: [
+      { name: 'face', spot: 'door', yaw: 0, pitch: 5, what: 'Galbedir, 170 units ahead, between candles' },
+      { name: 'lanterns', spot: 'door', yaw: 60, pitch: 5, what: 'the hall and its hanging lanterns' },
+      { name: 'stairs', spot: 'door', yaw: 180, pitch: 10, what: 'back to the wall and down the stairs' },
+    ],
+  },
+  {
+    scene: 'Vivec Waistworks', start: 'Vivec', ref: 'ex_vivec_waterfall_01', regions: ['Ascadian Isles Region'],
+    interior: { cell: 'Vivec, Foreign Quarter Upper Waistworks', outsideCell: '3,-10', outside: { x: 32199, y: -79119, z: 3095 } },
+    spots: { door: { x: 32199, y: -79119, z: 3095 } },
+    views: [
+      { name: 'corridor', spot: 'door', yaw: 90, pitch: 5, what: 'down the corridor from the door, paper lanterns' },
+      { name: 'side', spot: 'door', yaw: 45, pitch: 5, what: 'the same walls at an angle' },
+      { name: 'door', spot: 'door', yaw: -90, pitch: 5, what: 'the door the player came in by' },
+    ],
+  },
 ];
 
 const sceneKey = (s) => String(s).trim().toLowerCase();
@@ -195,8 +226,15 @@ export function abPlan(scenes, only = []) {
       return { name: v.name, spot: v.spot, x: at.x, y: at.y, z: at.z, yaw: v.yaw, pitch: v.pitch, what: v.what };
     });
     if (!views.length) throw new Error(`MEASURE_SPOTS=${keep.join(',')} keeps no view of ${sc.scene} (${sc.views.map((v) => v.name).join(', ')})`);
-    return { scene: sc.scene, ref: sc.ref, regions: [...sc.regions], views };
+    return { scene: sc.scene, ref: sc.ref, regions: [...sc.regions], views, ...(sc.interior ? { start: sc.start, interior: sc.interior } : {}) };
   });
+}
+
+/** OT3-1073: where a run goes to let the land around `spot` go: another scene's first spot, at least five cells off. */
+export function awayFrom(spot) {
+  const far = AB_SCENES.filter((s) => !s.interior).map((s) => Object.values(s.spots)[0]).find((p) => Math.hypot(p.x - spot.x, p.y - spot.y) > 5 * 8192);
+  if (!far) throw new Error('no spot far enough away');
+  return far;
 }
 
 /** Distance (world units) between two read-back poses; NaN when either is missing. */

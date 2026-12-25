@@ -6,6 +6,7 @@
 #include <components/compiler/locals.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/esm/records.hpp>
+#include <components/misc/strings/algorithm.hpp>
 
 #include "../mwworld/esmstore.hpp"
 
@@ -25,6 +26,7 @@
 
 #include "globalscripts.hpp"
 #include "locals.hpp"
+#include "ref.hpp"
 
 namespace MWScript
 {
@@ -54,7 +56,9 @@ namespace MWScript
         }
         else
         {
-            const MWWorld::Ptr ptr = getReferenceImp(id, false);
+            // Finding 297: the reader's fork of a named object, as an explicit "X"-> (ref.cpp);
+            // finding 298: a read may follow a living shared actor's fight.
+            const MWWorld::Ptr ptr = phaseView(getReferenceImp(id, false), getReferenceImp({}, false, false), true);
 
             id = ptr.getClass().getScript(ptr);
 
@@ -72,7 +76,9 @@ namespace MWScript
         }
         else
         {
-            const MWWorld::Ptr ptr = getReferenceImp(id, false);
+            // Finding 297/298: a WRITE ("set X.var") resolves like an explicit "X"->, never
+            // following a shared actor's fight: a shared event lands on the shared original.
+            const MWWorld::Ptr ptr = phaseView(getReferenceImp(id, false), getReferenceImp({}, false, false), false);
 
             id = ptr.getClass().getScript(ptr);
 
@@ -212,7 +218,21 @@ namespace MWScript
             }
         }
         else
-            MWBase::Environment::get().getWindowManager()->interactiveMessageBox(message, buttons);
+            MWBase::Environment::get().getWindowManager()->scriptQuestion(message, buttons, getAsker());
+    }
+
+    std::string InterpreterContext::getAsker() const
+    {
+        if (!mLocals || mLocals->getScriptId().empty())
+            return {};
+        const ESM::Script* script
+            = MWBase::Environment::get().getESMStore()->get<ESM::Script>().search(mLocals->getScriptId());
+        if (!script || Misc::StringUtils::ciFind(script->mScriptText, "getbuttonpressed") == std::string_view::npos)
+            return {};
+        std::string asker = mLocals->getScriptId().toDebugString();
+        if (!mReference.isEmpty() && mReference.getCellRef().getRefNum().hasContentFile())
+            asker += '\n' + mReference.getCellRef().getRefNum().toString();
+        return asker;
     }
 
     void InterpreterContext::report(const std::string& message) {}

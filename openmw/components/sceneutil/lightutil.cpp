@@ -8,6 +8,8 @@
 #include <components/esm3/loadligh.hpp>
 #include <components/fallback/fallback.hpp>
 #include <components/sceneutil/lightcommon.hpp>
+#include <components/sceneutil/webclamps.hpp>
+#include <components/settings/values.hpp>
 
 #include "lightcontroller.hpp"
 #include "lightmanager.hpp"
@@ -93,6 +95,30 @@ namespace SceneUtil
         light->setQuadraticAttenuation(quadraticAttenuation);
     }
 
+    /// OT3-2792: [Shaders] web lava light: indoors the game's lights for molten rock light the rock around like a lamp.
+    static bool isLavaLamp(const SceneUtil::LightCommon& esmLight, bool isExterior)
+    {
+        return esmLight.mLava && !esmLight.mNegative && !isExterior && Settings::shaders().mWebLavaLight;
+    }
+
+    /// OT3-2059: the light an interior lamp gives without regard to a surface's direction, as if it came back from the
+    /// room: [Shaders] web lamp ambient of its colour. The shaders already add this term for every point light. Negative
+    /// lights and glows without a model give none, lava with its look on does. A flame's own brightness moves between 0.25 and 1
+    /// (LightController), so it gives the share of its mean: the bounce does not flicker.
+    static osg::Vec4f lampAmbient(const SceneUtil::LightCommon& esmLight, bool isExterior)
+    {
+        osg::Vec4f ambient(0, 0, 0, 1);
+        const float share = Settings::shaders().mWebLampAmbient;
+        if (share > 0.f && !isExterior && !esmLight.mNegative
+            && (!esmLight.mModelless || isLavaLamp(esmLight, isExterior)))
+        {
+            const bool moves = esmLight.mFlicker || esmLight.mFlickerSlow || esmLight.mPulse || esmLight.mPulseSlow;
+            ambient = esmLight.mColor * (moves ? share * 0.625f : share);
+            ambient.a() = 1.f;
+        }
+        return ambient;
+    }
+
     osg::ref_ptr<LightSource> addLight(
         osg::Group* node, const SceneUtil::LightCommon& esmLight, unsigned int lightMask, bool isExterior)
     {
@@ -101,7 +127,11 @@ namespace SceneUtil
 
         osg::Group* attachTo = visitor.mFoundNode ? visitor.mFoundNode : node;
         osg::ref_ptr<LightSource> lightSource
-            = createLightSource(esmLight, lightMask, isExterior, osg::Vec4f(0, 0, 0, 1));
+            = createLightSource(esmLight, lightMask, isExterior, lampAmbient(esmLight, isExterior));
+        // OT3-1178: an interior's shadows fall away from the lamps one can see (lampaim.hpp).
+        if (!isExterior && !esmLight.mNegative && !esmLight.mModelless)
+            lightSource->setLampStrength(
+                std::max({ esmLight.mColor.r(), esmLight.mColor.g(), esmLight.mColor.b() }));
         attachTo->addChild(lightSource);
 
         CheckEmptyLightVisitor emptyVisitor;
@@ -124,6 +154,19 @@ namespace SceneUtil
         lightSource->setRadius(radius);
 
         configureLight(light, radius, isExterior);
+#ifdef __EMSCRIPTEN__
+        // OT3-1171 SG1+SG2+MD4: a model-less glow light is never brighter than its colour and reaches
+        // its record radius (the light manager multiplies radii by "light radius multiplier").
+        // Negative lights are MD1's, left alone. configureLight keeps the attenuation on the record radius.
+        if (isLavaLamp(esmLight, isExterior))
+            light->setConstantAttenuation(WebClamps::sLavaConstantAttenuation);
+        else if (esmLight.mModelless && !esmLight.mNegative && Settings::shaders().mWebModellessLightClamp)
+        {
+            light->setConstantAttenuation(WebClamps::sModellessConstantAttenuation);
+            lightSource->setRadius(
+                WebClamps::modellessReach(radius, Settings::shaders().mLightRadiusMultiplier));
+        }
+#endif
 
         osg::Vec4f diffuse = esmLight.mColor;
         osg::Vec4f specular = esmLight.mColor; // ESM format doesn't provide specular

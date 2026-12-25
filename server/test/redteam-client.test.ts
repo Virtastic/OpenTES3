@@ -138,7 +138,7 @@ test('#360 record caps: effects, magnitude, cost floor, armor, charge, speed, re
     { tempId: 3, kind: 'spell', data: { name: 'dur', effects: fx(1, 10, 1441) } },
     { tempId: 4, kind: 'spell', data: { name: 'free', cost: 1, effects: fx(1, 100, 1440) } },
     { tempId: 5, kind: 'armor', data: { name: 'wall', baseArmor: 101 } }, // OT3-581: retail maximum 100
-    { tempId: 6, kind: 'enchantment', data: { name: 'battery', charge: 401, effects: fx(1) } },
+    { tempId: 6, kind: 'enchantment', data: { name: 'battery', charge: 1501, effects: fx(1) } }, // finding 907: Almalexia's soul is 1500
     { tempId: 7, kind: 'weapon', data: { name: 'fast', speed: 3.5 } }, // OT3-581: retail 2.7
     { tempId: 8, kind: 'weapon', data: { name: 'long', reach: 3 } },
   ];
@@ -532,6 +532,7 @@ test('economy fix 8: fineGuardCheck = enforce refuses a drop from talking to a n
   a.sendEvent('CrimeUpdate', { bounty: 0 });
   assert.equal(((await a.waitEvent('CrimeUpdate')).value as { bounty: number }).bounty, 40, 'a shopkeeper cannot clear a bounty');
   // NPC_REF arrests someone else: it is a guard now, and a fine paid to it in dialogue stands.
+  server.roster.get(g.playerId!)!.bounty = 40; // finding 1864: an arrest is for somebody who owes
   peer.sendEvent('PlayerArrest', { id: g.playerId, guard: NPC_REF });
   await g.waitEvent('PlayerArrest');
   a.sendEvent('DialogueLock', { ref: NPC_REF, cellKey: '0,0', want: true });
@@ -605,6 +606,7 @@ test('#44 an arrest forced by the peer lets the arrested player claim that guard
   const peer = await TestClient.simPeer(server.port, PEER_PASS);
   t.after(() => peer.close());
   await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId, 8000);
+  server.roster.get(a.playerId!)!.bounty = 40; // finding 1864: an arrest is for somebody who owes
   peer.sendEvent('PlayerArrest', { id: a.playerId, guard: NPC_REF });
   await a.waitEvent('PlayerArrest');
   b.inbox.events.length = 0;
@@ -685,7 +687,7 @@ test('#369/OT3-278 a stat rises from a per-key bucket: clamped, never refused wh
   assert.equal(doc.stats?.reputation, 15);
 });
 
-// PROD 2026-11-06 (Polnedra): a drain is not a gain. "<id>_damage" keys ride the attributes map
+// PROD 2026-11-06: a drain is not a gain. "<id>_damage" keys ride the attributes map
 // and a bigger value LOWERS the stat, but the +5/window raise budget counted it, so a Damage
 // Personality of 9 refused the whole map -- and the level-up's attribute gains in the same
 // declaration with it, never stored, gone on relog.
@@ -870,7 +872,7 @@ test('a finished character in a chargen cell is not exempt from the follow-claim
 
 // A page reloaded mid-creation reopens the baseline on the RACE step; the class picked after
 // it (+10 favoured attributes, a major skill +15..25) is not a level-up. Refused, the class
-// never reached the doc and the next login restored the race-only character (prod Arf, Kovroi).
+// never reached the doc and the next login restored the race-only character (prod, two characters).
 test('#369 does not apply in chargen: the class pick after a mid-creation reload lands', async (t) => {
   const { server, dataDir } = await boot(t);
   const { c, charId } = await join(t, server, 'Recruit');
@@ -983,7 +985,9 @@ test('OT3-278 a base over 100 after creation is clamped per key, the rest lands'
   assert.equal(c.inbox.events.filter((e) => e.name === 'StateRefused').length, 0);
   await server.flush();
   const sk = (readPlayerDoc(dataDir, charId) as { stats?: { skills?: Record<string, number> } }).stats?.skills;
-  assert.deepEqual(sk, { acrobatics: 110, longblade: 31 }); // OT3-589: the bound is 110
+  // Finding 360 (OT3-1753) raised a stored character's bound to 200, so 115 is no longer cut at 110;
+  // the per-stat raise bucket (15 points) still paces the +17 jump: 98 + 15 = 113, and the honest key lands.
+  assert.deepEqual(sk, { acrobatics: 113, longblade: 31 });
 });
 
 // F13: a skill raise used to wait for the 45 s sweep, so a world-process crash lost it. It is

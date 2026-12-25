@@ -94,7 +94,7 @@ namespace MWGui
         if (MyGUI::InputManager::getInstance().isControlPressed())
             count = 1;
 
-        mSelectedItem = mSortModel->mapToSource(index);
+        mPicked.set(object);
 
         if (count > 1 && !shift)
         {
@@ -122,11 +122,21 @@ namespace MWGui
 
     void CompanionWindow::dragItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
+        if (mModel == nullptr)
+            return;
+        mSelectedItem = mPicked.find(*mModel, count);
+        if (mSelectedItem == -1)
+            return;
         mDragAndDrop->startDrag(mSelectedItem, mSortModel, mModel, mItemView, count);
     }
 
     void CompanionWindow::transferItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
+        if (mModel == nullptr)
+            return;
+        mSelectedItem = mPicked.find(*mModel, count);
+        if (mSelectedItem == -1)
+            return;
         mItemTransfer->apply(mModel->getItem(mSelectedItem), count, *mItemView);
     }
 

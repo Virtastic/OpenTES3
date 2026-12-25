@@ -161,6 +161,7 @@ namespace MWMP::Aggro
             return;
         Entry& e = enter(who, distance, t);
         e.threat += t.pull;
+        e.petFor = 0.f;
         e.supportOnly = false;
     }
 
@@ -178,6 +179,7 @@ namespace MWMP::Aggro
             return;
         }
         it->second.threat += amount * (magic ? t.magic : t.damage);
+        it->second.petFor = 0.f;
         it->second.supportOnly = false;
     }
 
@@ -211,15 +213,31 @@ namespace MWMP::Aggro
         return it == mEntries.end() ? 0.f : it->second.threat;
     }
 
+    bool Table::probeDue(float dt)
+    {
+        mProbeIn -= dt;
+        if (mEntries.size() < 2 || mProbeIn > 0.f)
+            return false;
+        mProbeIn = kProbeEvery;
+        return true;
+    }
+
     std::vector<std::pair<Key, Drop>> Table::tick(
         float dt, const std::function<Presence(Key)>& presenceOf, const Tunables& t)
     {
         std::vector<std::pair<Key, Drop>> dropped;
+        bool otherInReach = false;
         for (auto it = mEntries.begin(); it != mEntries.end();)
         {
             const Presence p = presenceOf(it->first);
             Entry& e = it->second;
             e.distance = p.distance;
+            if (p.probed)
+            {
+                e.fightable = p.fightable;
+                e.inReach = p.inReach;
+            }
+            e.heldOff = p.probed && p.inReach ? 0.f : std::max(0.f, e.heldOff - dt);
             bool drop = false;
             Drop why = Drop::Disconnect;
             if (!p.exists)
@@ -228,6 +246,11 @@ namespace MWMP::Aggro
                 drop = true, why = Drop::Death;
             else if (!p.sameSpace)
                 drop = true, why = Drop::LeftSpace;
+            else if (p.byPet && p.distance <= t.leash && e.petFor < t.forget)
+            {
+                e.pickable = true;
+                e.outFor = e.petFor += dt; // no blow for too long: unseen counts again, below
+            }
             else if (!p.visible || p.distance > t.leash)
             {
                 e.pickable = false;
@@ -239,7 +262,7 @@ namespace MWMP::Aggro
             else
             {
                 e.pickable = true;
-                e.outFor = 0.f;
+                e.outFor = e.petFor = 0.f;
             }
             if (drop)
             {
@@ -249,13 +272,31 @@ namespace MWMP::Aggro
                 it = mEntries.erase(it);
             }
             else
+            {
+                otherInReach = otherInReach || (it->first != mCurrent && e.pickable && e.fightable && e.inReach);
                 ++it;
+            }
+        }
+        // Finding 1144: no blow for a while, and somebody it does not strike stands in its reach.
+        mIdleFor = otherInReach ? mIdleFor + dt : 0.f;
+        if (mIdleFor >= kStuckAfter)
+        {
+            mIdleFor = 0.f;
+            for (auto& [k, e] : mEntries)
+                if (!e.inReach)
+                    e.heldOff = kHoldOff;
         }
         return dropped;
     }
 
     Key Table::pick(const std::function<bool(Key)>& eligible, const Tunables& t)
     {
+        // Finding 1144: who it can get at, else who it could fight, else anybody (vanilla then flees).
+        const auto rank = [](const Entry& e) { return !e.fightable ? 0 : e.heldOff > 0.f ? 1 : 2; };
+        int top = 0;
+        for (const auto& [k, e] : mEntries)
+            if (e.pickable && eligible(k))
+                top = std::max(top, rank(e));
         Key best = 0;
         float bestThreat = -1.f;
         // Ties: the current target, then the lower key (deterministic across runs).
@@ -268,7 +309,7 @@ namespace MWMP::Aggro
         };
         for (const auto& [k, e] : mEntries)
         {
-            if (!e.pickable || !eligible(k) || !wins(k, e.threat))
+            if (!e.pickable || rank(e) < top || !eligible(k) || !wins(k, e.threat))
                 continue;
             best = k;
             bestThreat = e.threat;
@@ -276,7 +317,8 @@ namespace MWMP::Aggro
         if (best == 0)
             return 0;
         const auto cur = mEntries.find(mCurrent);
-        if (mCurrent != 0 && best != mCurrent && cur != mEntries.end() && cur->second.pickable && eligible(mCurrent))
+        if (mCurrent != 0 && best != mCurrent && cur != mEntries.end() && cur->second.pickable
+            && rank(cur->second) == top && eligible(mCurrent))
         {
             const Entry& challenger = mEntries.at(best);
             const float need = cur->second.threat * (challenger.distance <= t.meleeRange ? t.melee : t.ranged);
@@ -301,6 +343,25 @@ namespace MWMP::Aggro
     void Registry::erase(Key actor)
     {
         mTables.erase(actor);
+    }
+
+    End Registry::endFight(Key actor, bool calmed, bool led, const std::function<bool(Key)>& stays)
+    {
+        const auto it = mTables.find(actor);
+        if (it == mTables.end())
+            return End::None;
+        Table& table = it->second;
+        const bool ended = !table.empty() && table.fought();
+        if (ended && !table.spared() && (calmed || led))
+        {
+            table.noteSpared();
+            return End::Spell;
+        }
+        if (ended && table.spared()
+            && (led || std::any_of(table.entries().begin(), table.entries().end(), [&](const auto& e) { return stays(e.first); })))
+            return End::None;
+        mTables.erase(it);
+        return ended ? End::Left : End::None;
     }
 
     int Registry::support(Key healer, Key ally, float amount, const Tunables& t)

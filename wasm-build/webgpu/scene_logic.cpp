@@ -6,8 +6,11 @@
 #include "scene_logic.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstring>
+#include <map>
+#include <set>
 #include <sstream>
 
 namespace OmwWgpu
@@ -1623,6 +1626,46 @@ namespace OmwWgpu
         }
     }
 
+    void namesRead(const Reflection& r, std::string_view wgsl, std::vector<omw::wg::gllink::Name>& out)
+    {
+        const omw::wg::gllink::Identifiers ids(wgsl);
+        const auto add = [&](const std::string& name, unsigned type, int size) {
+            for (const omw::wg::gllink::Name& have : out)
+                if (have.name == name)
+                    return;
+            if (ids.read(name))
+                out.push_back(omw::wg::gllink::Name{ name, type, size });
+        };
+        const auto glType = [](UType t) -> unsigned {
+            switch (t)
+            {
+                case UType::Float: return 0x1406;
+                case UType::Vec2: return 0x8B50;
+                case UType::Vec3: return 0x8B51;
+                case UType::Vec4: return 0x8B52;
+                case UType::Int: return 0x1404;
+                case UType::IVec2: return 0x8B53;
+                case UType::IVec3: return 0x8B54;
+                case UType::IVec4: return 0x8B55;
+                case UType::UInt: return 0x1405;
+                case UType::Bool: return 0x8B56;
+                case UType::Mat3: return 0x8B5B;
+                case UType::Mat4: return 0x8B5C;
+                default: return 0;
+            }
+        };
+        for (const ReflectedUniform& u : r.uniforms)
+            add(u.name, glType(u.type), u.arrayCount > 1 ? static_cast<int>(u.arrayCount) : 1);
+        for (const ReflectedTexture& t : r.textures)
+            add(t.name,
+                t.dim == TextureDim::D2Array  ? 0x8DC1
+                    : t.dim == TextureDim::Cube ? 0x8B60
+                    : t.dim == TextureDim::D3   ? 0x8B5F
+                    : t.sample == TextureSample::Depth ? 0x8B62
+                                                       : 0x8B5E,
+                1);
+    }
+
     bool parseReflection(std::string_view text, Reflection& out, std::string& error)
     {
         out = Reflection();
@@ -1971,6 +2014,260 @@ namespace OmwWgpu
             b.resize(static_cast<std::size_t>(o - start));
     }
 
+    bool decodePipelineKey(const std::uint8_t* data, std::size_t size, PipelineKey& k)
+    {
+        const std::uint8_t* p = data;
+        const std::uint8_t* const end = data + size;
+        bool ok = true;
+        auto get = [&](void* dst, std::size_t n) {
+            if (!ok || static_cast<std::size_t>(end - p) < n)
+            {
+                ok = false;
+                std::memset(dst, 0, n);
+                return;
+            }
+            std::memcpy(dst, p, n);
+            p += n;
+        };
+        auto u8 = [&]() {
+            std::uint8_t v = 0;
+            get(&v, 1);
+            return v;
+        };
+        auto u32 = [&]() {
+            std::uint32_t v = 0;
+            get(&v, 4);
+            return v;
+        };
+        k = PipelineKey();
+        get(&k.vertexModule, 8);
+        get(&k.fragmentModule, 8);
+        const std::uint32_t n = u32();
+        if (!ok || n > 32)
+            return false;
+        k.attributes.resize(n);
+        for (VertexAttributeDesc& a : k.attributes)
+        {
+            a.location = u8();
+            a.format = static_cast<VertexFormat>(u8());
+            a.buffer = u8();
+            a.offset = u32();
+            a.stride = u32();
+        }
+        k.topology = static_cast<Topology>(u8());
+        k.stripIndexFormat = static_cast<IndexFormat>(u8());
+        k.state.blend = u8() != 0;
+        if (k.state.blend)
+        {
+            for (BlendComponent* c : { &k.state.color, &k.state.alpha })
+            {
+                c->op = static_cast<BlendOp>(u8());
+                c->src = static_cast<BlendFactor>(u8());
+                c->dst = static_cast<BlendFactor>(u8());
+            }
+        }
+        k.state.writeMask = u8();
+        k.state.depthWrite = u8() != 0;
+        k.state.depthCompare = static_cast<CompareFunc>(u8());
+        k.state.depthBias = static_cast<std::int32_t>(u32());
+        get(&k.state.depthBiasSlopeScale, 4);
+        k.state.cull = static_cast<CullMode>(u8());
+        k.state.frontFace = static_cast<FrontFace>(u8());
+        k.state.alphaToCoverage = u8() != 0;
+        k.colorCount = u8();
+        if (!ok || k.colorCount > k.colorFormats.size())
+            return false;
+        for (std::uint32_t i = 0; i < k.colorCount; ++i)
+            k.colorFormats[i] = static_cast<TexFormat>(u8());
+        k.opaqueAlphaTargets = u8();
+        k.depthFormat = static_cast<TexFormat>(u8());
+        k.sampleCount = u8();
+        if (!ok || p != end || k.sampleCount == 0)
+            return false;
+        std::vector<std::uint8_t> again;
+        k.encodeInto(again);
+        return again.size() == size && std::memcmp(again.data(), data, size) == 0;
+    }
+
+    std::string formatPrewarmLine(const PrewarmEntry& e)
+    {
+        static const char hex[] = "0123456789abcdef";
+        std::string line = e.vertexPath + "\t" + e.fragmentPath + "\t";
+        for (std::uint8_t b : e.key)
+        {
+            line += hex[b >> 4];
+            line += hex[b & 15];
+        }
+        line += '\t' + std::to_string(e.seen) + '\n';
+        return line;
+    }
+
+    namespace
+    {
+        // Digits only: a damaged number reads as 0 (never seen), so it goes first.
+        std::uint32_t parseSession(std::string_view s)
+        {
+            std::uint32_t v = 0;
+            const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+            return r.ec == std::errc() && r.ptr == s.data() + s.size() ? v : 0;
+        }
+    }
+
+    std::string prewarmStorageKey(const std::string& stamp, const std::string& engineVersion)
+    {
+        std::string id = stamp.substr(0, stamp.find_first_of("\r\n \t"));
+        if (id.empty() || id.find_first_not_of("0123456789abcdef") != std::string::npos)
+            id = engineVersion.empty() ? "dev" : engineVersion;
+        return kPrewarmStoragePrefix + std::to_string(kPrewarmFormat) + "-" + id;
+    }
+
+    std::vector<PrewarmEntry> parsePrewarmList(const std::string& text, std::size_t maxEntries)
+    {
+        std::vector<PrewarmEntry> out;
+        std::set<std::string> seen;
+        auto nib = [](char c) -> int {
+            if (c >= '0' && c <= '9')
+                return c - '0';
+            if (c >= 'a' && c <= 'f')
+                return c - 'a' + 10;
+            return -1;
+        };
+        std::size_t pos = 0;
+        while (pos < text.size() && out.size() < maxEntries)
+        {
+            std::size_t eol = text.find('\n', pos);
+            if (eol == std::string::npos)
+                eol = text.size();
+            const std::string line = text.substr(pos, eol - pos);
+            pos = eol + 1;
+            const std::size_t t1 = line.find('\t');
+            const std::size_t t2 = t1 == std::string::npos ? t1 : line.find('\t', t1 + 1);
+            const std::size_t t3 = t2 == std::string::npos ? t2 : line.find('\t', t2 + 1);
+            if (t3 == std::string::npos || t1 == 0 || t2 == t1 + 1 || line.find('\t', t3 + 1) != std::string::npos)
+                continue;
+            const std::string hexs = line.substr(t2 + 1, t3 - t2 - 1);
+            if (hexs.empty() || hexs.size() % 2)
+                continue;
+            PrewarmEntry e;
+            e.vertexPath = line.substr(0, t1);
+            e.fragmentPath = line.substr(t1 + 1, t2 - t1 - 1);
+            e.seen = parseSession(std::string_view(line).substr(t3 + 1));
+            bool good = true;
+            for (std::size_t i = 0; i < hexs.size() && good; i += 2)
+            {
+                const int hi = nib(hexs[i]), lo = nib(hexs[i + 1]);
+                good = hi >= 0 && lo >= 0;
+                e.key.push_back(static_cast<std::uint8_t>(hi * 16 + lo));
+            }
+            PipelineKey k;
+            if (!good || !decodePipelineKey(e.key.data(), e.key.size(), k) || k.vertexModule != fnv1a64(e.vertexPath)
+                || k.fragmentModule != fnv1a64(e.fragmentPath))
+                continue;
+            if (!seen.insert(hexs).second)
+                continue;
+            out.push_back(std::move(e));
+        }
+        return out;
+    }
+
+    void PrewarmList::load(const std::string& text)
+    {
+        const std::uint32_t last
+            = !text.empty() && text[0] == '#' ? parseSession(std::string_view(text).substr(1, text.find('\n') - 1)) : 0;
+        mSession = last + 1;
+        mEntries = parsePrewarmList(text);
+        for (PrewarmEntry& e : mEntries)
+            e.seen = std::min(e.seen, last);
+        mEntries.erase(std::remove_if(mEntries.begin(), mEntries.end(),
+                           [&](const PrewarmEntry& e) { return mSession - e.seen > kPrewarmKeepSessions; }),
+            mEntries.end());
+        std::stable_sort(mEntries.begin(), mEntries.end(),
+            [](const PrewarmEntry& a, const PrewarmEntry& b) { return a.seen > b.seen; });
+    }
+
+    bool PrewarmList::use(
+        const std::string& vertexPath, const std::string& fragmentPath, const std::vector<std::uint8_t>& key)
+    {
+        for (PrewarmEntry& e : mEntries)
+            if (e.key == key) // the key holds both modules
+                return std::exchange(e.seen, mSession) != mSession;
+        if (mEntries.size() >= kPrewarmMaxEntries)
+        {
+            const auto oldest = std::min_element(mEntries.begin(), mEntries.end(),
+                [](const PrewarmEntry& a, const PrewarmEntry& b) { return a.seen < b.seen; });
+            if (oldest->seen == mSession)
+                return false; // this session alone fills it: what it drew with first is what a boot needs
+            mEntries.erase(oldest);
+        }
+        mEntries.push_back({ vertexPath, fragmentPath, key, mSession });
+        return true;
+    }
+
+    bool PrewarmList::drop(const std::vector<std::uint8_t>& key)
+    {
+        const auto it = std::find_if(
+            mEntries.begin(), mEntries.end(), [&](const PrewarmEntry& e) { return e.key == key; });
+        if (it == mEntries.end())
+            return false;
+        mEntries.erase(it);
+        return true;
+    }
+
+    std::string PrewarmList::text() const
+    {
+        std::string out = "#" + std::to_string(mSession) + "\n";
+        for (const PrewarmEntry& e : mEntries)
+            out += formatPrewarmLine(e);
+        return out;
+    }
+
+    std::vector<PrewarmEntry> shippedPrewarm(const std::string& text, const std::string& variant, bool clipDistances,
+        const std::vector<PrewarmEntry>& own, std::size_t room)
+    {
+        std::vector<PrewarmEntry> out;
+        std::string records;
+        bool first = true, mine = false;
+        for (std::size_t pos = 0; pos < text.size();)
+        {
+            const std::size_t eol = std::min(text.find('\n', pos), text.size());
+            std::string line = text.substr(pos, eol - pos);
+            pos = eol + 1;
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            if (std::exchange(first, false) && line != "omw-pipelines " + std::to_string(kPrewarmFormat))
+                return out;
+            if (line.rfind("= ", 0) == 0)
+                mine = line.substr(2) == variant;
+            else if (mine)
+                records += line + '\n';
+        }
+        std::set<std::vector<std::uint8_t>> have;
+        for (const PrewarmEntry& e : own)
+            have.insert(e.key);
+        static constexpr std::string_view clip = ".vert.clip.wgsl";
+        for (PrewarmEntry& e : parsePrewarmList(records))
+        {
+            const std::size_t at = e.vertexPath.rfind(clip);
+            if (!clipDistances && at != std::string::npos && at + clip.size() == e.vertexPath.size())
+            {
+                PipelineKey k;
+                e.vertexPath.replace(at, clip.size(), ".vert.wgsl");
+                if (!decodePipelineKey(e.key.data(), e.key.size(), k))
+                    continue;
+                k.vertexModule = fnv1a64(e.vertexPath);
+                k.encodeInto(e.key);
+            }
+            if (out.size() < room && have.insert(e.key).second)
+                out.push_back(std::move(e));
+        }
+        return out;
+    }
+
+    std::size_t prewarmInFlightFor(const std::string& variant)
+    {
+        return variant.rfind("maps=1 ", 0) == 0 ? kPrewarmInFlight / 2 : kPrewarmInFlight;
+    }
+
     std::uint64_t PipelineKey::hash() const
     {
         const std::vector<std::uint8_t> b = encode();
@@ -2006,7 +2303,7 @@ namespace OmwWgpu
     }
 
     // ---- particles ----------------------------------------------------------------------------
-    void particleAxes(const ParticleFrame& f, float rotationZ, float outX[3], float outY[3])
+    void particleAxes(const ParticleFrame& f, const float rotation[3], float outX[3], float outY[3])
     {
         // osg::Matrix::transform3x3(mv, v): component r = sum_c MV(r, c) * v[c].
         auto mvTimes = [&](const double v[3], double out[3]) {
@@ -2031,16 +2328,18 @@ namespace OmwWgpu
                 y[k] *= ky;
             }
         }
-        if (rotationZ != 0.f)
+        // transform3x3(v, R) with R = makeRotate(ax, X, ay, Y, az, Z): v * R turns v about x, then y, then z.
+        for (int axis = 0; axis < 3; ++axis)
         {
-            // transform3x3(v, R) with R = makeRotate(angle, z): v * R turns v about z by angle.
-            const double c = std::cos(rotationZ), sn = std::sin(rotationZ);
-            const double rx[3] = { c * x[0] - sn * x[1], sn * x[0] + c * x[1], x[2] };
-            const double ry[3] = { c * y[0] - sn * y[1], sn * y[0] + c * y[1], y[2] };
-            for (int k = 0; k < 3; ++k)
+            if (rotation[axis] == 0.f)
+                continue;
+            const double c = std::cos(rotation[axis]), sn = std::sin(rotation[axis]);
+            const int i = (axis + 1) % 3, j = (axis + 2) % 3; // a turn about `axis` takes i towards j
+            for (double* v : { x, y })
             {
-                x[k] = rx[k];
-                y[k] = ry[k];
+                const double vi = c * v[i] - sn * v[j], vj = sn * v[i] + c * v[j];
+                v[i] = vi;
+                v[j] = vj;
             }
         }
         if (f.billboard)
@@ -2068,12 +2367,13 @@ namespace OmwWgpu
         colors.reserve(colors.size() + count * 16);
         uvs.reserve(uvs.size() + count * 8);
         float ax[3], ay[3];
-        particleAxes(frame, 0.f, ax, ay);
+        const float unrotated[3] = { 0, 0, 0 };
+        particleAxes(frame, unrotated, ax, ay);
         for (std::size_t i = 0; i < count; ++i)
         {
             const ParticleIn& p = particles[i];
             float x[3], y[3];
-            if (p.rotation != 0.f)
+            if (p.rotation[0] != 0.f || p.rotation[1] != 0.f || p.rotation[2] != 0.f)
                 particleAxes(frame, p.rotation, x, y);
             else
                 for (int k = 0; k < 3; ++k)
@@ -2440,6 +2740,21 @@ namespace OmwWgpu
         return p;
     }
 
+    std::uint64_t passSignature(const TexFormat* colors, std::uint8_t colorCount, std::uint8_t opaqueAlpha,
+        std::uint8_t samples, TexFormat depth, bool flipY)
+    {
+        std::uint64_t h = 0xcbf29ce484222325ull;
+        const auto mix = [&](std::uint64_t v) { h = (h ^ v) * 0x100000001b3ull; };
+        mix(colorCount);
+        for (std::uint8_t i = 0; i < colorCount; ++i)
+            mix(static_cast<std::uint64_t>(colors[i]));
+        mix(opaqueAlpha);
+        mix(samples);
+        mix(static_cast<std::uint64_t>(depth));
+        mix(flipY ? 1 : 0);
+        return h ? h : 1;
+    }
+
     MissKind classifyMiss(GlBinding b)
     {
         switch (b)
@@ -2547,5 +2862,322 @@ namespace OmwWgpu
             out += (texture ? "textures " : "uniforms ") + part;
         }
         return out;
+    }
+
+    // ---- nearest baked key (OT3-1801) -------------------------------------------------------------
+    std::pair<std::string_view, std::string_view> splitShaderKey(std::string_view key)
+    {
+        const std::size_t bar = key.find('|');
+        if (bar == std::string_view::npos)
+            return { key, std::string_view() };
+        return { key.substr(0, bar), key.substr(bar + 1) };
+    }
+
+    std::vector<std::string> fallbackDefineSets(std::string_view defines)
+    {
+        std::vector<std::pair<std::string, std::string>> kv;
+        for (std::size_t i = 0; i <= defines.size() && !defines.empty();)
+        {
+            std::size_t e = defines.find('|', i);
+            if (e == std::string_view::npos)
+                e = defines.size();
+            const std::string_view part = defines.substr(i, e - i);
+            const std::size_t eq = part.find('=');
+            if (eq != std::string_view::npos && eq > 0)
+                kv.emplace_back(std::string(part.substr(0, eq)), std::string(part.substr(eq + 1)));
+            i = e + 1;
+        }
+        auto join = [&] {
+            std::string s;
+            for (const auto& [k, v] : kv)
+                s += (s.empty() ? "" : "|") + k + "=" + v;
+            return s;
+        };
+        auto zero = [&](std::string_view name) {
+            bool changed = false;
+            for (auto& [k, v] : kv)
+                if (k == name && v != "0")
+                {
+                    v = "0";
+                    changed = true;
+                }
+            return changed;
+        };
+        static const std::vector<std::vector<std::string_view>> steps = {
+            { "alphaToCoverage" },
+            { "specularMap", "specularMapUV", "specularMapFollowsDiffuse" },
+            { "glossMap", "glossMapUV" },
+            { "normalMap", "normalMapUV", "reconstructNormalZ", "parallax", "normalMapFollowsDiffuse" },
+            { "detailMap", "detailMapUV" },
+            { "darkMap", "darkMapUV" },
+            { "decalMap", "decalMapUV" },
+            { "envMap", "envMapUV" },
+            { "bumpMap", "bumpMapUV" },
+            { "emissiveMap", "emissiveMapUV" },
+            { "glowMap", "glowMapUV" },
+        };
+        std::vector<std::string> out;
+        for (const auto& step : steps)
+        {
+            bool changed = false;
+            for (std::string_view n : step)
+                changed = zero(n) || changed;
+            if (changed)
+                out.push_back(join());
+        }
+        return out;
+    }
+
+    namespace
+    {
+        std::map<std::string_view, std::string_view> defineMap(std::string_view defines)
+        {
+            std::map<std::string_view, std::string_view> out;
+            for (std::size_t i = 0; i < defines.size();)
+            {
+                std::size_t e = defines.find('|', i);
+                if (e == std::string_view::npos)
+                    e = defines.size();
+                const std::string_view part = defines.substr(i, e - i);
+                const std::size_t eq = part.find('=');
+                if (eq != std::string_view::npos && eq > 0)
+                    out[part.substr(0, eq)] = part.substr(eq + 1);
+                i = e + 1;
+            }
+            return out;
+        }
+        // "a=1|b=0|#FORCE_OPAQUE=1" -> { "a=1|b=0", "|#FORCE_OPAQUE=1" }
+        std::pair<std::string_view, std::string_view> splitVariant(std::string_view defines)
+        {
+            const std::size_t at = defines.find("|#");
+            if (at == std::string_view::npos)
+                return { defines, {} };
+            return { defines.substr(0, at), defines.substr(at) };
+        }
+    }
+
+    int nearestCost(std::string_view want, std::string_view have)
+    {
+        // What a map that is left out costs; diffuseMap is a case of its own.
+        static const std::map<std::string_view, int> maps = { { "specularMap", 2 }, { "glossMap", 2 }, { "normalMap", 3 },
+            { "bumpMap", 3 }, { "detailMap", 3 }, { "darkMap", 4 }, { "decalMap", 4 }, { "envMap", 4 },
+            { "emissiveMap", 4 }, { "glowMap", 4 }, { "diffuseMap", 40 } };
+        const auto w = defineMap(want), h = defineMap(have);
+        auto value = [](const auto& m, std::string_view name) {
+            const auto it = m.find(name);
+            return it == m.end() ? std::string_view("0") : it->second;
+        };
+        auto unit = [&](const auto& m, std::string_view map) { return value(m, std::string(map) + "UV"); };
+        auto differs = [&](std::string_view name) { return value(w, name) != value(h, name); };
+        int cost = 0;
+        bool unit0 = false; // the draw binds something on unit 0
+        for (const auto& [map, price] : maps)
+            if (value(w, map) == "1" && unit(w, map) == "0")
+                unit0 = true;
+        for (const auto& [map, price] : maps)
+        {
+            const bool a = value(w, map) == "1", b = value(h, map) == "1";
+            if (a && b && unit(w, map) != unit(h, map) && map != "glowMap") // the glow reads no texture coordinates of its own
+                return -1;
+            // A mesh whose only picture is a dark map, drawn as if that were its texture: an unset sampler is unit 0.
+            if (b && !a && !(map == "diffuseMap" && unit(h, map) == "0" && unit0))
+                return -1;
+            if (a != b)
+                cost += b ? 5 : price;
+        }
+        const bool normal = value(h, "normalMap") == "1";
+        if (normal && (differs("reconstructNormalZ") || differs("normalMapFollowsDiffuse")))
+            return -1;
+        if (value(h, "specularMap") == "1" && differs("specularMapFollowsDiffuse"))
+            return -1;
+        // The four a shader may leave out but not add: they read an alpha, a depth or a map the draw has not set.
+        static const std::pair<std::string_view, int> oneWay[]
+            = { { "parallax", 2 }, { "diffuseParallax", 2 }, { "softParticles", 4 }, { "particleOcclusion", 3 } };
+        for (const auto& [name, price] : oneWay)
+            if (differs(name))
+            {
+                if (value(w, name) == "0")
+                    return -1;
+                cost += price;
+            }
+        const std::string_view wf = value(w, "alphaFunc"), hf = value(h, "alphaFunc");
+        const bool wt = wf != "0" && wf != "519", ht = hf != "0" && hf != "519"; // 519: GL_ALWAYS
+        if (ht && !wt)
+            return -1; // no alphaRef
+        if (wt && !ht)
+            cost += value(w, "adjustCoverage") == "0" ? 3 : 14; // blended, or a cut-out card that turns into a rectangle
+        else if (wf != hf)
+        {
+            // GREATER and GEQUAL are told apart by one value of alpha; the others are no neighbours of these
+            const bool near = (wf == "516" || wf == "518") && (hf == "516" || hf == "518");
+            cost += near ? 1 : 20;
+        }
+        if (wt && ht && (differs("adjustCoverage") || differs("alphaToCoverage")))
+            cost += 2;
+        if (differs("additiveBlending"))
+            cost += 5; // the blending itself is the draw's own state: only the colour of its fog
+        if (differs("particle"))
+            cost += 15;
+        if (differs("simpleLighting"))
+            cost += 8;
+        // The texture matrices: each unit the shader reads must be one the draw sets.
+        auto units = [](std::string_view list) {
+            std::set<std::string_view> out;
+            for (std::size_t i = 0; i < list.size();)
+            {
+                std::size_t e = list.find(',', i);
+                if (e == std::string_view::npos)
+                    e = list.size();
+                out.insert(list.substr(i, e - i));
+                i = e + 1;
+            }
+            return out;
+        };
+        const auto wm = w.find("textureMatrixUniforms"), hm = h.find("textureMatrixUniforms");
+        const std::set<std::string_view> wu = wm == w.end() ? std::set<std::string_view>() : units(wm->second);
+        const std::set<std::string_view> hu = hm == h.end() ? std::set<std::string_view>() : units(hm->second);
+        for (const std::string_view u : hu)
+            if (!wu.count(u))
+                return -1;
+        for (const auto& [map, price] : maps)
+            if (value(h, map) == "1" && wu.count(unit(h, map)) && !hu.count(unit(h, map)))
+                cost += 6; // a picture that ran stands still
+        // Everything else must be the same (the terrain's layers, the water's halves, a stereo view, a StateSet
+        // define), but for what follows from the above.
+        static const std::set<std::string_view> judged = { "reconstructNormalZ", "normalMapFollowsDiffuse",
+            "specularMapFollowsDiffuse", "parallax", "diffuseParallax", "softParticles", "particleOcclusion", "alphaFunc",
+            "adjustCoverage", "alphaToCoverage", "useGPUShader4", "additiveBlending", "particle", "simpleLighting",
+            "forcePPL", "disableNormals", "textureMatrixUniforms" };
+        auto strict = [&](std::string_view name) {
+            if (judged.count(name) || maps.count(name))
+                return false;
+            return !(name.size() > 2 && name.substr(name.size() - 2) == "UV" && maps.count(name.substr(0, name.size() - 2)));
+        };
+        for (const auto* m : { &w, &h })
+            for (const auto& [name, v] : *m)
+                if (strict(name) && differs(name))
+                    return -1;
+        return cost;
+    }
+
+    std::string variantKey(std::string_view defineStr)
+    {
+        std::string out;
+        std::istringstream lines{ std::string(defineStr) };
+        for (std::string word, name, line; std::getline(lines, line);)
+        {
+            std::istringstream words(line);
+            std::string v;
+            if (words >> word >> name && word == "#define")
+                out += "|#" + name + "=" + (words >> v ? v : std::string());
+        }
+        return out;
+    }
+
+    std::string shortKey(std::string_view key)
+    {
+        std::string out;
+        for (const auto& [name, v] : defineMap(splitShaderKey(key).second))
+            if (v != "0" && !(name == "alphaFunc" && v == "519") && name != "numViews")
+                out += (out.empty() ? "" : " ") + std::string(name) + (v == "1" ? "" : "=" + std::string(v));
+        return out;
+    }
+
+    std::size_t FallbackIndex::parse(std::string_view text)
+    {
+        std::size_t n = 0;
+        for (std::size_t i = 0; i < text.size();)
+        {
+            std::size_t e = text.find('\n', i);
+            if (e == std::string_view::npos)
+                e = text.size();
+            const std::string_view line = text.substr(i, e - i);
+            i = e + 1;
+            const std::size_t t1 = line.find('\t');
+            const std::size_t t2 = t1 == std::string_view::npos ? t1 : line.find('\t', t1 + 1);
+            if (t2 == std::string_view::npos || t1 == 0)
+                continue;
+            int set = 0;
+            bool ok = true;
+            for (char ch : line.substr(0, t1))
+            {
+                if (ch < '0' || ch > '9')
+                    ok = false;
+                set = set * 10 + (ch - '0');
+            }
+            const std::string hash(line.substr(t1 + 1, t2 - t1 - 1));
+            const std::string key(line.substr(t2 + 1));
+            if (!ok || hash.size() != 16 || key.empty())
+                continue;
+            mByKey[key].emplace_back(set, hash);
+            if (const auto [it, fresh] = mSetOf.emplace(hash, set); !fresh && it->second != set)
+                mShared.insert(hash);
+            ++n;
+        }
+        return n;
+    }
+
+    int FallbackIndex::setOf(std::string_view hash16) const
+    {
+        const auto it = mSetOf.find(std::string(hash16));
+        return it == mSetOf.end() ? -1 : it->second;
+    }
+
+    bool FallbackIndex::oneSet(std::string_view hash16) const
+    {
+        return setOf(hash16) >= 0 && mShared.count(std::string(hash16)) == 0;
+    }
+
+    std::string FallbackIndex::hashFor(std::string_view key, int set) const
+    {
+        const auto it = mByKey.find(std::string(key));
+        if (it == mByKey.end())
+            return {};
+        for (const auto& [s, h] : it->second)
+            if (s == set)
+                return h;
+        return {};
+    }
+
+    std::optional<FallbackIndex::Choice> FallbackIndex::choose(std::string_view vertKey, std::string_view fragKey, int set) const
+    {
+        const auto [vt, vd] = splitShaderKey(vertKey);
+        const auto [ft, fkey] = splitShaderKey(fragKey);
+        const auto [fd, variant] = splitVariant(fkey);
+        if (set < 0 || vt.empty() || ft.empty() || vd != fd)
+            return std::nullopt;
+        // Finding 1351: first the key as it is. Its source can miss for a number among the global defines alone (the
+        // grass's fade distance was baked with another rounding), and its own module is then the nearest there is.
+        std::vector<std::string> sets = fallbackDefineSets(fd);
+        sets.insert(sets.begin(), std::string(fd));
+        for (const std::string& d : sets)
+        {
+            std::string vh = hashFor(std::string(vt) + "|" + d, set);
+            std::string fh = hashFor(std::string(ft) + "|" + d + std::string(variant), set);
+            if (!vh.empty() && !fh.empty())
+                return Choice{ std::move(vh), std::move(fh), d, false };
+        }
+        // Finding 1354: then whatever is nearest of all that is baked. Once per missed program (fallbackPair keeps it).
+        const std::string head = std::string(ft) + "|";
+        std::optional<Choice> best;
+        int bestCost = 0;
+        for (const auto& [key, entries] : mByKey)
+        {
+            if (key.compare(0, head.size(), head) != 0)
+                continue;
+            const auto [hd, hv] = splitVariant(std::string_view(key).substr(head.size()));
+            if (hv != variant)
+                continue;
+            const int cost = nearestCost(fd, hd);
+            if (cost < 0 || (best && (cost > bestCost || (cost == bestCost && hd >= best->defines))))
+                continue;
+            std::string vh = hashFor(std::string(vt) + "|" + std::string(hd), set);
+            std::string fh = hashFor(key, set);
+            if (vh.empty() || fh.empty())
+                continue;
+            best = Choice{ std::move(vh), std::move(fh), std::string(hd), true };
+            bestCost = cost;
+        }
+        return best;
     }
 }

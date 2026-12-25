@@ -17,7 +17,9 @@ const src = readFileSync(new URL('../play/streamfs.js', import.meta.url), 'utf8'
   const tpl = src.slice(src.indexOf('return `') + 'return `'.length);
   assert.ok(!tpl.slice(0, tpl.indexOf('`;')).includes('${'), 'no interpolation inside the worker source');
 }
-const body = src.slice(src.indexOf('const ATTEMPTS'), src.indexOf('onmessage = async'));
+const bytesOf = /async function bytesOf\([\s\S]*?\n      \}\n/.exec(src)[0]; // above the part cut out here (finding 1340)
+// `ctrl` is declared above the cut (the store counts its unsettled pieces in it, finding 1543): without it every opfsPut threw and said "not stored".
+const body = 'let ctrl;' + bytesOf + src.slice(src.indexOf('const ATTEMPTS'), src.indexOf('onmessage = async'));
 assert.ok(body.includes('async function rangeFetch'), 'rangeFetch is where this test expects it');
 
 function load(fetchImpl, attemptMs) {
@@ -26,7 +28,7 @@ function load(fetchImpl, attemptMs) {
   return new Function('fetch', 'AbortController', 'setTimeout', 'clearTimeout', code + '; return rangeFetch;')(
     fetchImpl, AbortController, setTimeout, clearTimeout);
 }
-const ok = (n) => new Response(new Uint8Array(n), { status: 206, headers: { 'content-range': 'bytes 0-' + (n - 1) + '/*' } });
+const ok = (n) => new Response(new Uint8Array(n), { status: 206 }); // says no place: one that names another is refused (OT3-2209)
 const status = (code) => new Response(null, { status: code });
 
 // Two network failures, then success.
@@ -86,7 +88,7 @@ await assert.rejects(rf('u', 0, 2, 1), /Failed to fetch/);
 assert.equal(calls, 1, 'tries=1 is one attempt');
 {
   const pre = src.slice(src.indexOf('SEQUENTIAL PREFETCH'), src.indexOf('} catch (err) {', src.indexOf('SEQUENTIAL PREFETCH')));
-  assert.ok(/rangeFetch\(m\.url, m\.next\.start, m\.next\.end, 1, 10000\)/.test(pre) && !/await fetch\(/.test(pre), 'the prefetch goes through rangeFetch');
+  assert.ok(/chunkFetch\(nkey, m\.url, start, end, 2, 20000, \{\}\)/.test(pre) && !/await fetch\(/.test(pre), 'the prefetch goes through rangeFetch (chunkFetch)');
 }
 
 // A 200 IS THE WHOLE FILE (the Range was ignored): only the requested slice comes back.
@@ -118,6 +120,31 @@ rf = load(async (url, opts) => { calls++; return new Response(new ReadableStream
 // The failure says what each attempt saw: status, ranges, bytes, ms.
 rf = load(async () => new Response(new Uint8Array(3), { status: 206, headers: { 'content-range': 'bytes 0-2/9' } }), 1000);
 await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && /206 cl=\S+ cr=bytes 0-2\/9 .*got=3 \d+ms/.test(e.message) && e.message.split('; ').length === 4);
+
+// Finding 668: a body cut short is not downloaded again: the next attempt asks for the rest, also in a later call.
+{
+  const file = Uint8Array.from({ length: 64 }, (_, i) => i), asked = [];
+  let give = 3;
+  rf = load(async (url, opts) => {
+    const [a, b] = /bytes=(\d+)-(\d+)/.exec(opts.headers.Range).slice(1).map(Number);
+    asked.push(a);
+    return new Response(file.slice(a, Math.min(b + 1, a + give)), { status: 206, headers: { 'content-range': 'bytes ' + a + '-' + b + '/64' } });
+  }, 1000);
+  await assert.rejects(rf('u?sig=1', 8, 24, 2), /short body 6\/16/);
+  give = 64;
+  assert.deepEqual([...(await rf('u?sig=2', 8, 24))], [...file.slice(8, 24)], 'the two halves make the chunk');
+  assert.deepEqual(asked, [8, 11, 14]);
+  assert.equal((await rf('u?sig=2', 8, 24)).length, 16);
+  assert.equal(asked.at(-1), 8, 'a finished chunk leaves nothing behind');
+}
+
+// Finding 667: a read that waited its whole time on another's download, which then failed, still gets one attempt.
+{
+  const [cf, fl] = new Function('fetch', 'AbortController', 'setTimeout', 'clearTimeout', body + '; return [chunkFetch, pfFlight];')(
+    async () => ok(4), AbortController, setTimeout, clearTimeout);
+  fl.set('k', { done: new Promise((r) => setTimeout(() => { fl.delete('k'); r(undefined); }, 60)) });
+  assert.equal((await cf('k', 'u', 0, 4, 4, 30, { wanted: true })).buf.length, 4);
+}
 
 // WARM-UP BUDGET (prod 2026-10-17): chunks already in the store cost nothing, so a file mostly
 // cached from a past visit is still finished; new bytes stop at the budget.
@@ -191,7 +218,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   // a busy store's late answers looked the same and lost good chunks; the network copy's put
   // overwrites a poisoned one.
   const deleted = [];
-  const poisoned = { open: async () => ({ match: async () => ({ arrayBuffer: () => new Promise(() => {}) }), delete: async (k) => { deleted.push(k); } }) };
+  const poisoned = { open: async () => ({ match: async () => ({ body: { getReader: () => ({ read: () => new Promise(() => {}) }) } }), delete: async (k) => { deleted.push(k); } }) };
   const p = mk(poisoned, []);
   const t1 = Date.now();
   assert.equal(await p.cacheRead('bsa@0'), undefined, 'a body that never arrives is a miss, not a hang');
@@ -204,7 +231,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   let slow = true;
   const flaky = { open: async () => ({ match: async () => {
     if (slow) { slow = false; return new Promise(() => {}); }
-    return { arrayBuffer: async () => new Uint8Array([7, 8]).buffer };
+    return { body: new Blob([new Uint8Array([7, 8])]).stream() };
   } }) };
   const f = mk(flaky, []);
   assert.equal(await f.cacheRead('x'), undefined);
@@ -216,7 +243,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   // it used to strike and delete regardless: three instant reads killed a healthy store and
   // erased the three chunks they had just read. Wait past the deadline before looking.
   const gone = [];
-  const fine = { open: async () => ({ match: async () => ({ arrayBuffer: async () => new Uint8Array([1]).buffer }),
+  const fine = { open: async () => ({ match: async () => ({ body: new Blob([new Uint8Array([1])]).stream() }),
     delete: async (k) => { gone.push(k); } }) };
   const hmsgs = [];
   const h = mk(fine, hmsgs);
@@ -238,7 +265,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const posted = [];
   const ctx = {
     URL, Blob, SharedArrayBuffer, Int32Array, Uint8Array, Map, location: { href: 'https://h/', origin: 'https://h', search: '' },
-    navigator: {}, self: { crossOriginIsolated: true }, Worker: class { constructor() { ctx.worker = this; } postMessage(m) { posted.push(m); } },
+    navigator: {}, self: { crossOriginIsolated: true }, Worker: class { constructor() { ctx.worker = this; } postMessage(m) { if (m.init) Atomics.add(new Int32Array(m.ctrl), 7, 1); posted.push(m); } },
     caches: {}, setTimeout, clearTimeout, Promise,
     FS: { createFile: () => ({ node_ops: {}, stream_ops: {} }) },
   };
@@ -261,9 +288,11 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const movies = new RegExp(html.match(/var BOOT_MOVIES = \/(.*)\/i;/)[1], 'i');
   assert.deepEqual(['Video/bethesda logo.bik', 'video/MW_Logo.bik', 'Video/mw_intro.bik', 'Video/mw_credits.bik', 'Video/mw_menu.bik']
     .map((p) => movies.test('/mwdata/' + p)), [true, true, true, false, false]);
-  const pfBg = html.match(/StreamFS\.prefetchPaths\(StreamFS\.mounted\(\/(.*?)\/i\)\.concat\(StreamFS\.mounted\(\/(.*?)\/i\)\)\.map\(function\(p\)\{ return p\.slice\(8\); \}\), false\)/);
-  assert.ok(pfBg && new RegExp(pfBg[1], 'i').test('/mwdata/Music/Explore/mx_explore_2.mp3') && '/mwdata/'.length === 8, 'explore music prefetched by VFS path, first');
-  assert.ok(pfBg && new RegExp(pfBg[2], 'i').test('/mwdata/Splash/Splash_Netch.tga'), 'splash screens prefetched by VFS path');
+  // Explore music goes to the background prefetch by VFS path (finding 1667 gave the list a name and put battle tracks behind it).
+  const pfBg = html.match(/var music = StreamFS\.mounted\(\/(\^.*?)\/i\);/);
+  assert.ok(pfBg && new RegExp(pfBg[1], 'i').test('/mwdata/Music/Explore/mx_explore_2.mp3') && '/mwdata/'.length === 8, 'explore music prefetched by VFS path');
+  assert.ok(/StreamFS\.prefetchPaths\([^;]*music/.test(html), 'the music list is what is prefetched');
+  assert.ok(!new RegExp(pfBg[1], 'i').test('/mwdata/Splash/Splash_Netch.tga'), 'the splash screens are not (OT3-1231)');
   // The arrival soundscape rides the boot preload (prod 2026-10-24: wind, dock, silt strider stalls).
   const arrive = html.match(/StreamFS\.mounted\(\/(\^\\\/mwdata\\\/sound\\\/\(fx\\\/regn.*?)\/i\)\.forEach/);
   assert.ok(arrive, 'the arrival sounds are in the boot preload');
@@ -311,7 +340,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const src3 = body.slice(0, body.indexOf('onmessage = async'));
   const mk = (caches, fetchImpl) => new Function('fetch', 'AbortController', 'setTimeout', 'clearTimeout', 'caches', 'postMessage', 'Response',
     src3 + '; return readChunk;')(fetchImpl, AbortController, setTimeout, clearTimeout, caches, () => {}, Response);
-  const bytes = (v) => ({ arrayBuffer: async () => new Uint8Array([v, v]).buffer });
+  const bytes = (v) => ({ body: new Blob([new Uint8Array([v, v])]).stream() });
   const later = (ms, v) => new Promise((r) => setTimeout(() => r(v), ms));
   let fetches = 0;
   const net = async () => { fetches++; return ok(2); };
@@ -345,6 +374,9 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   assert.equal(r.net, true); assert.equal(fetches, 1);
 }
 
+// The last message of a preload, without what is only for the page's log (part, line).
+const ended = (msgs) => { const { part, line, ...rest } = msgs.at(-1); return rest; };
+
 // PRELOAD BEFORE THE ENGINE (prod 2026-10-20: the content files were read a chunk at a time inside
 // the engine's blocking start, 12 s median, 130 s worst, a frozen screen). Every chunk of the file
 // is fetched and stored with one progress message each; a second run fetches nothing; a chunk that
@@ -360,7 +392,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   await mk(store, async () => { fetches++; return ok(2); }, msgs)(files, 2, 7);
   assert.equal(fetches, 3, 'every chunk of the file, once');
   assert.equal(stored.size, 3);
-  assert.deepEqual(msgs.at(-1), { preload: 7, end: true, done: 3, total: 3, bytes: 5, have: 5 });
+  assert.deepEqual(ended(msgs), { preload: 7, end: true, done: 3, total: 3, bytes: 5, have: 5 });
   assert.equal(msgs.filter((m) => m.preload !== undefined && !m.end).length, 3, 'one progress message per chunk');
   // Each chunk's bytes go to the page for its in-memory LRU (prod 2026-10-21: stored-only chunks
   // were fetched again by the engine when the store answered late), with where they belong.
@@ -374,7 +406,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const failed = [];
   await mk({ open: async () => ({ match: async () => undefined, put: async () => {} }) },
     async () => status(404), failed)([{ url: 'u', pkey: 'x', size: 4, offs: [0, 2] }], 2, 9);
-  assert.deepEqual(failed.at(-1), { preload: 9, end: true, done: 2, total: 2, bytes: 0, have: 0 }, 'a failed chunk is skipped, the run ends');
+  assert.deepEqual(ended(failed), { preload: 9, end: true, done: 2, total: 2, bytes: 0, have: 0 }, 'a failed chunk is skipped, the run ends');
 }
 
 // THE FILE STORE (prod 2026-10-19..21: a Cache API read cost ~224 ms on mid-tier machines, as much
@@ -487,7 +519,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   const ctx = {
     URL, Blob, SharedArrayBuffer, Int32Array, Uint8Array, DataView, Map, Set, Atomics, performance: { now: () => (ctx.clock = (ctx.clock || 0) + 60) }, location: { href: 'https://h/', origin: 'https://h', search: '' },
     navigator: {}, self: { crossOriginIsolated: true }, caches: {}, setTimeout, clearTimeout, Promise,
-    Worker: class { constructor() { ctx.worker = this; } postMessage(m) { posted.push(m); if (m.init) ctx.init = m; if (m.gen && ctx.serve) ctx.serve(m); } },
+    Worker: class { constructor() { ctx.worker = this; } postMessage(m) { posted.push(m); if (m.init) { ctx.init = m; Atomics.add(new Int32Array(m.ctrl), 7, 1); } if (m.gen && ctx.serve) ctx.serve(m); } },
     FS: { createFile: () => ({ node_ops: {}, stream_ops: {} }) },
   };
   ctx.window = ctx; ctx.URL = class extends URL { static createObjectURL() { return 'blob:x'; } };
@@ -598,7 +630,7 @@ await assert.rejects(rf('u', 0, 8), (e) => /short body 3\/8/.test(e.message) && 
   let w = mk(msgs);
   await w.preload([f], 5, 1);
   assert.deepEqual(seen, [{ url: 'https://h/mwdata/Morrowind.esm?v=2&z=1', range: undefined }], 'one whole-file request, under its own query');
-  assert.deepEqual(msgs.at(-1), { preload: 1, end: true, done: 5, total: 5, bytes: 23, have: 23 });
+  assert.deepEqual(ended(msgs), { preload: 1, end: true, done: 5, total: 5, bytes: 23, have: 23 });
   for (let s = 0; s < 23; s += 5) assert.deepEqual([...await w.opfsGet(f.pkey, s, Math.min(s + 5, 23), 5)], [...file.slice(s, s + 5)], 'chunk ' + s + ' byte-identical');
   assert.deepEqual(msgs.filter((m) => m.buf).map((m) => m.s), [0, 5, 10, 15, 20], 'every chunk handed to the page');
   // A reload: everything stored, nothing fetched.

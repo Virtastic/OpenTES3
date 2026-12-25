@@ -17,6 +17,8 @@
 
 #ifdef __EMSCRIPTEN__
 #include "webfog.hpp"
+
+#include <components/sceneutil/webclamps.hpp>
 #endif
 
 namespace MWRender
@@ -36,6 +38,15 @@ namespace MWRender
     void FogManager::configure(float viewDistance, const MWWorld::Cell& cell)
     {
         osg::Vec4f color = SceneUtil::colourFromRGB(cell.getMood().mFogColor);
+#ifdef __EMSCRIPTEN__
+        // OT3-1194 F2: fade the far walls to a colour as bright as the (floored) room.
+        if (Settings::fog().mWebInteriorFogBoost && mInteriorFogBoost != 1.f)
+        {
+            const float a = color.a();
+            color *= mInteriorFogBoost;
+            color.a() = a;
+        }
+#endif
         // OT3-1186: interiors keep their own fog (OT3-1194), never the aerial haze.
         mExterior = false;
         mAerialHaze = osg::Vec4f();
@@ -49,6 +60,15 @@ namespace MWRender
             mLandFogEnd = Settings::fog().mDistantInteriorFogEnd;
             mUnderwaterFogStart = Settings::fog().mDistantUnderwaterFogStart;
             mUnderwaterFogEnd = Settings::fog().mDistantUnderwaterFogEnd;
+#ifdef __EMSCRIPTEN__
+            // OT3-1326 U1: Morrowind's underwater range indoors (Water_UnderwaterIndoorFog).
+            if (Settings::fog().mWebClassicUnderwaterFog)
+            {
+                const auto uw = SceneUtil::WebClamps::classicUnderwaterFog(viewDistance, mUnderwaterIndoorFog);
+                mUnderwaterFogStart = uw.mStart;
+                mUnderwaterFogEnd = uw.mEnd;
+            }
+#endif
             mFogColor = color;
         }
         else
@@ -65,7 +85,8 @@ namespace MWRender
             // distance drawn (the tier's, or the Options slider's), so the land always ends in fog.
             const WebFog::Range land = WebFog::distantLandFog(Settings::fog().mDistantLandFogStart,
                 Settings::fog().mDistantLandFogEnd, dlFactor, dlOffset, viewDistance);
-            mLandFogStart = land.mStart;
+            mLandFogStart = WebFog::earlyFogStart(
+                land, dlFactor * (1.0f - dlOffset) * Settings::fog().mDistantLandFogEnd, Settings::fog().mWebEarlyFogStart);
             mLandFogEnd = land.mEnd;
 #else
             mLandFogStart
@@ -74,6 +95,16 @@ namespace MWRender
 #endif
             mUnderwaterFogStart = Settings::fog().mDistantUnderwaterFogStart;
             mUnderwaterFogEnd = Settings::fog().mDistantUnderwaterFogEnd;
+#ifdef __EMSCRIPTEN__
+            // OT3-1326 U1: Morrowind's underwater range outdoors (the weather's hourly underwater fog),
+            // the same formula as the branch below; the settings pair reached 2457.6 units at most.
+            if (Settings::fog().mWebClassicUnderwaterFog)
+            {
+                const auto uw = SceneUtil::WebClamps::classicUnderwaterFog(viewDistance, underwaterFog);
+                mUnderwaterFogStart = uw.mStart;
+                mUnderwaterFogEnd = uw.mEnd;
+            }
+#endif
         }
         else
         {
@@ -113,14 +144,22 @@ namespace MWRender
         return isUnderwater ? osg::Vec4f(0.f, 0.f, 1800.f, 0.f) : mAerialHaze;
     }
 
+    void FogManager::setRoomReach(float viewDistance, float fadeStart)
+    {
+#ifdef __EMSCRIPTEN__
+        // Not where a weather's fog stands (outdoors, and Mournhold under its sky): distantLandFog clips that one.
+        mRoomScale = mExterior ? 1.f : WebFog::roomFogScale(mLandFogEnd, viewDistance, fadeStart);
+#endif
+    }
+
     float FogManager::getFogStart(bool isUnderwater) const
     {
-        return isUnderwater ? mUnderwaterFogStart : mLandFogStart;
+        return isUnderwater ? mUnderwaterFogStart : mLandFogStart * mRoomScale;
     }
 
     float FogManager::getFogEnd(bool isUnderwater) const
     {
-        return isUnderwater ? mUnderwaterFogEnd : mLandFogEnd;
+        return isUnderwater ? mUnderwaterFogEnd : mLandFogEnd * mRoomScale;
     }
 
     osg::Vec4f FogManager::getFogColor(bool isUnderwater) const

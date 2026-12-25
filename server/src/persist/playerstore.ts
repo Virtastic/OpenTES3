@@ -14,6 +14,10 @@ import { checkpoint, checkpointSoon, openDb, tx } from './sqlite';
 import { eraseCharMail } from './mailstore';
 import { metrics } from '../metrics';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
+import { eraseMapTiles } from '../core/maptiles';
+import { takeKey } from '../core/opentakes';
+import type { StandingGift } from '../core/standinggifts';
+import type { LawTalk } from '../core/lawtalk';
 
 const PLAYER_MIGRATIONS = [
   {
@@ -69,7 +73,7 @@ const PLAYER_MIGRATIONS = [
   {
     // OT3-278: a character's FACTS get their own rows, one per (character, cell), so a flush
     // rewrites the cells that changed instead of the whole doc. Facts are the biggest and
-    // fastest-growing field (capped at 512 cells x 256 refs: ~15 MB of JSON), and the whole-doc
+    // fastest-growing field (then capped at 512 cells x 256 refs: ~15 MB of JSON), and the whole-doc
     // rewrite measured 22 ms for a 1 MB doc and 390 ms for 15 MB, all on the event loop.
     // player_rev stamps every write, so a boot-time intent replay (persist/atomic.ts) never
     // writes an older image over a doc another world has written since.
@@ -125,6 +129,19 @@ const PLAYER_MIGRATIONS = [
     up: (db: DatabaseSync) => {
       db.exec('CREATE TABLE cell_redo (world TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL, why TEXT NOT NULL, cells TEXT NOT NULL, PRIMARY KEY (world, seq))');
     },
+  },
+  {
+    // OT3-2104 (finding 723): the painted part of each character's world map, a small picture per
+    // explored exterior cell (core/maptiles.ts). A new table only: an older build never reads it.
+    name: '008-map-tiles',
+    up: (db: DatabaseSync) => {
+      db.exec('CREATE TABLE map_tiles (key TEXT NOT NULL, cell TEXT NOT NULL, px BLOB NOT NULL, PRIMARY KEY (key, cell)) WITHOUT ROWID');
+    },
+  },
+  {
+    // Finding 1812: which snapshots are past their time, without reading every row.
+    name: '009-snapshots-ts',
+    up: (db: DatabaseSync) => { db.exec('CREATE INDEX IF NOT EXISTS snapshots_ts ON snapshots (ts)'); },
   },
 ];
 
@@ -229,15 +246,42 @@ export interface PlayerAppearanceDoc {
 export type DynamicStatDoc = {
   c: number;
   b: number;
+  e?: number; // the points of `c` a running Fortify (+) or Drain (-) holds, 0 left out (settledBars)
 };
 
 export type ItemStateDoc = { n?: number; condition?: number; charge?: number; soul?: string; own?: true };
 
-import type { Fact } from '../phase/facts';
+import { namesARun, type Fact } from '../phase/facts';
+import type { EscortGuest, EscortWait } from '../phase/escort';
+import type { WalkOrder } from '../core/walkorders';
+import type { RespawnDue } from '../phase/respawndead';
+import type { FollowerPack } from '../phase/followerpack';
+import { beat, guardedInterval, guardedTimeout } from '../core/beat';
+
+/** OT3-1849 (finding 436): one unanswered choice menu: the INFO that offers it, under its topic
+ *  (or greeting), and the journal stage the menu belongs to. Quest and topic are lower case. A menu
+ *  whose line took an item from the player (Caius's package) has no stage: quest and stage are absent.
+ *  Finding 884: `item` and `left` (what the pack held after it) stand until the record's pack shows the payment. */
+export type OpenMenu = { topic: string; info: string; quest?: string; stage?: number; item?: string; left?: number };
+
+/** Finding 481: where a script placed a kill target (PlayerDoc.owedSpawns). */
+export interface OwedSpawn { cellKey: string; x: number; y: number; z: number }
+
+/** Finding 916: the size the owner's engine rolled for effect `e` of the item worn in slot `s`. */
+export type WornRoll = { s: number; e: number; m: number };
+
+/** Finding 1523: the item worn in slot `s` is the `k`-th best of its record in the pack. */
+export type WornNth = { s: number; k: number };
+
+/** Finding 915: a pickup of `n` x `id` (ref `r` of cell `c`) the client had not shown yet; the pack held `b` before it. */
+export type SavedTake = { c: string; r: string; id: string; n: number; b: number };
 
 export interface PlayerDoc {
   appearance?: PlayerAppearanceDoc;
   equipment?: Record<number, string>; // slot -> recordId (keys stringify in JSON; normalized on load)
+  openTakes?: SavedTake[]; // finding 915: gone again within seconds; left over only by a killed server
+  wornRolls?: WornRoll[]; // finding 916: a login is not another wearing
+  wornNth?: WornNth[]; // finding 1523: which of two of one kind; absent = one kind of state, or an older record
   inventory?: { id: string; n: number }[];
   // Per-item state the record id cannot express: wear, remaining enchantment charge, and
   // which soul is in a gem. Keyed by record id, positional within it, and ADVISORY -- the
@@ -254,7 +298,7 @@ export interface PlayerDoc {
     attributes?: Record<string, number>;
     skills?: Record<string, number>;
     level?: number;
-    werewolfKills?: number; // NpcStats-only in the engine; the peer's avatar counts them (#314)
+    werewolfKills?: number; // NpcStats-only in the engine; the peer's avatar counts them (#314). This night's only (finding 590)
     reputation?: number; // 0..255, NpcStats-only in the engine: nothing else carries it across a relog
     // Skill increases counted toward the next level-up (NpcStats-only in the engine, so a relog
     // reset it to 0): `progress` is the count against iLevelUpTotal, the others set the
@@ -302,6 +346,8 @@ export interface PlayerDoc {
   // Backlog 260: exterior cells this character (or the campaign, when the map is shared)
   // has discovered, replayed on the welcome so the world map survives a relog.
   explored?: string[];
+  // Finding 558: the names ShowMap marked on this character's world map, lowercased (core/mapshown.ts).
+  mapShown?: string[];
   /** OT3-108: hours this character has rested/waited past the shared clock. Its own sky runs
    *  this far ahead of the world's; the world's clock never moves for a rest. */
   timeOffsetHours?: number;
@@ -322,10 +368,23 @@ export interface PlayerDoc {
   /** OT3-278: the locals of those running scripts (script id -> var -> value), bounded
    *  (quests.ts MAX_SCRIPT_VAR_SCRIPTS / MAX_SCRIPT_VARS); restored with GlobalScriptsSync. */
   scriptVars?: Record<string, Record<string, number>>;
+  /** Finding 469: the record each of them was started on (script id -> record id), restored with them. */
+  scriptTargets?: Record<string, string>;
+  /** Finding 1378 (core/calledout.ts): ref key -> a quest script's StartCombat Player that still stands, bounded. */
+  calledOut?: Record<string, { cell: string; script: string; stages: Record<string, number>; foe?: string }>; // foe (finding 1478): on whom, when not on the player
+  /** Finding 2260 (core/scriptmade.ts): ref key -> what their quest scripts made of a story actor (Karrod, bribed), bounded. */
+  madeOf?: import('../core/scriptmade').MadeOf;
+  /** Finding 1431 (core/handovers.ts): the actors another's line gave this character who did follow them (four in the retail data). */
+  given?: string[];
+  /** Finding 1430 (core/deathscene.ts): quest kills whose own script may not have read the death yet, and (`done`) those it has, bounded. */
+  deathScenes?: { cell: string; ref: string; rec: string; at?: { x: number; y: number }; had?: Record<string, number>; to?: [string, number]; fx?: true; done?: true }[];
+  /** OT3-1982 (finding 594): the locals of the scripts on carried items (record id -> var -> value),
+   *  bounded (quests.ts MAX_ITEM_VAR_ITEMS / MAX_SCRIPT_VARS); restored with GlobalScriptsSync. */
+  itemVars?: Record<string, Record<string, number>>;
   /** OT3-278: quest items this character already has from a body: "cellKey|refKey|itemId" (capped). */
   questLoot?: string[];
   /** OT3-337: quest items from a body this character is owed (core/questloot.ts), paid when due. */
-  questLootOwed?: { cell: string; ref: string; items: string[]; due: number }[];
+  questLootOwed?: { cell: string; ref: string; items: string[]; due: number; rec?: string }[]; // rec (finding 1389): whose body; an older server ignores it
   // Backlog 51: dialogue topics learned, re-added at join (a topic is journal knowledge and
   // follows the journal's doc). Capped; never unlearned.
   topics?: string[];
@@ -334,12 +393,18 @@ export interface PlayerDoc {
   topicLog?: { t: string; i: string; a: string }[];
   // OT3-155: how NPCs feel about THIS character after a conversation (bribe, admire, taunt),
   // by content-ref key, with the cell to replay it in. Capped (quests.ts MAX_DISPOSITIONS).
-  dispositions?: Record<string, { cellKey: string; d: number; m?: number }>; // m: OT3-278 modifier over the shared base
+  dispositions?: Record<string, { cellKey: string; d: number; m?: number; mc?: number }>; // m: OT3-278 modifier over the shared base; mc: finding 732, the merchant's Mercantile after a line set it
   // OT3-113: this character's NPC script locals (a quest flag kept in an NPC's local var):
   // cellKey -> content-ref key -> var name -> value. Replayed in WorldCellState to them alone.
   memberVars?: Record<string, Record<string, Record<string, number>>>;
+  // OT3-1849 (finding 436): dialogue choice menus this character has not answered, by speaker
+  // record id. The line that opened one also wrote a journal stage or took an item, after which its
+  // topic no longer offers it; the NPC opens it again at the next talk (while the quest is there).
+  openMenus?: Record<string, OpenMenu>;
   // Backlog 230: content-ref keys of the NPCs this character has talked to (TalkedToPc).
   talkedTo?: string[];
+  // Finding 2272: the ones whose stage line was refused, by the quest of that line: no talk with them counts as the first one before such a line is taken.
+  unheard?: Record<string, string>;
   // OT3-16: skill books read (NpcStats used ids), flagged again at join so none teaches twice.
   usedBooks?: string[];
   // OT3-1596 (finding 132): the greater powers this character has used, record id -> when (absolute
@@ -348,10 +413,12 @@ export interface PlayerDoc {
   powers?: Record<string, number>;
   // OT3-1598 (finding 134): the Corprus disease's worsenings and when the next comes (absolute game
   // hours). A save game kept them; without this a relog reset them. Restored with mp.setCorprusState.
-  corprus?: { w: number; next: number };
+  // Finding 1782: k = worsenings of a disease that ended; what they gave stays.
+  corprus?: { w?: number; next?: number; k?: number };
   // OT3-1063 (finding 096): the stage items party credit already gave this character, as
   // "<writer>|<item>" (writer: the stage's `info:`/`script:` source): one line's item is credited once,
   // whichever of the stages it writes credits it, and never again after a journal moved back. Capped.
+  // Finding 465: and the counted globals, as "<writer>|global:<name>" (a Skaal stone's `stones + 1`).
   creditedItems?: string[];
   // OT3-505: the engine's stolen-items registry (item id -> owner -> count), reported by the
   // client (PlayerStolen), handed back in the join record, moved by a trade. Capped (stolen.ts).
@@ -390,6 +457,31 @@ export interface PlayerDoc {
   // Their hash per cell is the character's phase key there. Capped per field (MAX_FACT_CELLS,
   // MAX_FACTS_PER_CELL); absent = the base world everywhere.
   facts?: Record<string, Record<string, Fact>>;
+  // OT3-1063 finding 414: the escorted NPCs that still follow this character (phase/escort.ts THE
+  // WAIT), by content-ref key: a copy left behind walks on when they are back.
+  escortWaits?: Record<string, EscortWait>;
+  // OT3-1063 finding 1476: the walks this character's quest scripts ordered (core/walkorders.ts), by content-ref key: given
+  // again when a restart of the server or the simulator took them.
+  walkOrders?: Record<string, WalkOrder>;
+  // OT3-1063 finding 740: what the NPCs who walk, or walked, with this character carry (phase/followerpack.ts),
+  // by content-ref key.
+  followerPacks?: Record<string, FollowerPack>;
+  // OT3-1063 finding 497: when a Respawn-flagged quest actor this character killed in a fight of their own
+  // stands again for them (phase/respawndead.ts), by content-ref key.
+  respawnDue?: Record<string, RespawnDue>;
+  // OT3-1063 finding 2212: who stood up again for them because their quest needs him, by content-ref key. He gave them his body
+  // once: the next one has on it only what they had laid on the last (these items), and what they gave him since.
+  stoodUp?: Record<string, FollowerPack['items']>;
+  // OT3-1063 finding 496: escorts this character only walked along with (phase/escort.ts THE GUEST),
+  // by content-ref key: the NPC goes home in their world once they have left it.
+  escortGuests?: Record<string, EscortGuest>;
+  // OT3-1063 finding 481: the actors this character's scripts placed that a quest stage needs dead
+  // and that they have not killed yet, by record id: where to stand each one up again when its
+  // private spawn went (logout, TTL, a released cell, a restart). Capped (MAX_OWED_SPAWNS).
+  owedSpawns?: Record<string, OwedSpawn>;
+  // OT3-1063 finding 620: the Fight value a dialogue-started script gave an actor of a cell this
+  // character was not in, by the actor's record id: that actor is this calm toward them.
+  calms?: Record<string, number>;
   // OT3-265: the content list (file names, load order) every c:<index>:<contentFile> key in
   // THIS doc (facts, memberVars, dispositions, talkedTo) is written against. Stamped on every
   // flush once the world's list is known; a doc stamped under another list is remapped by
@@ -403,10 +495,32 @@ export interface PlayerDoc {
   // take/put, a drop) since this character's last accepted inventory declaration. On a warm
   // resume the server's count wins for these, both ways; every other id is the client's.
   invSrv?: string[];
+  // OT3-1063 (finding 557): items reported gained (PlayerItemAcquired) and acknowledged that no pack
+  // declaration has counted yet. The live session holds them in memory (Player.pendingAcquired);
+  // every write puts them beside the pack, so a process that dies has them. ON DISK ONLY: folded
+  // into `inventory` when the row is read.
+  gains?: { id: string; n: number }[];
+  // Finding 1161: what the server gave and neither a report nor a declaration has shown yet (core/owedgives.ts). ON DISK ONLY, as `gains`.
+  owed?: { k?: string; id: string; n: number; line?: true }[];
+  // Finding 1381: what the server gave and raised that no declaration has shown yet; counted in `inventory` and `stats`
+  // already. A page that comes back with its own pack and sheet adds what it has not had (core/owedgives.ts, stageraises.ts).
+  gives?: { k?: string; id: string; n: number; line?: true }[];
+  raises?: { k: string; add: Record<string, number> }[];
+  // Finding 1383: spells the server took out of the book that the page has not said are gone (core/bookgone.ts).
+  spellsGone?: string[];
+  // Finding 1385: faction credits of friends' steps the page may not have had (core/standinggifts.ts).
+  standings?: StandingGift[];
+  // Finding 1440: the last conversation of a wanted character, for a fine paid on a line that died (core/lawtalk.ts).
+  lawTalk?: LawTalk;
+  // Finding 2125: this build has had the character in the world, so the hunters its counts speak of are on record (core/stuckrepair.ts WAVES).
+  huntsSeen?: true;
   // OT3-1076: a death this character is waiting out (core/deathwait.ts): when it died and when
   // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
   // restart resumes the time left from it.
   deathWait?: { at: number; until: number };
+  // OT3-1063 finding 1306: the story movies this character was protected in (core/storymovie.ts): movie ->
+  // the night (0 for a story movie) and how often there.
+  movies?: Record<string, { at: number; n: number }>;
 }
 
 /** OT3-265: rewrites every content-ref key in the doc's per-character maps through `idxMap`, IN
@@ -435,6 +549,13 @@ export function remapPlayerDocKeys(doc: PlayerDoc, idxMap: Map<number, number>):
   if (doc.facts && Object.keys(doc.facts).length === 0) delete doc.facts;
   perCell(doc.memberVars);
   if (doc.dispositions) doc.dispositions = rekey(doc.dispositions);
+  if (doc.unheard) doc.unheard = rekey(doc.unheard);
+  if (doc.escortWaits) doc.escortWaits = rekey(doc.escortWaits);
+  if (doc.walkOrders) doc.walkOrders = rekey(doc.walkOrders);
+  if (doc.escortGuests) doc.escortGuests = rekey(doc.escortGuests);
+  if (doc.followerPacks) doc.followerPacks = rekey(doc.followerPacks);
+  if (doc.respawnDue) doc.respawnDue = rekey(doc.respawnDue);
+  if (doc.stoodUp) doc.stoodUp = rekey(doc.stoodUp);
   if (doc.talkedTo) {
     const out: string[] = [];
     for (const k of doc.talkedTo) {
@@ -492,7 +613,7 @@ export const MAX_CLAIMS = 256;
 type LivePosition = { cellKey: string; x: number; y: number; z: number };
 
 const SWEEP_MS = 45_000;
-const ERASED_TTL_MS = 90 * 24 * 3_600_000; // backlog 196: erased tombstones older than this are dropped at boot
+const ERASED_TTL_MS = 90 * 24 * 3_600_000; // backlog 196: erased tombstones older than this are dropped (pruneExpired)
 const EQUIP_DEBOUNCE_MS = 10_000;
 // OT3-278: the default flush. One-shot progress (journal, globals, topics, factions, kills,
 // facts, skills, inventory) used to wait for the 45 s sweep, and a world crash lost it while
@@ -502,10 +623,13 @@ export const DEFAULT_SOON_MS = 1_500;
 // One sweep transaction stops staging docs after this long and yields to the event loop
 // before the next one (measured: 100 dirty 1 MB docs held the loop 740 ms in one go).
 const FLUSH_SLICE_MS = 15;
+/** Finding 1036: at most so many characters in one go of the 1.5 s write (about 1 ms each on a busy machine). */
+const FLUSH_SLICE_DOCS = 16;
 // A doc this large is logged (rate-limited) and counted: it is rewritten whole.
 const DOC_WARN_BYTES = 2 * 1024 * 1024;
 const SNAPSHOT_EVERY_MS = 10 * 60_000; // OT3-184: restore granularity
 const SNAPSHOT_TTL_MS = 7 * 24 * 3_600_000;
+const PRUNE_EVERY_MS = 3_600_000; // finding 670
 
 /** The player's latest known position across all worlds — by `at` when the entries carry it,
  *  else the last one written. Seeds a world they have never visited; see materializePosition. */
@@ -543,6 +667,22 @@ function mostRecentPosition(
 // Tribunal's sethealth 0. Only a harness hook (sethpbase:) raises it, and the resume that re-reads
 // the doc then gives the derived maximum back (s713: B's 515 came back 30). Returned and logged
 // (players.bases_repaired) so a run's server log says when it happened.
+/** OT3-2285 (sp-with-friends 1126): THE BAR WITHOUT ITS EFFECT. A Fortify or a Drain of Health, Magicka
+ *  or Fatigue moves the bar's current for as long as it runs (spelleffects.cpp), and a body that is
+ *  handed the bar puts the effect on again itself: with the points left in they counted twice at each
+ *  login, 90 of 100 coming back as 140 under Fortify Health 50, and 30 of 60 as 0 under Drain Health
+ *  30. Taken off as the effect's own end does: never above the maximum. A living character stays
+ *  alive, where the end of the effect would have been the death. */
+export function settledBar(k: 'hp' | 'mp' | 'ft', d: DynamicStatDoc): DynamicStatDoc {
+  if (!d.e) return d;
+  const floor = k === 'hp' ? 1 : 0;
+  return { c: k === 'hp' && d.c <= 0 ? d.c : Math.max(floor, Math.min(d.b, d.c - d.e)), b: d.b };
+}
+export function settledBars<T extends NonNullable<PlayerDoc['stats']> | undefined>(stats: T): T {
+  const d = stats?.dynamic;
+  if (!stats || !d || !(d.hp?.e || d.mp?.e || d.ft?.e)) return stats;
+  return { ...stats, dynamic: { hp: d.hp && settledBar('hp', d.hp), mp: d.mp && settledBar('mp', d.mp), ft: d.ft && settledBar('ft', d.ft) } };
+}
 export type BaseRepair = { stat: 'hp' | 'mp' | 'ft'; from: number; to: number };
 /** Bloodmoon's GMST fWereWolfHealth (playerstate.ts WEREWOLF_HEALTH is the same number). */
 export const WEREWOLF_HEALTH_MULT = 2;
@@ -551,8 +691,16 @@ export function repairBases(doc: PlayerDoc): BaseRepair[] {
   const out: BaseRepair[] = [];
   const dyn = doc.stats?.dynamic, a = doc.stats?.attributes;
   if (!dyn || !a) return out;
-  const set = (stat: BaseRepair['stat'], d: { b: number }, to: number) => {
-    if (d.b !== to) out.push({ stat, from: d.b, to });
+  // OT3-2191 (sp-with-friends 1121): MAGICKA AND FATIGUE KEEP THEIR SHARE OF THE MAXIMUM, as in the
+  // engine whenever an attribute moves (creaturestats.cpp setAttribute, recalculateMagicka). The saved
+  // maximum has a running drain or a worn Fortify in it, this one has not, and the login puts the
+  // effect back on, which scales the current by the ratio: with the old current left standing, a full
+  // bar under Drain Intelligence was half empty after each login, and a spent bar under a Fortify
+  // Intelligence ring grew. Health is not scaled: no attribute moves its maximum after creation.
+  const set = (stat: BaseRepair['stat'], d: { c: number; b: number }, to: number) => {
+    if (d.b === to) return;
+    out.push({ stat, from: d.b, to });
+    if (stat !== 'hp' && d.b > 0) d.c = to * Math.min(1, d.c / d.b);
     d.b = to;
   };
   const at = (id: string) => typeof a[id] === 'number' ? Math.max(0, a[id] - (a[`${id}_damage`] ?? 0)) : undefined;
@@ -619,16 +767,33 @@ export class PlayerStore {
   private forget(key: string): void {
     this.cache.delete(key);
     this.dirty.delete(key);
+    this.pressing.delete(key);
     this.soonKeys.delete(key);
     this.factRows.delete(key);
     this.factMarks.delete(key);
     this.factsObj.delete(key);
   }
 
+  /** Finding 1030: this character's facts that name a running fight or walk (`forked`, or `moved` with an id), as [cell, ref].
+   *  Every pass of the server asks it for everybody online: only the first walks through all their cells. */
+  namedFactsOf(key: string): [string, string][] {
+    const facts = this.cache.get(key)?.facts;
+    if (!facts) return [];
+    let at = this.namedFacts.get(facts);
+    if (!at) this.namedFacts.set(facts, (at = { cells: new Set(), touched: new Set(Object.keys(facts)) }));
+    for (const c of at.touched) if (Object.values(facts[c] ?? {}).some(namesARun)) at.cells.add(c); else at.cells.delete(c);
+    at.touched.clear();
+    const out: [string, string][] = [];
+    for (const c of at.cells) for (const [ref, f] of Object.entries(facts[c] ?? {})) if (namesARun(f)) out.push([c, ref]);
+    return out;
+  }
+
   /** OT3-278: a writer changed doc.facts[cell] (phase/facts.ts setFact/clearFact), so that row is
    *  rewritten at the next flush without comparing every cell. Unmarked changes are still
    *  caught: by identity when doc.facts is replaced, and by the full compare each snapshot. */
   touchFacts(key: string, cell: string): void {
+    const facts = this.cache.get(key)?.facts;
+    if (facts) this.namedFacts.get(facts)?.touched.add(cell);
     const m = this.factMarks.get(key);
     if (m === 'all') return;
     if (m) m.add(cell); else this.factMarks.set(key, new Set([cell]));
@@ -653,12 +818,35 @@ export class PlayerStore {
   }
   allowSaves(key: string): void { this.creating.delete(key); }
 
+  /** OT3-1063 finding 552: CREATION STARTED AGAIN. A page reloaded in the opening boots a new game
+   *  under the same provisional id, so what the first run left under that id (a doc still in memory,
+   *  or the row the sweep wrote once that session had closed) is not this character's: its facts,
+   *  topics and globals would be filed on the finished one. Never a character with a slot (the
+   *  caller's check); a doc that stands outside the opening's cells is somebody who played on
+   *  without a slot (the slots were full), and is kept. Returns whether the run starts clean. */
+  startOver(key: string, inOpening: (cellKey: string | undefined) => boolean): boolean {
+    const old = this.cache.get(key) ?? this.loadSync(key);
+    if (!old) return true;
+    if (old.position && !inOpening(old.position.cellKey)) return false;
+    this.forget(key);
+    clearTimeout(this.debounce.get(key));
+    this.debounce.delete(key);
+    try {
+      for (const t of ['players', 'player_facts', 'player_rev']) this.db.prepare(`DELETE FROM ${t} WHERE key = ?`).run(key);
+    } catch (err) { log('warn', 'players.start_over_failed', { player: key, error: String(err) }); }
+    return true;
+  }
+
   private cache = new Map<string, PlayerDoc>(); // key = account nameLower
   private dirty = new Set<string>();
   private debounce = new Map<string, NodeJS.Timeout>();
   private sweepTimer: NodeJS.Timeout;
   // Supplies the freshest position for online players at flush time.
   private livePosition: (key: string) => LivePosition | undefined = () => undefined;
+  // Finding 557: the gains a live session holds that its record does not count yet.
+  private liveGains: (key: string) => ReadonlyMap<string, number> | undefined = () => undefined;
+  private liveOwed: (key: string) => PlayerDoc['owed'] = () => undefined;
+  private liveRaises: (key: string) => PlayerDoc['raises'] = () => undefined;
 
   private readonly worldId: string;
   private readonly db: DatabaseSync;
@@ -672,6 +860,8 @@ export class PlayerStore {
   private factMarks = new Map<string, Set<string> | 'all'>();
   // The doc.facts object last written: a writer replacing it wholesale is caught by identity.
   private factsObj = new Map<string, object | undefined>();
+  // Finding 1030: per doc.facts object, the cells with a fact that names a fight or a walk, and the cells touched since.
+  private namedFacts = new WeakMap<object, { cells: Set<string>; touched: Set<string> }>();
   private soonKeys = new Set<string>();
   private soonTimer?: NodeJS.Timeout;
   private soonMs = DEFAULT_SOON_MS;
@@ -716,6 +906,21 @@ export class PlayerStore {
     this.activeCache.set(key, { at: now, seen });
     return seen;
   }
+  /** Finding 1564: who was playing when this world last wrote anything: the characters whose place was stamped within `span` before the
+   *  newest stamp of all, if that one is no older than `maxAge`. A server that crashed or was killed leaves no other list of them. */
+  lastHere(span: number, maxAge: number, now = Date.now()): { charId: string; cellKey: string; at: number }[] {
+    try {
+      const rows = (this.db.prepare(`SELECT p.key AS charId, json_extract(j.value, '$.cellKey') AS cellKey, json_extract(j.value, '$.at') AS at
+        FROM players p, json_each(p.doc, '$.positions') j WHERE json_extract(j.value, '$.at') >= ?`).all(new Date(now - maxAge - span).toISOString()) as { charId: string; cellKey: unknown; at: unknown }[])
+        .flatMap((r) => (typeof r.cellKey === 'string' && typeof r.at === 'string' && Date.parse(r.at) <= now + 60_000 ? [{ charId: r.charId, cellKey: r.cellKey, at: Date.parse(r.at) }] : []));
+      const last = Math.max(...rows.map((r) => r.at));
+      return now - last <= maxAge ? rows.filter((r) => r.at >= last - span).sort((a, b) => a.at - b.at) : []; // of two characters of one account the last one played wins
+    } catch (err) {
+      log('warn', 'players.last_here_failed', { error: String(err) });
+      return [];
+    }
+  }
+
   /** OT3-399: away for more than `days` days (false when unknown or when days <= 0). */
   idleSince(key: string, days: number, now = Date.now()): boolean {
     if (!(days > 0)) return false;
@@ -737,15 +942,30 @@ export class PlayerStore {
   constructor(dataDir: string, worldId = 'default') {
     this.db = openDb(join(dataDir, 'players.db'), PLAYER_MIGRATIONS);
     this.worldId = worldId;
+    this.pruneExpired();
+    this.pruneSnapshots(-1); // at boot nobody waits: all of them
+    this.sweepTimer = guardedInterval('players', beat({ playersFlush: () => this.flushAll(),
+      playersPrune: () => { if (Date.now() - this.prunedAt >= PRUNE_EVERY_MS) this.pruneExpired(); else this.pruneSnapshots(); } }), SWEEP_MS);
+    this.sweepTimer.unref();
+  }
+
+  /** Rows past their time, at boot and then once an hour. Finding 670: this ran at boot only, and
+   *  a world stays up for weeks, so every snapshot since the last deploy stayed. A snapshot older
+   *  than SNAPSHOT_TTL_MS was already gone after any restart: no restore could count on it. */
+  private prunedAt = 0;
+  private pruneExpired(): void {
+    this.prunedAt = Date.now();
     // Backlog 196: a tombstone only has to outlive any sweep that could still rewrite the
     // row (seconds); 90 days is generous, and without this the table grows forever.
-    try { this.db.prepare('DELETE FROM erased WHERE at < ?').run(Date.now() - ERASED_TTL_MS); } catch { /* best effort */ }
-    // ponytail: pruned at boot only; a server up for weeks keeps older rows until it restarts.
-    try { this.db.prepare('DELETE FROM snapshots WHERE ts < ?').run(Date.now() - SNAPSHOT_TTL_MS); } catch { /* best effort */ }
-    this.sweepTimer = setInterval(() => {
-      void this.flushAll();
-    }, SWEEP_MS);
-    this.sweepTimer.unref();
+    try { this.db.prepare('DELETE FROM erased WHERE at < ?').run(this.prunedAt - ERASED_TTL_MS); } catch { /* best effort */ }
+    this.pruneSnapshots();
+  }
+  /** Finding 1812: a slice at each sweep. In one go it read the whole table (91 ms with a day of 256 people) and then
+   *  freed an hour's rows, all on the event loop; 100 rows are 4 ms, and 45 s of 256 people make 20. */
+  private pruneSnapshots(max = 100): void {
+    try {
+      this.db.prepare('DELETE FROM snapshots WHERE rowid IN (SELECT rowid FROM snapshots WHERE ts < ? ORDER BY ts LIMIT ?)').run(Date.now() - SNAPSHOT_TTL_MS, max);
+    } catch { /* best effort */ }
   }
 
   /** OT3-265: the world's content list is `names` (WorldState.adoptContentList, BEFORE the cell
@@ -784,7 +1004,7 @@ export class PlayerStore {
     // among them) and sit in the key space their row was read in: they follow too.
     for (const [key, doc] of this.cache) {
       const r = moveDocTo(doc, names, assumed);
-      if (r.touched) { this.dirty.add(key); this.factMarks.set(key, 'all'); }
+      if (r.touched) { this.dirty.add(key); this.factMarks.set(key, 'all'); if (doc.facts) this.namedFacts.delete(doc.facts); }
       note(key, r);
     }
     if (!sameContentList(this.content, names) && (changed || dropped)) {
@@ -847,6 +1067,15 @@ export class PlayerStore {
   setLivePositionProvider(fn: (key: string) => LivePosition | undefined): void {
     this.livePosition = fn;
   }
+  setLiveGainsProvider(fn: (key: string) => ReadonlyMap<string, number> | undefined): void {
+    this.liveGains = fn;
+  }
+  setLiveOwedProvider(fn: (key: string) => PlayerDoc['owed']): void {
+    this.liveOwed = fn;
+  }
+  setLiveRaisesProvider(fn: (key: string) => PlayerDoc['raises']): void {
+    this.liveRaises = fn;
+  }
 
 
 
@@ -861,6 +1090,7 @@ export class PlayerStore {
       this.db.prepare('DELETE FROM player_rev WHERE key = ?').run(key);
       this.db.prepare('DELETE FROM snapshots WHERE key = ?').run(key); // OT3-184: erasure means the history too
       eraseCharMail(this.db, key); // OT3-650
+      eraseMapTiles(this.db, key); // finding 723
       this.db.prepare('INSERT OR REPLACE INTO erased (key, at) VALUES (?, ?)').run(key, Date.now());
     } catch (err) {
       log('warn', 'playerstore.erase_failed', { key, error: String(err) });
@@ -895,8 +1125,9 @@ export class PlayerStore {
       loaded.equipment = eq;
     }
     // A bar above its max is a 1.7.13 leftover (a base-only restore left current where it
-    // was: prod "Control" saved magicka 50/30). Active spells are not saved, so no Fortify
-    // survives a relog to explain it; cap it here, the one door every reader comes through.
+    // was: prod "Control" saved magicka 50/30); cap it here, the one door every reader comes
+    // through. What a running Fortify explains of it comes off first (finding 1126).
+    if (loaded.stats) loaded.stats = settledBars(loaded.stats);
     const dyn = loaded.stats?.dynamic;
     if (dyn) {
       const fixed = repairBases(loaded);
@@ -904,6 +1135,31 @@ export class PlayerStore {
     }
     if (dyn) for (const d of [dyn.hp, dyn.mp, dyn.ft]) if (d && d.c > d.b) d.c = d.b;
     this.materializePosition(loaded);
+    // Finding 557: written by a process that died before the next declaration counted them.
+    if (loaded.gains) {
+      const inv = (loaded.inventory ??= []);
+      for (const g of loaded.gains) {
+        const have = inv.find((i) => i.id === g.id);
+        if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });
+      }
+      log('info', 'players.gains_folded', { player: key, items: loaded.gains });
+      delete loaded.gains;
+      this.dirty.add(key);
+    }
+    // Finding 1161: the same for what the server itself gave; listed until the client declares (a page that
+    // outlived the process may report the item once more, or never got it).
+    if (loaded.owed) {
+      const inv = (loaded.inventory ??= []);
+      for (const g of loaded.owed) {
+        const have = inv.find((i) => i.id.toLowerCase() === g.id.toLowerCase());
+        if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });
+        for (const t of loaded.openTakes ?? []) if (takeKey(t.id) === takeKey(g.id)) t.b += g.n; // not the picked-up one (finding 915)
+      }
+      loaded.gives = [...(loaded.gives ?? []), ...loaded.owed]; // finding 1381
+      log('info', 'players.owed_folded', { player: key, items: loaded.owed });
+      delete loaded.owed;
+      this.dirty.add(key);
+    }
     // OT3-265: a row written under another list (an older snapshot restored, another process
     // that had not adopted yet) is brought into this world's key space before anyone reads it.
     if (this.content && loaded.keyspace && moveDocTo(loaded, this.content, undefined).touched) this.dirty.add(key);
@@ -954,8 +1210,12 @@ export class PlayerStore {
    *  Forgetting is safe precisely because the doc was just written: the next join re-reads it
    *  from disk, which is the only copy that can be current when several world processes share
    *  one players.db. */
-  async releaseCached(key: string): Promise<void> {
+  async releaseCached(key: string, by?: object): Promise<void> {
+    // OT3-1063 finding 550: a session that took the character over keeps its copy (claim, below).
+    if (this.heldByOther(key, by)) return;
     if (this.dirty.has(key)) await this.flushKey(key);
+    if (this.heldByOther(key, by)) return; // taken over while that write ran
+    this.holders.delete(key);
     // NOT `dirty.delete(key)`: an update() that landed DURING the await above set the flag
     // again, and clearing it here would discard that write entirely (the doc is evicted from
     // cache on the next line, so there is no second chance). flushKey already clears the flag
@@ -966,6 +1226,23 @@ export class PlayerStore {
     // The sim-peer flag is per-connection state too. clearEphemeral existed for this and was
     // never called anywhere, so a key stayed ephemeral for the life of the process.
     this.ephemeral.delete(key);
+  }
+
+  /** OT3-1063 finding 550: WHICH SESSION PLAYS EACH CHARACTER HERE. A login over a session that is
+   *  still open (a second computer, another browser) loads the doc and only then tears the old
+   *  session down; the old one's release dropped the shared copy from under the new one, whose
+   *  whole join was then sent from an empty record (no journal, topics, globals, kills, facts,
+   *  bounty). The session that claims last holds the character: only its own release forgets it,
+   *  and a release by nobody in particular (a tool, a lingering body) never does. Called BEFORE
+   *  the old session is closed. */
+  claim(key: string, by: object): void {
+    this.holders.set(key, by);
+    if (!this.cache.has(key)) this.loadSync(key);
+  }
+  private readonly holders = new Map<string, object>();
+  private heldByOther(key: string, by?: object): boolean {
+    const h = this.holders.get(key);
+    return h !== undefined && h !== by;
   }
 
   // Synchronous view for fan-out paths (docs of connected players are always cached,
@@ -990,6 +1267,7 @@ export class PlayerStore {
     }
     fn(doc);
     this.dirty.add(key);
+    if (flush === 'soon' || flush === 'now') this.pressing.add(key);
     if (flush === 'soon' && this.soonMs === 0) flush = 'sweep';
     if (flush === 'now' && this.batching > 0) {
       this.batchKeys.add(key);
@@ -998,18 +1276,18 @@ export class PlayerStore {
     } else if (flush === 'soon') {
       this.soonKeys.add(key);
       if (!this.soonTimer) {
-        this.soonTimer = setTimeout(() => {
+        this.soonTimer = guardedTimeout('players_soon', () => {
           this.soonTimer = undefined;
           const keys = [...this.soonKeys];
           this.soonKeys.clear();
-          void timeFlush('players', async () => this.commitKeys(keys));
+          return timeFlush('players', () => this.commitSliced(keys));
         }, this.soonMs);
         this.soonTimer.unref();
       }
     } else if (flush === 'debounced' && !this.debounce.has(key)) {
-      const timer = setTimeout(() => {
+      const timer = guardedTimeout('players_debounce', () => {
         this.debounce.delete(key);
-        void this.flushKey(key);
+        return this.flushKey(key);
       }, EQUIP_DEBOUNCE_MS);
       timer.unref();
       this.debounce.set(key, timer);
@@ -1021,6 +1299,11 @@ export class PlayerStore {
   unsaved(key: string): boolean {
     return this.dirty.has(key) && !this.creating.has(key) && !this.ephemeral.has(key);
   }
+
+  /** Finding 1508: characters with a change of 'soon' or 'now' that is not written yet. */
+  private readonly pressing = new Set<string>();
+  /** Finding 1508: unsaved, and more than what may wait ('debounced', 'sweep'): the Ack of an event waits for this. */
+  pressed(key: string): boolean { return this.pressing.has(key) && this.unsaved(key); }
 
   /** OT3-278: every 'now' write inside fn lands in ONE transaction at its end: a value moving
    *  between two characters (a trade) is on disk for both or for neither. */
@@ -1060,7 +1343,7 @@ export class PlayerStore {
     const staged = this.stageKeys(keys);
     if (staged.length !== keys.length) {
       this.unstage(staged);
-      for (const k of keys) if (this.cache.has(k)) this.dirty.add(k);
+      for (const k of keys) if (this.cache.has(k)) { this.dirty.add(k); this.pressing.add(k); }
       throw new Error('players.batch_with_unwritable');
     }
     try {
@@ -1073,6 +1356,7 @@ export class PlayerStore {
       metrics.persistRows.inc({ store: 'players' }, n);
     } catch (err) {
       this.unstage(staged);
+      metrics.persistFlushFailed.inc({ store: 'players' }); // OT3-1714
       log('error', 'players.batch_with_failed', { players: keys, error: String(err) });
       throw err;
     }
@@ -1080,7 +1364,7 @@ export class PlayerStore {
   }
 
   async flushKey(key: string): Promise<void> {
-    await timeFlush('players', async () => { this.commitKeys([key]); });
+    await timeFlush('players', async () => { this.commitEach([key]); });
   }
 
   /** Writes `keys` (the dirty ones) in one transaction. Synchronous. */
@@ -1093,12 +1377,54 @@ export class PlayerStore {
    *  The caller must applyStaged() them, or unstage() them if it cannot. */
   stageKeys(keys: readonly string[]): StagedDoc[] {
     const out: StagedDoc[] = [];
-    for (const key of keys) {
-      const st = this.stage(key);
-      if (st) out.push(st);
+    try {
+      for (const key of keys) {
+        const st = this.stage(key);
+        if (st) out.push(st);
+      }
+    } catch (err) {
+      // Finding 568: these rows go together or not at all. None goes: they are marked for the next flush again.
+      this.unstage([...out, ...keys.filter((k) => this.cache.has(k)).map((key) => ({ key }))]);
+      throw err;
     }
     return out;
   }
+
+  /** Writes the dirty docs among `keys` that need not land together: one that cannot be encoded keeps nobody
+   *  else's from the disk (finding 568). */
+  private commitEach(keys: readonly string[]): void {
+    const staged = keys.flatMap((k) => this.stageOr(k) ?? []);
+    if (staged.length) this.applyStaged(staged);
+  }
+
+  /** Finding 1036: commitEach() with a turn of the loop after every FLUSH_SLICE_MS of encoding, like the sweep (flushAll): 200
+   *  players on quests are over a hundred characters each 1.5 s, and nobody moved while all of them were written. */
+  private async commitSliced(keys: readonly string[]): Promise<void> {
+    let i = 0;
+    while (i < keys.length) {
+      const from = i, t0 = performance.now();
+      const staged: StagedDoc[] = [];
+      while (i < keys.length && i - from < FLUSH_SLICE_DOCS && (i === from || performance.now() - t0 < FLUSH_SLICE_MS)) {
+        const st = this.stageOr(keys[i++]!);
+        if (st) staged.push(st);
+      }
+      if (staged.length) this.applyStaged(staged);
+      if (i < keys.length) await new Promise<void>((r) => setImmediate(r));
+    }
+  }
+
+  /** stage(), or nothing for a doc that cannot be encoded: it stays marked for the next flush. */
+  private stageOr(key: string): StagedDoc | undefined {
+    try { return this.stage(key); } catch (err) {
+      this.unstage([{ key }]);
+      metrics.persistFlushFailed.inc({ store: 'players' });
+      if (!this.unsavable.has(key)) log('error', 'players.doc_unsavable', { player: key, error: String(err), stack: (err as Error)?.stack });
+      this.unsavable.add(key);
+      return undefined;
+    }
+  }
+  /** Said once per character (stageOr). */
+  private readonly unsavable = new Set<string>();
 
   /** Writes staged docs in one players.db transaction; on failure they are dirty again.
    *  `also` runs in the same transaction (OT3-954: atomic.ts's redo record). */
@@ -1110,16 +1436,18 @@ export class PlayerStore {
       return true;
     } catch (err) {
       this.unstage(staged);
+      metrics.persistFlushFailed.inc({ store: 'players' }); // OT3-1714: the save-failure alert must see it
       log('error', 'players.flush_failed', { players: staged.map((s) => s.key), error: String(err) });
       return false;
     }
   }
 
   /** A staged write did not land: the docs are dirty again and their fact rows unknown. */
-  unstage(staged: readonly StagedDoc[]): void {
+  unstage(staged: readonly { key: string; snap?: string }[]): void {
     for (const st of staged) {
       if (!this.cache.has(st.key)) continue;
       this.dirty.add(st.key);
+      this.pressing.add(st.key);
       this.factRows.delete(st.key);
       if (st.snap !== undefined) this.lastSnapshot.delete(st.key);
     }
@@ -1156,6 +1484,7 @@ export class PlayerStore {
       if (!ok) { this.forget(key); return undefined; }
     }
     this.dirty.delete(key);
+    this.pressing.delete(key);
     this.soonKeys.delete(key);
     const pending = this.debounce.get(key);
     if (pending) {
@@ -1204,6 +1533,12 @@ export class PlayerStore {
     }
     this.factMarks.delete(key);
     const { facts: _facts, ...rest } = doc;
+    const gains = this.liveGains(key);
+    if (gains?.size) rest.gains = [...gains].map(([id, n]) => ({ id, n })); // finding 557
+    const owed = this.liveOwed(key);
+    if (owed?.length) rest.owed = owed.map(({ k, id, n, line }) => ({ ...(k ? { k } : {}), id, n, ...(line ? { line } : {}) })); // finding 1161
+    const raised = this.liveRaises(key);
+    if (raised?.length) rest.raises = [...(rest.raises ?? []), ...raised]; // finding 1381
     const json = JSON.stringify(rest);
     const bytes = json.length + (full ? factBytes : 0);
     metrics.persistDocBytes.observe({ store: 'players' }, json.length);
@@ -1290,7 +1625,7 @@ export class PlayerStore {
         const s0 = performance.now();
         const staged: StagedDoc[] = [];
         while (i < keys.length && (staged.length === 0 || performance.now() - s0 < FLUSH_SLICE_MS)) {
-          const st = this.stage(keys[i++]!);
+          const st = this.stageOr(keys[i++]!);
           if (st) staged.push(st);
         }
         if (staged.length) this.applyStaged(staged);
@@ -1301,7 +1636,7 @@ export class PlayerStore {
         }
       }
     } catch (err) {
-      for (const key of keys) if (this.cache.has(key)) this.dirty.add(key);
+      for (const key of keys) if (this.cache.has(key)) { this.dirty.add(key); this.pressing.add(key); }
       metrics.persistFlushFailed.inc({ store: 'players' });
       log('error', 'players.sweep_failed', { error: String(err) });
     } finally {

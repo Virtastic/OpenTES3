@@ -34,7 +34,24 @@ let serverWide = new TokenBucket(20 / 3600, 20);
 // A TYPED CODE IS READ, NOT COPIED (v1 2026-10-26): case, spaces, dashes and the look-alikes
 // 0/O and 1/l/I do not count. Generated codes avoid those characters altogether.
 const fold = (s: string): string => s.replace(/[\s-]+/g, '').toLowerCase().replace(/o/g, '0').replace(/[il]/g, '1');
-const digest = (s: string): Buffer => createHash('sha256').update(fold(s), 'utf8').digest();
+const digest = (s: string): Buffer => createHash('sha256').update(s, 'utf8').digest();
+
+/**
+ * Finding 1250: THE CODE OUT OF WHAT WAS PASTED. A code copied from Discord comes with the signs round
+ * it (```CODE```, **CODE**), a friend's message with "Code: " before it, a phone turns its dashes into
+ * long ones, and some paste the whole invite link: every one was "no working invite code" with the
+ * right code in it. A generated code is letters and digits only, so no other sign can matter.
+ * ONE reading per try, never "does it contain the code": a try stays one guess. A code written into
+ * config.toml by hand with signs of its own is compared as before, signs and all.
+ */
+function readCode(given: string, expected: string): string {
+  if (!/^[a-z0-9\s-]*$/i.test(expected)) return fold(given);
+  const t = given.normalize('NFKC');
+  const link = /[?&]invite=([^&#\s>]*)/i.exec(t)?.[1];
+  let s = link ?? t.slice(Math.max(t.lastIndexOf(':'), t.lastIndexOf('=')) + 1);
+  if (link !== undefined) { try { s = decodeURIComponent(link); } catch { /* as it stands */ } }
+  return fold(s.replace(/[^\p{L}\p{N}]+/gu, ''));
+}
 
 /** No 0/O, 1/I/L: a code read off a phone or out loud cannot be mistyped into another. */
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -62,10 +79,15 @@ export function checkInvite(expected: string, given: string | undefined, keys: s
     if (!perKey.allow(k)) { log('warn', 'auth.invite_locked', { scope: 'caller' }); return 'locked'; }
   }
   if (!serverWide.take(1)) { log('warn', 'auth.invite_locked', { scope: 'server' }); return 'locked'; }
-  if (expected.trim() === '') return 'wrong';
+  if (fold(expected) === '') return 'wrong';
   // Hashed first so the constant-time compare gets equal lengths, and a length mismatch
   // leaks nothing either.
-  return timingSafeEqual(digest(given), digest(expected)) ? 'ok' : 'wrong';
+  return timingSafeEqual(digest(readCode(given, expected)), digest(fold(expected))) ? 'ok' : 'wrong';
+}
+
+/** Finding 1251: how long a 'locked' caller has to wait, in seconds, so the page can say it. */
+export function inviteWaitSec(keys: string[]): number {
+  return Math.max(serverWide.waitSec(1), ...keys.map((k) => perKey.waitSec(k)));
 }
 
 /**

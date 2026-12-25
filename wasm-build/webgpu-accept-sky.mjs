@@ -353,7 +353,7 @@ export function weatherKeyCheck(captured, known, { earlier = [], want = null } =
 //   "[gpu] vertex ring full: chained buffer <i> (... bytes, ... in all) mid-frame[ after warm-up]"
 //                                            a buffer created mid-frame (syncRing);
 //   "[gpu] vertex ring grown to <n> bytes (one buffer)[ after warm-up]"  the consolidation after it.
-export const WGSL_MISS_RE = /\[gpu\] wgsl miss: (\S+) (\S+)/;
+export const WGSL_MISS_RE = /\[gpu\] wgsl (?:miss|fallback(?=.*\(nearest; )): (\S+) (\S+)/; // the second: finding 1354
 export const RING_CHAIN_RE = /\[gpu\] vertex ring full: chained buffer/;
 export const RING_GROWN_RE = /\[gpu\] vertex ring grown to/;
 

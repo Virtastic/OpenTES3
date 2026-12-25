@@ -72,6 +72,31 @@ export async function grantLockerSession(client, gwPort, account) {
     + `'granted';`);
 }
 
+/** `line` ("key = value") in table `table` of an operator's config.toml: changed or added in its own table, no key named twice. */
+function withKey(toml, table, line) {
+  const name = line.split('=')[0].trim(), esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const lines = toml.split('\n'), head = new RegExp(`^\\s*\\[${esc(table)}\\]\\s*(#.*)?$`), at = lines.findIndex((l) => head.test(l));
+  if (at < 0) return `${toml}${toml && !toml.endsWith('\n') ? '\n' : ''}[${table}]\n${line}\n`;
+  const next = lines.findIndex((l, i) => i > at && /^\s*\[/.test(l)), end = next < 0 ? lines.length : next;
+  const old = new RegExp(`^\\s*${esc(name)}\\s*=`), key = lines.findIndex((l, i) => i > at && i < end && old.test(l));
+  if (key >= 0) lines[key] = line; else lines.splice(at + 1, 0, line);
+  return lines.join('\n');
+}
+
+/** An operator's config.toml with the script classes switched on. */
+export const withScriptClasses = (toml) => withKey(toml, 'sharing', 'scriptClasses = true');
+
+/** The run's own settings (HARNESS_EXTRA_CONFIG, a literal "\n" is a new line) in a config.toml that a scenario writes itself (s170, s241,
+ *  s243): the harness merges them only into the configs it writes. One `key = value` per line. Unset = unchanged. */
+export function withRunConfig(toml, extra = process.env.HARNESS_EXTRA_CONFIG ?? '') {
+  let table = 'rules', out = toml; // as the harness: what stands before the first [table] is a rule
+  for (const line of extra.replace(/\\n/g, '\n').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))) {
+    const head = /^\[([^\]]+)\]$/.exec(line);
+    if (head) table = head[1]; else out = withKey(out, table, line);
+  }
+  return out;
+}
+
 /**
  * The dashboard's HTTP surface (/admin/api/*), exactly as server/web/app.js calls it: JSON
  * in and out with a Bearer session token, and the one exception -- a game-file upload is a

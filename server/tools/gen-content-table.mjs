@@ -22,7 +22,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { readRecords, zstr, sub } from './esm-reader.mjs';
 import { newState, collect, finish } from './quest-items.mjs';
-import { dialogueFightsOf, scriptsStartedBy, calmLinesOf } from './dialogue-fights.mjs';
+import { dialogueCastsOf, dialogueFightsOf, questAttacksOf, scriptsStartedBy, calmLinesOf, rankRaisesOf, handOversOf } from './dialogue-fights.mjs';
 // OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
 // `questContainers` (who holds them); OT3-445: `rewardArtifacts` (bound at once, binding.ts).
 const questState = newState();
@@ -90,6 +90,13 @@ const scriptMagic = {};
 const dialogueMagic = {};
 // Finding 055: the NPC-on-NPC fights dialogue results start (dialogue-fights.mjs).
 const dialogueFights = new Set();
+const dialogueCasts = new Set(); // finding 1375
+const questAttacks = new Set(); // finding 1379
+const resultCalms = new Set();
+// Finding 621: [result, speaker, the INFO's faction filter] of each result that raises a rank, and NPC -> faction.
+const rankResults = [];
+const itemResults = []; // finding 1389: [result, speaker]
+const npcFaction = {};
 // Finding 056: the scripts dialogue results start, and every script's text (dialogueCalms).
 const dialogueStarted = new Set();
 const scriptText = {};
@@ -109,6 +116,21 @@ function scriptMagicOf(text) {
 const mergeMagic = (into, m) => { for (const k of ['cast', 'remove']) for (const v of m[k]) into[k].add(v); };
 // ENAM (SPEL/ALCH/ENCH): effect i16, skill i8, attr i8, range i32, area i32, duration i32, magMin i32, magMax i32.
 const enamEffects = (rec) => rec.subs.filter(([s, d]) => s === 'ENAM' && d.length >= 24).map(([, d]) => [d.readInt16LE(0), d.readInt8(3)]);
+// Finding 1870: what raises a character's magicka maximum: [points of Fortify Intelligence, multiples of Intelligence
+// (Fortify Maximum Magicka, a tenth each)], the largest roll. By potion, spell and enchantment; then by enchanted item,
+// with 1 as the third number when it works while worn.
+const raises = {};
+const enchRaise = {};
+function noteRaise(to, id, rec) {
+  let int = 0, mult = 0;
+  for (const [s, d] of rec.subs) {
+    if (s !== 'ENAM' || d.length < 24) continue;
+    const eff = d.readInt16LE(0), most = Math.max(0, d.readInt32LE(20));
+    if (eff === 79 && d.readInt8(3) === 1) int += most;
+    else if (eff === 84) mult += most / 10;
+  }
+  if (int > 0 || mult > 0) to[id] = [int, Math.round(mult * 100) / 100, 0]; else delete to[id];
+}
 const races = {};
 const birthsigns = {}; // OT3-1090
 const classes = {};
@@ -150,7 +172,7 @@ function itemFacts(type, id, rec) {
   const [vs, vo, v16] = VALUE_AT[type] ?? [];
   const vd = vs ? sub(rec, vs) : undefined;
   if (vd && vd.length >= vo + (v16 ? 2 : 4)) itemValues[id] = Math.max(0, v16 ? vd.readUInt16LE(vo) : vd.readInt32LE(vo));
-  if (type === 'ALCH') effects[id] = enamEffects(rec);
+  if (type === 'ALCH') { effects[id] = enamEffects(rec); noteRaise(raises, id, rec); }
   if (type === 'INGR') {
     // IRDT: weight f32, value i32, effect i32[4], skill i32[4], attribute i32[4]; -1 = no effect.
     const d = sub(rec, 'IRDT');
@@ -190,7 +212,14 @@ function scan(path) {
       const result = zstr(sub(rec, 'BNAM'));
       if (!result) continue;
       for (const f of dialogueFightsOf(result, zstr(sub(rec, 'ONAM')).toLowerCase())) dialogueFights.add(f.join('\0'));
+      for (const c of dialogueCastsOf(result, zstr(sub(rec, 'ONAM')).toLowerCase())) dialogueCasts.add(c.join('\0'));
+      for (const a of questAttacksOf(result, zstr(sub(rec, 'ONAM')), rec.subs, zstr)) questAttacks.add(a.join('\0'));
       for (const id of scriptsStartedBy(result)) dialogueStarted.add(id);
+      // Finding 620: and what the result itself calms, on anybody but its speaker.
+      const talker = zstr(sub(rec, 'ONAM')).toLowerCase();
+      if (talker) for (const [actor, what, value] of calmLinesOf(result)) if (actor !== talker) resultCalms.add([`@dialogue:${talker}`, actor, what, value].join('\0'));
+      if (/(add|remove)item/i.test(result)) itemResults.push([result, zstr(sub(rec, 'ONAM')).toLowerCase()]);
+      if (/pcraiserank/i.test(result)) rankResults.push([result, zstr(sub(rec, 'ONAM')).toLowerCase(), zstr(sub(rec, 'FNAM')).toLowerCase()]);
       const m = scriptMagicOf(result);
       if (m.cast.size === 0 && m.remove.size === 0) continue;
       const speaker = zstr(sub(rec, 'ONAM')).toLowerCase() || '*';
@@ -217,6 +246,7 @@ function scan(path) {
       const id = zstr(sub(rec, 'NAME')).toLowerCase();
       if (!id) continue;
       effects[id] = enamEffects(rec);
+      noteRaise(enchRaise, id, rec);
       // ENDT: type i32, cost i32, charge i32, flags i32 (1 = autocalc).
       const d = sub(rec, 'ENDT');
       if (d && d.length >= 16 && (d.readInt32LE(12) & 1) === 0) enchCharge[id] = d.readInt32LE(8);
@@ -232,6 +262,7 @@ function scan(path) {
     if (type === 'NPC_') {
       const fn = zstr(sub(rec, 'FNAM')).trim();
       if (fn) npcName[id] = fn; else delete npcName[id];
+      npcFaction[id] = zstr(sub(rec, 'ANAM')).toLowerCase();
     }
     if (SCRIPTED.has(type)) {
       const scri = zstr(sub(rec, 'SCRI')).toLowerCase();
@@ -253,8 +284,11 @@ function scan(path) {
       // OT3-322: the type decides what a client may drop from its own book (playerstate.ts).
       const spdt = sub(rec, 'SPDT');
       const t = spdt && spdt.length >= 4 ? spdt.readInt32LE(0) : undefined;
-      spells[id] = t === undefined ? { mag, dur } : { mag, dur, t };
+      // Finding 1874: a cost of 0 that is not worked out by the game (flag 1): casting it spends nothing (Eye of Night).
+      const free = t === 0 && spdt.length >= 12 && spdt.readInt32LE(4) <= 0 && (spdt.readInt32LE(8) & 1) === 0;
+      spells[id] = t === undefined ? { mag, dur } : { mag, dur, t, ...(free ? { free } : {}) };
       effects[id] = enamEffects(rec);
+      if (t === 1) delete raises[id]; else noteRaise(raises, id, rec); // an ability's points are in the numbers already
     } else if (type === 'RACE') {
       // RADT: 7 x (skill i32, bonus i32), 8 x (male i32, female i32), then height/weight/flags.
       const d = sub(rec, 'RADT');
@@ -301,6 +335,7 @@ const CONSTANT_CURES = new Set([69, 70, 74, 100]);
 const constantCures = [];
 for (const [item, ench] of Object.entries(itemEnch)) {
   if (effects[ench]) effects[item] = effects[ench];
+  if (enchRaise[ench]) raises[item] = [enchRaise[ench][0], enchRaise[ench][1], enchConstant.has(ench) ? 1 : 0];
   if (enchCharge[ench] !== undefined) (itemMax[item] ??= {}).ch = enchCharge[ench];
   if (enchConstant.has(ench) && (effects[ench] ?? []).some(([e]) => CONSTANT_CURES.has(e))) constantCures.push(item);
 }
@@ -346,13 +381,33 @@ for (const id of [...dialogueStarted].sort()) {
     if (!seen.has(k)) { seen.add(k); dialogueCalms.push([id, actor, what, value]); }
   }
 }
+for (const k of [...resultCalms].sort()) { const [id, actor, what, value] = k.split('\0'); dialogueCalms.push([id, actor, what, Number(value)]); }
+// Finding 621: only the factions where one result gives more than one rank.
+const factionSteps = {};
+for (const [result, speaker, filter] of rankResults) {
+  for (const [f, k] of Object.entries(rankRaisesOf(result, npcFaction[speaker] || filter))) {
+    if (k > 1) factionSteps[f] = Math.max(factionSteps[f] ?? 1, k);
+  }
+}
 const doc = existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {};
 const quest = finish(questState, Array.isArray(doc.questItems) ? doc.questItems : []);
-Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, effects, objectEffects, dialogueEffects,
-  dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, itemMax, itemValues, ownKinds,
-  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, npcNames,
-  rewardArtifacts: quest.rewardArtifacts, magic });
+// Finding 1389: carrier -> quest item it hands to the player in talk -> the stages those lines write. No stages: a line
+// can put it back on them (Sottilde's code book), so a stage says nothing about where it is.
+const handsOver = {};
+{
+  const lines = itemResults.map(([result, speaker]) => handOversOf(result, speaker));
+  const back = new Set(lines.flatMap((l) => l.back.map((b) => b.join('\0'))));
+  for (const [actor, item, stages] of lines.flatMap((l) => l.over)) {
+    if (!quest.questCarriers[actor]?.includes(item)) continue;
+    const row = ((handsOver[actor] ??= {})[item] ??= []);
+    if (!back.has(`${actor}\0${item}`)) for (const s of stages) if (!row.includes(s)) row.push(s);
+  }
+}
+Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, factionSteps, effects, objectEffects, dialogueEffects,
+  dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCasts: [...dialogueCasts].sort().map((k) => k.split('\0')), questAttacks: [...questAttacks].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, magickaRaises: raises, itemMax, itemValues, ownKinds,
+  questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, itemAsks: quest.itemAsks, handsOver, npcNames,
+  rewardArtifacts: quest.rewardArtifacts, respawnQuestActors: quest.respawnQuestActors, killedOnce: quest.killedOnce, keyItems: quest.keyItems, loneItems: quest.loneItems, soldKept: quest.soldKept, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +
-  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${dialogueFights.size} dialogue fights, ${dialogueCalms.length} dialogue calms, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);
+  `${Object.keys(effects).length} effect lists, ${Object.keys(objectEffects).length} scripted objects, ${Object.keys(dialogueEffects).length} dialogue speakers, ${dialogueFights.size} dialogue fights, ${dialogueCasts.size} dialogue casts, ${questAttacks.size} quest attacks, ${dialogueCalms.length} dialogue calms, ${constantCures.length} constant cures, ${Object.keys(itemMax).length} item maxima, ${Object.keys(itemValues).length} item values, ${npcNames.length} unique NPC names`);

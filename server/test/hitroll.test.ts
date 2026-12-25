@@ -28,6 +28,7 @@ interface Lib {
   vanillaChance: (a: object, v: object) => { attack: number; defense: number; chance: number };
   rollVanilla: (r: Roll) => { attack: number; defense: number; chance: number } | null;
   pairRolls: (texts: string[]) => Roll[];
+  cueVerdict: (misses: number, cues: number) => [string, string];
   judgeRate: (pairs: { chance: number; success: boolean }[]) => { n: number; observed: number; expected: number; sd: number; z: number; ok: boolean };
   rollFaults: (r: Roll, own: object) => string[];
 }
@@ -146,4 +147,12 @@ test('OT3-1086: two avatars swinging at once: each roll pairs with its own playe
   assert.deepEqual(parseBlow(blow(3, 1)), { strength: 1, success: true, victim: 'rat', fate: 'applied', by: 3 });
   const pairs = pairRolls([roll(3, 10), roll(4, 90), blow(4, 1), blow(3, 0)]);
   assert.deepEqual(pairs.map((p) => [p.by, p.chance, p.success]), [[4, 90, true], [3, 10, false]]);
+});
+
+test('finding 1918: nearly every miss is heard, none twice, and under ten nothing is judged', { skip: skipLib }, async () => {
+  const { cueVerdict } = await load();
+  const how = (misses: number, cues: number) => cueVerdict(misses, cues)[0];
+  assert.deepEqual([how(51, 51), how(45, 44), how(10, 9)], ['PASS', 'PASS', 'PASS']);
+  assert.deepEqual([how(45, 40), how(34, 0), how(34, 35), how(5, 6)], ['FAIL', 'FAIL', 'FAIL', 'FAIL']);
+  assert.deepEqual([how(8, 8), how(0, 0)], ['NOT JUDGED', 'NOT JUDGED']);
 });

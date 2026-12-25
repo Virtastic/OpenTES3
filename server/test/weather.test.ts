@@ -123,8 +123,9 @@ test('force() sets a region\'s weather for everyone, holder included, and persis
 import { RegionTable } from '../src/core/regiontable';
 import { MAX_NEW_REGIONS_PER_ACCOUNT, PENDING_REGION_MS } from '../src/core/weather';
 import { metrics } from '../src/metrics';
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { tmpDataDir } from './helpers';
 // @ts-expect-error plain ESM tool, no types
 import { buildWeatherRegions } from '../tools/weather-regions.mjs';
@@ -279,4 +280,58 @@ test('OT3-582: weather-regions.mjs lists each region with its chances and each e
   assert.equal(rt.has('Ascadian Isles Region'), true);
   assert.equal(rt.regionOfCell('1,-5'), 'ascadian isles region');
   assert.equal(rt.regionOfCell('shop'), undefined);
+});
+
+// Finding 721 (OT3-1063): Mournhold's streets are INTERIOR cells with a sky and a region of their own
+// ("behaves like exterior"). The region table listed exterior cells only, so a declaration from there was
+// never where the server had the player: nobody held Mournhold's weather, and two friends side by side each
+// stood under the weather their own game rolled (live 2026-12-18 20:05:46, weather.region_not_here).
+const esmSub = (name: string, data: Buffer) => { const hd = Buffer.alloc(8); hd.write(name, 0, 'latin1'); hd.writeUInt32LE(data.length, 4); return Buffer.concat([hd, data]); };
+const esmZ = (s: string) => Buffer.from(s + '\0', 'latin1');
+const esmRec = (type: string, subs: Buffer[]) => { const body = Buffer.concat(subs); const hd = Buffer.alloc(16); hd.write(type, 0, 'latin1'); hd.writeUInt32LE(body.length, 4); return Buffer.concat([hd, body]); };
+const esmCell = (name: string, flags: number, region?: string) => {
+  const d = Buffer.alloc(12); d.writeUInt32LE(flags, 0);
+  return esmRec('CELL', [esmSub('NAME', esmZ(name)), esmSub('DATA', d), ...(region ? [esmSub('RGNN', esmZ(region))] : [])]);
+};
+
+test('finding 721: two friends in Mournhold stand under one sky: the first there holds its weather, the other hears it', async () => {
+  const dir = tmpDataDir();
+  const file = join(dir, 'T.esm');
+  writeFileSync(file, Buffer.concat([esmRec('TES3', [esmSub('HEDR', Buffer.alloc(300))]),
+    esmRec('REGN', [esmSub('NAME', esmZ('Mournhold Region')), esmSub('WEAT', Buffer.from([40, 30, 10, 10, 10, 0, 0, 0]))]),
+    esmCell('Mournhold, Great Bazaar', 0x81, 'Mournhold Region'), // interior, behaves like exterior
+    esmCell('Mournhold, Godsreach', 0x81, 'Mournhold Region'),
+    esmCell('Mournhold, Godsreach', 0x81), // a later file without RGNN keeps the region
+    esmCell('Mournhold, Craftsmen\'s Hall', 0x01, 'Mournhold Region'), // a room: no sky, so no weather
+  ]));
+  const table = new RegionTable(buildWeatherRegions([file]));
+  assert.equal(table.regionOfCell('mournhold, great bazaar'), 'mournhold region');
+  assert.equal(table.regionOfCell('mournhold, godsreach'), 'mournhold region');
+  assert.equal(table.regionOfCell("mournhold, craftsmen's hall"), undefined);
+
+  const h = tabled({ table });
+  const a = h.add(1, 'mournhold, great bazaar');
+  const b = h.add(2, 'mournhold, godsreach');
+  h.enter(a, 'mournhold region');
+  h.enter(b, 'mournhold region');
+  await h.tick(0);
+  assert.equal(h.weather.holderOf('mournhold region'), 1);
+  h.say(a, 'mournhold region', 4); // rain
+  await h.tick(0);
+  assert.deepEqual(sentOf(b).filter((e) => e.name === 'WorldWeather').at(-1)?.body, { region: 'mournhold region', current: 4 });
+  // Still judged by where the server has the player: nobody claims it from Vvardenfell.
+  const c = h.add(3, '1,-5');
+  h.enter(c, 'mournhold region');
+  await h.tick(PENDING_REGION_MS);
+  assert.equal(h.weather.regionOf(3), undefined);
+});
+
+const retail721 = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))]
+  .find((d): d is string => !!d && existsSync(join(d, 'Tribunal.esm')) && existsSync(join(d, 'Morrowind.esm')));
+test('finding 721, retail: each of Mournhold\'s five outdoor districts has its region', { skip: retail721 ? false : 'no retail Tribunal.esm' }, () => {
+  const t = new RegionTable(buildWeatherRegions([join(retail721!, 'Morrowind.esm'), join(retail721!, 'Tribunal.esm')]));
+  for (const c of ['godsreach', 'great bazaar', 'plaza brindisi dorom', 'royal palace: courtyard', 'temple courtyard'])
+    assert.equal(t.regionOfCell(`mournhold, ${c}`), 'mournhold region', c);
+  assert.equal(t.regionOfCell('mournhold, royal palace: reception area'), undefined, 'a room');
+  assert.equal(t.has('mournhold region'), true);
 });

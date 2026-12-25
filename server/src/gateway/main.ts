@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WORLD_ID, WorldSupervisor, reapOrphanWorlds } from './worlds';
-import { rendererPolicy, startDirectory } from './directory';
+import { fxPolicy, rendererPolicy, startDirectory } from './directory';
 import { layerRouterFrom, releaseCrashedLayer } from './layers';
 import { LeaseStore } from '../persist/leasestore';
 import { readCharacterCards } from '../persist/playerstore';
@@ -29,6 +29,7 @@ import { HARNESS_PASSWORD } from '../auth/harness';
 import { log, enableFileLog } from '../log';
 import { metrics } from '../metrics';
 import { mwDataRoutes } from '../net/mwdata-routes';
+import { mwdataCeiling, SharedLine } from '../net/sharedline';
 import { chooserRoute, clientRoutes, defaultClientDir } from '../net/client-routes';
 import { lockerPublicBase } from '../data/fsstorage';
 import { writeCaddyfile } from '../net/admin/caddy-config';
@@ -246,6 +247,8 @@ const directory = await startDirectory({
   singlePlayer: () => config.setup.singlePlayer,
   // OT3-258: the WebGPU rollout ([renderer]) and its live kill switch (<sharedDir>/webgpu-off).
   renderer: rendererPolicy(config.renderer, sharedDir),
+  // OT3-1743: [fx] off, the per-effect kill list (edit + restart; no rebake), and <sharedDir>/exact-off (finding 2074; no restart).
+  fx: fxPolicy(config.fx.off, sharedDir),
   metricsToken: config.metrics.enabled ? config.metrics.token : '',
   frontDoor: frontDoor.route,
   // The operator's uploaded game files, from the SHARED dir — the same one the dashboard
@@ -254,12 +257,15 @@ const directory = await startDirectory({
   // page rather than the next restart.
   mwdata: mwDataRoutes({
     gameDataDir: gameDataDir(sharedDir),
+    iniDirs: [sharedDir], // OT3-2657
     modDoc: () => presentMods(gameDataDir(sharedDir), readModDoc(sharedDir)),
     allowStockSwap: () => config.content.allowStockSwap,
     meshCleanup: () => config.engine.meshCleanup,
     meshCollisionFixes: () => config.engine.meshCollisionFixes,
     dataOrigin: () => config.content.dataOrigin,
     mayServe: frontDoor.mwdataGate,
+    packAtStart: true, // finding 1631
+    line: new SharedLine(mwdataCeiling(config.limits.mwdataMbit ?? 0, sharedDir)), // finding 1933
   }),
   // The player app (./play mounted at /client), served here so Caddy is optional (#203).
   ...(existsSync(defaultClientDir()) ? { client: clientRoutes({

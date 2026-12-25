@@ -20,6 +20,11 @@ namespace ESM
     struct GlobalMap;
 }
 
+namespace MWBase
+{
+    struct WorldMapTile;
+}
+
 namespace SceneUtil
 {
     class WorkQueue;
@@ -73,6 +78,14 @@ namespace MWRender
         void ensureLoaded();
 
         void asyncWritePng();
+
+        /// MP (OT3-2104): online there is no save game to keep the overlay in, so it is kept per explored
+        /// cell. A tile is sTileSize x sTileSize pixels from the south-west corner, two bytes each (big
+        /// endian): 1 bit painted, 5 bits each of red, green and blue. Empty: nothing is painted there (yet).
+        static constexpr int sTileSize = 18;
+        std::string getTile(int cellX, int cellY) const;
+        /// Paints stored tiles back. A cell painted since the page opened keeps the newer picture.
+        void setTiles(const std::vector<MWBase::WorldMapTile>& tiles);
 
     private:
         struct WritePng;

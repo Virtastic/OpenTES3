@@ -5,6 +5,8 @@
 #include <osg/Texture2DArray>
 #include <osgUtil/CullVisitor>
 
+#include <components/debug/debuglog.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/nodecallback.hpp>
@@ -84,7 +86,22 @@ namespace SceneUtil
                 if (sm.getEye(cv) == Stereo::Eye::Right)
                     applyRight(vdd->mCamera);
             }
-            vdd->mCamera->accept(*cv);
+            // Finding 1398: the water's, the sky's, the map's and the doll's cameras come through here.
+            const osg::Camera& camera = *vdd->mCamera;
+            const Misc::CullingFor scope(camera.getName());
+            const osg::RefMatrix* parent = cv->getModelViewMatrix();
+            const bool view = Misc::usableMatrix(camera.getViewMatrix());
+            const bool projection = Misc::usableMatrix(camera.getProjectionMatrix());
+            if (view && projection && (parent == nullptr || Misc::usableMatrix(*parent)))
+                vdd->mCamera->accept(*cv);
+            else
+            {
+                static Misc::SayRarelyEach say;
+                if (say.due(Misc::CullingFor::camera(), Misc::steadySeconds()))
+                    Log(Debug::Error) << "Refused, not a number: the view of " << Misc::CullingFor::camera() << ", its own "
+                                      << (!view ? "place" : !projection ? "projection" : "is right, the one it hangs on is not")
+                                      << ". Its last picture stays.";
+            }
         }
         vdd->mFrameNumber = frameNumber;
     }

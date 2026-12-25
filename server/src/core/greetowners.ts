@@ -39,7 +39,8 @@ export interface FoughtRow {
 export class GreetOwners {
   static MEMORY_MS = 6 * 3600_000;
   static MAX_ROWS = 2048;
-  static MAX_OWNERS = 32;
+  /** Finding 513: at 32 the 33rd fighter pushed out the first, whose greeting was then blocked. */
+  static MAX_OWNERS = 1024;
   private rows = new Map<string, FoughtRow>();
 
   private static keyOf(cellKey: string, refKey: string, vphase?: string): string {
@@ -80,6 +81,17 @@ export class GreetOwners {
     for (const [key, row] of this.rows) if (row.cellKey === cellKey && row.ref.key === refKey) { this.rows.delete(key); n++; }
     return n;
   }
+
+  /** Finding 775: the fought copy goes on under another key (the quest moved on in the fight), or in another cell. */
+  rename(fromCell: string, refKey: string, vphase: string, toCell: string, toPhase: string): void {
+    const from = GreetOwners.keyOf(fromCell, refKey, vphase), row = this.rows.get(from);
+    if (!row) return;
+    this.rows.delete(from);
+    const to = GreetOwners.keyOf(toCell, refKey, toPhase), there = this.rows.get(to);
+    this.rows.set(to, { ...row, cellKey: toCell, vphase: toPhase, owners: new Map([...(there?.owners ?? []), ...row.owners]) });
+  }
+
+  all(): IterableIterator<FoughtRow> { return this.rows.values(); }
 
   /** OT3-815: every row (each phase's variant) on this actor, remembered or lapsed. */
   rowsOf(cellKey: string, refKey: string): FoughtRow[] {

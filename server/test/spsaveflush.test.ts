@@ -73,8 +73,8 @@ test('single-player quit leaves for the front page only after the flush is idle'
   const sp = m[1]!.slice(0, m[1]!.indexOf("append('[quit] engine exited — restarting')"));
   const wait = sp.indexOf('__omwSyncIdle(');
   assert.ok(wait >= 0, 'the single-player quit waits for __omwSyncIdle');
-  assert.ok(wait < sp.indexOf("location.href = '/'"), 'and navigates after it');
-  srcMatch(sp, /\.then\(function\(idle\)\{[\s\S]*location\.href = '\/';/, 'the navigation is in the idle callback');
+  assert.ok(wait < sp.indexOf("__omwLeaveTo('/')"), 'and navigates after it');
+  srcMatch(sp, /\.then\(function\(idle\)\{[\s\S]*__omwLeaveTo\('\/'\);/, 'the navigation is in the idle callback');
 });
 
 test('s304 leaves the game page only once IndexedDB holds the quicksave', opts, () => {

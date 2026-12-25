@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdlib>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <osgDB/Registry>
@@ -128,6 +129,47 @@ namespace Resource
             decoded->setOrigin(image.getOrigin());
             return decoded;
         }
+
+        // OT3-1151: A GPU WITHOUT S3TC (Mali, Adreno) refuses every DXT upload and the texture draws
+        // black. checkSupported() cannot see it: the OSG patch says S3TC is there on every WebGL2. The
+        // page asked the context itself (index.html omwGlS3tc). WebGPU has its own answer and decoder.
+        // Finding 664: with S3TC, the sizes WebGL2 does not take still need decoding.
+        bool webGlRefusesS3tc(const osg::Image* image)
+        {
+            // clang-format off
+            const int webgl = MAIN_THREAD_EM_ASM_INT({
+                var r = globalThis.__omwRenderer;
+                if (r && r.chosen === 'webgpu') return 0;
+                return globalThis.__omwGlNoS3tc ? 2 : 1;
+            });
+            // clang-format on
+            return webgl == 2 || (webgl == 1 && !s3tcUploads(image->s(), image->t()));
+        }
+
+        // The texture as RGB(A)8, one level: WebGL2 builds the chain (it can, on uncompressed data).
+        // Null, and the image stays as it was, when the data is short.
+        osg::ref_ptr<osg::Image> decodeWithoutS3tc(const osg::Image& image)
+        {
+            const std::optional<S3tcFormat> format = s3tcFormatOf(image.getPixelFormat());
+            if (!format || image.r() != 1 || image.data() == nullptr)
+                return nullptr;
+            const int level
+                = s3tcDecodeLevel(image.s(), image.t(), static_cast<int>(image.getNumMipmapLevels()));
+            const int width = std::max(1, image.s() >> level);
+            const int height = std::max(1, image.t() >> level);
+            const std::size_t offset = s3tcLevelOffset(*format, image.s(), image.t(), level);
+            const std::size_t size = image.getTotalSizeInBytesIncludingMipmaps();
+            if (offset >= size)
+                return nullptr;
+            osg::ref_ptr<osg::Image> decoded = new osg::Image;
+            decoded->allocateImage(
+                width, height, 1, s3tcDecodedChannels(*format) == 3 ? GL_RGB : GL_RGBA, GL_UNSIGNED_BYTE);
+            if (!decodeS3tc(*format, image.data() + offset, size - offset, width, height, decoded->data()))
+                return nullptr;
+            decoded->setFileName(image.getFileName());
+            decoded->setOrigin(image.getOrigin());
+            return decoded;
+        }
     }
 #endif
 
@@ -167,18 +209,31 @@ namespace Resource
 
         osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(path);
         if (obj)
-            return osg::ref_ptr<osg::Image>(static_cast<osg::Image*>(obj.get()));
-        else
+        {
+            osg::ref_ptr<osg::Image> image(static_cast<osg::Image*>(obj.get()));
+            if (image->data() != nullptr)
+                return image;
+            // OT3-1653: its bytes were freed after its upload. Decoded again below, as a new image: the
+            // texture on the GPU keeps the old one, and state sharing puts it in place of the new texture.
+        }
         {
             // OT3-1676: a miss inside a cell crossing counts as crossTex= (read + decode; the GL upload
             // happens later, at the first draw).
             Misc::CrossTiming::Scope crossTex(Misc::CrossTiming::Tex);
             // A missing file stays the warning image for good. One that is there and still failed was
-            // cut off mid-read: hand the warning image back UNCACHED so the next load tries again.
+            // cut off mid-read: hand a warning image back UNCACHED so the next load tries again. It is the file's
+            // own, filled with the picture once that can be read (finding 1350: refillCutOff).
             // ponytail: a genuinely corrupt file is re-read on every load; cache it if that ever shows in a profile.
             const auto fail = [&]() -> osg::ref_ptr<osg::Image> {
                 if (mVFS->exists(path))
+                {
                     noteTransientLoadFailure();
+                    return mCutOff.standIn(std::string(path.value()), disableFlip, [&] {
+                        osg::ref_ptr<osg::Image> image = createWarningImage();
+                        image->setFileName(std::string(path.value()));
+                        return image;
+                    });
+                }
                 else
                     mCache->addEntryToObjectCache(path.value(), mWarningImage);
                 return mWarningImage;
@@ -340,6 +395,10 @@ namespace Resource
             }
 
 #ifdef __EMSCRIPTEN__
+            if (isS3TC(image) && webGlRefusesS3tc(image))
+                if (osg::ref_ptr<osg::Image> decoded = decodeWithoutS3tc(*image))
+                    image = decoded;
+
             // OT3-1070: give a compressed world texture without stored mips a chain. Retail holds
             // 31 such world textures (the Bloodmoon bear armour a_bear_*, the Mournhold sewer walls
             // and burnt door, the waterfalls, tx_blade00, the Nordic claymore edge, fire, smoke and
@@ -409,6 +468,34 @@ namespace Resource
         }
     }
 
+    void ImageManager::refillCutOff()
+    {
+#ifdef __EMSCRIPTEN__
+        if (mCutOff.size() == 0)
+            return;
+        // play/streamfs.js soon(): 1 here, 0 being fetched now, 2 the fetch failed a moment ago.
+        const auto ready = [](const std::string& path) {
+            return EM_ASM_INT({
+                try { return Module.__omwSoon ? Module.__omwSoon(UTF8ToString($0)) | 0 : 1; } catch (e) { return 1; }
+            }, path.c_str());
+        };
+        std::string filled;
+        const auto load = [&](const std::string& path, bool disableFlip) {
+            filled = path;
+            return getImage(VFS::Path::Normalized(path), disableFlip);
+        };
+        if (mCutOff.refill(ready, load) != 0)
+            Log(Debug::Info) << "Texture cut off earlier is here now: " << filled;
+#endif
+    }
+
+    ImageRelease ImageManager::releaseUploaded(osg::Image& image, int uploads)
+    {
+        return mCache->callLocked(image.getFileName(), [&](osg::Object* cached) {
+            return releaseUploadedImage(image, static_cast<osg::Image*>(cached), uploads);
+        });
+    }
+
     osg::Image* ImageManager::getWarningImage()
     {
         return mWarningImage;
@@ -417,6 +504,17 @@ namespace Resource
     void ImageManager::reportStats(unsigned int frameNumber, osg::Stats* stats) const
     {
         Resource::reportStats("Image", frameNumber, mCache->getStats(), *stats);
+    }
+
+    std::size_t ImageManager::getCachedBytes() const
+    {
+        std::size_t bytes = 0;
+        mCache->call([&](const auto&, osg::Object* object) {
+            const auto* const image = static_cast<const osg::Image*>(object);
+            if (image != nullptr && image->data() != nullptr)
+                bytes += image->getTotalSizeInBytesIncludingMipmaps();
+        });
+        return bytes;
     }
 
 }

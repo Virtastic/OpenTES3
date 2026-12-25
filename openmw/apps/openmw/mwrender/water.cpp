@@ -24,7 +24,10 @@
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/rtt.hpp>
 #include <components/sceneutil/shadow.hpp>
+#include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/waterlamps.hpp>
 #include <components/sceneutil/waterutil.hpp>
+#include <components/settings/values.hpp>
 
 #include <components/misc/constants.hpp>
 #include <components/stereo/stereomanager.hpp>
@@ -47,6 +50,7 @@
 #include "util.hpp"
 #include "vismask.hpp"
 #include "waterlook.hpp"
+#include "webrtcaps.hpp"
 
 namespace MWRender
 {
@@ -85,8 +89,12 @@ namespace MWRender
         {
         public:
             /// @param cullPlane The culling plane (in world space).
-            PlaneCullCallback(const osg::Plane* cullPlane)
+            /// @param maxDistance Cull what is farther than this in front of the eye (0 = no limit).
+            /// @param hiddenMask Node masks left out while the eye is on the side the plane culls (0 = none).
+            PlaneCullCallback(const osg::Plane* cullPlane, const float* maxDistance, const unsigned int* hiddenMask)
                 : mCullPlane(cullPlane)
+                , mMaxDistance(maxDistance)
+                , mHiddenMask(hiddenMask)
             {
             }
 
@@ -103,8 +111,14 @@ namespace MWRender
                     plane.flip();
 
                 cv->getProjectionCullingStack().back().getFrustum().add(plane);
+                if (*mMaxDistance > 0.f) // in eye space; the sky takes only the frustum's own planes
+                    cv->getProjectionCullingStack().back().getFrustum().add(osg::Plane(0.0, 0.0, 1.0, *mMaxDistance));
 
+                const auto traversalMask = cv->getTraversalMask();
+                if (*mHiddenMask != 0 && mCullPlane->distance(eyePoint) < 0)
+                    cv->setTraversalMask(traversalMask & ~*mHiddenMask);
                 traverse(node, cv);
+                cv->setTraversalMask(traversalMask);
 
                 // undo
                 cv->getProjectionCullingStack().back().getFrustum().set(origPlaneList);
@@ -112,6 +126,8 @@ namespace MWRender
 
         private:
             const osg::Plane* mCullPlane;
+            const float* mMaxDistance;
+            const unsigned int* mHiddenMask;
         };
 
         class FlipCallback : public SceneUtil::NodeCallback<FlipCallback, osg::Node*, osgUtil::CullVisitor*>
@@ -179,7 +195,7 @@ namespace MWRender
     public:
         ClipCullNode()
         {
-            addCullCallback(new PlaneCullCallback(&mPlane));
+            addCullCallback(new PlaneCullCallback(&mPlane, &mMaxDistance, &mHiddenMask));
 
             mClipNodeTransform = new osg::Group;
             mClipNodeTransform->addCullCallback(new FlipCallback(&mPlane, &mPublishWebClip));
@@ -207,12 +223,18 @@ namespace MWRender
         /// `clipPlane` uniform each cull (webShaderClipPlane). No effect on desktop.
         void setPublishWebClip(bool publish) { mPublishWebClip = publish; }
 
+        void setMaxDistance(float distance) { mMaxDistance = distance; }
+
+        void setHiddenMask(unsigned int mask) { mHiddenMask = mask; }
+
     private:
         osg::ref_ptr<osg::Group> mClipNodeTransform;
         osg::ref_ptr<osg::ClipNode> mClipNode;
 
         osg::Plane mPlane;
         bool mPublishWebClip = false;
+        float mMaxDistance = 0.f;
+        unsigned int mHiddenMask = 0;
     };
 
     /// This callback on the Camera has the effect of a RELATIVE_RF_INHERIT_VIEWPOINT transform mode (which does not
@@ -279,6 +301,7 @@ namespace MWRender
             stateset->addUniform(new osg::Uniform("waterAbsorb", osg::Vec3f()));
             stateset->addUniform(new osg::Uniform("waterDeep", osg::Vec3f()));
             stateset->addUniform(new osg::Uniform("underwaterColour", osg::Vec3f()));
+            stateset->addUniform(new osg::Uniform("waterSea", osg::Vec4f()));
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* /*nv*/) override
@@ -294,6 +317,8 @@ namespace MWRender
                 u->set(mLook.mDeep);
             if (osg::Uniform* u = stateset->getUniform("underwaterColour"))
                 u->set(mLook.mUnderwaterColour);
+            if (osg::Uniform* u = stateset->getUniform("waterSea"))
+                u->set(mLook.mSea);
         }
 
     private:
@@ -310,6 +335,10 @@ namespace MWRender
         {
             setDepthBufferInternalFormat(GL_DEPTH24_STENCIL8);
             mClipCullNode = new ClipCullNode;
+            // OT3-2486: seen from above, the water's own colour covers every pixel of the sky in here. What no
+            // land covers keeps the clear colour, which is the fog's (inherited from the main camera).
+            if (!Settings::water().mWebRefractionSky)
+                mClipCullNode->setHiddenMask(Mask_Sky | Mask_Sun);
 #ifdef __EMSCRIPTEN__
             // OT3-1014: the shader clip follows the clip node (clipFudge and flip included).
             mClipCullNode->setPublishWebClip(true);
@@ -332,6 +361,22 @@ namespace MWRender
             fog->setEnd(10000000);
             camera->getOrCreateStateSet()->setAttributeAndModes(
                 fog, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+#ifdef __EMSCRIPTEN__
+            // The web's shaders read these and not the osg::Fog above (OT3-1541), and the haze is a uniform of its own:
+            // the bottom was fogged here and again with the water's surface.
+            const auto force = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE;
+            camera->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_Fog_start", 10000000.f), force);
+            camera->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_Fog_end", 10000000.f), force);
+            camera->getOrCreateStateSet()->addUniform(new osg::Uniform("osg_Fog_scale", 0.f), force);
+            camera->getOrCreateStateSet()->addUniform(
+                new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f)), force);
+#endif
+
+            // OT3-2556: everything in this picture lies under the surface, where no rain falls: dry, and else as
+            // RenderingManager::updatePbrLite tells the scene.
+            camera->getOrCreateStateSet()->addUniform(new osg::Uniform("pbrState",
+                osg::Vec4f(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, 0.f,
+                    Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f)));
 
             camera->addChild(mClipCullNode);
             camera->setNodeMask(Mask_RenderToTexture);
@@ -403,9 +448,9 @@ namespace MWRender
             // is instead smoothed in water.frag with a small multi-tap blur on the reflection sample.
             : RTTNode(rttSize, rttSize, 0, false, 0, StereoAwareness::Aware, shouldAddMSAAIntermediateTarget())
         {
+            mClipCullNode = new ClipCullNode;
             setInterior(isInterior);
             setDepthBufferInternalFormat(GL_DEPTH24_STENCIL8);
-            mClipCullNode = new ClipCullNode;
 #ifdef __EMSCRIPTEN__
             // OT3-1016: the shader clip follows the clip node, as the refraction's does (OT3-1014). The
             // shaders clip in the frame of the camera's mirrored view, so the old world-space plane
@@ -439,6 +484,16 @@ namespace MWRender
 #endif
 
             SceneUtil::ShadowManager::instance().disableShadowsForStateSet(*camera->getOrCreateStateSet());
+
+            if (mDistance > 0.f)
+            {
+                const auto force = osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE;
+                camera->getOrCreateStateSet()->setAttributeAndModes(mFog, force);
+                // The web's shaders read these and not the osg::Fog.
+                camera->getOrCreateStateSet()->addUniform(mFogStart, force);
+                camera->getOrCreateStateSet()->addUniform(mFogEnd, force);
+                camera->getOrCreateStateSet()->addUniform(mFogScale, force);
+            }
         }
 
         void apply(osg::Camera* camera) override
@@ -447,9 +502,26 @@ namespace MWRender
             camera->setCullMask(mNodeMask);
         }
 
+        /// OT3-2417: the scene's fog, closer in the mirror, so that what the distance limit leaves out is
+        /// already haze. Every frame; without the limit the mirror has the scene's own.
+        void setSceneFog(float start, float end, const osg::Vec4f& color)
+        {
+            if (mDistance <= 0.f)
+                return;
+            if (!mInterior)
+                WaterLook::mirrorFog(start, end, mDistance);
+            mFog->setStart(start);
+            mFog->setEnd(end);
+            mFog->setColor(color);
+            mFogStart->set(start);
+            mFogEnd->set(end);
+            mFogScale->set(end - start > 1e-4f ? 1.f / (end - start) : 0.f);
+        }
+
         void setInterior(bool isInterior)
         {
             mInterior = isInterior;
+            mClipCullNode->setMaxDistance(mInterior ? 0.f : mDistance);
             mNodeMask = calcNodeMask();
         }
 
@@ -500,6 +572,11 @@ namespace MWRender
         osg::Node::NodeMask mNodeMask;
         osg::Matrix mViewMatrix{ osg::Matrix::identity() };
         bool mInterior;
+        float mDistance = Settings::water().mWebReflectionDistance; // OT3-2417: 0 = no limit
+        osg::ref_ptr<osg::Fog> mFog{ new osg::Fog };
+        osg::ref_ptr<osg::Uniform> mFogStart{ new osg::Uniform("osg_Fog_start", 0.f) };
+        osg::ref_ptr<osg::Uniform> mFogEnd{ new osg::Uniform("osg_Fog_end", 100000.f) };
+        osg::ref_ptr<osg::Uniform> mFogScale{ new osg::Uniform("osg_Fog_scale", 0.f) };
     };
 
     /// DepthClampCallback enables GL_DEPTH_CLAMP for the current draw, if supported.
@@ -622,9 +699,23 @@ namespace MWRender
 
         if (Settings::water().mShader)
         {
+#ifdef __EMSCRIPTEN__
+            const unsigned int rttSize = WebRtCaps::waterTextureSize(Settings::water().mRttSize); // OT3-1822
+#else
             const unsigned int rttSize = Settings::water().mRttSize;
+#endif
 
-            mReflection = new Reflection(rttSize, mInterior);
+#ifdef __EMSCRIPTEN__
+            // OT3-1692 (WS2): an exterior reflection at detail 0 holds only the sky (calcNodeMask), which is
+            // low frequency and distorted by the waves: a 256 target looks the same as rtt size (1024 on
+            // mid/high) at 1/16 of the fill and memory. Interiors (detail clamped to 2) keep rtt size, and so
+            // does any exterior with geometry reflections opted back in (?refldetail=N).
+            const unsigned int reflectionRttSize
+                = reflectionIsSkyOnly() ? std::min(rttSize, 256u) : rttSize;
+#else
+            const unsigned int reflectionRttSize = rttSize;
+#endif
+            mReflection = new Reflection(reflectionRttSize, mInterior);
             mReflection->setWaterLevel(mTop);
             mReflection->setScene(mSceneRoot);
             if (mCullCallback)
@@ -744,6 +835,14 @@ namespace MWRender
                 stateset->addUniform(new osg::Uniform("rippleMap", 4));
             }
             stateset->addUniform(new osg::Uniform("nodePosition", osg::Vec3f(mWater->getPosition())));
+            // OT3-1517 IW1: interior water drops the fake sun's glint and takes the 4 nearest lamps'. Exterior and
+            // [Water] web interior lamp glint = false: waterInterior 0, count 0, the stock shader path.
+            stateset->addUniform(new osg::Uniform("waterInterior", 0.f));
+            stateset->addUniform(new osg::Uniform("waterLightCount", 0));
+            stateset->addUniform(new osg::Uniform(
+                osg::Uniform::FLOAT_VEC4, "waterLights", static_cast<int>(SceneUtil::WaterLamps::sMaxLamps)));
+            stateset->addUniform(new osg::Uniform(
+                osg::Uniform::FLOAT_VEC4, "waterLightColors", static_cast<int>(SceneUtil::WaterLamps::sMaxLamps)));
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
@@ -761,15 +860,69 @@ namespace MWRender
                 stateset->setTextureAttributeAndModes(4, mRipples->getColorTexture(), osg::StateAttribute::ON);
             }
             stateset->getUniform("nodePosition")->set(osg::Vec3f(mWater->getPosition()));
+            updateLamps(stateset, cv);
         }
 
     private:
+        void updateLamps(osg::StateSet* stateset, osgUtil::CullVisitor* cv)
+        {
+            using namespace SceneUtil::WaterLamps;
+            const bool interior = mWater->isUnderRoof();
+            const bool enabled = Settings::water().mWebInteriorLampGlint;
+            stateset->getUniform("waterInterior")->set(interior && enabled ? 1.f : 0.f);
+            Picked picked;
+            if (interior && enabled)
+            {
+                if (!mLightManager)
+                {
+                    const osg::NodePath& path = cv->getNodePath();
+                    for (auto it = path.rbegin(); it != path.rend() && !mLightManager; ++it)
+                        mLightManager = dynamic_cast<SceneUtil::LightManager*>(*it);
+                }
+                if (mLightManager && cv->getFrameStamp())
+                {
+                    // The same view and list the light manager lights the room with (OT3-1049: per view).
+                    const osg::RefMatrix* view = cv->getCurrentRenderStage()->getInitialViewMatrix();
+                    const size_t frame = cv->getFrameStamp()->getFrameNumber();
+                    const osg::Matrixf invView = osg::Matrixf::inverse(*view);
+                    mScratch.clear();
+                    for (const auto& b : mLightManager->getLightsInViewSpace(cv, view, frame))
+                    {
+                        const osg::Vec3f c = b.mViewBound.center();
+                        const osg::Vec4f spec = b.mLightSource->getLight(frame)->getSpecular();
+                        Lamp l;
+                        l.mViewX = c.x();
+                        l.mViewY = c.y();
+                        l.mViewZ = c.z();
+                        l.mWorldZ = (c * invView).z();
+                        l.mRadius = b.mViewBound.radius();
+                        l.mR = spec.r();
+                        l.mG = spec.g();
+                        l.mB = spec.b();
+                        mScratch.push_back(l);
+                    }
+                    picked = pick(mScratch, mWater->getWaterLevel(), interior, enabled);
+                }
+            }
+            osg::Uniform* pos = stateset->getUniform("waterLights");
+            osg::Uniform* col = stateset->getUniform("waterLightColors");
+            for (size_t i = 0; i < sMaxLamps; ++i)
+            {
+                const Lamp& l = picked.mLamps[i];
+                pos->setElement(i, osg::Vec4f(l.mViewX, l.mViewY, l.mViewZ, l.mRadius));
+                col->setElement(i, osg::Vec4f(l.mR, l.mG, l.mB, 1.f));
+            }
+            stateset->getUniform("waterLightCount")->set(static_cast<int>(picked.mCount));
+        }
+
         Water* mWater;
         Reflection* mReflection;
         Refraction* mRefraction;
         Ripples* mRipples;
         osg::ref_ptr<osg::Program> mProgram;
         osg::ref_ptr<osg::Texture2D> mNormalMap;
+        SceneUtil::LightManager* mLightManager = nullptr;
+        std::vector<SceneUtil::WaterLamps::Lamp> mScratch;
     };
 
     void Water::createShaderWaterStateSet(osg::Node* node)
@@ -807,7 +960,9 @@ namespace MWRender
         // 0 on desktop (real MSAA available there), so the desktop reflection stays pixel-identical.
         // (a separate integer enable-define because the GLSL preprocessor #if is integer-only)
 #ifdef __EMSCRIPTEN__
-        defineMap["reflectionBlurEnabled"] = "1";
+        // OT3-1692 (WS1): the blur exists for reflected geometry edges; a sky-only reflection has none, so
+        // it reads one tap (4 texture reads fewer per water pixel, same look).
+        defineMap["reflectionBlurEnabled"] = reflectionIsSkyOnly() ? "0" : "1";
         defineMap["reflectionBlur"] = "0.006";
 #else
         defineMap["reflectionBlurEnabled"] = "0";
@@ -883,6 +1038,8 @@ namespace MWRender
     {
         bool isInterior = !store->getCell()->isExterior();
         bool wasInterior = mInterior;
+        // OT3-2699: Mournhold's open-air cells are interiors with a sky and the real sun: its glint stays on their water.
+        mUnderRoof = isInterior && !store->getCell()->isQuasiExterior();
         if (!isInterior)
         {
             mWaterNode->setPosition(
@@ -896,6 +1053,17 @@ namespace MWRender
         }
         if (mInterior != wasInterior && mReflection)
             mReflection->setInterior(mInterior);
+#ifdef __EMSCRIPTEN__
+        // OT3-1692: the reflection size and the blur define depend on interior/exterior; rebuild on the
+        // switch (a load screen, never per frame).
+        if (mInterior != wasInterior && mReflection)
+            updateWaterMaterial();
+#endif
+    }
+
+    bool Water::reflectionIsSkyOnly() const
+    {
+        return !mInterior && Settings::water().mReflectionDetail <= 0;
     }
 
     void Water::setHeight(const float height)
@@ -997,6 +1165,12 @@ namespace MWRender
     void Water::clearRipples()
     {
         mSimulation->clear();
+    }
+
+    void Water::setSceneFog(float start, float end, const osg::Vec4f& color)
+    {
+        if (mReflection)
+            mReflection->setSceneFog(start, end, color);
     }
 
     void Water::showWorld(bool show)

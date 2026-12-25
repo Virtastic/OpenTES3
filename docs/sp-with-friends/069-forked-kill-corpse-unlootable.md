@@ -20,7 +20,7 @@
 
 ## What happened (live, release 6/7, `docker logs --since 3h opentes3-mp`, read-only)
 
-Three players in a party (Kotakemba, PeraLozac, Vibe) in "Seyda Neen, Lighthouse":
+Three players in a party in "Seyda Neen, Lighthouse":
 
 - 17:59:55: their fight with Thavere Vedrano forks (`phase.fork`, members 3); the peer stands up the variant.
 - 18:04:28: the variant dies (`phase.fork_killed`, `phase.variant_death` witnesses 3). It is torn down and retired

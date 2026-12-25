@@ -117,7 +117,9 @@ namespace MWClass
 
     // The roll itself (OT3-664: factored out of insertObjectRendering so the server's respawn pace
     // can re-roll a list in a cell the peer keeps loaded, rerollLevelledSpawn below).
-    void CreatureLevList::rollNow(const MWWorld::Ptr& ptr, CreatureLevListCustomData& customData) const
+    // Finding 880: `certain` = the spot of a creature the server's pace brings back: never rolled empty.
+    void CreatureLevList::rollNow(
+        const MWWorld::Ptr& ptr, CreatureLevListCustomData& customData, bool certain) const
     {
         const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
@@ -131,7 +133,7 @@ namespace MWClass
                 ptr.getRefData().getPosition().asVec3(), ptr.getCell());
         const ESM::RefId& id = MWMechanics::getLevelledItem(
             store.get<ESM::CreatureLevList>().find(ptr.getCellRef().getRefId()), true, prng,
-            avatarLevel > 0 ? std::optional<int>(avatarLevel) : std::nullopt);
+            avatarLevel > 0 ? std::optional<int>(avatarLevel) : std::nullopt, certain);
         // Said once per roll so the harness can see which level the world was scaled to. OT3-663:
         // only where the roll is used (the sim peer; a client never rolls, localSpawnsEnabled, and
         // used to print a level it then threw away), and on the sim peer a roll that found no
@@ -233,7 +235,11 @@ namespace MWClass
         customData.mSpawn = true;
         // The roll deletes the previous creature (the corpse) and places a fresh one at the list's
         // spot, rolled at the level the avatars around it give (nearestAvatarLevel, OT3-663).
-        static_cast<const CreatureLevList&>(list.getClass()).rollNow(list, customData);
+        // OT3-1063 finding 880: AND NEVER ROLLS IT EMPTY. The list's chance of nothing (75% for a cliff racer)
+        // is for a cell load. In single player an empty spot is rolled again at the next load; the peer never
+        // loads a cell anew while people keep walking through it, so each empty re-roll took the spot out
+        // for good and a busy place died out, the corpse left lying.
+        static_cast<const CreatureLevList&>(list.getClass()).rollNow(list, customData, true);
         Log(Debug::Info) << "[mp] levelled reroll " << list.getCellRef().getRefId() << " in "
                          << MWMP::cellKeyOf(*list.getCell()) << " (server pace)";
         return true;

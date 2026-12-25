@@ -31,6 +31,10 @@
 //      empty, item_state_stale_unbelieved) and only 500 gold, and Galbedir's price for the
 //      smallest Fire Damage on a ring is about 2,600 (fEnchantmentValueMult 1000 x 2.6 points),
 //      so the window refused for gold (finding 050's note).
+//   9. (last, findings 1690 and 1691, a VERDICT line each) A, then B, make the SAME spell under the same name: Light, 5 to
+//      20 points, 60 s. Each pays the window's price once. Both log out and in: each one's stored book still names a made spell
+//      of that name, and the server refused nothing. A's judges 1690 (a cheap spell with a range was refused and lost),
+//      B's 1691 (the second maker's was); when A's is lost, B's says nothing about 1691.
 //   8. No refusal (a dialogue lock held against the friend), anomaly, rubber-band or kick naming
 //      either player, through the purchases too; no Lua errors.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
@@ -47,6 +51,7 @@ import assert from 'node:assert/strict';
 import { BOOT, RETAIL, ownerToken, staffCommand } from './_phase.mjs';
 import { STEP, GOLD, joinFresh, srv } from './_journey.mjs';
 import { bot, closeAll, countOf, goldOf, goodbye, openService, purseOf, talkTo } from './_dialogue.mjs';
+import { verdicts } from './_verdicts.mjs';
 import { invCount, markAs, nameOf, noiseFor, recordUntil } from './_systems.mjs';
 
 export const managedPeer = true;
@@ -62,6 +67,8 @@ export const RING = 'expensive_ring_01', GEM = 'misc_soulgem_common', SOUL = 'mu
 // 2.6 enchant points x fEnchantmentValueMult 1000, then his barter offer: about 2,600-3,000.
 export const ENCHANT_GOLD = 5000;
 export const SPELL_A = 'Ember of A', SPELL_B = 'Ember of B', RING_B = 'Ring of B';
+
+export const LAMP = 'Lamp of Two', LAMP_TEACHER = 'light', LAMP_MAKE = `spellmake:Light:5-20x60:${LAMP}`;
 
 const recordInfo = async (c) => JSON.parse(await c.eval('window.omw.state.netRecordInfo||"{}"'));
 const namedExpr = (name) =>
@@ -88,6 +95,7 @@ async function visit(ctx, c, npc, mode, side) {
 }
 
 export default async function run(ctx) {
+  const v = verdicts(ctx, { 1690: 'a cheap spell with a range is kept', 1691: 'the second maker of the same spell keeps it' });
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer('-3,-2')) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
   const boot = { ...BOOT, startCell: HALL };
@@ -218,5 +226,39 @@ export default async function run(ctx) {
   assert.deepEqual(noise.map((e) => e.event), [], `the server objected to a service window: ${JSON.stringify(noise).slice(0, 800)}`);
   const errs = a.luaErrors().concat(b.luaErrors());
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
-  ctx.log('PASS: two players used the spellmaker and the enchanter at once and in turn, closing cost nothing, and both bought: a spell each at once, an enchantment');
+  ctx.log('ok: two players used the spellmaker and the enchanter at once and in turn, closing cost nothing, and both bought: a spell each at once, an enchantment');
+  await v.play(() => sameSpell(ctx, v, a, b, boot, names));
+  ctx.log('PASS: the services for two players, and the same cheap spell made by both is in both books after a relog');
+}
+
+/** Leg 9: findings 1690 and 1691. */
+async function sameSpell(ctx, v, a, b, boot, names) {
+  const sides = [{ n: 1690, who: 'A', label: 'se-a', c: a, mark: MA, side: 0 }, { n: 1691, who: 'B', label: 'se-b', c: b, mark: MB, side: Math.PI }];
+  for (const s of sides) {
+    await v.need(`${s.who} makes the spell`, async () => {
+      await s.c.cmd(`learnspell:${LAMP_TEACHER}`);
+      const before = await goldOf(s.c);
+      s.buy = await purchase(ctx, s.c, SPELLMAKER, 'SpellCreation', LAMP_MAKE, s.side);
+      assert.ok(s.buy.price > 0, `${s.who}'s window showed no price: ${JSON.stringify(s.buy)}`);
+      s.gold = before - s.buy.price;
+      await ctx.sleep(8_000); // the record's answer, then the spellbook with it
+      assert.equal(await goldOf(s.c), s.gold, `${s.who} did not pay ${s.buy.price} once`);
+      ctx.log(`${s.who} made "${LAMP}" for ${s.buy.price}`);
+    });
+  }
+  for (const s of sides) s.c.close();
+  await ctx.sleep(5_000); // both logouts stored
+  for (const s of sides) s.c = await v.need(`${s.who} logs in again`, () => joinFresh(ctx, s.label, boot));
+  await ctx.sleep(8_000); // what the page declares after the restore
+  const kept = async (s) => {
+    const lamps = Object.entries(await recordInfo(s.c)).filter(([, r]) => r && r.name === LAMP).map(([id]) => id);
+    const d = await recordUntil(ctx, s.mark, (x) => (x.spells ?? []).some((id) => lamps.includes(id)) && invCount(x, GOLD) === s.gold);
+    assert.ok((d.spells ?? []).some((id) => lamps.includes(id)), `${s.who} paid ${s.buy.price} and the spell is gone after the relog (book: ${JSON.stringify(d.spells)}, made: ${lamps})`);
+    assert.equal(invCount(d, GOLD), s.gold, `${s.who}'s stored gold after the relog`);
+    const noise = noiseFor(ctx, [names[sides.indexOf(s)]]);
+    assert.deepEqual(noise.map((e) => e.event), [], `the server objected: ${JSON.stringify(noise).slice(0, 400)}`);
+  };
+  if (await v.beat([1690], `the first maker keeps "${LAMP}" over a relog, paid once`, () => kept(sides[0]))) {
+    await v.beat([1691], `the second maker keeps "${LAMP}" over a relog, paid once`, () => kept(sides[1]));
+  } else v.skip(1691, 'the first maker\'s spell was lost already (1690)');
 }

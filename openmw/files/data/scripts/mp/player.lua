@@ -81,8 +81,16 @@ local HISTORY_MAX = 8
 local CHAT_LOG_MAX = 50 -- = server CHAT_REPLAY_LINES (server/src/core/chat.ts)
 local chatHistory = {}
 local chatSeq = 0
+local chatSeenAt = 0 -- when the newest kept line was said (server ms)
 
 local function pushMessage(data)
+    -- Finding 1105: the server sends its last lines again on every join. After a redial this log still
+    -- holds them, and the whole conversation stood in the chat twice.
+    local at = tonumber(data.at)
+    if at then
+        if data.replay == true and at <= chatSeenAt then return end
+        chatSeenAt = math.max(chatSeenAt, at)
+    end
     chatHistory[#chatHistory + 1] = {
         channel = tostring(data.channel or 'say'),
         from = data.from and tostring(data.from) or nil,
@@ -92,6 +100,8 @@ local function pushMessage(data)
         -- OT3-650: a faction channel line names its faction and the speaker's rank (1-based).
         faction = type(data.faction) == 'string' and data.faction or nil,
         rank = tonumber(data.rank),
+        refused = type(data.line) == 'string' and data.line or nil, -- finding 1111: our own line, not delivered
+        at = at, replay = data.replay == true or nil, -- the page keeps lines over a reload and needs the same test
     }
     if #chatHistory > CHAT_LOG_MAX then table.remove(chatHistory, 1) end
     chatSeq = chatSeq + 1
@@ -160,9 +170,8 @@ local function poseCamMirror()
 end
 
 local lastSend = 0
-local lastSentPos = nil
-local lastSentYaw = nil
-local lastSentFlags = nil
+local lastSentPose = nil
+local useLatches = { pose = false, flinch = shared.newFlinch(self) } -- the attack control on the last frame (movementTick)
 local wasMoving = false
 local forceUseUntil = 0 -- harness: attack:<ms> holds the use bit without a real keypress
 local jumpQueued = false
@@ -178,6 +187,14 @@ local lastPoseMirror = 0
 -- six paying into a per-client purse that never empties.
 local liveContainerOpen = false -- a pickpocket window is up (Container mode on a live actor)
 local arrestDialoguePending = false -- the next Dialogue mode is MP_PlayerArrest's: no lock request (343); OT3-278: the real time it was set, or false
+local dialogueWith = nil -- the id of the NPC the Dialogue window is on (finding 563)
+local dialogueGuard = false -- ...and whether that is a guard (finding 1305)
+local function isGuard(npc)
+    local ok, yes = pcall(function()
+        return types.NPC.objectIsInstance(npc) and string.lower(tostring(types.NPC.record(npc).class)) == 'guard'
+    end)
+    return ok and yes == true
+end
 -- OT3-105 / OT3-278: ANY window in which the player cannot act counts as busy: every engine UI
 -- mode (inventory, map, journal, books included), the page's input-taking overlays (they hold
 -- the Interface mode), and a script's button box (no UI mode; item 5). Busy is not immunity:
@@ -280,6 +297,16 @@ end
 local travelWatch = nil -- { cell, gold, until_ }
 local function goldCount() return types.Actor.inventory(self):countOf('gold_001') end
 
+-- True while the use control means nothing: a menu is open, or (OT3-1063 finding 425) we are dead. The
+-- death wait switches Fighting off, playercontrols.lua then stops writing controls.use, and a button
+-- down at the death read as held for the whole minute.
+local function uiModeOpen()
+    local open = false
+    pcall(function() open = I.UI.getMode() ~= nil end)
+    if not open then pcall(function() open = types.Actor.isDead(self) == true end) end
+    return open
+end
+
 local function poseFlags()
     local flags = 0
     if self.controls.run then flags = flags + 1 end -- bit0
@@ -288,7 +315,15 @@ local function poseFlags()
     -- bit3 is USE, as the puppet reads it (puppet.lua showSwing) and as the peer's avatar
     -- stream sets it. It carried inAir here, which nothing read: in degraded mode every
     -- landing played a phantom chop on every other screen (backlog 136).
-    if (self.controls.use and self.controls.use ~= 0) or core.getRealTime() < forceUseUntil then flags = flags + 8 end
+    -- ...and never from a menu (finding 381): the fallback poses showed a phantom swing.
+    -- Bits 6-7 with it: which attack (finding 570; 1 chop, 2 slash, 3 thrust), as the engine picks it at the
+    -- press and keeps it, so a turn under a held button changes nothing and costs no pose.
+    if shared.useBit(self.controls.use, uiModeOpen(), core.getRealTime() < forceUseUntil) then
+        useLatches.kind = useLatches.kind or shared.pressKind(self, types, mp)
+        flags = flags + 8 + 64 * useLatches.kind
+    else
+        useLatches.kind = nil
+    end
     local stance = types.Actor.getStance(self)
     if stance == types.Actor.STANCE.Weapon then flags = flags + 16 end -- bit4
     if stance == types.Actor.STANCE.Spell then flags = flags + 32 end -- bit5
@@ -307,7 +342,11 @@ local function sendPose(now)
     local walkSpeed = types.Actor.getWalkSpeed(self)
     local animVel = walkSpeed > 0 and (types.Actor.getCurrentSpeed(self) / walkSpeed) or 0
     local flags = poseFlags()
-    mp.sendMove({
+    if jumpQueued and mp.jumpSpeed then -- finding 577: how high our copies are to jump
+        local okJ, v = pcall(mp.jumpSpeed)
+        if okJ then animVel = shared.hopCode(v) end
+    end
+    local pose = {
         x = pos.x,
         y = pos.y,
         z = pos.z,
@@ -315,14 +354,13 @@ local function sendPose(now)
         pitch = self.rotation:getPitch(),
         flags = flags,
         animVel = animVel,
-    })
+    }
+    mp.sendMove(pose)
     jumpQueued = false
     -- OT3-997: the walk report's poses-sent count (isolated: nothing here may stop a pose going out)
     pcall(function() local wr = require('scripts.mp.walkreport'); wr.poses = wr.poses + 1 end)
     lastSend = now
-    lastSentPos = pos
-    lastSentYaw = yaw
-    lastSentFlags = flags
+    lastSentPose = pose
 end
 
 -- Phase 3: the input tier. ~30 Hz of raw intent (self.controls + facing) to the server,
@@ -332,6 +370,7 @@ end
 local inputSeq = 0
 local lastInputSend = 0
 local jumpLatched = false -- a jump edge seen between two input frames (inputTick)
+local useLatched = false -- finding 428: and an attack press
 local INPUT_EVERY = 1 / 30
 -- WHERE WE STOOD WHEN EACH INPUT LEFT. The peer's pose acknowledges lastInputSeq, i.e. it is
 -- one RTT old; compared with where we stand NOW every stop, jump and doorway rubber-banded
@@ -414,6 +453,9 @@ local function inputTick(now)
         local okw, swimming = pcall(types.Actor.isSwimming, self)
         if not okg or onGround or (okw and swimming) then jumpLatched = true end
     end
+    -- OT3-1063 finding 428: AN ATTACK PRESS TOO. A click shorter than the send interval (a trackpad or
+    -- touch tap) swung here and often fell between two input frames, so the avatar never swung.
+    if (self.controls.use or 0) ~= 0 and types.Actor.getStance(self) == types.Actor.STANCE.Weapon and not uiModeOpen() then useLatched = true end
     if now - lastInputSend < INPUT_EVERY then return end
     lastInputSend = now
     inputSeq = inputSeq + 1
@@ -435,9 +477,14 @@ local function inputTick(now)
     -- A MENU HOLDS NOTHING. playercontrols leaves controls.use set when a menu opens with the
     -- key down (backlog 263), so the avatar stayed wound up for the whole menu. The harness's
     -- forced press is not a key and is kept.
-    local inMenu = false
-    pcall(function() inMenu = I.UI.getMode() ~= nil end)
-    if (c.use and c.use ~= 0 and not inMenu) or now < forceUseUntil then flags = flags + 8 end
+    local inMenu = uiModeOpen()
+    if useLatched or shared.useBit(c.use, inMenu, now < forceUseUntil) then
+        flags = flags + 8
+        -- Finding 429: bits 6-7, the attack this press is. The avatar's blow is the real one, and without
+        -- this the peer's engine picked chop, slash or thrust at random (a spear did half its damage).
+        flags = flags + 64 * shared.pressKind(self, types, mp)
+    end
+    useLatched = false
     -- THE STANCE RIDES THE INPUT, or the avatar never swings. The engine only starts an attack
     -- from UpperBodyState::WeaponEquipped (mwmechanics/character.cpp), and nothing on the peer
     -- ever drew the avatar's weapon: the use bit arrived at a body standing at ease and did
@@ -484,7 +531,7 @@ local SNAP_COOLDOWN_S = 2.0
 local teleportSeq = nil
 local lastOwnPos = nil -- teleport (single-frame jump) detector; see PlayerCellChange below
 local selfScriptMove = nil -- OT3-349: the last script move of us (mp.takeSelfScriptMove), with `at`
-local selfLoneTeleport = nil -- finding 025: our last follower-less teleport (mp.takeSelfLoneTeleport), with `at`
+local selfTeleport = nil -- findings 025, 1881: the engine's last teleport of us (mp.takeSelfTeleport), with `at`
 -- WHERE WE ANNOUNCED WE WENT, and until when a sample from anywhere else is stale. The input
 -- sequence alone cannot tell: a sample the peer produced BEFORE it applied our teleport still
 -- acknowledges inputs we sent after it, so it passed as fresh, sat 900 units from us, and
@@ -732,11 +779,20 @@ local function deadGuardTick()
     if cannotHandleItems() then pcall(function() I.UI.removeMode(mode) end) end
 end
 
+local bootQuiet = require('scripts.mp.bootquiet') -- finding 402: holdAnnounce
+local joinedSince = nil -- finding 402: when this session became Joined (the announce hold's clock)
+local announceHeldSaid = false
+local function placePending()
+    local ok, v = pcall(function() return require('openmw.storage').globalSection('mpSession'):get('placePending') end)
+    return ok and v == true
+end
 local function movementTick()
+    useLatches.flinch.tick()
     -- OT3-1063 finding 028: a session (re)joined in a background tab is told so.
     if pagevis.tick(visState, mp.status().state == 'Joined') then mp.sendEvent('ClientVisibility', { hidden = true }) end
     if mp.status().state ~= 'Joined' then
         lastCellKey = nil -- rejoin resends PlayerCellChange (required to become visible)
+        joinedSince = nil; announceHeldSaid = false
         simAcc = 0 -- time spent unjoined is not movement the avatar owes
         identity.reset() -- and the identity diffs re-upload
         return
@@ -792,11 +848,13 @@ local function movementTick()
             core.sendGlobalEvent('mpPlayerScriptMoved', { cellKey = m.cellKey, x = m.x, y = m.y, z = m.z, script = m.script })
         end
     end
-    -- Finding 025: a Recall / Intervention of us (the engine leaves the followers behind).
-    if mp.takeSelfLoneTeleport then
-        local okL, l = pcall(mp.takeSelfLoneTeleport)
-        if okL and type(l) == 'table' then l.at = now; selfLoneTeleport = l end
+    -- Finding 025: a Recall / Intervention of us (the engine leaves the followers behind). Finding 1881: or a load door.
+    if mp.takeSelfTeleport then
+        local okL, l = pcall(mp.takeSelfTeleport)
+        if okL and type(l) == 'table' then l.at = now; selfTeleport = l end
     end
+    local hop = not jumped and key == lastCellKey and shared.doorHop(selfTeleport, key, pos.x, pos.y, pos.z, now) or nil
+    if hop then jumped = true end
     -- NEVER ANNOUNCE THE ORIGIN. The engine reports (0,0,0) for a frame or two before the
     -- player is actually placed in the world, and the join-time cell change is sent the
     -- instant we are Joined -- so a player who then STANDS STILL leaves the server holding
@@ -808,18 +866,29 @@ local function movementTick()
     -- restarted, and the avatar streams authoritative poses from there. Waiting a frame for
     -- a real position costs nothing; the cell change is re-sent on the next tick.
     local atOrigin = pos.x == 0 and pos.y == 0 and pos.z == 0
+    -- OT3-1063 (finding 402): NOR THE DEFAULT START. A returning character is Joined while still
+    -- standing at the game's default start (cell 0,0), seconds before the record's teleport home
+    -- (global.lua restoreTick/restorePositionTick). Announced, the server saved cell 0,0 as their
+    -- spot, anchored the peer there and showed them to everyone in it. Nothing about this
+    -- session (cell, pose) goes out until the placement is done (global.lua placeDone), bounded.
+    joinedSince = joinedSince or now
+    if lastCellKey == nil and bootQuiet.holdAnnounce({ placePending = placePending(), joinedFor = now - joinedSince, system = mp.isSystem() }) then
+        if not announceHeldSaid then announceHeldSaid = true; print('[mp] cell announcement held until the restore places us') end
+        return
+    end
     if key and not atOrigin and (key ~= lastCellKey or jumped) then
+        local first = lastCellKey == nil -- finding 1441: the peer's body of us may still stand where the line died
         lastCellKey = key
         teleportSeq = inputSeq -- every state sample up to here describes the old place
-        if jumped then
+        if jumped or first then
             teleportTo = { x = pos.x, y = pos.y, z = pos.z, until_ = now + TELEPORT_GRACE_S }
             latestSelf = nil -- the sample already in hand describes the old place: reconciling to it undoes the teleport
         end
         local scriptCause = jumped and shared.scriptJumpCause(selfScriptMove, key, pos.x, pos.y, pos.z, now) or nil
         if scriptCause then selfScriptMove = nil end
-        local alone = shared.loneJump(selfLoneTeleport, key, pos.x, pos.y, pos.z, now) or nil
-        if alone then selfLoneTeleport = nil end
-        mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause, alone = alone })
+        local alone = shared.loneJump(selfTeleport, key, pos.x, pos.y, pos.z, now) or nil
+        if alone or selfTeleport and selfTeleport.carries then selfTeleport = nil end
+        mp.sendEvent('PlayerCellChange', { cellKey = key, x = pos.x, y = pos.y, z = pos.z, script = scriptCause, alone = alone, door = hop })
         if travelWatch and (not travelWatch.until_ or now < travelWatch.until_) then
             -- Finding 152: only a trip the window SOLD (gold left, no script or lone jump).
             local drop = travelWatch.gold - goldCount()
@@ -836,21 +905,25 @@ local function movementTick()
 
     -- Jump edge: send the same frame the jump control rises.
     local jumpCtl = self.controls.jump
-    if jumpCtl and not prevJumpCtl then
+    -- OT3-1063 finding 432: AND THE FRAME AN ATTACK STARTS. Friends see our swing from this bit, and a quick
+    -- click between two poses never showed: the enemy lost health with nobody swinging at it.
+    local useCtl = (self.controls.use or 0) ~= 0 and not uiModeOpen()
+    if jumpCtl and not prevJumpCtl and shared.leavesGround(types, self, mp) then
         jumpQueued = true
+        sendPose(now)
+    elseif useCtl and not useLatches.pose then
         sendPose(now)
     elseif now - lastSend >= SEND_INTERVAL then
         local pos = self.position
         local yaw = self.rotation:getYaw()
-        local moving = lastSentPos == nil
-            or (pos - lastSentPos):length2() > 0.25
-            or math.abs(yaw - (lastSentYaw or yaw)) > 0.005
-            or poseFlags() ~= lastSentFlags -- a swing or a drawn weapon while standing still
+        local moving = shared.poseChanged({ x = pos.x, y = pos.y, z = pos.z, yaw = yaw, pitch = self.rotation:getPitch(),
+            flags = poseFlags() }, lastSentPose, function() return shared.aimsAlongLook(types, self) end)
         if moving or wasMoving then -- 'wasMoving and not moving' = the stop-edge send
             sendPose(now)
         end
         wasMoving = moving
     end
+    useLatches.pose = useCtl
     prevJumpCtl = jumpCtl
 
     -- A CAST YOU CAN SEE (backlog 131): the use press in the spell stance is the cast. The
@@ -1044,12 +1117,20 @@ local function downedCamera(dead)
     local down = downedState.isDowned() or (downedUi.death ~= nil and downedUi.death.isWaiting())
     local okM, mode = pcall(camera.getMode)
     if not okM then return end
-    if not down and not dead and not downedUi.camOn and (mode == camera.MODE.FirstPerson or mode == camera.MODE.ThirdPerson) then
+    -- Finding 2262: the view key between the death and the stand-up is a wish for the view after it.
+    local okK, key = pcall(function() return input.getBooleanActionValue('TogglePOV') and not I.UI.getMode() end)
+    if okK and key and not downedUi.camKey and (down or dead or downedUi.camOn or downedUi.camBack) then
+        downedUi.camAlive = (downedUi.camAlive or camera.MODE.FirstPerson) == camera.MODE.FirstPerson and camera.MODE.ThirdPerson or camera.MODE.FirstPerson
+        if downedUi.camBack then downedUi.camBack = downedUi.camAlive end
+    end
+    downedUi.camKey = okK and key
+    if not down and not dead and not downedUi.camOn and not downedUi.camBack and (mode == camera.MODE.FirstPerson or mode == camera.MODE.ThirdPerson) then
         downedUi.camAlive = mode -- what to give back on the stand-up (the death camera is always 3rd)
     end
     if down then
         if not downedUi.camOn then
             downedUi.camOn = true
+            downedUi.camBack = nil -- down again before the view was back
             downedUi.camPitched = false
             pcall(I.Camera.disableModeControl, 'mpdowned')
         end
@@ -1068,8 +1149,21 @@ local function downedCamera(dead)
         -- OT3-1076: level again before the mode goes back (the 3rd-person camera hands its pitch
         -- to the body: the respawned player would look at their feet).
         if downedUi.camPitched then downedUi.camPitched = false; pcall(camera.setPitch, 0) end
-        pcall(I.Camera.enableModeControl, 'mpdowned')
-        pcall(camera.setMode, downedUi.camAlive or camera.MODE.ThirdPerson) -- 1st person queues past the stand-up
+        -- Finding 2262: 1st person queues past the stand-up, and any other mode set meanwhile ends the queue. Camera.lua's slow turn
+        -- around somebody who touched nothing for 30 s of the wait did, and then went on from the death camera's 3rd person. So its
+        -- mode control stays off until the view is back. Nobody seen alive yet: the engine begins in 1st person.
+        downedUi.camBack, downedUi.camBackTill = downedUi.camAlive or camera.MODE.FirstPerson, core.getRealTime() + 10
+        pcall(camera.setMode, downedUi.camBack)
+    elseif downedUi.camBack and not dead then
+        -- Static or Vanity: something else has taken the view since, and keeps it.
+        -- Not while the view key is down: Camera.lua would take the rest of that press for one of its own and turn the view back.
+        if (mode == downedUi.camBack and not downedUi.camKey) or mode == camera.MODE.Static or mode == camera.MODE.Vanity or core.getRealTime() > downedUi.camBackTill then
+            if mode == camera.MODE.Preview then pcall(camera.setMode, camera.MODE.ThirdPerson) end
+            downedUi.camBack = nil
+            pcall(I.Camera.enableModeControl, 'mpdowned')
+        else
+            pcall(camera.setMode, downedUi.camBack)
+        end
     end
 end
 -- OT3-1076: "You have died." The wait before the respawn (scripts/mp/deathwait.lua): the server's
@@ -1110,6 +1204,14 @@ downedUi.death = (function()
         destroy = function() if denv then denv.destroy() end end,
     })
 end)()
+-- Finding 696: Almalexia's speech cut short by a friend's stage gives the controls back
+-- (scripts/mp/controlhold.lua; asked by onQuestUpdate below).
+downedUi.controlHold = require('scripts.mp.controlhold').new({
+    getControls = function() return types.Player.getControlSwitch(self, types.Player.CONTROL_SWITCH.Controls) end,
+    setControls = function(on) types.Player.setControlSwitch(self, types.Player.CONTROL_SWITCH.Controls, on) end,
+    isWaiting = function() return downedUi.death.isWaiting() end,
+    isCreating = function() return not types.Player.isCharGenFinished(self) end, -- finding 2143
+})
 -- OT3-296: on-screen touch controls (scripts/mp/touch.lua). The page sends touch:<op>; the
 -- tick runs after playercontrols (mp.omwscripts is attached after the builtins) and before
 -- movementTick, so the input sent to the server carries it like a key press.
@@ -1123,6 +1225,7 @@ local touchState = require('scripts.mp.touch').new({
 })
 if mp.executeAction then pcall(mp.set, 'touchActions', '1') end
 local function touchTick()
+    if touchState.idle() then return end -- OT3-2700
     local okM, mode = pcall(function() return I.UI.getMode() end)
     local okC, ctl = pcall(types.Player.getControlSwitch, self, types.Player.CONTROL_SWITCH.Controls)
     local allowed = okM and mode == nil and not core.isWorldPaused() and okC and ctl == true
@@ -1154,7 +1257,11 @@ local function downedTick()
     if joined ~= downedJoined then downedJoined = joined; if not joined then downedState.reset() end end
     if not downedState.isOn() then
         if downedUi.overridden then downedUi.overridden = false; pcall(I.Controls.overrideCombatControls, false) end
-        if downedUi.camOn then downedCamera(false) end -- a session reset while down gives the view back
+        -- Finding 2262: every frame, or the view of the living is never noted and everybody stands up in 3rd person.
+        if not mp.isSystem() then
+            local okD, dead = pcall(types.Actor.isDead, self)
+            downedCamera(okD and dead == true)
+        end
         downedState.flush()
         return
     end
@@ -1365,8 +1472,10 @@ local function dispatch(cmd)
         local csId = cmd:match('^charswitch:(%w+)$')
         if csId then core.sendGlobalEvent('mpCharSwitch', { id = csId }) end
         -- leaving: the page's Exit button. A deliberate departure, said now (server
-        -- onPlayerLeaving) rather than after the crash grace.
-        if cmd == 'leaving' then pcall(function() mp.sendEvent('PlayerLeaving', {}) end) end
+        -- onPlayerLeaving) rather than after the crash grace. Finding 404: through the global
+        -- context, which sends the outbox's held one-shots first (net.leaving), then mirrors
+        -- leaving=sent for the page to navigate on.
+        if cmd == 'leaving' then core.sendGlobalEvent('mpLeaving', {}) end
         if cmd == 'chars' then core.sendGlobalEvent('mpChars', {}) end
         local text = cmd:match('^chat:(.*)$')
         if text and text ~= '' then
@@ -1440,7 +1549,9 @@ local function dispatch(cmd)
             -- it spans the LOADED cells rather than only the one the player stands in, so a
             -- merchant one cell over is still found.
             for _, obj in ipairs(nearby.actors) do
-                if types.NPC.objectIsInstance(obj) and not types.Player.objectIsInstance(obj)
+                -- OT3-2375 (s2033): a creature too when it is NAMED (Rerlas Mon's pack rat has a share).
+                if (types.NPC.objectIsInstance(obj) or (wantMerchant and types.Creature.objectIsInstance(obj)))
+                    and not types.Player.objectIsInstance(obj)
                     and (not wantMerchant or obj.recordId == wantMerchant) then
                     local okd, dead = pcall(function() return types.Actor.isDead(obj) end)
                     if okd and not dead then
@@ -1546,6 +1657,11 @@ local function dispatch(cmd)
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
         -- OT3-744 (s880): the map window alone, in the Interface mode that uimode:off removes.
         if ui_mode == 'map' then I.UI.addMode('Interface', { windows = { 'Map' } }) end
+        -- OT3-2104 (s1786): maptile:<x>,<y>: the world map's picture of that cell ('' = not painted).
+        local mapTileX, mapTileY = cmd:match('^maptile:(%-?%d+),(%-?%d+)$')
+        if mapTileX then
+            mp.set('mapTile', mapTileX .. ',' .. mapTileY .. '=' .. (mp.getWorldMapTile(tonumber(mapTileX), tonumber(mapTileY)) or ''))
+        end
         -- @testhook end
         -- NO-OP ON PURPOSE. This used to try to stop the world behind the pre-chargen intro
         -- modal, first through UI modes (which never took effect: omw/ui.lua only recomputes
@@ -1587,6 +1703,18 @@ local function dispatch(cmd)
             pendingTestEquip = { id = grantId, slot = tonumber(grantSlot), until_ = core.getRealTime() + 5 }
         end
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        -- bars: health, magicka and fatigue on THIS engine, in hundredths, a running Fortify in `c` (s2085: the
+        -- mirrors selfStats/selfFt/selfMagicka are the peer's word, and whole numbers).
+        if cmd == 'bars' then
+            local ok, v = pcall(function()
+                local d, out = types.Actor.stats.dynamic, { t = core.getSimulationTime() } -- t: moves while the game runs (s2209)
+                for k, f in pairs({ hp = d.health, mp = d.magicka, ft = d.fatigue }) do
+                    out[k] = { c = math.floor(f(self).current * 100 + 0.5) / 100, b = math.floor(f(self).base * 100 + 0.5) / 100 }
+                end
+                return json.encode(out)
+            end)
+            mp.set('bars', ok and v or ('err:' .. tostring(v)))
+        end
         -- unequip:<slot>: take off what a slot holds, the rest stays on (OT3-1085, s1313: the same
         -- character fights with its fists, then with a dagger, then with its fists again).
         local unSlot = cmd:match('^unequip:(%d+)$')
@@ -1798,6 +1926,39 @@ local function dispatch(cmd)
         local csWhere, csId = cmd:match('^contstates:(npc:[^:]+):(.+)$')
         if not csWhere then csWhere, csId = cmd:match('^contstates:([^:]+):(.+)$') end
         if csWhere then core.sendGlobalEvent('mpTestContStates', { where = csWhere, id = csId }) end
+        -- s2190 (findings 1523, 1524): several of one kind in the pack, told apart by condition.
+        -- wearone:<id>:<n>: the one whose condition is nearest to n goes into the right hand, as a click on it does.
+        -- wornis: what the right hand holds, '<id>/<condition>' or 'none', in the wornIs mirror.
+        -- mendone:<id>:<n>:<to>:<tool>: one use of the tool brings that one to `to` (global.lua mpTestMend).
+        do
+            local woId, woN = cmd:match('^wearone:(.+):([%d.]+)$')
+            if woId then
+                local okW, errW = pcall(function()
+                    local pick, off
+                    for _, it in ipairs(types.Actor.inventory(self):findAll(woId)) do
+                        local d = math.abs((types.Item.itemData(it).condition or 0) - tonumber(woN))
+                        if not off or d < off then pick, off = it, d end
+                    end
+                    local eq = {}
+                    for slot, it in pairs(types.Actor.getEquipment(self)) do eq[slot] = it end
+                    eq[16] = pick
+                    types.Actor.setEquipment(self, eq)
+                end)
+                if not okW then print('[mp] wearone: ' .. tostring(errW)) end
+            end
+            if cmd == 'wornis' then
+                local okW, w = pcall(function()
+                    local it = types.Actor.getEquipment(self)[16]
+                    return it and (it.recordId .. '/' .. tostring(types.Item.itemData(it).condition)) or 'none'
+                end)
+                mp.set('wornIs', okW and w or ('err:' .. tostring(w)))
+            end
+            local meId, meN, meTo, meTool = cmd:match('^mendone:([^:]+):([%d.]+):([%d.]+):([^:]+)$')
+            if meId then core.sendGlobalEvent('mpTestMend', { id = meId, from = tonumber(meN), to = tonumber(meTo), tool = meTool }) end
+            -- rechargeone:<id>:<to>:<gem> (s2206): one filled gem brings the item's charge to `to`; Azura's Star is emptied, any other is gone.
+            local reId, reTo, reGem = cmd:match('^rechargeone:([^:]+):([%d.]+):([^:]+)$')
+            if reId then core.sendGlobalEvent('mpTestRecharge', { id = reId, to = tonumber(reTo), gem = reGem }) end
+        end
         -- @testhook end
         -- itemstate: the first stack; itemstates: every stack of the record, `;`-joined with
         -- its count first (s163: does a spent lockpick stay spent; #234: did a split land).
@@ -1845,6 +2006,16 @@ local function dispatch(cmd)
         if takeId then
             core.sendGlobalEvent('mpChestTake', { id = takeId, netId = tonumber(takeChestNet) })
         end
+        -- OT3-2475 (s2140): ghosttest:<ghost|real|cham>:<x>,<y>,<z>,<yaw>:<record>, ghosttest:clear, and
+        -- ghosttest:look:<0|1> for the old and the new look of a ghost.
+        local gtKind, gtX, gtY, gtZ, gtYaw, gtRec = cmd:match('^ghosttest:(%a+):([%d.-]+),([%d.-]+),([%d.-]+),([%d.-]+):(.+)$')
+        if gtKind then
+            core.sendGlobalEvent('mpTestGhost', { kind = gtKind, record = gtRec,
+                x = tonumber(gtX), y = tonumber(gtY), z = tonumber(gtZ), yaw = tonumber(gtYaw) })
+        end
+        if cmd == 'ghosttest:clear' then core.sendGlobalEvent('mpTestGhost', { kind = 'clear' }) end
+        local gtLook = cmd:match('^ghosttest:look:([01])$')
+        if gtLook then core.sendGlobalEvent('mpTestGhost', { look = gtLook == '1' }) end
         -- M5: hit a player (hitp:<playerId>:<dmg>) or an NPC (hitn:<recordId>:<dmg>).
         local hitPid, hitPdmg = cmd:match('^hitp:(%d+):([%d.]+)$')
         if hitPid then
@@ -2259,6 +2430,8 @@ local script = {
         -- M6: the ONLY quest-layer signal that is player-context-only. Forward it to the
         -- global hub (scripts/mp/quests.lua), which owns the journal cache + echo guard.
         onQuestUpdate = function(questId, stage)
+            if not mp.isSystem() then pcall(downedUi.controlHold.onStage, questId, stage) end -- finding 696
+            identity.lookAtPackNow() -- finding 1382
             -- OT3-283: read NOW, inside the script run that wrote the journal (the global
             -- event lands next frame, after the run's causer has ended). 0 off the peer.
             local okBy, by = pcall(function() return mp.currentCauser and mp.currentCauser() or 0 end)
@@ -2426,6 +2599,13 @@ local script = {
             -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
             pcall(questbot.onResponse, data) -- OT3-404: which INFO answered the bot's click
             -- @testhook end
+            -- finding 436: a menu this line opened or answered (cutmenu.lua)
+            if type(data) == 'table' and (data.type == 'greeting' or data.type == 'topic') and not mp.isSystem() then
+                local okA, npc = pcall(function() return data.actor.recordId end)
+                if okA and npc then
+                    core.sendGlobalEvent('mpDialogueLine', { npc = npc, kind = data.type, record = data.recordId, info = data.infoId })
+                end
+            end
             if not (type(data) == 'table' and data.type == 'voice') then return end
             local rec = type(data.recordId) == 'string' and data.recordId:lower() or ''
             -- OT3-510: our OWN witness's "Thief!" is not read here: the engine notes the
@@ -2481,16 +2661,50 @@ local script = {
         MP_SelfItemStatesApplied = function(data)
             mp.set('selfItemStates', tostring(data and data.any == true))
             if data and type(data.seq) == 'number' then identity.statesSeen = data.seq end -- OT3-278
+            -- Finding 1532: what broke on the body that fights comes off here too, all of it in one go.
+            if data and type(data.broken) == 'table' then
+                local worn, off = types.Actor.getEquipment(self), false
+                for slot, item in pairs(worn) do
+                    for _, b in pairs(data.broken) do if item == b then worn[slot] = nil; off = true end end
+                end
+                if off then types.Actor.setEquipment(self, worn) end
+            end
         end,
+        MP_PackRedeclare = function() identity.redeclare = true end, -- finding 1118 (global.lua MP_TradeApply)
         -- Arrest (global.lua MP_PlayerArrest): the guard that reached our avatar, resolved
         -- to our copy of it. UI modes are player-script-only, hence the hop.
+        MP_SelfAbsorb = function(data) identity.applyAbsorb(data) end, -- OT3-1063 finding 264
         MP_PeerEffect = function(data)
             if data then identity.applyPeerEffect(data) end -- OT3-712: mark and apply together
+        end,
+        -- Finding 1893: a spell somebody laid on us flashes and sounds, as playEffects does for one of this engine's own.
+        MP_SelfLanded = function(data)
+            local fx = require('scripts.mp.effectfx')
+            for _, e in ipairs(type(data) == 'table' and type(data.fx) == 'table' and data.fx or {}) do
+                if type(e.id) == 'string' then
+                    fx.playBurst(core, types, self, e.id, e.lasts == true)
+                    fx.landedOnUs[e.id] = (fx.landedOnUs[e.id] or 0) + 1
+                end
+            end
+            mp.set('selfLanded', json.encode(fx.landedOnUs)) -- s2212 counts them
+        end,
+        -- Finding 804: the server moves us (a Follow, an invite, a staff move, a respawn).
+        MP_OrderedMove = function()
+            pcall(shared.closeOwnedWindows, I.UI, true)
+            pcall(downedUi.controlHold.onMoved) -- finding 2143: the script that held them stays behind
         end,
         MP_OpenDialogue = function(data)
             local target = data and data.target
             local okv, valid = pcall(function() return target and target:isValid() end)
             if not (okv and valid) then return end
+            -- Finding 563: a guard we are already talking to has his say on the screen. For a bounty
+            -- of 1000 or more the peer's guard "reaches" us again every 8 s, and each time he started
+            -- his speech over while the player was still reading it.
+            -- Finding 1305: nor does another guard take the window from him: two of them beside one wanted
+            -- player took turns at it, and the answer was gone from under the hand. The first one's window
+            -- settles it for both (paid, jailed, or a fight every guard on the way joins).
+            if dialogueWith ~= nil and (dialogueWith == target.id or dialogueGuard) and I.UI.getMode() == 'Dialogue' then return end
+            pcall(shared.closeOwnedWindows, I.UI)
             -- An arrest is not a conversation to arbitrate (backlog 343): the lock request
             -- the UiModeChanged below would send could be DENIED (two players on one guard)
             -- and close the arrest window. Consumed by the mode change it opens.
@@ -2502,8 +2716,10 @@ local script = {
         end,
         MP_ResyncActive = function() identity.resyncActive() end,
         MP_ForgetDeclared = function(data) identity.forgetDeclared(data and data.kind) end,
+        MP_DeclareNow = function() identity.declarePackNow() end, -- finding 913
         MP_SelfName = function(data) identity.applyServerName(data) end, -- OT3-988
         MP_ForgetSpells = function(data) identity.forgetSpells(data and data.ids) end,
+        MP_BodyNow = function() identity.bodyNow() end, -- finding 987
         MP_SpellMinted = function(data)
             pcall(function()
                 types.Actor.spells(self):add(data.id)
@@ -2521,6 +2737,7 @@ local script = {
             mp.set('selfStats', string.format('%.0f/%.0f', hpB.c, tonumber(hpB.b) or 0))
             if ftB then mp.set('selfFt', string.format('%.0f/%.0f', ftB.c, tonumber(ftB.b) or 0)) end
             if mpB then mp.set('selfMagicka', string.format('%.0f/%.0f', mpB.c, tonumber(mpB.b) or 0)) end
+            pcall(function() mp.set('blows', identity.noteBlows(hpB.c, types.Actor.stats.dynamic.health(self).current)) end)
             identity.notePeerBars(hpB.c, mpB and mpB.c, ftB and ftB.c,
                 { hp = tonumber(hpB.b), mp = mpB and tonumber(mpB.b), ft = ftB and tonumber(ftB.b) })
             -- #314: kills the avatar made as a werewolf happened on the peer; the owner's own
@@ -2531,14 +2748,26 @@ local script = {
                 end)
             end
             -- Backlog 73: reports come at 4 Hz; hold a little past the next one.
-            if data.kd == true then knockedUntil = core.getRealTime() + 0.5 end
+            -- Finding 1925: ...and a report that no longer says it lets go at once.
+            knockedUntil = data.kd == true and core.getRealTime() + 0.5 or 0
             -- Backlog 312: the block happened on the peer; this is its sound.
             if type(data.blk) == 'string' then pcall(core.sound.playSound3d, data.blk, self) end
+            if type(data.blk) == 'string' then pcall(useLatches.flinch.block) end -- finding 575: and the shield goes up
+            -- Finding 1373: so was the resistance rolled; the original's own words for it.
+            if data.rs == 'self' or data.rs == 'both' then pcall(function() ui.showMessage(core.getGMST('sMagicPCResisted')) end) end
+            if data.rs == 'target' or data.rs == 'both' then pcall(function() ui.showMessage(core.getGMST('sMagicTargetResisted')) end) end
             pcall(function()
                 local d = types.Actor.stats.dynamic
                 -- The blow landed on the peer, so this engine never ran its hit chain: the
                 -- drop in the bar is the only sign, and it was silent (backlog 130).
-                if data.hp.c < d.health(self).current then core.sound.playSound3d('Health Damage', self) end
+                -- Finding 430: and so is the red flash of a blow (npc.cpp onHit shows it to its own player only).
+                if identity.hpFell and data.hp.c < d.health(self).current then
+                    core.sound.playSound3d('Health Damage', self)
+                    pcall(mp.hitFlash)
+                    -- Finding 573: and the stagger, which third person showed nothing of. Looks only: the
+                    -- feet are never held (finding 427). A knockdown and a death are the engine's own.
+                    if data.hp.c > 0 and data.kd ~= true then pcall(useLatches.flinch.play) end
+                end
                 -- HARNESS DIAGNOSTIC (s22 #178): the engine holds this body dead while the peer's
                 -- bar is above zero -- the latch the write below cannot clear.
                 local okd, isDead = pcall(types.Actor.isDead, self)
@@ -2563,8 +2792,9 @@ local script = {
                 -- A corpse waiting out its death keeps an empty bar (no living sliver under the notice).
                 local hpNow = d.health(self).current
                 d.health(self).current = (okd and isDead == true) and (waitingDeath and 0 or data.hp.c)
-                    or identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime())
-                if mpB then d.magicka(self).current = mpB.c end
+                    or identity.shownBar('hp', identity.heldBar('hp', data.hp.c, hpNow, core.getRealTime()), hpNow, core.getRealTime())
+                identity.wroteBar(d.health(self).current)
+                if mpB then d.magicka(self).current = identity.shownBar('mp', mpB.c, d.magicka(self).current, core.getRealTime()) end -- finding 1924
                 if ftB then d.fatigue(self).current = ftB.c end
             end)
         end,
@@ -2583,6 +2813,7 @@ local script = {
                 if st and type(v) == 'number' and v >= 0 then pcall(function() st(self).damage = v end) end
             end
         end,
+        MP_SelfRaise = function(data) identity.selfRaise(data) end, -- finding 736
         MP_UiChatMessage = function(data)
             l10n.localize(data) -- OT3-721: a coded line in the player's language (text stays the fallback)
             pushMessage(data)
@@ -2601,7 +2832,8 @@ local script = {
             identity.applyRecord(record)
         end,
         MP_SelfTalkedTo = function(data) identity.applyTalkedTo(data.list) end, -- backlog 230
-        MP_SelfStolen = function(data) identity.applyStolen(data.list) end, -- OT3-505 (a trade moved marks)
+        MP_SelfStolen = function(data) identity.moveStolen(data.list) end, -- OT3-505 (a trade moved marks), finding 1302
+        MP_StolenUndo = function(data) identity.unmarkStolen(data) end, -- finding 1301 (a refused take)
         -- Chargen finished on a BRAND NEW character (global.lua watches chargenstate hit -1).
         -- There is no record to restore for one of these, so this is the only signal that the
         -- player has stopped being the engine's template and its stats are worth persisting.
@@ -2616,8 +2848,9 @@ local script = {
         -- @testhook end
         -- The NPC we are talking to died, or someone else holds the conversation we were
         -- forced into: shut the window (quests.lua releases the lock).
-        MP_CloseDialogue = function()
-            pcall(function() I.UI.removeMode('Dialogue') end)
+        MP_CloseDialogue = function(data)
+            if data and data.with and data.with ~= dialogueWith then return end -- finding 2373: somebody else died
+            pcall(shared.closeConversation, I.UI) -- finding 243: and the service window over it
         end,
         -- OT3-307: a world script's MessageBox ("This door is blocked.") the sim peer ran for us.
         MP_ScriptMessage = function(data)
@@ -2649,6 +2882,14 @@ local script = {
             downedState.flush()
             pcall(downedUi.death.onResurrect) -- OT3-1076: up again: the notice closes, the controls come back
             if data and data.restoreHp then
+                pcall(function() -- finding 2261: it goes back into the pack
+                    local worn, S = types.Actor.getEquipment(self), types.Actor.EQUIPMENT_SLOT
+                    local function id(slot) return worn[slot] and worn[slot].recordId end
+                    if require('scripts.mp.deathwait').deadlyInHand(id(S.CarriedRight), id(S.LeftGauntlet), id(S.RightGauntlet)) then
+                        worn[S.CarriedRight] = nil
+                        types.Actor.setEquipment(self, worn)
+                    end
+                end)
                 local d = types.Actor.stats.dynamic
                 d.health(self).current = d.health(self).base
                 d.magicka(self).current = d.magicka(self).base
@@ -2670,7 +2911,7 @@ local script = {
         -- controls are released, the page's trade card and prompts are cleared, and the busy
         -- claim is re-sent from scratch once we are back. The resume state applies after.
         MP_SessionReset = function()
-            pcall(function() if I.UI.getMode() ~= nil then I.UI.setMode() end end)
+            pcall(function() shared.closeSessionWindows(I.UI) end) -- finding 555: not creation, jail or a rest
             pageHold, uiBusy, uiBusySentAt, lastUiModeSaid = false, false, -1e9, nil
             -- OT3-1435: the next Joined arms a new restore hold (global.lua restoreTarget); the
             -- player's first move after it must release that one too, not only the first session's.
@@ -2725,9 +2966,16 @@ local script = {
         MP_PuppetActivated = function(data)
             downedState.activate(data.id)
             downedState.flush()
+            if not (downedState.others or {})[data.id] then -- finding 578: not down: what is behind them?
+                pcall(shared.pressBehind, { self = self, core = core, util = util, async = async, nearby = nearby,
+                    camera = require('openmw.camera') }, data.bodies)
+            end
         end,
         UiModeChanged = function(data)
             core.sendGlobalEvent('mpItemSourceMode', { mode = data.newMode, arg = data.arg }) -- OT3-314
+            local talkedTo = dialogueWith -- finding 2142: whom we talked to until now
+            if data.newMode == 'Dialogue' and data.arg then dialogueWith = data.arg.id; dialogueGuard = isGuard(data.arg); mp.set('talkWith', tostring(dialogueWith)) -- findings 563, 1305
+            elseif data.newMode ~= 'Dialogue' and not GOLD_SERVICE_MODES[data.newMode or ''] then dialogueWith = nil end
             -- OT3-1435: A CONVERSATION IS THE PLAYER'S OWN ACT. The post-login restore hold
             -- (global.lua restorePositionTick, 8 s) let go only on a movement key or a script's
             -- move; a guide's Travel service is neither, so a trip bought in those seconds was
@@ -2771,7 +3019,14 @@ local script = {
             -- guard's arrest): the global script takes the lock after the fact, or the results
             -- of this conversation are dropped as nobody's (backlog 226). A normal click
             -- already holds it; quests.lua tells the two apart.
-            if data.newMode == 'Dialogue' and not talking(data.oldMode) and data.arg then
+            -- Finding 2142: ...or that opened over a talk or a trade with SOMEBODY ELSE. Only a script opens one there
+            -- (a guard's arrest closes ours first); coming back from a trade names nobody. The old talk is
+            -- let go, as that person stands now, and the new one is asked for: its results were dropped as nobody's.
+            local another = data.newMode == 'Dialogue' and data.arg and talking(data.oldMode)
+                and talkedTo ~= nil and talkedTo ~= data.arg.id
+            local pocket = data.newMode == 'Dialogue' and data.arg and data.oldMode == 'Container' -- a pocket's lock ends too
+            if another or pocket then core.sendGlobalEvent('mpDialogueClosed', {}) end
+            if data.newMode == 'Dialogue' and (another or not talking(data.oldMode)) and data.arg then
                 local arrest = arrestDialoguePending ~= false and core.getRealTime() - arrestDialoguePending < 5
                 arrestDialoguePending = false
                 -- OT3-765: a talking creature's ForceGreeting (Dagoth Ur, Vivec) too: its window

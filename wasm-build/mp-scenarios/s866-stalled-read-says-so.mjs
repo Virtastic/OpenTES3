@@ -124,7 +124,8 @@ async function stall(ctx) {
   const tr = view.origin + gap[0]; // the notice's animation restarted here, for the last time
   const stillMs = Math.min(gap[1], block.end) - gap[0];
   ctx.log(`last drawn frame ${Math.round(gap[0] - block.start)} ms from the block's start; no drawn frame for ${Math.round(stillMs)} ms of the block`);
-  assert.ok(stillMs >= STALL_MS + 500, `the game must have drawn nothing for over ${STALL_MS + 500} ms inside the block (${Math.round(stillMs)} ms)`);
+  // Finding 1329: the animation is started over every 200 ms, so the notice comes 3.0 to 3.2 s after the last drawn frame.
+  assert.ok(stillMs >= STALL_MS + 700, `the game must have drawn nothing for over ${STALL_MS + 700} ms inside the block (${Math.round(stillMs)} ms)`);
   const tEnd = view.origin + Math.min(gap[1], block.end);
   // The notice fades in over 250 ms from STALL_MS after the last drawn frame and then nothing on the
   // page changes, so the compositor sends no more frames: the last frame of the stall comes at about

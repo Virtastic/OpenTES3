@@ -18,11 +18,15 @@ namespace Resource::NormalGen
     ///
     /// The rules are the G1-G5 of the OT3-1065 note normals-generated-quality.md:
     ///  G1 wrap per axis: the Sobel wraps only on an axis whose edges are continuous.
-    ///  G2 clean height: luminance blurred 0.7 px (kills the DXT block grid), minus a broad blur
+    ///  G2 clean height: the logarithm of the luminance (so shade counts alike on dark and light
+    ///     paint) blurred 0.7 px (kills the DXT block grid), minus a broad blur
     ///     (radius w/24: painted shading is not height), cutout texels take their neighbours'.
-    ///  G3 auto-gain: the median tilt at unit strength is scaled to the class target.
-    ///  G4 mips from the downsampled height, the slope x0.8 per level (relief fades with range).
-    ///  G5 gloss (high tier): rgb = the class's f0, alpha = shininess / 255 from the class roughness,
+    ///     A slope where the hue changes as well is paint, not shade: it is taken back (OT3-2511).
+    ///  G3 the small slopes (grain, compression) shrink against the large ones (joints, cracks); then
+    ///     the gain brings the strong slopes to the class target, at most kMaxGain, and no slope
+    ///     passes the class's steepest.
+    ///  G4 mips from the mean slope, x0.8 per level (relief fades with range).
+    ///  G5 gloss (high tier), half the normal map's size: rgb = the class's f0, alpha = shininess / 255 from the class roughness,
     ///     rougher in crevices, Toksvig per mip.
     enum class MaterialClass
     {
@@ -43,6 +47,9 @@ namespace Resource::NormalGen
 
     /// Target median tilt in degrees (0 for Off).
     float targetTiltDegrees(MaterialClass cls);
+
+    /// The steepest slope of a class in degrees: no painted line becomes a cliff.
+    float maxTiltDegrees(MaterialClass cls);
 
     /// Blinn-Phong terms of the class for G5: specular colour (f0, grey unless metal) and roughness.
     struct ClassSpecular
@@ -75,6 +82,8 @@ namespace Resource::NormalGen
         int mMaxSize = 256;
         /// G5: also build the specular/gloss map.
         bool mGloss = false;
+        /// The joints are painted lighter than the stones: light is low (materials.yaml light-joints).
+        bool mLightIsLow = false;
         /// OT3-1181: the material table's roughness for G5, when a rule of materials.yaml matched.
         std::optional<float> mRoughness;
     };
@@ -90,16 +99,22 @@ namespace Resource::NormalGen
     struct Result
     {
         std::vector<Level> mNormal; ///< RG8, level 0 first, down to 1x1
-        std::vector<Level> mGloss; ///< RGBA8, same sizes; empty unless Options::mGloss
+        std::vector<Level> mGloss; ///< RGBA8, from half the size down; empty unless Options::mGloss
         Wrap mWrap;
         float mGain = 0.f; ///< the G3 gain applied to the unit-strength slopes
-        float mMedianTiltDegrees = 0.f; ///< measured on level 0 after the gain
+        float mMedianTiltDegrees = 0.f; ///< of level 0
     };
 
     /// Generates the maps from an RGBA8 image (rows in stored order, the order the diffuse is
     /// uploaded in, so the normal's +x follows +s and +y follows +t). False when the class is Off,
     /// the image is under 32 px on an edge, or it is flat (no relief to show).
     bool generate(const std::uint8_t* rgba, int width, int height, const Options& options, Result& out);
+
+    namespace Old
+    {
+        /// The relief before OT3-2511 (normalgenold.cpp): only for ?relief=old. mLightIsLow is not read.
+        bool generate(const std::uint8_t* rgba, int width, int height, const Options& options, Result& out);
+    }
 
     /// Bytes held by a result (all levels of both maps).
     std::size_t byteSize(const Result& result);

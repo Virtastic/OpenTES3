@@ -183,6 +183,12 @@ test('dry run: a project with only compose.yaml/docker-compose.yml uses compose\
   srcMatch(r.stdout, /engine dir +\S+opentes3 \(default\) runs: opentes3:prod/);
 });
 
+test('OT3-2127: the dry run says, before anything stops, that the script tells the players nothing', skip, () => {
+  const r = deployRun(fakeHost(), [...TAGS, '--skip-smoke']);
+  const told = r.stdout.indexOf('the players are not told by this script'), stop = r.stdout.indexOf('4/8 stop both projects');
+  assert.ok(told > 0 && stop > told, `told at ${told}, stop at ${stop}: ${(r.stdout + r.stderr).slice(-300)}`);
+});
+
 test('dry run: neither --url nor --public-host is refused', skip, () => {
   const r = spawnSync('bash', [deploy, '--dry-run', '--host', 'vps', '--engine-dir', '/opt/e', '--peer-dir', '/opt/p', ...TAGS],
     { encoding: 'utf8', env: { ...process.env, GATE_URL: '', PUBLIC_HOST: '' } });
@@ -513,4 +519,15 @@ test('OT3-1486: no off-box backup cron on the host is a WARN in the pre-flight, 
   srcMatch(r.stderr, /WARN: no hourly off-box backup cron on vps: backups never leave the box \(OT3-1486/);
   const pf = readFileSync(join(import.meta.dirname, '..', '..', 'deploy', 'lib', 'preflight-host.sh'), 'utf8');
   srcNoMatch(pf, /cat [^\n]*cron/, 'the cron line (its REMOTE) is never printed');
+});
+
+test('OT3-2126: dry run --set-pin: the pin is written after the backup and before the new containers start', skip, () => {
+  const h = fakeHost();
+  const r = deployRun(h, [...TAGS, '--set-pin', '--config-path', join(h.dataDir, 'config.toml')], { FAKE_ENGINE_VER: '35f9f483822b' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  const at = (s: string) => r.stdout.indexOf(s);
+  assert.ok(at('==> 5/8 back up') > 0 && at('==> 5c/8 [engine] pin = 35f9f483822b') > at('==> 5/8 back up') && at('==> 6/8') > at('==> 5c/8'), r.stdout.slice(-2000));
+  const none = deployRun(fakeHost(), [...TAGS, '--set-pin']);
+  assert.equal(none.status, 2);
+  srcMatch(none.stderr, /--set-pin needs --config-path/);
 });

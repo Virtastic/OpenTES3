@@ -440,7 +440,7 @@
                             <UserString key="SettingLabelCaption" value="ViewDistanceValue"/>
                         </Widget>
                         <Widget type="ScrollBar" skin="MW_HScroll" position="0 126 352 18" align="HStretch Top" name="LargeRenderingDistanceSlider">
-                            <Property key="Range" value="79421"/>
+                            <Property key="Range" value="22077"/>
                             <Property key="Page" value="2048"/>
                             <Property key="WheelPage" value="2048"/>
                             <UserString key="SettingType" value="Slider"/>
@@ -448,7 +448,7 @@
                             <UserString key="SettingName" value="viewing distance"/>
                             <UserString key="SettingValueType" value="Cell"/>
                             <UserString key="SettingMin" value="2500"/>
-                            <UserString key="SettingMax" value="81920"/>
+                            <UserString key="SettingMax" value="24576"/>
                             <UserString key="SettingLabelWidget" value="RenderDistanceLabel"/>
                             <UserString key="SettingLabelCaption" value="ViewDistanceValueCells"/>
                         </Widget>

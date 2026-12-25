@@ -1,12 +1,14 @@
 # The compile operation walks every buffer-object set each frame to delete nothing (pass 45, profile read)
 
+> **Rebuild (pass 328): obsolete after step 3.** The walk goes with the hidden WebGL context, when the last draw has left OSG. Until then it is paid on every frame.
+
 Priority: P2 (FL1), P3 (FL2, FL3). Engine side only: a small patch to our OSG copy (`deps/src/osg`, FL1/FL2) or
 `renderingmanager.cpp` (FL3). Needs an OSG rebuild in `deps/wasm64` and an engine rebake; no peer change worth
 measuring (the peer has no GL context), no assets, no licence question (OSG is OSGPL/LGPL-based; a patch to our copy
 stays under it, as our other OSG patches do).
 
 Not a graphics feature, but main-thread frame time on both renderers, so it counts against the same budget
-(`~/opentes3-work/perf-budget.md`).
+(`perf-budget.md`).
 
 ## What we have now
 

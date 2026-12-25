@@ -72,15 +72,17 @@ local function resolveContentRef(refKey)
     return nil
 end
 
--- OT3-271: load a cell's store so its content refs resolve (global scripts only).
+-- OT3-271: load a cell's store so its content refs resolve (global scripts only). -> how many things are in it, nil when it cannot be.
 local function loadCellStore(cellKey)
     if type(cellKey) ~= 'string' then return end
+    local n
     pcall(function()
         local x, y = cellKey:match('^(%-?%d+),(%-?%d+)$')
         local cell
         if x then cell = world.getExteriorCell(tonumber(x), tonumber(y)) else cell = world.getCellByName(cellKey) end
-        if cell then cell:getAll() end
+        if cell then n = #cell:getAll() end
     end)
+    return n
 end
 
 variants.loadCellStore = loadCellStore -- OT3-1063 (finding 048): an away actor's home store (actors.lua)
@@ -141,6 +143,55 @@ local function unregisterReaders(obj)
     if mp.setVariantOf and obj then pcall(mp.setVariantOf, obj, nil) end
 end
 
+-- Finding 2104: A COPY ON ITS WAY THROUGH A DOOR. A companion crosses with its leader's body, a frame or more after the leader; alone in
+-- the place, the leader's step has the server let it go at once, and the copies of a place not held here are torn down (tick below).
+-- His body, in the air at count 0, got away from its row: nobody's companion, a public body in the next room, given up by the server
+-- two minutes later. So for the grace of finding 068 (actors.lua departing) who follows somebody, or is in the air, is waited for.
+local leaving = {} -- cellKey -> { epoch, untilT }: places let go a moment ago
+local clock = 0 -- variants.tick's now
+local FILE_GRACE = 3 -- s: a cell state asked for before he came does not name him; the server's word on him (VariantRehome) is on its way
+function variants.cellLeft(cellKey, epoch, untilT)
+    for k, d in pairs(leaving) do if clock > d.untilT then leaving[k] = nil end end
+    leaving[cellKey] = { epoch = epoch, untilT = untilT }
+end
+
+local function inTheAir(obj) -- alive at count 0: the engine's teleport has not landed (bodyGone above)
+    local ok, air = pcall(function() return obj:isValid() and obj.count == 0 end)
+    return ok and air == true
+end
+
+-- OT3-271: it walked out (an escort through a door or over a border). Said once per crossing, for the place it left; re-filed under the
+-- new cell at once (same slot until VariantRehome).
+local function crossOver(v, here, epoch)
+    local from = v.cellKey
+    v.leftTo = here
+    local pos = v.obj.position
+    local okR, rz = pcall(function() return v.obj.rotation:getYaw() end)
+    mp.sendEvent('ActorCellChange', { cellKey = from, epoch = epoch, ref = v.orig, vphase = v.phase,
+        toCellKey = here, x = pos.x, y = pos.y, z = pos.z, rotZ = okR and rz or 0 })
+    print(string.format('[mp] variant %s|%s left %s for %s', v.refKey, v.phase, from, tostring(here)))
+    local slot, cell = slotOf(v.refKey, v.phase), byCell[from]
+    if cell then
+        cell[slot] = nil
+        if next(cell) == nil then byCell[from] = nil end
+    end
+    v.cellKey = here
+    v.from = v.from or from
+    v.fileT = clock + FILE_GRACE
+    byCell[here] = byCell[here] or {}
+    byCell[here][slot] = v
+end
+
+-- Its place is not held here. -> true: leave the body alone; and where it is, when that is another place.
+local function travels(v, now)
+    local d = leaving[v.cellKey]
+    if not d or now > d.untilT then return v.landT ~= nil and now <= v.landT end -- there, and the place is not given yet
+    if not valid(v.obj) then return inTheAir(v.obj) end
+    local here = shared.cellKeyOf(v.obj.cell)
+    if here and here ~= v.cellKey and valid(v.orig) then return true, here, d end
+    return v.follow ~= nil
+end
+
 -- The body goes; the row may stay (pending) when the server still wants it.
 local function removeBody(v, why)
     if v.obj then
@@ -149,6 +200,8 @@ local function removeBody(v, why)
         if valid(v.obj) then
             pcall(mp.setRefPhases, v.obj, {})
             retry.remove(v.obj)
+        elseif why == 'cell no longer held here' and inTheAir(v.obj) then
+            retry.remove(v.obj) -- finding 2104: refused now, done when it has landed
         end
         print(string.format('[mp] variant %s|%s torn down (%s)', v.refKey, v.phase, tostring(why)))
     end
@@ -204,11 +257,14 @@ local function trySpawn(v, now)
     -- every phase.
     pcall(mp.setRefPhases, obj, { v.phase })
     v.obj, v.orig, v.state, v.tracked, v.fails = obj, orig, 'placed', {}, nil
+    v.seen, v.packMoved = nil, nil -- finding 751: a new body is read anew
     byObj[obj.id] = v
     registerReaders(v) -- OT3-562
-    if type(v.pose) == 'table' and type(v.pose.x) == 'number' then -- OT3-271: where the server says
-        retry.teleport(obj, cellArgForKey(v.cellKey), util.vector3(v.pose.x, v.pose.y or 0, v.pose.z or 0), nil,
-            { rotation = util.transform.rotateZ(tonumber(v.pose.rotZ) or 0) })
+    if type(v.pose) == 'table' and type(v.pose.x) == 'number' then -- OT3-271, finding 864: where the server says
+        local p = { x = v.pose.x, y = v.pose.y or 0, z = v.pose.z or 0, rotZ = tonumber(v.pose.rotZ) or 0 }
+        local to, opts = p, { rotation = util.transform.rotateZ(p.rotZ) }
+        if not v.from and deps and deps.standPose then to, opts = deps.standPose(orig, p, v.cellKey) end -- never under its spot
+        retry.teleport(obj, cellArgForKey(v.cellKey), util.vector3(to.x, to.y, to.z), nil, opts)
     else
         retry.teleport(obj, cellArgOf(orig.cell), orig.position, nil, { rotation = orig.rotation })
     end
@@ -222,10 +278,20 @@ end
 local function copyInventory(v)
     pcall(function()
         local want, have = {}, {}
-        for _, item in ipairs(types.Actor.inventory(v.orig):getAll()) do
-            want[item.recordId] = (want[item.recordId] or 0) + item.count
+        if v.pack then
+            -- Finding 740: it walks with a character who opened its pack: it has what that pack holds.
+            for rid, n in pairs(v.pack) do
+                if type(rid) == 'string' and type(n) == 'number' and n > 0 then
+                    rid = (variants.toLocal and variants.toLocal(rid) or rid):lower()
+                    want[rid] = (want[rid] or 0) + math.floor(n)
+                end
+            end
+        else
+            for _, item in ipairs(types.Actor.inventory(v.orig):getAll()) do
+                want[item.recordId] = (want[item.recordId] or 0) + item.count
+            end
         end
-        for rid, n in pairs(type(v.inv) == 'table' and v.inv or {}) do
+        for rid, n in pairs(not v.pack and type(v.inv) == 'table' and v.inv or {}) do
             if type(rid) == 'string' and type(n) == 'number' and n == math.floor(n) then
                 rid = rid:lower()
                 want[rid] = math.max(0, (want[rid] or 0) + n)
@@ -251,6 +317,54 @@ local function copyInventory(v)
     end)
 end
 
+-- Finding 751: WHAT A COMPANION USES UP. The pack of the character it walks with is the server's (740), and
+-- the arrows this body shoots, the potions it drinks and the scrolls it reads were never said: they were in
+-- the pack again at the next stand-up, and could be taken back out of it. Read every USED_INTERVAL; only
+-- what this body was seen to hold and holds no more, and never below what the pack still counts (an
+-- enemy's arrow stuck in it is not the pack's). A blade or a book that is gone is not used up.
+local USED_INTERVAL = 2
+local consumables = {}
+local function isConsumable(rid)
+    local c = consumables[rid]
+    if c == nil then
+        local function rec(t) local ok, r = pcall(function() return t.record(rid) end); return ok and r or nil end
+        local okT, T = pcall(function() return types.Weapon.TYPE end)
+        local w, b = rec(types.Weapon), rec(types.Book)
+        c = (w ~= nil and okT and (w.type == T.Arrow or w.type == T.Bolt or w.type == T.MarksmanThrown))
+            or rec(types.Potion) ~= nil or (b ~= nil and b.isScroll == true)
+        consumables[rid] = c
+    end
+    return c
+end
+
+local function usedUp(v, now)
+    if not v.pack or now < (v.usedAt or 0) then return end
+    v.usedAt = now + USED_INTERVAL
+    if v.packMoved then v.packMoved, v.seen = nil, nil; return end -- its player's move lands a frame later: read it anew
+    local ok, holds = pcall(function()
+        local t = {}
+        for _, item in ipairs(types.Actor.inventory(v.obj):getAll()) do
+            if isConsumable(item.recordId) then t[item.recordId] = (t[item.recordId] or 0) + item.count end
+        end
+        return t
+    end)
+    if not ok then return end
+    local seen, used = v.seen, nil
+    v.seen = holds
+    if not seen then return end
+    for id, n in pairs(v.pack) do
+        if type(id) == 'string' and type(n) == 'number' then
+            local rid = (variants.toLocal and variants.toLocal(id) or id):lower()
+            local left = holds[rid] or 0
+            local gone = math.min((seen[rid] or 0) - left, n - left)
+            if gone > 0 then used = used or {}; used[id] = gone end
+        end
+    end
+    if not used then return end
+    for id, n in pairs(used) do v.pack[id] = v.pack[id] > n and v.pack[id] - n or nil end
+    mp.sendEvent('FollowerUsed', { cellKey = v.cellKey, ref = v.orig, vphase = v.phase, used = used })
+end
+
 local function barsOf(obj)
     local d = types.Actor.stats.dynamic
     local function stat(s) return { c = math.floor(s.current + 0.5), b = math.floor(s.base + 0.5) } end
@@ -273,11 +387,66 @@ local function feelOf(obj)
 end
 variants._feelOf = feelOf
 
+-- Finding 864: whom the copy fights when it stands up: whom it was last reported fighting (`fight`; false: it
+-- had been calmed), else the one it was forked against. That player's body may not be here yet (a new
+-- peer builds both at once): then it is asked again each second, for a minute.
+local FIGHT_WAIT_SECONDS = 60
+local function startFight(v, now)
+    local target = v.combat
+    if v.fight ~= nil then target = v.fight or nil end
+    if target == nil or not (deps and deps.playerObjOf) or (v.fightTill and now > v.fightTill) then
+        v.fightTill = nil
+        return
+    end
+    local foe = deps.playerObjOf(target)
+    if not (foe and foe:isValid()) then
+        v.fightTill, v.fightNext = v.fightTill or now + FIGHT_WAIT_SECONDS, now + 1
+        return
+    end
+    v.fightTill = nil
+    local struck = v.struck ~= nil and v.struck == target
+    if struck and v.blow and not v.blowDone and mp.forkFirstBlow then
+        -- OT3-540 / OT3-548: the first stand-up after the blow replays it on the copy, once:
+        -- the assault (with v.crime), OnPCHitMe, and vanilla's choice to fight back -- a
+        -- Fight 0 actor with an OnPCHitMe local does not, its script decides.
+        v.blowDone = true
+        -- Finding 1615: struck in a fight it was in already: no assault, and a murder only if the original saw a
+        -- crime of theirs. Finding 1616: by a creature of theirs: nor is OnPCHitMe set.
+        local okB, fights = pcall(mp.forkFirstBlow, v.obj, foe, v.crime == true, v.fought and v.orig or nil, v.fought == 'creature')
+        if okB then return end
+        print('[mp] variant first blow failed: ' .. tostring(fights))
+    end
+    -- OT3-451: the fork's first blow (withheld on the original, replayed here as the
+    -- variant's starting health) is the player striking first. Noted BEFORE the fight
+    -- starts: once the variant is engaged no later blow is an assault, so its death was
+    -- never a murder (mechanicsmanagerimp.cpp actorKilled) and OnMurder never fired.
+    -- OT3-547: only when a blow of THIS player forked it; a script's StartCombat (OT3-358)
+    -- is the NPC attacking, and killing it is no murder.
+    if struck and not v.fought then pcall(mp.noteForkAssault, v.obj, foe) end -- (nor of somebody who was fighting, finding 1615)
+    pcall(function() v.obj:sendEvent('StartAIPackage', { type = 'Combat', target = foe }) end)
+end
+
 -- Equipment (setEquipment is Self-gated: companion.lua mpSetEquipment), bars and Fight/Flee/
 -- Alarm (mpSetStats, same), disposition (global-context call), and the fight it was forked for.
-local function copyState(v)
+-- Finding 2148: WHAT A SCRIPT GAVE HIM. The copy is made from his record, and a clan vampire's record knows nothing of
+-- it: his script adds the strength, the immunities and the blood disease to the one who stands there (Irarak,
+-- Raxle Berne to one of his own clan). The copy was an ordinary man whose blows infected nobody.
+local function copySpells(v)
+    pcall(function()
+        local has = {}
+        for _, sp in pairs(types.Actor.spells(v.obj)) do has[sp.id] = true end
+        for _, sp in pairs(types.Actor.spells(v.orig)) do
+            if sp.id and not has[sp.id] then types.Actor.spells(v.obj):add(sp.id) end
+        end
+    end)
+end
+
+local function copyState(v, now)
+    copySpells(v)
     local okEq, eq = pcall(function() return types.Actor.getEquipment(v.orig) end)
-    if okEq and eq then
+    if v.pack and mp.dressActor then
+        pcall(mp.dressActor, v.obj) -- finding 905: his own pack (740), the armour he was given in it
+    elseif okEq and eq then
         local slots = {}
         for slot, item in pairs(eq) do
             local okr, rid = pcall(function() return item.recordId end)
@@ -292,7 +461,7 @@ local function copyState(v)
             if type(v.seed[k]) == 'table' then stats[k] = v.seed[k] end
         end
     end
-    stats.ai = deps and deps.aiSettings and deps.aiSettings(v.orig) or nil
+    stats.ai = v.ai or deps and deps.aiSettings and deps.aiSettings(v.orig) or nil -- v.ai: its own (finding 864)
     pcall(function() v.obj:sendEvent('mpSetStats', stats) end)
     if type(v.weaken) == 'table' then -- OT3-900: the fork's ash vampire kills (attributes; companion.lua)
         pcall(function() v.obj:sendEvent('MP_ScriptOrderSelf', { kind = 'weaken', args = v.weaken }) end)
@@ -300,35 +469,15 @@ local function copyState(v)
     local ownPlayer = world.players[1]
     if ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(v.orig) then
         pcall(function()
-            types.NPC.setBaseDisposition(v.obj, ownPlayer, types.NPC.getBaseDisposition(v.orig, ownPlayer))
+            types.NPC.setBaseDisposition(v.obj, ownPlayer, v.disp or types.NPC.getBaseDisposition(v.orig, ownPlayer))
         end)
     end
     if v.follow ~= nil and deps and deps.follow then -- OT3-271: an escort in progress
         pcall(deps.follow, v.obj, v.follow, v.escort)
     end
-    if v.combat ~= nil and deps and deps.playerObjOf then
-        local foe = deps.playerObjOf(v.combat)
-        if foe and foe:isValid() then
-            local struck = v.struck ~= nil and v.struck == v.combat
-            if struck and v.blow and not v.blowDone and mp.forkFirstBlow then
-                -- OT3-540 / OT3-548: the first stand-up after the blow replays it on the copy, once:
-                -- the assault (with v.crime), OnPCHitMe, and vanilla's choice to fight back -- a
-                -- Fight 0 actor with an OnPCHitMe local does not, its script decides.
-                v.blowDone = true
-                local okB, fights = pcall(mp.forkFirstBlow, v.obj, foe, v.crime == true)
-                if okB then return end
-                print('[mp] variant first blow failed: ' .. tostring(fights))
-            end
-            -- OT3-451: the fork's first blow (withheld on the original, replayed here as the
-            -- variant's starting health) is the player striking first. Noted BEFORE the fight
-            -- starts: once the variant is engaged no later blow is an assault, so its death was
-            -- never a murder (mechanicsmanagerimp.cpp actorKilled) and OnMurder never fired.
-            -- OT3-547: only when a blow of THIS player forked it; a script's StartCombat (OT3-358)
-            -- is the NPC attacking, and killing it is no murder.
-            if struck then pcall(mp.noteForkAssault, v.obj, foe) end
-            pcall(function() v.obj:sendEvent('StartAIPackage', { type = 'Combat', target = foe }) end)
-        end
-    end
+    if v.fx and deps and deps.applyEffects then pcall(deps.applyEffects, v.obj, v.fx) end -- finding 864
+    v.fightTill = nil
+    startFight(v, now)
 end
 
 -- ------------------------------------------------------------------ the cell state
@@ -345,7 +494,11 @@ function variants.applyCellState(cellKey, rows)
     end
     local cell = byCell[cellKey] or {}
     for slot, v in pairs(cell) do
-        if not want[slot] then retire(v, 'not in the cell state') end
+        if not want[slot] then
+            if v.fileT and clock <= v.fileT then v.unnamed = true else retire(v, 'not in the cell state') end -- finding 2104
+        else
+            v.unnamed = nil
+        end
     end
     for slot, r in pairs(want) do
         local v = (byCell[cellKey] or {})[slot]
@@ -358,19 +511,30 @@ function variants.applyCellState(cellKey, rows)
         -- OT3-547: whose blow forked it (nil: a script's fight); OT3-540: the one-shot replay of
         -- that blow, kept until this body (or the next one in this process) has replayed it.
         v.struck = tonumber(r.struck)
+        v.fought = r.fought -- finding 1615
         if r.blow == true and not v.blowDone then v.blow, v.crime = true, r.crime == true end
         v.seed = type(r.seed) == 'table' and r.seed or nil
         v.inv = type(r.inv) == 'table' and r.inv or nil -- OT3-272
+        v.pack = type(r.pack) == 'table' and r.pack or nil -- finding 740
         v.weaken = type(r.weaken) == 'table' and r.weaken or nil -- OT3-900
         -- OT3-271: another cell's original (`from`, `pose`), an escort (`follow`, `escort`)
         v.from = type(r.from) == 'string' and r.from or nil
         v.pose = type(r.pose) == 'table' and r.pose or nil
+        -- Finding 864: how it was when last seen: its own mood, what it is under, whom it fights
+        v.ai = type(r.ai) == 'table' and r.ai or nil
+        v.disp, v.fx = tonumber(r.disp), type(r.fx) == 'table' and r.fx or nil
+        v.fight = nil
+        if r.fight == false or type(r.fight) == 'number' then v.fight = r.fight end
         local follow = tonumber(r.follow)
-        if v.state == 'ready' and follow ~= nil and follow ~= v.follow and deps and deps.follow then
-            pcall(deps.follow, v.obj, follow, type(r.escort) == 'table' and r.escort or nil)
+        -- Finding 1463: a new destination under the same leader is an order too (his script sends him on from
+        -- the first halt: Hroldar the Strange, CO_9a). Every cell state repeats the last one: that is none.
+        local escort = type(r.escort) == 'table' and r.escort or nil
+        local onward = escort ~= nil and (v.escort == nil or escort.x ~= v.escort.x or escort.y ~= v.escort.y or escort.z ~= v.escort.z)
+        if v.state == 'ready' and follow ~= nil and (follow ~= v.follow or onward) and deps and deps.follow then
+            pcall(deps.follow, v.obj, follow, escort)
         end
         v.follow = follow
-        v.escort = type(r.escort) == 'table' and r.escort or nil
+        v.escort = escort
         registerReaders(v) -- OT3-562: the fight may have changed hands
     end
 end
@@ -389,18 +553,25 @@ function variants.rehome(data)
     if not v then return end
     forget(v)
     if v.obj then byObj[v.obj.id] = v end
+    -- Finding 687: another copy of him in that place (two fights with him became one): this one takes it.
+    local other = (byCell[data.toCellKey] or {})[slotOf(data.ref, data.toPhase)]
+    if other then retire(other, 'replaced') end
     v.cellKey, v.phase = data.toCellKey, data.toPhase
     byCell[v.cellKey] = byCell[v.cellKey] or {}
     byCell[v.cellKey][slotOf(v.refKey, v.phase)] = v
-    if valid(v.obj) then pcall(mp.setRefPhases, v.obj, { v.phase }) end
-    v.tracked = {}
+    -- Finding 1062: also in the frame of a teleport (count 0): whoever came through a door steps off the landing point in the very frame
+    -- this word may come in. With the old room's phase on it the body was streamed to nobody. One that is gone gets no tag.
+    if valid(v.obj) or inTheAir(v.obj) then pcall(mp.setRefPhases, v.obj, { v.phase }) end
+    v.tracked, v.fileT, v.unnamed = {}, nil, nil
     print(string.format('[mp] variant %s re-homed to %s as %s', v.refKey, v.cellKey, v.phase))
 end
 
 -- ------------------------------------------------------------------ lookups
 
-function variants.isVariant(obj)
-    local ok, id = pcall(function() return obj.id end)
+function variants.isVariant(obj, id) -- `id`: obj.id, when the caller has it (finding 618)
+    if id then return byObj[id] ~= nil end
+    local ok
+    ok, id = pcall(function() return obj.id end)
     return ok and byObj[id] ~= nil
 end
 
@@ -436,6 +607,86 @@ function variants.resolve(data)
     return nil
 end
 
+-- OT3-1063 (finding 530): the copy of `orig` standing for `playerId`'s fight, once it is ready and
+-- its starting health is set (copyState's mpSetStats is an event: a spell landed in that frame would
+-- be healed over). nil until then. `now` is the clock variants.tick runs on.
+function variants.struckCopy(orig, playerId, now)
+    local okId, origId = pcall(function() return orig.id end)
+    local pid = tonumber(playerId)
+    if not okId or pid == nil then return nil end
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            if v.state == 'ready' and v.orig and v.orig.id == origId and valid(v.obj)
+                and (tonumber(v.struck) == pid or tonumber(v.combat) == pid)
+                and now - (v.readyAt or now) >= STATS_MIN_INTERVAL then
+                return v.obj
+            end
+        end
+    end
+    return nil
+end
+
+-- Finding 740: something went into or out of the pack of the copy the body names (`ref` + `vphase`). Noted
+-- for the next body stood up from this row. -> the body to change now; nil while it is not stocked yet
+-- (copyInventory then reads the pack) or not here at all.
+function variants.packDelta(data, itemId, dn)
+    if type(data) ~= 'table' or type(data.vphase) ~= 'string' or data.ref == nil then return nil end
+    local okId, origId = pcall(function() return data.ref.id end)
+    if not okId then return nil end
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            local orig = v.phase == data.vphase and (v.orig or resolveContentRef(v.refKey)) or nil
+            if orig and orig.id == origId then
+                if v.pack then
+                    local n = (v.pack[itemId] or 0) + dn
+                    v.pack[itemId] = n > 0 and n or nil
+                    v.packMoved = true -- finding 751
+                end
+                if v.state == 'stocked' or v.state == 'ready' then return valid(v.obj) and v.obj or nil end
+                return nil
+            end
+        end
+    end
+    return nil
+end
+
+-- Finding 630: the copy an order names is still being built (its original not loaded yet, its items
+-- or its bars not copied): applied now, the order would name nobody or be overwritten by copyState.
+-- False: ready, unknown here, or refused for good.
+local READY_SETTLE = 0.25 -- copyState's own events (equipment, bars) land a frame later
+function variants.building(data, now)
+    if type(data) ~= 'table' or type(data.vphase) ~= 'string' or data.ref == nil then return false end
+    local okId, origId = pcall(function() return data.ref.id end)
+    if not okId then return false end
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            if v.phase == data.vphase and not v.refused then
+                local orig = v.orig or resolveContentRef(v.refKey)
+                if orig and valid(orig) and orig.id == origId then
+                    return v.state == 'pending' or v.state == 'placed' or v.state == 'stocked'
+                        or (v.state == 'ready' and v.readyAt ~= nil and now - v.readyAt < READY_SETTLE)
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- Finding 1474: an order names a copy this simulator has no row for: the server says the order at once and the row a
+-- moment later (its cell state waits its turn).
+function variants.unknown(data)
+    if type(data) ~= 'table' or type(data.vphase) ~= 'string' or data.ref == nil then return false end
+    local okId, origId = pcall(function() return data.ref.id end)
+    if not okId then return false end
+    for _, cell in pairs(byCell) do
+        for _, v in pairs(cell) do
+            local orig = v.phase == data.vphase and (v.orig or resolveContentRef(v.refKey)) or nil
+            if orig and orig.id == origId then return false end -- as resolve: the copy may outlive its original
+        end
+    end
+    return true
+end
+
 function variants.count()
     local n = 0
     for _, cell in pairs(byCell) do for _ in pairs(cell) do n = n + 1 end end
@@ -463,23 +714,7 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
         if (v.state == 'ready' or v.state == 'dead') and valid(v.obj) and valid(v.orig) then
             local here = shared.cellKeyOf(v.obj.cell)
             if here ~= cellKey then
-                -- OT3-271: it walked out (an escort through a door or over a border). Said once per
-                -- crossing; re-filed under the new cell at once (same slot until VariantRehome).
-                if here and v.leftTo ~= here then
-                    v.leftTo = here
-                    local pos = v.obj.position
-                    local okR, rz = pcall(function() return v.obj.rotation:getYaw() end)
-                    mp.sendEvent('ActorCellChange', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase,
-                        toCellKey = here, x = pos.x, y = pos.y, z = pos.z, rotZ = okR and rz or 0 })
-                    print(string.format('[mp] variant %s|%s left %s for %s', v.refKey, v.phase, cellKey, tostring(here)))
-                    local slot = slotOf(v.refKey, v.phase)
-                    cell[slot] = nil
-                    if next(cell) == nil then byCell[cellKey] = nil end
-                    v.cellKey = here
-                    v.from = v.from or cellKey
-                    byCell[here] = byCell[here] or {}
-                    byCell[here][slot] = v
-                end
+                if here and v.leftTo ~= here then crossOver(v, here, epoch) end
             else
                 v.leftTo = nil
                 local t = v.tracked
@@ -497,14 +732,21 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                     end
                 end
                 local dead = types.Actor.isDead(v.obj)
-                if recorded and not dead and (not t.nextStats or now >= t.nextStats) then
+                if t.floored and deps.stoodUp then deps.stoodUp(v.obj, t) end -- finding 1977
+                if recorded and not dead and (not t.nextStats or now >= t.nextStats or deps.isStruck and deps.isStruck(v.obj)) then
                     local okB, bars = pcall(barsOf, v.obj)
                     if okB then
                         local fp = bars.hp.c .. '/' .. bars.mp.c .. '/' .. bars.ft.c
                         if fp ~= t.statsFp then
                             t.statsFp, t.nextStats = fp, now + STATS_MIN_INTERVAL
-                            mp.sendEvent('ActorStatsDynamic', { cellKey = cellKey, epoch = epoch, ref = v.orig,
-                                vphase = v.phase, hp = bars.hp, mp = bars.mp, ft = bars.ft })
+                            -- Finding 633: where and with what the copy was struck, as the original's report says.
+                            local hit = deps.takeHitPos and deps.takeHitPos(v.obj, t.statsHp ~= nil and bars.hp.c < t.statsHp) or nil
+                            t.statsHp = bars.hp.c
+                            local news = { cellKey = cellKey, epoch = epoch, ref = v.orig,
+                                vphase = v.phase, hp = bars.hp, mp = bars.mp, ft = bars.ft, hit = hit,
+                                was = bars.hp.c < bars.hp.b and deps.lastBlowBy and deps.lastBlowBy(v.obj) or nil }
+                            if deps.blowNews then deps.blowNews(v.obj, t, news) end -- finding 1977
+                            mp.sendEvent('ActorStatsDynamic', news)
                         end
                     end
                 end
@@ -515,16 +757,18 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                         local slots, parts = {}, {}
                         for slot, item in pairs(eq) do
                             local okr, rid = pcall(function() return item.recordId end)
-                            if okr and rid then slots[slot] = rid; parts[#parts + 1] = tostring(slot) .. '=' .. rid end
+                            if okr and rid then rid = variants.toNet and variants.toNet(rid) or rid; slots[slot] = rid; parts[#parts + 1] = tostring(slot) .. '=' .. rid end
                         end
                         table.sort(parts)
-                        local fp = table.concat(parts, ',')
+                        local serves = variants.servesOf and variants.servesOf(v.obj) or nil -- finding 1146
+                        local fp = table.concat(parts, ',') .. (serves and '|serves' .. serves or '')
                         if fp ~= t.equipFp then
                             t.equipFp = fp
-                            mp.sendEvent('ActorEquip', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase, slots = slots })
+                            mp.sendEvent('ActorEquip', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase, slots = slots, serves = serves })
                         end
                     end
                 end
+                if not dead and variants.effectsBeat then variants.effectsBeat(t, v.obj, now, cellKey, epoch) end -- finding 1374
                 -- OT3-562: THE FIGHT'S MEMORY AND TARGET, for the phase's client-class scripts. A
                 -- K viewer's copy of the original shows the variant's bars and death, but a script
                 -- there asking "X"->GetAttacked (uupse_bagrum) or "X"->GetTarget Player (the
@@ -546,7 +790,7 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                     local feelFp = (fc and fo and fc.fp ~= fo.fp) and fc.fp or ''
                     if cm or ap or feelFp ~= '' or t.feelSent then
                         local fp = (cm and (tostring(cm.fh) .. (cm.att and 'a' or '-') .. (cm.al and 'l' or '-')) or '')
-                            .. '|' .. (ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')) or '')
+                            .. '|' .. (ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '') .. (ap.w and 'w' or '')) or '')
                             .. '|' .. feelFp
                         if fp ~= t.mindFp then
                             t.mindFp = fp
@@ -560,13 +804,14 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
                 if dead and v.state ~= 'dead' then
                     v.state = 'dead'
                     t.deathNo = (t.deathNo or 0) + 1
-                    mp.sendEvent('ActorDeath', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase,
+                    mp.sendEvent('ActorDeath', shared.fell(v.obj, { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase,
                         killerPlayerId = deps and deps.ownIdFn and deps.ownIdFn() or nil,
-                        deathNo = t.deathNo, killedRecordId = v.obj.recordId })
+                        deathNo = t.deathNo, killedRecordId = v.obj.recordId }))
                     print(string.format('[mp] variant %s|%s died', v.refKey, v.phase))
                 elseif not dead and v.state == 'dead' then
                     v.state = 'ready'
-                    mp.sendEvent('ActorRevive', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase })
+                    -- A copy only ever rises by a script's order (finding 630: `script`).
+                    mp.sendEvent('ActorRevive', { cellKey = cellKey, epoch = epoch, ref = v.orig, vphase = v.phase, script = true })
                 end
             end
         end
@@ -574,17 +819,41 @@ function variants.broadcast(cellKey, epoch, now, ps, recorded, poseFn, tagIdFn, 
     return tagged
 end
 
+-- Finding 864: where each copy of the cell stands and how it is, for the peer that stands it up next (a
+-- restarted one, or another). Rides the 5 s ActorSnapshot beside the shared actors. nil: none.
+function variants.snapshot(cellKey)
+    local out
+    for _, v in pairs(byCell[cellKey] or {}) do
+        local ok, row = pcall(function()
+            if v.state ~= 'ready' or not (valid(v.obj) and valid(v.orig)) or types.Actor.isDead(v.obj)
+                or shared.cellKeyOf(v.obj.cell) ~= cellKey or retry.pendingTeleport(v.obj) then return nil end
+            local p, fc, fo = v.obj.position, feelOf(v.obj), feelOf(v.orig)
+            local own = fc and fo and fc.fp ~= fo.fp -- as the feeling's beat: only what differs from the original
+            return { ref = v.orig, vphase = v.phase, x = p.x, y = p.y, z = p.z, rotZ = v.obj.rotation:getYaw(),
+                ai = own and fc.ai or nil, disp = own and fc.disp or nil, fx = deps.effectsOf and deps.effectsOf(v.obj) or nil }
+        end)
+        if ok and row then out = out or {}; out[#out + 1] = row end
+    end
+    return out
+end
+
 -- ------------------------------------------------------------------ tick
 
 function variants.tick(now)
+    clock = now
     if not next(byCell) then return end
+    local over -- finding 2104: re-filed after the walk over the tables
     for _, cell in pairs(byCell) do
         for _, v in pairs(cell) do
             if v.state ~= 'pending' and bodyGone(v, now) then
                 removeBody(v, 'body gone') -- removed by the engine (cell reset): stand it up again
             end
             if v.state ~= 'pending' and deps and deps.isHolderOf and not deps.isHolderOf(v.cellKey) then
-                removeBody(v, 'cell no longer held here') -- the holder of the cell stands it up
+                local stays, here, d = travels(v, now)
+                if here then over = over or {}; over[#over + 1] = { v = v, here = here, d = d } end
+                if not stays then removeBody(v, 'cell no longer held here') end -- the holder of the cell stands it up
+            else
+                v.landT = nil
             end
             if v.state == 'pending' then
                 if now >= (v.nextTry or 0) then trySpawn(v, now) end
@@ -601,12 +870,23 @@ function variants.tick(now)
                     -- through types.* and would throw here every frame, cutting actors.tick short.
                     removeBody(v, 'original gone')
                 elseif now - (v.stockedAt or now) >= STATS_MIN_INTERVAL then
-                    copyState(v)
-                    v.state = 'ready'
+                    copyState(v, now)
+                    v.state, v.readyAt = 'ready', now
                     print(string.format('[mp] variant %s|%s ready', v.refKey, v.phase))
                 end
+            elseif v.fightTill and now >= (v.fightNext or 0) then
+                if valid(v.obj) then startFight(v, now) end
             end
+            if v.state == 'ready' and valid(v.obj) and valid(v.orig) then usedUp(v, now) end -- finding 751
+            if v.unnamed and now > v.fileT then retire(v, 'not in the cell state') end
         end
+    end
+    for _, o in ipairs(over or {}) do
+        if o.v.leftTo ~= o.here or o.v.cellKey ~= o.here then
+            crossOver(o.v, o.here, o.d.epoch)
+            o.v.unnamed = true -- until VariantRehome: a crossing the server does not take is answered by nothing
+        end
+        o.v.landT = o.d.untilT
     end
 end
 
@@ -621,7 +901,7 @@ function variants.reset()
             if v.obj then pcall(mp.setRefPhases, v.obj, {}); unregisterReaders(v.obj) end
         end
     end
-    byCell, byObj = {}, {}
+    byCell, byObj, leaving = {}, {}, {}
 end
 
 return variants

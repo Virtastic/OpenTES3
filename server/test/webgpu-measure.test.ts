@@ -196,6 +196,9 @@ test('gpu-memory: DRM fdinfo per client (i915/xe regions, amdgpu legacy keys), t
     assert.equal(r.pid, 103); assert.equal(r.rssMb, 300); assert.equal(r.source, 'drm-fdinfo');
     assert.equal(r.drm.driver, 'i915'); assert.equal(r.drm.clients, 1); assert.equal(r.drm.localMb, 1024);
     assert.equal(r.drm.regions.local0.residentMb, 512);
+    // Chrome's children write their title over the command line: one string, spaces, no NUL between (Chrome in the harness image, 2026-12-24).
+    writeFileSync(join(proc, '103', 'cmdline'), '/opt/chrome --type=gpu-process --use-angle=gl-egl --field-trial-handle=3\0');
+    assert.equal(g.gpuProcessMemory(100, { procRoot: proc }).drm?.localMb, 1024, 'found by its rewritten title');
     srcMatch(g.gpuProcessMemory(102, { procRoot: proc }).error, /no --type=gpu-process below pid 102/);
     srcMatch(g.gpuProcessMemory(1, { procRoot: join(proc, 'nope') }).error, /ENOENT/);
   } finally { rmSync(proc, { recursive: true, force: true }); }
@@ -252,7 +255,7 @@ test('renderer-ab: frame and boot summaries, perf-ab rows for perf-table, and th
 test('s989 is wired: a MEASURE_ON scenario on both renderers per client, documented, its knobs reach the container', opts, () => {
   const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
   srcMatch(s, /if \(!measuring\(\)\) \{ ctx\.log\('SKIP: a measurement scenario/);
-  srcMatch(s, /startCell: scene, renderer,/, 'each run asks launchClient for its renderer');
+  srcMatch(s, /startCell: sc\.start \?\? scene, renderer,/, 'each run asks launchClient for its renderer');
   srcMatch(s, /from '\.\.\/image-diff\.mjs'/); srcMatch(s, /from '\.\.\/gpu-memory\.mjs'/); srcMatch(s, /from '\.\.\/renderer-ab\.mjs'/);
   srcMatch(s, /writeResult\(`measure-renderer-ab-\$\{TIER\}`/);
   srcMatch(s, /export const serverRules = SERVER_RULES;/, 'the clock is frozen (look-ab.mjs SERVER_RULES) so both runs see the same sky');
@@ -354,7 +357,7 @@ test('OT3-960 gpu-memory: CPU time per Chrome process type and thread, GPU engin
   const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
   srcMatch(s, /const cpu0 = chromeCpuSnapshot\(c\.chromePid\);\s*const w = await sampleWindow\(ctx, c, SAMPLE_S \* 1000\);/);
   srcMatch(s, /const cpu = cpuUsage\(cpu0, chromeCpuSnapshot\(c\.chromePid\)\);/);
-  srcMatch(s, /run\.shots\.push\(\{ spot: v\.name, png, scene: stats, frame: w\.frame, engine: w\.engine, presented: w\.presented, cpu, wgpuPerf, dead,/);
+  srcMatch(s, /run\.shots\.push\(\{ spot: v\.name, png, scene: stats, frame: w\.frame, engine: w\.engine, presented: w\.presented, cpu, wgpuPerf, glPerf, genMaps: gen, dead,/);
   srcMatch(s, /return \{ \.\.\.run, frame: frameSummary\(run\.frameMs\), engine: frameSummary\(engineMs\), memory, cpu \};/);
   srcMatch(s, /perf: verdict\.perf, cpu, parity:/);
 });

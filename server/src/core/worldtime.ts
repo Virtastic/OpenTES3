@@ -13,6 +13,7 @@
 import type { LTable, LValue, JsLike } from '../proto/lser';
 import type { WorldTimeState } from '../persist/cellstore';
 import { log } from '../log';
+import { guardedInterval } from './beat';
 
 const BROADCAST_MS = 60_000;
 const TICK_MS = 1_000;
@@ -87,13 +88,19 @@ export class WorldClock {
   start(): void {
     if (this.timer) return;
     this.lastRealMs = Date.now();
-    this.timer = setInterval(() => this.tick(), TICK_MS);
+    this.timer = guardedInterval('world_clock', () => this.tick(), TICK_MS);
     this.timer.unref(); // never hold the process (or a test) open
   }
 
   stop(): void {
+    if (!this.timer) return;
     clearInterval(this.timer);
     this.timer = undefined;
+    // OT3-1063 finding 409: the free-run is saved only on the 60 s heartbeat, so a graceful
+    // restart lost up to a minute of it and every player rejoined to a clock that stepped back.
+    // Credit the time since the last tick and save it now (close() then flushes the stores).
+    this.tick();
+    this.ctx.save();
   }
 
   body(): JsLike {

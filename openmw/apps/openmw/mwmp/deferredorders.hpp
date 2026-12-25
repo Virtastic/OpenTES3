@@ -64,6 +64,22 @@ namespace MWMP
             return true;
         }
 
+        /** An absolute setting (SetFight): only the latest value counts. `same(kept, note)` = both set the
+         *  same thing; then the new one takes the kept one's place, so a script that says it every
+         *  frame until the mark fills nothing and sends one order. */
+        template <class Same>
+        bool addLatest(const Ref& ref, Note note, Same same)
+        {
+            if (const auto it = mByRef.find(ref); it != mByRef.end())
+                for (Note& kept : it->second)
+                    if (same(kept, note))
+                    {
+                        kept = std::move(note);
+                        return true;
+                    }
+            return add(ref, std::move(note));
+        }
+
         /** The orders kept for `ref`, in the order they were made; forgets them. */
         std::vector<Note> take(const Ref& ref)
         {

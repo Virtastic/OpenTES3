@@ -26,6 +26,7 @@
 
 #include "../mwrender/bulletdebugdraw.hpp"
 
+#include "../mwmp/puppetmotion.hpp" // finding 1405
 #include "../mwworld/class.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -311,6 +312,14 @@ namespace MWPhysics
 {
     namespace
     {
+        // Finding 1405: said once, and again whenever it changes.
+        void notePuppetLag()
+        {
+            if (MWMP::puppetClock().settle())
+                Log(Debug::Info) << "Physics: an order is seen " << MWMP::puppetClock().lagFrames()
+                                 << " frame(s) after it is carried out";
+        }
+
         unsigned getMaxBulletSupportedThreads()
         {
             auto broad = std::make_unique<btDbvtBroadphase>();
@@ -549,6 +558,7 @@ namespace MWPhysics
             updateStats(frameStart, frameNumber, stats);
         }
 
+        MWMP::puppetClock().ordersTaken();
         auto [numSteps, newDelta] = calculateStepConfig(timeAccum);
         timeAccum -= numSteps * newDelta;
 
@@ -578,11 +588,13 @@ namespace MWPhysics
         {
             doSimulation();
             syncWithMainThread();
+            notePuppetLag();
             if (mAdvanceSimulation)
                 mBudget.update(mTimer->delta_s(timeStart, mTimer->tick()), numSteps, mBudgetCursor);
             return;
         }
 
+        notePuppetLag();
         mAsyncStartTime = mTimer->tick();
         if (mAdvanceSimulation)
             mBudget.update(mTimer->delta_s(timeStart, mTimer->tick()), 1, mBudgetCursor);
@@ -894,6 +906,7 @@ namespace MWPhysics
 
     void PhysicsTaskScheduler::syncWithMainThread()
     {
+        MWMP::puppetClock().bodiesMoved(); // finding 1405: what they show now is every order taken so far
         if (mSimulations == nullptr)
             return;
         const Visitors::Sync vis{ mAdvanceSimulation, mTimeAccum, mPhysicsDt, this };

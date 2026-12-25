@@ -15,25 +15,53 @@
 // shared doc's; the peer's own copy of the scripts is not run ([sharing] peerClientScripts) and
 // the peer holds each character's walls as phase-tagged refs. A deleted character's facts go with
 // it, which releases the stronghold.
-// ponytail: interiors only, matched by cell name; the exterior stronghold cells have no
+// The guest view is for interiors only, matched by cell name; the exterior stronghold cells have no
 // containers of the owner's to protect.
+// Finding 1285: whoever has the quest is in their OWN world, in the house and on the site it stands on (`site`): an
+// owner who followed a friend saw the leader's bare ground there, no walls, no staff and no door into their own
+// house. A guest on the site sees whoever they follow, as anywhere.
 
 import type { Plugin, PluginApi, PluginPlayer } from '../api';
 import { msg } from '../../l10n';
 import { serverLine } from '../../core/chat';
+import { CELL_MEMO_MAX } from '../../core/movement';
 
-export interface Stronghold { quest: string; name: string; cell: RegExp }
+// Finding 624: while a stronghold is not a character's own, the rival house's lord holds it, and the other two houses
+// each send their members to kill him (`rivals`). The owner's world has him disabled (his script reads the owner's
+// rank), so a guest never met him. A visitor with that quest under way is in their OWN world there, also when the
+// party follows the owner's; before it and after it they are a guest like any other. The same holds when nobody in the
+// party has the stronghold: the lord's script reads the rank, so any leader of that house has him disabled too.
+
+export interface Stronghold { quest: string; name: string; cell: RegExp; site: string; rivals: string[] }
 
 // Vanilla quest ids of the three Great House strongholds and the interior cells they build.
 // The quest ids are Morrowind.esm's; the cell names are the least certain part (see the
 // commit), so the match is a prefix on the interior name.
 export const STRONGHOLDS: Stronghold[] = [
-  { quest: 'hh_stronghold', name: 'Rethan Manor', cell: /^rethan manor\b/i },
-  { quest: 'hr_stronghold', name: 'Indarys Manor', cell: /^indarys manor\b/i },
-  { quest: 'ht_stronghold', name: 'Tel Uvirith', cell: /^tel uvirith\b/i },
+  { quest: 'hh_stronghold', name: 'Rethan Manor', cell: /^rethan manor\b/i, site: '-5,-5', rivals: ['hr_attackrethan', 'ht_attackrethan'] },
+  { quest: 'hr_stronghold', name: 'Indarys Manor', cell: /^indarys manor\b/i, site: '-5,9', rivals: ['hh_destroyindarysmanor', 'ht_attackindarys'] },
+  { quest: 'ht_stronghold', name: 'Tel Uvirith', cell: /^tel uvirith\b/i, site: '10,1', rivals: ['hh_destroyteluvirith', 'hr_attackuvirith'] },
 ];
 
-export const strongholdAt = (cellKey: string): Stronghold | undefined => STRONGHOLDS.find((s) => s.cell.test(cellKey));
+const known = new Map<string, Stronghold | undefined>(); // finding 1022: bounded, a client names cells too
+export function strongholdAt(cellKey: string): Stronghold | undefined {
+  if (known.has(cellKey)) return known.get(cellKey);
+  const s = STRONGHOLDS.find((x) => x.cell.test(cellKey));
+  if (known.size >= CELL_MEMO_MAX) known.clear();
+  known.set(cellKey, s);
+  return s;
+}
+
+/** Findings 330, 2360: a home a quest gives to the player, where what somebody laid down is theirs: the strongholds, and the
+ *  estate the East Empire Company builds for its factor in Raven Rock. */
+export const ownedHomeAt = (cellKey: string): boolean => strongholdAt(cellKey) !== undefined || /^raven rock, factor's estate$/i.test(cellKey);
+
+/** Finding 1285: the stronghold built in this exterior cell. */
+export const siteAt = (cellKey: string): Stronghold | undefined => STRONGHOLDS.find((s) => s.site === cellKey);
+
+/** Finding 2381: exteriors a quest builds up house by house. Whoever arrives there other than on foot (a door, Recall, signing in)
+ *  may have been put where somebody else's roof or stair stands, and not theirs. */
+export const builtUp = (cellKey: string): boolean => siteAt(cellKey) !== undefined || cellKey === '-25,19' || cellKey === '-24,19';
 
 function owns(api: PluginApi, id: number, s: Stronghold): boolean {
   const j = api.journalOf?.(id);
@@ -50,15 +78,25 @@ export function hostIn(api: PluginApi, playerId: number, cellKey: string): numbe
   return (api.partyOnline?.(playerId) ?? []).find((m) => owns(api, m, s));
 }
 
+/** Finding 624: is `player` here to kill the lord who holds this place against its owner's house? */
+function onRivalBusiness(api: PluginApi, id: number, cellKey: string): boolean {
+  const rivals = strongholdAt(cellKey)?.rivals;
+  if (!rivals) return false; // finding 1020: asked for every receiver of every NPC frame; the journal only in a stronghold
+  return Object.entries(api.journalOf?.(id) ?? {}).some(([q, idx]) => idx > 0 && idx < 100 && rivals.includes(q.toLowerCase()));
+}
+
 export const strongholds: Plugin = {
   name: 'strongholds',
   onCellView(api, player, cellKey) {
+    const own = siteAt(cellKey) ?? strongholdAt(cellKey);
+    if (own && (api.partyOnline?.(player.id) ?? []).length > 0 && owns(api, player.id, own)) return { hostId: player.id, readOnly: false };
+    if (onRivalBusiness(api, player.id, cellKey) && (api.partyOnline?.(player.id) ?? []).length > 0) return { hostId: player.id, readOnly: false };
     const host = hostIn(api, player.id, cellKey);
     return host === undefined ? undefined : { hostId: host, readOnly: true };
   },
   onPlayerCellChange(api, player: PluginPlayer, _from, to) {
     const host = hostIn(api, player.id, to);
-    if (host === undefined) return;
+    if (host === undefined || onRivalBusiness(api, player.id, to)) return;
     const owner = api.players().find((p) => p.id === host)?.name;
     const place = strongholdAt(to)!.name; // the cell's own name
     api.chat(player.id, serverLine(owner !== undefined ? msg('srv.stronghold.guest', { owner, place })

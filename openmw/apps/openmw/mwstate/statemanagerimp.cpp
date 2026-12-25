@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #ifdef __EMSCRIPTEN__
@@ -412,8 +413,11 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
         profile.mCurrentHealth = stats.getHealth().getCurrent();
         profile.mMaximumHealth = stats.getHealth().getModified();
 
-        Log(Debug::Info) << "Making a screenshot for saved game '" << description << "'";
-        writeScreenshot(profile.mScreenshot);
+        if (!mRescueSave)
+        {
+            Log(Debug::Info) << "Making a screenshot for saved game '" << description << "'";
+            writeScreenshot(profile.mScreenshot);
+        }
 
         if (!slot)
             slot = character->createSlot(profile);
@@ -455,7 +459,9 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
 
         writer.save(stream);
 
-        Loading::Listener& listener = *MWBase::Environment::get().getWindowManager()->getLoadingScreen();
+        Loading::Listener noScreen;
+        Loading::Listener& listener
+            = mRescueSave ? noScreen : *MWBase::Environment::get().getWindowManager()->getLoadingScreen();
         // Using only Cells for progress information, since they typically have the largest records by far
         listener.setProgressRange(MWBase::Environment::get().getWorld()->countSavedGameCells());
         listener.setLabel("#{OMWEngine:SavingInProgress}", true);
@@ -488,12 +494,26 @@ void MWState::StateManager::saveGame(std::string_view description, const Slot* s
             throw std::runtime_error(
                 "Write operation failed (memory stream): " + std::generic_category().message(errno));
 
-        // All good, write to file
-        std::ofstream filestream(slot->mPath, std::ios::binary);
+        // All good, write to file. Finding 1089: beside the save it replaces, which stays whole until the new one is.
+        // The browser can refuse the memory for the file half way (and the engine stops there), and the page
+        // stores what is in the files, so half a save took the place of the last good one. The size is compared
+        // because the stream reports no error when only a part could be written.
+        stream.seekp(0, std::ios::end);
+        const std::streamoff size = stream.tellp();
+        std::filesystem::path partial = slot->mPath;
+        partial += Character::sPartialExtension;
+        std::ofstream filestream(partial, std::ios::binary);
         filestream << stream.rdbuf();
+        filestream.close();
 
-        if (filestream.fail())
-            throw std::runtime_error("Write operation failed (file stream): " + std::generic_category().message(errno));
+        std::error_code ignored;
+        if (filestream.fail() || std::filesystem::file_size(partial, ignored) != static_cast<std::uintmax_t>(size))
+        {
+            const std::string reason = std::generic_category().message(errno);
+            std::filesystem::remove(partial, ignored);
+            throw std::runtime_error("Write operation failed (file stream): " + reason);
+        }
+        std::filesystem::rename(partial, slot->mPath);
 
         Settings::saves().mCharacter.set(Files::pathToUnicodeString(slot->mPath.parent_path().filename()));
         mLastSavegame = slot->mPath;
@@ -547,7 +567,7 @@ void MWState::StateManager::quickSave(std::string name)
 {
     if (!(mState == State_Running
             && MWBase::Environment::get().getWorld()->getGlobalInt(MWWorld::Globals::sCharGenState) == -1 // char gen
-            && MWBase::Environment::get().getWindowManager()->isSavingAllowed()))
+            && (mRescueSave || MWBase::Environment::get().getWindowManager()->isSavingAllowed())))
     {
         // You can not save your game right now
         MWBase::Environment::get().getWindowManager()->messageBox("#{OMWEngine:SaveGameDenied}");
@@ -569,6 +589,53 @@ void MWState::StateManager::quickSave(std::string name)
     // Once all the saves have been visited, the save finder can tell us which
     // one to replace (or create)
     saveGame(name, saveFinder.getNextQuickSaveSlot());
+}
+
+// Finding 1086: the browser took the graphics card away (a driver reset, a laptop that slept) and the page
+// has to reload. The game itself is whole, so it is saved first, under the rule and the name of the save
+// before a rest. Nothing is drawn: no picture for the save, no loading screen.
+// Finding 1677: also with the inventory, a container, a shop, a book or a conversation open. The page goes away, so the
+// window is simply not there afterwards: nothing in it changes the world before its button is pressed. Not while something
+// waits for the player's answer (a script's message box, a choice in a conversation): the answer could never be given in the
+// loaded game; nor in a level-up, jail, character creation or a loading screen.
+namespace
+{
+    bool rescueWouldLoseAnAnswer()
+    {
+        const MWBase::WindowManager& windows = *MWBase::Environment::get().getWindowManager();
+        if (windows.isInteractiveMessageBoxActive()
+            || (windows.containsMode(MWGui::GM_Dialogue) && MWBase::Environment::get().getDialogueManager()->isInChoice()))
+            return true;
+        for (int mode = MWGui::GM_Levelup; mode <= MWGui::GM_Jail; ++mode)
+            if (windows.containsMode(static_cast<MWGui::GuiMode>(mode)))
+                return true;
+        return false;
+    }
+}
+
+bool MWState::StateManager::rescueSave()
+{
+    if (isOnlineSession() || mState != State_Running
+        || MWBase::Environment::get().getWorld()->getGlobalInt(MWWorld::Globals::sCharGenState) != -1
+        || rescueWouldLoseAnAnswer())
+        return false;
+    const MWWorld::Ptr player = MWMechanics::getPlayer();
+    if (player.getClass().getCreatureStats(player).isDead())
+        return false;
+
+    // What a goodbye does: bribes and flattery count for this conversation only, up to their permanent part.
+    if (MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Dialogue))
+        MWBase::Environment::get().getDialogueManager()->goodbyeSelected();
+
+    // saveGame names the save it wrote here, and tells the player of one it could not write.
+    const std::filesystem::path last = std::exchange(mLastSavegame, {});
+    mRescueSave = true;
+    quickSave("Autosave");
+    mRescueSave = false;
+    if (!mLastSavegame.empty())
+        return true;
+    mLastSavegame = last;
+    return false;
 }
 
 void MWState::StateManager::loadGame(const std::filesystem::path& filepath)

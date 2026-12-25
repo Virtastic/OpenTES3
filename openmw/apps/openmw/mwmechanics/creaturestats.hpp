@@ -51,9 +51,6 @@ namespace MWMechanics
         bool mDied = false; // flag for OnDeath script function
         bool mMurdered = false;
         int mFriendlyHits = 0;
-        // OT3-1063 (finding 018): friendly hits by a member of the leader's party, per attacker
-        // (mwmp/friendlyfire.hpp). Not saved, as mFriendlyHits is not.
-        std::map<ESM::RefNum, int> mFriendlyHitsBy;
         bool mTalkedTo = false;
         bool mAlarmed = false;
         bool mAttacked = false;
@@ -100,6 +97,7 @@ namespace MWMechanics
         signed char mDeathAnimation = -1;
 
         bool mTeleported = false;
+        bool mPlayerBody = false; // finding 1122: a player's body on the sim peer (setPlayerBody)
 
     public:
         CreatureStats();
@@ -108,6 +106,8 @@ namespace MWMechanics
         void setDrawState(DrawState state);
 
         void recalculateMagicka();
+        /// Finding 1122: this body is a player's though the engine sees an NPC: its magicka is the player's.
+        void setPlayerBody(bool playerBody);
 
         float getFallHeight() const;
         void addToFallHeight(float height);
@@ -204,11 +204,6 @@ namespace MWMechanics
         ///< Increase number of friendly hits by one.
 
         void resetFriendlyHits();
-        ///< Also forgets every attacker's own count (friendlyHitBy).
-
-        int friendlyHitBy(ESM::RefNum attacker);
-        ///< OT3-1063 (finding 018): one more friendly hit by this attacker, counted apart from the
-        ///< leader's (getFriendlyHits); returns that attacker's count.
 
         bool hasTalkedToPlayer() const;
         ///< Has this creature talked with the player before?

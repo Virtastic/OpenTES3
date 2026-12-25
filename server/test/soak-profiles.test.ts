@@ -251,6 +251,12 @@ test('the report ends with the thresholds, one line per kind, and the verdict', 
   assert.equal(lines[0], 'CAPACITY: FAIL (0 of 1 steps; worst sim_real_ratio 0.5, frame p99 30 ms, loop p99 10 ms, move drops 0.5 %)');
   assert.equal(lines[1], 'ISOLATION: FAIL (0 of 1 steps; cross-character writes 2)');
   assert.equal(lines[2], 'VERDICT: FAIL (town10, iso24)');
+  // "0" says what it is about: s100 and s200 stand where the quests only add something to a pack.
+  const iso = (kinds: Record<string, number>) => { const r = ISO([]); return evaluateStep(step('s100', 'isolation', {}, [{ isolation: { ...r.isolation, actions: { effects: 40, kinds } } }])); };
+  const s100 = iso({ disable: 0, kill: 0, lock: 0, unlock: 0, additem: 40 });
+  assert.equal(kindLine([s100], 'isolation'), 'ISOLATION: PASS (1 of 1 steps; cross-character writes 0 (looked at: journal, globals, additem; NOT looked at: disable, kill, lock, unlock))');
+  assert.match(s100.checks.find((c) => c.gate === 'zero isolation violations')!.value, /NOT looked at: disable, kill, lock, unlock/);
+  assert.match(kindLine([s100, iso({ disable: 1, kill: 2, lock: 3, unlock: 4, additem: 0 })], 'isolation')!, /looked at: journal, globals, disable, kill, lock, unlock, additem\)\)$/);
   // No isolation report: the count was not read, and that is not a zero.
   assert.equal(kindLine([evaluateStep(step('iso24', 'isolation', {}))], 'isolation'), 'ISOLATION: FAIL (0 of 1 steps; cross-character writes not read)');
   assert.equal(kindLine(good, 'capacity')!.startsWith('CAPACITY: PASS'), true);
@@ -307,7 +313,46 @@ test('scale100 config: maxPlayers 100 and the valve at 72 cells / 0.8 win over t
   assert.equal(cfg.login.allowHarnessAuth, true);
   // Without the profile's keys the fleet cap applies, as before.
   assert.equal(load(soakConfig(base, { token: 'tok' }).toml).server.maxPlayers, FLEET.maxPlayers);
-  for (const name of Object.keys(PROFILES)) if (name !== 'scale100') assert.equal(getProfile(name).overrides, undefined, name);
+  for (const name of Object.keys(PROFILES)) if (!['scale100', 'scale200', 'questcrowd', 'xmas'].includes(name)) assert.equal(getProfile(name).overrides, undefined, name);
+});
+
+test('scale200: the places of scale100 with twice the players, the same valve and verdict', () => {
+  const steps = profileSteps('scale200');
+  assert.deepEqual(steps.map((x) => `${x.name}:${x.kind}:${x.bots}`), ['towns200:capacity:200', 'spread200:capacity:200']);
+  const before = [TOWNS100, SPREAD100];
+  for (const [i, x] of steps.entries()) {
+    srcMatch(x.args.join(' '), /--bots 200 --minutes 10 --admit-retry --no-join-probe$/);
+    const now = parseGroups(x.args[1]!);
+    assert.equal(assignGroups(now).length, 200, `${x.name}: the groups add up`);
+    assert.deepEqual(now.map((g) => `${g.name}:${g.count / 2}`), before[i]!.split(','), `${x.name}: scale100's places, doubled`);
+  }
+  const p = getProfile('scale200');
+  assert.equal(p.scale, SCALE_GATES);
+  const c = load(soakConfig(null, { token: 'tok', overrides: p.overrides }).toml);
+  assert.ok(c.server.maxPlayers >= 200);
+  assert.equal(c.simPeer.admitHeldCellsPerPeer, 72);
+});
+
+test('questcrowd: 30, 100 and 200 isolation bots over the towns and the quest cells, inside one peer\'s 72 cells', () => {
+  const steps = profileSteps('questcrowd');
+  assert.deepEqual(steps.map((s) => `${s.name}:${s.kind}:${s.bots}`), ['quest30:isolation:30', 'quest100:isolation:100', 'quest200:isolation:200']);
+  for (const s of steps) {
+    const at = (flag: string) => s.args[s.args.indexOf(flag) + 1]!;
+    const groups = parseGroups(at('--groups'));
+    assert.equal(assignGroups(groups).length, s.bots, `${s.name}: the groups add up to the bots`);
+    assert.equal(at('--bots'), String(s.bots));
+    assert.ok(s.args.includes('--isolation') && !s.args.includes('--admit-retry'), `${s.name}: soak.ts refuses --isolation with --admit-retry`);
+    const held = new Set(groups.flatMap((g) => g.keys.slice(0, g.count)).flatMap((k) => {
+      const [x, y] = k.split(',').map(Number) as [number, number];
+      return [-1, 0, 1].flatMap((dx) => [-1, 0, 1].map((dy) => `${x + dx},${y + dy}`));
+    }));
+    assert.ok(held.size < 72, `${s.name}: ${held.size} held cells must stay under the valve`);
+  }
+  const p = getProfile('questcrowd');
+  assert.equal(p.scale, SCALE_GATES);
+  const c = load(soakConfig(null, { token: 'tok', overrides: p.overrides }).toml);
+  assert.equal(c.server.maxPlayers, 220);
+  assert.equal(c.simPeer.admitHeldCellsPerPeer, 72);
 });
 
 test('scale100 meta: profile.json carries the 100-player thresholds and readRunInfo returns them', () => {
@@ -417,4 +462,38 @@ test('run-playtest-soak.sh --dry-run --profile scale100 --cpus 6.5 --cpuset auto
   for (const c of set.split(',')) assert.ok(!bots.split(',').includes(c), `cpu ${c} is the server's and the bots'`);
   srcMatch(pt, /peers = 4/);
   srcMatch(pt, /=== step 1\/1: spread100/);
+});
+
+test('xmas (OT3-2245): the groups add up, the live cap and valve, a quest of every faction', () => {
+  const steps = profileSteps('xmas');
+  assert.deepEqual(steps.map((s) => [s.name, s.bots]), [['t100', 100], ['t200', 200], ['t256', 256], ['e100', 100], ['e200', 200], ['e256', 256], ['eq256', 256], ['s100', 100], ['s200', 200], ['o200', 200], ['o100', 100]]);
+  for (const s of steps) assert.equal(parseGroups(s.args[s.args.indexOf('--groups') + 1]!).reduce((a, g) => a + g.count, 0), s.bots, s.name);
+  for (const s of steps.filter((x) => x.kind === 'isolation')) assert.equal(s.args[s.args.indexOf('--iso-journal') + 1]!.split(',').length, 19, s.name);
+  assert.ok(steps.find((s) => s.name === 'eq256')!.args.includes('--admit-retry'));
+  // Where new players start, and twelve where a quest locks, kills and hides (OT3-2912): more, and the peer's frame is not the crowd's.
+  const placesOf = (n: string) => { const a = steps.find((s) => s.name === n)!.args; return parseGroups(a[a.indexOf('--groups') + 1]!).map((g) => g.name); };
+  assert.deepEqual([placesOf('s100'), placesOf('s200'), placesOf('o200'), placesOf('o100')], [['seyda', 'balmora', 'storycells'], ['seyda', 'balmora', 'storycells'], ['seyda'], ['seyda']]);
+  for (const n of ['s100', 's200']) {
+    const args = steps.find((s) => s.name === n)!.args;
+    for (const q of ['ms_nuccius', 'da_boethiah', 'co_6', 'bm_skaalattack']) assert.ok(args[args.indexOf('--iso-quests') + 1]!.split(',').includes(q), `${n} plays ${q}`);
+  }
+  const c = getProfile('xmas').overrides!;
+  assert.deepEqual([c['server']!['maxPlayers'], c['simPeer']!['admitHeldCellsPerPeer'], c['simPeer']!['admitMinSimReal']], [256, 72, 0.9]);
+});
+
+test('xmas: script classes on whatever the example config says, SCRIPT_CLASSES=0 for the other half of the pair, sim/real 0.95', () => {
+  const p = getProfile('xmas');
+  assert.equal(p.scale!.simRealAvgMin, 0.95);
+  assert.equal(SCALE_GATES.simRealAvgMin, 0.9, 'the other profiles keep their own mark');
+  const base = '[sharing]\nscriptClasses = false\nphases = true\n';
+  const classes = (o: object) => load(soakConfig(base, { token: 'tok', ...o }).toml).sharing.scriptClasses;
+  assert.deepEqual([classes({}), classes({ overrides: p.overrides }), classes({ scriptClasses: false, overrides: p.overrides }), classes({ scriptClasses: true })], [false, true, false, true]);
+  const run = readFileSync(join(import.meta.dirname, '../bots/run-playtest-soak.sh'), 'utf8');
+  assert.match(run, /CFGARGS\+=\(--script-classes "\$SCRIPT_CLASSES"\)/, 'the runner hands the switch on');
+});
+
+test('OT3-2245: the soak gives the world the heap the gateway gives it, which is no flag', () => {
+  const at = (f: string) => readFileSync(join(import.meta.dirname, '..', f), 'utf8');
+  assert.doesNotMatch(at('src/gateway/worlds.ts'), /max-old-space-size/);
+  assert.doesNotMatch(at('bots/run-playtest-soak.sh'), /max-old-space-size/);
 });

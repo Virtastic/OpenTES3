@@ -16,6 +16,7 @@
 #include <osg/Math>
 #endif
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <future>
@@ -43,6 +44,7 @@
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/resource/imagemanager.hpp>
+#include <components/resource/materials.hpp>
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/stats.hpp>
 
@@ -51,6 +53,8 @@
 #include <components/stereo/stereomanager.hpp>
 
 #include <components/sceneutil/glextensions.hpp>
+#include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/webclamps.hpp>
 #include <components/sceneutil/workqueue.hpp>
 
 #include <components/files/configurationmanager.hpp>
@@ -64,6 +68,7 @@
 #include <components/loadinglistener/loadinglistener.hpp>
 
 #include <components/misc/frameratelimiter.hpp>
+#include <components/misc/hiddendraw.hpp>
 
 #include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -114,6 +119,7 @@
 
 #include "mwrender/vismask.hpp"
 #include "mwrender/camera.hpp"
+#include "mwrender/webrtcaps.hpp"
 #include "mwbase/world.hpp"
 #include "mwbase/environment.hpp"
 #include "mwbase/mechanicsmanager.hpp"
@@ -230,6 +236,17 @@ namespace
             Log(Debug::Info) << "OpenGL Version: " << glGetString(GL_VERSION);
             glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &mMaxTextureImageUnits);
 #ifdef __EMSCRIPTEN__
+            // OT3-2234: the shadow, depth and sky units are taken from the top. Most drivers report 16 units;
+            // where one reports 32 (Linux) they were 28 to 31, past those WebGPU's kept draws follow
+            // (wg_keep.hpp kUnits), and no draw of the scene was ever kept.
+            mMaxTextureImageUnits = std::min(mMaxTextureImageUnits, 16);
+            // Finding 1679: 0x8DFB and 0x8DFD are GL_MAX_VERTEX_UNIFORM_VECTORS and GL_MAX_FRAGMENT_UNIFORM_VECTORS.
+            GLint vertexVectors = 0;
+            GLint fragmentVectors = 0;
+            glGetIntegerv(0x8DFB, &vertexVectors);
+            glGetIntegerv(0x8DFD, &fragmentVectors);
+            SceneUtil::LightManager::setLightsThatFit(
+                SceneUtil::WebClamps::lightsThatFit(vertexVectors, fragmentVectors));
             // WebGL/GLES has no fixed-function pipeline. Let OSG rewrite gl_Vertex,
             // gl_*Matrix etc. in shader sources to bound attributes/uniforms.
             if (osg::State* state = graphicsContext->getState())
@@ -265,6 +282,7 @@ void OMW::Engine::executeLocalScripts()
 {
     MWWorld::LocalScripts& localScripts = mWorld->getLocalScripts();
 
+    const unsigned wornMarks = MWMP::ownWornMarks(); // finding 1451
     localScripts.startIteration();
     std::pair<ESM::RefId, MWWorld::Ptr> script;
     while (localScripts.getNext(script))
@@ -287,12 +305,23 @@ void OMW::Engine::executeLocalScripts()
         // frame -- the same range that already freezes the actors there. False everywhere else.
         if (MWMechanics::skipSimScripts(script.second))
             continue;
+        // Finding 1412, sim peer only: nor before the world's record of its cell is here.
+        if (script.second.isInCell() && MWMP::awaitsRecord(script.second.getCell()))
+            continue;
         // OT3-718, clients only: a bystander of a fight others fought with this actor (the
         // server's ForcedGreeting {mine:false}, mp.blockForcedGreeting) does not run its local
         // script: a yield script's beaten state is the peer's health, the same on every screen,
         // and its lines (story globals, orders, the greeting) are the fighters'.
         if (MWMP::isClient() && script.second.isInCell()
             && MWMP::fightBystanderScriptHeld(script.second.getCellRef().getRefNum()))
+            continue;
+        // Finding 533, clients only: an item a FRIEND wears does not run its script here. Their
+        // Wraithguard cleared our wraithguardEquipped every frame, and our own Sunder and Keening
+        // then hurt us as if we wore none.
+        if (MWMP::isOthersItem(script.second))
+            continue;
+        // Finding 1451, clients only: nor one that lies about while we wear another of its kind.
+        if (wornMarks != 0 && MWMP::clearsOwnWornMark(wornMarks, script.first, script.second))
             continue;
         // OT3-278 diagnostic, clients only: the first time a PUPPET's own local script passes
         // every gate above and is handed to the interpreter, say so (once per ref and script,
@@ -353,6 +382,12 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
             mInputManager->update(frametime, false);
         }
 
+#ifdef __EMSCRIPTEN__
+        // OT3-3175: here, because the click itself made the trip: scripts must see GetPCTraveling in this frame.
+        if (mGuiWindowManager != nullptr)
+            mGuiWindowManager->updateWaitingTrip();
+#endif
+
         // When the window is minimized, pause the game. Currently this *has* to be here to work around a MyGUI bug.
         // If we are not currently rendering, then RenderItems will not be reused resulting in a memory leak upon
         // changing widget textures (fixed in MyGUI 3.3.2), and destroyed widgets will not be deleted (not fixed yet,
@@ -362,8 +397,8 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
 #ifdef __EMSCRIPTEN__
             // Emscripten's SDL port can report the canvas as hidden/minimized at startup,
-            // which would pause the game forever. The requestAnimationFrame main loop already
-            // stops ticking when the browser tab is hidden, so always render here.
+            // which would pause the game forever. A hidden tab plays on (OT3-504: the page paces it,
+            // the world and the socket need it); its drawing is thinned out below.
             mSoundManager->resumePlayback();
 #else
             if (!mWindowManager->isWindowVisible())
@@ -472,12 +507,21 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         Log(Debug::Error) << "Error in frame: " << e.what();
     }
 
+#ifdef __EMSCRIPTEN__
+    // Finding 2107: a movie asked for in this frame starts now, after everything the frame did beside it.
+    if (mGuiWindowManager != nullptr)
+        mGuiWindowManager->startWaitingVideo();
+#endif
+
     const bool reportResource = stats->collectStats("resource");
 
     if (reportResource)
         stats->setAttribute(frameNumber, "UnrefQueue", static_cast<double>(mUnrefQueue->getSize()));
 
     mUnrefQueue->flush(*mWorkQueue);
+#ifdef __EMSCRIPTEN__
+    SceneUtil::leftBehind().drain(); // finding 1660: a few at a time
+#endif
 
     if (reportResource)
     {
@@ -497,8 +541,19 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     mStereoManager->updateSettings(Settings::camera().mNearClip, Settings::camera().mViewingDistance);
 
-    mViewer->eventTraversal();
-    mViewer->updateTraversal();
+#ifdef __EMSCRIPTEN__
+    // Finding 828: a frame a second in a hidden, minimised or covered window (__omwDrawHidden: all of them).
+    const bool drawFrame = Misc::hiddenDraw().next(
+        EM_ASM_INT({ return (document.hidden && !globalThis.__omwDrawHidden) ? 1 : 0; }) != 0, emscripten_get_now());
+#else
+    constexpr bool drawFrame = true;
+#endif
+
+    {
+        const PhaseSplit::Scope phase(PhaseSplit::Update);
+        mViewer->eventTraversal();
+        mViewer->updateTraversal();
+    }
 
     // HEADLESS: this is a full IntersectionVisitor descent of the scene graph, every frame,
     // for the sole purpose of deciding which object a crosshair is over so the GUI can draw a
@@ -528,8 +583,13 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
     // H1 sim-peer spike: simulation (AI, physics, scripts) ran in updateTraversal() above;
     // drawing is this call alone. Skipping it is the entire headless saving — GL is paid
     // once at init and zero per frame. allowUpdate/finishUpdate stay paired around it.
-    if (!sHeadless)
+    if (!sHeadless && drawFrame)
+    {
+#ifdef __EMSCRIPTEN__
+        const PhaseSplit::Scope phase(PhaseSplit::Render);
+#endif
         mViewer->renderingTraversals();
+    }
 
 #ifdef __EMSCRIPTEN__
     // ?perfstats=1 (QA): expose the per-frame CPU phase split (Cull vs Draw traversal, ms) to JS
@@ -613,6 +673,85 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     mLuaWorker->finishUpdate(frameStart, frameNumber, *stats);
 
+#ifndef __EMSCRIPTEN__
+    if (PhaseSplit::enabled()) // finding 2032: the sim peer
+    {
+        static PhaseSplit::SimFrame simFrame;
+        if (const std::string line = simFrame.end(); !line.empty())
+            Log(Debug::Info) << "[mp] sim frame: " << line;
+        if (!simFrame.stoodStill().empty()) // finding 2213
+            Log(Debug::Info) << "[mp] sim stood still in one frame: " << simFrame.stoodStill();
+    }
+#endif
+
+#ifdef __EMSCRIPTEN__
+    // OT3-1825: the running phase totals, about once a second (the page prints the window's ms per frame).
+    if (PhaseSplit::endFrame(PhaseSplit::nowSeconds()))
+    {
+        const PhaseSplit::Totals& t = PhaseSplit::totals();
+        // clang-format off
+        EM_ASM({
+            var ms = {};
+            ms.inp = $1; ms.snd = $2; ms.lua = $3; ms.scr = $4; ms.mech = $5; ms.phys = $6;
+            ms.wrld = $7; ms.gui = $8; ms.upd = $9; ms.focus = $10; ms.rend = $11;
+            var p = {};
+            p.n = $0;
+            p.ms = ms;
+            globalThis.__omwPhases = p;
+        },
+            t.mFrames, t.mMs[PhaseSplit::Input], t.mMs[PhaseSplit::Sound], t.mMs[PhaseSplit::Lua],
+            t.mMs[PhaseSplit::Script], t.mMs[PhaseSplit::Mechanics], t.mMs[PhaseSplit::Physics],
+            t.mMs[PhaseSplit::World], t.mMs[PhaseSplit::Gui], t.mMs[PhaseSplit::Update],
+            t.mMs[PhaseSplit::Focus], t.mMs[PhaseSplit::Render]);
+        // clang-format on
+        // The page takes it with its next [telemetry] line (long=) and starts again.
+        double part[PhaseSplit::PhaseCount];
+        if (const double ms = PhaseSplit::takeLongFrame(part); ms > 0.0)
+        {
+            // clang-format off
+            EM_ASM({
+                if (globalThis.__omwLong && globalThis.__omwLong.t >= $0) return;
+                var ms = {};
+                ms.inp = $1; ms.snd = $2; ms.lua = $3; ms.scr = $4; ms.mech = $5; ms.phys = $6;
+                ms.wrld = $7; ms.gui = $8; ms.upd = $9; ms.focus = $10; ms.rend = $11; ms.gc = $12;
+                var f = {};
+                f.t = $0;
+                f.ms = ms;
+                globalThis.__omwLong = f;
+            },
+                ms, part[PhaseSplit::Input], part[PhaseSplit::Sound], part[PhaseSplit::Lua],
+                part[PhaseSplit::Script], part[PhaseSplit::Mechanics], part[PhaseSplit::Physics],
+                part[PhaseSplit::World], part[PhaseSplit::Gui], part[PhaseSplit::Update],
+                part[PhaseSplit::Focus], part[PhaseSplit::Render], part[PhaseSplit::Gc]);
+            // clang-format on
+        }
+    }
+#endif
+
+#ifdef __EMSCRIPTEN__
+    // OT3-2819: what the engine's memory is made of, every 10 s, for the page's [telemetry] line (census=) and the
+    // grand tours: the counters of the statistics screen, whether it is on or not, and what nothing counted so far.
+    static double sNextCensus = 0;
+    if (const double now = emscripten_get_now(); now >= sNextCensus && mResourceSystem && mWorld && mLuaManager)
+    {
+        sNextCensus = now + 10000;
+        osg::ref_ptr<osg::Stats> census = new osg::Stats("census", 1);
+        mResourceSystem->reportStats(0, census);
+        mWorld->reportStats(0, *census);
+        mLuaManager->reportStats(0, *census);
+        const MWWorld::WorldModel& model = mWorld->getWorldModel();
+        census->setAttribute(0, "Cell Count", static_cast<double>(model.getCellCount()));
+        census->setAttribute(0, "Ref Count", static_cast<double>(model.getPtrCount()));
+        census->setAttribute(0, "Image Bytes", static_cast<double>(mResourceSystem->getImageManager()->getCachedBytes()));
+        census->setAttribute(0, "LeftBehind Count", static_cast<double>(SceneUtil::leftBehind().getSize()));
+        std::string json = "{";
+        for (const auto& [name, value] : census->getAttributeMap(0))
+            json += (json.size() > 1 ? ",\"" : "\"") + name + "\":" + std::to_string(static_cast<long long>(value));
+        json += '}';
+        EM_ASM({ globalThis.__omwCensus = JSON.parse(UTF8ToString($0)); }, json.c_str());
+    }
+#endif
+
     return true;
 }
 
@@ -681,6 +820,9 @@ OMW::Engine::~Engine()
     mScriptContext = nullptr;
 
     mUnrefQueue = nullptr;
+#ifdef __EMSCRIPTEN__
+    SceneUtil::leftBehind().clear();
+#endif
     mWorkQueue = nullptr;
 
     mViewer = nullptr;
@@ -783,6 +925,14 @@ void OMW::Engine::createWindow()
     }
 
     Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+#ifdef __EMSCRIPTEN__
+    // The page owns the canvas size: width/height above, and every later omw_set_resolution, are device
+    // pixels already capped to its budget (play/index.html omwRenderSize). With RESIZABLE, SDL's backend
+    // sizes the canvas from the CSS box itself, past that cap; with ALLOW_HIGHDPI, SDL_SetWindowSize
+    // multiplies the page's device pixels by devicePixelRatio again (live: 2667x1500 became 8001x4500),
+    // and the drawable size it reports is window x ratio, not the canvas the page clamped (OT3-1799).
+    flags &= ~static_cast<Uint32>(SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+#endif
     if (windowMode == Settings::WindowMode::Fullscreen)
         flags |= SDL_WINDOW_FULLSCREEN;
     else if (windowMode == Settings::WindowMode::WindowedFullscreen)
@@ -1057,7 +1207,24 @@ void OMW::Engine::prepareEngine()
     // OT3-211: shares the cleanup switch (it runs after it); visual only.
     mResourceSystem->getSceneManager()->setTextureAtlas(
         Settings::models().mMeshCleanup && Settings::models().mTextureAtlas);
+#ifdef __EMSCRIPTEN__
+    // OT3-1653: the WebGPU bridge asks for these once a file texture is on the GPU (?wgunref=1).
+    Resource::uploadedImageHooks().mRelease
+        = [images = mResourceSystem->getImageManager()](
+              osg::Image& image, int uploads) { return images->releaseUploaded(image, uploads); };
+    Resource::uploadedImageHooks().mReload = [images = mResourceSystem->getImageManager()](const osg::Image& image) {
+        return images->getImage(VFS::Path::Normalized(image.getFileName()));
+    };
+#endif
     mEnvironment.setResourceSystem(*mResourceSystem);
+
+    // OT3-1199: read materials/materials.yaml here, on the main thread, before any loader thread
+    // exists. sharedMaterials() is a std::call_once over a VFS read; first reached from a WorkQueue
+    // thread (PBR-lite, generated maps), a main-thread caller would spin on the once flag while the
+    // loader's VFS read waits on the main thread (wasm threads): a boot hang. One exists() check
+    // when the file is absent, so it is warmed whatever the PBR / generated-map switches say.
+    Resource::sharedMaterials(mVFS.get(),
+        Settings::shaders().mWebNewRelief ? "materials/materials.yaml" : "materials/materials-old.yaml");
 
     mWorkQueue = new SceneUtil::WorkQueue(Settings::cells().mPreloadNumThreads);
     mUnrefQueue = std::make_unique<SceneUtil::UnrefQueue>();
@@ -1325,6 +1492,7 @@ namespace
     bool g_inTick = false; // a frame is under way
     bool g_storageSaveAsked = false; // asked during a frame: written at its end
     void (*g_saveLuaStorage)() = nullptr;
+    void (*g_saveBindings)() = nullptr; // finding 2081: the key bindings, while Options is open
 }
 extern "C" EMSCRIPTEN_KEEPALIVE void omw_pump_frame()
 {
@@ -1379,6 +1547,25 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_save_settings()
         else
             g_saveLuaStorage();
     }
+    if (g_saveBindings && !g_inTick)
+        g_saveBindings();
+}
+
+// Finding 1086 (single player): the page calls this before it reloads for a lost graphics card. 1 = the game
+// was saved. Never during a frame: the state is half stepped then.
+extern "C" EMSCRIPTEN_KEEPALIVE int omw_rescue_save()
+{
+    if (g_inTick || g_emTick == nullptr)
+        return 0;
+    try
+    {
+        return MWBase::Environment::get().getStateManager()->rescueSave() ? 1 : 0;
+    }
+    catch (const std::exception& e)
+    {
+        printf("omw_rescue_save: %s\n", e.what());
+        return 0;
+    }
 }
 
 // Change the render resolution at runtime (Options -> Video Apply, and the harness's debounced
@@ -1391,7 +1578,23 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_set_resolution(int w, int h)
         return;
     SDL_Window* window = SDL_GL_GetCurrentWindow();
     if (window)
+    {
+        int oldW = 0, oldH = 0;
+        SDL_GetWindowSize(window, &oldW, &oldH);
         SDL_SetWindowSize(window, w, h);
+        // Finding 1517: the same pixels on a screen of another scaling (or a browser zoom) are another number of
+        // pixels per CSS pixel. SDL tells nothing for a size that stays; the GUI scale is made in windowResized().
+        if (oldW == w && oldH == h)
+        {
+            SDL_Event event{};
+            event.type = SDL_WINDOWEVENT;
+            event.window.windowID = SDL_GetWindowID(window);
+            event.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
+            event.window.data1 = w;
+            event.window.data2 = h;
+            SDL_PushEvent(&event);
+        }
+    }
     // Keep the [Video] resolution setting in sync with the actual drawing-buffer size so the
     // Options resolution list highlights the real current size. On emscripten the normal
     // SDL_WINDOWEVENT_SIZE_CHANGED -> WindowManager::windowResized() -> mResolutionX/Y.set() path
@@ -1416,12 +1619,41 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_set_render_scale(float s)
     Settings::Manager::resetPendingChanges();
 }
 
+// OT3-1822 (W5): the engine's part of a graphics step down (mwrender/webrtcaps.hpp). Called by the
+// page before main() for a boot that starts lower, and between frames when a render target failed.
+extern "C" EMSCRIPTEN_KEEPALIVE void omw_set_rt_caps(float sceneScale, int waterHalved, int noScreenEffects)
+{
+    if (MWRender::WebRtCaps::set(sceneScale, waterHalved != 0, noScreenEffects != 0) && MWRender::WebRtCaps::sApply)
+        MWRender::WebRtCaps::sApply();
+}
+
 // OS-clipboard -> SDL bridge: the harness's document 'paste' listener pushes the real browser
 // clipboard text here so the in-game Ctrl+V (which reads SDL's internal clipboard) sees it.
 extern "C" EMSCRIPTEN_KEEPALIVE void omw_set_clipboard(const char* text)
 {
     if (text)
         SDL_SetClipboardText(text);
+}
+
+// A side button of the mouse (SDL_BUTTON_X1, SDL_BUTTON_X2). SDL's emscripten backend drops them, so the
+// page hands them over (index.html SIDEBUTTONS); as an SDL event they take the way of every other button:
+// bound in Options, saved, seen by Lua. A release is only passed for a button that is down.
+extern "C" EMSCRIPTEN_KEEPALIVE void omw_mouse_button(int button, int down)
+{
+    static bool held[2] = { false, false };
+    if (button != SDL_BUTTON_X1 && button != SDL_BUTTON_X2)
+        return;
+    bool& isHeld = held[button - SDL_BUTTON_X1];
+    if (isHeld == (down != 0))
+        return;
+    isHeld = down != 0;
+    SDL_Event event{};
+    event.type = isHeld ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+    event.button.state = isHeld ? SDL_PRESSED : SDL_RELEASED;
+    event.button.button = static_cast<Uint8>(button);
+    event.button.clicks = 1;
+    SDL_GetMouseState(&event.button.x, &event.button.y);
+    SDL_PushEvent(&event);
 }
 
 // OT3-13: the omw_debug_* exports (teleport, give a weapon, set the hour ...) are QA hooks. A
@@ -1787,12 +2019,14 @@ void OMW::Engine::go()
                 * timeManager.getSimulationTimeScale();
             self->mViewer->advance(timeManager.getRenderingSimulationTime());
             const unsigned frameNumber = self->mViewer->getFrameStamp()->getFrameNumber();
+            // Finding 2109: a tick of a movie is no time of the game. The desktop stops inside playVideo, and its clock with it.
+            const bool movie = self->mGuiWindowManager != nullptr && self->mGuiWindowManager->isPlayingVideo();
             if (!self->frame(frameNumber, static_cast<float>(dt)))
                 return;
             if (g_storageSaveAsked && g_saveLuaStorage)
                 g_saveLuaStorage(); // asked during this frame; its Lua update is over
             timeManager.updateIsPaused();
-            if (!timeManager.isPaused())
+            if (!timeManager.isPaused() && !movie)
             {
                 timeManager.setSimulationTime(timeManager.getSimulationTime() + dt);
                 timeManager.setRenderingSimulationTime(timeManager.getRenderingSimulationTime() + dt);
@@ -1845,6 +2079,15 @@ void OMW::Engine::go()
             }
         };
     }
+    // Finding 2081: the bindings were written only when Options closes, so a page reloaded or closed with Options
+    // still open lost them. Written here while it is open, but never while it waits for the key of an action.
+    static OMW::Engine* bindingsOf = this;
+    g_saveBindings = [] {
+        MWBase::WindowManager* windows = MWBase::Environment::get().getWindowManager();
+        if (windows && windows->isSettingsWindowVisible() && bindingsOf->mInputManager
+            && !bindingsOf->mInputManager->isChoosingBinding())
+            bindingsOf->mInputManager->saveBindings();
+    };
     // SINGLE frame driver: the MessageChannel pump in index.html calls omw_pump_frame()
     // (-> this tick). The pump paces itself with requestAnimationFrame while the tab is
     // visible (vsync-aligned) and free-runs unthrottled when hidden. We deliberately do NOT

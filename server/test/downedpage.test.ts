@@ -112,8 +112,9 @@ test('OT3-278 give-up hold: timed by the key/button events, not by how often a f
   dnHoldPress(h, 15000);
   assert.equal(dnHoldRelease(h, 16000, 2000), 'fire', 'timed from the first press');
   const js = block('JS');
-  srcMatch(js, /dn\.keyG = true; dnHoldPress\(dn\.give, performance\.now\(\)\);/, 'G down starts the clock');
-  srcMatch(js, /=== 'g'\)\{ if \(dn\.keyG\) dnGiveRelease\(\); dn\.keyG = false; \}/, 'G up may fire');
+  // Finding 1738: which key it is goes by the printed letter; the release is that same key's, by its place on the keyboard.
+  srcMatch(js, /if \(k === 'giveup'\)\{[^\n]*dn\.keyG = e\.code \|\| 'g'; dnHoldPress\(dn\.give, performance\.now\(\)\); \}/, 'G down starts the clock');
+  srcMatch(js, /if \(dn\.keyG && dn\.keyG === \(e\.code \|\| 'g'\)\)\{ dnGiveRelease\(\); dn\.keyG = false; \}/, 'G up may fire');
   srcMatch(js, /gb\.addEventListener\('pointerup', function\(e\)\{ if \(e\.pointerId !== dn\.gPtr\) return; dn\.gPtr = null; if \(dn\.btnG\) dnGiveRelease\(\); dn\.btnG = false; \}\);/, 'the button too, for its own pointer only');
 });
 

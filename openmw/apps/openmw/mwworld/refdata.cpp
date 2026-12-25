@@ -286,6 +286,18 @@ namespace MWWorld
         return ret;
     }
 
+    bool RefData::holdsActivation() const
+    {
+        return (mFlags & Flag_SuppressActivate) != 0;
+    }
+
+    void RefData::releaseActivation()
+    {
+        if ((mFlags & Flag_ActivationBuffered) && !(mFlags & Flag_OnActivate))
+            return;
+        mFlags &= ~(Flag_SuppressActivate | Flag_OnActivate | Flag_ActivationBuffered);
+    }
+
     bool RefData::activate()
     {
         if (mFlags & Flag_SuppressActivate)

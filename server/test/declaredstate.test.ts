@@ -342,7 +342,7 @@ test('invented record ids are dropped and gold per minute is capped', async (t) 
   };
 
   assert.deepEqual(await send([{ id: 'Iron Dagger', n: 1 }, { id: 'made_up_sword', n: 1 }, { id: 'Generated:0x3', n: 1 }]),
-    [{ id: 'Iron Dagger', n: 1 }, { id: 'Generated:0x3', n: 1 }], 'only the invented id is dropped');
+    [{ id: 'Iron Dagger', n: 1 }], 'the invented id is dropped, and a page\'s private one (finding 913)');
   assert.deepEqual(await send([{ id: 'gold_001', n: 19_000 }]), [{ id: 'gold_001', n: 19_000 }]);
   assert.deepEqual(await send([{ id: 'gold_001', n: 38_000 }]), [{ id: 'gold_001', n: 38_000 }]);
   // OT3-278 (F3): unexplained gold spends a refilling budget (40k, +40k/min): a third 19k in

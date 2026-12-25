@@ -213,6 +213,16 @@ namespace MWGui
         updateStats();
     }
 
+    void PickClassDialog::offer(const ESM::RefId& classId)
+    {
+        if (classId.empty())
+            return;
+        const ESM::RefId shown = mCurrentClassId;
+        setClassId(classId);
+        if (mClassList->getIndexSelected() == MyGUI::ITEM_NONE) // not a class of this game
+            setClassId(shown);
+    }
+
     // widget controls
 
     void PickClassDialog::onOkClicked(MyGUI::Widget* /*sender*/)
@@ -622,6 +632,21 @@ namespace MWGui
 
         ToolTips::createAttributeToolTip(mFavoriteAttribute0, mFavoriteAttribute0->getAttributeId());
         ToolTips::createAttributeToolTip(mFavoriteAttribute1, mFavoriteAttribute1->getAttributeId());
+    }
+
+    void CreateClassDialog::offer(const OwnClass& own)
+    {
+        mEditName->setCaption(own.mName);
+        mDescription = own.mDescription;
+        setSpecialization(own.mSpecialization);
+        mFavoriteAttribute0->setAttributeId(ESM::Attribute::indexToRefId(own.mAttributes[0]));
+        mFavoriteAttribute1->setAttributeId(ESM::Attribute::indexToRefId(own.mAttributes[1]));
+        for (size_t i = 0; i < own.mMajor.size(); ++i)
+        {
+            mMajorSkill[i]->setSkillId(ESM::Skill::indexToRefId(own.mMajor[i]));
+            mMinorSkill[i]->setSkillId(ESM::Skill::indexToRefId(own.mMinor[i]));
+        }
+        update();
     }
 
     std::string CreateClassDialog::getName() const

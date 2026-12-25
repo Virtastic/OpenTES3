@@ -21,6 +21,7 @@
 
 #include <components/vfs/pathutil.hpp>
 
+#include "../mwmp/phasemask.hpp"
 #include "../mwworld/ptr.hpp"
 
 #include "collisiontype.hpp"
@@ -183,7 +184,9 @@ namespace MWPhysics
 
         /// OT3-207: refresh the cached phase mask of ptr's collision object (mwmp/phases.hpp).
         /// False when ptr has none (not in the scene; it reads the tag when it is added).
-        bool setPhaseMask(const MWWorld::Ptr& ptr, std::uint64_t mask);
+        bool setPhaseMask(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask);
+        /// Finding 1146: which player this actor is or serves now (MWMechanics::bodyMaster).
+        void refreshBodyMaster(const MWWorld::Ptr& ptr);
 
         Actor* getActor(const MWWorld::Ptr& ptr);
         const Actor* getActor(const MWWorld::ConstPtr& ptr) const;

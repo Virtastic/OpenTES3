@@ -23,6 +23,7 @@
 //     SCENARIOS="s1611" LOG=<file> bash ci/jenkins/run-harness.sh
 import { seydaPair } from './_phase.mjs';
 import { findings, skipped } from './_trib.mjs';
+import { draftMissing } from './_draft.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -73,6 +74,7 @@ export const rateOk = (n, seconds) => {
 
 export default async function run(ctx) {
   if (skipped(ctx)) return;
+  if (draftMissing(ctx, 'openmw/apps/openmw/mwworld/weather.cpp', 'sw1 strike', 'SW1, the shared lightning (OT3-1693, sw1-lightning.diff),')) return;
   const f = findings(ctx);
   const [a, b] = await seydaPair(ctx, ['sw-a', 'sw-b']);
 

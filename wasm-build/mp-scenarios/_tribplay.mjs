@@ -20,12 +20,14 @@
 // (told apart by the marker story global) must agree.
 // WRITTEN WITHOUT A RUN (no harness in the authoring session).
 import assert from 'node:assert/strict';
-import { standingExpr } from './_phase.mjs';
-import { countOf, give } from './_journey.mjs';
+import { standingExpr, waitClasses } from './_phase.mjs';
+import { countOf, give, toughen } from './_journey.mjs';
+import { activateAnswer } from './_hookanswer.mjs';
 import { closeAll } from './_dialogue.mjs';
 import { converse } from './_contract.mjs';
-import { go, slay } from './_daedric.mjs';
-import { MARKS, findings, globalByHook, pair, relogBoth, sameAs, seam, skipped, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedHas, storedStage } from './_trib.mjs';
+import { clearFoes, go, slay } from './_daedric.mjs';
+import { RESET_REAL_MS, SHARED_RESET_HOURS } from './_qmrun.mjs';
+import { MARKS, findings, globalByHook, pair, relogBoth, sameAs, seam, skipped, runLine, snapshotOf, stageByHook, stageNow, stageWithin, stored, storedGlobal, storedHas, storedStage } from './_trib.mjs';
 
 export { findings, seam, skipped };
 
@@ -67,6 +69,7 @@ export const ANCH = {
 };
 
 const low = (s) => String(s).toLowerCase();
+const gameAbs = async (c) => Number(JSON.parse(String(await c.eval('window.omw.state.gameTime||"{}"')) || '{}').abs);
 
 /** The seam hooks a step runs before it talks. Each is logged. */
 async function applyPre(ctx, c, p) {
@@ -79,6 +82,11 @@ async function applyPre(ctx, c, p) {
     seam(ctx, c, `${p.disp[0]}'s disposition +${p.disp[1]} by ModDisposition on it (${p.why ?? "the planner's seam"})`);
     await c.cmd(`mwscript:${p.disp[0]}:ModDisposition ${p.disp[1]}`);
     await ctx.sleep(2_000);
+  } else if (p.bring) { // a companion the game walks here: fetched, so his script finds him in reach
+    const [rec, cell, x, y, z] = p.bring;
+    seam(ctx, c, `${rec} put at ${x}, ${y}, ${z} in "${cell}" (${p.why ?? 'the walk with the companion is not played'})`);
+    await runLine(ctx, c, p.via, `${JSON.stringify(rec)}->PositionCell ${x} ${y} ${z} 0 ${JSON.stringify(cell)}`);
+    await ctx.sleep(5_000);
   } else throw new Error(`unknown pre ${JSON.stringify(p)}`);
 }
 
@@ -88,12 +96,20 @@ const talkSteps = (talk) => talk.map(([k, info]) => (typeof k === 'number' ? { c
  * @param spec { tag, start, quests: string[], globals: string[], rounds: [{ a: Step[], b: Step[] }], expect?: { a?, b? } }
  *   Step: { q, stage, npc, cell, at: [x,y,z], talk: [[topic|choiceNumber, infoId]...], pre?: [], gets?: [item], soft?: true, why? }
  *      or { kill: rec, cell, at, pre? }   or { pre: [...] } (hooks only)
+ *      or { near: true, q, stage, cell, at } (a script that writes the stage when the player stands there)
+ *      or { use: rec, q, stage, cell, at } (a script that writes it when the player activates `rec`: the activate: hook)
+ *   A step may say `clear: true`: the hostiles around its place are killed first (clearFoes), never its own actor.
+ *   tough: steps of toughen() for both characters before the first step (a level 1 character has about 40 health).
+ *   anchors: more ANCH rows; skip(ctx): the skip guard of another land (_solsplay.mjs); both optional.
  *   expect.<who>: { globals: { name: value }, items: [id] } checked live and in players.db at the end.
  */
 export async function playTwo(ctx, spec) {
-  if (skipped(ctx)) return;
+  if ((spec.skip ?? skipped)(ctx)) return;
+  const anch = { ...ANCH, ...(spec.anchors ?? {}) };
   const f = findings(ctx);
   let { a, b, boot } = await pair(ctx, spec.tag, spec.start);
+  if (spec.classes) for (const c of [a, b]) await waitClasses(c);
+  if (spec.tough) await Promise.all([toughen(ctx, a, spec.tough), toughen(ctx, b, spec.tough)]);
   const who = { a, b };
   const watch = { quests: spec.quests, globals: spec.globals };
   const last = {}; // the stage each character's own plays ended each quest on
@@ -104,26 +120,64 @@ export async function playTwo(ctx, spec) {
 
   const walk = async (c, st, at) => {
     const cell = low(await c.eval('window.omw.state.cell||""'));
-    if (cell !== low(st.cell)) await go(ctx, c, ANCH, st.cell, { x: at[0] + 120, y: at[1], z: at[2] + 10 }, `the walk to ${st.npc ?? st.kill}`);
+    if (st.near) await go(ctx, c, anch, st.cell, { x: at[0], y: at[1], z: at[2] + 10 }, `the walk to where ${st.q} ${st.stage} is written`);
+    else if (cell !== low(st.cell)) await go(ctx, c, anch, st.cell, { x: at[0] + 120, y: at[1], z: at[2] + 10 }, `the walk to ${st.npc ?? st.kill ?? st.use}`);
+  };
+
+  // A talk in the cell the step before ended in, but on the far side of it (s1743: from the caverns' entry down to Gualtierus
+  // Spurius, 7,400 units off and 1,003 lower): the approach follows nobody more than 1,000 above or below (_qmrun FELL_DZ).
+  const stepUp = async (c, st) => {
+    const me = JSON.parse(String(await c.eval('window.omw.state.pose||"null"')) || 'null');
+    if (!st.talk || !me || (Math.hypot(me.x - st.at[0], me.y - st.at[1]) < 3_000 && Math.abs(me.z - st.at[2]) < 500)) return;
+    await closeAll(c).catch(() => {}); // his forced greeting may be open already
+    await go(ctx, c, anch, st.cell, { x: st.at[0] + 120, y: st.at[1], z: st.at[2] + 10 }, `the walk through the cell to ${st.npc}`);
+  };
+
+  // A hostile-by-default quest actor that stands for everyone (AI Fight >= 80, no script enables it) dies for the world and is
+  // back two game hours on (OT3-270). The next character waits that out where it is, before the way in: `after` names the record.
+  const killed = new Map();
+  const sitOut = async (key, c, rec) => {
+    const k = killed.get(low(rec));
+    if (!k || k.by === key) return;
+    ctx.log(`  (${c.name}: waiting for the ${SHARED_RESET_HOURS} h reset of ${rec}, the other character's kill)`);
+    for (const until = Date.now() + RESET_REAL_MS; Date.now() < until && !((await gameAbs(c)) >= k.at + SHARED_RESET_HOURS + 0.1);) await ctx.sleep(5_000);
   };
 
   const play = async (key, st) => {
     const c = who[key], other = who[key === 'a' ? 'b' : 'a'], ok = key === 'a' ? 'b' : 'a';
-    const label = `${c.name}${st.q ? ` ${st.q} ${st.stage}` : ''} ${st.npc ?? st.kill ?? 'hooks'}`;
+    const label = `${c.name}${st.q ? ` ${st.q} ${st.stage}` : ''} ${st.npc ?? st.kill ?? st.use ?? (st.near ? 'the walk' : 'hooks')}`;
     ctx.log(`-- ${label}`);
     const items = Object.fromEntries(await Promise.all((st.gets ?? []).map(async (i) => [i, await countOf(other, i)])));
+    if (st.after) await sitOut(key, c, st.after);
     if (st.cell) await walk(c, st, st.at);
+    // Twice: clearFoes takes each record id once, and two bodies of one record may stand there.
+    if (st.clear) for (let i = 0; i < 2 && await clearFoes(ctx, c, { keep: [st.npc ?? st.kill ?? ''] }); i++) await ctx.sleep(1_000);
     for (const p of st.pre ?? []) {
       await applyPre(ctx, c, p);
       if (p.quest) { last[key] ??= {}; last[key][low(p.quest[0])] = Math.max(last[key][low(p.quest[0])] ?? 0, p.quest[1]); }
     }
+    if (st.cell) await stepUp(c, st); // after the pre: a hostile speaker is calmed by the companion a `bring` puts beside him
     const who_ = st.npc ?? st.kill;
     if (who_) {
       const stands = await c.waitFor(standingExpr(who_), 60_000, 'x').then(() => true, () => false);
       if (!stands) find(`${c.name} does not see ${who_} standing in "${st.cell}" before ${st.q ?? 'the kill'} ${st.stage ?? ''}: the other character's turn changed an actor this one has not met`);
     }
     let played = true;
-    if (st.kill) await slay(ctx, c, st.kill);
+    if (st.kill) {
+      await closeAll(c).catch(() => {}); // a ForceGreeting may have opened on the way (Krish)
+      await slay(ctx, c, st.kill);
+      killed.set(low(st.kill), { by: key, at: await gameAbs(c) });
+      // As _chain2p and _guildline do: a killing someone saw sends every Ordinator of the later rooms after the player, and the
+      // arrest speaks first (s1453: Ilnori Faustus dies among the craftsmen, then the bazaar and the courtyard).
+      await ctx.sleep(2_000);
+      const price = Number(await c.eval('window.omw.state.bounty||"0"')) || 0;
+      if (price > 0) seam(ctx, c, `the bounty of ${price} for ${st.kill} set to 0 by the bounty: hook (the arrest is not played)`);
+      await c.cmd('bounty:0');
+    }
+    else if (st.use) {
+      const hit = await activateAnswer(ctx, c, st.use);
+      if (hit.missed) find(`${c.name} finds no ${st.use} in "${st.cell}" to activate`);
+    }
     else if (st.talk) {
       try {
         await converse(ctx, c, st.npc, talkSteps(st.talk), { side: key === 'a' ? 0 : Math.PI });

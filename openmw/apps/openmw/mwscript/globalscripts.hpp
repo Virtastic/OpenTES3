@@ -62,6 +62,9 @@ namespace MWScript
 
         void addScript(const ESM::RefId& name, const MWWorld::Ptr& target = MWWorld::Ptr());
 
+        // Finding 469: start it on a record, resolved when the script first needs it (as a loaded save does).
+        void addScriptOnRecord(const ESM::RefId& name, const ESM::RefId& targetId);
+
         void removeScript(const ESM::RefId& name);
 
         const std::unordered_map<ESM::RefId, std::shared_ptr<GlobalScriptDesc>>& getScripts() const { return mScripts; }

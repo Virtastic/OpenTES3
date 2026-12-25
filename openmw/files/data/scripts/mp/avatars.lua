@@ -108,6 +108,10 @@ end
 -- able to do (a frame later: the engine applies a Lua inventory change at the end of the
 -- frame). Drained by shedProbeTick on the peer.
 local shedProbeAt = {}
+-- id -> { obj = body id, at = { recordId -> when } }: lower counts of ammunition and thrown weapons
+-- waiting for the shot they may be (finding 535, reconcile.spendableCut). When one is due the doc held
+-- is applied again (shedProbeTick marks it).
+M.spendWait = {}
 
 -- WHO OWNS WHAT A DOC CARRIES (OT3-278; the same table is in server/PROTOCOL.md at AvatarState).
 -- A doc is re-applied on every inventory / attribute / skill / level / spellbook change, and
@@ -133,7 +137,8 @@ local shedProbeAt = {}
 --                                                         `cure` (OT3-300) whoever granted it
 --   (a gain/cure that lands with no body yet -- a handover -- is folded into the held doc's seed)
 --   inventory counts                              client  as listed, except ammunition / thrown weapons
---                                                         (the body looses them): fall to the doc, rise only
+--                                                         (the body looses them): fall to the doc once it has
+--                                                         settled (reconcile.spendableCut), rise only
 --                                                         by what the doc gained (reconcile.spendableWant)
 --   item condition / charge / soul                both    first doc seeds; then only stacks whose client
 --                                                         stamp (itemStatesV) is newer than applied
@@ -156,28 +161,44 @@ function M.spellIdOf(sp)
     local ok, id = pcall(function() return sp.id end)
     return (ok and type(id) == 'string') and id or nil
 end
-local function applyAvatarDoc(id)
-    local doc = avatarDocs[id]
-    local p = puppets and puppets[id]
-    if not doc or not p or not p.obj or not p.obj:isValid() then return end
-    local obj = p.obj
+-- Finding 620: player id (string) -> { [actor record id] = fight }: the actors each character calmed
+-- from afar (the server's AvatarCalms, the whole table each time). Laid on the body by applyAvatarDoc,
+-- and at once when the table changes.
+local avatarCalms = {}
+local function applyCalms(id, obj)
+    if mp.setAvatarCalms then pcall(mp.setAvatarCalms, obj, avatarCalms[string.format('%.0f', id)]) end
+end
+-- THE MARKS THE ENGINE KEEPS FOR A REGISTERED BODY ONLY (mwmp/puppets.cpp looks each one up in the
+-- avatar registry). Laid by applyAvatarDoc, and again when the body registers (mpAvatarActive, finding 676).
+local function layMarks(id, obj, doc)
     -- The bounty rides the doc, and the avatar is who the world should hold responsible for it.
     -- Seeded here as well as on live CrimeUpdate, so a player who arrives ALREADY wanted is
     -- pursued on sight instead of only after their next offence.
     -- The NEWEST server statement, not this doc's copy (OT3-278, quests.avatarBountyFor): the
     -- doc is applied a frame after it arrived, and a CrimeUpdate in between is newer.
     pcall(function() mp.setAvatarBounty(obj, quests.avatarBountyFor(id, doc.bounty or 0)) end)
+    applyCalms(id, obj) -- finding 620
+    -- OT3-348: a known werewolf is one to the NPCs here too (their PCKnownWerewolf, never ours).
+    if mp.setAvatarKnownWerewolf then pcall(mp.setAvatarKnownWerewolf, obj, doc.kw == 1) end
+    -- Finding 596: the claws of its werewolf form (nil = the game's own).
+    if mp.setAvatarClawMult then pcall(mp.setAvatarClawMult, obj, tonumber(doc.claw)) end
+end
+local function applyAvatarDoc(id)
+    local doc = avatarDocs[id]
+    local p = puppets and puppets[id]
+    if not doc or not p or not p.obj or not p.obj:isValid() then return end
+    local obj = p.obj
+    layMarks(id, obj, doc)
     -- crime-law F2: this body's crime marks are its CHARACTER's (`ck`), so a relog's new body
     -- inherits them and a fine paid now calms the witnesses of the old one.
     if type(doc.ck) == 'string' and doc.ck ~= '' and mp.setAvatarKey then pcall(mp.setAvatarKey, obj, doc.ck) end
-    -- OT3-348: a known werewolf is one to the NPCs here too (their PCKnownWerewolf, never ours).
-    if mp.setAvatarKnownWerewolf then pcall(mp.setAvatarKnownWerewolf, obj, doc.kw == 1) end
+    if actors.pushPersonals then actors.pushPersonals(id, obj) end -- finding 564: how the NPCs feel about this character
     -- Faction ranks too (#145): an NPC's aggression toward the avatar reads ITS memberships,
     -- and an avatar in no faction was a stranger to every guild hall its owner belongs to.
     if type(doc.factions) == 'table' then
         local list = {}
         for fid, f in pairs(doc.factions) do
-            if type(f) == 'table' then
+            if type(f) == 'table' and (f.rank or 1) >= 1 then -- finding 1160: rank 0 = a name with them, no membership
                 list[#list + 1] = { id = fid, rank = f.rank or 1, reputation = f.reputation or 0, expelled = f.expelled == true }
             end
         end
@@ -247,13 +268,30 @@ local function applyAvatarDoc(id)
         local prevC = avatarDocCounts[id]
         local prevCounts = (prevC and prevC.obj == obj.id) and prevC.counts or nil
         if prevCounts then
+            -- Finding 535: a lower count waits until the shot it may be has left (spendableCut).
+            local w = M.spendWait[id]
+            if not w or w.obj ~= obj.id then w = { obj = obj.id, at = {} }; M.spendWait[id] = w end
+            local nowS = core.getRealTime()
             for _, e in ipairs(items) do
                 if isSpendable(e.id) then
-                    e.n = reconcile.spendableWant(e.n, prevCounts[e.id], reconcile.held(inventory, key, e.id))
+                    local held = reconcile.held(inventory, key, e.id)
+                    e.n = reconcile.spendableCut(w.at, e.id, reconcile.spendableWant(e.n, prevCounts[e.id], held),
+                        e.n < (prevCounts[e.id] or 0), held, nowS)
+                end
+            end
+            -- ...and the last one: the doc no longer lists the record at all.
+            if doc.inventory ~= nil then
+                local gone = {}
+                for rid in pairs(prevCounts) do if not counts[rid] and isSpendable(rid) then gone[rid] = true end end
+                for rid in pairs(w.at) do if not counts[rid] then gone[rid] = true end end
+                for rid in pairs(gone) do
+                    local n = reconcile.spendableCut(w.at, rid, 0, prevCounts[rid] ~= nil, reconcile.held(inventory, key, rid), nowS)
+                    if n > 0 then items[#items + 1] = { id = rid, n = n } end
                 end
             end
         end
-        if doc.inventory ~= nil then avatarDocCounts[id] = { obj = obj.id, counts = counts } end
+        local prevSouls = prevCounts and prevC.souls or nil -- finding 2423
+        if doc.inventory ~= nil then avatarDocCounts[id] = { obj = obj.id, counts = counts, souls = prevSouls } end
         local keep = {}
         local eq = remoteIdentity[id] and remoteIdentity[id].equipment
         for _, recordId in pairs((eq and eq.slots) or {}) do keep[worldmp.toLocal(recordId)] = true end
@@ -270,12 +308,14 @@ local function applyAvatarDoc(id)
             end
             docStates[worldmp.toLocal(recId)] = lb
         end
+        local gone, souls = reconcile.soulsGone(prevSouls, docStates)
         local r = reconcile.reconcileInventory({
-            inventory = inventory, items = items, key = key, keep = keep, shed = doc.inventory ~= nil,
+            inventory = inventory, items = items, key = key, keep = keep, shed = doc.inventory ~= nil, gone = gone,
             states = docStates, itemData = types.Item.itemData,
             createObject = function(rid, n) return world.createObject(rid, n) end,
             log = function(msg) print('[mp] avatar #' .. tostring(id) .. ' ' .. msg) end,
         })
+        if doc.inventory ~= nil and not r.pending then avatarDocCounts[id].souls = souls end -- a surplus still to go asks again
         for _, rid in ipairs(r.unresolved) do
             print('[mp] AVATAR ITEM UNRESOLVABLE for #' .. tostring(id) .. ': ' .. tostring(rid))
             mp.set('avatarUnresolvable', tostring(rid))
@@ -291,7 +331,10 @@ local function applyAvatarDoc(id)
         local statesV = doc.itemStatesV or {}
         for recId, bucket in pairs(doc.itemStates or {}) do
             local b = reconcile.itemStatesToApply(bucket, statesV[recId], sg.v)
-            if b then pcall(applyItemStates, inventory, worldmp.toLocal(recId), b, key) end
+            if b then
+                pcall(reconcile.emptyStars, inventory, worldmp.toLocal(recId), bucket, types.Item.itemData)
+                pcall(applyItemStates, inventory, worldmp.toLocal(recId), b, key)
+            end
         end
         -- What the shed left the body able to do, read a frame later (backlog 507).
         if r.removed > 0 then shedProbeAt[id] = core.getRealTime() + 1.0 end
@@ -407,9 +450,11 @@ function M.carryBodyState(obj)
     local out = { dynamic = {}, attributes = {} }
     local ok = pcall(function()
         local d = types.Actor.stats.dynamic
-        out.dynamic.hp = { c = d.health(obj).current }
-        out.dynamic.mp = { c = d.magicka(obj).current }
-        out.dynamic.ft = { c = d.fatigue(obj).current }
+        -- Without its effects' points: they are put on the new body again (finding 1126).
+        local hp = d.health(obj)
+        out.dynamic.hp = { c = hp.current > 0 and math.max(1, shared.barWithout(types.Actor, obj, 'health', hp)) or hp.current }
+        out.dynamic.mp = { c = shared.barWithout(types.Actor, obj, 'magicka', d.magicka(obj)) }
+        out.dynamic.ft = { c = shared.barWithout(types.Actor, obj, 'fatigue', d.fatigue(obj)) }
         for _, a in ipairs(CARRY_ATTRS) do
             local st = types.Actor.stats.attributes[a]
             if st then out.attributes[a .. '_damage'] = st(obj).damage or 0 end
@@ -560,7 +605,13 @@ end
 -- WHAT A SHED LEFT THE BODY ABLE TO DO (backlog 507), read a frame after the shed so the
 -- engine has applied it. One line per shed: encumbrance against capacity says whether the
 -- weight is still the reason the avatar will not walk, and the item line says what is left.
+function M.tickSpendWait(now)
+    for id, w in pairs(M.spendWait) do
+        for _, at in pairs(w.at) do if now >= at then avatarDocDirty[id] = true end end
+    end
+end
 local function shedProbeTick(now)
+    M.tickSpendWait(now)
     for id, at in pairs(shedProbeAt) do
         if now >= at then
             shedProbeAt[id] = nil
@@ -728,6 +779,9 @@ local function avatarStreamTick(now)
     guard.step('av.fallHealTick', fallHealTick, now)
     guard.step('av.ownerWaterTick', ownerWaterTick, now) -- OT3-943
     shedProbeTick(now)
+    -- Finding 2033: UNDER THE WOW MODEL NOBODY READS IT. The bodies stand where their owners' poses put them, and
+    -- the server drops this stream whole (connection.ts handleAvatarMoveBatch); it was made for every player in every frame.
+    if net.flags and net.flags.clientAuthority == true then return end
     if now - avatarStreamAt < AVATAR_STREAM_EVERY then return end
     avatarStreamAt = now
     local entries = {}
@@ -746,7 +800,8 @@ local function avatarStreamTick(now)
                 local matched = ap and now - ap.at < APPLIED_POSE_FRESH_S
                 local pos = matched and ap or body
                 local walkSpeed = types.Actor.getWalkSpeed(p.obj)
-                local animVel = walkSpeed > 0 and (types.Actor.getCurrentSpeed(p.obj) / walkSpeed) or 0
+                -- 0 in the pose of a jump: there it is a take-off speed (finding 577), which this stream does not know.
+                local animVel = walkSpeed > 0 and not jumpPending[id] and (types.Actor.getCurrentSpeed(p.obj) / walkSpeed) or 0
                 local e = {
                     id = id,
                     lastInputSeq = appliedSeq[id] or 0,
@@ -814,17 +869,27 @@ local function avatarStatsTick(now)
                     print(string.format('[mp] avatar #%s dead-latch mismatch: isDead=%s hp=%.1f/%.1f', tostring(id), tostring(isDead), hp.current, hp.base))
                 end
                 M.clearDeadLatch(id, p.obj, okd and isDead == true, hp.current, now)
+                -- `m`, `e` (findings 245, 1126): the maximum with a Fortify on this body, the owner's or a
+                -- friend's (the server caps the owner's claims there, not at the base: a cast from a
+                -- fortified pool was free), and the points of `c` that are the effects' own.
+                local function bar(s, stat)
+                    local fort, drain = shared.barEffects(types.Actor, p.obj, stat)
+                    return { c = s.current, b = s.base, m = s.base + fort, e = fort ~= drain and fort - drain or nil }
+                end
                 return { id = id,
-                    hp = { c = hp.current, b = hp.base },
-                    mp = { c = m.current, b = m.base },
-                    ft = { c = ft.current, b = ft.base },
+                    hp = bar(hp, 'health'), mp = bar(m, 'magicka'), ft = bar(ft, 'fatigue'),
                     -- Backlog 73: knocked down here = the owner must stop walking (player.lua).
                     -- ...or PARALYZED: a placed avatar no longer freezes its owner by refusing to
                     -- move, so the owner walked on (and dragged it) until the 1 Hz effect relay.
-                    kd = ((mp.isKnockedDown(p.obj)) == true or (function()
+                    -- Finding 427: isFloored, not isKnockedDown, which counts the stagger of every blow:
+                    -- the owner's feet stopped for most of a fight, as they never do in the game.
+                    kd = ((mp.isFloored(p.obj)) == true or (function()
                         local ok, e = pcall(function() return types.Actor.activeEffects(p.obj):getEffect('paralyze') end)
                         return ok and e ~= nil and (e.magnitude or 0) > 0
                     end)()) or nil,
+                    -- OT3-1063 finding 382: the body's own knockdown, without the paralysis above:
+                    -- the server hands it to the friends watching, whose copy lies down too.
+                    kdb = mp.isFloored(p.obj) == true or nil,
                     -- #314: a werewolf's kills land on the avatar's NpcStats here, on the peer;
                     -- report the count so the doc keeps it and the owner's dialogue sees it.
                     wk = (function()
@@ -832,16 +897,19 @@ local function avatarStatsTick(now)
                         return okw and type(n) == 'number' and n > 0 and n or nil
                     end)(),
                     -- Backlog 312: a block since the last report; the owner plays its sound.
-                    blk = (function() local s = mp.takeBlock(p.obj); return s ~= '' and s or nil end)() }
+                    blk = (function() local s = mp.takeBlock(p.obj); return s ~= '' and s or nil end)(),
+                    -- Finding 1373: a spell fully resisted since the last report; the owner is told.
+                    rs = (function() local s = mp.takeResisted and mp.takeResisted(p.obj) or ''; return s ~= '' and s or nil end)() }
             end)
             if ok and entry then
                 local key = string.format('%d:%.1f/%.1f %.1f/%.1f %.1f/%.1f %s', entry.id,
-                    entry.hp.c, entry.hp.b, entry.mp.c, entry.mp.b, entry.ft.c, entry.ft.b, tostring(entry.kd)) .. ':' .. tostring(entry.wk)
+                    entry.hp.c, entry.hp.b, entry.mp.c, entry.mp.b, entry.ft.c, entry.ft.b, tostring(entry.kd)) .. ':' .. tostring(entry.wk) .. ':' .. tostring(entry.kdb)
                 -- Diff for cadence, REFRESH for correctness: the server may drop a report
                 -- (the owner's input tier not warmed up yet, a teleport race), and a dropped
                 -- report the diff never retries is a player whose bars freeze forever.
-                -- A block is an event, not a state: it always goes out.
-                if entry.blk or avatarStatsLast[id] ~= key
+                -- A block is an event, not a state: it always goes out. So is a resisted spell.
+                -- Finding 1925: so is "held down": the owner takes silence for "up again" after half a second.
+                if entry.blk or entry.rs or entry.kd or avatarStatsLast[id] ~= key
                     or now - (avatarStatsSentAt[id] or 0) >= AVATAR_STATS_REFRESH_S then
                     avatarStatsLast[id] = key
                     avatarStatsSentAt[id] = now
@@ -864,7 +932,22 @@ end
 -- It swings the weapon now (4C), so the peer is where wear happens; the owner's client only
 -- learns of it through this. Same doc shape the server persists (record id -> positional
 -- bucket), diffed, with the same refresh-for-correctness rule as the bars.
-local avatarItemStatesAt = 0
+-- Finding 614: EACH BODY ON ITS OWN BEAT, not every body in the frame a shared timer runs out: 100
+-- packs of 60 stacks took 39 ms in that one frame, and every NPC waited for it. True when `id`'s own
+-- turn has come; the first is within `every` of the body, and a peer that builds all its avatars at
+-- once (a restart) spreads them by their id.
+function M.beatDue(book, id, now, every)
+    local at = book[id]
+    if at == nil then
+        book[id] = now + every * ((id * 0.618034) % 1)
+        return false
+    end
+    if now < at then return false end
+    book[id] = math.max(at + every, now + every * 0.5) -- keeps its phase; after a hitch, no burst
+    return true
+end
+M.itemStatesBeat, M.effectsBeat = {}, {} -- id -> its next turn (dropped with the body: global.lua)
+
 local AVATAR_ITEMSTATES_EVERY = 2.0
 local avatarItemStatesLast = {} -- id -> serialized last report
 local avatarItemStatesSentAt = {}
@@ -913,13 +996,15 @@ local function noteBoundCounts(id, bound)
     avatarBoundLast[id] = bound
 end
 
+-- Finding 1875: after a hitch many packs are due in one frame, and 48 players with 100 stacks are more than the 256 KB
+-- the server took in one message: it closed the connection of the simulator. So no report grows past this many stacks
+-- (about 55 bytes each) unless one pack alone does.
+local ITEMSTATES_STACKS_PER_REPORT = 1500
 local function avatarItemStatesTick(now)
     if not (mp.isSystem()) then return end
-    if now - avatarItemStatesAt < AVATAR_ITEMSTATES_EVERY then return end
-    avatarItemStatesAt = now
-    local entries = {}
+    local entries, stacks = {}, 0
     for id, p in pairs(puppets) do
-        if p.obj and p.obj:isValid() then
+        if M.beatDue(M.itemStatesBeat, id, now, AVATAR_ITEMSTATES_EVERY) and p.obj and p.obj:isValid() then
             local ok, states, bound = pcall(snapAvatarItemStates, p.obj)
             if ok and bound then noteBoundCounts(id, bound) end
             if ok and states then
@@ -932,6 +1017,13 @@ local function avatarItemStatesTick(now)
                     -- server knows which stacks this report is too old to speak for.
                     local sg = avatarStateGate[id]
                     local vSeen = (sg and sg.obj == p.obj.id and sg.v) or 0
+                    local n = 0
+                    for _, bucket in pairs(states) do n = n + #bucket end
+                    if #entries > 0 and stacks + n > ITEMSTATES_STACKS_PER_REPORT then
+                        mp.sendEvent('AvatarItemStatesBatch', { entries = entries })
+                        entries, stacks = {}, 0
+                    end
+                    stacks = stacks + n
                     entries[#entries + 1] = { id = id, itemStates = states, vSeen = vSeen }
                 end
             end
@@ -960,13 +1052,7 @@ local ownerActive = {} -- id -> { localRecordId -> count } effects the OWNER app
 local VISIBLE_EFFECT = { invisibility = true, chameleon = true, light = true,
     levitate = true, slowfall = true, waterwalking = true }
 local function magicRecordOf(localId)
-    local rec
-    pcall(function()
-        rec = core.magic.spells.records[localId]
-            or core.magic.enchantments.records[localId]
-            or (types.Potion.record and types.Potion.record(localId))
-    end)
-    return rec and rec.effects and rec or nil
+    return EffectFx.recordOf(core, types, localId)
 end
 local function visibleEffectIndexes(localId, indexes)
     local rec = magicRecordOf(localId)
@@ -987,7 +1073,10 @@ local function effectFxOf(localId, indexes)
     local rec = magicRecordOf(localId)
     if not rec then return nil end
     local applied, glow = EffectFx.split(rec, indexes, VISIBLE_EFFECT)
-    return { burst = applied, glow = glow, ttl = EffectFx.ttlOf(rec, EffectFx.glowIndexes(rec, indexes)) }
+    return { burst = applied, glow = glow, landed = EffectFx.landed(rec, indexes, VISIBLE_EFFECT), ttl = EffectFx.ttlOf(rec, EffectFx.glowIndexes(rec, indexes)) }
+end
+function M.landedOnSelf(localId, indexes) -- finding 1893
+    return EffectFx.onSelf(magicRecordOf(localId), indexes, core.magic.RANGE and core.magic.RANGE.Target)
 end
 -- The effects whose RESULT already travels on the bar channel: the engine that cast them
 -- applied them to its body once, and the bars carry the outcome (a raise claim to the avatar,
@@ -996,7 +1085,9 @@ end
 -- Healing healed ~40, a helper's durational heal 2x (backlog 248). Damage Health stays: the
 -- server takes no LOWER health claim from the client, so the mirror is its only road.
 -- Fatigue stays: nothing on the bar channel restores it.
-local BAR_CARRIED_EFFECT = { restorehealth = true, restoremagicka = true, damagemagicka = true }
+-- Finding 1372: a Dispel's result travels too, as the removals of what it took off. Mirrored as
+-- well (it stays a second on the body) it was rolled again there, and took more than it should.
+local BAR_CARRIED_EFFECT = { restorehealth = true, restoremagicka = true, damagemagicka = true, dispel = true }
 local function withoutBarCarried(localId, indexes)
     local rec = magicRecordOf(localId)
     if not rec then return indexes end
@@ -1020,9 +1111,20 @@ local function rolledMagnitudes(sp)
     end
     return out
 end
-local avatarEffectsAt = 0
+M.rolledMagnitudes = rolledMagnitudes
+function M.mirrorCaster(localId, indexes, body) return reconcile.mirrorCaster(magicRecordOf(localId), indexes, body) end -- finding 1895
 local AVATAR_EFFECTS_EVERY = 1.0
 local avatarSpellsReported = {} -- id -> { localSpellId -> true }
+local avatarSpellsPrev = {} -- id -> { obj = body id, set = { localSpellId -> true } } (finding 260)
+local avatarSpellsCured = {} -- id -> { localSpellId -> true } cures reported, until the doc drops it
+local function curableSpell(sid)
+    local ok, yes = pcall(function()
+        local rec = core.magic.spells.records[sid]
+        local T = core.magic.SPELL_TYPE
+        return rec ~= nil and (rec.type == T.Disease or rec.type == T.Blight)
+    end)
+    return ok and yes == true
+end
 local avatarEffectsReported = {} -- id -> { activeSpellId -> localRecordId }
 local avatarOwnerEffectsSeen = {} -- id -> { activeSpellId -> localRecordId } owner records seen on the avatar
 -- OT3-820: the body the owner-seen set was read from. A rebuilt or respawned avatar (new look,
@@ -1030,13 +1132,37 @@ local avatarOwnerEffectsSeen = {} -- id -> { activeSpellId -> localRecordId } ow
 -- told the owner to remove its own restored effect (s428: the relog's brandy vanished).
 local avatarOwnerEffectsBody = {} -- id -> object id the owner-seen set belongs to
 
+-- Finding 1897: WHAT IS BEING TAKEN OFF IS NOT NEW. The engine takes a spell off after the frame; until it is gone it was
+-- nobody's here (its owner's word was forgotten at once) and went to the owner as something the world had put on them.
+M.leaving = {} -- id -> { activeSpellId -> true }, for as long as the body still lists it
+
+-- Findings 2040, 2041: WHAT A LOOK ONCE A SECOND DOES NOT SHOW, from the engine (mwmp/puppets.hpp MagicNews).
+--   off:  the instances a Dispel or a cure took off this body. One of the owner's own that is merely missing here says
+--         nothing (OT3-820: a fresh body, or its clock ran ahead), so the owner's page keeps it; one that was taken off goes.
+--   wear: attributes and skills worn down by effects without a duration (Dagoth Ur's), over in the frame they came.
+M.takenOff = {} -- id -> { activeSpellId -> record id } until the body no longer lists it
+function M.avatarMagic(id, obj)
+    local off, wear = M.takenOff[id] or {}, {}
+    M.takenOff[id] = off
+    if mp.takeAvatarMagic then
+        local ok, list = pcall(mp.takeAvatarMagic, obj)
+        for _, n in ipairs(ok and type(list) == 'table' and list or {}) do
+            if n.index == nil then off[n.instance] = n.spell else
+                local w = wear[n.instance] or { id = n.spell, effects = {}, mags = {} }
+                wear[n.instance] = w
+                w.effects[#w.effects + 1] = n.index
+                w.mags[#w.effects] = n.magnitude
+            end
+        end
+    end
+    return off, wear
+end
+
 local function avatarEffectsTick(now)
     if not (mp.isSystem()) then return end
-    if now - avatarEffectsAt < AVATAR_EFFECTS_EVERY then return end
-    avatarEffectsAt = now
     local entries = {}
     for id, p in pairs(puppets) do
-        if p.obj and p.obj:isValid() then
+        if M.beatDue(M.effectsBeat, id, now, AVATAR_EFFECTS_EVERY) and p.obj and p.obj:isValid() then -- finding 614
             local entry = { id = id }
             local any = false
             -- Spells the world gave the avatar (disease, blight, a curse).
@@ -1063,39 +1189,67 @@ local function avatarEffectsTick(now)
                 for sid in pairs(avatarSpellsReported[id]) do
                     if not present[sid] then avatarSpellsReported[id][sid] = nil end
                 end
+                -- OT3-1063 (finding 260): a disease the world CURED here (a friend's Cure Common
+                -- Disease Other) is the owner's news too, or their book keeps it for good.
+                local cured = avatarSpellsCured[id] or {}
+                for sid in pairs(cured) do if not docSpells[sid] or present[sid] then cured[sid] = nil end end
+                local prev = avatarSpellsPrev[id]
+                local prevSet = (prev and prev.obj == p.obj.id) and prev.set or nil
+                for _, sid in ipairs(reconcile.worldCuredSpells(prevSet, present, docSpells, cured, applied, curableSpell)) do
+                    cured[sid] = true
+                    entry.spellsRemove = entry.spellsRemove or {}
+                    entry.spellsRemove[#entry.spellsRemove + 1] = worldmp.toNet(sid)
+                    any = true
+                end
+                avatarSpellsCured[id] = cured
+                avatarSpellsPrev[id] = { obj = p.obj.id, set = present }
             end)
             -- Effects the world put on the avatar.
             local known = ownerActive[id] or {}
             local seen = {}
             local reported = avatarEffectsReported[id] or {}
+            local leaving, still = M.leaving[id] or {}, {}
             -- Owner-applied records are tracked too, by instance, so a Dispel that strips
             -- the owner's Levitate from the avatar reaches the owner as a removal (else they
             -- keep flying while their body falls). They are never reported as ADDS: the
             -- owner put them there.
             local ownerSeen = {}
             local ownerReported = avatarOwnerEffectsSeen[id] or {}
+            local off, wear = M.avatarMagic(id, p.obj)
             if avatarOwnerEffectsBody[id] ~= p.obj.id then ownerReported = {} end -- OT3-820
             avatarOwnerEffectsBody[id] = p.obj.id
             local okE = pcall(function()
                 for _, sp in pairs(types.Actor.activeSpells(p.obj)) do
-                    if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil and known[sp.id] then
+                    -- OT3-1063 (finding 261): the owner's copy by its caster, not its record id.
+                    local cid; pcall(function() cid = sp.caster and sp.caster.id end)
+                    local own = reconcile.ownerInstance(known[sp.id], cid, p.obj.id)
+                    local goes = sp.activeSpellId ~= nil and leaving[sp.activeSpellId]
+                    if goes then still[sp.activeSpellId] = true end
+                    if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil and own then
                         ownerSeen[sp.activeSpellId] = sp.id
+                        if M.effectsSay[id] then
+                            local e = (sp.effects or {})[1]
+                            M.effectsSay[id][#M.effectsSay[id] + 1] = tostring(sp.id) .. ' ' .. guard.int(e and e.durationLeft) .. 's'
+                        end
                     end
                     if sp.temporary and not sp.fromEquipment and sp.activeSpellId ~= nil
-                        and not known[sp.id] then
+                        and not own and not goes then
                         -- Same rolled-magnitude rule as identity.lua snapActive: the owner
                         -- gets this Burden's roll, and an instance not rolled yet waits a tick
                         -- (unseen, so the next tick reports it).
                         local idx, mags, rolled = {}, {}, true
+                        -- Finding 2041: an effect over in this very frame is still listed; `wear` tells it, once.
+                        local worn = {}
+                        for _, i in ipairs(wear[sp.activeSpellId] and wear[sp.activeSpellId].effects or {}) do worn[i] = true end
                         for _, e in ipairs(sp.effects or {}) do
-                            if e.index ~= nil then
+                            if e.index ~= nil and not worn[e.index] then
                                 local m = e.magnitudeThisFrame
                                 if m == 0 and (e.minMagnitude or 0) > 0 then rolled = false end
                                 idx[#idx + 1] = e.index
                                 mags[#idx] = type(m) == 'number' and m or -1
                             end
                         end
-                        if rolled or reported[sp.activeSpellId] then seen[sp.activeSpellId] = sp.id end
+                        if rolled and (#idx > 0 or next(worn) == nil) or reported[sp.activeSpellId] then seen[sp.activeSpellId] = sp.id end
                         if rolled and not reported[sp.activeSpellId] and #idx > 0 then
                             entry.effectsAdd = entry.effectsAdd or {}
                             entry.effectsAdd[#entry.effectsAdd + 1] = { id = worldmp.toNet(sp.id), effects = idx, mags = mags }
@@ -1113,19 +1267,52 @@ local function avatarEffectsTick(now)
                     end
                 end
                 avatarEffectsReported[id] = seen
+                M.leaving[id] = next(still) and still or nil
                 -- An owner record that was on the avatar and is gone before the owner said
                 -- so: dispelled (or absorbed) here. The owner's own expiry also lands here a
                 -- tick before its removal arrives; the client-side remove is idempotent.
+                -- OT3-2347: a replay (global.lua activesReplayTick) puts a new instance in the old one's place. That
+                -- read as gone, and a friend's Shield, given back after a restart, ended on the owner at the next door.
+                local still = {}
+                for _, rid in pairs(ownerSeen) do still[rid] = true end
+                for aid, rid in pairs(off) do -- finding 2040
+                    if not ownerSeen[aid] then
+                        off[aid], ownerReported[aid] = nil, nil
+                        -- Not a friend's of the same name; and not while another of theirs runs here: they cast it again.
+                        if known[rid] and not reported[aid] and not still[rid] then
+                            entry.effectsRemove = entry.effectsRemove or {}
+                            entry.effectsRemove[#entry.effectsRemove + 1] = { id = worldmp.toNet(rid), own = true }
+                            any = true
+                        end
+                    end
+                end
+                for _, w in pairs(wear) do -- finding 2041: over already, so never in `seen` and never told as ended
+                    entry.effectsAdd = entry.effectsAdd or {}
+                    entry.effectsAdd[#entry.effectsAdd + 1] = { id = worldmp.toNet(w.id), effects = w.effects, mags = w.mags, once = true }
+                    any = true
+                end
                 for aid, rid in pairs(ownerReported) do
-                    if not ownerSeen[aid] and known[rid] then
+                    if not ownerSeen[aid] and known[rid] and not still[rid] then
                         entry.effectsRemove = entry.effectsRemove or {}
                         entry.effectsRemove[#entry.effectsRemove + 1] = { id = worldmp.toNet(rid) }
                         any = true
                     end
                 end
                 avatarOwnerEffectsSeen[id] = ownerSeen
+                -- One line per new body (finding 865): what the ENGINE has running on it, and for how long yet.
+                local say = M.effectsSay[id]
+                if say and #say > 0 then
+                    table.sort(say)
+                    print('[mp] avatar #' .. guard.int(id) .. ' carries on under: ' .. table.concat(say, ', '))
+                    M.effectsSay[id] = nil
+                end
             end
-            if (okS or okE) and any then entries[#entries + 1] = entry end
+            -- OT3-1063 (finding 264): the caster's half of this player's Absorb hits (combat.lua).
+            if M.absorbReport then
+                local okA, ab = pcall(M.absorbReport, id, now)
+                if okA and ab then entry.absorb = ab; any = true end
+            end
+            if (okS or okE or entry.absorb) and any then entries[#entries + 1] = entry end
         end
     end
     if #entries > 0 then mp.sendEvent('AvatarEffectsBatch', { entries = entries }) end
@@ -1161,7 +1348,6 @@ local function localSummonsTick()
     -- cells load, and a creature rolled in that window is a ghost only this screen can see.
     local want = net.state == 'Joined'
         and not (simulated or actors.hasHolder(deps.ownCellKey()) or actors.anyHolder())
-    objects.setPeerRules(not want) -- backlog 109: the peer's avatar fires the real arrows
     -- Diagnostic mirror (s107): why local spawns are on or off, once a second.
     local nowD = core.getRealTime()
     if nowD - (localSpawnsDbgAt or 0) >= 1 then
@@ -1199,6 +1385,85 @@ local function effectKey(n)
     return n.kind .. '|' .. tostring(id) .. '|' .. tostring(n.recordId or '') .. '|' .. tostring(n.by or '')
 end
 M.effectKey = effectKey
+-- FINDING 435: AND SO ARE THESE. Each says what a ref, a region or a script IS now, and a script
+-- (or an AI) that says it every frame queued a note a frame: at 30 fps the queue grew by ten a
+-- second for as long as that ran, first in first out, and a one-shot story note behind it (the
+-- Dark Brotherhood's PlaceAtPC, a dialogue result's Enable) went out minutes later, from a cell
+-- its player had left, where the server refuses it. One pending note per key, the latest value;
+-- events (spawn, say, confiscate, scriptactivate, defaultactivate) are never merged.
+local LEVEL_KINDS = {
+    aidone = true, position = true, enable = true, disposition = true, weather = true, modregion = true,
+    scriptcombat = true, crimecombat = true, crimepursue = true, startscript = true, clientstartscript = true,
+}
+local pendingLevels = {} -- key -> the pending note
+local lastEnable = {} -- ref id -> the newest pending enable note of that ref
+local function levelKey(n)
+    if not LEVEL_KINDS[n.kind] then return nil end
+    local id = n.ref and n.ref.id
+    local what
+    if n.kind == 'weather' or n.kind == 'modregion' then what = n.region
+    elseif n.kind == 'startscript' or n.kind == 'clientstartscript' then what = n.recordId
+    else what = id end
+    if what == nil then return nil end
+    return n.kind .. '|' .. tostring(what) .. '|' .. tostring(id or '') .. '|' .. tostring(n.by or '')
+        .. '|' .. (n.kind == 'enable' and tostring(n.script or '') or '')
+end
+local function forgetLevel(n)
+    if not n._levelKey then return end
+    if pendingLevels[n._levelKey] == n then pendingLevels[n._levelKey] = nil end
+    local id = n.kind == 'enable' and n.ref and n.ref.id
+    if id and lastEnable[id] == n then lastEnable[id] = nil end
+end
+-- True when `n` was folded into the pending note that already says it.
+function M.mergeLevelNote(n)
+    local key = levelKey(n)
+    if not key then return false end
+    local prev = pendingLevels[key]
+    local id = n.kind == 'enable' and n.ref.id
+    if prev and id and lastEnable[id] ~= prev then
+        -- Another script (or causer) toggled the ref since: this one's value is the newest, so it
+        -- goes behind that one. The old note goes, or two scripts at odds would still pile up.
+        for i, p in ipairs(pendingNotes) do if p == prev then table.remove(pendingNotes, i) break end end
+        forgetLevel(prev)
+        prev = nil
+    end
+    if prev then
+        local keep = {}
+        if n.kind == 'position' then
+            keep.cellKey, keep.count = prev.cellKey, prev.count -- the cell somebody holds it in
+        elseif n.kind == 'disposition' then
+            -- A set and a mod in a row are one set, from what the first started from.
+            local value, before = tonumber(n.value), tonumber(n.before)
+            if value and before then
+                keep.before, keep.recordId = prev.before, 'set'
+                keep.value = n.recordId == 'set' and value or before + value
+            end
+        end
+        for k, v in pairs(n) do prev[k] = v end
+        for k, v in pairs(keep) do prev[k] = v end
+        return true
+    end
+    pendingLevels[key], n._levelKey = n, key
+    if id then lastEnable[id] = n end
+    return false
+end
+-- A move still under way (count 0: SetPos, Move, MoveWorld every frame) sends nothing by itself:
+-- actors.notePosition holds it until the actor comes to rest. It needs no slot, unless a jump of
+-- the same actor is still waiting for one: then it moves that jump's end.
+local function takeSettlingMove(n)
+    if n.kind ~= 'position' or n.count ~= 0 then return false end
+    local key = levelKey(n)
+    if key and pendingLevels[key] then return M.mergeLevelNote(n) end
+    local ok, err = xpcall(function() M.dispatchNote(n) end, tostring)
+    if not ok then print('[mp] script note position failed: ' .. tostring(err)) end
+    return true
+end
+-- Only a cell's holder relays a finished AI package (actors.noteAiDone); a client that holds
+-- nothing would spend a slot on a note its handler drops.
+local function uselessAiDone(n)
+    return n.kind == 'aidone' and not mp.isSystem()
+        and not (actors.isHolderOf and actors.isHolderOf(n.cellKey))
+end
 local function queueNote(n)
     if objects.EFFECT_KINDS and objects.EFFECT_KINDS[n.kind] then
         local key = effectKey(n)
@@ -1214,6 +1479,8 @@ local function queueNote(n)
             return
         end
         if key then pendingEffects[key] = n; n._effectKey = key end
+    elseif M.mergeLevelNote(n) then
+        return
     end
     pendingNotes[#pendingNotes + 1] = n
 end
@@ -1296,6 +1563,33 @@ function M.dropPreRestoreToggles(notes, now)
     if dropped > 0 then print('[mp] script toggles before the restore: ' .. tostring(dropped) .. ' not reported, ' .. tostring(undone) .. ' undone') end
     return out
 end
+-- FINDING 416: WHICH SCRIPT FLOODS A CLIENT. The live case behind finding 435 could be timed from
+-- the server log but not named. One line a minute at most, and only when a client's engine wrote
+-- more notes than the meter could send ("warning": the page ships such a line to the server log).
+local FLOOD_WINDOW_S = 60
+local floodAt, floodTotal, floodBy = nil, 0, {}
+local function countNotes(notes, now)
+    if mp.isSystem() then return end
+    floodAt = floodAt or now
+    for _, n in ipairs(notes) do
+        local key = tostring(n.kind) .. ' from ' .. tostring(n.script or 'no script')
+        floodBy[key] = (floodBy[key] or 0) + 1
+        floodTotal = floodTotal + 1
+    end
+    if now - floodAt < FLOOD_WINDOW_S then return end
+    if floodTotal > NOTE_SENDS_PER_SEC * (now - floodAt) then
+        local top, most = '?', 0
+        for k, c in pairs(floodBy) do if c > most then top, most = k, c end end
+        print('[mp] warning: ' .. tostring(floodTotal) .. ' script notes in a minute, ' .. tostring(most)
+            .. ' of them ' .. top .. '; waiting: ' .. tostring(#pendingNotes))
+    end
+    floodAt, floodTotal, floodBy = now, 0, {}
+end
+local function sendNote(n)
+    -- OT3-278: one note that throws (a stale ref) must not drop the rest of the batch.
+    local ok, err = xpcall(function() M.dispatchNote(n) end, tostring) -- no `debug` library in the engine sandbox
+    if not ok then print(string.format('[mp] script note %s failed: %s', tostring(n.kind), tostring(err))) end
+end
 local function scriptNotesTick()
     quests.reportUnclassifiedScripts() -- OT3-95
     local ok, notes = pcall(mp.takeScriptNotes)
@@ -1304,12 +1598,16 @@ local function scriptNotesTick()
     -- dropped there (scriptfx.take); settled poses go out once (flushPoses).
     local fx, now = objects.scriptfx, core.getRealTime()
     if ok and notes then
+        countNotes(notes, now) -- finding 416
+        local seized = {}
         for _, n in ipairs(notes) do
-            if n.kind == 'theftseen' then
+            if n.kind == 'confiscate' then seized[#seized + 1] = n -- finding 1536: one message, now, before the pack is declared
+            elseif n.kind == 'theftseen' then
                 -- OT3-510: our theft had a witness (mechanicsmanagerimp commitCrime). Never
                 -- queued behind the meter: it tags the bounty raise within quests.lua's window.
                 if not mp.isSystem() then pcall(quests.noteThiefShout, now, n.recordId) end
             elseif fx and fx.take(n, now) then -- taken by scriptfx
+            elseif uselessAiDone(n) or takeSettlingMove(n) then -- finding 435: no slot of the meter
             elseif n.kind == 'enable' and objects.claimEnableNote then
                 -- OT3-869: muted or not is decided now, against the watch as it stands when the
                 -- engine wrote the note; the meter may hold it past the next enable poll.
@@ -1323,6 +1621,10 @@ local function scriptNotesTick()
                 queueNote(n)
             else queueNote(n) end
         end
+        if #seized > 0 then
+            local sok, serr = pcall(objects.noteConfiscated, seized)
+            if not sok then print('[mp] script note confiscate failed: ' .. tostring(serr)) end
+        end
     end
     -- OT3-451 (#13): after the notes are queued, and guarded: the frame's notes are already taken
     -- from the engine, so a throw here (sendEvent) before the loop lost them for good.
@@ -1330,7 +1632,7 @@ local function scriptNotesTick()
         local rok, rerr = pcall(quests.reportScriptRuns, now)
         if not rok then print('[mp] entry quests.reportScriptRuns failed: ' .. tostring(rerr)) end
     end
-    if fx then fx.flushPoses(now) end
+    if fx then fx.flushPoses(now); fx.easePoses(now) end
     if #pendingNotes == 0 then return end
     local sec = math.floor(core.getRealTime())
     if sec ~= noteSendSec then noteSendSec, noteSendCount = sec, 0 end
@@ -1338,13 +1640,24 @@ local function scriptNotesTick()
     while #pendingNotes > 0 and noteSendCount < NOTE_SENDS_PER_SEC do
         local n = table.remove(pendingNotes, 1)
         if n._effectKey then pendingEffects[n._effectKey] = nil end
+        forgetLevel(n)
         batch[#batch + 1] = n
         noteSendCount = noteSendCount + 1
     end
-    for _, n in ipairs(batch) do
-        -- OT3-278: one note that throws (a stale ref) must not drop the rest of the batch.
-        local ok, err = xpcall(function() M.dispatchNote(n) end, tostring) -- no `debug` library in the engine sandbox
-        if not ok then print(string.format('[mp] script note %s failed: %s', tostring(n.kind), tostring(err))) end
+    for _, n in ipairs(batch) do sendNote(n) end
+end
+-- FINDING 416: A DELIBERATE EXIT SENDS WHAT THE METER STILL HOLDS. net.leaving drains the outbox
+-- (finding 404), but a note waiting here has not reached the outbox: PlayerLeaving ended the
+-- session, and the last effects of a busy dialogue or cell went with the tab. net.lua is required
+-- from here and cannot require this module, so it calls the hook.
+function net.beforeLeaving()
+    scriptNotesTick() -- this frame's notes, and what the second still allows
+    local rest = pendingNotes
+    pendingNotes = {}
+    for _, n in ipairs(rest) do
+        if n._effectKey then pendingEffects[n._effectKey] = nil end
+        forgetLevel(n)
+        sendNote(n)
     end
 end
 function M.dispatchNote(n)
@@ -1356,8 +1669,8 @@ function M.dispatchNote(n)
         elseif n.kind == 'aidone' then
             actors.noteAiDone(n)
         elseif n.kind == 'crimecombat' or n.kind == 'scriptcombat' then
-            -- scriptcombat: a world script's StartCombat Player on a puppet (same claim)
-            actors.noteCrimeCombat(n)
+            -- scriptcombat: a world script's or a dialogue line's StartCombat Player on a puppet (same claim, no crime: 1868)
+            actors.noteCrimeCombat(n, nil, n.kind == 'crimecombat')
         elseif n.kind == 'scriptactivate' then
             quests.noteScriptActivate(n) -- OT3-95
         elseif n.kind == 'startscript' then
@@ -1373,7 +1686,7 @@ function M.dispatchNote(n)
         elseif n.kind == 'disposition' then
             actors.noteScriptDisposition(n) -- OT3-451
         elseif n.kind == 'crimepursue' then
-            actors.noteCrimeCombat(n, true) -- a guard's arrest chase, same claim
+            actors.noteCrimeCombat(n, true, true) -- a guard's arrest chase, same claim
         elseif objects.scriptfx and objects.scriptfx.KINDS[n.kind] then
             objects.scriptfx.onNote(n) -- OT3-307
         elseif objects.EFFECT_KINDS and objects.EFFECT_KINDS[n.kind] then
@@ -1418,26 +1731,35 @@ end
 -- there to see; the engine records the reach (mwmp/puppets.hpp recordArrest) and this hands
 -- it to the server for the owner's client, which opens the dialogue with ITS copy of the
 -- guard -- and vanilla's own greeting does the rest: pay the fine, go to jail, or resist.
+-- Crimes the avatar committed on this engine (assault, murder: the peer's swing is the one that
+-- lands). The bounty is the owner's; they get the increment. OT3-1063 finding 398: drained
+-- BEFORE actors.tick (global.lua), so a murder's PlayerCrime leaves ahead of the victim's
+-- ActorDeath and the killer's client holds the bounty when the OnDeath it grants reads
+-- GetPCCrimeLevel (the Morag Tong writs' 80/90 text).
+local function avatarCrimeTick()
+    if not mp.isSystem() then return end
+    for id, p in pairs(puppets) do
+        if p.obj and p.obj:isValid() then
+            local okc, crimes = pcall(mp.takeCrimes, p.obj)
+            if okc and crimes then
+                for _, c in ipairs(crimes) do
+                    mp.sendEvent('PlayerCrime', { id = id, bounty = c.bounty, kind = c.kind, faction = c.faction })
+                end
+            end
+        end
+    end
+end
+
 local function avatarArrestTick()
     if not mp.isSystem() then return end
     for id, p in pairs(puppets) do
         if p.obj and p.obj:isValid() then
-            -- Crimes the avatar committed on this engine (assault, murder: the peer's swing is
-            -- the one that lands). The bounty is the owner's; they get the increment.
-            do
-                local okc, crimes = pcall(mp.takeCrimes, p.obj)
-                if okc and crimes then
-                    for _, c in ipairs(crimes) do
-                        mp.sendEvent('PlayerCrime', { id = id, bounty = c.bounty, kind = c.kind, faction = c.faction })
-                    end
-                end
-            end
             local ok, guards = pcall(mp.takeArrests, p.obj)
             if ok and guards then
                 for _, guard in ipairs(guards) do
                     local okv, valid = pcall(function() return guard:isValid() end)
                     if okv and valid then
-                        print(string.format('[mp] arrest: %s reached avatar #%s', tostring(guard.recordId), tostring(id)))
+                        print(string.format('[mp] arrest: %s reached avatar #%s (%s)', tostring(guard.recordId), tostring(id), tostring(guard.id)))
                         mp.sendEvent('PlayerArrest', { id = id, guard = guard })
                     end
                 end
@@ -1456,6 +1778,8 @@ end
 M.pushAvatarPolicyQueued = false
 M.pushAvatarPolicyAt = 0
 M.pvpMay = {} -- [victim playerId string] = {[attacker playerId string] = true}, from PvpPairs
+M.pvpAble = {} -- [playerId, '%.0f'] = true: in at least one of those pairs (finding 970)
+M.retagAvatar = function() end -- global.lua applyAvatarPhase
 -- OT3-500: [playerId string] = true for each avatar this peer drives WITHOUT being canonical (a
 -- region border: the player's cell belongs to another peer). Server AvatarCanonical {off = ids}.
 M.borderOf = {}
@@ -1479,10 +1803,15 @@ local function pushAvatarPolicy()
     local placed = (net.flags and net.flags.clientAuthority) == true
     -- ...and the engine's fall damage: a placed avatar's falls are its owner's to claim.
     if mp.setAvatarsPlaced then pcall(mp.setAvatarsPlaced, placed) end
+    -- Finding 1027: the hands are ONE list for every body, so they are written once, where each body looks
+    -- (avatar.lua pvp.handOf). In each body's own event they were packed and unpacked players times players:
+    -- half a frame with 200 in the world, at every cell change of anybody. Only where the store refuses do
+    -- they travel with the event: a body without them would judge nobody.
+    local kept = pcall(function() require('openmw.storage').globalSection('mpPvp'):set('hands', hands) end)
     for pid, p in pairs(puppets) do
         if p.obj and p.obj:isValid() then
             local may = M.pvpMay[tostring(pid)] or {}
-            pcall(function() p.obj:sendEvent('mpAvatarPolicy', { me = tostring(pid), hands = hands, mayHitMe = may, placed = placed,
+            pcall(function() p.obj:sendEvent('mpAvatarPolicy', { me = tostring(pid), hands = not kept and hands or nil, mayHitMe = may, placed = placed,
                 border = M.borderOf[tostring(pid)] == true }) end)
         end
     end
@@ -1496,6 +1825,18 @@ function M.applyPvpPairs(data)
         may[tostring(victim)] = set
     end
     M.pvpMay = may
+    -- Finding 970: whoever somebody may fight, or may fight somebody, carries one more phase key.
+    local able, was = {}, M.pvpAble
+    local function note(id) id = tonumber(id); if id then able[string.format('%.0f', id)] = true end end
+    for victim, set in pairs(may) do
+        for attacker in pairs(set) do note(victim); note(attacker) end
+    end
+    M.pvpAble = able
+    for id in pairs(able) do if not was[id] then M.retagAvatar(tonumber(id)) end end
+    for id in pairs(was) do if not able[id] then M.retagAvatar(tonumber(id)) end end
+    -- OT3-1063 (finding 525): the engine's copy: whom a player's summons, followers and commanded
+    -- creatures may fight (mwmp/playersides.hpp).
+    if mp.setPvpPairs then pcall(mp.setPvpPairs, may) end
     pushAvatarPolicy()
     -- OT3-1063 (finding 018): the party of each player in a party (pt = {[player id] = party id};
     -- absent from an older server: nobody is in a party). A blow of a member of a follower's
@@ -1509,6 +1850,21 @@ function M.applyPvpPairs(data)
     M.parties = parties
     pcall(function() require('openmw.storage').globalSection('mpStory'):set('parties', parties) end)
     if mp.setPlayerParties then pcall(mp.setPlayerParties, parties) end
+end
+
+-- Finding 977: on a player's own client the server names only whom that player may hurt now (mostly nobody). Their
+-- shots fly past everybody else (mwworld/projectilemanager.cpp passedByOwnShot).
+M.ownMay = {}
+function M.applyOwnPairs(data)
+    local may = {}
+    for victim, list in pairs(type(data) == 'table' and type(data.v) == 'table' and data.v or {}) do
+        local set = {}
+        for _, a in pairs(type(list) == 'table' and list or {}) do set[string.format('%.0f', tonumber(a) or 0)] = true end
+        may[string.format('%.0f', tonumber(victim) or 0)] = set
+    end
+    M.ownMay = may -- finding 978 (combat.lua mayHurt)
+    pcall(mp.setLocalPlayer, net.playerId or 0)
+    pcall(mp.setPvpPairs, may)
 end
 
 -- OT3-294 part 4: DOWNED, ON THE PEER. The peer resolves most damage to an avatar itself (an
@@ -1621,9 +1977,13 @@ function M.downedRevive(id, data)
     -- body to base, and this peer rules the player's bars, so its next report would have
     -- handed the owner full health back (undoing the client's halving).
     local weak = data.weakened == true or nil
-    if data.hp or weak then M.statsHoldUntil[id] = core.getRealTime() + 0.3 end
-    if data.hp or data.fatigueFraction or ms > 0 or weak then
-        toBody(id, { kind = 'revive', hp = tonumber(data.hp), fatigueFraction = tonumber(data.fatigueFraction), weakened = weak,
+    -- OT3-1063 finding 426: an ordinary respawn refills EVERY bar (restoreHp, as the client does). The
+    -- engine's resurrect refills health alone, so the next report took fatigue and magicka back to what
+    -- they were at the death (live: 7/160 fatigue after a minute's wait).
+    local full = data.restoreHp == true and not weak or nil
+    if data.hp or weak or full then M.statsHoldUntil[id] = core.getRealTime() + 0.3 end
+    if data.hp or data.fatigueFraction or ms > 0 or weak or full then
+        toBody(id, { kind = 'revive', hp = tonumber(data.hp), fatigueFraction = tonumber(data.fatigueFraction), weakened = weak, full = full,
             protectMs = math.min(ms, PROTECT_MAX_S * 1000) })
     end
     if ms <= 0 then
@@ -1655,19 +2015,43 @@ function M.downedRevive(id, data)
     setUnharmed(id, true)
     print(string.format('[mp] downed: #%s revived, protected %.1f s', tostring(id), ms / 1000))
 end
+-- Finding 1306 (server core/storymovie.ts): a story movie plays for this player and their game stands
+-- still, as the original's world does; ours goes on. The revive's protection, without the revive: no
+-- blow, no spell, no new fight, a running one on them ends. Said again while the movie plays; ms 0 =
+-- it is over. A peer that holds no body of theirs keeps nothing.
+function M.movieProtect(id, ms)
+    if ms <= 0 then
+        if protectSet[id] then toBody(id, { kind = 'protect', protectMs = 0 }) end
+        endProtect(id, 'the movie')
+        return
+    end
+    local o = bodyOf(id)
+    if not o then return end
+    local now = core.getRealTime()
+    protectSet[id] = { untilT = now + math.min(ms / 1000, PROTECT_MAX_S), sweptAt = now, movie = true }
+    toBody(id, { kind = 'protect', protectMs = ms })
+    pcall(mp.setAvatarBusy, o, true)
+    setUnharmed(id, true)
+    sweepFoes(o)
+end
 -- OT3-278: a player who LEFT the world (global.lua MP_PlayerLeaveWorld): every per-player row
--- here that nothing else clears. Ids are reused, and a stale row (a dirty doc, a retry count)
--- would land on the next player to get the id.
+-- here that nothing else clears. An id is not given again before 65,535 joins (server players.ts
+-- allocId), so what is left behind is kept until the simulator restarts.
 function M.forgetPlayer(id)
     avatarDocDirty[id] = nil
     avatarDocFails[id] = nil
     spellAddPending[id] = nil
     shedProbeAt[id] = nil
+    M.spendWait[id] = nil
     deadMismatchAt[id] = nil
     avatarBoundLast[id] = nil
     fallheal.forget(id) -- OT3-895
     floorAsk[id], avatarDry[id], avatarDryObj[id] = nil, nil, nil -- OT3-916
     ownerWater[id], avatarWaterSent[id] = nil, nil -- OT3-943
+    -- Finding 2021: and these, the first of them a character's whole spell list.
+    avatarSpellsPrev[id], avatarSpellsCured[id], avatarOwnerEffectsBody[id] = nil, nil, nil
+    M.takenOff[id] = nil
+    M.resurrectAt[id], latchSince[id], latchFixAt[id] = nil, nil, nil
 end
 -- The body is gone (left, rebuilt): nothing of it may outlive it.
 function M.downedForget(id)
@@ -1719,7 +2103,47 @@ local function downedTick(now)
 end
 M.downedTick = downedTick
 M.handlers = {
-    MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) end end,
+    MP_PvpPairs = function(data) if mp.isSystem() then M.applyPvpPairs(data) else M.applyOwnPairs(data) end end,
+    MP_AvatarProtect = function(data) -- finding 1306
+        if not mp.isSystem() or type(data) ~= 'table' or type(data.id) ~= 'number' then return end
+        M.movieProtect(data.id, tonumber(data.ms) or 0)
+    end,
+    MP_AvatarCalms = function(data) -- finding 620
+        if type(data) ~= 'table' then return end
+        if not mp.isSystem() then -- finding 1434: our own row, or none
+            local me = world.players[1]
+            local _, row = next(type(data.calms) == 'table' and data.calms or {})
+            local list = type(row) == 'table' and type(row.fight) == 'table' and row.fight or nil
+            if me and mp.setAvatarCalms then pcall(mp.setAvatarCalms, me, list) end
+            return
+        end
+        avatarCalms = {}
+        for _, row in pairs(type(data.calms) == 'table' and data.calms or {}) do
+            if type(row) == 'table' and type(row.id) == 'number' and type(row.fight) == 'table' then
+                avatarCalms[string.format('%.0f', row.id)] = row.fight
+            end
+        end
+        for id, p in pairs(puppets) do
+            if p.obj and p.obj:isValid() then applyCalms(id, p.obj) end
+        end
+    end,
+    -- Finding 676: avatar.lua, right after it registered its body (its cell is loaded now). Everything said
+    -- about the body before that was dropped by the engine; the "last sent" rows would never say it again.
+    mpAvatarActive = function(d)
+        if not mp.isSystem() or type(d) ~= 'table' or not d.obj then return end
+        for id, p in pairs(puppets) do
+            if p.obj and p.obj:isValid() and p.obj.id == d.obj.id then
+                layMarks(id, p.obj, avatarDocs[id] or {})
+                avatarDryObj[id], avatarWaterSent[id] = nil, nil -- said again by their next tick
+                if downedSet[id] or protectSet[id] then setUnharmed(id, true) end
+                if protectSet[id] or respawnGrace[id] then pcall(mp.setAvatarBusy, p.obj, true) end
+                if protectSet[id] and protectSet[id].movie then -- finding 1306: a new body knows nothing of the movie
+                    toBody(id, { kind = 'protect', protectMs = (protectSet[id].untilT - core.getRealTime()) * 1000 })
+                end
+                return
+            end
+        end
+    end,
     MP_AvatarWater = function(data) M.avatarWater(data) end, -- OT3-943: the owner's own water for its cell
     -- OT3-500: the full list each time; pushed to every body at once (and on the policy cadence).
     MP_AvatarCanonical = function(data)
@@ -1803,11 +2227,33 @@ M.avatarItemStatesSentAt = avatarItemStatesSentAt
 M.avatarItemStatesTick = avatarItemStatesTick
 M.ownerActive = ownerActive
 M.visibleEffectIndexes = visibleEffectIndexes
+-- Finding 1860: of the remembered spell `key`, only the effects `left` still run (a new entry: the old
+-- one is the message's own table).
+function M.unveil(seen, key, left)
+    local op, still = seen[key], {}
+    if not op then return end
+    for _, i in ipairs(left or {}) do still[i] = true end
+    local new = { effects = {}, mags = op.mags and {} or nil }
+    for k, v in pairs(op) do if new[k] == nil then new[k] = v end end
+    for n, i in ipairs(op.effects or {}) do
+        if still[i] then
+            new.effects[#new.effects + 1] = i
+            if op.mags then new.mags[#new.effects] = op.mags[n] end
+        end
+    end
+    seen[key] = new
+end
 M.effectFxOf = effectFxOf
--- OT3-1063 (finding 013): on an observer, what each player is under as the server last said
--- (id -> { op key -> op }), and the puppets that must be given it again (a body spawned or rebuilt).
+-- OT3-1063 (finding 013): what each player is under as the server last said (id -> { op key -> op }),
+-- and the bodies that must be given it again (spawned, rebuilt; on the peer: not simulated yet, finding 865).
 M.observedActives = {}
 M.activesReplay = {}
+M.effectsSay = {} -- id -> list: say what runs on this body at the next effects beat
+--- True while this engine runs the body's effects: it stands in a loaded cell.
+function M.simulated(obj)
+    for _, a in ipairs(world.activeActors) do if a.id == obj.id then return true end end
+    return false
+end
 M.withoutBarCarried = withoutBarCarried
 M.rolledMagnitudes = rolledMagnitudes
 M.avatarSpellsReported = avatarSpellsReported
@@ -1816,8 +2262,53 @@ M.avatarOwnerEffectsSeen = avatarOwnerEffectsSeen
 M.avatarEffectsTick = avatarEffectsTick
 M.localSummonsTick = localSummonsTick
 M.scriptNotesTick = scriptNotesTick
+M.avatarCrimeTick = avatarCrimeTick
 M.avatarArrestTick = avatarArrestTick
 M.avatarMurderTick = avatarMurderTick
+
+-- OT3-1063 finding 294: AN AVATAR'S ARROW STUCK IN AN ACTOR IS ITS PLAYER'S. combat.cpp no longer
+-- stores it in the shared actor (each character's copy of the corpse held it, OT3-82); the server
+-- keeps it for the shooter's own copy (worldstate.ts arrowStuck). A fork's variant has its own
+-- corpse rows, so its arrow goes back into the variant as before. Drained every frame.
+function M.stuckArrowTick()
+    if not mp.isSystem() or not mp.takeStuckArrows then return end
+    for id, p in pairs(puppets) do
+        if p.obj and p.obj:isValid() then
+            local ok, list = pcall(mp.takeStuckArrows, p.obj)
+            if ok and type(list) == 'table' then
+                for _, e in ipairs(list) do
+                    pcall(function()
+                        local v = e.victim
+                        if not (v and v:isValid() and type(e.item) == 'string') then return end
+                        local addr = (not variants.originalOf(v)) and actors.actorAddrOf(v)
+                        if addr then
+                            mp.sendEvent('PeerArrowStuck', { ref = addr.ref, net = addr.net,
+                                cellKey = actors.cellKeyOfObj(v), by = id, item = e.item })
+                        else
+                            world.createObject(e.item, 1):moveInto(types.Actor.inventory(v))
+                        end
+                    end)
+                end
+            end
+        end
+    end
+end
+-- OT3-1063 finding 532: the on-strike enchantments the engine kept back for their blow's verdict
+-- (mwmp/strikehold.hpp) go to combat.lua onHeldStrike(playerId, victim, item, indexes, splash, indirect).
+function M.heldStrikeTick(land)
+    if not mp.isSystem() or not mp.takeHeldStrikes then return end
+    for id, p in pairs(puppets) do
+        if p.obj and p.obj:isValid() then
+            local ok, list = pcall(mp.takeHeldStrikes, p.obj)
+            if ok and type(list) == 'table' then
+                for _, s in ipairs(list) do
+                    local okL, err = pcall(land, id, s.victim, s.item, s.indexes, s.splash, s.indirect)
+                    if not okL then print('[mp] held strike failed: ' .. tostring(err)) end
+                end
+            end
+        end
+    end
+end
 M.AVATAR_POLICY_EVERY = AVATAR_POLICY_EVERY
 M.pushAvatarPolicy = pushAvatarPolicy
 

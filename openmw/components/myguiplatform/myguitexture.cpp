@@ -103,6 +103,9 @@ namespace MyGUIPlatform
         mTexture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
         mTexture->setTextureWidth(image->s());
         mTexture->setTextureHeight(image->t());
+        // Finding 664: at its own size. OSG would rescale a page of 600x406 to 512x512, or drop it when
+        // it is compressed (ImageManager decodes those for WebGL2).
+        mTexture->setResizeNonPowerOfTwoHint(false);
         // disable mip-maps
         mTexture->setFilter(osg::Texture2D::MIN_FILTER, osg::Texture2D::LINEAR);
 

@@ -89,7 +89,9 @@ test('rank gating', async (t) => {
   await t.test('rank 2 unlocks state changes but not escalation or console', async () => {
     srcMatch(await slash(owner, '/setrank Player 2', /admin/), /admin/);
     srcMatch(await slash(player, '/give Victim gold_001 5 event prize', /Gave 5x gold_001 to Victim/), /Gave 5x gold_001 to Victim/);
-    assert.deepEqual((await victim.waitEvent('AdminGive')).value, { recordId: 'gold_001', count: 5 });
+    const { k, ...gave } = (await victim.waitEvent('AdminGive')).value as { k?: string };
+    assert.deepEqual(gave, { recordId: 'gold_001', count: 5 });
+    assert.ok(k, 'by a name (finding 1381)');
     srcMatch(await slash(player, '/motd from an admin', /MOTD set to: from an admin/), /MOTD set to: from an admin/);
     srcMatch(await slash(player, '/console Victim print(1)', /requires rank 3/), /requires rank 3/);
     srcMatch(await slash(player, '/setrank Victim 1', /requires rank 3/), /requires rank 3/);
@@ -316,8 +318,9 @@ test('session resume', async (t) => {
     const back = await TestClient.connect(server.port);
     back.hello(); await back.waitJson('SessionHelloOk');
     back.sendJson({ t: 'SessionResume', token });
-    const msg = await back.waitDisconnect('AUTH_FAILED');
-    srcMatch(String(msg['detail']), /expired or unknown/, 'the old ticket is gone');
+    // OT3-1805 (finding 407): a ticket revoked by a fresh login is answered SUPERSEDED (not
+    // AUTH_FAILED), so the stale tab stops instead of fetching a fresh ticket and kicking back.
+    await back.waitDisconnect('SUPERSEDED');
     await back.closed;
     assert.ok(!fresh.isClosed, 'the fresh session was not superseded');
     fresh.close(); await fresh.closed;

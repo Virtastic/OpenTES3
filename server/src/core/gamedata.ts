@@ -278,6 +278,19 @@ export function buildPeerSettings(opts: { meshCleanup?: boolean; meshCollisionFi
     'enabled = false',
     '[Navigator]',
     'max nav mesh tiles cache size = 268435456',
+    // Finding 1750: the tiles a navmesh can hold, shared by everybody who is outdoors. The two go together: tile and
+    // polygon share 22 bits. 1024 x 4096 is one player's circle in single player; 2048 x 2048 is two such circles, or
+    // eight of 7,800 u. The busiest tile of a real navmesh.db (833 tiles about Seyda Neen) has 85 polygons.
+    'max polygons per tile = 2048',
+    'max tiles number = 2048',
+    // Finding 1811: navmesh.db grew by 65 MB in 23 hours of play, and the engine's own limit is 2 GB. When this is
+    // reached nothing new is kept, and a tile that is not in it is computed again: as before the first visit.
+    'max navmeshdb file size = 1073741824',
+    // Finding 2213: after each change of the places it holds, the engine waited, however long it took, for the tiles about
+    // the simulator's OWN body at startCell. Nobody plays there, and since finding 1750 they are built in turn with the
+    // players' tiles, or last of all: everybody's NPCs stood still for up to 67 s. 0 = no wait. It never covered anywhere
+    // but Seyda Neen; a walker whose tiles are not there yet manages as it does everywhere else (findings 1325, 1750).
+    'wait until min distance to player = 0',
     // PHYSICS ON THE MAIN THREAD, deliberately (#267 had moved it off for parallelism). Async
     // physics lands a body's move one frame AFTER the frame whose scripts read its position,
     // so every avatar pose the peer streams was one frame (50 ms at the 20 fps cap) behind the
@@ -293,6 +306,18 @@ export function buildPeerSettings(opts: { meshCleanup?: boolean; meshCollisionFi
     'texture atlas = false',
     // OT3-1131: the fix list's collision entries, the same value the browsers are told.
     `mesh fix collision = ${opts.meshCollisionFixes === true ? 'true' : 'false'}`,
+    // OT3-1063 finding 292: WALKERS STEER ROUND WHO STANDS IN THE ROAD. With the engine default
+    // (off) a walker had only ObstacleCheck's blind side-steps, and an actor standing still was an
+    // obstacle for as long as it stood: s1570's AiTravel wedged 50 s on the Imperial Templar who
+    // stands on Ebonheart's causeway, and a friend's avatar parked on a bridge stopped an escort the
+    // same way. Every player sees the peer's motion, so it is the peer that must steer. Avatars and
+    // puppets are never steered (actors.cpp predictAndAvoidCollisions); idle wanderers give way.
+    '[Game]',
+    'NPCs avoid collisions = true',
+    'NPCs give way = true',
+    // OT3-2570: easing between movements (?animblend=1) is for eyes. An arrow leaves from the drawn hand, and the
+    // peer's is the one that hits: its hand must be where the animation has it.
+    'smooth animation transitions = false',
     '',
   ].join('\n');
 }

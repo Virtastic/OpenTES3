@@ -29,6 +29,7 @@
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmp/clanlair.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include "interpretercontext.hpp"
@@ -54,6 +55,9 @@ namespace MWScript
             const bool order = MWMP::ordersPuppet(ptr);
             MWMP::ScriptNote note = MWMP::effectNote("ai", ptr);
             note.mOrder = order;
+            // Finding 2062: ForceSneak is said with the walk it is for; on the puppet alone nobody else saw it.
+            note.mOn = ptr.getClass().isActor()
+                && ptr.getClass().getCreatureStats(ptr).getMovementFlag(MWMechanics::CreatureStats::Flag_ForceSneak);
             note.mValue = duration;
             note.mLevel = range;
             note.mRecordId = package;
@@ -80,7 +84,22 @@ namespace MWScript
         {
             // Finding 056: with no class table, a dialogue-started global script's calm (PrisonSafe's
             // SetFight 10) is ordered too; the server admits only the content's calming lines.
-            if (!MWMP::ordersPuppet(ptr) && !MWMP::globalScriptOrdersPuppet(ptr))
+            // Finding 620: or a calm on an actor of a cell not loaded here, named by its record.
+            const bool far = MWMP::scriptCalmsFarActor(ptr);
+            const bool now = far || MWMP::ordersPuppet(ptr) || MWMP::globalScriptOrdersPuppet(ptr);
+            // OT3-3447: on a FIRST visit the script's first frame comes before the holder's stream marks the
+            // actor, and krishScript says its SetFight 30 once: it was never sent, and Krish struck whoever had
+            // come to talk to him. Kept for the mark as a spell is (finding 147, deferredorders.hpp). SetFight
+            // alone, the last value: Hello/Flee/Alarm decide nothing on a first visit, a ModFight would arrive summed.
+            // Not the clan vampires' (Fight 90 to whoever is not of the clan): each such order would send one of
+            // a lair's ten at the visitor at the door, all at once; the simulator judges the clan itself (clanlair.hpp).
+            const auto clansman = [&] {
+                const ESM::RefId own = ptr.getClass().getScript(ptr);
+                return own.is<ESM::StringRefId>() && !MWMP::clanSpecialsFor(own.getRefIdString()).empty();
+            };
+            const bool keep = !now && index == MWMechanics::AiSetting::Fight && std::string_view(op) == "set:"
+                && MWMP::defersOrder(ptr) && !clansman();
+            if (!now && !keep)
                 return;
             const char* name = nullptr;
             switch (index)
@@ -104,7 +123,12 @@ namespace MWScript
             note.mOrder = true;
             note.mRecordId = std::string(op) + name;
             note.mCount = value;
-            MWMP::recordScriptNote(std::move(note));
+            if (far)
+                note.mTarget = ptr.getCellRef().getRefId().toString();
+            if (now)
+                MWMP::recordScriptNote(std::move(note));
+            else
+                MWMP::deferOrder(std::move(note), true);
         }
 
         // "Player" ON THE SIM PEER is its idle dummy, parked wherever: a guard's GetLOS/GetDetected

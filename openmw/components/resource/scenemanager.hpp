@@ -28,6 +28,7 @@ namespace osg
     class Program;
     class State;
     class Stats;
+    class Texture2D;
 }
 
 namespace Resource
@@ -126,6 +127,14 @@ namespace Resource
         /// whose class has a highlight (metal, glass, gear) stays out of the texture atlas, whose
         /// file name would lose the class.
         void setPbrLite(bool on, bool painted);
+
+        /// OT3-2213: even materials show their own grain up close (lib/material/grain.glsl).
+        void setSelfGrain(bool on) { mSelfGrain = on; }
+        /// May this texture? False for an atlas, which has no name: four times its coordinates is another tile.
+        bool hasSelfGrain(const osg::Texture2D* diffuse) const;
+
+        /// OT3-1253: plants loaded from now on bend in the wind (sceneutil/windsway.hpp).
+        void setWindSway(bool on) { mWindSway = on; }
 
         void setSupportsClusteredLighting(bool supported);
         bool isClusteredLightingSupported() const;
@@ -276,6 +285,8 @@ namespace Resource
         bool mAutoUseNormalMaps = false;
         bool mAutoUseSpecularMaps = false;
         bool mPbrLite = false;
+        bool mSelfGrain = false;
+        bool mWindSway = false;
         bool mPbrPainted = true;
         bool mConvertAlphaTestToAlphaToCoverage = false;
         bool mAdjustCoverageForAlphaTest = false;

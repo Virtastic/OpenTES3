@@ -37,7 +37,9 @@
 #include "webshadowfit.hpp"
 #endif
 
+#include <components/debug/debuglog.hpp>
 #include <components/misc/constants.hpp>
+#include <components/misc/notanumber.hpp>
 
 #if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
 namespace
@@ -52,6 +54,9 @@ void SceneUtil::setWebShadowNight(bool night)
 #endif
 
 #include "glextensions.hpp"
+#include "noshadowuniforms.hpp"
+#include "postsunshadow.hpp"
+#include "shadowcasteruniforms.hpp"
 #include "shadowsbin.hpp"
 
 // NOLINTBEGIN(readability-identifier-naming)
@@ -60,6 +65,29 @@ namespace {
 
 using namespace osgShadow;
 using namespace SceneUtil;
+
+// Finding 1398: the way down to the node that makes the scene's bound useless, for the log.
+std::string unusableBoundPath(const osg::Node& node, int depth = 0)
+{
+    std::string path = std::string(node.className()) + " \"" + node.getName() + "\"";
+    if (const osg::Transform* t = node.asTransform())
+    {
+        osg::Matrix m;
+        t->computeLocalToWorldMatrix(m, nullptr);
+        path += " at (" + std::to_string(m.getTrans().x()) + " " + std::to_string(m.getTrans().y()) + " "
+            + std::to_string(m.getTrans().z()) + ")";
+    }
+    const osg::Group* group = node.asGroup();
+    if (group == nullptr || depth > 24)
+        return path;
+    for (unsigned int i = 0; i < group->getNumChildren(); ++i)
+    {
+        const osg::BoundingSphere& b = group->getChild(i)->getBound();
+        if (b.valid() && (!Misc::usable3(b.center()) || !Misc::usable(b.radius())))
+            return path + " > " + unusableBoundPath(*group->getChild(i), depth + 1);
+    }
+    return path;
+}
 
 #define dbl_max std::numeric_limits<double>::max()
 
@@ -854,6 +882,7 @@ MWShadowTechnique::MWShadowTechnique(const MWShadowTechnique& vdsm, const osg::C
 {
     _shadowRecievingPlaceholderStateSet = new osg::StateSet;
     _enableShadows = vdsm._enableShadows;
+    _singleBuffered = vdsm._singleBuffered;
     mSetDummyStateWhenDisabled = vdsm.mSetDummyStateWhenDisabled;
 }
 
@@ -889,6 +918,11 @@ void MWShadowTechnique::disableShadows(bool setDummyState)
 {
     _enableShadows = false;
     mSetDummyStateWhenDisabled = setDummyState;
+}
+
+void MWShadowTechnique::setPostSunShadow(PostSunShadow* post)
+{
+    mPostSunShadow = post;
 }
 
 void SceneUtil::MWShadowTechnique::enableDebugHUD()
@@ -1043,8 +1077,8 @@ void SceneUtil::MWShadowTechnique::copyShadowStateSettings(osgUtil::CullVisitor&
 {
     for (const auto& sd : vdd->getShadowDataList())
     {
-        assignValidRegionSettings(cv, sd->_camera, sd->_sm_i, vdd->_uniforms[cv.getTraversalNumber()%2]);
-        assignShadowStateSettings(cv, sd->_camera, sd->_sm_i, vdd->_uniforms[cv.getTraversalNumber()%2]);
+        assignValidRegionSettings(cv, sd->_camera, sd->_sm_i, vdd->_uniforms[bufferIndex(cv.getTraversalNumber())]);
+        assignShadowStateSettings(cv, sd->_camera, sd->_sm_i, vdd->_uniforms[bufferIndex(cv.getTraversalNumber())]);
     }
 }
 
@@ -1076,9 +1110,16 @@ static double webCascadeSplit(double maxDistance, double i, double m, double rat
 #endif
 void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 {
+    // OT3-2420: the effects draw over the scene camera's picture; every other camera's maps are its own.
+    PostSunShadow* const post = mPostSunShadow.valid() && cv.getCurrentCamera()
+            && cv.getCurrentCamera()->getName() == Constants::SceneCamera
+        ? mPostSunShadow.get()
+        : nullptr;
 
     if (!_enableShadows)
     {
+        if (post)
+            post->setReach(0, 0.f, 0.f);
         if (mSetDummyStateWhenDisabled)
         {
             // OT3-1670: one placeholder, built once and pushed every cull (rebuilt only if the shadow
@@ -1096,6 +1137,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
                     _disabledDummyStateSet->setTextureAttribute(i, _fallbackShadowMapTexture, osg::StateAttribute::ON);
                     _disabledDummyStateSet->addUniform(new osg::Uniform(("shadowTexture" + std::to_string(i - baseUnit)).c_str(), i));
                 }
+                addNoShadowUniforms(*_disabledDummyStateSet, numMaps); // OT3-1874
                 _disabledDummyBaseUnit = baseUnit;
                 _disabledDummyNumMaps = numMaps;
                 _disabledDummyTexture = _fallbackShadowMapTexture.get();
@@ -1130,7 +1172,7 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         return;
     }
     
-    Uniforms& vddUniforms = vdd->_uniforms[cv.getTraversalNumber() % 2];
+    Uniforms& vddUniforms = vdd->_uniforms[bufferIndex(cv.getTraversalNumber())];
 
     ShadowSettings* settings = getShadowedScene()->getShadowSettings();
 
@@ -1720,6 +1762,15 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         prepareStateSetForRenderingShadow(*vdd, cv.getTraversalNumber());
     }
 
+    if (post)
+    {
+        for (const auto& sd : sdl)
+            for (const auto& uniform : vddUniforms)
+                if (osg::Matrixf space; uniform->getName() == "shadowSpaceMatrix" + std::to_string(sd->_sm_i) && uniform->get(space))
+                    post->setMap(sd->_sm_i, sd->_texture.get(), space);
+        post->setReach(numValidShadows, _shadowFadeStart, static_cast<float>(settings->getMaximumShadowMapDistance()));
+    }
+
     // OSG_NOTICE<<"End of shadow setup Projection matrix "<<*cv.getProjectionMatrix()<<std::endl;
 }
 
@@ -1766,6 +1817,8 @@ bool MWShadowTechnique::selectActiveLights(osgUtil::CullVisitor* cv, ViewDepende
                 OSG_INFO<<"Light num "<<light->getLightNum()<<std::endl;
                 LightData* ld = new LightData(vdd);
                 ld->setLightData(itr->second.get(), light, modelViewMatrix);
+                if (ld->directionalLight && mCastDirection.length2() > 0.0)
+                    ld->lightDir = mCastDirection; // OT3-1178
                 pll.push_back(ld);
             }
             else
@@ -1879,13 +1932,9 @@ void MWShadowTechnique::createShaders()
         _fallbackBaseTexture->setFilter(osg::Texture2D::MIN_FILTER,osg::Texture2D::NEAREST);
         _fallbackBaseTexture->setFilter(osg::Texture2D::MAG_FILTER,osg::Texture2D::NEAREST);
 
-        _fallbackShadowMapTexture = new osg::Texture2D(image.get());
-        _fallbackShadowMapTexture->setWrap(osg::Texture2D::WRAP_S,osg::Texture2D::REPEAT);
-        _fallbackShadowMapTexture->setWrap(osg::Texture2D::WRAP_T,osg::Texture2D::REPEAT);
-        _fallbackShadowMapTexture->setFilter(osg::Texture2D::MIN_FILTER,osg::Texture2D::NEAREST);
-        _fallbackShadowMapTexture->setFilter(osg::Texture2D::MAG_FILTER,osg::Texture2D::NEAREST);
-        _fallbackShadowMapTexture->setShadowComparison(true);
-        _fallbackShadowMapTexture->setShadowCompareFunc(osg::Texture::ShadowCompareFunc::ALWAYS);
+        // OT3-2909, finding 1678: a depth texture. WebGL refuses every draw whose sampler2DShadow meets a colour one, and this
+        // is bound for everything that takes shadows while there are none (rain, any sky without a sun, a moonless night).
+        _fallbackShadowMapTexture = createLitShadowMap();
 
     }
 
@@ -1898,6 +1947,7 @@ void MWShadowTechnique::createShaders()
     _shadowCastingStateSet->setTextureAttribute(0, _fallbackBaseTexture.get(), osg::StateAttribute::ON);
     _shadowCastingStateSet->addUniform(new osg::Uniform("useDiffuseMapForShadowAlpha", true));
     _shadowCastingStateSet->addUniform(new osg::Uniform("alphaTestShadows", false));
+    addShadowCasterUniforms(*_shadowCastingStateSet); // OT3-2246
     osg::ref_ptr<osg::Depth> depth = new osg::Depth;
     depth->setWriteMask(true);
     osg::ref_ptr<osg::ClipControl> clipcontrol = new osg::ClipControl(osg::ClipControl::LOWER_LEFT, osg::ClipControl::NEGATIVE_ONE_TO_ONE);
@@ -2108,7 +2158,36 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
 
         OSG_INFO<<"before bs xMin="<<xMin<<", xMax="<<xMax<<", yMin="<<yMin<<", yMax="<<yMax<<", zMin="<<zMin<<", zMax="<<zMax<<std::endl;
 
+        if (!Misc::usable3(frustum.center) || !Misc::usable3(positionedLight.lightDir))
+        {
+            static Misc::SayRarely say;
+            if (say.due(Misc::steadySeconds()))
+                Log(Debug::Error) << "Refused, not a number: a shadow view, frustum centre (" << frustum.center.x() << " "
+                                  << frustum.center.y() << " " << frustum.center.z() << "), eye (" << frustum.eye.x() << " "
+                                  << frustum.eye.y() << " " << frustum.eye.z() << "), light (" << positionedLight.lightDir.x()
+                                  << " " << positionedLight.lightDir.y() << " " << positionedLight.lightDir.z() << "); seen "
+                                  << say.count() << " times. No shadow is drawn.";
+            return false;
+        }
+
         osg::BoundingSphere bs = _shadowedScene->getBound();
+        if (!Misc::usable3(bs.center()) || !Misc::usable(bs.radius()))
+        {
+            // Finding 1398: one object somewhere past 1e19 units makes the radius of the whole scene infinite, and
+            // the shadow view, which starts at the scene's edge towards the sun, not a number: every caster of
+            // every frame was reported on the console, and the page never answered again. The view's own reach
+            // and the casters towards the sun stand in for the scene.
+            static Misc::SayRarely say;
+            if (say.due(Misc::steadySeconds()))
+                Log(Debug::Error) << "Refused, not a number: the scene's bound, centre (" << bs.center().x() << " "
+                                  << bs.center().y() << " " << bs.center().z() << ") radius " << bs.radius() << ", from "
+                                  << unusableBoundPath(*_shadowedScene) << "; seen " << say.count()
+                                  << " times. Shadows go on without it.";
+            double reach = 0.0;
+            for (const osg::Vec3d& corner : frustum.corners)
+                reach = osg::maximum(reach, (corner - frustum.center).length());
+            bs = osg::BoundingSphere(frustum.center, static_cast<float>(reach + 16384.0));
+        }
         osg::Vec3d modelCenterRelativeFrustumCenter(bs.center()-frustum.center);
         osg::Vec3d modelCenterInLightCoords(modelCenterRelativeFrustumCenter*lightSide,
                                             modelCenterRelativeFrustumCenter*lightUp,
@@ -2138,16 +2217,22 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
             // is the frustum's bounding sphere (unchanged by turning), pow2 and grow-only latched
             // per VIEW camera (main / water-reflection / local-map each keep their own, or the
             // auxiliary passes would inflate the main view's every frame). The texel snap is taken
-            // on frustum.center's WORLD coordinate along the fixed light basis: the old snap was
-            // relative to frustum.center, which moves when the player only turns, so the grid slid
-            // sub-texel with every degree of yaw (the swim the maintainer saw on release 8).
+            // on frustum.center's coordinate on a grid that the player's turning does not move: the
+            // old snap was relative to frustum.center, which moves when the player only turns, so
+            // the grid slid sub-texel with every degree of yaw (the swim the maintainer saw on
+            // release 8). Finding 2162: the light's axes turn with the sun, so the grid is carried
+            // with the eye (WebShadowFit::Grid); from the world's zero point it raced over the ground.
             {
                 double radius = 0.0;
                 for (const osg::Vec3d& corner : frustum.corners)
                     radius = osg::maximum(radius, (corner - frustum.center).length());
                 static std::map<const osg::Camera*, double> sStableBaseHalf;
                 double& stableBase = sStableBaseHalf[_emsLatchViewCamera];
-                const SceneUtil::WebShadowFit::Ortho o = SceneUtil::WebShadowFit::fit(frustum.center * lightSide, frustum.center * lightUp, 0.0, 0.0,
+                static std::map<const osg::Camera*, SceneUtil::WebShadowFit::Grid<osg::Vec3d>> sGrid;
+                SceneUtil::WebShadowFit::Grid<osg::Vec3d>& grid = sGrid[_emsLatchViewCamera];
+                grid.follow(frustum.eye, lightSide, lightUp);
+                const osg::Vec3d ahead = frustum.center - frustum.eye;
+                const SceneUtil::WebShadowFit::Ortho o = SceneUtil::WebShadowFit::fit(grid.side + ahead * lightSide, grid.up + ahead * lightUp, 0.0, 0.0,
                     radius, static_cast<double>(settings->getTextureSize().x()), stableBase);
 #ifdef OMW_TEST_HOOKS
                 _webBaseHalf = o.half; // OT3-1105: window.__omwShadowStats width/texel
@@ -2923,6 +3008,8 @@ bool MWShadowTechnique::cropShadowCameraToMainFrustum(Frustum& frustum, osg::Cam
             xMin = cx - half; xMax = cx + half;
             yMin = cy - half; yMax = cy + half;
         }
+        // OT3-2128: no GL_DEPTH_CLAMP here, so the casters between the sun and the view need room.
+        zMin = SceneUtil::WebShadowFit::casterNear(zMin, 1.0 / std::abs(oldLightP(2, 2)));
 #endif
         osg::Matrix m;
         m.makeTranslate(osg::Vec3d(-0.5*(xMax + xMin),
@@ -3427,7 +3514,21 @@ void MWShadowTechnique::cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Ca
 
     cv->setTraversalMask( traversalMask & _shadowedScene->getShadowSettings()->getCastsShadowTraversalMask() );
 
-        if (camera) camera->accept(*cv);
+    if (camera)
+    {
+        // Finding 1398: whatever made it so, no shadow is drawn from a view that is not a number.
+        const Misc::CullingFor scope("the shadow camera");
+        if (Misc::usableMatrix(camera->getViewMatrix()) && Misc::usableMatrix(camera->getProjectionMatrix()))
+            camera->accept(*cv);
+        else
+        {
+            static Misc::SayRarely say;
+            if (say.due(Misc::steadySeconds()))
+                Log(Debug::Error) << "Refused, not a number: the "
+                                  << (Misc::usableMatrix(camera->getViewMatrix()) ? "projection" : "view")
+                                  << " of the shadow camera; seen " << say.count() << " times. The last shadows stay.";
+        }
+    }
 
     cv->setTraversalMask( traversalMask );
 
@@ -3444,13 +3545,13 @@ osg::StateSet* MWShadowTechnique::prepareStateSetForRenderingShadow(ViewDependen
 
     stateset->setTextureAttributeAndModes(0, _fallbackBaseTexture.get(), osg::StateAttribute::ON);
 
-    for(const auto& uniform : _uniforms[traversalNumber % 2])
+    for(const auto& uniform : _uniforms[bufferIndex(traversalNumber)])
     {
         OSG_INFO<<"addUniform("<<uniform->getName()<<")"<<std::endl;
         stateset->addUniform(uniform);
     }
 
-    for(const auto& uniform : vdd._uniforms[traversalNumber % 2])
+    for(const auto& uniform : vdd._uniforms[bufferIndex(traversalNumber)])
     {
         OSG_INFO<<"addUniform("<<uniform->getName()<<")"<<std::endl;
         stateset->addUniform(uniform);

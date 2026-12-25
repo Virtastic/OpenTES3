@@ -22,7 +22,8 @@
 //      s492's way). B, beside A, gets neither stage.
 //   2. A takes the ring (takeref:, the hand's activation; OT3-165): A holds one. B's takeref: of the
 //      same ring finds it disabled or takes nothing: B holds none.
-//   3. B at C3 20 (SEAM), back out to the landing and in again: B's own ending writes B's C3 50 and
+//   3. B, who has been in the cavern, goes out, gets C3 20 (SEAM) and signs in again before coming back
+//      (finding 1410: the server had her shown by then, and AzuraEnd only begins on a hidden spirit): B's own ending writes B's C3 50 and
 //      A1_SleepersAwake 50, and B takes the ring for B; A still holds exactly one.
 //   4. THE SERVER'S RECORDS and FRESH LOGINS: both at C3 50 and A1_SleepersAwake 50 with one ring
 //      each.
@@ -49,7 +50,7 @@ export const timeoutMs = 35 * 60_000;
 
 const C3 = 'c3_destroydagoth', AWAKE = 'a1_sleepersawake';
 const RING = 'ring of azura';
-const START = room("Seyda Neen, Arrille's Tradehouse", { x: 0, y: 0, z: 0 }); // the start cell (no move into it)
+const START = room("Seyda Neen, Arrille's Tradehouse", { x: -512, y: -512, z: 384 }); // the start cell; B comes back to it, upstairs (its path grid)
 const FACILITY = room('Dagoth Ur, Facility Cavern', { x: 4415, y: 3900, z: 14233 }); // the chamber door's landing
 const SPIRIT = { x: 4037, y: 5302, z: 14208 };
 const MARKS = [1180, 1181];
@@ -118,13 +119,15 @@ export default async function run(ctx) {
   ctx.log(`ok 2: A holds the ring; B's reach for it (${JSON.stringify(pickB)}) took nothing`);
 
   // --- 3. B's own ending.
+  await goTo(ctx, b, START, 'the way out of the citadel is not played');
   await stageByHook(ctx, b, C3, 20, "B's Heart and EndGame are not played");
-  seam(ctx, b, 'back to the landing and in again (the spirit fades in within 800 u)');
-  await b.cmd(`snapto:${FACILITY.at.x},${FACILITY.at.y},${FACILITY.at.z}`);
-  await ctx.sleep(4_000);
+  await ctx.sleep(3_000); // the server has the stage, and what it shows for it
+  b = await relogFresh(ctx, b, 'az-b', boot);
+  assert.equal(await stageOf(b, C3), 20, `B came back without ${C3} 20`);
+  await goTo(ctx, b, FACILITY, 'the way back is not played', { i: 1 });
   await approach(ctx, b, Math.PI);
   const bDone = await ending(ctx, b, `Azura's ending did not write ${C3} 50 for B`);
-  if (!bDone) finding(`B's own ending never wrote ${C3} 50 (reads ${await stageOf(b, C3)}): A's ending used up the spirit for B`);
+  if (!bDone) finding(`B's own ending never wrote ${C3} 50 (reads ${await stageOf(b, C3)}): a page that starts after stage 20 finds Azura shown and never begins it (finding 1410), or A's ending used up the spirit`);
   else {
     await b.waitFor(stageExpr(AWAKE, 50), STEP, `B: AzuraEnd did not write ${AWAKE} 50`).catch((e) => finding(e.message.split('\n')[0]));
     const pickB2 = await takeRing(ctx, b, `#${pickA.id}`);

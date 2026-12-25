@@ -24,12 +24,33 @@ test('s1604: one scenario of that id; fork, then the party, then the kill, then 
   const blow = run.indexOf('hitUntil(ctx, a'), party = run.indexOf('partyUp('), kill = run.indexOf('killUntil(ctx, a'), leave = run.indexOf("social:PartyLeave:");
   assert.ok(blow > 0 && blow < party && party < kill && kill < leave, 'A strikes unpartied, B joins mid-fight, the copy dies, the party splits');
   srcMatch(run, /phase\.fork_death_witness/);
+  srcMatch(run, /phase\.fork_gathered/); // finding 682: who partied up mid-fight is taken into the fight
   srcMatch(run, /settledTallyOf\(b, rec\)/);
+  assert.ok(run.lastIndexOf('settledTallyOf(') < run.indexOf('leavesMidFight(ctx, f, a, rec)'), 'finding 771 comes after everything judged before');
 });
 
 test('s1604: witnessLines counts only lines that name a witness, after the mark', { skip }, async () => {
   const m = await import(pathToFileURL(FILE).href) as { witnessLines: (l: object[], from?: number) => object[] };
   assert.equal(m.witnessLines([{ witnesses: 1 }, { witnesses: 0 }, { witnesses: 2 }], 1).length, 1);
+  const g = await import(pathToFileURL(FILE).href) as { gatheredInto: (l: object[], id: string | undefined, from?: number) => object[] };
+  assert.equal(g.gatheredInto([{ id: 'x' }, { id: 'y' }, { id: 'x' }], 'x', 1).length, 1);
+  assert.equal(g.gatheredInto([{}], undefined).length, 0, 'no fork, nobody was taken in');
+});
+
+test('s1604, finding 771: judged only when the page was closed in the middle of one fight against two; each fault fails by name', { skip }, async () => {
+  const m = await import(pathToFileURL(FILE).href) as { twoAgainstOne: (s: object, a: string, b: string) => string | null; staysDead: (s: object) => void };
+  const began = [{ id: 'x', refId: 'Eldafire' }, { id: 'x', refId: 'teleri helvi' }], killed = [{ id: 'x', refId: 'teleri helvi', refKey: 'c:1:1' }];
+  const why = (s: object) => m.twoAgainstOne({ began, killed, ended: [], ...s }, 'teleri helvi', 'eldafire');
+  assert.equal(why({}), null);
+  assert.equal(why({ ended: [{ id: 'other' }] }), null);
+  assert.match(why({ ended: [{ id: 'x' }] })!, /had ended/);
+  assert.match(why({ killed: [] })!, /never counted/);
+  assert.match(why({ began: [began[0], { id: 'y', refId: 'teleri helvi' }] })!, /two fights/);
+  assert.match(why({ began: [began[1]] })!, /no private fight began with eldafire/);
+  m.staysDead({ stood: false, fact: 'dead', kills: 1 });
+  assert.throws(() => m.staysDead({ stood: true, fact: 'nothing', kills: 1 }), /stands there again/);
+  assert.throws(() => m.staysDead({ stood: false, fact: 'forked', kills: 1 }), /says "forked"/);
+  assert.throws(() => m.staysDead({ stood: false, fact: 'dead', kills: 2 }), /counts 2 kills/);
 });
 
 test('s1604: the PEACEFUL townsfolk are unscripted, Fight <= 40, and placed in Seyda Neen (Morrowind.esm)', { skip: existsSync(ESM) && !skip ? false : 'no retail Morrowind.esm' }, async () => {

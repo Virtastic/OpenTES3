@@ -32,7 +32,7 @@ test('s994 reads the mirror viewdist.lua writes', opts, async () => {
   const lua = readFileSync(VIEWDIST, 'utf8');
   // The Lua line, rebuilt for one sample: "%s %.1fms" .. ' c' .. ceiling .. ' d' .. downs .. ' u' .. ups
   srcMatch(lua, /string\.format\('%s %\.1fms', s\.why, \(s\.frame or 0\) \* 1000\) \.\. ' c' \.\. tostring\(math\.floor\(ceiling\)\)\s*\.\. ' d' \.\. tostring\(s\.downs\) \.\. ' u' \.\. tostring\(s\.ups\)/);
-  assert.ok(lua.includes("mp.set('viewDistanceWhy', why)"));
+  assert.ok(lua.includes("tell('viewDistanceWhy', why)") && lua.includes('local tell = online and mp.set'));
   assert.deepEqual(parseWhy('down 23.4ms c16384 d1 u0'), { why: 'down', frameMs: 23.4, ceiling: 16384, downs: 1, ups: 0, lowMs: null, futileRuns: null, restS: null });
   assert.deepEqual(parseWhy('up-undone 21.0ms c12288 d3 u4'), { why: 'up-undone', frameMs: 21, ceiling: 12288, downs: 3, ups: 4, lowMs: null, futileRuns: null, restS: null });
   assert.equal(parseWhy(''), null);

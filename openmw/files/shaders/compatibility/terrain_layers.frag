@@ -51,6 +51,7 @@ varying float passClipDist; // water reflection/refraction clip (see objects.ver
 
 uniform vec2 screenRes;
 uniform float far;
+uniform vec4 layerGrain; // OT3-2213: 1 = that layer is an even material (terrain/material.cpp), 0 at the scene root
 
 #include "lib/core/fragment.h.glsl"
 
@@ -63,6 +64,7 @@ varying vec3 passPbrUp; // world up in view space (terrain.vert)
 #endif
 
 #include "vertexcolors.glsl"
+#include "lib/material/grain.glsl"
 #include "shadows_fragment.glsl"
 
 #include "fog.glsl"
@@ -77,22 +79,25 @@ void main()
     vec2 adjustedUV = (gl_TextureMatrix[0] * vec4(uv, 0.0, 1.0)).xy;
     vec2 blendMapUV = (gl_TextureMatrix[1] * vec4(uv, 0.0, 1.0)).xy;
 
+    // OT3-2213: a layer that does not lie here (most do not) reads nothing for its grain.
+    vec2 uvStep = fwidth(adjustedUV);
+
     float weight = texture2D(blendMap, blendMapUV).a;
-    vec3 layers = texture2D(diffuseMap, adjustedUV).xyz * weight;
+    vec3 layers = texture2D(diffuseMap, adjustedUV).xyz * weight * selfGrainScale(diffuseMap, adjustedUV, uvStep, weight > 0.0 ? layerGrain.x : 0.0);
     float coverage = weight;
 #if @layerCount > 1
     weight = texture2D(blendMap1, blendMapUV).a;
-    layers += texture2D(diffuseMap1, adjustedUV).xyz * weight;
+    layers += texture2D(diffuseMap1, adjustedUV).xyz * weight * selfGrainScale(diffuseMap1, adjustedUV, uvStep, weight > 0.0 ? layerGrain.y : 0.0);
     coverage += weight;
 #endif
 #if @layerCount > 2
     weight = texture2D(blendMap2, blendMapUV).a;
-    layers += texture2D(diffuseMap2, adjustedUV).xyz * weight;
+    layers += texture2D(diffuseMap2, adjustedUV).xyz * weight * selfGrainScale(diffuseMap2, adjustedUV, uvStep, weight > 0.0 ? layerGrain.z : 0.0);
     coverage += weight;
 #endif
 #if @layerCount > 3
     weight = texture2D(blendMap3, blendMapUV).a;
-    layers += texture2D(diffuseMap3, adjustedUV).xyz * weight;
+    layers += texture2D(diffuseMap3, adjustedUV).xyz * weight * selfGrainScale(diffuseMap3, adjustedUV, uvStep, weight > 0.0 ? layerGrain.w : 0.0);
     coverage += weight;
 #endif
     // Where none of the group's layers lies (coverage 0) the colour is never seen (alpha 0 blends

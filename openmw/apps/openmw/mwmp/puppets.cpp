@@ -1,6 +1,18 @@
 #include "puppets.hpp"
 #include "arrestprompt.hpp"
+#include "awaitedrecord.hpp" // finding 1412
+#include "chaserange.hpp"
+#include "clientnavmesh.hpp" // finding 1467: isChargenCell
 #include "deferredorders.hpp"
+#include "playersides.hpp"
+#include "itemscript.hpp"
+#include "openeddoors.hpp" // finding 524
+#include "ownbar.hpp" // findings 1786, 1787
+#include "pagefight.hpp" // finding 1433
+#include "personaldisposition.hpp"
+#include "roomexit.hpp"
+#include "steadyroll.hpp" // finding 1525
+#include "viewhold.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -10,23 +22,37 @@
 #include <map>
 
 #include <components/debug/debuglog.hpp>
+#include <components/esm/esm3exteriorcellrefid.hpp>
+#include <components/esm3/loaddoor.hpp>
+#include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/lower.hpp>
+#include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/scriptmanager.hpp"
+#include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmechanics/actorutil.hpp"
 #include "../mwworld/cell.hpp"
 #include "../mwworld/cellref.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
+#include "../mwworld/containerstore.hpp"
+#include "../mwworld/esmstore.hpp"
+#include "../mwworld/globals.hpp"
+#include "../mwworld/inventorystore.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
+#include "../mwworld/scene.hpp"
 
 #include "../mwscript/globalscripts.hpp"
 
 #include <unordered_map>
 #include <unordered_set>
+#include <deque>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -65,6 +91,7 @@ namespace
         static std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq> sAvatars;
         return sAvatars;
     }
+    std::uint64_t sAvatarGeneration = 1; // finding 613: moves with the KEYS of avatars()
 
     std::vector<MWMP::MagicHit>& pending()
     {
@@ -73,8 +100,8 @@ namespace
     }
 
     // A cell full of puppets standing in a fire field generates one of these per effect tick per
-    // actor. Lua drains every frame, so this only ever fills if the script side has stopped —
-    // in which case dropping is right and unbounded growth is not.
+    // actor. Lua drains every frame, so this only ever fills if the script side has stopped, or
+    // with hits on bodies that never get puppet.lua (finding 1327): then the oldest one goes.
     constexpr std::size_t sMaxPending = 256;
 }
 
@@ -86,12 +113,40 @@ namespace MWMP
         {
             int mPackage = -1;
             std::string mTarget;
+            bool mCompanion = false; // finding 1233
+            bool mChasing = false; // finding 1752
         };
         std::unordered_map<ESM::RefNum, PuppetAiState, RefNumHash, RefNumEq>& puppetAi()
         {
             static std::unordered_map<ESM::RefNum, PuppetAiState, RefNumHash, RefNumEq> s;
             return s;
         }
+        // Finding 577: friend's copy -> the take-off speed of its friend's last jump.
+        std::unordered_map<ESM::RefNum, float, RefNumHash, RefNumEq>& puppetJumps()
+        {
+            static std::unordered_map<ESM::RefNum, float, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    namespace
+    {
+        std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq>& standsReady()
+        {
+            static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    void noteStandsReady(ESM::RefNum ref)
+    {
+        if (isPuppet(ref))
+            standsReady().insert(ref);
+    }
+
+    bool takeStandsReady(ESM::RefNum ref)
+    {
+        return !standsReady().empty() && standsReady().erase(ref) != 0;
     }
 
     void setPuppet(ESM::RefNum ref, bool on)
@@ -105,7 +160,9 @@ namespace MWMP
         {
             puppets().erase(ref);
             playerPuppets().erase(ref);
+            puppetJumps().erase(ref);
             puppetAi().erase(ref);
+            standsReady().erase(ref);
         }
     }
 
@@ -130,9 +187,133 @@ namespace MWMP
         return true;
     }
 
+    void setPuppetCompanion(ESM::RefNum ref, bool on)
+    {
+        // Beside setPuppetAiState, which makes the entry: a mark alone would read as "no package" (puppetAiState).
+        if (const auto it = puppetAi().find(ref); it != puppetAi().end())
+            it->second.mCompanion = on;
+    }
+
+    bool isPuppetCompanion(ESM::RefNum ref)
+    {
+        const auto it = puppetAi().find(ref);
+        return it != puppetAi().end() && it->second.mCompanion;
+    }
+
+    void setPuppetChasing(ESM::RefNum ref, bool on)
+    {
+        if (const auto it = puppetAi().find(ref); it != puppetAi().end())
+            it->second.mChasing = on;
+    }
+
+    bool isPuppetBusy(ESM::RefNum ref)
+    {
+        const auto it = puppetAi().find(ref);
+        return it != puppetAi().end() && (it->second.mCompanion || it->second.mChasing);
+    }
+
+    bool doingsUnheard(const MWWorld::Ptr& actor)
+    {
+        return isHurtElsewhere(actor) && puppetAi().find(actor.getCellRef().getRefNum()) == puppetAi().end();
+    }
+
+    namespace
+    {
+        using HeldUpClock = std::chrono::steady_clock;
+        std::unordered_map<ESM::RefNum, HeldUpClock::time_point, RefNumHash, RefNumEq>& heldUp()
+        {
+            static std::unordered_map<ESM::RefNum, HeldUpClock::time_point, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    void noteHeldUp(ESM::RefNum ref)
+    {
+        const auto now = HeldUpClock::now();
+        if (heldUp().size() >= 64)
+            std::erase_if(heldUp(), [&](const auto& e) { return e.second <= now; });
+        heldUp()[ref] = now + std::chrono::seconds(1);
+    }
+
+    bool isHeldUp(ESM::RefNum ref)
+    {
+        const auto it = heldUp().find(ref);
+        if (it == heldUp().end())
+            return false;
+        if (it->second > HeldUpClock::now())
+            return true;
+        heldUp().erase(it);
+        return false;
+    }
+
     bool isPuppet(ESM::RefNum ref)
     {
         return !puppets().empty() && puppets().find(ref) != puppets().end();
+    }
+
+    namespace
+    {
+        bool isCreating()
+        {
+            return MWBase::Environment::get().getWorld()->getGlobalInt(MWWorld::Globals::sCharGenState) != -1;
+        }
+
+        bool isInOpeningRoom(const MWWorld::Ptr& ptr)
+        {
+            const MWWorld::CellStore* cell = ptr.isInCell() ? ptr.getCell() : nullptr;
+            return cell != nullptr && !cell->isExterior() && isChargenCell(cell->getCell()->getNameId());
+        }
+    }
+
+    bool isHurtElsewhere(const MWWorld::Ptr& target)
+    {
+        if (target.isEmpty())
+            return false;
+        if (isPuppet(target.getCellRef().getRefNum()))
+            return true;
+        if (!isClient() || !peerRulesBody()) // nearly every other question ends here: single player, the simulator
+            return false;
+        return hurtElsewhere(true, false, target == MWMechanics::getPlayer(), true, isCreating(), isInOpeningRoom(target));
+    }
+
+    bool isOnlyShown(const MWWorld::Ptr& actor)
+    {
+        if (actor.isEmpty())
+            return false;
+        const bool puppet = isPuppet(actor.getCellRef().getRefNum());
+        if (puppet || !isClient())
+            return puppet;
+        return onlyShown(true, false, actor == MWMechanics::getPlayer(), isCreating(), isInOpeningRoom(actor));
+    }
+
+    namespace
+    {
+        OwnFights<ESM::RefNum, RefNumHash, RefNumEq>& ownFights()
+        {
+            static OwnFights<ESM::RefNum, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    bool judgesItsFights(const MWWorld::Ptr& actor)
+    {
+        return !isClient() || !isHurtElsewhere(actor); // judgesOwnFights: the same question for anybody but our player
+    }
+
+    void noteOwnFight(ESM::RefNum ref)
+    {
+        if (isClient() && !isPuppet(ref))
+            ownFights().note(ref);
+    }
+
+    void forgetOwnFight(ESM::RefNum ref)
+    {
+        ownFights().forget(ref);
+    }
+
+    bool becomesCopy(ESM::RefNum ref)
+    {
+        return isClient() && !isPuppet(ref) && ownFights().take(ref);
     }
 
     void setPlayerPuppet(ESM::RefNum ref, bool on, int playerId)
@@ -171,9 +352,82 @@ namespace MWMP
         return localPlayerId();
     }
 
+    void setPuppetJump(ESM::RefNum ref, float speed)
+    {
+        // 4096: the most the pose's byte can say (shared.lua hopCode).
+        if (speed > 0.f && isPlayerPuppet(ref))
+            puppetJumps()[ref] = std::min(speed, 4096.f);
+        else
+            puppetJumps().erase(ref);
+    }
+
+    float puppetJump(ESM::RefNum ref)
+    {
+        const auto it = puppetJumps().find(ref);
+        return it == puppetJumps().end() ? 0.f : it->second;
+    }
+
     bool isPlayerPuppet(ESM::RefNum ref)
     {
         return !playerPuppets().empty() && playerPuppets().find(ref) != playerPuppets().end();
+    }
+
+    bool isOthersItem(const MWWorld::Ptr& item)
+    {
+        if (!isClient() || playerPuppets().empty() || item.isEmpty())
+            return false;
+        const MWWorld::ContainerStore* store = item.getContainerStore();
+        if (store == nullptr)
+            return false;
+        const MWWorld::Ptr& holder = store->getPtr();
+        return !holder.isEmpty() && !itemScriptRunsHere(true, isPlayerPuppet(holder.getCellRef().getRefNum()));
+    }
+
+    namespace
+    {
+        unsigned wornMarkOf(const ESM::RefId& script)
+        {
+            // Compared as ids: no string is made, whatever the script is.
+            static const auto marks = [] {
+                std::vector<std::pair<ESM::RefId, unsigned>> v;
+                for (const WornMark& m : sWornMarks)
+                    v.emplace_back(ESM::RefId::stringRefId(m.mScript), m.mMark);
+                return v;
+            }();
+            for (const auto& [id, mark] : marks)
+                if (id == script)
+                    return mark;
+            return 0;
+        }
+    }
+
+    unsigned ownWornMarks()
+    {
+        if (!isClient())
+            return 0;
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        const MWWorld::InventoryStore& worn = player.getClass().getInventoryStore(player);
+        unsigned marks = 0;
+        for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
+        {
+            const auto it = worn.getSlot(slot);
+            if (it == worn.end())
+                continue;
+            const ESM::RefId& script = it->getClass().getScript(*it);
+            if (!script.empty())
+                marks |= wornMarkOf(script);
+        }
+        return marks;
+    }
+
+    bool clearsOwnWornMark(unsigned wornMarks, const ESM::RefId& script, const MWWorld::Ptr& item)
+    {
+        const unsigned mark = wornMarkOf(script);
+        if ((mark & wornMarks) == 0)
+            return false;
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        MWWorld::InventoryStore& worn = player.getClass().getInventoryStore(player);
+        return markIsHeldByWorn(mark, item.getContainerStore() == &worn && worn.isEquipped(item), wornMarks);
     }
 
     bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded)
@@ -181,11 +435,34 @@ namespace MWMP
         return puppet && casterIsTarget && luaAdded;
     }
 
+    bool isOwnLastingFade(bool puppet, bool casterIsTarget, bool fromSpellBook, bool fades)
+    {
+        return puppet && casterIsTarget && fromSpellBook && fades;
+    }
+
+    bool curesOwnCopy(bool byLocalPlayer, bool playerPuppet)
+    {
+        return byLocalPlayer && !playerPuppet;
+    }
+
+    namespace
+    {
+        std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq>& servedPlayers()
+        {
+            static std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq> m;
+            return m;
+        }
+    }
+
     void clearPuppets()
     {
         puppets().clear();
         playerPuppets().clear();
+        puppetJumps().clear();
         puppetAi().clear();
+        standsReady().clear(); // finding 1902: or the next body with this number has a weapon in hand without drawing it
+        servedPlayers().clear(); // finding 1146
+        ownFights().clear();
         pending().clear();
     }
 
@@ -223,6 +500,15 @@ namespace MWMP
             static std::unordered_map<ESM::RefNum, AvatarHit, RefNumHash, RefNumEq> m;
             return m;
         }
+    }
+
+    bool idleStandsOnPeer()
+    {
+        static const bool on = [] {
+            const char* v = std::getenv("OPENMW_MP_IDLE_STANDS");
+            return v == nullptr || std::string_view(v) != "0";
+        }();
+        return on && isSimPeer();
     }
 
     bool threatRuleOn()
@@ -339,6 +625,27 @@ namespace MWMP
             static std::unordered_set<ESM::RefNum, RefNumHash, RefNumEq> s;
             return s;
         }
+        std::unordered_map<ESM::RefNum, float, RefNumHash, RefNumEq>& avatarClaws() // finding 596
+        {
+            static std::unordered_map<ESM::RefNum, float, RefNumHash, RefNumEq> m;
+            return m;
+        }
+    }
+
+    void setAvatarClawMult(ESM::RefNum ref, std::optional<float> mult)
+    {
+        if (mult && avatars().find(ref) != avatars().end())
+            avatarClaws()[ref] = *mult;
+        else
+            avatarClaws().erase(ref);
+    }
+
+    std::optional<float> avatarClawMult(ESM::RefNum ref)
+    {
+        const auto it = avatarClaws().find(ref);
+        if (it == avatarClaws().end())
+            return std::nullopt;
+        return it->second;
     }
 
     void setAvatarKnownWerewolf(ESM::RefNum ref, bool on)
@@ -354,8 +661,63 @@ namespace MWMP
         return !knownWerewolfAvatars().empty() && knownWerewolfAvatars().find(ref) != knownWerewolfAvatars().end();
     }
 
+    namespace
+    {
+        bool sWolfFormRestoring = false; // finding 1781
+    }
+
+    WolfFormRestore::WolfFormRestore(bool on)
+    {
+        sWolfFormRestoring = on;
+    }
+
+    WolfFormRestore::~WolfFormRestore()
+    {
+        sWolfFormRestoring = false;
+    }
+
+    bool isWolfFormRestoring()
+    {
+        return sWolfFormRestoring;
+    }
+
+    namespace
+    {
+        std::unordered_map<ESM::RefNum, std::map<ESM::RefId, int>, RefNumHash, RefNumEq>& calmsOfAvatars()
+        {
+            static std::unordered_map<ESM::RefNum, std::map<ESM::RefId, int>, RefNumHash, RefNumEq> s;
+            return s;
+        }
+    }
+
+    void setAvatarCalms(ESM::RefNum avatar, std::map<ESM::RefId, int> calms)
+    {
+        // Finding 1434: a page keeps its own player's, who is no avatar there.
+        if (calms.empty() || (!isClient() && avatars().find(avatar) == avatars().end()))
+            calmsOfAvatars().erase(avatar);
+        else
+            calmsOfAvatars()[avatar] = std::move(calms);
+    }
+
+    std::optional<int> avatarCalm(ESM::RefNum avatar, const ESM::RefId& actor)
+    {
+        if (calmsOfAvatars().empty())
+            return std::nullopt;
+        const auto it = calmsOfAvatars().find(avatar);
+        if (it == calmsOfAvatars().end())
+            return std::nullopt;
+        const auto calm = it->second.find(actor);
+        return calm == it->second.end() ? std::nullopt : std::optional<int>(calm->second);
+    }
+
+    std::uint64_t avatarGeneration()
+    {
+        return sAvatarGeneration;
+    }
+
     void setAvatar(ESM::RefNum ref, bool on)
     {
+        ++sAvatarGeneration;
         if (on)
             avatars().emplace(ref, 0);
         else
@@ -366,6 +728,9 @@ namespace MWMP
             dryAvatars().erase(ref); // OT3-916
             ownWaterAvatars().erase(ref); // OT3-943
             knownWerewolfAvatars().erase(ref);
+            calmsOfAvatars().erase(ref); // finding 620
+            avatarClaws().erase(ref); // finding 596
+            setWornRolls(ref, {}); // finding 916
         }
         Log(Debug::Info) << "[mp] avatar registry " << ref.mIndex << (on ? " +" : " -")
                          << " (now " << avatars().size() << ")";
@@ -421,6 +786,15 @@ namespace MWMP
         return it == avatars().end() ? 0 : it->second;
     }
 
+    namespace
+    {
+        ArrestForwards<ESM::RefNum>& arrestForwards()
+        {
+            static ArrestForwards<ESM::RefNum> f;
+            return f;
+        }
+    }
+
     void setAvatarBounty(ESM::RefNum ref, int bounty)
     {
         // Only for a KNOWN avatar: a bounty arriving for a body that has not been marked yet
@@ -429,6 +803,8 @@ namespace MWMP
         if (it == avatars().end() || it->second == bounty)
             return;
         it->second = bounty;
+        if (bounty <= 0)
+            arrestForwards().paid(ref); // finding 1865: the next crime is an arrest again, however soon
         // Logged because it is the far end of a long chain -- the owner's crime level, their
         // client's CrimeUpdate, the server relay, and this registry -- and when a guard fails to
         // react it is the one place that says whether the bounty ever arrived at all.
@@ -493,6 +869,21 @@ namespace MWMP
             static std::unordered_map<ESM::RefNum, std::vector<ESM::RefNum>, RefNumHash, RefNumEq> sSettled;
             return sSettled;
         }
+        PersonalDispositions<ESM::RefNum>& personalDispositions()
+        {
+            static PersonalDispositions<ESM::RefNum> sPersonal;
+            return sPersonal;
+        }
+        PersonalDispositions<ESM::RefNum>& avatarDreads() // finding 983: the same store, for Flee
+        {
+            static PersonalDispositions<ESM::RefNum> sDreads;
+            return sDreads;
+        }
+        OpenedDoors<ESM::RefNum>& openedDoors() // finding 524
+        {
+            static OpenedDoors<ESM::RefNum> sOpened;
+            return sOpened;
+        }
         std::string keyOf(ESM::RefNum avatar)
         {
             const auto it = avatarKeys().find(avatar);
@@ -500,6 +891,91 @@ namespace MWMP
                 return it->second;
             return "#" + std::to_string(avatar.mContentFile) + ":" + std::to_string(avatar.mIndex);
         }
+    }
+
+    void noteDoorOpened(ESM::RefNum door, ESM::RefNum avatar, int lockLevel)
+    {
+        openedDoors().note(door, keyOf(avatar), lockLevel);
+    }
+
+    bool doorOpenedBy(ESM::RefNum door, ESM::RefNum actor, int lockLevel)
+    {
+        return !openedDoors().empty() && isAvatar(actor) && openedDoors().opened(door, keyOf(actor), lockLevel);
+    }
+
+    namespace
+    {
+        std::string& ownCharacter()
+        {
+            static std::string sCharacter;
+            return sCharacter;
+        }
+    }
+
+    void setOwnCharacter(const std::string& character)
+    {
+        ownCharacter() = character;
+    }
+
+    namespace
+    {
+        struct ServerClock // finding 1525
+        {
+            bool mKnown = false;
+            double mMs = 0;
+            std::chrono::steady_clock::time_point mAt;
+        };
+
+        ServerClock& serverClock()
+        {
+            static ServerClock sClock;
+            return sClock;
+        }
+    }
+
+    void setServerClock(double ms)
+    {
+        serverClock() = { true, ms, std::chrono::steady_clock::now() };
+    }
+
+    int sharedAwarenessRoll(std::string_view observerRecord)
+    {
+        const ServerClock& clock = serverClock();
+        if (!clock.mKnown)
+            return -1;
+        const std::chrono::duration<double, std::milli> since = std::chrono::steady_clock::now() - clock.mAt;
+        return awarenessRoll(observerRecord, static_cast<std::int64_t>(clock.mMs + since.count()));
+    }
+
+    std::string characterOf(ESM::RefNum actor, bool localPlayer)
+    {
+        if (localPlayer)
+            return ownCharacter();
+        const auto it = avatarKeys().find(actor);
+        return it == avatarKeys().end() ? std::string() : it->second;
+    }
+
+    namespace
+    {
+        std::map<ESM::RefNum, std::vector<WornRoll>>& wornRolls() // finding 916
+        {
+            static std::map<ESM::RefNum, std::vector<WornRoll>> sRolls;
+            return sRolls;
+        }
+    }
+
+    void setWornRolls(ESM::RefNum actor, std::vector<WornRoll> rolls)
+    {
+        if (rolls.empty())
+            wornRolls().erase(actor);
+        else
+            wornRolls()[actor] = std::move(rolls);
+    }
+
+    const std::vector<WornRoll>* wornRollsOf(ESM::RefNum actor)
+    {
+        const auto it = wornRolls().find(actor);
+        return it == wornRolls().end() ? nullptr : &it->second;
     }
 
     void setAvatarKey(ESM::RefNum avatar, const std::string& character)
@@ -514,6 +990,9 @@ namespace MWMP
         if (old == character)
             return;
         keyBodies().erase(old);
+        personalDispositions().rename(old, character);
+        avatarDreads().rename(old, character);
+        openedDoors().rename(old, character);
         if (const auto m = crimeMarks().find(old); m != crimeMarks().end())
         {
             const CrimeMarks moved = m->second;
@@ -678,6 +1157,28 @@ namespace MWMP
         return c ? c->mDisposition + c->mPermanent : 0;
     }
 
+    void setPersonalDisposition(ESM::RefNum npc, ESM::RefNum avatar, int modifier)
+    {
+        if (npc.isSet() && avatar.isSet())
+            personalDispositions().set(npc, keyOf(avatar), modifier);
+    }
+
+    int personalDisposition(ESM::RefNum npc, ESM::RefNum avatar)
+    {
+        return personalDispositions().knows(npc) ? personalDispositions().get(npc, keyOf(avatar)) : 0;
+    }
+
+    void setAvatarDread(ESM::RefNum npc, ESM::RefNum avatar, int flee)
+    {
+        if (npc.isSet() && avatar.isSet())
+            avatarDreads().set(npc, keyOf(avatar), std::max(0, flee));
+    }
+
+    int avatarDread(ESM::RefNum npc, ESM::RefNum avatar)
+    {
+        return avatarDreads().knows(npc) ? avatarDreads().get(npc, keyOf(avatar)) : 0;
+    }
+
     bool hasWitnessCrimes(ESM::RefNum witness)
     {
         if (witnessCrimes().empty())
@@ -734,23 +1235,28 @@ namespace MWMP
 
     void clearAvatars()
     {
+        ++sAvatarGeneration;
         avatars().clear();
         unharmedAvatars().clear();
         knownWerewolfAvatars().clear();
+        calmsOfAvatars().clear(); // finding 620
+        avatarClaws().clear(); // finding 596
         crimeOffenders().clear();
         crimeMarks().clear();
         avatarKeys().clear();
+        wornRolls().clear(); // finding 916
         keyBodies().clear();
         grudges().clear();
         settled().clear();
         witnessCrimes().clear();
+        personalDispositions().clear();
+        avatarDreads().clear();
+        openedDoors().clear();
     }
 
     void recordMagicHit(const MagicHit& hit)
     {
-        if (pending().size() >= sMaxPending)
-            return;
-        pending().push_back(hit);
+        keepNewest(pending(), hit, sMaxPending); // finding 1327
     }
 
     namespace
@@ -765,12 +1271,6 @@ namespace MWMP
             static std::vector<Arrest> v;
             return v;
         }
-        std::map<ESM::RefNum, std::chrono::steady_clock::time_point>& lastArrestAt()
-        {
-            static std::map<ESM::RefNum, std::chrono::steady_clock::time_point> m;
-            return m;
-        }
-        constexpr auto sArrestCooldown = std::chrono::seconds(8);
     }
 
     namespace
@@ -796,12 +1296,8 @@ namespace MWMP
         // OT3-1083: every arrival opens the guard's prompt window, the rate-limited forward or
         // not -- in single player the arrival IS the dialogue, so no blow lands before it.
         arrestPrompts().reached(avatar, guard, promptClock());
-        const auto now = std::chrono::steady_clock::now();
-        auto& at = lastArrestAt();
-        const auto it = at.find(avatar);
-        if (it != at.end() && now - it->second < sArrestCooldown)
+        if (!arrestForwards().due(avatar, promptClock()))
             return;
-        at[avatar] = now;
         if (arrests().size() >= sMaxPending)
             return;
         arrests().push_back({ avatar, guard });
@@ -877,6 +1373,152 @@ namespace MWMP
         return out;
     }
 
+    namespace
+    {
+        struct PendingStuckArrow
+        {
+            ESM::RefNum mAvatar;
+            StuckArrow mArrow;
+        };
+        std::vector<PendingStuckArrow>& stuckArrows()
+        {
+            static std::vector<PendingStuckArrow> v;
+            return v;
+        }
+    }
+
+    void recordStuckArrow(ESM::RefNum avatar, ESM::RefNum victim, std::string item)
+    {
+        if (!avatar.isSet() || !victim.isSet() || item.empty())
+            return;
+        if (stuckArrows().size() >= sMaxPending)
+            return;
+        stuckArrows().push_back({ avatar, { victim, std::move(item) } });
+    }
+
+    namespace
+    {
+        std::vector<std::pair<ESM::RefNum, MagicNews>>& avatarMagic()
+        {
+            static std::vector<std::pair<ESM::RefNum, MagicNews>> v;
+            return v;
+        }
+    }
+
+    void noteAvatarMagic(ESM::RefNum avatar, MagicNews news)
+    {
+        auto& q = avatarMagic();
+        if (q.size() >= sMaxPending) // nobody took them: a body without its player
+            q.erase(q.begin());
+        q.emplace_back(avatar, std::move(news));
+    }
+
+    std::vector<MagicNews> takeAvatarMagic(ESM::RefNum avatar)
+    {
+        std::vector<MagicNews> out;
+        auto& q = avatarMagic();
+        for (auto it = q.begin(); it != q.end();)
+        {
+            if (it->first == avatar)
+            {
+                out.push_back(std::move(it->second));
+                it = q.erase(it);
+            }
+            else
+                ++it;
+        }
+        return out;
+    }
+
+    namespace
+    {
+        struct CriticalBlow
+        {
+            ESM::RefNum mAvatar;
+            ESM::RefNum mVictim;
+            int mCues;
+        };
+        std::vector<CriticalBlow>& criticalBlows()
+        {
+            static std::vector<CriticalBlow> v;
+            return v;
+        }
+    }
+
+    void noteCriticalBlow(ESM::RefNum avatar, ESM::RefNum victim, int cues)
+    {
+        auto& q = criticalBlows();
+        if (q.size() >= 64) // nobody took them: a victim without the script
+            q.erase(q.begin());
+        q.push_back({ avatar, victim, cues });
+    }
+
+    int takeCriticalBlow(ESM::RefNum avatar, ESM::RefNum victim)
+    {
+        auto& q = criticalBlows();
+        for (auto it = q.begin(); it != q.end(); ++it)
+        {
+            if (it->mAvatar != avatar || it->mVictim != victim)
+                continue;
+            const int cues = it->mCues;
+            q.erase(it);
+            return cues;
+        }
+        return 0;
+    }
+
+    std::vector<StuckArrow> takeStuckArrowsFor(ESM::RefNum avatar)
+    {
+        std::vector<StuckArrow> out;
+        auto& q = stuckArrows();
+        for (auto it = q.begin(); it != q.end();)
+        {
+            if (it->mAvatar == avatar)
+            {
+                out.push_back(std::move(it->mArrow));
+                it = q.erase(it);
+            }
+            else
+                ++it;
+        }
+        return out;
+    }
+
+    namespace
+    {
+        std::vector<std::pair<ESM::RefNum, HeldStrike>>& heldStrikes()
+        {
+            static std::vector<std::pair<ESM::RefNum, HeldStrike>> v;
+            return v;
+        }
+    }
+
+    void recordHeldStrike(ESM::RefNum avatar, HeldStrike strike)
+    {
+        if (!avatar.isSet() || !strike.mVictim.isSet()
+            || (!strike.mIndirect && (strike.mItem.empty() || strike.mIndexes.empty()))
+            || heldStrikes().size() >= sMaxPending)
+            return;
+        heldStrikes().emplace_back(avatar, std::move(strike));
+    }
+
+    std::vector<HeldStrike> takeHeldStrikesFor(ESM::RefNum avatar)
+    {
+        std::vector<HeldStrike> out;
+        auto& q = heldStrikes();
+        for (auto it = q.begin(); it != q.end();)
+        {
+            if (it->first == avatar)
+            {
+                out.push_back(std::move(it->second));
+                it = q.erase(it);
+            }
+            else
+                ++it;
+        }
+        return out;
+    }
+
     std::vector<ESM::RefNum> takeMurdersFor(ESM::RefNum avatar)
     {
         std::vector<ESM::RefNum> out;
@@ -943,6 +1585,28 @@ namespace MWMP
     {
         const auto it = summoners().find(creature);
         return it == summoners().end() ? ESM::RefNum{} : it->second;
+    }
+
+    void setServedPlayer(ESM::RefNum creature, int player)
+    {
+        auto& m = servedPlayers();
+        if (player <= 0)
+        {
+            m.erase(creature);
+            return;
+        }
+        if (m.size() > 4096)
+            m.clear(); // expired summons, as in noteSummon; the living are noted again within a second
+        m[creature] = player;
+    }
+
+    int servedPlayer(ESM::RefNum creature)
+    {
+        const auto& m = servedPlayers();
+        if (m.empty())
+            return 0;
+        const auto it = m.find(creature);
+        return it == m.end() ? 0 : it->second;
     }
 
     void recordCrime(ESM::RefNum avatar, int bounty, std::string kind, std::string faction)
@@ -1051,6 +1715,29 @@ namespace MWMP
         return kd;
     }
 
+    namespace
+    {
+        std::map<ESM::RefNum, std::chrono::steady_clock::time_point> sForgivenFalls; // finding 2382: until when
+    }
+
+    void forgiveFall(ESM::RefNum ref)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        std::erase_if(sForgivenFalls, [&](const auto& f) { return f.second <= now; });
+        if (isSimPeer())
+            sForgivenFalls[ref] = now + std::chrono::seconds(10);
+    }
+
+    bool takeForgivenFall(ESM::RefNum ref)
+    {
+        const auto it = sForgivenFalls.find(ref);
+        if (it == sForgivenFalls.end())
+            return false;
+        const bool free = it->second > std::chrono::steady_clock::now();
+        sForgivenFalls.erase(it);
+        return free;
+    }
+
     void recordFall(float healthLost)
     {
         if (healthLost > 0.f)
@@ -1104,17 +1791,31 @@ namespace MWMP
         return shown;
     }
 
+    float claimOwnLoss(int index, float current, float after)
+    {
+        // Health stops at zero; fatigue may go below it (a knockdown), but the claim is a loss
+        // off the avatar's bar, which the server clamps at 0 too.
+        const float loss = index == 0 ? current - std::max(after, 0.f) : current - after;
+        recordSelfScriptLoss(index, loss);
+        const float shown = ownLossShown(index, current, after);
+        if (shown != current)
+            recordSelfScriptLossShown(index, loss);
+        return shown;
+    }
+
     namespace
     {
         std::vector<ProjectileLaunch> sProjectileLaunches;
     }
 
     void noteProjectileLaunch(
-        std::string kind, std::string id, float px, float py, float pz, float dx, float dy, float dz, float speed)
+        std::string kind, std::string id, float px, float py, float pz, float dx, float dy, float dz, float speed,
+        ESM::RefNum actor)
     {
         if (sProjectileLaunches.size() >= kMaxProjectileLaunches)
             sProjectileLaunches.erase(sProjectileLaunches.begin());
         ProjectileLaunch l;
+        l.mActor = actor;
         l.mKind = std::move(kind);
         l.mId = std::move(id);
         l.mPos[0] = px;
@@ -1148,6 +1849,74 @@ namespace MWMP
 
     namespace
     {
+        ViewHolds<ESM::RefNum>& viewHolds()
+        {
+            static ViewHolds<ESM::RefNum> v;
+            return v;
+        }
+    }
+
+    void holdView(ESM::RefNum ref, bool own)
+    {
+        if (isClient() && ref.isSet())
+            viewHolds().hold(ref, own);
+    }
+
+    std::optional<bool> releaseView(ESM::RefNum ref)
+    {
+        return viewHolds().release(ref);
+    }
+
+    bool viewHeldToggle(const MWWorld::Ptr& ptr, bool on)
+    {
+        if (!viewHolds().any() || ptr.isEmpty() || !ptr.isInCell())
+            return false;
+        const ESM::RefNum ref = ptr.getCellRef().getRefNum();
+        const auto what = viewHolds().toggle(ref, on);
+        if (what == ViewHolds<ESM::RefNum>::Toggle::Free)
+            return false;
+        if (what == ViewHolds<ESM::RefNum>::Toggle::Changed)
+        {
+            ScriptNote note{ "enable", ref, on, {}, 1, cellKeyOf(*ptr.getCell()) };
+            note.mHeld = true;
+            recordScriptNote(std::move(note));
+        }
+        return true;
+    }
+
+    const bool* viewHeldState(const MWWorld::Ptr& ptr)
+    {
+        if (!viewHolds().any() || ptr.isEmpty())
+            return nullptr;
+        return viewHolds().own(ptr.getCellRef().getRefNum());
+    }
+
+    bool keepsWayOut(const MWWorld::Ptr& ptr)
+    {
+        if (!isClient() || ptr.isEmpty() || !ptr.isInCell() || ptr.getType() != ESM::Door::sRecordId)
+            return false;
+        const MWWorld::CellStore* const cell = ptr.getCell();
+        const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        if (cell->isExterior() || !player.isInCell() || player.getCell() != cell)
+            return false;
+        std::vector<RoomDoor> doors;
+        std::size_t which = static_cast<std::size_t>(-1);
+        for (const MWWorld::LiveCellRef<ESM::Door>& door : cell->getReadOnlyDoors().mList)
+        {
+            if (!door.mRef.getTeleport() || door.isDeleted())
+                continue;
+            const ESM::RefNum ref = door.mRef.getRefNum();
+            if (ref == ptr.getCellRef().getRefNum())
+                which = doors.size();
+            const bool* const own = viewHolds().own(ref);
+            doors.push_back({ door.mRef.getDestCell().is<ESM::ESM3ExteriorCellRefId>(),
+                own != nullptr ? *own : door.mData.isEnabled() });
+        }
+        return lastWayOut(doors, which);
+    }
+
+    namespace
+    {
         // OT3-875: the interior a ptr stands in, nullptr for the exterior's one room (and a ptr in
         // no cell), as physicssystem.cpp roomOfCell gives the exterior room 0.
         const MWWorld::CellStore* roomCellOf(const MWWorld::Ptr& ptr)
@@ -1164,6 +1933,32 @@ namespace MWMP
         if (!isSimPeer())
             return true;
         return roomCellOf(a) == roomCellOf(b);
+    }
+
+    namespace
+    {
+        bool chaseOutdoors(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
+        {
+            return isSimPeer() && isAvatar(target.getCellRef().getRefNum()) && actor.isInCell() && target.isInCell()
+                && roomCellOf(actor) == nullptr && roomCellOf(target) == nullptr;
+        }
+
+        float distSqr(const MWWorld::Ptr& a, const MWWorld::Ptr& b)
+        {
+            return (a.getRefData().getPosition().asVec3() - b.getRefData().getPosition().asVec3()).length2();
+        }
+    }
+
+    bool chaseLost(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
+    {
+        return chaseOutdoors(actor, target)
+            && chaseLost(distSqr(actor, target), static_cast<float>(Settings::game().mActorsProcessingRange));
+    }
+
+    bool chasePicks(const MWWorld::Ptr& actor, const MWWorld::Ptr& target)
+    {
+        return !chaseOutdoors(actor, target)
+            || chasePicks(distSqr(actor, target), static_cast<float>(Settings::game().mActorsProcessingRange));
     }
 
     namespace
@@ -1188,6 +1983,35 @@ namespace MWMP
         sHookSleep = 2;
         return true;
     }
+
+    namespace
+    {
+        double sSleptHours = 0;
+    }
+
+    void noteSleptHours(double hours)
+    {
+        if (isClient() && hours > 0)
+            sSleptHours += hours;
+    }
+
+    double takeSleptHours()
+    {
+        return std::exchange(sSleptHours, 0.0);
+    }
+
+    static std::vector<ESM::RefId> sRolledRegions;
+
+    void setRolledRegions(std::vector<ESM::RefId> regions)
+    {
+        sRolledRegions = std::move(regions);
+    }
+
+    bool keepsToldWeather(const ESM::RefId& region)
+    {
+        return isClient() && std::find(sRolledRegions.begin(), sRolledRegions.end(), region) == sRolledRegions.end();
+    }
+    // end rolled regions
 
     namespace
     {
@@ -1380,7 +2204,7 @@ namespace MWMP
             ref.hasContentFile() && target.getClass().isActor(), isPuppet(ref), isPlayerPuppet(ref) || isAvatar(ref));
     }
 
-    void deferOrder(ScriptNote note)
+    void deferOrder(ScriptNote note, bool latestOnly)
     {
         note.mOrder = true;
         // Stamped now: the flush runs inside whatever Lua call marks the puppet.
@@ -1389,7 +2213,12 @@ namespace MWMP
         if (note.mBy == 0)
             note.mBy = currentCauser();
         const ESM::RefNum ref = note.mRef;
-        deferredOrders().add(ref, std::move(note));
+        if (latestOnly)
+            deferredOrders().addLatest(ref, std::move(note), [](const ScriptNote& a, const ScriptNote& b) {
+                return a.mKind == b.mKind && a.mRecordId == b.mRecordId;
+            });
+        else
+            deferredOrders().add(ref, std::move(note));
     }
 
     void flushDeferredOrders(ESM::RefNum ref)
@@ -1416,6 +2245,14 @@ namespace MWMP
                 return false;
         }
         return runningScript().rfind("@dialogue:", 0) == 0;
+    }
+
+    bool dialogueOrdersCast(const MWWorld::Ptr& actor, const ESM::RefId& target)
+    {
+        if (!isClient() || actor.isEmpty() || !actor.isInCell() || target != "Player")
+            return false;
+        const ESM::RefNum ref = actor.getCellRef().getRefNum();
+        return isPuppet(ref) && !isPlayerPuppet(ref) && runningScript().rfind("@dialogue:", 0) == 0;
     }
 
     bool worldScriptRunning()
@@ -1479,6 +2316,12 @@ namespace MWMP
         std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq>& avatarPlayers()
         {
             static std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq> v;
+            return v;
+        }
+
+        std::deque<std::pair<ESM::RefNum, int>>& formerAvatars()
+        {
+            static std::deque<std::pair<ESM::RefNum, int>> v;
             return v;
         }
 
@@ -1595,15 +2438,44 @@ namespace MWMP
     void setAvatarPlayer(ESM::RefNum ref, int playerId)
     {
         if (playerId > 0)
+        {
             avatarPlayers()[ref] = playerId;
-        else
-            avatarPlayers().erase(ref);
+            return;
+        }
+        const auto it = avatarPlayers().find(ref);
+        if (it == avatarPlayers().end())
+            return;
+        // Finding 973: bodies of the last while; a RefNum is never given out twice in a session.
+        constexpr std::size_t sMaxFormer = 256;
+        formerAvatars().emplace_back(ref, it->second);
+        if (formerAvatars().size() > sMaxFormer)
+            formerAvatars().pop_front();
+        avatarPlayers().erase(it);
+    }
+
+    int avatarPlayerOnce(ESM::RefNum ref)
+    {
+        if (const int player = avatarPlayer(ref); player > 0)
+            return player;
+        const auto& former = formerAvatars();
+        for (auto it = former.rbegin(); it != former.rend(); ++it)
+            if (it->first == ref)
+                return it->second;
+        return 0;
     }
 
     int avatarPlayer(ESM::RefNum ref)
     {
         auto it = avatarPlayers().find(ref);
         return it == avatarPlayers().end() ? 0 : it->second;
+    }
+
+    ESM::RefNum avatarOfPlayer(int player)
+    {
+        for (const auto& [ref, id] : avatarPlayers())
+            if (id == player)
+                return ref;
+        return {};
     }
 
     namespace
@@ -1624,6 +2496,25 @@ namespace MWMP
     {
         const auto it = playerParties().find(playerId);
         return it == playerParties().end() ? 0 : it->second;
+    }
+
+    namespace
+    {
+        PvpPairTable& pvpPairTable()
+        {
+            static PvpPairTable table;
+            return table;
+        }
+    }
+
+    void setPvpPairs(std::map<int, std::set<int>> attackersOf)
+    {
+        pvpPairTable().set(std::move(attackersOf));
+    }
+
+    bool pvpPairAllowed(int attacker, int victim)
+    {
+        return pvpPairTable().allowed(attacker, victim);
     }
 
     void setGlobalScriptCauser(std::string_view scriptId, int playerId)
@@ -2066,6 +2957,43 @@ namespace MWMP
             ESM::RefId::stringRefId(script));
     }
 
+    bool scriptCalmsFarActor(const MWWorld::Ptr& target)
+    {
+        if (!isClient() || target.isEmpty() || !target.isInCell())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        if (!ref.hasContentFile() || isPuppet(ref) || isPlayerPuppet(ref))
+            return false;
+        const std::string& script = runningScript();
+        if (script.empty() || MWBase::Environment::get().getWorldScene()->isCellActive(*target.getCell()))
+            return false;
+        // The result's own line counts too (Eno Hlaalu calms Carecalmo).
+        if (script.rfind("@dialogue:", 0) == 0)
+            return true;
+        if (script[0] == '@') // "@activate"
+            return false;
+        if (!scriptClasses().empty())
+            return scriptClassOf(script) == ScriptClass::Client;
+        return MWBase::Environment::get().getScriptManager()->getGlobalScripts().isRunning(
+            ESM::RefId::stringRefId(script));
+    }
+
+    bool lineSwaysAnother(const MWWorld::Ptr& target)
+    {
+        if (scriptCalmsFarActor(target))
+            return true;
+        if (!isClient() || target.isEmpty() || !target.isInCell())
+            return false;
+        const ESM::RefNum ref = target.getCellRef().getRefNum();
+        if (!ref.hasContentFile() || isPlayerPuppet(ref))
+            return false;
+        constexpr std::string_view line = "@dialogue:";
+        const std::string& script = runningScript();
+        return script.rfind(line, 0) == 0
+            && !Misc::StringUtils::ciEqual(
+                std::string_view(script).substr(line.size()), target.getCellRef().getRefId().toString());
+    }
+
     std::vector<std::string> takeUnclassifiedScripts()
     {
         std::vector<std::string> out;
@@ -2097,6 +3025,45 @@ namespace MWMP
             runs.emplace(sRunningScript, 1u);
     }
 
+    void showMapPlaces(std::string_view name)
+    {
+        // "Will match complete or partial cells, so ShowMap, "Vivec" will show cells Vivec and Vivec, Fred's
+        // House as well." http://www.uesp.net/wiki/Tes3Mod:ShowMap
+        const MWWorld::Store<ESM::Cell>& cells = MWBase::Environment::get().getESMStore()->get<ESM::Cell>();
+        MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
+        for (auto it = cells.extBegin(); it != cells.extEnd(); ++it)
+        {
+            if (Misc::StringUtils::ciStartsWith(it->mName, name))
+                winMgr->addVisitedLocation(it->mName, it->getGridX(), it->getGridY());
+        }
+    }
+
+    namespace
+    {
+        std::vector<std::string>& mapShown()
+        {
+            static std::vector<std::string> v;
+            return v;
+        }
+        constexpr std::size_t sMaxMapShown = 512; // between two takes; retail names 77 places
+    }
+
+    void noteMapShown(std::string_view name)
+    {
+        if (!isClient() || name.empty() || mapShown().size() >= sMaxMapShown)
+            return;
+        std::string id = Misc::StringUtils::lowerCase(name);
+        if (std::find(mapShown().begin(), mapShown().end(), id) == mapShown().end())
+            mapShown().push_back(std::move(id));
+    }
+
+    std::vector<std::string> takeMapShown()
+    {
+        std::vector<std::string> out;
+        out.swap(mapShown());
+        return out;
+    }
+
     std::vector<std::pair<std::string, unsigned>> takeScriptRuns()
     {
         std::vector<std::pair<std::string, unsigned>> out;
@@ -2120,17 +3087,65 @@ namespace MWMP
 
     namespace
     {
-        std::unordered_map<ESM::RefNum, std::string, RefNumHash, RefNumEq>& blocks()
+        AwaitedRecords<const MWWorld::CellStore*>& awaitedRecords()
         {
-            static std::unordered_map<ESM::RefNum, std::string, RefNumHash, RefNumEq> sBlocks;
+            static AwaitedRecords<const MWWorld::CellStore*> sAwaited;
+            return sAwaited;
+        }
+    }
+
+    void peerCellLoaded(const MWWorld::CellStore& cell)
+    {
+        if (isSimPeer())
+            awaitedRecords().loaded(&cell, cellKeyOf(cell), std::chrono::steady_clock::now());
+    }
+
+    void peerCellUnloaded(const MWWorld::CellStore& cell)
+    {
+        if (isSimPeer())
+            awaitedRecords().gone(&cell);
+    }
+
+    std::vector<std::string> takePeerLoadedCells()
+    {
+        return awaitedRecords().take(std::chrono::steady_clock::now());
+    }
+
+    void peerCellRecorded(std::string_view cellKey)
+    {
+        awaitedRecords().arrived(cellKey);
+    }
+
+    bool awaitsRecord(const MWWorld::CellStore* cell)
+    {
+        return cell != nullptr && isSimPeer() && awaitedRecords().waits(cell, std::chrono::steady_clock::now());
+    }
+
+    namespace
+    {
+        struct NotedBlock
+        {
+            std::string mSound;
+            std::chrono::steady_clock::time_point mAt;
+        };
+        constexpr std::size_t sMaxBlocks = 512;
+        constexpr std::chrono::seconds sBlockIsNews{ 2 };
+
+        std::unordered_map<ESM::RefNum, NotedBlock, RefNumHash, RefNumEq>& blocks()
+        {
+            static std::unordered_map<ESM::RefNum, NotedBlock, RefNumHash, RefNumEq> sBlocks;
             return sBlocks;
         }
     }
 
     void noteBlock(ESM::RefNum blocker, std::string sound)
     {
-        if (isAvatar(blocker))
-            blocks()[blocker] = std::move(sound);
+        // Finding 1978: everybody's on the simulator, not only the players': an enemy's shield is seen and heard too.
+        if (!isAvatar(blocker) && !isSimPeer())
+            return;
+        if (blocks().size() >= sMaxBlocks)
+            blocks().clear();
+        blocks()[blocker] = NotedBlock{ std::move(sound), std::chrono::steady_clock::now() };
     }
 
     std::string takeBlockFor(ESM::RefNum blocker)
@@ -2138,9 +3153,46 @@ namespace MWMP
         auto it = blocks().find(blocker);
         if (it == blocks().end())
             return {};
-        std::string out = std::move(it->second);
+        std::string out;
+        if (std::chrono::steady_clock::now() - it->second.mAt <= sBlockIsNews)
+            out = std::move(it->second.mSound);
         blocks().erase(it);
         return out;
+    }
+
+    namespace
+    {
+        std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq>& resisted()
+        {
+            static std::unordered_map<ESM::RefNum, int, RefNumHash, RefNumEq> sResisted; // 1 = self, 2 = target
+            return sResisted;
+        }
+    }
+
+    void noteResisted(ESM::RefNum target, ESM::RefNum caster)
+    {
+        if (isAvatar(target))
+            resisted()[target] |= 1;
+        if (isAvatar(caster))
+            resisted()[caster] |= 2;
+    }
+
+    std::string takeResistedFor(ESM::RefNum avatar)
+    {
+        auto it = resisted().find(avatar);
+        if (it == resisted().end())
+            return {};
+        const int what = it->second;
+        resisted().erase(it);
+        return what == 3 ? "both" : what == 2 ? "target" : "self";
+    }
+
+    bool hasMagicHitsFor(ESM::RefNum target)
+    {
+        for (const MagicHit& hit : pending())
+            if (hit.mTarget.mIndex == target.mIndex && hit.mTarget.mContentFile == target.mContentFile)
+                return true;
+        return false;
     }
 
     std::vector<MagicHit> takeMagicHitsFor(ESM::RefNum target)
@@ -2163,7 +3215,7 @@ namespace MWMP
     namespace
     {
         SelfScriptMove sSelfScriptMove;
-        SelfScriptMove sSelfLoneTeleport; // finding 025
+        SelfScriptMove sSelfTeleport; // findings 025, 1881
     }
 
     void noteSelfScriptMove(const MWWorld::Ptr& player)
@@ -2186,22 +3238,23 @@ namespace MWMP
         return out;
     }
 
-    void noteSelfLoneTeleport(const MWWorld::Ptr& player)
+    void noteSelfTeleport(const MWWorld::Ptr& player, bool carries)
     {
         if (!isClient() || player.isEmpty() || !player.isInCell())
             return;
         const ESM::Position& pos = player.getRefData().getPosition();
-        sSelfLoneTeleport.mSet = true;
-        sSelfLoneTeleport.mCellKey = cellKeyOf(*player.getCell());
-        sSelfLoneTeleport.mPos[0] = pos.pos[0];
-        sSelfLoneTeleport.mPos[1] = pos.pos[1];
-        sSelfLoneTeleport.mPos[2] = pos.pos[2];
+        sSelfTeleport.mSet = true;
+        sSelfTeleport.mCarries = carries;
+        sSelfTeleport.mCellKey = cellKeyOf(*player.getCell());
+        sSelfTeleport.mPos[0] = pos.pos[0];
+        sSelfTeleport.mPos[1] = pos.pos[1];
+        sSelfTeleport.mPos[2] = pos.pos[2];
     }
 
-    SelfScriptMove takeSelfLoneTeleport()
+    SelfScriptMove takeSelfTeleport()
     {
-        SelfScriptMove out = sSelfLoneTeleport;
-        sSelfLoneTeleport = SelfScriptMove();
+        SelfScriptMove out = sSelfTeleport;
+        sSelfTeleport = SelfScriptMove();
         return out;
     }
 }

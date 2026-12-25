@@ -3,6 +3,10 @@
 // std::clamp, for the web-only pointer-lock spike guard below.
 #include <algorithm>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <components/debug/debuglog.hpp>
 
 #include <MyGUI_Button.h>
@@ -118,10 +122,19 @@ namespace MWInput
             // the artefact -- it must not become a sensitivity limit by the back door.
             //
             // Native builds are untouched: they have no pointer lock and no such event.
+            //
+            // Finding 1739: with raw input (unadjustedMovement, the page's __omwMouse.raw) the numbers are the
+            // mouse's own counts, not screen pixels: a 3200 dpi mouse passes 1000 in a quick turn at 30 fps, and
+            // the turn was cut short. Raw counts take no part in the browser's cursor recentring that makes the
+            // spikes, and the page's own filter still holds back a lone jump, so they are not cut.
             constexpr float sMaxRelPerEvent = 1000.f;
-            const bool clamped = std::abs(xrel) > sMaxRelPerEvent || std::abs(yrel) > sMaxRelPerEvent;
-            xrel = std::clamp(xrel, -sMaxRelPerEvent, sMaxRelPerEvent);
-            yrel = std::clamp(yrel, -sMaxRelPerEvent, sMaxRelPerEvent);
+            const bool clamped = (std::abs(xrel) > sMaxRelPerEvent || std::abs(yrel) > sMaxRelPerEvent)
+                && !EM_ASM_INT({ return globalThis.__omwMouse && globalThis.__omwMouse.raw === '1' ? 1 : 0; });
+            if (clamped)
+            {
+                xrel = std::clamp(xrel, -sMaxRelPerEvent, sMaxRelPerEvent);
+                yrel = std::clamp(yrel, -sMaxRelPerEvent, sMaxRelPerEvent);
+            }
             // AND SAY WHEN IT FIRES. This bug has never been reproduced -- not here, not by the
             // reporter on demand -- so the guard above is a mechanism that FITS the symptom
             // rather than a proven cause. A silent guard leaves it that way forever: the spin
@@ -162,6 +175,13 @@ namespace MWInput
 
     void MouseManager::mouseReleased(const SDL_MouseButtonEvent& arg, Uint8 id)
     {
+#ifdef __EMSCRIPTEN__
+        if (id < 32 && (mSwallowRelease & (1u << id)))
+        {
+            mSwallowRelease &= ~(1u << id);
+            return;
+        }
+#endif
         MWBase::Environment::get().getInputManager()->setJoystickLastUsed(false);
 
         if (mBindingsManager->isDetectingBindingState())
@@ -201,6 +221,27 @@ namespace MWInput
 
     void MouseManager::mousePressed(const SDL_MouseButtonEvent& arg, Uint8 id)
     {
+#ifdef __EMSCRIPTEN__
+        // THE RE-GRAB CLICK IS NOT A GAME CLICK (OT3-1704, finding 242). In the browser Esc (or
+        // Alt+Tab) releases the pointer lock without the game seeing a key, so the player is
+        // still in gameplay with a free cursor. The click that takes the lock back reached the
+        // game too: a swing at whoever stood in front (a guard: a crime; a friend: a hit), or an
+        // activate. The page counts the canvas mousedowns that arrived with no lock held
+        // (window.__omwUnlockedDowns, capture phase, before SDL's handler); one is taken per
+        // press, always, so a menu click never leaves a stale count. In gameplay (relative mouse)
+        // that press only re-grabs the lock, as a desktop window's focus click does.
+        const int unlockedDown = EM_ASM_INT({
+            var n = window.__omwUnlockedDowns | 0;
+            if (n > 0) window.__omwUnlockedDowns = n - 1;
+            return n > 0 ? 1 : 0;
+        });
+        if (unlockedDown && mInputWrapper->getMouseRelative())
+        {
+            if (id < 32)
+                mSwallowRelease |= (1u << id);
+            return;
+        }
+#endif
         MWBase::InputManager* input = MWBase::Environment::get().getInputManager();
         input->setJoystickLastUsed(false);
         bool guiMode = false;

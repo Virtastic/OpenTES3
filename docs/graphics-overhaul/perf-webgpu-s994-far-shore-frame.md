@@ -1,5 +1,7 @@
 # s994 far shore on WebGPU: the frame is fixed per-frame CPU, not distance (OT3-986, pass 141)
 
+> **Rebuild (pass 328): cheaper, step 1.** Part of the fixed cost of a frame is the walk over solid things that did not change. Scripts and the rest are not.
+
 Priority: **P1** for the verdict (it decides which lever OT3-986 needs); no new patch. WebGPU only. Notes only: nothing
 was run for this note (the hotfix 9 proof run held the box). Sources: every s994 log in `~/opentes3-work/logs`
 (`s994-644b6c49`, `s994-f04bb9d2`, `s994alone-1d7e11cf`, `s994alone-88b3e8a1`, `sweep-bada13b8{,-webgpu,-webgpu-lane2}`),

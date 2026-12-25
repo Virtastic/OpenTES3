@@ -49,6 +49,9 @@ test('benign classes: baseline, chargen, bound, engine-minted, gold with a hint'
   s.observe(P('c3'), before(BASE), inv({ ...BASE, bound_dagger: 1, 'Generated:0x5': 1 }), 1000);
   assert.equal(got('explained', 'bound'), 1);
   assert.equal(got('explained', 'crafted'), 1);
+  // Finding 593: the hide the engine puts on a werewolf at each change is nobody's loot.
+  s.observe(P('c3w'), before(BASE), inv({ ...BASE, werewolfrobe: 1 }), 1000);
+  assert.equal(got('explained', 'form'), 1);
   s.observe(P('c4', { goldHint: { source: 'merchant', at: 900 } }), before({ gold_001: 10 }), inv({ gold_001: 300 }), 1000);
   assert.equal(got('explained', 'gold_merchant'), 1);
 });
@@ -452,7 +455,7 @@ test('OT3-314 harvest / alchemy: an ItemGain credits exactly; a different id sta
 
 test('finding 058: loot taken in a chargen cell (reported nowhere) is likely, never unexplained -- inside, and in the declarations just past the door', () => {
   const s = fresh();
-  // Live, release 6 (2026-12-01 16:24): SaintJiub took the census office's silverware and Firmament
+  // Live, release 6 (2026-12-01 16:24): Player J took the census office's silverware and Firmament
   // book after character creation; declared outside the door, both were unexplained.
   s.observe(P('c3', { cellKey: 'Seyda Neen, Census and Excise Office' }), before(BASE), inv({ ...BASE, misc_imp_silverware_bowl: 2 }), 1000);
   const out = P('c3', { cellKey: '-2,-9', chargenCellLeftAt: 5000 });
@@ -483,4 +486,30 @@ test('finding 073: a gold_025 pickup credit explains 25 gold_001 in the pack', (
   s2.credit(p2, 'pickup', 'gold_100', 1, '-2,-8', 1100);
   s2.sweep(1000 + PENDING_MS + 1);
   assert.equal(got('unexplained', 'none'), 0);
+});
+
+// OT3-1063 finding 399 (live 2026-12-11, caldera mages guild: 8 item.unexplained_increase, all
+// mp_potion_*): the FIRST brew of a new potion is made under the engine's local record id. Its
+// ItemGain (why=alchemy) names that local id, which no content defines, so the credit is
+// dropped; the ack then names mp_potion_<n>, and the declaration's +1 of it had no credit at all.
+test('finding 399: the first brew of a record this character just minted is explained, not unexplained', async (t) => {
+  itemSources.reset();
+  const dataDir = tmpDataDir();
+  const server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  const c = await TestClient.connect(server.port);
+  t.after(() => { c.close(); return server.close(); });
+  const { welcome } = await c.joinAsNew('Alchemist');
+  const charId = String(welcome['characterId']);
+  await c.waitEvent('PlayerList');
+  c.sendEvent('ChargenComplete', {});
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }] });
+  await new Promise((r) => setTimeout(r, 200));
+  c.sendEvent('RecordCreate', { tempId: 1, kind: 'potion', data: { name: 'Brew', value: 10 } });
+  const id = String(((await c.waitEvent('RecordCreateAck')).value as { recordNetId: string }).recordNetId);
+  const made = 40; // finding 1694: brewed at one press (the number in the alchemy window)
+  c.sendEvent('PlayerItemAcquired', { id, n: made });
+  c.sendEvent('PlayerInventory', { items: [{ id: 'iron_dagger', n: 1 }, { id, n: made }] });
+  await new Promise((r) => setTimeout(r, 300));
+  itemSources.sweep(Date.now() + PENDING_MS + 1);
+  assert.equal(itemSources.tally(charId)?.unexplained ?? 0, 0, 'the minted record\'s first brew has a source');
 });

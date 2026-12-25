@@ -72,6 +72,9 @@ export function describeEdition(file: string, size: number): string {
  *  releases this server accepts (by name and size). One sentence, no hashes. `accepted` is the
  *  list the server actually accepts (Locker.acceptedEditions); every known one by default. */
 export function expectedEditionText(file: string, size: number, accepted: readonly Edition[] = KNOWN_EDITIONS): string {
+  // Finding 2160: "yours is the English copy; this server accepts the English copy" helped nobody. The size is right, the bytes are not.
+  const like = accepted.find((e) => e.sizes[file.toLowerCase()] === size);
+  if (like) return `${file}: yours has the size of the ${like.name} copy, but something in it was changed, by a mod tool, an unofficial patch or a damaged copy`;
   const want = accepted.filter((e) => e.sizes[file.toLowerCase()] !== undefined)
     .map((e) => `${e.name}, ${e.sizes[file.toLowerCase()]} bytes`);
   const yours = Number.isFinite(size) && size > 0 ? `yours is ${describeEdition(file, size)}` : 'it could not be read';

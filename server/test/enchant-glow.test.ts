@@ -103,7 +103,7 @@ test('OT3-1170: the WebGPU permutations carry the glow (alone, with a normal map
   if (!existsSync(PERMS)) { t.skip('no permutations.mjs'); return; }
   const m: Any = await import(PERMS);
   const glow = Object.entries(m.OBJECT_MATERIALS).filter(([, v]: [string, Any]) => v.maps && 'glowMap' in v.maps).map(([k]) => k);
-  for (const k of ['diffuse+enchant', 'diffuse+normal+enchant', 'diffuse+env+enchant']) assert.ok(glow.includes(k), k);
+  for (const k of ['diffuse+enchant', 'diffuse+normal1+enchant', 'diffuse+env+enchant']) assert.ok(glow.includes(k), k);
   const d = m.materialDefines(m.OBJECT_MATERIALS['diffuse+env+enchant']);
   assert.equal(d.glowMap, '1');
   assert.equal(d.envMap, '1');

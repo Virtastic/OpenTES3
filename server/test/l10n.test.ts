@@ -101,12 +101,12 @@ test('every page.* code is used by a page', existsSync(indexHtml) ? {} : { skip:
   assert.deepEqual(unused, [], 'dead page strings: drop them from src/l10n/en.json');
 });
 
-// OT3-1063 (finding 023): a contained account (a new account's first day, or a moderator review) is
+// OT3-1063 (finding 023): a contained account (under a moderator review; since OT3-1102 no longer a new one) is
 // refused a sale to a merchant, a drop, a mail or a trade. Live on release 3c a new player tried to sell
 // the same scroll five times at two merchants and was told only "That cannot be moved directly." Every
 // refusal of containment says why, as the trade ones already did.
 test('finding 023: every containment refusal names its reason', () => {
   const keys = Object.keys(STRINGS.en).filter((k) => k.endsWith('.contained'));
   assert.ok(keys.includes('cl.container.contained') && keys.includes('cl.drop.contained') && keys.includes('cl.mail.fail.contained'));
-  for (const k of keys) srcMatch(STRINGS.en[k as MsgCode]!, /a new account's first day, or a moderator review/, k);
+  for (const k of keys) srcMatch(STRINGS.en[k as MsgCode]!, /\(a moderator review\)/, k);
 });

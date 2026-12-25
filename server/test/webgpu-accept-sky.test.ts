@@ -312,7 +312,7 @@ test('OT3-249: the chargen leg waits for the prison ship by the mirror\'s lower-
   assert.equal(CHARGEN.shipKey, CHARGEN.ship.toLowerCase());
   const shared = read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'shared.lua'));
   srcMatch(shared, /return string\.lower\(cell\.name\)/, 'shared.cellKeyOf lower-cases an interior');
-  srcMatch(read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua')), /local key = shared\.cellKeyOf\(player\.cell\)[\s\S]{0,200}mp\.set\('cell', tostring\(key\)\)/,
+  srcMatch(read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'global.lua')), /local key = shared\.cellKeyOf\(player\.cell\)[\s\S]{0,700}mp\.set\('cell', tostring\(key\)\)/,
     'the page cell mirror is cellKeyOf');
   const { text } = scenario('s1000');
   srcMatch(text, /toLowerCase\(\) === \$\{JSON\.stringify\(CHARGEN\.shipKey\)\}/);
@@ -408,7 +408,7 @@ test('OT3-250: s1001 stands at the Seyda Neen docks knee-deep and in a flooded i
   const d = Math.hypot(WATER_CABIN_LOOK.x - WATER_INTERIOR.at.x, WATER_CABIN_LOOK.y - WATER_INTERIOR.at.y);
   assert.ok(d > 120 && d < 300, `the furniture across the cabin (${Math.round(d)} u)`);
   assert.ok(Math.hypot(WATER_SHIP.x - WATER_SPOTS.wade.x, WATER_SHIP.y - WATER_SPOTS.wade.y) < 2000);
-  const esm = join(ROOT, 'play', 'mwdata', 'Morrowind.esm');
+  const esm = join(process.env.OMW_MWDATA ?? join(ROOT, 'play', 'mwdata'), 'Morrowind.esm');
   if (!existsSync(esm)) return; // the records below are read from the retail data when it is here
   const { cells, heightAt } = esmLookup(esm);
   const cabin = cells.get(WATER_INTERIOR.cell);
@@ -424,7 +424,7 @@ test('OT3-250: the clip-plane and ripple verdicts read the lines the engine prin
   const { FEATURES_RE, CLIP_RE, RIPPLES_RE, parseFeatures, clipVerdict, ripplesVerdict } = await lib();
   const gpu = read(join(WB, 'webgpu', 'omw_webgpu.cpp'));
   srcMatch(gpu, /"\[gpu\] features: have=%s missing=%s\\n"/);
-  srcMatch(gpu, /\{ WGPUFeatureName_ClipDistances, "clip-distances", false \}/);
+  srcMatch(gpu, /\{ WGPUFeatureName_ClipDistances, "clip-distances", false(?:, (?:true|false))? \}/);
   srcMatch(read(join(WB, 'webgpu', 'wgpu_scene.cpp')), /std::string\("\[gpu\] water clip plane: "\) \+ clipModeName\(mode\)/);
   srcMatch(read(join(WB, 'webgpu', 'scene_logic.cpp')), /return m == ClipMode::ClipDistances \? "clip-distances" : m == ClipMode::Discard \? "discard" : "none";/);
   srcMatch(read(join(WB, 'webgpu', 'osg', 'osg_wgpu_bridge.cpp')), /logOnce\("ripples", "\[gpu\] ripples: compute"\)/);
@@ -504,7 +504,7 @@ test('OT3-251: s1002 turns the camera over the shadows at noon, then looks at th
   assert.deepEqual(shots.slice(0, 4), ['ground', 'ground-still', 'ground-turn', 'street']);
   // The default tier's shadow map resolution, what the memory check holds the arrays to: two
   // 4096 cascades on high since OT3-1048 (one array of two layers, 128 MiB; was one 8192 map).
-  srcMatch(read(join(ROOT, 'play', 'index.html')), /high: \{ vd: '16384', minSize: '0\.005', shadowRes: '4096', shadowMaps: '2'/);
+  srcMatch(read(join(ROOT, 'play', 'index.html')), /high: \{ vd: '24576', minSize: '0\.005', shadowRes: '4096', shadowMaps: '2'/);
 });
 
 test('OT3-251: the shimmer verdict holds WebGPU to WebGL2 on every turn metric, the control beside it', opts, async () => {

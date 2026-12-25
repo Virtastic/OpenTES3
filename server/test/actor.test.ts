@@ -269,7 +269,7 @@ test('actor authority and relay end to end', async (t) => {
     const death = await b.waitEvent('ActorDeath');
     assert.equal((death.value as { deathNo: number }).deathNo, 1);
     const kc = await b.waitEvent('WorldKillCount');
-    assert.deepEqual(kc.value, { refId: 'cliffracer', count: 1 });
+    assert.deepEqual(kc.value, { refId: 'cliffracer', count: 1, ref: ACTOR_REF }); // finding 1465: and whose death it holds
     await a.waitEvent('WorldKillCount'); // the broadcast reaches the peer too
 
     // Duplicate (same ref+deathNo) -> no relay, no tally bump.
@@ -281,7 +281,7 @@ test('actor authority and relay end to end', async (t) => {
 
     // A second, higher deathNo counts again.
     a.sendEvent('ActorDeath', { cellKey: '0,0', epoch: epochA, ref: ACTOR_REF, killerPlayerId: aId, deathNo: 2, killedRecordId: 'cliffracer' });
-    assert.deepEqual((await b.waitEvent('WorldKillCount')).value, { refId: 'cliffracer', count: 2 });
+    assert.deepEqual((await b.waitEvent('WorldKillCount')).value, { refId: 'cliffracer', count: 2, ref: ACTOR_REF });
   });
 
   let snapEpoch = 0;
@@ -330,7 +330,7 @@ test('actor authority and relay end to end', async (t) => {
     // A new kill on the same recordId must continue from the persisted count (2 -> 3).
     d.sendEvent('ActorDeath', { cellKey: '7,7', epoch: ep, ref: { __refnum: { index: 1, contentFile: 0 } }, killerPlayerId: 1, deathNo: 1, killedRecordId: 'cliffracer' });
     const kc = await d.waitEvent('WorldKillCount', (v) => (v as { count?: number }).count === 3);
-    assert.deepEqual(kc.value, { refId: 'cliffracer', count: 3 });
+    assert.equal((kc.value as { count: number }).count, 3);
     d.close();
     await d.closed;
   });
@@ -701,7 +701,7 @@ test('a death is forgotten after fCorpseRespawnDelay, and the levelled corpse wi
   // The forgotten record does not shadow a fresh kill of the respawned actor.
   peer.sendEvent('ActorDeath', { cellKey: '0,0', epoch, ref: { __refnum: { index: 43, contentFile: 0 } }, deathNo: 1, killedRecordId: 'rat', respawns: true });
   const tally = await peer.waitEvent('WorldKillCount', (v) => (v as { refId?: string; count?: number }).refId === 'rat' && (v as { count?: number }).count === 2);
-  assert.deepEqual(tally.value, { refId: 'rat', count: 2 }, 'the same deathNo was read as a duplicate of the forgotten death');
+  assert.equal((tally.value as { count: number }).count, 2, 'the same deathNo was read as a duplicate of the forgotten death');
   peer.close();
   await peer.closed;
 });

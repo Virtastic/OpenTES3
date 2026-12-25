@@ -1,6 +1,7 @@
 #include "waitdialog.hpp"
 
 #include <cmath>
+#include <vector>
 
 #include <MyGUI_InputManager.h>
 #include <MyGUI_ProgressBar.h>
@@ -9,6 +10,7 @@
 #include <components/misc/rng.hpp>
 
 #include <components/esm3/loadlevlist.hpp>
+#include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadregn.hpp>
 #include <components/misc/strings/format.hpp>
 #include <components/settings/values.hpp>
@@ -35,6 +37,26 @@
 
 namespace MWGui
 {
+    namespace
+    {
+        // OT3-2279 (finding 927): WHO MAY COME AT A SLEEPER: the region's creatures (startWaiting rolls one) and the
+        // Dark Brotherhood (Tribunal's dbAttackScript places one). No cell's list names them, so each was read with
+        // the game stopped as it attacked; the browser build has them fetched when the window opens.
+        std::vector<ESM::RefId> sleepersVisitors()
+        {
+            std::vector<ESM::RefId> out;
+            const MWWorld::ESMStore& store = MWBase::Environment::get().getWorld()->getStore();
+            const MWWorld::CellStore* cell = MWMechanics::getPlayer().getCell();
+            if (cell->isExterior())
+                if (const ESM::Region* region = store.get<ESM::Region>().search(cell->getCell()->getRegion()))
+                    if (!region->mSleepList.empty())
+                        out.push_back(region->mSleepList);
+            for (const ESM::NPC& npc : store.get<ESM::NPC>())
+                if (npc.mId.startsWith("db_assassin"))
+                    out.push_back(npc.mId);
+            return out;
+        }
+    }
 
     WaitDialogProgressBar::WaitDialogProgressBar()
         : WindowBase("openmw_wait_dialog_progressbar.layout")
@@ -161,6 +183,8 @@ namespace MWGui
             MWBase::Environment::get().getWindowManager()->popGuiMode();
         }
 
+        MWBase::Environment::get().getWorld()->prefetchBodies(sleepersVisitors(), {}, {});
+
         onHourSliderChangedPosition(mHourSlider, 0);
         mHourSlider->setScrollPosition(0);
 
@@ -193,9 +217,25 @@ namespace MWGui
         startWaiting(mManualHours);
     }
 
+    bool WaitDialog::enemyCameSince()
+    {
+        // Finding 1293: setPtr asked when the window opened, and in single player the world has stood still since.
+        // A shared world has not: whoever left the window open slept eight hours with an enemy at their throat.
+        if (!MWMP::isClient()
+            || (MWBase::Environment::get().getWorld()->canRest() & MWBase::World::Rest_EnemiesAreNearby) == 0)
+            return false;
+        MWBase::Environment::get().getWindowManager()->messageBox("#{sNotifyMessage2}");
+        MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Rest);
+        return true;
+    }
+
     void WaitDialog::startWaiting(int hoursToWait)
     {
-        if (Settings::saves().mAutosave) // autosaves when enabled
+        if (enemyCameSince())
+            return;
+
+        // autosaves when enabled; online the server keeps the save, and asking for one only brings a message (finding 2080)
+        if (Settings::saves().mAutosave && !MWMP::isClient())
             MWBase::Environment::get().getStateManager()->quickSave("Autosave");
 
         MWBase::World* world = MWBase::Environment::get().getWorld();
@@ -300,19 +340,19 @@ namespace MWGui
             // OT3-505: the ambush rolled in startWaiting, forwarded as a script spawn (the
             // same note a PlaceAtPC leaves: scripts/mp asks the server, the peer makes it,
             // private to this character under [sharing] privateScriptSpawns). Where vanilla
-            // puts it: 220 units ahead of the sleeper (World::spawnRandomCreature).
+            // puts it: 220 units ahead of the sleeper, or where there is room (World::spawnRandomCreature).
             const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
             if (player.isInCell())
             {
-                const ESM::Position pos = player.getRefData().getPosition();
+                const osg::Vec3f at = MWBase::Environment::get().getWorld()->spotBeside(player, 0, 220.f);
                 MWMP::ScriptNote note;
                 note.mKind = "spawn";
                 note.mRecordId = mInterruptCreature.serializeText();
                 note.mCount = 1;
                 note.mCellKey = MWMP::cellKeyOf(*player.getCell());
-                note.mPos[0] = pos.pos[0] + std::sin(pos.rot[2]) * 220.f;
-                note.mPos[1] = pos.pos[1] + std::cos(pos.rot[2]) * 220.f;
-                note.mPos[2] = pos.pos[2];
+                note.mPos[0] = at.x();
+                note.mPos[1] = at.y();
+                note.mPos[2] = at.z();
                 MWMP::recordScriptNote(note);
             }
             mInterruptCreature = ESM::RefId();

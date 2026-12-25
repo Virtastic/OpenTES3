@@ -25,3 +25,11 @@ test('tour and launcher copy describe one shared world', opts, () => {
   srcMatch(tours, /If you fall/);
   srcMatch(tours, /alone/);
 });
+
+test('OT3-2043: the slide about dying says what respawn.ts does: nothing is lost, back in a town already visited', opts, () => {
+  const index = readFileSync(join(root, 'play', 'index.html'), 'utf8');
+  const slide = /t: 'If you fall'[\s\S]*?\n\s+b: '((?:[^'\\]|\\.)*)'/.exec(index)?.[1] ?? '';
+  assert.doesNotMatch(slide, /corpse|nearest temple/, 'gear is never left behind');
+  assert.match(slide, /keep everything/);
+  assert.match(slide, /last town/);
+});

@@ -52,13 +52,16 @@ test('key route with chat or Social open, or an engine window up', opts, () => {
   assert.equal(r({ code: 'Enter', key: 'Process', keyCode: 229 }, world), null);
 });
 
-test('key route while downed: G gives up, H calls for help, by physical key', opts, () => {
+test('key route while downed: G gives up, H calls for help', opts, () => {
   const r = route();
   assert.equal(r({ code: 'KeyG', key: 'g' }, { downed: true }), 'giveup');
   assert.equal(r({ code: 'KeyH', key: 'h' }, { downed: true }), 'help');
   assert.equal(r({ code: 'KeyG', key: 'п' }, { downed: true }), 'giveup');
   assert.equal(r({ code: 'KeyG', key: 'g' }, world), null, 'not downed: G is the game\'s');
   assert.equal(r({ code: 'KeyT', key: 't' }, { downed: true }), null);
+  assert.equal(r({ code: 'KeyU', key: 'g' }, { downed: true }), 'giveup', 'Dvorak: the key labelled G');
+  assert.equal(r({ code: 'KeyG', key: 'i' }, { downed: true }), null, 'Dvorak: the key labelled I');
+  srcMatch(html, /dn\.keyG = e\.code \|\| 'g'/, 'the key that began the hold ends it');
 });
 
 test('no page key handler still takes T, and the Lua side no longer opens chat on it', opts, () => {
@@ -85,12 +88,17 @@ test('OT3-278: a live trade toast answers to Y/N in the world, never inside an e
   assert.equal(r({ code: 'KeyY', key: 'y' }, s), 'accept');
   assert.equal(r({ code: 'KeyN', key: 'n' }, s), 'decline');
   assert.equal(r({ code: 'KeyY', key: 'y' }, world), null, 'no toast: Y is the game\'s');
+  // Finding 1738: the toast says Y and N, so the key that prints the letter answers.
+  assert.equal(r({ code: 'KeyZ', key: 'y' }, s), 'accept', 'German: the key labelled Y');
+  assert.equal(r({ code: 'KeyY', key: 'z' }, s), null, 'German: the key labelled Z accepts nothing');
+  assert.equal(r({ code: 'KeyL', key: 'n' }, s), 'decline', 'Dvorak');
+  assert.equal(r({ code: 'KeyY', key: 'н' }, s), 'accept', 'Russian: no Latin letter, the position counts');
   assert.equal(r({ code: 'KeyY', key: 'y' }, { ...s, engineWindow: true }), null);
   assert.equal(r({ code: 'KeyY', key: 'y' }, { ...s, chatOpen: true }), null, 'typing a y in chat');
 });
 
 test('OT3-278: server prompts never open the Social panel by themselves', opts, () => {
-  const poll = html.slice(html.indexOf('OT3-278: A SERVER PROMPT'), html.indexOf('var tro = pj(m.trade);') + 600);
+  const poll = html.slice(html.indexOf('OT3-278: A SERVER PROMPT'), html.indexOf('var tro = pjTrade(m.trade);') + 600);
   // The one allowed opener: a trade the player accepted (phase 'open') brings its card up. Since
   // OT3-952 that decision is omwTradeCardStep's (act 'open' only for phase 'open' with the panel
   // shut; tradebusy.test.ts runs it), dispatched here.

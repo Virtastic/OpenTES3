@@ -179,6 +179,9 @@ for **each** deploy.
 1. **Build:** `MWDATA_DIR=<Data Files> deploy/build-prod.sh` (`--dry-run` first).
    - It builds the engine with `TEST_HOOKS=0` and the peer with phase tables, as
      `opentes3:prod` / `opentes3-mp:prod` (the names the VPS compose files run).
+   - The engine carries WebGPU (every browser's default) without asking since OT3-2124: the script
+     bakes the shaders first, and the image check refuses an engine without them. The build
+     worktree needs `wasm-build/webgpu/.tools` or network access for `fetch-shader-tools.sh`.
    - `deploy/lib/verify-images.sh` must pass: no `omw_debug_*`, no test hooks, and non-empty phase
      tables plus `tables-stamp.json`.
 2. **Ship:**
@@ -186,7 +189,7 @@ for **each** deploy.
    deploy/deploy-compose.sh --host ovh-vps --engine-dir /opt/opentes3 --peer-dir /opt/opentes3-mp \
      --engine-tag opentes3:prod --peer-tag opentes3-mp:prod \
      --public-host play.opentes3.com \
-     --config-path /opt/opentes3-mp/data/config.toml --config-profile playtest|production
+     --config-path /opt/opentes3-mp/data/config.toml --config-profile playtest|production --set-pin
    ```
    - **`--engine-tag` and `--peer-tag` are required** (OT3-544; there are no defaults). The
      pre-flight refuses a tag that no compose file in `--engine-dir`/`--peer-dir` runs, and the
@@ -205,9 +208,11 @@ for **each** deploy.
    - **Engine pin (OT3-942):** every bake has a new engine hash. The config check judges
      `[engine] pin` (or the compose env's `OPENTES3_ENGINE_PIN`/`OMW_ENGINE_PIN`, which wins)
      against the engine image being shipped: a mismatch is an ERROR that refuses the deploy under
-     `enforce = "refuse"` (every player would get BAD_ENGINE), a WARN under `"warn"`. Put the new
-     hash (`docker run --rm --entrypoint cat opentes3:prod /srv/engine-version.txt`) in the live
-     config before the deploy. It also warns when the config's own `[sharing] peerClientScripts`
+     `enforce = "refuse"` (every player would get BAD_ENGINE), a WARN under `"warn"`. **Add
+     `--set-pin` (OT3-2126) and leave the file alone:** the script writes the pin itself while the
+     server is stopped, keeps `config.toml.pre-<stamp>`, and puts the old file back on a rollback.
+     A pin edited by hand before the deploy leaves nobody able to join after a rollback, or after a
+     crash restart in between. It also warns when the config's own `[sharing] peerClientScripts`
      drops `dagothdoordetector`, `endgame` or `ashvampire` (OT3-900/901 moved them into the default).
    - The script tags `:prev`, ships with `docker save | ssh docker load`, **smoke-tests the new
      images beside the live site** (OT3-117, `deploy/lib/smoke-candidate.sh`: internal network,
@@ -390,3 +395,8 @@ The standing goal for these loops is in `docs/GOAL-V2.md`.
 - Engine C++: before committing, run `~/opentes3-work/bin/syn-hooks.sh <tree> <changed .cpp/.hpp>`. It
   syntax-checks each file with and without `-DOMW_TEST_HOOKS`; every line must say `ok`. Test-hook
   bodies go in the `.cpp`, never inline in a header (48cfd86a1 broke every test bake that way).
+  - Run it as `SYN_CLANG=1 SYN_EXTRA_MODES="-D__EMSCRIPTEN__" ~/opentes3-work/bin/syn-hooks.sh …`. Host g++
+    accepts some code that clang (the emscripten engine bake) rejects; on 2026-12-10 an explicit template
+    instantiation outside its anonymous namespace (fast_uniforms.cpp, fixed cfa497a37) passed g++ and broke
+    the hotfix 15 engine bake. The clang mode uses host clang 21 from `~/opentes3-work/clang-host`, so it
+    catches language-rule errors, not libc++ or wasm64 gaps (docs/graphics-overhaul/syntax-gate-clang.md).

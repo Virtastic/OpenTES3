@@ -19,7 +19,7 @@
 
 ## What happened live (release 6, 2026-12-01, `docker logs opentes3-mp`)
 
-SaintJiub (account outlander-67b21b, a new account on probation) dropped a loaf of bread at -2,-10 at 16:42:04:
+Player J (a new account on probation) dropped a loaf of bread at -2,-10 at 16:42:04:
 `contain.drop_refused ingred_bread_01`. The avatar shed it (doc 3, had 4) at 16:42:04.38 and added it back (doc 4, had 3)
 at 16:42:06.33; the client logged "drop: 1 x ingred_bread_01 appeared 1 u from us, reported as dropped". At 16:42:18
 `item.unexplained_increase ingred_bread_01 delta 1`, the ring's last credits minutes old.

@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-63: a backup of the data dir with a consistent snapshot of every SQLite database in it,
-// safe to take while the server writes. Other files (chat logs, JSON stores) are copied as-is. `VACUUM INTO` copies one transaction-consistent image per DB (no
+// safe to take while the server writes. Other files (chat logs, JSON stores) are copied as-is. Every DB is copied as of ONE instant (OT3-1718, tools/snapshot-dbs.mjs: SQLite's backup API on read snapshots pinned together; no
 // SIGUSR1, no torn WAL trio), each copy must pass PRAGMA integrity_check, and the set is tarred
 // into one archive. --ship runs an operator command on that archive to move it OFF the box
 // (rclone, aws s3 cp, scp...): its credentials live in the operator's own config, never here.
@@ -12,6 +12,9 @@
 // Usage (hourly cron, inside the container or on the host):
 //   node server/tools/backup-sqlite.mjs --data /data --out /data/backups \
 //        [--keep 48] [--ship 'rclone copy {} offsite:openmw-backups/']
+// Finding 1810: navmesh.db and the simulator's log are left out. The navmesh was 97 % of the databases' size, and the
+// simulator does not wait for a lock: a write that meets the backup's makes it stop keeping new tiles until it is
+// started again. It computes what is missing.
 // `{}` in --ship is replaced by the archive path. Exit nonzero = no good backup this hour.
 //
 // OT3-397: is the newest archive OFF the box recent enough?
@@ -23,9 +26,10 @@
 // Restore: tools/restore-sqlite.mjs.
 
 import { DatabaseSync } from 'node:sqlite';
-import { readdirSync, mkdirSync, rmSync, writeFileSync, statSync, existsSync, copyFileSync, chmodSync, lstatSync } from 'node:fs';
+import { statfsSync, readdirSync, mkdirSync, rmSync, writeFileSync, statSync, existsSync, copyFileSync, chmodSync, lstatSync, renameSync } from 'node:fs';
 import { join, relative, dirname, resolve, basename } from 'node:path';
 import { execFileSync, execSync } from 'node:child_process';
+import { snapshotDbs } from './snapshot-dbs.mjs';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf(k); return i === -1 ? d : args[i + 1]; };
@@ -33,6 +37,9 @@ const data = resolve(opt('--data', ''));
 const out = resolve(opt('--out', join(data, 'backups')));
 const keep = Number(opt('--keep', '48'));
 const ship = opt('--ship', '');
+// OT3-1710 (finding 253): MB that must stay free on the --out filesystem AFTER the staging copies
+// and the archive (the box runs near full; a backup that fills it starves the live worlds' writes).
+const minFreeMb = Number(opt('--min-free-mb', '256'));
 
 const ARCHIVE_NAME = /sqlite-(\d{4}-\d\d-\d\d)T(\d\d)-(\d\d)-(\d\d)-(\d{3})Z\.tar\.gz/g;
 if (args.includes('--verify-ship')) {
@@ -54,7 +61,7 @@ if (args.includes('--verify-ship')) {
 if (!opt('--data')) { console.error('usage: backup-sqlite.mjs --data <dir> [--out <dir>] [--keep N] [--ship <cmd {}>]'); process.exit(2); }
 
 // gamedata is the operator's own Morrowind files; the backup dir must not back itself up.
-// -wal/-shm are folded into the VACUUM INTO image, so they are not copied.
+// -wal/-shm are folded into the snapshot copy, so they are not copied.
 // OT3-305: social.sqlite is a WAL database like the .db files; it was copied raw (main file and
 // -wal at two different instants, no integrity check) and its -wal/-shm went into the archive.
 // OT3-322: symbolic links are skipped, never followed (a link to /etc/shadow or to a dir outside
@@ -66,6 +73,8 @@ function walk(dir) {
     const p = join(dir, e.name);
     if (e.isSymbolicLink()) { console.warn(`skipped symlink ${relative(data, p)}`); continue; }
     if (!e.isDirectory() && !e.isFile()) continue;
+    // Finding 1810: what the simulator can make again, and its log.
+    if (e.isFile() && (e.name === 'navmesh.db' || /^openmw[.]log([.]1)?$/.test(e.name))) continue;
     // pre-restore-*: the data a restore moved aside (tools/restore-sqlite.mjs); .restore-*: its staging dir.
     if (e.isDirectory()) { if (e.name !== 'gamedata' && resolve(p) !== out && !(dir === data && /^(pre-restore-|[.]restore-)/.test(e.name))) found.push(...walk(p)); }
     else if (!/[.](db|sqlite)-(wal|shm|journal)$/.test(e.name) && e.name !== 'backup-status.json' && e.name !== 'erasures.jsonl') found.push(p); // OT3-396: shipped on its own
@@ -81,6 +90,28 @@ chmodSync(out, 0o700);
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const stage = join(out, `snap-${stamp}`);
 const archive = join(out, `sqlite-${stamp}.tar.gz`);
+const part = `${archive}.part`;
+// Finding 1816: a backup that was killed (the container restarted, the machine went down) left its copy of all data here
+// for ever. Nothing of ours takes two hours.
+for (const f of readdirSync(out)) {
+  if (!/^(snap-.*Z|sqlite-.*Z[.]tar[.]gz[.]part)$/.test(f) || Date.now() - lstatSync(join(out, f)).mtimeMs < 2 * 3_600_000) continue;
+  rmSync(join(out, f), { recursive: true, force: true }); console.warn(`removed ${f}, left by a backup that did not finish`);
+}
+// OT3-1710 (finding 253): the backup stages a snapshot copy of every database, then a tarball,
+// on the same disk the live worlds write to. Hourly, on a nearly full box, that took the last free
+// space and the worlds' own writes then failed (SQLITE_FULL). Refuse first: no good backup this
+// hour (exit 1, backup-status.json not refreshed, so the age alert fires), the players keep playing.
+{
+  const files = walk(data);
+  const bytes = files.reduce((n, f) => n + statSync(f).size, 0);
+  const fs = statfsSync(out);
+  const free = Number(fs.bavail) * Number(fs.bsize);
+  const need = 2 * bytes + minFreeMb * 1024 * 1024;
+  if (free < need) {
+    console.error(`backup REFUSED: ${(free / 1048576).toFixed(0)} MB free on ${out}, need ${(need / 1048576).toFixed(0)} MB (2 x ${(bytes / 1048576).toFixed(0)} MB of data + --min-free-mb ${minFreeMb}); free disk space or point --out at another disk`);
+    process.exit(1);
+  }
+}
 mkdirSync(stage, { recursive: true });
 try {
   const files = walk(data);
@@ -92,19 +123,24 @@ try {
     // Never write outside the staging dir under --out.
     if (relative(stage, dst).startsWith('..') || lstatSync(src).isSymbolicLink()) throw new Error(`refusing ${src}`);
     mkdirSync(dirname(dst), { recursive: true });
-    if (!isDb(src)) { copyFileSync(src, dst); continue; }
-    const db = new DatabaseSync(src);
-    db.exec('PRAGMA busy_timeout = 5000');
-    db.prepare('VACUUM INTO ?').run(dst);
-    db.close();
+    if (!isDb(src)) copyFileSync(src, dst);
+  }
+  // OT3-1715 (finding 255): every database as of ONE instant (tools/snapshot-dbs.mjs). Copied one
+  // by one, a container take/put could land between the players.db and the world.db copies and
+  // the restore duplicated or lost the item.
+  await snapshotDbs(dbs, (src) => join(stage, relative(data, src)));
+  for (const src of dbs) {
+    const dst = join(stage, relative(data, src));
     const snap = new DatabaseSync(dst, { readOnly: true });
     const ok = snap.prepare('PRAGMA integrity_check').get();
     snap.close();
     if (Object.values(ok)[0] !== 'ok') throw new Error(`${relative(data, src)}: integrity_check ${JSON.stringify(ok)}`);
   }
   // Relative paths: GNU tar reads "C:..." as a remote host.
-  execFileSync('tar', ['czf', basename(archive), '-C', basename(stage), '.'], { cwd: out });
-  chmodSync(archive, 0o600);
+  // Finding 1816: under its own name only when it is whole: half an archive counted as the newest good one.
+  execFileSync('tar', ['czf', basename(part), '-C', basename(stage), '.'], { cwd: out });
+  chmodSync(part, 0o600);
+  renameSync(part, archive);
   if (ship) execSync(ship.replaceAll('{}', JSON.stringify(archive)), { stdio: 'inherit' });
   // OT3-396: the erasure log travels apart from the archives (see persist/erase.ts), shipped
   // under a fixed name so the newest copy overwrites the last; a restore replays it.
@@ -115,6 +151,7 @@ try {
   console.log(`backup ok: ${dbs.length} dbs -> ${archive} (${statSync(archive).size} bytes)${ship ? ', shipped' : ''}`);
 } finally {
   rmSync(stage, { recursive: true, force: true });
+  rmSync(part, { force: true });
 }
 
 // Retention: newest `keep` archives stay locally; off-box retention is the bucket's lifecycle rule.

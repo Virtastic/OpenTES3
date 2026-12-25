@@ -45,6 +45,9 @@ namespace MWGui
         void setRaceId(const ESM::RefId& raceId);
         void setGender(Gender gender) { mGenderIndex = gender == GM_Male ? 0 : 1; }
 
+        /// Finding 1213: show this face, chosen before a reload, for the player to confirm. After onOpen().
+        void offer(const ESM::RefId& race, bool male, const ESM::RefId& head, const ESM::RefId& hair);
+
         void setNextButtonShow(bool shown);
         void onOpen() override;
         void onClose() override;

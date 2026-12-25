@@ -31,6 +31,7 @@ import { broadcastChat, operatorLine, serverLine } from './chat';
 import { log } from '../log';
 import { GOLD_ID, hintGold } from './economy';
 import { itemSources } from './itemsource';
+import { giveItem, type GiveStore } from './owedgives';
 import { FACTS_USAGE, runFactsCommand, clearSummary, type FactAdmin } from '../phase/factadmin';
 import { questEffectsSummary, type QuestEffects } from './quest-effects';
 import { MAX_RESTART_MINUTES, type RestartCountdown } from './restart';
@@ -107,6 +108,8 @@ interface AdminCtx {
   schedule?: Schedule;
   // OT3-181: the item ledger (trade.ts TradeLedger) -- restorations sit next to trades.
   ledger?(e: LedgerEntry): void;
+  /** Findings 735, 1161: the records, for a gift (owedgives.ts). */
+  records?: GiveStore;
   // OT3-180..182: offline character edits. resolve = online name, account (its most recently
   // played character) or a raw charKey; edit writes the doc and flushes it now.
   chars?: {
@@ -152,7 +155,10 @@ interface AdminCtx {
   // OT3-159: consent PvP (pvp-consent.ts).
   pvp?: { staffEnd(p: Player): { duel: boolean; flag: boolean } };
   // OT3-159: the in-memory config every reader of these keys reads at use time (/live).
-  liveConfig?: { server: { maxPlayers: number }; login: { allowRegistration: boolean }; limits: { probationHours: number }; rules?: { downed?: boolean } };
+  liveConfig?: { server: { maxPlayers: number }; login: { allowRegistration: boolean }; limits: { probationHours: number }; rules?: { downed?: boolean };
+    simPeer?: { admitHeldCellsPerPeer?: number; admitMaxWaitMin?: number } };
+  // Finding 2152: who waits at the admission valve (core/simadmit.ts). Absent = it was off at boot.
+  valve?: { waiting(): { name: string; cellKey: string | null; waitedSec: number }[] };
   // OT3-323: `/live rules.downed`. Present only when the Downed module was built at boot.
   downedSwitch?: { resolveAll(byName: string): { revived: string[]; parked: number; owed: number } };
   // OT3-323: staff replace an account's public handle live (accounts.ts staffSetUsername, then
@@ -291,6 +297,10 @@ function elsewhereHint(ctx: AdminCtx, who: string): string {
   const at = L.whereIs(acct);
   return at && at !== L.layer ? ` They play in layer ${at}: act from that layer (/layer where, the dashboard's layer rows), or /layer move them here from there.` : '';
 }
+
+// Finding 2039: WHAT A PLAYER READS NEVER NAMES WHO ACTED. From the dashboard actor.name is the account's sign-in name, an
+// e-mail address more often than not. The name is in the audit and the log, and in the answer the operator gets.
+const SERVER = 'The server';
 
 // OT3-295: what one Admin.exec call writes to admin_audit besides the result text. Every exit of
 // a command sets it: `no(why, text)` for a refusal or an error, `on(target)` once the target is
@@ -492,7 +502,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         }
         const got = live
           ? { charKey: live.charId, label: live.name }
-          : await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+          : await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
         if (typeof got === 'string') return got;
         ctx.chars!.edit(got.charKey, (doc) => {
           // OT3-454: a new journal revision, so the rejoin's sync moves the stage even below
@@ -515,7 +525,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         const applied = effects ? await ctx.questEffects!.apply(got.charKey, questId, index) : undefined;
         if (live) {
           live.peer.sendEvent('JournalEntry', { questId, index, regress: true });
-          live.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.journal_set', { staff: actor.name, quest: questId, index })));
+          live.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.journal_set', { staff: SERVER, quest: questId, index })));
         }
         audit(rec, actor, 'quest', { sub, questId, ...(sub === 'set' ? { index, effects } : {}), ...(wantLive ? { live: live !== undefined } : {}),
           ...(facts ? { factsRemoved: facts.removed, factsKept: facts.kept.length } : {}),
@@ -526,7 +536,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
             : `Set ${got.label}'s ${questId} to ${index} (spawn cooldowns cleared; applies on their next login).`
           : `Cleared ${got.label}'s ${questId} (applies on their next login).`;
         const parts = fellBack ? [fellBack, head] : [head];
-        if (facts && (facts.removed.length || facts.kept.length || facts.failed.length)) parts.push(clearSummary(got.label, facts, `quest ${questId}`));
+        if (facts && (facts.removed.length || facts.kept.length || facts.failed.length || facts.waits.length)) parts.push(clearSummary(got.label, facts, `quest ${questId}`));
         if (effects) parts.push(applied ? questEffectsSummary(got.label, applied) : 'No world changes applied: no effect tables on this world.');
         return parts.join('\n');
       }
@@ -732,7 +742,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       const t = await resolveTarget(ctx, actor, name, 'account');
       if (refused(t)) return rec.miss(name, t);
       rec.on(t);
-      const reason = args.slice(2).join(' ').slice(0, MAX_ARG) || `muted by ${actor.name}`;
+      const reason = args.slice(2).join(' ').slice(0, MAX_ARG) || 'no reason was given';
       const until = minutes > 0 ? Date.now() + minutes * 60_000 : undefined;
       ctx.setMuted(t.accountKey!, true, until, reason);
       t.online?.peer.sendEvent('ChatMessage', serverLine(minutes > 0
@@ -787,10 +797,10 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       const t = await resolveTarget(ctx, actor, name, 'online');
       if (refused(t)) return rec.miss(name, t);
       rec.on(t);
-      const reason = args.slice(1).join(' ').slice(0, MAX_ARG) || `kicked by ${actor.name}`;
+      const reason = args.slice(1).join(' ').slice(0, MAX_ARG); // none: the page says "The server ended your session."
       t.online!.peer.disconnect('KICKED', reason);
       audit(rec, actor, 'kick', { reason });
-      return `Kicked ${t.name}: ${reason}`;
+      return `Kicked ${t.name}: ${reason || 'no reason given'}`;
     },
   },
   // OT3-180: the "stuck" fix that works offline -- the saved position goes to the respawn
@@ -804,7 +814,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       const reason = args.slice(1).join(' ').slice(0, MAX_ARG);
       if (!who || !reason) return usage(rec, '/unstick <player|account|charKey> <reason>');
       rec.reason = reason;
-      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+      const got = await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       const safe = ctx.chars!.safePoint();
       ctx.chars!.edit(got.charKey, (doc) => { doc.position = { ...safe }; });
@@ -838,7 +848,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (refused(t)) return rec.miss(who, t);
       rec.on(t);
       if (sub === 'revive') {
-        if (!d.staffRevive(t.online!, actor.name)) return rec.no('invalid', `${t.name} is not downed (use /respawn for a dead body).`);
+        if (!d.staffRevive(t.online!, SERVER)) return rec.no('invalid', `${t.name} is not downed (use /respawn for a dead body).`);
         audit(rec, actor, 'downed', { sub });
         return `Stood ${t.name} up where they lay.`;
       }
@@ -991,7 +1001,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (!who || !newName || !reason) return usage(rec, '/rename <player|account|charKey> <new name> -- <reason>');
       rec.reason = reason;
       if (!ctx.chars?.rename) return rec.no('unavailable', 'Renaming is not available on this world.');
-      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+      const got = await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       const res = await ctx.chars.rename(got.charKey, newName);
       if (typeof res === 'string') return rec.no('invalid', res);
@@ -1039,7 +1049,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       }
       const until = new Date(lockUntil).toISOString().slice(0, 16).replace('T', ' ');
       for (const p of ctx.roster.inWorld()) {
-        if (p.accountKey === t.accountKey) p.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.handle_changed', { staff: actor.name, handle, reason })));
+        if (p.accountKey === t.accountKey) p.peer.sendEvent('ChatMessage', serverLine(msg('srv.staff.handle_changed', { staff: SERVER, handle, reason })));
       }
       audit(rec, actor, 'handle', { old: r.old, handle, reset, lockedUntil: new Date(lockUntil).toISOString(), live: r.sessions, reason });
       return `Handle of ${t.accountKey} is now ${handle} (was ${r.old ?? 'none'}); `
@@ -1086,7 +1096,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
           const p = t.online;
           if (recordId === GOLD_ID) hintGold(p, 'admin');
           itemSources.credit(p, 'staff', recordId, count);
-          p.peer.sendEvent('AdminGive', { recordId, count, ...coded('note', msg('srv.staff.gave_back', { staff: actor.name, count, item: recordId })) });
+          giveItem(p, ctx.records, recordId, count, coded('note', msg('srv.staff.gave_back', { staff: SERVER, count, item: recordId })));
           ctx.ledger({ id: 0, ts: Date.now(), reason: `restore by ${actor.name}: ${reason}`,
             a: { char: `staff:${actor.accountKey}`, name: actor.name, gave: [{ id: recordId, n: count }] },
             b: { char: p.charId, name: p.name, gave: [] } });
@@ -1095,7 +1105,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         }
         fellBack = t.online ? `${t.name} is still loading: disconnected and edited on disk instead. ` : `${t.name} is offline: edited on disk. `;
       }
-      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+      const got = await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       ctx.chars!.edit(got.charKey, (doc) => {
         const inv = (doc.inventory ??= []);
@@ -1132,7 +1142,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       rec.reason = reason;
       if (!all && (!Number.isInteger(count) || count < 1 || count > 10000)) return rec.no('args', 'count must be an integer 1-10000 or all.');
       if (!ctx.ledger) return rec.no('unavailable', 'The item ledger is not available on this world.');
-      const got = await offlineChar(ctx, actor, who, rec, `${actor.name} is fixing your character; rejoin to continue.`);
+      const got = await offlineChar(ctx, actor, who, rec, `${SERVER} is fixing your character; rejoin to continue.`);
       if (typeof got === 'string') return got;
       let taken = 0;
       ctx.chars!.edit(got.charKey, (doc) => {
@@ -1259,7 +1269,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         if (!ctx.chars) return rec.no('unavailable', 'The respawn point is not known on this world.');
         at = ctx.chars.safePoint();
         label = `the respawn point (${at.cellKey})`;
-        told = msg('srv.staff.moving_to_respawn', { staff: actor.name, cell: at.cellKey });
+        told = msg('srv.staff.moving_to_respawn', { staff: SERVER, cell: at.cellKey });
       } else {
         const to = ctx.roster.findByName(dest);
         if (!to) return rec.no('notfound', `No player named "${dest}".`);
@@ -1267,7 +1277,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         if (!to.cellKey || !to.pose) return rec.no('invalid', `${to.name} is not in a cell yet.`);
         at = { cellKey: to.cellKey, x: to.pose.x, y: to.pose.y, z: to.pose.z };
         label = `${to.name} (${to.cellKey})`;
-        told = msg('srv.staff.moving_to_player', { staff: actor.name, name: to.name, cell: to.cellKey });
+        told = msg('srv.staff.moving_to_player', { staff: SERVER, name: to.name, cell: to.cellKey });
       }
       sendTeleport(t.online!, at.cellKey, at);
       t.online!.peer.sendEvent('ChatMessage', serverLine(told));
@@ -1293,7 +1303,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       rec.on(t);
       if (recordId.toLowerCase() === GOLD_ID) hintGold(t.online!, 'admin'); // OT3-189
       itemSources.credit(t.online!, 'staff', recordId, count); // OT3-278
-      t.online!.peer.sendEvent('AdminGive', { recordId, count });
+      giveItem(t.online!, ctx.records, recordId, count);
       audit(rec, actor, 'give', { recordId, count, reason });
       return `Gave ${count}x ${recordId} to ${t.name}.`;
     },
@@ -1316,13 +1326,13 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (!ctx.restore) return rec.no('unavailable', 'Restore is not available on this world.');
       // Without the offline tools, a raw character key is still restorable (it outranks nobody known).
       const got = ctx.chars
-        ? await offlineChar(ctx, actor, who, rec, `Your character was restored by ${actor.name}; rejoin to continue.`)
+        ? await offlineChar(ctx, actor, who, rec, 'Your character was restored by the server; rejoin to continue.')
         : await (async () => {
           const t = await resolveTarget(ctx, actor, who, 'online');
           if (refused(t) && t.refuse !== 'notfound') return rec.miss(who, t);
           if (refused(t)) { rec.targetKey = who; rec.targetName = who; return { charKey: who, label: who }; }
           rec.on(t);
-          t.online!.peer.disconnect('KICKED', `Your character was restored by ${actor.name}; rejoin to continue.`);
+          t.online!.peer.disconnect('KICKED', 'Your character was restored by the server; rejoin to continue.');
           ctx.resume.revokeAccount(t.online!.accountKey);
           return { charKey: t.charKey!, label: t.name };
         })();
@@ -1421,15 +1431,12 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       if (!name) return usage(rec, '/unban <account|ip>');
       // No outrank check: lifting a ban takes nothing from the target.
       rec.targetKey = name; rec.targetName = name;
-      const lifted = ctx.bans.unbanAccount(name);
+      const lifted = await liftAccountBan(ctx.bans, ctx.accounts, name);
       const liftedIp = ctx.bans.unbanIp(name);
-      // Load the account first: setBanned only touches the cache, and after a restart the
-      // account is not in it — without this the ban list would say "lifted" while
-      // accounts/<name>.json still carried banned:true and every login stayed refused.
-      if (lifted && (await ctx.accounts.get(name))) ctx.accounts.setBanned(name, false);
       if (!lifted && !liftedIp) return rec.no('notfound', `"${name}" is not banned.`);
-      audit(rec, actor, 'unban', { account: lifted, ip: liftedIp });
-      return `Unbanned ${name}${liftedIp ? ' (IP)' : ''}.`;
+      if (lifted) rec.targetKey = lifted.toLowerCase();
+      audit(rec, actor, 'unban', { account: lifted !== undefined, ip: liftedIp });
+      return `Unbanned ${lifted ?? name}${liftedIp ? ' (IP)' : ''}.`;
     },
   },
   ipban: {
@@ -1467,16 +1474,19 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
   // guarded, see below). Everything else needs the settings page and a restart.
   live: {
     minRank: 3,
-    usage: '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h> | /live rules.downed on|off',
-    help: 'show or change, until the next restart, the max players, in-world registration, probation hours and downed (owner)',
+    usage: '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h> | /live admitCells <n> | /live admitMaxWaitMin <min> | /live rules.downed on|off',
+    help: 'show or change, until the next restart, the max players, in-world registration, probation hours, who waits for a new area (admitCells, admitMaxWaitMin) and downed (owner)',
     run(ctx, actor, args, rec) {
       const c = ctx.liveConfig;
       if (!c) return rec.no('unavailable', 'Live settings are not available here.');
       const now = () => `maxPlayers ${c.server.maxPlayers}, registration ${c.login.allowRegistration ? 'open' : 'closed'}, probationHours ${c.limits.probationHours}`
+        + (ctx.valve ? `, admitCells ${c.simPeer?.admitHeldCellsPerPeer ?? 0}, admitMaxWaitMin ${c.simPeer?.admitMaxWaitMin ?? 0}` : '')
         + (c.rules ? `, rules.downed ${c.rules.downed === true ? 'on' : 'off'}` : '');
+      const wait = ctx.valve?.waiting() ?? []; // finding 2152: nobody could see who waits for a new area
       const [key, raw] = args;
-      if (key === undefined) return `Live: ${now()}.`;
-      const use = '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h> | /live rules.downed on|off';
+      if (key === undefined) return `Live: ${now()}.` + (wait.length === 0 ? '' : ` ${wait.length} waiting because their place would be a new area: `
+        + `${wait.slice(0, 10).map((w) => `${w.name} (${w.cellKey ?? 'no place yet'}, ${Math.floor(w.waitedSec / 60)} min)`).join(', ')}${wait.length > 10 ? ', ...' : ''}.`);
+      const use = '/live | /live maxPlayers <n> | /live registration open|closed | /live probationHours <h> | /live admitCells <n> | /live admitMaxWaitMin <min> | /live rules.downed on|off';
       let extra = '';
       rec.targetKey = `live:${key}`;
       let before: unknown;
@@ -1491,6 +1501,13 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         const h = Number(raw);
         if (!Number.isFinite(h) || h < 0 || h > 24 * 30) return usage(rec, use);
         before = c.limits.probationHours; c.limits.probationHours = h;
+      } else if ((key === 'admitCells' || key === 'admitMaxWaitMin') && c.simPeer) {
+        if (!ctx.valve) return rec.no('unavailable', 'The valve was off at boot: it needs the Settings page and a restart.');
+        const n = Number(raw), field = key === 'admitCells' ? 'admitHeldCellsPerPeer' : 'admitMaxWaitMin';
+        if (raw === undefined || !Number.isInteger(n) || n < 0 || n > 10_000) return usage(rec, use);
+        before = c.simPeer[field] ?? 0; c.simPeer[field] = n;
+        extra = key === 'admitCells' ? ' Each new area slows everybody a little: watch sim/real. 0 = no limit on areas (a slow world still makes them wait).'
+          : ' Who has waited that long comes in although the world is busy, one every 30 s. 0 = they wait until there is room.';
       } else if (key === 'rules.downed' && c.rules) {
         // OT3-323: OFF resolves every down now (all stood up, parked downs dropped) and later
         // deaths take the plain path (the plugins read the rule at use time). ON only when the
@@ -1511,7 +1528,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
           extra = ' Applies to the next death; nobody is downed by the switch.';
         } else {
           c.rules.downed = false;
-          const r = ctx.downedSwitch?.resolveAll(actor.name) ?? { revived: [], parked: 0, owed: 0 };
+          const r = ctx.downedSwitch?.resolveAll(SERVER) ?? { revived: [], parked: 0, owed: 0 };
           extra = ` Stood up ${r.revived.length} downed player(s) where they lay${r.revived.length ? ` (${r.revived.slice(0, 10).join(', ')})` : ''} with the usual protection window;`
             + ` dropped ${r.parked} parked down(s) and ${r.owed} owed respawn(s) (their next login is ordinary). Later deaths are plain respawns.`;
           rec.fields.revived = r.revived.length; rec.fields.parked = r.parked; rec.fields.owed = r.owed;
@@ -1520,7 +1537,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
       audit(rec, actor, 'live', { key, before, after: raw });
       return `Changed ${key} from ${String(before)} to ${raw} until the next restart (save it in Settings to keep it). Now: ${now()}.`
         + (key === 'probationHours' ? ' Applies at each player\'s next login.' : key === 'maxPlayers' ? ' Players already in stay in.'
-          : key === 'rules.downed' ? extra : ' Covers sign-up inside the game connection; a gateway front door has its own [login] setting.');
+          : extra ? extra : ' Covers sign-up inside the game connection; a gateway front door has its own [login] setting.');
     },
   },
   // OT3-323: restart with a warning. Broadcast countdown, joins refused in the last 30 s, then the
@@ -1539,7 +1556,7 @@ export const ADMIN_COMMANDS: Record<string, AdminCommandSpec> = {
         return p ? `Restart at ${when(p.at)} UTC (in ${Math.max(0, Math.round((p.at - Date.now()) / 1000))} s) by ${p.by}: ${p.reason}.` : 'No restart scheduled.';
       }
       if (args[0] === 'cancel') {
-        const was = r.cancel(actor.name);
+        const was = r.cancel();
         if (!was) return rec.no('notfound', 'No restart is counting down.');
         audit(rec, actor, 'restart', { cancel: true, wasAt: new Date(was.at).toISOString(), by: was.by });
         return `Cancelled the restart ${was.by} set for ${when(was.at)} UTC; players were told.`;
@@ -1690,6 +1707,19 @@ function looksLikeIp(s: string): boolean {
   // as a literal IP string, the roster loop matched nobody, and the operator was told it
   // worked. A real address always carries '.' or ':'.
   return /^(?=.*\.)[0-9.]+$/.test(s) || /^(?=.*[.:])[0-9a-fA-F:.]+$/.test(s);
+}
+
+/** Finding 2071: a permanent ban is TWO marks, the row in bans.db and `banned` on the account, and every sign-in reads both.
+ *  They are lifted together, here, whichever of them is left (a row alone, or a mark alone after an unban that took only the
+ *  row). `who` is an account name or a handle; the account of that very name comes first. The name that was let in again, or undefined. */
+export async function liftAccountBan(bans: Pick<BanStore, 'unbanAccount'>, accounts: AccountStore, who: string): Promise<string | undefined> {
+  for (const key of new Set([who.toLowerCase(), accounts?.keyForUsername?.(who) ?? who.toLowerCase()])) {
+    const account = await accounts?.get?.(key); // loads it: setBanned touches the cache only
+    const marked = account?.banned === true, row = bans.unbanAccount(key);
+    if (marked) accounts.setBanned(key, false);
+    if (row || marked) return account?.name ?? who;
+  }
+  return undefined;
 }
 
 /** A move the server orders, live (staff /tp /tpto /send; OT3-647: the player's own /stuck). */

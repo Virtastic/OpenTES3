@@ -2,8 +2,10 @@
 #define GAME_SCRIPT_SCRIPTMANAGER_H
 
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include <components/compiler/fileparser.hpp>
 #include <components/compiler/streamerrorhandler.hpp>
@@ -59,6 +61,7 @@ namespace MWScript
         std::unordered_map<ESM::RefId, CompiledScript> mScripts;
         GlobalScripts mGlobalScripts;
         std::unordered_map<ESM::RefId, Compiler::Locals> mOtherLocals;
+        std::optional<std::vector<ESM::RefId>> mSelfHiding; // OT3-2064: the scripts getSelfStates asks
         std::string mLastRunFailure; // s214 diagnostics (lastRunFailure)
         std::unordered_map<ESM::RefId, std::string> mInactiveWhy; // s214: the error that made a target inactive
 
@@ -85,6 +88,8 @@ namespace MWScript
         ///< Return locals for script \a name.
 
         GlobalScripts& getGlobalScripts() override;
+
+        std::map<ESM::RefId, bool> getSelfStates() override;
 
         const Compiler::Extensions& getExtensions() const override;
     };

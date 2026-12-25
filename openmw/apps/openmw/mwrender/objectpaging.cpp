@@ -18,6 +18,7 @@
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadcont.hpp>
 #include <components/esm3/loaddoor.hpp>
+#include <components/esm3/loadligh.hpp>
 #include <components/esm3/loadstat.hpp>
 #include <components/esm3/readerscache.hpp>
 #include <components/esm4/loadacti.hpp>
@@ -26,6 +27,7 @@
 #include <components/esm4/loadfurn.hpp>
 #include <components/esm4/loadstat.hpp>
 #include <components/esm4/loadtree.hpp>
+#include <components/misc/crosstiming.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
@@ -73,6 +75,8 @@ namespace MWRender
                 case ESM::REC_CONT4:
                 case ESM::REC_FURN4:
                     return !far;
+                case ESM::REC_LIGH: // OT3-1406: the lamp posts and lanterns of a town, seen from afar
+                    return Settings::terrain().mObjectPagingLamps;
 
                 default:
                     return false;
@@ -98,6 +102,14 @@ namespace MWRender
                     return store.get<ESM::Activator>().searchStatic(id)->mModel.getNormalized();
                 case ESM::REC_DOOR:
                     return store.get<ESM::Door>().searchStatic(id)->mModel.getNormalized();
+                case ESM::REC_LIGH:
+                {
+                    // what a player can carry off would still hang there from afar
+                    const ESM::Light* light = store.get<ESM::Light>().searchStatic(id);
+                    if (light->mData.mFlags & ESM::Light::Carry)
+                        return {};
+                    return light->mModel.getNormalized();
+                }
                 case ESM::REC_CONT:
                     return store.get<ESM::Container>().searchStatic(id)->mModel.getNormalized();
                 case ESM::REC_STAT4:
@@ -549,6 +561,17 @@ namespace MWRender
             };
         }
 
+        ESM::RefId getScript(int type, ESM::RefId id, const MWWorld::ESMStore& store)
+        {
+            if (type == ESM::REC_ACTI)
+                return store.get<ESM::Activator>().searchStatic(id)->mScript;
+            if (type == ESM::REC_DOOR)
+                return store.get<ESM::Door>().searchStatic(id)->mScript;
+            if (type == ESM::REC_LIGH)
+                return store.get<ESM::Light>().searchStatic(id)->mScript;
+            return {};
+        }
+
         std::map<ESM::RefNum, PagedCellRef> collectESM3References(
             float size, const osg::Vec2i& startCell, const MWWorld::ESMStore& store)
         {
@@ -660,6 +683,7 @@ namespace MWRender
     osg::ref_ptr<osg::Node> ObjectPaging::createChunk(float size, const osg::Vec2f& center, bool activeGrid,
         const osg::Vec3f& viewPoint, bool compile, unsigned char lod)
     {
+        const Misc::CrossTiming::Scope crossPage(Misc::CrossTiming::Page); // OT3-2405
         const osg::Vec2i startCell(static_cast<int>(std::floor(center.x() - size / 2.f)),
             static_cast<int>(std::floor(center.y() - size / 2.f)));
         const MWBase::World& world = *MWBase::Environment::get().getWorld();
@@ -745,6 +769,9 @@ namespace MWRender
                 continue;
 
             const int type = store.findStatic(ref.mRefId);
+            // OT3-1406: in the cells around the player a lamp is a live object, or it would give no light
+            if (activeGrid && type == ESM::REC_LIGH)
+                continue;
             VFS::Path::Normalized model = getModel(type, ref.mRefId, store);
             if (model.empty())
                 continue;
@@ -794,8 +821,16 @@ namespace MWRender
             }
 
             {
+                const ESM::RefId script = activeGrid ? ESM::RefId() : getScript(type, ref.mRefId, store);
                 std::lock_guard<std::mutex> lock(mRefTrackerMutex);
-                if (getRefTracker().mDisabled.count(refNum))
+                bool hidden = getRefTracker().mDisabled.count(refNum) != 0;
+                if (!script.empty())
+                {
+                    mScriptChunks[script].insert(std::make_tuple(center, size, activeGrid));
+                    hidden = mStates.hidden(script, static_cast<int>(std::floor(ref.mPosition.x() / cellSize)),
+                        static_cast<int>(std::floor(ref.mPosition.y() / cellSize)), hidden);
+                }
+                if (hidden)
                     continue;
             }
 
@@ -1122,9 +1157,51 @@ namespace MWRender
         return true;
     }
 
+    bool ObjectPaging::setSelfStates(PagedStates::Verdicts verdicts)
+    {
+        std::set<ChunkId> chunks;
+        {
+            std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+            for (const ESM::RefId& script : mStates.set(std::move(verdicts)))
+                if (const auto found = mScriptChunks.find(script); found != mScriptChunks.end())
+                {
+                    chunks.merge(found->second);
+                    mScriptChunks.erase(found);
+                }
+        }
+        for (const ChunkId& chunk : chunks)
+            mCache->removeFromObjectCache(chunk);
+        return !chunks.empty();
+    }
+
+    bool ObjectPaging::cellLeft(const osg::Vec2i& cell, const std::vector<LeftObject>& objects)
+    {
+        std::vector<osg::Vec3f> changed;
+        {
+            std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+            if (mRefTrackerLocked) // another game is being loaded: these were the last one's
+                return false;
+            for (const LeftObject& object : objects)
+                if (mStates.hidden(object.mScript, cell.x(), cell.y(), object.mHidden) != object.mHidden)
+                    changed.push_back(object.mPosition);
+            mStates.left(cell.x(), cell.y());
+        }
+        std::set<ChunkId> chunks;
+        for (const osg::Vec3f& position : changed)
+        {
+            CollectIntersecting ccf(false, position, cell, mWorldspace);
+            mCache->call(ccf);
+            chunks.insert(ccf.getCollected().begin(), ccf.getCollected().end());
+        }
+        for (const ChunkId& chunk : chunks)
+            mCache->removeFromObjectCache(chunk);
+        return !chunks.empty();
+    }
+
     void ObjectPaging::clear()
     {
         std::lock_guard<std::mutex> lock(mRefTrackerMutex);
+        mForgotCells |= mStates.forgetCells();
         mRefTrackerNew.mDisabled.clear();
         mRefTrackerNew.mBlacklist.clear();
         mRefTrackerLocked = true;
@@ -1137,7 +1214,7 @@ namespace MWRender
         {
             std::lock_guard<std::mutex> lock(mRefTrackerMutex);
             mRefTrackerLocked = false;
-            if (mRefTracker == mRefTrackerNew)
+            if (mRefTracker == mRefTrackerNew && !std::exchange(mForgotCells, false))
                 return false;
             else
                 mRefTracker = mRefTrackerNew;

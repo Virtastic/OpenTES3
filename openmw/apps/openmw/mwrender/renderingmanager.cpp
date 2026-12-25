@@ -60,7 +60,10 @@
 #include <components/terrain/quadtreeworld.hpp>
 #include <components/terrain/terraingrid.hpp>
 
+#include <components/esm/util.hpp>
+#include <components/esm3/loadacti.hpp>
 #include <components/esm3/loadcell.hpp>
+#include <components/esm3/loaddoor.hpp>
 #include <components/esm4/loadcell.hpp>
 
 #include <components/debug/debugdraw.hpp>
@@ -72,6 +75,7 @@
 #include "../mwworld/datetimemanager.hpp" // OT3-1096
 #include "../mwworld/timestamp.hpp"
 #include "../mwworld/groundcoverstore.hpp"
+#include "../mwworld/nightlight.hpp"
 #include "../mwworld/scene.hpp"
 
 #include "../mwgui/postprocessorhud.hpp"
@@ -100,6 +104,9 @@
 #include "vismask.hpp"
 #include "water.hpp"
 #include "waterlook.hpp"
+#include "webrtcaps.hpp"
+
+#include <components/sceneutil/webclamps.hpp>
 
 namespace
 {
@@ -137,6 +144,15 @@ namespace
         }
     };
 }
+
+#ifdef OMW_WEBGPU
+// OT3-2095: the WebGPU engine (wasm-build/webgpu/osg/osg_wgpu_bridge.cpp defines this): the filter or the
+// anisotropy of textures it already has was changed in place.
+namespace MWRender::WebGpu
+{
+    void textureFiltersChanged();
+}
+#endif
 
 namespace MWRender
 {
@@ -206,6 +222,8 @@ namespace MWRender
         // OT3-1181/1199/1313: PBR-lite. The material uniforms per texture class, the define below, and
         // the NIF sphere maps x2.5 (M3), all read at startup.
         resourceSystem->getSceneManager()->setPbrLite(Settings::shaders().mPbrLite, Settings::shaders().mPbrPainted);
+        resourceSystem->getSceneManager()->setWindSway(Settings::shaders().mWebWindSway); // OT3-1253
+        resourceSystem->getSceneManager()->setSelfGrain(Settings::shaders().mWebSelfGrain); // OT3-2213
         NifOsg::Loader::setEnvMapScale(Settings::shaders().mPbrLite ? SceneUtil::Pbr::kEnvMapScale : 1.f);
 #ifdef __EMSCRIPTEN__
         // OT3-1157: normal (and gloss) maps generated in idle time from the player's own diffuse
@@ -218,11 +236,20 @@ namespace MWRender
             config.mLevel = Settings::shaders().mWebGeneratedNormalMaps;
             config.mBudgetBytes = static_cast<std::size_t>(Settings::shaders().mWebGeneratedMapsBudget) << 20;
             config.mFrameMsTarget = Settings::shaders().mWebGeneratedMapsFrameMs;
+            config.mPainted = Settings::shaders().mPbrPainted;
+            config.mOldRelief = !Settings::shaders().mWebNewRelief;
             config.mNormalPattern = Settings::shaders().mNormalMapPattern;
             config.mSpecularPattern = Settings::shaders().mSpecularMapPattern;
             Resource::ImageManager* imageManager = resourceSystem->getImageManager();
             auto maps = std::make_shared<Resource::GeneratedMaps>(resourceSystem->getVFS(), std::move(config),
-                [imageManager](VFS::Path::NormalizedView path) { return imageManager->getImage(path); });
+                [imageManager](VFS::Path::NormalizedView path) -> osg::ref_ptr<osg::Image> {
+                    // Finding 1350: no map from the warning picture of a file cut off mid-read (it would be kept for
+                    // the session), and no read of it here, which the game would wait for.
+                    if (imageManager->isCutOff(path))
+                        return nullptr;
+                    osg::ref_ptr<osg::Image> image = imageManager->getImage(path);
+                    return imageManager->isCutOff(path) ? nullptr : image;
+                });
             mGeneratedMaps = maps.get();
             imageManager->setGeneratedMaps(std::move(maps));
             Log(Debug::Info) << "Generated normal maps: level " << mGeneratedMaps->level() << ", budget "
@@ -231,6 +258,13 @@ namespace MWRender
 #endif
         resourceSystem->getSceneManager()->setAdjustCoverageForAlphaTest(
             Settings::shaders().mAdjustCoverageForAlphaTest);
+
+        // OT3-2413 (finding 1320): the web build draws each frame before the next update (SingleThreaded, engine.cpp).
+#ifdef __EMSCRIPTEN__
+        const bool stableSceneState = Settings::shaders().mWebStableSceneState;
+#else
+        const bool stableSceneState = false;
+#endif
 
         // Let LightManager choose which backend to use based on our hint.
         // Ultimately dependent on support for various OpenGL extensions.
@@ -241,6 +275,8 @@ namespace MWRender
                 .mMaximumLightDistance = Settings::shaders().mMaximumLightDistance,
                 .mLightFadeStart = Settings::shaders().mLightFadeStart,
                 .mLightRadiusMultiplier = Settings::shaders().mLightRadiusMultiplier,
+                .mStableLightSets = Settings::shaders().mWebStableLightSets,
+                .mSingleBuffered = stableSceneState,
             },
             resourceSystem);
 
@@ -279,6 +315,8 @@ namespace MWRender
 
         globalDefines["forcePPL"] = Settings::shaders().mForcePerPixelLighting ? "1" : "0";
         globalDefines["clamp"] = Settings::shaders().mClampLighting ? "1" : "0";
+        // OT3-1188 FL1: particles keep the 0..1 clamp when "clamp lighting" is off (lib/light/clamp.glsl).
+        globalDefines["webParticleClamp"] = Settings::shaders().mWebParticleClamp ? "1" : "0";
         globalDefines["preLightEnv"] = Settings::shaders().mApplyLightingToEnvironmentMaps ? "1" : "0";
         globalDefines["classicFalloff"] = Settings::shaders().mClassicFalloff ? "1" : "0";
         const bool exponentialFog = Settings::fog().mExponentialFog;
@@ -371,10 +409,13 @@ namespace MWRender
         mObjectPaging = chunkMgr.mObjectPaging.get();
 
         mStateUpdater = new SceneUtil::StateUpdater();
+        mStateUpdater->setSingleBuffered(stableSceneState);
         sceneRoot->addUpdateCallback(mStateUpdater);
 
         mSharedUniformStateUpdater = new SceneUtil::SharedUniformStateUpdater(Settings::fog().mSkyBlendingStart);
+        mSharedUniformStateUpdater->setSingleBuffered(stableSceneState);
         rootNode->addUpdateCallback(mSharedUniformStateUpdater);
+        mShadowManager->setSingleBuffered(stableSceneState);
 
         mPerViewUniformStateUpdater = new SceneUtil::PerViewUniformStateUpdater(mResourceSystem->getSceneManager(),
             mResourceSystem->getSceneManager()->getShaderManager().reserveGlobalTextureUnits(
@@ -382,6 +423,7 @@ namespace MWRender
         rootNode->addCullCallback(mPerViewUniformStateUpdater);
 
         mPostProcessor = new PostProcessor(*this, viewer, mRootNode, resourceSystem->getVFS());
+        mShadowManager->setPostSunShadow(mPostProcessor->getSunShadow()); // OT3-2420
         resourceSystem->getSceneManager()->setOpaqueDepthTex(
             mPostProcessor->getTexture(PostProcessor::Tex_OpaqueDepth, 0),
             mPostProcessor->getTexture(PostProcessor::Tex_OpaqueDepth, 1));
@@ -429,6 +471,14 @@ namespace MWRender
         sceneRoot->getOrCreateStateSet()->setAttribute(defaultMat);
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("emissiveMult", 1.f));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("specStrength", 1.f));
+        // OT3-1065 C1 (r2): 0 everywhere = off; NPC skin parts and flesh creatures override it
+        // (MWRender::setSkinAmount, only while [Shaders] actor skin is on). No define: a uniform branch
+        // in objects.frag, so the switch adds no WebGPU permutation (pass 278).
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("skinAmount", 0.f));
+        // OT3-2213: 0 = no grain; the shader visitor (objects) and terrain/material.cpp (ground) set the others.
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("selfGrain", 0.f));
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("layerGrain", osg::Vec4f()));
+        sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("ghostLook", osg::Vec2f(0.f, 1.f)));
         sceneRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("distortionStrength", 0.f));
         // OT3-1185: the first-person root overrides it (NpcAnimation::setRenderBin); every other draw
         // with the objects shader must get (0, 0) back, or a program shared with the arms keeps their value.
@@ -485,6 +535,13 @@ namespace MWRender
         // default the main pass inherits the STALE value last set by the RTT cameras and discards all
         // above-water geometry — the scene collapses to just water + sky + the shoreline base.
         mRootNode->getOrCreateStateSet()->addUniform(new osg::Uniform("clipPlane", osg::Vec4f(0.f, 0.f, 0.f, 0.f)));
+        // OT3-1269: 1 = cap the point lights by the sun's headroom (lib/light/clamp.glsl dayCapPoint).
+        // configureFog sets it per cell: 0 in interiors, dayCapLevel outdoors.
+        {
+            osg::ref_ptr<osg::Uniform> dayCap = new osg::Uniform("webDayCap", 0.f);
+            dayCap->setDataVariance(osg::Object::DYNAMIC);
+            mRootNode->getOrCreateStateSet()->addUniform(dayCap);
+        }
 #endif
         // OT3-1186: the aerial haze (fog.glsl); off (sigma 0) until an exterior weather configures it.
         mAerialHazeUniform = new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f));
@@ -506,10 +563,20 @@ namespace MWRender
         updateProjectionMatrix();
 
         mViewer->getCamera()->setClearMask(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+#ifdef __EMSCRIPTEN__
+        // OT3-1822: a graphics step down while the game runs, through the paths a settings change takes.
+        WebRtCaps::sApply = [this] {
+            mPostProcessor->resize();
+            if (WebRtCaps::sNoScreenEffects)
+                mPostProcessor->dropScreenEffects();
+            mWater->processChangedSettings({ { "Water", "rtt size" } });
+        };
+#endif
     }
 
     RenderingManager::~RenderingManager()
     {
+        WebRtCaps::sApply = nullptr;
         // let background loading thread finish before we delete anything else
         mWorkQueue = nullptr;
     }
@@ -603,10 +670,19 @@ namespace MWRender
     void RenderingManager::configureAmbient(const MWWorld::Cell& cell)
     {
         bool isInterior = !cell.isExterior() && !cell.isQuasiExterior();
+        if (isInterior && mLampCell != cell.getId())
+        {
+            mLampCell = cell.getId();
+            mLampAim.reset();
+        }
         bool needsAdjusting = false;
         needsAdjusting = isInterior && (!Settings::shaders().mClassicFalloff || Settings::shaders().mClusteredLighting);
 
         osg::Vec4f ambient = SceneUtil::colourFromRGB(cell.getMood().mAmbiantColor);
+        osg::Vec4f diffuse = SceneUtil::colourFromRGB(cell.getMood().mDirectionalColor);
+        const osg::Vec4f specular = diffuse;
+        float fogBoost = 1.f; // OT3-1194 F2
+        mRoomFill = osg::Vec3f();
 
         if (needsAdjusting)
         {
@@ -626,17 +702,33 @@ namespace MWRender
                         minimumAmbientLuminance, minimumAmbientLuminance, minimumAmbientLuminance, ambient.a());
                 else
                     ambient *= minimumAmbientLuminance / relativeLuminance;
+                fogBoost = SceneUtil::WebClamps::interiorFogBoost(relativeLuminance, minimumAmbientLuminance);
+
+                // OT3-2791: the light with a direction takes its part of the lift, so a dark room keeps its shape.
+                if (Settings::shaders().mWebRoomShape)
+                {
+                    const SceneUtil::WebClamps::RoomLight share = SceneUtil::WebClamps::roomShape(relativeLuminance,
+                        pR * diffuse.r() + pG * diffuse.g() + pB * diffuse.b(),
+                        std::max({ diffuse.r(), diffuse.g(), diffuse.b() }), minimumAmbientLuminance);
+                    // What metal mirrors is the whole room: that light moved, it did not go.
+                    mRoomFill = osg::Vec3f(ambient.r(), ambient.g(), ambient.b()) * (1.f - share.mAmbient);
+                    for (int i = 0; i < 3; ++i)
+                    {
+                        ambient[i] *= share.mAmbient;
+                        diffuse[i] *= share.mDirectional;
+                    }
+                }
             }
         }
+        mFog->setInteriorFogBoost(fogBoost);
 
         setAmbientColour(ambient);
 
-        osg::Vec4f diffuse = SceneUtil::colourFromRGB(cell.getMood().mDirectionalColor);
-
-        setSunColour(diffuse, diffuse, 1.f);
+        setSunColour(diffuse, specular, 1.f);
         // OT3-1175: an interior's sun is its own light, never a weather's veiled one (the weather
         // update does not run indoors, so nothing else resets the uniform).
         mSharedUniformStateUpdater->setSunDirectness(1.f);
+        mPostProcessor->getSunShadow()->setDirectness(1.f);
         // This is total nonsense but it's what Morrowind uses
         static const osg::Vec4f interiorSunPos
             = osg::Vec4f(-1.f, osg::DegreesToRadians(45.f), osg::DegreesToRadians(45.f), 0.f);
@@ -645,12 +737,32 @@ namespace MWRender
         mSunLight->setPosition(interiorSunPos);
     }
 
+    void RenderingManager::updateLampShadows(float dt)
+    {
+        if (!Settings::shaders().mWebLampShadow || mPlayerAnimation == nullptr)
+            return;
+        if (mShadowManager->isOutdoors())
+        {
+            mLampCell = ESM::RefId(); // the next room is a new one, also the one just left
+            return;
+        }
+        const osg::Vec3f at = mPlayerAnimation->getPtr().getRefData().getPosition().asVec3() + osg::Vec3f(0, 0, 64);
+        // The sum is the last frame's. One taken from far away is from before a door or a teleport.
+        const SceneUtil::LampAim::Vec& from = mSceneRoot->getLampSum().at();
+        if ((osg::Vec3f(from.x, from.y, from.z) - at).length2() < 256.f * 256.f)
+            mLampAim.update(mSceneRoot->getLampSum(), dt);
+        else
+            mLampAim.reset();
+        mSceneRoot->setLampPoint(at);
+        const SceneUtil::LampAim::Vec& light = mLampAim.now();
+        mShadowManager->setIndoorLight(osg::Vec3f(light.x, light.y, light.z));
+    }
+
     void RenderingManager::setSunColour(const osg::Vec4f& diffuse, const osg::Vec4f& specular, float sunVis)
     {
         // need to wrap this in a StateUpdater?
         mSunLight->setDiffuse(diffuse);
         mSunLight->setSpecular(osg::Vec4f(specular.x(), specular.y(), specular.z(), specular.w() * sunVis));
-        mWaterSunVis = sunVis; // OT3-1335: the underwater light follows the weather's sun
 
         mPostProcessor->getStateUpdater()->setSunColor(diffuse);
         mPostProcessor->getStateUpdater()->setSunVis(sunVis);
@@ -662,7 +774,33 @@ namespace MWRender
         // OT3-1175 (O1): the lighting shader's split of the sun into a shadowed beam and unshadowed sky light.
         // [Shaders] weather light = false (?wxlight=0) keeps the old look on both renderers: the WebGPU
         // modules are baked with the define on, so the off state is the uniform at 1.
-        mSharedUniformStateUpdater->setSunDirectness(Settings::shaders().mWeatherLight ? directness : 1.f);
+        const float beam = Settings::shaders().mWeatherLight ? directness : 1.f;
+        mSharedUniformStateUpdater->setSunDirectness(beam);
+        mPostProcessor->getSunShadow()->setDirectness(beam);
+        // OT3-2474: a highlight is a reflection of the beam. With the hidden sun's at full strength, wet rocks shone like
+        // lamps in the rain. The alpha is the water's own (water.frag). setSunColour and setMoonLight come first, every frame.
+        const osg::Vec4f specular = mSunLight->getSpecular();
+        mSunLight->setSpecular(osg::Vec4f(specular.x() * beam, specular.y() * beam, specular.z() * beam, specular.w()));
+    }
+
+    void RenderingManager::setMoonLight(const osg::Vec3f& toMoon, float directness, float glare)
+    {
+        // setSunDirection put the unseen sun here this frame.
+        const osg::Vec4f unseen = mSunLight->getPosition();
+        const float unseenUp = unseen.z() / osg::Vec3f(unseen.x(), unseen.y(), unseen.z()).length();
+        const float lift = MWWorld::NightLight::keepGround(unseenUp, glare, toMoon.z(), directness);
+        const osg::Vec4f diffuse = mSunLight->getDiffuse();
+        const osg::Vec4f lifted(diffuse.x() * lift, diffuse.y() * lift, diffuse.z() * lift, diffuse.w());
+        mSunLight->setDiffuse(lifted);
+        mPostProcessor->getStateUpdater()->setSunColor(lifted);
+        mSunLight->setPosition(osg::Vec4f(toMoon, 0.f));
+        mPostProcessor->getStateUpdater()->setSunVec(osg::Vec4f(-toMoon, 0.f));
+        // A highlight is the moon's own: setSunDirectness fades it out with Masser, before the light changes place. water.frag
+        // alone reads the alpha, at full strength from SUN_SPEC_FADING_THRESHOLD (0.15) on; by night it was 0
+        // (WeatherManager's glareFade), so the sea had no glint at all.
+        osg::Vec4f specular = mSunLight->getSpecular();
+        specular.w() = 0.15f * directness;
+        mSunLight->setSpecular(specular);
     }
 
     void RenderingManager::setSunDirection(const osg::Vec3f& direction)
@@ -813,13 +951,30 @@ namespace MWRender
     void RenderingManager::configureFog(const MWWorld::Cell& cell)
     {
         mFog->configure(mFogViewDistance.mInit ? mFogViewDistance.mCur : mViewDistance, cell);
+#ifdef __EMSCRIPTEN__
+        setWebDayCap(0.f);
+#endif
     }
 
     void RenderingManager::configureFog(
         float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& color)
     {
         mFog->configure(mFogViewDistance.mInit ? mFogViewDistance.mCur : mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color);
+#ifdef __EMSCRIPTEN__
+        // The weather's fog: exteriors and quasi-exteriors, where the sun is real.
+        setWebDayCap(SceneUtil::WebClamps::dayCapLevel(
+            Settings::shaders().mWebLightDayCap, Settings::shaders().mWebSunCap, WebScene::floatSceneActive()));
+#endif
     }
+
+#ifdef __EMSCRIPTEN__
+    void RenderingManager::setWebDayCap(float level)
+    {
+        if (osg::Uniform* u = mRootNode->getOrCreateStateSet()->getUniform("webDayCap"))
+            u->set(level);
+        SceneUtil::setActorLightCap(level); // OT3-2871
+    }
+#endif
 
     void RenderingManager::configureAerialHaze(float fogDepthRatio, float height)
     {
@@ -839,11 +994,14 @@ namespace MWRender
     void RenderingManager::update(float dt, bool paused)
     {
         reportStats();
+        if (mPlayerAnimation)
+            mPlayerAnimation->showKitWhenHere();
 #ifdef __EMSCRIPTEN__
         publishWebActorDraws(mViewer->getFrameStamp()->getFrameNumber()); // OT3-1108: window.__omwActorDraws
 #endif
 
         mResourceSystem->getSceneManager()->getShaderManager().update(*mViewer);
+        mResourceSystem->getImageManager()->refillCutOff();
 
         // OT3-1157: one generated map at most, on a frame under the tier's target (idle time).
         if (mGeneratedMaps != nullptr)
@@ -858,6 +1016,8 @@ namespace MWRender
 #endif
         }
 
+        updateLampShadows(paused ? 0.f : dt);
+
         mWater->setRainIntensity(mSky->getRainRipplesEnabled() ? mSky->getPrecipitationAlpha() : 0.f);
 
         mWater->update(dt, paused);
@@ -869,7 +1029,7 @@ namespace MWRender
             const MWWorld::Ptr& player = mPlayerAnimation->getPtr();
             osg::Vec3f playerPos(player.getRefData().getPosition().asVec3());
 
-            float windSpeed = mSky->getBaseWindSpeed();
+            float windSpeed = mSky->isEnabled() ? mSky->getBaseWindSpeed() : 0.f; // no wind indoors (OT3-1253)
             mSharedUniformStateUpdater->setWindSpeed(windSpeed);
             mSharedUniformStateUpdater->setPlayerPos(playerPos);
         }
@@ -892,6 +1052,9 @@ namespace MWRender
 
         updateWaterLook(paused ? 0.f : dt, mCamera->getPosition());
 
+        // OT3-2729: the nearer of the two: a step down moves the far plane at once and the fog over 1.5 s.
+        mFog->setRoomReach(mFogViewDistance.mInit ? std::min(mFogViewDistance.mCur, mViewDistance) : mViewDistance,
+            mSkyBlending ? Settings::fog().mSkyBlendingStart.get() : 1.f);
         float fogStart = mFog->getFogStart(isUnderwater);
         float fogEnd = mFog->getFogEnd(isUnderwater);
 
@@ -918,6 +1081,7 @@ namespace MWRender
         mStateUpdater->setFogStart(fogStart);
         mStateUpdater->setFogEnd(fogEnd);
         setFogColor(fogColor);
+        mWater->setSceneFog(fogStart, fogEnd, fogColor);
         {
             // OT3-1186: set only on a change, so the uniform's modified count (and WebGPU's material
             // block) stays put between weather updates.
@@ -942,30 +1106,38 @@ namespace MWRender
         stateUpdater->setSkyColor(mSky->getSkyColor());
         mPostProcessor->setUnderwaterFlag(isUnderwater);
 
-        updatePbrLite(paused ? 0.f : dt, fogColor);
+        updatePbrLite(paused ? 0.f : dt, fogColor, isUnderwater);
     }
 
-    void RenderingManager::updatePbrLite(float dt, const osg::Vec4f& fogColor)
+    void RenderingManager::updatePbrLite(float dt, const osg::Vec4f& fogColor, bool underwater)
     {
         if (!Settings::shaders().mPbrLite)
             return;
         // OT3-1216: the world's wetness follows the weather's rain (its transition factor included),
-        // soaking over 30 s and drying over 3 minutes (pbrmath.hpp). Indoors the sky is off: the
-        // ramp keeps the last rain it saw, and what the shader gets is 0 (covered interiors stay dry).
+        // soaking over 30 s and drying over 3 minutes (pbrmath.hpp). Indoors the sky is off: what the
+        // shader gets is 0 (covered interiors stay dry) and the ramp dries on. OT3-2850: who comes out into the
+        // rain, arrives or logs in there finds the ground wet, not dry and darkening for half a minute.
         const bool exposed = mSky->isEnabled();
         const float rain = exposed && mSky->hasRain() ? mSky->getPrecipitationAlpha() : 0.f;
-        if (exposed)
-            mPbrWetness = SceneUtil::Pbr::wetnessStep(mPbrWetness, rain, dt);
-        const float wet = Settings::shaders().mPbrWetness && exposed ? mPbrWetness : 0.f;
+        mPbrWetness = SceneUtil::Pbr::wetnessAt(mPbrWetness, mPbrLastRain, rain, mPbrWasExposed, exposed, dt);
+        mPbrLastRain = rain;
+        mPbrWasExposed = exposed;
+        // OT3-2556: no rain falls on the bed of the sea: with the eye under water nothing is wet (nor is the land above).
+        const float wet = Settings::shaders().mPbrWetness && exposed && !underwater ? mPbrWetness : 0.f;
 
         // OT3-1208: the hemisphere the ambient specular reflects. Outdoors: the weather's sky colour,
         // the fog colour at the horizon, the ambient at half below; indoors all three from the ambient.
+        // Under water the fog there is all there is to mirror, above too (OT3-2556).
         const osg::Vec3f ambient(mAmbientColor.r(), mAmbientColor.g(), mAmbientColor.b());
-        const osg::Vec3f sky = exposed ? osg::Vec3f(mSky->getSkyColor().r(), mSky->getSkyColor().g(), mSky->getSkyColor().b()) : ambient;
-        const osg::Vec3f horizon = exposed ? osg::Vec3f(fogColor.r(), fogColor.g(), fogColor.b()) : ambient;
+        const osg::Vec3f room = ambient + mRoomFill; // OT3-2791: read indoors only, where configureAmbient has set it
+        const osg::Vec3f horizon = exposed ? osg::Vec3f(fogColor.r(), fogColor.g(), fogColor.b()) : room;
+        const osg::Vec3f sky = !exposed
+            ? room
+            : underwater ? horizon
+                         : osg::Vec3f(mSky->getSkyColor().r(), mSky->getSkyColor().g(), mSky->getSkyColor().b());
         const osg::Vec4f state(Settings::shaders().mPbrAmbientSpecular ? 1.f : 0.f, wet,
             Settings::shaders().mPbrGlass ? 1.f : 0.f, 0.f);
-        mSharedUniformStateUpdater->setPbr(state, sky, horizon, ambient * 0.5f);
+        mSharedUniformStateUpdater->setPbr(state, sky, horizon, (exposed ? ambient : room) * 0.5f);
     }
 
     // OT3-1306 / OT3-1335 / OT3-1315 / OT3-1147 / OT3-1356: the water at the camera (its class from the
@@ -996,11 +1168,14 @@ namespace MWRender
             }
         }
 
-        // The enclosure (share of land within 1.5 cells) only matters where the region can be swamp;
-        // 24 height reads once a second.
+        // The land within 1.5 cells: the swamp's share where the region can be swamp, and how open the water is to the sea,
+        // for the surf (OT3-2528). 24 height reads once a second.
         mWaterEnclosureTimer -= dt;
-        if (swampiness <= 0.f)
+        if (!cell || !cell->isExterior())
+        {
             mWaterSwampTarget = 0.f;
+            mWaterOpen = 0;
+        }
         else if (mWaterEnclosureTimer <= 0.f || !mWaterLookInit)
         {
             mWaterEnclosureTimer = 1.f;
@@ -1014,17 +1189,23 @@ namespace MWRender
                     const osg::Vec3f at(cameraPos.x() + radius * std::cos(a), cameraPos.y() + radius * std::sin(a), 0.f);
                     land[n++] = getTerrainHeightAt(at, cell->getWorldSpace()) > level;
                 }
-            mWaterSwampTarget = WaterLook::swampBlend(swampiness, WaterLook::enclosureOf(land, n));
+            mWaterSwampTarget = WaterLook::swampAt(swampiness, land, WaterLook::kEnclosureRings, WaterLook::kEnclosureDirs);
+            mWaterOpen = WaterLook::openDirections(land, WaterLook::kEnclosureRings, WaterLook::kEnclosureDirs);
         }
 
         const WaterLook::Mixed target = WaterLook::waterAt(classId, mWaterSwampTarget);
         const float t = mWaterLookInit ? dt : 1e6f; // the first frame (and a load) takes the target at once
+        // OT3-2066: the sea's state from the weather's wind (the sky's, eased over a weather change).
+        const int seaLevel = Settings::water().mWebSeaState;
+        mWaterSea.step(seaLevel > 0 ? WaterLook::seaStateFor(mSky->getBaseWindSpeed(), mWaterSwampTarget, interior) : 0.f,
+            dt, !mWaterLookInit);
         for (int i = 0; i < 3; ++i)
         {
             mWaterK[i] = WaterLook::approach(mWaterK[i], target.k[i], t);
             mWaterDeep[i] = WaterLook::approach(mWaterDeep[i], target.deep[i], t);
         }
         mWaterCaustics = WaterLook::approach(mWaterCaustics, target.caustics, t);
+        mWaterSurf = WaterLook::approach(mWaterSurf, WaterLook::surfFor(mSky->getBaseWindSpeed(), mWaterOpen, interior), t, 4.f);
         mWaterLookInit = true;
 
         // U2: the underwater fog colour (level 1 and up; CPU only).
@@ -1038,17 +1219,19 @@ namespace MWRender
         const osg::Vec3f sunDir = osg::Vec3f(sunPos.x(), sunPos.y(), sunPos.z());
         const float sunHeight = sunDir.length() > 0.f ? sunDir.z() / sunDir.length() : 1.f;
         if (colour >= 1)
-            mFog->setUnderwaterLook(WaterLook::underwaterLightScale(mWaterSunVis, sunHeight, interior),
+            mFog->setUnderwaterLook(WaterLook::underwaterLightScale(mWaterDaylight, sunHeight, interior),
                 osg::Vec3f(WaterLook::regionTint(now, 0), WaterLook::regionTint(now, 1), WaterLook::regionTint(now, 2)));
         else
             mFog->setUnderwaterLook(1.f, osg::Vec3f(1.f, 1.f, 1.f));
 
         Water::Look look;
-        look.mLook = osg::Vec4f(caustics ? mWaterCaustics : 0.f, colour >= 2 ? 1.f : 0.f, foam ? 1.f : 0.f, 0.f);
+        look.mLook = osg::Vec4f(caustics ? mWaterCaustics : 0.f, colour >= 2 ? 1.f : 0.f, foam ? mWaterSurf : 0.f,
+            Settings::water().mWebShoreTint && !interior ? 1.f : 0.f);
         look.mAbsorb = osg::Vec3f(mWaterK[0], mWaterK[1], mWaterK[2]) / WaterLook::sUnitsPerMetre;
         look.mDeep = osg::Vec3f(mWaterDeep[0], mWaterDeep[1], mWaterDeep[2]);
         const osg::Vec4f uw = mFog->getFogColor(true);
         look.mUnderwaterColour = osg::Vec3f(uw.x(), uw.y(), uw.z());
+        look.mSea = osg::Vec4f(mWaterSea.mState, static_cast<float>(mWaterSea.mExtra), seaLevel >= 2 && !interior ? 1.f : 0.f, 0.f);
         mWater->setLook(look);
     }
 
@@ -1410,6 +1593,7 @@ namespace MWRender
             mPlayerNode->setNodeMask(Mask_Player);
             mPlayerNode->setName("Player Root");
             mSceneRoot->addChild(mPlayerNode);
+            SceneUtil::capActorLight(*mPlayerNode); // OT3-2871: in first person the hand and the torch
 #ifdef __EMSCRIPTEN__
             countWebActorDraws(mPlayerNode); // OT3-1108: the player's body is an actor's draws too
 #endif
@@ -1520,8 +1704,7 @@ namespace MWRender
 
         // Since our fog is not radial yet, we should take FOV in account, otherwise terrain near viewing distance may
         // disappear. Limit FOV here just for sure, otherwise viewing distance can be too high.
-        float distanceMult = std::cos(osg::DegreesToRadians(std::min(fov, 140.f)) / 2.f);
-        mTerrain->setViewDistance(mViewDistance * (distanceMult ? 1.f / distanceMult : 1.f));
+        mTerrain->setViewDistance(getTerrainViewDistance(mViewDistance));
 
         if (mPostProcessor)
         {
@@ -1545,6 +1728,9 @@ namespace MWRender
 
         mTerrain->updateTextureFiltering();
         mWater->processChangedSettings({});
+#ifdef OMW_WEBGPU
+        WebGpu::textureFiltersChanged();
+#endif
 
         mViewer->startThreading();
     }
@@ -1577,7 +1763,10 @@ namespace MWRender
         RenderingManager::WorldspaceChunkMgr newChunkMgr;
 
         const float lodFactor = Settings::terrain().mLodFactor;
-        const bool groundcover = Settings::groundcover().mEnabled && worldspace == ESM::Cell::sDefaultWorldspaceId;
+        // OT3-1065 row 45: [Groundcover] procedural turns the groundcover path on by itself (no plugin).
+        const bool proceduralGroundcover = Settings::groundcover().mProcedural;
+        const bool groundcover = (Settings::groundcover().mEnabled || proceduralGroundcover)
+            && worldspace == ESM::Cell::sDefaultWorldspaceId;
         const bool distantTerrain = Settings::terrain().mDistantTerrain;
         const double expiryDelay = Settings::cells().mCacheExpiryDelay;
         if (distantTerrain || groundcover)
@@ -1604,7 +1793,9 @@ namespace MWRender
                 const float density = Settings::groundcover().mDensity;
 
                 newChunkMgr.mGroundcover = std::make_unique<Groundcover>(
-                    mResourceSystem->getSceneManager(), density, groundcoverDistance, mGroundCoverStore);
+                    mResourceSystem->getSceneManager(), density, groundcoverDistance, mGroundCoverStore,
+                    proceduralGroundcover ? mTerrainStorage.get() : nullptr,
+                    Settings::groundcover().mWebGroundTint ? mTerrainStorage.get() : nullptr);
                 quadTreeWorld->addChunkManager(newChunkMgr.mGroundcover.get());
                 mResourceSystem->addResourceManager(newChunkMgr.mGroundcover.get());
             }
@@ -1615,8 +1806,7 @@ namespace MWRender
                 mTerrainStorage.get(), Mask_Terrain, worldspace, expiryDelay, Mask_PreCompile, Mask_Debug);
 
         newChunkMgr.mTerrain->setTargetFrameRate(Settings::cells().mTargetFramerate);
-        float distanceMult = std::cos(osg::DegreesToRadians(std::min(mFieldOfView, 140.f)) / 2.f);
-        newChunkMgr.mTerrain->setViewDistance(mViewDistance * (distanceMult ? 1.f / distanceMult : 1.f));
+        newChunkMgr.mTerrain->setViewDistance(getTerrainViewDistance(mViewDistance));
         newChunkMgr.mTerrain->enableHeightCullCallback(Settings::terrain().mWaterCulling);
 
         return mWorldspaceChunks.emplace(worldspace, std::move(newChunkMgr)).first->second;
@@ -1670,7 +1860,8 @@ namespace MWRender
             {
                 mWater->processChangedSettings(changed);
             }
-            else if (it->first == "Shaders" && it->second == "minimum interior brightness")
+            else if (it->first == "Shaders"
+                && (it->second == "minimum interior brightness" || it->second == "web room shape"))
             {
                 if (MWMechanics::getPlayer().isInCell())
                     configureAmbient(*MWMechanics::getPlayer().getCell()->getCell());
@@ -1761,6 +1952,25 @@ namespace MWRender
         {
             updateProjectionMatrix();
         }
+    }
+
+    float RenderingManager::getTerrainViewDistance(float viewDistance) const
+    {
+        const float fov = mFieldOfViewOverridden ? mFieldOfViewOverride : mFieldOfView;
+        const float distanceMult = std::cos(osg::DegreesToRadians(std::min(fov, 140.f)) / 2.f);
+        return viewDistance * (distanceMult ? 1.f / distanceMult : 1.f);
+    }
+
+    MWMP::TerrainReach RenderingManager::getTerrainReach(ESM::RefId worldspace, float viewDistance) const
+    {
+        MWMP::TerrainReach reach;
+        if (!Settings::terrain().mDistantTerrain)
+            return reach;
+        reach.mDistance = getTerrainViewDistance(viewDistance);
+        reach.mLodFactor = Settings::terrain().mLodFactor;
+        reach.mMinSize = ESM::isEsm4Ext(worldspace) ? 1 / 2.f : 1 / 8.f; // as Terrain::QuadTreeWorld
+        mTerrainStorage->getBounds(reach.mMinX, reach.mMaxX, reach.mMinY, reach.mMaxY, worldspace);
+        return reach;
     }
 
     void RenderingManager::setViewDistance(float distance, bool delay, bool glide)
@@ -1975,6 +2185,40 @@ namespace MWRender
                 osg::Vec2i(ptr.getCell()->getCell()->getGridX(), ptr.getCell()->getCell()->getGridY())))
             mTerrain->rebuildViews();
     }
+    bool RenderingManager::pagingAsksScripts() const
+    {
+        return mObjectPaging != nullptr && Settings::terrain().mObjectPagingScriptState;
+    }
+
+    bool RenderingManager::pagingSetSelfStates(std::map<ESM::RefId, bool> hiddenByScript)
+    {
+        if (!pagingAsksScripts() || !mObjectPaging->setSelfStates(std::move(hiddenByScript)))
+            return false;
+        mTerrain->rebuildViews();
+        return true;
+    }
+
+    bool RenderingManager::pagingCellLeft(const MWWorld::CellStore& cell)
+    {
+        if (!pagingAsksScripts() || !cell.isExterior())
+            return false;
+        std::vector<ObjectPaging::LeftObject> objects;
+        const auto add = [&](const auto& list) {
+            for (const auto& ref : list.mList)
+                if (!ref.mBase->mScript.empty() && !ref.isDeleted())
+                    objects.push_back({ ref.mBase->mScript, ref.mRef.getPosition().asVec3(), !ref.mData.isEnabled() });
+        };
+        add(cell.getReadOnlyActivators());
+        add(cell.getReadOnlyDoors());
+        if (Settings::terrain().mObjectPagingLamps)
+            add(cell.getReadOnlyLights());
+        const osg::Vec2i position(cell.getCell()->getGridX(), cell.getCell()->getGridY());
+        if (!mObjectPaging->cellLeft(position, objects))
+            return false;
+        mTerrain->rebuildViews();
+        return true;
+    }
+
     bool RenderingManager::pagingUnlockCache()
     {
         if (mObjectPaging && mObjectPaging->unlockCache())

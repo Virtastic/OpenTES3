@@ -25,25 +25,27 @@
 //       hitn: only as a logged seam; the kill judged on every client: s995's rule), captain (into
 //       the census office: SEAM; "morrowind" then "duties": A1_1 1, 87 gold, the package, the
 //       directions), report (into Caius's house: SEAM; the package handed over, "Yes": A1_1 14 and
-//       the Blades -- behind at 1 is a GAP: not moved, helper gold, told to catch up), catch-up
-//       (behind delivers its OWN package: 14 and the Blades), orders (A1_1 18, 200 gold: behind,
-//       now at 14, is CREDITED 18, without the gold), orders2 ("Continue": A1_2 1), hasphat (into
-//       the Fighters Guild: SEAM; "favor": A1_2 5), mg-hall (SEAM), mg-join, mg-take (MG 10),
-//       mg-hand (mushrooms given: SEAM; 100, four potions, +5 guild reputation, the leader's
-//       alone -- behind is CREDITED 100), and every member who never started takes it then (an
-//       outside member joins the guild by real dialogue first).
+//       the Blades -- behind at 1, where the leader stood, is CREDITED 14 and joined to the Blades,
+//       its own package still in its pack: findings 471, 088), orders (A1_1 18, 200 gold: behind is
+//       CREDITED 18, without the gold), orders2 ("Continue": A1_2 1), catch-up (behind asks Caius
+//       for orders itself: A1_2 1), hasphat (into the Fighters Guild: SEAM; "favor": A1_2 5: behind
+//       CREDITED 5), mg-hall (SEAM), mg-join, mg-take (MG 10), mg-hand (mushrooms given: SEAM; 100,
+//       four potions, +5 guild reputation -- behind is CREDITED 100 with four potions and the
+//       reputation of its own: findings 095, 086), and every member who never started takes it then
+//       (an outside member joins the guild by real dialogue first).
 //   m2: setup, party, mg-join, mg-take, mg-hand, mg-fresh-takes, mg-outside-takes, relog (behind on
 //       a fresh browser: its CREDITED 100, every journal line, gold, factions, cell, party kept),
-//       report (into Caius's house: SEAM; behind at 12 is CREDITED 14 but is NOT a Blade), orders
-//       (behind CREDITED 18, no 200 gold), orders2, catch-up (behind asks Caius for orders itself:
-//       A1_2 1), hasphat (behind, now at A1_2 1, is CREDITED 5).
+//       report (into Caius's house: SEAM; behind at 12 told him "No": "Yes" is its own answer to give,
+//       so 14 does not move it: finding 094), orders (18: behind, at 12 with the leader gone on from
+//       14, is a GAP: not moved, helper gold, told to catch up), catch-up (behind tells Caius "Yes"
+//       itself: 14 and the Blades), orders2, hasphat (behind, never on A1_2, is paid as a helper).
 // A CREDITED WRITE (s995's): every member made "at the keyboard" (a short walk), each one's stage,
-// gold and cell read, the server's rule applied (playtest.mjs expectWrite: credit / gap / helper /
+// gold and cell read, the server's rule applied (playtest.mjs expectWrite: credit / gap / own / helper /
 // absent, exact gold, the daily cap); the game does the write by real dialogue; each member's OWN
-// engine is read and judged. Then what is the WRITER'S ALONE (playtest-mq.mjs judgeRewards): its
-// gold exactly its reward, the package, the directions, the potions and the mushrooms; nobody
-// else's pack moves; the Blades (PCJoinFaction) and the guild reputation (ModPCFacRep) move for the
-// writer only -- a credited member's journal moves and nothing else.
+// engine is read and judged. Then the REWARDS (playtest-mq.mjs judgeRewards): the writer's gold exactly
+// its reward, the package, the directions, the potions and the mushrooms; a CREDITED member gets the
+// line's items, its faction and its reputation, never its gold (creditGives), and gives up nothing;
+// nobody else's pack, factions or reputation move.
 //
 // NOT BLOCKED: everyone who was behind or never started plays their own step after the party is
 // past it (catch-up, mg-*-takes) and is judged the same way: talk (Caius, the captain and Ajira
@@ -76,7 +78,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   budgetOf, classifyClient, classifyServer, expectKill, expectWrite, globalsDelta, gpuModeVerdict, invDelta, judgeKill, judgeWrite,
-  namesIn, pickWildMark, playtestRules, readEach, rendererVerdict, reportHtml, verdict, createLedger,
+  namesIn, pickWildMark, playtestRules, questRows, readEach, rendererVerdict, reportHtml, verdict, createLedger,
 } from '../playtest.mjs';
 import { ANTABOLIS, BLADES, FIND, ITEMS, MAGES, MQ_QUESTS, ROLE_TEXT, SHROOMS, TALK, inFaction, judgeRewards, planMq, readMqConfig, talkOf } from '../playtest-mq.mjs';
 import { BOOT, RETAIL, STEP, hitUntil, partyUp, realTables } from './_phase.mjs';
@@ -138,7 +140,7 @@ function newSession(ctx) {
   const labels = PLAN.flatMap((p) => p.members.map((m) => m.label));
   const S = {
     ctx, labels, clients: new Map(), prev: new Map(), ledger: createLedger(), phase: {}, beatNow: {},
-    srvLine: 0, clientLine: new Map(), anCursor: new Map(), worldCursor: 0, home: {}, stages: {}, dropped: 0, away: new Set(),
+    srvLine: 0, clientLine: new Map(), anCursor: new Map(), worldCursor: 0, home: {}, rows: {}, dropped: 0, away: new Set(),
     report: {
       scenario: 's996', title: 's996 agent playtest: the main quest and the Mages Guild in mixed-progress parties (OT3-159)', ticket: 'OT3-159',
       runId: ctx.runId, startedAt: new Date().toISOString(), finishedAt: null,
@@ -334,7 +336,7 @@ async function creditedWrite(S, P, step, act) {
   const writerLabel = labelOf(P, step.write.by);
   await keepPresent(S, P, writerLabel);
   const writer = S.c(writerLabel);
-  const itemIds = [...new Set([GOLD, ...Object.keys(step.gets ?? {}), ...Object.keys(step.takes ?? {})])];
+  const itemIds = [...new Set([GOLD, ...Object.keys(step.gets ?? {}), ...Object.keys(step.takes ?? {}), ...Object.keys(S.rows[quest].items?.[idx] ?? {})])];
   const before = {}, items0 = {}, members = [], chat0 = {}, fac0 = {}, rep0 = {};
   for (const m of P.members) {
     const c = S.c(m.label);
@@ -343,13 +345,14 @@ async function creditedWrite(S, P, step, act) {
     items0[m.label] = await itemsOf(c, itemIds);
     fac0[m.label] = await factionsNow(c);
     if (step.rep) rep0[m.label] = await standingOf(c, step.rep.faction);
-    members.push({ label: m.label, cell: await cellOf(c), stage, level: 1 });
+    members.push({ label: m.label, cell: await cellOf(c), stage, factions: fac0[m.label], level: 1 });
     chat0[m.label] = String(await c.eval('String(window.omw.state.chatLog||"")')).length;
   }
   const w = members.find((m) => m.label === writerLabel);
   const apart = members.filter((m) => m.cell.toLowerCase() !== w.cell.toLowerCase());
   if (apart.length) S.soft(P, step.beat, 'apart', `${apart.map((m) => `${m.label} in "${m.cell}"`).join(', ')}: not beside the writer in "${w.cell}" (judged absent)`);
-  const rows = expectWrite({ quest, idx, stages: S.stages[quest], writer: w, members, ledger: S.ledger });
+  const rows = expectWrite({ quest, idx, row: S.rows[quest], writer: w, members, ledger: S.ledger });
+  const gives = Object.fromEntries(rows.filter((r) => r.kind === 'credit').map((r) => [r.label, r.gives]));
   ctx.log(`[${P.id}] ${step.beat}: ${writerLabel} -> ${quest} ${idx}; expected ${rows.map((r) => `${r.label} ${r.kind}${r.gold ? ` +${r.gold}` : ''}`).join(', ')}`);
   await act();
   await writer.waitFor(stageExpr(quest, idx), STEP, `${writerLabel}'s own journal reached ${quest} ${idx} (now ${await stageOf(writer, quest)})`);
@@ -366,26 +369,31 @@ async function creditedWrite(S, P, step, act) {
   const met = (o) => rows.every((r) => (o[r.label]?.stage ?? null) === (r.stageAfter ?? null) && (r.gold === null || o[r.label]?.goldDelta >= r.gold) && (!r.told || o[r.label]?.told));
   for (const until = Date.now() + STEP; Date.now() < until && !met(observed); await ctx.sleep(1_500)) observed = await read();
   // The faction mirror is a beat behind the journal (s444, OT3-618): wait for the writer's join.
+  for (const [label, g] of Object.entries(gives)) {
+    for (const [id, n] of Object.entries(g.items)) await countUntil(ctx, S.c(label), id, (have) => have >= items0[label][id] + n, STEP).catch(() => {});
+  }
   if (step.joins) await writer.waitFor(`(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f)if(k.toLowerCase()===${JSON.stringify(step.joins)}&&f[k]!==null&&String(f[k])!=="")return true;return false;})()`, STEP, `${writerLabel} joined ${step.joins}`).catch(() => {});
   await ctx.sleep(4_000); // what must NOT arrive has had its chance (s406's settle)
   observed = await read();
   S.check(P, step.beat, judgeWrite(quest, idx, rows, observed));
-  // What is the writer's alone.
+  // What each one got: the writer its reward, a credited member what the credit brings.
   const items1 = {};
   for (const m of P.members) items1[m.label] = await itemsOf(S.c(m.label), itemIds);
-  S.check(P, step.beat, judgeRewards(step, writerLabel, P.members.map((m) => m.label), items0, items1));
+  S.check(P, step.beat, judgeRewards(step, writerLabel, P.members.map((m) => m.label), items0, items1, rows));
   for (const m of P.members) {
     const now = await factionsNow(S.c(m.label));
     const want = [...fac0[m.label]];
     if (m.label === writerLabel && step.joins && !want.includes(step.joins)) want.push(step.joins);
+    want.push(...(gives[m.label]?.join ?? []));
+    const who = m.label === writerLabel ? 'the writer' : gives[m.label] ? 'credited' : 'not the writer';
     const same = want.length === now.length && want.every((f) => now.includes(f));
     S.ok(P, step.beat, `factions ${step.beat} ${m.label}`, same,
-      `${m.label === writerLabel ? 'the writer' : 'not the writer'}: in [${now.join(', ')}], want [${want.join(', ')}]${step.joins ? ` (${step.joins} is joined by the writer's own result script, never by a credit)` : ''}`, m.label);
+      `${who}: in [${now.join(', ')}], want [${want.join(', ')}]${step.joins ? ` (${step.joins} is joined by the writer's result script and by a credit of its stage)` : ''}`, m.label);
     if (step.rep) {
       const r = await standingOf(S.c(m.label), step.rep.faction);
-      const wantRep = (rep0[m.label].rep || 0) + (m.label === writerLabel ? step.rep.by : 0);
+      const wantRep = (rep0[m.label].rep || 0) + (m.label === writerLabel ? step.rep.by : gives[m.label]?.rep[step.rep.faction] ?? 0);
       S.ok(P, step.beat, `${step.rep.faction} reputation ${m.label}`, (r.rep || 0) === wantRep,
-        `rep ${r.rep || 0} (was ${rep0[m.label].rep || 0}; want ${wantRep}: ModPCFacRep ${step.rep.by} is the speaker's)`, m.label);
+        `rep ${r.rep || 0} (was ${rep0[m.label].rep || 0}; want ${wantRep}: ModPCFacRep ${step.rep.by} is the speaker's and a credited member's)`, m.label);
     }
   }
   return { rows, observed, before };
@@ -632,17 +640,14 @@ async function playParty(S, P) {
   }
 }
 
-/** The stage lists the server reads (the run's phase tables), else playtest-mq.mjs's. */
-function stageLists(S) {
+/** The quests' rows as the server reads them (the run's phase tables), else playtest-mq.mjs's. */
+function loadRows(S) {
   const dir = realTables();
   let table = null;
   try { if (dir && existsSync(join(dir, 'phase-quests.json'))) table = JSON.parse(readFileSync(join(dir, 'phase-quests.json'), 'utf8')); } catch { table = null; }
-  for (const [q, def] of Object.entries(MQ_QUESTS)) {
-    const live = table?.[q]?.stages;
-    S.stages[q] = Array.isArray(live) && live.length ? live : def.stages;
-    if (!Array.isArray(live)) S.soft(null, 'boot', 'tables', `no stage list for ${q} in the run's phase tables (${dir ?? 'none'}): using ${JSON.stringify(def.stages)}`);
-    else if (JSON.stringify(live) !== JSON.stringify(def.stages)) S.soft(null, 'boot', 'tables', `${q}: the tables list ${JSON.stringify(live)}, playtest-mq.mjs ${JSON.stringify(def.stages)} (the tables are used)`);
-  }
+  const { rows, notes } = questRows(MQ_QUESTS, table, dir ?? 'none');
+  S.rows = rows;
+  for (const n of notes) S.soft(null, 'boot', 'tables', n);
 }
 
 function writeReport(S) {
@@ -668,7 +673,7 @@ export default async function run(ctx) {
   try {
     S.report.gpu = gpuModeVerdict(process.env.SMOKE_GL);
     if (!S.report.gpu.ok) throw new Error(`the playtest runs on the GPU only: ${S.report.gpu.why}`);
-    stageLists(S);
+    loadRows(S);
     const parties = PLAN.map((p) => ({ ...p, done: {} }));
     if (CFG.sequential) {
       for (const P of parties) {

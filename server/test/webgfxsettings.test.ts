@@ -169,8 +169,10 @@ test('OT3-958: the thick weathers\' fog never moves with the dynamic view distan
   assert.equal(minFloor, 4096);
   // Which weathers' fog follows the distance somewhere in [floor, ceiling]. At the old 16384
   // reference high's list stopped at overcast (rain ended at 7373, under high's 8192 floor).
+  // Row 36 (maintainer 2026-12-10): high's ceiling is 24576, so its floor is 12288 and rain and
+  // thunderstorm end inside it again: high's list stops at overcast.
   const FOLLOWS: Record<string, string[]> = {
-    high: ['clear', 'cloudy', 'overcast', 'rain', 'thunderstorm'],
+    high: ['clear', 'cloudy', 'overcast'],
     mid: ['clear', 'cloudy', 'overcast', 'rain', 'thunderstorm', 'snow'],
     low: ['clear', 'cloudy', 'overcast', 'rain', 'thunderstorm', 'snow'],
   };
@@ -217,7 +219,7 @@ test('the web FogManager clips the weather\'s land fog through WebFog::distantLa
   const body = src.slice(src.indexOf('void FogManager::configure(float viewDistance, float fogDepth'), src.indexOf('float FogManager::getFogStart'));
   const web = body.slice(body.indexOf('#ifdef __EMSCRIPTEN__'), body.indexOf('#else'));
   srcMatch(web, /WebFog::distantLandFog\(Settings::fog\(\)\.mDistantLandFogStart,\s*Settings::fog\(\)\.mDistantLandFogEnd, dlFactor, dlOffset, viewDistance\)/);
-  srcMatch(web, /mLandFogStart = land\.mStart;\s*mLandFogEnd = land\.mEnd;/);
+  srcMatch(web, /mLandFogStart = WebFog::earlyFogStart\(\s*land, [^;]*;\s*mLandFogEnd = land\.mEnd;/);
   // The weather (weather.cpp) passes the fog's view distance: RenderingManager::mViewDistance as it
   // glides (OT3-1047), which the Options slider moves (snapping).
   const rm = readFileSync(join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), 'utf8');
@@ -234,7 +236,8 @@ test('the composite-map A/B knobs write nothing by default and the engine key wh
   for (const tier of ['low', 'mid', 'high']) {
     const t = pageSettings(`?tier=${tier}`, { mp: true }).get('Terrain')!;
     assert.equal(t.has('composite map level'), false, `${tier}: engine default composite map level`);
-    assert.equal(t.has('composite map resolution'), false, `${tier}: engine default composite map resolution`);
+    // OT3-2065: high's distant land writes 1024; the other tiers keep the engine's 512.
+    assert.equal(t.get('composite map resolution'), tier === 'high' ? '1024' : undefined, `${tier}: composite map resolution`);
   }
   const ab = pageSettings('?tier=high&complevel=1&compres=1024', { mp: true }).get('Terrain')!;
   assert.equal(ab.get('composite map level'), '1');
@@ -291,5 +294,28 @@ test('every key the page writes is a real engine setting in its section', both, 
         }
       }
     }
+  }
+});
+
+test('finding 1040: single player keeps the navigation mesh of the places left behind in a cache the machine can afford (low 32 MB, mid 64 MB, high the engine\'s 256 MB)', both, () => {
+  const engine = Number(parseCfg(readFileSync(defaultsPath, 'utf8')).get('Navigator')?.get('max nav mesh tiles cache size'));
+  assert.equal(engine, 268435456, 'the engine default this is measured against');
+  for (const mp of [true, false]) {
+    const got = (tier: string) => pageSettings(`?tier=${tier}`, { mp }).get('Navigator')?.get('max nav mesh tiles cache size');
+    assert.equal(got('low'), String(32 * 1048576));
+    assert.equal(got('mid'), String(64 * 1048576));
+    assert.equal(got('high'), undefined, 'high writes nothing');
+    // The mesh itself stays on: single player's people walk by it, and online the two rooms of character creation.
+    for (const tier of ['low', 'mid', 'high']) assert.equal(pageSettings(`?tier=${tier}`, { mp }).get('Navigator')?.has('enable') ?? false, false);
+  }
+});
+
+test('OT3-1654: the low tier keeps 24 MB of decoded sounds by the engine\'s count (the browser holds twice that); mid and high keep the engine\'s 64', both, () => {
+  const sound = parseCfg(readFileSync(defaultsPath, 'utf8')).get('Sound')!;
+  assert.deepEqual([sound.get('buffer cache min'), sound.get('buffer cache max')], ['56', '64'], 'the engine defaults');
+  for (const mp of [true, false]) {
+    const low = pageSettings('?tier=low', { mp }).get('Sound');
+    assert.deepEqual([low?.get('buffer cache min'), low?.get('buffer cache max')], ['16', '24']);
+    for (const tier of ['mid', 'high']) assert.equal(pageSettings(`?tier=${tier}`, { mp }).get('Sound')?.has('buffer cache max') ?? false, false, tier);
   }
 });

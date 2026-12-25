@@ -46,7 +46,8 @@ namespace MWMP
             uint64_t mBytesOut = 0;
             uint64_t mMsgsIn = 0;
             uint64_t mMsgsOut = 0;
-            uint64_t mDroppedInbound = 0; // dropped because the pending queue exceeded the cap
+            uint64_t mDroppedInbound = 0; // dropped because the pending queue exceeded the cap (Lua asks for a resync)
+            uint64_t mOldPoses = 0; // finding 1518: taken out after a stop; the newer ones stay, so nothing is lost
             uint64_t mMalformed = 0; // bad envelope / unknown type / bad name
         };
 
@@ -106,6 +107,11 @@ namespace MWMP
         // Drains the outbound queue into WS sends (1:1 frame:message for M0).
         void flushOutbound();
 
+        // Finding 1306: a script of the game just started this movie. The one thing said while it plays, ahead of
+        // the frames held for it (flushOutbound, finding 734): the server keeps the character from harm until the
+        // next frame arrives, which is the movie's end. Nothing without a server, nothing on the sim peer.
+        void movieStarted(std::string_view name);
+
         // OT3-764: the arrival of each SessionPong, stamped in the socket's message callback
         // (in the browser a main-thread task between frames, so it never waits for the Lua
         // frame that handles the pong) on the steady clock core.getRealTime reads. `waitMs` is
@@ -137,6 +143,8 @@ namespace MWMP
         };
 
         static constexpr size_t sInboundCap = 4 * 1024 * 1024; // bytes pending before dropping
+
+        static constexpr size_t sBacklog = 64; // messages pending before old poses are looked for
 
         WebSocket mSocket;
         State mState = State::Offline;

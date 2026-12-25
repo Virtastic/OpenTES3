@@ -24,13 +24,17 @@ const OFF = /^(0|false|off|no|run)$/i;
 export const freshPerPlan = (env) => !OFF.test(String(env.QUEST_FRESH ?? '1'));
 
 /** The step's seams in the order the runner meets them: the ones that travel (a `dead` seam with
- *  a cell walks to the victim) first, so the step's own cell and its NPC-side seams (disposition,
- *  local, both run on the speaker's ref) come after the last trip. Stable otherwise. */
+ *  a cell walks to the victim, a `talk` seam to the speaker) first, so the step's own cell and its
+ *  NPC-side seams (disposition, local, both run on the speaker's ref) come after the last trip. Stable
+ *  otherwise; seamWhen says which of the rest wait for the speaker. */
 export function seamOrder(seams) {
   const list = Array.isArray(seams) ? seams : [];
-  const travels = (s) => s && s.k === 'dead' && !!s.cell && Array.isArray(s.pos);
+  const travels = (s) => seamWhen(s) === 'trip';
   return [...list.filter(travels), ...list.filter((s) => !travels(s))];
 }
+
+/** The quest a plan plays: its id, or for another way through a quest ("hh_bankfraud+100") the quest's. */
+export const questOf = (plan) => plan.quest ?? plan.id;
 
 /** True when the character's journal for the quest already stands past this step's stage (a line
  *  of an earlier step set a later stage too: athyn sarethi's "redoran hortator" sets 10 with 5). */
@@ -82,6 +86,15 @@ export const FELL_DZ = 1_000;
 export function approachSides(side = 0, tries = 3) {
   const turns = [0, Math.PI / 3, -Math.PI / 3, Math.PI / 6, -Math.PI / 6];
   return Array.from({ length: Math.max(1, tries) }, (_, i) => side + turns[i % turns.length]);
+}
+
+/** Where to stand 60 units beside `pos`, outdoors never over the border of the speaker's own cell `key`:
+ *  goTo waits for that cell, and co_7's Dralora stands 56 units from the next one. */
+export function besideSpot(key, pos, side = 0) {
+  const spot = [pos[0] + 60 * Math.cos(side), pos[1] + 60 * Math.sin(side)].map(Math.round);
+  const cell = /^(-?\d+),(-?\d+)$/.exec(key);
+  if (!cell) return spot;
+  return spot.map((v, i) => { const low = Number(cell[i + 1]) * 8192; return Math.max(low + 4, Math.min(low + 8188, v)); });
 }
 
 /** How we stand to the NPC: the 3D distance the Activate uses, the flat one, and the height gap
@@ -157,7 +170,7 @@ export function fetchLine(npc, target, pos) {
   const [x, y, z] = pos.map((v) => Math.round(Number(v) || 0));
   return target.interior
     ? `${JSON.stringify(npc)}->PositionCell ${x} ${y} ${z + 10} 0 ${JSON.stringify(target.name)}`
-    : `${JSON.stringify(npc)}->Position ${x} ${y} ${z + 10} 0`;
+    : `${JSON.stringify(npc)}->PositionCell ${x} ${y} ${z + 10} 0 "Seyda Neen"`; // `Position` leaves whoever is indoors there (Pemenie, who had followed into the Caldera mine); any outdoor name does, x and y say where
 }
 
 // ---- THE KILL GOES THROUGH THE HOLDER (OT3-881). killnpc: attaches selfkill.lua to THIS client's
@@ -205,6 +218,12 @@ export function splitWhy(message, max = 900) {
   return { why: head.slice(0, max), tail: rest.join('\n').slice(-1_500) };
 }
 
+/** A short note at the end of a stop's head, where splitWhy keeps it: before the client's last lines, inside the `max` characters. */
+export function noteInWhy(message, note, max = 900) {
+  const cut = '\n--- last logs ---\n', [head, ...rest] = String(message ?? '').split(cut);
+  return [head.slice(0, max - note.length) + note, ...rest].join(cut);
+}
+
 /** The spots a `dead` seam kills at, in order (OT3-884), as { cell, pos, count }: its `spots` (every
  *  placed body, when n > 1: FG_RatHunt's cave rats, one in Drarayne Thelas' house and two in her
  *  storage) grouped by cell, the seam's own cell first; `count` is how many bodies stand there.
@@ -239,6 +258,20 @@ export function deathsOf(log, name) {
   let n = 0;
   for (const line of String(log ?? '').split('\n')) if (line.includes('"event":"player.death"') && line.includes(`"name":${want}`)) n++;
   return n;
+}
+
+/** How many deaths of `rec` the server put down to this character: of its own copies (phase.phase_copy_death names it), or of
+ *  the shared body (the quest.ondeath_grant that names it stands right before the world.kill; only with script classes on).
+ *  The page's mirror names only the record that died last: two deaths within half a second, and it never says the first. */
+export function creditsOf(log, name, rec) {
+  const me = JSON.stringify(String(name ?? '')), it = JSON.stringify(String(rec ?? '').toLowerCase());
+  let copies = 0, grants = 0, granted = false;
+  for (const raw of String(log ?? '').split('\n')) {
+    if (raw.includes('"event":"phase.phase_copy_death"')) { if (raw.toLowerCase().includes(`"recordid":${it}`) && raw.slice(raw.indexOf('"names":')).includes(me)) copies++; }
+    else if (raw.includes('"event":"quest.ondeath_grant"')) { const to = /"to":\[([^\]]*)\]/.exec(raw); granted = !!to && to[1].split(',').includes(me); }
+    else if (raw.includes('"event":"world.kill"')) { if (granted && raw.toLowerCase().includes(`"refid":${it}`)) grants++; granted = false; }
+  }
+  return Math.max(copies, grants);
 }
 
 // ---- A CHARACTER THAT DIES BETWEEN THE CHECKS, A SPEAKER OFF ITS FLOOR (OT3-889). The fb598a53
@@ -422,26 +455,66 @@ export const HIDDEN_MARKERS = new Set(['prisonmarker', 'divinemarker', 'templema
 const usable = (id) => typeof id === 'string' && id !== '' && !HIDDEN_MARKERS.has(id.toLowerCase());
 const GRID = /^(-?\d+),(-?\d+)$/;
 
-/** The record to run a script line on from cell `here`: the plan's via for it; outdoors, a via of a
- *  neighbouring cell (the hook searches the 3x3 around the player); else an actor the probe lists
- *  that is a content ref (its id is not a generated "@0x..."), alive. null when there is none. */
-export function viaFor(here, cells, probe) {
-  const own = cells?.[here]?.via;
-  if (usable(own)) return own;
+/** The records a script line can run on from cell `here`, best first: the plan's via for it; outdoors, a
+ *  via of a neighbouring cell (the hook searches the 3x3 around the player); then the actors the probe
+ *  lists that are content refs (an id that is not a generated "@0x..."), alive. More than one, because the
+ *  first can be switched off for this character: co_9 20 stood 90 s at the Raven Rock mine door, which its
+ *  own quest had not built yet (fa9f1157: "nearestContentRef ex_colony_minedoor ... enabled=false"). */
+export function viasFor(here, cells, probe) {
+  const out = [];
+  const add = (id) => { if (usable(id) && !out.includes(id)) out.push(id); };
+  add(cells?.[here]?.via);
   const g = GRID.exec(String(here ?? ''));
   if (g) {
     const [x, y] = [Number(g[1]), Number(g[2])];
     for (const [key, row] of Object.entries(cells ?? {})) {
       const h = GRID.exec(key);
-      if (h && Math.abs(Number(h[1]) - x) <= 1 && Math.abs(Number(h[2]) - y) <= 1 && usable(row?.via)) return row.via;
+      if (h && Math.abs(Number(h[1]) - x) <= 1 && Math.abs(Number(h[2]) - y) <= 1) add(row?.via);
     }
   }
   for (const [rec, row] of Object.entries(probe ?? {})) {
-    if (rec.includes(':') || !row || row.dead === true || !usable(rec)) continue;
+    if (rec.includes(':') || !row || row.dead === true) continue;
     if (typeof row.id === 'string' && row.id.startsWith('@')) continue; // a leveled spawn or a copy: no content ref
-    return rec;
+    add(rec);
   }
-  return null;
+  return out;
+}
+/** The first of them, or null. */
+export const viaFor = (here, cells, probe) => viasFor(here, cells, probe)[0] ?? null;
+
+/** When a talk or kill step's seam is applied: 'trip' (it walks to its victim, or to somebody whose line
+ *  brings the victim out), 'before' (it can decide who stands where, and needs nobody: bm_moonsugar 10
+ *  looked for Severia Gratius, whom BM_Morale 100 brings, before it was set), 'here' (in the cell, before
+ *  the speaker is looked for) or 'speaker' (on the speaker, or once they are there). */
+export function seamWhen(s) {
+  if (s && (s.k === 'dead' || s.k === 'talk' || s.k === 'put' || s.k === 'led') && !!s.cell && Array.isArray(s.pos)) return 'trip';
+  return ['journal', 'faction', 'vampire'].includes(s?.k) ? 'before' : s?.k === 'global' || (s?.k === 'hour' && s.shows) ? 'here' : 'speaker'; // an hour that brings the speaker out comes before we look for them
+}
+
+/** ... in a kill step. A global beside deaths to travel to is what brings the victims out (tr_mhattack 30: while
+ *  FabAttack is 0 the fabricants' own script says Disable, and the first run waited 60 s for nobody): it goes first. */
+export const killSeamWhen = (s, seams) => (s?.k === 'global' && (seams ?? []).some((x) => x?.k === 'dead' && seamWhen(x) === 'trip') ? 'before' : seamWhen(s));
+/** Whether a step asks for more than one kind of victim: killCountOf names only the last record that died,
+ *  and beside guards who fight too that is often the other kind. */
+export const severalKinds = (step) => new Set([step?.npc, ...(step?.seams ?? []).filter((s) => s.k === 'dead').map((s) => s.npc)].filter(Boolean).map((x) => String(x).toLowerCase())).size > 1;
+
+/** The stages that say a step's script has done its work: its own, and every higher one the plan itself plays. A script
+ *  can write the next stage a frame later (bm_beasts: 40 with the arrow, 50 at once after it), and the page never shows 40. */
+export function stagesReached(plan, step) {
+  const own = (step.oneOf ?? [step.stage]).map(Number), top = Math.max(...own);
+  return [...new Set([...own, ...(plan?.steps ?? []).flatMap((x) => x.oneOf ?? [x.stage]).map(Number).filter((n) => n > top)])];
+}
+/** Where the journal stands for such a step: 'no' (not there yet), 'here', 'past' (at a later stage) or 'other': at a higher
+ *  number that is another way or another end than this plan's (bm_beasts 105: the bear died). A higher number the plan left out
+ *  for any other reason (nobody sets it, somebody is dead by then) is later, not elsewhere. */
+export function stageCame(journal, plan, step) {
+  const j = Number(journal), own = (step.oneOf ?? [step.stage]).map(Number);
+  if (journal === undefined || journal === null || !Number.isFinite(j)) return 'no';
+  if (own.includes(j)) return 'here';
+  if (j <= Math.max(...own)) return 'no';
+  if (stagesReached(plan, step).includes(j)) return 'past';
+  const why = (plan?.skipped ?? []).find((x) => Number(x.stage) === j)?.why;
+  return (plan?.finished ?? []).map(Number).includes(j) || !why || /^(another (branch|way)|an ending of its own|not on the way|the same death)/.test(why) ? 'other' : 'past';
 }
 
 /** The INFO a conversation opened with: the first response of the report that is not a voice bark.
@@ -483,6 +556,9 @@ export function adoptOpenTalk({ mode, lock, npc, firstTalk, helloGreets }) {
 // step whose first conversation can open on its own (`firstTalk`, `helloGreets`) is now taught
 // before the trip to the speaker, so any window that opens on arrival lists it.
 /** Whether a talk step's topic is taught before the trip to its speaker (OT3-935). */
+/** What a talk step still needs of its speaker's liking (`mood`, the disposition its lines ask for) at the disposition the
+ *  window shows; 0 = nothing, or the window does not say. */
+export const moodMissing = (step, disposition) => (step?.mood > 0 && Number.isFinite(disposition) ? Math.max(0, Math.ceil(step.mood - disposition)) : 0);
 export const teachBeforeTrip = (step) => !!(step?.topic && (step.firstTalk || step.helloGreets));
 
 // ---- THE TWO BLOCKS 358f964e LEFT, ONE PER MODE (OT3-898). Both were the runner's, not the game's:
@@ -501,6 +577,12 @@ export const teachBeforeTrip = (step) => !!(step?.topic && (step.firstTalk || st
 
 /** True when a conversation that failed should be made again (OT3-898): the character died since it
  *  began (`d0` deaths counted before the talk, `now` after the failure), twice at most. */
+/** The end of a talk step whose character died again and again beside the speaker (bm_smugglers 90 on fa9f1157:
+ *  Gualtierus Spurius killed it 12 times in 342 s): after the second death nobody goes back. `base`: the deaths
+ *  counted when the character first stood there. */
+export const TALK_DEATHS = 2;
+export const notTalkable = (base, now) => Number(now) - Number(base) >= TALK_DEATHS;
+export const notTalkableNote = (npc, n, fight) => `hostile, not talkable here: the character died ${n} times in the talk to ${npc}${fight === undefined || fight === null ? '' : ` (Fight ${fight})`}`;
 export const talkAgainAfterDeath = (life, d0, now, max = 2) => Number(life) < max && Number(now) > Number(d0);
 
 /** Where A goes after a step in pair mode, before B plays the same step (OT3-898): the next step's

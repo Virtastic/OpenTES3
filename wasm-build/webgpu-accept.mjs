@@ -64,7 +64,7 @@ export const CHAINS = {
 };
 
 /**
- * s1010's plan. Boot `live` on the default page (chain adjustments) and walks the chain through
+ * s1010's plan. Boot `live` with the chain adjustments and walks the chain through
  * TOGGLES at each view, no reload, back to where it started: `back` must be the picture `start`
  * was (the toggle undoes itself), every step must change the picture (the toggle drew), and each
  * chain's pair must match across the renderers. Boot `msaa`: ?aa=4 with bloom from the URL, MSAA
@@ -74,8 +74,10 @@ export const CHAINS = {
 export const POST_PLAN = {
   views: ['inland', 'street'],
   bloomView: 'inland', // the horizon: the sky band bloomlinear must light (bloomSkyLift)
-  // OT3-1115: ?godrays=0 keeps the boot chain 'adjustments' on the high tier (its default adds the god rays).
-  live: { name: 'live', query: '&godrays=0', start: 'adjustments',
+  // The page's default chain is ssao, godrays, bloomlinear, adjustments on high (2026-12-09/10): each is off here, so
+  // the boot chain is adjustments. LDR: BLOOM and SAME were measured without the HDR scene, whose eye adaptation
+  // also goes on between two shots.
+  live: { name: 'live', query: '&ssao=0&godrays=0&bloom=0&hdr=0', start: 'adjustments',
     steps: [
       { shot: 'adjustments', chain: 'adjustments', what: 'the default chain (adjustments: gamma, contrast)' },
       { shot: 'bloom', chain: 'bloom', what: 'bloomlinear switched on in front of adjustments' },
@@ -83,7 +85,7 @@ export const POST_PLAN = {
       { shot: 'none', chain: 'none', what: 'every user technique off: internal_distortion alone' },
       { shot: 'back', chain: 'adjustments', what: 'adjustments switched on again: the first picture', same: 'adjustments' },
     ] },
-  msaa: { name: 'msaa', query: '&aa=4&ppchain=bloomlinear,adjustments', start: 'bloom', samples: 4,
+  msaa: { name: 'msaa', query: '&hdr=0&aa=4&ppchain=bloomlinear,adjustments', start: 'bloom', samples: 4,
     steps: [{ shot: 'msaa-bloom', chain: 'bloom', what: 'MSAA 4x with bloomlinear and adjustments from the URL' }] },
 };
 
@@ -233,6 +235,27 @@ export function pairBoxPx(step, w, h) {
   const b = step?.pairBox === 'dialogue' ? DIALOGUE_WINDOW : null;
   return b ? { x: Math.round(b.x * w), y: Math.round(b.y * h), w: Math.round(b.w * w), h: Math.round(b.h * h) } : null;
 }
+/**
+ * OT3-3074: IS THERE A FIGURE IN THE BOX. On WebGPU the player's figure was missing from the inventory window, and the pair of the
+ * whole frames passed all the same: the box is under 2 % of it. So the box is judged alone: the share of its pixels brighter than
+ * FIGURE_LUM (the empty panel stays under 13). Measured on webgpu-b7c6786's shots, both tours: WebGL2 0.21, WebGPU 0.00.
+ * Fractions of a 1280 x 633 canvas at GUI scale 1, inside the frame: the inventory's read off those shots; the race window's from
+ * its layout (640 x 433, centred), not yet seen in a shot. The WebGL2 shot is the ruler: no figure there and the box is wrong.
+ */
+export const FIGURE_BOXES = { inventory: { x: 39 / 1280, y: 412 / 633, w: 66 / 1280, h: 126 / 633 }, 'chargen-race': { x: 350 / 1280, y: 165 / 633, w: 200 / 1280, h: 185 / 633 } };
+export const FIGURE_LUM = 24, FIGURE_MIN = 0.05;
+export function figureShare(img, step) {
+  const b = FIGURE_BOXES[step], c = cropImage(img, { x: b.x * img.width, y: b.y * img.height, w: b.w * img.width, h: b.h * img.height });
+  let n = 0;
+  for (let i = 0; i < c.data.length; i += 4) if (0.2126 * c.data[i] + 0.7152 * c.data[i + 1] + 0.0722 * c.data[i + 2] > FIGURE_LUM) n++;
+  return n / (c.data.length / 4);
+}
+/** The shares on both renderers -> { pass: true | false | null (not judged), text }. */
+export function figureVerdict(gl, gpu) {
+  const pct1 = (v) => `${Math.round(v * 1000) / 10}%`, text = `the figure fills ${pct1(gl)} of its box on WebGL2, ${pct1(gpu)} on WebGPU`;
+  if (!(gl >= FIGURE_MIN)) return { pass: null, text: `${text}: none on WebGL2, so the box is in the wrong place` };
+  return { pass: gpu >= FIGURE_MIN && gpu >= gl / 2, text };
+}
 /** The file a step's pairBox crop is written to, beside its shot. */
 export const boxFile = (file) => String(file).replace(/\.png$/, '-window.png');
 
@@ -360,6 +383,7 @@ export function guiBufferProblems(lines) {
  * (debug: the roof against the sky in the depth the particles fade by).
  */
 export const DEPTH_PLAN = {
+  query: '&hdr=0', // as POST_PLAN: BLOOM is an LDR number
   shots: [
     { view: 'inland', shot: 'depth', chain: 'debug', depthView: true, what: 'the debug depth view at the horizon: the depth bloomlinear\'s sky test reads' },
     { view: 'inland', shot: 'bloom', chain: 'bloom', what: 'bloomlinear at the horizon: the sky blooms at uSkyFactor, the land only above the threshold' },
@@ -448,6 +472,25 @@ export function bloomSkyLift(base, bloom) {
   if (!Number.isFinite(lift)) return { lift, ok: false, reason: 'not compared: a shot is missing or the sizes differ' };
   const ok = lift >= BLOOM.minSkyLift;
   return { lift, ok, reason: ok ? null : `bloomlinear lifted the sky band by ${lift} (median luminance), wanted >= ${BLOOM.minSkyLift}: the bloom adds no light` };
+}
+
+/**
+ * s1010, since OT3-2522 (6e1aae74f, 22 December): a plain sky must NOT glow. The sky shines only where it is brighter than its own colour
+ * (the sun, the moons), because all of it glowing laid a grey veil over trunks and leaves by day; so the noon sky band stays as it was.
+ * BLOOM.maxSkyMove lies between what clouds move it by themselves (1.4) and what the old glow gave it (6.65).
+ * That a chain runs and adds NOTHING (webgpu-b7c6786) is caught on the ground instead: with every lit surface let through and at full strength
+ * (BLOOM.strong) the pass adds up to half of the light again, about a fifth of the value on the screen; the two lowest fifths of the picture must
+ * rise by BLOOM.minGroundLift. `off`, `bloom`, `strong`: the shots of one view on one renderer without bloom, with it as shipped, with it strong.
+ */
+Object.assign(BLOOM, { maxSkyMove: 3, minGroundLift: 4, strong: { uThreshold: 0, uStrength: 1 }, shipped: { uThreshold: 0.35, uStrength: 0.25 } });
+export function bloomVerdict(off, bloom, strong) {
+  const h = off?.height ?? 0, sky = bandShift(off, bloom, 0, Math.max(1, Math.round(h / 5))), ground = bandShift(off, strong, Math.round(h * 3 / 5), h), reasons = [];
+  if (!Number.isFinite(sky) || !Number.isFinite(ground)) reasons.push('not compared: a shot is missing or the sizes differ');
+  else {
+    if (Math.abs(sky) > BLOOM.maxSkyMove) reasons.push(`bloom moved the plain noon sky by ${sky} (median luminance), wanted at most ${BLOOM.maxSkyMove}: the grey veil of OT3-2522`);
+    if (ground < BLOOM.minGroundLift) reasons.push(`strong bloom lifted the ground by ${ground} (median luminance), wanted >= ${BLOOM.minGroundLift}: the bloom adds no light`);
+  }
+  return { sky, ground, ok: reasons.length === 0, reason: reasons.join('; ') || null };
 }
 
 /** The two renderers' depth views agree on how much of the frame is sky (within `tol`). */

@@ -142,6 +142,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/nameplates.lua
     scripts/mp/partyui.lua
     scripts/mp/reviveui.lua
+    scripts/mp/controlhold.lua
     scripts/mp/deathwait.lua
     scripts/mp/partymap.lua
     scripts/mp/drift.lua
@@ -157,6 +158,9 @@ set(BUILTIN_DATA_FILES
     scripts/mp/scriptorders.lua
     scripts/mp/pickpocket.lua
     scripts/mp/restoregate.lua
+    scripts/mp/bootquiet.lua
+    scripts/mp/bodywait.lua
+    scripts/mp/bootroom.lua
     scripts/mp/chargenseal.lua
     scripts/mp/socialchan.lua
     scripts/mp/l10n.lua
@@ -169,7 +173,9 @@ set(BUILTIN_DATA_FILES
     scripts/mp/walkreport.lua
     scripts/mp/pptoggle.lua
     scripts/mp/placeheal.lua
+    scripts/mp/voidheal.lua
     scripts/mp/pagevis.lua
+    scripts/mp/cutmenu.lua
     scripts/mp/guard.lua
     scripts/mp/outbox.lua
     scripts/mp/social.lua
@@ -231,6 +237,8 @@ set(BUILTIN_DATA_FILES
     shaders/bloomlinear.omwfx
     shaders/debug.omwfx
     shaders/edgeaa.omwfx
+    shaders/smaa.omwfx
+    shaders/contact.omwfx
     shaders/ssao.omwfx
     shaders/godrays.omwfx
     shaders/eyeadapt.omwfx
@@ -327,6 +335,7 @@ set(BUILTIN_DATA_FILES
     mygui/skins.xml
     meshfixes/meshfixes.yaml
     materials/materials.yaml
+    materials/materials-old.yaml
 )
 
 foreach (f ${BUILTIN_DATA_FILES})

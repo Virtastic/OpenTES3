@@ -21,6 +21,7 @@
 #include <components/fx/stateupdater.hpp>
 #include <components/fx/technique.hpp>
 #include <components/misc/strings/algorithm.hpp>
+#include <components/sceneutil/postsunshadow.hpp>
 
 #include "pingpongcanvas.hpp"
 #include "transparentpass.hpp"
@@ -90,7 +91,8 @@ namespace MWRender
             Unit_EyeAdaptation,
             Unit_Normals,
             Unit_Distortion,
-            Unit_NextFree
+            Unit_SunShadow, // OT3-2420: SceneUtil::PostSunShadow's two maps
+            Unit_NextFree = Unit_SunShadow + SceneUtil::PostSunShadow::sMaps
         };
 
         enum Status
@@ -126,6 +128,8 @@ namespace MWRender
 
         osg::ref_ptr<Fx::StateUpdater> getStateUpdater() { return mStateUpdater; }
 
+        SceneUtil::PostSunShadow* getSunShadow() { return mSunShadow.get(); }
+
         const TechniqueList& getTechniques() { return mTechniques; }
 
         const TechniqueList& getTemplates() const { return mTemplates; }
@@ -134,9 +138,16 @@ namespace MWRender
 
         void resize();
 
+#ifdef __EMSCRIPTEN__
+        // Finding 1772: makes this frame's missing render targets through State, before a framebuffer needs them.
+        void makeTargets(osg::State& state) const;
+#endif
+
         Status enableTechnique(std::shared_ptr<Fx::Technique> technique, std::optional<int> location = std::nullopt);
 
         Status disableTechnique(std::shared_ptr<Fx::Technique> technique, bool dirty = true);
+
+        void dropScreenEffects();
 
         bool getSupportsNormalsRT() const { return mNormalsSupported; }
 
@@ -217,8 +228,17 @@ namespace MWRender
         // (the Options checkbox, RenderingManager::processChangedSettings). It is internal (not in
         // getChain for Lua and the HUD, never saved into 'chain') and stays the last technique.
         static constexpr std::string_view sEdgeAntialiasingTechnique = "edgeaa";
+        // OT3-2069: shaders/smaa.omwfx takes edgeaa's place (same slot, same switch) while [Post Processing]
+        // web smaa is on.
+        static constexpr std::string_view sSmaaTechnique = "smaa";
+        static constexpr bool isEdgeAntialiasing(std::string_view name)
+        {
+            return name == sEdgeAntialiasingTechnique || name == sSmaaTechnique;
+        }
         // OT3-1110: shaders/eyeadapt.omwfx, put before the chain by loadChain on a float scene.
         static constexpr std::string_view sEyeAdaptationTechnique = "eyeadapt";
+        // OT3-1133: shaders/contact.omwfx, put before the chain by loadChain.
+        static constexpr std::string_view sContactTechnique = "contact";
         void setEdgeAntialiasing(bool enabled);
 
     private:
@@ -242,6 +262,7 @@ namespace MWRender
 
         osg::ref_ptr<osg::Group> mRootNode;
         osg::ref_ptr<osg::Camera> mHUDCamera;
+        osg::ref_ptr<SceneUtil::PostSunShadow> mSunShadow;
 
         std::array<TextureArray, 2> mTextures;
         std::array<FBOArray, 2> mFbos;

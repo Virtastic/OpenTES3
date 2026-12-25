@@ -6,6 +6,8 @@
 // the landings (the same ones as s1162's).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildEffectTables } from '../src/phase/effectcheck';
+import { creditServer } from './creditserver';
 import { filters, infoOf, landingOf, loadedAt, plansOf, resultHas, retail, shape, skipRetail, skipUnless } from './tmaplan';
 
 const FILE = 's1421-writ-party-behind.mjs';
@@ -44,4 +46,19 @@ test('s1421 on the retail masters: the stage list has a gap, the lines and the l
   const manor = landingOf(m.MANOR.line), hall = landingOf(m.HALL.line);
   assert.ok(m.MANOR.re.test(manor.cell) && m.HALL.re.test(hall.cell));
   loadedAt(db, m.TORIS, manor); loadedAt(db, m.MANOR.via, manor); loadedAt(db, m.ENO, hall);
+});
+
+// The scenario asked that A's gold stay put when B hands in; the server pays a co-present member past the stage as a helper.
+test('s1421: the gold it allows is what the server pays: B a helper at the gap, A a helper at B\'s own hand-in', { skip: skipUnless(FILE) }, async () => {
+  const { helperPay } = await import('../../wasm-build/mp-scenarios/s1421-writ-party-behind.mjs' as string) as { helperPay: (e: object[], name: string) => number };
+  const tables = buildEffectTables({ stages: {} }, { mt_writsaren: { stages: [10, 80, 90, 100, 110], branches: [100, 110], alternatives: [[80, 90]] } } as never);
+  const w = creditServer(['A', 'B'], tables, { cell: 'vivec, arena hidden area' });
+  w.setJournal('A', 'mt_writsaren', 80);
+  w.setJournal('B', 'mt_writsaren', 10);
+  const first = w.write('A', 'mt_writsaren', 100);
+  assert.deepEqual([first.B!.stage, first.B!.goldDelta, first.B!.told], [10, 40, true], 'B is told and paid as a helper, not moved');
+  w.setJournal('B', 'mt_writsaren', 80);
+  const second = w.write('B', 'mt_writsaren', 100);
+  assert.deepEqual([second.A!.stage, second.A!.goldDelta], [100, 40], 'A, past the stage and beside B, is paid as a helper');
+  assert.equal(helperPay([{ helper: 'a-1', questId: 'MT_WritSaren', gold: 40 }, { helper: 'b-1', questId: 'MT_WritSaren', gold: 40 }, { helper: 'a-1', questId: 'other', gold: 40 }], 'a-1'), 40);
 });

@@ -72,7 +72,7 @@ test('OT3-257 s989 wiring: noon, Clear on the scene\'s ref, first person, the po
   srcMatch(s, /export const serverRules = SERVER_RULES;/);
   srcMatch(s, /let PLAN = null, PLAN_ERROR = null;\ntry \{ PLAN = abPlan\(SCENES, ONLY\); \}/);
   for (const re of [/await pinHour\(ctx, c, HOUR\)/, /await forceWeather\(ctx, c, sc\.regions, WX_ID, sc\.ref\)/, /await setupCamera\(ctx, c, sc\.ref\)/,
-    /await ctx\.sleep\(WEATHER_S \* 1000\)/, /reachPose\(ctx, c, v, \{ snap: firstAtSpot, rec: sc\.ref \}\)/, /hourStill\(c, run\.clock, HOUR\)/]) srcMatch(s, re);
+    /await ctx\.sleep\(WEATHER_S \* 1000\)/, /reachPose\(ctx, c, v, \{ snap: firstAtSpot && !sc\.interior, rec: sc\.ref \}\)/, /hourStill\(c, run\.clock, HOUR\)/]) srcMatch(s, re);
   // The order inside a view: pose, settle, the pose again, then the shot.
   const at = (x: string) => { const i = s.indexOf(x); assert.ok(i >= 0, x); return i; };
   assert.ok(at('reachPose(ctx, c, v, { snap: firstAtSpot') < at('await settleScene(ctx, c,'));
@@ -237,8 +237,45 @@ test('OT3-1008 wiring: s989 pins the ceiling after the sky wait, reads each shot
   assert.ok(hooks.some((b) => b.includes("cmd:match('^vdpin:(%w+)$')")), "player.lua's vdpin: is not inside a @testhook block");
 });
 
+// OT3-1065 (low tier interiors): s989 had only outdoor views, so nothing could time a room.
+test('s989 has rooms, asked for by name: entered through drawup.mjs\'s doors, the views from where the door leads', opts, async () => {
+  const r = await load();
+  const d: Any = await import(join(WB, 'drawup.mjs'));
+  const plan = r.abPlan(['Balmora Mages Guild', 'Vivec Waistworks']);
+  for (const [i, place] of ['balmora-mages', 'vivec-waistworks'].entries()) {
+    const want = d.placeNamed(place).interior;
+    assert.deepEqual(plan[i].interior, want);
+    for (const v of plan[i].views) assert.deepEqual([v.x, v.y, v.z], [want.outside.x, want.outside.y, want.outside.z], `${place} ${v.name} starts at the door`);
+  }
+  assert.deepEqual(plan.map((p: Any) => p.start), ['Balmora', 'Vivec']);
+  assert.ok(!('interior' in r.abPlan(['Balmora'])[0]), 'an outdoor scene is as before');
+  const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
+  srcMatch(s, /startCell: sc\.start \?\? scene, renderer,/);
+  srcMatch(s, /await enterDoor\(ctx, c, sc\.interior\);\n\s*await ctx\.sleep\(2000\);\n\s*const at = await poseNow\(c\);\n\s*views = views\.map\(\(v\) => \(\{ \.\.\.v, x: at\.x, y: at\.y, z: at\.z \}\)\);/);
+  srcMatch(s, /for \(const v of views\) \{/);
+  srcMatch(s, /MEASURE_SCENES \?\? 'Seyda Neen;Balmora;Vivec'/, 'the default run is unchanged');
+});
+
 // OT3-1670 / OT3-1065 item 45: s989 takes MEASURE_AB_WEATHER (Clear by default) and logs one S989_WX line per
 // view, so hotfix 13's Clear / Overcast / Overcast ?wxlight=0 runs are read by machine (gfx-batch-read.mjs 45).
+test('OT3-1073: s989 measures the ground with its normal maps on: the land is let go of and built again', opts, async () => {
+  const r = await import(join(ROOT, 'wasm-build', 'renderer-ab.mjs'));
+  const [g] = r.abPlan(['ghostgate']);
+  assert.deepEqual([g.scene, g.ref, g.regions, g.views.map((v: Any) => v.name)], ['Ghostgate', 'assantushansar', ['Ashlands Region'], ['south', 'ground']]);
+  for (const sc of r.abPlan(['Seyda Neen', 'Balmora', 'Vivec', 'Ghostgate'])) for (const v of sc.views) {
+    const a = r.awayFrom(v);
+    assert.ok(Math.max(Math.abs(a.x - v.x), Math.abs(a.y - v.y)) > 3 * 8192, `${sc.scene}: outside the cells around the spot`);
+  }
+  const s = readFileSync(join(ROOT, 'wasm-build', 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
+  srcMatch(s, /if \(GENMAPS && firstAtSpot && !sc\.interior\) \{\n\s+await reachPose\(.*\n\s+made = await rebuildLand\(/);
+  // three reads alike 6 s apart, and none but 0 with maps held: a full budget empties the queue too
+  srcMatch(s, /quiet = g && g\.queued === 0 && g\.maps > 0 && g\.maps === now\?\.maps \? quiet \+ 1 : 0;/);
+  srcMatch(s, /if \(g\.maps > made\.maps\) made\.problems\.push\(/, 'looked at again after the return');
+  srcMatch(s, /for \(const x of made\.problems\) run\.problems\.push\(/);
+  srcMatch(readFileSync(join(ROOT, 'openmw', 'components', 'resource', 'generatedmaps.cpp'), 'utf8'), /"Generated maps: budget of/, 'the line BUDGET_RE looks for');
+  srcMatch(s, /genMaps=\$\{gen\?\.maps \?\? 'none'\} genQueued=/);
+});
+
 test('OT3-1670 s989 weather knob: MEASURE_AB_WEATHER files the named weather and each view logs an S989_WX line', opts, () => {
   const s = readFileSync(join(WB, 'mp-scenarios', 's989-renderer-ab.mjs'), 'utf8');
   srcMatch(s, /process\.env\.MEASURE_AB_WEATHER \|\| 'clear'/);

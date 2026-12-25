@@ -72,7 +72,8 @@ namespace MWMechanics
 
     // cast up-down ray with some offset from actor position to check for pits/obstacles on the way to target;
     // magnitude of pits/obstacles is defined by PATHFIND_Z_REACH
-    bool checkWayIsClear(const osg::Vec3f& from, const osg::Vec3f& to, float offsetXY);
+    bool checkWayIsClear(
+        const MWWorld::ConstPtr& actor, const osg::Vec3f& from, const osg::Vec3f& to, float offsetXY);
 
     enum class PathType
     {

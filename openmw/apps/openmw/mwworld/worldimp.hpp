@@ -1,6 +1,9 @@
 #ifndef GAME_MWWORLD_WORLDIMP_H
 #define GAME_MWWORLD_WORLDIMP_H
 
+#include <functional>
+#include <optional>
+
 #include <osg/Timer>
 #include <osg/Vec2i>
 #include <osg/Vec3f>
@@ -120,6 +123,8 @@ namespace MWWorld
         int mActivationDistanceOverride;
 
         std::string mStartCell;
+        /// Where a start past the character creation goes; empty: the game's default start.
+        std::string startCellName();
 
         float mSwimHeightScale;
 
@@ -184,17 +189,26 @@ namespace MWWorld
 
         float feetToGameUnits(float feet);
 
-        MWWorld::ConstPtr getClosestMarker(const MWWorld::ConstPtr& ptr, const ESM::RefId& id);
-        MWWorld::ConstPtr getClosestMarkerFromExteriorPosition(const osg::Vec3f& worldPos, const ESM::RefId& id);
+        // outOfTime (finding 930): asked before a cell is read; true ends the search without an answer (nullopt). What
+        // was read stays, so the same search goes on when it is asked again.
+        std::optional<MWWorld::ConstPtr> getClosestMarker(
+            const MWWorld::ConstPtr& ptr, const ESM::RefId& id, const std::function<bool()>& outOfTime = {});
+        std::optional<MWWorld::ConstPtr> getClosestMarkerFromExteriorPosition(
+            const osg::Vec3f& worldPos, const ESM::RefId& id, const std::function<bool()>& outOfTime = {});
 
     public:
+        /// Finding 930: where teleportToClosestMarker would take the player, looking for \a budgetMs at most: nullopt
+        /// = not found out yet, ask again; an empty Ptr = nowhere.
+        std::optional<MWWorld::ConstPtr> findClosestMarker(const ESM::RefId& id, double budgetMs);
+
         WorldModel& getWorldModel() { return mWorldModel; }
         Scene& getWorldScene() { return *mWorldScene; }
 
         std::vector<osg::Vec3f> getSimAnchorPositions() const override;
         const MWWorld::SimAnchorGrid& getSimAnchorGrid() const override;
         void adjustActorPosition(const MWWorld::Ptr& actor, const osg::Vec3f& offset) override;
-        void phaseTagChanged(const MWWorld::Ptr& ptr, std::uint64_t mask) override;
+        void phaseTagChanged(const MWWorld::Ptr& ptr, const MWMP::PhaseMask& mask) override;
+        void refreshBodyMaster(const MWWorld::Ptr& ptr) override;
 
         void setSimAnchors(const std::vector<osg::Vec3f>& anchors,
             const std::vector<ESM::RefId>& interiors, const std::vector<osg::Vec3f>& idle) override;
@@ -392,6 +406,8 @@ namespace MWWorld
             const MWWorld::ConstPtr& ptr, MWWorld::CellStore* cell, const ESM::Position& pos) override;
         ///< Place an object. Makes a copy of the Ptr.
 
+        osg::Vec3f spotBeside(const MWWorld::ConstPtr& reference, int direction, float distance) const override;
+
         MWWorld::Ptr safePlaceObject(const MWWorld::ConstPtr& ptr, const MWWorld::ConstPtr& referenceObject,
             MWWorld::CellStore* referenceCell, int direction, float distance) override;
         ///< Place an object in a safe place next to \a referenceObject. \a direction and \a distance specify the wanted
@@ -521,8 +537,8 @@ namespace MWWorld
         bool getLOS(const MWWorld::ConstPtr& actor, const MWWorld::ConstPtr& targetActor) override;
         ///< get Line of Sight (morrowind stupid implementation)
 
-        float getDistToNearestRayHit(
-            const osg::Vec3f& from, const osg::Vec3f& dir, float maxDist, bool includeWater = false) override;
+        float getDistToNearestRayHit(const MWWorld::ConstPtr& caster, const osg::Vec3f& from, const osg::Vec3f& dir,
+            float maxDist, bool includeWater = false) override;
 
         void enableActorCollision(const MWWorld::Ptr& actor, bool enable) override;
 
@@ -597,9 +613,11 @@ namespace MWWorld
 
         // Allow NPCs to use torches?
         bool useTorches() const override;
+        bool useTorchesIn(const MWWorld::CellStore& cell) const override;
 
         const osg::Vec4f& getSunLightPosition() const override;
         float getSunVisibility() const override;
+        float getSunVisibilityIn(const ESM::RefId& region) const override;
         float getSunPercentage() const override;
 
         float getPhysicsFrameRateDt() const override;
@@ -609,6 +627,14 @@ namespace MWWorld
         /// Teleports \a ptr to the closest reference of \a id (e.g. DivineMarker, PrisonMarker, TempleMarker)
         /// @note id must be lower case
         void teleportToClosestMarker(const MWWorld::Ptr& ptr, const ESM::RefId& id) override;
+
+        void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole) override;
+
+        void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) override;
+        void prefetchBodies(const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn,
+            const std::string& key) override;
+        void prefetchShown(const std::vector<ESM::RefId>& items) override;
+        bool playerKitHere() override;
 
         /// List all references (filtered by \a type) detected by \a ptr. The range
         /// is determined by the current magnitude of the "Detect X" magic effect belonging to \a type.

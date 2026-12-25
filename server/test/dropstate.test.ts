@@ -7,7 +7,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startServer } from '../src/server';
+import { startServer, type RunningServer } from '../src/server';
 import { dropStateOf } from '../src/core/dropstate';
 import { TestClient, tmpDataDir } from './helpers';
 
@@ -122,7 +122,8 @@ async function pickUp(a: TestClient, netId: number): Promise<void> {
 }
 
 /** A's next declaration claims `claim`; what the record (and so the avatar) holds for `recordId`. */
-async function declared(peer: TestClient, a: TestClient, items: { id: string; n: number }[], claim: States, recordId: string) {
+async function declared(server: RunningServer, peer: TestClient, a: TestClient, items: { id: string; n: number }[], claim: States, recordId: string) {
+  server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
   peer.inbox.events.length = 0;
   a.sendEvent('PlayerInventory', { items, itemStates: claim });
   const st = await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
@@ -130,7 +131,7 @@ async function declared(peer: TestClient, a: TestClient, items: { id: string; n:
 }
 
 test('an empty gem dropped with a forged soul is placed empty, picked up empty, and counted (OT3-965)', async (t) => {
-  const { peer, a, scrape } = await world(t);
+  const { server, peer, a, scrape } = await world(t);
   await holding(peer, a, [{ id: GEM, n: 1 }], { [GEM]: [{ n: 1 }] });
   const forgedBefore = await scrape('forged_soul');
   const placed = await drop(a, GEM, { soul: 'golden saint' });
@@ -138,7 +139,7 @@ test('an empty gem dropped with a forged soul is placed empty, picked up empty, 
   assert.equal(await scrape('forged_soul'), forgedBefore + 1, 'the forged claim is counted');
   // Picked straight back up and declared filled: no credit was handed out, so the record stays empty.
   await pickUp(a, placed.netId);
-  assert.equal((await declared(peer, a, [{ id: GEM, n: 1 }], { [GEM]: [{ n: 1, soul: 'golden saint' }] }, GEM))?.[0]?.soul, undefined,
+  assert.equal((await declared(server, peer, a, [{ id: GEM, n: 1 }], { [GEM]: [{ n: 1, soul: 'golden saint' }] }, GEM))?.[0]?.soul, undefined,
     'the laundered soul does not reach the record');
 });
 
@@ -152,7 +153,7 @@ test('an honestly filled gem keeps its soul through a drop and a pickup, and the
   assert.deepEqual(left?.map((s) => s.soul), [undefined],
     'the gem left in the pack is the empty one (the tail pop used to take the empty gem\'s entry: the soul was then on the ground and in the pack)');
   await pickUp(a, placed.netId);
-  assert.deepEqual((await declared(peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1, soul: 'scamp' }] }, GEM))?.map((s) => s.soul),
+  assert.deepEqual((await declared(server, peer, a, [{ id: GEM, n: 2 }], { [GEM]: [{ n: 1 }, { n: 1, soul: 'scamp' }] }, GEM))?.map((s) => s.soul),
     [undefined, 'scamp'], 'picked back up, the soul reaches the record again');
 });
 

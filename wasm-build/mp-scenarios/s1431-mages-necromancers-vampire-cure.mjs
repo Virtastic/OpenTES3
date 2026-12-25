@@ -45,6 +45,7 @@ export const KILLS = {"telura ulver":"shared"};
 const is = (h, quest, stage) => h.step.quest === quest && h.step.stage === stage;
 /** Not standing: disabled or absent from this character's world. */
 async function goneFor(h, rec, why) {
+  await h.ctx.sleep(8_000); // the cell's actors reach the probe first, else "absent" says nothing
   const v = await (async () => { for (const until = Date.now() + 25_000; Date.now() < until;) { const x = await view(h.c, rec); if (x !== 'standing') return x; await h.ctx.sleep(1_000); } return view(h.c, rec); })();
   if (v === 'standing') h.f.add(`${h.c.name}: ${rec} still stands after ${why}`);
   else h.ctx.log(`ok: ${rec} is ${v} for ${h.c.name} after ${why}`);

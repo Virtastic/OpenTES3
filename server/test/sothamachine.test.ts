@@ -9,13 +9,14 @@ import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 // @ts-expect-error plain ESM tool, no types
 import { readRecords, zstr, sub, decode } from '../tools/esm-reader.mjs';
 // @ts-expect-error plain ESM tool, no types
 import { scriptTextHash, memberReadsOf } from '../tools/scan-quests.mjs';
 
 const OVERRIDES = fileURLToPath(new URL('../tools/script-class-overrides.json', import.meta.url));
-const TRIB = fileURLToPath(new URL('../../play/mwdata/Tribunal.esm', import.meta.url));
+const TRIB = join(process.env.OMW_MWDATA ?? fileURLToPath(new URL('../../play/mwdata', import.meta.url)), 'Tribunal.esm');
 type Ov = { overrides: Record<string, { run: string; textHash?: string }> };
 
 test('finding 119: sotha_machine2 runs on the client, with sotha_machine1', () => {

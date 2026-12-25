@@ -95,3 +95,60 @@ test('an avatar report that reads the filled gem empty keeps the soul, and the b
   assert.ok(i >= 0, 'the AvatarState holds the soul');
   assert.ok((st.itemStatesV?.[GEM]?.[i] ?? 0) > seen, `the soul's stack is stamped newer than the body has seen: ${JSON.stringify(st.itemStatesV)}`);
 });
+
+test("finding 1697: Azura's Star used up by its owner is empty: in the record, on the owner's page and on the body", async (t) => {
+  const server = await boot(t);
+  const { peer, a, charId } = await enter(server, t, 'Stargazer');
+  a.sendEvent('PlayerInventory', { items: [{ id: STAR, n: 1 }] });
+  await wait(150);
+  // The body traps a soul; the owner's page is told and writes it.
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, itemStates: { [STAR]: [{ n: 1, soul: 'golden saint' }] }, vSeen: 0 }] });
+  const told = (await a.waitEvent('SelfItemStates')).value as { seq: number };
+  assert.equal(record(server, charId, STAR)?.[0]?.soul, 'golden saint');
+  // A declaration made before the page had heard of the soul takes nothing off.
+  a.sendEvent('PlayerInventory', { items: [{ id: STAR, n: 1 }, { id: 'iron dagger', n: 1 }], itemStates: { [STAR]: [{ n: 1 }] }, statesSeen: told.seq - 1 });
+  await wait(150);
+  assert.equal(record(server, charId, STAR)?.[0]?.soul, 'golden saint', 'a page that had not heard of the soul empties nothing');
+  // The owner enchants with it: the engine takes the star and gives an empty one.
+  peer.inbox.events.length = 0;
+  a.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', { items: [{ id: STAR, n: 1 }], itemStates: { [STAR]: [{ n: 1 }] }, statesSeen: told.seq });
+  await wait(150);
+  assert.equal(record(server, charId, STAR)?.[0]?.soul, undefined, 'the soul was used (old: the record kept it, for ever)');
+  const st = (await peer.waitEvent('AvatarState', (v) => ((v as { itemStatesV?: Record<string, number[]> }).itemStatesV?.[STAR]?.[0] ?? 0) > told.seq)).value as { itemStates?: Record<string, St[]> };
+  assert.equal(st.itemStates?.[STAR]?.[0]?.soul, undefined, 'and the body is told, as a newer word than its own');
+  // The body's report from before it heard that does not fill the star again.
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, itemStates: { [STAR]: [{ n: 1, soul: 'golden saint' }] }, vSeen: told.seq }] });
+  const back = (await a.waitEvent('SelfItemStates')).value as { itemStates: Record<string, St[]> };
+  assert.equal(back.itemStates[STAR]?.[0]?.soul, undefined, 'the page is not handed the soul back (old: refilled within ten seconds)');
+  assert.equal(record(server, charId, STAR)?.[0]?.soul, undefined);
+});
+
+test("finding 1697: a report between the use and the page's next declaration does not hand the soul back", async (t) => {
+  const server = await boot(t);
+  const { peer, a, charId } = await enter(server, t, 'Stargazer');
+  const full = { [STAR]: [{ n: 1, soul: 'golden saint' }] };
+  const report = async () => {
+    a.inbox.events.length = 0;
+    peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, itemStates: full, vSeen: 0 }] });
+    return (await a.waitEvent('SelfItemStates')).value as { itemStates?: Record<string, St[]>; seq: number };
+  };
+  a.sendEvent('PlayerInventory', { items: [{ id: STAR, n: 1 }] });
+  await wait(150);
+  const told = await report();
+  assert.equal(told.itemStates?.[STAR]?.[0]?.soul, 'golden saint', 'a new soul is told');
+  assert.equal((await report()).itemStates?.[STAR]?.[0]?.soul, 'golden saint', 'and told again until the page says it has it');
+  a.sendEvent('PlayerInventory', { items: [{ id: STAR, n: 1 }], itemStates: full, statesSeen: told.seq });
+  await wait(150);
+  // The page recharges with it now; the body does not know, and its next report comes before the page's declaration.
+  assert.equal((await report()).itemStates?.[STAR]?.[0]?.soul, undefined, 'the soul the page has named is not written again (old: refilled)');
+  assert.equal(record(server, charId, STAR)?.[0]?.soul, 'golden saint', 'the record keeps it until the page declares');
+  a.sendEvent('PlayerInventory', { items: [{ id: STAR, n: 1 }], itemStates: { [STAR]: [{ n: 1 }] }, statesSeen: told.seq });
+  await wait(150);
+  assert.equal(record(server, charId, STAR)?.[0]?.soul, undefined, 'used');
+  // The next soul, the same kind, is news again. The body has heard of the use by now.
+  a.inbox.events.length = 0;
+  peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, itemStates: full, vSeen: 1e6 }] });
+  const next = (await a.waitEvent('SelfItemStates')).value as { itemStates?: Record<string, St[]> };
+  assert.equal(next.itemStates?.[STAR]?.[0]?.soul, 'golden saint', 'a new soul is told');
+});

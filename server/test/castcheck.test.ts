@@ -13,7 +13,7 @@ const mk = (): Player => ({ id: 1, name: 'Mage' }) as unknown as Player;
 
 test('a cast with a spend beside it is paid; one without is counted unpaid; a power is never judged', () => {
   castCheck.mode = 'observe';
-  castCheck.isPower = (id) => id === 'ancestor guardian';
+  castCheck.isFree = (id) => id === 'ancestor guardian';
   const p = mk();
   const [paid0, unpaid0] = [count('paid'), count('unpaid')];
   castCheck.noteCast(p, 'Fireball', 1_000);

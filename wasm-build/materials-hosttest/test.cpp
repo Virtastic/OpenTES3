@@ -89,6 +89,8 @@ int main(int argc, char** argv)
         "M2: painted 0.35 adds 0.15 roughness; ?painted=0 drops both", str(effectiveRoughness(silver, true)));
     const Material hair = t.lookup("textures/tx_b_n_nord_f_hair01.dds");
     check(hair.mClass == "none" && !hair.mWet, "hair and bodies are none, and stay dry", hair.mClass);
+    check(t.lookup("textures/tx_sewer_waterwell00.dds").mClass == "stone" && t.lookup("textures/tx_waterfall_01.dds").mClass == "none",
+        "the wall of a sewer well is stone, water is not");
     check(t.lookup("textures/tx_book_daedric_01.dds").mClass == "paper", "a daedric book is paper, not daedric metal");
     check(t.lookup("textures/tx_a_glass_cuirass.dds").mClass == "glass-armour", "glass armour is its own class");
     check(t.lookup("textures/tx_glass_bottle_green.dds").mGlass, "a bottle is glass (G2)");
@@ -105,6 +107,50 @@ int main(int argc, char** argv)
         "an unknown name is the default: f0 0.04, roughness 0.85, wets", unknown.mClass);
     check(t.lookup("textures/tx_dwrv_wall60.dds").mNormal == NormalGen::MaterialClass::Dwemer,
         "the table's normal: field names the generated map's class");
+
+    // OT3-2510: names the word lists got wrong, each looked at on the retail file. A painted picture, figure
+    // or plant card has no depth; ground, walls, wood, rope, leather and rings are what they are painted as.
+    {
+        using N = NormalGen::MaterialClass;
+        const struct
+        {
+            const char* mName;
+            const char* mClass;
+            N mNormal;
+        } looked[] = {
+            { "tx_grass_01", "terrain", N::Terrain }, { "tx_gl_grass_07", "terrain", N::Terrain },
+            { "tx_land_darkstone_grass", "terrain", N::Terrain }, { "tx_bm_grass_snow_02a", "terrain", N::Terrain },
+            { "tx_ma_lavarock", "stone", N::Stone }, { "tx_imp_firebrick", "stone", N::Stone },
+            { "tx_imp_floor_01", "stone", N::Stone }, { "tx_mh_trim_03", "stone", N::Stone },
+            { "tx_dwe_brick00", "stone", N::Stone }, { "tx_ex_stronghold_plaster00", "stone", N::Stone },
+            { "tx_wall_adobe_brown_02", "plaster", N::Plaster }, { "tx_hlaalu_wall2_01", "plaster", N::Plaster },
+            { "tx_border_adobe_brown_01", "plaster", N::Plaster }, { "tx_redoran_hut_00", "plaster", N::Plaster },
+            { "tx_dwe_stucco02", "plaster", N::Plaster }, { "tx_v_strip_01", "plaster", N::Plaster },
+            { "tx_natural_cave_beam01", "wood", N::Wood }, { "tx_signpost_wood_01", "wood", N::Wood },
+            { "tx_bamboo00", "wood", N::Wood }, { "tx_w_staff_pole", "wood", N::Wood },
+            { "tx_rope_heavy", "fibre", N::Wood }, { "tx_wicker_tan", "fibre", N::Wood },
+            { "tx_c_ring_common_1", "bronze", N::Metal }, { "tx_c_glove_common_1", "leather", N::Cloth },
+            { "tx_a_netch_helm", "leather", N::Cloth }, { "tx_a_strap_leather", "leather", N::Cloth },
+            { "tx_a_nordicfur_skirt", "fur", N::Cloth }, { "tx_a_orcish_cloth", "cloth", N::Cloth },
+            { "tx_ashl_tent_02", "cloth", N::Cloth }, { "c_wool01_chest", "cloth", N::Cloth },
+            { "tx_c_robecommon02_c_lowerbody", "cloth", N::Cloth }, { "tx_wickwheat_04", "none", N::Off },
+            { "tx_bc_mushroom_02", "none", N::Off }, { "tx_bm_pine_04a", "none", N::Off },
+            { "tx_creature_ashzombie_00", "none", N::Off }, { "tx_bone_skull_01", "none", N::Off },
+            { "tx_labels_01", "none", N::Off }, { "tx_dwe_weat_clear", "none", N::Off },
+            // and what must stay: the cards beside the ground, the gear beside its leather
+            { "tx_ash_grass_01", "none", N::Off }, { "tx_grass_blade_01", "none", N::Off },
+            { "tx_a_ebony_cuirass01", "ebony", N::Metal }, { "tx_w_iron_shortsword_blade", "steel", N::Metal },
+            { "tx_bm_pine_needles_01", "terrain", N::Terrain },
+        };
+        for (const auto& l : looked)
+        {
+            const Material m = t.lookup(std::string("textures/") + l.mName + ".dds");
+            const N n = m.mNormal.value_or(NormalGen::classify(std::string("textures/") + l.mName + ".dds"));
+            check(m.mClass == l.mClass && n == l.mNormal, std::string("looked at: ") + l.mName + " is " + l.mClass, m.mClass);
+        }
+        check(t.lookup("tx_a_netch_helm").mMetal == 0.f && t.lookup("tx_a_netch_helm").mRoughness > 0.6f,
+            "leather gear is no metal and does not shine like it");
+    }
 
     bool threw = false;
     try
@@ -172,6 +218,14 @@ int main(int argc, char** argv)
         }
     }
     check(near(P::schlick(0.04f, 1.f), 0.04f) && near(P::schlick(0.04f, 0.f), 1.f), "Schlick: f0 head-on, 1 at grazing");
+    // OT3-2213: whole names only, any path and case; what shows a small copy of itself is not in it.
+    check(t.grainCount() > 150 && t.hasGrain("Textures\\Tx_AI_Grass_01.dds") && t.hasGrain("textures/tx_stucco_old00.tga"),
+        "grain: even ground and plaster", std::to_string(t.grainCount()));
+    check(t.hasGrain("textures/tx_wood_wethered.dds") && !t.hasGrain("textures/tx_mh_floor_02.dds"),
+        "grain: the posts of the docks, no floor with letters in it");
+    check(!t.hasGrain("textures/tx_wall_brick_imp_01.dds") && !t.hasGrain("textures/tx_wall_stone_01.dds")
+            && !t.hasGrain("textures/tx_ai_grass_01_new.dds") && !t.hasGrain(""),
+        "grain: no bricks, no rough stone walls, no atlas (it has no name)");
     // The default material is today's look: its highlight under a head-on lamp is under 3% of the light.
     check(P::specular(1.f, 1.f, 1.f, 1.f, 0.85f * 0.85f, 0.04f) < 0.03f, "the default class (0.04, 0.85) adds almost nothing",
         str(P::specular(1.f, 1.f, 1.f, 1.f, 0.85f * 0.85f, 0.04f)));
@@ -204,6 +258,27 @@ int main(int argc, char** argv)
         w = P::wetnessStep(w, 0.f, 0.1f);
     check(near(w, 0.f), "3 minutes after the rain it is dry", str(w));
     check(near(P::wetnessStep(0.9f, 0.5f, 1.f), 0.9f - 1.f / 180.f), "a lighter rain dries slowly towards its level");
+    // OT3-2850: the place changes. (wetness, rain before, rain now, outdoors before, outdoors now, dt)
+    check(P::wetnessAt(0.f, 0.f, 1.f, false, true, 0.016f) == 1.f, "out of a door into the rain: wet at once");
+    check(P::wetnessAt(0.f, 0.f, 1.f, true, true, 0.016f) == 1.f, "a journey into the rain: wet at once");
+    check(P::wetnessAt(1.f, 1.f, 0.f, true, true, 0.016f) == 0.f, "a journey out of the rain: dry at once");
+    check(P::wetnessAt(1.f, 1.f, 0.f, true, false, 0.016f) > 0.99f, "in through a door: the street stays wet behind it");
+    w = 1.f;
+    for (int i = 0; i < 90; ++i)
+        w = P::wetnessAt(w, 0.f, 0.f, false, false, 1.f);
+    check(near(P::wetnessAt(w, 0.f, 0.f, false, true, 0.f), 0.5f, 0.01f), "90 s indoors after the rain: the street is half dry");
+    // A shower as the weather brings it: 60 s up, 60 s down, 30 frames a second: the plain ramp to the last digit.
+    float a = 0.f, b = 0.f, last = 0.f;
+    bool same = true;
+    for (int i = 0; i <= 3600; ++i)
+    {
+        const float r = i < 1800 ? i / 1800.f : (3600 - i) / 1800.f;
+        a = P::wetnessStep(a, r, 1.f / 30.f);
+        b = P::wetnessAt(b, last, r, true, true, 1.f / 30.f);
+        last = r;
+        same = same && a == b;
+    }
+    check(same && a > 0.5f, "a shower that begins and ends is the plain ramp", str(a));
     check(P::surfaceWet(1.f, false, 1.f, 1.f) == 0.f, "covered (no sky): dry");
     check(P::surfaceWet(1.f, true, 1.f, 0.f) == 0.f && near(P::surfaceWet(1.f, true, 1.f, 1.f), 1.f)
             && P::surfaceWet(1.f, true, 0.f, 1.f) == 0.f,

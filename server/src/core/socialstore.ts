@@ -17,6 +17,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../persist/sqlite';
 import { join } from 'node:path';
+import { guardedMicrotask } from './beat';
 
 // Keys are ACCOUNT keys, never player ids: player ids are per-session, so an id-keyed
 // friendship would expire on every reconnect.
@@ -104,6 +105,7 @@ export class SocialStore {
         since   INTEGER NOT NULL,
         PRIMARY KEY (blocker, blocked)
       );
+      CREATE INDEX IF NOT EXISTS block_blocked ON block(blocked);
       CREATE TABLE IF NOT EXISTS friend_request (
         fromAcct TEXT NOT NULL,
         toAcct   TEXT NOT NULL,
@@ -195,6 +197,7 @@ export class SocialStore {
         PRIMARY KEY (muter, muted)
       );
       CREATE INDEX IF NOT EXISTS mute_muter ON mute(muter);
+      CREATE INDEX IF NOT EXISTS mute_muted ON mute(muted);
       -- OT3-67: Novice-channel mentors. state 'on' | 'off' | 'revoked'; a staff revoke sticks
       -- (the player cannot opt back in) until staff restore it.
       CREATE TABLE IF NOT EXISTS mentor (
@@ -301,19 +304,34 @@ export class SocialStore {
   // Every mutation routes through here, so the closed check exists once.
   private write(sql: string): { run: (...a: unknown[]) => unknown } {
     if (this.closed) return { run: () => undefined };
-    if (/\bparty(_member)?\b/.test(sql)) this.parties.clear(); // OT3-525: a party write of ours (see partyOf)
+    if (/\b(party|party_member|mute|block)\b/.test(sql)) this.dropKept(); // a write of ours to a kept table (see keptFresh)
     return this.db.prepare(sql) as unknown as { run: (...a: unknown[]) => unknown };
   }
 
   // OT3-525: partyOf is read per recipient per 10 Hz movement tick (the display cap) and per
-  // player per peer pass: two SQLite queries each, the largest cost left in the gate 08 movement
-  // window at 500 players. Answers are kept until the database changes: every write to the party
-  // tables through this store clears them (no triggers or cascades touch them), and `PRAGMA data_version` (which moves when ANY OTHER connection commits:
-  // the gateway, another layer's world) is checked on each read, so a kept answer is never stale.
+  // player per peer pass, and a mute and a block per listener of every line and per pair of the PvP
+  // pass: SQLite queries that were the largest cost left in the gate 08 windows at 500 players.
+  // Answers are kept until the database changes: every write to those tables through this store
+  // clears them (no triggers or cascades touch them), and `PRAGMA data_version` moves when ANY OTHER
+  // connection commits (the gateway, another layer's world, an erasure). That is checked at the first
+  // read of each turn, not at every read (the check was itself the largest one): another process's
+  // write is seen from the next turn on.
   private parties = new Map<AccountKey, PartyRow | null>();
-  private partiesVersion = -1;
-  private dataVersion(): number {
-    return (this.read('PRAGMA data_version').get() as { data_version: number }).data_version;
+  private mutesAgainst = new Map<AccountKey, Map<AccountKey, number | null>>(); // muted -> muter -> until
+  private blockedPairs = new Map<AccountKey, Set<AccountKey>>(); // account -> everyone a block stands with, either way
+  private keptVersion = -1;
+  private keptChecked = false;
+  private dropKept(): void {
+    this.parties.clear();
+    this.mutesAgainst.clear();
+    this.blockedPairs.clear();
+  }
+  private keptFresh(): void {
+    if (this.keptChecked) return;
+    this.keptChecked = true;
+    guardedMicrotask('social_kept', () => { this.keptChecked = false; });
+    const v = (this.read('PRAGMA data_version').get() as { data_version: number }).data_version;
+    if (v !== this.keptVersion) { this.dropKept(); this.keptVersion = v; }
   }
 
   /** True once close() has run. Writes after this point are dropped, not thrown. */
@@ -486,8 +504,13 @@ export class SocialStore {
   // party still sees presence and can still be invited by the person who blocked them —
   // and can trivially re-establish contact.
   blockedEitherWay(x: AccountKey, y: AccountKey): boolean {
-    return this.read('SELECT 1 FROM block WHERE (blocker = ? AND blocked = ?) OR (blocker = ? AND blocked = ?)')
-      .get(x, y, y, x) !== undefined;
+    this.keptFresh();
+    let others = this.blockedPairs.get(x);
+    if (!others) {
+      const rows = this.read('SELECT blocker, blocked FROM block WHERE blocker = ? OR blocked = ?').all(x, x) as { blocker: string; blocked: string }[];
+      this.blockedPairs.set(x, (others = new Set(rows.map((r) => (r.blocker === x ? r.blocked : r.blocker)))));
+    }
+    return others.has(y);
   }
 
   blockedBy(blocker: AccountKey): AccountKey[] {
@@ -604,8 +627,7 @@ export class SocialStore {
 
   partyOf(account: AccountKey): PartyRow | undefined {
     if (this.closed) return this.partyOfUncached(account);
-    const v = this.dataVersion();
-    if (v !== this.partiesVersion) { this.parties.clear(); this.partiesVersion = v; }
+    this.keptFresh();
     let r = this.parties.get(account);
     if (r === undefined) {
       r = this.partyOfUncached(account) ?? null;
@@ -790,8 +812,14 @@ export class SocialStore {
   // OT3-185: an expired timed mute stops counting here, the moment it expires; the sweep
   // only tidies the row away.
   isMuted(listener: AccountKey, speaker: AccountKey, now = Date.now()): boolean {
-    return this.read('SELECT 1 FROM mute WHERE muted = ? AND (muter = ? OR muter = ?) AND (until IS NULL OR until > ?)')
-      .get(speaker, listener, SocialStore.SERVER_MUTER, now) !== undefined;
+    this.keptFresh();
+    let by = this.mutesAgainst.get(speaker);
+    if (!by) {
+      const rows = this.read('SELECT muter, until FROM mute WHERE muted = ?').all(speaker) as { muter: string; until: number | null }[];
+      this.mutesAgainst.set(speaker, (by = new Map(rows.map((r) => [r.muter, r.until]))));
+    }
+    const stands = (muter: AccountKey): boolean => { const until = by.get(muter); return until === null || (until !== undefined && until > now); };
+    return stands(listener) || stands(SocialStore.SERVER_MUTER);
   }
 
   mutesOf(muter: AccountKey): AccountKey[] {

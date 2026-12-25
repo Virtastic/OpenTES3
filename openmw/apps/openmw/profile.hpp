@@ -1,10 +1,13 @@
 #ifndef OPENMW_PROFILE_H
 #define OPENMW_PROFILE_H
 
+#include "phasesplit.hpp"
+
 #include <osg/Stats>
 #include <osg/Timer>
 
 #include <cstddef>
+#include <optional>
 #include <string>
 
 namespace OMW
@@ -111,6 +114,35 @@ namespace OMW
         ForEachUserStatsValue<static_cast<UserStatsType>(0)>::apply(std::forward<F>(f));
     }
 
+    // OT3-1825: the telemetry phase a scope counts to.
+    constexpr std::optional<PhaseSplit::Phase> telemetryPhase(UserStatsType type)
+    {
+        switch (type)
+        {
+            case UserStatsType::Input:
+                return PhaseSplit::Input;
+            case UserStatsType::Sound:
+                return PhaseSplit::Sound;
+            case UserStatsType::LuaSyncUpdate:
+            case UserStatsType::Lua:
+                return PhaseSplit::Lua;
+            case UserStatsType::Script:
+                return PhaseSplit::Script;
+            case UserStatsType::Mechanics:
+                return PhaseSplit::Mechanics;
+            case UserStatsType::Physics:
+                return PhaseSplit::Physics;
+            case UserStatsType::World:
+                return PhaseSplit::World;
+            case UserStatsType::Gui:
+                return PhaseSplit::Gui;
+            case UserStatsType::Focus:
+                return PhaseSplit::Focus;
+            default:
+                return std::nullopt;
+        }
+    }
+
     template <UserStatsType type>
     class ScopedProfile
     {
@@ -130,6 +162,8 @@ namespace OMW
 
         ~ScopedProfile()
         {
+            if (constexpr std::optional<PhaseSplit::Phase> phase = telemetryPhase(type); phase && PhaseSplit::enabled())
+                PhaseSplit::add(*phase, mTimer.delta_m(mScopeStart, mTimer.tick()));
             if (!mStats.collectStats("engine"))
                 return;
 

@@ -7,7 +7,7 @@ import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch, srcNoMatch } from './srcassert';
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -301,4 +301,21 @@ test('hashContentFiles covers installed mod plugins too', () => {
 test('archives: official first in their own order, then the rest alphabetically', () => {
   const r = detectGameData(dirWith([...RETAIL, 'Zed.bsa', 'Aardvark.bsa']));
   assert.deepEqual(r.archives, ['Morrowind.bsa', 'Tribunal.bsa', 'Bloodmoon.bsa', 'Aardvark.bsa', 'Zed.bsa']);
+});
+
+test('finding 1811: the simulator\'s navmesh file may grow to 1 GB, not to the engine\'s 2', () => {
+  srcMatch(buildPeerSettings(), /\[Navigator\]\n(?:[^[]*\n)?max navmeshdb file size = 1073741824\n/);
+});
+
+test('finding 2213: the simulator never stands still until the tiles about its own body are built', () => {
+  srcMatch(buildPeerSettings(), /\[Navigator\]\n(?:[^[]*\n)?wait until min distance to player = 0\n/);
+});
+
+const DETOUR = join(import.meta.dirname, '..', '..', 'openmw', 'components');
+test('finding 2213: the engine takes 0 as no wait, and its own default, which the browsers read, stays', existsSync(DETOUR) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {
+  srcMatch(readFileSync(join(DETOUR, '..', 'files', 'settings-default.cfg'), 'utf8'), /\nwait until min distance to player = 5\n/);
+  srcMatch(readFileSync(join(DETOUR, 'settings', 'categories', 'navigator.hpp'), 'utf8'),
+    /"wait until min distance to player",\s*makeMaxSanitizerInt\(0\)/);
+  srcMatch(readFileSync(join(DETOUR, 'detournavigator', 'asyncnavmeshupdater.cpp'), 'utf8'),
+    /::waitUntilJobsDoneForNotPresentTiles\([^)]*\)\s*\{\s*const int maxDistanceToPlayer = mSettings\.get\(\)\.mWaitUntilMinDistanceToPlayer;\s*if \(maxDistanceToPlayer <= 0\)\s*return;/);
 });

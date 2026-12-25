@@ -48,7 +48,7 @@ assert.equal(s.kind, 'ok', 'and gone after its time');
 const src = readFileSync(new URL('../play/streamfs.js', import.meta.url), 'utf8');
 assert.ok(src.includes('Atomics.store(ctrl, 2, fg)') && src.includes('Atomics.store(ctrl, 3,'), 'in-flight count and start are published');
 assert.ok(src.includes('Atomics.add(ctrl, 4, 1)'), 'failed attempts are counted');
-assert.ok(src.includes('new SharedArrayBuffer(32)'), 'room for the counters (ctrl[0..6]: OT3-683 added the ack and the given-up generation)');
+assert.ok(src.includes('ctrlBuf = new SharedArrayBuffer(128)'), 'room for the counters (ctrl[0..16])');
 assert.ok(/waiting\(\) \{/.test(src), 'StreamFS.waiting() is the page-facing read');
 const html = readFileSync(new URL('../play/index.html', import.meta.url), 'utf8');
 assert.ok(html.includes('<script src="waitoverlay.js"></script>'), 'the page loads the overlay');
@@ -79,23 +79,31 @@ console.log('waitoverlay: ok');
   assert.equal(st.el.textContent, W.STALL_TEXT);
   assert.match(st.el.style.cssText, /opacity:0/, 'invisible until the animation says otherwise');
   assert.deepEqual(st.anim.keys, [{ opacity: 0 }, { opacity: 1 }], 'an opacity animation: the compositor runs it without the main thread');
-  assert.equal(st.anim.opts.delay, W.STALL_MS);
+  // Finding 1329: started over every STALL_RESET_MS at most, so the delay is longer by as much: never before STALL_MS.
+  assert.equal(st.anim.opts.delay, W.STALL_MS + W.STALL_RESET_MS);
+  assert.ok(W.STALL_RESET_MS >= 100 && W.STALL_RESET_MS <= 250, 'often enough to come at its time');
+  let t = 0, starts = 0;
+  const drawn = (ms) => { t += ms; frames.shift()(t); };
   assert.equal(st.anim.opts.fill, 'both', 'held at 0 through the delay, at 1 after it');
   // Under the boot's own loading screen: paused at 0, every frame.
-  frames.shift()();
+  drawn(1000);
   assert.deepEqual([st.anim.playState, st.anim.currentTime], ['paused', 0]);
   // In the game: each drawn frame starts it over (currentTime 0, running) -- only a frame that
   // never comes lets it reach the delay.
   loading.hidden = true;
-  frames.shift()();
+  drawn(16); // armed by the first frame after the loading screen, not up to 200 ms later
   assert.deepEqual([st.anim.playState, st.anim.currentTime], ['running', 0]);
   st.anim.currentTime = 1700; // the compositor's clock moved on during one long frame
-  frames.shift()();
+  drawn(1700);
   assert.equal(st.anim.currentTime, 0, 'the next frame resets it');
+  let clock = 0;
+  Object.defineProperty(st.anim, 'currentTime', { get: () => clock, set: (v) => { clock = v; starts++; } });
+  for (let i = 0; i < 60; i++) drawn(1000 / 60);
+  assert.ok(starts >= 4 && starts <= 6, `a second of drawn frames starts it over about five times, not sixty (${starts})`);
   assert.equal(frames.length, 1, 'and asks for the next frame');
   // A hidden tab draws nothing: paused, so it is not shown on return before the first frame.
   doc.visibilityState = 'hidden';
-  frames.shift()();
+  drawn(1000);
   assert.deepEqual([st.anim.playState, st.anim.currentTime], ['paused', 0]);
   assert.equal(W.stallArmed({ visibilityState: 'visible', getElementById: () => null }), true, 'no #loading at all: armed');
   // Wired: install() builds it once (the page's own script, not a test seam).

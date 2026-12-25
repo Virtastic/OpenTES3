@@ -65,6 +65,10 @@ namespace MWScript
 
         void messageBox(std::string_view message, const std::vector<std::string>& buttons) override;
 
+        /// Finding 2111: whose question a MessageBox with buttons is (MWGui::ScriptQuestions). Empty when this script never
+        /// reads the answer.
+        std::string getAsker() const;
+
         void report(const std::string& message) override;
         ///< By default, do nothing.
 

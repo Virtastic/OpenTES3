@@ -63,6 +63,7 @@ function world() {
   return {
     store, social, add, befriend, register, clock,
     last: (acct: string, name: string) => (sent.get(acct) ?? []).filter((e) => e.name === name).at(-1),
+    count: (acct: string, name: string) => (sent.get(acct) ?? []).filter((e) => e.name === name).length,
     close: () => { social.stop(); store.close(); },
   };
 }
@@ -88,6 +89,28 @@ test('availability: Offline hides a player from friends and refuses invites; Onl
   assert.equal(w.social.setAvailability(bob, 'online'), 'ok');
   assert.equal(w.social.friendList('alice').find((f) => f.acct === 'bob')?.online, true);
   assert.equal(w.social.invite(alice, 'bob'), 'ok');
+  w.close();
+});
+
+// Finding 1110: the join announcement did not ask for the setting, so a friend's row read "online" (with the id to
+// whisper or trade with) until the next heartbeat's snapshot corrected it.
+test('1110: a player set to Offline is not announced to friends when they join; one set to Nobody has no place', () => {
+  const w = world();
+  const alice = w.add('alice', 'Alice');
+  const bob = w.add('bob', 'Bob');
+  w.befriend(alice, bob);
+  assert.equal(w.social.setAvailability(bob, 'offline'), 'ok');
+  const before = w.count('alice', 'PresenceUpdate');
+  w.social.onJoin(bob);
+  assert.equal(w.count('alice', 'PresenceUpdate'), before, 'nothing is said about a player who is hidden');
+
+  assert.equal(w.social.setAvailability(bob, 'online'), 'ok');
+  assert.equal(w.last('alice', 'PresenceUpdate')?.body.online, true, 'choosing Online again is said');
+  assert.equal(w.social.setPresenceMode(bob, 'private'), 'ok');
+  w.social.onJoin(bob);
+  const said = w.last('alice', 'PresenceUpdate')!.body;
+  assert.equal(said.online, true, 'Nobody hides where, not that they play (the setting says so)');
+  assert.equal(said.cellKey, undefined);
   w.close();
 });
 

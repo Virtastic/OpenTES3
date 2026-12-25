@@ -62,6 +62,8 @@
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/texturetype.hpp>
+#include <components/sceneutil/webclamps.hpp>
+#include <components/settings/values.hpp>
 
 #include "fog.hpp"
 #include "matrixtransform.hpp"
@@ -1409,6 +1411,35 @@ namespace NifOsg
             mEmitterQueue.clear();
         }
 
+#ifdef __EMSCRIPTEN__
+        // OT3-1312 GL1: the particle systems of the models on SceneUtil::WebClamps' self-lit list are
+        // emitters at level g. Without colour keys (colour mode OFF): ambient and diffuse RGB 0, emission g,
+        // so the shader's skipLighting() path draws emission alone: the texture times g, whatever the room.
+        // With colour keys (they carry the fade in their alpha, read from the diffuse slot) the keys stay
+        // and emission g is added, so the sprite is lit at least g; FL1's particle clamp keeps it at most 1.
+        void applySelfLitParticle(osg::Node* node) const
+        {
+            const float g = SceneUtil::WebClamps::selfLitParticleLevel(mFilename.value());
+            if (g <= 0.f)
+                return;
+            osg::StateSet* stateset = node->getOrCreateStateSet();
+            const auto* old = static_cast<const osg::Material*>(stateset->getAttribute(osg::StateAttribute::MATERIAL));
+            osg::ref_ptr<osg::Material> mat
+                = old ? new osg::Material(*old, osg::CopyOp::SHALLOW_COPY) : new osg::Material;
+            if (!old)
+                mat->setColorMode(osg::Material::OFF);
+            const osg::Material::Face face = osg::Material::FRONT_AND_BACK;
+            if (mat->getColorMode() == osg::Material::OFF)
+            {
+                mat->setDiffuse(face, osg::Vec4f(0.f, 0.f, 0.f, mat->getDiffuse(face).a()));
+                mat->setAmbient(face, osg::Vec4f(0.f, 0.f, 0.f, 1.f));
+                mat->setSpecular(face, osg::Vec4f(0.f, 0.f, 0.f, 0.f));
+            }
+            mat->setEmission(face, osg::Vec4f(g, g, g, 1.f));
+            stateset->setAttributeAndModes(shareAttribute(mat), osg::StateAttribute::ON);
+        }
+#endif
+
         void handleParticleSystem(const Nif::NiAVObject* nifNode, const Nif::Parent* parent, osg::Group* parentNode,
             SceneUtil::CompositeStateSetUpdater* composite, int animflags)
         {
@@ -1484,6 +1515,10 @@ namespace NifOsg
             std::vector<const Nif::NiProperty*> drawableProps;
             collectDrawableProperties(nifNode, parent, drawableProps);
             applyDrawableProperties(parentNode, drawableProps, composite, true, animflags);
+#ifdef __EMSCRIPTEN__
+            if (Settings::shaders().mWebSelfLitParticles)
+                applySelfLitParticle(parentNode);
+#endif
 
             // OT3-1271: an additive system that writes no depth is order independent: skip the per-frame
             // depth pass and sort (the blend and depth state were just applied from the last NiAlphaProperty

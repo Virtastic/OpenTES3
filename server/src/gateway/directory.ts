@@ -55,6 +55,21 @@ export function rendererPolicy(cfg: RendererPolicy, dir: string, exists: (p: str
   };
 }
 
+/** Finding 2074: while this file exists, `exact` is on the [fx] off list: every browser fetches whole pieces again from its next page
+ *  load on. As for webgpu-off: no restart, one look per listing, a change is logged once. */
+export const EXACT_OFF_FILE = 'exact-off';
+export function fxPolicy(off: readonly string[], dir: string, exists: (p: string) => boolean = existsSync): () => { off: string[] } {
+  let was: boolean | undefined;
+  return () => {
+    const now = exists(join(dir, EXACT_OFF_FILE));
+    if (now !== was) {
+      if (now || was !== undefined) log(now ? 'warn' : 'info', 'gateway.exact_switch', { off: now, file: join(dir, EXACT_OFF_FILE) });
+      was = now;
+    }
+    return { off: now && !off.includes('exact') ? [...off, 'exact'] : [...off] };
+  };
+}
+
 /** How long a dial to a world that is starting is held before it is refused (the client then
  *  retries on its own ladder), and how often the hold re-checks. */
 const BOOT_HOLD_MS = 30_000;
@@ -86,6 +101,8 @@ interface DirectoryDeps {
    *  (rendererPolicy below). Published on GET /worlds as `renderer`; absent = not published, and
    *  the page keeps its baked default (WebGL2 unless the player opted in). */
   renderer?: () => RendererPolicy;
+  /** OT3-1743: [fx] off, the live per-effect kill list, published on GET /worlds as `fx`. */
+  fx?: () => { off: string[] };
   /** Bearer for GET /metrics. Absent/empty leaves the route indistinguishable from any other
    *  unknown path, exactly as the world server's does. */
   metricsToken?: string;
@@ -367,6 +384,8 @@ export async function startDirectory(deps: DirectoryDeps): Promise<RunningDirect
         singlePlayer: deps.singlePlayer?.() !== false,
         // OT3-258: the engine page caches this and re-reads it before an opted-in WebGPU boot.
         ...(deps.renderer ? { renderer: deps.renderer() } : {}),
+        // OT3-1743: the effects every browser boots without (read before openmw.js loads).
+        ...(deps.fx ? { fx: deps.fx() } : {}),
       });
       return;
     }

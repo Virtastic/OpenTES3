@@ -150,6 +150,9 @@ namespace Nif
                     continue;
                 auto& data = static_cast<NiTriShapeData&>(shape->mData.get());
                 stats.mRepeatedTriangles += Nif::dropRepeatedTriangles(data, !shape->mController.empty());
+                // OT3-2480: the collision's own copy goes through the same rule, as it did before the repair.
+                if (shape->mCollisionData != nullptr)
+                    Nif::dropRepeatedTriangles(*shape->mCollisionData, !shape->mController.empty());
             }
         }
 

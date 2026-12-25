@@ -52,6 +52,8 @@ namespace Terrain
         View* createView() override;
         void preload(View* view, const osg::Vec3f& eyePoint, const osg::Vec4i& cellgrid, std::atomic<bool>& abort,
             Loading::Reporter& reporter) override;
+        bool preloadSome(View* view, const osg::Vec3f& viewPoint, const osg::Vec4i& cellgrid, PreloadSteps& steps,
+            double ms, Loading::Reporter& reporter) override;
         void rebuildViews() override;
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) override;

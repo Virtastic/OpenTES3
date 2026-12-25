@@ -44,12 +44,14 @@ test('isOwnerEffectMirror: only a Lua-added self-cast on a puppet', engine, () =
 
 test('the observer adds the mirror with the puppet as caster (what the predicate keys on)', engine, () => {
   const src = readFileSync(glob, 'utf8');
-  srcMatch(src, /spells:add\(\{ id = localId, effects = effects, caster = p\.obj,/);
+  // The body itself, but for an Absorb of an attribute or a skill, which names nobody (finding 1895; the rule is run in the Lua runner).
+  srcMatch(src, /spells:add\(\{ id = localId, effects = effects, caster = av\.mirrorCaster\(localId, effects, p\.obj\),/);
 });
 
 test('the NPC relay adds its mirror with the puppet as caster, from Lua (pass 199)', engine, () => {
   const src = readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'actors.lua'), 'utf8');
-  srcMatch(src, /spells:add\(\{ id = localId, effects = sp\.effects, caster = obj,/);
+  srcMatch(src, /for _, i in ipairs\(sp\.effects\) do put\[#put \+ 1\] = i end/);
+  srcMatch(src, /spells:add\(\{ id = localId, effects = put, magnitudes = none, caster = obj,/); // finding 1374
   // What it relays is what must reach MagicEffects: fade, light, freeze, flight.
   const m = /local ACTOR_VISIBLE_EFFECT = \{([^}]+)\}/.exec(src);
   assert.ok(m, 'ACTOR_VISIBLE_EFFECT moved');

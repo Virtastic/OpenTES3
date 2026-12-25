@@ -374,6 +374,23 @@ test('global script locals are stored on the character, bounded, dropped on stop
   assert.equal((h.docs.get('c1') as { scriptVars: Record<string, unknown> }).scriptVars['sleepers'], undefined);
 });
 
+// Finding 469: `StartScript` in a dialogue result runs on the speaker. The save game keeps that target; the record here did not, and
+// a relog started KarrodMovement (TR_Champion 20) with no ref: its `AiWander` threw before `Karrod->StartCombat Player`.
+test('finding 469: the NPC a global script was started on is kept with it and handed back at join', () => {
+  const h = harness(undefined);
+  const a = h.add(1);
+  const doc = () => h.docs.get('c1') as { scriptTargets?: Record<string, string> };
+  h.quests.handleEvent(a, 'GlobalScriptsUpdate', ev({ started: new Map([[1, 'KarrodMovement'], [2, 'sleepers']]),
+    targets: new Map<string, unknown>([['KarrodMovement', 'King Hlaalu Helseth'], ['notmine', 'fargoth'], ['sleepers', 7]]) }));
+  assert.deepEqual(doc().scriptTargets, { karrodmovement: 'king hlaalu helseth' }, 'only a listed script, only a record id');
+  h.quests.sendScriptsSync(a);
+  assert.deepEqual(sentOf(a, 'GlobalScriptsSync').at(-1), { running: ['karrodmovement', 'sleepers'], targets: { karrodmovement: 'king hlaalu helseth' } });
+  h.quests.handleEvent(a, 'GlobalScriptsUpdate', ev({ started: new Map([[1, 'karrodmovement']]) }));
+  assert.deepEqual(doc().scriptTargets, { karrodmovement: 'king hlaalu helseth' }, 'a report without a target forgets nothing');
+  h.quests.handleEvent(a, 'GlobalScriptsUpdate', ev({ stopped: new Map([[1, 'karrodmovement']]) }));
+  assert.equal(doc().scriptTargets?.['karrodmovement'], undefined, 'gone with the script');
+});
+
 // OT3-348: PCKnownWerewolf is the character's alone, but the peer's NPCs must judge that body by
 // it: a change reaches the peer as AvatarKnownWerewolf (only on a change), and AvatarState seeds kw.
 test('a known werewolf: the peer hears the change once, and AvatarState carries kw (OT3-348)', async () => {
@@ -388,4 +405,32 @@ test('a known werewolf: the peer hears the change once, and AvatarState carries 
   const { avatarStateBody } = await import('../src/core/playerstate');
   assert.equal((avatarStateBody(1, { globals: { PCKnownWerewolf: 1 } } as never) as { kw?: number }).kw, 1);
   assert.equal((avatarStateBody(1, { globals: { pcknownwerewolf: 0 } } as never) as { kw?: number }).kw, undefined);
+});
+
+// Finding 596: WerewolfClawMult (25 for every werewolf; Hircine's first dream sets 35) is one
+// body's. The peer rolls every claw with its own global, so a dreamer's 35 written there armed every
+// werewolf of the world, and the reset at their logout (0) left no werewolf's claws able to hurt.
+test('the claws Hircine gives are the dreamer\'s: the peer hears them for that body only, never as its global (finding 596)', async () => {
+  const CLAWS = 'WerewolfClawMult';
+  const h = harness(undefined, new Set([CLAWS.toLowerCase()])); // live: script classes off, isolation on
+  const a = h.add(1);
+  const b = h.add(2);
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: CLAWS, value: 35 }));
+  h.quests.handleEvent(a, 'GlobalVarUpdate', ev({ name: CLAWS, value: 35 }));
+  assert.equal(h.docs.get('c1')?.globals?.[CLAWS], 35, 'kept on the character');
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [], 'the peer\'s own global arms every werewolf there is');
+  assert.deepEqual(sentOf(h.peer, 'AvatarClaws'), [{ id: 1, mult: 35 }], 'told once, for that body');
+  assert.deepEqual(sentOf(b, 'GlobalVarUpdate'), []);
+  h.quests.onCharacterLeft(a);
+  assert.deepEqual(sentOf(h.peer, 'GlobalVarUpdate'), [], 'and nothing to reset to 0 when they leave');
+  h.quests.sendGlobalSync(a);
+  assert.equal((sentOf(a, 'GlobalVarSync').at(-1) as { globals: Record<string, number> }).globals[CLAWS], 35, 'theirs again after a relog');
+  h.quests.handleEvent(b, 'GlobalVarUpdate', ev({ name: CLAWS, value: 9000 }));
+  assert.deepEqual(sentOf(h.peer, 'AvatarClaws').at(-1), { id: 2, mult: 35 }, 'never more than the game gives');
+  const { avatarStateBody } = await import('../src/core/playerstate');
+  const claw = (globals: object) => (avatarStateBody(1, { globals } as never) as { claw?: number }).claw;
+  assert.equal(claw({ werewolfclawmult: 35 }), 35);
+  assert.equal(claw({ WerewolfClawMult: 9000 }), 35);
+  assert.equal(claw({ WerewolfClawMult: -5 }), 0);
+  assert.equal(claw({}), undefined, 'no dream: the game\'s own 25');
 });

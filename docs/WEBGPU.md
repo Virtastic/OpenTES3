@@ -109,7 +109,9 @@ SRC=$PWD HOST_SRC=$PWD ENGINE_TAG=morrowind:webgpu PEER_TAG=openmw-mp:tier2 HARN
   SCENARIOS="<ids>" LOG=<file> bash ci/jenkins/run-harness.sh
 ```
 
-`deploy/build-prod.sh` never passes `OMW_WEBGPU`, so a production engine is always the default one.
+`deploy/build-prod.sh` builds the WebGPU engine by itself since OT3-2124 (WebGPU is every browser's default since
+2026-12-09): it bakes the shaders and passes `OMW_WEBGPU=1`; `OMW_WEBGPU=0` in its environment builds a WebGL2-only
+engine on purpose. `deploy/lib/verify-images.sh` refuses an engine without the baked shaders.
 
 **Verify at the first `OMW_WEBGPU=1` bake** (nothing here has been compiled with emdawnwebgpu):
 
@@ -161,9 +163,15 @@ planner (`planCall` in `wg_glquiet.hpp`, host-tested) what to do:
 | `bufferData` on `ARRAY_BUFFER` / `ELEMENT_ARRAY_BUFFER` | empty store; `bufferSubData` on them skipped | nothing draws; UBOs and pixel pack/unpack buffers are forwarded |
 | draws, `clear*`, `blitFramebuffer` | skipped | |
 
+Shader compiles and links are cut too since OT3-2219 (`wg_gllink.hpp`): a program whose shaders are both in the
+WGSL bake gets its source but is neither compiled nor linked, and OSG's questions (linked, active uniforms,
+locations) are answered from the baked modules: a uniform the WGSL reads has a location, one it only declares has
+none. A shader the bake lacks is compiled as before, with the other shaders of its program. `?wgrealgl=1` compiles
+everything (to compare); the `[gpu] hidden GL:` line ends with `programs not linked N, linked M`.
+
+
 What is **not** cut: GL state calls (`useProgram`, uniforms, binds: the bridge reads OSG's state
-after it is applied), shader compile/link (OSG needs the linked program; a follow-up could stub
-it), and the hidden canvas's default framebuffer: SDL and OSG take the window size and viewport from
+after it is applied), and the hidden canvas's default framebuffer: SDL and OSG take the window size and viewport from
 that canvas, so it keeps the page's size (1920x1080 with `antialias` off, the web default: about
 8 MiB colour + 8 MiB depth/stencil).
 
@@ -201,6 +209,46 @@ unchanged against a run with the wrappers off; GPU process memory (WG15 / `chrom
 manager) drops by about the table's figure against the previous WebGPU bake; the EM_JS calls
 into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE` too).
 
+### When a pipeline is made, and what is seen until then (findings 826-830)
+
+- **Where it is made** (`PipelineNeed`, `scene_logic.hpp`): the interface and the world map overlay on the spot; a mesh
+  this kind of pass has drawn before, and the ground, on the spot within two a frame (`kSyncPerFrame`); everything new off
+  the main thread (`createRenderPipelineAsync`), left out until it lands.
+- **What hides the wait:** a loading screen holds for the prepared list (OT3-1792, at most 3 s), but not the first one: the first area loads before
+  the graphics device is there. At the start the page's own screen waits until the last frame left nothing out (finding 1669, at most 3 s; not
+  for a new character). After a door, a journey
+  or a new game the black does not lift while the last frame left something out (`mwgui/fadehold.hpp`, at most 1 s).
+  Pictures that are drawn once are drawn again until they are whole (OT3-2084).
+- **What is prepared:** this browser's own list (`localStorage omw.wgpu.prewarm/...`, what earlier visits drew with), and behind
+  it the one a release ships (finding 830, `play/gpu-pipelines.txt`), so that a first visit has one. The page fetches the file
+  beside the engine and nothing waits for it. It has a part per set of baked shaders and targets, named by the settings
+  (`maps=2 pbr=1 hdr=1`: `omwGpuListVariant`); an entry whose shader this build does not have, or that the device refuses,
+  is left out (an error scope keeps it from the page's fallback to WebGL2). With no list of its own the loading screen waits for
+  the first 64 (`kShippedHold`), inside the same 3 s. At most 8 are in the making, 4 on the low tier, 2 once the player
+  plays, and then none while a draw waits for its own. A card that is lost, or a tab that dies, while the shipped list is
+  made does not get it again on that engine version (`localStorage opentes3.gpuList`).
+- **No draw waits for ever:** a pipeline the browser has not answered in 600 frames is made by the draw (`PipelineWait`).
+- **Recording the shipped list:** s2096 walks `wasm-build/pipeline-tour.mjs` (`S2096_FORM=short|full`) on test images, then
+  `node wasm-build/webgpu/pipeline-list.mjs write`, then commit `play/gpu-pipelines.txt`. A tier not
+  recorded this time keeps the part it has. The entries go by shader content, not by the engine hash: recording changes neither the engine nor the pin, and a list stays good until the shaders change.
+  `pipeline-list.mjs check` (in `deploy/build-prod.sh`) says how much of it the fresh shader bake has. An empty or old list
+  is a warning: the game then works as it does without one.
+- **The first visit after a release that changes the shaders** is a first visit for everybody: the browser's own list goes by the
+  content of all shaders together, and the browser's cache of compiled shaders by each shader. The old list is not read (its
+  name holds the content) and is removed when the first new one is saved. So the shipped list has to be recorded for that
+  release, from its own shaders; an old one gives little (`pipeline-list.mjs check` says how much). s2093 with `S2093_LIST=1`
+  is that visit, without it the same with nothing prepared.
+- **What is not hidden:** something of a new kind met on foot appears a moment late, once per browser and shader bake.
+- **Off switches, to compare** (the address wins over the flag; `[gpu] new things: ...` says which 827 runs):
+  `?wgappear=0` / `globalThis.__omwWgpuAppear = false`: the first two new pipelines of a frame on the spot, whatever they
+  are for, as before finding 827. `?wgfadehold=0` / `globalThis.__omwFadeHold = false`: the black lifts at once, as before
+  finding 829. `?wgshipped=0`: the shipped list is not fetched; `?wgprewarm=0`: nothing is prepared at all. The server's live
+  kill list turns any of the first three off for every browser at its next page load: `[fx] off = ["wgappear"]`,
+  `["wgfadehold"]`, `["wgshipped"]`, then a restart of the server. `["wgkeep"]` (finding 1420) is `?wgkeep=0` for everybody.
+- **To look at it:** `Module._omw_wgpu_picture_waiting()` is 1 when the last frame left something out;
+  `_omw_wgpu_pipelines_async(0..3)`: pending, started, draws left out, failed. Scenarios s2093, s2094.
+- **A hidden tab** draws one frame a second (`misc/hiddendraw.hpp`); `globalThis.__omwDrawHidden = true` draws them all.
+
 ### WG13: selection, fallback, device loss (done)
 
 Order: `?renderer=webgl2|webgpu` > saved setting (`localStorage opentes3.renderer`) > policy
@@ -208,17 +256,38 @@ Order: `?renderer=webgl2|webgpu` > saved setting (`localStorage opentes3.rendere
 ignores the saved setting. Falls back to WebGL2 with one `[renderer] webgl2 (fallback from
 webgpu, asked by <source>: <reason>)` line (err class, so it reaches /clientlog) for:
 `no-navigator-gpu`, `no-adapter`, `request-adapter-threw|failed`,
-`missing-feature:texture-compression-bc`, `software-adapter` (unless forced by `?gpufallback=1`,
+`missing-feature:texture-compression-bc`, `missing-wgsl:readonly_and_readwrite_storage_textures` (finding 266: the ripples' storage-texture reads), `software-adapter` (unless forced by `?gpufallback=1`,
 which the SwiftShader harness mode adds; OT3-960 below), `failed-this-tab:<why>` (below),
 `engine-without-webgpu`. Required/optional features live in `OMW_GPU_FEATURES` and in
 `kFeatures` of omw_webgpu.cpp; a test keeps the two equal.
 
-**Failure while running (OT3-255, 2026-11-27): one path, `omwWebGpuFail(why)`.** Every way a
+**A lost device comes back on WebGPU first (OT3-1823).** `omwWebGpuDeviceLost` asks the pure
+`omwGpuLostPlan`: the first loss in a tab (then at most one per 30 minutes, three per tab,
+`sessionStorage opentes3.gpuRetry`) syncs saves and reloads into WebGPU, logged as `[renderer] webgpu
+lost the device (...) -- reloading on webgpu`. After a hang by name, a loss within 120 s of the start or
+one within 10 s of a render target that did not fit, the reload starts at R2 + R4 (`rtStart=R4`, kept 3
+days; the ladder is below). A second loss within the 30 minutes does the same if no lighter start was tried
+yet (finding 1515; the record's `lighter`). `Requested allocation size ... is smaller than the image requires` also
+makes the canvas height a multiple of 128 for that browser (`localStorage opentes3.canvasSnap`). Only a
+loss the retry did not cure goes on to `omwWebGpuFail`, and only that one can be remembered for 14 days;
+one that follows an out-of-memory (`rt-oom-lost`) never is. The records (`opentes3.gpuFailed`,
+`opentes3.gpuLostStrike`, and the tab's `opentes3.gpuFallback` through `opentes3.gpuTabVer`) count for the engine
+version that failed only (OT3-2079, finding 821): after an update the browser tries WebGPU again.
+
+**The GPU needs a moment after a loss (OT3-2078, finding 820).** While the browser restarts its GPU process,
+`requestAdapter` answers null and `requestDevice` is refused or gives a device that is lost already. A page load
+within 2 minutes of a loss (or after a start that killed the tab) therefore asks until a device really works, up to
+four more times over 7.5 s (`omwWebGpuProbeBack`, `[renderer] the GPU is not back yet (<reason>): asking again in N
+ms`); any other load asks once and makes no device. The engine tries a refused start four times in all, with a fresh
+adapter each time (one adapter gives one device) and the last time without the optional features that have
+another path (`wg_adapter.hpp startAgain`, `[gpu] start refused (...)`); only then does the page hear `start-failed`.
+
+**Failure while running (OT3-255, 2026-11-27): one path, `omwWebGpuFail(why)`.** Every other way a
 WebGPU run can break after the page chose it sends the tab back to WebGL2 without ending the game:
 
 | why | from |
 |---|---|
-| `device-lost` | the engine's device-lost callback -> `window.omwWebGpuDeviceLost(reason, message)` (not for a deliberate destroy) |
+| `device-lost`, `rt-oom-lost` | the next loss after a lighter start: the engine's device-lost callback -> `window.omwWebGpuDeviceLost(reason, message)` (not for a deliberate destroy) |
 | `gpu-errors` | the engine's uncaptured-error callback -> `window.omwWebGpuError(type, message)`; the page counts them and trips at `OMW_GPU_ERROR_LIMIT` (30 in 10 s: a pipeline or bind group that fails every frame, as bake #7's depth-stencil view did) |
 | `start-failed` | omw_webgpu.cpp `fail()` (requestAdapter/requestDevice/surface/canvas/required feature failed after the page's probe said yes) -> `window.omwWebGpuStartFailed(what, detail)` |
 | `start-refused` | `_omw_webgpu_start()` returned 0 |
@@ -235,6 +304,32 @@ loss still logs `[gpu] device lost (WebGPU context lost)`, and smoke.mjs now als
 `webgpu failed` as a lost context. Before OT3-255 the first loss reloaded onto WebGPU again and
 only the second fell back, and a failed engine start left `#canvas` black. Telemetry adds
 `gpuErr=<n>` for opted-in boots.
+
+**A render target the GPU cannot hold (OT3-1822).** `createTexture` never fails synchronously: an
+out-of-memory gives an invalid texture and every frame that binds it is lost, which used to run into
+the `gpu-errors` limit and WebGL2. `rtguard::createTarget` (wg_rtguard.cpp) makes every render target
+(shadow arrays, the post targets, opaque depth, RTTs and owned depths of 1 MiB and up) inside a
+validation and an out-of-memory error scope, and the canvas texture for the first two frames after a
+configure (the loading screen's included). A failure calls `window.omwWebGpuRtOom`, whose pure `omwRtChoose` takes the next step:
+R1 MSAA off, R2 shadow maps halved, R4 scene scale x0.75, R5 water textures halved, R6 SSAO and god
+rays off, R7 scene scale x0.5, R8 HDR off (a reload, back into WebGPU), R9 shadows off, then WebGL2 for
+this tab (`rt-oom`, never remembered). What the failed target is made of goes first, and further steps
+are taken at once while the modelled total is over the tier's budget. The scene scale, water size and
+effects go through `omw_set_rt_caps` (mwrender/webrtcaps.hpp) and are never saved as settings. The steps
+are kept 3 days for the same adapter and canvas (`localStorage opentes3.gpuRtRung`; picking a renderer
+clears them). `[telemetry]` has `rtOom=<n>:R<rung>:<target>` (`rtOom=0`: nothing failed) and
+`rtStart=R<k>` for a boot that began lower. A canvas that itself fails is first made smaller, down to
+1080p. TEST_HOOKS bakes: `?rtoomtest=PostMsaa` (any target name) answers that target's first creation
+"out of memory".
+
+**A tab that was killed says nothing (OT3-1732).** When the browser or the driver kills the tab during
+a WebGPU start there is no error, no device loss and no `pagehide`. The page writes `localStorage
+opentes3.gpuBootPending` just before `_omw_webgpu_start()`, refreshes it every 3 s, and removes it after
+20 s in the world with 600 frames presented, on `pagehide`, and before any reload of its own. A marker
+the next boot finds (at most 15 minutes old, not from a hidden tab, not another tab's that still beats)
+is one silent death: the boot starts at R2 + R4 and logs `[renderer] boot-pending: ...`; if that run holds,
+the steps are kept like any other (3 days). Two in a row: WebGL2 for this session only
+(`failed-this-tab:boot-killed`), never in localStorage.
 
 Render scale and tiers: unchanged code paths. The tier logic only writes engine settings, and the
 render scale resizes `#canvas`, which the WebGPU surface follows each frame.
@@ -569,6 +664,13 @@ capture or a new entry in `permutations.mjs`; the miss path covers the rest at r
 in the checkout the image is built from. Tests: `server/test/webgpu-wgsl.test.ts` (the host
 corpus end to end when the tools are there, ~35 s).
 
+Then `node wasm-build/webgpu/tintcheck.mjs [bake dir]` (OT3-2640) puts every module, and every program as a
+pipeline with the default limits, through Chrome's compiler on its software adapter: the bake asks naga only, and
+Tint refuses some of what naga takes. A few minutes, no game and no GPU. With `--firefox` the same through Firefox (naga of
+another version, wgpu's rules for a pipeline), as long; it needs Mesa's software Vulkan.
+**All 16 values that may go from a vertex to a fragment shader are used** by three object shaders: nobody can add one to
+`objects.vert` without taking one away (`docs/webgpu-engine/limits.md`, with the other limits).
+
 Capture: `?shaderlog=1` on the page wraps `shaderSource` and `omwShaderDump()` saves
 `omw-shaderlog.json`. `wasm-build/smoke.mjs` saves it without the download, with a WebGPU run's
 `globalThis.__omwWgslMisses`, as `/tmp/omw-<label>-shaders.json` (the one-browser capture,
@@ -681,8 +783,10 @@ when all three filters are linear (WebGPU rule), clamped to 1..16.
 **The page keeps refusing WebGPU without `texture-compression-bc`** (WG13 `OMW_GPU_FEATURES`
 required list, `kFeatures` in omw_webgpu.cpp). The CPU decode is host-tested against known
 blocks but has never run on an adapter without the feature, and it costs 4x (BC3) to 8x (BC1)
-GPU memory for every texture. To lift the refusal: run the decode path in a browser (a
-`?renderer=webgpu` boot with the feature masked), measure GPU memory on the Seyda Neen walk, then
+GPU memory for every texture. Live it sends 4.5% of sessions to WebGL2, nearly all Mali phones
+(OT3-2037). To lift the refusal: run the decode path in a browser with the feature masked
+(`?renderer=webgpu&wgnobc=1`; the log says `[gpu] features: ... missing=texture-compression-bc`
+and `[gpu] BC decoded on the CPU`), measure GPU memory on the Seyda Neen walk, then
 move `texture-compression-bc` to the optional list in both places (renderer-select.test.ts keeps
 them equal). Until then the decode only serves non-multiple-of-4 BC images and RGB DXT1 images
 that use the punch-through index.
@@ -832,6 +936,11 @@ inherited bits against it (scene_logic `clearAtCull`) before falling back to the
 Proof on an `OMW_WEBGPU=1` bake: s992 (no `[gpu] error type=` line, no `texture not bindable as
 declared` line for the simple water, the minimap drawn on every exterior view, the hills of
 balmora-port lit; `rtt pass 'SkyCamera'` with the fog colour) and s989.
+
+**A camera with nothing to draw** (OT3-2145). GL clears a stage with or without draws; a pass here opens with the
+first recorded draw, so an empty one kept its old picture: `GlobalMap::clear()` (a camera with only a clear)
+wiped nothing, and indoors the sky blend faded far walls into the last outdoor sky. `ClearUndrawnStage` (the bridge)
+opens the pass after such a stage has drawn nothing (`clearsUndrawnStage`).
 
 **Water at the shore: GL-incomplete depth textures (OT3-1012, 2026-11-30, unbaked).** s989's Seyda
 Neen grazing view on b7c67860: WebGPU drew a dotted bright fringe on the waterline, greyer shallow
@@ -1887,6 +1996,8 @@ How it holds:
   with the same modified counts, and kept draws read the previous frame's lights. Slots are keyed by the chain's
   structure, the camera and the order within the frame, not by StateGraph, which is another one whenever a
   StateSet of its chain is.
+- **One table for one drawable** (finding 1422, OT3-2645). The slots and the geometry stamp live in the drawable's draw
+  callback, and OSG copies that pointer with the drawable: `ownCallback` gives a copy its own at its first cull.
 - **OSG's state.** A kept leaf still makes OSG's stack moves (a bin inserts its StateSet by the previous leaf's
   depth), but applies nothing. OSG's State diffs lazily against what it last applied, so the next full leaf
   applies its StateSet even under the same StateGraph (`gOwedApply`), and the result is as if each leaf had
@@ -1940,6 +2051,8 @@ WebGPU frameMs 14.68 of a 31.8 ms frame against WebGL2's 30.07):
 
 The game's noon street is between the last two, **~0.94-0.98x: not 0.9x**. The bake's perf line says which:
 `keptDraws=` against `draws=`, and `keepMiss=` with `__omwWgpuPerf.keepNone/Epoch/Geometry/Chain/Texture/Uniform/Scene`.
+OT3-2277: the line after it, `[gpu] draws not kept a frame: unit=400.0 value=25.0`, gives every leaf drawn in full one
+reason (`Unkept` in `wg_perf.hpp`; also `__omwWgpuPerf.unkept`), so with `keptDraws=` it adds up to `leaves=`.
 
 **Step 2 (render bundles) and step 3 (one upload per buffer), not done, and why.**
 - **Bundles.** A bundle bakes each setBindGroup's dynamic offsets. Every kept draw's matrix block and, in the
@@ -2230,6 +2343,8 @@ per-instance array (`drawInstanceCount`). Before this, `aOffset`/`aRotation` wer
 vertex, so vertex i read instance i's offset and every instance drew the same mangled mesh; retail
 Morrowind has no groundcover, so only grass mods (`groundcover=` in the page's content stack) see it.
 The groundcover permutations are in permutations.mjs since WG5 (no wgsl/out change).
+Until finding 1351 none of them was ever used: the baked fade distance was not the engine's float product, the page
+logged a miss and went to WebGL2, where the divisor landed on another mesh's vertex array object.
 
 `Debug::DebugCustomDraw` is skipped on purpose (no log): it draws only what
 `DebugDrawer::drawCube/drawSphere/addLine` queued, and nothing in this tree calls them (no caller of
@@ -2292,8 +2407,8 @@ Risk: low once WG6 exists.
   is the full current size times sqrt(level of detail); corner order and texcoords were right):
   billboards now use the system's scale reference frame (WORLD_COORDINATES, osgParticle's default,
   divides by |MV*align|^2, so a scaled NIF emitter is no longer drawn too large) and its align
-  vectors; a rotation turns the align vectors about local z before the modelview (as `R.makeRotate`
-  does; x/y angles are logged, nothing in OpenMW sets them); QUAD_TRIANGLESTRIP, HEXAGON and USER draw
+  vectors; a rotation turns the align vectors about local x, y and z before the modelview (as `R.makeRotate`
+  does; the ripples turn about z, rain about x by the wind: OT3-2056); QUAD_TRIANGLESTRIP, HEXAGON and USER draw
   as quads as in osgParticle (only POINT/LINE are skipped); the level of detail and a sorted system's
   visibility distance are honoured. A `NifOsg::ParticleSystem` binds its constant normal
   (0.3, 0.3, 0.3) as GL does (`particle.cpp drawImplementation`); without it the lit particle shaders
@@ -2463,6 +2578,8 @@ em++ syntax-checked):** the "shadows" block of `wgpu_scene.cpp`, one field set b
    (`shadowcasting.*` through the WG5 bake, depth state and polygon offset from the caster state
    set; `casterDepthState` states the same). GL_DEPTH_CLAMP is not valid on WebGL2 (the OSG
    patch's `setModeValidity`), so WebGPU does not use `unclippedDepth` either.
+   Casters between the sun and the view are kept by the cascade's near plane instead (OT3-2128,
+   `webshadowfit.hpp` `casterNear`: two cells towards the sun).
 3. **Which array, which layer** (`CascadeArrays`, host-tested): OSG draws a view's cascade cameras
    as consecutive pre-render stages before the view's pass, so consecutive cascade passes of one
    size share an array (up to 8 layers) and any other pass ends the run. Assignments stick across

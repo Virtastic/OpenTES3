@@ -25,7 +25,9 @@
 //              keeps the record's state outright, as on the fresh path.
 // A claimed stack the record has no stack for is a new item (bought, looted, picked up) when the
 // record count grew by it: judged against a pristine item, so any wear and charge stand (a soul
-// still needs a credit). Past that growth it is judged against the record's worst stack.
+// still needs a credit). Past that growth it is a PIECE of a record stack with units to spare, at
+// that stack's state (OT3-1063 finding 542: the engine splits one off a stack when it is used),
+// and only with no such units left is it judged against the record's worst stack.
 // OT3-991: unless a stack of that record LEFT the pack lately (core/leftstates.ts): a grown stack
 // is then judged against the parked state it most plausibly is (`parked`; paired by state), not
 // as new -- declaring a worn sword away and back is no repair. The record stacks this declaration
@@ -89,6 +91,8 @@ export interface StaleJudgeArgs {
   /** OT3-973: 'fresh' while the peer reports the avatar (wear and the soul are the peer's, see
    *  the header); 'stale' (the default) otherwise. */
   mode?: 'stale' | 'fresh';
+  /** Finding 1697: the claim says which of the peer's changes its client had applied (statesSeen). */
+  sawPeer?: boolean;
   /** OT3-991: the states of stacks of this record that left the pack lately (leftstates.ts
    *  parkedStates): what a stack the count grew by is judged against instead of a pristine item.
    *  Absent or empty: a new item (a barter buy, the caller decides). */
@@ -133,6 +137,27 @@ const stateful = (st: ItemStateDoc): boolean => st.condition !== undefined || st
 function worse(x: ItemStateDoc, y: ItemStateDoc): number {
   const cmp = (p: number, q: number): number => (p < q ? -1 : p > q ? 1 : 0);
   return cmp(val(x.condition), val(y.condition)) || cmp(val(x.charge), val(y.charge));
+}
+/** Finding 1700: the page and the body recharge an item each on its own, a twentieth of a point a second, and are a little
+ *  apart. A cast costs at least a point: less than this between them is no cast. */
+export const CHARGE_DRIFT = 0.5;
+/** Finding 1700: THE PAGE'S LAST DECLARATION ALREADY SAYS WHAT THIS BUCKET SAYS (every unit with a state; a charge to
+ *  within CHARGE_DRIFT). Told again it writes nothing, or it undoes what the page did since and
+ *  has not declared yet: a sword a smith was just paid for was worn again, a ring filled with a soul gem was empty, Azura's
+ *  Star had its soul back (finding 1697). */
+export function pageHas(claim: readonly ItemStateDoc[] | undefined, bucket: readonly ItemStateDoc[]): boolean {
+  const near = (a: number | undefined, b: number | undefined, d: number): boolean =>
+    a === b || (a !== undefined && b !== undefined && Math.abs(a - b) < d);
+  const left = (claim ?? []).map(nSize);
+  return bucket.every((st) => {
+    let need = stateful(st) ? nSize(st) : 0;
+    (claim ?? []).forEach((c, i) => {
+      if (need <= 0 || !soulEq(c.soul, st.soul) || !near(c.condition, st.condition, 0.5) || !near(c.charge, st.charge, CHARGE_DRIFT)) return;
+      const k = Math.min(need, left[i]!);
+      left[i]! -= k; need -= k;
+    });
+    return need <= 0;
+  });
 }
 const sameState = (a: ItemStateDoc, b: ItemStateDoc): boolean =>
   a.condition === b.condition && a.charge === b.charge && soulEq(a.soul, b.soul);
@@ -308,7 +333,9 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
     if (fresh) {
       // The peer's outright (the trap resolves in the avatar's gem); the one soul a client may
       // name is one the server handed it in a placement it picked up, on a stack holding none.
-      if (base.soul !== undefined) out.soul = base.soul;
+      // Finding 1697: but Azura's Star is emptied in place by the owner's enchanting or recharging, which the avatar never does.
+      const starUsed = held && a.sawPeer === true && mine.soul === undefined && !soulStaysInPack(recId);
+      if (base.soul !== undefined) { if (!starUsed) out.soul = base.soul; }
       else if (mine.soul !== undefined && a.pickedSoul?.(recId, mine.soul)) { explained.picked++; out.soul = mine.soul; }
     } else if (held && mine.soul === undefined && base.soul !== undefined && soulStaysInPack(recId)) {
       out.soul = base.soul; // OT3-1475: a gem kept in the pack is not emptied (soulStaysInPack)
@@ -343,6 +370,21 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
       if (pair[i] !== undefined) return;
       if (gained >= nSize(mine)) { gained -= nSize(mine); grown.push(i); } else gained = 0;
     });
+    // Finding 542: one used out of a stack of new ones is a claimed stack more with no growth. It
+    // was judged against the worst stack: a fresh pick took over the old one's wear. The units its
+    // record stack has over (its size less what already pairs with it) say whose piece it is.
+    const spare = rec.map((st) => nSize(st));
+    pair.forEach((j, i) => { if (j !== undefined) spare[j] = Math.max(0, spare[j]! - nSize(bucket[i])); });
+    const pieceOf = new Map<number, number>();
+    bucket.forEach((mine, i) => {
+      if (pair[i] !== undefined || grown.includes(i)) return;
+      let best: number | undefined;
+      rec.forEach((r, j) => {
+        if (spare[j]! < nSize(mine) || (mine.soul !== undefined && !soulEq(mine.soul, r.soul))) return;
+        if (best === undefined || dist(mine, r) < dist(mine, rec[best]!)) best = j;
+      });
+      if (best !== undefined) { pieceOf.set(i, best); spare[best]! -= nSize(mine); }
+    });
     // Only as far as the pack's count grew: stacks the server credited first are their own.
     let growth = Math.max(0, countNow - had);
     const parkedFor: number[] = [];
@@ -352,7 +394,7 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
     const backOf = new Map<number, number>();
     parkedFor.forEach((i, g) => { if (back[g] !== undefined) backOf.set(i, back[g]!); });
     states[recId] = bucket.map((mine, i) => {
-      const j = pair[i];
+      const j = pair[i] ?? pieceOf.get(i);
       if (j !== undefined) {
         if (a.stalePeer?.(recId, j)) return { ...rec[j]!, ...(mine.n !== undefined ? { n: mine.n } : {}) };
         return judge(recId, mine, rec[j]!, a.mode === 'fresh', true);

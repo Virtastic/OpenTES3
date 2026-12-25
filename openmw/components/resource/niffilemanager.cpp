@@ -100,8 +100,12 @@ namespace Resource
     {
         std::call_once(mMeshFixesOnce, [this] {
             const VFS::Path::NormalizedView path(sMeshFixesPath);
+            // The word "error" is what the server looks for in the sim peer's lines (simpeer.ts).
             if (!mVFS->exists(path))
+            {
+                Log(Debug::Error) << "Mesh fix list " << sMeshFixesPath << " ignored, error: not in the resources";
                 return;
+            }
             try
             {
                 Files::IStreamPtr stream = mVFS->get(path);
@@ -111,7 +115,7 @@ namespace Resource
             }
             catch (const std::exception& e)
             {
-                Log(Debug::Error) << "Mesh fix list " << sMeshFixesPath << " ignored: " << e.what();
+                Log(Debug::Error) << "Mesh fix list " << sMeshFixesPath << " ignored, error: " << e.what();
                 mMeshFixes = Nif::MeshFixList();
             }
         });

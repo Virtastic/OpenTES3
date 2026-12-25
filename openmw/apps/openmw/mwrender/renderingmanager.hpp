@@ -7,7 +7,12 @@
 #include "objects.hpp"
 #include "renderinginterface.hpp"
 #include "rendermode.hpp"
+#include "waterlook.hpp"
 
+#include "../mwmp/gridloadcells.hpp"
+
+#include <components/esm/refid.hpp>
+#include <components/sceneutil/lampaim.hpp>
 #include <components/settings/settings.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -146,8 +151,13 @@ namespace MWRender
         const osg::Vec4f& getSunLightPosition() const { return mSunLight->getPosition(); }
         void setSunDirection(const osg::Vec3f& direction);
         void setSunColour(const osg::Vec4f& diffuse, const osg::Vec4f& specular, float sunVis);
+        void setWaterDaylight(float share) { mWaterDaylight = share; } ///< Finding 2076: 0 by night, 1 by day
         // OT3-1187: the weather's interpolated Glare_View, for the sunless-weather shadow skip
         void setSunDirectness(float directness);
+        /// OT3-1142: after setSunDirection and setSunColour, at night: the light stands at `toMoon` (unit length), and
+        /// highlights and the sea's glint are as strong as `directness` (0..1); `glare` is the weather's share of direct
+        /// light. Open ground is never darker than under the unseen sun (NightLight::keepGround). The sky and the effects keep the unseen sun.
+        void setMoonLight(const osg::Vec3f& toMoon, float directness, float glare);
         void setNight(bool isNight);
 
         void configureAmbient(const MWWorld::Cell& cell);
@@ -155,6 +165,10 @@ namespace MWRender
         void configureAerialHaze(float fogDepthRatio, float height); // OT3-1186
         void configureFog(
             float fogDepth, float underwaterFog, float dlFactor, float dlOffset, const osg::Vec4f& colour);
+#ifdef __EMSCRIPTEN__
+        // OT3-1269: the scene root's webDayCap uniform (0 interiors, WebClamps::dayCapLevel outdoors).
+        void setWebDayCap(float level);
+#endif
 
         void addCell(const MWWorld::CellStore* store);
         void removeCell(const MWWorld::CellStore* store);
@@ -242,6 +256,13 @@ namespace MWRender
         // distance steps at once either way. Without it the fog follows at once too.
         void setViewDistance(float distance, bool delay = false, bool glide = false);
 
+        /// How far the terrain and object paging read at a viewing distance: further, for the corners
+        /// of the view (the fog is not radial).
+        float getTerrainViewDistance(float viewDistance) const;
+        /// Finding 661: what the distant terrain of a worldspace reads at a viewing distance
+        /// (Scene::prefetchGridArea names it to the page).
+        MWMP::TerrainReach getTerrainReach(ESM::RefId worldspace, float viewDistance) const;
+
         float getTerrainHeightAt(const osg::Vec3f& pos, ESM::RefId worldspace);
 
         // camera stuff
@@ -279,6 +300,10 @@ namespace MWRender
 
         bool pagingEnableObject(int type, const MWWorld::ConstPtr& ptr, bool enabled);
         void pagingBlacklistObject(int type, const MWWorld::ConstPtr& ptr);
+        /// OT3-2064: the distant chunks ask what scripted objects of cells not loaded say of themselves.
+        bool pagingAsksScripts() const;
+        bool pagingSetSelfStates(std::map<ESM::RefId, bool> hiddenByScript);
+        bool pagingCellLeft(const MWWorld::CellStore& cell);
         bool pagingUnlockCache();
         void getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<ESM::RefNum>& out);
 
@@ -311,7 +336,7 @@ namespace MWRender
 
         void reportStats() const;
 
-        void updatePbrLite(float dt, const osg::Vec4f& fogColor);
+        void updatePbrLite(float dt, const osg::Vec4f& fogColor, bool underwater);
 
         void updateNavMesh();
 
@@ -357,6 +382,11 @@ namespace MWRender
         std::unique_ptr<SceneUtil::ShadowManager> mShadowManager;
         osg::ref_ptr<PostProcessor> mPostProcessor;
         osg::ref_ptr<NpcAnimation> mPlayerAnimation;
+
+        // OT3-1178: indoors, people's shadows fall away from the lamps near the player (lampaim.hpp).
+        void updateLampShadows(float dt);
+        SceneUtil::LampAim::Aim mLampAim;
+        ESM::RefId mLampCell;
         osg::ref_ptr<SceneUtil::PositionAttitudeTransform> mPlayerNode;
         std::unique_ptr<Camera> mCamera;
         osg::ref_ptr<Debug::DebugDrawer> mDebugDraw;
@@ -366,7 +396,10 @@ namespace MWRender
         osg::ref_ptr<SceneUtil::PerViewUniformStateUpdater> mPerViewUniformStateUpdater;
 
         osg::Vec4f mAmbientColor;
+        osg::Vec3f mRoomFill; ///< OT3-2791: the part of a dark room's lifted ambient the directional light took over
         float mPbrWetness = 0.f; ///< OT3-1216: the world's wetness ramp (0 dry .. 1 soaked)
+        float mPbrLastRain = 0.f; ///< the rain of the frame before, 0 indoors
+        bool mPbrWasExposed = false; ///< the frame before was outdoors
         float mNightEyeFactor;
 
         float mNearClip;
@@ -379,13 +412,16 @@ namespace MWRender
         bool mUpdateProjectionMatrix = false;
         // OT3-1306 / OT3-1335 / OT3-1315 / OT3-1147 / OT3-1356: the realistic water's per-frame state.
         void updateWaterLook(float dt, const osg::Vec3f& cameraPos);
-        float mWaterSunVis = 1.f;
+        float mWaterDaylight = 1.f;
         float mWaterEnclosureTimer = 0.f;
         float mWaterSwampTarget = 0.f;
         bool mWaterLookInit = false;
+        WaterLook::Sea mWaterSea; // OT3-2066
         float mWaterK[3] = { 0.f, 0.f, 0.f };
         float mWaterDeep[3] = { 0.f, 0.f, 0.f };
         float mWaterCaustics = 0.f;
+        int mWaterOpen = 0; // OT3-2528: directions open to the sea around the camera
+        float mWaterSurf = 0.f;
         float mUnderwaterFarCap = 0.f; // OT3-1340: far-plane cap while under water (0 = none)
         unsigned long mUwFrames = 0, mUwFramesUnder = 0; // OT3-1340: frames, and frames under water
         bool mNight = false;

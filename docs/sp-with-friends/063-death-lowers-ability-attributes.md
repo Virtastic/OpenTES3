@@ -23,7 +23,7 @@
 
 ## What happened live (release 6, 2026-12-01, `docker logs opentes3-mp`)
 
-WHEEZYOUTTAHERE (account outlander-cd46b6) died at 17:02:10 and 17:08:06. Each time, 1 s after the death wait ended
+Player W died at 17:02:10 and 17:08:06. Each time, 1 s after the death wait ended
 and the respawn landed (17:03:11.8, 17:09:24.5): `state.implausible_gain stat_raise attributes agility from 40 to
 65`, then `state.stat_deferred {"agility":65}`, then `state.progress_implausible attr_no_level agility` four times.
 No other stat change in the 45-minute session. 25 is The Lover's Fortify Agility: the corpse's base (40) had been
@@ -71,7 +71,7 @@ the peer (it bakes the same scripts).
 ## Repairing the characters already stored lowered (pass 28, queue item 1)
 
 **Who is stored lowered.** A respawn in a live session heals itself (the alive body declares the real base and the
-server keeps it, with the implausible-raise log WHEEZYOUTTAHERE shows). What stays lowered is a character whose last
+server keeps it, with the implausible-raise log Player W shows). What stays lowered is a character whose last
 declaration was a corpse's: the tab closed (or the connection dropped) after the death animation ended and before the
 respawn. The restore then sets the lowered base on a body that already has its abilities, so it is permanent, and a
 second such death takes another 25 off.

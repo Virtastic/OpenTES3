@@ -389,6 +389,13 @@ namespace MWGui
         mCurrentWindowSize = sender->getSize();
     }
 
+    void DialogueWindow::onResChange(int /*width*/, int /*height*/)
+    {
+        // OT3-2957: MyGUI tells a window of its new size only when the player drags its edge.
+        if (isVisible())
+            onWindowResize(mMainWidget->castType<MyGUI::Window>());
+    }
+
     void DialogueWindow::onMouseWheel(MyGUI::Widget* /*sender*/, int rel)
     {
         if (!mScrollBar->getVisible() || mScrollBar->getScrollRange() == 0)

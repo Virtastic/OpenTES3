@@ -163,6 +163,8 @@ namespace Nif
         }
     };
 
+    struct NiTriShapeData;
+
     // Abstract triangle-based geometry
     struct NiTriBasedGeom : NiGeometry
     {
@@ -170,6 +172,12 @@ namespace Nif
 
     struct NiTriShape : NiTriBasedGeom
     {
+        /// OT3-2480: the shape's data as the collision builder must read it, when a mesh fix list entry
+        /// with `drawn_only: true` changed what is drawn. A copy made before the first change, owned by
+        /// NIFFile::mRecords like any record; the cleanup pass treats it as it treats mData, so the
+        /// collision is what it was without the entry, bit for bit. Never read from the file.
+        NiTriShapeData* mCollisionData = nullptr;
+
         std::unique_ptr<btCollisionShape> getCollisionShape() const override;
     };
 

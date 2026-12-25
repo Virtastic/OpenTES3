@@ -44,6 +44,9 @@ async function engineByDefault(c) {
   assert.equal(String(await c.eval("String(!!document.getElementById('omw-party-live'))")), 'true', `${c.name}: no party live region`);
 }
 
+/** An outdoor cell as the server says it. */
+export const CELL_KEY = /(^|\s)-?\d+,-?\d+(\s|$)/;
+
 export default async function run(ctx) {
   const p = await twoPlayers(ctx, 's873a', 's873b');
   const { a, b, idA } = p;
@@ -58,6 +61,11 @@ export default async function run(ctx) {
     .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await drawn(a, 'hudPartyDrawn'))}`); });
   await a.waitFor(drawsExpr('hudCompassDrawn', `/${nB.slice(0, 5)}/i`), 20_000, "A's engine compass marks B")
     .catch(async (e) => { throw new Error(`${e.message}: ${JSON.stringify(await drawn(a, 'hudCompassDrawn'))}`); });
+  // OT3-3023: B's place by the name the map gives it, not by the server's key ("-2,-9").
+  const frame = await drawn(a, 'hudPartyDrawn');
+  await a.screenshot(new URL('../harness-out/s873-frame.png', import.meta.url).pathname).catch(() => null);
+  assert.ok(!frame.some((s) => CELL_KEY.test(s)), `the frame names B's place by the server's key: ${JSON.stringify(frame)}`);
+  assert.ok(frame.some((s) => /Seyda Neen/.test(s)), `the frame does not say Seyda Neen: ${JSON.stringify(frame)}`);
   ctx.log(`A frame ${JSON.stringify(await drawn(a, 'hudPartyDrawn'))} compass ${JSON.stringify(await drawn(a, 'hudCompassDrawn'))}`);
 
   // 2b. Hidden under a game window, back when it closes; the page's chat does not hide them.

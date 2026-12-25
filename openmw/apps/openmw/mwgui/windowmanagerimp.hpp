@@ -35,11 +35,14 @@
 #include "textcolours.hpp"
 #include "tooltips.hpp"
 #include "windowbase.hpp"
+#include "videostall.hpp"
 
 #include <MyGUI_Gui.h>
 #include <MyGUI_KeyCode.h>
 #include <MyGUI_Types.h>
 #include <filesystem>
+#include <optional>
+#include <string>
 
 namespace MyGUI
 {
@@ -145,13 +148,17 @@ namespace MWGui
 
         /// @note This method will block until the video finishes playing
         /// (and will continually update the window while doing so).
-        /// Under emscripten it instead starts playback and returns immediately;
-        /// the engine frame loop drives updateVideoPlayback() until the video ends.
+        /// Under emscripten it only notes the video and returns: startWaitingVideo() starts it
+        /// at the end of the frame, and the frame loop drives updateVideoPlayback() until it ends.
         void playVideo(std::string_view name, bool allowSkipping, bool overrideSounds = true) override;
 
 #ifdef __EMSCRIPTEN__
-        /// Cooperative video playback (see playVideo): is a video currently up?
+        /// Cooperative video playback (see playVideo): is a video up, or about to start?
         bool isPlayingVideo() const { return mVideoPlaying; }
+        /// Starts the video playVideo noted, if there is one (finding 2107). Engine::frame calls it after the frame's work.
+        void startWaitingVideo();
+        /// OT3-3175: the trip bought in the Travel window two frames ago. Engine::frame calls it after the input.
+        void updateWaitingTrip();
         /// One frame of cooperative video playback: input + video decode + teardown when done.
         void updateVideoPlayback(float dt);
 #endif
@@ -206,6 +213,9 @@ namespace MWGui
         /// OT3-1063 finding 033 (test builds only, mp.testDialogue "spellmake" / "enchant").
         SpellCreationDialog* testSpellCreationDialog() { return mSpellCreationDialog; }
         EnchantingDialog* testEnchantingDialog() { return mEnchantingDialog; }
+        /// Findings 913, 914 (test builds only, mp.testDialogue "brew" and its state's `question`).
+        AlchemyWindow* testAlchemyWindow();
+        bool testQuestionOpen() const;
 #endif
         MWGui::ConfirmationDialog* getConfirmationDialog() override;
         MWGui::TradeWindow* getTradeWindow() override;
@@ -284,6 +294,8 @@ namespace MWGui
 
         void addVisitedLocation(const std::string& name, int x, int y) override;
         void revealMapCell(const std::string& cellKey) override;
+        std::string getWorldMapTile(int x, int y) const override;
+        void setWorldMapTiles(const std::vector<MWBase::WorldMapTile>& tiles) override;
         ESM::QuickKeys getQuickKeys() override;
         void setQuickKeys(const ESM::QuickKeys& keys) override;
         std::vector<ESM::CustomMarker> getCustomMarkers() const override;
@@ -305,6 +317,9 @@ namespace MWGui
             bool block = false, int defaultFocus = -1) override;
 
         int readPressedButton() override; ///< returns the index of the pressed button or -1 if no button was pressed
+        void scriptQuestion(std::string_view message, const std::vector<std::string>& buttons,
+            std::string_view asker) override; ///< finding 2111
+        int readScriptAnswer(std::string_view asker) override;
         bool describeInteractiveMessageBox(std::string& text, std::vector<std::string>& buttons) const override;
         bool pressInteractiveMessageBoxButton(std::size_t index) override;
                                           ///< (->MessageBoxmanager->InteractiveMessageBox)
@@ -467,6 +482,8 @@ namespace MWGui
         MWWorld::Ptr mSelectedWeapon;
 
         std::vector<WindowModal*> mCurrentModals;
+        void withdrawQuestions();
+        void endOwnedWindows(); // finding 2142
 
         // Markers placed manually by the player. Must be shared between both map views (the HUD map and the map
         // window).
@@ -500,9 +517,18 @@ namespace MWGui
         VideoWidget* mVideoWidget;
 #ifdef __EMSCRIPTEN__
         // Cooperative-playback state saved by playVideo for the teardown in updateVideoPlayback.
+        struct WaitingVideo
+        {
+            std::string mName;
+            bool mAllowSkipping;
+            bool mOverrideSounds;
+        };
+        TravelWindow* mTravelWindow = nullptr; // OT3-3175
+        std::optional<WaitingVideo> mVideoWaiting;
         bool mVideoPlaying = false;
         MyGUI::Widget* mVideoOldKeyFocus = nullptr;
         bool mVideoCursorWasVisible = false;
+        VideoStall mVideoStall;
 #endif
         ScreenFader* mWerewolfFader;
         ScreenFader* mBlindnessFader;

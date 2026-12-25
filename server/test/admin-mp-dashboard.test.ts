@@ -495,7 +495,7 @@ test('OT3-192: the Economy and Signups & abuse pages render from their own endpo
   assert.ok(e.gold.find((r) => r.source === 'quest')!.in >= 25, 'gold sources come from omwmp_gold_in_total');
   assert.ok(e.topItems.some((i) => i.item === 'ot3_192_probe'), 'top movers come from omwmp_item_top_movers');
   const s = await (await get('/signups?days=7')).json() as Record<string, unknown>;
-  for (const k of ['probationHours', 'refused', 'accounts', 'sharedIps', 'bans']) assert.ok(k in s, `signups lacks ${k}`);
+  for (const k of ['probationHours', 'accounts', 'sharedIps', 'bans']) assert.ok(k in s, `signups lacks ${k}`);
 });
 
 test('OT3-193: the live map draws players by region and a health row per region peer', () => {

@@ -90,6 +90,7 @@
 // closed door (#199). The peer keeps ONE door: while it is open there, NPCs of every phase may
 // pass it, which a viewer for whom it is locked sees as an NPC walking through a closed door.
 import type { CellFacts, Fact } from './facts';
+import { itemsOf, layer, withItems } from './layers';
 
 /** facts.ts MAX_INV_DELTA_ITEMS (not imported: facts.ts imports this module). */
 const MAX_INV_DELTA_ITEMS = 64;
@@ -101,8 +102,7 @@ const lc = (s: string): string => s.toLowerCase();
 
 /** The invDelta a fact set holds for one ref (undefined = none). */
 export function invDeltaOf(facts: CellFacts | undefined, refKey: string): InvDelta | undefined {
-  const f = facts?.[refKey];
-  return f?.t === 'invDelta' || f?.t === 'lock' ? f.items : undefined; // OT3-1458: a lock carries its gift
+  return itemsOf(facts?.[refKey]);
 }
 
 /** The count of `id` (case-insensitive) in a list. */
@@ -156,10 +156,9 @@ export function consumeDelta(delta: InvDelta, id: string, k: number, had?: Fact)
     const left = lc(key) === lc(id) && v > 0 ? v - Math.min(k, v) : v;
     if (left !== 0) items[key] = left;
   }
-  const any = Object.keys(items).length > 0;
-  // OT3-1458: the lock the gift rode on stays (`had`, the ref's fact the delta was read from).
-  if (had?.t === 'lock') return any ? { t: 'lock', level: had.level, items } : { t: 'lock', level: had.level };
-  return any ? { t: 'invDelta', items } : undefined;
+  // OT3-1458, finding 760: the lock, the place, the fight ... the gift rode with stay (`had`, the
+  // ref's fact the delta was read from).
+  return withItems(had, items);
 }
 
 /** A VARIANT's delta for phase K, from the deltas of K's members in the cell: per item the
@@ -197,7 +196,8 @@ export function contentLocked(c: ContentLock | undefined): boolean {
 /** A viewer's lock on a ref: level > 0 locked, null unlocked, undefined = unknown to the server.
  *  Their world's lock fact, else the shared doc's row, else the content default (see the header). */
 export function effectiveLock(docLock: number | null | undefined, fact: Fact | undefined, content?: ContentLock): number | null | undefined {
-  if (fact?.t === 'lock') return fact.level === 0 ? null : fact.level;
+  const own = layer(fact, 'lock');
+  if (own) return own.level === 0 ? null : own.level;
   if (docLock !== undefined) return docLock;
   if (content) return contentLocked(content) ? Math.max(1, content.level) : null;
   return undefined;
@@ -206,7 +206,8 @@ export function effectiveLock(docLock: number | null | undefined, fact: Fact | u
 /** Does the server refuse this viewer's open / take / open swing on the ref? A lock fact of
  *  their world decides; else, only on a ref the content table lists, the effective lock. */
 export function lockRefused(docLock: number | null | undefined, fact: Fact | undefined, content?: ContentLock): boolean {
-  if (fact?.t === 'lock') return fact.level > 0;
+  const own = layer(fact, 'lock');
+  if (own) return own.level > 0;
   if (!content) return false;
   const l = effectiveLock(docLock, undefined, content);
   return l !== null && l !== undefined && l > 0;
@@ -214,7 +215,7 @@ export function lockRefused(docLock: number | null | undefined, fact: Fact | und
 
 /** Is this fact a quest lock (level > 0)? (A hand unlock clears such a fact.) */
 export function lockedByFact(fact: Fact | undefined): boolean {
-  return fact?.t === 'lock' && fact.level > 0;
+  return (layer(fact, 'lock')?.level ?? 0) > 0;
 }
 
 type Locked = boolean | 'unknown';
@@ -225,7 +226,7 @@ function lockedFor(docLock: number | null | undefined, fact: Fact | undefined, c
 
 /** Is a door swing by a reporter whose world holds `reporterFact` private (not stored)? */
 export function privateSwing(reporterFact: Fact | undefined): boolean {
-  return reporterFact?.t === 'lock';
+  return layer(reporterFact, 'lock') !== undefined;
 }
 
 /** May viewer V hear an OPEN swing of a door reported by someone whose world holds
@@ -235,7 +236,7 @@ export function privateSwing(reporterFact: Fact | undefined): boolean {
 export function doorOpenRelayed(docLock: number | null | undefined, reporterFact: Fact | undefined, viewerFact: Fact | undefined, content?: ContentLock): boolean {
   const v = lockedFor(docLock, viewerFact, content);
   if (v === true) return false;
-  if (v === 'unknown' && reporterFact?.t === 'lock' && reporterFact.level === 0) return false;
+  if (v === 'unknown' && layer(reporterFact, 'lock')?.level === 0) return false;
   return true;
 }
 
@@ -385,13 +386,8 @@ export class InvEcho {
 /** Is a content ref hidden in this viewer's world (so a take of it is refused)? Known only from
  *  their fact, else from the shared doc's explicit row (undefined row = the content file's). */
 export function refHiddenFor(cellKey: string, docEnabled: boolean | undefined, fact: Fact | undefined): boolean {
-  switch (fact?.t) {
-    case 'dead': case 'disabled': return true;
-    case 'enabled': return false;
-    case 'moved': if (fact.cell !== cellKey) return true; break;
-    default: break;
-  }
-  return docEnabled === false;
+  if (fact?.t === 'dead' || fact?.t === 'disabled' || (fact?.t === 'moved' && fact.cell !== cellKey)) return true;
+  return layer(fact, 'enabled') ? false : docEnabled === false;
 }
 
 /** A delta with every count negated (what takes it back out). */

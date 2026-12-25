@@ -16,6 +16,8 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmp/avatarmagicka.hpp"
+
 namespace MWMechanics
 {
     CreatureStats::CreatureStats()
@@ -266,6 +268,14 @@ namespace MWMechanics
             mDynamic[0].setCurrent(mDynamic[0].getBase());
             mDead = false;
             mDeathAnimationFinished = false;
+            mDeathAnimation = -1; // finding 1975: its next death is another one
+            // OT3-1063 finding 425: nothing of the last fight. A corpse's hit state is never refreshed, so
+            // the killing blow's stagger (or knockdown) outlived the death and played at the respawn.
+            mHitRecovery = false;
+            mKnockdown = false;
+            mKnockdownOneFrame = false;
+            mKnockdownOverOneFrame = false;
+            mAttackingOrSpell = false;
         }
     }
 
@@ -292,12 +302,6 @@ namespace MWMechanics
     void CreatureStats::resetFriendlyHits()
     {
         mFriendlyHits = 0;
-        mFriendlyHitsBy.clear();
-    }
-
-    int CreatureStats::friendlyHitBy(ESM::RefNum attacker)
-    {
-        return ++mFriendlyHitsBy[attacker];
     }
 
     bool CreatureStats::hasTalkedToPlayer() const
@@ -405,21 +409,27 @@ namespace MWMechanics
         auto world = MWBase::Environment::get().getWorld();
         float intelligence = getAttribute(ESM::Attribute::Intelligence).getModified();
 
-        float base = 1.f;
+        const auto& gmst = world->getStore().get<ESM::GameSetting>();
         const auto& player = world->getPlayerPtr();
-        if (this == &player.getClass().getCreatureStats(player))
-            base = world->getStore().get<ESM::GameSetting>().find("fPCbaseMagickaMult")->mValue.getFloat();
-        else
-            base = world->getStore().get<ESM::GameSetting>().find("fNPCbaseMagickaMult")->mValue.getFloat();
-
-        float magickaFactor = base
-            + mMagicEffects.getOrDefault(EffectKey(ESM::MagicEffect::FortifyMaximumMagicka)).getMagnitude() * 0.1f;
+        // Finding 1122: a player's body on the sim peer is a player here too (mp.setAvatar).
+        const bool playerBody = mPlayerBody || this == &player.getClass().getCreatureStats(player);
+        const float base = MWMP::baseMagickaMult(playerBody, gmst.find("fPCbaseMagickaMult")->mValue.getFloat(),
+            gmst.find("fNPCbaseMagickaMult")->mValue.getFloat());
 
         DynamicStat<float> magicka = getMagicka();
-        float currentToBaseRatio = magicka.getBase() > 0 ? magicka.getCurrent() / magicka.getBase() : 0;
-        magicka.setBase(magickaFactor * intelligence);
-        magicka.setCurrent(magicka.getBase() * currentToBaseRatio, false, true);
+        const MWMP::MagickaPool pool = MWMP::rescaledMagicka({ magicka.getBase(), magicka.getCurrent() }, base,
+            mMagicEffects.getOrDefault(EffectKey(ESM::MagicEffect::FortifyMaximumMagicka)).getMagnitude(), intelligence);
+        magicka.setBase(pool.mBase);
+        magicka.setCurrent(pool.mCurrent, false, true);
         setMagicka(magicka);
+    }
+
+    void CreatureStats::setPlayerBody(bool playerBody)
+    {
+        if (mPlayerBody == playerBody)
+            return;
+        mPlayerBody = playerBody;
+        recalculateMagicka();
     }
 
     void CreatureStats::setKnockedDown(bool value)

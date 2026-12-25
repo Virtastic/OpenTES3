@@ -27,11 +27,34 @@ SRC="${SRC:-$REPO_ROOT}"
 HOST_SRC="${HOST_SRC:-$SRC}"
 ENGINE="${ENGINE_TAG:-morrowind:test}"
 PEER="${PEER_TAG:-openmw-mp:tier2}"
-OUT="wasm-build/harness-out"
+# HARNESS_OUT_DIR (OT3-1065 pass 292): where this run writes its log, shots and client logs.
+# Default unchanged (wasm-build/harness-out under SRC). Another dir (absolute, or relative to SRC)
+# is bind-mounted over /repo/wasm-build/harness-out in every lane, so two run-harness.sh
+# invocations side by side keep their outputs apart. Two runs on one dir are refused (below).
+OUT="${HARNESS_OUT_DIR:-wasm-build/harness-out}"
 LOG="${LOG:-$OUT/jenkins-${BUILD_NUMBER:-local}.log}"
 
 cd "$SRC"
 [ -d play/mwdata ] || { echo "FATAL: play/mwdata (game data for the peer) is missing"; exit 1; }
+# THE ASSET PACK (finding 2134), play/moddata/openmw-web-assets.bsa: 3199 of its files are meshes, and a page that does not find it goes
+# on without a word. Runs from pinned worktrees, where only play/mwdata was linked, showed other models than the players see.
+# HARNESS_PACK=on (the default: what the live site has) needs it; off hides it from the clients, for a build that ships without it.
+# A symlink will not do: the containers mount only this tree.
+PACK=play/moddata/openmw-web-assets.bsa PACK_ARGS=""
+case "${HARNESS_PACK:-on}" in
+  on)
+    if [ -s "$PACK" ] && [ ! -L "$PACK" ] && [ ! -L play/moddata ]; then
+      echo "==> asset pack: ON ($(stat -c %s "$PACK") bytes)"
+    elif [ -z "${HARNESS_PACK:-}" ] && [ ! -f play/mwdata/Morrowind.esm ]; then
+      echo "==> asset pack: OFF (no retail data here either)"
+    else
+      echo "FATAL: no asset pack: $PACK is missing or a symlink, and the live site has it. cp -al <main checkout>/play/moddata $SRC/play/moddata, or say HARNESS_PACK=off to run without it"; exit 1
+    fi;;
+  off)
+    if [ -d play/moddata ]; then PACK_ARGS="--tmpfs /repo/play/moddata"; fi
+    echo "==> asset pack: OFF (HARNESS_PACK=off): other models than with it";;
+  *) echo "FATAL: HARNESS_PACK must be on or off (got $HARNESS_PACK)"; exit 1;;
+esac
 
 # OT3-256: HARNESS_RENDERER=webgpu adds the Vulkan loader + Mesa ICDs to the image (WEBGPU=1) and
 # runs the clients on WebGPU (SMOKE_GL=webgpu-gpu with any GPU, nvidia or the DRI node such as the
@@ -44,8 +67,17 @@ cd "$SRC"
 # as before (ANGLE gl-egl on Mesa; the Vulkan ICDs are not used by WebGL2, docs/WEBGPU.md WG14).
 # Every game client's '[harness] <client>: renderer <tag>' line and every verdict line say what
 # really ran ('webgpu adapter=intel/gen-12hp', 'webgl2'); a client on the other renderer fails.
+# After it, per WebGPU client, the number of WebGPU validation errors in its console and the first text;
+# the ones that have a ticket are counted apart as known (gpu-modes.mjs KNOWN_GPU_ERRORS). A note only.
 HARNESS_RENDERER="${HARNESS_RENDERER:-webgl2}"
 case "$HARNESS_RENDERER" in webgl2|webgpu|both) ;; *) echo "FATAL: HARNESS_RENDERER must be webgl2, webgpu or both (got $HARNESS_RENDERER)"; exit 1;; esac
+# HARNESS_BROWSER=firefox: every client runs in Mozilla's Firefox instead of Chrome, driven over WebDriver BiDi
+# (wasm-build/firefox-cdp.mjs: which prefs are set, and what a player does not have). It adds Firefox and weston to the
+# image (FIREFOX=1). Both on a weston display (without one Firefox has no WebGL2, which the page needs).
+# Firefox does not say which adapter it has, so the software one (lavapipe) is kept out of its sight.
+HARNESS_BROWSER="${HARNESS_BROWSER:-chrome}"
+case "$HARNESS_BROWSER" in chrome|firefox) ;; *) echo "FATAL: HARNESS_BROWSER must be chrome or firefox (got $HARNESS_BROWSER)"; exit 1;; esac
+export HARNESS_BROWSER
 # HARNESS_IMAGE: the harness image to build and run (default openmw-harness-peer:local).
 # HARNESS_BUILD_IMAGE=0 runs that image as it is (one already built with WEBGPU=1, e.g.
 # openmw-harness-peer:webgpu on top of the same peer) instead of rebuilding it.
@@ -82,8 +114,9 @@ if [ "${HARNESS_PREPARED:-0}" != 1 ]; then
     echo "==> harness image $HARNESS_IMAGE on top of $PEER"
     docker tag "$PEER" openmw-simpeer:local
     WEBGPU_BUILD_ARG=""
+    FIREFOX_BUILD_ARG=""; [ "$HARNESS_BROWSER" = firefox ] && FIREFOX_BUILD_ARG="--build-arg FIREFOX=1"
     [ "$HARNESS_RENDERER" != webgl2 ] && WEBGPU_BUILD_ARG="--build-arg WEBGPU=1"
-    docker build --no-cache ${WEBGPU_BUILD_ARG} -t "$HARNESS_IMAGE" -f wasm-build/Dockerfile.harness-peer . >/dev/null
+    docker build --no-cache ${WEBGPU_BUILD_ARG} ${FIREFOX_BUILD_ARG} -t "$HARNESS_IMAGE" -f wasm-build/Dockerfile.harness-peer . >/dev/null
   fi
 fi
 
@@ -111,6 +144,25 @@ fi
 # END RENDERER PASSES
 
 mkdir -p "$OUT"
+# ONE RUN PER OUTPUT DIR (OT3-1065 pass 292): an atomic mkdir claim, held until this run exits.
+# A claim whose pid is gone (a killed run) is taken over.
+OUT_CLAIM="$OUT/.run-claim"
+if ! mkdir "$OUT_CLAIM" 2>/dev/null; then
+  held=$(cat "$OUT_CLAIM/pid" 2>/dev/null || true)
+  if [ -n "$held" ] && kill -0 "$held" 2>/dev/null; then
+    echo "REFUSED: another run-harness.sh (pid $held) writes to $OUT; set HARNESS_OUT_DIR to a dir of its own"; exit 3
+  fi
+  echo "==> taking over a stale output claim on $OUT (pid ${held:-?} is gone)"
+fi
+echo $$ > "$OUT_CLAIM/pid"
+RM_BOOT_LOCK_DIR=0
+trap 'rm -rf "$OUT_CLAIM"; [ "$RM_BOOT_LOCK_DIR" = 1 ] && rm -rf "$BOOT_LOCK_DIR"' EXIT
+OUT_MOUNT=""
+if [ "$OUT" != wasm-build/harness-out ]; then
+  OUT_ABS="$(cd "$OUT" && pwd)"; mkdir -p wasm-build/harness-out  # the mount point, owned by you
+  OUT_MOUNT="-v $OUT_ABS:/repo/wasm-build/harness-out"
+  echo "==> output dir: $OUT_ABS (mounted as wasm-build/harness-out in every lane)"
+fi
 echo "==> scenarios: ${SCENARIOS:-<full suite>} (log: $LOG)"
 # --user: files the run writes into /repo must stay owned by you, or the next checkout/build fails.
 # That uid cannot write the root-owned resources tree, so mp-harness.mjs's syncPeerScripts
@@ -153,6 +205,8 @@ if [ -n "${QUEST_OUT:-}" ] && [ "${QUEST_OUT#/}" != "$QUEST_OUT" ]; then
 fi
 PASS_ENV=""
 # HARNESS_RETRY=0 (OT3-407): the playtest gate runs without the one retry, so a first failure counts.
+# HARNESS_GPU_ERRORS=note (finding 1771): refused draws and flat outdoor pictures are printed and fail nothing (not valid gate evidence).
+# HARNESS_KEEP_SERVER_LOG=1 (OT3-2245): the whole server log of a PASSED run is kept too (wasm-build/harness-out/<scenario>-a1-server.log).
 # HARNESS_WGBATCH=0|1 (OT3-1017): ?wgbatch= on every game page (WebGPU pass calls direct / replayed).
 # HARNESS_WGARENA=0|1 (OT3-1020): ?wgarena= on every game page (WebGPU geometry in buffers of its own / arenas).
 # HARNESS_WGLEAF=0|1 (OT3-1029): ?wgleaf= on every game page (OSG's leaves / the bridge's WebGPU leaf).
@@ -161,7 +215,7 @@ PASS_ENV=""
 # QUEST_* (OT3-645): the quest matrix s710 skips unless QUEST_MATRIX=1 (QUESTBOT.md "The matrix");
 # QUEST_PRESET names a slice of it (ci/jenkins/run-quest-matrix.sh runs them all), QUEST_KEEPALIVE=0
 # lets its character and the escorts die (OT3-892, OT3-936).
-for v in HARNESS_SHADERLOG HARNESS_WG_PROFILE HARNESS_WG_PROFILE_S HARNESS_WGBATCH HARNESS_WGARENA HARNESS_WGLEAF HARNESS_WGKEEP HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY MEASURE_ON MEASURE_THROTTLE MEASURE_RTT_MS MEASURE_LOSS_PCT MEASURE_STEPS MEASURE_STEP_MIN MEASURE_MIN_FPS \
+for v in HARNESS_SHADERLOG HARNESS_WG_PROFILE HARNESS_WG_PROFILE_S HARNESS_WGBATCH HARNESS_WGARENA HARNESS_WGLEAF HARNESS_WGKEEP HARNESS_SCRIPT_CLASSES HARNESS_PHASE_TABLES HARNESS_EXTRA_CONFIG HARNESS_RETRY HARNESS_KEEP_SERVER_LOG HARNESS_GPU_ERRORS MEASURE_ON MEASURE_THROTTLE MEASURE_RTT_MS MEASURE_LOSS_PCT MEASURE_STEPS MEASURE_STEP_MIN MEASURE_MIN_FPS \
     QUEST_MATRIX QUEST_MODE QUEST_FILTER QUEST_KINDS QUEST_LIMIT QUEST_BUDGET_MIN QUEST_PLANS QUEST_OUT QUEST_FRESH QUEST_KEEPALIVE QUEST_PRESET; do
   eval "[ -n \"\${$v:-}\" ]" && PASS_ENV="$PASS_ENV -e $v"
 done
@@ -178,7 +232,7 @@ done
 # its baseline), OMW_ALLOW_SKIP, OMW_HARNESS_WINDOW, OMW_CHAT_BUDGET_MS, OMW_STEP_TIMEOUT_MS and the
 # per-scenario OMW_S<id>_* never reached the container. Named one by one on purpose: OMW_SIM_PEER_BIN
 # and OMW_FRESH_DATA carry container paths set above / by run-fresh-install.sh, never the host's.
-for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|DRAWUP_[A-Z0-9_]+|PERF_MACHINE|S[0-9]+_[A-Z0-9_]+|OMW_PERF_REBASELINE|OMW_ALLOW_SKIP|OMW_HARNESS_WINDOW|OMW_CHAT_BUDGET_MS|OMW_STEP_TIMEOUT_MS|OMW_S[0-9]+_[A-Z0-9_]+)$' || true); do
+for v in $(compgen -e | grep -E '^(MEASURE_[A-Z0-9_]+|PLAYTEST_[A-Z0-9_]+|DRAWUP_[A-Z0-9_]+|(OUTDOOR|ACCEPT|EDGEAA|LAMPWALK|HOUSES|NETIND|OT3)_[A-Z0-9_]+|JOIN_TIMEOUT_MS|LOADING_CLEAR_MS|OMW_BOOTSET_OUT|OMW_TRY_UNREACHABLE|PERF_MACHINE|S[0-9]+_[A-Z0-9_]+|OMW_PERF_REBASELINE|OMW_ALLOW_SKIP|OMW_HARNESS_WINDOW|OMW_CHAT_BUDGET_MS|OMW_STEP_TIMEOUT_MS|OMW_S[0-9]+_[A-Z0-9_]+)$' || true); do
   case " $PASS_ENV " in *" -e $v "*) ;; *) PASS_ENV="$PASS_ENV -e $v" ;; esac
 done
 PEER_RES=/usr/local/share/openmw/resources/vfs
@@ -244,6 +298,11 @@ if [ "$HARNESS_RENDERER" = webgpu ]; then
 elif [ -n "$GPU_KIND" ]; then
   HARNESS_SMOKE_GL=angle-gpu
 fi
+if [ "$HARNESS_BROWSER" = firefox ]; then
+  GPU_ARGS="${GPU_ARGS:+$GPU_ARGS }-e HARNESS_BROWSER=firefox --shm-size=1g"
+  [ -z "$GPU_KIND" ] || GPU_ARGS="$GPU_ARGS -e VK_LOADER_DRIVERS_DISABLE=*lvp*"
+  echo "==> browser: Firefox (HARNESS_BROWSER=firefox)"
+fi
 if [ -n "$HARNESS_SMOKE_GL" ]; then GPU_ARGS="${GPU_ARGS:+$GPU_ARGS }-e SMOKE_GL=$HARNESS_SMOKE_GL"; fi
 # OT3-960: an explicit HARNESS_GPU names the GPU, so every WebGPU client must be on that vendor's
 # adapter (gpu-modes.mjs rendererVerdict): intel -> the laptop's Arc A750 (adapter intel/gen-12hp),
@@ -275,18 +334,28 @@ HARNESS_LANES="${HARNESS_LANES:-1}"
 # run in parallel once their clients are up. 0 turns it off; 1 forces it (SwiftShader too).
 HARNESS_BOOT_STAGGER="${HARNESS_BOOT_STAGGER:-auto}"
 BOOT_LOCK_MOUNT=""
-if [ "$HARNESS_LANES" -gt 1 ] && { [ "$HARNESS_BOOT_STAGGER" = 1 ] || { [ "$HARNESS_BOOT_STAGGER" = auto ] && [ -n "$GPU_KIND" ]; }; }; then
+# HARNESS_BOOT_LOCK_DIR (OT3-1065 pass 292): a host dir shared by several run-harness.sh
+# invocations that run side by side; set, it is mounted on ANY lane count (two 1-lane runs then
+# boot one client at a time between them) and is left in place. Unset: a per-run mktemp, as before.
+if [ -n "${HARNESS_BOOT_LOCK_DIR:-}" ] && [ "$HARNESS_BOOT_STAGGER" != 0 ]; then
+  mkdir -p "$HARNESS_BOOT_LOCK_DIR"
+  BOOT_LOCK_DIR="$(cd "$HARNESS_BOOT_LOCK_DIR" && pwd)"
+  BOOT_LOCK_MOUNT="-v $BOOT_LOCK_DIR:/bootlock -e HARNESS_BOOT_LOCK=/bootlock/held"
+  echo "==> boot stagger: shared lock dir $BOOT_LOCK_DIR (one client boot at a time across every run using it)"
+elif [ "$HARNESS_LANES" -gt 1 ] && { [ "$HARNESS_BOOT_STAGGER" = 1 ] || { [ "$HARNESS_BOOT_STAGGER" = auto ] && [ -n "$GPU_KIND" ]; }; }; then
   BOOT_LOCK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/omw-bootlock.XXXXXX")
-  trap 'rm -rf "$BOOT_LOCK_DIR"' EXIT
+  RM_BOOT_LOCK_DIR=1
   BOOT_LOCK_MOUNT="-v $BOOT_LOCK_DIR:/bootlock -e HARNESS_BOOT_LOCK=/bootlock/held"
   echo "==> boot stagger: one client boot at a time across $HARNESS_LANES lanes (HARNESS_BOOT_STAGGER=0 to turn off)"
 fi
 HARNESS_CPUS="${HARNESS_CPUS:-$(( $(nproc) / (HARNESS_LANES > 0 ? HARNESS_LANES : 1) ))}"
-# The list, expanded here so it can be dealt out: the named prefixes, or the whole suite minus
+# The list, expanded here so it can be dealt out: the named scenarios, or the whole suite minus
 # the standalone scenarios (s170 runs through run-fresh-install.sh), as mp-harness.mjs does.
 ALL=()
 if [ -n "${SCENARIOS:-}" ]; then
   for w in $SCENARIOS; do
+    # A bare id (s98) is that scenario only, not s987-s989, as mp-harness.mjs reads it; with a dash it is a prefix.
+    case "$w" in *-*) ;; *) w="$w-" ;; esac
     for f in wasm-build/mp-scenarios/"$w"*.mjs; do
       [ -e "$f" ] || continue
       # A standalone scenario (s170) runs through run-fresh-install.sh, which sets HARNESS_STANDALONE. Named in
@@ -321,7 +390,7 @@ run_lane() { # the scenario names; output on stdout
   # becomes a zombie under the container's `sh`, and a full sweep ended with 2422 of them and a
   # load average of 39 on a 32-core box (#107) -- every timing assertion in the back half of the
   # run failed for reasons that had nothing to do with the code under test.
-  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw -e HARNESS_LANES="$HARNESS_LANES" -e HARNESS_CPUS="$HARNESS_CPUS" ${GPU_ARGS} ${BOOT_LOCK_MOUNT} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
+  docker run --rm --init --cpus="$HARNESS_CPUS" --entrypoint sh --user "$(id -u):$(id -g)" -e HOME=/tmp   -e OMW_SIM_PEER_BIN=/usr/local/bin/openmw -e HARNESS_LANES="$HARNESS_LANES" -e HARNESS_CPUS="$HARNESS_CPUS" ${GPU_ARGS} ${BOOT_LOCK_MOUNT} ${OUT_MOUNT} ${PASS_ENV} ${HARNESS_DOCKER_ARGS:-}   -v "$HOST_SRC:/repo" ${PACK_ARGS} ${SCRIPT_MOUNTS} ${QUEST_OUT_MOUNT}   "$HARNESS_IMAGE"   -c '[ -x server/node_modules/.bin/tsc ] || (cd server && npm ci); exec node wasm-build/mp-harness.mjs "$@"' \
     -- "$@" 2>&1
 }
 

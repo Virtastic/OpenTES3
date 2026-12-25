@@ -9,7 +9,7 @@ import { srcMatch } from './srcassert';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { PhaseIndex, peerKeyOf, phaseKeyOf, viewerKeyOf, overlayOf, setFact, type CellFacts, type Fact, type PhaseMember } from '../src/phase/facts';
-import { PhaseBudget, DEFAULT_PHASE_CAPS, type Demand, type PhaseCaps } from '../src/phase/budget';
+import { PhaseBudget, DEFAULT_PHASE_CAPS, rankOfOverlay, type Demand, type PhaseCaps, type PhaseRank } from '../src/phase/budget';
 import { soakFactsSource, soakVariant, disabledRefsByCell } from '../src/phase/soakfacts';
 import { PhaseStreamState, MAX_TAG_SET_ID } from '../src/phase/stream';
 import { metrics, renderMetrics, resetMetrics } from '../src/metrics';
@@ -19,6 +19,8 @@ import { TestClient, tmpDataDir } from './helpers';
 import { buildModel, loadTables, simulate, phasedExteriors, type RefTable } from './phasesim';
 
 const PEER_PASS = 'peer-secret-1';
+/** Rules 1-3 are pinned with tiny caps and no reserve; rule 4 has its own tests. */
+const CAPS: PhaseCaps = { ...DEFAULT_PHASE_CAPS, reservePerCell: 0, reservePerRegion: 0 };
 const lock = (level: number): Fact => ({ t: 'lock', level });
 
 // ------------------------------------------------------------------ peer key vs viewer key
@@ -63,7 +65,7 @@ function harness(caps: Partial<PhaseCaps> = {}, regionOf: (ck: string) => string
   const s = memFacts();
   const members: PhaseMember[] = [];
   let now = 1_000;
-  const budget = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, ...caps }, { regionOf, now: () => now });
+  const budget = new PhaseBudget({ ...CAPS, ...caps }, { regionOf, now: () => now });
   const idx = new PhaseIndex({ facts: s.get, members: () => members, visible: cellsVisible }, budget);
   return { s, members, idx, budget, tick: (ms: number) => { now += ms; } };
 }
@@ -114,7 +116,7 @@ const demandOf = (rows: [string, string, Demand][]): Map<string, Map<string, Dem
 
 test('budget: per-cell cap admits the most-populated first, caps the rest, counts and logs it', () => {
   resetMetrics();
-  const b = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 2 }, { regionOf: () => 'r', now: () => 0 });
+  const b = new PhaseBudget({ ...CAPS, perCell: 2 }, { regionOf: () => 'r', now: () => 0 });
   const changed = b.reconcile(demandOf([['X', 'k1', D(1)], ['X', 'k2', D(3)], ['X', 'k3', D(2)]]));
   assert.deepEqual([...changed], ['X']);
   assert.deepEqual(b.activeKeys('X'), ['k2', 'k3']);
@@ -127,7 +129,7 @@ test('budget: per-cell cap admits the most-populated first, caps the rest, count
 });
 
 test('budget: stable -- same demand twice changes nothing, and a bigger newcomer never evicts', () => {
-  const b = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 1 }, { regionOf: () => 'r', now: () => 0 });
+  const b = new PhaseBudget({ ...CAPS, perCell: 1 }, { regionOf: () => 'r', now: () => 0 });
   b.reconcile(demandOf([['X', 'small', D(1)]]));
   assert.equal(b.reconcile(demandOf([['X', 'small', D(1)]])).size, 0);
   const capped = b.cappedTotal;
@@ -138,7 +140,7 @@ test('budget: stable -- same demand twice changes nothing, and a bigger newcomer
 
 test('budget: release on logoff re-admits the waiter at once; ties go to the longest waiting', () => {
   let now = 0;
-  const b = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 1 }, { regionOf: () => 'r', now: () => now });
+  const b = new PhaseBudget({ ...CAPS, perCell: 1 }, { regionOf: () => 'r', now: () => now });
   b.reconcile(demandOf([['X', 'a', D(1)]]));
   now = 10; b.reconcile(demandOf([['X', 'a', D(1)], ['X', 'z', D(1)]]));   // z waits since 10
   now = 20; b.reconcile(demandOf([['X', 'a', D(1)], ['X', 'z', D(1)], ['X', 'b', D(1)]])); // b since 20
@@ -152,7 +154,7 @@ test('budget: release on logoff re-admits the waiter at once; ties go to the lon
 
 test('budget: holders online elsewhere keep the slot for the grace; a waiter takes an idle slot early', () => {
   let now = 0;
-  const b = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 1, releaseGraceMs: 30_000 }, { regionOf: () => 'r', now: () => now });
+  const b = new PhaseBudget({ ...CAPS, perCell: 1, releaseGraceMs: 30_000 }, { regionOf: () => 'r', now: () => now });
   b.reconcile(demandOf([['X', 'a', D(1)]]));
   now = 1_000; assert.equal(b.reconcile(demandOf([['X', 'a', D(0, 1)]])).size, 0, 'walked off: kept (no re-send per border crossing)');
   now = 2_000; assert.equal(b.reconcile(demandOf([['X', 'a', D(1)]])).size, 0, 'back: still admitted, nothing to do');
@@ -167,13 +169,13 @@ test('budget: holders online elsewhere keep the slot for the grace; a waiter tak
 });
 
 test('budget: the region cap counts distinct keys across cells and frees a bit only when the last cell lets go', () => {
-  const b = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 8, perRegion: 3 }, { regionOf: (c) => (c.startsWith('w') ? 'west' : 'east'), now: () => 0 });
+  const b = new PhaseBudget({ ...CAPS, perCell: 8, perRegion: 3 }, { regionOf: (c) => (c.startsWith('w') ? 'west' : 'east'), now: () => 0 });
   b.reconcile(demandOf([['w1', 'k1', D(1)], ['w1', 'k2', D(1)], ['w2', 'k3', D(2)], ['w2', 'k1', D(1)], ['w3', 'k4', D(1)], ['e1', 'k9', D(1)]]));
   // k1 in two cells is ONE engine bit: west holds k1 k2 k3 (k3 first: most players), k4 capped.
   assert.deepEqual(b.activeKeys('w1'), ['k1', 'k2']);
   assert.deepEqual(b.activeKeys('w2'), ['k1', 'k3']);
   assert.deepEqual(b.activeKeys('w3'), []);
-  assert.deepEqual(b.activeKeys('e1'), ['k9'], 'another region has its own 64 bits');
+  assert.deepEqual(b.activeKeys('e1'), ['k9'], 'another region has its own bits');
   const west = b.stats(['west', 'east']).find((s) => s.region === 'west')!;
   assert.equal(west.active, 3);
   assert.equal(west.cappedPlayers, 1);
@@ -185,8 +187,47 @@ test('budget: the region cap counts distinct keys across cells and frees a bit o
   assert.deepEqual(b.activeKeys('w3'), ['k4']);
 });
 
+// OT3-1063 finding 340: a waiter blocked by the REGION cap first gave up a cell-mate's idle slot
+// (inside its grace) and was then refused anyway, so that slot was dropped for nothing: the cell
+// was re-sent to the peer and the friend's overlay there vanished, on every walk-off.
+test('budget: an idle slot is never given up for a waiter the region cap still refuses', () => {
+  let now = 0;
+  const b = new PhaseBudget({ ...CAPS, perCell: 1, perRegion: 2, releaseGraceMs: 30_000 }, { regionOf: () => 'r', now: () => now });
+  // k2 is held in B and in C (one engine bit), k1 in A: the region's 2 bits are taken.
+  b.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(1)], ['C', 'k2', D(1)]]));
+  assert.deepEqual([b.activeKeys('A'), b.activeKeys('B'), b.activeKeys('C')], [['k1'], ['k2'], ['k2']]);
+  now = 1_000; // k2's friend in B walks off (online, inside the grace); a newcomer k3 arrives in B
+  const changed = b.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(0, 1)], ['C', 'k2', D(1)], ['B', 'k3', D(1)]]));
+  assert.equal(b.isCapped('B', 'k3'), true, 'k3 waits: releasing B\'s k2 frees no region bit');
+  assert.deepEqual(b.activeKeys('B'), ['k2'], 'k2 keeps its slot in B: giving it up admitted nobody');
+  assert.equal(changed.has('B'), false, 'nothing re-sent to the peer');
+});
+
+// OT3-1063 finding 341: a key idle in EVERY cell that holds it (its holder walked off a cell
+// border, where cellsVisible admits the key in two or three cells) was never a region victim:
+// only a key held by one cell was. A newcomer in a full region waited out the whole grace
+// (30 s), simulated as base on the peer (invisible obstacles, attacks from unseen NPCs).
+test('budget: a key idle in all of its cells is given up for a region waiter', () => {
+  let now = 0;
+  const b = new PhaseBudget({ ...CAPS, perCell: 4, perRegion: 2, releaseGraceMs: 30_000 }, { regionOf: () => 'r', now: () => now });
+  b.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(1)], ['C', 'k2', D(1)]]));
+  now = 1_000; // k2's holder walks away from B and C (online elsewhere); k3 arrives in A
+  const changed = b.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(0, 1)], ['C', 'k2', D(0, 1)], ['A', 'k3', D(1)]]));
+  assert.equal(b.isCapped('A', 'k3'), false, 'k3 is admitted at once');
+  assert.deepEqual([b.activeKeys('A'), b.activeKeys('B'), b.activeKeys('C')], [['k1', 'k3'], [], []]);
+  assert.equal(b.hasRoom('A'), false);
+  assert.deepEqual([...changed].sort(), ['A', 'B', 'C']);
+  // A key still near in one cell is never given up (it frees no bit).
+  now = 2_000;
+  const b2 = new PhaseBudget({ ...CAPS, perCell: 4, perRegion: 2, releaseGraceMs: 30_000 }, { regionOf: () => 'r', now: () => now });
+  b2.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(1)], ['C', 'k2', D(1)]]));
+  b2.reconcile(demandOf([['A', 'k1', D(1)], ['B', 'k2', D(0, 1)], ['C', 'k2', D(1)], ['A', 'k3', D(1)]]));
+  assert.equal(b2.isCapped('A', 'k3'), true);
+  assert.deepEqual(b2.activeKeys('B'), ['k2'], 'nothing given up for nothing');
+});
+
 test('budget: the alert fires once per crossing and is a gauge an operator can alert on', () => {
-  const b = new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 2, alertPerCell: 2 }, { regionOf: () => 'r', now: () => 0 });
+  const b = new PhaseBudget({ ...CAPS, perCell: 2, alertPerCell: 2 }, { regionOf: () => 'r', now: () => 0 });
   b.reconcile(demandOf([['X', 'a', D(1)], ['X', 'b', D(1)]]));
   assert.equal(b.stats(['r'])[0]!.overAlert, 0);
   b.reconcile(demandOf([['X', 'a', D(1)], ['X', 'b', D(1)], ['X', 'c', D(1)]]));
@@ -219,10 +260,38 @@ test('index + budget: a capped character keeps their viewer key but is base on t
 test('stream: a tag-set id wrap is counted on the metric', () => {
   resetMetrics();
   const s = new PhaseStreamState();
-  for (let i = 0; i <= MAX_TAG_SET_ID; i++) s.peerState('X', { [`c:${i}:0`]: [`k${i}`] });
+  // Every id in use at once, then a state that shares no set with it: nothing older to reuse.
+  const all = (from: number) => Object.fromEntries(Array.from({ length: MAX_TAG_SET_ID }, (_, i) => [`c:${i}:0`, [`k${from + i}`]]));
+  s.peerState('X', all(0));
+  assert.equal(s.idWraps, 0);
+  s.peerState('X', all(1000));
   assert.equal(s.idWraps, 1);
   srcMatch(renderMetrics(), /^omwmp_phase_tagset_id_wraps_total 1$/m);
   void metrics;
+});
+
+// OT3-1063 finding 512: in a crowd every arrival changes every tagged ref's set (the newcomer's key
+// joins them all), so 24 worlds used up the 255 ids within ten arrivals and the ids restarted at 1:
+// batches the peer had already built then named another set, one phase's actors sent to another.
+test('stream: finding 512: in a crowd that comes and goes an id never changes meaning while batches of the last states are in flight', () => {
+  const s = new PhaseStreamState();
+  const live: string[] = [];
+  const meant: Map<number, string>[] = []; // the last states' id -> set
+  let bad = 0;
+  for (let n = 0; n < 400; n++) {
+    live.push(`k${n}`);
+    if (live.length > 24) live.shift();
+    // Each character killed a different local: that ref is present in every world but theirs.
+    const refs = Object.fromEntries(live.map((k) => [`c:${k}:0`, ['base', ...live.filter((o) => o !== k)]]));
+    const { sets } = s.peerState('X', refs)!;
+    const now = new Map(Object.entries(sets).map(([set, id]) => [id, set]));
+    for (const [id, set] of now) if (meant.some((m) => m.has(id) && m.get(id) !== set)) bad++;
+    for (const id of now.keys()) assert.ok(id >= 1 && id <= MAX_TAG_SET_ID);
+    meant.push(now);
+    if (meant.length > 5) meant.shift();
+  }
+  assert.equal(bad, 0, 'ids handed to another set within five states');
+  assert.equal(s.idWraps, 0);
 });
 
 // ------------------------------------------------------------------ soak facts
@@ -243,6 +312,78 @@ test('soak facts: one synthetic disabled fact in the current cell, real facts ke
   assert.deepEqual(Object.keys(real), ['Other'], 'the real facts object is not mutated');
 });
 
+// OT3-1063 finding 510: strangers' kills give each of them a world of their own; those keys filled
+// every slot, and a private fight or an escort (a NEW key) was refused until somebody left.
+test('budget rule 4: worlds that only hide someone leave slots for quest actors and private fights', () => {
+  const R = (near: number, rank: PhaseRank): Demand => ({ near, online: near, rank });
+  const b = new PhaseBudget({ ...CAPS, perCell: 8, perRegion: 60, reservePerCell: 4 }, { regionOf: () => 'r', now: () => 0 });
+  const d = new Map([['X', new Map<string, Demand>(Array.from({ length: 30 }, (_, i) => [`plain${String(i).padStart(2, '0')}`, R(3, 0)]))]]);
+  b.reconcile(d);
+  assert.equal(b.activeKeys('X').length, 4, 'strangers fill the cap less the reserve');
+  assert.equal(b.hasRoom('X', 0), false);
+  assert.equal(b.hasRoom('X', 1), true);
+  for (let i = 0; i < 4; i++) d.get('X')!.set(`actor${i}`, R(1, 1));
+  b.reconcile(d);
+  assert.deepEqual(b.activeKeys('X').filter((k) => k.startsWith('actor')), ['actor0', 'actor1'], 'quest actors take half the reserve');
+  assert.equal(b.hasRoom('X'), true, 'a private fight still has room');
+  d.get('X')!.set('fight0', R(1, 2)); d.get('X')!.set('fight1', R(1, 2));
+  b.reconcile(d);
+  assert.equal(b.admittedIn('X', 'fight0') && b.admittedIn('X', 'fight1'), true);
+  assert.equal(b.hasRoom('X'), false, 'the cap itself still holds');
+  assert.equal(b.activeKeys('X').length, 8);
+  // A fight ends: its slot does not leak to a stranger's world.
+  d.get('X')!.delete('fight0');
+  b.reconcile(d);
+  assert.equal(b.activeKeys('X').filter((k) => k.startsWith('plain')).length, 4);
+  assert.equal(b.hasRoom('X'), true);
+});
+
+test('budget rule 4: the region cap keeps its own reserve, and an idle stranger\'s slot is given up for a quest actor', () => {
+  const R = (near: number, rank: PhaseRank, online = near): Demand => ({ near, online, rank });
+  let now = 0;
+  const b = new PhaseBudget({ ...CAPS, perCell: 8, perRegion: 6, reservePerRegion: 2 }, { regionOf: () => 'r', now: () => now });
+  const d = new Map<string, Map<string, Demand>>();
+  for (let i = 0; i < 10; i++) d.set(`c${i}`, new Map([[`plain${i}`, R(1, 0)]]));
+  b.reconcile(d);
+  assert.equal(b.stats(['r'])[0]!.active, 4, 'ten strangers over ten cells: the region keeps two slots');
+  d.set('q', new Map([['actor', R(1, 1)], ['fight', R(1, 2)]]));
+  b.reconcile(d);
+  assert.equal(b.admittedIn('q', 'actor') && b.admittedIn('q', 'fight'), true);
+  assert.equal(b.hasRoom('q'), false);
+  d.set('c0', new Map([['plain0', R(0, 0, 1)]])); // walked off, still online
+  now = 1000;
+  d.get('q')!.set('actor2', R(1, 1));
+  d.delete('c5');
+  b.reconcile(d);
+  assert.equal(b.admittedIn('q', 'actor2'), true, 'the idle stranger\'s slot goes to the quest actor');
+  assert.equal(b.stats(['r'])[0]!.active, 6);
+});
+
+test('budget rule 4: quest actors first, strangers after: together they still leave room for a private fight', () => {
+  const R = (rank: PhaseRank): Demand => ({ near: 1, online: 1, rank });
+  const b = new PhaseBudget({ ...CAPS, perCell: 8, perRegion: 16, reservePerCell: 4, reservePerRegion: 8 }, { regionOf: () => 'r', now: () => 0 });
+  const d = new Map<string, Map<string, Demand>>();
+  for (const c of ['X', 'Y', 'Z']) d.set(c, new Map(Array.from({ length: 10 }, (_, i) => [`${c}actor${i}`, R(1)])));
+  b.reconcile(d);
+  for (const c of ['X', 'Y', 'Z']) for (let i = 0; i < 10; i++) d.get(c)!.set(`${c}plain${i}`, R(0));
+  b.reconcile(d);
+  assert.equal(b.activeKeys('X').length <= 6 && b.activeKeys('Y').length <= 6, true, 'a cell keeps two slots');
+  assert.equal(b.stats(['r'])[0]!.active, 12, 'the region keeps four');
+  assert.equal(b.hasRoom('X'), true);
+});
+
+test('budget rule 4: the reserve never takes more than half a cap; the rank comes from the overlay', () => {
+  const b = new PhaseBudget({ ...CAPS, perCell: 4, reservePerCell: 50 }, { regionOf: () => 'r', now: () => 0 });
+  b.reconcile(new Map([['X', new Map<string, Demand>(['a', 'b', 'c'].map((k) => [k, { near: 1, online: 1 }]))]]));
+  assert.equal(b.activeKeys('X').length, 2);
+  const one = new PhaseBudget({ ...CAPS, perCell: 1, reservePerCell: 50 }, { regionOf: () => 'r', now: () => 0 });
+  assert.equal(one.hasRoom('X', 0), true, 'a cap of one still serves everybody');
+  assert.equal(rankOfOverlay({}), 0);
+  assert.equal(rankOfOverlay(overlayOf({ 'c:1:0': { t: 'dead' } })), 0);
+  assert.equal(rankOfOverlay(overlayOf({ 'c:1:0': { t: 'dead' }, 'c:2:0': { t: 'enabled' } })), 1);
+  assert.equal(rankOfOverlay(overlayOf({ 'c:2:0': { t: 'enabled' }, 'c:3:0': { t: 'forked', id: 'x' } })), 2);
+});
+
 test('soak facts: refused at boot unless allowHarnessAuth (never on a production config)', async () => {
   await assert.rejects(startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
@@ -250,7 +391,7 @@ test('soak facts: refused at boot unless allowHarnessAuth (never on a production
   }), /soakVariantsPerCell/);
   await assert.rejects(startServer({
     requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
-    configOverride: { phases: { maxActivePerRegion: 65 } },
+    configOverride: { phases: { maxActivePerRegion: 257 } },
   }), /maxActivePerRegion/);
 });
 
@@ -375,9 +516,9 @@ test('simulation: peer keys merge more than viewer keys; per-cell distinct keys 
 const SYNTHETIC_EXPECTED: number[][] = [[2, 15, 2, 15], [2, 22, 2, 22], [3, 37, 3, 37]];
 
 // The retail table (generated by tools/build-phase-tables.sh; never committed). Run with
-// OMW_PHASE_TABLES=<dir>, or in the image where ./phase-tables exists. The pinned numbers are
+// OMW_TEST_TABLES=<dir> (or OMW_PHASE_TABLES), or in the image where ./phase-tables exists. The pinned numbers are
 // the ones reported in OT3-275 and asserted only for the table they were measured on.
-const RETAIL = process.env.OMW_PHASE_TABLES ?? join(process.cwd(), 'phase-tables');
+const RETAIL = process.env.OMW_TEST_TABLES ?? process.env.OMW_PHASE_TABLES ?? join(process.cwd(), 'phase-tables');
 test('simulation: retail table, 25/50/100 players (OT3-275 numbers)', { skip: !existsSync(join(RETAIL, 'phase-refs.json')) && 'no phase tables' }, () => {
   const t = loadTables(RETAIL)!;
   const m = buildModel(t.refs, t.effects);
@@ -426,7 +567,7 @@ test('reconcileFor: after every move the budget decisions equal a full reconcile
   }
   let now = 0;
   const mk = () => new PhaseIndex({ facts: s.get, members: () => members, visible: cellsVisible },
-    new PhaseBudget({ ...DEFAULT_PHASE_CAPS, perCell: 2, releaseGraceMs: 1000 }, { regionOf: () => 'r', now: () => now }));
+    new PhaseBudget({ ...CAPS, perCell: 2, releaseGraceMs: 1000 }, { regionOf: () => 'r', now: () => now }));
   const inc = mk(), full = mk();
   inc.reconcile(); full.reconcile();
   let changedTotal = 0;

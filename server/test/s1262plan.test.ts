@@ -57,7 +57,8 @@ test('s1262 on the retail masters: the statue, Staada, the ring, the arrivals an
   for (const [cell, rec] of Object.entries(m.ANCHOR)) assert.equal(placesOf(db, rec).filter((p) => p.cell === cell).length, 1, `anchor ${rec} is placed once in "${cell}"`);
   const p = plan('da_azura');
   assert.ok(p, 'the planner plans da_azura');
-  assert.deepEqual(p.steps.map((x) => x.stage), [10, 20, 25, 30]);
-  assert.deepEqual(p.steps.filter((x) => x.act === 'script').map((x) => x.script), ['daedraazura', 'staadascript', 'daedraazura']);
+  // 25 is the failure, written by the greeting of Rayna, who wants to be left alone: DaedraAzura gives the Star at 20 exactly, so nobody comes from 25 to 30.
+  assert.deepEqual(p.steps.map((x) => x.stage), [10, 20, 30]);
+  assert.deepEqual(p.steps.map((x) => `${x.act} ${x.script}`), ['script daedraazura', 'kill staadascript', 'script daedraazura'], 'Staada is really killed for 20');
   assert.deepEqual(presetsOf(p), ['misc']);
 });

@@ -144,9 +144,9 @@ test('applies: a quest\'s first-stage effect is shared only with a member who ho
   const journals: Record<string, Record<string, number> | undefined> = { A: { a2_4_milogone: 1 }, B: { a2_3_corpruscure: 50 }, C: { A2_4_MiloGone: 1 } };
   const ec = new EffectCheck({ mode: 'observe', allow: [], tables: () => t, refId: () => 'bk_notetoamaya', journal: (c) => journals[c] });
   const e = { ...ev('enable', 'c:470785:1'), causerCharId: 'A' };
-  assert.equal(ec.applies(e, 'A'), true, 'the causer, staged');
-  assert.equal(ec.applies(e, 'B'), false, 'B never started A2_4: not in B\'s world');
-  assert.equal(ec.applies(e, 'C'), true, 'a member party credit gave the stage');
+  assert.equal(ec.applies(e, 'A', 'A'), true, 'the causer, staged');
+  assert.equal(ec.applies(e, 'B', 'A'), false, 'B never started A2_4: not in B\'s world');
+  assert.equal(ec.applies(e, 'C', 'A'), true, 'a member party credit gave the stage');
   // The causer's own check still accepts it before its JournalEntry lands.
   journals.A = {};
   assert.equal(ec.check(e, 'A'), 'ok');

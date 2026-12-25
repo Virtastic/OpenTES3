@@ -25,6 +25,8 @@
 #     - {class: <name>, match: [globs]}      (lower case, no folder, no extension; * = any run)
 #   painted-except: [globs]   P2: gear whose shine is NOT painted in: painted scale 1
 #   grit: [globs]             P3: speck-dense metal: roughness at least 0.55, so it does not sparkle
+#   grain: [names]            OT3-2213: even materials that may repeat themselves small as grain up close
+#   light-joints: [globs]     joints painted lighter than the stones: light is low in the normal map
 #   fallback:                 the name heuristic's class (NormalGen::classify) -> a class here
 #
 # The values: the glass-metal note's measured class table supersedes the pbr-lite note's first
@@ -43,6 +45,9 @@ classes:
   mud:         {roughness: 0.4, normal: terrain}   # wet muck, Bitter Coast mud
   wood:        {roughness: 0.7, normal: wood}
   cloth:       {roughness: 0.9, normal: cloth}
+  leather:     {roughness: 0.65, wet: false, normal: cloth}
+  fur:         {roughness: 0.95, wet: false, normal: cloth}
+  fibre:       {roughness: 0.9, normal: wood}      # rope, wicker, straw, thatch: strands, like wood grain
   ceramic:     {roughness: 0.35, normal: default}  # glazed ceramic (unglazed redware stays default)
   # Glass (G1-G2). Opaque today (no NiAlphaProperty) except the lantern glass.
   glass-dark:  {f0: 0.04, roughness: 0.15, glass: true, wet: false, normal: off}  # bottles, goblets
@@ -65,9 +70,48 @@ classes:
   lantern-iron: {f0: 0.55, roughness: 0.65, metal: 0.5, wet: false, normal: metal}
 
 rules:
+  - {class: stone, match: ["tx_sewer_waterwell00"]}   # the well's wall, before *water* takes it
   # Exclusions first (the name rules' false positives).
   - {class: none, match: ["tx_b_*", "b_*", "tx_cr_*", "*hair*", "*_fx*", "fx_*", "*sky*", "*cloud*", "*water*"]}
   - {class: paper, match: ["tx_book_*", "*_book_*", "*journal*", "*parchment*", "*paper*", "*scroll*", "*map_*"]}
+  # OT3-2510: names the word lists below and in NormalGen::classify get wrong, from a list of all 4,783 retail
+  # textures with their class; the common ones were looked at. Painted figures, pictures and cut-out plants
+  # have no depth to show; the rest is the material it is painted as.
+  - {class: none, match: ["tx_creature*", "*bonewalker*", "tx_skeleton_*", "tx_skull_*", "tx_bone_skull*", "tx_bonelord*",
+      "tx_mummy_*", "tx_c_slaughterfish*", "tx_c_t_golem*", "*siltstrider*", "*udyrfrykte*", "frost_giant", "sludgehound", "raven01", "mehrunesdagon"]}
+  - {class: none, match: ["tx_alpha_*", "tx_*alpha0*", "tx_bluealpha*", "tx_*_steam*", "tx_bm_blizzard*", "tx_bm_snowflakes*",
+      "tx_black_01", "tx_labels_01", "tx_note_*", "tx_fresco_*", "tx_mural*", "tx_plate_*", "tx_dwe_weat_*", "tx_gem_*",
+      "tx_soulgem_*", "tx_portal_*", "tx_flare", "tx_hot_oil", "tx_lava_crust"]}
+  - {class: none, match: ["tx_wickwheat_*", "tx_marshmerrow_*", "tx_bittergreen_*", "tx_bittercup_*", "tx_kreshweed_*",
+      "tx_hackle-lo_*", "tx_chokeweed_*", "tx_comberry_*", "tx_roobrush_*", "tx_ivy_*", "tx_black_anther_*", "tx_branches_*",
+      "tx_bc_mushroom_*", "tx_bc_fungus*", "tx_bc_lilypad_*", "tx_bm_belladona_*", "tx_bm_holly_*", "tx_bm_pine_0*",
+      "tx_bm_pine_stages*", "tx_bm_snow_pine_*", "tx_bm_*deadpine_*", "tx_ash_yam_*", "tx_ai_heather_01", "tx_rm_scathecraw_*"]}
+  - {class: terrain, match: ["tx_ai_grass_01", "tx_bc_grass", "tx_bm_grass_0*", "tx_bm_grass_snow_*", "tx_gl_grass_*", "tx_grass_01",
+      "tx_mh_grass_01", "tx_land_darkstone_grass", "tx_planter_dirt", "tx_turf00"]}
+  - {class: stone, match: ["tx_mh_trim_*", "tx_mh_temple_*", "tx_mh_floor_*", "tx_mh_dome_*", "tx_ma_lavarock", "tx_ma_lavacrust",
+      "tx_cavern_lavawall00", "tx_imp_firebrick", "tx_imp_floor_*", "tx_imp_block_*", "tx_imp_step_*",
+      "tx_imp_half_01", "tx_imp_full_01", "tx_imp_plaza_*", "tx_imp_foursquares_01", "tx_imp_archtop_01", "tx_v_floor_01",
+      "tx_dae_floor_01", "tx_redoran_floor_01", "tx_pit_concretefloor", "tx_shack_foundation", "tx_telv_roof01",
+      "tx_m_sewer_floor_*", "tx_strongblock*", "tx_ex_stronghold_block*", "tx_ex_stronghold_plaster00", "tx_dwe_brick00", "tx_dwe_mosaic00"]}
+  - {class: plaster, match: ["tx_wall_adobe*", "tx_border_adobe*", "tx_block_adobe*", "tx_hlaalu_wall*", "tx_hlaalu_ceiling*",
+      "tx_hlaalu_*edge_*", "tx_hlaalu_hallt_wall", "tx_redoran_hut_*", "tx_redoran_border_*", "tx_redoran_blue_01",
+      "tx_telv_floor_int_*", "tx_mh_wall_*", "tx_mh_ceiling_*", "tx_sewer_wall*", "tx_wall_workedstone*", "tx_dwe_stucco*",
+      "tx_pit_concrete*", "tx_imp_ceiling_*", "tx_v_base_*", "tx_v_strip_*", "tx_v_edge_01", "tx_v_bridgedetail_*"]}
+  - {class: wood, match: ["tx_signpost_wood_01", "tx_*lightwood*", "tx_light_wood", "tx_wood_*", "tx_contain_box_wood*",
+      "tx_woodpillar*", "tx_natural_cave_beam01", "tx_treering_*", "tx_bm_treestump_*", "tx_bamboo*", "tx_tramaroot_*", "tx_shutters00",
+      "tx_s_shutters", "tx_s_bridgeposts*", "tx_drum_01", "tx_rooftop_01", "tx_shingles_01", "tx_eggmine_shingles00", "tx_mh_roof_02",
+      "tx_plaque", "tx_a_shieldback_wood", "tx_w_wood*", "tx_w_club_wood", "tx_w_iron_clubwood", "tx_w_battleaxe_handle",
+      "tx_w_staff_pole"]}
+  - {class: fibre, match: ["tx_rope*", "tx_bridgeropes", "tx_colony_rope", "tx_straw_*", "tx_wicker_*", "tx_shack_wicker*",
+      "tx_shack_thatch*", "tx_thatch_*", "tx_s_thatch", "tx_awning_*", "tx_ashl_screen", "tx_bm_karstaag_hay"]}
+  - {class: bronze, match: ["tx_c_ring_*"]}
+  - {class: leather, match: ["tx_c_shoe*", "tx_c_f_shoe*", "tx_c_belt*", "tx_c_glove*", "tx_c_bracerleather*", "tx_a_*leather*",
+      "boarleather", "tx_a_netch*", "tx_a_belt_*", "tx_a_shieldgrip", "tx_a_apostle_boots*", "tx_a_tenpaceboot", "tx_a_chuzei_*",
+      "tx_a_moragtong_h", "tx_w_*_grip", "tx_w_grip03"]}
+  - {class: fur, match: ["tx_a_*fur_*", "tx_a_bearskin*", "tx_a_colovian_helm*", "tx_*wolfrug*"]}
+  - {class: cloth, match: ["c_wool*", "c_nordic*", "tx_c_*", "tx_a_*cloth*", "tx_a_*_fabric", "tx_a_chitin_h_scarf",
+      "tx_a_templar_shirt", "tx_canvaswrap*", "tx_ashl_tent_*", "tx_sail", "tx_longboatsail*", "tx_brocade_*", "tx_cushion_*",
+      "tx_flag_*"]}
   - {class: default, match: ["tx_glass_amber_02"]}           # window glass: the windows note
   # Glass.
   - {class: glass-lamp, match: ["tx_item_pot_glass_*_03", "tx_glass_de_*"]}
@@ -108,6 +152,192 @@ grit:
   - tx_dwrv_obsrv*
   - tx_dwrv_ceiling*
   - tx_dwrv_pillar*
+  - tx_dwe_wall*
+  - tx_dwe_floor*
+  - tx_dwe_metal*
+
+# OT3-2213: even materials (rock, soil, bark, plaster, wood) that may show themselves again, four times smaller, as
+# grain when they are stretched. Whole names, no globs. Measured on the retail files: no part much rougher or brighter
+# than another, no joint or seam. Then every one was looked at with the grain on, and what showed a small copy of
+# itself is out: letters, carved lines, rivets, barnacles, cracked mud, a seam; so is snow, where it adds nothing.
+# No creature, body, clothing, weapon or book uses one of them, and a sign, tapestry or banner only for its wooden
+# frame (all 7319 retail meshes read).
+grain:
+  - tx_ac_dirt_01
+  - tx_ac_dirt_02
+  - tx_ac_dirt_grass_01
+  - tx_ac_dirt_grass_02
+  - tx_ac_dirtroad_01
+  - tx_ac_rock_01
+  - tx_ai_dirt_01
+  - tx_ai_dirtpatch_01
+  - tx_ai_dirtroad_01
+  - tx_ai_grass_01
+  - tx_ai_grass_dirt_01
+  - tx_ai_tilled_dirt_01
+  - tx_ar_shell_01
+  - tx_ashtree_bark_03
+  - tx_bark_01
+  - tx_bark_03
+  - tx_bark_05
+  - tx_bc_bark_01
+  - tx_bc_bark_02
+  - tx_bc_bark_03
+  - tx_bc_bark_04
+  - tx_bc_dirt
+  - tx_bc_grass
+  - tx_bc_moss
+  - tx_bc_mud
+  - tx_bc_rock_01
+  - tx_bc_rock_02
+  - tx_bc_rock_03
+  - tx_bc_rockyscrub
+  - tx_bm_bark_01
+  - tx_bm_dirt_01
+  - tx_bm_entrancedirt
+  - tx_bm_grass_01
+  - tx_bm_grass_02
+  - tx_bm_grass_03
+  - tx_bm_grass_dirt_01
+  - tx_bm_grass_snow_02a
+  - tx_bm_green_bark_01
+  - tx_bm_ice_01
+  - tx_bm_ice_04
+  - tx_bm_rock_03
+  - tx_bm_rock_dirt_01
+  - tx_bm_rock_snow_01
+  - tx_bm_rock_snow_02
+  - tx_bm_rock_snow_03
+  - tx_bm_stone_01
+  - tx_ci_floor_01
+  - tx_coastal_rock_01
+  - tx_cobblestone_01
+  - tx_colony_floor04
+  - tx_colony_rock01
+  - tx_colony_roof06
+  - tx_colony_stone04
+  - tx_colony_wood12
+  - tx_daed_road
+  - tx_daed_wall_02
+  - tx_daed_wall_04
+  - tx_dirt_floor
+  - tx_dirtroad_01
+  - tx_dwe_stucco00
+  - tx_dwe_stucco01
+  - tx_dwe_stucco02
+  - tx_dwe_wall02
+  - tx_dwrv_rustpipe10
+  - tx_dwrv_wall10
+  - tx_dwrv_wall11
+  - tx_dwrv_wall20
+  - tx_dwrv_wall50
+  - tx_dwrv_wall70
+  - tx_eroded_stone
+  - tx_gl_dirt_01
+  - tx_gl_dirt_02
+  - tx_gl_dirt_grass_01
+  - tx_gl_dirt_grass_02
+  - tx_gl_dirtroad_01
+  - tx_gl_grass_01
+  - tx_gl_grass_02
+  - tx_gl_grass_07
+  - tx_gl_grass_10
+  - tx_gl_grass_12
+  - tx_gl_rock_01
+  - tx_gl_rock_02
+  - tx_gl_rock_03
+  - tx_grass_01
+  - tx_grass_rocky_01
+  - tx_grey_stone
+  - tx_hlaalu_wall2_02
+  - tx_imp_rubble_01
+  - tx_land_darkgravel
+  - tx_land_darkstone_grass
+  - tx_m_sewer_wall_01
+  - tx_ma_dirtash
+  - tx_ma_rock04
+  - tx_ma_rock04a
+  - tx_ma_sulphur_rock01
+  - tx_ma_sulphur_rock02
+  - tx_ma_sulphur_rock03
+  - tx_ma_sulphur_rock05
+  - tx_ma_sulphur_rock06
+  - tx_ma_sulphur_rock07
+  - tx_ma_sulphur_rock07a
+  - tx_ma_sulphur_rock08
+  - tx_ma_sulphur_rock09
+  - tx_metal_rust002
+  - tx_mh_ceiling_02
+  - tx_mh_cobblestone_01
+  - tx_mh_grass_01
+  - tx_mh_wall_09
+  - tx_natural_cavern_wall00
+  - tx_natural_cavern_wall10
+  - tx_natural_cavern_wall20
+  - tx_om_cavern
+  - tx_pit_concrete03
+  - tx_redoran_blue_01
+  - tx_redoran_hut_00
+  - tx_redoran_marble_red
+  - tx_redoran_marble_white
+  - tx_rm_grayrock_01
+  - tx_rm_redrock_01
+  - tx_rm_rock_01
+  - tx_rm_rock_02
+  - tx_rm_rock_basalt
+  - tx_rm_whiterock_01
+  - tx_rock_brown_02
+  - tx_rock_cave_b_01
+  - tx_rock_cave_mo_01
+  - tx_rock_cave_mu_01
+  - tx_rock_cave_p_01
+  - tx_rock_diamond_01
+  - tx_rock_ebony_01
+  - tx_rock_grey_01
+  - tx_rock_wg_01
+  - tx_rocky_mt
+  - tx_rockybadlands_01
+  - tx_rockyscrub_01
+  - tx_s_dirtfloor
+  - tx_s_rough_stone
+  - tx_sand_01
+  - tx_sand_02
+  - tx_sandstone02
+  - tx_sandstone03
+  - tx_stone_base
+  - tx_stone_base03
+  - tx_stone_bluegrey
+  - tx_stone_darkgrey_01
+  - tx_stone_plain_01
+  - tx_stoneybarrens_01
+  - tx_stucco_10
+  - tx_stucco_old00
+  - tx_stucco_old01
+  - tx_thatch_01
+  - tx_v_p_floor_01
+  - tx_vivec_tier_base08
+  - tx_wall_adobe_brown_02
+  - tx_wall_plaster_interior
+  - tx_wg_dirtroad_01
+  - tx_wg_dirtscrub_01
+  - tx_wg_rockydirt_01
+  - tx_wood_brown_posts_02
+  - tx_wood_brown_shelf
+  - tx_wood_docks_01
+  - tx_wood_redpaint_dark
+  - tx_wood_swirlwood_leg
+  - tx_wood_wethered
+
+# Walls and floors whose joints are painted LIGHTER than their stones (looked at one by one): in the
+# generated normal map light is low there, so the joints lie in the wall instead of standing out of it.
+light-joints:
+  - tx_redoran_tile_01
+  - tx_redoran_tile_03
+  - tx_strong_tile00
+  - tx_strong_tile01
+  - tx_telv_roof01
+  - tx_telv_podwalls
+  - tx_dwe_brick00
 
 fallback:
   off: none

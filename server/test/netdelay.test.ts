@@ -62,7 +62,7 @@ test('netdelay: a disconnect frame reaches the client before the close', async (
   await c.waitJson('SessionHelloOk');
   c.login('Nobody', 'wrong password');
   let closedFirst = false;
-  void c.closed.then(() => { closedFirst = true; });
+  void c.whenClosed.then(() => { closedFirst = true; });
   const frame = await c.waitDisconnect('AUTH_FAILED');
   assert.equal(frame['code'], 'AUTH_FAILED');
   assert.equal(closedFirst, false, 'the close overtook the disconnect frame');

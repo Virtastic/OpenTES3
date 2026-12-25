@@ -64,7 +64,7 @@ return {
         end,
         OMWConsoleStartLocal = function(data)
             player = data.player
-            ok, err = pcall(function()
+            local ok, err = pcall(function()
                 if not data.selected:hasScript('scripts/omw/console/local.lua') then
                     data.selected:addScript('scripts/omw/console/local.lua')
                 end

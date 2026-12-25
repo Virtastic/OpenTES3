@@ -6,6 +6,8 @@
 #include <emscripten.h>
 #endif
 
+#include <algorithm>
+
 #include <osgShadow/ShadowSettings>
 #include <osgShadow/ShadowedScene>
 
@@ -13,7 +15,10 @@
 #include <components/settings/categories/shadows.hpp>
 #include <components/stereo/stereomanager.hpp>
 
+#include "lampaim.hpp"
 #include "mwshadowtechnique.hpp"
+#include "noshadowuniforms.hpp"
+#include "postsunshadow.hpp"
 
 namespace SceneUtil
 {
@@ -77,6 +82,16 @@ namespace SceneUtil
         const short mapres = static_cast<short>(settings.mShadowMapResolution);
         mShadowSettings->setTextureSize(osg::Vec2s(mapres, mapres));
 
+        // OT3-1065 SW2 (r3): 4-tap PCF on cascade 0 is a uniform branch, not a define (pass 278: a
+        // define would add a WebGPU permutation per tap count and per map resolution). Both are frame
+        // uniforms (wgsl-prep.mjs FRAME_BLOCK), so WGSL reads them from the shared per-frame block.
+        // An unset value reads 0 = one tap, the old look.
+        osg::StateSet* shadowedState = mShadowedScene->getOrCreateStateSet();
+        shadowedState->addUniform(new osg::Uniform("shadowPcfTaps", settings.mPcfTaps >= 4 ? 4.f : 1.f));
+        shadowedState->addUniform(
+            new osg::Uniform("shadowMapTexel", 1.f / static_cast<float>(std::max(1, static_cast<int>(mapres)))));
+        shadowedState->addUniform(mLampBias);
+
         mShadowTechnique->setSplitPointUniformLogarithmicRatio(settings.mSplitPointUniformLogarithmicRatio);
         mShadowTechnique->setSplitPointDeltaBias(settings.mSplitPointBias);
 
@@ -108,25 +123,7 @@ namespace SceneUtil
         if (!mEnableShadows)
             return;
 
-        osg::ref_ptr<osg::Image> fakeShadowMapImage = new osg::Image();
-        fakeShadowMapImage->allocateImage(1, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT);
-        *(float*)fakeShadowMapImage->data() = std::numeric_limits<float>::infinity();
-        osg::ref_ptr<osg::Texture> fakeShadowMapTexture = new osg::Texture2D(fakeShadowMapImage);
-        fakeShadowMapTexture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
-        fakeShadowMapTexture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
-        fakeShadowMapTexture->setShadowComparison(true);
-        fakeShadowMapTexture->setShadowCompareFunc(osg::Texture::ShadowCompareFunc::ALWAYS);
-#ifdef __EMSCRIPTEN__
-        // WebGL2 needs a SIZED depth internal format (unsized GL_DEPTH_COMPONENT + GL_FLOAT is
-        // an invalid texImage2D combination) and non-mipmap filtering (depth textures cannot
-        // generate mipmaps; image-based OSG textures default to a mipmapped MIN_FILTER).
-        static_cast<osg::Texture2D*>(fakeShadowMapTexture.get())->setInternalFormat(GL_DEPTH_COMPONENT32F);
-        fakeShadowMapTexture->setSourceFormat(GL_DEPTH_COMPONENT);
-        fakeShadowMapTexture->setSourceType(GL_FLOAT);
-        fakeShadowMapTexture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::NEAREST);
-        fakeShadowMapTexture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::NEAREST);
-        fakeShadowMapTexture->setUseHardwareMipMapGeneration(false);
-#endif
+        osg::ref_ptr<osg::Texture> fakeShadowMapTexture = createLitShadowMap();
         for (unsigned int i = mShadowSettings->getBaseShadowTextureUnit();
              i < mShadowSettings->getBaseShadowTextureUnit() + mShadowSettings->getNumShadowMapsPerLight(); ++i)
         {
@@ -136,8 +133,7 @@ namespace SceneUtil
                 ("shadowTexture" + std::to_string(i - mShadowSettings->getBaseShadowTextureUnit())).c_str(),
                 static_cast<int>(i)));
         }
-        stateset.addUniform(new osg::Uniform("maximumShadowMapDistance", 0.00001f));
-        stateset.addUniform(new osg::Uniform("shadowFadeStart", 0.0f));
+        addNoShadowUniforms(stateset, mShadowSettings->getNumShadowMapsPerLight());
     }
 
     ShadowManager::ShadowManager(osg::ref_ptr<osg::Group> sceneRoot, osg::ref_ptr<osg::Group> rootNode,
@@ -147,6 +143,7 @@ namespace SceneUtil
         , mShadowTechnique(new MWShadowTechnique)
         , mOutdoorShadowCastingMask(outdoorShadowCastingMask)
         , mIndoorShadowCastingMask(indoorShadowCastingMask)
+        , mLampBias(new osg::Uniform("shadowLampBias", 0.f))
     {
         if (sInstance)
             throw std::logic_error("A ShadowManager already exists");
@@ -169,6 +166,11 @@ namespace SceneUtil
         enableOutdoorMode();
 
         sInstance = this;
+    }
+
+    void ShadowManager::setSingleBuffered(bool single)
+    {
+        mShadowTechnique->setSingleBuffered(single);
     }
 
     ShadowManager::~ShadowManager()
@@ -232,7 +234,12 @@ namespace SceneUtil
     {
         mOutdoors = false;
         if (settings.mEnableIndoorShadows)
+        {
             mShadowSettings->setCastsShadowTraversalMask(mIndoorShadowCastingMask);
+            // OT3-2469: the sun gate may have switched them off outside (rain, a night without a moon).
+            if (mEnableShadows)
+                mShadowTechnique->enableShadows();
+        }
         else
             mShadowTechnique->disableShadows(true);
     }
@@ -240,6 +247,8 @@ namespace SceneUtil
     void ShadowManager::enableOutdoorMode()
     {
         mOutdoors = true;
+        mShadowTechnique->setCastDirection({});
+        mLampBias->set(0.f);
         if (mEnableShadows)
         {
             if (mSunGate.mSuppressed)
@@ -248,6 +257,21 @@ namespace SceneUtil
                 mShadowTechnique->enableShadows();
         }
         mShadowSettings->setCastsShadowTraversalMask(mOutdoorShadowCastingMask);
+    }
+
+    void ShadowManager::setIndoorLight(const osg::Vec3f& toLight)
+    {
+        if (mOutdoors)
+            return;
+        mShadowTechnique->setCastDirection(-osg::Vec3d(toLight));
+        // Called every frame; a value set again counts as a change, and WebGPU keeps the draws of a frame without one.
+        if (float now = 0.f; mLampBias->get(now) && now != LampAim::sOwnShade)
+            mLampBias->set(LampAim::sOwnShade);
+    }
+
+    void ShadowManager::setPostSunShadow(PostSunShadow* post)
+    {
+        mShadowTechnique->setPostSunShadow(post);
     }
 
     void ShadowManager::setSunDirectness(float directness)

@@ -24,10 +24,13 @@
 // Anything else refuses (Verdict), and the leaf takes the full path, which records the draw again.
 #pragma once
 
+#include "wg_moved.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -131,6 +134,17 @@ namespace omw::wg::keep
         h.uniforms = un;
         h.versions = ver;
         return h;
+    }
+
+    // OT3-2250: whether a StateSet changes nothing for what is drawn under it.
+    template <class Set>
+    bool holdsNothing(const Set& s)
+    {
+        const auto empty = [](const auto& units) {
+            return std::all_of(units.begin(), units.end(), [](const auto& unit) { return unit.empty(); });
+        };
+        return s.getModeList().empty() && s.getAttributeList().empty() && s.getUniformList().empty()
+            && s.getDefineList().empty() && empty(s.getTextureModeList()) && empty(s.getTextureAttributeList());
     }
 
     // A leaf's StateGraph chain this frame, root first (the StateSets OSG's stack holds for it, then the
@@ -596,11 +610,13 @@ namespace omw::wg::keep
         // name), or the same ones with another modified count (each source's count read). A level whose
         // three are as recorded holds the same values: its sources are not looked at.
         r.found.resize(r.sources.size());
+        std::uint64_t moved = 0; // the levels
         for (std::uint32_t l = 0; l < c.depth; ++l)
         {
             const bool refind = c.sets[l] != r.sets[l] || c.uniforms[l] != r.uniforms[l];
             if (!refind && c.versions[l] == r.versions[l])
                 continue;
+            moved |= 1ull << l;
             if (refind)
                 refound |= 1ull << l;
             for (std::uint32_t i = r.levelStart[l]; i < r.levelStart[l + 1]; ++i)
@@ -635,9 +651,15 @@ namespace omw::wg::keep
             r.sources[i].uniform = r.found[i].uniform;
             r.sources[i].version = r.found[i].version;
         }
-        r.sets = c.sets;
-        r.uniforms = c.uniforms;
-        r.versions = c.versions;
+        // Finding 1322: only those levels. The three arrays are 768 bytes, written into every record of the frame
+        // whether anything had moved or not.
+        for (; moved; moved &= moved - 1)
+        {
+            const unsigned l = static_cast<unsigned>(__builtin_ctzll(moved));
+            r.sets[l] = c.sets[l];
+            r.uniforms[l] = c.uniforms[l];
+            r.versions[l] = c.versions[l];
+        }
         return Verdict::Keep;
     }
 
@@ -683,8 +705,196 @@ namespace omw::wg::keep
         void kept() { wait = 0; }
     };
 
+    // OT3-1875: the records of one drawable: one for each leaf it is drawn as (its instances, in every camera)
+    // under each structure. It was eight slots, the least recently used one not taken this frame going to a new
+    // leaf. But OpenMW's root StateSet is one of two that alternate every frame, each with its own osg::Fog, so
+    // every leaf has two structures and needs two slots: past four leaves a frame each frame's leaves took
+    // the slots of the next one's, and all were recorded again every frame and never kept (live: 168 records a
+    // frame in a still scene, 105 of 639 leaves kept). Now a slot used in the last kLive frames is never taken:
+    // the table grows to the leaves really drawn (kMost at most), and sweep() takes out what no leaf uses any more.
+    template <class Slot>
+    class SlotTable
+    {
+    public:
+        static constexpr std::size_t kMost = 256;
+        static constexpr std::uint64_t kLive = 8; // frames
+        // The next slot of (structure, camera) this frame, in the order its leaves come; for a leaf without one a
+        // new slot, or one out of use, handed to `reuse` to be emptied. Null: kMost leaves have theirs.
+        template <class Reuse>
+        Slot* take(std::uint64_t structure, const void* camera, std::uint64_t frame, Reuse&& reuse)
+        {
+            const std::size_t n = mSlots.size();
+            if (mFrame != frame)
+            {
+                mFrame = frame;
+                mNext = 0;
+            }
+            // from the slot after the last one taken: the leaves come in the same order every frame
+            for (std::size_t k = 0, i = mNext; k < n; ++k, ++i)
+            {
+                if (i >= n)
+                    i = 0;
+                Key& key = mKeys[i];
+                if (key.structure == structure && key.camera == camera && key.seen != frame)
+                {
+                    key.seen = frame;
+                    mNext = i + 1;
+                    return mSlots[i].get();
+                }
+            }
+            std::size_t pick = n;
+            for (std::size_t i = 0; i < n; ++i)
+                if (mKeys[i].seen + kLive < frame && (pick == n || mKeys[i].seen < mKeys[pick].seen))
+                    pick = i;
+            if (pick == n)
+            {
+                if (n >= kMost)
+                    return nullptr;
+                mSlots.push_back(std::make_unique<Slot>());
+                mKeys.emplace_back();
+            }
+            mKeys[pick] = Key{ structure, camera, frame };
+            mNext = pick + 1;
+            reuse(*mSlots[pick]);
+            return mSlots[pick].get();
+        }
+        // Moves the slots no leaf took in the last `age` frames to `gone`, for the caller to free.
+        void sweep(std::uint64_t frame, std::uint64_t age, std::vector<std::unique_ptr<Slot>>& gone)
+        {
+            std::size_t kept = 0;
+            for (std::size_t i = 0; i < mSlots.size(); ++i)
+            {
+                if (mKeys[i].seen + age < frame)
+                {
+                    gone.push_back(std::move(mSlots[i]));
+                    continue;
+                }
+                if (kept != i)
+                {
+                    mSlots[kept] = std::move(mSlots[i]);
+                    mKeys[kept] = mKeys[i];
+                }
+                ++kept;
+            }
+            if (kept == mSlots.size())
+                return;
+            mSlots.resize(kept);
+            mKeys.resize(kept);
+            mNext = 0;
+        }
+        template <class Each>
+        void forEach(Each&& each)
+        {
+            for (auto& slot : mSlots)
+                each(*slot);
+        }
+        std::size_t size() const { return mSlots.size(); }
+
+    private:
+        struct Key
+        {
+            std::uint64_t structure = 0;
+            const void* camera = nullptr;
+            std::uint64_t seen = 0; // the frame it was last taken in
+        };
+        std::vector<Key> mKeys; // apart from the slots: a lookup touches these only
+        std::vector<std::unique_ptr<Slot>> mSlots;
+        std::uint64_t mFrame = ~0ull;
+        std::size_t mNext = 0;
+    };
+
+    // The stamp of a drawable's geometry, worked out once a pass (its leaves in the pass share it).
+    class PassStamp
+    {
+    public:
+        template <class Stamp>
+        std::uint64_t of(std::uint64_t pass, Stamp&& stamp)
+        {
+            if (mPass != pass)
+            {
+                mStamp = stamp();
+                mPass = pass;
+            }
+            return mStamp;
+        }
+
+    private:
+        std::uint64_t mPass = ~0ull, mStamp = 0;
+    };
+
+    // Finding 1422: gives `drawable` a recorder's callback of its own before it is drawn: when it has none, or has the
+    // one of the mesh it is a copy of. The table and the stamp above are of one drawable, and live in its draw callback;
+    // osg::Drawable's copy constructor copies the pointer to that. Object paging merges copies of meshes, so once a mesh
+    // had been drawn every piece made from it later shared its records: all but one were refused in every frame, and
+    // when the first of them left the view the next could be drawn with another one's record, shape and all.
+    // `recorderOf(callback)`: it as the recorder's, or null; `make(original, &drawable)`: a new one that calls `original`.
+    template <class Drawable, class RecorderOf, class Make>
+    void ownCallback(Drawable& drawable, RecorderOf&& recorderOf, Make&& make)
+    {
+        const auto* cb = recorderOf(drawable.getDrawCallback());
+        if (!cb)
+            drawable.setDrawCallback(make(drawable.getDrawCallback(), &drawable));
+        else if (cb->owner() != &drawable) // (the address only, never read through: the owner may be long gone)
+            drawable.setDrawCallback(make(cb->original(), &drawable));
+    }
+
     // Whether the WebGPU leaf keeps unchanged draws (?wgkeep=0 / globalThis.__omwWgpuKeep = false turn
     // it off for an A/B): url and flag are -1 (unset), 0 or 1; the URL wins; on by default.
+    // OT3-2413 (finding 1320): how much of the cull's state graph is another one than the frame before. OSG keys the
+    // graph by StateSet address: a node whose path of StateSets the last frame had is found again, any other is
+    // allocated and last frame's freed. Two frames in every kEvery are looked at (the paths of the nodes with a leaf
+    // drawn): nothing is stored or hashed in the others. A StateSet freed and another made at its address counts as
+    // the same one.
+    class GraphChurn
+    {
+    public:
+        static constexpr std::uint64_t kEvery = 64;
+        void start(std::uint64_t frame)
+        {
+            const std::uint64_t phase = frame % kEvery;
+            if (phase == 2 && mSecond)
+            {
+                unique(mNow);
+                mNodes = mNow.size();
+                mMade = 0;
+                for (const std::uint64_t p : mNow)
+                    mMade += std::binary_search(mBefore.begin(), mBefore.end(), p) ? 0 : 1;
+            }
+            mSecond = phase == 1 && mCollecting;
+            mCollecting = phase == 0 || mSecond;
+            if (phase == 0)
+                mNow.clear();
+            if (mSecond)
+            {
+                unique(mNow);
+                mBefore.swap(mNow);
+                mNow.clear();
+            }
+        }
+        bool collecting() const { return mCollecting; }
+        template <class Set>
+        void add(const Set* const* path, std::size_t depth)
+        {
+            std::uint64_t h = 0x67a9;
+            for (std::size_t i = 0; i < depth; ++i)
+                h = mixPtr(h, path[i]);
+            mNow.push_back(h);
+        }
+        // Of the last two frames looked at: the second's nodes, and those the first did not have.
+        std::size_t nodes() const { return mNodes; }
+        std::size_t made() const { return mMade; }
+
+    private:
+        static void unique(std::vector<std::uint64_t>& v)
+        {
+            std::sort(v.begin(), v.end());
+            v.erase(std::unique(v.begin(), v.end()), v.end());
+        }
+        std::vector<std::uint64_t> mBefore, mNow;
+        std::size_t mNodes = 0, mMade = 0;
+        bool mCollecting = false, mSecond = false;
+    };
+
     inline bool keepWanted(int url, int flag)
     {
         if (url >= 0)

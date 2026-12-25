@@ -35,6 +35,29 @@ namespace MWRender::WebFog
         return r;
     }
 
+    // OT3-2742 (?lowfog=1, low only): where a light weather's fog starts, as a fraction of where it ends. The reference pair starts
+    // it at 0.75 of the end; on low, which has no aerial haze under it, that is no fog at all to 6144 units and all of it by 8192:
+    // a hill turns from dark rock to white within a few steps, and half a tree can stand in it. The original starts clear
+    // weather's at 0.31 of 7168. `fraction` 0 = off. By the weather's own end, before the clip to the view distance (which moves):
+    // none up to 4096 (Foggy, Ashstorm, Blight, Blizzard, the same on every tier: OT3-917), all of it from 7168 (Snow and lighter).
+    inline float earlyFogStart(Range land, float weatherEnd, float fraction)
+    {
+        const float early = fraction * land.mEnd;
+        const float share = weatherEnd <= 4096.f ? 0.f : weatherEnd >= 7168.f ? 1.f : (weatherEnd - 4096.f) / 3072.f;
+        return fraction <= 0.f || early >= land.mStart ? land.mStart : land.mStart + share * (early - land.mStart);
+    }
+
+    // OT3-2729: how much nearer a room's fog has to stand, as a factor on its start and end. A room's fog ends at 7168 (OT3-1194)
+    // whatever is drawn, but the far plane may stand nearer: the dynamic view distance halves itself on a slow machine (4096 on
+    // low), and the slider goes lower still. Everything from `fadeStart` (0.9) of the view distance on is blended into the fog
+    // colour in the last tenth, so a far wall in thin fog got a flat patch with hard edges. The fog now ends where that blend
+    // starts, as the land's does, and as the original's rooms end theirs at the view distance. 1 whenever the fog ends before that.
+    inline float roomFogScale(float end, float viewDistance, float fadeStart)
+    {
+        const float reach = viewDistance * fadeStart;
+        return reach > 0.0f && end > reach ? reach / end : 1.0f;
+    }
+
     // OT3-1047: the view distance the land fog is clipped to GLIDES. The dynamic view distance
     // (viewdistctl.lua) steps by 1024 units and the culling distance steps with it, but the fog
     // clipped to the live distance moved its whole band in one frame, so the far land (and the far

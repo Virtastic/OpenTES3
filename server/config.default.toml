@@ -17,6 +17,17 @@ maxPlayers = 256
 # x the number of [[simPeer.regions]] (1 with none) and maxPlayers above is ignored. 0 = not
 # measured yet: the cap stays maxPlayers.
 measuredCapacityPerRegion = 0
+# Finding 1026: newcomers wait in the line of a full world while this server's own loop is behind: its p99 delay
+# over this many ms in three 10 s windows in a row (100 is the mark the alert uses). It lets go at 60 % of it for
+# 30 s, then one more player every 3 s. Players inside stay, a dropped player keeps their place, staff and party
+# members of somebody inside come in, and a world under 100 players is never held. 0 = off.
+holdJoinsLoopMs = 0
+# Finding 1038: the same line while the WORLD runs slow: game time under this share of real time (0.95 proposed; 0.5 to
+# 0.97) in three 10 s windows in a row. The valve of [simPeer] judges where a character logs in, and a new one is never
+# judged. It lets go over 0.97 (with 0.95) for 30 s, then one more player every 3 s. A world under 20 players is never
+# held, nor one whose simulator is down, has just started or says nothing. The log says sim.joins_held with speed,
+# players and people waiting, once a minute while it holds. 0 = off.
+holdJoinsSimReal = 0
 # THE SIM PEER'S CREDENTIAL, and nothing else — it is never checked against a player. `system`
 # is a flag the CLIENT sets in SessionHello, so this is the only thing separating "I am the
 # server's own simulator" from any registered account claiming to be. An EMPTY value refuses
@@ -146,6 +157,17 @@ webgpu = "opt-in"
 # frame time no worse than WebGL2. Empty = WebGL2 is everyone's default.
 webgpuFor = []
 
+[fx]
+# OT3-1743: the live per-effect kill list. Every browser boots without the effects named here, at
+# its next page load, exactly as with the effect's ?x=0 (a player's explicit ?x= in the address
+# still wins: QA and support). Names: ssao, godrays, volfog (aerial haze), hdr (float scene,
+# filmic and eye adaptation), adapt, filmic, caustics, foam, uwcolor (full underwater colour),
+# pbr (PBR-lite materials), gennormals (generated normal + gloss maps), bloom, vd24k (high's 24576
+# view distance back to 16384). Not looks, but WebGPU's own off switches (docs/WEBGPU.md): wgappear,
+# wgfadehold, wgshipped.
+# Published on GET /worlds as fx = { off }; a change needs a restart of the server, never a rebake.
+off = []
+
 [rules]
 # Paying a fine / going to jail lowers the bounty; the server accepts the drop while the
 # player's arrest is open (up to 2 min after the guard's arrest, whatever they read first) or
@@ -241,6 +263,11 @@ downedWhenAlone = false
 # "any": every member behind gets the stage number (the old rule), but NOT what the stages in
 # between did (items, globals, NPC facts): the journal then disagrees with their world.
 partyCredit = "adjacent"
+# A PARTY WHOSE LEADER HAS ALREADY KILLED THE ONE A FRIEND'S QUEST STILL WANTS DEAD. A party shares its leader's world.
+# "leader": the friend finds a corpse; the leader leaves the room or presses Sync Up on them.
+# "needed": while that friend is beside the leader, everybody there is in the friend's world, as after a Sync Up, and
+# the leader can help. Nobody is credited with the same kill twice.
+partyTarget = "leader"
 # Who may revive: "anyone" or "party". Restore Health (spell/scroll) still revives instantly.
 reviveBy = "anyone"
 # Seconds the reviver holds the button, within reviveRange units (server poses).
@@ -455,7 +482,11 @@ peerClientScripts = ["strong*", "dagothdoordetector", "endgame", "ashvampire", "
 # cell change after the renter's own day turns; unfiled, every later visit replayed the rental
 # and the inn could never be rented again. Needs the tables (script-classes.json); [] = off.
 # With scriptClasses on every client-class script is watched this way and this is not used.
-ownLocalScripts = ["pub_*"]
+# Finding 1280: the client-class scripts on an object that read the calendar's Day (the ring that counts the
+# days of an expulsion from the Mages Guild, Ahnassi, Caius Cosades, ...) are always added, whatever this list says.
+# Finding 1391: so are those that hide their object once (Hircine at the Wild Hunt, the statues of his maze), that would
+# hand a thing out again (Maryn's chest), or whose local a quest stage hands on to a friend (the wounded bear's pack).
+ownLocalScripts = ["pub_*", "hessionscript"]
 # OT3-777: the world-only DAY COUNTERS (the scanner's why `day-counter`: WaitOneDay on Yagrum
 # Bagarn, Synnolian Tunifus, Iulus Truptor and Kaye; NarisaAdus; BolsIndalen; BrynjolfrScript)
 # bump a local once per game day, and their "come back tomorrow" dialogue reads it. A character's
@@ -728,6 +759,11 @@ viewIdleDays = 60
 #   value; core/abilityrepair.ts); "off" does neither. "apply" changes stored characters: a data
 #   operation for the maintainer (back up players.db first).
 abilityRepair = "report"
+# Finding 942: at login, put right a character that a defect fixed since the 2026-12-09 build left
+# stuck, only where the stored record proves it (core/stuckrepair.ts lists the cases).
+#   "apply" repairs and logs players.stuck_repair (character id, finding numbers, no names);
+#   "report" only logs what it would do; "off" does neither.
+stuckRepair = "apply"
 
 [limits]
 msgsPerSec = 60                   # per-session message token bucket
@@ -760,6 +796,13 @@ maxBufferedBytesHard = 1048576    # 1 MB
 # On by default since gate 08 at 200 bots (movement window loop p99 82 -> 12 ms, 24.5 -> 9.3 ms
 # with the tick rewrite); neutral at 80 in one cell.
 # coalesceWrites = true
+# Finding 1950: messages of 512 bytes and more to a player, and all that a Chromium browser sends, are (un)compressed ten at a time for the
+# whole server, and what comes next for that player waits:
+# with 256 players in three towns answers came many seconds late. false = nothing is compressed, either way: more bytes for each player. Needs a restart.
+# compressMessages = true
+# Finding 1037: with 150 or more online, what a player hears about others (poses, bars, looks, chat) waits up to this many ms for more of
+# it and leaves in one socket write. Nothing else waits, and nothing at all for a player in a fight. 0 = off; 16 is the value meant.
+# crowdWriteMs = 0
 # Per source IP. The target audience is friends, and friends share a NAT: a LAN party of four
 # is four sockets from one address, and a reconnect after a wifi blip briefly makes it five
 # while the dying socket drains. 3 refused the fourth friend with conn.ip_cap_refused and
@@ -1483,6 +1526,10 @@ ringMargin = 0
 # omwmp_sim_busy_refused_total{why}, log sim.busy_refused (at most once a minute).
 admitHeldCellsPerPeer = 0
 admitMinSimReal = 0
+# Finding 2152: people inside walk on into new areas, so a full evening can stay over the budget for hours, and whoever comes back
+# to a character in a lonely place waits just as long (log sim.valve_waits, sim.valve_in; the dashboard's /live shows who). With
+# this set, whoever has waited that many minutes comes in all the same, the longest wait first, one every 30 s. 0 = off (default).
+admitMaxWaitMin = 0
 idleReapMs = 120000               # shut down a peer whose region has had no players this long
 # A cold peer loading Tamriel Rebuilt takes minutes, and cold starts are serialised: at 120 s
 # the sweeper SIGKILLed it mid-load and left the cell unsimulated. Failure is still non-fatal.
@@ -1640,9 +1687,14 @@ alertAfterRecoveringSec = 600
 allowLua = true
 
 [phases]
-maxActivePerCell = 8              # admitted peer phases per cell (base not counted)
-maxActivePerRegion = 60           # distinct keys per region peer; at most 64 (the engine's mask)
-alertActivePerCell = 6            # warn (phase.cell_over_alert) when a cell DEMANDS more than this
+maxActivePerCell = 24             # admitted peer phases per cell (base not counted)
+maxActivePerRegion = 240          # distinct keys per region peer; at most 256 (the engine's mask)
+# OT3-1063 finding 510: slots of the two caps above that are kept for what cannot happen without one:
+# a private fight or an escort may take all of them, a quest's own actor all but half of these, and a
+# character whose world only hides someone (a dead villager) none of these. At most half of each cap.
+reservePerCell = 12
+reservePerRegion = 80
+alertActivePerCell = 12           # warn (phase.cell_over_alert) when a cell DEMANDS more than this
 releaseGraceSec = 30              # a phase whose players walked off (still online) keeps its slot this long
 # OT3-278 (tables): refuse players (SHUTDOWN, with a message) while the table set's
 # tables-stamp.json does not fit the world: another load order, another edition (file sizes), or

@@ -47,6 +47,9 @@
 //   gatedEnableRefs()     on each accepted journal write of a quest the gate names;
 //   missedGatedEnables()  at join, as missedStageEnables (no fact of theirs on the ref, nothing
 //                         listed that may have taken it away since).
+// OT3-2004 (finding 764): "journal-only" is the scanner's word now (`also` on the row): an Enable that
+// also waits for an hour, a timer, a distance, a choice or an activation is not here, and a journal
+// test left by an else or an earlier return is part of the gate.
 // Same writer (worldstate.stageEnable): only over a base that holds the ref disabled, or their own
 // `disabled` fact.
 // OT3-717: AND A RUNNING GLOBAL SCRIPT'S. A global script runs only once started, but once it runs
@@ -67,10 +70,17 @@
 // table with no `writers`, derives it as before. Retail: one such stage enable
 // (HH_GuardMerchant 50 / drarel andus).
 import type { CellFacts } from './facts';
-import type { EffectTables, JournalCond } from './effectcheck';
+import type { EffectTables, JournalCond, StageAct } from './effectcheck';
 
-export interface StageRef { cellKey: string; refKey: string; target: string; stage: string; selfBase?: true }
-type RefsById = (id: string) => readonly { cellKey: string; refKey: string; stages: readonly string[] }[];
+export interface StageRef { cellKey: string; refKey: string; target: string; stage: string; selfBase?: true;
+  /** Finding 1414: the refs the same lines hide in its place. */
+  hides?: { cellKey: string; refKey: string }[];
+  staleOff?: true } // finding 2205 (GatedEnable)
+const hiddenBeside = (g: { hides?: string[] }, refsById: RefsById): Pick<StageRef, 'hides'> => {
+  const hides = (g.hides ?? []).map((t) => refsById(t)).filter((r) => r.length === 1).map(([r]) => ({ cellKey: r!.cellKey, refKey: r!.refKey }));
+  return hides.length > 0 ? { hides } : {};
+};
+type RefsById = (id: string) => readonly { cellKey: string; refKey: string; stages: readonly string[]; home?: string }[];
 
 /** OT3-717: how the server knows a journal write came: from a dialogue result or a script. */
 export type WriterKind = 'dialogue' | 'script';
@@ -122,10 +132,17 @@ export function gatedEnableRefs(tables: EffectTables | undefined, refsById: Refs
   const seen = new Set<string>();
   for (const g of tables?.gatedEnables.get(questId.toLowerCase()) ?? []) {
     if (!isLocal(g.script) || !journalHolds(g.when, journal)) continue;
-    const refs = refsById(g.target).filter((r) => g.selfBase === true || r.stages.includes(g.stage)); // OT3-794
-    if (refs.length !== 1 || seen.has(refs[0]!.refKey)) continue;
-    seen.add(refs[0]!.refKey);
-    out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage, ...(g.selfBase ? { selfBase: true as const } : {}) });
+    // Finding 1648: a script that shows the object it is on runs on every placed copy of it (the five liches of the Shrine of the
+    // Dead, the plague rats), so each is the character's; what another script or a line shows is known only when there is one.
+    const all = refsById(g.target).filter((r) => g.selfBase === true || r.stages.includes(g.stage)); // OT3-794
+    const own = g.own === true || (g.selfBase === true && g.shownByLine !== true);
+    const refs = own ? all.filter((r) => r.home === undefined) : all;
+    if (refs.length !== 1 && !own) continue;
+    for (const r of refs) {
+      if (seen.has(r.refKey)) continue;
+      seen.add(r.refKey);
+      out.push({ cellKey: r.cellKey, refKey: r.refKey, target: g.target, stage: g.stage, ...(g.selfBase ? { selfBase: true as const } : {}), ...(g.staleOff ? { staleOff: true as const } : {}), ...hiddenBeside(g, refsById) });
+    }
   }
   return out;
 }
@@ -142,7 +159,12 @@ export function missedGatedEnables(tables: EffectTables | undefined, refsById: R
     for (const r of gatedEnableRefs(tables, refsById, isLocal, quest, journal)) {
       if (seen.has(r.refKey)) continue;
       seen.add(r.refKey);
-      if (doc.facts?.[r.cellKey]?.[r.refKey] !== undefined) continue;
+      const fact = doc.facts?.[r.cellKey]?.[r.refKey];
+      if (fact !== undefined && !(r.staleOff && fact.t === 'disabled')) {
+        // Finding 1414: shown before the server hid what it replaces: that is still owed.
+        if (fact.t === 'enabled' && r.hides?.some((h) => doc.facts?.[h.cellKey]?.[h.refKey] === undefined)) out.push(r);
+        continue;
+      }
       const at = r.stage.lastIndexOf(':');
       // OT3-794: a base self-disable's Enable: the only Disable listed for it is the script's own,
       // under the gate this one is the complement of; a death or a later disable is a fact (above).
@@ -167,7 +189,7 @@ export function startedGatedEnables(tables: EffectTables | undefined, refsById: 
       const refs = refsById(g.target).filter((r) => g.selfBase === true || r.stages.includes(g.stage)); // OT3-794
       if (refs.length !== 1 || seen.has(refs[0]!.refKey)) continue;
       seen.add(refs[0]!.refKey);
-      out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage });
+      out.push({ cellKey: refs[0]!.cellKey, refKey: refs[0]!.refKey, target: g.target, stage: g.stage, ...hiddenBeside(g, refsById) });
     }
   }
   return out;
@@ -179,14 +201,14 @@ export function lowerJournal(j: Record<string, number> | undefined): Record<stri
   return out;
 }
 
-const TAKES_AWAY = ['disable', 'delete', 'kill'];
+const TAKES_AWAY = ['disable', 'delete', 'kill'], CHANGES = [...TAKES_AWAY, 'enable', 'move', 'resurrect'];
 
 /** May something the tables list have disabled, deleted or killed `target` after stage
  *  (quest, index), for a character with this journal? A listing with no stage (gated by
  *  globals) cannot be judged: yes. A staged one: yes when the journal is at or past it and it
  *  is not a stage of the same quest at or before `index`. */
-export function takenAwaySince(tables: EffectTables, target: string, quest: string, index: number, journal: Record<string, number>): boolean {
-  for (const op of TAKES_AWAY) {
+export function takenAwaySince(tables: EffectTables, target: string, quest: string, index: number, journal: Record<string, number>, ops = TAKES_AWAY): boolean {
+  for (const op of ops) {
     for (const l of tables.byOpTarget.get(`${op}|${target}`) ?? []) {
       if (l.quest === undefined || l.index === undefined) return true;
       if (l.quest === quest && l.index <= index) continue;
@@ -217,4 +239,55 @@ export function missedStageEnables(tables: EffectTables | undefined, refsById: R
     }
   }
   return out;
+}
+
+// Finding 1556: AND WHERE THE LINE PUTS SOMEBODY, OR THAT IT TAKES THEM AWAY. Caius's "Orders" runs `Journal "A2_4_MiloGone" 1 ; ... ;
+// "Mehra Milo"->PositionCell ... "Ministry of Truth, Holding Cells"`. The page keeps a stage it could not send for the next page
+// (outbox.lua), and nothing else the line did to somebody: with the stage alone she stood in the Library and the prison was
+// empty. The tables name both, so the server does it:
+//   stageActRefs()     for a stage an earlier page left behind (`stored`): that page's own report cannot come any more;
+//   missedStageActs()  at the join, for whoever has the stage and no fact at all on the ref: the page went between the two reports.
+// Only what every listed writer of the stage does in the same words, to somebody with one place in the world, with no condition
+// and not through a started script (those are kept: finding 1156).
+// The join judges characters of any age, so it leaves out more: a move only while its stage is the quest's last (a script puts
+// Korst Wind-Eye back in the village later), and nobody who sells or trains: they stood there all along, and may be in the middle of something with
+// the player (Odral Helvi and Ranis Athrys give errands too).
+// Finding 1558: what a line puts into a chest or somebody's pack (the errand's own object: Anareren's tanto) only with the closed page's
+// step: at a login nobody can tell a thing that never came from one that was taken since.
+export const SERVES: ReadonlySet<string> = new Set(['adusamsi assurnarairan', 'odral helvi', 'ranis athrys', 'sovor trandel', 'tarvyn faren']);
+export interface StageActRef { cellKey: string; refKey: string; target: string; stage: string; op: StageAct['op'];
+  /** `rotZ` in radians. */
+  to?: { x: number; y: number; z: number; rotZ: number; destCellKey: string } | { item: string; count: number } }
+export function stageActRefs(tables: EffectTables | undefined, refsById: RefsById, questId: string, index: number): StageActRef[] {
+  const stage = `${questId.toLowerCase()}:${index}`, acts = tables?.stageActs.get(stage) ?? [], writers = tables?.stageWriters.get(stage) ?? [];
+  const out: StageActRef[] = [];
+  if (writers.length === 0) return out;
+  for (const a of acts) {
+    if (!writers.every((w) => a.sources.has(w)) || tables!.stageEnables.get(stage)?.includes(a.target) === true
+      || acts.some((b) => b !== a && b.target === a.target && b.op !== 'additem' && a.op !== 'additem')) continue;
+    const rows = refsById(a.target), homes = rows.filter((r) => r.home === undefined && r.stages.includes(stage));
+    if (homes.length !== 1) continue;
+    const at = { cellKey: homes[0]!.cellKey, refKey: homes[0]!.refKey, target: a.target, stage, op: a.op };
+    if (a.op === 'disable') { out.push(at); continue; }
+    if (a.op === 'additem') { out.push({ ...at, to: { item: a.to![0]!, count: Number(a.to![1]) } }); continue; } // finding 1558
+    const [x, y, z, angle] = a.to!.slice(0, 4).map(Number) as [number, number, number, number], name = a.to![4];
+    const grid = `${Math.floor(x / 8192)},${Math.floor(y / 8192)}`;
+    const dest = rows.find((r) => r.cellKey.toLowerCase() === name) ?? rows.find((r) => r.cellKey === grid);
+    // The angle of anybody but the player is in minutes of arc (transformationextensions.cpp OpPositionCell).
+    if (dest) out.push({ ...at, to: { x, y, z, rotZ: (angle / 60) * (Math.PI / 180), destCellKey: dest.cellKey } });
+  }
+  return out;
+}
+
+export function missedStageActs(tables: EffectTables | undefined, refsById: RefsById,
+  doc: { journal?: Record<string, number>; journalLog?: readonly { q: string; i: number }[]; facts?: Record<string, CellFacts> } | undefined): StageActRef[] {
+  if (!tables || tables.stageActs.size === 0 || !doc?.journal) return [];
+  const journal = lowerJournal(doc.journal);
+  const reached = new Set([...Object.entries(journal).map(([q, i]) => `${q}:${i}`), ...(doc.journalLog ?? []).map((e) => `${String(e.q).toLowerCase()}:${e.i}`)]);
+  return [...reached].filter((s) => tables.stageActs.has(s)).flatMap((stage) => {
+    const at = stage.lastIndexOf(':'), quest = stage.slice(0, at), index = Number(stage.slice(at + 1));
+    return stageActRefs(tables, refsById, quest, index).filter((r) => (r.op === 'move' ? journal[quest] === index : r.op === 'disable' && !SERVES.has(r.target))
+      && doc.facts?.[r.cellKey]?.[r.refKey] === undefined
+      && !takenAwaySince(tables, r.target, quest, index, journal, CHANGES));
+  });
 }

@@ -23,6 +23,10 @@
 #include <components/esm3/loadcell.hpp>
 #include <components/files/memorystream.hpp>
 #include <components/misc/constants.hpp>
+#include <components/misc/hiddendraw.hpp>
+#include <components/misc/notanumber.hpp>
+#include <components/resource/resourcesystem.hpp>
+#include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
@@ -47,6 +51,8 @@
 namespace MWRender::WebGpu
 {
     bool holdOneShotRtt();
+    // OT3-2084: the camera's newest WebGPU picture lacks a draw whose pipeline is still compiling.
+    bool rttIncomplete(const osg::Camera* camera);
 }
 #endif
 
@@ -399,6 +405,18 @@ namespace MWRender
         // The operations in this function are only valid for finite bounds
         if (!bounds.valid() || bounds.radius2() == 0.0)
             return;
+
+        // Finding 1513: one thing far outside the room, and the map is thousands of pictures, all made at once. The
+        // widest room of the game is a few of them.
+        if (!Misc::usable3(bounds._min) || !Misc::usable3(bounds._max)
+            || (bounds.xMax() - bounds.xMin()) * (bounds.yMax() - bounds.yMin())
+                > 256.f * mMapWorldSize * mMapWorldSize)
+        {
+            Log(Debug::Error) << "No map of " << cell->getCell()->getDescription() << ": it would reach from ("
+                              << bounds.xMin() << " " << bounds.yMin() << ") to (" << bounds.xMax() << " "
+                              << bounds.yMax() << ")";
+            return;
+        }
 
         mInterior = true;
         mExteriorSegments.clear();
@@ -912,10 +930,18 @@ namespace MWRender
         stateset->addUniform(new osg::Uniform("osg_Fog_scale", 0.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
 #endif
 
+        // OT3-2521: the root's other values of the hour and the weather, meant for the player's view (mapcamera.test.ts
+        // lists them all). The aerial haze is solid from this high up and painted the map in the fog's colour; under a
+        // hidden sun the map's own light lost its direction; rain darkened what faces up.
+        stateset->addUniform(new osg::Uniform("aerialHaze", osg::Vec4f(0.f, 0.f, 1800.f, 0.f)), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        stateset->addUniform(new osg::Uniform("sunDirectness", 1.f), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+        stateset->addUniform(new osg::Uniform("pbrState", osg::Vec4f()), osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+
         // turn of sky blending
         stateset->addUniform(new osg::Uniform("far", 10000000.0f));
         stateset->addUniform(new osg::Uniform("skyBlendingStart", 8000000.0f));
         stateset->addUniform(new osg::Uniform("screenRes", osg::Vec2f{ 1, 1 }));
+        bindNoSky(*stateset, MWBase::Environment::get().getResourceSystem()->getSceneManager()->getShaderManager());
 
         osg::ref_ptr<osg::Light> light = new osg::Light;
         light->setPosition(osg::Vec4(-0.3f, -0.3f, 0.7f, 0.f));
@@ -937,6 +963,8 @@ namespace MWRender
 
     void CameraLocalUpdateCallback::operator()(LocalMapRenderToTexture* node, osg::NodeVisitor* nv)
     {
+        if (!Misc::hiddenDraw().drawn())
+            return; // finding 828: nothing is drawn this frame, so it does not count
         // DOES THIS EVER RUN. The map camera is created, its texture is real and attached, and
         // nothing is drawn into it -- so the open question is whether the node is traversed at
         // all. Four other theories died on the way here (fog, the pbuffer fallback, the
@@ -955,8 +983,11 @@ namespace MWRender
         // context and the minimap of those cells stayed black for the session (requestMap does not
         // render a segment twice for the same neighbours). Keep the frames until WebGPU records them;
         // bounded, so a device that never comes cannot keep the camera drawing for ever.
+        // OT3-2084: and until the tile is whole: a pipeline that nobody needed before compiles off the main
+        // thread (OT3-1789) and its draws are skipped meanwhile, often for longer than the three frames.
         constexpr int kMaxFramesHeld = 1200;
-        if (MWRender::WebGpu::holdOneShotRtt() && node->mFramesHeld < kMaxFramesHeld)
+        if ((MWRender::WebGpu::holdOneShotRtt() || MWRender::WebGpu::rttIncomplete(node->getCamera(nullptr)))
+            && node->mFramesHeld < kMaxFramesHeld)
         {
             ++node->mFramesHeld;
             traverse(node, nv);

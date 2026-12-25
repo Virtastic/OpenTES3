@@ -70,7 +70,6 @@ test('WG9: wg_shadows.hpp mirrors the web stabilisation still in mwshadowtechniq
     'if (std::abs(positionedLight.lightDir * worldUp) > 0.99) // light ~parallel to up (noon sun)',
     'half = std::pow(2.0, std::ceil(std::log2(half)));',
     'if (mapRes < 1.0) mapRes = 1024.0;',
-    'cx = std::floor(cx / texelSize) * texelSize;',
     'cx = std::floor(cx / texel) * texel;',
     'static std::map<const osg::Camera*, double> sStableBaseHalf;',
     'static std::map<const osg::Camera*, double> sStableCropHalf;',
@@ -85,6 +84,14 @@ test('WG9: wg_shadows.hpp mirrors the web stabilisation still in mwshadowtechniq
   srcMatch(hpp, /mapRes = 1024\.0;/);
   srcMatch(hpp, /std::floor\(c \/ texel\) \* texel/);
   srcMatch(hpp, /case GL_DEPTH_COMPONENT24:/);
+  // OT3-1415: the base ortho is the shared webshadowfit.hpp (one fit for both renderers, snapped on
+  // the light coordinate of a grid carried with the eye, finding 2162); the crop stays mirrored above, and the mirror says so.
+  srcMatch(src, /#include "webshadowfit\.hpp"/);
+  srcMatch(src, /SceneUtil::WebShadowFit::fit\(grid\.side \+ ahead \* lightSide, grid\.up \+ ahead \* lightUp,/);
+  const fit = readFileSync(join(ROOT, 'openmw', 'components', 'sceneutil', 'webshadowfit.hpp'), 'utf8');
+  srcMatch(fit, /const double wx = std::floor\(\(originSide \+ boxCx\) \/ o\.texel\) \* o\.texel;/);
+  srcNoMatch(fit, /osg/);
+  srcMatch(hpp, /OT3-1415 moved the BASE ortho out of this mirror: mwshadowtechnique\.cpp now calls\s*\/\/ openmw\/components\/sceneutil\/webshadowfit\.hpp/);
   // The stabilisation stays renderer-independent: no WebGPU guard around it in the engine.
   srcNoMatch(src, /OMW_WEBGPU/);
 });
@@ -131,7 +138,7 @@ test('WG10 (OT3-252, after OT3-922): the MSAA depth resolve under post keeps the
   const post = readFileSync(join(DIR, 'wg_post.cpp'), 'utf8');
   // The plan of the post targets follows the config, never a hard-wired standard Z.
   const ensure = scene.slice(scene.indexOf('bool ensurePostTargets('), scene.indexOf('void Scene::beginPostScenePass('));
-  srcMatch(ensure, /planPostScene\(cfg\.requestedSamples, cfg\.normals, cfg\.reversedZ\)/);
+  srcMatch(ensure, /planPostScene\(rtCaps\.msaaOff \? 1 : cfg\.requestedSamples, cfg\.normals, cfg\.reversedZ\)/);
   srcNoMatch(ensure, /\/\*reversedZ\*\/ false/);
   // The config carries the engine's convention, and a change recreates the targets.
   srcMatch(hpp, /bool reversedZ = false;[\s\S]*?&& normals == o\.normals && reversedZ == o\.reversedZ;/);
@@ -284,9 +291,14 @@ test('WG12 (OT3-254): the thumbnail is the scene before the GUI, and the global 
   srcMatch(scene, /endPass\(\);\s*(?:\/\/[^\n]*\n\s*)+if \(!I\.pendingReads\.empty\(\) && I\.pendingReadsPass != t\.id\)\s*I\.flushReads\(\);/);
   const end = scene.slice(scene.indexOf('void Scene::endFrame()'));
   assert.ok(end.indexOf('I.flushReads();') > 0 && end.indexOf('I.flushReads();') < end.indexOf('runBeforeSubmitHooks('));
-  // globalmap.cpp and the render manager are untouched: the default engine is byte-identical.
+  // globalmap.cpp knows WebGPU only inside #ifdef OMW_WEBGPU (OT3-2084: it waits for a whole tile): the
+  // WebGL2-only engine draws the overlay as before.
   const gm = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender', 'globalmap.cpp');
-  if (existsSync(gm)) srcNoMatch(readFileSync(gm, 'utf8'), /OMW_WEBGPU|webgpu/i);
+  if (existsSync(gm)) {
+    const gl2 = readFileSync(gm, 'utf8').replace(/^#ifdef OMW_WEBGPU\n[\s\S]*?^#endif\n/gm, '');
+    srcNoMatch(gl2, /webgpu/i);
+    srcNoMatch(gl2, /setNodeMask\(MWRender::Mask_UpdateVisitor\)/);
+  }
 });
 
 test('OT3-959: GL formats without alpha sample alpha 1 on WebGPU too (render targets held opaque, uploads forced); WebGL2 untouched', opts, () => {
@@ -451,7 +463,7 @@ test('OT3-967: a full uniform or vertex ring chains another buffer mid-frame ins
   // end writes every chunk the frame used.
   const ring = scene.slice(scene.indexOf('void syncRing('), scene.indexOf('void ensureRings('));
   srcMatch(ring, /while \(r\.buffers\.size\(\) < r\.alloc\.chunkCount\(\)\)/);
-  srcMatch(ring, /if \(r\.alloc\.beginFrame\(\) && !r\.buffers\.empty\(\)\)[\s\S]*?wgpuBufferRelease\(b\);[\s\S]*?if \(bindGroupsNameIt\)\s*dropBindGroups\(\);/);
+  srcMatch(ring, /if \(r\.alloc\.beginFrame\(\) && !r\.buffers\.empty\(\)\)[\s\S]*?bufGraveyard\.drop\(b, frameOpen\);[\s\S]*?if \(bindGroupsNameIt\)\s*dropBindGroups\(\);/);
   srcMatch(ring, /if \(s\)\s*syncRing\(r\);/);
   srcMatch(ring, /writeBuffer\(r\.buffers\[i\], 0, r\.mirrors\[i\]\.data\(\), alignUp64\(used, 4\)\);/);
   srcMatch(scene, /beginRingFrame\(uniformRing, true\);\s*beginRingFrame\(vertexRing, false\);/);
@@ -499,7 +511,8 @@ test('OT3-982: render-to-texture passes clear as OSG clears their stage (the inh
   srcNoMatch(scene, /\+\+stats\.missing(Uniforms|Textures)/, 'only noteMiss counts misses');
   srcMatch(scene, /glDefaultUniforms=%llu unusedUniforms=%llu "\s*"glDefaultTextures=%llu unusedTextures=%llu\\n"/);
   srcMatch(scene, /"\[gpu\] frame %llu by name: %s\\n"/);
-  srcMatch(scene, /I\.last\.missingUniforms \|\| I\.last\.missingTextures/, 'printed once a second while real misses last');
+  // OT3-1841: each set of missing names once in a release (scene_logic_test.cpp CountersLogGate), once a second in a test build
+  srcMatch(scene, /I\.countersLog\.due\(I\.frameNumber, I\.last\.skipped != 0, I\.missCounts\.missingSet\(\), everySecond\)/, 'printed when the names behind real misses change');
   // A texture replaced mid-frame is destroyed after the submit, not under this frame's commands.
   srcMatch(scene, /if \(frameOpen\)\s*texGraveyard\.push_back\(t\.texture\);/);
   srcMatch(scene, /I\.destroyShadowGraveyard\(\);[^\n]*\n\s*I\.destroyTexGraveyard\(\);/);
@@ -514,4 +527,42 @@ test('OT3-982: render-to-texture passes clear as OSG clears their stage (the inh
     for (const f of ['sky.cpp', 'water.cpp']) srcNoMatch(readFileSync(join(mw, f), 'utf8'), /setClearColor/, `${f}: its RTT inherits the fog colour`);
     srcMatch(readFileSync(join(ROOT, 'openmw', 'components', 'sceneutil', 'rtt.cpp'), 'utf8'), /camera->setClearMask\(GL_DEPTH_BUFFER_BIT \| GL_COLOR_BUFFER_BIT \| GL_STENCIL_BUFFER_BIT\);/);
   }
+});
+
+test('OT3-1789: first-sight pipelines past the per-frame sync budget compile with createRenderPipelineAsync; their draws are skipped and never kept until the pipeline lands', opts, () => {
+  const scene = readFileSync(join(DIR, 'wgpu_scene.cpp'), 'utf8');
+  const logic = readFileSync(join(DIR, 'scene_logic.hpp'), 'utf8');
+  // Live 72 h: one 2-5 s main-thread stall per WebGPU session at the first cell (drawMs 2-6 ms):
+  // every new permutation was compiled synchronously in one task.
+  srcMatch(logic, /static constexpr std::uint64_t kSyncPerFrame = [12];/);
+  srcMatch(logic, /return need == PipelineNeed::Now \|\| \(need == PipelineNeed::OnScreen && syncThisFrame < kSyncPerFrame\);/);
+  srcMatch(logic, /syncThisFrame = 0;/); // reset in beginFrame
+  const pf = scene.slice(scene.indexOf('WGPURenderPipeline pipelineFor('), scene.indexOf('// ---- ?wgdump=1'));
+  // The async branch comes before the sync call, and is guarded by the budget.
+  // OT3-1792: the async call moved into startAsync (shared with the prewarm), called from the
+  // budget branch of pipelineFor before its sync call.
+  const asyncAt = pf.indexOf('startAsync(h, scratchKeyBytes, d, prog, false);');
+  const syncAt = pf.indexOf('p = createNow(d);');
+  assert.ok(asyncAt > 0 && syncAt > asyncAt, 'pipelineFor must try createRenderPipelineAsync before the sync call');
+  srcMatch(pf, /if \(!pipelineStats\.createSync\(need\)\)/);
+  // Finding 827: only what this pass has drawn before (and the ground) may be made on the spot; the
+  // interface never waits.
+  srcMatch(scene, /cached\.seen\.has\(passSig\)[^;]*PipelineNeed::OnScreen\s*: PipelineNeed::Appears;/);
+  srcMatch(scene, /if \(!rec && !pipelinePending\)\s*cached\.seen\.add\(passSig\);/);
+  // Its off switch (?wgappear=0): the first two of a frame on the spot, whatever they are, as before 827.
+  srcMatch(scene, /PipelineNeed::Now\s*: I\.appearLate == 0 \|\| cached\.seen\.has\(passSig\)/);
+  const begin = scene.slice(scene.indexOf('bool Scene::beginFrame('), scene.indexOf('void Scene::endFrame()'));
+  srcMatch(begin, /\[\?&\]wgappear=\(\[01\]\)[^]*?globalThis\.__omwWgpuAppear;[^]*?I\.appearLate = omw::wg::perf::passBatchingWanted\(url, flag\) \? 1 : 0;/);
+  srcMatch(readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8'), /d\.geometryId = &gGuiGeometryId;[^}]*d\.gui = true;/);
+  const sa = scene.slice(scene.indexOf('void startAsync('), scene.indexOf('struct PendingPipeline'));
+  srcMatch(sa, /cb\.mode = WGPUCallbackMode_AllowSpontaneous;/);
+  srcMatch(sa, /wgpuDeviceCreateRenderPipelineAsync\(/);
+  srcMatch(pf, /if \(!slot\.failed && need != PipelineNeed::Now\) \/\/ OT3-1789[^]*?return nullptr;/); // a pending entry is not memoised
+  // Exactly one sync creation site in the scene (post/gui pipelines live elsewhere, a few total).
+  assert.equal(scene.split('wgpuDeviceCreateRenderPipeline(').length - 1, 1);
+  // A pending primitive is skipped and the draw is not recorded (it would replay as skipped).
+  srcMatch(scene, /if \(pipe == nullptr\)\s*\{[^}]*pipelinePending = true;\s*I\.recordFail = true;\s*continue;/);
+  srcMatch(scene, /if \(keep && !pipelinePending\)/);
+  srcMatch(scene, /!I\.recordFail && !pipelinePending && kr->groups/);
+  srcMatch(scene, /EMSCRIPTEN_KEEPALIVE double omw_wgpu_pipelines_async\(int which\)/);
 });

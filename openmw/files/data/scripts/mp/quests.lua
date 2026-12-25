@@ -43,6 +43,7 @@ local worldScripts = {}
 -- (armOwnCellWatches). With the class table off the server names some anyway (OwnScripts).
 local clientScripts = {}
 local namedOwnScripts = {}
+local ownWalk = {} -- OT3-2781: what armOwnCellWatches found in our cell; empty = look again
 local function isOwnScript(rid)
     if type(rid) ~= 'string' then return false end
     local id = string.lower(rid)
@@ -50,7 +51,7 @@ local function isOwnScript(rid)
 end
 local function applyScriptClasses(classes)
     worldScripts = {}
-    clientScripts = {}
+    clientScripts, ownWalk = {}, {}
     for _, id in ipairs(type(classes.world) == 'table' and classes.world or {}) do
         if type(id) == 'string' then worldScripts[string.lower(id)] = true end
     end
@@ -128,7 +129,6 @@ quests._lockAddr = lockAddr -- test handle
 local locklessSaid = {} -- obj.id -> true: said once that it was let through without a lock
 
 
-local DIFF_INTERVAL = 1.0 -- globals / factions / crime poll (PROTOCOL.md §M6: 1 s diff)
 local MEMBER_WATCH_SECONDS = 6 -- MemberVarUpdate piggybacks on an interaction window
 -- Finding 173: an activation's watch stays open while the script keeps moving (each change
 -- re-arms the 6 s), up to this long after the activation. cavein_script counts 5 s down after the
@@ -153,6 +153,11 @@ local function notShared(name)
     local l = string.lower(name)
     return TIME_GLOBALS[l] == true or LOCAL_GLOBALS[l] == true
 end
+-- Finding 2024: the names of the variables in lower case, once each and not three times a second for each. false: not shared.
+quests.globalKey = setmetatable({}, { __index = function(t, name)
+    t[name] = not notShared(name) and string.lower(name)
+    return t[name]
+end })
 
 -- --- state -------------------------------------------------------------------------------
 
@@ -178,6 +183,14 @@ local pendingApply = {} -- inbound {q,i,stamp} that arrived before the player ob
 -- never moves a stage below it, and the stages and topics the server lacks are sent again.
 -- An engine never outlives its world or character (both reload the page), so `carry` is only
 -- ever this character's.
+-- Finding 559: AN ENTRY BELOW THE QUEST'S STAGE. The engine reports a write only when it raises the
+-- stage; one that does not still puts its text in the journal (and may finish the quest). So the
+-- journal's own list is read too: what is in it and was neither reported nor applied is told to the
+-- server. Kept across reset(): the engine's journal is this page's, and this character's (see above).
+local written = {} -- "quest:stage" (lowercased) -> true: reported by the engine, applied, or told
+local entriesSeen = 0 -- how many of the journal's entries were looked at
+local entriesDue = {} -- found last beat: the engine's own report comes a frame after the text
+local function writtenKey(questId, stage) return string.lower(questId) .. ':' .. guard.int(stage) end
 local carry = nil -- { journal = questId -> stage, topics = set, epoch = string } from the last session
 local syncEpoch = nil -- the epoch of the JournalSync this session applied
 local baselineTopics = nil -- the engine's topics at its first snapshot: never reported, never resent
@@ -207,7 +220,8 @@ local globalQueued = {} -- name -> true while it is in globalQueue
 local factions = {} -- factionId -> fingerprint string
 local factionsSeeded = false
 local bounty = nil -- last seen crime level
-local serverBounty = nil -- crime-law F7: the last server total we applied (sent as `base`)
+local nextCrimeAt = 0 -- finding 1440
+local serverBounty = nil -- crime-law F7: the server total we know of: the last it said, or our last claim (finding 560); sent as `base`
 local peerLevel = {} -- peer only: last level per avatar id (or 'shared'), backlog 140
 
 -- THE AVATAR'S BOUNTY IS THE SERVER'S NEWEST WORD (OT3-278), peer only. Two messages carry it:
@@ -240,6 +254,8 @@ local memberApplied = {} -- "<recordId>.<var>" -> value (inbound MemberVarUpdate
 -- again). ownReplayed: obj.id -> {name} whose cell-state replay this session already applied once.
 local ownKnown = {}
 local ownReplayed = {}
+local ownStage = {} -- finding 1282: lower-case quest -> the last stage THIS engine's own dialogue or script wrote
+local cellStateAt = {} -- finding 1280: lower-case cell key -> when this session applied the server's state for it
 -- Finding 130 (OT3-1594): member-writes.json rows from the server (MP_MemberWrites): a client-class
 -- script on a ref in `from` sets `vars` of `ref` in `cellKey`. While we stand in `from`, each target
 -- is watched and its changes filed under ITS cell (armCrossWatches). crossSent[obj.id][name]: a
@@ -270,6 +286,9 @@ local LOCK_OPEN_MIN_FRAMES = 5
 local lastLockMirror = nil
 
 local nextDiffAt = 0
+local storedSince = nil -- finding 1157: the seq the last JournalSync already includes
+local away = nil -- finding 1158: { globals, scripts } of this page's last session, for the rejoin's syncs
+local stageWritten = false -- finding 1156: this engine wrote a stage: the next tick says all its line did
 local lastMirror = 0
 local scriptedCache = {} -- recordId -> first MWScript local name (mirror; slow refresh)
 local scriptedAt = 0
@@ -317,6 +336,7 @@ local function applyJournalEntry(questId, index, stamp, regress)
     -- later stages still echo a frame later. Entries expire (APPLIED_ECHO_S) instead.
     applied[questId] = applied[questId] or {}
     applied[questId][index] = core.getRealTime()
+    written[writtenKey(questId, index)] = true
     local player = playerObj()
     if not player then
         pendingApply[#pendingApply + 1] = { q = questId, i = index, stamp = stamp, regress = regress } -- retried from tick()
@@ -393,7 +413,9 @@ local globalCauser = {}
 -- From player.lua's onQuestUpdate engine handler (PLAYER context) via mpQuestUpdate.
 function quests.onQuestUpdate(questId, stage, by)
     stage = asInt(stage)
-    if applying or type(questId) ~= 'string' or stage == nil then return end
+    if type(questId) ~= 'string' or stage == nil then return end
+    written[writtenKey(questId, stage)] = true -- finding 559
+    if applying then return end
     if journal[questId] == stage then return end -- echo of an applied entry
     -- Echo of a replayed log stage -- but only for a moment (1.7.1). The engine reports an
     -- apply a frame later; held for the whole session, the set swallowed a REAL restart to
@@ -402,6 +424,7 @@ function quests.onQuestUpdate(questId, stage, by)
     if at and core.getRealTime() - at <= APPLIED_ECHO_S then return end
     -- The local player moved this quest DOWN (a restart): its old echo set is stale.
     if journal[questId] ~= nil and stage < journal[questId] then applied[questId] = nil end
+    ownStage[string.lower(questId)] = stage -- finding 1282
     journal[questId] = stage
     if not journalSynced then
         -- Broadcasting before the join-time sync would race the server's stored state.
@@ -414,6 +437,11 @@ function quests.onQuestUpdate(questId, stage, by)
     -- OT3-1063 (finding 011): and the speaker whose dialogue wrote it, kept in the server's log
     -- so the relog's rebuild names them (%Name), not the player.
     outbox.send('JournalEntry', { questId = questId, index = stage, by = causerArg(by), actor = quests.entrySpeaker(questId, stage) })
+    -- Finding 1156: A STAGE NEVER TRAVELS ALONE. The line that wrote it also starts scripts, sets story
+    -- globals, joins factions and adds topics, and is not offered again once the stage is stored. Those went
+    -- out at their own polls (1 s; the script list 5 s): a page closed or reloaded in between kept the
+    -- stage and lost the rest for good (the stronghold's builder, the sleepers' dreams, Raven Rock's clock).
+    if not mp.isSystem() then stageWritten = true end
 end
 
 -- OT3-1063 (finding 011): the speaker of this stage's journal entry on this engine (the engine
@@ -446,6 +474,39 @@ function quests.entrySpeaker(questId, stage)
     return ok and name or nil
 end
 
+-- Finding 559: once a beat, the entries the journal gained that nobody reported (see `written`).
+local function tellWrittenEntries()
+    if not journalSynced or mp.isSystem() then return end
+    local player = playerObj()
+    if not player then return end
+    for _, d in ipairs(entriesDue) do
+        local key = writtenKey(d.questId, d.index)
+        if not written[key] then
+            outbox.send('JournalWritten', d)
+            written[key] = true
+        end
+    end
+    entriesDue = {}
+    local entries = types.Player.journal(player).journalTextEntries
+    local n = #entries
+    if n < entriesSeen then entriesSeen = 0 end -- another journal: `written` still knows ours
+    for i = entriesSeen + 1, n do
+        local e = entries[i]
+        local rec = core.dialogue.journal.records[e.questId]
+        for _, info in ipairs(rec and rec.infos or {}) do
+            local stage = info.id == e.id and asInt(info.questStage)
+            if stage then
+                if not written[writtenKey(e.questId, stage)] then
+                    local who = e.actorName
+                    entriesDue[#entriesDue + 1] = { questId = e.questId, index = stage, actor = type(who) == 'string' and who ~= '' and who or nil }
+                end
+                break
+            end
+        end
+    end
+    entriesSeen = n
+end
+
 -- ================================================================== mwscript globals
 
 local function globalStore()
@@ -457,8 +518,8 @@ local function diffGlobals()
     -- 1. Notice every change and ENQUEUE it. Detection is not rate limited; only sending is,
     --    so a change can never be missed just because the tick's budget was already spent.
     for engineName, value in pairs(store) do
-        if not notShared(engineName) then
-            local name = string.lower(engineName)
+        local name = quests.globalKey[engineName]
+        if name then
             globalName[name] = globalName[name] or engineName
             if globals[name] ~= value then
                 globals[name] = value
@@ -502,6 +563,8 @@ function quests.onGlobalWritten(name, value)
     globalName[name] = globalName[name] or engineName
     if globals[name] == value then return end -- echo of our own apply, or no real change
     globals[name] = value
+    -- Finding 987: a transformation is as much a one-off as a stage, and Vampire_<Clan>_PC writes none.
+    if (name == 'pcvampire' or name == 'pcwerewolf') and globalsSeeded and not mp.isSystem() then stageWritten = true end
     -- OT3-283: the hook fires INSIDE the writing script's run, so its causer is current now.
     if mp.isSystem() and mp.currentCauser then
         local okBy, by = pcall(mp.currentCauser)
@@ -519,6 +582,24 @@ local function factionFingerprint(rank, reputation, expelled)
     return string.format('%d|%d|%s', rank, reputation, tostring(expelled))
 end
 
+-- Finding 1385: the faction credits of a friend's steps this page has (`add.k`), and by faction the last of them, which our own
+-- reports name (`had`): after a reload the numbers of such a report are known to have them in. Kept over a reconnect.
+local giftsHad, giftsOf = {}, {}
+local function hadGift(id, k)
+    if giftsHad[k] then return end
+    giftsHad[k] = true
+    local list = giftsOf[id] or {}
+    list[#list + 1] = k
+    if #list > 8 then table.remove(list, 1) end
+    giftsOf[id] = list
+end
+
+local function sayFaction(id, rank, reputation, expelled)
+    local had
+    for _, k in ipairs(giftsOf[id] or {}) do had = had or {}; had[#had + 1] = k end
+    outbox.send('FactionUpdate', { factionId = id, rank = rank, reputation = reputation, expelled = expelled, had = had })
+end
+
 local function diffFactions()
     local player = playerObj()
     if not player then return end
@@ -527,18 +608,16 @@ local function diffFactions()
         -- getFactionRank returns a 1-BASED rank and 0 when not a member
         -- (mwlua/types/npc.cpp:311). The wire carries that same 1-based number, so
         -- setFactionRank on the receiver is symmetric.
-        local rank = types.NPC.getFactionRank(player, id)
-        if rank and rank > 0 then
-            local reputation = types.NPC.getFactionReputation(player, id) or 0
+        local rank = types.NPC.getFactionRank(player, id) or 0
+        -- Finding 1160: and what a faction not joined yet thinks of us (ModPCFacRep from a quest for one of its
+        -- people): the engine keeps it for the day we join, so rank 0 travels when there is any, and when it is gone.
+        local reputation = types.NPC.getFactionReputation(player, id) or 0
+        if rank > 0 or reputation ~= 0 or factions[id] then
             local expelled = types.NPC.isExpelled(player, id) == true
             local fp = factionFingerprint(rank, reputation, expelled)
             if factions[id] ~= fp then
                 factions[id] = fp
-                if factionsSeeded then
-                    outbox.send('FactionUpdate', {
-                        factionId = id, rank = rank, reputation = reputation, expelled = expelled,
-                    })
-                end
+                if factionsSeeded then sayFaction(id, rank, reputation, expelled) end
             end
         end
     end
@@ -574,6 +653,9 @@ local function diffCrime()
         -- crime-law F7: `base`, the server total we last applied, so a claim that crosses a
         -- peer-reported raise in flight is read relative to it, not as a drop.
         outbox.send('CrimeUpdate', { bounty = level, base = serverBounty, kind = kind })
+        -- OT3-1063 finding 560: what we claimed we know. Left at the login's 0, the paid fine was
+        -- { 0, base 0 }: "no change" to a record of 35, so the thief paid and stayed wanted.
+        serverBounty = level
     end
 end
 
@@ -591,6 +673,14 @@ end
 function quests.noteServerBounty(n)
     n = tonumber(n)
     if n ~= nil then serverBounty = n end
+end
+-- The peer reported a crime of ours (MP_PlayerCrime): `total` is the server's new record. Returns the
+-- level our player must carry: that total plus what we have not claimed yet (the diff runs once a
+-- second): a theft just made is added to it, a fine just paid stays paid (finding 560).
+function quests.levelAfterRaise(level, total)
+    local unsent = serverBounty ~= nil and level - serverBounty or math.max(0, level - total)
+    quests.noteServerBounty(total)
+    return math.max(0, math.floor(total + unsent + 0.5))
 end
 
 -- ================================================================== dialogue topics
@@ -631,10 +721,17 @@ local appliedTopics = {}
 local testLearned = {}
 
 local topicReadFailed = false -- topicSet's failure is printed once, not every diff
-local function topicSet()
+-- Finding 2024: `had`: the set of the last look; `asked`: how many topics the journal has. Topics are never unlearned: as many as
+-- then in the engine's list and in the journal, and nothing is read or made (nil, as where nothing can be read).
+quests.topicCount = {} -- { of = the set, known =, asked = }
+local function topicSet(had, asked)
     local player = playerObj()
     if not player then return nil end
     local out = {}
+    local okN, known = pcall(function() return #mp.knownTopics() end)
+    local was = quests.topicCount
+    if okN and had and asked and was.of == had and was.known == known and was.asked == asked and next(testLearned) == nil then return nil end
+    quests.topicCount = { of = okN and had or nil, known = known, asked = asked }
     -- 1.7.1: the engine's KNOWN topics (DialogueManager::mKnownTopics, mp.knownTopics) -- an
     -- AddTopic unlock lands there and nowhere else, so diffing only the journal's asked-about
     -- topics never sent one. The journal set stays for an engine baked before the binding.
@@ -683,29 +780,52 @@ end
 -- baseline: the only entries in a fresh session are the replayed ones, marked seen first.
 local seenTopicEntries = {} -- topic .. '\0' .. info -> true
 local MAX_TOPIC_ENTRIES_PER_EVENT = 64
+-- Finding 2024: every answer ever heard was read again every second, each with a text made of its topic and its id. A topic with
+-- as many as at the last look is not read. ClearInfoActor takes one out, and with a new one in the same second the number is
+-- the same: every tenth look asks for the newest as well. Emptied where the journal is another's.
+quests.topicRead, quests.topicLast, quests.topicLooks = {}, {}, 0 -- topic -> how many were read, the id of the newest
 local function freshTopicEntries()
     local player = playerObj()
     if not player then return nil end
-    local out = nil
-    pcall(function()
+    local out, read, last, topics = nil, quests.topicRead, quests.topicLast, 0
+    quests.topicLooks = (quests.topicLooks + 1) % 10
+    local whole = pcall(function()
         for tid, topic in pairs(types.Player.journal(player).topics) do
-            for _, e in ipairs(topic.entries) do
+            local entries = topic.entries
+            local n = #entries
+            topics = topics + 1
+            local same = read[tid] == n and (quests.topicLooks ~= 0 or n == 0 or entries[n].id == last[tid])
+            for _, e in ipairs(same and {} or entries) do
                 local key = string.lower(tostring(tid)) .. '\0' .. tostring(e.id)
                 if not seenTopicEntries[key] then
-                    if out and #out >= MAX_TOPIC_ENTRIES_PER_EVENT then return end
+                    if out and #out >= MAX_TOPIC_ENTRIES_PER_EVENT then topics = nil return end
                     seenTopicEntries[key] = true
                     out = out or {}
                     out[#out + 1] = { t = string.lower(tostring(tid)), i = tostring(e.id), a = string.sub(tostring(e.actor or ''), 1, 64) }
                 end
             end
+            if not same then read[tid], last[tid] = n, n > 0 and entries[n].id or nil end
         end
     end)
-    return out
+    return out, whole and topics or nil
 end
 quests._freshTopicEntries = freshTopicEntries -- test handle
+-- Finding 599: the engine fills %PCName, %PCRace, %PCClass and %PCRank as an entry is added, and keeps
+-- the text. The sync can land before the record is on the engine (the restore waits for the pack's own
+-- records): the tab then called the character "player" for the session. So the list waits.
+local topicLogDue, restoreGone = nil, 0 -- the list; how many ticks the record has been forwarded for
+local function topicLogTick()
+    if not topicLogDue then return end
+    restoreGone = (deps.restoreOwedFn and deps.restoreOwedFn()) and 0 or restoreGone + 1
+    if deps.restoreOwedFn and restoreGone < 2 then return end -- the player script applies it a frame later
+    local list = topicLogDue
+    topicLogDue = nil
+    quests.applyTopicEntries(list)
+end
 function quests.applyTopicEntries(list)
     if type(list) ~= 'table' then return 0 end
     local n = 0
+    quests.topicRead = {}
     for _, e in ipairs(list) do
         if type(e) == 'table' and type(e.t) == 'string' and type(e.i) == 'string' then
             seenTopicEntries[e.t .. '\0' .. e.i] = true
@@ -727,7 +847,6 @@ end
 -- console runner (mp.runConsole: there is no Lua setter).
 local reactionBase = nil -- 'a|b' -> value first seen this session
 local reactionSent = {}  -- 'a|b' -> value last sent
-local REACTION_EVERY = 10
 local nextReactionAt = 0
 local function readReactions()
     local out = {}
@@ -738,9 +857,11 @@ local function readReactions()
     end)
     return ok and out or nil
 end
-function quests.diffReactions(now)
-    if mp.isSystem() or now < nextReactionAt then return end
-    nextReactionAt = now + REACTION_EVERY
+-- Finding 1507: `withStage`: at once, for the line that wrote a stage may have changed one (the Nerevarine and the Temple); ten
+-- seconds later the page may be closed. Through the outbox like the stage: said into a dead line it was never said again.
+function quests.diffReactions(now, withStage)
+    if mp.isSystem() or (now < nextReactionAt and not withStage) then return end
+    nextReactionAt = shared.nextBeat(now, 'reactions')
     local cur = readReactions()
     if not cur then return end
     if reactionBase == nil then reactionBase = cur; return end
@@ -752,15 +873,20 @@ function quests.diffReactions(now)
             if #list < 64 then list[#list + 1] = { a = a, b = b, v = v }; reactionSent[k] = v end
         end
     end
-    if list then mp.sendEvent('FactionReactions', { list = list }) end
+    if list then outbox.send('FactionReactions', { list = list }) end
 end
-function quests.applyReactions(list)
+-- `since`: the seq the server's list includes. What we have said after it is newer than the list.
+function quests.applyReactions(list, since)
     if type(list) ~= 'table' then return 0 end
+    local newer = {}
+    for _, b in ipairs(since and outbox.pending('FactionReactions', since) or {}) do
+        for _, e in ipairs(type(b.list) == 'table' and b.list or {}) do if type(e.a) == 'string' and type(e.b) == 'string' then newer[e.a .. '|' .. e.b] = true end end
+    end
     if reactionBase == nil then reactionBase = readReactions() end -- the record's, before the replay
     local n = 0
     for _, e in ipairs(list) do
         if type(e) == 'table' and type(e.a) == 'string' and type(e.b) == 'string' and type(e.v) == 'number'
-            and not e.a:find('"', 1, true) and not e.b:find('"', 1, true) then
+            and not e.a:find('"', 1, true) and not e.b:find('"', 1, true) and not newer[e.a .. '|' .. e.b] then
             reactionSent[e.a .. '|' .. e.b] = e.v
             if pcall(mp.runConsole, string.format('SetFactionReaction "%s" "%s" %s', e.a, e.b, guard.int(math.floor(e.v)))) then n = n + 1 end
         end
@@ -769,9 +895,10 @@ function quests.applyReactions(list)
 end
 
 local function diffTopics()
-    local entries = journalSynced and freshTopicEntries() or nil
-    if entries then mp.sendEvent('TopicsLearned', { topics = {}, entries = entries }) end
-    local now = topicSet()
+    local entries, asked
+    if journalSynced then entries, asked = freshTopicEntries() end
+    if entries then outbox.send('TopicsLearned', { topics = {}, entries = entries }) end -- finding 608: said once, so kept until it is acknowledged
+    local now = topicSet(knownTopics, asked)
     if not now then return end
     -- FIRST SNAPSHOT IS A BASELINE, never a broadcast. A character logs in already knowing
     -- every topic they have ever learned; announcing all of them would hand the whole set to
@@ -817,7 +944,7 @@ function quests.applyTopics(list)
                 -- Recorded, not mirrored here; the mirror below publishes it on the ordinary beat.
                 appliedTopics[#appliedTopics + 1] = id
             else
-                knownTopics[key] = nil
+                knownTopics[key], quests.topicCount = nil, {}
                 print('[mp] topics: addTopic "' .. id .. '" failed: ' .. tostring(err))
             end
         end
@@ -912,6 +1039,7 @@ end
 -- rarely the object's.
 local HELD_WATCH_POLL = 1.0
 local heldScanAt = 0
+local heldDone -- finding 1034: the cells this round has looked through; nil between two rounds
 -- Arm an open-ended watch on every scripted, addressable object in `cell` not already watched.
 local function armCellWatches(cell, now, poll, dialogue)
     local cellKey = cellKeyOf(cell)
@@ -937,9 +1065,25 @@ local function armCellWatches(cell, now, poll, dialogue)
 end
 
 local function armHeldWatches(now)
-    if now < heldScanAt or not (mp.isSystem()) or not deps.heldCellsFn then return end
-    heldScanAt = now + SCRIPTED_SCAN_INTERVAL
-    for _, cell in ipairs(deps.heldCellsFn()) do armCellWatches(cell, now, HELD_WATCH_POLL) end
+    if not (mp.isSystem()) or not deps.heldCellsFn or (heldDone == nil and now < heldScanAt) then return end
+    if heldDone == nil then
+        heldDone = {}
+        heldScanAt = now + SCRIPTED_SCAN_INTERVAL
+    end
+    -- Finding 1034: every object of every held cell in one frame (72 cells, some 10,000 objects) made the whole world stop for
+    -- it each five seconds. Eight cells a frame. Asked anew each time: a cell released meanwhile would be loaded again.
+    local cells = deps.heldCellsFn()
+    local left = math.max(8, math.ceil(#cells / 40))
+    for _, cell in ipairs(cells) do
+        local key = cellKeyOf(cell) or ''
+        if not heldDone[key] then
+            if left == 0 then return end
+            left = left - 1
+            heldDone[key] = true
+            armCellWatches(cell, now, HELD_WATCH_POLL)
+        end
+    end
+    heldDone = nil
 end
 
 -- OT3-153: A CLIENT-CLASS SCRIPT'S LOCALS ARE THIS CHARACTER'S, AND THEY MOVE ON THEIR OWN. Only
@@ -953,6 +1097,64 @@ end
 -- change made on the entry frame, before the scan, still goes out.
 local OWN_WATCH_MAX = 32
 local ownScanAt = 0
+-- Finding 1455: A SCRIPT WITH NOTHING TO FILE TAKES NO WATCH: one that declares no local (Raven Rock's houses), or one
+-- the game itself does not save (DontSaveObject: every hanging sign, whose timer never rests). Unreadable = watched.
+local fileless = {} -- script id -> true/false
+local function hasNothingToFile(rid)
+    local id = string.lower(rid)
+    if fileless[id] == nil then
+        local ok, text = pcall(function() return core.mwscripts.records[rid].text end)
+        local vars, unsaved = false, false
+        if ok and type(text) == 'string' then
+            for line in string.gmatch(string.lower(text), '[^\r\n]+') do
+                local word = string.match(line, '^%s*(%a+)')
+                if word == 'short' or word == 'long' or word == 'float' then vars = true
+                elseif word == 'dontsaveobject' then unsaved = true end
+            end
+            fileless[id] = unsaved or not vars
+        else fileless[id] = false end
+    end
+    return fileless[id]
+end
+-- OT3-2781: which objects of our cell carry a script of ours. Every object of the cell is asked for its script (650 in
+-- Seyda Neen, in one frame, every five seconds), so the answer is kept for as long as the engine says that the cell
+-- holds the same objects (mp.cellWatch, as objects.lua's enablePoll). Not kept: an answer with an object that could not
+-- be read or has no address yet.
+local function ownScripted(cell, cellKey)
+    local okw, stamp = pcall(function() return mp.cellWatch and mp.cellWatch(cell, true) end)
+    if not okw or type(stamp) ~= 'number' then stamp = nil end
+    if stamp and ownWalk.stamp == stamp and ownWalk.cellKey == cellKey then return ownWalk.mine end
+    local okc, list = pcall(function() return cell:getAll() end)
+    local mine, carried, keep = {}, {}, okc
+    for _, obj in ipairs(okc and list or {}) do
+        local oks, script = pcall(world.mwscript.getLocalScript, obj)
+        if not oks then
+            keep = false
+        elseif script then
+            local okr, rid = pcall(function() return script.recordId end)
+            if not okr then
+                keep = false
+            elseif isOwnScript(rid) and not hasNothingToFile(rid) then
+                if npcAddr(obj) then
+                    carried[rid] = (carried[rid] or 0) + 1
+                    mine[#mine + 1] = { obj = obj, script = script, rid = rid, at = #mine }
+                else
+                    keep = false
+                end
+            end
+        end
+    end
+    -- Finding 1455: a cell with more of them than there are watches (94 live and 94 dead trees before the Temple in
+    -- Mournhold) watches the rarest scripts first: people and quest things stand there once, scenery by the dozen.
+    if #mine > OWN_WATCH_MAX then
+        table.sort(mine, function(a, b)
+            if carried[a.rid] ~= carried[b.rid] then return carried[a.rid] < carried[b.rid] end
+            return a.at < b.at
+        end)
+    end
+    ownWalk = keep and stamp and { stamp = stamp, cellKey = cellKey, mine = mine } or {}
+    return mine
+end
 local function armOwnCellWatches(now)
     if now < ownScanAt or mp.isSystem() or not (next(clientScripts) or next(namedOwnScripts)) then return end
     ownScanAt = now + SCRIPTED_SCAN_INTERVAL
@@ -960,18 +1162,21 @@ local function armOwnCellWatches(now)
     local okp, cell = pcall(function() return player and player.cell end)
     if not (okp and cell) then return end
     local cellKey = cellKeyOf(cell)
-    local okc, list = pcall(function() return cell:getAll() end)
-    local armed = 0
-    for _, obj in ipairs(okc and list or {}) do
-        if armed >= OWN_WATCH_MAX then break end
-        local oks, script = pcall(world.mwscript.getLocalScript, obj)
-        local okr, rid = pcall(function() return script and script.recordId end)
-        if oks and script and okr and isOwnScript(rid) and npcAddr(obj) then
-            armed = armed + 1
+    local mine = ownScripted(cell, cellKey)
+    for i = 1, math.min(#mine, OWN_WATCH_MAX) do
+        local obj, script = mine[i].obj, mine[i].script
+        -- Finding 1280: an object the server's cell state named no locals for holds none there: every local
+        -- a script has starts at 0, so what its first frames set (the ring that counts the days of an
+        -- expulsion from the Mages Guild: myDay) is news. Read as the baseline it was never filed. Not
+        -- before the state is here: ours would go out over the older value it brings. Finding 1390: nor with part of
+        -- its memory here since the login (ownKnown): the rest still reads 0.
+        local own = ownKnown[obj.id]
+        local told = cellStateAt[string.lower(cellKey or '')]
+        if told and (own or now >= told + 1) then
             local watch = memberWatch[obj.id]
-            local own = ownKnown[obj.id]
             if not own then
                 own = safeSnapshot(script)
+                for k in pairs(own) do own[k] = 0 end
                 ownKnown[obj.id] = own
             end
             if not watch then
@@ -988,6 +1193,14 @@ local function armOwnCellWatches(now)
                 end
             end
         end
+    end
+end
+
+-- Finding 1280: objects.lua, once a WorldCellState (its locals included) is applied.
+function quests.cellStateHere(cellKey)
+    if type(cellKey) == 'string' then
+        local key = string.lower(cellKey)
+        cellStateAt[key] = cellStateAt[key] or core.getRealTime()
     end
 end
 
@@ -1062,13 +1275,14 @@ local function tickMemberVars(now)
         end
     end
     for id, watch in pairs(memberWatch) do
-        local okV, valid = pcall(function() return watch.obj:isValid() end)
-        if now > watch.until_ or not (okV and valid) then
+        if now > watch.until_ then
             memberWatch[id] = nil
-        elseif now >= watch.nextPoll then
+        elseif now >= watch.nextPoll then -- (OT3-2781: nothing is asked of one that is not due)
             watch.nextPoll = now + (watch.poll or MEMBER_POLL)
             watch.moved = nil
-            if not guard.entry('quests.flushMemberVars', flushMemberVars, watch) then memberWatch[id] = nil
+            local okV, valid = pcall(function() return watch.obj:isValid() end)
+            if not (okV and valid) then memberWatch[id] = nil
+            elseif not guard.entry('quests.flushMemberVars', flushMemberVars, watch) then memberWatch[id] = nil
             elseif watch.moved and watch.cap and watch.until_ ~= math.huge then
                 -- finding 174: still moving -- keep watching until it rests (or the cap)
                 watch.until_ = math.max(watch.until_, math.min(now + MEMBER_WATCH_SECONDS, watch.cap))
@@ -1128,6 +1342,7 @@ end
 
 local lockDisposition = nil -- the NPC's disposition when the conversation began
 local lockAi = nil -- and its Fight/Flee/Alarm (#229), read the same way
+local lockMc = nil -- and its Mercantile (finding 732)
 
 -- Is this client in conversation with `obj` (holding the server's dialogue lock on it)? The
 -- server admits a non-holder's combat/travel claim about an actor on exactly this condition
@@ -1143,6 +1358,17 @@ function quests.isTalkingTo(obj)
     if obj == nil then return false end
     if lockHeld ~= nil and lockHeld:isValid() and lockHeld.id == obj.id then return true end
     return releasedId == obj.id and core.getRealTime() - releasedAt <= RELEASED_GRACE_S
+end
+
+-- Finding 1703: may the holder's word on Fight, Flee and Alarm be written on `obj`? Not over what the open talk has
+-- changed (a taunt, a line's ModFight), which is told at its end: the end found nothing changed and told nothing. A
+-- change of the holder's own is what the talk is measured against from here on.
+function quests.takesAiOf(obj, ai)
+    if lockHeld == nil or lockAi == nil or lockHeld.id ~= obj.id or not deps.aiSettingsFn then return true end
+    local now = deps.aiSettingsFn(obj)
+    if now and (now.fight ~= lockAi.fight or now.flee ~= lockAi.flee or now.alarm ~= lockAi.alarm) then return false end
+    for k, v in pairs(ai) do lockAi[k] = v end
+    return true
 end
 
 function quests.releaseLock(why)
@@ -1164,12 +1390,14 @@ function quests.releaseLock(why)
         local ai = deps.aiSettingsFn and obj:isValid() and deps.aiSettingsFn(obj) or nil
         local aiChanged = ai ~= nil and lockAi ~= nil
             and (ai.fight ~= lockAi.fight or ai.flee ~= lockAi.flee or ai.alarm ~= lockAi.alarm)
-        if okd and type(now) == 'number' and (now ~= lockDisposition or aiChanged) then
-            deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition)
+        local mc = lockMc and deps.mercantileFn and obj:isValid() and deps.mercantileFn(obj) or nil
+        if mc == lockMc then mc = nil end
+        if okd and type(now) == 'number' and (now ~= lockDisposition or aiChanged or mc) then
+            deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition, mc)
         end
     end
     lockDisposition = nil
-    lockAi = nil
+    lockAi, lockMc = nil, nil
     -- Their script locals too: the last diff, then the watch runs out like any other.
     local watch = memberWatch[obj.id]
     if watch then
@@ -1223,6 +1451,10 @@ function quests.onNpcActivate(obj, actor)
     -- lock until the looter left the cell, and everyone else was told "talking to <them>".
     local okDead, dead = pcall(types.Actor.isDead, obj)
     if okDead and dead then return end
+    -- Finding 2414: a werewolf talks to nobody (Npc::activate, Creature::activate refuse with a growl). Asked for first, the
+    -- conversation was granted: no window came, and the one clicked stood still for three seconds, also in the middle of a flight.
+    local okW, wolf = pcall(function() return types.NPC.isWerewolf(player) end)
+    if okW and wolf == true then return end
     if lockAllowOnce == obj.id then
         lockAllowOnce = nil
         return -- granted: let the engine open the dialogue window
@@ -1298,8 +1530,14 @@ end
 -- The one we are talking to died (a friend's blow, reported by the holder): the window would
 -- stay open on the corpse and its results still execute (backlog 228). Close it, let go.
 function quests.onActorDeath(obj)
-    if not (lockHeld and obj and lockHeld:isValid() and lockHeld.id == obj.id) then return end
+    if not obj then return end
     local player = playerObj()
+    if not (lockHeld and lockHeld:isValid() and lockHeld.id == obj.id) then
+        -- Finding 2373: a guard's arrest takes no lock, so his death went unnoticed here: the page of the one
+        -- he was arresting went on asking for the fine, and a dead man took it. player.lua knows whom the window is on.
+        if player then pcall(function() player:sendEvent('MP_CloseDialogue', { with = obj.id }) end) end
+        return
+    end
     if player then pcall(function() player:sendEvent('MP_CloseDialogue', {}) end) end
     quests.releaseLock('dead')
 end
@@ -1308,12 +1546,38 @@ end
 
 local handlers = {}
 
+-- OT3-2151 (finding 784): A STAGE FROM SOMEBODY ELSE CAN LEAVE A CLICK HELD FOR GOOD. A script that asks OnActivate takes
+-- the click on its object until it calls Activate. RigNoteScript asks only while BM_Trial is 20 to 49, and picking
+-- Rigmor's letter up writes 50: the friend who is credited with 50 keeps a letter whose click goes to a script that no
+-- longer asks. So once the scripts have run with the new stage, the loose scripted items let go of their clicks; one
+-- whose script still asks has it back on its next frame.
+-- Finding 785: SadriDoor (MS_Thief 40, writes 50) and WarlordOren (MS_Warlords_a 35, writes 40) do the same with a
+-- trapdoor and a person. Scripts also keep doors shut on purpose, so those let go only when their script reads one of
+-- the quests that moved, which are named here.
+local RELEASE_CLICKS_S = 0.25
+local releaseClicksAt = nil
+local movedQuests, movedSeen = {}, {}
+local function questMoved(questId)
+    local id = string.lower(questId)
+    if not movedSeen[id] then movedSeen[id] = true; movedQuests[#movedQuests + 1] = id end
+end
+local function stageCameFromServer() releaseClicksAt = core.getRealTime() + RELEASE_CLICKS_S end
+local function releaseClicks()
+    if not releaseClicksAt or core.getRealTime() < releaseClicksAt then return end
+    releaseClicksAt = nil
+    local moved = movedQuests
+    movedQuests, movedSeen = {}, {}
+    if mp.releaseItemActivations and not mp.isSystem() then mp.releaseItemActivations(moved) end
+end
+
 handlers.MP_JournalEntry = function(data)
     local index = asInt(data.index)
     if type(data.questId) ~= 'string' or index == nil then return end
     -- OT3-1063 (finding 011): a stage credited from someone else's dialogue names its speaker.
     local stamp = (type(data.actor) == 'string' and data.actor ~= '') and { n = data.actor } or nil
     applyJournalEntry(data.questId, index, stamp, data.regress == true)
+    questMoved(data.questId)
+    stageCameFromServer()
 end
 
 handlers.MP_JournalSync = function(data)
@@ -1322,11 +1586,14 @@ handlers.MP_JournalSync = function(data)
     -- player's campaign is gone, OT3-298: v2 starts on a fresh data dir, no v1 character
     -- can arrive holding a stashed journal.)
     local player = playerObj()
+    local before = {} -- finding 785: what this engine's scripts last ran with
+    for q, i in pairs(carry and carry.journal or journal) do before[q] = i end
     -- OT3-454: the same journal as the session that ended (see `carry`)? Then its stages are
     -- a floor, and what the server lacks goes back to it.
     local epoch = type(data.epoch) == 'string' and data.epoch or nil
     local rejoin = carry ~= nil and epoch ~= nil and carry.epoch == epoch
     local floor = {}
+    away = rejoin and not mp.isSystem() and { globals = carry.globals, unsent = carry.unsent, scripts = carry.scripts } or nil -- finding 1158
     if rejoin then
         for q, i in pairs(carry.journal or {}) do floor[q] = i end
         for q, i in pairs(pendingJournal) do floor[q] = math.max(floor[q] or i, i) end
@@ -1370,6 +1637,15 @@ handlers.MP_JournalSync = function(data)
             end
         end
     end
+    -- Finding 1157: on a reloaded page the tail came out of storage, and this engine never had it: apply it, or
+    -- the step done just before the reload is undone here until the next login (the server has it from the replay).
+    storedSince = data.oseq
+    for _, b in ipairs(outbox.stored('JournalEntry', data.oseq)) do
+        local idx = asInt(b.index)
+        if type(b.questId) == 'string' and idx then
+            guard.entry('JournalSync.stored', applyJournalEntry, b.questId, idx, type(b.actor) == 'string' and { n = b.actor } or nil)
+        end
+    end
     if rejoin then
         for q, i in pairs(floor) do
             if (data.quests or {})[q] == nil and not mine[q] then resend[q] = i end
@@ -1381,6 +1657,7 @@ handlers.MP_JournalSync = function(data)
     -- window is neither swallowed into a fresh baseline nor lost: the server's list is applied
     -- over it, and what the server lacks is said again.
     local lostTopics = nil
+    if rejoin then for q, i in pairs(carry.own or {}) do ownStage[q] = math.max(ownStage[q] or i, i) end end -- finding 1385
     if rejoin and type(carry.topics) == 'table' then
         knownTopics = carry.topics
         local server = {}
@@ -1395,13 +1672,21 @@ handlers.MP_JournalSync = function(data)
         end
     end
     if type(data.topics) == 'table' then guard.entry('JournalSync.topics', quests.applyTopics, data.topics) end
-    if type(data.topicLog) == 'table' then guard.entry('JournalSync.topicLog', quests.applyTopicEntries, data.topicLog) end -- OT3-278 (state F4)
-    if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions) end -- OT3-278 (state F7)
+    for _, b in ipairs(outbox.stored('TopicsLearned', data.oseq)) do guard.entry('JournalSync.storedTopics', quests.applyTopics, b.topics) end -- finding 1157
+    if type(data.topicLog) == 'table' then -- OT3-278 (state F4)
+        topicLogDue, restoreGone = data.topicLog, 0
+        if not deps.restoreOwedFn then guard.entry('JournalSync.topicLog', topicLogTick) end
+    end
+    if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions, tonumber(data.oseq) or 0) end -- OT3-278 (state F7)
+    for _, b in ipairs(outbox.stored('FactionReactions', data.oseq)) do guard.entry('JournalSync.storedReactions', quests.applyReactions, b.list) end -- finding 1507
+    outbox.storedTaken('FactionReactions')
     journalSynced = true
     syncEpoch = epoch
     -- OT3-1669 (finding 186): objects that went active before the journal arrived (a relog into the
     -- Heart chamber) are held now, from the journal just restored.
     guard.entry('JournalSync.stageanims', require('scripts.mp.stageanims').recheck, function(q) return journal[q] end)
+    for q, i in pairs(journal) do if before[q] ~= i then questMoved(q) end end
+    stageCameFromServer()
     carry = nil
     local nResent = 0
     for questId, index in pairs(resend) do
@@ -1501,6 +1786,24 @@ handlers.MP_GlobalVarSync = function(data)
     for name, pending in pairs(outbox.pendingBy('GlobalVarUpdate', 'name', data.oseq)) do
         if type(name) == 'string' then mine[string.lower(name)] = pending end
     end
+    -- Finding 1158: a rejoin on the same page. The engine's scripts ran on while the link was down and nothing
+    -- looked at the globals: one that moved since is newer than the server's. It stays and is told.
+    local moved = {}
+    if away and away.globals then
+        for engineName, value in pairs(globalStore()) do
+            local key = string.lower(engineName)
+            if not notShared(engineName) and mine[key] == nil and (away.unsent[key] or (away.globals[key] ~= nil and away.globals[key] ~= value)) then
+                moved[key] = true
+                globals[key] = value
+                globalName[key] = globalName[key] or engineName
+                if not globalQueued[key] then
+                    globalQueued[key] = true
+                    globalQueue[#globalQueue + 1] = key
+                end
+            end
+        end
+        away.globals = nil
+    end
     for name, value in pairs(data.globals or {}) do
         local key = type(name) == 'string' and string.lower(name) or name
         -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
@@ -1510,6 +1813,7 @@ handlers.MP_GlobalVarSync = function(data)
             globals[key] = mine[key].value
             -- ...and its next write is stamped above the replay's, or the server refuses it.
             if type(mine[key].seq) == 'number' then globalSeq[key] = math.max(globalSeq[key] or 0, mine[key].seq) end
+        elseif moved[key] then -- finding 1158
         elseif type(name) == 'string' and type(value) == 'number' and not notShared(name) then
             globals[key] = value
             applying = true
@@ -1545,7 +1849,6 @@ end
 -- made vampirism unreachable. Diffed every few seconds against the last report and sent as
 -- started/stopped; the campaign doc keeps the union and hands it back at join.
 -- Nil-guarded: an engine baked before mp.runningGlobalScripts keeps the vanilla behaviour.
-local SCRIPTS_INTERVAL = 5.0
 local nextScriptsAt = 0
 local reportedScripts = nil -- name -> true, as last told to the server
 local scriptsReadFailed = false
@@ -1583,8 +1886,12 @@ local function readScriptVars(script)
     return out
 end
 
-local function diffScriptVars(ids)
+-- `withStage` (finding 986): this look was called by a stage this engine wrote. The script that wrote it set
+-- its locals in the same run (WereChangeScript: Journal BM_Ceremony2 10, dreamcount 1), and the pair must not
+-- come apart: with the stage and without the local the quest never moves again. They go the stage's way.
+local function diffScriptVars(ids, fresh, withStage)
     if mp.isSystem() then return end -- the peer's scripts serve everyone; not kept
+    local waiting = outbox.pendingBy('GlobalScriptVars', 'id') -- a later value never overtakes one still held
     for id in pairs(ids) do
         if not pendingScriptVars[id] then
             local script = globalScriptOf(id)
@@ -1596,7 +1903,12 @@ local function diffScriptVars(ids)
                     if last[k] ~= v then changed[k] = v; any = true end
                 end
                 lastScriptVars[id] = now
-                if any then mp.sendEvent('GlobalScriptVars', { id = id, vars = changed }) end
+                if any then
+                    -- Finding 1156: a new script's go behind its start (the server files none for a script it
+                    -- does not know). The rest stay plain: some tick all the time, and a one-shot costs a disk write.
+                    local body = { id = id, vars = changed }
+                    if fresh[id] or withStage or waiting[id] then outbox.send('GlobalScriptVars', body) else mp.sendEvent('GlobalScriptVars', body) end
+                end
             end
         end
     end
@@ -1604,19 +1916,31 @@ local function diffScriptVars(ids)
 end
 
 -- Restore what the server kept, once each script is running again (startGlobalScript is queued).
+quests.tailVars = {} -- script id -> true: its pending locals include the stored tail's (applyStoredTail)
+quests.varsLook = nil -- when restoreScriptVars last ran
 local function restoreScriptVars(now)
+    -- Finding 1535: the wait is of the time we play. The frame that loads the place we were in comes right after the sync, and on a slow
+    -- line it alone is longer than 30 s: the locals were given up before the first look, and the script's zeros filed over them.
+    local late = now - (quests.varsLook or now) - 1
+    quests.varsLook = now
+    if late > 0 then pendingVarsUntil = pendingVarsUntil + late end
     if not next(pendingScriptVars) then return end
     if now > pendingVarsUntil then
         for id in pairs(pendingScriptVars) do print('[mp] global script vars: "' .. id .. '" never started; not restored') end
         pendingScriptVars = {}
         return
     end
+    -- Finding 498 (OT3-1882): "the haunting has begun" beside a chest not yet filled is "the bone was taken".
+    if deps and deps.farContainersSettledFn and not deps.farContainersSettledFn() then return end
     for id, vars in pairs(pendingScriptVars) do
         local script = globalScriptOf(id)
         local okR, running = pcall(function() return script and script.isRunning end)
         if okR and running then
             local applied = {}
             for k, v in pairs(vars) do
+                -- Finding 728: "the moon is red" (bloodmoonScript, TurnMoonRed once). The colour is the engine's
+                -- alone and white on every new page: left at 0, the script paints it again. 2 = it is over.
+                if id == 'bloodmoonscript' and k == 'doonce' and v == 1 then v = 0 end
                 if type(k) == 'string' and type(v) == 'number' then
                     local ok = pcall(function() script.variables[k] = v end)
                     if ok then applied[k] = v end
@@ -1624,12 +1948,172 @@ local function restoreScriptVars(now)
             end
             lastScriptVars[id] = applied
             pendingScriptVars[id] = nil
+            -- Finding 679: this script has what the storage held for it: never again over what it does from here on.
+            if quests.tailVars[id] then quests.tailVars[id] = nil; outbox.storedTakenOf('GlobalScriptVars', 'id', id) end
         end
     end
 end
 quests.restoreScriptVars = restoreScriptVars -- (tests)
 
-local function diffGlobalScripts()
+-- OT3-1982 (finding 594): THE LOCALS OF A CARRIED ITEM'S SCRIPT ARE THE CHARACTER'S STATE TOO. A save
+-- game holds them; the login restore makes new objects, all zero. The Ring of Hircine ends the wolf's
+-- form only from its own `usering`, so a relog while it worked left a werewolf for good; the client
+-- list turned Audenian Valius's Hunger on its carrier again at every login. All the locals of each
+-- scripted item in the pack go out whole when one changed, and come back with GlobalScriptsSync
+-- (`items`), set the tick the item is in the pack: MWScript is still held then (restoregate.lua).
+do
+    -- Set by the engine from the player's own hands, not by the script: true now or not at all (but read()).
+    local ENGINE_SET = { onpcequip = true, onpcadd = true, onpcdrop = true, onpchitme = true, onpcrepair = true, onpcsoulgemuse = true }
+    local ready = false -- the server's restore set is here: only now is a zero the item's own
+    local last = {}     -- record id -> { var -> value } as last filed / restored
+    local pending = {}  -- record id -> { var -> value } waiting for the item
+    local holder = {}   -- object id -> the character its locals are of; kept over a reset, as the object is
+    local nextAt = 0
+    local eager = nil -- until when a waiting restore looks at the pack every tick (then every 5 s)
+
+    -- record id -> { obj, script }, or false where two objects share the id: whose locals would it be?
+    local function carried()
+        local player = playerObj()
+        if not player then return nil end
+        local out = {}
+        for _, obj in ipairs(types.Actor.inventory(player):getAll()) do
+            local ok, script = pcall(world.mwscript.getLocalScript, obj)
+            if ok and script then
+                local id = string.lower(obj.recordId)
+                if out[id] == nil then out[id] = { obj = obj, script = script } else out[id] = false end
+            end
+        end
+        return out
+    end
+
+    -- Finding 981: the clan amulets, the Mazed Band and the Ring of Hircine set OnPCEquip to 0 once
+    -- they have asked, still worn, and a save game keeps it. That 0 is the script's and is filed. The
+    -- item goes back into the pack with CLEARED, which the equip that follows turns into 0 and not
+    -- into 1 (mwlua/types/actor.cpp): the question came again at every login.
+    local CLEARED = -1
+    local function worn(it)
+        local ok, on = pcall(function() return types.Actor.hasEquipped(playerObj(), it.obj) end)
+        return ok and on == true
+    end
+
+    local function read(it)
+        local vars = readScriptVars(it.script)
+        local equip = vars.onpcequip
+        for name in pairs(ENGINE_SET) do vars[name] = nil end
+        if equip == CLEARED or (equip == 0 and worn(it)) then vars.onpcequip = 0 end
+        return vars
+    end
+
+    local function write(it, vars)
+        for k, v in pairs(vars) do
+            if type(k) == 'string' and type(v) == 'number' and not ENGINE_SET[k] then
+                pcall(function() it.script.variables[k] = v end)
+            end
+        end
+        if vars.onpcequip == 0 then
+            pcall(function() it.script.variables.onpcequip = worn(it) and 0 or CLEARED end)
+        end
+    end
+
+    local function same(a, b)
+        for k, v in pairs(a) do if b[k] ~= v then return false end end
+        for k in pairs(b) do if a[k] == nil then return false end end
+        return true
+    end
+
+    -- Finding 2410: these scripts alone put their global back to 0, once the piece is taken off. One given away
+    -- while worn (a trade, a letter) takes its script with it: every guard and Ordinator went on attacking for the
+    -- uniform the character no longer had, for good. A piece still worn says 1 again the next frame.
+    local WORN_SAYS = { ordinatoruniform = 'wearingordinatoruni', legionuniform = 'wearinglegionuni', glovescript = 'tgglove' }
+    local function undress()
+        local ok, eq = pcall(types.Actor.getEquipment, playerObj())
+        if not ok or type(eq) ~= 'table' then return end
+        local on = {}
+        for _, obj in pairs(eq) do
+            local okS, script = pcall(world.mwscript.getLocalScript, obj)
+            if not okS then return end
+            if script then on[string.lower(script.recordId)] = true end
+        end
+        local store = globalStore()
+        for script, name in pairs(WORN_SAYS) do
+            local key = globalName[name] or name
+            if not on[script] and store[key] == 1 then
+                store[key] = 0
+                print('[mp] ' .. key .. ' back to 0: nothing worn says it')
+            end
+        end
+    end
+
+    function quests.itemVarsTick(now)
+        if mp.isSystem() then return end
+        if next(pending) and not eager then eager = now + 30 end
+        if not (next(pending) and now < eager) and now < nextAt then return end
+        local me = deps.charIdFn and deps.charIdFn()
+        local items = me and carried()
+        if not items then return end
+        for id, vars in pairs(pending) do
+            local it = items[id]
+            if it then
+                if holder[it.obj.id] == me then
+                    -- A dropped connection left the engine and its items running: theirs is the
+                    -- newer, and what differs from the server's copy goes out below.
+                    last[id] = vars
+                else
+                    write(it, vars)
+                    holder[it.obj.id] = me
+                    last[id] = read(it)
+                    print('[mp] restore: script locals of ' .. id)
+                end
+                pending[id] = nil
+            end
+        end
+        if now < nextAt then return end
+        nextAt = shared.nextBeat(now, 'itemVars')
+        if not ready then return end
+        undress()
+        -- Finding 172: a script that waits for an answer has filed nothing yet.
+        if mp.messageBox then
+            local okB, box = pcall(mp.messageBox)
+            if okB and box ~= nil then return end
+        end
+        for id, it in pairs(items) do
+            if it and not pending[id] then
+                local own = holder[it.obj.id]
+                if own ~= nil and own ~= me then -- another character's, on this same page
+                    local zero = read(it)
+                    for k in pairs(zero) do zero[k] = 0 end
+                    zero.onpcequip = nil
+                    write(it, zero)
+                end
+                holder[it.obj.id] = me
+                local vars = read(it)
+                if next(vars) and not (last[id] and same(vars, last[id])) then
+                    last[id] = vars
+                    mp.sendEvent('ItemScriptVars', { id = id, vars = vars })
+                end
+            end
+        end
+        for id in pairs(last) do
+            if items[id] == nil then
+                last[id] = nil
+                mp.sendEvent('ItemScriptVars', { id = id, vars = {} })
+            end
+        end
+    end
+
+    -- The next tick looks at once: before MWScript is let go, another character's locals are gone.
+    function quests.itemVarsReady() ready, nextAt = true, 0 end
+
+    function quests.itemVarsStored(items)
+        for id, vars in pairs(items) do
+            if type(id) == 'string' and type(vars) == 'table' then pending[string.lower(id)] = vars end
+        end
+    end
+
+    function quests.itemVarsReset() ready, last, pending, nextAt, eager = false, {}, {}, 0, nil end
+end
+
+local function diffGlobalScripts(withStage)
     local ok, list = pcall(mp.runningGlobalScripts)
     if not (ok and type(list) == 'table') then
         if not scriptsReadFailed then
@@ -1648,24 +2132,41 @@ local function diffGlobalScripts()
             now[string.lower(id)] = true
         end
     end
-    local started, stopped = {}, {}
-    for id in pairs(now) do
-        if not (reportedScripts and reportedScripts[id]) then started[#started + 1] = id end
+    -- Finding 469: the record a script was started on (a dialogue result's StartScript: the speaker).
+    -- Its orders without a ref mean that NPC, so the relog has to start it there again.
+    if client and mp.globalScriptTargets then
+        local okT, on = pcall(mp.globalScriptTargets)
+        for id, rec in pairs(okT and type(on) == 'table' and on or {}) do
+            if type(rec) == 'string' and rec ~= '' and now[string.lower(id)] then now[string.lower(id)] = string.lower(rec) end
+        end
+    end
+    local started, stopped, targets = {}, {}, nil
+    for id, on in pairs(now) do
+        local was = reportedScripts and reportedScripts[id]
+        if not was or (on ~= true and was ~= on) then
+            started[#started + 1] = id
+            if on ~= true then
+                targets = targets or {}
+                targets[id] = on
+            end
+        end
     end
     for id in pairs(reportedScripts or {}) do
         if not now[id] then stopped[#stopped + 1] = id end
     end
     reportedScripts = now
     if #started > 0 or #stopped > 0 then
-        mp.sendEvent('GlobalScriptsUpdate', { started = started, stopped = stopped })
+        outbox.send('GlobalScriptsUpdate', { started = started, stopped = stopped, targets = targets }) -- finding 1156: a one-shot, kept over a reload
     end
-    diffScriptVars(now) -- OT3-278 (after the list: the server files vars only for listed scripts)
+    local fresh = {}
+    for _, id in ipairs(started) do fresh[id] = true end
+    diffScriptVars(now, fresh, withStage) -- OT3-278 (after the list: the server files vars only for listed scripts)
 end
 
 -- OT3-153: the class table is off, so the engine runs everything; these client-class ids (the inn
 -- publicans' rent scripts, [sharing] ownLocalScripts) are still filed outside a conversation.
 handlers.MP_OwnScripts = function(data)
-    namedOwnScripts = {}
+    namedOwnScripts, ownWalk = {}, {}
     local n = 0
     for _, id in ipairs(type(data.ids) == 'table' and data.ids or {}) do
         if type(id) == 'string' and id ~= '' then
@@ -1698,18 +2199,98 @@ handlers.MP_ScriptClasses = function(data)
         #t.refGates > 0 and (', ' .. #t.refGates .. ' ref-gating') or ''))
 end
 
+-- Finding 1157: the rest of a stored tail (see outbox.stored), once the whole restore set is here and before
+-- MWScript is let go (global.lua MP_RestoreDone): the globals the last lines set and the scripts they started.
+function quests.applyStoredTail()
+    if mp.isSystem() then return end
+    for _, b in ipairs(outbox.stored('GlobalVarUpdate', storedSince)) do
+        if type(b.name) == 'string' and type(b.value) == 'number' and not notShared(b.name) then
+            globals[string.lower(b.name)] = b.value
+            applying = true
+            pcall(function() globalStore()[b.name] = b.value end)
+            applying = false
+        end
+    end
+    local want, on = {}, {}
+    for _, b in ipairs(outbox.stored('GlobalScriptsUpdate', storedSince)) do
+        for _, id in ipairs(type(b.stopped) == 'table' and b.stopped or {}) do want[id] = nil end
+        for _, id in ipairs(type(b.started) == 'table' and b.started or {}) do
+            want[id] = true
+            on[id] = type(b.targets) == 'table' and b.targets[id] or nil
+        end
+    end
+    for id in pairs(want) do
+        if type(id) == 'string' and scriptIsCampaign(id) then pcall(mp.startGlobalScript, id, nil, nil, on[id]) end
+    end
+    outbox.storedTaken('GlobalVarUpdate', 'GlobalScriptsUpdate') -- finding 678
+    if not next(pendingApply) then outbox.storedTaken('JournalEntry', 'TopicsLearned') end -- (else no player object yet)
+    -- Finding 986: and the locals that go with them, over the server's older copy.
+    for _, b in ipairs(outbox.stored('GlobalScriptVars', storedSince)) do
+        if type(b.id) == 'string' and type(b.vars) == 'table' then
+            local id = string.lower(b.id)
+            local all = {}
+            for k, v in pairs(pendingScriptVars[id] or lastScriptVars[id] or {}) do all[k] = v end
+            for k, v in pairs(b.vars) do all[k] = v end
+            pendingScriptVars[id] = all
+            quests.tailVars[id] = true
+            pendingVarsUntil = core.getRealTime() + 30
+        end
+    end
+    guard.step('quests.restoreScriptVars', restoreScriptVars, core.getRealTime())
+    -- Finding 1162: and the locals of the objects the closed page's lines and scripts set.
+    if deps and deps.memberTailFn then deps.memberTailFn(outbox.pendingMembers(nil, true)) end
+    outbox.storedTaken('MemberVarUpdate')
+end
+
 handlers.MP_GlobalScriptsSync = function(data)
+    if type(data.items) == 'table' and not mp.isSystem() then quests.itemVarsStored(data.items) end -- finding 594
     if type(data.running) ~= 'table' then return end
     if type(data.vars) == 'table' then -- OT3-278
+        -- Finding 986: a rejoin on the same page. The script never stopped here, so its own locals are the newer
+        -- ones and stay; what differs from the server's copy is said again by the next look.
+        local here = {}
+        if away and away.scripts then
+            local okH, list = pcall(mp.runningGlobalScripts)
+            for _, id in ipairs(okH and type(list) == 'table' and list or {}) do
+                if type(id) == 'string' and away.scripts[string.lower(id)] then here[string.lower(id)] = true end
+            end
+        end
         for id, vars in pairs(data.vars) do
-            if type(id) == 'string' and type(vars) == 'table' then pendingScriptVars[string.lower(id)] = vars end
+            if type(id) == 'string' and type(vars) == 'table' then
+                id = string.lower(id)
+                if here[id] then lastScriptVars[id] = vars else pendingScriptVars[id] = vars end
+            end
         end
         pendingVarsUntil = core.getRealTime() + 30
     end
     local n = 0
+    local targets = type(data.targets) == 'table' and data.targets or {} -- finding 469
+    -- Finding 1158: a script this page ran to its end is not started again: one whose stop is still in the outbox
+    -- (a reloaded page's too), and one that ended while the link was down, which the next report names as stopped.
+    local ended = {}
+    for _, b in ipairs(outbox.pending('GlobalScriptsUpdate', storedSince)) do
+        for _, id in ipairs(type(b.stopped) == 'table' and b.stopped or {}) do ended[string.lower(id)] = true end
+        for _, id in ipairs(type(b.started) == 'table' and b.started or {}) do ended[string.lower(id)] = nil end
+    end
+    if away and away.scripts then
+        local okR, list = pcall(mp.runningGlobalScripts)
+        if okR and type(list) == 'table' then
+            local on = {}
+            for _, id in ipairs(list) do if type(id) == 'string' then on[string.lower(id)] = true end end
+            for id in pairs(away.scripts) do
+                if not on[id] then
+                    ended[id] = true
+                    reportedScripts = reportedScripts or {}
+                    reportedScripts[id] = true
+                end
+            end
+        end
+        away.scripts = nil
+    end
+    for id in pairs(ended) do pendingScriptVars[id] = nil end
     for _, id in ipairs(data.running) do
-        if type(id) == 'string' and scriptIsCampaign(id) then
-            local ok, err = pcall(mp.startGlobalScript, id)
+        if type(id) == 'string' and scriptIsCampaign(id) and not ended[string.lower(id)] then
+            local ok, err = pcall(mp.startGlobalScript, id, nil, nil, targets[string.lower(id)])
             if ok then n = n + 1
             else print('[mp] global scripts: could not start "' .. id .. '": ' .. tostring(err)) end
         end
@@ -1788,6 +2369,18 @@ handlers.MP_MemberVarUpdate = function(data)
     end
     if own then own[data.name] = data.value end
     memberApplied[obj.recordId .. '.' .. data.name] = data.value
+    if data.replay and not mp.isSystem() then -- finding 1450: what the script had played by then
+        guard.entry('stageanims.localRestored', require('scripts.mp.stageanims').localRestored, obj, script.recordId, data.name, data.value)
+    end
+end
+
+-- Our own dialogue or script wrote stage `i` of `q` (or a later one): on this engine, or on the page before a reload (still unheard).
+local function ownWrote(q, i)
+    if (ownStage[q] or -1) >= i or (carry and carry.own and carry.own[q] or -1) >= i then return true end
+    for _, b in ipairs(outbox.pending('JournalEntry')) do
+        if string.lower(tostring(b.questId)) == q and (asInt(b.index) or -1) >= i then return true end
+    end
+    return false
 end
 
 handlers.MP_FactionUpdate = function(data)
@@ -1797,8 +2390,25 @@ handlers.MP_FactionUpdate = function(data)
     local id = data.factionId
     local reputation = asInt(data.reputation) or 0
     local expelled = data.expelled == true
+    if type(data.add) == 'table' and type(data.add.k) == 'string' then
+        if giftsHad[data.add.k] then return end
+        hadGift(id, data.add.k)
+    end
     -- Cache first (echo guard) so the next diff sees no change.
     factions[id] = factionFingerprint(rank, reputation, expelled)
+    -- Finding 1282: a friend's step gave us this. The server's numbers may lack what we earned ourselves within the
+    -- last second, so the gift is laid on what we have; if that is not what the server holds, the next diff says so.
+    local live = type(data.add) == 'table' and types.NPC.getFactionRank(player, id) or 0
+    if type(data.add) == 'table' and (live > 0 or data.add.join == true) then
+        -- We were thrown out before the gift came, or took that step ourselves (a duel both fight), and our own
+        -- engine gave its reward: nothing is added, and what we have is said again if the server holds less.
+        if types.NPC.isExpelled(player, id) == true
+            or (type(data.add.q) == 'string' and ownWrote(data.add.q, asInt(data.add.i) or 0)) then return end
+        local up = math.max(live, 1) + (asInt(data.add.rank) or 0)
+        rank = math.max(live, math.min(up, asInt(data.add.max) or up))
+        reputation = (types.NPC.getFactionReputation(player, id) or 0) + (asInt(data.add.reputation) or 0)
+        data = { reputation = reputation }
+    end
     -- joinFaction/setFactionRank/setFactionReputation/expel are all writable from a global
     -- script (mwlua/types/npc.cpp:333/406/443/473 gate on "local scripts may modify only
     -- self"); setFactionRank additionally REQUIRES membership and a 1..ranksCount value.
@@ -1931,6 +2541,32 @@ function quests.restoreStanding(record, since)
         end
     end
     if record.bounty ~= nil and not outbox.hasPending('CrimeUpdate', since) then handlers.MP_CrimeUpdate({ bounty = record.bounty }) end
+    -- Finding 1157: and one out of a reloaded page's storage is applied here, not only kept.
+    for _, b in ipairs(outbox.stored('FactionUpdate', since)) do handlers.MP_FactionUpdate(b) end
+    local crimes = outbox.stored('CrimeUpdate', since)
+    if #crimes > 0 then handlers.MP_CrimeUpdate({ bounty = crimes[#crimes].bounty }) end
+    outbox.storedTaken('FactionUpdate', 'CrimeUpdate') -- finding 678: here, the record can land after RestoreDone
+    -- Finding 1385: the record's numbers have a friend's credit in. Where ours stand over them, because the server has not heard
+    -- them yet, the credit is laid on ours, and the sum is said behind what is waiting.
+    for _, g in ipairs(type(record.standings) == 'table' and record.standings or {}) do
+        local id, st = g.factionId, type(g.factionId) == 'string' and (record.factions or {})[g.factionId]
+        if type(g.k) == 'string' and type(g.add) == 'table' and st and not giftsHad[g.k] then
+            local mine, theirs = mineF[id], false
+            for _, k in ipairs(mine and type(mine.had) == 'table' and mine.had or {}) do theirs = theirs or k == g.k end
+            local player = playerObj()
+            local live = player and types.NPC.getFactionRank(player, id) or 0
+            if not mine or theirs or not (live > 0 or g.add.join == true) then
+                hadGift(id, g.k)
+            else
+                g.add.k = g.k
+                handlers.MP_FactionUpdate({ factionId = id, rank = st.rank, reputation = st.reputation, expelled = st.expelled, add = g.add })
+                local rank, rep = types.NPC.getFactionRank(player, id) or 0, types.NPC.getFactionReputation(player, id) or 0
+                local out = types.NPC.isExpelled(player, id) == true
+                if rank ~= mine.rank or rep ~= mine.reputation then sayFaction(id, rank, rep, out) end
+                factions[id] = factionFingerprint(rank, rep, out)
+            end
+        end
+    end
 end
 
 handlers.MP_DialogueLockResult = function(data)
@@ -1973,8 +2609,15 @@ handlers.MP_DialogueLockResult = function(data)
         local okd, d = pcall(function() return player and types.NPC.getBaseDisposition(obj, player) or nil end)
         lockDisposition = (okd and type(d) == 'number') and d or nil
         lockAi = deps.aiSettingsFn and deps.aiSettingsFn(obj) or nil
+        lockMc = deps.mercantileFn and deps.mercantileFn(obj) or nil
         armLockWatch(obj)
         mirrorLock({ ref = obj.recordId, granted = true })
+        -- Finding 1433: granted = the simulator's actor does not fight us. A fight our copy still holds
+        -- would have the engine answer "in combat", and no window opens.
+        if not forced and mp.endFightWithUs then
+            local okE, ended = pcall(mp.endFightWithUs, obj)
+            if okE and ended == true then print('[mp] dialogue granted: our copy of ' .. tostring(obj.recordId) .. ' still fought us, ended') end
+        end
         -- Re-run the activation we cancelled; this time the handler lets it through. A forced
         -- greeting's window is already open: nothing to re-run.
         if player and not forced then
@@ -2173,6 +2816,8 @@ function quests.onCellChanged()
     if lockHeld then quests.releaseLock('cellchange') end
 end
 
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- Finding 711: for the scenarios only. The page reads none of it, and a player paid for it twice a second.
 local function mirror()
     local j = {}
     for id, idx in pairs(journal) do j[id] = idx end
@@ -2251,6 +2896,7 @@ local function mirror()
     end
     mp.set('cellScripted', json.encode(scripted))
 end
+-- @testhook end
 
 -- PAST CHARGEN, EVERYTHING THE CENSUS EXIT GIVES. CharGenDoorExitCaptain is the one place
 -- vanilla re-enables the menus, and nothing re-runs it: a character whose windows went missing
@@ -2258,7 +2904,8 @@ end
 -- reloads -- see mp.allowAllWindows) stayed that way, with the console off in MP. Re-applied
 -- every connection, so an already-stuck character is repaired on its next join. The package:
 -- Sellus hands it over once (journal 0 -> 1) and every later "duties" line adds nothing, so a
--- character at stage 1 without it can never get it again. Run a beat after chargenReported so
+-- character at stage 1 without it can never get it again. Finding 2067: nor at 2, 5, 10 or 11, which asking the
+-- way to Caius writes; from 12 on he has had it. Run a beat after chargenReported so
 -- the restore's moveInto has landed (end-of-frame) before countOf reads the pack.
 local EXIT_REPAIR_DELAY = 2
 local exitRepairAt = nil -- false = done for this connection
@@ -2266,7 +2913,7 @@ local function repairChargenExit(player)
     mp.allowAllWindows()
     local q = types.Player.quests(player)['a1_1_findspymaster']
     local inv = types.Actor.inventory(player)
-    if q and q.stage == 1 and inv:countOf('bk_a1_1_caiuspackage') == 0 then
+    if q and q.stage >= 1 and q.stage < 12 and inv:countOf('bk_a1_1_caiuspackage') == 0 then
         print('[mp] chargen repair: re-granting the package for Caius')
         world.createObject('bk_a1_1_caiuspackage'):moveInto(inv)
     end
@@ -2287,23 +2934,37 @@ end
 function quests.tick(now)
     guard.step('quests.exitRepairTick', exitRepairTick, now)
     guard.step('quests.restoreScriptVars', restoreScriptVars, core.getRealTime())
+    guard.step('quests.itemVarsTick', quests.itemVarsTick, now) -- finding 594
+    guard.step('quests.topicLogTick', topicLogTick) -- finding 599
     if next(pendingApply) and playerObj() then
         local retry = pendingApply
         pendingApply = {}
         -- OT3-278: each isolated: one that throws must not lose the entries after it.
         for _, e in ipairs(retry) do guard.entry('quests.pendingApply', applyJournalEntry, e.q, e.i, e.stamp, e.regress) end
     end
+    local withStage = stageWritten and journalSynced
+    if withStage then
+        stageWritten, nextDiffAt, nextScriptsAt = false, 0, 0 -- finding 1156
+        local player = playerObj()
+        if player then pcall(function() player:sendEvent('MP_BodyNow', {}) end) end -- finding 987
+        for _, watch in pairs(memberWatch) do watch.nextPoll = 0 end -- finding 1162
+    end
+    -- Finding 1440: ten times a second. The gold of a fine goes out at once; a page closed before the bounty did stayed wanted.
+    if now >= nextCrimeAt or nextCrimeAt - now > 1 then
+        nextCrimeAt = now + 0.1
+        guard.step('quests.diffCrime', diffCrime)
+    end
     if now >= nextDiffAt then
-        nextDiffAt = now + DIFF_INTERVAL
+        nextDiffAt = shared.nextBeat(now, 'diffs')
         guard.step('quests.diffGlobals', diffGlobals)
         guard.step('quests.diffFactions', diffFactions)
-        guard.step('quests.diffCrime', diffCrime)
         guard.step('quests.diffTopics', diffTopics)
+        guard.step('quests.tellWrittenEntries', tellWrittenEntries)
     end
-    if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, now) end -- OT3-278 (state F7)
+    if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, now, withStage) end -- OT3-278 (state F7)
     if now >= nextScriptsAt then
-        nextScriptsAt = now + SCRIPTS_INTERVAL
-        guard.step('quests.diffGlobalScripts', diffGlobalScripts)
+        nextScriptsAt = shared.nextBeat(now, 'scripts')
+        guard.step('quests.diffGlobalScripts', diffGlobalScripts, withStage)
     end
     if lockGrantedAt then
         lockGrantFrames = lockGrantFrames + 1
@@ -2314,20 +2975,38 @@ function quests.tick(now)
         end
     end
     guard.step('quests.tickMemberVars', tickMemberVars, now)
+    guard.step('quests.releaseClicks', releaseClicks)
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     if now - lastMirror >= MIRROR_INTERVAL then
         lastMirror = now
         guard.step('quests.mirror', mirror)
     end
+    -- @testhook end
 end
 
 function quests.reset()
+    -- Finding 1385: a promotion of the last second has not been looked at, and the record would take it back at the reconnect.
+    if factionsSeeded and not mp.isSystem() then guard.step('quests.diffFactions', diffFactions) end
+    if bounty ~= nil and not mp.isSystem() then guard.step('quests.diffCrime', diffCrime) end -- finding 1440: nor a fine
+    if journalSynced then guard.step('quests.diffReactions', quests.diffReactions, 0, true) end -- finding 1507
     -- OT3-454: what this session's engine had, for the rejoin's sync. Only from a synced
     -- session (reset runs on every non-Joined state; the later ones carry nothing new).
     if journalSynced then
-        carry = { journal = journal, topics = knownTopics, epoch = syncEpoch }
+        -- Finding 1158: a global seen but not sent yet is not known to the server either.
+        for _, name in ipairs(globalQueue) do globals[name] = nil end
+        carry = { journal = journal, topics = knownTopics, epoch = syncEpoch, globals = globalsSeeded and globals or nil,
+            unsent = globalQueued, scripts = reportedScripts, own = ownStage }
+        globalQueue, globalQueued = {}, {}
+    elseif carry then
+        -- Finding 1505: a redial goes through several states and each of them resets. A stage written after the line had
+        -- dropped (a script's timer, the last click before the page paused) was forgotten at the next one, and the sync walked the engine back.
+        for q, i in pairs(pendingJournal) do carry.journal[q] = i end
+        for q, i in pairs(ownStage) do carry.own[q] = i end
     end
     syncEpoch = nil
     knownTopics = nil -- re-baseline on the next world; never replay a set across a switch
+    topicLogDue = nil -- finding 599: the next sync brings it again
+    quests.topicRead = {} -- finding 2024
     journal = {}
     applied = {}
     journalSent = 0
@@ -2340,12 +3019,18 @@ function quests.reset()
     factions = {}
     factionsSeeded = false
     reportedScripts = nil -- the next world hears the full running list again
+    lastScriptVars = {} -- finding 986: and their locals; what went into a dead link was never heard
+    quests.tailVars = {}
+    stageWritten = false
+    quests.itemVarsReset() -- finding 594
     bounty = nil
     memberWatch = {}
     memberApplied = {}
     ownKnown = {}
+    cellStateAt = {}
+    ownStage = {}
     ownReplayed = {}
-    namedOwnScripts = {}
+    namedOwnScripts, ownWalk = {}, {}
     ownScanAt = 0
     lockPending = nil
     lockHeld = nil

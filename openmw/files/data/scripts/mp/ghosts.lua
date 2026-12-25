@@ -37,7 +37,7 @@ ghosts.VIEWER_PHASE = '\0viewer'
 ghosts.PLAYER_PHASE = '\0player'
 -- OT3-1080: alpha 0.25, the engine's floor (character.cpp setVisibility clamps 1 - n/100 to
 -- .25-.75). At 60 (alpha 0.4) a bystander took another player's private fight for a solid NPC he
--- could not hurt (live 2026-12-01: Control at RAcast's Vodunius Nuccius, his own solid copy back
+-- could not hurt (live 2026-12-01: at another player's Vodunius Nuccius, his own solid copy back
 -- at its post 394 u away). A ghost must read as a ghost at a glance; nothing else is added.
 local CHAMELEON = 75
 local FADE_SECONDS = 0.5
@@ -57,8 +57,8 @@ local retired = {} -- obj.id -> obj
 --   * it is a GHOST (MP_PlayerGhost on): GHOST_PHASE, like the ghost target copy -- it neither
 --     blocks us nor takes our arrows/bolts/blows, and is not activatable (isGhost);
 --   * PLAYERS DO NOT BLOCK PLAYERS (SessionWelcome.flags.playerCollision == false) while world
---     pvp is off: a stranger's body gets PLAYER_PHASE. Party members stay solid so a heal bolt
---     still lands on them; with pvp on every body stays solid (the client does not know who is
+--     pvp is off: a stranger's body gets PLAYER_PHASE. Party members stay untagged so a heal bolt
+--     still lands on them (we walk past them: phasefilter.hpp avatarBodiesPass, finding 688); with pvp on every body stays solid (the client does not know who is
 --     in a duel with whom, and a duel needs bolts that land).
 -- Either way OUR body is tagged VIEWER_PHASE (setViewerTag): two tagged objects with disjoint
 -- keys never meet (mwphysics/phasefilter.hpp), and an untagged one meets everything.
@@ -79,9 +79,11 @@ function ghosts.init(d)
 end
 
 function ghosts.isGhostNet(n) return type(n) == 'number' and n >= ghosts.GHOST_ID_BASE end
-function ghosts.isGhost(obj)
+function ghosts.isGhost(obj, id) -- `id`: obj.id, when the caller has it (finding 618)
     if not obj then return false end
-    local ok, id = pcall(function() return obj.id end)
+    if id then return byObj[id] ~= nil or ghostObj[id] ~= nil end
+    local ok
+    ok, id = pcall(function() return obj.id end)
     return ok and id ~= nil and (byObj[id] ~= nil or ghostObj[id] ~= nil)
 end
 
@@ -133,6 +135,7 @@ function ghosts.setParty(data)
         if type(m) == 'table' and type(m.playerId) == 'number' then partyIds[m.playerId] = true end
     end
 end
+function ghosts.inParty(id) return partyIds[id] == true end -- finding 1911
 -- The key player `id`'s body should carry on this engine (nil = solid). Never on the sim peer:
 -- its avatars are phase-tagged by the server's phases (global.lua applyAvatarPhase).
 function ghosts.bodyKey(id)
@@ -229,13 +232,14 @@ ghosts.handlers.MP_GhostActor = function(data)
     local wasDead = g.dead
     g.dead = data.dead == true
     setViewerTag(true)
-    -- A corpse gets no pose: stand it up beside the player looting it, then kill it.
+    -- A corpse gets no pose: lay it down beside the player looting it (OT3-2718: it does not fall there once more).
+    local fell = g.obj ~= nil
     if g.dead and not g.obj then
         local body = deps.playerObjOf and deps.playerObjOf(g.of)
         if valid(body) then local at = body.position
             ghosts.spawn(g, body.cell, util.vector3(at.x + 48, at.y, at.z), body.rotation) end
     end
-    if g.dead and not wasDead and valid(g.obj) then pcall(function() g.obj:sendEvent('MP_Kill', {}) end) end
+    if g.dead and not wasDead and valid(g.obj) then pcall(function() g.obj:sendEvent('MP_Kill', { lies = not fell or nil }) end) end
 end
 
 ghosts.handlers.MP_GhostActorEnd = function(data)
@@ -294,7 +298,7 @@ function ghosts.spawn(g, cell, pos, rot)
     g.obj = obj
     byObj[obj.id] = g.gid
     local cellArg = (cell.isExterior == false) and cell.name or ''
-    pcall(function() obj:teleport(cellArg, pos, rot and { rotation = rot } or nil) end)
+    pcall(function() obj:teleport(cellArg, pos, rot and { rotation = rot, onGround = g.onGround } or nil) end)
     pcall(function() obj:addScript('scripts/mp/puppet.lua', { actorKey = string.format('g:%.0f', g.gid) }) end)
     return obj
 end
@@ -303,6 +307,7 @@ end
 function ghosts.pose(e, now)
     local g = actorsG[e.net]
     if not g or g.ending then return end
+    local known = g.obj ~= nil
     if not g.obj then
         local src = g.ref and resolveRef({ ref = g.ref })
         local cell = src and src.cell
@@ -315,6 +320,7 @@ function ghosts.pose(e, now)
     if not valid(g.obj) then return end
     e.t = now
     e.actorKey = string.format('g:%.0f', g.gid)
+    if known and mp.sendPose and mp.sendPose(g.obj, e) then return end -- in this frame (finding 1406, actors.sendPose)
     pcall(function() g.obj:sendEvent('MP_Pose', e) end)
 end
 
@@ -359,7 +365,7 @@ function ghosts.tick(now)
     end
     for _, g in pairs(actorsG) do
         if g.obj then
-            g.applied = stepAlpha(g.obj, g.applied, g.ending and 0 or CHAMELEON, dt)
+            g.applied = stepAlpha(g.obj, g.applied, g.ending and 0 or g.fade or CHAMELEON, dt)
             if g.ending and (g.applied == 0 or not valid(g.obj)) then removeGhost(g) end
         end
     end
@@ -367,6 +373,26 @@ function ghosts.tick(now)
 end
 
 -- ------------------------------------------------------------------ tests
+
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- OT3-2475 (s2140, test hook ghosttest:): somebody to photograph, built like a ghost target. `kind`: 'ghost';
+-- 'real', solid; 'cham', only chameleoned: those two without the ghost's tag. 'clear' ends them all.
+ghosts.handlers.mpTestGhost = function(data)
+    local base = ghosts.GHOST_ID_BASE + 0xF00000
+    if data.look ~= nil then if mp.testCleanGhosts then mp.testCleanGhosts(data.look) end return end
+    if data.kind == 'clear' then
+        for gid in pairs(actorsG) do if gid >= base then ghosts.handlers.MP_GhostActorEnd({ gid = gid }) end end
+        return
+    end
+    local gid = base
+    while actorsG[gid] do gid = gid + 1 end
+    ghosts.handlers.MP_GhostActor({ gid = gid })
+    local g = actorsG[gid]
+    g.recordId, g.fade, g.onGround = data.record, data.kind == 'real' and 0 or nil, true
+    local obj = ghosts.spawn(g, world.players[1].cell, util.vector3(data.x, data.y, data.z), util.transform.rotateZ(math.rad(data.yaw)))
+    if obj and data.kind ~= 'ghost' then pcall(mp.setRefPhases, obj, { ghosts.PLAYER_PHASE }) end
+end
+-- @testhook end
 
 function ghosts.dump()
     local out = {}

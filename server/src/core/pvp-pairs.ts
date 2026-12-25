@@ -80,6 +80,28 @@ export function pvpRule(i: PvpRuleInputs): {
   };
 }
 
+/** Finding 977: whom each player may hurt, for their own game: a spell flies there, and passes everybody
+ *  else. Only what changed since that player was last told; a new session is told nothing until
+ *  somebody may be hurt. Keyed by the session's object, because its number is given out again. */
+export class OwnPairs<P extends { id: number }> {
+  private readonly told = new WeakMap<P, string>();
+  changed(players: Iterable<P>, body: PvpPairsBody): [P, PvpPairsBody][] {
+    const mine = new Map<number, number[]>();
+    for (const [victim, attackers] of Object.entries(body.v)) {
+      for (const a of attackers) { const l = mine.get(a); if (l) l.push(Number(victim)); else mine.set(a, [Number(victim)]); }
+    }
+    const out: [P, PvpPairsBody][] = [];
+    for (const p of players) {
+      const list = (mine.get(p.id) ?? []).sort((a, b) => a - b);
+      const key = list.join();
+      if (key === (this.told.get(p) ?? '')) continue;
+      this.told.set(p, key);
+      out.push([p, { v: Object.fromEntries(list.map((victim) => [String(victim), [p.id]])) }]);
+    }
+    return out;
+  }
+}
+
 /** One pair the slow reconcile found out of step: `allowed` is the plugin's answer now. */
 export type PvpDrift = { attacker: number; victim: number; allowed: boolean };
 

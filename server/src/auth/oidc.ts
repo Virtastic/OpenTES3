@@ -22,6 +22,7 @@
 import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify as verifySig } from 'node:crypto';
 import type { AuthConfig, AuthProviderConfig } from '../config';
 import { log } from '../log';
+import { guardedInterval } from '../core/beat';
 
 export type ProviderId = 'discord' | 'google';
 const PROVIDER_IDS: readonly ProviderId[] = ['discord', 'google'];
@@ -131,6 +132,7 @@ interface Pending {
   linkAccountKey?: string; // set by /auth/link/:provider — bind, do not log in
   linkAccountName?: string;
   invite?: string; // OT3-700: the invite code carried across the round trip (checked at the callback)
+  second?: boolean; // finding 1253: the player asked for a second account, knowing about the first
   // This round trip signs in to the ADMIN DASHBOARD, not the game: the callback mints an
   // admin session (for an account that holds a dashboard role) instead of a game ticket.
   adminMode?: boolean;
@@ -191,7 +193,7 @@ export class OidcService {
   private readonly sweepTimer: NodeJS.Timeout;
 
   constructor(private readonly cfg: AuthConfig) {
-    this.sweepTimer = setInterval(() => this.sweep(), 60_000);
+    this.sweepTimer = guardedInterval('oidc_sweep', () => this.sweep(), 60_000);
     this.sweepTimer.unref();
   }
 
@@ -221,6 +223,11 @@ export class OidcService {
 
   enabledProviders(): ProviderId[] {
     return PROVIDER_IDS.filter((id) => this.enabled(id));
+  }
+
+  /** The provider an identity's issuer belongs to, among those switched on. */
+  providerOf(iss: string): ProviderId | undefined {
+    return this.enabledProviders().find((id) => (this.cfg[id].issuer || DEFAULTS[id].issuer).replace(/\/+$/, '') === iss.replace(/\/+$/, ''));
   }
 
   private async endpoints(id: ProviderId): Promise<Endpoints> {
@@ -272,12 +279,16 @@ export class OidcService {
   // caller sets the cookie; the callback requires BOTH the server-side entry and a
   // matching cookie, so a pasted callback URL cannot log the victim into the attacker's
   // account (login CSRF).
-  async start(id: ProviderId, link?: { accountKey: string; accountName: string }, origin = '', ip?: string): Promise<{ url: string; state: string }> {
+  async start(id: ProviderId, link?: { accountKey: string; accountName: string }, origin = '', ip?: string, pick = false): Promise<{ url: string; state: string }> {
     if (!this.enabled(id)) throw new OidcError('disabled', `provider ${id} is not enabled`);
     const addr = ip === undefined ? undefined : pendingAddrKey(ip);
     if (addr !== undefined && (this.perAddr.get(addr) ?? 0) >= MAX_PENDING_PER_ADDR) {
       this.sweep();
-      if ((this.perAddr.get(addr) ?? 0) >= MAX_PENDING_PER_ADDR) throw new OidcError('busy', 'too many authorization requests from this address');
+      // Finding 1633: its own oldest goes. Sixteen tries that nobody finished (a closed tab, "back" at the provider)
+      // refused everybody behind that address for up to ten minutes. The bound stays what it was.
+      if ((this.perAddr.get(addr) ?? 0) >= MAX_PENDING_PER_ADDR) {
+        for (const [state, was] of this.pending) if (was.addr === addr) { this.drop(state); break; }
+      }
     }
     if (this.pending.size >= MAX_PENDING) {
       this.sweep();
@@ -321,7 +332,10 @@ export class OidcService {
     // drops it: attaching a Discord identity to an existing account must show the user which
     // Discord account is about to be bound, never silently take whoever is signed into
     // Discord in this browser (a shared machine, a second Discord account).
-    if (id === 'discord' && !link) url.searchParams.set('prompt', 'none');
+    // Finding 1256: `pick`, the try after a refusal that was about WHICH account it is: the provider must ask, or a
+    // browser with one session comes straight back with the same account and the same refusal, for ever.
+    if (pick) url.searchParams.set('prompt', id === 'google' ? 'select_account' : 'consent');
+    else if (id === 'discord' && !link) url.searchParams.set('prompt', 'none');
     if (addr !== undefined) this.perAddr.set(addr, (this.perAddr.get(addr) ?? 0) + 1);
     return { url: url.toString(), state };
   }

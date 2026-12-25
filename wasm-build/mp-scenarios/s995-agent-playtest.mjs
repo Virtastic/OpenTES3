@@ -40,8 +40,8 @@
 //   take      the leader takes the contract by real dialogue: a CREDITED WRITE (below)
 //   house     p1: everyone into Drarayne Thelas' house (SEAM), Drarayne's "cave rat": 50 credited
 //   rats      p1: three rat_cave_fgrh killed by the leader with real swings, the party beside;
-//             each kill judged; back to Drarayne: 100 credited (and her 100 gold and +5 guild
-//             reputation are the leader's alone: a credited member's journal moves, nothing else)
+//             each kill judged; back to Drarayne: 100 credited (her 100 gold is the leader's alone; a
+//             credited guild member gets the +5 guild reputation too: finding 086)
 //   trade     the leader gives the trade partner 30 gold for a potion (the trade card's wire,
 //             _journey.mjs trade): both packs move by exactly that
 //   downed    PLAYTEST_DOWNED (default on; live has downed = false, OT3-406, said in the report):
@@ -92,7 +92,7 @@ import { fileURLToPath } from 'node:url';
 import {
   QUESTS, budgetOf, classifyClient, classifyServer, createLedger, expectKill, expectRevive, expectWrite, globalsDelta,
   downsWait, gpuModeVerdict, invDelta, judgeFares, judgeKill, judgeWrite, namesIn, pickWildMark, planParties, playtestRules, readConfig,
-  leftDown, readEach, regroupWhy, rendererVerdict, reportHtml, sceneVerdict, terrainVerdict, verdict,
+  leftDown, questRows, readEach, regroupWhy, rendererVerdict, reportHtml, sceneVerdict, terrainVerdict, verdict,
 } from '../playtest.mjs';
 import { SPOTS, VIEWS, faceCommand } from '../look-ab.mjs';
 import { BOOT, RETAIL, STEP, acctName, hitUntil, partyUp, realTables } from './_phase.mjs';
@@ -166,7 +166,7 @@ function newSession(ctx) {
   const labels = PLAN.flatMap((p) => p.members.map((m) => m.label));
   const S = {
     ctx, labels, clients: new Map(), prev: new Map(), ledger: createLedger(), phase: {}, beatNow: {},
-    srvLine: 0, clientLine: new Map(), anCursor: new Map(), worldCursor: 0, home: {}, stages: {}, dropped: 0,
+    srvLine: 0, clientLine: new Map(), anCursor: new Map(), worldCursor: 0, home: {}, rows: {}, dropped: 0,
     report: {
       scenario: 's995', ticket: 'OT3-159', runId: ctx.runId, startedAt: new Date().toISOString(), finishedAt: null,
       config: { parties: CFG.parties, size: CFG.size, sequential: CFG.sequential, downed: CFG.downed, timeoutMin: CFG.timeoutMin },
@@ -388,11 +388,11 @@ async function creditedWrite(S, P, beatName, writerLabel, idx, act) {
     const c = S.c(m.label);
     const stage = await stageOf(c, quest);
     before[m.label] = { stage, gold: await countOf(c, GOLD) };
-    members.push({ label: m.label, cell: await cellOf(c), stage, level: 1 });
+    members.push({ label: m.label, cell: await cellOf(c), stage, factions: (await joined(c, P.faction)) ? [P.faction] : [], level: 1 });
     chat0[m.label] = String(await c.eval('String(window.omw.state.chatLog||"")')).length;
   }
   const w = members.find((m) => m.label === writerLabel);
-  const rows = expectWrite({ quest, idx, stages: S.stages[quest], writer: w, members, ledger: S.ledger });
+  const rows = expectWrite({ quest, idx, row: S.rows[quest], writer: w, members, ledger: S.ledger });
   ctx.log(`[${P.id}] ${beatName}: ${writerLabel} -> ${quest} ${idx}; expected ${rows.map((r) => `${r.label} ${r.kind}${r.gold ? ` +${r.gold}` : ''}`).join(', ')}`);
   await act();
   await writer.waitFor(stageExpr(quest, idx), STEP, `${writerLabel}'s own journal reached ${quest} ${idx} (now ${await stageOf(writer, quest)})`);
@@ -623,7 +623,7 @@ async function leadJoins(S, P) {
 }
 
 async function takeContract(S, P, beatName, label) {
-  const spec = PLAY[P.id], first = S.stages[P.quest][0];
+  const spec = PLAY[P.id], first = S.rows[P.quest].stages[0];
   await creditedWrite(S, P, beatName, label, first, () => converse(S.ctx, S.c(label), spec.giver, spec.take));
 }
 
@@ -691,7 +691,7 @@ async function killRat(S, P, n, spawns, corpses) {
   S.check(P, 'rats', await judgeKillOn(S, P, 'rats', RAT, `${RAT} #${n}`, lLabel, before, cells, r0.missed));
 }
 
-/** p1: the three rats, then Drarayne's 100 (her gold and reputation are the leader's alone). */
+/** p1: the three rats, then Drarayne's 100 (her gold is the leader's alone, her reputation also a credited member's). */
 async function rats(S, P) {
   const { ctx } = S;
   const L = lead(S, P), lLabel = P.members[0].label;
@@ -710,9 +710,9 @@ async function rats(S, P) {
   S.ok(P, 'rats', "Drarayne's 100 gold is the leader's", paidL >= 100, `the leader +${paidL} gold`, lLabel);
   for (const m of P.members) {
     const now = await standingOf(S.c(m.label), P.faction);
-    const want = m.label === lLabel ? (rep0[m.label].rep || 0) + 5 : rep0[m.label].rep;
-    S.ok(P, 'rats', `guild reputation ${m.label}`, (now.rep || 0) === (want || 0) && now.rank === rep0[m.label].rank,
-      `${P.faction} rank ${now.rank} rep ${now.rep} (was ${rep0[m.label].rank}/${rep0[m.label].rep}; want rep ${want}: ModPCFacRep 5 is the speaker's)`, m.label);
+    const want = (rep0[m.label].rep || 0) + (m.label === lLabel ? 5 : w.rows.find((r) => r.label === m.label)?.gives?.rep[P.faction] ?? 0);
+    S.ok(P, 'rats', `guild reputation ${m.label}`, (now.rep || 0) === want && now.rank === rep0[m.label].rank,
+      `${P.faction} rank ${now.rank} rep ${now.rep} (was ${rep0[m.label].rank}/${rep0[m.label].rep}; want rep ${want}: ModPCFacRep 5 is the speaker's and a credited member's)`, m.label);
   }
   await allInto(S, P, 'rats', ['drarayne thelas', 'in_hlaalu_loaddoor_01'], FG_HALL, 'back to the guild');
 }
@@ -850,7 +850,7 @@ async function notBlocked(S, P) {
     const st = await stageOf(c, P.quest);
     if (st !== undefined) { S.ok(P, 'not-blocked', `${m.label} never on ${P.quest}`, false, `already at ${P.quest} ${st} before taking it: someone else's progress was written into this journal`, m.label); continue; }
     await takeContract(S, P, 'not-blocked', m.label);
-    S.ok(P, 'not-blocked', `${m.label} took ${P.quest} after the party finished it`, (await stageOf(c, P.quest)) === S.stages[P.quest][0], `${P.quest} ${await stageOf(c, P.quest)}`, m.label);
+    S.ok(P, 'not-blocked', `${m.label} took ${P.quest} after the party finished it`, (await stageOf(c, P.quest)) === S.rows[P.quest].stages[0], `${P.quest} ${await stageOf(c, P.quest)}`, m.label);
   }
 }
 
@@ -888,17 +888,14 @@ async function playParty(S, P) {
   if (P.members.some((m) => m.role === 'outside' || m.role === 'fresh')) await beat(S, P, 'not-blocked', () => notBlocked(S, P), { needs: ['handin'] });
 }
 
-/** The stage lists the server reads (the run's phase tables), else playtest.mjs's. */
-function stageLists(S) {
+/** The quests' rows as the server reads them (the run's phase tables), else playtest.mjs's. */
+function loadRows(S) {
   const dir = realTables();
   let table = null;
   try { if (dir && existsSync(join(dir, 'phase-quests.json'))) table = JSON.parse(readFileSync(join(dir, 'phase-quests.json'), 'utf8')); } catch { table = null; }
-  for (const [q, def] of Object.entries(QUESTS)) {
-    const live = table?.[q]?.stages;
-    S.stages[q] = Array.isArray(live) && live.length ? live : def.stages;
-    if (!Array.isArray(live)) S.soft(null, 'boot', 'tables', `no stage list for ${q} in the run's phase tables (${dir ?? 'none'}): using ${JSON.stringify(def.stages)}`);
-    else if (JSON.stringify(live) !== JSON.stringify(def.stages)) S.soft(null, 'boot', 'tables', `${q}: the tables list ${JSON.stringify(live)}, playtest.mjs ${JSON.stringify(def.stages)} (the tables are used)`);
-  }
+  const { rows, notes } = questRows(QUESTS, table, dir ?? 'none');
+  S.rows = rows;
+  for (const n of notes) S.soft(null, 'boot', 'tables', n);
 }
 
 function writeReport(S) {
@@ -925,7 +922,7 @@ export default async function run(ctx) {
   try {
     S.report.gpu = gpuModeVerdict(process.env.SMOKE_GL);
     if (!S.report.gpu.ok) throw new Error(`the playtest runs on the GPU only: ${S.report.gpu.why}`);
-    stageLists(S);
+    loadRows(S);
     const parties = PLAN.map((p) => ({ ...p, done: {} }));
     if (CFG.sequential) {
       for (const P of parties) {

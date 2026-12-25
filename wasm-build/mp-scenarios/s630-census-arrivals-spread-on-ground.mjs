@@ -5,7 +5,7 @@
 // creation inside a minute and all walk out of the same door onto the same spot. The server
 // (core/arrivals.ts, wired in net/connection.ts PlayerCellChange) leaves the first arrival in a
 // 60 s window where it landed and sends each later one an AdminTeleport onto a ring round that
-// landing pose: 8 slots per ring, rings 96 u apart, 3 rings (24 slots), lifted 64 u so it drops
+// landing pose: 8 slots per ring, rings 96 u apart, 3 rings (19 of the 24 slots, finding 1585), lifted 64 u so it drops
 // onto the ground. test/arrivals.test.ts proves the arithmetic; only the engine can say whether
 // a slot is ground, a wall of the office, a roof, the sea or the void. The ticket's acceptance:
 // "20 bots finishing chargen within a minute exit without overlapping or blocking the door;
@@ -15,11 +15,11 @@
 //   1. REAL SPREAD. Two new characters (A, B) step out of the office into Seyda Neen within the
 //      window. One keeps the door's landing spot; the other is moved to ring 1 slot 0 (96 u off,
 //      not on top of the first). That is the server's own AdminTeleport, nothing scripted.
-//   2. EVERY SLOT IS STANDABLE. 20 bots would use slots 1..19; the ring has 24. B is put on each
-//      of the 24 the way the AdminTeleport puts a player there (MWScript Position: x, y, z + 64,
+//   2. EVERY SLOT IS STANDABLE. 20 bots use the 19 places after the first. B is put on each
+//      of them the way the AdminTeleport puts a player there (MWScript Position: x, y, z + 64,
 //      no ground snap -- the same teleport admin.lua's teleportFn makes) and must, at every slot:
 //      not fall into the void (no "falling into the void" reset), settle (z still for a second),
-//      stand above the sea and below the office's roofline, and be free to walk away (>= 15 u
+//      stand above the sea and below the office's roofline, and be free to walk away (>= 40 u
 //      in one of four directions: not stuck inside a wall or the door's frame).
 // The per-slot table is logged on every run, pass or fail, so a bad slot is named by number.
 //
@@ -44,10 +44,13 @@ const OUTSIDE_REF = 'chargen customs door'; // the dock's door into the office, 
 const EXIT_TO = { x: -10199, y: -71534, z: 232 }; // "CharGen Exit Door" DODT, exterior -2,-9
 const OUTDOORS = '/^-?\\d+,-?\\d+$/.test(String(window.omw.state.cell||""))';
 
-// server/src/core/arrivals.ts, copied: the scenario checks the slots the server can hand out.
-const RING_STEP = 96, PER_RING = 8, MAX_RINGS = 3, LIFT = 64;
-function slotPose(k, landed) { // k = 1..24: the k-th arrival after the first
-  const slot = (k - 1) % (PER_RING * MAX_RINGS);
+// server/src/core/arrivals.ts, copied: the scenario checks the places the server can hand out.
+// Finding 1585: five of the 24 (12, 13, 19, 20, 21 from 0) are inside the office or on its roof; this
+// scenario passed them on 2026-12 runs with 16 to 19 u of walking, so the walk asked for is 40 u now.
+const RING_STEP = 96, PER_RING = 8, MAX_RINGS = 3, LIFT = 64, MIN_WALK = 40;
+const PLACES = Array.from({ length: PER_RING * MAX_RINGS }, (_, i) => i).filter((i) => ![12, 13, 19, 20, 21].includes(i));
+function slotPose(k, landed) { // k = 1..19: the k-th arrival after the first
+  const slot = PLACES[(k - 1) % PLACES.length];
   const ring = Math.floor(slot / PER_RING) + 1;
   const angle = ((slot % PER_RING) + (ring - 1) * 0.5) * (2 * Math.PI / PER_RING);
   const r = ring * RING_STEP;
@@ -97,7 +100,7 @@ async function freeToWalk(ctx, c) {
     await ctx.sleep(2_500);
     const p1 = await poseOf(c);
     if (p0 && p1) best = Math.max(best, flat(p0, p1));
-    if (best >= 15) break;
+    if (best >= MIN_WALK) break;
   }
   return best;
 }
@@ -131,7 +134,7 @@ export default async function run(ctx) {
 
   // --- 2. every slot the server can hand out is ground a character can stand on and walk off.
   const rows = [];
-  for (let k = 1; k <= PER_RING * MAX_RINGS; k++) {
+  for (let k = 1; k <= PLACES.length; k++) {
     const s = slotPose(k, EXIT_TO);
     const v0 = voidResets(b);
     await b.cmd(`mwscript:${OUTSIDE_REF}:Player->Position ${s.x.toFixed(0)} ${s.y.toFixed(0)} ${s.z.toFixed(0)} 0`);
@@ -151,7 +154,7 @@ export default async function run(ctx) {
     if (!still) why.push('never settled (still falling or sliding)');
     if (row.z !== null && row.z <= 0) why.push(`below sea level (z ${row.z})`);
     if (row.z !== null && row.z > EXIT_TO.z + 150) why.push(`on a roof (z ${row.z})`);
-    if (walked < 15) why.push(`stuck (best walk ${row.walked} u)`);
+    if (walked < MIN_WALK) why.push(`stuck (best walk ${row.walked} u)`);
     row.bad = why.join('; ');
     rows.push(row);
     ctx.log(`  slot ${String(k).padStart(2)} ring ${s.ring}: cell ${cell}, z ${row.z}, ${row.off} u off, walked ${row.walked} u${row.bad ? '  <-- ' + row.bad : ''}`);

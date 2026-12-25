@@ -67,11 +67,19 @@ export const barsOf = async (c) => {
 };
 
 /** How many of `id` the pack holds (count: hook; s198's reader). */
-export async function countOf(c, id) {
+async function countNow(c, id) {
   await c.eval("if (window.omw.state) window.omw.state.count = null; 'cleared';");
   await c.cmd(`count:${id}`);
   await c.waitFor("typeof window.omw.state.count === 'string'", 15_000, `${c.name} reported its count of ${id} (count: hook)`);
   return Number(await c.eval('window.omw.state.count'));
+}
+// ONE COUNT AT A TIME PER CLIENT: every answer goes into the one state.count, so two counts asked at once read each
+// other's (s1410: the scrap metal's 1 as the gold before the pay, "1 -> 500"). countonce.test.ts.
+const counting = new WeakMap();
+export function countOf(c, id) {
+  const turn = (counting.get(c) ?? Promise.resolve()).then(() => countNow(c, id));
+  counting.set(c, turn.catch(() => {}));
+  return turn;
 }
 /** Polls countOf until `pred(n)`; returns the last count either way. */
 export async function countUntil(ctx, c, id, pred, timeoutMs = STEP) {
@@ -87,6 +95,26 @@ export async function give(ctx, c, id, n = 1, cmd = `give:${id}`) {
   const now = await countUntil(ctx, c, id, (x) => x >= had + n, 20_000);
   assert.ok(now >= had + n, `${c.name}: give:${id} x${n} did not land in the pack (${had} -> ${now}): is ${id} a record of the loaded content?`);
   return now;
+}
+
+/** `n` exclusive potions of Levitation, really drunk: 20 points each for 60 s, and they add up. Not mintspell: since finding 1690 the server
+ *  refuses a spell below its price, and at its price a long Levitate is beyond anybody's skill and magicka. */
+export const LEVITATION = { id: 'p_levitation_e', points: 20, seconds: 60 };
+export async function drinkLevitation(ctx, c, n = 2) {
+  const running = async () => {
+    await c.eval("window.omw.state.actives = null; 1");
+    await c.cmd('actives');
+    await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
+    return String(await c.eval('window.omw.state.actives')).split(',').filter((x) => x === LEVITATION.id).length;
+  };
+  await give(ctx, c, LEVITATION.id, n);
+  for (let i = 0; i < n; i++) {
+    const had = await running();
+    await c.cmd(`use:${LEVITATION.id}`);
+    let now = had;
+    for (const end = Date.now() + 10_000; now <= had && Date.now() < end;) { await ctx.sleep(400); now = await running(); }
+    assert.ok(now > had, `${c.name}: potion ${i + 1} of ${n} (${LEVITATION.id}) did not take`);
+  }
 }
 
 // ---------------------------------------------------------------- the server
@@ -130,6 +158,16 @@ export async function joinFresh(ctx, label, boot) {
   await c2.waitFor('(window.omw.state.globalVars||"") !== ""', LONG, `${label}: the globals mirror is live after the relog`);
   await ctx.sleep(4_000); // GlobalVarSync, the faction record and the inventory grant land after JournalSync (s203)
   return c2;
+}
+/** The page reloaded as a player's F5 does (the browser keeps what the server had not acknowledged yet), and the
+ *  character back in the world with its journal and globals. */
+export async function reloadPage(c) {
+  await c.eval('window.__omwAllowLeave = true; 1');
+  await c.reload();
+  await c.waitFor('window.omw.state.state === "Joined"', 300_000, `${c.name}: back in the world after the reload`);
+  await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 120_000, `${c.name}: the character is there after the reload`);
+  await c.waitFor('window.omw.state.journalSynced === "true"', LONG, `${c.name}: the journal is there after the reload`);
+  await c.waitFor('(window.omw.state.globalVars||"") !== ""', LONG, `${c.name}: the globals are there after the reload`);
 }
 /** The client noticed a server restart, redialled and is Joined again without the fatal modal (s178). */
 export async function rejoinedAfter(ctx, c, before, how) {

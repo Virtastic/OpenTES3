@@ -82,7 +82,7 @@ test('pure: each effect kind maps to its fact', () => {
     ['disable', {}, { t: 'disabled' }],
     ['enable', {}, { t: 'enabled' }],
     ['setdelete', { deleted: true }, { t: 'disabled' }],
-    ['kill', {}, { t: 'dead' }],
+    ['kill', {}, { t: 'dead', lies: {} }], // finding 1490: a script's kill leaves a body
     ['move', { x: 1, y: 2, z: 3, rotZ: 0.5, destCellKey: 'balmora, guild of mages' },
       { t: 'moved', cell: 'balmora, guild of mages', pos: [1, 2, 3], rot: [0, 0, 0.5] }],
     ['move', { x: 1, y: 2, z: 3 }, { t: 'moved', cell: CELL, pos: [1, 2, 3], rot: [0, 0, 0] }],
@@ -140,7 +140,7 @@ test('pure: visibility flips back to base clear the fact; a higher fact is not o
   cap.capture(ev('enable'));
   cap.capture(ev('additem', { args: { item: 'x', count: 1 } }));
   cap.capture(ev('lock', { args: { level: 5 } }));
-  assert.deepEqual(facts.get('A')?.[PHASED], { t: 'dead' }, 'dead outranks the rest');
+  assert.deepEqual(facts.get('A')?.[PHASED], { t: 'dead', lies: { items: { x: 1 } } }, 'dead outranks the rest; what a script puts on the body is on it (finding 1490)');
 });
 
 test('pure: double reporting -- an unattributed peer copy is dropped either side of the attributed one', () => {
@@ -291,10 +291,10 @@ test('wired: A\'s dialogue disables N -> A\'s fact; base doc unchanged; B hears 
   assert.deepEqual(about(a.c, 100), [], 'A, who reported it, is not echoed');
   assert.equal(JSON.stringify(await cellBody(b.c)), baseB, 'B still sees the base cell (N there)');
   assert.ok((await cellBody(a.c)).disabled.includes(PHASED), 'A\'s own view hides N');
-  // A ref no quest touches is shared exactly as before.
+  // Finding 651: nor is A's toggle of a ref no quest touches the world's (no simulator holds the cell here).
   a.c.sendEvent('ObjectEnabled', { ref: R(200), cellKey: CELL, enabled: false });
-  await b.c.waitEvent('ObjectEnabled', (v) => JSON.stringify((v as { ref: unknown }).ref) === JSON.stringify(R(200)));
-  assert.ok((await cellBody(b.c)).disabled.includes(PLAIN));
+  await until(() => server.world.viewerFacts?.(a.charId, CELL)?.[PLAIN]?.t === 'disabled', 'the own fact');
+  assert.ok(!(await cellBody(b.c)).disabled.includes(PLAIN));
 });
 
 // OT3-993 (s492 on 01d9ab99): a whole frame of the cell the server built BEFORE A's own report
@@ -347,8 +347,9 @@ test('wired: every ScriptEffect kind lands as the causer\'s fact and nobody else
     ['lock', { level: 50 }, { t: 'lock', level: 50 }],
     ['unlock', { level: 0 }, { t: 'lock', level: 0 }],
     ['move', { x: 10, y: 20, z: 30, rotZ: 1, destCellKey: 'balmora, guild of mages' },
-      { t: 'moved', cell: 'balmora, guild of mages', pos: [10, 20, 30], rot: [0, 0, 1] }],
-    ['setdelete', { deleted: true }, { t: 'disabled' }],
+      { t: 'moved', cell: 'balmora, guild of mages', pos: [10, 20, 30], rot: [0, 0, 1], under: { t: 'lock', level: 0 } }], // finding 760: it is still open
+    ['setdelete', { deleted: true }, { t: 'disabled',
+      under: { t: 'moved', cell: 'balmora, guild of mages', pos: [10, 20, 30], rot: [0, 0, 1], under: { t: 'lock', level: 0 } } }],
     ['kill', {}, { t: 'dead' }],
   ];
   for (const [kind, args, want] of steps) {

@@ -36,3 +36,7 @@ In the Winged Guar choose "drink away" with Therdon, walk out, relog: Therdon's 
 memberwrites-script.test.ts (filed for Ann while TherdonCellCheck runs, refused for Bob who never
 started it, accepted inside the stop grace; fails on the old code); questscan.test.ts "finding
 131"; Lua runner "finding 131 quests.lua". Needs a peer rebuild and an engine rebake. No scenario run.
+
+The client half was never wired in the game until finding 499 (OT3-1883).
+
+**With script classes off** this was not cured until [1391](1391-forgotten-with-script-classes-off.md): the page did not file what `hircine1Script` had set.

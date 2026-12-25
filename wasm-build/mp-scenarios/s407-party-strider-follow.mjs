@@ -58,6 +58,7 @@
 import assert from 'node:assert/strict';
 import { RETAIL, BOOT, STEP, partyUp } from './_phase.mjs';
 import { cellOf, countOf, poseOf, uiModeOf, withEvidence } from './_dayone.mjs';
+import { clickGui, travelRow } from './_guiclick.mjs';
 
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 30 * 60_000; // three retail clients and a 60 s offer that must expire
@@ -94,17 +95,13 @@ async function takeStrider(ctx, a, cell0, pose0) {
       assert.notEqual(await a.eval('window.omw.state.barterGold'), 'no-npc', `no living "${CARAVANER}" near the leader`);
       await ctx.sleep(600);
     }
-    const at = await a.eval(`(function(){ var c = document.getElementById('canvas'), r = c.getBoundingClientRect();
-      var sx = r.width / c.width, sy = r.height / c.height;
-      var top = (c.height - 250) / 2, y = top + 40 + ${attempt} * 5;
-      return { x: r.left + (c.width / 2) * sx, y: r.top + y * sy }; })()`);
     await a.eval(`document.getElementById('canvas').focus()`);
-    await a.clickAt(at.x, at.y);
+    const at = await clickGui(a, travelRow(attempt));
     await ctx.sleep(2500);
     const cell = await cellOf(a);
     const pose = await poseOf(a);
     if (cell !== cell0 || (pose && dist(pose, pose0) > 4096)) return true;
-    ctx.log(`  click ${attempt} at y=${Math.round(at.y)}: no trip (uiMode=${await uiModeOf(a)})`);
+    ctx.log(`  click ${attempt} at y=${at.y}: no trip (uiMode=${await uiModeOf(a)})`);
   }
   return false;
 }

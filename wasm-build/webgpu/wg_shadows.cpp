@@ -24,6 +24,7 @@
 #include "wg_conventions.hpp"
 #include "wg_device.hpp"
 #include "wg_shadows.hpp"
+#include "wg_rtscope.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -71,7 +72,7 @@ namespace omw::wg::shadows
         td.format = WGPUTextureFormat_Depth32Float;
         td.mipLevelCount = 1;
         td.sampleCount = 1;
-        out.texture = wgpuDeviceCreateTexture(dev, &td);
+        out.texture = rtguard::createTarget(rtguard::Target::Shadow, nullptr, td); // OT3-1822: in error scopes
         if (out.texture == nullptr)
             return false;
 
@@ -207,6 +208,21 @@ fn omw_shadow_layer(t: texture_depth_2d_array, s: sampler_comparison, layer: i32
     let p = c.xyz / c.w;
     if (!omw_shadow_in_range(p)) { return 1.0; }
     return textureSampleCompareLevel(t, s, omw_shadow_uv(p), layer, p.z);
+}
+
+// OT3-1065 SW2: the 4-tap form of omw_shadow_layer, matching shadows_fragment.glsl's cascade-0 branch
+// under shadowPcfTaps == 4 (four compares at +-0.5 texel, averaged). texel = 1 / map resolution. The
+// translated shaders get the same taps from the GLSL through the bake; this keeps the registry helper
+// in step for hand-written WGSL.
+fn omw_shadow_layer_pcf4(t: texture_depth_2d_array, s: sampler_comparison, layer: i32, c: vec4f, texel: f32) -> f32 {
+    let p = c.xyz / c.w;
+    if (!omw_shadow_in_range(p)) { return 1.0; }
+    let uv = omw_shadow_uv(p);
+    let o = 0.5 * texel;
+    return 0.25 * (textureSampleCompareLevel(t, s, uv + vec2f(-o, -o), layer, p.z)
+        + textureSampleCompareLevel(t, s, uv + vec2f(o, -o), layer, p.z)
+        + textureSampleCompareLevel(t, s, uv + vec2f(-o, o), layer, p.z)
+        + textureSampleCompareLevel(t, s, uv + vec2f(o, o), layer, p.z));
 }
 )wgsl";
 }

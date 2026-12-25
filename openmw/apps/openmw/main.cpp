@@ -7,6 +7,7 @@
 #include <components/fallback/fallback.hpp>
 #include <components/fallback/validate.hpp>
 #include <components/files/configurationmanager.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/misc/osgpluginchecker.hpp>
 #include <components/misc/rng.hpp>
 #include <components/platform/platform.hpp>
@@ -23,6 +24,7 @@
 #include <components/misc/windows.hpp>
 // makes __argc and __argv available on windows
 #include <cstdlib>
+#include <mutex>
 
 extern "C" __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #endif
@@ -177,6 +179,26 @@ namespace
             if (msgCopy.empty())
                 return;
 
+            // Finding 1398: OSG speaks for every object of every frame when a view is broken ("detected NaN"),
+            // eight lines each, and the page never got out of the first such frame. Fatal ones always pass.
+            if (severity > osg::FATAL)
+            {
+                // Once a minute for each camera, dropped lines included: whose view it was.
+                if (msgCopy.find("detected NaN") != std::string::npos
+                    && mNaN.due(Misc::CullingFor::camera(), Misc::steadySeconds()))
+                    Log(Debug::Error) << "Not a number, found by OSG while it looked through the scene for "
+                                      << Misc::CullingFor::camera() << ": " << msgCopy.substr(0, msgCopy.find('\n'));
+                const std::lock_guard<std::mutex> lock(mBudgetMutex);
+                const auto verdict = mBudget.ask(Misc::steadySeconds());
+                if (verdict == Misc::LineBudget::Verdict::Drop)
+                    return;
+                if (const std::uint64_t dropped = mBudget.takeDropped())
+                    Log(Debug::Warning) << "OSG: " << dropped << " more lines were not written";
+                if (verdict == Misc::LineBudget::Verdict::SayAndClose)
+                    Log(Debug::Warning) << "OSG: over " << Misc::LineBudget::sLines << " lines in "
+                                        << Misc::LineBudget::sSeconds << " s, the rest is not written";
+            }
+
             Debug::Level level;
             switch (severity)
             {
@@ -211,6 +233,10 @@ namespace
                 }
             }
         }
+
+        std::mutex mBudgetMutex;
+        Misc::LineBudget mBudget;
+        Misc::SayRarelyEach mNaN;
     };
 }
 

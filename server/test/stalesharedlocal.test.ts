@@ -25,9 +25,9 @@ const docWith = () => {
 
 test('finding 185: a stale shared local of a client-class ref is left out of the snapshot, own value wins', () => {
   const stale = (ref: string) => ref === 'c:1:0';
-  const shared = cellStateBody('hircine', docWith(), [], true, undefined, undefined, undefined, undefined, undefined, false, stale);
+  const shared = cellStateBody('hircine', docWith(), [], true, undefined, undefined, undefined, undefined, undefined, undefined, stale);
   assert.deepEqual(shared['memberVars'], { 'c:2:0': { timer: 5 } });
-  const own = cellStateBody('hircine', docWith(), [], true, 'char1', { 'c:1:0': { speech: 3 } }, undefined, undefined, undefined, false, stale);
+  const own = cellStateBody('hircine', docWith(), [], true, 'char1', { 'c:1:0': { speech: 3 } }, undefined, undefined, undefined, undefined, stale);
   assert.deepEqual(own['memberVars'], { 'c:1:0': { speech: 3 }, 'c:2:0': { timer: 5 } });
   // No filter (the operator's "observe" opt-out with classes off): as before.
   const before = cellStateBody('hircine', docWith(), [], true);
@@ -52,8 +52,8 @@ test('finding 185: the server filters only while peer client-class writes are no
   const server = readFileSync(join(HERE, '../src/server.ts'), 'utf8');
   srcMatch(server, /world\.staleSharedLocal = \(refKey\) => \{\s*if \(!config\.sharing\.scriptClasses && config\.sharing\.peerClientLocals === 'observe'\) return false;[\s\S]{0,160}censusClassOf\(script\) === 'client'/);
   const ws = readFileSync(join(HERE, '../src/core/worldstate.ts'), 'utf8');
-  assert.equal(ws.match(/false, this\.staleSharedLocal\)/g)?.length, 2, 'sharedCellBase: both builds');
-  srcMatch(ws, /rows !== viewer, this\.staleSharedLocal\);/);
+  assert.equal(ws.match(/undefined, this\.staleSharedLocal, this\.sharedWaits\)/g)?.length, 2, 'sharedCellBase: both builds');
+  srcMatch(ws, /opened, this\.staleSharedLocal, this\.sharedWaits\);/);
   const ct = readFileSync(join(HERE, '../src/core/content-table.ts'), 'utf8');
   srcMatch(ct, /client-local-refs\.json/);
 });

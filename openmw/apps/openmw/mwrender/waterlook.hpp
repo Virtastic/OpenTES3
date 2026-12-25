@@ -103,6 +103,36 @@ namespace MWRender::WaterLook
         return float(c) / float(n);
     }
 
+    /// How many of the pattern's directions are water on every ring: the way out to the open sea. A harbour
+    /// has two or more, whatever land lies behind it (Seyda Neen: 54% land, yet 2 to 3 of 8 open); the
+    /// swamp's channels have none or one (Hla Oad: none).
+    inline int openDirections(const bool* land, int rings, int dirs)
+    {
+        int open = 0;
+        for (int d = 0; d < dirs; ++d)
+        {
+            bool water = true;
+            for (int r = 0; r < rings; ++r)
+                water = water && !land[r * dirs + d];
+            open += water ? 1 : 0;
+        }
+        return open;
+    }
+
+    /// The swamp's share where the camera is. OT3-2984: a harbour with the open sea in view keeps it too. Without it
+    /// (OT3-2416) the creek of Seyda Neen, the first water a new player meets, was as turquoise as a tropical bay.
+    inline float swampAt(float swampinessOfRegion, const bool* land, int rings, int dirs)
+    {
+        return swampBlend(swampinessOfRegion, enclosureOf(land, rings * dirs));
+    }
+
+    /// OT3-2417: the scene's fog as the mirror draws it: complete at the distance the mirror ends at.
+    inline void mirrorFog(float& start, float& end, float distance)
+    {
+        end = std::min(end, distance);
+        start = std::min(start, 0.6f * distance);
+    }
+
     /// The water at the camera: its class mixed toward the swamp by `swamp` (0..1).
     struct Mixed
     {
@@ -137,24 +167,64 @@ namespace MWRender::WaterLook
         return cur + (target - cur) * (1.f - std::exp(-dt / tau));
     }
 
-    /// U2: how much of the sun reaches the water. Noon in the clear = 1; the sun's visibility (weather)
-    /// times its height (0 at the horizon, 1 from 30 degrees up), never under the night floor, so the
-    /// midnight sea is about as bright as the night fog above it. Interiors: 1 (no sun).
+    /// U2: how much of the original's light under water there is: the hour's daylight (0 by night, 1 from the end of
+    /// sunrise to the start of sunset) times the sun's height (0 at the horizon, 1 from 30 degrees up), never under
+    /// the night floor, so the midnight sea is about as bright as the night fog above it. Interiors: 1 (no sun).
+    /// Finding 2076: the weather has no part in it (the original's colour under water holds the weather's fog
+    /// already), and by night the height is Masser's, so the height alone would not do.
     constexpr float kNightFloor = 0.3f;
-    inline float underwaterLightScale(float sunVisibility, float sunHeight, bool interior)
+    inline float underwaterLightScale(float daylight, float sunHeight, bool interior)
     {
         if (interior)
             return 1.f;
-        const float lit = std::clamp(sunVisibility, 0.f, 1.f) * smoothstep(-0.05f, 0.5f, sunHeight);
+        const float lit = std::clamp(daylight, 0.f, 1.f) * smoothstep(-0.05f, 0.5f, sunHeight);
         return std::max(lit, kNightFloor);
     }
 
+    /// OT3-2066: the sea's state from the weather's wind: 0 up to Cloudy's 0.2, 1 from Ashstorm's 0.8.
+    /// Enclosed water (the swamp's share) stays nearly calm, water under a roof is calm.
+    constexpr float kSeaCalmSpeed = 0.2f; // water.frag WIND_SPEED
+    constexpr float kSeaStormSpeed = 0.6f;
+    inline float seaStateFor(float wind, float enclosed, bool interior)
+    {
+        if (interior)
+            return 0.f;
+        return std::clamp((wind - 0.2f) / 0.6f, 0.f, 1.f) * (1.f - 0.85f * std::clamp(enclosed, 0.f, 1.f));
+    }
+
+    /// OT3-2528: the share of the shore foam that shows (0..1). It is surf: none up to Cloudy's wind, all of it from a
+    /// thunderstorm's 0.5 on; on water with no way out to the sea a fifth, by the pattern above. None under a roof.
+    inline float surfFor(float wind, int openDirs, bool interior)
+    {
+        const float open = openDirs >= 2 ? 1.f : openDirs == 1 ? 0.6f : 0.2f;
+        return smoothstep(0.f, 0.5f, seaStateFor(wind, 0.f, interior)) * open;
+    }
+
+    /// The eased state and the wave travel the wind added. The shader's waves move by calm speed x clock
+    /// + mExtra, so their speed is always between calm and storm, whatever the clock says.
+    struct Sea
+    {
+        float mState = 0.f;
+        double mExtra = 0.0;
+
+        void step(float target, float dt, bool snap)
+        {
+            mState = snap ? target : approach(mState, target, dt, 4.f);
+            if (mState < 0.001f && target <= 0.f)
+                mState = 0.f; // calm is exactly the old picture, and the uniform stops changing
+            mExtra += static_cast<double>(dt * mState * (kSeaStormSpeed - kSeaCalmSpeed));
+        }
+    };
+
     /// U2: the region tint, per channel the water's deep colour over the clear coast's, held in
-    /// [0.35, 2] so no channel vanishes or blows out.
+    /// [0.35, 2] so no channel vanishes or blows out, and red no stronger than green. For a diver only: the
+    /// water seen from above is drawn from the deep colour itself.
     inline float regionTint(const Mixed& w, int channel)
     {
-        const float clear = waterClass(Clear).deep[channel];
-        return std::clamp(w.deep[channel] / clear, 0.35f, 2.f);
+        const auto of = [&](int c) { return std::clamp(w.deep[c] / waterClass(Clear).deep[c], 0.35f, 2.f); };
+        // Finding 2076: the clear coast's deep has next to no red (0.02), the original's fog a good deal, so a ratio
+        // of the two turned the creek of Seyda Neen rust-brown and the northern seas mauve for a diver.
+        return channel == 0 ? std::min(of(0), of(1)) : of(channel);
     }
 
     /// The per-tier defaults of the page's TIER table (play/index.html): [Water] web caustics,

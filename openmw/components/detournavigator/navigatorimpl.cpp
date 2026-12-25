@@ -20,7 +20,8 @@ namespace DetourNavigator
         if (!isSupportedAgentBounds(mSettings.mRecast, agentBounds))
             return false;
         ++mAgents[agentBounds];
-        mNavMeshManager.addAgent(agentBounds);
+        if (mBuilding)
+            mNavMeshManager.addAgent(agentBounds);
         return true;
     }
 
@@ -44,6 +45,24 @@ namespace DetourNavigator
         mNavMeshManager.setSimAnchorGrids(std::move(grids));
     }
 
+    void NavigatorImpl::setSimPlayers(const std::vector<osg::Vec3f>& positions)
+    {
+        mNavMeshManager.setSimPlayers(positions);
+    }
+
+    void NavigatorImpl::setBuilding(bool building)
+    {
+        if (mBuilding == building)
+            return;
+        mBuilding = building;
+        // The agents are counted while it is off, but have no mesh: they get one now. Turned off,
+        // update() lets the meshes go.
+        if (mBuilding)
+            for (const auto& [agentBounds, count] : mAgents)
+                if (count > 0)
+                    mNavMeshManager.addAgent(agentBounds);
+    }
+
     void NavigatorImpl::addObject(
         const ObjectId id, const ObjectShapes& shapes, const btTransform& transform, const UpdateGuard* guard)
     {
@@ -53,6 +72,8 @@ namespace DetourNavigator
     bool NavigatorImpl::addObjectImpl(
         const ObjectId id, const ObjectShapes& shapes, const btTransform& transform, const UpdateGuard* guard)
     {
+        if (!mBuilding)
+            return false;
         const CollisionShape collisionShape(
             shapes.mShapeInstance, *shapes.mShapeInstance->mCollisionShape, shapes.mTransform);
         bool result = mNavMeshManager.addObject(id, collisionShape, transform, AreaType_ground, guard);
@@ -84,6 +105,8 @@ namespace DetourNavigator
     void NavigatorImpl::updateObject(
         const ObjectId id, const ObjectShapes& shapes, const btTransform& transform, const UpdateGuard* guard)
     {
+        if (!mBuilding)
+            return;
         mNavMeshManager.updateObject(id, transform, AreaType_ground, guard);
         if (const btCollisionShape* const avoidShape = shapes.mShapeInstance->mAvoidCollisionShape.get())
         {
@@ -113,6 +136,8 @@ namespace DetourNavigator
 
     void NavigatorImpl::addWater(const osg::Vec2i& cellPosition, int cellSize, float level, const UpdateGuard* guard)
     {
+        if (!mBuilding)
+            return;
         mNavMeshManager.addWater(cellPosition, cellSize, level, guard);
     }
 
@@ -124,6 +149,8 @@ namespace DetourNavigator
     void NavigatorImpl::addHeightfield(
         const osg::Vec2i& cellPosition, int cellSize, const HeightfieldShape& shape, const UpdateGuard* guard)
     {
+        if (!mBuilding)
+            return;
         mNavMeshManager.addHeightfield(cellPosition, cellSize, shape, guard);
     }
 
@@ -134,6 +161,8 @@ namespace DetourNavigator
 
     void NavigatorImpl::addPathgrid(const ESM::Cell& cell, const ESM::Pathgrid& pathgrid)
     {
+        if (!mBuilding)
+            return;
         const Misc::CoordinateConverter converter = Misc::makeCoordinateConverter(cell);
         for (const auto& edge : pathgrid.mEdges)
         {
@@ -152,6 +181,8 @@ namespace DetourNavigator
     void NavigatorImpl::update(const osg::Vec3f& playerPosition, const UpdateGuard* guard)
     {
         removeUnusedNavMeshes();
+        if (!mBuilding)
+            return;
         mNavMeshManager.update(playerPosition, guard);
     }
 
@@ -169,6 +200,11 @@ namespace DetourNavigator
         const AgentBounds& agentBounds, const osg::Vec3f& start, const osg::Vec3f& end) const
     {
         return mNavMeshManager.hasPendingTiles(agentBounds, start, end);
+    }
+
+    bool NavigatorImpl::hasTile(const AgentBounds& agentBounds, const osg::Vec3f& position) const
+    {
+        return mNavMeshManager.hasTile(agentBounds, position);
     }
 
     std::map<AgentBounds, SharedNavMeshCacheItem> NavigatorImpl::getNavMeshes() const
@@ -211,7 +247,9 @@ namespace DetourNavigator
     {
         for (auto it = mAgents.begin(); it != mAgents.end();)
         {
-            if (it->second == 0 && mNavMeshManager.reset(it->first))
+            // reset() says no while a tile of that mesh is being built: asked again next time.
+            const bool unused = it->second == 0 || !mBuilding;
+            if (unused && mNavMeshManager.reset(it->first) && it->second == 0)
                 it = mAgents.erase(it);
             else
                 ++it;
@@ -220,7 +258,6 @@ namespace DetourNavigator
 
     float NavigatorImpl::getMaxNavmeshAreaRealRadius() const
     {
-        const auto& settings = getSettings();
-        return getRealTileSize(settings.mRecast) * getMaxNavmeshAreaRadius(settings);
+        return getRealTileSize(getSettings().mRecast) * mNavMeshManager.getAreaRadius();
     }
 }

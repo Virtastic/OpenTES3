@@ -20,10 +20,13 @@
 #include "character.hpp"
 
 #include <array>
+#include <chrono>
 #include <unordered_set>
 
+#include <components/debug/debuglog.hpp>
 #include <components/esm/records.hpp>
 #include <components/misc/mathutil.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/misc/strings/algorithm.hpp>
@@ -33,8 +36,12 @@
 
 #include <components/sceneutil/positionattitudetransform.hpp>
 
+#include "../mwmp/copyaim.hpp"
+#include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/puppetgait.hpp" // OT3-1082
+#include "../mwmp/puppetgesture.hpp"
+#include "../mwmp/samefall.hpp" // finding 1975
 #include "../mwrender/animation.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -864,6 +871,8 @@ namespace MWMechanics
         resetCurrentHitState();
         resetCurrentIdleState();
         resetCurrentJumpState();
+        if (MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
+            mAnimation->setPitchFactor(0.f); // OT3-2705: killed while aiming: nothing below sets it for the dead
 
         playBlendedAnimation(
             mCurrentDeath, Priority_Death, MWRender::BlendMask_All, false, 1.0f, "start", "stop", startpoint, 0);
@@ -892,6 +901,16 @@ namespace MWMechanics
         if (mDeathState == CharState_None
             || (mAnimation && !mAnimation->hasAnimation(deathStateToAnimGroup(mDeathState))))
             mDeathState = chooseRandomDeathState();
+
+        // MULTIPLAYER, finding 1975 (mwmp/samefall.hpp): a copy falls as its actor fell on the simulator.
+        static_assert(CharState_DeathKnockOut - CharState_Death1 + 1 == MWMP::sFalls);
+        if (const int told = mPtr.getClass().getCreatureStats(mPtr).getDeathAnimation();
+            told >= 0 && told < MWMP::sFalls && MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
+        {
+            const CharacterState fall = static_cast<CharacterState>(CharState_Death1 + told);
+            if (MWMP::fallToPlay(true, told, mAnimation && mAnimation->hasAnimation(deathStateToAnimGroup(fall))) >= 0)
+                mDeathState = fall;
+        }
 
         // Do not interrupt scripted animation by death
         if (!mAnimation || isScriptedAnimPlaying())
@@ -1073,6 +1092,9 @@ namespace MWMechanics
         }
 
         std::string_view action = evt.substr(groupname.size() + 2);
+        // OT3-1063 finding 1785: a copy shows what its body on the simulator does. No blow, shot or spell of it is real here,
+        // also not the one it had begun before it became a copy. Finding 1789: nor anybody else's while the simulator is away.
+        const bool copy = MWMP::isOnlyShown(mPtr);
         if (action == "equip attach")
         {
             if (groupname == "shield")
@@ -1109,7 +1131,8 @@ namespace MWMechanics
             // and processing multiple hit keys for a single attack
             if (mReadyToHit)
             {
-                charClass.hit(mPtr, mAttackStrength, attackType, mAttackVictim, mAttackHitPos, mAttackSuccess);
+                if (!copy)
+                    charClass.hit(mPtr, mAttackStrength, attackType, mAttackVictim, mAttackHitPos, mAttackSuccess);
                 mReadyToHit = false;
             }
         }
@@ -1134,7 +1157,9 @@ namespace MWMechanics
                 }
                 ++hitKey;
             }
-            if (!hasHitKey)
+            // OT3-1063 finding 1784: a copy only shows the swing (puppet.lua showSwing). With a hit key mReadyToHit stops it
+            // above; draugr and ice trolls have none, and their copies struck this page's player a second time.
+            if (!hasHitKey && !copy)
             {
                 // State update doesn't expect the start key to be the hit key,
                 // so we have to do this early.
@@ -1156,22 +1181,43 @@ namespace MWMechanics
         else if (action == "shoot release")
         {
             // See notes for melee release above
-            if (mReadyToHit)
+            if (mReadyToHit && !copy)
             {
                 mAnimation->releaseArrow(mAttackStrength);
                 mReadyToHit = false;
             }
-            else if (MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
+            else if (copy)
+            {
+                mReadyToHit = false;
                 mAnimation->detachArrow(); // MP #137: a puppet whose hit was cancelled drops the glued arrow
+                if (mWeaponType == ESM::Weapon::MarksmanThrown)
+                {
+                    // OT3-2733: what flies is no longer in the hand (WeaponAnimation::releaseArrow does it for the thrower).
+                    mAnimation->showWeapons(false);
+                    mCopyThrew = true;
+#ifdef OMW_TEST_HOOKS
+                    Log(Debug::Info) << "[mp] copy hand empty"; // s2187
+#endif
+                }
+            }
         }
         else if (action == "shoot follow attach")
+        {
             mAnimation->attachArrow();
+#ifdef OMW_TEST_HOOKS
+            if (mCopyThrew)
+                Log(Debug::Info) << "[mp] copy hand filled";
+#endif
+            mCopyThrew = false;
+        }
         // Make sure this key is actually for the RangeType we are casting. The flame atronach has
         // the same animation for all range types, so there are 3 "release" keys on the same time, one for each range
         // type.
         else if (groupname == "spellcast" && action == mAttackType + " release")
         {
-            if (mCanCast)
+            // A cast that a script or a line of talk asked for (Mehra Helas's blessing) is no blow in a fight: with the simulator
+            // away nobody else makes it, and it stays real.
+            if (mCanCast && (mCastingScriptedSpell ? !MWMP::isPuppet(mPtr.getCellRef().getRefNum()) : !copy))
                 MWBase::Environment::get().getWorld()->castSpell(mPtr, mCastingScriptedSpell);
             mCastingScriptedSpell = false;
             mCanCast = false;
@@ -1362,6 +1408,29 @@ namespace MWMechanics
 
         bool forcestateupdate = false;
 
+        // Finding 1902: a copy that had its weapon out before this player came stands with it in the hand, as the constructor
+        // has a body that is loaded so. Arriving beside a fight, everybody in it drew their weapon anew, with the sound.
+        // Put away, or refused by the engine: the note goes, so that it cannot swallow a real drawing later.
+        if (weaptype == ESM::Weapon::None)
+            MWMP::takeStandsReady(mPtr.getCellRef().getRefNum());
+        else if (mWeaponType == ESM::Weapon::None && mUpperBodyState == UpperBodyState::None
+            && cls.hasInventoryStore(mPtr) && !isKnockedOut() && !isKnockedDown() && !isRecovery()
+            && MWMP::takeStandsReady(mPtr.getCellRef().getRefNum()))
+        {
+            mWeaponType = weaptype;
+            mCurrentWeapon = getWeaponAnimation(weaptype);
+            mUpperBodyState = UpperBodyState::WeaponEquipped;
+            mAnimation->showCarriedLeft(updateCarriedLeftVisible(weaptype));
+            mAnimation->setWeaponGroup(
+                mCurrentWeapon, getWeaponType(weaptype)->mWeaponClass == ESM::WeaponType::Ranged);
+            if (isRealWeapon(weaptype))
+                mAnimation->showWeapons(true);
+            forcestateupdate = true;
+#ifdef OMW_TEST_HOOKS
+            Log(Debug::Info) << "[mp] weapon ready " << mPtr.getCellRef().getRefId(); // s2209
+#endif
+        }
+
         // We should not play equipping animation and sound during weapon->weapon transition
         const bool isStillWeapon = isRealWeapon(mWeaponType) && isRealWeapon(weaptype);
 
@@ -1450,6 +1519,10 @@ namespace MWMechanics
                             mAnimation->disable(mCurrentWeapon);
                         if (weaptype != ESM::Weapon::None)
                         {
+#ifdef OMW_TEST_HOOKS
+                            if (MWMP::isPuppet(mPtr.getCellRef().getRefNum()))
+                                Log(Debug::Info) << "[mp] weapon drawn " << mPtr.getCellRef().getRefId(); // s2209
+#endif
                             mAnimation->showWeapons(false);
                             int equipMask = MWRender::BlendMask_All;
                             mUpperBodyState = UpperBodyState::Equipping;
@@ -1577,7 +1650,8 @@ namespace MWMechanics
                     {
                         world->breakInvisibility(mPtr);
                         // Enchanted items by default do not use casting animations
-                        world->castSpell(mPtr);
+                        if (!MWMP::isOnlyShown(mPtr)) // finding 1789
+                            world->castSpell(mPtr);
                         // Spellcasting animation needs to "play" for at least one frame to reset the aiming factor
                         animPlaying = true;
                         mUpperBodyState = UpperBodyState::Casting;
@@ -1604,6 +1678,13 @@ namespace MWMechanics
                             const ESM::Spell* spell = store.get<ESM::Spell>().find(spellid);
                             effects = &spell->mEffects.mList;
                             cast.playSpellCastingEffects(spell);
+                            // Finding 538: an NPC's or creature's cast, for the players' screens
+                            // (combat.lua pollLaunches). An avatar's is its owner's to say (CombatCast).
+                            const ESM::RefNum refNum = mPtr.getCellRef().getRefNum();
+                            if (MWMP::isSimPeer() && mPtr != getPlayer() && !MWMP::isAvatar(refNum)
+                                && !MWMP::isPuppet(refNum))
+                                MWMP::noteProjectileLaunch(
+                                    "cast", spellid.serializeText(), 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, refNum);
                         }
                         if (!effects->empty())
                         {
@@ -1635,7 +1716,9 @@ namespace MWMechanics
                             {
                                 startKey = "start";
                                 stopKey = "stop";
-                                if (mCanCast)
+                                if (mCanCast
+                                    && (mCastingScriptedSpell ? !MWMP::isPuppet(mPtr.getCellRef().getRefNum())
+                                                              : !MWMP::isOnlyShown(mPtr)))
                                     world->castSpell(mPtr,
                                         mCastingScriptedSpell); // No "release" text key to use, so cast immediately
                                 mCastingScriptedSpell = false;
@@ -1894,8 +1977,41 @@ namespace MWMechanics
                     mAnimation->setPitchFactor(1.f - complete);
             }
         }
+        else if (mUpperBodyState == UpperBodyState::WeaponEquipped
+            && (weapclass == ESM::WeaponType::Ranged || weapclass == ESM::WeaponType::Thrown)
+            && MWMP::isPuppet(mPtr.getCellRef().getRefNum()) && mAnimation->getInfo(mCurrentWeapon))
+        {
+            // OT3-2705: a copy's shot never enters the states above.
+            const auto at = [&](const char* key) { return mAnimation->getTextKeyTime(mCurrentWeapon + ": shoot " + key); };
+            const float factor = MWMP::copyAimFactor(mAnimation->getCurrentTime(mCurrentWeapon), at("start"),
+                at("min attack"), at("follow start"), at("follow stop"), mWeaponType == ESM::Weapon::MarksmanCrossbow);
+            mAnimation->setPitchFactor(factor);
+#ifdef OMW_TEST_HOOKS
+            static std::chrono::steady_clock::time_point said; // s2187: one line a second at most, for all copies
+            if (const auto now = std::chrono::steady_clock::now(); factor > 0.99f && now - said >= std::chrono::seconds(1))
+            {
+                said = now;
+                Log(Debug::Info) << "[mp] copy aims " << mCurrentWeapon << " "
+                                 << osg::RadiansToDegrees(mPtr.getRefData().getPosition().rot[0]);
+            }
+#endif
+        }
 
         mAnimation->setAccurateAiming(mUpperBodyState > UpperBodyState::WeaponEquipped);
+
+        // OT3-2733: the key that brings the next one may never come (a blow, a new throw, a group without it).
+        if (mCopyThrew
+            && (!mAnimation->getInfo(mCurrentWeapon)
+                || mAnimation->getCurrentTime(mCurrentWeapon)
+                    < mAnimation->getTextKeyTime(mCurrentWeapon + ": shoot release")))
+        {
+            mCopyThrew = false;
+            if (mUpperBodyState == UpperBodyState::WeaponEquipped && mWeaponType == ESM::Weapon::MarksmanThrown)
+                mAnimation->showWeapons(true);
+#ifdef OMW_TEST_HOOKS
+            Log(Debug::Info) << "[mp] copy hand filled";
+#endif
+        }
 
         return forcestateupdate;
     }
@@ -2262,8 +2378,16 @@ namespace MWMechanics
                     // twice. No knockdown either: the owner's kd rides the claim.
                     const bool placedAvatar = !isPlayer && MWMP::avatarsPlaced()
                         && MWMP::isAvatar(mPtr.getCellRef().getRefNum());
-                    if (!inwater && !placedAvatar)
+                    // NOR DOES A FRIEND'S COPY (OT3-1063 finding 576). It has the Acrobatics of the game's first
+                    // NPC record (5), so every drop of 7 m laid it flat while its friend ran on (30 stays up to
+                    // 14 m, 50 to 24 m). A fall that floors the friend comes with their bars (finding 382).
+                    const bool friendsCopy
+                        = MWMP::isClient() && MWMP::isPlayerPuppet(mPtr.getCellRef().getRefNum());
+                    if (!inwater && !placedAvatar && !friendsCopy)
                         healthLost = getFallDamage(mPtr, height);
+                    // Finding 2382: a follower whose floor went with somebody else's world. Asked only when it would hurt.
+                    if (healthLost > 0.0f && !isPlayer && MWMP::takeForgivenFall(mPtr.getCellRef().getRefNum()))
+                        healthLost = 0.f;
 
                     if (healthLost > 0.0f)
                     {
@@ -2504,6 +2628,12 @@ namespace MWMechanics
                     || isRecovery(),
                 mInJump, mAnimation->getVelocity(mCurrentMovement), mMovementAnimSpeed, animScaleComp)
             : 0.f;
+        // OT3-1063 finding 1970: online a body stands while its idle goes to and fro, and the picture shows the way.
+        const bool standsInIdle = idleKeepsBody();
+        if (cls.isNpc())
+            mAnimation->showRootTravel(standsInIdle && MWMP::isPuppet(mPtr.getCellRef().getRefNum())
+                    ? mAnimation->getActiveGroup(MWRender::BoneGroup_LowerBody)
+                    : std::string_view());
         if (gaitScale > 0.f && !isScriptedAnimPlaying())
         {
             movement.x() *= gaitScale;
@@ -2543,6 +2673,12 @@ namespace MWMechanics
             else if (mSkipAnim)
             {
                 movement = osg::Vec3f();
+            }
+
+            if (standsInIdle)
+            {
+                movement.x() = 0.f;
+                movement.y() = 0.f;
             }
 
             // OT3-859: A PLAYER'S BODY DIES IN PLACE IN MP. Death is animation-controlled
@@ -2813,6 +2949,41 @@ namespace MWMechanics
         return movementAnimationControlled;
     }
 
+    bool CharacterController::idleKeepsBody() const
+    {
+        const ESM::RefNum ref = mPtr.getCellRef().getRefNum();
+        MWMP::IdleBody body;
+        body.mOnline = mPtr.getClass().isActor() && mPtr != getPlayer() && !MWMP::isAvatar(ref)
+            && !MWMP::isPlayerPuppet(ref)
+            && (MWMP::isPuppet(ref) ? Settings::game().mWebIdleGestures.get() : MWMP::idleStandsOnPeer());
+        if (!body.mOnline || isScriptedAnimPlaying())
+            return false;
+        body.mMoves = mMovementState != CharState_None || mJumpState != JumpState_None || mInJump;
+        body.mReacts = mHitState != CharState_None || mDeathState != CharState_None;
+        const std::string_view legs = mAnimation->getActiveGroup(MWRender::BoneGroup_LowerBody);
+        body.mIdles = mIdleState != CharState_None && legs.starts_with("idle");
+        if (body.mIdles)
+            body.mTravel = mAnimation->getRootTravel(legs);
+        return MWMP::bodyStandsInIdle(body);
+    }
+
+    bool CharacterController::standsFree(bool gesturing) const
+    {
+        if (!mAnimation || mMovementState != CharState_None || mHitState != CharState_None
+            || mJumpState != JumpState_None || mUpperBodyState != UpperBodyState::None)
+            return false;
+        if (gesturing ? mAnimQueue.size() != 1 || mAnimQueue.front().mScripted : !mAnimQueue.empty())
+            return false;
+        // The idle of a swimmer or a sneaker is another state, and a special one is a gesture.
+        if (mIdleState != (gesturing ? CharState_SpecialIdle : CharState_Idle))
+            return false;
+        // What Lua plays (a cast, a blow) is in no state here: it shows in who has the legs and the trunk. Not the
+        // arms: a torch has the left one, and people with a torch make gestures too.
+        const std::string_view group = gesturing ? std::string_view(mAnimQueue.front().mGroup) : mCurrentIdle;
+        return mAnimation->getActiveGroup(MWRender::BoneGroup_LowerBody) == group
+            && mAnimation->getActiveGroup(MWRender::BoneGroup_Torso) == group;
+    }
+
     void CharacterController::clearAnimQueue(bool clearScriptedAnims)
     {
         // Do not interrupt scripted animations, if we want to keep them
@@ -2860,6 +3031,18 @@ namespace MWMechanics
     {
         if (mDeathState == CharState_None)
         {
+            // OT3-2679: it died before anybody here looked (mp.layDead): the body lies there. It does not fall
+            // now, and Actors::killDeadActors has it say nothing.
+            const bool lies = mPtr.getClass().getCreatureStats(mPtr).isDeathAnimationFinished();
+#ifdef OMW_TEST_HOOKS
+            Log(Debug::Info) << "[mp] death " << (lies ? "lies " : "falls ") << mPtr.getCellRef().getRefId(); // s2187
+#endif
+            if (lies)
+            {
+                playRandomDeath(1.f);
+                resetCurrentIdleState();
+                return Result_DeathAnimJustFinished;
+            }
             playRandomDeath();
             resetCurrentIdleState();
             return Result_DeathAnimStarted;
@@ -2934,7 +3117,7 @@ namespace MWMechanics
         mAnimation->setVampire(vampire);
     }
 
-    void CharacterController::setVisibility(float visibility) const
+    void CharacterController::setVisibility(float visibility)
     {
         if (!mAnimation)
             return;
@@ -2953,6 +3136,7 @@ namespace MWMechanics
                 else
                     alpha = 0.05f;
             }
+            const float unseen = alpha;
             float chameleon = mPtr.getClass()
                                   .getCreatureStats(mPtr)
                                   .getMagicEffects()
@@ -2961,6 +3145,17 @@ namespace MWMechanics
             if (chameleon)
             {
                 alpha *= std::clamp(1.f - chameleon / 100.f, 0.25f, 0.75f);
+            }
+
+            // OT3-2475: somebody at another stage of a quest (scripts/mp/ghosts.lua: this tag and a local Chameleon)
+            // has a look of his own. Hits, talk, collision and shadows do not change with it.
+            const float ghost = Settings::shaders().mCleanGhosts
+                ? mGhostFade.update(chameleon > 0.f && MWMP::isGhostRef(mPtr.getCellRef().getRefNum()), chameleon)
+                : 0.f;
+            if (ghost > 0.f)
+            {
+                mAnimation->setAlpha(std::min(visibility, alpha), ghost, std::min(visibility, unseen));
+                return;
             }
 
             visibility = std::min(visibility, alpha);
@@ -3064,6 +3259,8 @@ namespace MWMechanics
     void CharacterController::setAIAttackType(std::string_view attackType)
     {
         mAttackType = attackType;
+        // MULTIPLAYER: and where the actor stream can read it (mwmp attackKind, finding 570).
+        mPtr.getClass().getCreatureStats(mPtr).setAttackType(attackType);
     }
 
     std::string_view CharacterController::getRandomAttackType()
@@ -3230,6 +3427,23 @@ namespace MWMechanics
         factor = std::min(factor, 1.f);
         xAngleRadians = (1.f - factor) * mAnimation->getHeadPitch() + factor * xAngleRadians;
         zAngleRadians = (1.f - factor) * mAnimation->getHeadYaw() + factor * zAngleRadians;
+
+        if (!Misc::usable(xAngleRadians) || !Misc::usable(zAngleRadians))
+        {
+            // Finding 1398: the angle is blended into itself, so a bad one would stay for good, and whoever looks
+            // at this head would catch it.
+            static Misc::SayRarely say;
+            if (say.due(Misc::steadySeconds()))
+                Log(Debug::Error) << "Refused, not a number: the head of " << mPtr.getCellRef().getRefId() << " turned to ("
+                                  << xAngleRadians << " " << zAngleRadians << ") from (" << mAnimation->getHeadPitch() << " "
+                                  << mAnimation->getHeadYaw() << "), upper body " << zLimitOffset << ", looking at "
+                                  << (mHeadTrackTarget.isEmpty() ? std::string("nobody")
+                                                                 : mHeadTrackTarget.getCellRef().getRefId().toDebugString())
+                                  << ", step " << duration << "; seen " << say.count() << " times. The head stays.";
+            xAngleRadians = Misc::usableOr(xAngleRadians, mAnimation->getHeadPitch());
+            zAngleRadians = Misc::usableOr(zAngleRadians, mAnimation->getHeadYaw());
+            mAnimation->setUpperBodyYawRadians(Misc::usableOr(zLimitOffset, 0.f)); // it takes half of the head's turn
+        }
 
         mAnimation->setHeadPitch(xAngleRadians);
         mAnimation->setHeadYaw(zAngleRadians);

@@ -88,7 +88,7 @@ companion.lua).
   on its StartCombat player reaches the peer as an order on the reporter's avatar (OT3-291), and `kinghit` is a story
   global, kept per character. Teleporting in Mournhold is OT3-651's (the player's own rule).
 - **The Dark Brotherhood attacks** (`dbAttackScript`, client class): per character, live-confirmed in this log
-  (`world.actor_spawn_private_forwarded db_assassin1b by WHEEZYOUTTAHERE`, the helper's party credit for TR_DBAttack).
+  (`world.actor_spawn_private_forwarded db_assassin1b by Player W`, the helper's party credit for TR_DBAttack).
 - **The Skaal village and Raven Rock.** Every Skaal and colony NPC script read here is client class (`skaalguardscript`,
   `skaalwere1..3script`, `colony*`); what they do to NPCs is ordered, which is where finding 064 was.
 - **The boat trips** (Khuul and Ebonheart to Fort Frostmoth, the Raven Rock and Skaal boats) are travel services:

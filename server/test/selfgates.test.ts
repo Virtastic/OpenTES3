@@ -193,12 +193,12 @@ test('s223: at EB_Pest 20 nothing tags the rats on the peer, and the peer\'s own
   cap.close();
 });
 
-// With a real table set on the box (OMW_PHASE_TABLES, as the harness and the image set it).
-const TABLES = process.env.OMW_PHASE_TABLES;
+// With a real table set on the box: OMW_TEST_TABLES, or OMW_PHASE_TABLES, as the harness and the image set it.
+const TABLES = process.env.OMW_TEST_TABLES ?? process.env.OMW_PHASE_TABLES;
 // Only a set scanned from retail Morrowind (it has the rats' script); a fixture set is skipped.
 const haveTables = !!TABLES && existsSync(join(TABLES, 'phase-ref-effects.json')) && existsSync(join(TABLES, 'script-classes.json'))
   && /"eb_pestscript"\s*:/i.test(readFileSync(join(TABLES, 'script-classes.json'), 'utf8'));
-test('retail tables: eb_pestScript and the other self-gating quest scripts are listed for the peer', { skip: haveTables ? false : 'no retail table set in OMW_PHASE_TABLES' }, () => {
+test('retail tables: eb_pestScript and the other self-gating quest scripts are listed for the peer', { skip: haveTables ? false : 'no retail table set in OMW_TEST_TABLES' }, () => {
   const effects = JSON.parse(readFileSync(join(TABLES!, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
   const classes = JSON.parse(readFileSync(join(TABLES!, 'script-classes.json'), 'utf8')) as Record<string, { run?: string }>;
   const table = { world: [] as string[], client: [] as string[], both: [] as string[] };
@@ -214,7 +214,7 @@ test('retail tables: eb_pestScript and the other self-gating quest scripts are l
   }
 });
 
-test('OT3-665 retail tables: 73 quest scripts toggle another phase ref by name; none world-class goes to the peer', { skip: haveTables ? false : 'no retail table set in OMW_PHASE_TABLES' }, () => {
+test('OT3-665 retail tables: 73 quest scripts toggle another phase ref by name; none world-class goes to the peer', { skip: haveTables ? false : 'no retail table set in OMW_TEST_TABLES' }, () => {
   const effects = JSON.parse(readFileSync(join(TABLES!, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
   const classes = JSON.parse(readFileSync(join(TABLES!, 'script-classes.json'), 'utf8')) as Record<string, { run?: string }>;
   const table = { world: [] as string[], client: [] as string[], both: [] as string[] };
@@ -245,7 +245,7 @@ test('OT3-741: a world new-game script\'s toggles are never refGates (Startup, M
     'only setup pairs: nothing to gate, no table');
 });
 
-test('OT3-741 retail tables: BMStartUpScript disables Hircine and his aspects on the peer; hircine2Script\'s own toggles stay gated', { skip: haveTables ? false : 'no retail table set in OMW_PHASE_TABLES' }, () => {
+test('OT3-741 retail tables: BMStartUpScript disables Hircine and his aspects on the peer; hircine2Script\'s own toggles stay gated', { skip: haveTables ? false : 'no retail table set in OMW_TEST_TABLES' }, () => {
   const effects = JSON.parse(readFileSync(join(TABLES!, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
   const classes = JSON.parse(readFileSync(join(TABLES!, 'script-classes.json'), 'utf8')) as Record<string, { run?: string }>;
   const table = { world: [] as string[], client: [] as string[], both: [] as string[] };
@@ -285,7 +285,7 @@ test('OT3-794: an implicit Disable gated only on journal `lt` is a base self-dis
   assert.ok(peerOnlyScriptClasses(table, [], t.selfToggles)!.selfGates!.includes('skaalwere1script'), 'without the list: the old table');
 });
 
-test('OT3-794 retail tables: skaalwere1-6Script are base self-disables and not selfGates; eb_pestScript stays a gate', { skip: haveTables ? false : 'no retail table set in OMW_PHASE_TABLES' }, () => {
+test('OT3-794 retail tables: skaalwere1-6Script are base self-disables and not selfGates; eb_pestScript stays a gate', { skip: haveTables ? false : 'no retail table set in OMW_TEST_TABLES' }, () => {
   const effects = JSON.parse(readFileSync(join(TABLES!, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
   const classes = JSON.parse(readFileSync(join(TABLES!, 'script-classes.json'), 'utf8')) as Record<string, { run?: string }>;
   const table = { world: [] as string[], client: [] as string[], both: [] as string[] };
@@ -332,7 +332,7 @@ test('OT3-794: a base self-disable\'s own Enable is a gated enable under the com
     'a fact on it (it died) is kept');
 });
 
-test('OT3-794 retail tables: BM_SkaalAttack 10 derives the seven Skaal werewolves, stage 0 none', { skip: haveTables ? false : 'no retail table set in OMW_PHASE_TABLES' }, () => {
+test('OT3-794 retail tables: BM_SkaalAttack 10 derives the seven Skaal werewolves, stage 0 none', { skip: haveTables ? false : 'no retail table set in OMW_TEST_TABLES' }, () => {
   const effects = JSON.parse(readFileSync(join(TABLES!, 'phase-ref-effects.json'), 'utf8')) as Parameters<typeof buildEffectTables>[0];
   const prefs = JSON.parse(readFileSync(join(TABLES!, 'phase-refs.json'), 'utf8')) as Record<string, Record<string, { id: string; stages?: string[] }>>;
   const byId = new Map<string, { cellKey: string; refKey: string; stages: string[] }[]>();

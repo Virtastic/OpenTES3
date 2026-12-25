@@ -22,6 +22,7 @@
 #include "../mwworld/esmstore.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
+#include "../mwmechanics/leftpack.hpp"
 
 #include "itemselection.hpp"
 #include "itemwidget.hpp"
@@ -333,6 +334,11 @@ namespace MWGui
 
     void EnchantingDialog::onBuyButtonClicked(MyGUI::Widget* /*sender*/)
     {
+        if (MWMechanics::leftPack(mEnchanting.getGem())) // finding 911
+            setSoulGem(MWWorld::Ptr());
+        if (MWMechanics::leftPack(mEnchanting.getOldItem()))
+            setItem(MWWorld::Ptr());
+
         if (mEffects.size() <= 0)
         {
             MWBase::Environment::get().getWindowManager()->messageBox("#{sEnchantmentMenu11}");

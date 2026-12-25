@@ -39,7 +39,7 @@ export type Db = {
   refsById: Map<string, { refKey: string; cell: string }[]>;
   placed: Map<string, { id: string; cell: string; pos?: number[] }>;
 };
-export type Step = { act: string; stage?: number; npc?: string; cell?: string; topic?: string | null; expectInfo?: string; choices?: { n: number; expectInfo: string }[]; seams?: { k: string; id?: string; rank?: number; quest?: string; value?: number; npc?: string }[] };
+export type Step = { act: string; stage?: number; npc?: string; cell?: string; topic?: string | null; expectInfo?: string; sameInfo?: string[]; choices?: { n: number; expectInfo: string }[]; seams?: { k: string; id?: string; rank?: number; quest?: string; value?: number; npc?: string }[] };
 export type Plan = { id: string; kind: string; steps: Step[] };
 
 let cached: { files: string[]; db: Db } | null = null;

@@ -42,6 +42,7 @@
 
 #include "wg_api.hpp"
 #include "wg_device.hpp"
+#include "wg_gllink.hpp"
 #include "wg_glquiet.hpp"
 
 #include <GLES3/gl3.h>
@@ -312,6 +313,7 @@ extern "C"
 {
     void glBindTexture(GLenum target, GLuint texture)
     {
+        ++omw::wg::glquiet::gTextureBinds; // OT3-1514 (BR1): breaks a same-state run
         if (gBinds.bindTexture(static_cast<int>(target), texture))
         {
             ++omw::wg::glquiet::gSkippedStateCalls;
@@ -406,14 +408,16 @@ namespace omw::wg
         gLoggedDraws = gStats.draws;
         std::printf("[gpu] hidden GL: kept %.1f of %.1f MiB (textures %.1f/%.1f, renderbuffers %.1f/%.1f, buffers "
                     "%.1f/%.1f); skipped: uploads %llu (%.1f MiB), draws %llu, clears %llu, blits %llu, "
-                    "state calls %llu; texture binds deferred %llu, issued %llu\n",
+                    "state calls %llu; texture binds deferred %llu, issued %llu; programs not linked %llu, linked %llu\n",
             mib(gStats.kept()), mib(gStats.asked()), mib(gStats.texKept), mib(gStats.texAsked), mib(gStats.rbKept),
             mib(gStats.rbAsked), mib(gStats.bufKept), mib(gStats.bufAsked),
             static_cast<unsigned long long>(gStats.uploadsSkipped), mib(gStats.uploadsSkippedBytes),
             static_cast<unsigned long long>(gStats.draws), static_cast<unsigned long long>(gStats.clears),
             static_cast<unsigned long long>(gStats.blits),
             static_cast<unsigned long long>(glquiet::gSkippedStateCalls),
-            static_cast<unsigned long long>(gBinds.deferred()), static_cast<unsigned long long>(gBinds.issued()));
+            static_cast<unsigned long long>(gBinds.deferred()), static_cast<unsigned long long>(gBinds.issued()),
+            static_cast<unsigned long long>(omw::wg::gllink::counts().linksSkipped),
+            static_cast<unsigned long long>(omw::wg::gllink::counts().links));
     }
 
     void hiddenGlLoud()

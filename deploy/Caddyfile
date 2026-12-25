@@ -24,8 +24,11 @@
 	# Cross-origin isolation — MANDATORY. Without both of these, index.html:251 hard-fails with a
 	# "Browser not supported" overlay (crossOriginIsolated is false, SharedArrayBuffer unavailable).
 	# CORP lets the isolated context load its own same-origin subresources/workers.
+	# Finding 1773: one page goes without the opener policy, the way round for a Firefox tab that lost its WebGPU
+	# device (play/gpu-back.html). It holds nothing and only leads back to the game.
+	@isolated not path /gpu-back.html
+	header @isolated Cross-Origin-Opener-Policy "same-origin"
 	header {
-		Cross-Origin-Opener-Policy   "same-origin"
 		Cross-Origin-Embedder-Policy "require-corp"
 		Cross-Origin-Resource-Policy "cross-origin"
 		# Defense-in-depth: a standalone game page, never meant to be framed or MIME-sniffed.
@@ -100,8 +103,17 @@
 		# Hosted game data caches itself (mwdata-routes.ts: retail immutable, mods not). Stamped
 		# here it also made the gateway's 404 -- "not serving" -- immutable in caches.
 		not path /mwdata/*
+		# Finding 1635: ONLY A FILE THAT IS THERE. A missing one answered 404 with "keep this for a year", and the CDN and
+		# the browser did: an old tab asking for the old engine while the new one is live, or the other way round after
+		# a rollback, left that address "not found" for when the build came back.
+		file
 	}
 	header @immutable Cache-Control "public, max-age=31536000, immutable"
+	@missing {
+		path /e/* /demo/*
+		not file
+	}
+	header @missing Cache-Control "no-store"
 	# "/" MUST be in this matcher. The rewrite above serves launcher.html for the bare root, but
 	# this matcher tests the REQUEST path, which is still "/" — so the root shipped with no
 	# Cache-Control at all while /launcher.html got no-cache. Absent Cache-Control (and with a
@@ -114,11 +126,15 @@
 	# of them COOP/COEP/CORP.
 	# /ui/* is the shared page theme (omw-theme.css and its fonts): stable names, so it revalidates
 	# like the pages that link it; a theme change must not wait out a browser cache.
+	# /gpu-pipelines.txt (finding 830) keeps its name too: a release replaces it.
 	@html {
-		path / /join /import-save *.html *.js *.mjs /ui/*
+		path / /join /import-save *.html *.js *.mjs /ui/* /gpu-pipelines.txt
 		not path /e/* /demo/* /admin/* /mwdata/*
 	}
 	header @html Cache-Control "no-cache"
+	# Finding 1212: where Chrome and Edge post why a page died (out of memory, unresponsive, a crash). The
+	# server logs the reason only (server/src/net/http.ts crashReportLines).
+	header @html Reporting-Endpoints `default="/clientlog"`
 
 	# --- Multiplayer gateway, on THIS origin -------------------------------------------------
 	# The game and the gateway are one origin on purpose. index.html only hands its session
@@ -187,6 +203,34 @@
 		# player mid-session. deploy-ovh reloads this file in place instead of recreating the
 		# container, so let the old game sockets live on (up to a day) and end on their own.
 		stream_close_delay 24h
+	}
+
+	# Finding 1094: /play is the gateway's sign-in page. While the gateway restarts, the proxy has nobody to ask, and
+	# the browser showed its own bare 502. This page says so and asks again every 10 s. 503, not 502: the CDN puts
+	# its own error page over an origin's 502 and 504. Every other path keeps the plain error it had.
+	handle_errors {
+		@playdown {
+			path /play
+			expression `{err.status_code} in [502, 503, 504]`
+		}
+		handle @playdown {
+			header Content-Type "text/html; charset=utf-8"
+			header Cache-Control "no-store"
+			header Retry-After "10"
+			respond `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="10"><title>OpenTES3</title><link rel="stylesheet" href="/ui/omw-theme.css"><body class="mw" style="text-align:center;padding:20vh 1em"><h1>Morrowind Online is restarting</h1><p>This page tries again by itself every few seconds.</p><p><a href="/">Back to the front page</a></p></body></html>` 503
+		}
+		# Finding 1632: the way to Google or Discord and back, met by a restart. The sign-in under way is lost with the
+		# old gateway, so asking for the same address again cannot help: back to /play, to press the button once more.
+		@signindown {
+			path /auth/google/* /auth/discord/*
+			expression `{err.status_code} in [502, 503, 504]`
+		}
+		handle @signindown {
+			header Content-Type "text/html; charset=utf-8"
+			header Cache-Control "no-store"
+			header Retry-After "10"
+			respond `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="refresh" content="10;url=/play"><title>OpenTES3</title><link rel="stylesheet" href="/ui/omw-theme.css"><body class="mw" style="text-align:center;padding:20vh 1em"><h1>Morrowind Online is restarting</h1><p>Your sign-in was interrupted. In a few seconds this page goes back to the sign-in, please choose it once more there.</p><p><a href="/">Back to the front page</a></p></body></html>` 503
+		}
 	}
 
 	# file_server handles Range natively (on the raw file) and, with `precompressed br`, serves

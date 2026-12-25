@@ -13,6 +13,7 @@
 #endif
 
 #include "lib/light/util.glsl"
+#include "lib/light/clamp.glsl"
 #if @weatherLight
 #include "lib/light/skylight.glsl"
 // OT3-1175: the weather's share of the sun that is a direct beam (1 outdoors on a sunny day and in
@@ -43,6 +44,9 @@ void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess
     diffuseLight *= shadowing;
 #endif
     specularLight *= shadowing;
+    // OT3-1269: the shadowed sun plus ambient, before the point lights add to diffuseLight.
+    vec3 sunDiffuse = diffuseLight;
+    vec3 sunBase = diffuseLight + ambientLight;
 
 #if @lightingMethodClustered
     LightGrid grid = lightGrid[getClusterTileIndex(screenRes, gridSize, near, screenCoord, viewPos.z)];
@@ -64,6 +68,7 @@ void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess
 
         calcPointLighting(light, viewDir, viewPos, viewNormal, shininess, diffuseLight, ambientLight, specularLight);
     }
+    diffuseLight = sunDiffuse + dayCapPoint(diffuseLight - sunDiffuse, sunBase);
 }
 
 #if @pbrLite

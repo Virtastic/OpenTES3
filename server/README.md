@@ -150,7 +150,7 @@ Note `plugins` is a top-level key — in an override file it must appear **befor
 | `[limits] maxHitDamage` | `1000` | sanity bound on relayed damage / effect magnitudes (not balance) |
 | `[server] name` | `"OpenTES3 server"` | shown in `SessionHelloOk` and `/status` |
 | `[server] motd` | `"Welcome."` | sent in `SessionWelcome` + as a server chat line on join |
-| `[server] maxPlayers` | `256` | sessions past Hello are counted; an unmeasured guess, replaced by `measuredCapacityPerRegion` x regions when that is set (OT3-139) |
+| `[server] maxPlayers` | `256` | judged at the login: a dropped player's place is kept 2 minutes, everybody else waits in line in the order they came (`src/core/worldline.ts`); an unmeasured guess, replaced by `measuredCapacityPerRegion` x regions when that is set (OT3-139) |
 | `[server] password` | `""` | the sim peer's credential only (checked for system peers, never for players); empty = generated into `<dataDir>/peer-password` on first start |
 | `[login] allowRegistration` | `true` | `false` refuses `SessionRegister` |
 | `[login] requireInvite` | `false` | `true`: a NEW account needs the invite code once (SSO sign-up, `SessionRegister`); the server generates the code (OT3-700) |
@@ -577,7 +577,8 @@ Rock) is what the per-cell cap (8) is for.
 `--mixed`, `--json`) puts bots at DIFFERENT stages of the same quests into shared cells: bot i is
 on quest `floor(i/C) % Q` at cohort `i % C` (cohort 0 = not started). Each turn a bot writes its
 journal stages (plus a stale one), a story global `<quest>_iso` = 10000+i, and the quest effects
-of its reached stages on the cell's phase-relevant refs (ObjectEnabled disable, ScriptEffect
+of its reached stages on the cell's phase-relevant refs (ObjectEnabled disable, or enable where the
+stage does both and the world starts with it hidden, ScriptEffect
 kill / lock{1+i%100} / unlock / additem{1+i%50, once}), then resyncs the cell. The run FAILS on
 any crossover, seen by the bot itself (live events, WorldCellState after each turn, JournalSync /
 GlobalVarSync / WorldCellState after relog) or by staff (`GET /admin/api/facts?who=` after
@@ -599,6 +600,10 @@ npx tsx bots/soak.ts --isolation --bots 24 --cells 4 --minutes 5 --json iso.json
 npx tsx bots/soak.ts $A --isolation --iso-tables <phase-tables> --cellkeys spread20 --bots 40 \
   --minutes 5 --admin-token <owner token> --prefix iso_ --json iso.jsonl
 ```
+
+What everybody must see is read before the first bot acts, by one visitor per quest cell. With `--attach` it stays until the
+sim peer has the cell and nothing there has changed for `--iso-settle` seconds (15): a new world's start scripts hide 140
+things, which the peer reports at 20 a second. A cell that does not come to rest in 60 s fails the run by name.
 
 What it does NOT prove: kills are quest-script kills (ScriptEffect kill), not combat. Per-character
 combat deaths (OT3-270) and private-fight forks (OT3-269) need the sim peer to resolve a blow, a
@@ -722,7 +727,7 @@ by itself; nothing here needs a server restart. Keys are in `[simPeer]` (config.
 | Failure | What the server does |
 |---|---|
 | Peer process exits | Restarted after `restartBackoffMs`, doubling per early crash (15 s .. 300 s). |
-| 5 early crashes in a row (crash loop) | Peer *disabled* (`simpeer.disabled`, kind `crash_loop`), then retried for ever: one probe at a time, `recoverRetryMinSec` (60) doubling to `recoverRetryMaxSec` (300). |
+| 5 early crashes in a row (crash loop), no other peer up (with one up, only the crashing peer waits, 5 minutes a try: finding 617) | Peer *disabled* (`simpeer.disabled`, kind `crash_loop`), then retried for ever: one probe at a time, `recoverRetryMinSec` (60) doubling to `recoverRetryMaxSec` (300). |
 | Refused at hello: `BAD_PROTO` / `BAD_ENGINE` (wrong image, scripts differ) / `BAD_CONTENT` | Disabled, kind `misconfig`; retried only every `misconfigRetrySec` (900). The log line's `operator` field says what to fix. |
 | Never says hello (wedged while loading) | Killed after `startTimeoutMs`; during an outage that counts as a failed probe. |
 | Alive but silent (holds cells, sends nothing) | Killed and restarted (`simpeer.restart_silent`). |
@@ -796,22 +801,24 @@ Hourly cron on the host (installed manually, one-time). `tools/backup-sqlite.mjs
 `VACUUM INTO` snapshot of every `.db` and `.sqlite` (social.sqlite) under the data dir while the server keeps writing
 (one transaction-consistent image per store, no SIGUSR1 needed), checks each copy with
 `PRAGMA integrity_check`, copies the other files (chat logs, JSON stores) as-is, skips
-`gamedata/`, and tars the set into `data/backups/sqlite-<time>.tar.gz`, keeping the newest
+`gamedata/` and what the simulator can make again (`navmesh.db`, its `openmw.log`), and tars the set into `data/backups/sqlite-<time>.tar.gz`, keeping the newest
 48. `--ship` runs your own command on the archive to move it off the box; its credentials
 stay in your rclone/aws config, never in this repo. The container is `openmw-web` for the
 self-hosting `docker-compose.yml`:
 
 ```sh
 # /etc/cron.d/openmw-web-backup (as root)
-7 * * * * root docker exec openmw-web node tools/backup-sqlite.mjs --data /data \
-  --ship 'rclone copy {} offsite:openmw-backups/'
+7 * * * * root docker exec openmw-web node tools/backup-sqlite.mjs --data /data --ship 'rclone copy {} offsite:openmw-backups/' 2>&1 | logger -t openmw-web-backup
 ```
+
+One line, because cron knows no continuation. Without `logger` the result goes to cron's mail, which most hosts throw away; read it with
+`journalctl -t openmw-web-backup`. As root, not `-u`: root's own files in the data dir are part of the backup.
 
 Off-box retention is the bucket's lifecycle rule (OT3-396: set it to at most 30 days; that is
 the erasure window in PRIVACY.md). `--ship` also ships `erasures.jsonl` (kept out of the
 archives); after a restore run `node dist/tools/replay-erasures.mjs --data <dir>`. The ops
 runbook is `docs/OPS-RECOVERY.md`. The server exports
-`omwmp_backup_age_seconds` (seconds since the last good backup, `-1` = none yet); alert
+`opentes3_backup_age_seconds` (seconds since the last good backup, `-1` = none yet); alert
 when it passes 7200.
 
 Restore: stop the container, then

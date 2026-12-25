@@ -157,6 +157,10 @@ namespace MWMechanics
 
         void evadeObstacles(const MWWorld::Ptr& actor);
 
+        /// Finding 523: may the actor step aside from `from` to `to` when it is stuck? It goes on to its
+        /// destination afterwards; a package that keeps it in a place says where that ends.
+        virtual bool mayStepAsideTo(const osg::Vec3f& /*from*/, const osg::Vec3f& /*to*/) const { return true; }
+
         void openDoors(const MWWorld::Ptr& actor);
 
         /// OT3-894: one line on why a walking package is not walking, for the sim peer's stall

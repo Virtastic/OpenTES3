@@ -37,8 +37,10 @@
 #include <webgpu/webgpu.h>
 
 #include "wg_adapter.hpp"
+#include "wg_losttrail.hpp"
 #include "wg_api.hpp"
 #include "wg_device.hpp"
+#include "wg_rtscope.hpp"
 
 #include <emscripten/emscripten.h>
 #include <emscripten/html5.h>
@@ -68,15 +70,16 @@ namespace
         WGPUFeatureName name;
         const char* label;
         bool required;
+        bool plain; // kept on the last try too (startAgain): no other path in the engine
     };
 
     // Keep in step with OMW_GPU_FEATURES in play/index.html (the page decides with the same list).
     const Feature kFeatures[] = {
-        { WGPUFeatureName_TextureCompressionBC, "texture-compression-bc", true },
-        { WGPUFeatureName_Float32Filterable, "float32-filterable", false },
-        { WGPUFeatureName_Depth32FloatStencil8, "depth32float-stencil8", false },
-        { WGPUFeatureName_ClipDistances, "clip-distances", false },
-        { WGPUFeatureName_TimestampQuery, "timestamp-query", false },
+        { WGPUFeatureName_TextureCompressionBC, "texture-compression-bc", true, true },
+        { WGPUFeatureName_Float32Filterable, "float32-filterable", false, true },
+        { WGPUFeatureName_Depth32FloatStencil8, "depth32float-stencil8", false, false },
+        { WGPUFeatureName_ClipDistances, "clip-distances", false, false },
+        { WGPUFeatureName_TimestampQuery, "timestamp-query", false, false },
     };
     constexpr std::size_t kFeatureCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 
@@ -92,11 +95,19 @@ namespace
         int width = 0;
         int height = 0;
         std::uint64_t frames = 0;
-        bool destroying = false;
         // Bit i set: kFeatures[i] was requested on the device (omw::wg::hasFeature).
         std::uint32_t features = 0;
+        std::uint64_t maxBufferSize = 0; // OT3-1821
+        // OT3-1822: canvas textures still to be made inside error scopes (after a configure), and the
+        // time until which none is asked for because the last one could not be made.
+        int guardedAcquires = 2; // from the first: the bring-up has configured this size already
+        double surfaceHeldUntil = 0.0;
         // WG6: the scene encodes and submits the frame itself (wg_device.hpp sceneOwnsSurface).
         bool sceneOwnsSurface = false;
+        // Finding 820: starts refused so far, and whether this one leaves the optional features out.
+        int failedStarts = 0;
+        bool plain = false;
+        bool taken = false; // this device was handed to the engine, which may have made something with it
     };
 
     // WG9-WG12 frame hooks (wg_device.hpp). Slots, not a vector: no allocation per frame.
@@ -142,6 +153,34 @@ namespace
             what, detail.c_str());
     }
 
+    void requestAdapter();
+
+    // Finding 820: a start that was refused, tried again a moment later (wg_adapter.hpp startAgain). False:
+    // out of tries, and the caller fails or reports the loss. Only while nothing was made with the device.
+    bool startAgain(const char* what, const std::string& detail)
+    {
+        const omw::wg::adapter::StartRetry r = omw::wg::adapter::startAgain(++g.failedStarts);
+        if (!r.again)
+            return false;
+        std::printf("[gpu] start refused (%s: %s), asking again in %d ms%s\n", what, detail.c_str(), r.delayMs,
+            r.plain ? " without the optional features" : "");
+        g.state = State::Requesting;
+        if (g.queue)
+            wgpuQueueRelease(g.queue);
+        if (g.device)
+            wgpuDeviceRelease(g.device);
+        if (g.adapter)
+            wgpuAdapterRelease(g.adapter);
+        g.queue = nullptr;
+        g.device = nullptr;
+        g.adapter = nullptr;
+        g.plain = r.plain;
+        g.guardedAcquires = 2;
+        g.surfaceHeldUntil = 0.0;
+        emscripten_async_call([](void*) { requestAdapter(); }, nullptr, r.delayMs);
+        return true;
+    }
+
     void notifyPageLost(int reason, const std::string& message)
     {
         // EM_ASM marshals a pointer argument by its signature ('p', i64 under MEMORY64) into a
@@ -179,6 +218,43 @@ namespace
         std::printf("[gpu] surface configured %dx%d\n", w, h);
     }
 
+    // The canvas's texture for this frame, at the canvas's size, or false. OT3-1822: a canvas the GPU has
+    // no memory (or no size) for fails here, and with it every frame, so the first textures of a size
+    // are made inside error scopes; after a failure none is asked for until the canvas changes or a
+    // moment has passed (holdSurface).
+    bool currentTexture(int w, int h, WGPUSurfaceTexture& st)
+    {
+        const bool resized = w != g.width || h != g.height;
+        if (resized)
+            g.guardedAcquires = 2;
+        else if (g.surfaceHeldUntil > 0.0)
+        {
+            if (emscripten_get_now() < g.surfaceHeldUntil)
+                return false;
+            g.guardedAcquires = 2;
+        }
+        g.surfaceHeldUntil = 0.0;
+        const bool guard = g.guardedAcquires > 0;
+        if (guard)
+        {
+            --g.guardedAcquires;
+            omw::wg::rtguard::beginSurface();
+        }
+        if (resized)
+            configure(w, h);
+        wgpuSurfaceGetCurrentTexture(g.surface, &st);
+        if (guard)
+            omw::wg::rtguard::endSurface(w, h);
+        if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
+            && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)
+        {
+            if (st.texture)
+                wgpuTextureRelease(st.texture);
+            return false;
+        }
+        return true;
+    }
+
     void drawFrame()
     {
         // OT3-920: no GL storage, uploads or draws on the hidden canvas while WebGPU runs.
@@ -188,18 +264,14 @@ namespace
         int w = 0, h = 0;
         if (!canvasSize(w, h))
             return;
-        if (w != g.width || h != g.height)
-            configure(w, h);
-
-        WGPUSurfaceTexture st = {};
-        wgpuSurfaceGetCurrentTexture(g.surface, &st);
-        if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
-            && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)
-        {
-            if (st.texture)
-                wgpuTextureRelease(st.texture);
+        // OT3-1822: this frame is behind the loading screen, so after a failure it does not try the same
+        // canvas again: the page's resize waits for the engine.
+        if (g.surfaceHeldUntil > 0.0 && w == g.width && h == g.height)
             return;
-        }
+        WGPUSurfaceTexture st = {};
+        if (!currentTexture(w, h, st))
+            return;
+        omw::wg::rtguard::frameOpened();
 
         WGPUTextureView view = wgpuTextureCreateView(st.texture, nullptr);
         WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(g.device, nullptr);
@@ -226,6 +298,7 @@ namespace
 
         WGPUCommandBuffer cmd = wgpuCommandEncoderFinish(enc, nullptr);
         wgpuQueueSubmit(g.queue, 1, &cmd);
+        omw::wg::rtguard::frameSubmitted();
         for (const FrameHooks& hk : gHooks)
             if (hk.owner != nullptr && hk.after != nullptr)
                 hk.after();
@@ -239,10 +312,11 @@ namespace
             std::printf("[gpu] first frame presented\n");
     }
 
-    bool onAnimationFrame(double /*time*/, void* /*user*/)
+    bool onAnimationFrame(double /*time*/, void* user)
     {
-        if (g.state != State::Running)
-            return false; // stops the loop after a loss or failure
+        // Stops the loop after a loss or failure, and a refused device's loop once another one runs.
+        if (g.state != State::Running || user != g.device)
+            return false;
         drawFrame();
         return true;
     }
@@ -251,6 +325,14 @@ namespace
         void* /*u1*/, void* /*u2*/)
     {
         const std::string msg = str(message);
+        // OT3-1822: a canvas texture that failed later than its first frames: the same step down, once
+        // (the frames already recorded with it say it again).
+        if (omw::wg::rtguard::isSurfaceFailure(msg))
+        {
+            if (g.surfaceHeldUntil <= emscripten_get_now())
+                omw::wg::rtguard::surfaceFailed(g.width, g.height);
+            return;
+        }
         std::printf("[gpu] error type=%d: %s\n", static_cast<int>(type), msg.c_str());
         // OT3-255: the page counts these; a burst (OMW_GPU_ERROR_LIMIT: a pipeline or bind group
         // that fails every frame) sends the tab back to WebGL2 (play/index.html omwWebGpuError).
@@ -262,16 +344,25 @@ namespace
             static_cast<int>(type), msg.c_str());
     }
 
-    void onDeviceLost(WGPUDevice const* /*device*/, WGPUDeviceLostReason reason, WGPUStringView message,
+    void onDeviceLost(WGPUDevice const* device, WGPUDeviceLostReason reason, WGPUStringView message,
         void* /*u1*/, void* /*u2*/)
     {
-        // A deliberate destroy, or teardown of the instance, is not a loss the player must hear about.
-        if (g.destroying || reason == WGPUDeviceLostReason_Destroyed || reason == WGPUDeviceLostReason_CallbackCancelled)
+        // FailedCreation: onDevice hears of it too, and tries again.
+        const omw::wg::adapter::Loss kind = reason == WGPUDeviceLostReason_Destroyed ? omw::wg::adapter::Loss::Destroyed
+            : reason == WGPUDeviceLostReason_CallbackCancelled || reason == WGPUDeviceLostReason_FailedCreation
+            ? omw::wg::adapter::Loss::Teardown
+            : omw::wg::adapter::Loss::Unknown;
+        const bool ours = device == nullptr || *device == nullptr || *device == g.device;
+        if (!omw::wg::adapter::lossIsReal(kind, g.state == State::Running, ours))
+            return;
+        const std::string msg = str(message);
+        // Dead on arrival (Chrome fulfils requestDevice with a lost device when the GPU process is gone).
+        if (g.state == State::Running && !g.taken && startAgain("device lost", msg))
             return;
         g.state = State::Lost;
         omw::wg::hiddenGlLoud();
-        const std::string msg = str(message);
         std::printf("[gpu] device lost reason=%d: %s\n", static_cast<int>(reason), msg.c_str());
+        std::printf("[gpu] at the loss: %s\n", omw::wg::lost::gTrail.describe(emscripten_get_now()).c_str());
         notifyPageLost(static_cast<int>(reason), msg);
     }
 
@@ -279,9 +370,16 @@ namespace
         void* /*u2*/)
     {
         if (status != WGPURequestDeviceStatus_Success || device == nullptr)
-            return fail("requestDevice", str(message));
+        {
+            if (!startAgain("requestDevice", str(message)))
+                fail("requestDevice", str(message));
+            return;
+        }
         g.device = device;
         g.queue = wgpuDeviceGetQueue(device);
+        WGPULimits deviceLimits = WGPU_LIMITS_INIT;
+        if (wgpuDeviceGetLimits(device, &deviceLimits) == WGPUStatus_Success)
+            g.maxBufferSize = deviceLimits.maxBufferSize;
 
         WGPUSurfaceCapabilities caps = {};
         if (wgpuSurfaceGetCapabilities(g.surface, g.adapter, &caps) == WGPUStatus_Success && caps.formatCount > 0)
@@ -296,14 +394,18 @@ namespace
             return fail("canvas", std::string("no element matches ") + kSurfaceSelector);
         configure(w, h);
         g.state = State::Running;
-        emscripten_request_animation_frame_loop(onAnimationFrame, nullptr);
+        emscripten_request_animation_frame_loop(onAnimationFrame, g.device);
     }
 
     void onAdapter(WGPURequestAdapterStatus status, WGPUAdapter adapter, WGPUStringView message, void* /*u1*/,
         void* /*u2*/)
     {
         if (status != WGPURequestAdapterStatus_Success || adapter == nullptr)
-            return fail("requestAdapter", str(message));
+        {
+            if (!startAgain("requestAdapter", str(message)))
+                fail("requestAdapter", str(message));
+            return;
+        }
         g.adapter = adapter;
 
         // OT3-960: WebGPU must run on the GPU. The adapter is read, handed to the page (it replaces
@@ -346,10 +448,15 @@ namespace
         std::size_t n = 0;
         std::string have, missing;
         g.features = 0;
+        // OT3-2037: a GPU without BC textures (Mali), on any GPU: every DXT texture is decoded on upload.
+        const bool noBc = EM_ASM_INT({ return /[?&]wgnobc=1(&|$)/.test(location.search) ? 1 : 0; }) != 0;
         for (std::size_t i = 0; i < kFeatureCount; ++i)
         {
             const Feature& f = kFeatures[i];
-            const bool ok = wgpuAdapterHasFeature(adapter, f.name);
+            if (g.plain && !f.plain)
+                continue; // finding 820
+            const bool masked = noBc && f.name == WGPUFeatureName_TextureCompressionBC;
+            const bool ok = !masked && wgpuAdapterHasFeature(adapter, f.name);
             if (ok)
             {
                 want[n++] = f.name;
@@ -358,7 +465,7 @@ namespace
             std::string& list = ok ? have : missing;
             list += list.empty() ? "" : ",";
             list += f.label;
-            if (!ok && f.required)
+            if (!ok && f.required && !masked)
                 return fail("required feature missing", f.label);
         }
         std::printf("[gpu] features: have=%s missing=%s\n", have.empty() ? "none" : have.c_str(),
@@ -368,6 +475,15 @@ namespace
         desc.label = sv("openmw");
         desc.requiredFeatureCount = n;
         desc.requiredFeatures = want;
+        // OT3-1790: a canvas past 8192 px (hi-DPI ultrawide) needs the adapter's larger texture limit.
+        WGPULimits adapterLimits = WGPU_LIMITS_INIT;
+        const std::uint32_t adapterMax = wgpuAdapterGetLimits(adapter, &adapterLimits) == WGPUStatus_Success
+            ? adapterLimits.maxTextureDimension2D
+            : 0;
+        WGPULimits limits = WGPU_LIMITS_INIT;
+        limits.maxTextureDimension2D = omw::wg::adapter::wantedMaxTexture2D(adapterMax);
+        desc.requiredLimits = &limits;
+        std::printf("[gpu] limits: maxTextureDimension2D=%u (adapter %u)\n", limits.maxTextureDimension2D, adapterMax);
         desc.deviceLostCallbackInfo.mode = WGPUCallbackMode_AllowSpontaneous;
         desc.deviceLostCallbackInfo.callback = onDeviceLost;
         desc.uncapturedErrorCallbackInfo.callback = onUncapturedError;
@@ -376,6 +492,20 @@ namespace
         cb.mode = WGPUCallbackMode_AllowSpontaneous;
         cb.callback = onDevice;
         wgpuAdapterRequestDevice(adapter, &desc, cb);
+    }
+
+    void requestAdapter()
+    {
+        WGPURequestAdapterOptions opts = {};
+        opts.powerPreference = WGPUPowerPreference_HighPerformance;
+        // OT3-960: never ask for the fallback (software) adapter; one handed out anyway is refused
+        // in onAdapter.
+        opts.forceFallbackAdapter = WGPU_FALSE;
+        opts.compatibleSurface = g.surface;
+        WGPURequestAdapterCallbackInfo cb = {};
+        cb.mode = WGPUCallbackMode_AllowSpontaneous;
+        cb.callback = onAdapter;
+        wgpuInstanceRequestAdapter(g.instance, &opts, cb);
     }
 }
 
@@ -407,16 +537,7 @@ extern "C"
         if (g.surface == nullptr)
             return fail("createSurface", kSurfaceSelector), 0;
 
-        WGPURequestAdapterOptions opts = {};
-        opts.powerPreference = WGPUPowerPreference_HighPerformance;
-        // OT3-960: never ask for the fallback (software) adapter; one handed out anyway is refused
-        // in onAdapter.
-        opts.forceFallbackAdapter = WGPU_FALSE;
-        opts.compatibleSurface = g.surface;
-        WGPURequestAdapterCallbackInfo cb = {};
-        cb.mode = WGPUCallbackMode_AllowSpontaneous;
-        cb.callback = onAdapter;
-        wgpuInstanceRequestAdapter(g.instance, &opts, cb);
+        requestAdapter();
         std::printf("[gpu] requesting adapter (high-performance)\n");
         return 1;
     }
@@ -432,6 +553,18 @@ extern "C"
     {
         return static_cast<double>(g.frames);
     }
+
+    // Finding 1319: the frame whose work the GPU was given and has not finished, 0 = none; and how many pipelines were
+    // made just before it (wg_losttrail.hpp). The page asks once a second.
+    EMSCRIPTEN_KEEPALIVE double omw_webgpu_stuck_frame()
+    {
+        return static_cast<double>(omw::wg::lost::gTrail.stuckFrame());
+    }
+
+    EMSCRIPTEN_KEEPALIVE double omw_webgpu_stuck_pipelines()
+    {
+        return static_cast<double>(omw::wg::lost::gTrail.stuckPipelines());
+    }
 }
 
 // wg_device.hpp: the device for the WG9-WG12 helpers (wg_*.cpp).
@@ -439,7 +572,10 @@ namespace omw::wg
 {
     WGPUDevice device()
     {
-        return g.state == State::Running ? g.device : nullptr;
+        if (g.state != State::Running)
+            return nullptr;
+        g.taken = true;
+        return g.device;
     }
 
     WGPUQueue queue()
@@ -455,6 +591,21 @@ namespace omw::wg
     WGPUTextureFormat surfaceFormat()
     {
         return g.format;
+    }
+
+    void reportError(WGPUErrorType type, WGPUStringView message)
+    {
+        onUncapturedError(nullptr, type, message, nullptr, nullptr);
+    }
+
+    void holdSurface()
+    {
+        g.surfaceHeldUntil = emscripten_get_now() + 1500.0;
+    }
+
+    std::uint64_t maxBufferSize()
+    {
+        return g.maxBufferSize;
     }
 
     bool hasFeature(WGPUFeatureName feature)
@@ -508,17 +659,9 @@ namespace omw::wg
         int w = 0, h = 0;
         if (!canvasSize(w, h))
             return false;
-        if (w != g.width || h != g.height)
-            configure(w, h);
         WGPUSurfaceTexture st = {};
-        wgpuSurfaceGetCurrentTexture(g.surface, &st);
-        if (st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
-            && st.status != WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal)
-        {
-            if (st.texture)
-                wgpuTextureRelease(st.texture);
+        if (!currentTexture(w, h, st))
             return false;
-        }
         texture = st.texture;
         width = w;
         height = h;
@@ -536,6 +679,10 @@ namespace omw::wg
 
     void runAfterSubmitHooks()
     {
+        // Finding 1315: a hidden tab has no animation frames (drawFrame), and a game reloaded there filled the
+        // hidden GL context until it was looked at. Here every camera of the frame has drawn.
+        if (!hiddenGlQuiet())
+            quietHiddenGl();
         for (const FrameHooks& hk : gHooks)
             if (hk.owner != nullptr && hk.after != nullptr)
                 hk.after();

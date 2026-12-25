@@ -8,6 +8,10 @@
 #include <cstring>
 #include <utility>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <components/debug/debuglog.hpp>
 
 #include "../mwlua/luaevents.hpp"
@@ -17,6 +21,16 @@ namespace MWMP
 {
     namespace
     {
+        // Finding 734: is a movie up (WindowManager::playVideo, the browser's cooperative playback)?
+        bool movieUp()
+        {
+#ifdef __EMSCRIPTEN__
+            return EM_ASM_INT({ return Module.__omwVideo === 1 ? 1 : 0; }) != 0;
+#else
+            return false;
+#endif
+        }
+
         template <typename T>
         T readLE(const uint8_t* p)
         {
@@ -412,6 +426,16 @@ namespace MWMP
             mOpenPending = false;
             events.addGlobalEvent({ "MP_TransportOpen", {} });
         }
+#ifdef __EMSCRIPTEN__
+        // Finding 1518. An ordinary frame has a handful of messages; this many came in while the page stood still.
+        if (mInbound.size() > sBacklog)
+        {
+            PoseBacklog backlog;
+            for (auto it = mInbound.rbegin(); it != mInbound.rend(); ++it)
+                mStats.mOldPoses += backlog.trim(it->mIsText, it->mData);
+            mInboundBytes = 0; // drained below, all of it
+        }
+#endif
         while (!mInbound.empty())
         {
             Inbound msg = std::move(mInbound.front());
@@ -449,10 +473,33 @@ namespace MWMP
         return true;
     }
 
+    void NetManager::movieStarted(std::string_view name)
+    {
+        if (!mSocket.isOpen() || !movieUp())
+            return;
+        std::string json = "{\"t\":\"MovieStart\",\"video\":\"";
+        for (const char c : name.substr(0, 64)) // a file name: nothing in it needs escaping, and nothing else goes out
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-')
+                json += c;
+        json += "\"}";
+        if (mSocket.sendText(json))
+        {
+            mStats.mBytesOut += json.size();
+            ++mStats.mMsgsOut;
+        }
+    }
+
     void NetManager::flushOutbound()
     {
         if (!mSocket.isOpen())
             return; // keep frames queued until the socket opens (or clear on close)
+        // Finding 734: NOTHING OF THE FRAME THAT STARTED A MOVIE LEAVES BEFORE THE MOVIE IS OVER. A script
+        // plays it and does the rest in the same frame: the journal, the item, "I have done this". No Lua runs
+        // while it plays, and the stage goes out a frame after it is set, so a tab closed during the movie had
+        // told the server the script was done and not the stage it had set. Now it told nothing: the
+        // character is back before it and the scene plays again.
+        if (!mOutbound.empty() && movieUp())
+            return;
         while (!mOutbound.empty())
         {
             Outbound& frame = mOutbound.front();

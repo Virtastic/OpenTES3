@@ -28,6 +28,7 @@ data is the peer image's job: docs/PLAYTEST-OPS.md "Backups and restore".
 ## 3. Restore after a host loss
 1. New host, same compose files and `config.toml`. Do not start the stack.
 2. Fetch the newest `sqlite-*.tar.gz` and `erasures.jsonl`; untar into `data/`.
+   Then `chown -R 1001:1001 data`: the archive's files belong to root, and the server (user 1001) cannot open a database of root's (finding 1815).
 3. `node dist/tools/replay-erasures.mjs --data data --log erasures.jsonl` (re-erases anyone
    erased after that archive).
 4. Start the stack; run `restore-drill.sh`-style checks (log in, load a character).
@@ -121,3 +122,23 @@ Read them read-only, for example:
 `ssh ovh-vps 'sudo -n cat /opt/opentes3-mp/data/worlds/vvardenfell/logs/server.log* | grep "<character key>"'`, or
 `ssh ovh-vps 'sudo -n journalctl -t opentes3-mp --since "2026-12-03 10:00" --until "2026-12-03 11:00" -o cat'`.
 The dashboard's log view and a ticket's log slice (`logWindow`) read the world's files the same way.
+
+## 8. Going back to the old images after the 2026-12-25 release (OT3-2120)
+The rollback puts the old images on the data the new ones wrote. Rehearsed against 8093645c
+(`server/test/upgraderehearsal.test.ts`, finding 940): everybody gets in with everything the old build knows.
+
+- **Taken from whoever signs in on the old build:** made potions stronger than 100 or longer than 1440 seconds, base attributes and skills above 110,
+  the end of a map note over 256 characters, the Strength and Endurance a cured Corprus had left (finding 1921). The body of somebody they killed, once
+  it is older than 6 hours and they open it (finding 1840; only bodies a script keeps can be opened then): this one is not given back. An enchanted thing with a charge above 400 only loses its magic until the release runs again.
+- **Given back afterwards** by `server/tools/after-rollback.mjs`: `--copy` at the rollback, after the clean stop and before the old images
+  start; then, with the release back and stopped, a dry run and `--apply`. Commands, conditions and the undo: `docs/RELEASE-2026-12-25.md` 5.6. On the
+  live server only with the maintainer's go-ahead.
+- **A werewolf's hunt** (BM_Ceremony2, BM_BearHunt2, BM_BearHunt1): the old build takes away the hunters that were already counted. The same tool has the hunt counted anew (finding 2127).
+- **Unseen until the release runs again** (kept in the record, not deleted): items in a companion's pack, an open
+  dialogue choice, a waiting escort, a quest target still owed, saved states of scripted items, places marked on the
+  world map, what somebody had laid on a body that stood up again (1721). Whoever a quest's script killed is hidden instead of lying there as a body (finding 1490).
+- **Somebody who only looked dead to a bystander** (a death lent to them, findings 1180 and 1956) at the moment of the rollback stays dead for that character
+  while the old build runs, even after they leave. With the release back he stands up again, as their own quest had left him (run against 8093645c's own code).
+- **Do not restore the pre-deploy backup** for any of this: that throws away everything played since the deploy.
+- **The engine pin goes back with the images** (`deploy-compose.sh --set-pin` does it, OT3-2126). If players get
+  BAD_ENGINE after a rollback, this is why.

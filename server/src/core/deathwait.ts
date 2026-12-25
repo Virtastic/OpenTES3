@@ -32,6 +32,9 @@ export const AGAIN_GUARD_MS = 10_000;
 /** A wait that ran out while the player was away respawns this soon after they are back (their
  *  world loaded, a pose reported), never in the join's own frame. */
 export const RESUME_MIN_MS = 1_500;
+/** Finding 722: how long after a resumed wait's respawn this session's first death report is still
+ *  the old death: a client that is loading lays its body down (tell's `resume`) seconds late. */
+export const RESUMED_REPORT_MS = 30_000;
 
 export interface DeathRecord {
   /** Epoch ms of the death the wait started for. */
@@ -64,7 +67,7 @@ export type DeathReport = 'new' | 'resend' | 'again';
 
 export class DeathWait {
   private readonly armed = new Map<number, Armed>();
-  private readonly ended = new Map<number, { at: number; seq?: number }>();
+  private readonly ended = new Map<number, { at: number; seq?: number; resumed?: boolean }>();
   private readonly bypass = new Set<string>();
 
   constructor(private delayMs: number, private readonly d: DeathWaitDeps) {}
@@ -76,7 +79,7 @@ export class DeathWait {
   isWaiting(id: number): boolean { return this.armed.has(id); }
   leftMs(id: number): number | undefined {
     const a = this.armed.get(id);
-    return a ? Math.max(0, a.rec.until - this.d.now()) : undefined;
+    return a ? this.left(a.rec) : undefined;
   }
 
   /** The respawn is due: wait for it. Idempotent while a wait runs. A stored wait of this
@@ -116,6 +119,19 @@ export class DeathWait {
     const rec = valid(this.d.load(p.charId));
     if (rec) { this.arm(p, rec, 'resume', RESUME_MIN_MS); this.logResume(p, rec); return 'resend'; }
     return 'new';
+  }
+
+  /** Finding 722: is this numbered report the body a resumed wait asked the client to lay down, come
+   *  in after that wait's respawn? A wait that ran out while away respawns 1.5 s after the join; a
+   *  loading client reports the lay-down later than that, with a number this session never heard. It
+   *  read as a new death (a second full wait over a body already stood up) or as one the record
+   *  contradicts (an anomaly). Taken once: the next number is a new death. */
+  adoptResumed(p: Player): boolean {
+    const e = this.ended.get(p.id);
+    if (e?.resumed !== true || e.seq !== undefined || p.deathSeq === undefined || this.d.now() - e.at >= RESUMED_REPORT_MS) return false;
+    this.ended.set(p.id, { at: this.d.now(), seq: p.deathSeq });
+    log('info', 'deathwait.resumed_report_late', { id: p.id, name: p.name, n: p.deathSeq, lateMs: this.d.now() - e.at });
+    return true;
   }
 
   /** In the world (every join: resume, fresh login, a reload). A stored wait goes on from where
@@ -161,8 +177,11 @@ export class DeathWait {
 
   // ---------------------------------------------------------------- internals
 
+  /** Never longer than the wait itself: the end is stored as an hour, and the clock may have been set back (finding 2117). */
+  private left(rec: DeathRecord): number { return Math.max(0, Math.min(rec.until - this.d.now(), rec.until - rec.at)); }
+
   private arm(p: Player, rec: DeathRecord, reason: string, minMs: number): void {
-    const ms = Math.max(minMs, rec.until - this.d.now());
+    const ms = Math.max(minMs, this.left(rec));
     const entry: Armed = { charId: p.charId, rec, reason, timer: undefined };
     entry.timer = this.d.setTimer(() => this.fire(p.id, entry), ms);
     this.armed.set(p.id, entry);
@@ -173,9 +192,9 @@ export class DeathWait {
     if (this.armed.get(id) !== entry) return;
     const p = this.d.byId(id);
     if (!p || p.charId !== entry.charId) { this.armed.delete(id); return; }
-    // A timer may fire a hair early: never respawn before the stored end.
+    // A timer may fire a hair early: never respawn before the stored end. A whole second is no hair: the clock was set back.
     const rest = entry.rec.until - this.d.now();
-    if (rest > 0) { entry.timer = this.d.setTimer(() => this.fire(id, entry), rest); return; }
+    if (rest > 0 && rest < 1_000) { entry.timer = this.d.setTimer(() => this.fire(id, entry), rest); return; }
     this.armed.delete(id);
     this.d.save(entry.charId, undefined);
     log('info', 'deathwait.end', { id, name: p.name, reason: entry.reason, waitedMs: this.d.now() - entry.rec.at });
@@ -183,7 +202,7 @@ export class DeathWait {
   }
 
   private respawnNow(p: Player, reason: string): void {
-    this.ended.set(p.id, { at: this.d.now(), ...(p.deathSeq !== undefined ? { seq: p.deathSeq } : {}) });
+    this.ended.set(p.id, { at: this.d.now(), ...(p.deathSeq !== undefined ? { seq: p.deathSeq } : reason === 'resume' ? { resumed: true } : {}) });
     this.d.respawn(p, reason);
   }
 
@@ -203,16 +222,15 @@ export class DeathWait {
   private tell(p: Player, resume = false): void {
     const a = this.armed.get(p.id);
     if (!a) return;
-    const now = this.d.now();
     this.d.send(p, 'PlayerDeathWait', {
-      leftMs: Math.max(0, a.rec.until - now),
+      leftMs: this.left(a.rec),
       totalMs: Math.max(0, a.rec.until - a.rec.at),
       ...(resume ? { resume: true } : {}),
     });
   }
 
   private logResume(p: Player, rec: DeathRecord): void {
-    log('info', 'deathwait.resume', { id: p.id, name: p.name, leftMs: Math.max(0, rec.until - this.d.now()) });
+    log('info', 'deathwait.resume', { id: p.id, name: p.name, leftMs: this.left(rec) });
   }
 }
 

@@ -28,6 +28,11 @@ namespace MWSound
 
 namespace MWRender
 {
+    /// OT3-1065 C1: marks one actor-instance node as skin for objects.frag's skinAmount branch (a
+    /// skinAmount uniform on a copy of its state set, so a cached template is never touched). No-op
+    /// unless [Shaders] actor skin is on, so off leaves the scene root's 0 on every draw.
+    void setSkinAmount(osg::Node* node, float amount);
+
 
     class RotateController;
     class HeadAnimationTime;
@@ -88,6 +93,9 @@ namespace MWRender
         float mAimingFactor;
 
         void updateNpcBase();
+
+        bool mKitHeld = false; // finding 928: new gear is worn and its files are not here yet
+        bool holdKit();
 
         NpcType getNpcType() const;
 
@@ -166,6 +174,9 @@ namespace MWRender
         void setViewMode(ViewMode viewMode);
 
         void updateParts();
+
+        /// Finding 928: each frame, for the player's own body: put on the gear that was waited for.
+        void showKitWhenHere();
 
         /// Rebuilds the NPC, updating their root model, animation sources, and equipment.
         void rebuild();

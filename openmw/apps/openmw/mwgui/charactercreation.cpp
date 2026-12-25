@@ -4,6 +4,10 @@
 
 #include <cstdlib>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <MyGUI_ITexture.h>
 
 #include <components/debug/debuglog.hpp>
@@ -25,6 +29,7 @@
 #include "../mwworld/player.hpp"
 
 #include "birth.hpp"
+#include "chargenanswers.hpp"
 #include "class.hpp"
 #include "inventorywindow.hpp"
 #include "race.hpp"
@@ -33,6 +38,40 @@
 
 namespace
 {
+    // Finding 1213 (OT3-2365): a page reloaded in creation starts the opening again; its scripts cannot be
+    // entered in the middle. The page keeps what the player confirmed, and each window opens with it. Nothing is
+    // applied until the player confirms it again, so no step is skipped. Elsewhere there is nothing kept.
+    void keepAnswer([[maybe_unused]] const char* key, [[maybe_unused]] const std::string& value)
+    {
+#ifdef __EMSCRIPTEN__
+        EM_ASM(
+            {
+                if (window.__omwCreationKeep)
+                    window.__omwCreationKeep(UTF8ToString($0), UTF8ToString($1));
+            },
+            key, value.c_str());
+#endif
+    }
+
+    std::string keptAnswer([[maybe_unused]] const char* key)
+    {
+        std::string out;
+#ifdef __EMSCRIPTEN__
+        char* value = static_cast<char*>(EM_ASM_PTR(
+            {
+                var v = window.__omwCreationAnswer ? window.__omwCreationAnswer(UTF8ToString($0)) : "";
+                return v ? stringToNewUTF8(v) : 0;
+            },
+            key));
+        if (value)
+        {
+            out = value;
+            std::free(value);
+        }
+#endif
+        return out;
+    }
+
     struct Response
     {
         const std::string mText;
@@ -198,7 +237,7 @@ namespace MWGui
                     mNameDialog = std::make_unique<TextInputDialog>();
                     mNameDialog->setTextLabel(
                         MWBase::Environment::get().getWindowManager()->getGameSettingString("sName", "Name"));
-                    mNameDialog->setTextInput(mPlayerName);
+                    mNameDialog->setTextInput(mPlayerName.empty() ? keptAnswer("name") : mPlayerName);
                     mNameDialog->setNextButtonShow(mCreationStage >= CSE_NameChosen);
                     mNameDialog->eventDone += MyGUI::newDelegate(this, &CharacterCreation::onNameDialogDone);
                     mNameDialog->setVisible(true);
@@ -213,6 +252,10 @@ namespace MWGui
                     mRaceDialog->eventDone += MyGUI::newDelegate(this, &CharacterCreation::onRaceDialogDone);
                     mRaceDialog->eventBack += MyGUI::newDelegate(this, &CharacterCreation::onRaceDialogBack);
                     mRaceDialog->setVisible(true);
+                    if (mPlayerRaceId.empty())
+                        if (const auto kept = splitAnswer(keptAnswer("race")); kept.size() == 4)
+                            mRaceDialog->offer(ESM::RefId::deserializeText(kept[0]), kept[1] == "1",
+                                ESM::RefId::deserializeText(kept[2]), ESM::RefId::deserializeText(kept[3]));
                     if (mCreationStage < CSE_NameChosen)
                         mCreationStage = CSE_NameChosen;
                     break;
@@ -237,6 +280,9 @@ namespace MWGui
                     mPickClassDialog->eventDone += MyGUI::newDelegate(this, &CharacterCreation::onPickClassDialogDone);
                     mPickClassDialog->eventBack += MyGUI::newDelegate(this, &CharacterCreation::onPickClassDialogBack);
                     mPickClassDialog->setVisible(true);
+                    if (mPlayerClass.mId.empty() && mPlayerClass.mName.empty())
+                        if (const auto kept = splitAnswer(keptAnswer("class")); kept.size() == 1)
+                            mPickClassDialog->offer(ESM::RefId::deserializeText(kept[0]));
                     if (mCreationStage < CSE_RaceChosen)
                         mCreationStage = CSE_RaceChosen;
                     break;
@@ -250,13 +296,16 @@ namespace MWGui
                     mBirthSignDialog->eventDone += MyGUI::newDelegate(this, &CharacterCreation::onBirthSignDialogDone);
                     mBirthSignDialog->eventBack += MyGUI::newDelegate(this, &CharacterCreation::onBirthSignDialogBack);
                     mBirthSignDialog->setVisible(true);
+                    if (mPlayerBirthSignId.empty())
+                        mBirthSignDialog->offer(ESM::RefId::deserializeText(keptAnswer("sign")));
                     if (mCreationStage < CSE_ClassChosen)
                         mCreationStage = CSE_ClassChosen;
                     break;
                 }
                 case GM_ClassCreate:
                 {
-                    if (mCreateClassDialog == nullptr)
+                    const bool firstTime = mCreateClassDialog == nullptr;
+                    if (firstTime)
                     {
                         mCreateClassDialog = std::make_unique<CreateClassDialog>();
                         mCreateClassDialog->eventDone
@@ -266,6 +315,8 @@ namespace MWGui
                     }
                     mCreateClassDialog->setNextButtonShow(mCreationStage >= CSE_ClassChosen);
                     mCreateClassDialog->setVisible(true);
+                    if (OwnClass kept; firstTime && readOwnClass(keptAnswer("class"), kept))
+                        mCreateClassDialog->offer(kept);
                     if (mCreationStage < CSE_RaceChosen)
                         mCreationStage = CSE_RaceChosen;
                     break;
@@ -431,6 +482,7 @@ namespace MWGui
             if (pickedClass)
             {
                 mPlayerClass = *pickedClass;
+                keepAnswer("class", classId.serializeText());
             }
             MWBase::Environment::get().getWindowManager()->removeDialog(std::move(mPickClassDialog));
         }
@@ -491,6 +543,7 @@ namespace MWGui
             if (!typed.empty())
             {
                 mPlayerName = typed;
+                keepAnswer("name", typed);
                 MWBase::Environment::get().getMechanicsManager()->setPlayerName(mPlayerName);
             }
             else
@@ -511,6 +564,9 @@ namespace MWGui
             {
                 MWBase::Environment::get().getMechanicsManager()->setPlayerRace(
                     data.mRace, data.isMale(), data.mHead, data.mHair);
+                keepAnswer("race",
+                    data.mRace.serializeText() + sAnswerSeparator + (data.isMale() ? "1" : "0") + sAnswerSeparator
+                        + data.mHead.serializeText() + sAnswerSeparator + data.mHair.serializeText());
             }
             MWBase::Environment::get().getWindowManager()->getInventoryWindow()->rebuildAvatar();
 
@@ -539,7 +595,10 @@ namespace MWGui
         {
             mPlayerBirthSignId = mBirthSignDialog->getBirthId();
             if (!mPlayerBirthSignId.empty())
+            {
                 MWBase::Environment::get().getMechanicsManager()->setPlayerBirthsign(mPlayerBirthSignId);
+                keepAnswer("sign", mPlayerBirthSignId.serializeText());
+            }
             MWBase::Environment::get().getWindowManager()->removeDialog(std::move(mBirthSignDialog));
         }
     }
@@ -586,6 +645,14 @@ namespace MWGui
             }
 
             MWBase::Environment::get().getMechanicsManager()->setPlayerClass(createdClass);
+            OwnClass own{ createdClass.mName, createdClass.mDescription, createdClass.mData.mSpecialization,
+                createdClass.mData.mAttribute, {}, {} };
+            for (size_t i = 0; i < own.mMajor.size(); ++i)
+            {
+                own.mMajor[i] = createdClass.mData.mSkills[i][1];
+                own.mMinor[i] = createdClass.mData.mSkills[i][0];
+            }
+            keepAnswer("class", writeOwnClass(own));
             mPlayerClass = std::move(createdClass);
 
             // Do not delete dialog, so that choices are remembered in case we want to go back and adjust them later
@@ -779,6 +846,7 @@ namespace MWGui
             = MWBase::Environment::get().getESMStore()->get<ESM::Class>().find(mGenerateClass);
 
         mPlayerClass = *generatedClass;
+        keepAnswer("class", mGenerateClass.serializeText());
     }
 
     void CharacterCreation::onGenerateClassBack()

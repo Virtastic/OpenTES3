@@ -91,8 +91,12 @@ test('retail: Fort Frostmoth altar and the temple shrines are found', { skip: !e
   assert.deepEqual(menuLocals(texts.get('bardoor')), { on: [1], open: [1], timer: ['*'] });
   assert.deepEqual(menuLocals(texts.get('holamayancover')).timer, ['*']);
   assert.deepEqual(menuLocals(texts.get('holamayancover')).open, [1]);
-  // pose scripts with a lasting effect are left alone (the crank's CellChanged Disable, the plague rock's global)
-  assert.deepEqual(menuLocals(texts.get('nchulfetingthright')), {});
+  // finding 819: the crank's visit block only hides the wall it has moved out of the way
+  assert.deepEqual(menuLocals(texts.get('nchulfetingthright')), { doonce: [1, 2], counter: ['*'] });
+  // finding 1452: a lever that floods its room starts over with the water (DECISIONS OT3-943)
+  assert.deepEqual(menuLocals(texts.get('torch_lever')), { state: [1], direction: [1], waterlift: ['*'], newwaterlevel: ['*'] });
+  assert.deepEqual(menuLocals(texts.get('changewater_-550_400')).changelevel, [1]);
+  // pose scripts with a lasting effect are left alone (the plague rock's global)
   assert.deepEqual(menuLocals(texts.get('plaguerock1')), {});
 });
 
@@ -110,6 +114,14 @@ test('menuLocals (finding 187): the done-state of a relative move is a pose, not
   assert.deepEqual(menuLocals(shishi.replace('Set doOnce to 2', 'Set doOnce to 2\n\tplayer->AddItem gold_001 5')), {});
   assert.deepEqual(menuLocals(shishi.replace('Set doOnce to 2', 'Set doOnce to 2\n\tset SomeGlobal to 1')), {});
   assert.deepEqual(menuLocals(shishi.replace('Move Z -50', 'Disable')), {});
+});
+
+test('menuLocals (finding 1452): a lever that moves the water starts over when the water does', () => {
+  const lever = 'short state\nshort direction\nif ( OnActivate == 1 )\n\tif ( state == 0 )\n\t\tset state to 1\n\t\tset direction to 1\n\t\t"somebody"->SetHealth 25\n\telse\n\t\tMessageBox "stuck"\n\tendif\nendif\nif ( direction == 1 )\n\tModWaterLevel 5\n\tif ( GetWaterLevel >= 850 )\n\t\tset direction to 0\n\tendif\nendif';
+  assert.deepEqual(menuLocals(lever), { state: [1], direction: [1] });
+  // a script that only reads the water, or that does something no second pull does again, keeps its memory
+  assert.deepEqual(menuLocals(lever.replace('ModWaterLevel 5', 'PlaySound "x"')), {});
+  assert.deepEqual(menuLocals(lever.replace('set state to 1', 'set state to 1\n\t\tplayer->AddItem gold_001 5')), {});
 });
 
 test('menuLocals (finding 175): a local reset by CellChanged is per visit; one set elsewhere is not', () => {

@@ -24,13 +24,12 @@ test('OT3-92: a sweep is one transaction -- fast, and all-or-nothing', async () 
   await store.flushAll();
   assert.ok(performance.now() - t0 < 500, 'a 1000-doc sweep stays in one cheap commit');
   for (let i = 0; i < 1000; i++) store.update(`p${i}`, (doc) => { doc.spells = ['b']; });
-  let n = 0;
-  store.setLivePositionProvider(() => { if (++n === 500) throw new Error('crash'); return undefined; });
-  await store.flushAll(); // dies half way: logged, rolled back
+  store.database.exec("CREATE TEMP TRIGGER boom BEFORE INSERT ON main.players WHEN NEW.key = 'p1' BEGIN SELECT RAISE(ABORT, 'crash'); END");
+  await store.flushAll(); // the write dies half way: logged, rolled back (one that cannot be encoded: timerguard.test.ts, finding 568)
   const peek = new PlayerStore(dataDir);
   assert.deepEqual((await peek.get('p0'))?.spells, ['a'], 'the half-done sweep left nothing behind');
   await peek.close();
-  store.setLivePositionProvider(() => undefined);
+  store.database.exec('DROP TRIGGER boom');
   await store.close(); // the rolled-back keys were still dirty, so this writes them
   const after = new PlayerStore(dataDir);
   assert.deepEqual((await after.get('p0'))?.spells, ['b']);
@@ -99,7 +98,9 @@ test('playerstore repairs saved maximums the attributes contradict', async () =>
   await store.close();
   const store2 = new PlayerStore(dataDir);
   const doc = await store2.get('control');
-  assert.deepEqual(doc?.stats?.dynamic, { hp: { c: 35, b: 57 }, mp: { c: 30, b: 30 }, ft: { c: 200, b: 200 } });
+  // OT3-2191 (finding 1121): the current keeps its share of the maximum (30 of 50 is 18 of 30), as in the
+  // engine. The template's bars are long gone; what saves 30/50 today is a Fortify Intelligence.
+  assert.deepEqual(doc?.stats?.dynamic, { hp: { c: 35, b: 57 }, mp: { c: 18, b: 30 }, ft: { c: 200, b: 200 } });
   await store2.close();
   // A real racial multiplier is left alone: a Breton Atronach is 3.5x.
   const d = { stats: { level: 3, attributes: { intelligence: 50 }, dynamic: { hp: { c: 80, b: 80 }, mp: { c: 175, b: 175 }, ft: { c: 1, b: 1 } } } };

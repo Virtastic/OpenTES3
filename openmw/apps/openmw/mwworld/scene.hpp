@@ -7,6 +7,7 @@
 
 #include "positioncellgrid.hpp"
 #include "simanchorgrid.hpp"
+#include "roomentry.hpp"
 #include "simanchorqueue.hpp"
 #include "ptr.hpp"
 
@@ -14,11 +15,16 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include <components/esm/exteriorcelllocation.hpp>
 #include <components/esm/refid.hpp>
 #include <components/misc/constants.hpp>
+
+#include "../mwmp/areaprefetch.hpp"
+#include "../mwmp/walkahead.hpp"
+#include "../mwmp/kithold.hpp"
 
 namespace osg
 {
@@ -81,6 +87,18 @@ namespace MWWorld
     public:
         using CellStoreCollection = std::set<CellStore*, std::less<>>;
 
+#ifdef __EMSCRIPTEN__
+        // OT3-1697: see MWBase::World::prefetchDestination.
+        void prefetchDestination(const ESM::RefId& cellId, const osg::Vec3f& pos, bool whole);
+        void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos);
+        void prefetchBodies(
+            const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key);
+        /// The player waits in MWMP::kBootRoom, until the next cell load: nothing around it is worth fetching.
+        void setBootRoom() { mBootRoom = true; }
+        void prefetchShown(const std::vector<ESM::RefId>& items); // see MWBase::World
+        bool playerKitHere();
+#endif
+
     private:
         struct ChangeCellGridRequest
         {
@@ -92,6 +110,7 @@ namespace MWWorld
         CellStore* mCurrentCell; // the cell the player is in
         CellStoreCollection mActiveCells;
         bool mCellChanged;
+        RoomEntry<ESM::RefId, ESM::RefNum> mRoomEntry; // sim peer only
         bool mCellLoaded = false;
         MWWorld::World& mWorld;
         MWPhysics::PhysicsSystem* mPhysics;
@@ -100,6 +119,7 @@ namespace MWWorld
         std::unique_ptr<CellPreloader> mPreloader;
         float mCellLoadingThreshold;
         float mPreloadDistance;
+        float mSelfStateAge = 0.f; // seconds since updateSelfStates
         bool mPreloadEnabled;
 
         bool mPreloadExteriorGrid;
@@ -188,14 +208,44 @@ namespace MWWorld
         // page is told which model files the nearby door destinations and exterior cells will need,
         // and fetches their bytes in the background; the cell is still built when it is entered.
         std::set<ESM::RefId> mPrefetchedCells;
-        void prefetchNearbyFiles(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos);
+        void prefetchNearbyFiles(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos, float dt);
+        MWMP::WalkAhead mWalkAhead; // finding 1662
         // urgent (OT3-482): the cell being loaded now; named again even if named before.
         void prefetchCellFiles(CellStore& cell, bool urgent = false);
-        // OT3-762: every cell a grid load around `pos` reads (the grid, then the ring within the
-        // viewing distance), in one message to the page; mode as postPrefetch in scene.cpp.
-        void prefetchGridArea(const osg::Vec3f& pos, const ESM::ExteriorCellLocation& centre, int halfGrid, int mode);
+        // OT3-762: every cell a grid load around `pos` reads (the grid, then the cells the distant
+        // terrain takes, mwmp/gridloadcells.hpp); mode as postPrefetch in scene.cpp. Urgent (1): one
+        // message to the page. Background: queued, a few cells a tick (prefetchQueuedCells).
+        void prefetchGridArea(const osg::Vec3f& pos, const ESM::ExteriorCellLocation& centre, int halfGrid, int mode,
+            const std::optional<ESM::RefId>& trip = {}, bool whole = true);
+        // mCell of an entry: an exterior's location, or an interior's id (a trip into one).
+        using AreaCell = std::variant<ESM::ExteriorCellLocation, ESM::RefId>;
+        MWMP::AreaPrefetch<AreaCell, ESM::RefId> mAreaPrefetch;
+        // WHAT THE PLAYER MAY DO ANY MOMENT, looked at every few seconds: a login's restore, a spell learnt, an amulet
+        // bought, a mark set are all seen in time. Each thing is named once a session.
+        void prefetchPlayer();
+        float mPlayerTimer = 5.f; // not in the arrival's own frames
+        // Their magic takes them somewhere: Recall to the mark (OT3-1697), an Intervention to the nearest shrine or
+        // fort (finding 930). False: the nearest one is not found yet.
+        bool prefetchMagicTrips(const std::set<ESM::RefId>& effects);
+        // Findings 928, 929, 931, 932: gear, spell effects, summoned creatures, the werewolf, whom this cell's scripts and
+        // casters bring. In idle time (postPrefetch mode 6).
+        void prefetchIdle(const std::set<ESM::RefId>& effects);
+        void addSummoned(const ESM::RefId& effect, std::vector<std::string_view>& models);
+        void addBrought(CellStore& cell, std::vector<std::string_view>& models);
+        std::set<ESM::RefId> mIdleNamed; // items, effects, records
+        std::set<const CellStore*> mIdleCells; // the active cells addBrought has looked through
+        int mIdleRound = 0;
+        MWMP::KitHold<ESM::RefId> mKitHold;
+        bool mBootRoom = false;
+        void prefetchQueuedCells();
+        void collectAreaCell(
+            const AreaCell& location, bool ring, bool remember, std::set<std::string>& seen, std::string& out);
         // Appends the files a cell's load reads to `out`, one per line, each once (`seen`).
         void collectCellFiles(CellStore& cell, bool pagedOnly, std::set<std::string>& seen, std::string& out);
+        // Finding 1766: these go to the page, and after them the gear their people may have rolled, each file once.
+        void postCellFiles(const std::string& files, int mode);
+        std::vector<std::string_view> mGearModels;
+        std::set<std::string> mGearNamed;
 #endif
         void preloadTeleportDoorDestinations(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos);
         void preloadExteriorGrid(const osg::Vec3f& playerPos, const osg::Vec3f& predictedPos);
@@ -249,6 +299,9 @@ namespace MWWorld
 
         void reloadTerrain();
 
+        /// OT3-2064: asks the scripts of buildings far away which stage is this player's (MWRender::PagedStates).
+        void updateSelfStates();
+
         void playerMoved(const osg::Vec3f& pos);
 
         void changePlayerCell(CellStore& newCell, const ESM::Position& position, bool adjustPlayerPos);
@@ -259,6 +312,10 @@ namespace MWWorld
 
         bool hasCellChanged() const;
         ///< Has the set of active cells changed, since the last frame?
+
+        /// MWScript's CellChanged for a script on something in \a cell (nullptr: a global script).
+        /// On the sim peer a room answers for itself (roomentry.hpp); everything else is hasCellChanged.
+        bool hasCellChangedFor(const CellStore* cell) const;
 
         bool hasCellLoaded() const { return mCellLoaded; }
 

@@ -22,6 +22,7 @@
 
 #include "scene_logic.hpp"
 #include "wg_device.hpp"
+#include "wg_moved.hpp"
 #include "wg_perf.hpp"
 #include "wg_post.hpp"
 #include "wg_shadows.hpp"
@@ -50,6 +51,7 @@ namespace OmwWgpu
         const std::string* glsl = nullptr; // that source, recorded on a miss for the WG5 corpus
         const void* id = nullptr; // the osg::Shader, for caching the lookup
         std::string_view stage; // "vert"/"frag"/"comp" from the osg::Shader type (omwfx names carry none)
+        std::string_view key; // OT3-1801: ShaderManager's permutation key, for the nearest-key fallback (may be empty)
     };
 
     struct TextureLevelData
@@ -224,6 +226,11 @@ namespace OmwWgpu
             (void)out;
             return false;
         }
+        // OT3-1514 (BR1): true when this draw is under exactly the state the previous draw left (the bridge's
+        // leaf under the previous leaf's StateGraph, nothing applied, set or bound since: wg_perf.hpp
+        // SameStateGate). The scene then binds what the previous full bind of the same program bound and
+        // asks only the per-draw matrices (and any block with an answer without a token). False: ask all.
+        virtual bool sameStateAsPrevious() const { return false; }
         virtual const TextureSource* texture(std::uint32_t unit) const = 0;
         // OT3-982: what the GL program of this draw says about a name uniform() had no value for
         // (scene_logic GlBinding): unused there, read at its default there, or a real miss.
@@ -312,6 +319,7 @@ namespace OmwWgpu
             std::uint32_t version = 0, width = 0, height = 0;
         };
         bool valid = false;
+        std::uint8_t refused = 0; // OT3-2277: when not: why (wg_perf.hpp Unkept)
         std::vector<Source> sources;
         std::vector<Texture> textures;
         std::vector<std::uint32_t> dirtyList; // the sources the bridge set dirty (drawKept clears them)
@@ -355,6 +363,7 @@ namespace OmwWgpu
         const void* geometry = nullptr; // the scene's VertexBuf
         std::uint64_t geometryVersion = 0;
         std::uint64_t epoch = 0, bindGroupEpoch = 0, texGen = 0, setGen = 0;
+        omw::wg::keep::Names names; // finding 1321: what it names, asked when one of the first three moved
         // the pass it was drawn in (formats and conventions)
         std::array<TexFormat, 4> colors{};
         std::uint8_t colorCount = 0, opaqueAlpha = 0, samples = 1;
@@ -406,6 +415,8 @@ namespace OmwWgpu
         OcclusionKey occlusion;
         // OT3-1029 (round 11): filled (valid) when the draw can be kept for a later frame (KeptDraw).
         KeptDraw* record = nullptr;
+        // Finding 827: the interface: never drawn without a piece (PipelineNeed::Now).
+        bool gui = false;
     };
 
     struct PassTarget
@@ -423,6 +434,9 @@ namespace OmwWgpu
         // The camera publishes a water clip plane (`clipPlane`, water.cpp RTT cameras, WG8):
         // vertex modules get their .clip variant when the adapter has clip-distances.
         bool clipPlane = false;
+        // OT3-2084: this camera draws one small program once and is then read back or switched off (the
+        // world map overlay): its pipeline is made at once, past the per-frame budget (OT3-1789).
+        bool syncPipelines = false;
         // Conventions (wg_conventions.hpp): a canvas pass has native rows, a texture pass has y
         // flipped; both are standard Z (WG9: reversed-Z not adopted, wg_shadows.hpp
         // sceneDepthConvention). The bridge remaps the projection matrices the same way
@@ -470,6 +484,7 @@ namespace OmwWgpu
         // OT3-982: missingUniforms/missingTextures count only real misses (GL has a value or nobody
         // could tell); the GL-default and GL-unused ones are counted apart and listed by name.
         std::uint64_t missingModules = 0, missingUniforms = 0, missingTextures = 0;
+        std::uint64_t fallbackDraws = 0; // OT3-1801: drawn with the nearest baked key instead of skipped
         std::uint64_t glDefaultUniforms = 0, unusedUniforms = 0, glDefaultTextures = 0, unusedTextures = 0;
     };
 
@@ -484,6 +499,20 @@ namespace OmwWgpu
         bool beginFrame(std::uint64_t frameNumber);
         void endFrame();
         bool inFrame() const;
+        // OT3-2084: draws skipped so far whose pipeline is still compiling and will land (it only grows).
+        std::uint64_t waitingDraws() const;
+        // Finding 829: the last frame left such a draw out.
+        bool pictureWaiting() const;
+        // Draws skipped so far for want of a pipeline: those, and the ones whose pipeline failed (OT3-2100).
+        std::uint64_t deferredDraws() const;
+        // OT3-1653: whether the texture is on the GPU as `src` describes it (its bytes are not needed again).
+        bool textureUploaded(const TextureSource& src) const;
+        // OT3-2219: the uniforms and samplers the baked module of this GLSL (as WebGL would compile it) reads;
+        // false when the bake does not hold it (wg_gllink.hpp Resolver).
+        bool bakedNames(const std::string& glsl, std::vector<omw::wg::gllink::Name>& out) const;
+        // OT3-2095: TextureSource::sampler of textures already drawn was changed: whatever was bound with the
+        // old ones is looked up again.
+        void samplersChanged();
 
         void beginPass(const PassTarget& target);
         void endPass();

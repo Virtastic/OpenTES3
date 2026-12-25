@@ -55,9 +55,20 @@ const float WOBBLY_SHORE_FADE_DISTANCE = 6200.0;   // fade out wobbly shores to 
 
 // -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -- -
 
+// OT3-2066: the sea follows the weather's wind (water.cpp, from waterlook.hpp Sea). x: the sea state, 0 calm
+// (Clear, Cloudy) to 1 (Ashstorm, Blight, Blizzard), eased; y: the wave travel the wind added so far, on
+// top of the calm drift; z: 1 = the far sea takes a larger octave (mid and high). All 0 = the calm sea.
+// The travel is summed on the CPU: a speed that changes, times the clock, would race the whole sea
+// sideways for as long as the weather changes.
+uniform vec4 waterSea;
+const float WAVE_CHOPPYNESS_STORM = 0.12;
+const float SEA_FAR_START = 6000.0; // the wave map repeats every 3600 units: from here it reads as a grid
+const float SEA_FAR_END = 16000.0;
+
 vec2 normalCoords(vec2 uv, float scale, float speed, float time, float timer1, float timer2, vec3 previousNormal)
 {
-  return uv * (WAVE_SCALE * scale) + WIND_DIR * time * (WIND_SPEED * speed) -(previousNormal.xy/previousNormal.zz) * WAVE_CHOPPYNESS + vec2(time * timer1,time * timer2);
+  return uv * (WAVE_SCALE * scale) + WIND_DIR * ((time * WIND_SPEED + sign(time) * waterSea.y) * speed)
+      - (previousNormal.xy/previousNormal.zz) * mix(WAVE_CHOPPYNESS, WAVE_CHOPPYNESS_STORM, waterSea.x) + vec2(time * timer1,time * timer2);
 }
 
 uniform sampler2D rippleMap;
@@ -96,7 +107,8 @@ uniform vec2 screenRes;
 #if @webWaterRealism
 #include "lib/water/caustics.glsl"
 // x caustic strength (setting x the water class's share; 0 = off), y colour (1 = absorption, region
-// colour, Snell's ring), z shore foam (0 = off). Set each frame by water.cpp (RainSettingsUpdater).
+// colour, Snell's ring), z shore foam (0 = off), w shore tint (OT3-2067, 0 = off). Set each frame by
+// water.cpp (RainSettingsUpdater).
 uniform vec4 waterLook;
 uniform vec3 waterAbsorb;      // Beer-Lambert k per unit, per channel (the class's k per metre / 70)
 uniform vec3 waterDeep;        // the class's deep (in-scattered) colour, linear
@@ -104,6 +116,11 @@ uniform vec3 underwaterColour; // U2's fog colour under water (the depths seen b
 const float CAUSTIC_SCALE = 1.0 / 180.0;
 const float CAUSTIC_FADE_DEPTH = 350.0; // caustics fade by e over 5 m of water above the floor
 const float FOAM_DEPTH = 28.0;          // the foam band: vertical water depth under 0.4 m
+// OT3-2067: the shallows' tint, by vertical water depth: from the waterline up to NEAR, full to FROM, gone at TO.
+const float SHORE_TINT_NEAR = 30.0;
+const float SHORE_TINT_FROM = 60.0;
+const float SHORE_TINT_TO = 220.0;      // about 3 m
+const float SHORE_SOFT_DEPTH = 6.0;     // the waterline fades into the floor over the first 8 cm
 #endif
 // ---- end OT3 realistic water ----
 
@@ -120,6 +137,36 @@ uniform vec4 sun_specular;
 #else
 uniform DirectionalLight sun;
 #endif
+
+// OT3-1517 IW1: interior water. waterInterior 1 drops the fixed interior "sun" glint (and its scattering, via
+// sunSpec.a) and lights the surface with the nearest lamps that reach it, picked on the CPU (water.cpp,
+// components/sceneutil/waterlamps.hpp). Exterior or [Water] web interior lamp glint = false: 0 and count 0, the
+// stock path. Constant bound 4 with an early break: no texture sampling in the loop (WebGL2 and FXC safe).
+uniform float waterInterior;
+uniform int waterLightCount;
+uniform vec4 waterLights[4];      // view-space position .xyz, radius .w
+uniform vec4 waterLightColors[4]; // specular .rgb
+
+const float WATER_LAMP_HARDNESS = 200.0;
+
+vec3 waterLampSpecular(vec3 viewPos, vec3 viewNormal)
+{
+    vec3 sum = vec3(0.0);
+    vec3 v = normalize(-viewPos);
+    for (int i = 0; i < 4; ++i)
+    {
+        if (i >= waterLightCount)
+            break;
+        vec3 toLight = waterLights[i].xyz - viewPos;
+        float d = length(toLight);
+        float r = waterLights[i].w;
+        // the light manager's own edge fade, so a lamp entering or leaving the 4 does not pop at its edge
+        float fade = 1.0 - smoothstep(0.75 * r, r, d);
+        vec3 h = normalize(toLight / max(d, 0.0001) + v);
+        sum += pow(max(dot(viewNormal, h), 0.0), WATER_LAMP_HARDNESS) * fade * waterLightColors[i].rgb;
+    }
+    return sum;
+}
 
 void main(void)
 {
@@ -156,14 +203,23 @@ void main(void)
     float distortionLevel = 2.0;
     rippleAdd += distortionLevel * vec3(texture2D(rippleMap, rippleMapUV).ba * blendFar * blendClose, 0.0);
 
-    vec2 bigWaves = BIG_WAVES;
-    vec2 midWaves = mix(MID_WAVES, MID_WAVES_RAIN, rainIntensity);
+    vec2 bigWaves = BIG_WAVES * (1.0 + 1.5 * waterSea.x);
+    vec2 midWaves = mix(MID_WAVES, MID_WAVES_RAIN, rainIntensity) * (1.0 + waterSea.x);
     vec2 smallWaves = mix(SMALL_WAVES, SMALL_WAVES_RAIN, rainIntensity);
-    float bump = mix(BUMP,BUMP_RAIN,rainIntensity);
+    float bump = max(mix(BUMP,BUMP_RAIN,rainIntensity), BUMP * (1.0 + 1.2 * waterSea.x));
 
     vec3 normal = (normal0 * bigWaves.x + normal1 * bigWaves.y + normal2 * midWaves.x +
                    normal3 * midWaves.y + normal4 * smallWaves.x + normal5 * smallWaves.y + rippleAdd);
     normal = normalize(vec3(-normal.x * bump, -normal.y * bump, normal.z));
+
+    // OT3-2066: far out only the two largest octaves survive the mipmaps, and their repeat shows as rows.
+    // Blend them toward one octave four times larger and as steep as they are.
+    if (waterSea.z > 0.5)
+    {
+        vec3 normalFar = 2.0 * texture2D(normalMap, normalCoords(UV, 0.0125, 0.02, waterTimer, -0.004, -0.0015, vec3(0.0, 0.0, 1.0))).rgb - 1.0;
+        float seaFar = 0.85 * smoothstep(SEA_FAR_START, SEA_FAR_END, distance(position.xyz, (gl_ModelViewMatrixInverse * vec4(0.0, 0.0, 0.0, 1.0)).xyz));
+        normal = normalize(mix(normal, normalize(vec3(-normalFar.xy * bump * 0.35, 1.0)), seaFar));
+    }
 
     vec3 sunWorldDir = normalize((gl_ModelViewMatrixInverse * sun.position).xyz);
     vec3 cameraPos = (gl_ModelViewMatrixInverse * vec4(0,0,0,1)).xyz;
@@ -219,6 +275,8 @@ void main(void)
     vec4 sunSpec = sun.specular;
     // alpha component is sun visibility; we want to start fading lighting effects when visibility is low
     sunSpec.a = min(1.0, sunSpec.a / SUN_SPEC_FADING_THRESHOLD);
+    if (waterInterior > 0.5)
+        sunSpec.a = 0.0; // OT3-1517 IW1: no fake-sun glint or scattering on interior water
 
     // specular
     const float SPEC_MAGIC = 1.55; // from the original blender shader, changing it makes the spec vanish or become too bright
@@ -278,6 +336,15 @@ void main(void)
         // light the water itself scatters (its deep colour, lit by the sun).
         vec3 transmit = exp(-waterAbsorb * (waterDepthDistorted + omwFloorDepth));
         refraction = refraction * transmit + waterColor * (1.0 - transmit);
+        // OT3-2067: the shallows are lighter than the deep: the light that reaches the floor and back
+        // brings out the water's own colour (this place's class: turquoise coast, olive swamp, slate north).
+        if (waterLook.w > 0.0)
+        {
+            float shallow = smoothstep(0.0, SHORE_TINT_NEAR, omwFloorDepth) * (1.0 - smoothstep(SHORE_TINT_FROM, SHORE_TINT_TO, omwFloorDepth)) * waterLook.w;
+            vec3 shoreLight = sun.diffuse.rgb * max(sunWorldDir.z, 0.0) * shadow + sun.ambient.rgb;
+            vec3 shoreColour = min(waterDeep * 3.0 + vec3(0.03, 0.06, 0.05), vec3(1.0)) * shoreLight;
+            refraction = mix(refraction, shoreColour, shallow * 0.22);
+        }
         // ---- end OT3 realistic water ----
     }
 #endif
@@ -316,7 +383,10 @@ void main(void)
     gl_FragData[0].a = waterTransparency;
 #endif
 
-    vec3 pointSpecular = doSpecularLighting(gl_FragCoord.xy, (gl_ModelViewMatrix * vec4(position.xyz, 1.0)).xyz, normalize(gl_NormalMatrix * specNormal));
+    vec3 lampViewPos = (gl_ModelViewMatrix * vec4(position.xyz, 1.0)).xyz;
+    vec3 lampViewNormal = normalize(gl_NormalMatrix * specNormal);
+    vec3 pointSpecular = waterInterior > 0.5 ? waterLampSpecular(lampViewPos, lampViewNormal)
+                                             : doSpecularLighting(gl_FragCoord.xy, lampViewPos, lampViewNormal);
     pointSpecular *= SPEC_BRIGHTNESS;
 
     gl_FragData[0].rgb += specular * sunSpec.rgb + rainSpecular + pointSpecular;
@@ -336,6 +406,9 @@ void main(void)
 
     // ---- OT3 realistic water: shore foam from the refraction depth (OT3-1147) ----
 #if @waterRefraction && @webWaterRealism
+    // OT3-2067: the last centimetres of water fade into the floor, so the sea does not end in a cut line
+    if (cameraPos.z >= 0.0 && waterLook.w > 0.0)
+        gl_FragData[0].rgb = mix(rawRefraction, gl_FragData[0].rgb, mix(1.0, smoothstep(0.0, SHORE_SOFT_DEPTH, omwFloorDepth), waterLook.w));
     if (cameraPos.z >= 0.0 && waterLook.z > 0.0)
     {
         // a band where the water is under FOAM_DEPTH deep, broken and moved by the wave normals

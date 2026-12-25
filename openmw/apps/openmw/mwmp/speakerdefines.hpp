@@ -17,11 +17,14 @@
 // in %Faction", "I am %name, %class and a member of the Mages Guild", the Legion's "You are now a
 // %NextPCRank") still read "%Faction" in a relogged player's journal.
 //
-// fillSpeakerDefines fills those six from facts the caller takes from the speaker's NPC record
-// (and the player's rank in the speaker's faction for %NextPCRank), case-insensitively, before
+// Finding 421: "%PCRank" is one of them too. It is the player's rank in the SPEAKER's faction, 286
+// topic responses use it, and it was left to the engine's pass as if it were the player's own: the
+// journal read "Oh? Let me see these books, %PCRank." after every relog, one client error each.
+//
+// fillSpeakerDefines fills those seven from facts the caller takes from the speaker's NPC record
+// (and the player's rank in the speaker's faction for the two PC ranks), case-insensitively, before
 // the engine's own pass fills the player's and the globals'. A fact left empty leaves its escape
-// for that pass, as before. %PC... escapes are never touched: after the '%' they start with "pc"
-// (%PCName, %PCRank), except %PCNextRank, which the engine reads from the speaker as well.
+// for that pass, as before. The player's own (%PCName, %PCClass, %PCRace) are never touched.
 #include <cctype>
 #include <cstddef>
 #include <string>
@@ -37,16 +40,18 @@ namespace MWMP
         std::string cls;
         std::string faction;
         std::string rank;
+        std::string pcRank;
         std::string nextPcRank;
     };
 
     inline std::string fillSpeakerDefines(std::string_view text, const SpeakerFacts& facts)
     {
         // Longest first: %nextpcrank before %rank would not matter (different letters after
-        // '%'), but %pcnextrank must be tried before anything %pc... is skipped.
+        // '%'); the %pc... ones listed here are the two the engine reads from the speaker.
         const std::pair<std::string_view, const std::string*> tokens[] = {
             { "nextpcrank", &facts.nextPcRank },
             { "pcnextrank", &facts.nextPcRank },
+            { "pcrank", &facts.pcRank },
             { "faction", &facts.faction },
             { "class", &facts.cls },
             { "race", &facts.race },

@@ -80,6 +80,7 @@ interface State {
   uiUntil?: number;
   hiddenSince?: number;
   loadStart?: number;
+  doorAt?: number; // finding 2200: went through a door, not arrived yet (also out of a fight, where no grace is given)
   arriveUntil?: number;
   busySince?: number; // the current busy stretch (for AFK)
   claimSince?: number; // OT3-580: the current unbroken window/hidden claim (for maxBusyMs)
@@ -140,6 +141,7 @@ export class BusyFlags {
   loading(p: Player): void {
     const s = this.s(p.id);
     const now = this.d.now();
+    s.doorAt = now;
     // OT3-322 (review 2026-11-13): the load is the client's claim and arriving outranks combat,
     // so an attacker sending UiBusy{loading} after each swing was shielded from every reply. A
     // player who ATTACKED or CAST within recentCombatMs gets no grace from a load; one who was
@@ -160,6 +162,7 @@ export class BusyFlags {
    *  an exterior border, a teleport by script or an older client gets none. */
   arrived(p: Player, changedCell: boolean): void {
     const s = this.st.get(p.id);
+    if (s && changedCell) s.doorAt = undefined;
     if (!s || s.loadStart === undefined || !changedCell) return;
     const now = this.d.now();
     s.arriveUntil = Math.min(s.loadStart + this.cfg.arrivalCapMs, now + this.cfg.arrivalGraceMs);
@@ -167,6 +170,9 @@ export class BusyFlags {
     s.lastActivity = now;
     this.update(p);
   }
+
+  /** Finding 2200: when they went through a door whose far side their page is still loading. */
+  atDoorSince(id: number): number | undefined { return this.st.get(id)?.doorAt; }
 
   /** A PlayerInput frame: `active` = movement, strafe, jump or attack held. */
   input(p: Player, active: boolean): void {
@@ -284,6 +290,12 @@ export class BusyFlags {
   /** No PvP damage lands, no duel can be asked. */
   pvpShielded(id: number): boolean {
     return this.cfg.pvpShield && this.isBusy(id);
+  }
+
+  /** Finding 1534: since when a window (or a hidden tab over one) has been claimed without a break; undefined: none is. */
+  windowSince(id: number): number | undefined {
+    const s = this.st.get(id);
+    return s !== undefined && (this.uiClaimed(s, this.d.now()) || s.hiddenSince !== undefined) ? s.claimSince : undefined;
   }
 
   /** Hit, or attacked/cast, within recentCombatMs. */

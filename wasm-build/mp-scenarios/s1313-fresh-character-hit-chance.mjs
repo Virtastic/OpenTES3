@@ -50,17 +50,28 @@
 // connect the peer then missed. Now nothing is predicted (window.omw.state.hitPredicted stays
 // unset) and each miss the peer rolls is told to the client (SelfBlow), which plays vanilla's miss
 // cue on the body its swing met (window.omw.state.selfMiss counts them): never more cues than the
-// peer's misses, and at least one when the peer missed. Needs the engine and the peer with OT3-1093.
+// peer's misses. Needs the engine and the peer with OT3-1093.
+// VERDICT 1918: nine in ten of the peer's misses are heard, none too many; NOT JUDGED (red) under ten misses. Since finding 1918 the
+// verdict names the body it is about. The line here is good and the swings are 1.5 s apart, where the old build lost nothing
+// either: a PASS says that naming the body breaks nothing, not that a slow line is mended.
+// THEN, WHATEVER CAME BEFORE, ABOUT 3 MINUTES ON EMPTY GROUND (findings 1927 and 1918): twenty full blows with an iron longsword (hold 0.6 s, one
+// every 2.6 s) at a dremora_ttpc (placed by scriptspawn:; peaceful, 225 health, immune to normal weapons, so it outlives them all). Ten
+// on the good line, looking a quarter turn aside while the arm is back and at it as the button goes up: the blow has to go where the
+// player looks now. Ten more while what the page SENDS is held for the first 0.8 s of every 2.6 s, so that press and release arrive
+// together: as many blows, and as hard. VERDICT 1927: the simulator's own "avatar blow: strength=" lines. VERDICT 1918 for that stretch:
+// at least five misses, eight in ten of them heard. The Lua model of the first build of 1927 (deeb2adb6): most of the ten go past.
 import assert from 'node:assert/strict';
 import { focus, leashed, probeOf, swingUntil } from './_realfight.mjs';
 import { BOOT, PEACEFUL, RETAIL, SEYDA, STEP, pickShared, srvEvents } from './_phase.mjs';
 import { barsOf, closeWindows, heldByPeer, raisePool, snapTo } from './_dayone.mjs';
-import { fatigueTerm, judgeRate, pairRolls, rollFaults, rollVanilla, vanillaChance } from './_hitroll.mjs';
+import { CATCH, blowsOf, holdSends, judgeBlows, strikeBlows } from './_heldline.mjs';
+import { WATCH } from './s2020-friends-copy-keeps-up.mjs';
+import { cueVerdict, fatigueTerm, judgeRate, pairRolls, parseBlow, rollFaults, rollVanilla, vanillaChance } from './_hitroll.mjs';
 
 export const managedPeer = true;
 export const serverRules = 'respawnCellKey = ""';
 export const bootTimeoutMs = 420_000;
-export const timeoutMs = 50 * 60_000;
+export const timeoutMs = 56 * 60_000;
 
 const SWINGS = Number(process.env.OMW_S1313_SWINGS || 12); // connecting blows wanted per mark and kit
 const SEGMENT_MS = Number(process.env.OMW_S1313_SEGMENT_MS || 150_000);
@@ -77,14 +88,77 @@ const CRAB_AT = { x: -15218, y: -67712, z: 200 }; // Morrowind.esm, cell -2,-9 (
 const RAT_SPOT = { x: -12500, y: -53100, z: 512 }; // -2,-7: the peer rolls rats, scribs, foragers there (s171)
 const GUARD = 'imperial guard';
 const GUARD_AT = { x: -11433, y: -67760, z: 322 }; // Morrowind.esm, one of -2,-9's three guards
+const MARK = 'dremora_ttpc', LONG = 'iron longsword'; // the held line
+const BLOWS = 10, HOLD_MS = 600, EVERY_MS = 2_600, HOLE_MS = 800;
 const f1 = (n) => (Number.isFinite(n) ? n.toFixed(1) : String(n));
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   if (!ctx.startSimPeer(SEYDA)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
-  const c = await ctx.launchClient('fresh', '', BOOT);
+  const c = await ctx.launchClient('fresh', '', { ...BOOT, newDocScript: CATCH });
   await c.waitFor('window.omw.state.state === "Joined"', 60_000, 'joined');
   await heldByPeer(c, 'Seyda Neen', 300_000);
+  const bad = [];
+  for (const part of [hitChance, heldLine]) await part(ctx, c).catch((e) => { ctx.log(`${part.name}: ${e.message}`); bad.push(e.message); });
+  if (bad.length) throw new Error(bad.join('\n'));
+}
+
+/** Findings 1927 and 1918 on a line that holds what the page sends. */
+async function heldLine(ctx, c) {
+  const said = {};
+  const tell = (n, [how, why]) => { said[n] = how; ctx.log(`VERDICT ${n} ${how}: ${why}`); };
+  try {
+    if (String(await c.eval('window.omw.state.uiMode')) !== 'none') await closeWindows(ctx, c).catch(() => {});
+    await snapTo(ctx, c, { ...WATCH, z: 400 }, { what: 'the empty ground of -5,-6', within: 300 });
+    const b = await barsOf(c);
+    if (b && b.b < 150) await raisePool(c, 120);
+    else if (b) await c.cmd(`sethp:${b.b}`);
+    await focus(c);
+    await c.cmd(`scriptspawn:${MARK}`);
+    await c.waitFor(`(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(MARK)}];return !!r&&!r.dead;})()`, 60_000, `the ${MARK} stands there`);
+    await c.cmd(`equip:${LONG}:16`);
+    await c.waitFor(`(window.omw.state.equippedIds||"").indexOf(${JSON.stringify(LONG)}) >= 0`, 15_000, `the ${LONG} is in hand`);
+    await c.cmd('stance:weapon');
+    await c.waitFor('window.omw.state.stance === "weapon"', 10_000, 'the sword is drawn');
+    const cuesNow = async () => Number(await c.eval('String(window.omw.state.selfMiss||"0")')) || 0;
+    /** Ten blows from the page's clock t0 (an expression) on; the simulator's lines of them. */
+    const stretch = async (t0, turn) => {
+      const m = await probeOf(c, MARK);
+      if (!m) throw new Error(`the ${MARK} is gone`);
+      const from = Date.now(), cues = await cuesNow();
+      await c.eval(`(${strikeBlows.toString()})(window, ${JSON.stringify(MARK)}, ${BLOWS}, ${EVERY_MS}, ${HOLD_MS}, ${t0}, ${turn})`);
+      await c.waitFor('window.__blows.done === true', BLOWS * EVERY_MS + 30_000, 'the ten blows');
+      await ctx.sleep(3_000); // the last one's lines and its cue
+      const hp = await barsOf(c);
+      if (!hp || !(hp.c > 0)) throw new Error('the player died in the ten blows');
+      const texts = srvEvents(ctx, 'simpeer.output', 2_000_000).filter((e) => Date.parse(e.ts) >= from).map((e) => String(e.text ?? ''));
+      return { ...JSON.parse(await c.eval('JSON.stringify(window.__blows)')), blows: blowsOf(texts, parseBlow), misses: pairRolls(texts).filter((p) => !p.success).length, cues: (await cuesNow()) - cues };
+    };
+    const beside = async () => { const m = await probeOf(c, MARK); if (m) await snapTo(ctx, c, { x: m.x + 90, y: m.y, z: m.z + 16 }, { what: `beside the ${MARK}`, within: 250 }); await ctx.sleep(1_500); };
+    await beside();
+    const good = await stretch('performance.now() + 500', true);
+    const b1 = await barsOf(c);
+    if (b1 && b1.c > 0) await c.cmd(`sethp:${b1.b}`);
+    await beside();
+    const made = String(await c.eval(`(${holdSends.toString()})(window, ${HOLE_MS}, ${EVERY_MS}, 1000)`));
+    if (made !== 'ok') throw new Error(`what the page sends could not be held: ${made}`);
+    let held, line;
+    try {
+      held = await stretch('window.__heldSends.t0', false);
+      line = JSON.parse(await c.eval('(function(){var L=window.__heldSends;return JSON.stringify({holes:L.holes,held:L.held,same:L.same()});})()'));
+    } finally { await c.eval('window.__heldSends && window.__heldSends.end(); 1').catch(() => {}); }
+    ctx.log(`the held line: ${line.held} messages held in ${line.holes} holes; the page saw no mark ${good.blind} and ${held.blind} times`);
+    tell(1927, judgeBlows(good, held, line));
+    tell(1918, cueVerdict(held.misses, held.cues, { least: 5, share: 0.8 }));
+  } catch (e) {
+    for (const n of [1927, 1918]) if (!said[n]) tell(n, ['NOT JUDGED', String(e.message).split('\n')[0]]);
+  }
+  const red = Object.entries(said).filter(([, how]) => how !== 'PASS');
+  if (red.length) throw new Error(`the held line: ${red.map(([n, how]) => `VERDICT ${n} ${how}`).join(', ')} (the lines above say why)`);
+}
+
+/** What a new character's blows are rolled from (the header's first part). */
+async function hitChance(ctx, c) {
   const skillOf = async (id) => { await c.cmd(`skillof:${id}`); await ctx.sleep(300); return Number(await c.eval('String(window.omw.state.skillOf||"-1")')); };
   const attrOf = async (id) => {
     await c.cmd(`attrof:${id}`); await ctx.sleep(300);
@@ -138,7 +212,7 @@ export default async function run(ctx) {
   const segments = [];
   const missing = [];
   const mirrorN = async (k) => Number(await c.eval(`String(window.omw.state[${JSON.stringify(k)}]||"0")`)) || 0;
-  const selfMiss0 = await mirrorN('selfMiss'); // OT3-1093
+  const selfMiss0 = await mirrorN('selfMiss'), firstBlow = Date.now(); // OT3-1093
   // One mark, both kits: swing until SWINGS blows have been rolled on it, it dies, or the budget ends.
   async function fight(label, rec, getTarget) {
     for (const kit of KITS) {
@@ -240,13 +314,15 @@ export default async function run(ctx) {
   ctx.log(`HIT RATE overall: ${jAll.observed} of ${jAll.n}, expected ${f1(jAll.expected)} (z ${f1(jAll.z)}); live 2026-12-01 had 2 of 127`);
   for (const p of all.slice(0, 1)) { const v = rollVanilla(p); ctx.log(`first roll recomputed: attack ${f1(v?.attack)} defense ${f1(v?.defense)} chance ${v?.chance} (logged ${p.chance})`); }
   // OT3-1093: the feel follows the peer's roll.
-  const peerMisses = all.filter((p) => !p.success).length;
+  // Every miss of the run, also one at a body beside the mark: its cue is counted too.
+  const peerMisses = pairsSince(firstBlow).filter((p) => !p.success).length;
   const cues = (await mirrorN('selfMiss')) - selfMiss0;
   const predicted = await mirrorN('hitPredicted');
   ctx.log(`OT3-1093: the peer rolled ${peerMisses} misses; the client played ${cues} miss cues from its verdicts; local hit predictions ${predicted}`);
   if (predicted > 0) fails.push(`the client predicted ${predicted} hits from its own roll (hitPrediction must be off by default: the peer's roll is the one that lands)`);
-  if (cues > peerMisses) fails.push(`the client played ${cues} miss cues for ${peerMisses} misses the peer rolled: a cue came from something other than the peer's verdict`);
-  if (peerMisses > 0 && cues === 0) fails.push(`the peer rolled ${peerMisses} misses and the client heard none of them (no SelfBlow reached combat.lua, or no swing met a body on the client)`);
+  const [how, why] = cueVerdict(peerMisses, cues);
+  ctx.log(`VERDICT 1918 ${how}: ${why}`);
+  if (how !== 'PASS') fails.push(`VERDICT 1918 ${how}: ${why}`);
   const errs = c.luaErrors();
   if (errs.length) fails.push('Lua errors:\n' + errs.join('\n'));
   assert.ok(fails.length === 0, 'a fresh character\'s blows are not rolled as vanilla rolls them:\n  - ' + fails.join('\n  - '));

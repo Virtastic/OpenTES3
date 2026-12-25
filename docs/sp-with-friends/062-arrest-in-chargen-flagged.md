@@ -19,7 +19,7 @@
 
 ## What happened live (release 6, 2026-12-01, `docker logs opentes3-mp`, read in pass 26)
 
-Vibe (account outlander-ed940c, a new character still in creation: `character.created` came at 17:13:08) took the
+Player B (a new character still in creation: `character.created` came at 17:13:08) took the
 office's goods (bread, eggs, jerky, silverware, bottles, a basket ...), was caught (`quest.crime_client_report` theft
 650, `quest.thief_shout` 17:10:17) and the arrest confiscated them at 17:10:18: 21 `world.confiscated_refused` with
 `reason: not_stolen`, each with a moderation note on the account.
@@ -52,7 +52,7 @@ after creation still notes `confiscated_not_stolen`. It fails on the old code. c
 
 - `item.unexplained_increase` for a torch and shoes of a character created at 17:13:08 (declared at -2,-9 within 15 s
   of the office door): finding 058's case, fixed unbaked by 60ec12da7.
-- WHEEZYOUTTAHERE's agility 40 -> 65 one second after a death wait ended (17:03:11, again at 17:09:24;
+- Player W's agility 40 -> 65 one second after a death wait ended (17:03:11, again at 17:09:24;
   `state.implausible_gain stat_raise`, `state.progress_implausible attr_no_level` observe): traced in pass 27. Not a
   damaged attribute: The Lover's +25 is on the base, a corpse has it taken off, and the corpse's base was declared and
   stored. Finding 063 (dc64aefc4).

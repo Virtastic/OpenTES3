@@ -10,7 +10,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { srcMatch } from './srcassert';
 import { readFileSync } from 'node:fs';
-import { dist, holdersOf, infoOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, skipWithout } from './sideplan';
+import { MW, dist, holdersOf, infoOf, journeyRow, journeyText, placesOf, retail, retailSkip, scenarioExports, scenarioFile, skipWithout } from './sideplan';
 
 const FILE = scenarioFile('s1267');
 const skip = skipWithout(FILE);
@@ -63,6 +63,13 @@ test('s1267 on the retail masters: the INFOs, Umbra and the planner agree with t
   assert.equal(talk[10], m.INFO.rumour);
   assert.equal(talk[20], m.INFO.name);
   assert.equal(talk[30], m.INFO.warrior);
-  assert.deepEqual(p.steps.find((x) => x.stage === 40)?.choices?.map((c) => [c.n, c.expectInfo]), [[1, m.INFO.fight]]);
+  // 40 (he attacks the character) and 50 (they decline) are two ends of one question: nobody asks him again while he fights. The
+  // plan of the quest declines since 42f4ce705, the duel is a plan of its own; before, one plan fought him and then declined.
+  assert.deepEqual(p.steps.find((x) => x.stage === 50)?.choices?.map((c) => [c.n, c.expectInfo]), [[2, m.INFO.spare]]);
+  assert.equal(p.steps.some((x) => x.stage === 40), false);
+  const { buildPlans } = await import('../tools/quest-plans.mjs' as string) as { buildPlans: (f: string[], o: object) => { plans: NonNullable<ReturnType<typeof plan>>[] } };
+  const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
+  const duel = buildPlans(defaultContentList(MW!), { quests: /^ms_umbra$/, endings: true }).plans.find((x) => x.id === 'ms_umbra+40');
+  assert.deepEqual(duel?.steps.find((x) => x.stage === 40)?.choices?.map((c) => [c.n, c.expectInfo]), [[1, m.INFO.fight]]);
   assert.deepEqual(presetsOf(p), ['misc']);
 });

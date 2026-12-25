@@ -256,3 +256,18 @@ test('OT3-920: the quiet hooks are called from the WebGPU loop (omw_webgpu.cpp):
   const lost = dev.slice(dev.indexOf('void onDeviceLost'), dev.indexOf('void onDevice('));
   srcMatch(lost, /omw::wg::hiddenGlLoud\(\);/);
 });
+
+test('OT3-2219: a program the bake holds is not compiled in the hidden context (wg_gllink.hpp, host-tested), and the bridge puts that in place before anything that saves or counts the same entry points', opts, () => {
+  const bridge = readFileSync(join(ROOT, 'wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
+  const sync = bridge.slice(bridge.indexOf('void syncGlQuiet(osg::State* state)'));
+  const programs = sync.indexOf('quietPrograms(*ext, quiet);');
+  const silence = sync.indexOf('gQuietExtensions.silence(*ext);');
+  assert.ok(programs > 0 && silence > programs, 'before silence(): a loud context gets the glUseProgram that knows them');
+  const frame = bridge.slice(bridge.indexOf('bool Recorder::ensureFrame('));
+  assert.ok(frame.indexOf('syncGlQuiet(&state);') > 0 && frame.indexOf('syncGlQuiet(&state);') < frame.indexOf('gLinkCounter.install(*ext)'),
+    'the link counter (the uniform slots\' epoch) counts the links that are not made too');
+  srcMatch(bridge, /return Scene::instance\(\)\.bakedNames\(glsl, out\);/);
+  // The key is the text WebGL gets, as the module's own (osg_wgpu_bridge.cpp shaderInfo).
+  const scene = readFileSync(join(ROOT, 'wasm-build', 'webgpu', 'wgpu_scene.cpp'), 'utf8');
+  srcMatch(scene, /bool Scene::bakedNames\([\s\S]{0,400}sha256Hex\(glsl\)\.substr\(0, 16\)[\s\S]{0,900}namesRead\(r, code, out\);/);
+});

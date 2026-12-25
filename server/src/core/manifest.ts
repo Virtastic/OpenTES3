@@ -285,6 +285,13 @@ export class EngineGate {
     return { ok: true };
   }
 
+  /** Finding 1497: the word an old build is refused with. A tab of the version before this release stands in a box at
+   *  BAD_ENGINE until the player thinks of F5; at BAD_CONTENT it reloads itself, once, and gets the new version. Later
+   *  versions reload at BAD_ENGINE (OT3-1962), so no other build belongs in this list. */
+  static refusal(hash: string, detail: string): { code: 'BAD_ENGINE' | 'BAD_CONTENT'; detail: string } {
+    return hash === '541aa95e601e' ? { code: 'BAD_CONTENT', detail: 'the game was updated' } : { code: 'BAD_ENGINE', detail };
+  }
+
   release(): void {
     if (this.holders > 0) this.holders--;
     // A PINNED canonical is the operator's, not the session's, so an emptying server must not

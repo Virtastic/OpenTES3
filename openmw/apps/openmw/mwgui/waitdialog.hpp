@@ -83,6 +83,7 @@ namespace MWGui
 
         void setCanRest(bool canRest);
 
+        bool enemyCameSince(); // finding 1293: asked again at the button, on a multiplayer client
         void startWaiting(int hoursToWait);
         void stopWaiting();
     };

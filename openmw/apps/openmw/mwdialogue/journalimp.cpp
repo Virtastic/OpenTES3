@@ -225,18 +225,25 @@ namespace MWDialogue
                 facts.race = race->mName;
             if (const ESM::Class* cls = store.get<ESM::Class>().search(npc->mClass))
                 facts.cls = cls->mName;
-            if (const ESM::Faction* faction = npc->mFaction.empty() ? nullptr : store.get<ESM::Faction>().search(npc->mFaction))
-            {
-                facts.faction = faction->mName;
-                const int rank = npc->mNpdt.mRank;
-                if (rank >= 0 && rank <= 9)
-                    facts.rank = faction->mRanks[rank];
-                const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
-                const auto& ranks = player.getClass().getNpcStats(player).getFactionRanks();
-                const auto it = ranks.find(npc->mFaction);
-                const int next = std::min(it == ranks.end() ? 0 : it->second + 1, 9);
-                facts.nextPcRank = faction->mRanks[next];
-            }
+        }
+        // Finding 421: the player's rank in the speaker's faction (%PCRank, 286 topic responses)
+        // comes from the speaker too. A record without a faction leaves the response's own filter,
+        // which the speaker passed; none at all reads "%", as InterpreterContext answers.
+        const ESM::RefId factionId = npc != nullptr && !npc->mFaction.empty() ? npc->mFaction : info.mFaction;
+        facts.faction = facts.rank = facts.pcRank = facts.nextPcRank = "%";
+        if (const ESM::Faction* faction = factionId.empty() ? nullptr : store.get<ESM::Faction>().search(factionId))
+        {
+            facts.faction = faction->mName;
+            const int rank = npc != nullptr && npc->mFaction == factionId ? npc->mNpdt.mRank : -1;
+            if (rank >= 0 && rank <= 9)
+                facts.rank = faction->mRanks[rank];
+            const MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+            const auto& ranks = player.getClass().getNpcStats(player).getFactionRanks();
+            const auto it = ranks.find(factionId);
+            // As getPCRank and getPCNextRank: no member reads the first rank, and the top rank has no next.
+            const int current = it == ranks.end() ? -1 : it->second;
+            facts.pcRank = faction->mRanks[std::clamp(current, 0, 9)];
+            facts.nextPcRank = faction->mRanks[std::clamp(current + 1, 0, 9)];
         }
         return facts;
     }

@@ -185,9 +185,12 @@ namespace MWLua
         sol::table layersMeta = layers[sol::metatable_key];
         layersMeta[sol::meta_function::length] = []() { return LuaUi::Layer::count(); };
         layersMeta[sol::meta_function::index] = sol::overload(
-            [](const sol::object& self, size_t index) {
-                index = LuaUtil::fromLuaIndex(index);
-                return LuaUi::Layer(index);
+            // Lua 5.4 (the browser) has no __ipairs: `for i, layer in ipairs(ui.layers)`, the API doc's
+            // own example, reads one past the last layer, which threw "Invalid layer index" (finding 420).
+            [](const sol::object& self, size_t index) -> sol::optional<LuaUi::Layer> {
+                if (index == 0 || index > LuaUi::Layer::count())
+                    return sol::nullopt;
+                return LuaUi::Layer(LuaUtil::fromLuaIndex(index));
             },
             [layersTable](
                 const sol::object& self, std::string_view key) { return layersTable.raw_get<sol::object>(key); });

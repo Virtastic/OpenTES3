@@ -1,5 +1,7 @@
 #include "luaevents.hpp"
 
+#include <algorithm>
+
 #include <components/debug/debuglog.hpp>
 
 #include <components/esm/luascripts.hpp>
@@ -29,16 +31,27 @@ namespace MWLua
 
     void LuaEvents::finalizeEventBatch()
     {
+        mHandlingGlobalEvents = false;
         mNewGlobalEventBatch.swap(mGlobalEventBatch);
         mNewLocalEventBatch.swap(mLocalEventBatch);
         mNewGlobalEventBatch.clear();
         mNewLocalEventBatch.clear();
     }
 
+    void LuaEvents::addLocalEventThisFrame(Local event)
+    {
+        const bool waits = !mHandlingGlobalEvents
+            || std::any_of(mNewLocalEventBatch.begin(), mNewLocalEventBatch.end(),
+                [&](const Local& other) { return other.mDest == event.mDest; });
+        (waits ? mNewLocalEventBatch : mLocalEventBatch).push_back(std::move(event));
+    }
+
     void LuaEvents::callEventHandlers()
     {
+        mHandlingGlobalEvents = true;
         for (const Global& e : mGlobalEventBatch)
-            mGlobalScripts.receiveEvent(e.mEventName, e.mEventData);
+            mGlobalScripts.receiveEvent(e.mEventName, e.mEventData); // (a script's error is caught in there)
+        mHandlingGlobalEvents = false;
         mGlobalEventBatch.clear();
         for (const Local& e : mLocalEventBatch)
         {

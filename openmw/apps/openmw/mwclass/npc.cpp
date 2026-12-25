@@ -12,6 +12,7 @@
 #include <components/misc/rng.hpp>
 
 #include <components/debug/debuglog.hpp>
+#include "../mwmp/puppetpace.hpp"
 #include "../mwmp/puppets.hpp"
 #include <components/esm3/loadbody.hpp>
 #include <components/esm3/loadclas.hpp>
@@ -70,6 +71,27 @@
 
 namespace
 {
+    // MULTIPLAYER, finding 571: A COPY OF A REMOTE BODY CARRIES NO WEIGHT. Its speed is its owner's, and
+    // puppet.lua steers it as a fraction of what these formulas say. A friend's copy has the Strength of
+    // the game's first NPC record (30, so 150 to carry), wears the friend's armour and keeps what it wore
+    // before: in ebony, or after one change of a steel set, it was overloaded and its speed was 0.
+    float speedEncumbrance(const MWWorld::Ptr& ptr, const MWWorld::Class& cls)
+    {
+        if (MWMP::isPuppet(ptr.getCellRef().getRefNum()))
+            return 0.f;
+        return cls.getNormalizedEncumbrance(ptr);
+    }
+
+    // MULTIPLAYER, finding 1971 (mwmp/puppetpace.hpp).
+    float werewolfRunFactor(
+        const MWWorld::Ptr& ptr, const MWMechanics::NpcStats& stats, const ESM::GameSetting& mult, bool forRunSpeed)
+    {
+        if (!stats.isWerewolf())
+            return 1.f;
+        return MWMP::werewolfRun(MWMP::isPuppet(ptr.getCellRef().getRefNum()), forRunSpeed, true,
+            stats.getDrawState() == MWMechanics::DrawState::Nothing, mult.mValue.getFloat());
+    }
+
     struct NpcParts
     {
         const ESM::RefId mSwimLeft = ESM::RefId::stringRefId("Swim Left");
@@ -745,9 +767,15 @@ namespace MWClass
             if (unaware)
             {
                 damage *= store.find("fCombatCriticalStrikeMult")->mValue.getFloat();
-                if (ptr == MWMechanics::getPlayer())
+                // Finding 2061: on a copy this is not the roll that lands. The simulator says when the real blow
+                // was a critical one (companion.lua, AvatarBlow), and the words and the sound come then.
+                const bool cosmetic = ptr == MWMechanics::getPlayer() && MWMP::isHurtElsewhere(victim);
+                if (avatarBlow)
+                    MWMP::noteCriticalBlow(ptr.getCellRef().getRefNum(), victim.getCellRef().getRefNum(),
+                        MWMP::Critical_Words | (healthdmg ? MWMP::Critical_Sound : 0));
+                if (ptr == MWMechanics::getPlayer() && !cosmetic)
                     MWBase::Environment::get().getWindowManager()->messageBox("#{sTargetCriticalStrike}");
-                if (healthdmg)
+                if (healthdmg && !cosmetic)
                 {
                     MWBase::Environment::get().getSoundManager()->playSound3D(
                         victim, ESM::RefId::stringRefId("critical damage"), 1.0f, 1.0f);
@@ -804,14 +832,19 @@ namespace MWClass
                 MWMP::noteAvatarHit(ptr.getCellRef().getRefNum(), attacker.getCellRef().getRefNum());
             // OT3-1077: any blow (a miss too) pulls its player into the threat table (sim peer).
             MWMechanics::Threat::notePull(ptr, attacker);
+            // OT3-1063 (finding 525): not between two players' sides that may not fight. Allies fight
+            // whom a body remembers, and this runs for a friend's area spell, on-strike enchantment
+            // or reflected spell too, which the veto on a friend's blow (avatar.lua) never sees.
             // First handle the attacked actor
             if (!stats.getHitAttemptActor().isSet()
-                && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker)))
+                && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker))
+                && MWMechanics::playerSidesMayFight(ptr, attacker))
                 stats.setHitAttemptActor(attacker.getCellRef().getRefNum());
 
             // Next handle the attacking actor
             if (!statsAttacker.getHitAttemptActor().isSet()
-                && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker)))
+                && (statsAttacker.getAiSequence().isInCombat(ptr) || MWMechanics::isPlayerOrAvatar(attacker))
+                && MWMechanics::playerSidesMayFight(attacker, ptr))
                 statsAttacker.setHitAttemptActor(ptr.getCellRef().getRefNum());
         }
 
@@ -1018,7 +1051,7 @@ namespace MWClass
 
         const MWMechanics::MagicEffects& mageffects = stats.getMagicEffects();
 
-        const float normalizedEncumbrance = getNormalizedEncumbrance(ptr);
+        const float normalizedEncumbrance = speedEncumbrance(ptr, *this);
         const bool running = MWBase::Environment::get().getMechanicsManager()->isRunning(ptr);
 
         float moveSpeed;
@@ -1042,21 +1075,25 @@ namespace MWClass
         else
             moveSpeed = getWalkSpeed(ptr);
 
-        if (stats.isWerewolf() && running && stats.getDrawState() == MWMechanics::DrawState::Nothing)
-            moveSpeed *= gmst.fWereWolfRunMult->mValue.getFloat();
+        if (running)
+            moveSpeed *= werewolfRunFactor(ptr, stats, *gmst.fWereWolfRunMult, false);
 
         return moveSpeed;
     }
 
     float Npc::getJump(const MWWorld::Ptr& ptr) const
     {
-        const float normalizedEncumbrance = getNormalizedEncumbrance(ptr);
+        const float normalizedEncumbrance = speedEncumbrance(ptr, *this);
         if (normalizedEncumbrance > 1.0f)
             return 0.f;
 
         const MWMechanics::NpcStats& stats = getNpcStats(ptr);
         if (stats.isParalyzed() || stats.getKnockedDown() || stats.isDead())
             return 0.f;
+
+        // MULTIPLAYER, finding 577: a friend's copy jumps as its friend did, not with its own Acrobatics of 5.
+        if (const float speed = MWMP::puppetJump(ptr.getCellRef().getRefNum()); speed > 0.f)
+            return speed;
 
         const GMST& gmst = getGmst();
         const MWMechanics::MagicEffects& mageffects = stats.getMagicEffects();
@@ -1514,7 +1551,7 @@ namespace MWClass
     {
         const GMST& gmst = getGmst();
         const MWMechanics::NpcStats& stats = getNpcStats(ptr);
-        const float normalizedEncumbrance = getNormalizedEncumbrance(ptr);
+        const float normalizedEncumbrance = speedEncumbrance(ptr, *this);
         const bool sneaking = MWBase::Environment::get().getMechanicsManager()->isSneaking(ptr);
 
         float walkSpeed = gmst.fMinWalkSpeed->mValue.getFloat()
@@ -1533,7 +1570,8 @@ namespace MWClass
         const GMST& gmst = getGmst();
         return getWalkSpeed(ptr)
             * (0.01f * getSkill(ptr, ESM::Skill::Athletics) * gmst.fAthleticsRunBonus->mValue.getFloat()
-                + gmst.fBaseRunMultiplier->mValue.getFloat());
+                + gmst.fBaseRunMultiplier->mValue.getFloat())
+            * werewolfRunFactor(ptr, getNpcStats(ptr), *gmst.fWereWolfRunMult, true);
     }
 
     float Npc::getSwimSpeed(const MWWorld::Ptr& ptr) const

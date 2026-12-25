@@ -123,6 +123,8 @@ namespace MWRender
             compile();
 
         auto& buffer = mBuffers[frameId];
+        if (!buffer.mipmappedSceneLuminanceTex->getTextureObject(state.getContextID()))
+            PingPongCanvas::makeTexturesOnUnitZero(state); // finding 1682
         buffer.sceneLumFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
         buffer.sceneLumSS->setTextureAttributeAndModes(0, canvas.getSceneTexture(frameId));
         buffer.sceneLumSS->getUniform("scaling")->set(mScale);

@@ -134,6 +134,12 @@ else
   done
 fi
 cp "$ROOT/openmw/files/data/mp.omwscripts" "$ROOT/fsroot/resources/vfs/mp.omwscripts"
+# OT3-1887: it starts scripts/mp/viewdist.lua in both modes; from a stale mirror neither would have it.
+cp "$ROOT/openmw/files/data/builtin.omwscripts" "$ROOT/fsroot/resources/vfs/builtin.omwscripts"
+# vfs-mw's copy is that list plus the game's lines (openmw/files/data-mw/CMakeLists.txt) and hides the one above.
+awk -v base="$ROOT/openmw/files/data/builtin.omwscripts" \
+  '$0 == "@BUILTIN_SCRIPTS@" { while ((getline line < base) > 0) print line; print ""; next } { print }' \
+  "$ROOT/openmw/files/data-mw/builtin.omwscripts.in" > "$ROOT/fsroot/resources/vfs-mw/builtin.omwscripts"
 # OT3-505 follow-up (2026-11-16): the MyGUI layouts are authored in openmw/files/data/mygui and
 # read by C++ (getWidget by name), so they must ship with the code that reads them. They were part
 # of the hand-kept mirror, and OT3-505's new DifficultyBox never reached a bake: every client
@@ -152,6 +158,7 @@ cp "$ROOT/openmw/files/data/meshfixes/meshfixes.yaml" "$ROOT/fsroot/resources/vf
 # OT3-1181: the material classes (PBR-lite, wetness, the generated normal maps), at materials/materials.yaml.
 mkdir -p "$ROOT/fsroot/resources/vfs/materials"
 cp "$ROOT/openmw/files/data/materials/materials.yaml" "$ROOT/fsroot/resources/vfs/materials/materials.yaml"
+cp "$ROOT/openmw/files/data/materials/materials-old.yaml" "$ROOT/fsroot/resources/vfs/materials/materials-old.yaml" # ?relief=old
 
 # fsroot/defaults.bin is the engine's built-in default settings: the base64 of
 # openmw/files/settings-default.cfg, exactly what CMake's pack_resource_file writes for a native
@@ -217,6 +224,14 @@ fi
 ninja components openmw-lib
 ninja apps/openmw/CMakeFiles/openmw.dir/main.cpp.o
 
+# OT3-1502 (AU1): the Web Audio listener update walks only the playing sources, once a frame
+# (wasm-build/js/omw_al_glue.js patches emscripten's $AL and replaces the no-op alcProcessContext).
+# OMW_AL_GLUE=0 links emscripten's stock OpenAL glue; ?alglue=0 does the same at run time.
+AL_GLUE_LINK=()
+if [ "${OMW_AL_GLUE:-1}" = 1 ]; then
+  AL_GLUE_LINK=(--js-library "$ROOT/wasm-build/js/omw_al_glue.js")
+fi
+
 # X11 no-op stubs (osgViewer's X11 backend symbols; see wasm-build/x11_stubs.c).
 "$EMSDK_BIN/emcc" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 -c "$ROOT/wasm-build/x11_stubs.c" -o "$BUILD/x11_stubs.o"
 
@@ -236,7 +251,11 @@ if [ "${OMW_WEBGPU:-0}" = 1 ]; then
   WEBGPU_OBJS=()
   for src in "$ROOT"/wasm-build/webgpu/*.cpp; do
     obj="$BUILD/$(basename "${src%.cpp}").o"
-    "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++17 \
+    # A test build's "out of memory" answer (?rtoomtest=, s1999) is in this one file. Not for all of them: wgpu_scene.cpp
+    # would time every draw and log each second, and a measurement would no longer be of what players get.
+    hooks=""
+    if [ "${OMW_TEST_HOOKS:-0}" = 1 ] && [ "$(basename "$src")" = wg_rtguard.cpp ]; then hooks="-DOMW_TEST_HOOKS"; fi
+    "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++17 $hooks \
       -c "$src" -o "$obj"
     WEBGPU_OBJS+=("$obj")
   done
@@ -252,6 +271,15 @@ if [ "${OMW_WEBGPU:-0}" = 1 ]; then
     -I"$INC/MYGUI" -I"$BUILD/extern/fetched/yaml-cpp/include" -I"$BUILD/_deps/yaml-cpp-src/include" \
     -c "$ROOT/wasm-build/webgpu/osg/osg_wgpu_bridge.cpp" -o "$BUILD/osg_wgpu_bridge.o"
   WEBGPU_OBJS+=("$BUILD/osg_wgpu_bridge.o")
+  # UA1 (OT3-1510) step 2: fast_uniforms.cpp (the one explicit instantiation behind appliedListOf, used
+  # by the bridge and the WebGL2 leaf) and osg_gl_fastleaf.cpp (the WebGL2 render leaf; its
+  # omw_gl_fastleaf_start is EMSCRIPTEN_KEEPALIVE, like omw_webgpu_start). OSG headers only, C++20.
+  for src in fast_uniforms osg_gl_fastleaf; do
+    "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 -std=c++20 \
+      -include "$OMW_FORCE_INC/gl_compat.h" -I"$INC" \
+      -c "$ROOT/wasm-build/webgpu/osg/$src.cpp" -o "$BUILD/$src.o"
+    WEBGPU_OBJS+=("$BUILD/$src.o")
+  done
   # WGSL modules (the WG5 bake output in wgsl/out + hand-written templates/), with their .reflect
   # sidecars, ride in this bake's openmw.data at /resources/shaders/wgsl. The default bake
   # preloads only fsroot/, so its openmw.data is unchanged.
@@ -268,6 +296,14 @@ if [ "${OMW_WEBGPU:-0}" = 1 ]; then
     "-sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','Browser','ccall','stringToNewUTF8','UTF8ToString','wasmMemory','specialHTMLTargets']")
 fi
 
+# OT3-1506 (GG1, GG2): five GL glue functions replaced (no getParameter after each VAO bind, one
+# heap view per uniform array). OMW_GL_GLUE=0 links emscripten's stock glue; ?glglue=0 does the same
+# at run time and ?glglue=check compares the tracked index buffer with the browser's.
+GL_GLUE_LINK=()
+if [ "${OMW_GL_GLUE:-1}" = 1 ]; then
+  GL_GLUE_LINK=(--js-library "$ROOT/wasm-build/js/omw_gl_glue.js")
+fi
+
 "$EMSDK_BIN/em++" \
   -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES -DBT_USE_DOUBLE_PRECISION \
   `# -msimd128 must match configure-openmw.sh: every hand-built dep already carries it, and` \
@@ -279,10 +315,14 @@ fi
   -I"$ROOT/deps/src/bullet3/src" -I"$INC" -I"$ROOT/deps/src/boost_1_85_0" \
   -O3 -DNDEBUG \
   -lopenal \
+  ${AL_GLUE_LINK[@]+"${AL_GLUE_LINK[@]}"} \
   --use-port=sdl2 --use-port=freetype --use-port=harfbuzz --use-port=libpng \
   --use-port=libjpeg --use-port=zlib --use-port=ogg --use-port=vorbis \
   -sALLOW_MEMORY_GROWTH=1 -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 -sFULL_ES3=1 \
-  -sEXIT_RUNTIME=0 -sPTHREAD_POOL_SIZE=8 -sINITIAL_MEMORY=1610612736 \
+  -sEXIT_RUNTIME=0 -sPTHREAD_POOL_SIZE=8 -sINITIAL_MEMORY=536870912 \
+  `# OT3-1820: INITIAL_MEMORY is only the SMALLEST start. play/index.html (STARTMEM) makes the memory: 1.5` \
+  `# GiB as before, 512 MiB on a small machine or when 1.5 GiB is refused. Its smallest size must` \
+  `# equal this, and its maximum not pass MAX_MEMORY, or the wasm does not instantiate (startmemorypage.test.ts).` \
   `# MAXIMUM_MEMORY defaults to 2GB (emsdk src/settings.js:211), so ALLOW_MEMORY_GROWTH over a` \
   `# 1.5GB initial had only ~512MB of headroom -- the shadow map alone was ~1GB before it was` \
   `# halved. wasm32 addresses 4GB, which the wasm32 build takes in full -- and that is the` \
@@ -292,7 +332,7 @@ fi
   `# The wasm64 ceiling is MAX_MEMORY above: 16 GiB, V8's hard maximum (an earlier comment here` \
   `# said 8GB; that was the first step and is no longer true). Growth is lazy, so the ceiling` \
   `# costs nothing until used; play/index.html still tiers the engine by navigator.deviceMemory.` \
-  `# What a tier really uses is the telemetry usedMb/peakUsedMb (OT3-1547), not heapMb.` \
+  `# What a tier really uses is the telemetry usedMb (sbrk(0), OT3-1547), not heapMb.` \
   "-sMAXIMUM_MEMORY=$MAX_MEMORY" \
   -sASSERTIONS=0 -sMALLOC=mimalloc \
   -sENVIRONMENT=web,worker \
@@ -339,8 +379,9 @@ fi
   `# device tiering in play/index.html sizes itself against the heap, and on wasm64 the` \
   `# ceiling is no longer a constant that can be assumed -- so it has to be observable.` \
   -sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','Browser','ccall','stringToNewUTF8','UTF8ToString','wasmMemory'] \
-  -sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_mi_process_info'] \
+  -sEXPORTED_FUNCTIONS=['_main','_malloc','_free','_sbrk'] \
   ${WEBGPU_LINK[@]+"${WEBGPU_LINK[@]}"} \
+  ${GL_GLUE_LINK[@]+"${GL_GLUE_LINK[@]}"} \
   `# OT3-1072: openmw.data is the ENGINE's files only (resources, client Lua, shaders, fonts,` \
   `# ICU, openmw.cfg). The free ?nomw demo (fsroot/gamedata, 144 MB) is its own package,` \
   `# openmw-demo.{data,js} (package-demo.sh below), which only index.html?nomw loads: online` \
@@ -357,10 +398,23 @@ fi
 if grep -q '/gamedata' openmw.js; then
   echo "FATAL: openmw.js names /gamedata: the ?nomw demo is inside openmw.data again (OT3-1072)" >&2; exit 1
 fi
+# OT3-1502: the AU1 patch is in openmw.js (an emsdk bump or a dropped --js-library would bring back
+# the three full source walks a frame without failing anything else).
+if [ "${OMW_AL_GLUE:-1}" = 1 ]; then
+  grep -q 'omwPlaying' openmw.js || { echo "FATAL: openmw.js has no omwPlaying: wasm-build/js/omw_al_glue.js was not linked (OT3-1502)" >&2; exit 1; }
+fi
 # OT3-1094: one ICU data file, where the engine reads it.
 grep -q '"/icu/icudt68l\.dat"' openmw.js || { echo "FATAL: openmw.data has no /icu/icudt68l.dat: the engine dies in SettingsWindow with 'null function'" >&2; exit 1; }
 if grep -q '"/icudt68l\.dat"' openmw.js; then
   echo "FATAL: openmw.data carries the staging copy /icudt68l.dat too (28.5 MB the engine never reads, OT3-1094)" >&2; exit 1
+fi
+# OT3-1506: the GG1 override really replaced the stock glBindVertexArray (an emsdk bump or a
+# silently dropped --js-library would bring back its getParameter(34965) after every bind).
+if [ "${OMW_GL_GLUE:-1}" = 1 ]; then
+  grep -q 'omwIbo0' openmw.js || { echo "FATAL: openmw.js has no omwIbo0: wasm-build/js/omw_gl_glue.js was not linked (OT3-1506)" >&2; exit 1; }
+  if grep -q 'bindVertexArray(GL.vaos\[vao\]);var ibo=GLctx.getParameter(34965)' openmw.js; then
+    echo "FATAL: openmw.js still has the stock glBindVertexArray: the OT3-1506 override did not win" >&2; exit 1
+  fi
 fi
 for fn in FS_createPath FS_createDataFile addRunDependency removeRunDependency; do
   grep -qE "Module\[[\"']$fn[\"']\] ?=" openmw.js || { echo "FATAL: openmw.js does not export Module[\"$fn\"]; openmw-demo.js cannot load" >&2; exit 1; }

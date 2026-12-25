@@ -1,6 +1,10 @@
 # Cell-crossing hitches and loading time on the live site (pass 221, code + logs read)
 
+> **Rebuild (pass 328): step 1 makes it worse, step 2 can make it better.** While both paths exist, arriving chunks are built twice (`GATE-STEP1.md` reports it and does not judge it). It gets cheaper only if objects are kept apart and nothing is merged any more.
+
 OT3-1065 note. Notes only, nothing run (hotfix 13 bake in progress). Read at `58d2fcf4a`.
+
+> **23 December:** the parts of one crossing, and what is made ahead of it after all: [`cell-change-part-by-part.md`](cell-change-part-by-part.md).
 
 ## What the live data says
 

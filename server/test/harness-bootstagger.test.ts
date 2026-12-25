@@ -29,3 +29,15 @@ test('run-harness.sh mounts one lock dir into every lane on GPU multi-lane runs'
   srcMatch(sh, /BOOT_LOCK_MOUNT="-v \$BOOT_LOCK_DIR:\/bootlock -e HARNESS_BOOT_LOCK=\/bootlock\/held"/);
   srcMatch(sh, /docker run --rm --init[^\n]*\$\{BOOT_LOCK_MOUNT\}/);
 });
+
+// OT3-1065 pass 292: two run-harness.sh invocations side by side (s990 webgl2 + webgpu legs).
+test('run-harness.sh: per-run output dir, shared boot lock dir, one run per output dir', opts, () => {
+  const sh = readFileSync(RUNNER, 'utf8');
+  srcMatch(sh, /OUT="\$\{HARNESS_OUT_DIR:-wasm-build\/harness-out\}"/, 'default output dir unchanged');
+  srcMatch(sh, /OUT_MOUNT="-v \$OUT_ABS:\/repo\/wasm-build\/harness-out"/, 'a run-own dir replaces harness-out inside the lanes');
+  srcMatch(sh, /docker run --rm --init[^\n]*\$\{OUT_MOUNT\}/);
+  srcMatch(sh, /if ! mkdir "\$OUT_CLAIM"[\s\S]{0,200}kill -0 "\$held"[\s\S]{0,120}REFUSED: another run-harness\.sh/, 'two runs on one output dir are refused');
+  srcMatch(sh, /trap '[^']*rm -rf "\$OUT_CLAIM"/);
+  srcMatch(sh, /if \[ -n "\$\{HARNESS_BOOT_LOCK_DIR:-\}" \][\s\S]{0,200}BOOT_LOCK_MOUNT="-v \$BOOT_LOCK_DIR:\/bootlock/, 'a shared lock dir is mounted on any lane count');
+  srcMatch(sh, /RM_BOOT_LOCK_DIR=1/, 'only the per-run mktemp lock dir is removed');
+});

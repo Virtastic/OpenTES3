@@ -57,23 +57,29 @@ test('OT3-1046: every scenario\'s STEPS imports and every step has a cell the li
 
 test('OT3-1046 on the retail masters: each scenario\'s talk steps are the generated quest plans', { skip: skip || (MW ? false : 'no retail Morrowind.esm under play/mwdata') }, async () => {
   const { defaultContentList } = await import('../tools/content-args.mjs' as string) as { defaultContentList: (d: string) => string[] };
-  const { buildPlans } = await import('../tools/quest-plans.mjs' as string) as { buildPlans: (f: string[], o: object) => { plans: { id: string; steps: Step[] }[] } };
-  const t = buildPlans(defaultContentList(MW!), { quests: /^(tg_ss_|tg_bitter|mg_escort|mg_killnecro|mg_vampire|fg_killcronies)/i });
+  const { buildPlans } = await import('../tools/quest-plans.mjs' as string) as { buildPlans: (f: string[], o: object) => { plans: { id: string; quest?: string; steps: Step[] }[] } };
+  const t = buildPlans(defaultContentList(MW!), { quests: /^(tg_ss_|tg_bitter|mg_escort|mg_killnecro|mg_vampire|fg_killcronies)/i, endings: true });
   const keys = ['act', 'stage', 'npc', 'topic', 'expectInfo', 'script'] as const;
   for (const f of FILES) {
     const m = await import(join(DIR, f)) as { STEPS: Step[] };
     const quests = [...new Set(m.STEPS.map((s) => s.quest))];
     for (const q of quests) {
-      const plan = t.plans.find((p) => p.id === q);
+      const plan = t.plans.find((p) => p.id === q), ways = t.plans.filter((p) => p.quest === q); // s1434 ends the goblet errand the other way
       assert.ok(plan, `${f}: no plan ${q}`);
       const mine = m.STEPS.filter((s) => s.quest === q && s.act !== 'move');
       // a scenario may play only part of a plan (s1435 plays the first two and the last of FG_KillCronies)
       for (const s of mine) {
-        const p: Record<string, unknown> | undefined = plan!.steps.find((x) => x.stage === s.stage && x.act === s.act);
+        const p: Record<string, unknown> | undefined = [plan!, ...ways].flatMap((w) => w.steps).find((x) => x.stage === s.stage && x.act === s.act);
         assert.ok(p, `${f}: ${q} has no plan step at stage ${s.stage}`);
         for (const k of keys) assert.equal(String(s[k]), String(p![k]), `${f}: ${q} ${s.stage} ${k}`);
-        assert.equal(JSON.stringify(s.choices ?? []), JSON.stringify(p!.choices ?? []), `${f}: ${q} ${s.stage} choices`);
-        assert.equal(JSON.stringify(s.seams ?? []), JSON.stringify(p!.seams ?? []), `${f}: ${q} ${s.stage} seams`);
+        // `sameInfo` names lines that say the same to somebody else: the scenario asks for the one its own player gets.
+        const choices = (l: unknown): string => JSON.stringify(((l ?? []) as { n: number; expectInfo: string }[]).map((x) => [x.n, x.expectInfo]));
+        assert.equal(choices(s.choices), choices(p!.choices), `${f}: ${q} ${s.stage} choices`);
+        // TGGlove aside: the plan puts Stacey's gloves on, as s1432 does; s1433 has none, so nothing takes back what it writes.
+        // The plan plants the dagger and the note in the chest; s1433 writes what Stacey's script notes of that, which stays.
+        const seams = (l: unknown): string => JSON.stringify(((l ?? []) as { k: string; name?: string; npc?: string }[]).filter((x) => x.name !== 'tgglove')
+          .map((x) => (x.k === 'put' ? { k: 'local', npc: x.npc, name: x.name, value: 1 } : x)));
+        assert.equal(seams(s.seams), seams(p!.seams), `${f}: ${q} ${s.stage} seams`);
       }
     }
   }

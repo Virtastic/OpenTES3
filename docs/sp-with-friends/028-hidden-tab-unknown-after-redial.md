@@ -18,7 +18,7 @@
 
 ## What the live log shows
 
-SaintVeloth: `conn.visibility hidden:true` at 11:18:46; the session dropped and rejoined at 11:21:23 and again at
+Player V: `conn.visibility hidden:true` at 11:18:46; the session dropped and rejoined at 11:21:23 and again at
 11:22:37 with no visibility word; the next one the server heard was `hidden:true` at 11:25:41, so the tab had come
 back in between unheard and the two sessions in between were judged visible throughout.
 

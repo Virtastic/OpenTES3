@@ -19,12 +19,17 @@ import { parseRemotePeers, type RemotePeerDef } from './peers/remotepeer';
 import { parseLayerSettings, type LayerSettings } from './gateway/layers';
 import { RESPAWN_DELAY_DEFAULT_SEC, RESPAWN_DELAY_MAX_SEC } from './core/deathwait';
 import { envValue } from './envnames';
+import { ENGINE_PHASE_BITS } from './phase/budget';
 import { AGGRO_BOUNDS, AGGRO_DEFAULTS, type AggroSettings } from './core/aggro';
 
 export interface Config {
   /** maxPlayers is the EFFECTIVE cap: measuredCapacityPerRegion x region count when that is set
    *  (OT3-139), else the configured [server] maxPlayers (256 by default, an unmeasured guess). */
-  server: { name: string; motd: string; maxPlayers: number; password: string; measuredCapacityPerRegion?: number; peerAddresses: string[] };
+  server: { name: string; motd: string; maxPlayers: number; password: string; measuredCapacityPerRegion?: number; peerAddresses: string[];
+    /** Finding 1026 (core/loophold.ts): newcomers wait while this server's loop p99 is over this many ms. 0 = off. */
+    holdJoinsLoopMs: number;
+    /** Finding 1038 (core/simhold.ts): newcomers wait while the world runs under this share of real time. 0 = off. */
+    holdJoinsSimReal: number };
   // A headless OpenMW the server runs itself. It holds cell authority for every world, and
   // it is the ONLY thing permitted to simulate NPCs — a player's browser never does it for
   // anyone else. Mandatory: a server that cannot start one refuses to boot (see server.ts),
@@ -130,6 +135,9 @@ export interface Config {
     admitHeldCellsPerPeer?: number;
     /** OT3-308: a peer whose sim/real over the last 30 s is under this is BUSY (same refusal). 0 = off. */
     admitMinSimReal?: number;
+    /** Finding 2152: whoever has waited at the valve this many minutes comes in although the peer is busy, one every 30 s.
+     *  0 (default) = they wait until there is room. */
+    admitMaxWaitMin?: number;
     slowRestartFrameP99Ms?: number;
     slowRestartAfterSec?: number;
     slowRestartStartGraceSec?: number;
@@ -166,8 +174,12 @@ export interface Config {
   phases: {
     /** Admitted peer phases per cell (base not counted). Past it a character is simulated as base. */
     maxActivePerCell: number;
-    /** Distinct admitted peer phase keys per region (one peer process). At most 64, the engine's mask. */
+    /** Distinct admitted peer phase keys per region (one peer process). At most 256, the engine's mask. */
     maxActivePerRegion: number;
+    /** OT3-1063 finding 510: slots of the two caps above that worlds which only hide someone (a
+     *  stranger's kills) leave free for private fights, escorts and quest actors (budget.ts rule 4). */
+    reservePerCell: number;
+    reservePerRegion: number;
     /** A cell whose demanded phases pass this logs phase.cell_over_alert and counts on the alert gauge. */
     alertActivePerCell: number;
     /** OT3-278 (tables): refuse players while the table set's stamp does not fit the world
@@ -347,7 +359,9 @@ export interface Config {
   // inventory) reaches disk. 0 = the 45 s sweep, as before.
   persist: { progressFlushMs: number; viewIdleDays: number;
     /** OT3-1063 finding 063: characters stored with an ability's points off (core/abilityrepair.ts). 'apply' is a data operation. */
-    abilityRepair: 'off' | 'report' | 'apply' };
+    abilityRepair: 'off' | 'report' | 'apply';
+    /** Finding 942: at login, repair a character a defect fixed since left stuck, where the record proves it (core/stuckrepair.ts). */
+    stuckRepair: 'off' | 'report' | 'apply' };
   /** OT3-641 (core/respawnpace.ts): how soon a shared death of an ordinary content actor is
    *  forgotten in a cell many characters use. All game hours on the world clock. */
   respawn: { busyHours: number; busyVisitors: number; windowHours: number; killerHoldHours: number };
@@ -451,8 +465,15 @@ export interface Config {
     // 'on' = every body collides, as before.
     playerCollision?: 'on' | 'off';
     // Party quest credit (core/quests.ts creditParty): 'adjacent' = only a member at the stage
-    // just before (or on the first stage) is moved up; 'any' = every member behind (pre-fix).
+    // just before, or where the writer stood (471), is moved up; 'any' = every member behind (pre-fix).
     partyCredit?: 'adjacent' | 'any';
+    // Finding 1802 (phase/partyphase.ts): whose world a room shows a party when the leader has already killed the one a
+    // friend's quest still wants dead: 'leader' = the leader's, a corpse; 'needed' = that friend's, while they are there.
+    // 'story' (finding 2270) = also while that friend still has to speak with somebody here who is dead or gone in the leader's world.
+    partyTarget?: 'leader' | 'needed' | 'story';
+    // Finding 2097 (core/content-table.ts storyGoesOnWith): two friends have the same order to kill, one strikes. 'shared' = dead for both;
+    // 'needed' = the friend who struck no blow keeps the person while another quest they have begun still needs them to speak.
+    partyKill?: 'shared' | 'needed';
     // OT3-294: downed, not dead (core/downed.ts). false = OT3-174 exactly as before.
     downed?: boolean;
     downedWhenAlone?: boolean;
@@ -497,6 +518,11 @@ export interface Config {
     /** Browser families that default to WebGPU when webgpu = "default" (RENDERER_FAMILIES). */
     webgpuFor: string[];
   };
+  /** OT3-1743: the live per-effect kill list. `off` names look effects (FX_EFFECTS) every browser
+   *  boots without, exactly as with that effect's ?x=0 (a player's explicit ?x= still wins).
+   *  Published on GET /worlds as `fx: { off }`; read at boot, so an edit takes a restart of the
+   *  server (opentes3-mp), never a rebake. Default empty. */
+  fx: { off: string[] };
   /** OT3-1077: the sim peer's MMO-style threat table (core/aggro.ts), passed as OPENMW_MP_AGGRO. */
   aggro: AggroSettings;
   // M7 world state.
@@ -589,6 +615,15 @@ export interface Config {
      *  in one socket write (cork, uncork in the check phase) instead of one system call per frame.
      *  WebSocket messages and their bytes are unchanged. Absent = on; false turns it off. */
     coalesceWrites?: boolean;
+    /** Finding 1950: messages of 512 bytes and more to a player, and all that a Chromium browser sends, are (un)compressed ten at a time for
+     *  the whole server; in a crowd everybody's answers wait behind them. false = never offered to a client that connects, all goes as it is. Absent = on. Read at the start. */
+    compressMessages?: boolean;
+    /** Finding 1037: with 150 or more online, what a player hears about others waits up to this many ms for more of it
+     *  (net/connection.ts MAY_WAIT); nothing waits in a fight. 0 = off; at most 50. */
+    crowdWriteMs?: number;
+    /** Finding 1933: at most this many Mbit/s for all /mwdata downloads together, shared fairly between the people who download
+     *  (net/sharedline.ts). 0 = no ceiling. Live: a file `mwdata-mbit` in the shared dir counts instead while it exists. */
+    mwdataMbit?: number;
     maxMsgBytes: number;
     helloTimeoutMs: number;
     loginPerMinPerIp: number;
@@ -738,6 +773,10 @@ function isTree(v: unknown): v is Tree {
 export const DASHBOARD_FILE = 'config.dashboard.toml';
 /** How many previous versions to keep for the boot-time fallback ladder. */
 export const DASHBOARD_SNAPSHOTS = 5;
+
+/** The scripts whose values are the character's own outside a conversation while the class table is off: the
+ *  innkeepers who count the days of a rent. The Winged Guar's is the one not called pub_* (finding 815). */
+export const DEFAULT_OWN_LOCAL_SCRIPTS: readonly string[] = ['pub_*', 'hessionscript'];
 
 /** The shipped [sharing] peerClientScripts. OT3-901: dagothdoordetector + endgame (the Heart
  *  chamber's ending); OT3-900: ashvampire (the server weakens Dagoth Ur from each fighter's own
@@ -923,16 +962,18 @@ function parseStuck(t: Tree) {
   };
 }
 
-/** OT3-275: [phases]. The engine interns phase keys into 64 bits per peer process; a region cap
+/** OT3-275: [phases]. The engine interns phase keys into 256 bits per peer process; a region cap
  *  past that would let two phases share a bit, which is exactly what the budget prevents. */
 function parsePhases(t: Tree): Config['phases'] {
   const int = (key: string, dflt: number, lo: number, hi: number): number => {
     const v = optNum(t, 'phases', key, dflt);
     return Number.isInteger(v) && v >= lo && v <= hi ? v : fail(`[phases].${key}`, `an integer from ${lo} to ${hi}`);
   };
-  const maxActivePerRegion = int('maxActivePerRegion', 60, 1, 64);
-  const maxActivePerCell = int('maxActivePerCell', 8, 1, maxActivePerRegion);
-  const alertActivePerCell = int('alertActivePerCell', 6, 0, 1000);
+  const maxActivePerRegion = int('maxActivePerRegion', 240, 1, ENGINE_PHASE_BITS);
+  const maxActivePerCell = int('maxActivePerCell', Math.min(24, maxActivePerRegion), 1, maxActivePerRegion);
+  const reservePerCell = int('reservePerCell', 12, 0, ENGINE_PHASE_BITS);
+  const reservePerRegion = int('reservePerRegion', 80, 0, ENGINE_PHASE_BITS);
+  const alertActivePerCell = int('alertActivePerCell', 12, 0, 1000);
   const releaseGraceSec = optNum(t, 'phases', 'releaseGraceSec', 30);
   if (!(releaseGraceSec >= 0)) fail('[phases].releaseGraceSec', 'a number >= 0');
   const soakVariantsPerCell = int('soakVariantsPerCell', 0, 0, 16);
@@ -945,7 +986,7 @@ function parsePhases(t: Tree): Config['phases'] {
   const forkAssaultCrime = optBool(t, 'phases', 'forkAssaultCrime', true);
   const forkAllies = optBool(t, 'phases', 'forkAllies', true);
   const storyUnlicensedFork = optBool(t, 'phases', 'storyUnlicensedFork', true);
-  return { maxActivePerCell, maxActivePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell,
+  return { maxActivePerCell, maxActivePerRegion, reservePerCell, reservePerRegion, alertActivePerCell, releaseGraceSec, maxGhostTargetsPerViewer, soakVariantsPerCell,
     requireMatchingTables, forkAssaultCrime, forkAllies, storyUnlicensedFork };
 }
 
@@ -1033,6 +1074,29 @@ export const ENUM_OPTIONS = {
 
 /** OT3-258: the browser families play/index.html omwBrowserFamily tells apart (keep in step). */
 export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'firefox', 'safari', 'other'] as const;
+
+/** OT3-1065: the graphics overhaul's looks, indoors too: play/index.html omwOutdoorLooks() (keep in step). */
+export const OUTDOOR_FX = [
+  'lampamb', 'lampshadow', 'roomshape', 'lavalight', 'peoplecap', 'moonlight', 'suncap', 'lampcolour', 'daycolour', 'contact', // lamps, moon and shadows
+  'smaa', // edges
+  'distland', 'seastate', 'shore',
+  'ghosts', // people at another stage of a quest
+  'stars', 'grasstint', 'wind', 'grain', 'relief', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'farhills', 'plume', 'watercut', 'rainlite', 'lowfog', 'animblend',
+  'idlegestures', // the gestures of people who stand about
+] as const;
+/** Findings 827, 829, 830, 1420: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */
+export const WEBGPU_FX = ['startbytes', 'exact', 'wgappear', 'wgfadehold', 'wgkeep', 'wgshipped'] as const; // startbytes: finding 1930, exact: 2074, either renderer
+/** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */
+export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass', ...WEBGPU_FX, ...OUTDOOR_FX] as const;
+
+/** OT3-1743: [fx]. Optional table: none = nothing off. */
+function parseFx(t: Tree): Config['fx'] {
+  const off = optStrArray(t, 'fx', 'off', []);
+  for (const f of off) {
+    if (!(FX_EFFECTS as readonly string[]).includes(f)) fail('[fx].off', `effects from ${FX_EFFECTS.join('|')} (got "${f}")`);
+  }
+  return { off: [...new Set(off)] };
+}
 
 /** OT3-258: [renderer]. Optional table: a config without it keeps WebGL2 for everyone. */
 function parseRenderer(t: Tree): Config['renderer'] {
@@ -1164,6 +1228,10 @@ function validate(t: Tree): Config {
       measuredCapacityPerRegion: optNum(t, 'server', 'measuredCapacityPerRegion', 0),
       password: reqStr(t, 'server', 'password'),
       peerAddresses: optStrArray(t, 'server', 'peerAddresses', []), // OT3-278 (wire F8)
+      // An idle loop reads 20 ms and it lets go at 60 % of the mark, so a mark under 50 might never let go.
+      holdJoinsLoopMs: ((v: number) => (v === 0 || v >= 50 ? v : fail('[server].holdJoinsLoopMs', '0 (off) or at least 50')))(optNonNeg(t, 'server', 'holdJoinsLoopMs', 0)),
+      // It lets go above the mark, and a healthy world reads 0.99 to 1: a mark over 0.97 might never let go.
+      holdJoinsSimReal: ((v: number) => (v === 0 || (v >= 0.5 && v <= 0.97) ? v : fail('[server].holdJoinsSimReal', '0 (off) or 0.5 to 0.97')))(optNonNeg(t, 'server', 'holdJoinsSimReal', 0)),
     },
     gateway: {
       url: reqStr(t, 'gateway', 'url'), serverToken: optStr(t, 'gateway', 'serverToken', ''),
@@ -1231,6 +1299,7 @@ function validate(t: Tree): Config {
         : fail('[simPeer] admitHeldCellsPerPeer', 'a whole number of cells >= 0 (0 = off)')))(optNum(t, 'simPeer', 'admitHeldCellsPerPeer', 0)),
       admitMinSimReal: ((v: number) => (Number.isFinite(v) && v >= 0 && v < 1 ? v
         : fail('[simPeer] admitMinSimReal', 'a ratio 0 <= x < 1 (0 = off)')))(optNum(t, 'simPeer', 'admitMinSimReal', 0)),
+      admitMaxWaitMin: optNonNeg(t, 'simPeer', 'admitMaxWaitMin', 0),
       slowRestartFrameP99Ms: optNum(t, 'simPeer', 'slowRestartFrameP99Ms', 2000),
       slowRestartAfterSec: optNum(t, 'simPeer', 'slowRestartAfterSec', 180),
       slowRestartStartGraceSec: optNum(t, 'simPeer', 'slowRestartStartGraceSec', 300),
@@ -1273,7 +1342,7 @@ function validate(t: Tree): Config {
       peerStoryIsolation: optBool(t, 'sharing', 'peerStoryIsolation', true),
       peerWorldSeedOnly: optBool(t, 'sharing', 'peerWorldSeedOnly', false),
       peerClientScripts: optStrArray(t, 'sharing', 'peerClientScripts', [...DEFAULT_PEER_CLIENT_SCRIPTS]), // OT3-901: the Heart chamber's ending; OT3-900: the ash vampires' weakening of Dagoth Ur is the server's
-      ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', ['pub_*']),
+      ownLocalScripts: optStrArray(t, 'sharing', 'ownLocalScripts', [...DEFAULT_OWN_LOCAL_SCRIPTS]),
       personalDayCounters: optBool(t, 'sharing', 'personalDayCounters', true), // OT3-777; OT3-1063: on by default (a personal rest advances "come back tomorrow", as in single player)
       weatherOverrides: optEnum(t, 'sharing', 'weatherOverrides', ['character', 'shared'] as const, 'character'),
       peerUnattributedPhase: optEnum(t, 'sharing', 'peerUnattributedPhase', ['drop', 'hold'] as const, 'drop'),
@@ -1304,7 +1373,8 @@ function validate(t: Tree): Config {
       redeclareCheck: optEnum(t, 'economy', 'redeclareCheck', ['enforce', 'observe', 'off'] as const, 'observe'),
     },
     persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60),
-      abilityRepair: optEnum(t, 'persist', 'abilityRepair', ['off', 'report', 'apply'] as const, 'report') },
+      abilityRepair: optEnum(t, 'persist', 'abilityRepair', ['off', 'report', 'apply'] as const, 'report'),
+      stuckRepair: optEnum(t, 'persist', 'stuckRepair', ['off', 'report', 'apply'] as const, 'apply') },
     respawn: {
       busyHours: optRange(t, 'respawn', 'busyHours', 12, 1, 72),
       busyVisitors: optRange(t, 'respawn', 'busyVisitors', 6, 2, 64),
@@ -1351,6 +1421,8 @@ function validate(t: Tree): Config {
       hitPrediction: optBool(t, 'rules', 'hitPrediction', false), // OT3-1093: off by default
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),
       partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
+      partyTarget: optEnum(t, 'rules', 'partyTarget', ['leader', 'needed', 'story'] as const, 'leader'), // findings 1802, 2270
+      partyKill: optEnum(t, 'rules', 'partyKill', ['shared', 'needed'] as const, 'shared'), // finding 2097
       ...parseDowned(t),
       ...parseStuck(t),
       respawnDelaySeconds: parseRespawnDelay(t),
@@ -1359,6 +1431,7 @@ function validate(t: Tree): Config {
     social: parseSocial(t),
     mail: parseMail(t), // OT3-650
     renderer: parseRenderer(t), // OT3-258
+    fx: parseFx(t), // OT3-1743
     engine: {
       enforce: reqEnum(t, 'engine', 'enforce', ENUM_OPTIONS['engine.enforce']),
       // ENV WINS, AND THAT IS THE WHOLE POINT. A pin written into config.toml by hand is a
@@ -1458,6 +1531,9 @@ function validate(t: Tree): Config {
       cellLoadKickAfter: optNonNeg(t, 'limits', 'cellLoadKickAfter', 30),
       harness: optBool(t, 'limits', 'harness', false),
       coalesceWrites: optBool(t, 'limits', 'coalesceWrites', true),
+      compressMessages: optBool(t, 'limits', 'compressMessages', true),
+      crowdWriteMs: Math.min(50, optNonNeg(t, 'limits', 'crowdWriteMs', 0)),
+      mwdataMbit: optNonNeg(t, 'limits', 'mwdataMbit', 0),
       maxMsgBytes: reqNum(t, 'limits', 'maxMsgBytes'),
       helloTimeoutMs: reqNum(t, 'limits', 'helloTimeoutMs'),
       loginPerMinPerIp: reqNum(t, 'limits', 'loginPerMinPerIp'),

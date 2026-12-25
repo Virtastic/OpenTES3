@@ -43,6 +43,9 @@ buffers sit in the same JS heap, so it counts against `perf-budget.md` and `memo
 
 ## Prioritised list
 
+**Pass 321, live:** 21 music reads over 300 ms inside a cell in 8.8 hours (19 s), and 100 **voice** reads (52 s). AU5 is now part
+of one P1 fix for both, "never block on sound": [`hitches-streamed-reads-live.md`](hitches-streamed-reads-live.md).
+
 | id | what | priority | cost | risk | rebake |
 |---|---|---|---|---|---|
 | AU1 | listener updates only playing sources, once a frame (pass 44, already a ticket) | P2 | 0.5 agent-day | low | engine |

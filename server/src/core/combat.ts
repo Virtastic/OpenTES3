@@ -80,6 +80,8 @@ interface CombatCtx {
   // OT3-584: the magic effect indices a spell / enchanted item / custom record carries (the
   // content table, else the RecordStore record); undefined = unknown (the claim stands).
   effectsOf?(id: string): readonly number[] | undefined;
+  /** Finding 965: the two are in one party (friends); absent = nobody is. */
+  sameParty?(a: number, b: number): boolean;
   // OT3-294: a downed player sends no hits, and no harmful hit lands on a downed or
   // just-revived (protected) player -- not a finishing blow, not a duel's last swing.
   isDowned?(id: number): boolean;
@@ -91,7 +93,9 @@ interface CombatCtx {
   // OT3-267: is this ref in the attacker's phase of the cell (worldstate.ts refPresentFor)?
   refPresentFor?(p: Player, cellKey: string, refKey: string): boolean;
   /** OT3-566: the holder streams this actor in another cell, not the claimed one (worldstate). */
-  actorElsewhere?(cellKey: string, refKey: string): boolean;
+  actorElsewhere?(cellKey: string, refKey: string, player?: Player): boolean;
+  /** The home cell of an actor a quest moved into `cellKey` in this player's world (worldstate). */
+  refHome?(p: Player, cellKey: string, refKey: string): string | undefined;
   // OT3-268: the phase of the variant this attacker's hit on `refKey` lands on (worldstate.ts
   // variantRouteFor); undefined = the original, phase-checked as before.
   variantRouteFor?(p: Player, cellKey: string, refKey: string): string | undefined;
@@ -158,6 +162,11 @@ function checkedMagnitude(v: LValue | undefined, cap: number): number | undefine
 // replaces it when the peer reports the caster's magicka.
 const CAST_WINDOW_MS = 10_000;
 const RESTORE_HEALTH = 75; // ESM magic effect index (curecheck.ts EFFECT)
+// OT3-1063 (finding 965): NOT CALLED HARMFUL, AND STILL NOT A STRANGER'S TO CAST AT YOU. The game's data
+// flags neither, so both passed as help: a Dispel ends your spells (the Levitate you fly by, your
+// summons), a one-point Levitate holds you to a crawl for as long as it lasts. A party friend may, an
+// opponent in a duel may; from anybody else it needs the consent a harmful spell needs.
+const FRIENDS_ONLY = new Map<string, number>([['levitate', 10], ['dispel', 57]]);
 const HITS_PER_SEC = 8;
 const HITS_BURST = 20;
 
@@ -389,7 +398,7 @@ export class Combat {
     }
     // OT3-566: the claimed cell must be where the actor is. The peer finds the victim by RefNum
     // wherever it is loaded, so a client naming its own cell and a far NPC's ref hit that NPC.
-    if (!attacker.system && target.ref.kind === 'ref' && this.ctx.actorElsewhere?.(target.cellKey, target.ref.key) === true) {
+    if (!attacker.system && target.ref.kind === 'ref' && this.ctx.actorElsewhere?.(target.cellKey, target.ref.key, attacker) === true) {
       this.drop(attacker, name, 'target actor is in another cell');
       return null;
     }
@@ -432,6 +441,12 @@ export class Combat {
       // granted; `flushCell` does that, and anything still waiting after HOLD_MS is dropped for
       // real (with the same metric and log, so a peer that never comes back still shows up).
       this.hold(attacker, name, target.cellKey);
+      return null;
+    }
+    // Finding 1990: moved here in the attacker's world only, and the copy of their own does not run yet (or there is no room for
+    // it): the peer finds a body by its RefNum wherever it is loaded, so the blow would land on the one at home, beside a stranger.
+    if (routed === undefined && !attacker.system && this.ctx.refHome?.(attacker, target.cellKey, target.ref.key) !== undefined) {
+      this.drop(attacker, name, 'own copy not there yet');
       return null;
     }
     if (target.epoch !== undefined && this.ctx.epochOf(target.cellKey) !== target.epoch) {
@@ -655,6 +670,7 @@ export class Combat {
     // entry that calls itself harmful vetoes the whole-cast claim.
     let beneficial = body.get('beneficial') === true;
     let heals = false;
+    let friendsOnly = false; // finding 965
     const never = target.kind === 'player' ? EFFECTS_NEVER_ON_PLAYERS : EFFECTS_NEVER_ON_ACTORS;
     for (const [, entry] of effects) {
       const e = tbl(entry);
@@ -671,9 +687,11 @@ export class Combat {
       }
       if (e!.get('beneficial') === false) beneficial = false;
       if (effectKey(id) === 'restorehealth') heals = true;
+      if (FRIENDS_ONLY.has(effectKey(id))) friendsOnly = true;
     }
     // WHICH effects of the record hit (backlog 250): optional, small non-negative ints.
     const indexes = body.get('indexes');
+    let hit: readonly number[] = []; // finding 965; empty = the whole record
     if (indexes !== undefined) {
       const t = tbl(indexes);
       const ok = t !== undefined && t.size <= MAX_EFFECTS
@@ -682,6 +700,7 @@ export class Combat {
         this.drop(player, 'CombatSpellHit', 'invalid indexes');
         return;
       }
+      hit = [...t.values()] as number[];
     }
     // The caster must be able to cast it: the spell is in their doc, or the item (a scroll, a
     // cast-when-used ring) is in their inventory. The sim peer forwards the WORLD's casts at
@@ -700,6 +719,12 @@ export class Combat {
     // or with no holder the victim's own client) applies the RECORD by id and indexes, re-rolls
     // the record's range, and drops harmful effects from a cast called beneficial
     // (combat.lua MP_CombatSpellHit). The cap above only bounds what crosses the wire.
+    // Finding 965: the record's own effects too, whatever the client calls them.
+    if (target.kind === 'player' && beneficial && !player.system && target.playerId !== player.id) {
+      const record = this.ctx.effectsOf?.(spellId) ?? [];
+      for (const no of FRIENDS_ONLY.values()) if (record.some((e, i) => e === no && (hit.length === 0 || hit.includes(i)))) friendsOnly = true;
+      if (friendsOnly && this.ctx.sameParty?.(player.id, target.playerId) !== true) beneficial = false;
+    }
     const owner = this.resolveOwner(player, target, 'CombatSpellHit', beneficial);
     if (!owner) return;
     // OT3-584: whether the cast heals is the RECORD's word, not the client's effect list: any

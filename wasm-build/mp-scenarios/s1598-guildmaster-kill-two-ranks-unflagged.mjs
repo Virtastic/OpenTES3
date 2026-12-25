@@ -29,7 +29,8 @@ export const FACTION = 'fighters guild';
 export const SEAM_RANK = 8; // the faction: hook's rank, 1-based: PC rank 7
 export const LOG_BUDGET_MS = 12_000;
 
-const rankOf = (f) => (f && typeof f === 'object' ? Number(f.rank) : Number(f));
+/** The factions mirror holds "<rank>|<reputation>|<expelled>" (quests.lua factionFingerprint). */
+const rankOf = (f) => Number(String(f ?? '').split('|')[0] || NaN);
 /** Verdict: null when the kill gave exactly two ranks, else why not. */
 export function twoRanks(before, after) {
   if (!Number.isFinite(before) || !Number.isFinite(after)) return `no rank (before ${before}, after ${after})`;
@@ -49,7 +50,7 @@ export default async function run(ctx) {
   await toughen(ctx, a, 3);
 
   await a.cmd(`faction:${FACTION}:${SEAM_RANK}`);
-  await a.waitFor(`(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f)if(k.toLowerCase()==="${FACTION}")return Number((f[k]&&f[k].rank)!==undefined?f[k].rank:f[k])===${SEAM_RANK};return false;})()`,
+  await a.waitFor(`(function(){var f=JSON.parse(window.omw.state.factions||"{}");for(var k in f)if(k.toLowerCase()==="${FACTION}")return Number(String(f[k]).split("|")[0])===${SEAM_RANK};return false;})()`,
     30_000, 'the seam set the Fighters Guild rank');
   const before = rankOf(await factionOf(a, FACTION));
   await ctx.sleep(LOG_BUDGET_MS);

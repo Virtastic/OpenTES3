@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -12,6 +13,8 @@
 
 #include <components/esm/refid.hpp>
 #include <components/esm3/refnum.hpp>
+
+#include "wornroll.hpp"
 
 namespace MWWorld
 {
@@ -45,6 +48,26 @@ namespace MWMP
     /** True when this actor's damage belongs to somebody else. Safe to call every effect tick. */
     bool isPuppet(ESM::RefNum ref);
 
+    /** Finding 1467 (pagefight.hpp): a blow or a spell of this engine does nothing to this body, marked or not yet. */
+    bool isHurtElsewhere(const MWWorld::Ptr& target);
+    /** Finding 1789 (pagefight.hpp onlyShown): what this actor strikes, shoots and casts here is a picture. */
+    bool isOnlyShown(const MWWorld::Ptr& actor);
+
+    /** Finding 1902: this copy had its weapon (or its hands, or a spell) ready before this player came. Its next drawing is
+     *  not played (CharacterController::updateWeaponState): the weapon is in the hand, as for a body loaded that way. Once. */
+    void noteStandsReady(ESM::RefNum ref);
+    bool takeStandsReady(ESM::RefNum ref);
+
+    /** Findings 1433, 1901 (pagefight.hpp judgesOwnFights): false for a page's copy of the simulator's actor, marked or not
+     *  yet: the simulator decides whom it fights. */
+    bool judgesItsFights(const MWWorld::Ptr& actor);
+    /** A fight this engine began by itself (MechanicsManager::startCombat): kept for a page's actor that
+     *  is no copy yet. */
+    void noteOwnFight(ESM::RefNum ref);
+    void forgetOwnFight(ESM::RefNum ref);
+    /** The actor is about to become a copy: true when it holds a fight only this page had begun. */
+    bool becomesCopy(ESM::RefNum ref);
+
     /** WHICH puppets are PLAYERS (backlog 342). A client's puppet of another player's body and
      *  its puppet of an NPC the holder simulates sit in the same registry; the crime, witness
      *  and sneak exemptions used to tell them apart by "no content file", which is also true
@@ -53,12 +76,39 @@ namespace MWMP
      *  false) unmarks both. */
     void setPlayerPuppet(ESM::RefNum ref, bool on, int playerId = 0);
     bool isPlayerPuppet(ESM::RefNum ref);
+
+    /** OT3-1063 finding 577: the take-off speed (u/s) of the last jump of the player behind this
+     *  copy, as their own engine worked it out; Npc::getJump uses it for the copy. 0: none yet. */
+    void setPuppetJump(ESM::RefNum ref, float speed);
+    float puppetJump(ESM::RefNum ref);
+
+    /** Finding 533, clients: an item another player carries (it is on this client's puppet of them).
+     *  Its local script is not run here: OnPCEquip is ours alone, so the script would say "not
+     *  worn" for our own copy too (itemscript.hpp). False on the peer. */
+    bool isOthersItem(const MWWorld::Ptr& item);
+    /** Finding 1451, clients: the marks (itemscript.hpp sWornMarks) the local player wears now. Asked once a
+     *  frame, before the local scripts run; 0 for nearly everybody, and on the peer and alone always. */
+    unsigned ownWornMarks();
+    /** ... and only when it is not 0: `item` lies about, or is a second one in the pack, and its script would
+     *  say "not worn" over the one the local player wears. */
+    bool clearsOwnWornMark(unsigned wornMarks, const ESM::RefId& script, const MWWorld::Ptr& item);
     /** OT3-1538: an effect on a puppet that is its OWNER's own active spell, mirrored so the body
      *  shows it (global.lua MP_AvatarActiveSpells on a player puppet, actors.lua MP_ActorEffects on
      *  an NPC puppet: added from Lua, the puppet itself as caster). spelleffects.cpp applies it like any local effect (its magnitude reaches the
      *  puppet's MagicEffects, so Invisibility/Chameleon fade the body) instead of forwarding it as
      *  a hit. Pure, so the predicate is testable on its own. */
     bool isOwnerEffectMirror(bool puppet, bool casterIsTarget, bool luaAdded);
+    /** OT3-2670: a copy's own lasting fade is no hit either. The game's ghosts have an ability for it
+     *  (Chameleon 50 or 60). A copy marked before its first update (every creature the peer spawns) had it swallowed by
+     *  the seam: a Dwemer ghost of a levelled list stood there almost solid (its mesh alone is 0.9; an ancestor ghost's
+     *  0.45 hid the fault). Only the two effects that fade a body: the other abilities stay the holder's. */
+    bool isOwnLastingFade(bool puppet, bool casterIsTarget, bool fromSpellBook, bool fades);
+    /** OT3-1063 (finding 480), CLIENT: our own Cure Common / Cure Blight Disease on an NPC's or a creature's
+     *  puppet also takes the disease off OUR copy. The holder's copy gets the forwarded cast, but its spell
+     *  book is never sent back, and a client-class script polls GetBlightDisease / GetCommonDisease on ours
+     *  (the kwama queens: HT_MineCure 70, HH_Stronghold 140, IL_GnisisBlight 50). Every character cures their own
+     *  copy, so nobody's cure finishes another's quest. Not a friend's puppet: finding 260 reports that. */
+    bool curesOwnCopy(bool byLocalPlayer, bool playerPuppet);
     /** OT3-1063 (finding 022), CLIENT: the player id a player puppet stands in for (puppet.lua
      *  passes it to setPlayerPuppet), 0 when it is none or was not said. The client's twin of
      *  avatarPlayer: the party rules (mwmp/friendlyfire.hpp) need the friend behind the body. */
@@ -78,6 +128,23 @@ namespace MWMP
     void setPuppetAiState(ESM::RefNum ref, int package, std::string target);
     /** False when nothing was mirrored for `ref` (then the engine's own state stands). */
     bool puppetAiState(ESM::RefNum ref, int& package, std::string& target);
+    /** Finding 1233: the holder says this NPC follows or escorts a player, whoever that is (`ap.w`; the package
+     *  itself is told to its leader alone, OT3-530). It stops no player (bodypass.hpp). */
+    void setPuppetCompanion(ESM::RefNum ref, bool on);
+    bool isPuppetCompanion(ESM::RefNum ref);
+    /** Finding 1752: the holder says this guard is on its way to arrest a player (`ap.ch`); finding 1905: or that it
+     *  fights somebody (`ap.tp`, `ap.tr`). The chase itself is on no copy (finding 561). */
+    void setPuppetChasing(ESM::RefNum ref, bool on);
+    /** Somebody whose real self has no eye for passers-by: it walks with a player or goes to arrest one. The original
+     *  has it greet nobody and say no idle line; its copy knows of neither package. */
+    bool isPuppetBusy(ESM::RefNum ref);
+    /** Finding 1905: somebody else simulates this body and has not said yet what it is doing (`ap`). */
+    bool doingsUnheard(const MWWorld::Ptr& actor);
+
+    /** Finding 1232, SIM PEER: this NPC has tried to get on and could not, just now: for a second it walks past
+     *  people (bodypass.hpp). Main thread. */
+    void noteHeldUp(ESM::RefNum ref);
+    bool isHeldUp(ESM::RefNum ref);
 
     /** Forget every puppet — session loss, world switch. */
     void clearPuppets();
@@ -104,6 +171,10 @@ namespace MWMP
     /** OT3-663: every avatar in the registry (sim peer; empty elsewhere), wherever its body is,
      *  including a body moved into a cell the peer has not inserted yet (out of mActors). */
     std::vector<ESM::RefNum> avatarRefs();
+
+    /** Finding 613: changes whenever isAvatar's answer for any ref may have (Actors keeps the list
+     *  of avatar bodies until then). */
+    std::uint64_t avatarGeneration();
 
     /** The avatar is protected (a revive's window, avatars.lua). Peer AI does not START a fight
      *  with it (Actors::engageCombat call site); a fight already running is untouched. OT3-535
@@ -156,6 +227,32 @@ namespace MWMP
     void setAvatarKnownWerewolf(ESM::RefNum ref, bool on);
     bool isAvatarKnownWerewolf(ESM::RefNum ref);
 
+    /** Finding 1781: true while a login puts a stored werewolf back into their form. A save game does that without
+     *  asking who is watching; here it is the transformation itself, whose witnesses make a known werewolf. */
+    bool isWolfFormRestoring();
+    struct WolfFormRestore
+    {
+        explicit WolfFormRestore(bool on);
+        ~WolfFormRestore();
+        WolfFormRestore(const WolfFormRestore&) = delete;
+        WolfFormRestore& operator=(const WolfFormRestore&) = delete;
+    };
+
+    /** OT3-1063 finding 620: the actors (record id -> Fight value) this avatar's character has calmed
+     *  from afar: a dialogue-started script's SetFight on NPCs of another cell (the player's own side at
+     *  Shishi and Odirniran). getFightTerm uses the value in place of a higher base Fight toward this
+     *  avatar only; everybody else meets the actor as the content sets it. Replaces the avatar's
+     *  list; set from `mp.setAvatarCalms` (avatars.lua, the server's AvatarCalms). */
+    void setAvatarCalms(ESM::RefNum avatar, std::map<ESM::RefId, int> calms);
+    std::optional<int> avatarCalm(ESM::RefNum avatar, const ESM::RefId& actor);
+
+    /** Finding 596: the claws of the owner's werewolf form (their WerewolfClawMult global: 25, or 35
+     *  after Hircine's first dream). Per character like the flag above; the peer's own global stays
+     *  the game's 25. nullopt = no value of their own. Set from `mp.setAvatarClawMult` (avatars.lua,
+     *  AvatarState `claw`), read by combat.cpp getHandToHandDamage. */
+    void setAvatarClawMult(ESM::RefNum ref, std::optional<float> mult);
+    std::optional<float> avatarClawMult(ESM::RefNum ref);
+
     /** Under the WoW model ([limits] clientAuthority) the peer PLACES each avatar on its owner's
      * poses instead of walking it, and the owner's own engine measures every real fall and claims
      * it (hp.fall). Set from `mp.setAvatarsPlaced` (global.lua sendAvatarPolicy). While set, an
@@ -168,6 +265,13 @@ namespace MWMP
 
     /** Record an avatar's bounty, mirrored from the owning player's CrimeUpdate. */
     void setAvatarBounty(ESM::RefNum ref, int bounty);
+
+    /** Finding 524, SIM PEER: this avatar's character has opened a door that is locked or trapped here (their
+     *  own unlock, OT3-381). doorOpenedBy: has the character of `actor` (an avatar) opened it, with the lock it
+     *  has now? 0 = not locked, only trapped. Set from `mp.noteDoorOpened` (objects.lua MP_DoorState), read by
+     *  AiPackage::openDoors for whoever follows, escorts or chases them. */
+    void noteDoorOpened(ESM::RefNum door, ESM::RefNum avatar, int lockLevel);
+    bool doorOpenedBy(ESM::RefNum door, ESM::RefNum actor, int lockLevel);
 
     /** Forget every avatar — session loss, world switch. */
     void clearAvatars();
@@ -190,6 +294,19 @@ namespace MWMP
      *  every session, so marks keyed by the body were orphaned by a relog and the witnesses never
      *  calmed. The server's character id is the key; a body with none uses its own RefNum. */
     void setAvatarKey(ESM::RefNum avatar, const std::string& character);
+    /** Finding 1131, client: the server's id of the character played here (empty: none). */
+    void setOwnCharacter(const std::string& character);
+    /** Finding 1525: the server's clock now, in ms (each pong; the page and the sim peer). */
+    void setServerClock(double ms);
+    /** The five-second roll of an observer of this record (steadyroll.hpp), -1 while no server told its clock. */
+    int sharedAwarenessRoll(std::string_view observerRecord);
+    /** The server's id of the character this body is: an avatar's on the sim peer, our own for the
+     *  local player; empty for everybody else, and before the server named one. */
+    std::string characterOf(ESM::RefNum actor, bool localPlayer);
+    /** Finding 916: the sizes the owner's engine rolled for what this body wears (empty: none told). */
+    void setWornRolls(ESM::RefNum actor, std::vector<WornRoll> rolls);
+    /** The told ones, nullptr when none. */
+    const std::vector<WornRoll>* wornRollsOf(ESM::RefNum actor);
     /** The current body of that character, unset when none. */
     ESM::RefNum avatarBodyOf(const std::string& character);
     /** A CRIME MAKES THE WITNESS HOSTILE TO THE CRIMINAL ONLY. Vanilla raises the witness's base
@@ -217,6 +334,14 @@ namespace MWMP
     int witnessCrimeId(ESM::RefNum witness, ESM::RefNum avatar);
     /** The disposition change that witness holds toward that avatar's character for its crimes. */
     int witnessCrimeDisposition(ESM::RefNum witness, ESM::RefNum avatar);
+    /** Finding 564: what that avatar's character did to this NPC's feelings (admire, bribe, insult, a
+     *  quest result), stated whole by the server; added toward that avatar only. */
+    void setPersonalDisposition(ESM::RefNum npc, ESM::RefNum avatar, int modifier);
+    int personalDisposition(ESM::RefNum npc, ESM::RefNum avatar);
+    /** Finding 983: this NPC's Flee toward that avatar's character (0-100, 0 = none of its own). A greeting's
+     *  ModFlee 100 on the shared NPC made it run from everybody. Read by vanillaRateFlee. */
+    void setAvatarDread(ESM::RefNum npc, ESM::RefNum avatar, int flee);
+    int avatarDread(ESM::RefNum npc, ESM::RefNum avatar);
     /** True while that witness remembers an unpaid crime of any avatar. */
     bool hasWitnessCrimes(ESM::RefNum witness);
     /** OT3-1063 (finding 015): the characters whose unpaid crimes that witness remembers. The
@@ -270,10 +395,20 @@ namespace MWMP
     /** Drain everything recorded for ONE actor since the last call. */
     std::vector<MagicHit> takeMagicHitsFor(ESM::RefNum target);
 
-    /** An avatar BLOCKED on the peer (backlog 312): the shield's hit sound, kept until the
-     *  stats report drains it so the owner hears the block their engine never rolled. */
+    /** Is anything recorded for this actor? What a copy asks every frame before it drains. */
+    bool hasMagicHitsFor(ESM::RefNum target);
+
+    /** An avatar BLOCKED on the peer (backlog 312), or an enemy (finding 1978): the shield's hit sound, kept until the
+     *  stats report drains it so the pages hear the block their engines never rolled. Older than 2 s: dropped. */
     void noteBlock(ESM::RefNum blocker, std::string sound);
     std::string takeBlockFor(ESM::RefNum blocker);
+
+    /** Finding 1373, on the peer: a spell that one actor cast at another was FULLY RESISTED. The engine
+     *  tells its own player (sMagicPCResisted, sMagicTargetResisted), whose body here is an avatar. Kept until
+     *  the avatar's stats report drains it: '' = nothing, 'self' = they resisted one, 'target' = their
+     *  target did, 'both'. */
+    void noteResisted(ESM::RefNum target, ESM::RefNum caster);
+    std::string takeResistedFor(ESM::RefNum avatar);
 
     /** A guard REACHED a wanted avatar (AiPursue). On the local player this opens the arrest
      *  dialogue; an avatar's owner is on another machine, so it is recorded here for the
@@ -296,6 +431,12 @@ namespace MWMP
     void noteSummon(ESM::RefNum creature, ESM::RefNum summoner);
     ESM::RefNum summonerOf(ESM::RefNum creature); // empty RefNum when unknown
 
+    /** Finding 1146: THE PLAYER A CREATURE SERVES (MWMechanics::bodyMaster), 0 = nobody. The sim peer notes it when
+     *  a summon appears and about once a second for every other actor; a client keeps what the peer said
+     *  (`serves`, on ActorEquip: actors.lua), because its copy of a summon runs no AI and knows no summoner. */
+    void setServedPlayer(ESM::RefNum creature, int player);
+    int servedPlayer(ESM::RefNum creature);
+
     /** A crime an avatar committed HERE and somebody reported (reportCrime). The bounty is the
      *  owner's, on their client; the peer cannot write it, so the increment is recorded for
      *  the scripts to forward. The registry bounty is bumped at once so the pursuit that
@@ -314,6 +455,57 @@ namespace MWMP
      *  murderer's client, and only it, reads OnMurder on its copy of the victim. */
     void recordMurder(ESM::RefNum avatar, ESM::RefNum victim);
     std::vector<ESM::RefNum> takeMurdersFor(ESM::RefNum avatar);
+    /** OT3-1063 finding 294 (peer): an avatar's arrow, bolt or thrown weapon stuck in `victim`
+     *  (combat.cpp projectileHit, the fProjectileThrownStoreChance roll). Not stored in the shared
+     *  actor (every character's copy of its corpse would hold it): avatars.lua forwards it
+     *  (PeerArrowStuck) and the server keeps it for the shooter's own copy. mItem: serialized RefId. */
+    struct StuckArrow
+    {
+        ESM::RefNum mVictim;
+        std::string mItem;
+    };
+    void recordStuckArrow(ESM::RefNum avatar, ESM::RefNum victim, std::string item);
+    /** Finding 2061 (peer): `avatar` struck `victim` before they had seen it, a critical blow. companion.lua takes it with
+     *  the roll of that blow and the owner's page gives the original's words and sound. takeCriticalBlow: the cues, 0 =
+     *  an ordinary blow; asked once per blow. */
+    enum CriticalCue
+    {
+        Critical_Words = 1,
+        Critical_Sound = 2,
+    };
+    void noteCriticalBlow(ESM::RefNum avatar, ESM::RefNum victim, int cues);
+    int takeCriticalBlow(ESM::RefNum avatar, ESM::RefNum victim);
+    std::vector<StuckArrow> takeStuckArrowsFor(ESM::RefNum avatar);
+    /** Findings 2040, 2041 (peer): what somebody else's magic did to an avatar and its active spells do not show a second
+     *  later, when avatars.lua looks. mIndex < 0: a Dispel or a cure took the instance off (2040). Else: this effect of it
+     *  has no duration and wore an attribute or a skill down by mMagnitude in one frame (2041). */
+    struct MagicNews
+    {
+        std::string mSpell;
+        std::string mInstance;
+        int mIndex;
+        float mMagnitude;
+    };
+    void noteAvatarMagic(ESM::RefNum avatar, MagicNews news);
+    std::vector<MagicNews> takeAvatarMagic(ESM::RefNum avatar);
+    /** OT3-1063 finding 532 (peer): an avatar's on-strike enchantment on an actor whose blow may be
+     *  withheld for a fork (mwmp/strikehold.hpp), not applied: avatars.lua hands it to combat.lua
+     *  onHeldStrike, which applies it where the blow went. mItem: the weapon's or projectile's
+     *  serialized RefId; mIndexes: the effects of its enchantment that are the victim's; mSplash
+     *  (finding 966): the victim only stood in the blast, so no blow asks for its fork; nor does one
+     *  when the caster was a creature of the player's (finding 1616). */
+    struct HeldStrike
+    {
+        ESM::RefNum mVictim;
+        std::string mItem;
+        std::vector<int> mIndexes;
+        bool mSplash = false;
+        /** Not done by the player's own hand: a creature of theirs did it (finding 1616), or the victim hit their
+         *  elemental shield or their Reflect (finding 1617: then mItem is empty, and this only asks for the fight). */
+        bool mIndirect = false;
+    };
+    void recordHeldStrike(ESM::RefNum avatar, HeldStrike strike);
+    std::vector<HeldStrike> takeHeldStrikesFor(ESM::RefNum avatar);
     /** OT3-451: a fork's variant stood up for `avatar`'s withheld first blow on a victim of
      *  crime (variants.lua copyState, mp.noteForkAssault). That blow never ran Npc::onHit on any
      *  body, and the variant starts engaged, so no later blow is an assault: this is the record
@@ -363,6 +555,12 @@ namespace MWMP
      *  is PLACED on the owner's poses and never falls by itself, so nobody took it at all (prod
      *  2026-10-23: long falls cost nothing). character.cpp records it here; Lua (identity.lua)
      *  takes it and claims it as hp.fall, which the server subtracts from the avatar. */
+    /** Finding 2382, SIM PEER ONLY: the world of this actor's leader changed (global.lua noteAvatarPhase), and with it maybe the
+     *  roof it stood on. Its first fall within ten seconds costs nothing, as its leader's does (finding 2381, the server). */
+    void forgiveFall(ESM::RefNum ref);
+    /** Is this landing that fall? Spent by the asking. */
+    bool takeForgivenFall(ESM::RefNum ref);
+
     void recordFall(float healthLost);
     float takeFall();
     // ...and a fall that knocked the owner down: the avatar must lie down too, or NPCs fight a
@@ -385,14 +583,23 @@ namespace MWMP
      *  held from undoing it while the claim is in flight. */
     void recordSelfScriptLossShown(int index, float shown);
     float takeSelfScriptLossShown(int index);
+    /** The two together, for a bar that would go from `current` to `after`: claims the loss and says what the
+     *  bar here shows meanwhile. Health that lasts is shown at once; a lethal loss and fatigue wait for the
+     *  simulator. Scripts (statsextensions.cpp) and harm without a duration (finding 1787, spelleffects.cpp). */
+    float claimOwnLoss(int index, float current, float after);
 
     /** OT3-517, CLIENT ONLY: the local player's projectile launches (arrow, bolt, thrown weapon,
      *  spell bolt) since the last take, for the other players' screens. projectilemanager.cpp
      *  records them; combat.lua drains them (mp.takeProjectileLaunches) and sends CombatProjectile.
      *  mKind: "arrow" | "bolt" | "thrown" | "magic"; mId: the ammo/weapon record, or the spell (or
-     *  enchanted item) id, serialized. Bounded: past kMaxProjectileLaunches the oldest is dropped. */
+     *  enchanted item) id, serialized. Bounded: past kMaxProjectileLaunches the oldest is dropped.
+     *  Finding 537: ON THE SIM PEER, the launches of its NPCs and creatures, with who shot
+     *  (mActor; unset on a client): nobody else has them, so an enemy's arrows and spell bolts flew
+     *  on no player's screen. An avatar's are left out: its owner's client sends those.
+     *  Finding 538: also "cast", an actor starting a spell (mId; no position). */
     struct ProjectileLaunch
     {
+        ESM::RefNum mActor;
         std::string mKind;
         std::string mId;
         float mPos[3];
@@ -401,7 +608,8 @@ namespace MWMP
     };
     constexpr std::size_t kMaxProjectileLaunches = 16;
     void noteProjectileLaunch(
-        std::string kind, std::string id, float px, float py, float pz, float dx, float dy, float dz, float speed);
+        std::string kind, std::string id, float px, float py, float pz, float dx, float dy, float dz, float speed,
+        ESM::RefNum actor = {});
     std::vector<ProjectileLaunch> takeProjectileLaunches();
 
     /** A multiplayer CLIENT (a browser engine with a session URL), as opposed to the sim peer
@@ -410,6 +618,26 @@ namespace MWMP
     /** The headless sim peer: a session URL and OPENMW_MP_SYSTEM. Read once. */
     bool isSimPeer();
 
+    /** Finding 1970 (puppetgesture.hpp bodyStandsInIdle): the simulator, unless the server started it with
+     *  OPENMW_MP_IDLE_STANDS=0 ("idlegestures" on its [fx] off list, which turns the pages' half off too). */
+    bool idleStandsOnPeer();
+
+    /** Finding 812 (viewhold.hpp): refs that stand as the server says, whatever this character's own
+     *  scripts make of them (a party follower sees the leader's world). `own`: how the ref stands in
+     *  their own world. Clients only; the Lua side holds and releases (mp.holdView, mp.releaseView). */
+    void holdView(ESM::RefNum ref, bool own);
+    /** Ends it; the character's own value, nothing when the ref was not held. */
+    std::optional<bool> releaseView(ESM::RefNum ref);
+    /** A script's Enable (on) or Disable of `ptr`: true when the ref is held, and then nothing is to be
+     *  done to it here. A change for the character's own world is noted (mHeld). */
+    bool viewHeldToggle(const MWWorld::Ptr& ptr, bool on);
+    /** What the character's scripts read of a held ref: true = enabled. nullptr = not held. */
+    const bool* viewHeldState(const MWWorld::Ptr& ptr);
+
+    /** Finding 813 (roomexit.hpp): `ptr` is the last door to the outside of the room the player stands in, in
+     *  their own world: their scripts do not hide it. Clients only. */
+    bool keepsWayOut(const MWWorld::Ptr& ptr);
+
     /** OT3-875: ONE ROOM, ONE WORLD, for the mechanics too (OT3-874 did physics: mwphysics/
      *  phasefilter.hpp sameRoom). The sim peer holds every occupied interior at once and interiors
      *  share coordinates, so a distance test alone let an NPC in one held room pick, detect or hear
@@ -417,6 +645,12 @@ namespace MWMP
      *  in a cell), or both in the same interior cell. Always true off the sim peer (clients and
      *  single player hold one interior at a time). */
     bool roomsMeet(const MWWorld::Ptr& a, const MWWorld::Ptr& b);
+
+    /** Finding 805 (mwmp/chaserange.hpp): is this player's body too far away outdoors for `actor` to
+     *  go on chasing or fighting it / near enough for a guard to start? Off the sim peer, indoors and
+     *  for any other target: never lost, always near enough. */
+    bool chaseLost(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+    bool chasePicks(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
 
     /** OT3-714: THE SLEEP: HOOK SLEEPS ACROSS FRAMES. GetPCSleep is the rest window's
      *  "sleeping and the time advancer is running", true for every frame of a real rest, and
@@ -430,6 +664,20 @@ namespace MWMP
     int hookSleepState();
     /** WakeUpPC during a hook sleep: true when there was one to wake (the window is untouched). */
     bool wakeHookSleep();
+
+    /** Finding 591: THE HOURS THE PLAYER SLEPT (a bed, a trip, a jail term; never the Wait button or
+     *  training), since they were last taken. MechanicsManager::rest heals the NPCs of the loaded cells
+     *  over them; on a multiplayer client those are copies, so world.lua sends the hours with the rest
+     *  and the peer heals the player's real followers. Counted on a client only. */
+    void noteSleptHours(double hours);
+    double takeSleptHours();
+
+    /** Finding 1291: the weather regions THIS engine rolls while it plays in a shared world: those it holds, and
+     *  those its character's own ModRegion changed (world.lua says which). Every other region the world has told
+     *  this client keeps its weather until the next word: WeatherManager expires all of them by the character's
+     *  own clock, so whoever had rested rolled a sky of their own over the friend beside them. */
+    void setRolledRegions(std::vector<ESM::RefId> regions);
+    bool keepsToldWeather(const ESM::RefId& region);
 
     /** A SCRIPT DID SOMETHING ONLY THIS ENGINE SAW (backlog 213/214/216). Player-gated mwscripts
      *  -- dialogue results, OnActivate, GetPCSleep, Startup -- run on the client that triggered
@@ -491,6 +739,8 @@ namespace MWMP
         float mRotX = 0.f; // pose
         float mRotY = 0.f; // pose
         float mPitch = 1.f; // sound*
+        // Finding 812: an enable note of a ref the server holds (viewHeldToggle): nothing changed here.
+        bool mHeld = false;
     };
     void recordScriptNote(ScriptNote note);
     /** OT3-286: a note for an effect a script had on `target`, with mKind, mRef and mCellKey
@@ -511,7 +761,7 @@ namespace MWMP
      *  hands its note to deferOrder, which records it as an order when setPuppet marks the
      *  actor (flushDeferredOrders). */
     bool defersOrder(const MWWorld::Ptr& target);
-    void deferOrder(ScriptNote note);
+    void deferOrder(ScriptNote note, bool latestOnly = false); // latestOnly: an absolute setting, the last value counts
     void flushDeferredOrders(ESM::RefNum ref);
     /** Finding 055: a DIALOGUE RESULT that sets one NPC on another ("Therana->StartCombat
      *  \"Ra'Zahr\"", Hlormar's StartCombat "Sosia Caristiana", Sterdecan->StartCombat Tul, the
@@ -522,6 +772,10 @@ namespace MWMP
      *  the caller then records a combat ORDER (mOrder, mTarget) for the holder instead of the
      *  local fight. Whatever the class table says (the server checks the line against the data). */
     bool dialogueOrdersFight(const MWWorld::Ptr& actor, const MWWorld::Ptr& target);
+    /** OT3-1063 finding 1375: a dialogue result has `actor`, a puppet on this client, cast at the
+     *  player (Mehra Helas's `Cast "Almalexia's Blessing" Player`): the holder's actor casts it. The
+     *  server admits it only for a line the data has. */
+    bool dialogueOrdersCast(const MWWorld::Ptr& actor, const ESM::RefId& target);
     /** Finding 056: with NO class table, a GLOBAL script a dialogue result started on this
      *  client (PrisonSafe, CorprusBeastSafe, fightStopOrdinators, fightStopWitches ...) that calms a
      *  puppet ("Ervas Aradil"->StopCombat, ->SetFight 10) stops itself on its first frame, so the
@@ -530,6 +784,16 @@ namespace MWMP
      *  script is running: the caller also records the change as an ORDER for the holder. The server
      *  admits only a calming line the content has (content table dialogueCalms). */
     bool globalScriptOrdersPuppet(const MWWorld::Ptr& target);
+    /** Finding 620: the same script, or a dialogue result itself, on an actor of a cell NOT loaded here (ShishiOdirniranFights,
+     *  started in Vivec or Tel Vos, sets Fight on NPCs of Shishi and Odirniran). Nobody has that actor
+     *  awake, so there is no puppet to order through: the caller notes the change with the actor's
+     *  record id (mTarget), and the server keeps a content calm on the character's own record. */
+    bool scriptCalmsFarActor(const MWWorld::Ptr& target);
+    /** Finding 730: a dialogue result changes what somebody OTHER than its speaker thinks of the player
+     *  (Fargoth's `"arrille"->ModDisposition 40`), here or in a cell not loaded, or a dialogue-started
+     *  script does it far away. The speaker's own change is read when the conversation ends (quests.lua);
+     *  this one was noted by nobody. */
+    bool lineSwaysAnother(const MWWorld::Ptr& target);
     /** OT3-307: this is the sim peer and the script executing now is a WORLD-class one (never a
      *  dialogue result or "@activate", never with an empty class table): what it shows or plays
      *  here reaches nobody unless it is noted. Both-class scripts run on every client too and
@@ -609,6 +873,11 @@ namespace MWMP
     /** The player id an avatar belongs to (mp.setAvatarPlayer), 0 when it is not an avatar. */
     void setAvatarPlayer(ESM::RefNum ref, int playerId);
     int avatarPlayer(ESM::RefNum ref);
+    /** The body of that player's avatar on this sim peer; unset when there is none. */
+    ESM::RefNum avatarOfPlayer(int player);
+    /** Finding 973: the same for a body that is gone (its player logged out, or has a new one). A spell it
+     *  cast still runs, and still is that player's. */
+    int avatarPlayerOnce(ESM::RefNum ref);
     /** OT3-1063 (finding 018), SIM PEER: the server's party id of each player in a party
      *  (mp.setPlayerParties, from PvpPairs pt), the whole table each time. partyOfPlayer: 0 = none.
      *  A blow of a member of a follower's leader's party is a friendly hit (mwmp/friendlyfire.hpp).
@@ -616,6 +885,12 @@ namespace MWMP
      *  ids), so a theft it judges is not witnessed by a party member's companion. */
     void setPlayerParties(std::map<int, int> parties);
     int partyOfPlayer(int playerId);
+    /** OT3-1063 (finding 525), SIM PEER: the server's PvpPairs {victim: attackers who may hurt them}
+     *  (mp.setPvpPairs, from avatars.lua applyPvpPairs), the whole table each time. The one truth for
+     *  a player's blow (avatar.lua's veto) is now also the one for whom its summons and followers may
+     *  fight (mwmp/playersides.hpp). Default deny. */
+    void setPvpPairs(std::map<int, std::set<int>> attackersOf);
+    bool pvpPairAllowed(int attacker, int victim);
     /** A global script started for a player (ScriptStart `by`, or a StartScript run while a
      *  causer was current) keeps that causer for every run until it stops. */
     void setGlobalScriptCauser(std::string_view scriptId, int playerId);
@@ -653,6 +928,8 @@ namespace MWMP
         std::string mRecordId; // the world object's record (Lua's object.recordId form)
         int mCount = 1; // the world stack's count
         std::string mCellKey; // the wire key of the cell it lay in
+        std::string mOwner; // whose it was (finding 1301): a refusal takes the stolen mark back
+        bool mOwnerFaction = false; // mOwner is a faction
     };
     void recordWindowPickup(WindowPickup pickup);
     std::vector<WindowPickup> takeWindowPickups();
@@ -687,6 +964,12 @@ namespace MWMP
      *  global nobody started. ScriptManager::run calls it inside its ScriptRunScope. At most 2048
      *  ids per session; nothing anywhere else. */
     void noteScriptRun();
+    /** Finding 558 (OT3-2133): ShowMap. `showMapPlaces` puts every named exterior cell whose name
+     *  starts with `name` on this player's world map; `noteMapShown` remembers the name (lowercase,
+     *  a client only) until Lua takes it for the server, which gives it back at the next login. */
+    void showMapPlaces(std::string_view name);
+    void noteMapShown(std::string_view name);
+    std::vector<std::string> takeMapShown();
     /** The runs counted since the last take, per script id (ids with none left out). */
     std::vector<std::pair<std::string, unsigned>> takeScriptRuns();
     /** OT3-290: the WORLD scripts that read OnActivate (ScriptClasses `worldOnActivate`). A
@@ -770,6 +1053,15 @@ namespace MWMP
      *  name otherwise. */
     std::string cellKeyOf(const MWWorld::CellStore& cell);
 
+    /** Finding 1412 (awaitedrecord.hpp), sim peer only: a cell just loaded waits for the server's record of
+     *  it, and its scripts with it. Scene says when one is loaded and unloaded; the peer's Lua takes the
+     *  names (mp.takeLoadedCells), asks, and says when a record is applied (mp.cellRecorded). */
+    void peerCellLoaded(const MWWorld::CellStore& cell);
+    void peerCellUnloaded(const MWWorld::CellStore& cell);
+    std::vector<std::string> takePeerLoadedCells();
+    void peerCellRecorded(std::string_view cellKey);
+    bool awaitsRecord(const MWWorld::CellStore* cell);
+
     /** OT3-349 (CLIENT): a script moved the LOCAL PLAYER (Position, PositionCell, SetPos, Move,
      *  MoveWorld, SetAtStart). noteMoveEffect skips the player, so the server saw a same-cell jump
      *  with no cause and refused it as a cheat. The latest such move, with the script that made it
@@ -781,16 +1073,19 @@ namespace MWMP
         std::string mScript;
         std::string mCellKey;
         float mPos[3] = { 0.f, 0.f, 0.f };
+        bool mCarries = false; // noteSelfTeleport: the followers come along
     };
     void noteSelfScriptMove(const MWWorld::Ptr& player);
     SelfScriptMove takeSelfScriptMove();
     /** Finding 025 (CLIENT): the engine moved the LOCAL PLAYER with an ActionTeleport that leaves
      *  the followers behind (teleportFollowers false: Recall, Almsivi / Divine Intervention, COC,
-     *  COE, the void reset). Where it put the player is kept until taken (mp.takeSelfLoneTeleport);
+     *  COE, the void reset). Where it put the player is kept until taken (mp.takeSelfTeleport);
      *  player.lua marks the jump's PlayerCellChange `alone`, and the peer then does not carry the
-     *  avatar's followers (global.lua), as vanilla leaves them where they stood. mScript unused. */
-    void noteSelfLoneTeleport(const MWWorld::Ptr& player);
-    SelfScriptMove takeSelfLoneTeleport();
+     *  avatar's followers (global.lua), as vanilla leaves them where they stood. mScript unused.
+     *  Finding 1881: `carries` = one that brings them (a load door, a paid trip). A hatch that leads a few steps on in the
+     *  same room is no jump by its length, so nobody told the peer and they stayed a floor below. */
+    void noteSelfTeleport(const MWWorld::Ptr& player, bool carries);
+    SelfScriptMove takeSelfTeleport();
 }
 
 #endif

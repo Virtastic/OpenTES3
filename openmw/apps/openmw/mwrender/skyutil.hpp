@@ -143,6 +143,11 @@ namespace MWRender
         osg::Vec4f mEmissionColor;
     };
 
+    /// OT3-2068: the star field's own dome (a hemisphere, 144 triangles), to be driven by an AtmosphereNightUpdater.
+    /// Not a layer of the retail night dome: that mesh's constellation patches lie on top of its base (10.7 of
+    /// 6.3 steradians drawn), so every star there would be added twice, with the patches' straight edges.
+    osg::ref_ptr<osg::Node> createStarDome();
+
     class AtmosphereNightUpdater : public SceneUtil::StateSetUpdater
     {
     public:

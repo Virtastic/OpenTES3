@@ -23,6 +23,7 @@
 #include "../mwworld/esmstore.hpp"
 
 #include "creaturestats.hpp"
+#include "leftpack.hpp"
 #include "magiceffects.hpp"
 
 namespace
@@ -545,6 +546,8 @@ MWMechanics::Alchemy::Result MWMechanics::Alchemy::getReadyStatus() const
 MWMechanics::Alchemy::Result MWMechanics::Alchemy::create(const std::string& name, int& count)
 {
     setPotionName(name);
+    if (clearLeft(mIngredients)) // finding 911
+        updateEffects();
     Result readyStatus = getReadyStatus();
 
     if (readyStatus == Result_NoEffects)

@@ -32,6 +32,7 @@ test('standing earned in your own world is recorded and sent back on the next jo
   });
   a.sendEvent('ChargenComplete', {});
   a.sendEvent('FactionUpdate', { factionId: 'fightersguild', rank: 3, reputation: 12 });
+  a.sendEvent('FactionUpdate', { factionId: 'imperial legion', rank: 0, reputation: 5, expelled: false }); // finding 1160: not joined yet
   a.sendEvent('CrimeUpdate', { bounty: 250 });
   a.close();
   await a.closed;
@@ -53,6 +54,8 @@ test('standing earned in your own world is recorded and sent back on the next jo
   assert.ok(record, 'no playerRecord: there is nothing for the client to restore from');
   assert.deepEqual((record?.['factions'] as Record<string, unknown>)?.['fightersguild'],
     { rank: 3, reputation: 12 }, 'standing was not sent back to the client');
+  assert.deepEqual((record?.['factions'] as Record<string, unknown>)?.['imperial legion'],
+    { rank: 0, reputation: 5, expelled: false }, 'finding 1160: what a faction not joined yet thinks of them was not sent back');
   assert.equal(record?.['bounty'], 250);
 });
 

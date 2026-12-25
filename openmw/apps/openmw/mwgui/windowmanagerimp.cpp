@@ -133,6 +133,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_skip_video()
 #include "loadingscreen.hpp"
 #include "mainmenu.hpp"
 #include "merchantrepair.hpp"
+#include "ownedwindows.hpp"
 #include "postprocessorhud.hpp"
 #include "quickkeysmenu.hpp"
 #include "recharge.hpp"
@@ -150,6 +151,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void omw_skip_video()
 #include "travelwindow.hpp"
 #include "videowidget.hpp"
 #include "waitdialog.hpp"
+#include "webguiscale.hpp"
 
 #include "../mwmp/puppets.hpp"
 
@@ -247,9 +249,9 @@ namespace MWGui
         // on retina). SDL's dw/w is unreliable here (emscripten reports both as the canvas backing
         // size -> ratio 1 -> GUI would shrink on retina), so read the explicit JS ratio instead.
         (void)dw;
-        (void)w;
         const double guiScale = EM_ASM_DOUBLE({ return globalThis.__guiScale || 1.0; });
-        mScalingFactor = Settings::gui().mScalingFactor * static_cast<float>(guiScale > 0 ? guiScale : 1.0);
+        mScalingFactor
+            = webGuiScale(Settings::gui().mScalingFactor * static_cast<float>(guiScale > 0 ? guiScale : 1.0), w, h);
 #else
         mScalingFactor = Settings::gui().mScalingFactor * (w > 0 ? static_cast<float>(dw) / static_cast<float>(w) : 1.f);
 #endif
@@ -422,6 +424,9 @@ namespace MWGui
 
         auto travelWindow = std::make_unique<TravelWindow>();
         mGuiModeStates[GM_Travel] = GuiModeState(travelWindow.get());
+#ifdef __EMSCRIPTEN__
+        mTravelWindow = travelWindow.get();
+#endif
         mWindows.push_back(std::move(travelWindow));
 
         auto dialogueWindow = std::make_unique<DialogueWindow>();
@@ -545,6 +550,7 @@ namespace MWGui
         mWindows.push_back(std::move(hitFader));
 
         auto screenFader = std::make_unique<ScreenFader>("black");
+        screenFader->setWaitsForPicture(true);
         mScreenFader = screenFader.get();
         mWindows.push_back(std::move(screenFader));
 
@@ -906,6 +912,18 @@ namespace MWGui
         return mMessageBoxManager->readPressedButton();
     }
 
+    void WindowManager::scriptQuestion(
+        std::string_view message, const std::vector<std::string>& buttons, std::string_view asker)
+    {
+        mMessageBoxManager->createInteractiveMessageBox(message, buttons, false, -1, asker);
+        updateVisible();
+    }
+
+    int WindowManager::readScriptAnswer(std::string_view asker)
+    {
+        return mMessageBoxManager->readPressedButton(asker);
+    }
+
     bool WindowManager::describeInteractiveMessageBox(std::string& text, std::vector<std::string>& buttons) const
     {
         const InteractiveMessageBox* box
@@ -1065,6 +1083,13 @@ namespace MWGui
     void WindowManager::update(float frameDuration)
     {
         handleScheduledMessageBoxes();
+
+        if (mLoadingScreen)
+        {
+            mLoadingScreen->updatePrewarmHold(); // OT3-1792
+            if (mScreenFader) // finding 829: no fade behind a loading screen that waits
+                mScreenFader->setUnderLoadingScreen(mLoadingScreen->isHeld());
+        }
 
         bool gameRunning
             = MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_NoGame;
@@ -1413,7 +1438,7 @@ namespace MWGui
         {
             const double cssW = EM_ASM_DOUBLE({ return globalThis.innerWidth || 1; });
             const float ratio = cssW > 0.0 ? static_cast<float>(x / cssW) : 1.f;
-            mScalingFactor = Settings::gui().mScalingFactor * ratio;
+            mScalingFactor = webGuiScale(Settings::gui().mScalingFactor * ratio, x, y);
             mGuiPlatform->getRenderManagerPtr()->setScalingFactor(mScalingFactor);
         }
 #endif
@@ -1491,6 +1516,11 @@ namespace MWGui
 
         if (mGuiModes.empty() || mGuiModes.back() != mode)
         {
+            withdrawQuestions();
+
+            if (mode == GM_Dialogue && !arg.isEmpty() && MWMP::isClient())
+                endOwnedWindows();
+
             // If this mode already exists somewhere in the stack, just bring it to the front.
             if (std::find(mGuiModes.begin(), mGuiModes.end(), mode) != mGuiModes.end())
             {
@@ -1557,8 +1587,31 @@ namespace MWGui
         return mViewer->getCamera()->getCullMask();
     }
 
+    // Finding 2142 (ownedwindows.hpp). Each one is left as popGuiMode(true) leaves it, but no mode change is told: the talk that opens
+    // now is told, and Lua reads the whole stack then. A companion's window asks its question on exit(), so it only closes.
+    void WindowManager::endOwnedWindows()
+    {
+        if (std::none_of(mGuiModes.begin(), mGuiModes.end(), endsWhenAnotherSpeaks))
+            return;
+        if (mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop)
+            mDragAndDrop->finish();
+        for (size_t i = mGuiModes.size(); i-- > 0;)
+        {
+            const GuiMode mode = mGuiModes[i];
+            if (!endsWhenAnotherSpeaks(mode))
+                continue;
+            if (mode != GM_Companion)
+                for (WindowBase* window : mGuiModeStates[mode].mWindows)
+                    window->exit();
+            mGuiModes.erase(mGuiModes.begin() + i);
+            mGuiModeStates[mode].update(false);
+        }
+    }
+
     void WindowManager::popGuiMode(bool forceExit)
     {
+        withdrawQuestions();
+
         if (mDragAndDrop && mDragAndDrop->mIsOnDragAndDrop)
         {
             mDragAndDrop->finish();
@@ -1616,6 +1669,8 @@ namespace MWGui
             popGuiMode();
             return;
         }
+
+        withdrawQuestions();
 
         std::vector<GuiMode>::iterator it = mGuiModes.begin();
         while (it != mGuiModes.end())
@@ -1964,6 +2019,16 @@ namespace MWGui
         mLocalMapRender->revealCell(cellKey);
     }
 
+    std::string WindowManager::getWorldMapTile(int x, int y) const
+    {
+        return mMap->getWorldMapTile(x, y);
+    }
+
+    void WindowManager::setWorldMapTiles(const std::vector<MWBase::WorldMapTile>& tiles)
+    {
+        mMap->setWorldMapTiles(tiles);
+    }
+
     // MP (OT3-469): what write()/readRecord() keep in a save game, for a session that has none.
     ESM::QuickKeys WindowManager::getQuickKeys()
     {
@@ -2248,6 +2313,35 @@ namespace MWGui
 
     void WindowManager::playVideo(std::string_view name, bool allowSkipping, bool overrideSounds)
     {
+#ifdef __EMSCRIPTEN__
+        // Finding 2107: the desktop stops here until the movie is over. The browser cannot, so whatever the frame still does
+        // came on top of a movie already running: a teleport loaded behind a black screen, the werewolf's change
+        // switched the world behind it on again, and a sound begun after it was heard over it. The movie is only
+        // noted here. Engine::frame starts it when the rest of the frame is done, before anything is drawn.
+        mVideoWaiting = WaitingVideo{ std::string{ name }, allowSkipping, overrideSounds };
+        mVideoPlaying = true;
+        // The page's loading screen covers the canvas until the multiplayer join settles, and the
+        // new-game intro plays before that: a minute of "Loading" over a movie nobody saw (prod
+        // 2026-10-21). The page steps aside while this is set (index.html __omwLoading).
+        EM_ASM({ Module.__omwVideo = 1; });
+    }
+
+    void WindowManager::updateWaitingTrip()
+    {
+        if (mTravelWindow != nullptr)
+            mTravelWindow->updateWaitingTrip();
+    }
+
+    void WindowManager::startWaitingVideo()
+    {
+        if (!mVideoWaiting)
+            return;
+        const WaitingVideo waiting = std::move(*mVideoWaiting);
+        mVideoWaiting.reset();
+        const std::string& name = waiting.mName;
+        const bool allowSkipping = waiting.mAllowSkipping;
+        const bool overrideSounds = waiting.mOverrideSounds;
+#endif
         mVideoWidget->playVideo("video\\" + std::string{ name });
 
         mVideoWidget->eventKeyButtonPressed.clear();
@@ -2256,6 +2350,7 @@ namespace MWGui
         // Clear any stale deferred-skip flag so a skip requested outside a video (e.g. Esc in the
         // menu, or a JS omw_skip_video during gameplay) can't auto-skip THIS video on frame 1.
         g_videoSkipRequested.store(false);
+        mVideoStall.begin(); // finding 733: this movie's own count
         mVideoWidget->eventMouseButtonClick.clear();
         mVideoBackground->eventMouseButtonClick.clear();
 #endif
@@ -2296,11 +2391,6 @@ namespace MWGui
         // thread (the render loop is driven externally by the JS frame pump). Save the
         // restore-state and return; Engine::frame() calls updateVideoPlayback() every tick
         // until the video finishes, then teardown runs there.
-        mVideoPlaying = true;
-        // The page's loading screen covers the canvas until the multiplayer join settles, and the
-        // new-game intro plays before that: a minute of "Loading" over a movie nobody saw (prod
-        // 2026-10-21). The page steps aside while this is set (index.html __omwLoading).
-        EM_ASM({ Module.__omwVideo = 1; });
         mVideoOldKeyFocus = oldKeyFocus;
         mVideoCursorWasVisible = cursorWasVisible;
         return;
@@ -2357,6 +2447,14 @@ namespace MWGui
         if (!mVideoPlaying)
             return;
 
+        startWaitingVideo(); // one asked for outside a frame (the boot's logos, a new game at the start)
+
+        // Finding 2106: a script starts its movie in the middle of a frame, and the rest of that frame still runs here:
+        // KeyboardNavigation::onFrame took the keys away again (or gave them back to a button of the window behind), so
+        // Escape ended no movie of a quest. The movie holds them for as long as it plays.
+        if (MyGUI::InputManager::getInstance().getKeyFocusWidget() != mVideoWidget)
+            setKeyFocusWidget(mVideoWidget);
+
         MWBase::Environment::get().getInputManager()->update(dt, true, false);
 
         // The first video frame can arrive a few ticks after playVideo (the decode threads
@@ -2377,20 +2475,9 @@ namespace MWGui
             // end-of-stream A/V clock stall) — that would hold this branch FOREVER with the last
             // movie frame blocking the viewport over a perfectly healthy game. If no new video
             // frame has been uploaded for 10 seconds, declare the video finished and tear down.
-            static std::size_t lastFrameCounter = ~static_cast<std::size_t>(0);
-            static double lastFrameTime = 0.0;
-            const double now = emscripten_get_now();
-            const std::size_t counter = mVideoWidget->getFrameCounter();
-            if (counter != lastFrameCounter || lastFrameTime == 0.0)
-            {
-                lastFrameCounter = counter;
-                lastFrameTime = now;
-            }
-            if (now - lastFrameTime < 10000.0)
+            if (!mVideoStall.stalled(mVideoWidget->getFrameCounter(), emscripten_get_now()))
                 return; // still playing; Engine::frame renders the GUI this tick
             printf("updateVideoPlayback: no video frame for 10s — force-ending stalled video\n");
-            lastFrameCounter = ~static_cast<std::size_t>(0);
-            lastFrameTime = 0.0;
         }
 
         // Finished (or skipped): same teardown as the native blocking loop.
@@ -2422,6 +2509,33 @@ namespace MWGui
                 return;
             window->setVisible(false);
             updateControllerButtonsOverlay();
+        }
+    }
+
+    // The world goes on under an open window, so a death, a guard or a killed merchant can close it or put
+    // another over it while it asks "how many?". Left up, the question held every key and click of the
+    // game, and its answer went to a window that had nothing in it any more.
+#ifdef OMW_TEST_HOOKS
+    AlchemyWindow* WindowManager::testAlchemyWindow()
+    {
+        return static_cast<AlchemyWindow*>(mGuiModeStates[GM_Alchemy].mWindows.at(0));
+    }
+
+    bool WindowManager::testQuestionOpen() const
+    {
+        return !mCurrentModals.empty() && mCurrentModals.back()->isQuestion();
+    }
+#endif
+
+    void WindowManager::withdrawQuestions()
+    {
+        while (!mCurrentModals.empty() && mCurrentModals.back()->isQuestion())
+        {
+            WindowModal* question = mCurrentModals.back();
+            question->exit();
+            question->setVisible(false);
+            if (!mCurrentModals.empty() && mCurrentModals.back() == question)
+                break;
         }
     }
 

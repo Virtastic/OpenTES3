@@ -16,7 +16,20 @@ namespace Misc::CrossTiming
         Nif = 0,
         Tex = 1,
         Phys = 2,
-        PhaseCount = 3
+        // OT3-2405: what crossMs= had no name for.
+        Land = 3, // the ground and its LODs for the whole view (the synchronous terrain load)
+        Page = 4, // merging the distant and the near statics into chunks (ObjectPaging::createChunk)
+        Obj = 5, // things put into the scene, without their model, texture and shape
+        Act = 6, // people and creatures put into the scene, likewise
+        Out = 7, // the place left: unloading its cells
+        Screen = 8, // frames of the engine's loading screen, drawn inside the load (LoadingScreen::draw)
+        // OT3-3249: in the log line only ([cell] load to=). What was left without a name: 74 to 131 ms, also in a jump within
+        // the same nine cells, where nothing is unloaded and nothing loaded.
+        Names = 9, // listing the files of all cells in view for the page (Scene::prefetchGridArea)
+        Refs = 10, // which things the merged statics stand for, and what waited for its shape
+        Nav = 11, // the path mesh's bounds and tiles
+        Map = 12, // the map and its markers (WindowManager::changeCell)
+        PhaseCount = 13
     };
 
     using Clock = std::chrono::steady_clock;
@@ -25,7 +38,7 @@ namespace Misc::CrossTiming
     {
         bool mActive = false;
         std::thread::id mOwner;
-        double mMs[PhaseCount] = { 0, 0, 0 };
+        double mMs[PhaseCount] = {};
     };
 
     inline State& state()

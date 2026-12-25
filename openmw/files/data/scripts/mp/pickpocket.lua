@@ -104,6 +104,9 @@ pickpocket.handlers.MP_PickpocketRoll = function(data)
     local n = tonumber(data.n) or 1
     local valueTerm = 10 * gmst('fPickPocketMod', 0.3) * valueOf(victim, itemId) * n
     local detected, chance = pickpocket.roll(thief, victim, valueTerm, function() return math.random(0, 99) end)
+    -- Finding 2063: who lies knocked out notices nothing (PickpocketItemModel::onTakeItem rolls no dice for them).
+    local okK, floored = pcall(function() return mp.isFloored(victim) end)
+    if okK and floored == true then detected, chance = false, 100 end
     mp.sendEvent('PickpocketVerdict', { rollId = rollId, detected = detected, chance = chance })
 end
 

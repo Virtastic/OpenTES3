@@ -117,7 +117,7 @@ Read again on 2026-12-04 (pass 55). Rank 5 has three parts; two already exist in
 - Rollback switch: `[Weather] web ease time of day = true` (new `SettingValue<bool>` in
   `components/settings/categories/game.hpp` or a `weather` block, plus `files/settings-default.cfg`); page knob
   `?todease=0` in the `play/index.html` settings block next to `?dither=`. Default true on every tier (zero cost by
-  `~/opentes3-work/perf-budget.md`).
+  `perf-budget.md`).
 - Test: `openmw/apps/openmw_tests/mwworld/testweather.cpp` (exists, moon tests only). Add
   `TimeOfDayInterpolatorEase`: a `TimeOfDaySettings` with the vanilla hours (6/8/18/20, Clear's pre/post values),
   keys 0/1/0.5/0.25 as floats; assert the value at each key hour equals the key, the value at window edges equals the

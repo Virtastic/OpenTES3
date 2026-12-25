@@ -53,13 +53,13 @@ test('countdown: broadcasts at the start and the marks, refuses joins only in th
 test('countdown: cancel clears every timer and tells the players', () => {
   const c = clock();
   c.cd.start(2 * 60_000, 'x', 'Own');
-  assert.equal(c.cd.cancel('Own')?.by, 'Own');
+  assert.equal(c.cd.cancel()?.by, 'Own');
   assert.equal(c.timers.size, 0);
   srcMatch(c.said.at(-1)!, /cancelled/);
   c.advance(10 * 60_000);
   assert.deepEqual(c.restarts, []);
   assert.equal(c.cd.refusal(), undefined);
-  assert.equal(c.cd.cancel('Own'), undefined);
+  assert.equal(c.cd.cancel(), undefined);
 });
 
 test('/restart: owner only, needs a reason, status and cancel, audited', async () => {

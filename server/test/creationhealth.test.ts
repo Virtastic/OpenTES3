@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// OT3-1090, the hp half: live 2026-12-01 03:40:14 zackns was flagged "base_step hp 35 -> 40" half a
+// OT3-1090, the hp half: live 2026-12-01 a new character was flagged "base_step hp 35 -> 40" half a
 // second after ChargenComplete. Creation sets the health maximum several times in a few seconds
 // (race, class, sign and its abilities move Strength and Endurance), so the second change fell in
 // the 10 s step window. creationHealth takes a maximum up to what creation can make while it runs
@@ -24,7 +24,7 @@ const NORD = ctxWith({ attributes: { strength: 60, endurance: 75, speed: 40 } })
 test('OT3-1090: while creation runs, or just after its edge, its own health maximum is taken', () => {
   const now = 1_000_000;
   assert.equal(creationHealth(NORD, { inChargen: true } as Player, now, 40), true, 'in creation');
-  assert.equal(creationHealth(NORD, { chargenDoneAt: now - 500 } as Player, now, 40), true, 'zackns: half a second after the edge');
+  assert.equal(creationHealth(NORD, { chargenDoneAt: now - 500 } as Player, now, 40), true, 'live: half a second after the edge');
   assert.equal(creationHealth(NORD, { chargenDoneAt: now - CHARGEN_SETTLE_MS } as Player, now, 68), true, 'the ceiling itself, at the window\'s end');
 });
 

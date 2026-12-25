@@ -54,7 +54,7 @@ const QUIRKS: readonly RegExp[] = [
   /^window error: ReferenceError: Can't find variable: __gCrWeb$/,
 ];
 
-const HANDLED_NET = /^unhandled rejection: (?:network error|Failed to fetch|Load failed|NetworkError[^\n]*)$/i;
+const HANDLED_NET = /^unhandled rejection: (?:network error|Failed to fetch|Load failed|NetworkError[^\n]*|Network Error: \S*openmw(?:-demo)?\.data)$/i;
 
 // The level the engine's own log prefix gives a line ("[14:05:26.723 E] ..."), if it has one.
 const ENGINE_LEVEL = /^\[\d{2}:\d{2}:\d{2}\.\d{3} ([EW])\]/;

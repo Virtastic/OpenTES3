@@ -76,3 +76,23 @@ test('OT3-1034: the page says nothing else about a drop or a rejoin', { skip }, 
   assert.ok(owner.indexOf("__omwLoading.show('Reconnecting'") < owner.indexOf('\n  }\n'), 'and it is inside netLostWatch');
   srcMatch(src, /function noticeWatch\(m\)\{\n    var ns = [^\n]+\n    netLostWatch\(ns\);/, 'the mirror poll drives it');
 });
+
+// Finding 588: the screen was driven only once the character existed. A new player on the prison ship whose
+// connection dropped stood in a game that took no input, with nothing on screen, for as long as it lasted.
+test('588: a drop during character creation gets the same screen after the same 5 s', { skip }, () => {
+  const src = readFileSync(PAGE, 'utf8');
+  const quiet = src.match(/  var NET_QUIET_MS = [\s\S]*?\n  function netLostWatch\(ns\)\{[\s\S]*?\n  \}\n/)![0];
+  const creation = src.match(/  function creationNetWatch\(m\)\{[\s\S]*?\n  \}\n/)?.[0] ?? '';
+  const poll = src.match(/\n    (if \(ready\) noticeWatch\(m\);[^\n]*)\n/)![1]!;
+  const shown: string[] = [], clock = { now: 0 };
+  const window = { omw: { state: {} }, __omwLoading: { show: (l: string) => { shown.push(l); } } };
+  const tick = new Function('window', 'Date', `var everJoinedOnce = false, ready = false;\nfunction noticeWatch(){}\n${quiet}\n${creation}\n`
+    + `return function(m){ ${poll} };`)(window, { now: () => clock.now }) as (m: { netstate?: string }) => void;
+  const run = (from: number, to: number, netstate?: string) => { for (let t = from; t < to; t += 150) { clock.now = t; tick(netstate === undefined ? {} : { netstate }); } };
+  run(0, 20_000); run(20_000, 40_000, 'Connecting');
+  assert.deepEqual(shown, [], 'the first boot has its own loading screen');
+  run(40_000, 60_000, 'Joined'); run(60_000, 64_500, 'Reconnecting');
+  assert.deepEqual(shown, [], 'quiet for the first 5 s');
+  run(64_500, 70_000, 'Reconnecting');
+  assert.deepEqual(shown, ['Reconnecting']);
+});

@@ -11,7 +11,7 @@
 // killer's: two unpartied friends in one phase who split the kills held all eight dead with 2+2
 // each, and neither could ever reach 30.
 // Asserted (A and B side by side in the plaza, no party, both toughened, FabAttack 1 on each):
-//   1. Both engines read TR_MHAttack 10 and draw both attacker records standing.
+//   1. Both engines read TR_MHAttack 10 (or 20/25, a guard's shout) and draw both attacker records standing.
 //   2. A kills 2 hulkin + 2 verm, then B kills 2 hulkin + 2 verm (each kill read from the
 //      killer's own tally, killCountOf).
 //   3. After the split, a copy still standing on a friend's engine is theirs to fight (the bystander
@@ -31,7 +31,7 @@
 // time (node --check only).
 import { toughen } from './_journey.mjs';
 import { SCRIPT_CLASSES_RULES, killTally, scriptClassesEnv, standingExpr, waitClasses } from './_phase.mjs';
-import { findings, globalByHook, pair, reaches, skipped, stageWithin } from './_trib.mjs';
+import { findings, globalByHook, pair, skipped, stageWithin } from './_trib.mjs';
 
 export const managedPeer = true;
 export const serverEnv = scriptClassesEnv;
@@ -43,6 +43,8 @@ export const PLAZA = 'Mournhold, Plaza Brindisi Dorom';
 export const HULKIN = 'fabricant_hulkin_attack';
 export const VERM = 'fabricant_verm_attack';
 export const QUEST = 'tr_mhattack';
+
+const stageAtLeast = (quest, n) => `(function(){var j=JSON.parse(window.omw.state.journalEngine||"{}");return Object.keys(j).some(function(k){return k.toLowerCase()===${JSON.stringify(quest)}&&Number(j[k])>=${n};});})()`;
 
 /** The next blow at `rec`: at the probe's own body (hitnet:) while it stands, else hitn:'s nearest
  *  living one. */
@@ -84,7 +86,8 @@ export default async function run(ctx) {
   // --- 1. the attack, on each engine.
   for (const c of [a, b]) await globalByHook(ctx, c, 'FabAttack', 1, 'TR_MazedBand 100 and the next day are not played');
   for (const c of [a, b]) {
-    await reaches(c, QUEST, 10, 'fab_attack_1/2 (FabAttack 1)', 60_000);
+    // 10 or past it: the plaza guards' shouts write 20 and 25 once the player is near (proof 13b's retry read 20).
+    await c.waitFor(stageAtLeast(QUEST, 10), 60_000, `${c.name}: fab_attack_1/2 (FabAttack 1) did not write ${QUEST} 10`);
     for (const rec of [HULKIN, VERM]) await c.waitFor(standingExpr(rec), 60_000, `${c.name} draws no standing ${rec}`);
   }
   ctx.log('ok: the attack is on for both');

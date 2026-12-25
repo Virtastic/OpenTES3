@@ -66,6 +66,13 @@ export function rollContainer(entries: readonly [number, string][], lists: Recor
   return [...out.values()];
 }
 
+/** Entries `[count, id]`, ids lower-cased. OT3-1861 (finding 417): the content files write
+ *  `Misc_SoulGem_Lesser`, the engine names every item in lower case, and a rolled row is what the
+ *  client brings its container to and takes from: one spelling, the engine's. */
+const entriesOf = (es: unknown[]): [number, string][] =>
+  es.filter((x): x is [number, string] => Array.isArray(x) && typeof x[0] === 'number' && typeof x[1] === 'string')
+    .map(([n, id]) => [n, id.toLowerCase()]);
+
 /** The table, read leniently (a bad row is dropped, never thrown). */
 export function parseOrganicLoot(raw: unknown): OrganicLoot | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -74,18 +81,18 @@ export function parseOrganicLoot(raw: unknown): OrganicLoot | undefined {
   for (const [id, l] of Object.entries((r.lists ?? {}) as Record<string, unknown>)) {
     const v = l as Partial<LevList>;
     if (!v || typeof v.cn !== 'number' || typeof v.fl !== 'number' || !Array.isArray(v.e)) continue;
-    lists[id.toLowerCase()] = { cn: v.cn, fl: v.fl, e: v.e.filter((x) => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'number') };
+    lists[id.toLowerCase()] = { cn: v.cn, fl: v.fl, e: v.e.filter((x) => Array.isArray(x) && typeof x[0] === 'string' && typeof x[1] === 'number').map(([e, lv]) => [e.toLowerCase(), lv]) };
   }
   const conts: Record<string, [number, string][]> = {};
   for (const [id, es] of Object.entries((r.conts ?? {}) as Record<string, unknown>)) {
     if (!Array.isArray(es)) continue;
-    conts[id.toLowerCase()] = es.filter((x) => Array.isArray(x) && typeof x[0] === 'number' && typeof x[1] === 'string') as [number, string][];
+    conts[id.toLowerCase()] = entriesOf(es);
   }
   const refs = (r.refs && typeof r.refs === 'object' ? r.refs : {}) as Record<string, Record<string, string>>;
   const restock: Record<string, [number, string][]> = {};
   for (const [id, es] of Object.entries((r.restock ?? {}) as Record<string, unknown>)) {
     if (!Array.isArray(es)) continue;
-    restock[id.toLowerCase()] = es.filter((x) => Array.isArray(x) && typeof x[0] === 'number' && typeof x[1] === 'string') as [number, string][];
+    restock[id.toLowerCase()] = entriesOf(es);
   }
   const restockRefs = (r.restockRefs && typeof r.restockRefs === 'object' ? r.restockRefs : {}) as Record<string, Record<string, string>>;
   return { lists, conts, refs, restock, restockRefs };
@@ -184,4 +191,22 @@ export function restockLevelled(items: ContainerItems, origin: ContainerItems | 
     e.got = kept;
   }
   return added;
+}
+
+/** Finding 451: THE PLANT THE PLAYER SAW IS THE PLANT THEY PICKED. Their engine rolled its own copy
+ *  before the server is asked, and a pick puts the item in the pack at once; a second, independent
+ *  roll here came up empty for one first pick in eight and took the item back. So the contents an
+ *  opener shows are their roll when the record could have given them: every entry of it is levelled
+ *  (a supply chest's fixed goods are not a plant), every item is in its lists, no more of it than
+ *  the entries hold. undefined = not such a claim, the server rolls; so is an EMPTY one, since a
+ *  plant that regrew still stands picked in the engine that picked it. */
+export function claimedRoll(entries: readonly [number, string][], lists: Record<string, LevList>, claim: ContainerItems): ContainerItems | undefined {
+  if (claim.length === 0 || !entries.every(([, id]) => lists[id.toLowerCase()])) return undefined;
+  const gives = entries.map(([count, id]) => ({ n: Math.abs(count), ids: reachableItems(lists, id) }));
+  if (claim.reduce((n, i) => n + i.n, 0) > gives.reduce((n, g) => n + g.n, 0)) return undefined;
+  for (const i of claim) {
+    const k = i.id.toLowerCase();
+    if (i.n <= 0 || i.n > gives.reduce((n, g) => n + (g.ids.has(k) ? g.n : 0), 0)) return undefined;
+  }
+  return claim.map((i) => ({ id: i.id.toLowerCase(), n: i.n }));
 }

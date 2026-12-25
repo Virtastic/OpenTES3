@@ -184,6 +184,61 @@ test('on the wire: the owner\'s actor stream for a border cell reaches the other
   assert.ok(!west.inbox.actorBatches.some((b) => b.batch.epoch === westEpoch), 'the holder is not sent its own stream');
 });
 
+// Finding 616: a script variable an NPC's script changes on one peer was stored and told to the player it
+// belongs to, and to no other peer. A script reading it in a town another peer runs kept the old value.
+test('on the wire: a global one peer\'s script wrote reaches the other peers, once, and never comes back (finding 616)', async (t) => {
+  const { server, p, west, east } = await twoRegions(t, 'peer-secret-globals');
+  const charId = server.roster.get(p.playerId!)!.charId;
+  const heard = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'GlobalVarUpdate')
+    .map((e) => e.value as { name: string; value: number }).filter((v) => v.name.startsWith('Probe616')).map((v) => `${v.name}=${v.value}`);
+  west.sendEvent('GlobalVarUpdate', { name: 'Probe616World', value: 5 });            // nobody's: the world's own state
+  west.sendEvent('GlobalVarUpdate', { name: 'Probe616Mine', value: 7, charId });     // caused by this player
+  await until('east hears both', () => heard(east).length >= 2, 3_000);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.deepEqual(heard(east), ['Probe616World=5', 'Probe616Mine=7']);
+  assert.deepEqual(heard(west), [], 'the writer is not told its own value');
+  assert.deepEqual(heard(p), ['Probe616Mine=7'], 'the player hears what is theirs, as before');
+});
+
+// The runbook said a Shield cast before a border is missing on the next peer until it is cast again. It is
+// not: every peer keeps a body of every player and hears each effect as it starts and ends, wherever they stand.
+test('on the wire: a spell effect reaches every peer when it is cast, so a border crossing has nothing to hand over', async (t) => {
+  const { server, p, west, east } = await twoRegions(t, 'peer-secret-effects');
+  server.playerStore.getCached(server.roster.get(p.playerId!)!.charId)!.spells = ['shield_probe'];
+  p.sendCellChange('-9,0', -70_000, 10, 0); // far from east's ground
+  await new Promise((r) => setTimeout(r, 300));
+  const heard = (c: TestClient) => c.inbox.events.filter((e) => e.name === 'AvatarActiveSpells')
+    .map((e) => e.value as { id: number; add: { id: string }[]; remove: { id: string }[] }).filter((v) => v.id === p.playerId)
+    .flatMap((v) => [...v.add.map((x) => `+${x.id}`), ...v.remove.map((x) => `-${x.id}`)]);
+  p.sendEvent('PlayerActiveSpells', { add: [{ key: '1', id: 'shield_probe', effects: [0] }], remove: [] });
+  await until('both peers hear the cast', () => heard(west).length === 1 && heard(east).length === 1, 3_000);
+  p.sendEvent('PlayerActiveSpells', { add: [], remove: [{ key: '1', id: 'shield_probe' }] });
+  await until('both peers hear it end', () => heard(west).length === 2 && heard(east).length === 2, 3_000);
+  assert.deepEqual([heard(west), heard(east)], [['+shield_probe', '-shield_probe'], ['+shield_probe', '-shield_probe']]);
+});
+
+// Finding 860: the list of who struck an NPC stayed with the peer it walked away from.
+test('on the wire: an NPC struck on one peer\'s side of a border and killed on the other\'s credits both fighters (finding 860)', async (t) => {
+  const { server, p, west, east, westEpoch } = await twoRegions(t, 'peer-secret-blows');
+  const q = await TestClient.connect(server.port);
+  t.after(() => q.close());
+  q.playerId = (await q.joinAsNew('Finisher')).playerId;
+  await q.waitEvent('PlayerList');
+  q.sendCellChange('0,0', 100, 10, 0);
+  await until('both in world', () => server.roster.get(q.playerId!)?.cellKey === '0,0');
+  const ref = { __refnum: { index: 860, contentFile: 0 } };
+  west.sendEvent('ActorHitBy', { ref, cellKey: '-1,0', by: p.playerId! });
+  east.sendEvent('ActorHitBy', { ref, cellKey: '-1,0', by: q.playerId! }); // not its cell: a puppet's blow is nobody's
+  west.sendEvent('ActorCellChange', { ref, cellKey: '-1,0', epoch: westEpoch, toCellKey: '0,0', x: 10, y: 10, z: 0, rotZ: 0 });
+  await west.waitEvent('ActorHandoff', undefined, 5_000);
+  const kill = (deathNo: number) => east.sendEvent('ActorDeath', { ref, cellKey: '0,0', epoch: server.world.epochOf('0,0')!, killerPlayerId: east.playerId!,
+    deathNo, killedRecordId: 'probe860', hitters: [q.playerId!] });
+  kill(1);
+  await until('the finisher is credited', () => q.inbox.events.some((e) => e.name === 'WorldKillCount' && (e.value as { refId: string }).refId === 'probe860'), 5_000);
+  await until('and so is who fought it across the border', () => p.inbox.events.some((e) => e.name === 'WorldKillCount'
+    && (e.value as { refId: string }).refId === 'probe860'), 3_000);
+});
+
 test('on the wire: a blow on a non-canonical avatar goes to the canonical peer, flagged border', async (t) => {
   const { server, p, west, east } = await twoRegions(t, 'peer-secret-border');
   // east drives an avatar of the player but does not own -1,0: it is told so.

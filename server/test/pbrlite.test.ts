@@ -55,7 +55,7 @@ test('OT3-1181/1199: the material table and the PBR-lite maths pass on the host'
   srcMatch(out, /^0 failure\(s\)$/m);
   for (const line of ['tx_a_silver_cuirass is silver gear, painted 0.35', 'tx_dwrv_wall60: Dwemer, not painted, grit', 'grit floors the roughness at 0.55',
     'GGX D is normalised at roughness 0.5', 'energy: f0 1, roughness 0.1, NdotV 0.1 reflects at most 1', 'the default class (0.04, 0.85) adds almost nothing',
-    '30 s of rain soaks', '3 minutes after the rain it is dry', 'covered (no sky): dry', 'an unlisted stone name falls back']) {
+    '30 s of rain soaks', '3 minutes after the rain it is dry', 'out of a door into the rain: wet at once', 'a shower that begins and ends is the plain ramp', 'covered (no sky): dry', 'an unlisted stone name falls back']) {
     srcMatch(out, new RegExp(`^ok {3}${line.replace(/[()]/g, '\\$&')}`, 'm'), line);
   }
 });
@@ -146,9 +146,10 @@ test('OT3-1216/1208/1313: wetness follows the rain and only where there is sky; 
   const fn = rm.slice(rm.indexOf('void RenderingManager::updatePbrLite('));
   srcMatch(fn, /const bool exposed = mSky->isEnabled\(\);/);
   srcMatch(fn, /const float rain = exposed && mSky->hasRain\(\) \? mSky->getPrecipitationAlpha\(\) : 0\.f;/);
-  srcMatch(fn, /mPbrWetness = SceneUtil::Pbr::wetnessStep\(mPbrWetness, rain, dt\);/);
-  srcMatch(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed \? mPbrWetness : 0\.f;/, 'covered interiors stay dry');
-  srcMatch(rm, /updatePbrLite\(paused \? 0\.f : dt, fogColor\);/, 'no drying while paused');
+  // OT3-2850: the place can change with a frame; the ramp runs indoors too.
+  srcMatch(fn, /mPbrWetness = SceneUtil::Pbr::wetnessAt\(mPbrWetness, mPbrLastRain, rain, mPbrWasExposed, exposed, dt\);\s+mPbrLastRain = rain;\s+mPbrWasExposed = exposed;/);
+  srcMatch(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed && !underwater \? mPbrWetness : 0\.f;/, 'covered interiors stay dry');
+  srcMatch(rm, /updatePbrLite\(paused \? 0\.f : dt, fogColor, isUnderwater\);/, 'no drying while paused');
   srcMatch(rm, /globalDefines\["pbrLite"\] = Settings::shaders\(\)\.mPbrLite \? "1" : "0";/);
   srcMatch(rm, /NifOsg::Loader::setEnvMapScale\(Settings::shaders\(\)\.mPbrLite \? SceneUtil::Pbr::kEnvMapScale : 1\.f\);/);
   const nl = read('openmw', 'components', 'nifosg', 'nifloader.cpp');
@@ -191,11 +192,13 @@ function pageSettings(search: string): Map<string, string> {
   return out;
 }
 
-test('OT3-1199: the page -- off by default on every tier; ?pbr=1 gives the tier\'s parts; ?wet, ?pbrambient, ?glass, ?painted switch them', page, () => {
+test('OT3-1199: the page -- on by default on mid and high (maintainer 2026-12-10, row 33), none on low; ?pbr=0|1, [fx] off, ?wet, ?pbrambient, ?glass, ?painted switch it', page, () => {
   const k = (c: Map<string, string>, key: string) => c.get(`Shaders/${key}`);
+  const parts = ['pbr lite', 'pbr ambient specular', 'pbr wetness', 'pbr glass', 'pbr painted'];
+  assert.equal(k(pageSettings('?stream&tier=low'), 'pbr lite'), undefined, 'low: nothing written by default');
+  assert.deepEqual(parts.map((x) => k(pageSettings('?stream&tier=mid'), x)), ['true', 'false', 'true', 'true', 'true'], 'mid default: the cheap subset');
+  assert.deepEqual(parts.map((x) => k(pageSettings('?stream&tier=high'), x)), ['true', 'true', 'true', 'true', 'true'], 'high default: everything');
   for (const t of ['low', 'mid', 'high']) {
-    const c = pageSettings(`?stream&tier=${t}`);
-    assert.equal(k(c, 'pbr lite'), undefined, `${t}: nothing written by default (until the budget and the look call)`);
     assert.equal(k(pageSettings(`?stream&tier=${t}&pbr=0`), 'pbr lite'), undefined, `${t}: ?pbr=0 is off`);
   }
   const high = pageSettings('?stream&tier=high&pbr=1');
@@ -213,14 +216,18 @@ test('OT3-1199: the page -- off by default on every tier; ?pbr=1 gives the tier\
   srcMatch(html, /low: .*pbr: 0, pbrAmbient: 0, pbrWet: 0, pbrGlass: 0[^}]*\}/);
   srcMatch(html, /mid: .*pbr: 1, pbrAmbient: 0, pbrWet: 1, pbrGlass: 1[^}]*\}/);
   srcMatch(html, /high: .*pbr: 1, pbrAmbient: 1, pbrWet: 1, pbrGlass: 1[^}]*\}/);
-  srcMatch(html, /var PBR_TIER_DEFAULTS = false;/);
+  srcMatch(html, /var PBR_TIER_DEFAULTS = true;/);
 });
 
 test('OT3-1199: the WebGPU corpus expands PBR-lite off and on for every shadow map count', wb, async () => {
   const m = await import(join(ROOT, 'wasm-build', 'webgpu', 'permutations.mjs'));
   assert.equal(m.GLOBAL_DEFINES.pbrLite, '0');
-  const sets = m.GLOBAL_DEFINE_SETS.map((g: Record<string, string>) => `${g.shadow_texture_unit_list}|${g.pbrLite}`).sort();
+  const sets = [...new Set(m.GLOBAL_DEFINE_SETS.map((g: Record<string, string>) => `${g.shadow_texture_unit_list}|${g.pbrLite}`))].sort();
   assert.deepEqual(sets, ['0,1|0', '0,1|1', '0|0', '0|1']);
+  // OT3-1110: and each with the scene dither on (8-bit scene) and off (the HDR float scene).
+  const all = m.GLOBAL_DEFINE_SETS.map((g: Record<string, string>) => `${g.shadow_texture_unit_list}|${g.pbrLite}|${g.sceneDither}`);
+  assert.equal(new Set(all).size, 8);
+  for (const x of sets) for (const d of ['0', '1']) assert.ok(all.includes(`${x}|${d}`), `${x}|${d}`);
 });
 
 test('OT3-1199/1216: s990 records PBR-lite and wetness off against on, per tier', wb, async () => {
@@ -239,4 +246,12 @@ test('OT3-1199/1216: s990 records PBR-lite and wetness off against on, per tier'
   assert.equal(p.length, 3);
   const s990 = read('wasm-build', 'mp-scenarios', 's990-look-ab.mjs');
   srcMatch(s990, /runLine\(ctx, c, 'fargoth', `PlaceItem "\$\{rec\}" \$\{x\} \$\{y\} \$\{z\} \$\{rot\}`\)/);
+});
+
+test('OT3-2556: the bed of the sea does not get wet in rain, seen from the shore or while diving, and nothing down there mirrors the day sky', engine, () => {
+  const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), fn = rm.slice(rm.indexOf('void RenderingManager::updatePbrLite('));
+  srcMatch(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed && !underwater \? mPbrWetness : 0\.f;/, 'the eye under water: dry; the ramp goes on');
+  srcMatch(fn, /const osg::Vec3f sky = !exposed\s+\? room\s+: underwater \? horizon\s+:/, 'under water the fog is all there is to mirror');
+  const water = read('openmw', 'apps', 'openmw', 'mwrender', 'water.cpp'), refraction = water.slice(water.indexOf('class Refraction :'), water.indexOf('class Reflection :'));
+  srcMatch(refraction, /addUniform\(new osg::Uniform\("pbrState",\s+osg::Vec4f\(Settings::shaders\(\)\.mPbrAmbientSpecular \? 1\.f : 0\.f, 0\.f,\s+Settings::shaders\(\)\.mPbrGlass \? 1\.f : 0\.f, 0\.f\)\)\);/, 'the picture through the surface is dry, and else as the scene');
 });

@@ -13,8 +13,8 @@ import { metrics } from '../metrics';
 // so the old raw-header spelling is no longer accepted (CL15): it gets the same refusal as
 // any other unknown subprotocol.
 export const SUBPROTOCOL = 'omw-mp.2';
-// Keepalive deadline, unchanged in effect: a socket that has not ponged for this long is
-// dead. Expressed as a deadline rather than a missed-pong count because the probe interval
+// Keepalive deadline, unchanged in effect: a socket that has not ponged or said anything for this long is
+// dead. (Chromium does not pong for a page that is stuck while data keeps coming, Firefox does: 75 s, measured.) Expressed as a deadline rather than a missed-pong count because the probe interval
 // below is now independent of it.
 const PONG_DEADLINE_MS = 25_000 * 2;
 // Every ping carries a monotonic stamp the client echoes in its pong, so the RTT is the
@@ -55,11 +55,26 @@ export function socketRttMs(ws: WebSocket): number | undefined {
   return rttState.get(ws)?.rttMs;
 }
 
+/** Finding 1875: the largest message of the simulator. [limits] maxMsgBytes is a bound on strangers, and the simulator speaks
+ *  for every player at once: the packs of 48 players in one frame are more than 256 KB, and the socket was closed on it. */
+export const PEER_MAX_MSG_BYTES = 16 * 1024 * 1024;
+
+/** Raise the bound of ONE socket, once it has proved to be the simulator. `ws` takes the bound at the upgrade only, before
+ *  anybody has said who they are, and reads these two fields at every message (peerbigreport1875.test.ts holds it to that). */
+export function allowLargeMessages(ws: WebSocket, bytes = PEER_MAX_MSG_BYTES): void {
+  // An operator's own larger bound stands.
+  const s = ws as unknown as { _receiver?: { _maxPayload: number }; _extensions?: Record<string, { _maxPayload: number }> };
+  if (s._receiver) s._receiver._maxPayload = Math.max(bytes, s._receiver._maxPayload);
+  const deflate = s._extensions?.['permessage-deflate'];
+  if (deflate) deflate._maxPayload = Math.max(bytes, deflate._maxPayload);
+}
+
 // ONE implementation, in net/http.ts. There used to be three — this one, http.ts's (which read
 // the raw socket peer and so made the login rate limit global), and a third in
 // data/locker-routes.ts that trusted x-forwarded-for[0] from anybody. Re-exported rather than
 // moved so every existing `from '../net/ws'` import keeps working.
 import { clientIp, CLIENT_IP_HEADER } from './http';
+import { guardedInterval } from '../core/beat';
 export { clientIp, CLIENT_IP_HEADER };
 
 export function attachWss(
@@ -67,6 +82,8 @@ export function attachWss(
   maxMsgBytes: number,
   onSocket: (ws: WebSocket, ip: string) => void,
   probeIntervalMs = DEFAULT_PROBE_MS,
+  deadlineMs = PONG_DEADLINE_MS,
+  compress = true, // [limits] compressMessages
 ): WebSocketServer {
   const probeMs =
     Number.isFinite(probeIntervalMs) && probeIntervalMs >= 1_000 ? probeIntervalMs : DEFAULT_PROBE_MS;
@@ -76,18 +93,18 @@ export function attachWss(
     handleProtocols: (protocols) =>
       protocols.has(SUBPROTOCOL) ? SUBPROTOCOL : false,
     maxPayload: maxMsgBytes,
-    perMessageDeflate: {
+    perMessageDeflate: compress && {
       threshold: 512,
       serverNoContextTakeover: true,
       clientNoContextTakeover: true,
     },
   });
 
-  const heartbeat = setInterval(() => {
-    const now = Date.now();
+  const heartbeat = guardedInterval('ws_heartbeat', () => {
+    const now = performance.now(); // finding 2117: a clock set a minute ahead dropped every line at once
     for (const ws of wss.clients) {
       const st = rttState.get(ws);
-      if (st && now - st.lastPongAt > PONG_DEADLINE_MS) {
+      if (st && now - st.lastPongAt > deadlineMs) {
         pongDropped.set(ws, now - st.lastPongAt);
         log('info', 'ws.pong_timeout_drop', { silentMs: now - st.lastPongAt });
         metrics.pongTimeouts.inc();
@@ -114,11 +131,14 @@ export function attachWss(
       ws.close(1002, 'subprotocol required');
       return;
     }
-    rttState.set(ws, { lastPongAt: Date.now() });
+    rttState.set(ws, { lastPongAt: performance.now() });
+    // Whatever they say is a sign of life: our ping waits behind a message that is being compressed (ws keeps the order of
+    // control frames too), so in a full world the pong of somebody who was playing came too late, and they were dropped.
+    ws.on('message', () => { const st = rttState.get(ws); if (st) st.lastPongAt = performance.now(); });
     ws.on('pong', (data: Buffer) => {
       const st = rttState.get(ws);
       if (!st) return;
-      st.lastPongAt = Date.now();
+      st.lastPongAt = performance.now();
       // A client that echoes garbage (or nothing) still counts as alive, it just yields no
       // RTT sample — warn+drop, never throw, and never fall back to a client-supplied value.
       const rtt = pongRtt(st, data, performance.now());

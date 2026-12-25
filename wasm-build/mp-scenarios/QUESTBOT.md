@@ -198,6 +198,10 @@ NPC_, FACT and CELL records, per journal:
    `advancement` INFO with PCRaiseRank under RankRequirement 3; the FACT table's attributes,
    skills and reputation are the seams); per faction with a PCClearExpelled line, a
    **readmission** (PCExpell is the seam, the paid line is played).
+   Since OT3-2308 and OT3-2378 the planner also meets three things a player meets by playing: another
+   quest's line that would answer first is moved past by a journal seam; a speaker whose own script hides
+   them until another quest's stage is met at that stage (Constans Atrius, CO_9 10); and a line for
+   vampires only is asked as one (`vampire`: the game's own Vampire_<Clan>_PC script).
 6. Per cell a step stands in, a content ref to run a script line on (a door first): the
    runner travels with `mwscript:<that ref>:Player->PositionCell` (or `Position` outdoors).
 
@@ -592,9 +596,9 @@ the data before a run (`_qmestimate.mjs`; pair = `PAIR_FACTOR` x solo, the f8a77
 | `houses` | 133 | 130 | 450 | 2.0 h | 4.1 h |
 | `imperial` | 144 | 139 | 294 | 1.5 h | 3.1 h |
 | `tribunal` | 59 | 57 | 264 | 1.1 h | 2.2 h |
-| `bloodmoon` | 67 | 67 | 395 | 1.6 h | 3.2 h |
-| `misc` | 105 | 102 | 381 | 1.7 h | 3.4 h |
-| **total** | 772 | 755 | 2473 | 11.2 h | 22.8 h |
+| `bloodmoon` | 67 | 67 | 398 | 1.6 h | 3.2 h |
+| `misc` | 105 | 102 | 380 | 1.7 h | 3.4 h |
+| **total** | 772 | 755 | 2475 | 11.2 h | 22.9 h |
 
 The full-game coverage map, with the commands for the coordinator, is docs/FULLGAME-COVERAGE.md.
 
@@ -628,6 +632,169 @@ cat quest-matrix/full-<head>/summary.txt quest-matrix/full-<head>-classes/summar
 - The exit status is 0 only when every slice wrote its JSON and no slice leaked.
 
 Then persuasion and message boxes in the bot, which turn some `unsupported` seams into steps.
+
+### The fast matrix (OT3-2185 to OT3-2188): the same plans in hours, not days
+
+The slices above give every plan a new character and a new browser: about 34 h for both modes. In the
+kept f8a771dc runs a third of the time was browser starts and about half of the rest fixed waits.
+`s2073-quest-matrix-fast.mjs` plays the same plans with the same steps (it calls s710's `playStep`):
+
+- **About ten plans to a character.** `server/tools/quest-foot.mjs` reads from the game data what each plan
+  changes (journal, globals, ranks, items, deaths, topics) and what each plan's lines ask for. Two plans
+  that can feel each other are never on one character. A plan that moves the clock, takes a follower or
+  makes a vampire is the last on its character. The 755 plans with steps fit about 140 characters.
+- **Six browsers in one world**, each on its own quests, as players are; three pairs in `pair`. In a pair
+  each leads one plan while it follows the other's one step behind.
+- **Waits end on what the page says**, not on time. s710 keeps the times its kept runs were measured with.
+- **A block in company is not a verdict.** The plan is played again by a new character, and that counts. A
+  plan whose browser died is played once more. Nothing else is repeated.
+- **One file per plan** (`<out>/<mode>/<plan>.json`), so a run stops at its time and the next goes on.
+- After every step: nobody else's journal or purse moved. One leak fails the run.
+
+```
+cd <pinned sweep worktree>                     # npm ci --include=dev in server/ first (CLAUDE.md "Sweeps")
+export ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2
+bash ci/jenkins/run-quest-matrix.sh --fast --estimate                       # the hours of what is left
+bash ci/jenkins/run-quest-matrix.sh --fast --merge-only                     # the reports of what is there, nothing is played
+QUEST_LIMIT=12 bash ci/jenkins/run-quest-matrix.sh --fast --modes solo --minutes 20 --slices 1   # does it run at all
+bash ci/jenkins/run-quest-matrix.sh --fast --model --modes solo             # the CPU model first, then all solo
+bash ci/jenkins/run-quest-matrix.sh --fast --modes pair --tiers "1 2"       # never played by the matrix
+bash ci/jenkins/run-quest-matrix.sh --fast --modes pair                     # the rest
+```
+
+The same command goes on where it stopped; `--slices n` stops after n slices of `--minutes` (110).
+Output: `quest-matrix/fast-<head>-<renderer>[-classoff]/`, `report-<mode>.md` and `summary.txt` there. A new head is a new
+folder, and so is the other renderer.
+
+**Renderer and frame rate.** WebGPU unless `HARNESS_RENDERER=webgl2` says otherwise (also without `--fast`); the
+harness image needs `WEBGPU=1` and the engine `OMW_WEBGPU=1`. Browsers start one at a time, until joined. A
+software renderer stops the whole run before a plan is played (`<out>/STOPPED` says why), and so does a wrong
+renderer on the first browsers. A browser that changes to another renderer later is closed and its plan played
+again. Under 8 frames a second (`S2073_MIN_FPS`) at the end of three plans in a row, there is one browser (or pair)
+fewer. Another browser starts only with `S2073_CLIENT_GB` (2.5 on WebGPU, assumed, not measured) to spare over 8 GB.
+The report's head names the renderer, the most browsers at once, the lowest and middle frame rate and every plan
+that ended under 8. A browser that leaves WebGPU while it plays gives
+its plan back: the row is `webgpu`, never `blocked`, and the plan is played again alone (twice so: the class
+"the browser left WebGPU there twice"). The row, the slice log and the report keep what its console said, from the
+harness's own buffer: the page's `[renderer] webgpu failed` line, every `wgsl miss` with its key, the `[gpu]`
+errors, the cell and position and the last 40 lines before the reload; `LEFT WEBGPU` lines at the end of the run
+list them all. Three plans in a row stop the run with one line and exit 1. A page setting the WebGPU bake
+has no shaders for (`S2073_PARAMS` with `&noshadow=1`; the first WebGPU run, 2026-12-22, was void for it) is
+refused at the start. The verdicts of a slice's first ten plans are printed as they come, then one line for
+all ten (`FIRST 10 PLANS: ...`): a void run is seen in minutes.
+
+**Order.** Tier 1: never played by a kept matrix run, and its code changed since 2026-12-04 (the audits in
+`docs/quest-audit/` that name a fix, and plans with deaths, escorts or quest scripts). Tier 2: never
+played. Tier 3: played, changed since. Tier 4: the rest. Inside a tier, plans sorted by place.
+
+**A pair (OT3-2809)** is two strangers side by side, not a party: nobody is invited, so party credit and a party's
+shared view of the world are not played here, and the other's journal must stay still. Its order is its own, what
+only two can break first (`_qmfast.mjs` `PAIR_BLOCKS`): one body for two, people who come along, deaths of one's own,
+things that happen once, scripts, things to carry, talk; last what the same folder's solo run says stopped alone.
+Plain talk fills up the bundles before it, because a browser start costs more than five such plans. It can be cut at
+any minute; `--tiers` still says which plans. While one plays a step the other waits: at its next speaker, or in
+Seyda Neen when that step begins with a fight, a stage or a greeting said once, and it is kept alive there. A body
+that is everybody's stands up for the one a step behind, whose quest wants it (finding 1470: 8 s are given, then the
+step itself waits; `ROSE` on the second's row says the server did it); 245 s only where the death begins the quest. A leak has the
+server's lines in its file. `Journal entries to look at` in the report are entries nobody is known to have written.
+
+**A party (`--modes party`, OT3-2809)** is two friends in one party. The first plays each step, the friend goes along, and a
+stage the server credits to the friend is not played again (`CREDITED 40 by ...` on their row). What the server leaves to each
+character (an answer, a pick, a journey, a dream, a death that begins a quest) the friend plays afterwards, and the first goes
+home meanwhile: beside each other both would see the leader's world. A death both have a share in is not asked for again
+(`SHARED`), and what the harness itself had put into the first's hands for a credited step the friend is given too. Both see the
+world of who leads the party, so that one begins a plan that starts with a death or needs another quest's stage. Before a blow
+or a talk the leader waits up to 25 s for the friend to come through the same door: who is still outside has no share in it
+(finding 693). Where a step wants several of a kind, both pages' own counts are told, `KILLS <plan> <record> A 3 B 3 of 3`;
+`WAS COUNTED SHORT` stops the plan, `not shared` means that the friend has theirs still to fight.
+`FIRST 10 PLANS` says how many stages were credited; with none the run halts, for then it is no party. Money is not
+compared here (a helper is paid as well).
+
+**What `leaks` compares**: the journals of both, and for two strangers the money of a step. Not bodies, doors, locks, hidden people or
+things lying about. `HARNESS_KEEP_SERVER_LOG=1` keeps the server's log for that.
+
+**Script classes** are on, as players have them, unless `HARNESS_SCRIPT_CLASSES=0`; a folder holds one setting.
+
+**The other endings (`--endings`, OT3-2308).** One character plays one way through a quest. A stage only another
+way reaches gets a plan and a character of its own (`hh_bankfraud+100`), played from the quest's start with no
+hook on its journal: 372 plans more, tier 5, after the rest. Off unless asked for.
+
+**What a step may ask of the runner:** `before` (lines asked first in the same talk), `leave` (the answer that
+puts a menu off, given before goodbye), `spots` (a speaker a script puts at one of several places), `bring` (a
+victim a script brings), `clothes`, `again` (a line behind a random number is asked again). A menu left open
+(finding 436) opens in place of the greeting, and the talk goes on from there.
+
+Since 2026-12-23 the plan also names what a script reads, and the runner does that instead of writing the result
+(the model has played all of it, no browser yet):
+
+| in the plan | what the runner does | example |
+|---|---|---|
+| `worn` | puts the thing on; its own script sets the value | the gloves of tg_ss_generosity1 |
+| `put` | moves the thing into the chest the script watches | mg_sabotage 100 |
+| `item` with `use` | uses it from the pack | |
+| `soul` | adds a filled gem | |
+| `spell` | `AddSpell` for a script that asks for one | bm_skaalattack 50 |
+| `hour`, with `shows` before the search | sets the character's clock; the speaker is only out then | co_13a 20 |
+| `days` | rests that many days with the script running | the strongholds |
+| `talk`, with `leave` | a line of somebody else first, then out of the cell and back | ms_summoner 1 |
+| `falls` | kills each as often as its script makes it stand up | co_10 30 |
+| `then`, `oneOf` | the second victim the first one's script calls in; either end of a contract is right | the Morag Tong writs |
+| `follows`, `beside` | brings the companion the line asks for | mv_recoverwidowmaker |
+| `laid` | activates a body that lies there from the start | |
+| `sameInfo` | another line with the same result is right: `OTHER LINE, same result` on the row | mt_writnavil 100 |
+
+A line that makes the speaker attack or leave is an ending of its own. A speaker behind no door, or hostile from
+the start, is the last choice. A stage only a dying speaker's line gives is `not reachable in OpenMW either`.
+
+**Faults of the run, not of the quest.** A step in which the server's event loop stood still over 2 s
+(`server.loop_stalled`), a character that could not be moved and a browser that stopped answering are `runner:` rows
+and are played again by a new character. A move runs its line on something in the cell that is switched on for this
+character, on the next one after 10 s, and goes out by a load door when nothing takes it. A character that has
+played starts its next plan without a bounty. A death must still be counted 2.5 s later (`FELL BACK` if not).
+
+**Time.** `--estimate` uses assumed step times until ten plans were played in that folder, then their own
+pace. A pair takes 2.7 h at the solo pace of fa9f1157 (242 browser starts), and no pair has been measured. The starts set
+the pace: one at a time, about 35 s each. The first whole solo run on WebGPU (fa9f1157, 2026-12-23, 755 plans)
+took 2 h 8 min from start to end. Not in the estimate: plans played again alone.
+
+**The report** sorts every plan:
+
+| class | meaning |
+|---|---|
+| defect | a new character was stopped, alone. The last server lines are under it. Read these first |
+| company | stopped after other plans, passed alone: `quest-foot.mjs` missed a clash, or the server did |
+| runner | the browser, the machine or the runner failed twice |
+| plan | the plan's fault: without an engine the same step stops at the same line, so the original game answers so too |
+| original | nothing in the game data sets a stage (17 plans) |
+| open | not finished |
+
+**What the fast matrix cannot show that s710 can:** a fault that needs a character with nothing else in the
+journal (the plan alone is only played after a block); how a plan looks (480x270, low tier, no shadows);
+frame rates; the time a plan takes. What neither shows: walking there, finding the NPC, the fight at its
+real length, prices, and any stage a hook sets (`seams` in each result).
+
+### The matrix without an engine: `server/bots/questmodel.ts` (OT3-2187)
+
+All plans against the real server with the retail phase tables, no Docker and no GPU: about 4 minutes solo and
+9 in pairs with the 347 other endings. A connection speaks the client's protocol and answers a click with the line the
+retail rules give that character; a stand-in for the sim peer reports the deaths. `--model` above runs it.
+
+```
+cd server && sh tools/build-tables.sh ../play/mwdata /tmp/tables
+../ci/capped.sh 4 -- npx tsx bots/questmodel.ts --data-dir ../play/mwdata --tables /tmp/tables --out /tmp/model [--real-checks]
+```
+
+- **A pass proves** that the server takes, keeps and gives back every stage, global, rank and kill of the plan
+  for that character and no other (checked after each step and at a new login), and that the plan asks for
+  the lines the game's rules give. `--real-checks` runs the production anti-cheat instead of the harness
+  settings: a refusal there is an honest player refused.
+- **It proves nothing** about the engine, the client's Lua, the game's own scripts (their stages are written as
+  the plan says), walking, or fights. A pass here is never a pass of the matrix.
+- 2026-12-22, 1,102 plans with steps: 1,082 pass solo and 1,078 in pairs, 12 and 16 only alone, 8 stop (1 since
+  mended), nothing of another character moved. Most of the rest stop because the server pays a victim's quest items
+  into the pack, where the original leaves them on the body (bm_retribution 100, ms_apologies 110).
+- Of the 128 plans of f8a771dc solo, model and browser agreed on 123. Three stopped only in the browser, in
+  a fight or a script; two stopped only in the model.
 
 ## The original plan (kept for the reasoning)
 

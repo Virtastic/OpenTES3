@@ -101,6 +101,128 @@ end
 local FAR_GAP = 128
 local FAR_SNAP_S = 2.0
 local farSince = nil
+-- OT3-1063 finding 456: AS FAST AS THE FRIEND, WHATEVER MAKES THEM FAST. The bars carry a friend's
+-- BASE Speed (backlog 134) and nothing else that sets a pace: not their Athletics (a run is walk x
+-- (1.75 + Athletics / 100)), not a potion, a spell or the Boots of Blinding Speed. A friend more than
+-- PUPPET_MAX_SPEED faster than this body ran away from it and it was teleported after them at every
+-- 256 u (live, nine days: in 8-21% of one player's ten-second windows). The stream already says how
+-- fast they go: when it has outrun this body's own top speed for PACE_S straight, the body's Speed
+-- is raised to it (this screen's copy only; nothing of it goes on the wire). Never lowered again: the
+-- controls are a fraction of the top speed, so a slower friend is simply a smaller fraction.
+-- (One table, `friend`, for findings 456-458: onUpdate is at Lua 5.1's limit of 60 upvalues.)
+local friend = {
+    PACE_S = 0.3,
+    PACE_MAX = 1500, -- u/s: past anything a player runs or flies; a glitch in the stream is not a pace
+    paceExtra = 0, -- Speed points this body needs on top of `statSpeed`, the base Speed the bars say
+}
+function friend.applySpeed()
+    pcall(function()
+        local sp = types.Actor.stats.attributes.speed(self)
+        friend.statSpeed = friend.statSpeed or sp.base
+        local want = friend.statSpeed + friend.paceExtra
+        if sp.base ~= want then sp.base = want end
+    end)
+end
+-- `v`: how fast the friend goes; `top`: how fast this body can. Returns the top speed to steer with.
+function friend.keepPace(now, v, top)
+    if v <= top or v > friend.PACE_MAX then friend.paceSince = nil; return top end
+    if not friend.paceSince then friend.paceSince, friend.paceSum, friend.paceN = now, 0, 0 end
+    friend.paceSum, friend.paceN = friend.paceSum + v, friend.paceN + 1
+    if now - friend.paceSince < friend.PACE_S then return top end
+    local mean = friend.paceSum / friend.paceN
+    friend.paceSince = nil
+    local okS, cur = pcall(function() local sp = types.Actor.stats.attributes.speed(self); return sp.modified or sp.base end)
+    if not okS or type(cur) ~= 'number' then return top end
+    local lo, hi = tonumber(core.getGMST('fMinWalkSpeed')) or 100, tonumber(core.getGMST('fMaxWalkSpeed')) or 200
+    if hi <= lo then return top end
+    -- walk = lo + Speed / 100 x (hi - lo), and a run or a swim is a multiple of it
+    friend.paceExtra = friend.paceExtra + (mean / top - 1) * (lo * 100 / (hi - lo) + cur)
+    friend.applySpeed()
+    return mean
+end
+-- OT3-1063 finding 458: THE FLOOR UNDER A FRIEND. A friend's copy is exempt from the far-gap snap (a
+-- slow link trails flat, s172 #180), and stuck and wedged read the flat gap too: a copy that slipped
+-- off a bridge, or stood under the ledge its friend had jumped onto, walked along underneath them for
+-- good, up to 256 u down. A friend on the level (not mid-jump, falling or climbing) FLOOR_GAP or more
+-- above or below their copy for FLOOR_S is on another floor: ask for the spot. When that does not
+-- hold (a lift that never came on this screen) the wait doubles, so the copy does not pop every second.
+friend.FLOOR_GAP = 48
+friend.FLOOR_S = 1.0
+friend.FLOOR_S_MAX = 16.0
+friend.floorWait = friend.FLOOR_S
+-- `dz`: friend above (+) or below (-) the body; `vz`: how fast they climb. True: ask for the spot.
+function friend.offFloor(now, dz, vz)
+    if math.abs(dz) <= friend.FLOOR_GAP or math.abs(vz or 0) >= 20 then friend.floorSince = nil; return false end
+    friend.floorSince = friend.floorSince or now
+    if now - friend.floorSince <= friend.floorWait then return false end
+    local again = friend.floorAt and now - friend.floorAt < friend.floorWait + 5
+    friend.floorWait = again and math.min(friend.FLOOR_S_MAX, friend.floorWait * 2) or friend.FLOOR_S
+    friend.floorSince, friend.floorAt = nil, now
+    return true
+end
+-- OT3-1063 finding 457: A FRIEND WHO STOPPED IS DRAWN WHERE THEY STOPPED. Past the near tier the
+-- body only moves by the tier's distance snap, so one who stood still was drawn up to 1024 u (mid) or
+-- 2048 u (far) from where they stood, for as long as they stood there (live: 550-1372 u, 30 s). One
+-- reposition when they come to rest; repositioning stays rare, as the tiers intend. At rest = the
+-- newest pose has not moved (a pose is relayed when it changes, so a silent stream is a friend at rest
+-- too). Three tries a stop: a spot that does not hold is not asked for again until they move.
+friend.SETTLE_GAP = 48
+friend.SETTLE_S = 1.0
+-- `nw`: the newest pose; `gap`: how far the body is. The caller counts a try once its snap was sent.
+function friend.settled(now, nw, gap)
+    if not (nw and nw.x) then return false end
+    local r = friend.rest
+    if not r or (nw.x - r.x) ^ 2 + (nw.y - r.y) ^ 2 + (nw.z - r.z) ^ 2 > 16 * 16 then
+        friend.rest = { x = nw.x, y = nw.y, z = nw.z, since = now, tries = 0 }
+        return false
+    end
+    return now - r.since > friend.SETTLE_S and r.tries < 3 and gap > friend.SETTLE_GAP
+end
+-- OT3-1063 finding 1910: HOW THEY STAND: heading, look, sneaking and what is in the hands, for a friend's copy that is not
+-- walked in this frame. The heading and the weapon were only given on the way to a place, so a copy that had arrived
+-- before it was told (a place still loading: frames of a second and more) kept the ones it was made with.
+function friend.stand(target, curYaw, curPitch, stance)
+    local turn = shared.shortestArc((target.yaw or curYaw) - curYaw)
+    if math.abs(turn) < 0.02 then turn = 0 end -- YAW_DEADBAND
+    mp.puppetControls(self, 0, 0, turn, false, (target.pitch or 0) - curPitch, false, shared.bit(target.flags, 1))
+    friend.arms(target.flags, stance)
+end
+-- Posture: a friend with a sword out looks like it. Purely visual here -- the puppet never
+-- swings (its controls.use stays 0); the peer's avatar does the hitting.
+function friend.arms(flags, stance)
+    local want = shared.bit(flags, 4) and types.Actor.STANCE.Weapon
+        or (shared.bit(flags, 5) and types.Actor.STANCE.Spell or types.Actor.STANCE.Nothing)
+    -- Finding 1902: what the first pose has out was out before we came: in the hand at once, without the drawing and its sound.
+    local first = friend.armsSeen ~= true
+    friend.armsSeen = true
+    if stance == want then return end
+    if first and want ~= types.Actor.STANCE.Nothing and mp.standReady then pcall(mp.standReady, self.object) end
+    -- The engine refuses the spell stance on a body with nothing selected to cast, and a
+    -- puppet knows no spells: a friend readying magic stood at ease on every other screen
+    -- (s145). Any spell will do -- the puppet never casts; the pose is the point.
+    if want == types.Actor.STANCE.Spell and not types.Actor.getSelectedSpell(self) then
+        pcall(function()
+            for _, rec in ipairs(core.magic.spells.records) do
+                if rec.type == core.magic.SPELL_TYPE.Spell then
+                    types.Actor.spells(self):add(rec.id)
+                    types.Actor.setSelectedSpell(self, rec.id)
+                    break
+                end
+            end
+        end)
+    end
+    pcall(types.Actor.setStance, self, want)
+end
+-- OT3-1063 finding 1915: A HELD LINE IS NOT A TELEPORT. A lost packet holds every pose behind it for half a second and
+-- more, and then they all come at once: a friend at 450 u/s was then more than the 256 u of the distance snap ahead and
+-- their copy was teleported after them, up to 25 times a minute, while it could simply run on. As far as they run in
+-- LINE_S it runs (a quarter faster than they do); a step in the stream itself (a door, a respawn: MP_Pose) is a teleport.
+friend.LINE_S = 0.9
+function friend.catchesUp(gap, tier, flying)
+    if tier ~= TIER_NEAR or friend.leapt then return false end
+    local ok, top = pcall(flying and types.Actor.getMaxSpeed or types.Actor.getRunSpeed, self)
+    return ok and type(top) == 'number' and gap <= top * friend.LINE_S
+end
 local IDLE_TIMEOUT = 1.0 -- no snapshots this long -> stand still
 local SNAP_COOLDOWN = 1.0 -- let a requested teleport land before asking again
 
@@ -147,6 +269,9 @@ local statsSeen, magicFxAt = false, 0
 local OTHERS_BLOOD_MAGIC_WINDOW_S = 1.0
 local function othersBloodPos()
     local box = self.object:getBoundingBox()
+    -- Finding 1511: a body that is not drawn (a friend past the actors' range, no model yet) has no box, and blood at
+    -- "above its middle" lay 1.4e38 units down: the page froze for good. Nobody sees such a body bleed.
+    if not (box.halfSize.z > 0) then return nil end
     local util = require('openmw.util')
     return box.center + util.vector3(0, 0, box.halfSize.z * 0.4)
 end
@@ -185,6 +310,16 @@ local stuckSince = nil
 -- distance; every later correction keeps the existing distance and cooldown rules.
 local placed = false
 local lastProgressPos = nil
+-- OT3-2038: where the copy stands and whether it rests there (rest.park, by onUpdate). One table, as
+-- `friend` is: onUpdate is at Lua 5.1's limit of 60 upvalues.
+local rest = { on = false, n = 0 }
+-- A remembered place { x, y, z }, written in place: a copy that moves remembers one every frame.
+function rest.at(p, x, y, z)
+    p = p or {}
+    p[1], p[2], p[3] = x, y, z
+    return p
+end
+function rest.off(p, x, y, z) return math.sqrt((x - p[1]) ^ 2 + (y - p[2]) ^ 2 + (z - p[3]) ^ 2) end
 -- EVERY JUMP THE RENDER TIME PASSED, not the one sample a frame lands on. A jump rides ONE pose
 -- (bit 2, ~66 ms of render time); read off the target once a frame, a client under 15 fps (9%
 -- of prod telemetry windows, 2026-10) stepped over it and the friend never left the ground.
@@ -213,7 +348,7 @@ local SWING_GROUP_OF_TYPE = {
     MarksmanBow = 'bowandarrow', MarksmanCrossbow = 'crossbow', MarksmanThrown = 'throwweapon',
 }
 -- Two halves, on the two edges of the owner's use bit: the wind-up on the PRESS (held at
--- 'min attack' until released), the blow on the RELEASE. Played as one clip on release the
+-- 'max attack' until released), the blow on the RELEASE. Played as one clip on release the
 -- wind-up began after the enemy had already taken the damage. In the spell stance the hands
 -- glow instead of a weapon swinging (MP_CastFx adds the sound and the casting vfx).
 -- `full`: press and release landed in one frame (a creature's bite always does): the whole blow.
@@ -228,6 +363,9 @@ local SWING_GROUP_OF_TYPE = {
 -- fixed time after each half: the group played, what the right arm is running and how far in,
 -- and where the wind-up stops -- a blow that played is past that point, then back to idle.
 local swingGroup, swingKind = nil, 'chop'
+-- OT3-1063 finding 570: WHICH BLOW. Bits 6-7 of the pose that starts a swing; 0 (an engine without them) is a chop.
+local SWING_KINDS = { 'chop', 'slash', 'thrust' }
+local pressKind = nil
 local swingProbes = {}
 -- THE BLOW IS TWO SECTIONS, NOT ONE RANGE. A weapon group keeps chop, slash and thrust one after
 -- another, and each attack's three follow-throughs (large, medium, small) back to back: in
@@ -241,12 +379,55 @@ local function probeSwing(label)
         local anim = require('openmw.animation')
         local active = anim.getActiveGroup(self, anim.BONE_GROUP.RightArm)
         local t = active and anim.getCurrentTime(self, active)
-        local stop = swingGroup and anim.getTextKeyTime(self, swingGroup .. ': ' .. swingKind .. ' min attack')
+        local stop = swingGroup and anim.getTextKeyTime(self, swingGroup .. ': ' .. swingKind .. ' max attack')
         print(string.format('[mp] swing probe %s group=%s active=%s time=%s windupStop=%s', label,
             tostring(swingGroup), tostring(active), t and string.format('%.3f', t) or 'nil',
             stop and string.format('%.3f', stop) or 'nil'))
     end)
 end
+-- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+-- s2228 (findings 1977 to 1979, 2100 to 2102): what the simulator's report of a blow on an enemy told this page, and what the page
+-- then plays and shows. A line per blow; a fall of the fatigue alone is counted (`quiet`), not said.
+friend.quiet = 0
+function friend.later(s, fn) pcall(function() require('openmw.async'):newUnsavableSimulationTimer(s, function() pcall(fn) end) end) end
+function friend.whoIs() return string.format('"%s" %s', tostring(self.object.recordId), tostring(self.object.id)) end
+function friend.playing(sound) local ok, on = pcall(core.sound.isSoundPlaying, sound, self); return ok and on == true and 1 or 0 end
+function friend.shows(what, s)
+    friend.later(s, function()
+        local anim = require('openmw.animation')
+        local G = anim.BONE_GROUP
+        print(string.format('[mp] blow shown %s %s floored=%s legs=%s left=%s', friend.whoIs(), what, tostring(mp.isFloored(self.object)),
+            tostring(anim.getActiveGroup(self, G.LowerBody)), tostring(anim.getActiveGroup(self, G.LeftArm))))
+    end)
+end
+function friend.sawBlow(data, hpDrop, ftDrop)
+    -- `gap`: milliseconds since this body's last report: before finding 2101 never under 250 where it is sent.
+    local now = core.getRealTime()
+    local gap = friend.toldAt and string.format('%.0f', (now - friend.toldAt) * 1000) or 'none'
+    friend.toldAt = now
+    local thud = math.max(friend.playing('Hand To Hand Hit'), friend.playing('Hand To Hand Hit 2'))
+    if not (hpDrop or data.kd or data.pn or data.arm or thud == 1) then
+        if ftDrop then friend.quiet = friend.quiet + 1 end
+        return
+    end
+    print(string.format('[mp] blow told %s hp=%.1f ft=%.1f drop=%s kd=%s pn=%s arm=%s gap=%s | wound=%s ring=%s thud=%s quiet=%s', friend.whoIs(),
+        data.hp and data.hp.c or -1, data.ft and data.ft.c or -1, tostring(hpDrop == true), tostring(data.kd == true), tostring(data.pn == true),
+        tostring(data.arm):gsub(' ', '_'), gap, friend.playing('Health Damage'), type(data.arm) == 'string' and friend.playing(data.arm) or 0, thud, friend.quiet))
+    if data.kd == true then friend.shows('fall', 0.4) end
+end
+function friend.sawGear(want)
+    friend.later(0.5, function()
+        local function list(t, id)
+            local out = {}
+            for slot, v in pairs(t) do out[#out + 1] = tostring(slot) .. '=' .. string.lower(tostring(id(v))):gsub(' ', '_') end
+            table.sort(out)
+            return table.concat(out, ',')
+        end
+        print(string.format('[mp] gear on %s want=%s has=%s', friend.whoIs(), list(want, function(v) return v end),
+            list(types.Actor.getEquipment(self), function(v) return v.recordId end)))
+    end)
+end
+-- @testhook end
 -- A RUNNING GROUP IS NOT RESTARTED BY PLAYING IT AGAIN. Animation::play on a group already in its
 -- state map only updates the priority and returns (mwrender/animation.cpp): the wind-up, held at
 -- 'chop min attack' (autoDisable = false), kept the group alive, so the blow asked for the same
@@ -269,6 +450,15 @@ local function playFresh(anim, group, opts)
     pcall(anim.cancel, self, group)
     anim.playBlended(self, group, opts)
 end
+-- OT3-1063 finding 1916: THE ARM THAT STAYED RAISED. A wind-up is held until its blow is played, and three things came
+-- between: magic readied with the sword up (the release then belongs to MP_CastFx), another weapon in the hand (the blow
+-- is of its group, the bow stayed drawn), death (nothing is played on the dead). Every end of it goes through here.
+-- `but`: the group about to play, which playFresh ends itself.
+function friend.letGo(but)
+    local g = friend.windup
+    friend.windup = nil
+    if g and g ~= but then pcall(function() require('openmw.animation').cancel(self, g) end) end
+end
 local function showSwing(release, full)
     pcall(function()
         local anim = require('openmw.animation')
@@ -278,10 +468,9 @@ local function showSwing(release, full)
         -- a biped's attack at WeaponLowerBody on the legs (character.cpp); so do we.
         local pri = swingPriority(anim)
         if types.Actor.getStance(self) == types.Actor.STANCE.Spell then
-            if not release or full then
-                playFresh(anim, 'spellcast', {
-                    priority = pri, startKey = 'self start', stopKey = 'self stop' })
-            end
+            -- Findings 534, 538: a cast is played by MP_CastFx, which knows the spell. The use bit
+            -- does not: every fireball and every healing touch looked like a spell cast on oneself.
+            friend.letGo()
             return
         end
         -- A creature has no weapon group: it bites with attack1..3 (keys 'start' / 'max
@@ -302,35 +491,40 @@ local function showSwing(release, full)
             return
         end
         local group = 'handtohand'
+        -- Finding 1973: at the weapon's own speed, as the engine plays it (weapSpeed): a dagger's 2 to 2.5, a staff's 1.75.
+        local speed = 1
         local weapon = types.Actor.getEquipment(self, types.Actor.EQUIPMENT_SLOT.CarriedRight)
         if weapon and types.Weapon.objectIsInstance(weapon) then
             local rec = types.Weapon.record(weapon)
+            if rec and (tonumber(rec.speed) or 0) > 0 then speed = rec.speed end
             for name, t in pairs(types.Weapon.TYPE) do
                 if rec and rec.type == t and SWING_GROUP_OF_TYPE[name] then group = SWING_GROUP_OF_TYPE[name] end
             end
         end
         local ranged = group == 'bowandarrow' or group == 'crossbow' or group == 'throwweapon'
-        local kind = ranged and 'shoot' or 'chop'
+        local kind = ranged and 'shoot' or SWING_KINDS[pressKind] or 'chop'
         swingGroup, swingKind = group, kind
+        friend.letGo(group)
         if release then
             local startKey = kind .. (full and ' start' or ' max attack')
-            if ranged then
-                playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = 'shoot release' })
-            else
-                playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = 'chop hit' })
-                -- The follow section once the strike has run, timed off the group's own keys.
-                local a = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. startKey)
-                local b = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': chop hit')
-                followAt = core.getRealTime() + ((a and b and b > a) and (b - a) or (full and 0.8 or 0.4))
-                followGroup = group
-            end
+            -- OT3-2705: a shot has a follow section too: the crossbow's reload with the next bolt, the arm that
+            -- threw. Held at the release until then, or the body stood level for a frame between the two.
+            local strike = ranged and 'shoot release' or kind .. ' hit'
+            playFresh(anim, group, { priority = pri, startKey = startKey, stopKey = strike, autoDisable = not ranged, speed = speed })
+            -- The follow section once the strike has run, timed off the group's own keys.
+            local a = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. startKey)
+            local b = anim.getTextKeyTime and anim.getTextKeyTime(self, group .. ': ' .. strike)
+            followAt = core.getRealTime() + ((a and b and b > a) and (b - a) or (full and 0.8 or 0.4)) / speed
+            followGroup = { name = group, section = ranged and 'shoot follow' or kind .. ' small follow', from = a, to = b, speed = speed }
             core.sound.playSound3d('Weapon Swish', self)
         else
             followAt = nil -- a new wind-up: the last blow's recovery is not played over it
+            friend.windup = group
             playFresh(anim, group, {
                 priority = pri,
                 startKey = kind .. ' start',
-                stopKey = kind .. ' min attack',
+                stopKey = kind .. ' max attack', -- OT3-3323: all the way back, as the engine; 'min attack' stopped halfway and the arm jumped
+                speed = speed,
                 autoDisable = false, -- hold the wind-up until the release plays the blow
             })
         end
@@ -354,35 +548,42 @@ end
 local pendingEquip = nil -- M2: slot map waiting for granted items to land in the inventory
 local equipRetryUntil = 0
 
-local function zeroControls()
-    self.controls.movement = 0
-    self.controls.sideMovement = 0
-    self.controls.yawChange = 0
-    self.controls.jump = false
-end
+-- movement, sideMovement, yawChange, jump (pitch, run and sneak keep their value)
+local function zeroControls() mp.puppetControls(self, 0, 0, 0, false) end
 
 local bit, shortestArc = shared.bit, shared.shortestArc
 
+-- True when the request went out (false: the last one is still landing).
 local function requestSnap(target, why, force)
     local now = core.getRealTime()
     -- `force` skips the cooldown for the first placement only (see placed, below): there is
     -- no previous teleport to let land, and losing this one to a cooldown left over from a
     -- past life of this script is exactly the case we cannot afford to miss.
-    if not force and now - lastSnapReq < (SNAP_COOLDOWN_BY_TIER[tier] or SNAP_COOLDOWN) then return end
-    lastSnapReq = now
+    if not force and now - lastSnapReq < (SNAP_COOLDOWN_BY_TIER[tier] or SNAP_COOLDOWN) then return false end
+    -- (After a pause: time to land and no more, or a door its owner took meanwhile would wait the whole cooldown.)
+    lastSnapReq = why == 'pause' and now - SNAP_COOLDOWN / 2 or now
+    interp.flight = {} -- a teleport ends what was under way
     -- obj: WHICH body is asking (480). The id alone named whichever body global.lua
     -- currently tracks for this player, and that is not always this one: a despawn while a
     -- teleport is in flight cannot remove the body (count 0), so this script lived on, its
     -- stale target 16k units away, and every snap it asked for was applied to the successor.
     core.sendGlobalEvent('mpSnapRequest',
         { id = playerId, actorKey = actorKey, obj = self.object, x = target.x, y = target.y, z = target.z, yaw = target.yaw, why = why })
+    return true
 end
 
--- M2: equip once the items granted by global.lua land (shared.equipWhenReady).
+-- M2: equip once the items granted by global.lua land (shared.equipWhenReady). The flinch's legs ride along
+-- (finding 573): onUpdate itself is at Lua's limit of 60 upvalues.
+local flinch = shared.newFlinch(self)
 local function equipTick(now)
-    if pendingEquip and shared.equipWhenReady(types, self, pendingEquip, equipRetryUntil, now, 'puppet') then
-        pendingEquip = nil
-    end
+    flinch.tick()
+    local pending = pendingEquip
+    if not pending then return end
+    pendingEquip = nil -- first: a push that throws is said once (guard.step) and not tried again in every frame
+    if not shared.equipWhenReady(types, self, pending, equipRetryUntil, now, 'puppet') then pendingEquip = pending end
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+    if not pendingEquip and not playerId then friend.sawGear(pending) end
+    -- @testhook end
 end
 
 -- M5: intercept every hit landed on this puppet. Handlers run last-registered-first
@@ -401,12 +602,7 @@ end
 local hitPredictedAt = 0 -- real time of the last predicted, not yet confirmed, hit
 local hitPredictCount = 0 -- test mirror
 local blowMissedCount = 0 -- OT3-1093 test mirror: misses the peer rolled for our blows on this body
-local function playFlinch()
-    local anim = require('openmw.animation')
-    local hits = {}
-    for i = 1, 5 do if anim.hasGroup(self, 'hit' .. i) then hits[#hits + 1] = 'hit' .. i end end
-    if #hits > 0 then anim.playBlended(self, hits[math.random(#hits)], { priority = anim.PRIORITY.Hit }) end
-end
+local function playFlinch() flinch.play(playerId == nil) end
 -- OT3-1093: OFF unless the server turns it on. The local roll that decides `attack.successful`
 -- here is not the roll that lands: the peer's avatar rolls the blow again (npc.cpp evaluateHit),
 -- so a predicted hit was a coin flip against the real one, and with a fresh character's chances
@@ -460,6 +656,7 @@ end
 -- OT3-1167: what our own last swing at this body was made with (ammo, else weapon), kept until
 -- the peer's verdict on that blow arrives (mpBlowLanded).
 local swungObject, swungAt = nil, 0
+local swungLeft = 0 -- finding 1918: swings that met this body and wait for their verdict (more than one on a slow line)
 local BLOW_VERDICT_S = 3
 local function onHitIntercept(attack)
     if attack.mpTest then
@@ -479,7 +676,9 @@ local function onHitIntercept(attack)
         -- OT3-1167: OnPCHitMe only. HitOnMe follows the PEER's roll (SelfBlow ok -> mpBlowLanded
         -- below), not this engine's: the two rolls are independent and only the peer's lands.
         swungObject = attack.ammo or (weapon and weapon.recordId) or nil
-        swungAt = core.getRealTime()
+        local t = core.getRealTime()
+        swungLeft = (t - swungAt > BLOW_VERDICT_S and 0 or swungLeft) + 1
+        swungAt = t
         pcall(mp.notePcHit, self.object, swungObject, false)
     end
     core.sendGlobalEvent('mpCombatHit', {
@@ -598,7 +797,7 @@ local CATCHUP_S = 0.15
 -- for puppets only (character.cpp).
 local PUPPET_MAX_SPEED = 1.25
 local YAW_DEADBAND = 0.02 -- rad, ~1.1 degrees: below it a puppet is facing, not turning
-local gaitScale = {} -- OT3-1082: [run] -> mp.gaitSpeedScale, once the body's animations answer
+local gaitScale = {} -- OT3-1082: [run] -> mp.gaitSpeedScale, once the body's animations answer; .creature: is it one
 
 -- OT3-1063 (finding 012): WHAT ANOTHER ENGINE'S MAGIC SHOWS ON THIS BODY (scripts/mp/effectfx.lua).
 -- A burst is vanilla's playEffects for an effect the relay applied here: the hit sound and the hit
@@ -608,35 +807,10 @@ local gaitScale = {} -- OT3-1082: [run] -> mp.gaitSpeedScale, once the body's an
 local glowBook = EffectFx.newBook()
 local glowShown = {} -- effect id -> true: its glow is on this body
 local glowCheckAt = 0
-local function effectRecord(id)
-    local rec
-    pcall(function() rec = core.magic.effects.records[id] end)
-    return rec
-end
-local function hitModel(eff)
-    local static = types.Static.record((eff.hitStatic and eff.hitStatic ~= '') and eff.hitStatic or 'VFX_DefaultHit')
-    return static and static.model
-end
-local function playHitSound(eff)
-    local snd = eff.hitSound
-    if not snd or snd == '' then
-        local skill = core.stats.Skill.records[eff.school]
-        snd = skill and skill.school and skill.school.hitSound
-    end
-    if snd and snd ~= '' then core.sound.playSound3d(snd, self) end
-end
-local function playBurst(id)
-    local eff = effectRecord(id)
-    if not eff then return end
-    pcall(playHitSound, eff)
-    pcall(function()
-        local model = hitModel(eff)
-        if model then
-            require('openmw.animation').addVfx(self, model,
-                { loop = eff.continuousVfx == true, vfxId = id, particleTextureOverride = eff.particle })
-        end
-    end)
-end
+local function effectRecord(id) return EffectFx.effectRecord(core, id) end
+local function hitModel(eff) return EffectFx.hitModel(types, eff) end
+local function playHitSound(eff) EffectFx.playHitSound(core, self, eff) end
+local function playBurst(id, before) EffectFx.playBurst(core, types, self, id, before) end
 local function refreshGlow(now)
     local add, remove = EffectFx.diff(glowShown, EffectFx.bookWanted(glowBook, now))
     if #add == 0 and #remove == 0 then return end
@@ -662,19 +836,103 @@ local function glowTick(now)
     refreshGlow(now)
 end
 
-local function onUpdate(dt)
-    -- OT3-278: the helpers beside the motion run isolated: one that throws every frame is said
-    -- (rate-limited) and the body still follows its poses.
-    guard.step('puppet.ensureHitHandler', ensureHitHandler)
-    guard.step('puppet.forwardMagicHits', forwardMagicHits)
-    if dt <= 0 or (not playerId and not actorKey) then return end
-    if dead then
-        zeroControls()
-        pressLatch, releaseLatch = false, false
+-- OT3-278: how far the drawn body is from the newest pose we hold (player puppets only).
+local function sampleDrift(now, px, py, pz)
+    local nw = interp.buf[#interp.buf]
+    if nw and nw.x then
+        local ex, ey, ez = nw.x - px, nw.y - py, (nw.z or pz) - pz
+        Drift.sample(drift, now, math.sqrt(ex * ex + ey * ey + ez * ez), interp:delay())
+    end
+    local sum = Drift.flush(drift, now)
+    if sum and sum.n > 0 then core.sendGlobalEvent('mpPuppetDrift', { id = playerId, sum = sum }) end
+end
+
+-- OT3-1063 (finding 448): A CORPSE LIES WHERE IT FELL. A dead puppet took no poses at all, so a body
+-- this engine killed by the cell's record (a friend who came after the fight, a relog) lay where the
+-- content files or its spawn put it, however far the fight had gone. The holder still streams its
+-- corpse: once that one lies still, ours is laid beside it. One seen to fall here, a step off, stays.
+local CORPSE_OFF = 128
+local function placeCorpse(px, py, pz)
+    pressLatch, releaseLatch = false, false
+    friend.letGo()
+    if followAt then -- OT3-2705: killed in the middle of a blow: none of it is finished when they get up again
+        followAt = nil
+        pcall(function() require('openmw.animation').cancel(self, followGroup.name) end)
+    end
+    if not actorKey then return end
+    local a, b = interp.buf[#interp.buf], interp.buf[#interp.buf - 1]
+    if not a or not b or (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2 > 1 then return end -- still falling
+    if (a.x - px) ^ 2 + (a.y - py) ^ 2 + (a.z - pz) ^ 2 > CORPSE_OFF ^ 2 then requestSnap(a, 'corpse') end
+end
+
+-- OT3-1063 finding 577: AS HIGH AS THE FRIEND. A copy has the first NPC record's Acrobatics (5) and no Jump
+-- spell, so a trained friend's leap onto a wall was a hop at its foot. The pose of the jump (`s`, or false)
+-- says how fast they left the ground. True: there is a jump to play.
+function friend.hop(s)
+    if not s then return false end
+    if actorKey == nil and (s.animVel or 0) > 0 and mp.setPuppetJump then
+        pcall(mp.setPuppetJump, self.object, shared.hopSpeed(s.animVel))
+    end
+    return true
+end
+
+-- OT3-278: the helpers beside the motion run isolated: one that throws every frame is said
+-- (rate-limited) and the body still follows its poses. Each only when it has something to do.
+local function hitTick(magicHits)
+    if not hitHandlerRegistered then guard.step('puppet.ensureHitHandler', ensureHitHandler) end
+    if magicHits then guard.step('puppet.forwardMagicHits', forwardMagicHits) end
+end
+-- One function for the two: onUpdate is at Lua's limit of 60 upvalues.
+local function glowAndEquipTick(now)
+    if glowBook.list[1] ~= nil or next(glowShown) ~= nil then
+        guard.step('puppet.glowTick', glowTick, now) -- OT3-1063 finding 012: a glow whose remove never came expires
+    end
+    if pendingEquip or playerId then guard.step('puppet.equipTick', equipTick, now) end -- a friend's flinch rides along (573)
+end
+
+-- OT3-2038: A COPY THAT STANDS COSTS ONE QUESTION A FRAME. This script runs on every NPC and creature
+-- of the cells in view, and in a town nearly all of them stand: the pose stream is quiet, the body is
+-- on its mark, and every frame came to the same answer (stand) the long way. Once a copy has parked
+-- twice running on one spot, with nothing left that only time moves (an interpolation still
+-- settling, a glow, an equip, a swing's follow-through), the frames after it only ask the engine
+-- whether the body is still exactly there and no spell has met it. Anything told to this script
+-- (every handler below, onUpdate apart) ends the rest, and so does the body moving by itself: pushed, a lift, a
+-- fall. A FRIEND'S COPY RESTS TOO: in a crowd most friends stand, and each cost some seventy times what a
+-- standing NPC's does. Its drift samples (OT3-278) go on at their own times (rest.friendly).
+function rest.park(x, y, z)
+    -- A body that stands has no pace, and no pause it could be behind for: it starts anew (interp.lua beat, thawed).
+    interp.beatAt, interp.pace, interp.frozenAt = nil, nil, nil
+    if not hitHandlerRegistered or pressLatch or releaseLatch or followAt
+        or swingProbes[1] or pendingEquip or glowBook.list[1] ~= nil or next(glowShown) ~= nil then
+        rest.n = 0
         return
     end
-    -- The swing first: nothing below (a snap, a far tier, a parked puppet) may swallow it.
+    if rest.n == 0 or rest.x ~= x or rest.y ~= y or rest.z ~= z then
+        rest.n, rest.x, rest.y, rest.z = 1, x, y, z
+        return
+    end
+    rest.on = true
+end
+
+-- What a resting friend's copy still does with a frame: the drift sample, when one is due. The body, the
+-- newest pose and the delay in use stand still, so it is the sample the whole frame would have taken.
+function rest.friendly(dt)
+    if dt <= 0 then return end
     local now = core.getRealTime()
+    interp.lastNow = now
+    if now >= drift.nextAt or now - drift.windowAt >= Drift.WINDOW_S then sampleDrift(now, rest.x, rest.y, rest.z) end
+end
+
+-- Finding 1405: the steps back this copy is seen to take, for the page's telemetry line (drift.lua step).
+rest.steps = {}
+function rest.watch(now, dt, vx, vy, lag)
+    local f = interp.flight
+    local sum = Drift.step(rest.steps, f.mx or 0, f.my or 0, vx, vy, now, dt)
+    if sum then sum.lag = lag; core.sendGlobalEvent('mpPuppetDrift', { npc = actorKey ~= nil, steps = sum }) end
+end
+
+-- A press or a release played, the blow's recovery after it, and the probes of both.
+local function swingTick(now)
     if pressLatch or releaseLatch then
         showSwing(releaseLatch, pressLatch and releaseLatch)
         if releaseLatch then
@@ -688,16 +946,47 @@ local function onUpdate(dt)
         followAt = nil
         pcall(function()
             local anim = require('openmw.animation')
+            -- OT3-2705: a weapon put away or changed since the strike: the engine plays that in the same group (or
+            -- has another), and a follow section over it left the weapon in the hand. A shot still held is let go.
+            local f, t = followGroup, anim.getCurrentTime and anim.getCurrentTime(self, followGroup.name)
+            local taken = t and f.from and f.to and (t < f.from - 0.05 or t > f.to + 0.05)
+            local down = types.Actor.isDead and types.Actor.isDead(self) -- a friend's copy falls by its bar alone
+            if taken or down or types.Actor.getStance(self) ~= types.Actor.STANCE.Weapon then
+                if t and not taken then anim.cancel(self, f.name) end
+                return
+            end
             -- SMALL follow: the sections exist as small/medium/large only (character.cpp picks one
-            -- by attack strength); a size-less key is in no retail weapon group (s172).
-            playFresh(anim, followGroup, {
+            -- by attack strength); a size-less key is in no retail melee group (s172). A shot has just the one.
+            playFresh(anim, followGroup.name, {
                 priority = swingPriority(anim),
-                startKey = 'chop small follow start', stopKey = 'chop small follow stop' })
+                startKey = followGroup.section .. ' start', stopKey = followGroup.section .. ' stop', speed = followGroup.speed })
         end)
     end
     while swingProbes[1] and now >= swingProbes[1].at do guard.step('puppet.probeSwing', probeSwing, table.remove(swingProbes, 1).label) end
-    guard.step('puppet.glowTick', glowTick, now) -- OT3-1063 finding 012: a glow whose remove never came expires
-    guard.step('puppet.equipTick', equipTick, now)
+end
+
+local function onUpdate(dt)
+    if rest.on then
+        if mp.puppetAtRest(self, rest.x, rest.y, rest.z) then
+            if drift then rest.friendly(dt) end
+            return
+        end
+        rest.on, rest.n = false, 0
+    end
+    -- Everything this frame reads off the body, in one call (luabindings.cpp puppetState).
+    -- lag: how many frames pass before an order is seen in the body's place (finding 1405, interp.lua moved).
+    local px, py, pz, curYaw, curPitch, flying, stance, magicHits, lag = mp.puppetState(self)
+    hitTick(magicHits)
+    if dt <= 0 or (not playerId and not actorKey) then return end
+    if dead then
+        zeroControls()
+        guard.step('puppet.placeCorpse', placeCorpse, px, py, pz)
+        return
+    end
+    -- The swing first: nothing below (a snap, a far tier, a parked puppet) may swallow it.
+    local now = core.getRealTime()
+    swingTick(now)
+    glowAndEquipTick(now)
     -- IDLE MEANS "NOTHING NEW TO CHASE", NOT "STOP WHERE YOU STAND".
     --
     -- The server only relays a pose when it CHANGES, so a player who stops walking stops
@@ -722,7 +1011,11 @@ local function onUpdate(dt)
         return
     end
     local idle = now - newest > IDLE_TIMEOUT
-    local target = interp:target(now)
+    -- What this body was told and has not shown yet: it will stand at px + ix, py + iy by itself.
+    local ix, iy = interp:moved(px, py, dt, lag)
+    local share = interp:beat(now, dt) -- of the full speed, for the step this order is for (finding 1407)
+    local thawed = interp:thawed(now)
+    local target = interp:target(now, (lag or 0) * (interp.frame or dt))
     if not target then
         zeroControls()
         return
@@ -730,28 +1023,23 @@ local function onUpdate(dt)
     -- Scanned before any early return, so a jump passed while parked, snapped or far-tiered is
     -- dropped (as it always was), never played late.
     local rt, jumped = now - interp:delay(), false
-    for _, s in ipairs(interp.buf) do
+    local buf = interp.buf
+    for i = 1, #buf do
+        local s = buf[i]
         if not s.jumpSeen and s.t <= rt then
             s.jumpSeen = true
-            if jumpPrimed and bit(s.flags, 2) then jumped = true end
+            if jumpPrimed and bit(s.flags, 2) then jumped = s end
         end
     end
     jumpPrimed = true
+    jumped = friend.hop(jumped)
 
-    local pos = self.position
-    -- OT3-278: how far the drawn body is from the newest pose we hold (player puppets only).
-    if drift then
-        local nw = interp.buf[#interp.buf]
-        if nw and nw.x then
-            local ex, ey, ez = nw.x - pos.x, nw.y - pos.y, (nw.z or pos.z) - pos.z
-            Drift.sample(drift, now, math.sqrt(ex * ex + ey * ey + ez * ez), interp:delay())
-        end
-        local sum = Drift.flush(drift, now)
-        if sum and sum.n > 0 then core.sendGlobalEvent('mpPuppetDrift', { id = playerId, sum = sum }) end
-    end
-    local dx, dy = target.x - pos.x, target.y - pos.y
-    local dz = target.z - pos.z
+    if drift then sampleDrift(now, px, py, pz) end
+    local dx, dy = target.x - px, target.y - py
+    local dz = target.z - pz
     local dist2d = math.sqrt(dx * dx + dy * dy)
+    local gx, gy = dx - ix, dy - iy -- the gap nothing has been ordered for yet: this is the one to steer by
+    local gap2d = math.sqrt(gx * gx + gy * gy)
     local dist3d = math.sqrt(dx * dx + dy * dy + dz * dz)
 
     -- First placement after attach: teleport onto the authoritative position rather than
@@ -764,8 +1052,9 @@ local function onUpdate(dt)
         return
     end
 
-    if dist3d > (SNAP_BY_TIER[tier] or SNAP_BY_TIER[0]) then
-        requestSnap(target, 'distance')
+    -- (After a pause of the page a body left behind is put where it belongs, not sent running after it: 1407.)
+    if (dist3d > (SNAP_BY_TIER[tier] or SNAP_BY_TIER[0]) and not (actorKey == nil and friend.catchesUp(dist3d, tier, flying))) or (thawed and gap2d > STEER_START) then
+        if requestSnap(target, thawed and 'pause' or 'distance') then friend.leapt = nil end
         zeroControls()
         return
     end
@@ -774,7 +1063,15 @@ local function onUpdate(dt)
     -- of the tier — the reposition above is the only movement a distant avatar gets, and
     -- skipping the steering below is what stops the engine simulating it every frame.
     if tier ~= TIER_NEAR then
-        zeroControls()
+        -- Finding 1911: they turn, sneak and draw where they stand (a turn costs nothing while there is none to make).
+        -- They kept the heading, the posture and the empty hands they came with.
+        friend.stand(target, curYaw, curPitch, stance)
+        -- Finding 457: one reposition once the friend has come to rest (NPC poses carry no tier).
+        if actorKey == nil and friend.settled(now, interp.buf[#interp.buf], dist3d) and requestSnap(target, 'settle') then
+            friend.rest.tries = friend.rest.tries + 1
+        elseif idle and interp:settled(now) and (actorKey ~= nil or friend.rest.tries >= 3 or dist3d <= friend.SETTLE_GAP) then
+            rest.park(px, py, pz) -- no reposition is owed any more
+        end
         -- The stuck detector only means something for an actor we are steering; leaving it
         -- armed across a tier change makes a promoted puppet fire a bogus snap immediately.
         stuckSince = nil
@@ -783,17 +1080,41 @@ local function onUpdate(dt)
         return
     end
 
+    -- `flying`: levitating or swimming, steered in 3D below (finding 380).
+
     -- OT3-903: an NPC/creature copy is judged in 3D (Interp.farGap): one under its holder's
     -- floor is as far off as one across the room, and must not park there.
     local farGapD, floorGap = Interp.farGap(dx, dy, dz, FAR_GAP)
     local farOff = actorKey ~= nil and farGapD > FAR_GAP
 
+    -- ONE velocity read a frame: speed and velocity each re-sampled the same two points (5 buffer
+    -- scans + 5 tables a frame per puppet, 3 now: the target above and the two ends of the window).
+    local vx, vy, vz = interp:velocity(now)
+    rest.watch(now, dt, vx, vy, lag)
+
+    -- Finding 458 (friend.offFloor). Not for a body that flies or swims: it is steered in 3D (380).
+    -- BEFORE THE PARKING (finding 572): a friend who stands still sends no poses, so a copy straight under
+    -- or over them parked as "arrived" and nothing ever looked at the floor.
+    if actorKey == nil and not flying and friend.offFloor(now, dz, vz) then
+        print(string.format('[mp] puppet off its friend\'s floor: dz %.0f, flat %.0f (%s)', dz, dist2d, tostring(playerId)))
+        requestSnap(target, 'floor')
+    end
+
     -- Arrived, and nothing new is coming: park. (Still approaching on an idle stream falls
     -- through to the steering below -- see the IDLE note above.)
-    if idle and dist2d <= STEER_STOP and not farOff then
-        zeroControls()
+    if idle and dist2d <= STEER_STOP and gap2d <= STEER_STOP and not farOff then
+        -- Its posture with it. The engine hands run and sneak back a frame late, so zeros alone, written
+        -- every frame, flipped the two for as long as it stood when a hitch had left one behind the pose.
+        if actorKey == nil then
+            friend.stand(target, curYaw, curPitch, stance) -- finding 1910
+        else
+            mp.puppetControls(self, 0, 0, 0, false, nil, false, bit(target.flags, 1))
+            friend.arms(target.flags, stance)
+        end
         stuckSince = nil
         farSince = nil
+        -- (A friend's copy off its floor is still being timed: friend.offFloor.)
+        if interp:settled(now) and (actorKey ~= nil or math.abs(dz) <= friend.FLOOR_GAP) then rest.park(px, py, pz) end
         return
     end
 
@@ -807,12 +1128,9 @@ local function onUpdate(dt)
     -- a stop-start every ~170 ms at a walk, 14 u behind on average, and a visible stutter (s172
     -- #172: a friend 75 u behind at p50 while the wire was 27). Standing targets keep the
     -- hysteresis, so the overshoot-and-spin it cured stays cured.
-    -- ONE velocity read a frame, off the target already sampled above: speed and velocity
-    -- each re-sampled the same two points (5 buffer scans + 5 tables a frame per puppet, 2 now).
-    local vx, vy = interp:velocity(now, target)
     local tgtV = math.sqrt(vx * vx + vy * vy)
-    if steering and dist2d <= STEER_STOP and tgtV < 20 then steering = false end
-    if not steering and (dist2d >= STEER_START or (tgtV >= 20 and dist2d > STEER_STOP)) then steering = true end
+    if steering and gap2d <= STEER_STOP and tgtV < 20 then steering = false end
+    if not steering and (gap2d >= STEER_START or (tgtV >= 20 and gap2d > STEER_STOP)) then steering = true end
     -- OT3-1006: a still friend on our own spot, the copy already beside us: held (see MY_SPOT).
     -- Not steering, so the stuck and wedge checks below stand down and the movement is zero.
     if actorKey == nil and tgtV < 20 and dist2d <= BESIDE_ME and dist2d > STEER_STOP and onMySpot(target) then
@@ -827,7 +1145,7 @@ local function onUpdate(dt)
             local okR, rec = pcall(function() return self.object.recordId end)
             print(string.format('[mp] puppet far-gap snap: %.0f u off (flat %.0f, dz %.0f%s) for %.1f s (%s) %s copy z %.0f holder z %.0f',
                 farGapD, dist2d, dz, floorGap and ': off its holder\'s floor' or '', now - farSince, tostring(actorKey or playerId),
-                okR and tostring(rec) or '?', pos.z, target.z))
+                okR and tostring(rec) or '?', pz, target.z))
             requestSnap(target, 'far')
             farSince = nil
         end
@@ -840,7 +1158,7 @@ local function onUpdate(dt)
     -- still anywhere below STEER_START, and counting that as "wedged" fires a teleport at a
     -- puppet that is behaving exactly as intended.
     if steering and dist2d > 16 then
-        if lastProgressPos and (pos - lastProgressPos):length() < 1 then
+        if lastProgressPos and rest.off(lastProgressPos, px, py, pz) < 1 then
             stuckSince = stuckSince or now
             if now - stuckSince > STUCK_SECONDS then
                 requestSnap(target, 'stuck')
@@ -848,11 +1166,11 @@ local function onUpdate(dt)
             end
         else
             stuckSince = nil
-            lastProgressPos = pos
+            lastProgressPos = rest.at(lastProgressPos, px, py, pz)
         end
     else
         stuckSince = nil
-        lastProgressPos = pos
+        lastProgressPos = rest.at(lastProgressPos, px, py, pz)
     end
 
     -- Wedged (see WEDGE_GAP): the window restarts whenever the body is not steering a real gap.
@@ -862,30 +1180,34 @@ local function onUpdate(dt)
     -- copy is exempt from it, and that exemption is exactly where a wedged body was left alone.
     if actorKey == nil and steering and dist2d > WEDGE_GAP then
         if not wedgeAt then
-            wedgeAt, wedgePos, wedgeGap = now, pos, dist2d
+            wedgeAt, wedgePos, wedgeGap = now, rest.at(wedgePos, px, py, pz), dist2d
+            wedgePos.tx, wedgePos.ty = target.x, target.y
         elseif now - wedgeAt >= WEDGE_S then
-            local moved = (pos - wedgePos):length()
+            local moved = rest.off(wedgePos, px, py, pz)
             local closed = wedgeGap - dist2d
-            if moved < WEDGE_MIN_MOVE or (tgtV < 20 and closed < WEDGE_MIN_CLOSE) then
+            -- (Finding 1915: standing for the whole of it. A line that held and then gave everything at once put the friend
+            -- further off in the middle of the window, and the copy running after them was called wedged.)
+            local stood = (target.x - wedgePos.tx) ^ 2 + (target.y - wedgePos.ty) ^ 2 < WEDGE_MIN_CLOSE ^ 2
+            if moved < WEDGE_MIN_MOVE or (tgtV < 20 and stood and closed < WEDGE_MIN_CLOSE) then
                 print(string.format('[mp] puppet wedged: %.0f u off, moved %.0f u, closed %.0f u in %.1f s (%s)',
                     dist2d, moved, closed, now - wedgeAt, tostring(actorKey or playerId)))
                 requestSnap(target, 'wedged')
             end
-            wedgeAt, wedgePos, wedgeGap = now, pos, dist2d
+            wedgeAt, wedgePos, wedgeGap = now, rest.at(wedgePos, px, py, pz), dist2d
+            wedgePos.tx, wedgePos.ty = target.x, target.y
         end
     else
         wedgeAt, wedgePos, wedgeGap = nil, nil, nil
     end
 
-    local curYaw = self.rotation:getYaw()
     -- Mirror the remote actor's run flag while steering. The speed below is a fraction of the
     -- top speed this picks, so a run no longer overshoots a small correction (it used to be
     -- withheld inside STEER_START, which left a charging creature's puppet walking).
     -- ...and a puppet left well behind runs to catch up: a walk that cannot close the gap ends
     -- in the far-gap teleport (s190).
-    local run = (bit(target.flags, 0) and (steering or tgtV >= 20)) or (steering and dist2d > 48)
+    local run = (bit(target.flags, 0) and (steering or tgtV >= 20)) or (steering and gap2d > 48)
     if run then runUntil = now + RUN_HOLD_S end
-    self.controls.run = run or now < runUntil
+    run = run or now < runUntil
     -- AHEAD OF A WALKING TARGET: DO NOT TURN AROUND. Steering at the target point from in front
     -- of it means a bearing ~180 degrees off the way the NPC is walking: the puppet spun round,
     -- stood (movement is zero past 60 degrees), the target passed, it spun back -- NPCs "doing
@@ -908,12 +1230,18 @@ local function onUpdate(dt)
     -- (s194, Jenkins #256), the 2026-10-21 re-shoot's "half-turned" pose. Under YAW_DEADBAND the
     -- body is facing: no turn, so the stance's idle plays.
     local yawErr = shortestArc((target.yaw or curYaw) - curYaw)
-    self.controls.yawChange = math.abs(yawErr) < YAW_DEADBAND and 0 or yawErr
+    if math.abs(yawErr) < YAW_DEADBAND then yawErr = 0 end
+    -- Finding 1754: who had turned to greet you (on this page alone) spun round in one picture when they walked on.
+    -- 16 rad/s is the AI's own fastest turn for a body of speed 200 (steering.hpp getAngularVelocity).
+    if actorKey ~= nil then yawErr = math.max(-16 * dt, math.min(16 * dt, yawErr)) end
     -- A CREATURE'S TOP SPEED IS ITS MAX SPEED. getRunSpeed is a creature's WALK speed, but a flier
     -- or a swimmer moves at its fly or swim speed (creature.cpp getMaxSpeed): the controls asked a
     -- slaughterfish for the wrong fraction, and it overshot and oscillated round its path.
-    local speedOf = self.controls.run and types.Actor.getRunSpeed or types.Actor.getWalkSpeed
-    if types.Actor.getMaxSpeed and types.Creature and types.Creature.objectIsInstance(self) then speedOf = types.Actor.getMaxSpeed end
+    local speedOf = run and types.Actor.getRunSpeed or types.Actor.getWalkSpeed
+    if gaitScale.creature == nil then gaitScale.creature = types.Creature ~= nil and types.Creature.objectIsInstance(self) end
+    if types.Actor.getMaxSpeed and gaitScale.creature then speedOf = types.Actor.getMaxSpeed end
+    -- Whoever swims or flies too (findings 456 and 1972): a run speed is about twice a swim speed.
+    if types.Actor.getMaxSpeed and flying then speedOf = types.Actor.getMaxSpeed end
     local okT, top = pcall(speedOf, self)
     if not okT or type(top) ~= 'number' or top <= 0 then top = 150 end
     -- OT3-1082: ...AND ITS GAIT'S. A creature's run covers its formula speed x the run animation's
@@ -921,8 +1249,7 @@ local function onUpdate(dt)
     -- moves a creature copy at exactly that average (mwmp/puppetgait.hpp). Steered against the
     -- formula alone, the copy was asked for 9.7 times what was meant, and capped at 1.25 x a crawl.
     -- Kept once known (a body's animations do not change; 1 is asked again: no animation yet).
-    if types.Creature and types.Creature.objectIsInstance(self) and mp.gaitSpeedScale then
-        local run = self.controls.run and true or false
+    if gaitScale.creature and mp.gaitSpeedScale then
         local g = gaitScale[run]
         if not g then
             local okG, v = pcall(mp.gaitSpeedScale, self, run)
@@ -931,44 +1258,55 @@ local function onUpdate(dt)
         end
         top = top * g
     end
+    if actorKey == nil then top = friend.keepPace(now, flying and math.sqrt(tgtV * tgtV + (vz or 0) ^ 2) or tgtV, top) end
     local cx, cy = vx, vy
-    if steering then cx, cy = vx + dx / math.max(CATCHUP_S, dt or 0), vy + dy / math.max(CATCHUP_S, dt or 0) end
-    local fwd, side = Interp.bodyControls(cx, cy, curYaw, top, PUPPET_MAX_SPEED)
-    -- A puppet that only needs to creep less than a step stands; the hysteresis above decides
-    -- when it steers again.
-    if not steering and tgtV < 20 then fwd, side = 0, 0 end
-    self.controls.movement = fwd
-    self.controls.sideMovement = side
-    -- Look up and down too (avatar.lua applies the input's pitch the same way).
-    self.controls.pitchChange = (target.pitch or 0) - self.rotation:getPitch()
-    self.controls.sneak = bit(target.flags, 1)
-    -- Posture: a friend with a sword out looks like it. Purely visual here -- the puppet never
-    -- swings (its controls.use stays 0); the peer's avatar does the hitting.
-    local want = bit(target.flags, 4) and types.Actor.STANCE.Weapon
-        or (bit(target.flags, 5) and types.Actor.STANCE.Spell or types.Actor.STANCE.Nothing)
-    if types.Actor.getStance(self) ~= want then
-        -- The engine refuses the spell stance on a body with nothing selected to cast, and a
-        -- puppet knows no spells: a friend readying magic stood at ease on every other screen
-        -- (s145). Any spell will do -- the puppet never casts; the pose is the point.
-        if want == types.Actor.STANCE.Spell and not types.Actor.getSelectedSpell(self) then
-            pcall(function()
-                for _, rec in ipairs(core.magic.spells.records) do
-                    if rec.type == core.magic.SPELL_TYPE.Spell then
-                        types.Actor.spells(self):add(rec.id)
-                        types.Actor.setSelectedSpell(self, rec.id)
-                        break
-                    end
-                end
-            end)
-        end
-        pcall(function() types.Actor.setStance(self, want) end)
+    if steering then cx, cy = vx + gx / math.max(CATCHUP_S, interp.next), vy + gy / math.max(CATCHUP_S, interp.next) end
+    -- OT3-1063 finding 380: A LEVITATING OR SWIMMING COPY MOVES IN 3D. The engine moves it along its
+    -- pitched heading, so flat controls never lifted or sank it: a friend levitating up a tower
+    -- left the copy on the floor until the 256 u distance snap, then it snapped up every second;
+    -- a friend diving showed a body swimming level above them. Steer the vertical rate and gap
+    -- too, and hold the pitch that carries it (the friend's own pitch when they fly where they look).
+    local fwd, side, flyPitch
+    if flying then
+        local cz = vz or 0
+        local vertGap = math.abs(dz) >= STEER_START
+        if steering or vertGap then cz = cz + dz / math.max(CATCHUP_S, dt or 0) end
+        if not steering and vertGap then cx, cy = vx, vy end
+        fwd, side, flyPitch = Interp.flyControls(cx, cy, cz, curYaw, top, PUPPET_MAX_SPEED)
+        if not steering and not vertGap and tgtV < 20 and math.abs(cz) < 20 then fwd, side, flyPitch = 0, 0, nil end
+    else
+        -- (The heading it moves along is the one it will have: the engine turns the body before it moves it.)
+        fwd, side = Interp.bodyControls(cx, cy, curYaw + yawErr, top, PUPPET_MAX_SPEED)
+        -- A puppet that only needs to creep less than a step stands; the hysteresis above decides
+        -- when it steers again.
+        if not steering and tgtV < 20 then fwd, side = 0, 0 end
     end
-    self.controls.jump = jumped
+    fwd, side = fwd * share, side * share
+    interp:orderedControls(fwd, side, curYaw + yawErr, top, flyPitch)
+    -- Look up and down too (avatar.lua applies the input's pitch the same way); a flying copy
+    -- that is moving holds the pitch that carries its vertical motion.
+    mp.puppetControls(self, fwd, side, yawErr, jumped, (flyPitch or target.pitch or 0) - curPitch, run, bit(target.flags, 1))
+    friend.arms(target.flags, stance)
+end
+
+-- Whatever this script is told ends the rest (rest.park).
+local function waking(s)
+    for _, handlers in ipairs({ s.engineHandlers, s.eventHandlers }) do
+        for name, fn in pairs(handlers) do
+            if name ~= 'onUpdate' then
+                handlers[name] = function(...)
+                    rest.on, rest.n = false, 0
+                    return fn(...)
+                end
+            end
+        end
+    end
+    return s
 end
 
 -- OT3-278: every engine and event handler runs guarded (guard.lua): a malformed body is logged
 -- as "[mp] handler <name> failed" (rate-limited) and the call returns nil, never a throw.
-return guard.script({
+return guard.script(waking({
     engineHandlers = {
         onInit = function(initData)
             playerId = initData and initData.playerId
@@ -999,11 +1337,18 @@ return guard.script({
         onActive = function()
             activeSince = core.getRealTime()
             glowShown, glowCheckAt = {}, 0 -- OT3-1063: a body coming back into view shows its glows again
+            friend.armsSeen = nil -- finding 1902: what they took out while we were away was out before we came
             interp:clear()
             placed = false
+            -- Finding 1910: a player who stands still sends no pose (an NPC's holder streams on), and the last one came
+            -- before this body did: without it they faced north, upright and with empty hands until they moved.
+            if playerId and actorKey == nil then core.sendGlobalEvent('mpPoseAsk', { id = playerId, obj = self.object }) end
         end,
         onInactive = function()
             interp:clear()
+            followAt = nil -- OT3-2705: the body left the scene, and the held shot with it
+            friend.letGo() -- finding 1916: the raised arm too, and the key that held it: the next pose is no blow
+            rxUse, pressLatch, releaseLatch = false, false, false
         end,
     },
     eventHandlers = {
@@ -1014,13 +1359,17 @@ return guard.script({
         -- OT3-1167: THE PEER ROLLED OUR BLOW ON THIS BODY AS A HIT (SelfBlow ok=true, routed here by
         -- combat.lua). A client-class script on this puppet now sees HitOnMe <weapon>, the peer's
         -- verdict instead of this engine's own roll (landedOnly: OnPCHitMe was set at the swing).
-        mpBlowLanded = function()
+        mpBlowLanded = function(data)
+            if data and data.critical then pcall(function() core.sound.playSound3d('critical damage', self) end) end -- finding 2061
             if not swungObject or core.getRealTime() - swungAt > BLOW_VERDICT_S then return end
             local id = swungObject
-            swungObject = nil
+            swungLeft = swungLeft - 1
+            if swungLeft <= 0 then swungObject = nil end
             pcall(mp.notePcHit, self.object, id, true, true)
         end,
         mpBlowMissed = function()
+            swungLeft = math.max(0, swungLeft - 1) -- finding 2022
+            if swungLeft <= 0 then swungObject = nil end
             pcall(function() core.sound.playSound3d('miss', self) end)
             blowMissedCount = blowMissedCount + 1
             pcall(function() mp.set('blowMissed', tostring(blowMissedCount)) end)
@@ -1048,6 +1397,8 @@ return guard.script({
             -- ...or a cell-border detach whose new cell's first pose came before the script was
             -- removed (global.lua mpPuppetDetached then keeps it): drive it again.
             if degraded or (actorKey == nil and playerId == nil and e.actorKey ~= nil) then
+                -- Finding 1903: the page fought here itself meanwhile. What the bars and the arms say next is what came of it.
+                if degraded then friend.barsOwed = true; friend.armsSeen = nil end
                 degraded = false
                 actorKey = actorKey or degradedKey or e.actorKey
                 placed = false
@@ -1065,6 +1416,7 @@ return guard.script({
             local far = SNAP_BY_TIER[tier] or SNAP_BY_TIER[0]
             if last and e.x and ((e.x - last.x) ^ 2 + (e.y - last.y) ^ 2 + (e.z - last.z) ^ 2) > far * far then
                 interp:clear()
+                friend.leapt = true
                 if drift then Drift.noteReset(drift) end
             end
             interp:push(e)
@@ -1076,7 +1428,7 @@ return guard.script({
                 if s and s.t < nowP - interp:delay() then Drift.noteLate(drift) end
             end
             local u = bit(e.flags, 3)
-            if u and not rxUse then pressLatch = true; aliveOnHolder() end
+            if u and not rxUse then pressLatch = true; pressKind = math.floor(e.flags / 64) % 4; aliveOnHolder() end
             if rxUse and not u then releaseLatch = true end
             rxUse = u
             -- The LAST pose this puppet was handed, and the tier it came at. With global.lua's
@@ -1120,15 +1472,44 @@ return guard.script({
                 end
                 return before ~= nil and v and v.c ~= nil and v.c < before
             end
+            -- Finding 633: another actor's blow landed there. A client-class script here asks HitOnMe and
+            -- compares the health in the same frame (ValbrandrDraugr), so it is noted before the bar falls.
+            -- Finding 639: the first health this body hears of (a reload, or a friend who comes later) is a fall too.
+            local by = type(data.hit) == 'table' and data.hit.by or (not statsSeen and data.was) or nil
+            if type(by) == 'string' then pcall(mp.notePcHit, self.object, by, true, true) end
+            -- OT3-2718: a friend whose first bars here say 0 fell before we came: laid down (as OT3-2679 does the
+            -- dead of the cell's record), before the bar below would have them cry out and fall.
+            if playerId and not statsSeen and data.hp and (data.hp.c or 1) <= 0 and mp.layDead then pcall(mp.layDead, self.object) end
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            local wasStat = d.health(self)
+            local wasHp = wasStat and wasStat.current or -1
+            -- @testhook end
             local hpDrop = apply(d.health(self), data.hp)
-            local resync = not statsSeen
+            local resync = not statsSeen or friend.barsOwed == true
             statsSeen = true
+            friend.barsOwed = nil
+            -- OT3-2718, finding 1900: the first bars after we came: an old wound is no blow, no thud and no flinch. For an
+            -- NPC it is one when the holder names the contact (`hit`: this moment's), when we struck just now ourselves, or
+            -- when it is their death (who was dead before we came is in the cell's record).
+            if resync and (playerId or not (type(data.hit) == 'table' or data.hp and (data.hp.c or 1) <= 0
+                or core.getRealTime() - lastSwingAt <= SWING_FEEL_WINDOW_S)) then hpDrop = false end
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            if resync and data.hp then -- s2209
+                print(string.format('[mp] first bars "%s" %.1f -> %.1f %s by %s', tostring(self.object.recordId), wasHp, data.hp.c or -1,
+                    hpDrop and 'heard' or 'silent', type(data.hit) == 'table' and 'hit' or (data.hp.c or 1) <= 0 and 'death'
+                    or core.getRealTime() - lastSwingAt <= SWING_FEEL_WINDOW_S and 'us' or 'nothing'))
+            end
+            -- @testhook end
             apply(d.magicka(self), data.mp)
             local ftDrop = apply(d.fatigue(self), data.ft)
+            -- Finding 1977: the blow threw this enemy down where it is simulated: down it goes here (the engine
+            -- stands it up again at the end of the animation, as there), and no flinch on top of the fall.
+            local thrown = data.kd == true and not (data.hp and (data.hp.c or 0) <= 0)
+            if thrown then pcall(mp.setKnockedDown, self.object) end
             -- THE FEEL OF THE BLOW (backlog 310): the bar drop is what actually landed on the
             -- holder, so this is where the sound belongs. Health down = a hit (blood at the
             -- last local swing's position if it was recent; a drop from elsewhere has no
-            -- position, so no blood). Fatigue-only down after a recent local swing = a punch
+            -- position, so no blood). Fatigue-only down with the simulator's word for it = a punch
             -- (combat.cpp getHandToHandDamage's sounds). Nothing plays 'miss': no engine
             -- knows a miss for certain, and running drains fatigue too, hence the window.
             pcall(function()
@@ -1140,6 +1521,7 @@ return guard.script({
                 -- showed no hit at all (prod 2026-10-16). Not on the killing blow (death plays) nor
                 -- the knockout (fatigue gone: the engine drops the body itself).
                 local function flinch()
+                    if thrown then return end
                     if (data.hp and (data.hp.c or 0) <= 0) or (data.ft and (data.ft.c or 0) <= 0) then return end
                     playFlinch()
                 end
@@ -1150,6 +1532,7 @@ return guard.script({
                     hitPredictedAt = 0
                 elseif hpDrop then
                     core.sound.playSound3d('Health Damage', self)
+                    if type(data.arm) == 'string' then core.sound.playSound3d(data.arm, self) end -- finding 2100: it met armour
                     flinch()
                     if recent and lastSwingPos and I.Combat and I.Combat.spawnBloodEffect then
                         I.Combat.spawnBloodEffect(lastSwingPos)
@@ -1162,12 +1545,18 @@ return guard.script({
                     elseif not recent and not resync and I.Combat and I.Combat.spawnBloodEffect
                         and core.getRealTime() - magicFxAt > OTHERS_BLOOD_MAGIC_WINDOW_S
                         and next(EffectFx.bookWanted(glowBook, core.getRealTime())) == nil then
-                        I.Combat.spawnBloodEffect(othersBloodPos()) -- OT3-1220
-                        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
-                        local at = othersBloodPos(); print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', at.x, at.y, at.z)) -- s1580
-                        -- @testhook end
+                        local at = othersBloodPos()
+                        if at then
+                            I.Combat.spawnBloodEffect(at) -- OT3-1220
+                            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                            print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', at.x, at.y, at.z)) -- s1580
+                            -- @testhook end
+                        end
                     end
-                elseif ftDrop and recent then
+                -- Finding 1979: an enemy's fatigue also falls for a swing of their own, a block, a run: a miss of ours beside
+                -- one of these was heard as a punch that landed, and a friend's punch not at all. The simulator says it (`pn`).
+                -- A friend's body (a duel) has no such word: there our own swing decides, as before.
+                elseif ftDrop and (data.pn == true or playerId and recent) then
                     if core.getRealTime() - lastPunchSoundAt > SWING_FEEL_WINDOW_S then
                         core.sound.playSound3d(math.random(2) == 1 and 'Hand To Hand Hit' or 'Hand To Hand Hit 2', self)
                     end
@@ -1175,20 +1564,21 @@ return guard.script({
                 end
                 if hpDrop or ftDrop then lastSwingAt = 0; lastPunchSoundAt = 0 end
             end)
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            if not playerId then pcall(friend.sawBlow, data, hpDrop, ftDrop) end
+            -- @testhook end
             -- Speed is the one attribute the body needs: on the template's Speed a fast
             -- friend's puppet fell 128 units behind and teleported (backlog 134).
-            if data.speed then
-                pcall(function()
-                    local sp = types.Actor.stats.attributes.speed(self)
-                    if sp.base ~= data.speed then sp.base = data.speed end
-                end)
-            end
+            -- Finding 456: plus whatever the stream showed this body needs to keep up (keepPace).
+            if type(data.speed) == 'number' then friend.statSpeed = data.speed; friend.applySpeed() end
         end,
         -- M4: authoritative death from the holder. Zero health so the engine plays the
         -- death animation locally; puppet steering stops.
-        MP_Kill = function()
+        MP_Kill = function(data)
             dead = true
             zeroControls()
+            -- OT3-2718: a body made dead (ghosts.lua: what a friend loots) lies there; it does not fall now.
+            if type(data) == 'table' and data.lies == true and mp.layDead then pcall(mp.layDead, self.object) end
             -- A corpse does not glow (vanilla's updateContinuousVfx drops a dead body's loops).
             glowBook = EffectFx.newBook()
             pcall(refreshGlow, core.getRealTime())
@@ -1196,14 +1586,63 @@ return guard.script({
         end,
         MP_Revive = function()
             dead = false
+            friend.letGo() -- a friend falls by their bar alone: nothing above ran when they died with the weapon raised
+            -- OT3-2718: global.lua stood this friend up in the frame before. When their death reached us in that same
+            -- frame, there was no dead body to stand up yet. Nothing on one that lives.
+            if playerId then pcall(mp.resurrect, self.object) end
         end,
         -- M5 cosmetic: mirror a remote caster's spell animation (best effort — a missing
         -- animation group must never break the puppet).
+        -- Finding 575: this friend's shield stopped a blow on the peer: seen and heard here too.
+        MP_Blocked = function(data)
+            if dead or not data then return end
+            pcall(flinch.block)
+            if type(data.snd) == 'string' then pcall(core.sound.playSound3d, data.snd, self) end
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            if not playerId then
+                print(string.format('[mp] block told %s snd=%s | ring=%s', friend.whoIs(), tostring(data.snd):gsub(' ', '_'), friend.playing(tostring(data.snd))))
+                friend.shows('block', 0.15)
+            end
+            -- @testhook end
+        end,
+        -- OT3-2680: a summoned creature came: the light around it, as summoning.cpp shows it. A body has no
+        -- animation to hang it on until it is in the scene (addVfx would throw later, unseen): asked again.
+        MP_Summoned = function(data)
+            local anim, n = require('openmw.animation'), type(data) == 'table' and data.n or 0
+            if anim.hasAnimation(self) then
+                local static = types.Static.record('VFX_Summon_Start')
+                if static then anim.addVfx(self, static.model) end
+            elseif n < 30 then
+                self:sendEvent('MP_Summoned', { n = n + 1 })
+            end
+        end,
         MP_CastFx = function(data)
             local anim = require('openmw.animation')
-            pcall(function()
-                anim.playBlended(self, 'spellcast', { priority = anim.PRIORITY.Weapon })
-            end)
+            -- Finding 534: the gesture the caster makes: on self, touch or target, by the first effect
+            -- (character.cpp). An enchanted item or a scroll moves no arm on the caster's own screen.
+            if not (data and data.kind == 'enchant') then
+                pcall(function()
+                    local how = 'self'
+                    pcall(function()
+                        local R, spell = core.magic.RANGE, core.magic.spells.records[data.spellId]
+                        local range = spell and spell.effects[1] and spell.effects[1].range
+                        how = range == R.Touch and 'touch' or range == R.Target and 'target' or 'self'
+                    end)
+                    -- Finding 538: a creature with no casting gesture casts with one of its attacks,
+                    -- as its own engine shows it (character.cpp chooseRandomAttackAnimation).
+                    if types.Creature and types.Creature.objectIsInstance(self) and not anim.hasGroup(self, 'spellcast') then
+                        local groups = {}
+                        for i = 1, 3 do if anim.hasGroup(self, 'attack' .. i) then groups[#groups + 1] = 'attack' .. i end end
+                        if #groups > 0 then
+                            playFresh(anim, groups[math.random(#groups)], { priority = anim.PRIORITY.Weapon, startKey = 'start', stopKey = 'stop' })
+                        end
+                        return
+                    end
+                    playFresh(anim, 'spellcast', {
+                        priority = swingPriority(anim), startKey = how .. ' start', stopKey = how .. ' stop' })
+                end)
+            end
+            friend.cast = { id = data and data.spellId, at = core.getRealTime() } -- OT3-2684
             -- The school's cast sound and the effect's casting glow, as the caster's own
             -- engine played them. Best effort: a spell this client has no record for is silent.
             pcall(function()
@@ -1213,24 +1652,34 @@ return guard.script({
                 local skill = core.stats.Skill.records[eff.school]
                 local snd = skill and skill.school and skill.school.castSound
                 core.sound.playSound3d((snd and snd ~= '' and snd) or (eff.school .. ' cast'), self)
-                local static = types.Static.record(eff.castStatic ~= '' and eff.castStatic or 'VFX_DefaultCast')
-                if static and static.model then
-                    anim.addVfx(self, static.model, { vfxId = eff.id, particleTextureOverride = eff.particle })
+                -- OT3-2681: all of its pictures and the glow on both hands (a rat has none). Only the first
+                -- effect's picture was shown.
+                for _, p in ipairs(EffectFx.castPictures(spell.effects, function(id)
+                    local static = types.Static.record(id)
+                    return static and static.model
+                end)) do
+                    if not p.bone or anim.hasBone(self, p.bone) then
+                        anim.addVfx(self, p.model, { vfxId = p.id, boneName = p.bone, particleTextureOverride = p.particle })
+                    end
                 end
             end)
         end,
         -- OT3-1063 (finding 012): what the owner's or the holder's magic shows on this body.
         -- { burst = { effect ids applied by the relay just now }, glow = { key = record id,
         -- ids = { GLOW_ONLY effect ids }, ttl = seconds, sound = bool }, unglow = record id,
-        -- reset = true: drop every glow first }.
+        -- reset = true: drop every glow first, before = true: the burst was cast before this player came }.
         MP_EffectFx = function(data)
             if type(data) ~= 'table' or dead then return end
             -- A resync hands the whole set over (OT3-1063 finding 013): the glows held go first.
             if data.reset == true then glowBook = EffectFx.newBook() end
             for _, id in ipairs(type(data.burst) == 'table' and data.burst or {}) do
-                if type(id) == 'string' then playBurst(id); magicFxAt = core.getRealTime() end
+                if type(id) == 'string' then playBurst(id, data.before == true); magicFxAt = core.getRealTime() end
             end
             local now = core.getRealTime()
+            local l = data.landed
+            if type(l) == 'table' and type(l.ids) == 'table' and EffectFx.landsHere(l, friend.cast or {}, now) then
+                for _, id in ipairs(l.ids) do if type(id) == 'string' then playBurst(id) end end
+            end
             local g = data.glow
             if type(g) == 'table' and type(g.key) == 'string' and type(g.ids) == 'table' then
                 local ids = {}
@@ -1262,7 +1711,13 @@ return guard.script({
             actorKey = nil
             playerId = nil
             dead = false
+            followAt = nil -- finding 1916: nobody ends this blow any more, and the pose that takes the body up again is none
+            friend.letGo()
+            rxUse, pressLatch, releaseLatch = false, false, false
             zeroControls()
+            -- Finding 1904: our own line is lost. The fight the simulator put on this copy is not fought out on this page
+            -- alone, against a player whose keys are held; it is said again after the rejoin (actors.lua catchUpCell).
+            if data and data.lost then pcall(function() I.AI.removePackages('Combat') end) end
             self:enableAI(true)
             -- No longer somebody else's actor: the engine may apply magic damage to it again.
             markPuppet(false)
@@ -1280,4 +1735,4 @@ return guard.script({
             core.sendGlobalEvent('mpPuppetDetached', { obj = self.object })
         end,
     },
-})
+}))

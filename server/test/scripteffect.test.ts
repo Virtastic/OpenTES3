@@ -121,3 +121,33 @@ test('ScriptEffect: a far effect on a ref the game files place is in reach; an u
   assert.equal(seen[0]!.cellKey, HALL);
   assert.equal(far('additem'), farBefore + 1, 'the unplaced far ref is still out of reach');
 });
+
+// Finding 622: ... and so is an ACTOR a quest touches. ref-positions.json lists only what a player can
+// activate, so Nileno Dorvayn's `Neminda->AddItem bk_nemindasorders 1` and Savile Imayn's `"llaals ores"
+// ->PositionCell` were dropped while the server held no document for the actor's cell.
+test('finding 622: a far effect on a quest actor of a cell with no document is its causer\'s', async (t) => {
+  const server = await startServer({
+    requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS } },
+  });
+  t.after(() => server.close());
+  const seen: ScriptEffect[] = [];
+  server.world.onScriptEffect = (e) => seen.push(e);
+  const HALL = 'ald-ruhn, redoran council entrance';
+  const at = (index: number) => ({ __refnum: { index, contentFile: 0 } });
+  server.world.contentRefPos = () => undefined; // an actor is not in ref-positions.json
+  server.world.contentRefId = (cellKey, refKey) => (cellKey === HALL && refKey === 'c:79245:0' ? 'neminda' : undefined);
+
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Hlaalu');
+  a.sendCellChange('balmora, hlaalu council manor', 0, 0, 0);
+  await a.waitEvent('PlayerCellChange');
+  const give = (index: number) => a.sendEvent('ScriptEffect', {
+    ref: at(index), cellKey: HALL, kind: 'additem', args: { item: 'bk_nemindasorders', count: 1 }, script: '@dialogue:nileno dorvayn',
+  });
+  give(4242); // not a ref any quest touches
+  give(79245);
+  await until(() => seen.length > 0, 'the gift');
+  assert.deepEqual(seen.map((e) => [e.key, e.cellKey]), [['c:79245:0', HALL]]);
+});

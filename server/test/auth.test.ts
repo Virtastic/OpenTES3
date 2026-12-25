@@ -243,7 +243,7 @@ async function boot(
 
 function cookieOf(res: Response): string {
   for (const c of res.headers.getSetCookie()) {
-    const m = /^omwmp_oauth=([^;]*)/.exec(c);
+    const m = /^omwmp_oauth_[\w-]{12}=([^;]*)/.exec(c);
     if (m && m[1] !== undefined && m[1] !== '') return decodeURIComponent(m[1]);
   }
   return '';
@@ -264,8 +264,13 @@ async function startFlow(h: Harness, provider: string, qs = ''): Promise<{ autho
 async function callback(h: Harness, provider: string, code: string, state: string, cookie: string): Promise<Response> {
   return fetch(`${h.base}/auth/${provider}/callback?code=${encodeURIComponent(code)}&state=${encodeURIComponent(state)}`, {
     redirect: 'manual',
-    headers: cookie === '' ? {} : { cookie: `omwmp_oauth=${encodeURIComponent(cookie)}` },
+    headers: cookie === '' ? {} : { cookie: jar(cookie) },
   });
+}
+
+/** What a browser that started this round trip sends back: the cookie is named after its state. */
+function jar(...states: string[]): string {
+  return states.map((s) => `omwmp_oauth_${s.slice(0, 12)}=${encodeURIComponent(s)}`).join('; ');
 }
 
 // The whole browser half: start -> provider -> callback. Returns the login ticket, or the
@@ -371,7 +376,7 @@ test('a full authorization-code + PKCE round trip creates an account and logs in
     assert.equal(authorize.searchParams.get('code_verifier'), null);
     // The state cookie is the CSRF binding and must be unreadable from script.
     assert.ok(cookie.length >= 43);
-    const raw = res.headers.getSetCookie().find((c) => c.startsWith('omwmp_oauth='))!;
+    const raw = res.headers.getSetCookie().find((c) => c.startsWith('omwmp_oauth_'))!;
     srcMatch(raw, /HttpOnly/);
     srcMatch(raw, /SameSite=Lax/);
     srcMatch(raw, /Path=\/auth/);
@@ -517,7 +522,7 @@ test('the state parameter is enforced against the browser cookie', async (t) => 
     const { cookie } = await startFlow(h, 'google');
     const res = await fetch(`${h.base}/auth/google/callback?error=access_denied&state=x`, {
       redirect: 'manual',
-      headers: { cookie: `omwmp_oauth=${cookie}` },
+      headers: { cookie: jar(cookie) },
     });
     assert.equal(fragment(res.headers.get('location')).get('mperror'), 'provider_refused');
   });
@@ -620,10 +625,16 @@ test('one account, several providers', async (t) => {
     assert.equal((await startFlow(h, 'google')).authorize.searchParams.get('prompt'), null);
   });
 
+  await t.test('1256: after a refusal the player gets to choose the account at the provider', async () => {
+    // Without it a browser with one Google or Discord session is sent straight back with the same account.
+    assert.equal((await startFlow(h, 'google', '?pick=1')).authorize.searchParams.get('prompt'), 'select_account');
+    assert.equal((await startFlow(h, 'discord', '?pick=1')).authorize.searchParams.get('prompt'), 'consent');
+  });
+
   await t.test('OT3-45: a Discord refusal comes back as provider_refused', async () => {
     const { authorize, cookie } = await startFlow(h, 'discord');
     const res = await fetch(`${h.base}/auth/discord/callback?error=access_denied&state=${encodeURIComponent(authorize.searchParams.get('state') ?? '')}`, {
-      redirect: 'manual', headers: { cookie: `omwmp_oauth=${encodeURIComponent(cookie)}` },
+      redirect: 'manual', headers: { cookie: jar(cookie) },
     });
     assert.equal(fragment(res.headers.get('location')).get('mperror'), 'provider_refused');
   });
@@ -1119,4 +1130,72 @@ test('redirectUri lists one callback per domain and the request origin picks it 
   assert.equal(pickRedirectUri(both, 'https://a.example'), 'https://a.example/auth/google/callback');
   assert.equal(pickRedirectUri(both, 'https://evil.example'), 'https://a.example/auth/google/callback');
   assert.equal(pickRedirectUri('https://x/cb', ''), 'https://x/cb', 'a single URI behaves as before');
+});
+
+// Finding 1253: A RETURNING PLAYER WHO PICKS THE OTHER SIGN-IN. Same person, same verified e-mail, the other
+// provider: on an invite-only server they were asked for an invite code, on an open one they got a second, empty
+// account without a word ("my characters are gone"). The account is still never matched by e-mail (H6): they
+// are told which sign-in is theirs, and may still make a second account on purpose.
+test('1253: the other provider with the same verified e-mail is told which sign-in the account has', async (t) => {
+  for (const requireInvite of [true, false]) await t.test(requireInvite ? 'invite-only' : 'open sign-up', async (tt) => {
+    const h = await boot(tt, { login: { requireInvite } });
+    const go = async (provider: 'google' | 'discord', spec: CodeSpec, qs = '') => {
+      const { authorize, cookie } = await startFlow(h, provider, qs); const idp = provider === 'google' ? h.idp : h.idp2;
+      const f = fragment((await callback(h, provider, idp.issueCode(authorize, spec), authorize.searchParams.get('state') ?? '', cookie)).headers.get('location'));
+      return { ticket: !!f.get('mpticket'), error: f.get('mperror'), with: f.get('mpwith'), for: f.get('mpfor') };
+    };
+    const inv = requireInvite ? `?invite=${readInviteCode(h.dataDir)}` : '';
+    assert.equal((await go('google', { sub: 'g-1', email: 'Nerevar@example.test' }, inv)).ticket, true);
+    const told = { ticket: false, error: 'other_provider', with: 'google', for: 'discord' };
+    assert.deepEqual(await go('discord', { sub: 'd-1', email: 'nerevar@example.test' }), told);
+    assert.deepEqual(await go('discord', { sub: 'd-1', email: 'nerevar@example.test' }, inv), told, 'with the code too: no second account by accident');
+    assert.equal((await accountNames(h.dataDir)).length, 1);
+    // Nobody is signed in to an account they did not prove: the first account still opens with Google only.
+    assert.equal((await go('google', { sub: 'g-1', email: 'nerevar@example.test' })).ticket, true);
+    // On purpose: a second account, behind the same gate as any new one.
+    const second = inv ? `${inv}&second=1` : '?second=1';
+    if (requireInvite) assert.equal((await go('discord', { sub: 'd-1', email: 'nerevar@example.test' }, '?second=1')).error, 'invite_required');
+    assert.equal((await go('discord', { sub: 'd-1', email: 'nerevar@example.test' }, second)).ticket, true);
+    assert.equal((await accountNames(h.dataDir)).length, 2);
+    assert.equal((await go('discord', { sub: 'd-1', email: 'nerevar@example.test' })).ticket, true, 'and it signs in like any other from then on');
+    // Another person, and an e-mail somebody only typed in, are no reason to hold anybody up.
+    assert.equal((await go('discord', { sub: 'd-2', email: 'vivec@example.test' }, inv)).ticket, true);
+    const store = new AccountStore(h.dataDir); const typed = (await store.get('typed')) ?? (await store.createSso('typed'));
+    if (typeof typed === 'string') throw new Error(typed);
+    store.setEmail(typed, 'almalexia@example.test'); await store.close();
+    assert.equal((await go('discord', { sub: 'd-3', email: 'almalexia@example.test' }, inv)).ticket, true);
+  });
+});
+
+// Finding 1254: TWO TABS. One cookie held the state of the latest sign-in only, so with two tabs at the provider
+// the first to come back was refused and took the other's cookie with it: both failed, and the page's own silent
+// retry then did the same to each other again.
+test('1254: two sign-ins under way in one browser both finish, in either order', async (t) => {
+  const h = await boot(t);
+  for (const order of [[0, 1], [1, 0]]) {
+    // A browser's cookie jar, as Set-Cookie fills and empties it.
+    const cookies = new Map<string, string>();
+    const keep = (r: Response): void => { for (const c of r.headers.getSetCookie()) { const [, k, v] = /^([^=]+)=([^;]*)/.exec(c)!; if (/Max-Age=0\b/.test(c)) cookies.delete(k!); else cookies.set(k!, v!); } };
+    const sent = (): Record<string, string> => ({ cookie: [...cookies].map(([k, v]) => `${k}=${v}`).join('; ') });
+    const tabs: URL[] = [];
+    for (let i = 0; i < 2; i++) { const r = await fetch(`${h.base}/auth/google/start`, { redirect: 'manual', headers: sent() }); keep(r); tabs.push(new URL(r.headers.get('location')!)); }
+    for (const i of order) {
+      const code = h.idp.issueCode(tabs[i]!, { sub: `tab-${order.join('')}-${i}` });
+      const r = await fetch(`${h.base}/auth/google/callback?code=${code}&state=${tabs[i]!.searchParams.get('state')}`, { redirect: 'manual', headers: sent() });
+      keep(r); assert.ok(fragment(r.headers.get('location')).get('mpticket'), `tab ${i}, order ${order}: ${r.headers.get('location')}`);
+    }
+    assert.deepEqual([...cookies.keys()].filter((k) => k.startsWith('omwmp_oauth')), [], 'each cookie went with its own round trip');
+  }
+});
+
+test('1254: a round trip still belongs to the browser that started it', async (t) => {
+  const h = await boot(t);
+  const mine = await startFlow(h, 'google'), theirs = await startFlow(h, 'google');
+  const state = theirs.authorize.searchParams.get('state')!;
+  const back = async (cookie: string) => fragment((await fetch(`${h.base}/auth/google/callback?code=${h.idp.issueCode(theirs.authorize, { sub: 'x' })}&state=${encodeURIComponent(state)}`,
+    { redirect: 'manual', headers: cookie ? { cookie } : {} })).headers.get('location')).get('mperror');
+  assert.equal(await back(jar(mine.cookie)), 'state', 'a pasted link meets a browser with another sign-in under way');
+  assert.equal(await back(`omwmp_oauth_${state.slice(0, 12)}=${mine.cookie}`), 'state', 'the name alone proves nothing');
+  for (const bad of ['a;b=c;d-----------', 'short', '%0d%0aSet-Cookie: x=y'])
+    assert.equal(fragment((await fetch(`${h.base}/auth/google/callback?code=x&state=${encodeURIComponent(bad)}`, { redirect: 'manual' })).headers.get('location')).get('mperror'), 'state', bad);
 });

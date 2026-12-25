@@ -21,10 +21,14 @@
 //     target's by `melee` (in melee range of the actor, default 110%) or `ranged` (130%);
 //   - decay: out of `leash` range or invisible, an entry decays by `decay` per second, cannot be
 //     picked, and is dropped after `forget` seconds; death, another room or phase (a fork the
-//     player left) and a disconnect drop it at once. An empty table = the vanilla reset.
+//     player left) and a disconnect drop it at once. An empty table = the vanilla reset;
+//   - reach (finding 1144): the most hated player is no target while the actor cannot get at them and
+//     can at somebody else in the table. Without it an archer over a drop, or a healer behind the
+//     fighter in a corridor, held an enemy that never struck anybody.
 // The table only ranks the targets the actor already fights (a Combat package): it never starts
 // a fight, so vanilla's own rules about who fights back (OnPCHitMe peace, friendly hits) stand.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -83,6 +87,41 @@ namespace MWMP::Aggro
         bool sameSpace = true; // same room (interior) and a phase the actor copy meets
         bool visible = true; // not invisible
         float distance = 0.f;
+        bool probed = false; // the two below were asked this time (Table::probeDue)
+        bool fightable = true; // vanilla's canFight: not out of its element (water, air, straight overhead)
+        bool inReach = true; // its weapon reaches them from where it stands
+        bool byPet = false; // finding 2250: the player is invisible, a creature of theirs fights on
+    };
+
+    /** Finding 2250: AN INVISIBLE PLAYER WHOSE CREATURE FIGHTS ON. After `forget` seconds unseen the player's side was
+     *  dropped and the actor stopped fighting the companion or summon that was still striking it, healed to full and
+     *  forgave, again every time: a conjurer could not win. The side stands while one of its creatures fights the actor
+     *  (`petFights`: each has the other for a target, both alive in one place) and blows fall; with none for `forget`
+     *  seconds (a creature stuck behind a wall) it is dropped as before. Only being unseen is overruled: a player who is
+     *  dead or in another room is dropped at once, creature or not, or the actor would go on to kill the person they
+     *  escort for a quest, who is dead for good (phase/escort.ts). */
+    inline Presence withPet(Presence owner, bool petFights, float petDistance)
+    {
+        if (!owner.exists || !owner.alive || !owner.sameSpace || !petFights)
+            return owner;
+        owner.byPet = !owner.visible;
+        owner.distance = owner.byPet ? petDistance : std::min(owner.distance, petDistance);
+        return owner;
+    }
+
+    /** Finding 2250: which body of one side to strike: vanilla's order, one it can fight before one it cannot, then the
+     *  nearest. The nearest alone was the invisible or flying player, not the companion in front of it. */
+    inline bool betterBody(bool fightable, float distance, bool bestFightable, float bestDistance)
+    {
+        return fightable != bestFightable ? fightable : distance < bestDistance;
+    }
+
+    /** Finding 2251: how a fight ended that ended under the table (Registry::endFight). */
+    enum class End
+    {
+        None, // no fight, or its players are still there
+        Spell, // a Calm or a Command took the actor out of it: it forgives and keeps its wounds
+        Left, // nobody of it is there any more: it forgives and heals
     };
 
     enum class Drop
@@ -102,7 +141,14 @@ namespace MWMP::Aggro
         float distance = 0.f; // last known
         bool pickable = true; // in range and visible
         bool supportOnly = false; // entered by healing or buffing an ally, never hit the actor
+        bool fightable = true, inReach = true; // the last probe's
+        float petFor = 0.f; // seconds without a blow while only a creature of theirs is seen (finding 2250)
+        float heldOff = 0.f; // seconds it is passed over: the actor could not get at it
     };
+
+    constexpr float kProbeEvery = 0.25f; // canFight casts a ray: not every frame
+    constexpr float kStuckAfter = 3.f; // no blow for this long with somebody else in reach
+    constexpr float kHoldOff = 5.f; // then who is out of reach is passed over for this long
 
     class Table
     {
@@ -118,6 +164,16 @@ namespace MWMP::Aggro
         void add(Key who, float threat);
         void remove(Key who);
 
+        /** Finding 1144: more than one player fights the actor, and it is time to ask whom it can fight. */
+        bool probeDue(float dt);
+        /** It swings, shoots or casts, or cannot act at all (knocked down, paralysed): it is not stuck. */
+        void noteActs()
+        {
+            mIdleFor = 0.f;
+            for (auto& [k, e] : mEntries)
+                e.petFor = 0.f;
+        }
+
         /** Decay and removal. Returns the dropped keys and why. */
         std::vector<std::pair<Key, Drop>> tick(float dt, const std::function<Presence(Key)>& presenceOf, const Tunables& t);
 
@@ -131,12 +187,25 @@ namespace MWMP::Aggro
         float threatOf(Key who) const;
         bool empty() const { return mEntries.empty(); }
         std::size_t size() const { return mEntries.size(); }
+        /** The actor really fights a player side in this table (it has a Combat package for one).
+         *  Only such a fight can end: see Registry::endFight. */
+        void noteFight()
+        {
+            mFought = true;
+            mSpared = false;
+        }
+        bool fought() const { return mFought; }
+        /** Finding 2251: a spell ended the fight, and its players have not gone yet. */
+        void noteSpared() { mSpared = true; }
+        bool spared() const { return mSpared; }
         Key current() const { return mCurrent; }
         void setCurrent(Key who) { mCurrent = who; }
         void clear()
         {
             mEntries.clear();
             mCurrent = 0;
+            mFought = mSpared = false;
+            mIdleFor = mProbeIn = 0.f;
         }
         const std::unordered_map<Key, Entry>& entries() const { return mEntries; }
 
@@ -145,6 +214,10 @@ namespace MWMP::Aggro
 
         std::unordered_map<Key, Entry> mEntries;
         Key mCurrent = 0;
+        bool mFought = false;
+        bool mSpared = false;
+        float mIdleFor = 0.f; // since its last blow
+        float mProbeIn = 0.f;
     };
 
     /** One table per actor copy. */
@@ -154,6 +227,15 @@ namespace MWMP::Aggro
         Table* find(Key actor);
         Table& get(Key actor);
         void erase(Key actor);
+        /** `actor` is out of combat: its table is forgotten. True when a fight it really fought
+         *  ended under it (its last target vanished): the actor then resets. False for one that
+         *  took a blow and never fought back, or that an effect over time still burns after its
+         *  reset: healing those made them impossible to kill (finding 531).
+         *  Finding 2251: A FIGHT SOMEBODY'S SPELL HAS ENDED IS NOT ONE THE PLAYERS LEFT. Calm and Command take the actor
+         *  out of combat with everybody still there, and it healed to full: a friend's Calm gave a nearly dead enemy all
+         *  its health back. The original leaves the wounds. So with `calmed` (a Calm holds it) or `led` (it follows a
+         *  player) the table is kept, and the fight ends for good, with the healing, once none of its players `stays`. */
+        End endFight(Key actor, bool calmed, bool led, const std::function<bool(Key)>& stays);
         void clear() { mTables.clear(); }
         std::size_t size() const { return mTables.size(); }
 

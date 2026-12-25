@@ -32,3 +32,10 @@ test('OT3-1260: sky.cpp gives the loader-soft weather systems the eye fade befor
   assert.ok(bias(100) < 0.2);
   srcMatch(read('openmw', 'files', 'shaders', 'lib', 'particle', 'soft.glsl'), /quickstep\(euclidianDepth \/ softFalloffDepth\)/);
 });
+
+test('OT3-2473: the drops of rain stay out of the depth, or ambient occlusion shades their cards as grey rectangles on the sky', opts, () => {
+  const sky = read('openmw', 'apps', 'openmw', 'mwrender', 'sky.cpp'), at = sky.indexOf('void SkyManager::createRain()');
+  const rain = sky.slice(at, sky.indexOf('void SkyManager::destroyRain()'));
+  srcMatch(rain, /depth = new SceneUtil::AutoDepth;\s*depth->setWriteMask\(false\);\s*stateset->setAttributeAndModes\(depth\);/);
+  assert.ok(rain.indexOf('setAttributeAndModes(depth)') < rain.indexOf('recreateShaders(mRainNode)'));
+});

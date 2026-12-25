@@ -13,11 +13,18 @@
 
     // Enabling this may reduce peter panning. Probably unnecessary.
     const bool onlyNormalOffsetUV = false;
+
+    // OT3-1178: 0, or in a room lit by lamps how far a side turned from them is looked up toward them. A frame
+    // uniform (wgsl-prep.mjs FRAME_BLOCK), never a define.
+    uniform float shadowLampBias;
+#include "lib/light/lampbias.glsl"
 #endif // SHADOWS
 
 void setupShadowCoords(vec4 viewPos, vec3 viewNormal)
 {
 #if SHADOWS
+    if (shadowLampBias > 0.0)
+        viewPos.xyz += lampShadowOffset(viewNormal, vec3(shadowSpaceMatrix0[0].z, shadowSpaceMatrix0[1].z, shadowSpaceMatrix0[2].z), shadowLampBias);
     vec4 shadowOffset;
     @foreach shadow_texture_unit_index @shadow_texture_unit_list
 #if @perspectiveShadowMaps

@@ -19,13 +19,13 @@ local guard = require('scripts.mp.guard') -- OT3-278
 -- OT3-268: phase-only variants of a content actor (peer only; see variants.lua)
 local variants = require('scripts.mp.variants')
 local ghosts = require('scripts.mp.ghosts') -- OT3-274
+local forkrule = require('scripts.mp.forkrule') -- OT3-1063 (finding 200)
 
 local actors = {}
 
 local SNAPSHOT_SECONDS = 5
 -- How often a non-holder re-sweeps its cell for actors to puppet. Cheap (per-key
 -- idempotent) and must keep running: cell actors stream in after the cell-change event.
-local ATTACH_SWEEP_SECONDS = 1
 local STATS_MIN_INTERVAL = 0.25
 -- Equipment changes far less often than stats and costs more to apply (the puppet has to
 -- create the items), so it is diffed on a slower beat.
@@ -39,14 +39,15 @@ local held = {} -- cellKey -> { epoch, actors = { refKey -> tracked } }
 local holderOfCell = {} -- cellKey -> holderId (non-holder knowledge, from ActorAuthorityInfo)
 local infoEpoch = {} -- cellKey -> epoch learned as a NON-holder (M5 actor targeting)
 local puppetActors = {} -- refKey -> { obj, cellKey } (NPCs we puppet as a non-holder)
+function actors._puppets() return puppetActors end -- test handle
 
 local lastSnapshot = 0
 -- OT3-501 (peer cluster Stage 2): cells a cluster handover asked this peer to load (SimPrepare),
 -- reported back as CellsLoaded once their actors are active here. cellKey -> true.
 local pendingLoad = {}
 local lastLoadCheck = 0
-local lastMirror = 0
-local lastAttachSweep = 0
+local nextMirror = 0
+local nextAttachSweep = 0
 local watchKillRecord = nil -- record whose shared kill tally the scenarios watch
 local batchesIn = 0 -- diagnostic: ActorMoveBatch frames applied as a non-holder
 -- refKey -> { cellKey, frame }: where MP_ActorCellChange sent an actor. obj.cell still names
@@ -74,16 +75,28 @@ local function refKeyOf(obj)
     -- server gave them (actorAddr), and resolved back with actorOf.
     return 'o:' .. obj.id
 end
+actors._refKeyOf = refKeyOf -- test handle
 -- OT3-1220: where an actor last took a landed blow; the next bar report that drops its health
 -- carries it (`hit`) so the watchers' puppets bleed there. Consumed once, stale after 0.5 s.
 local hitPosOf, hitPosN = {}, 0
 local HIT_POS_S = 0.5
-function actors.noteHitPos(actor, x, y, z)
+-- Finding 2101: refKey -> true: a blow landed and nobody has been told yet. Its report does not wait for the quarter of a second
+-- between two (the fatigue of somebody in a fight always moves, and had taken the turn): 100 ms on average, 250 at worst.
+actors.struck = {}
+-- Finding 633: `by` = the record id of what an NPC struck with (nil for a player's blow). Ingmar's
+-- quest asks the draugr `HitOnMe Solvistapp` on the player's own engine, where nobody strikes it.
+-- Two blows in one report name a weapon only when both were the same NPC weapon's.
+function actors.noteHitPos(actor, x, y, z, by)
     if not (actor and type(x) == 'number' and type(y) == 'number' and type(z) == 'number') then return end
-    if hitPosN >= 2048 then hitPosOf, hitPosN = {}, 0 end
+    if hitPosN >= 2048 then hitPosOf, hitPosN, actors.lastBy, actors.struck = {}, 0, {}, {} end
     local key = refKeyOf(actor)
     if not hitPosOf[key] then hitPosN = hitPosN + 1 end
-    hitPosOf[key] = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5), t = core.getRealTime() }
+    by = type(by) == 'string' and by ~= '' and string.lower(string.sub(by, 1, 64)) or nil
+    local prev = hitPosOf[key]
+    if prev and prev.by ~= by and core.getRealTime() - prev.t <= HIT_POS_S then by = nil end
+    actors.lastBy[key] = by
+    actors.struck[key] = true
+    hitPosOf[key] = { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5), t = core.getRealTime(), by = by }
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     print(string.format('[mp] OT3-1220 hitpos %.0f,%.0f,%.0f', hitPosOf[key].x, hitPosOf[key].y, hitPosOf[key].z)) -- s1580's contact check
     -- @testhook end
@@ -95,9 +108,52 @@ local function takeHitPos(obj, hpDropped)
     if not hpDropped and core.getRealTime() - h.t <= HIT_POS_S then return nil end -- not this report's
     hitPosOf[key], hitPosN = nil, hitPosN - 1
     if not hpDropped then return nil end
-    return core.getRealTime() - h.t <= HIT_POS_S and { x = h.x, y = h.y, z = h.z } or nil
+    return core.getRealTime() - h.t <= HIT_POS_S and { x = h.x, y = h.y, z = h.z, by = h.by } or nil
 end
 actors._takeHitPos = takeHitPos -- the Lua runner's handle (OT3-1220)
+-- Finding 1977: WHAT A BLOW DID BESIDES TAKING HEALTH, for the bar report that follows it. `kd`: it threw the body
+-- down (once a fall: `t.floored`, cleared by the pose loop when it stands again). Nothing in the bars says so
+-- unless the fatigue is gone, and the copy stayed on its feet on every screen.
+-- Finding 1979: a blow that took fatigue and no health (bare hands) landed. The fatigue bar alone cannot say it: a swing of
+-- their own, a block and running cost it too.
+actors.punched = {} -- refKey -> when
+function actors.notePunch(obj)
+    if not obj then return end
+    actors.punched[refKeyOf(obj)] = core.getRealTime()
+    actors.struck[refKeyOf(obj)] = true
+end
+-- Finding 2100: the armour a blow met (`arm`), by the engine's own roll here, so that everybody hears the same piece.
+actors.ARMOUR = { lightarmor = 'Light Armor Hit', mediumarmor = 'Medium Armor Hit', heavyarmor = 'Heavy Armor Hit' }
+actors.armourMet = {} -- refKey -> { sound, when }
+function actors.noteArmour(obj, skill)
+    if obj and actors.ARMOUR[skill] then actors.armourMet[refKeyOf(obj)] = { actors.ARMOUR[skill], core.getRealTime() } end
+end
+function actors.stoodUp(obj, t) -- asked only of a body that lay at its last report
+    local ok, down = pcall(mp.isFloored, obj)
+    if not (ok and down == true) then t.floored = nil end
+end
+function actors.blowNews(obj, t, body)
+    local ok, down = pcall(mp.isFloored, obj)
+    down = ok and down == true
+    if down and not t.floored then body.kd = true end
+    t.floored = down or nil
+    local key = refKeyOf(obj)
+    local at = actors.punched[key]
+    actors.punched[key], actors.struck[key] = nil, nil
+    if at and core.getRealTime() - at <= HIT_POS_S then body.pn = true end
+    local met = actors.armourMet[key]
+    actors.armourMet[key] = nil
+    if met and core.getRealTime() - met[2] <= HIT_POS_S then body.arm = met[1] end
+    -- Finding 1978: `blk`, the sound of the shield that stopped a blow since the last report (a block costs fatigue: there is one).
+    local okB, blk = pcall(mp.takeBlock, obj)
+    if okB and type(blk) == 'string' and blk ~= '' then body.blk = blk end
+    return body
+end
+-- Finding 639: what an NPC last wounded this actor with (nil: a player, or nobody). Every report of a wounded
+-- actor carries it (`was`), for whoever comes into the fight later: on their screen it stands whole and falls to
+-- the value we send, and ValbrandrDraugr took that fall for the player's own blow (BM_Ingmar 40).
+actors.lastBy = {}
+function actors.lastBlowBy(obj) return actors.lastBy[refKeyOf(obj)] end
 
 -- WIRE ADDRESS of an actor: content ref, or the net id of a runtime-spawned one. nil for a
 -- runtime actor the server has not named yet -- it must not travel until it can be resolved
@@ -108,13 +164,22 @@ local function actorAddr(obj)
     if obj.contentFile then return { ref = obj } end
     return nil
 end
+actors.actorAddrOf = actorAddr -- OT3-1063 finding 294 (avatars.lua stuckArrowTick)
+-- Finding 1918: the body an avatar's blow met, as the owner's own client knows it. A private copy is
+-- its original there (its poses go out under that ref to the phase that sees it, variants.lua).
+function actors.struckAddrFor(obj)
+    local orig = variants.originalOf(obj)
+    if orig then return { ref = orig } end
+    return actorAddr(obj)
+end
 
 -- MAGIC THAT SHOWS ON AN NPC (#296). Everything else in an active effect is the holder's
 -- business (the puppet's bars are a mirror); these change what an observer SEES or how the
 -- streamed pose has to be read: an invisible guard fades, a paralysed one freezes, a
 -- levitating one is not snapped to the floor. Keys are effect ids (core.magic.EFFECT_TYPE).
 local ACTOR_VISIBLE_EFFECT = { invisibility = true, chameleon = true, light = true, levitate = true,
-    slowfall = true, waterwalking = true, paralyze = true, sanctuary = true }
+    slowfall = true, waterwalking = true, paralyze = true, sanctuary = true,
+    blind = true } -- finding 1374: Falco's script asks for it (GetEffect sEffectBlind)
 -- OT3-1063 (finding 012): what relayed magic SHOWS on a copy (scripts/mp/effectfx.lua). A module
 -- field, not a local: this chunk's local count is near the 5.4 compiler's limit (see placeheal).
 actors.effectfx = require('scripts.mp.effectfx')
@@ -140,7 +205,11 @@ local function visibleActives(obj)
                 if #idx > 0 or #glow > 0 then
                     local own = false
                     pcall(function() own = sp.caster ~= nil and sp.caster.id == obj.id end)
-                    out[sp.activeSpellId] = { id = sp.id, effects = idx, glow = glow, self = own,
+                    local by -- finding 2147: who cast it, where it matters (effectfx.concernsUs)
+                    if not own and sp.caster ~= nil and actors.effectfx.WAITS_TO_BE_HIDDEN[string.lower(tostring(obj.recordId))] then
+                        pcall(function() by = deps.playerIdOf and deps.playerIdOf(sp.caster) or nil end)
+                    end
+                    out[sp.activeSpellId] = { id = sp.id, effects = idx, glow = glow, self = own, by = by,
                         elapsed = actors.effectfx.elapsedOf(sp) } -- OT3-1453: the copy expires with this one
                 end
             end
@@ -158,6 +227,12 @@ function actors.aiSettings(obj)
         for _, k in ipairs(AI_SETTINGS) do out[k] = types.Actor.stats.ai[k](obj).base end
     end)
     return ok and out or nil
+end
+-- Finding 732: the Mercantile a line may set on the merchant it is about (Elbert Nermarc's discount, Gadayn
+-- Andarys): every price is worked out on this page from it (tradewindow.cpp, getBarterOffer).
+function actors.mercantileOf(obj)
+    local ok, v = pcall(function() return types.NPC.stats.skills.mercantile(obj).base end)
+    return ok and type(v) == 'number' and v or nil
 end
 local function aiFp(ai)
     return ai and (tostring(ai.fight) .. '/' .. tostring(ai.flee) .. '/' .. tostring(ai.alarm)) or ''
@@ -182,7 +257,7 @@ local function alarmedAbout(obj, fromEngine)
     local seen, out = {}, {}
     local function add(pid)
         pid = math.floor(tonumber(pid) or 0)
-        if pid > 0 and not seen[pid] and #out < 32 then seen[pid] = true; out[#out + 1] = pid end
+        if pid > 0 and not seen[pid] and #out < 512 then seen[pid] = true; out[#out + 1] = pid end
     end
     if type(fromEngine) == 'table' then for _, pid in ipairs(fromEngine) do add(pid) end end
     for pid, list in pairs(actors.crimeWitnesses) do if list[key] then add(pid) end end
@@ -237,7 +312,7 @@ end
 -- or follow script polls them on its puppet, which runs no AI: the package read -1 and the target
 -- nothing, so "wait until arrived" never passed. The holder's package type and combat target ride
 -- ActorDisposition as `ap` = {t = type id (-1 none), tr = target record id?, tp = target player
--- id?}, change-only like `cm`. nil on an engine without the binding.
+-- id?, w = walks with a player?, ch = the player it goes to arrest?}, change-only like `cm`. nil on an engine without the binding.
 function actors.aiPackageState(obj)
     if not mp.aiState then return nil end
     local ok, st = pcall(mp.aiState, obj)
@@ -245,10 +320,19 @@ function actors.aiPackageState(obj)
     local t = math.floor(tonumber(st.pkg) or -1)
     return { t = (t >= -1 and t <= 32) and t or -1,
         tr = type(st.target) == 'string' and st.target ~= '' and string.sub(st.target, 1, 64) or nil,
-        tp = type(st.targetPlayer) == 'number' and st.targetPlayer or nil }
+        tp = type(st.targetPlayer) == 'number' and st.targetPlayer or nil,
+        w = st.with == true or nil, -- finding 1233: it walks with a player, and stops none
+        ch = type(st.chases) == 'number' and st.chases or nil } -- finding 1752: it goes to arrest that player
 end
 local function apFp(ap)
-    return ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')) or ''
+    return ap and (tostring(ap.t) .. '>' .. tostring(ap.tr or '') .. '#' .. tostring(ap.tp or '')
+        .. (ap.w and 'w' or '') .. (ap.ch and 'c' .. tostring(ap.ch) or '')) or ''
+end
+-- Does the holder's `ap` say the actor fights nobody? None, Wander, Travel, Escort, Follow, Activate and the
+-- way back after a fight (10) all wait for a Combat package to end; the rest can run in the middle of one.
+function actors.apIsCalm(ap)
+    if type(ap) ~= 'table' or type(ap.t) ~= 'number' or ap.tp ~= nil or ap.tr ~= nil then return false end
+    return (ap.t >= -1 and ap.t <= 4) or ap.t == 10
 end
 -- The receiving half: onto our puppet; an avatar target is "player" when it is our own body.
 function actors.applyAiPackage(obj, ap, ownId)
@@ -260,7 +344,8 @@ function actors.applyAiPackage(obj, ap, ownId)
     elseif type(ap.tr) == 'string' then
         target = ap.tr
     end
-    return (pcall(mp.setPuppetAiState, obj, t, target))
+    -- Finding 1905: whoever fights is as busy as who goes to arrest somebody; another player's fight leaves no target here.
+    return (pcall(mp.setPuppetAiState, obj, t, target, ap.w == true, ap.ch ~= nil or ap.tp ~= nil or ap.tr ~= nil))
 end
 
 local function withAddr(body, obj)
@@ -287,8 +372,66 @@ local function withAddrOrFork(body, obj)
 end
 actors._withAddrOrFork = withAddrOrFork
 
+-- Finding 1146: WHOSE A SUMMON IS. A page walks past another player's summon, pack animal, hireling and commanded
+-- creature (mwmp/bodypass.hpp), and its copy of a summon knows no summoner. The peer's engine knows
+-- (mp.servedPlayer): a player id, said with what the actor wears, on a change and to every newcomer.
+function actors.servesOf(obj)
+    if not (mp.isSystem() and mp.servedPlayer) then return nil end
+    local ok, player = pcall(mp.servedPlayer, obj)
+    return ok and type(player) == 'number' and player > 0 and math.floor(player) or nil
+end
+
+-- The magic an actor of ours is under, for everybody who sees it (broadcastCell). Finding 1374: also the
+-- copy that stands for it in a private fight (variants.broadcast), which said nothing of its own.
+function actors.effectsBeat(tracked, obj, now, cellKey, epoch)
+    if not tracked.nextFx or now >= tracked.nextFx then
+        tracked.nextFx = actors.nextBeat(tracked, now, 0.3)
+        local present = visibleActives(obj)
+        local changed = tracked.fx == nil
+        for aid, v in pairs(present) do
+            local was = tracked.fx and tracked.fx[aid]
+            if not was then changed = true else v.by = v.by or was.by end -- by: the caster may have gone (2147)
+        end
+        local remove = {}
+        for aid, v in pairs(tracked.fx or {}) do
+            if not present[aid] then remove[#remove + 1] = { id = deps.toNet(v.id) }; changed = true end
+        end
+        local due = next(present) ~= nil and now >= (tracked.fxRefresh or 0)
+        local hadAny = tracked.fx ~= nil and next(tracked.fx) ~= nil
+        tracked.fx = present
+        if next(present) ~= nil then tracked.fxEver = true end
+        -- A newcomer (catchUpCell) hears even an EMPTY set of an actor that ever had one: its
+        -- copy may still carry what expired or was dispelled while it was away.
+        local catch = tracked.fxCatchUp and tracked.fxEver
+        tracked.fxCatchUp = nil
+        if (changed and (next(present) ~= nil or #remove > 0 or hadAny)) or due or catch then
+            tracked.fxRefresh = now + actors.FX_REFRESH_S
+            local add = {}
+            for _, v in pairs(present) do
+                -- OT3-1063: `glow` and `self` ride beside `effects`, which stays the applied list.
+                add[#add + 1] = { id = deps.toNet(v.id), effects = v.effects,
+                    glow = #v.glow > 0 and v.glow or nil, self = v.self or nil, by = v.by,
+                    elapsed = (v.elapsed or 0) > 0 and v.elapsed or nil }
+            end
+            local msg = withAddrOrFork({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj)
+            if msg then mp.sendEvent('ActorEffects', msg) end
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            -- OT3-1538 (s1581's discriminator): the HOLDER's own Light on the actor, read before
+            -- any watcher is judged (0 here = the setup failed, not the replication).
+            if mp.isSystem and mp.isSystem() then
+                local lm = 0
+                pcall(function() local e = types.Actor.activeEffects(obj):getEffect('light'); lm = e and e.magnitude or 0 end)
+                print(string.format('[npcfx] peer %s light=%s', tostring(obj.recordId), tostring(lm)))
+            end
+            -- @testhook end
+        end
+    end
+end
+variants.effectsBeat = actors.effectsBeat
+variants.servesOf = actors.servesOf -- finding 1146
+
 -- The actor a relayed body names, here: a content ref, or our copy of a net actor.
-local pendingDeaths = {} -- refKey -> true: recorded dead by the world, not yet a puppet here
+local pendingDeaths = {} -- refKey -> { obj, at, cellKey }: dead by the world's word, not yet a puppet here (actors.keepDeath)
 -- OT3-616: A RECORDED DEATH IS NOT A DEATH SEEN. The cell state lists the actors already dead
 -- and their puppets are killed to match; that kill's death animation set the engine's died flag,
 -- so the corpse's script read OnDeath == 1 on EVERY arrival: a character who walked in later, or
@@ -299,6 +442,10 @@ local pendingDeaths = {} -- refKey -> true: recorded dead by the world, not yet 
 -- so a list that repeats a death in the frames before its animation ends takes nothing from
 -- the witnesses.
 local sawDie = {} -- refKey -> true: its death was shown live here this session
+-- Finding 630 (holder): refKey -> true: a script's Resurrect order is what stands this body up, so
+-- its revive edge says `script` and the clients keep its script's variables (reviveLocal).
+actors.scriptRisen = {}
+actors.risen = {} -- finding 529: refKey -> true: the server brings it back, its place is still to be given
 -- OT3-781 (s595 on d28601ee): THE REVIVE THAT CAME TOO EARLY. A viewer's copy is only ever stood
 -- up by the relayed ActorRevive, and one that arrived while the cell was still loading (the
 -- server asks the holder from the viewer's own cell-entry state send) named a ref that did not
@@ -323,6 +470,14 @@ local recordedDead = {} -- refKey -> true: killed here by the world's record (no
 -- guard) has forgotten that death, so the puppet stands up. Only network deaths: a content
 -- corpse (an NPC placed dead) is no one's death to forget.
 local netDeadAt = {} -- refKey -> realtime this engine's copy was killed by the network
+-- Server-authoritative kill tallies, re-asserted every mirror tick (MP_WorldKillCount): record id -> count.
+local authKills = {}
+-- Finding 1465: the server has spoken for this body's death; the end of its fall adds none.
+function actors.deathCounted(obj)
+    -- Finding 1537: also of a record without a number. No number means that this character has killed none of them, and
+    -- nothing took the engine's own one back (authKills): a stranger's kill of somebody named read as theirs until the next login.
+    if obj and mp.deathCounted then pcall(mp.deathCounted, obj) end
+end
 local lastRecord = {} -- cellKey -> { listed = refKey set, at = realtime }: the last state send (viewer cells)
 local function killRecorded1(obj, key)
     killedAt[key] = core.getRealTime()
@@ -330,10 +485,17 @@ local function killRecorded1(obj, key)
     recordedDead[key] = true
     local okD, dead = pcall(types.Actor.isDead, obj)
     if okD and not dead and not sawDie[key] and mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
+    -- OT3-2679: nor is it seen or heard: the body lies there. Before, everybody who had died in a place cried
+    -- out and fell once more at every page load, and in front of every friend who came later.
+    if okD and not dead and not sawDie[key] then
+        actors.deathCounted(obj)
+        if mp.layDead then pcall(mp.layDead, obj) end
+    end
     pcall(function() obj:sendEvent('MP_Kill', {}) end)
 end
 actors._killRecorded1 = killRecorded1
 local onDeathWatch = {} -- s214 diagnostics: granted bodies watched for a few seconds (MP_ActorOnDeath)
+function actors.refValid(ref) return ref and ref:isValid() end
 local function actorOf(data)
     -- OT3-268: the original's ref plus `vphase` means the variant in that phase -- never the original.
     if data.vphase ~= nil then return variants.resolve(data) end
@@ -343,7 +505,7 @@ local function actorOf(data)
         return nil
     end
     local ref = data.ref
-    local ok, valid = pcall(function() return ref and ref:isValid() end)
+    local ok, valid = pcall(actors.refValid, ref) -- OT3-2704: named, asked for every pose
     return (ok and valid) and ref or nil
 end
 
@@ -366,8 +528,8 @@ end
 -- viewer's phase key per cell, from that cell. An NPC that wanders over the border into an
 -- exterior next to it (duma gro-lag2: placed 37 u from -9,5) stays in its home's batches and
 -- events while we hold both cells; anywhere else broadcastCell holds it back. Never untagged.
-function actors.tagHomeFor(obj, key)
-    local home = deps.phaseHomeFn and deps.phaseHomeFn(obj) or nil
+function actors.tagHomeFor(obj, key, id)
+    local home = deps.phaseHomeFn and deps.phaseHomeFn(obj, id) or nil
     if home == nil or home == key or not held[home] or not held[key] then return home end
     local hx, hy = tostring(home):match('^(%-?%d+),(%-?%d+)$')
     local kx, ky = tostring(key):match('^(%-?%d+),(%-?%d+)$')
@@ -378,23 +540,68 @@ end
 -- (remote-player avatars we spawned — those are driven by player move frames, and
 -- driving/broadcasting them as actors would double-drive them). ONE scan of activeActors:
 -- the holder used to rescan every actor once per held cell per tick (#267).
-local function actorsByCell()
+--
+-- Finding 618: ONE QUESTION A FRAME PER ACTOR. The stream asked the engine for each actor's id, cell,
+-- position, rotation, speeds, stance and so on one at a time: 26 crossings and more, for actors nothing
+-- happens to. mp.streamBody answers all of it at once, with a number that stands for the object: what
+-- never changes (its id string, its kind) is asked once and kept in its row. The values are the ones
+-- the single properties give (heldcost.lua runs both). `list.rows[i]` is the row of `list[i]`, good for
+-- this frame only; nil (no peer, an older engine, an actor the call failed on) = asked one at a time.
+actors.rows = {}
+actors.rowScan = 0
+function actors.readBody(obj)
+    local ok, num, place, gx, gy, count, x, y, z, yaw, pitch, walk, speed, dead, stance, using, kind, bars, gear, mind
+        = pcall(mp.streamBody, obj)
+    if not ok or num == nil then return nil end
+    local r = actors.rows[num]
+    if not r then
+        local id = obj.id
+        r = { id = id, key = 'o:' .. id, content = obj.contentFile ~= nil,
+            player = types.Player.objectIsInstance(obj), npc = types.NPC.objectIsInstance(obj) }
+        actors.rows[num] = r
+    end
+    if place ~= 2 then
+        r.gx, r.cellKey = nil, place == 1 and cellKeyOf(obj.cell) or nil
+    elseif r.gx ~= gx or r.gy ~= gy then
+        r.gx, r.gy, r.cellKey = gx, gy, gx .. ',' .. gy
+    end
+    r.count, r.x, r.y, r.z, r.yaw, r.pitch, r.walk, r.speed = count, x, y, z, yaw, pitch, walk, speed
+    r.dead, r.stance, r.using, r.kind, r.bars, r.gear, r.mind = dead, stance, using, kind, bars, gear, mind
+    r.scan = actors.rowScan
+    return r
+end
+local function actorsByCell(withRows, page) -- `page`: the browser's probe asks (OT3-2763), no peer
     local out = {}
     local tagHomes = mp.isSystem() and deps.anyPhaseHomeFn and deps.anyPhaseHomeFn() -- OT3-1165
+    local read = withRows and (page or mp.isSystem()) and mp.streamBody and actors.readBody or nil
+    if read then
+        actors.rowScan = actors.rowScan + 1
+        if actors.rowScan % 1200 == 0 then -- a minute: the rows of actors that are gone
+            for num, r in pairs(actors.rows) do if actors.rowScan - r.scan > 1200 then actors.rows[num] = nil end end
+        end
+    end
     for _, obj in ipairs(world.activeActors) do
-        if obj:isValid()
-            and not types.Player.objectIsInstance(obj)
-            and not deps.isMpPuppetFn(obj)
-            and not ghosts.isGhost(obj) then -- OT3-274: a ghost is ours alone: never streamed, named or re-puppeted
-            local key = cellKeyOf(obj.cell)
+        local r = read and read(obj)
+        local id = r and r.id
+        local ours
+        if r then ours = not r.player else ours = obj:isValid() and not types.Player.objectIsInstance(obj) end
+        if ours
+            and not deps.isMpPuppetFn(obj, id)
+            and not ghosts.isGhost(obj, id) then -- OT3-274: a ghost is ours alone: never streamed, named or re-puppeted
+            local key
+            if r then key = r.cellKey else key = cellKeyOf(obj.cell) end
             if key and tagHomes then
-                local home, regroup = actors.tagHomeFor(obj, key)
+                local home, regroup = actors.tagHomeFor(obj, key, id)
                 if regroup then key = home end
             end
             if key then
                 local list = out[key]
                 if not list then list = {}; out[key] = list end
                 list[#list + 1] = obj
+                if r then
+                    list.rows = list.rows or {}
+                    list.rows[#list] = r
+                end
             end
         end
     end
@@ -441,8 +648,7 @@ local movedFrom = {}
 -- Pruned, or the peer kept one entry per actor it ever streamed (every summon and respawn is a
 -- new id) for the life of the world. An entry not sampled for 10 s is only a stale baseline.
 local movedPrunedAt = 0
-local function actualSpeed(obj, pos)
-    local key = obj.id
+local function actualSpeed(key, pos)
     local now = core.getRealTime()
     if now - movedPrunedAt > 30 then
         movedPrunedAt = now
@@ -463,17 +669,30 @@ local function actualSpeed(obj, pos)
     return m.v
 end
 
-local function actorPose(obj)
-    local pos = obj.position
-    local okV, walkSpeed, speed = pcall(speedsOf, obj)
+-- `r`: the actor's row of this frame (actors.readBody), `into`: a pose of its own to fill again.
+-- Finding 2062: WHO SNEAKS BECAUSE A SCRIPT SAID SO (Fargoth on his way to the stump). The simulator's body walked upright and
+-- a third faster than it should, and upright on every friend's screen: only the page whose script it was saw him crouch.
+actors.creeping = {} -- object id -> true
+function actors.setCreeping(obj, on)
+    local ok, id = pcall(function() return obj.id end)
+    if not ok or not mp.setForceSneak or on == (actors.creeping[id] == true) then return end
+    actors.creeping[id] = on or nil
+    pcall(mp.setForceSneak, obj, on)
+end
+local function actorPose(obj, r, into)
+    local pos = r or obj.position
+    local id = r and r.id or obj.id
+    local okV, walkSpeed, speed = true, nil, nil
+    if r then walkSpeed, speed = r.walk, r.speed else okV, walkSpeed, speed = pcall(speedsOf, obj) end
     if not okV then walkSpeed, speed = 0, 0 end
     -- MEASURED ONLY WHERE THE FORMULA LIES. A creature's run animation carries it past its
     -- formula speed (root motion, s190), so for a creature what it covered decides. An NPC moves
     -- at exactly its formula speed, run or walk, and the measurement only added noise: a walking
     -- townsperson read as running for a moment, every other screen played the run, then the
     -- walk -- "NPCs start sprinting and go back to walking" (prod 2026-10-23).
-    local isNpc = types.NPC.objectIsInstance(obj)
-    local measured = isNpc and 0 or actualSpeed(obj, pos)
+    local isNpc
+    if r then isNpc = r.npc else isNpc = types.NPC.objectIsInstance(obj) end
+    local measured = isNpc and 0 or actualSpeed(id, pos)
     local animVel = walkSpeed > 0 and (math.max(speed, measured / 1.2) / walkSpeed) or 0 -- 1.2: a walk's measured jitter is not a run
     -- Coarse AI-package hint from motion (reading a foreign actor's AI package is not
     -- exposed to global scripts; motion is a good enough facing/anim hint for puppets).
@@ -483,31 +702,40 @@ local function actorPose(obj)
     local flags = 0
     -- ...and a creature's run has HYSTERESIS: in at 1.15x a walk, out only below 1.02x, so a
     -- measurement wobbling round one threshold does not flip the gait every window.
-    local m = movedFrom[obj.id]
+    local m = movedFrom[id]
     local running = animVel > ((m and m.run) and 1.02 or 1.15)
     if isNpc then running = animVel > 1.05 end -- the formula is clean: a run is 2-3x a walk
     if m then m.run = running end
     if running then flags = flags + 1 end
+    if actors.creeping[id] then flags = flags + 2 end -- finding 2062
     -- Posture (bits 4/5, the player pose's bits): an NPC fighting someone on the holder must
     -- look like it everywhere else -- weapon out, spell readied -- or a player takes damage
     -- from a body standing at ease. puppet.lua mirrors the stance; it still never swings.
-    local okS, stance = pcall(stanceOf, obj)
+    local okS, stance = true, nil
+    if r then stance = r.stance else okS, stance = pcall(stanceOf, obj) end
     if okS then
         if stance == types.Actor.STANCE.Weapon then flags = flags + 16 end
         if stance == types.Actor.STANCE.Spell then flags = flags + 32 end
     end
-    local okU, using = pcall(attackingOf, obj)
-    if okU and using then flags = flags + 8 end
-    local netId = deps and deps.netIdOf and deps.netIdOf(obj)
-    return {
-        obj = (not netId) and obj or nil,
-        net = netId,
-        x = pos.x, y = pos.y, z = pos.z,
-        yaw = obj.rotation:getYaw(),
-        pitch = obj.rotation:getPitch(), -- flyers/swimmers level off without it (#291)
-        flags = flags,
-        animVel = animVel,
-    }
+    local okU, using = true, nil
+    if r then using = r.using or casting[r.key] == true else okU, using = pcall(attackingOf, obj) end
+    if okU and using then
+        flags = flags + 8
+        -- Finding 570: bits 6-7, which attack (1 chop, 2 slash, 3 thrust), as a player's pose says it.
+        local okK, kind = true, r and r.kind
+        if not r then okK, kind = pcall(function() return mp.attackKind(obj) end) end
+        if okK and type(kind) == 'number' then flags = flags + 64 * (math.floor(kind) % 4) end
+    end
+    local netId = deps and deps.netIdOf and deps.netIdOf(obj, id)
+    local p = into or {}
+    p.obj = (not netId) and obj or nil
+    p.net = netId
+    p.x, p.y, p.z = pos.x, pos.y, pos.z
+    -- (the pitch: flyers/swimmers level off without it, #291)
+    if r then p.yaw, p.pitch = r.yaw, r.pitch else p.yaw, p.pitch = obj.rotation:getYaw(), obj.rotation:getPitch() end
+    p.flags = flags
+    p.animVel = animVel
+    return p
 end
 
 -- OT3-1464 (s1164 on 91d737a5): A BORN CORPSE NEVER DIES. Some content actors are corpses in the
@@ -566,7 +794,8 @@ local function actorTagId(ps, tracked, obj, now)
         -- held back for good: frozen on its owner's screen. Streamed by its phase keys alone.
         local sorted = {}
         for _, k in ipairs(keys) do
-            if type(k) ~= 'string' or k:sub(1, 4) ~= 'own:' then sorted[#sorted + 1] = k end
+            -- Finding 976: 'pvp' (tagDuelCompanions below) is a collision key too.
+            if type(k) ~= 'string' or (k:sub(1, 4) ~= 'own:' and k ~= 'pvp') then sorted[#sorted + 1] = k end
         end
         if #sorted > 0 then
             table.sort(sorted)
@@ -608,8 +837,10 @@ local function spawnerPhases(obj)
     local ok, keys = pcall(mp.refPhases, master)
     if not ok then return false end -- a summoner no longer resolvable: keep what the summon has
     if type(keys) ~= 'table' or #keys == 0 then return true, nil end
+    -- Finding 2105: a key lent to a companion for its leader's private enemy would make its summon a private spawn at the server.
+    local given = actors.lentKeys and actors.lentKeys(master) or {}
     local sorted = {}
-    for i, k in ipairs(keys) do sorted[i] = k end
+    for _, k in ipairs(keys) do if not (given[k] and k:sub(1, 4) == 'own:') then sorted[#sorted + 1] = k end end
     table.sort(sorted)
     return true, sorted, master
 end
@@ -663,8 +894,30 @@ function actors.inheritSpawnerPhases(obj, now)
     return keys
 end
 
+-- Finding 610: THE CHANGE CHECKS BELOW FOLLOW A CHANGE. The bars, the gear and what
+-- ActorDisposition carries were read into Lua, made into strings and compared, for every actor of
+-- every held cell, every frame: about half the holder's Lua time for actors nothing happened to.
+-- The engine's stamps (mp.actorStamp, three numbers) say whether any of it moved since the last
+-- full read; what is sent, and in which frame, is the same (peerstream.lua). The one input the
+-- engine cannot see is the crimes clients claimed to this holder (alarmedAbout): `mindGen` counts
+-- those. Without stamps (no peer, or an older engine) everything is read as before.
+actors.mindGen = 0
+-- Finding 516: WHEN THIS ACTOR IS NEXT READ (equipment, visible magic, mood). The beat used to move on
+-- only when something had been sent, so an NPC nobody touched was read in full on every frame, in
+-- every held cell. It moves on after every read, and each actor has its own place in the half second
+-- (`at` = which of its reads, 0..1), so a cell's actors do not all fall on one frame.
+-- With the engine's stamps (finding 610) gear and mood are read only when they moved, so there is
+-- nothing to spread: a change goes out in its own frame, and the next one half a second later.
+actors.beats = 0
+function actors.nextBeat(tracked, now, at)
+    if not tracked.beat then actors.beats = (actors.beats + 1) % 10; tracked.beat = actors.beats / 10 end
+    local place = tracked.beat + at
+    return (math.floor(now / EQUIP_MIN_INTERVAL - place + 1e-3) + 1 + place) * EQUIP_MIN_INTERVAL
+end
+
 local function broadcastCell(cellKey, epoch, cell, now, live)
     local batch = {}
+    local stampOf = mp.isSystem and mp.isSystem() and mp.actorStamp or nil
     -- OT3-267: only a cell the server named phases for splits; an epoch past 2^24 cannot carry
     -- the id, so its tagged actors are held back (never sent untagged).
     local ps = mp.refPhases and phaseSets[cellKey] or nil
@@ -683,20 +936,36 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
     -- record (ObjectPlace with actor=true) and this stream addresses by net id. Until it is
     -- named nothing about it travels -- nobody could resolve it -- so it is left out below.
     local addressable = {}
-    for _, obj in ipairs(live) do
+    local rows, keep = live.rows, {} -- finding 618
+    for i, obj in ipairs(live) do
+        local r = rows and rows[i] or nil
+        local id = r and r.id
+        local count, content, key
+        if r then count, content, key = r.count, r.content, r.key else count, content, key = obj.count, obj.contentFile, refKeyOf(obj) end
+        -- Finding 1462: WHOEVER STANDS IN A CELL WE HOLD IS OURS TO SIMULATE. A revoke makes puppets of the
+        -- left cell's actors (AI off, every blow cancelled) and the next grant frees only those filed there:
+        -- a companion crosses a frame after the revoke, with its leader's body, and stood here so for good.
+        local frozen = puppetActors[key]
+        if frozen and not handedOff[key] then
+            actors.dropRelayedFx(key, frozen.obj)
+            puppetActors[key] = nil -- before the event: mpPuppetDetached keeps the script of a counted puppet
+            pcall(function() obj:sendEvent('MP_Detach', {}) end)
+            print(string.format('[mp] actor %s came into %s as a puppet: simulated here again', guard.rid(obj), tostring(cellKey)))
+        end
         -- OT3-805: before it is named or streamed, a summon takes its summoner's phases.
         local inherited = nil
-        if obj.count ~= 0 and not obj.contentFile then inherited = actors.inheritSpawnerPhases(obj, now) end
+        if count ~= 0 and not content then inherited = actors.inheritSpawnerPhases(obj, now) end
         -- COUNT 0 IS GONE. An expired summon is deleted with count 0 and stays valid; listed as
         -- live it was never "gone" below, so no ObjectDelete went out and every client's copy of
         -- the skeleton stood there for good, with no pose stream (npcNoPose, prod 2026-10-23).
-        if obj.count == 0 then
-        elseif handedOff[refKeyOf(obj)] and puppetActors[refKeyOf(obj)] then
+        if count == 0 then
+        elseif handedOff[key] and puppetActors[key] then
             -- another peer simulates it (OT3-204): its poses, not ours
-        elseif variants.isVariant(obj) then
+        elseif variants.isVariant(obj, id) then
             -- OT3-268: streamed by variants.broadcast below, under its original's ref; never named
-        elseif obj.contentFile or (deps.netIdOf and deps.netIdOf(obj)) then
+        elseif content or (deps.netIdOf and deps.netIdOf(obj, id)) then
             addressable[#addressable + 1] = obj
+            keep[#addressable] = r
         elseif not netPending[obj.id] and mp.isSystem() and mp.takeScriptPlaced
             and types.Actor.objectIsInstance(obj) and select(2, pcall(mp.takeScriptPlaced, obj)) == true then
             -- OT3-278: THE PEER'S OWN COPY OF A PlaceAtPC / PlaceAtMe. Every script that places an
@@ -718,36 +987,41 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         end
     end
     live = addressable
-    for _, obj in ipairs(live) do
-        local key = refKeyOf(obj)
+    for i, obj in ipairs(live) do
+        local r = keep[i]
+        local id = r and r.id
+        local key = r and r.key or refKeyOf(obj)
         cell.actors[key] = cell.actors[key] or { deathNo = 0 }
         local tracked = cell.actors[key]
         tracked.obj = obj
         tracked.seen = now
-        tracked.netId = deps.netIdOf and deps.netIdOf(obj) or nil
+        tracked.netId = deps.netIdOf and deps.netIdOf(obj, id) or nil
+        if r and not tracked.pose then tracked.pose = {} end -- filled again every frame, read at once by the send below
 
         -- OT3-1165: tagged by another cell's phase view (and not regrouped under it above), or
         -- tagged here before this cell's set ids came: held back. Sent untagged it reached every
         -- phase, and every client's copy puppeted (and teleported into view) an actor its world
         -- holds disabled.
-        local home = tagHomes and deps.phaseHomeFn(obj) or nil
+        local home = tagHomes and deps.phaseHomeFn(obj, id) or nil
         if home ~= nil and (home ~= cellKey or not ps) then
             actors.heldBack = (actors.heldBack or 0) + 1
         elseif not ps then
-            batch[#batch + 1] = actorPose(obj)
+            batch[#batch + 1] = actorPose(obj, r, tracked.pose)
         else
             local tagId = actorTagId(ps, tracked, obj, now)
             if tagId == 0 then
-                batch[#batch + 1] = actorPose(obj)
+                batch[#batch + 1] = actorPose(obj, r, tracked.pose)
             elseif tagId and epoch < TAG_EPOCH_UNIT then
                 tagged = tagged or {}
                 local b = tagged[tagId] or {}
                 tagged[tagId] = b
-                b[#b + 1] = actorPose(obj)
+                b[#b + 1] = actorPose(obj, r, tracked.pose)
             end
         end
 
-        local dead = types.Actor.isDead(obj)
+        local dead
+        if r then dead = r.dead else dead = types.Actor.isDead(obj) end
+        if tracked.floored then actors.stoodUp(obj, tracked) end -- finding 1977
         -- OT3-672: THE DEATH EDGE GOES BEFORE THE BARS. puppet.lua MP_Stats kills a puppet on hp 0, and
         -- with killEffectCheck = "enforce" a bystander's ActorDeath carries `mute` (OnDeath reads 0
         -- there). Sent after the stats, a bystander's engine could play the death from the bars and
@@ -769,7 +1043,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local okL, isLev = pcall(mp.isLevelledSpawn, obj)
                 lev = (okL and isLev == true) or nil
             end
-            mp.sendEvent('ActorDeath', {
+            mp.sendEvent('ActorDeath', shared.fell(obj, {
                 cellKey = cellKey,
                 epoch = epoch,
                 ref = actorAddr(obj) and actorAddr(obj).ref or nil,
@@ -781,14 +1055,17 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 lev = lev,
                 -- Kill credit: every player whose hand landed a blow in the last 30 s.
                 hitters = (function() local h = actors.hittersOf(obj) return #h > 0 and h or nil end)(),
-            })
+            }))
             actors.forgetHits(obj)
             if deps.corpseFn then pcall(deps.corpseFn, obj) end -- #297: our copy is the loot
         elseif not dead then
             -- Revive edge (#293): a scripted Resurrect on the holder stands the actor up
             -- everywhere, and the server forgets the death so a cell entry stops re-killing it.
             if tracked.dead then
-                mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch }, obj))
+                local rk = refKeyOf(obj)
+                mp.sendEvent('ActorRevive', withAddr({ cellKey = cellKey, epoch = epoch, script = actors.scriptRisen[rk] }, obj))
+                actors.scriptRisen[rk] = nil
+                if actors.risen[rk] then actors.risen[rk] = nil; actors.riseAtHome(obj, rk) end
                 print(string.format('[mp] revive edge sent: %s in %s', tostring(obj.recordId), tostring(cellKey))) -- OT3-781
             end
             tracked.dead = false
@@ -800,7 +1077,11 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- bars for a recorded corpse (hp 57) reached every puppet a round trip before the
         -- ResyncRequest above brought the death back and killed the body (s157 in #105).
         -- Poses are harmless (a dead puppet ignores them); the bars wait for the record.
-        if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats) then
+        local barStamp, gearStamp, mindStamp = nil, nil, nil
+        if r then barStamp, gearStamp, mindStamp = r.bars, r.gear, r.mind elseif stampOf then barStamp, gearStamp, mindStamp = stampOf(obj) end
+        if cell.recorded and (not tracked.nextStats or now >= tracked.nextStats or actors.struck[key])
+            and (barStamp == nil or barStamp ~= tracked.barStamp) then
+            tracked.barStamp = barStamp
             local dyn = dynSnapshot(obj)
             local fp = dyn.hp.c .. '/' .. dyn.mp.c .. '/' .. dyn.ft.c
             if fp ~= tracked.statsFp then
@@ -809,7 +1090,8 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local hit = takeHitPos(obj, tracked.statsHp ~= nil and dyn.hp.c < tracked.statsHp) -- OT3-1220
                 tracked.statsHp = dyn.hp.c
                 mp.sendEvent('ActorStatsDynamic',
-                    withAddr({ cellKey = cellKey, epoch = epoch, hp = dyn.hp, mp = dyn.mp, ft = dyn.ft, hit = hit }, obj))
+                    withAddr(actors.blowNews(obj, tracked, { cellKey = cellKey, epoch = epoch, hp = dyn.hp, mp = dyn.mp, ft = dyn.ft, hit = hit,
+                        was = dyn.hp.c < dyn.hp.b and actors.lastBlowBy(obj) or nil }), obj)) -- finding 1977: blowNews
             end
         end
 
@@ -819,13 +1101,17 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- happened to be wearing when that client first loaded the cell. Record ids travel, not
         -- objects -- a foreign object id means nothing here, which is the same reason the
         -- player equipment path sends ids.
-        if not tracked.nextEquip or now >= tracked.nextEquip then
+        if (not tracked.nextEquip or now >= tracked.nextEquip)
+            and (gearStamp == nil or gearStamp ~= tracked.gearStamp) then
+            if gearStamp == nil then tracked.nextEquip = actors.nextBeat(tracked, now, 0) end
             local okEq, eq = pcall(function() return types.Actor.getEquipment(obj) end)
             if okEq and eq then
+                tracked.gearStamp = gearStamp
                 local slots, parts = {}, {}
                 for slot, item in pairs(eq) do
                     local okr, rid = pcall(function() return item.recordId end)
                     if okr and rid then
+                        rid = deps.toNet and deps.toNet(rid) or rid -- finding 905: a player-made piece
                         slots[slot] = rid
                         parts[#parts + 1] = tostring(slot) .. '=' .. rid
                     end
@@ -839,12 +1125,13 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 wolf = okW and wolf == true
                 local ww = nil
                 if wolf then ww = true; tracked.everWolf = true elseif tracked.everWolf then ww = false end
-                local fp = table.concat(parts, ',') .. (wolf and '|ww' or '')
+                local serves = actors.servesOf(obj) -- finding 1146
+                local fp = table.concat(parts, ',') .. (wolf and '|ww' or '') .. (serves and '|serves' .. serves or '')
                 if fp ~= tracked.equipFp then
                     tracked.equipFp = fp
-                    tracked.nextEquip = now + EQUIP_MIN_INTERVAL
+                    if gearStamp ~= nil then tracked.nextEquip = now + EQUIP_MIN_INTERVAL end
                     mp.sendEvent('ActorEquip',
-                        withAddr({ cellKey = cellKey, epoch = epoch, slots = slots, ww = ww }, obj))
+                        withAddr({ cellKey = cellKey, epoch = epoch, slots = slots, ww = ww, serves = serves }, obj))
                 end
             end
         end
@@ -856,44 +1143,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- WHOLE visible set (`full`, each add with the time it has already run), and while the set
         -- is not empty it is sent again every FX_REFRESH_S (catchUpCell also forces one at once):
         -- the copy drops what the holder no longer names and adds what it lacks (MP_ActorEffects).
-        if not tracked.nextFx or now >= tracked.nextFx then
-            tracked.nextFx = now + EQUIP_MIN_INTERVAL
-            local present = visibleActives(obj)
-            local changed = tracked.fx == nil
-            for aid in pairs(present) do if not (tracked.fx and tracked.fx[aid]) then changed = true end end
-            local remove = {}
-            for aid, v in pairs(tracked.fx or {}) do
-                if not present[aid] then remove[#remove + 1] = { id = deps.toNet(v.id) }; changed = true end
-            end
-            local due = next(present) ~= nil and now >= (tracked.fxRefresh or 0)
-            local hadAny = tracked.fx ~= nil and next(tracked.fx) ~= nil
-            tracked.fx = present
-            if next(present) ~= nil then tracked.fxEver = true end
-            -- A newcomer (catchUpCell) hears even an EMPTY set of an actor that ever had one: its
-            -- copy may still carry what expired or was dispelled while it was away.
-            local catch = tracked.fxCatchUp and tracked.fxEver
-            tracked.fxCatchUp = nil
-            if (changed and (next(present) ~= nil or #remove > 0 or hadAny)) or due or catch then
-                tracked.fxRefresh = now + actors.FX_REFRESH_S
-                local add = {}
-                for _, v in pairs(present) do
-                    -- OT3-1063: `glow` and `self` ride beside `effects`, which stays the applied list.
-                    add[#add + 1] = { id = deps.toNet(v.id), effects = v.effects,
-                        glow = #v.glow > 0 and v.glow or nil, self = v.self or nil,
-                        elapsed = (v.elapsed or 0) > 0 and v.elapsed or nil }
-                end
-                mp.sendEvent('ActorEffects', withAddr({ cellKey = cellKey, epoch = epoch, add = add, remove = remove, full = true }, obj))
-                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
-                -- OT3-1538 (s1581's discriminator): the HOLDER's own Light on the actor, read before
-                -- any watcher is judged (0 here = the setup failed, not the replication).
-                if mp.isSystem and mp.isSystem() then
-                    local lm = 0
-                    pcall(function() local e = types.Actor.activeEffects(obj):getEffect('light'); lm = e and e.magnitude or 0 end)
-                    print(string.format('[npcfx] peer %s light=%s', tostring(obj.recordId), tostring(lm)))
-                end
-                -- @testhook end
-            end
-        end
+        actors.effectsBeat(tracked, obj, now, cellKey, epoch)
 
         -- DISPOSITION: the SHARED BASE only (OT3-278). getBaseDisposition(npc, player) ignores
         -- its player argument and reads one value off the NPC's stats; what the holder sends is
@@ -901,9 +1151,13 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
         -- own character's modifier on top (personalDisposition below), so this broadcast never
         -- overwrites a bribe. A degraded browser holder subtracts its own modifier first.
         -- Same slow beat as equipment; it moves rarely.
-        if not tracked.nextDisp or now >= tracked.nextDisp then
+        -- (mindStamp -1: no NPC, so no disposition, and getBaseDisposition only threw for it.)
+        if (not tracked.nextDisp or now >= tracked.nextDisp) and mindStamp ~= -1
+            and (mindStamp == nil or mindStamp ~= tracked.mindStamp or tracked.mindGen ~= actors.mindGen) then
+            if mindStamp == nil then tracked.nextDisp = actors.nextBeat(tracked, now, 0.6) end
             local ownPlayer = world.players[1]
             if ownPlayer and ownPlayer:isValid() then
+                tracked.mindStamp, tracked.mindGen = mindStamp, actors.mindGen
                 local okD, disp = pcall(function()
                     return types.NPC.getBaseDisposition(obj, ownPlayer) - actors.appliedModOf(obj)
                 end)
@@ -913,7 +1167,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                 local dispFp = tostring(disp) .. '|' .. aiFp(ai) .. (cm and ('|' .. cmFp(cm)) or '') .. (ap and ('|' .. apFp(ap)) or '')
                 if okD and type(disp) == 'number' and dispFp ~= tracked.dispVal then
                     tracked.dispVal = dispFp
-                    tracked.nextDisp = now + EQUIP_MIN_INTERVAL
+                    if mindStamp ~= nil then tracked.nextDisp = now + EQUIP_MIN_INTERVAL end
                     local body = withAddr({ cellKey = cellKey, epoch = epoch, disposition = disp, ai = ai }, obj)
                     if body then body.cm = cm; body.ap = ap end
                     mp.sendEvent('ActorDisposition', body)
@@ -959,7 +1213,7 @@ local function broadcastCell(cellKey, epoch, cell, now, live)
                         cellKey = cellKey, epoch = epoch, toCellKey = toCell,
                         x = pos.x, y = pos.y, z = pos.z,
                     }, obj)
-                    if body then mp.sendEvent('ActorCellChange', body) end
+                    if body then body.led = actors.isLed(obj); mp.sendEvent('ActorCellChange', body) end
                     leftHome[refKeyOf(obj)] = obj -- OT3-1063 (finding 048)
                 end
             else
@@ -1065,6 +1319,7 @@ local function effectsDelta(obj)
     return #out > 0 and out or nil
 end
 actors._aiDelta, actors._travelDelta, actors._effectsDelta = aiDelta, travelDelta, effectsDelta -- test handles
+actors._actorPose = actorPose
 
 -- ...and back onto the actor on a grant, before the engine's AI has run on it for long.
 local function applyScriptState(obj, a)
@@ -1095,10 +1350,18 @@ local function applyScriptState(obj, a)
 end
 actors._applyScriptState = applyScriptState -- test handle
 
-local function snapshotCell(cellKey, epoch)
+-- `live`: the cell's actors, from the caller's ONE scan (finding 612). It looked them up itself, and
+-- that scan goes over every actor of every held cell: once per cell, all in one frame.
+-- Finding 521: { x, y, z } of the spot an actor wanders around, nil for one that does not.
+function actors.homeOf(obj)
+    if not mp.wanderHome then return nil end
+    local ok, x, y, z = pcall(mp.wanderHome, obj)
+    return ok and x and { x = math.floor(x + 0.5), y = math.floor(y + 0.5), z = math.floor(z + 0.5) } or nil
+end
+local function snapshotCell(cellKey, epoch, live)
     local snapActors = {}
     local ownPlayer = world.players[1]
-    for _, obj in ipairs(cellActors(cellKey)) do
+    for _, obj in ipairs(live) do
         local dyn = dynSnapshot(obj)
         local addr = actorAddr(obj)
         -- Disposition rides in the snapshot: persuaded, bribed or threatened is a fact about
@@ -1107,18 +1370,21 @@ local function snapshotCell(cellKey, epoch)
         if ownPlayer and ownPlayer:isValid() and types.NPC.objectIsInstance(obj) then
             pcall(function() disp = types.NPC.getBaseDisposition(obj, ownPlayer) - actors.appliedModOf(obj) end)
         end
+        local at = actors.voidheal.saved(refKeyOf(obj), obj.position, cellKey) -- findings 519, 677
         if addr and not variants.isVariant(obj) then snapActors[#snapActors + 1] = { -- OT3-268: runtime, re-sent by the server
             ref = addr.ref, net = addr.net,
-            x = obj.position.x, y = obj.position.y, z = obj.position.z,
+            x = at.x, y = at.y, z = at.z,
             rotZ = obj.rotation:getYaw(),
             hp = dyn.hp, mp = dyn.mp, ft = dyn.ft,
             dead = types.Actor.isDead(obj),
             disp = disp,
             -- OT3-278 (state F8): deltas only, nil (absent) for an untouched actor.
             ai = aiDelta(obj), travel = travelDelta(obj), fx = effectsDelta(obj),
+            wander = actors.homeOf(obj),
         } end
     end
-    mp.sendEvent('ActorSnapshot', { cellKey = cellKey, epoch = epoch, actors = snapActors })
+    actors.keepWaiting(cellKey, live, snapActors) -- finding 862
+    mp.sendEvent('ActorSnapshot', { cellKey = cellKey, epoch = epoch, actors = snapActors, copies = variants.snapshot(cellKey) })
 end
 
 -- --------------------------------------------------------------- non-holder puppets
@@ -1140,8 +1406,8 @@ local function standIfForgotten(cellKey, key, obj)
 end
 actors._standIfForgotten = standIfForgotten -- test handle
 
-local function attachActorPuppets(cellKey)
-    for _, obj in ipairs(cellActors(cellKey)) do
+local function attachActorPuppets(cellKey, only)
+    for _, obj in ipairs(only or cellActors(cellKey)) do
         local key = refKeyOf(obj)
         -- A stale row (the object it named was removed -- a named runtime actor deleted, a
         -- corpse disposed -- and the engine reused the slot) must not block the new actor.
@@ -1169,7 +1435,34 @@ local function attachActorPuppets(cellKey)
         end
         actors.premarked[key] = nil -- puppet.lua marks it now (or the attach failed: the next sweep retries)
     end
-    actors.premarkDisabled(cellKey)
+    if not only then actors.premarkDisabled(cellKey) end
+end
+
+-- Finding 1499: a script has switched somebody on whom the registry marked beforehand (premarkDisabled). A blow on them does
+-- nothing here (finding 1466) and is told to nobody before they have their script: they get it now, not at the next sweep.
+function actors.onActorActive(obj)
+    if next(actors.premarked) == nil then return end
+    local p = actors.premarked[refKeyOf(obj)]
+    if p and obj.enabled ~= false then attachActorPuppets(p.cellKey, { obj }) end
+end
+
+-- Finding 1493: A KEPT DEATH IS NOT KEPT FOR EVER. It waited for the next pose of the body (or for us to stand in its cell):
+-- one a script had sent into the cell beside us and killed there gets none (its copy on the simulator is taken away), and
+-- stood there alive. After PENDING_DEATH_S without a pose it dies all the same. And a later record of its cell that leaves
+-- the death out has forgotten it (noteCellDeaths): kept, it struck somebody who had come back to life down at their next pose.
+actors.PENDING_DEATH_S = 3
+function actors.keepDeath(key, obj, cellKey)
+    pendingDeaths[key] = { obj = obj, at = core.getRealTime(), cellKey = cellKey }
+end
+function actors.keptDeathsTick(ownCell)
+    local now = core.getRealTime()
+    for key, d in pairs(pendingDeaths) do
+        local ok, at = pcall(function() return d.obj:isValid() and d.obj.enabled ~= false and cellKeyOf(d.obj.cell) or nil end)
+        local holder = ok and at and holderOfCell[at]
+        if holder and now - d.at > actors.PENDING_DEATH_S and holder ~= deps.ownIdFn() and not held[at] and shared.cellsVisible(ownCell, at) then
+            attachActorPuppets(at, { d.obj })
+        end
+    end
 end
 
 -- `degraded`: the peer is gone (holder lost), not a departure -- the puppet keeps its script
@@ -1220,6 +1513,124 @@ actors.handlers.MP_ActorPhaseSets = function(data)
     end
 end
 
+-- Finding 862: WHAT THE GRANT SAYS WAITS FOR THE ACTOR. SimAnchors only ASKS for a cell; the grant comes
+-- in the same frame, and on a peer that has never had the cell (every cell, after a restart) no ref in it
+-- resolves yet. The places, bars, moods and effects the server had kept were dropped, and so were the
+-- follow claims and running fights said right after the grant: an enemy two blows from death was whole
+-- again on its spot, a companion stood still. The next 5 s snapshot, of a cell with nobody in it, then
+-- overwrote the server's copy too. Each such word is kept with the held cell until the actor is active
+-- here (its scripts exist from then on; an event sent before is ignored), and until then every
+-- snapshot of the cell says it again. held[cellKey].waiting: object id -> { snap, carried, travel, follow, combat }.
+function actors.scriptsUp(obj)
+    local ok, up = pcall(function() return obj:hasScript('scripts/mp/companion.lua') end)
+    return not ok or up ~= false
+end
+-- Finding 2001: is the body here, with its scripts and with what the server had kept for it? An order said earlier is not heard,
+-- or undone in the same tick by the bars and the mood of that snapshot (applyWaiting comes after heldOrdersTick).
+function actors.standsHere(data)
+    local obj = actorOf(data)
+    if not obj then return false end
+    local ok, on = pcall(actors.readEnabled, obj)
+    if ok and on == false then -- disabled: nothing will be put on it, unless the word to switch it on came just before
+        local okO, comes = pcall(function() return require('scripts.mp.objects').comesOn(obj) end)
+        return not (okO and comes) -- finding 2157
+    end
+    local cell = held[data.cellKey or '']
+    return actors.scriptsUp(obj) and not (cell and cell.waiting and cell.waiting[obj.id])
+end
+function actors.awaitActor(cellKey, addr, what, value)
+    local cell = mp.isSystem() and held[cellKey or ''] or nil
+    if not cell or addr.ref == nil or addr.vphase ~= nil then return false end
+    local ok, id = pcall(function() return addr.ref.id end)
+    if not ok or type(id) ~= 'string' then return false end
+    cell.waiting = cell.waiting or {}
+    cell.waiting[id] = cell.waiting[id] or {}
+    cell.waiting[id][what] = value
+    return true
+end
+-- Bars, the script-set Fight/Flee/Alarm/Hello, travel, timed effects and disposition of a snapshot entry.
+function actors.applyEntryState(obj, a)
+    -- OT3-278 (state F8): what this engine loaded, before the snapshot overwrites it, is the
+    -- base the next snapshot's deltas are measured against.
+    actors.seedAiBase(obj)
+    -- Self-gated write: the actor's own script (companion.lua mpSetStats) applies it.
+    -- `ai` (OT3-278 state F8): the script-set Fight/Flee/Alarm/Hello, written by the same
+    -- Self-gated setter ActorDisposition uses.
+    pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft,
+        ai = type(a.ai) == 'table' and a.ai or nil }) end)
+    applyScriptState(obj, a)
+    -- Finding 521: before its first AI step here, which would make the pose it was saved at its home:
+    -- a guard went up to three times its distance from its post in ten starts of the peer.
+    local home = a.wander
+    if mp.setWanderHome and type(home) == 'table' and type(home.x) == 'number' and type(home.y) == 'number' and type(home.z) == 'number' then
+        pcall(mp.setWanderHome, obj, home.x, home.y, home.z)
+    end
+    if type(a.disp) == 'number' then
+        local ownPlayer = world.players[1]
+        if ownPlayer and ownPlayer:isValid() then
+            pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, a.disp) end)
+        end
+    end
+end
+function actors.applyEntryPose(obj, a, cellKey)
+    local cellArg = obj.cell and not obj.cell.isExterior and obj.cell.name or ''
+    -- OT3-903: never back under its own spot -- a fall the 5 s snapshot folded in before
+    -- placeheal's second check put the body back into the sea at every later grant.
+    local to, opts = actors.grantPose(obj, a, cellKey)
+    actors.noteNpcMove(obj, 'grant', to) -- no cell argument: judged above, not again
+    retry.teleport(obj, cellArg, util.vector3(to.x, to.y, to.z), nil, opts)
+end
+-- The actors of a held cell that just became active here and that something waits for. The teleport and
+-- the bars land a frame later: until then the actor is neither streamed nor in a snapshot (settling).
+actors.SETTLE_FRAMES = 3
+function actors.applyWaiting(cellKey, cell, live, frame)
+    local here, dying = {}, {}
+    for _, obj in ipairs(live) do if cell.waiting[obj.id] then here[#here + 1] = obj end end
+    -- One that died after its last snapshot: the record has its death (killRecorded, this same tick). It
+    -- lies where it was last seen, and the health in the snapshot must not stand it up again.
+    for _, wireKey in ipairs(cell.deathKeys or {}) do
+        local ok, obj = pcall(actors.objOfWireKey, wireKey)
+        if ok and obj then dying[obj.id] = true end
+    end
+    for _, obj in ipairs(here) do guard.entry('actors.applyWaiting', function()
+        local w = cell.waiting[obj.id]
+        cell.waiting[obj.id] = nil
+        if w.snap and not types.Actor.isDead(obj) then
+            cell.settling = cell.settling or {}
+            cell.settling[obj.id] = { till = frame + actors.SETTLE_FRAMES, snap = w.snap }
+            if not w.carried then actors.applyEntryPose(obj, w.snap, cellKey) end
+            if not dying[obj.id] then actors.applyEntryState(obj, w.snap) end
+        end
+        for _, what in ipairs({ 'travel', 'follow', 'combat', 'hold' }) do
+            if w[what] then actors.handlers.MP_ActorAI(w[what]) end
+        end
+    end) end
+    if #here > 0 then print('[mp] ' .. #here .. ' actors of ' .. tostring(cellKey) .. ' stand as the server had them') end
+    if next(cell.waiting) == nil then cell.waiting = nil end
+end
+function actors.withoutSettling(cell, live, frame)
+    for id, e in pairs(cell.settling) do if frame >= e.till then cell.settling[id] = nil end end
+    if next(cell.settling) == nil then cell.settling = nil; return live end
+    local out = {}
+    for _, obj in ipairs(live or {}) do if not cell.settling[obj.id] then out[#out + 1] = obj end end
+    return out
+end
+-- A snapshot of a held cell says again what still waits, and the corpses of a cell not loaded yet.
+function actors.keepWaiting(cellKey, live, out)
+    local cell = held[cellKey]
+    if not (cell and (cell.waiting or cell.settling or (cell.deadSnap and #live == 0))) then return end
+    local have = {}
+    for _, obj in ipairs(live) do have[obj.id] = true end
+    for _, list in ipairs({ cell.waiting or {}, cell.settling or {} }) do
+        for id, w in pairs(list) do if w.snap and not have[id] then
+            local row = {}
+            for k, v in pairs(w.snap) do if k ~= 'home' then row[k] = v end end -- `home` is the server's to say
+            out[#out + 1] = row
+        end end
+    end
+    if #live == 0 then for _, a in ipairs(cell.deadSnap or {}) do out[#out + 1] = a end end
+end
+
 actors.handlers.MP_ActorAuthorityGrant = function(data)
     local cellKey = data.cellKey
     if not cellKey then return end
@@ -1233,6 +1644,7 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
     holderOfCell[cellKey] = deps.ownIdFn()
     held[cellKey] = { epoch = data.epoch or 0, actors = {}, at = core.getRealTime() } -- at: OT3-890's hold age
     mp.sendEvent('ResyncRequest', { cellKey = cellKey }) -- doors, locks, the dead (see broadcastCell)
+    if deps.posesAgainFn then deps.posesAgainFn(cellKey) end -- finding 817
     -- Apply the handoff snapshot: teleport actors to their last authoritative pose + stats.
     local snap = data.snapshot and data.snapshot.actors or {}
     if type(snap) ~= 'table' then snap = {} end
@@ -1249,29 +1661,16 @@ actors.handlers.MP_ActorAuthorityGrant = function(data)
         -- resolves, and it is carried into this cell (a dead one too: the record's death row then
         -- finds its body here).
         if type(a.home) == 'string' and actors.awayEntry(a, cellKey) then return end
+        if a.dead then -- finding 448: where the corpse lay, for a death the record still has (killHeld)
+            local h = held[cellKey]
+            h.deadSnap = h.deadSnap or {}
+            h.deadSnap[#h.deadSnap + 1] = a
+        end
         local obj = (not a.dead) and actorOf(a) or nil
-        -- OT3-278 (state F8): what this engine loaded, before the snapshot overwrites it, is the
-        -- base the next snapshot's deltas are measured against.
-        if obj then actors.seedAiBase(obj) end
+        if not a.dead and not (obj and actors.scriptsUp(obj)) and actors.awaitActor(cellKey, a, 'snap', a) then return end -- finding 862
         if obj then
-            local cellArg = obj.cell and not obj.cell.isExterior and obj.cell.name or ''
-            -- OT3-903: never back under its own spot -- a fall the 5 s snapshot folded in before
-            -- placeheal's second check put the body back into the sea at every later grant.
-            local to, opts = actors.grantPose(obj, a, cellKey)
-            actors.noteNpcMove(obj, 'grant', to) -- no cell argument: judged above, not again
-            retry.teleport(obj, cellArg, util.vector3(to.x, to.y, to.z), nil, opts)
-            -- Self-gated write: the actor's own script (companion.lua mpSetStats) applies it.
-            -- `ai` (OT3-278 state F8): the script-set Fight/Flee/Alarm/Hello, written by the same
-            -- Self-gated setter ActorDisposition uses.
-            pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft,
-                ai = type(a.ai) == 'table' and a.ai or nil }) end)
-            applyScriptState(obj, a)
-            if type(a.disp) == 'number' then
-                local ownPlayer = world.players[1]
-                if ownPlayer and ownPlayer:isValid() then
-                    pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, a.disp) end)
-                end
-            end
+            actors.applyEntryPose(obj, a, cellKey)
+            actors.applyEntryState(obj, a)
         end
     end) end
     print('[mp] actor authority GRANTED for ' .. cellKey .. ' epoch ' .. tostring(data.epoch))
@@ -1318,16 +1717,11 @@ function actors.awayEntry(a, cellKey)
     if not (obj and actors.atContentHome(obj)) then return false end
     actors.carryAway(obj, cellKey, a, 'grant away')
     if a.dead then return true end -- the cell's death row kills it where it now stands
-    actors.seedAiBase(obj)
-    pcall(function() obj:sendEvent('mpSetStats', { hp = a.hp, mp = a.mp, ft = a.ft,
-        ai = type(a.ai) == 'table' and a.ai or nil }) end)
-    applyScriptState(obj, a)
-    if type(a.disp) == 'number' then
-        local ownPlayer = world.players[1]
-        if ownPlayer and ownPlayer:isValid() then
-            pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, a.disp) end)
-        end
+    if not actors.scriptsUp(obj) and actors.awaitActor(cellKey, a, 'snap', a) then -- finding 862: placed; its bars wait
+        actors.awaitActor(cellKey, a, 'carried', true)
+        return true
     end
+    actors.applyEntryState(obj, a)
     return true
 end
 actors._leftHome = function(key) return leftHome[key] ~= nil end -- test handle
@@ -1361,9 +1755,10 @@ end
 -- here NOW (the periodic one may be 5 s old), so the next holder starts where they stand.
 actors.handlers.MP_SimFreeze = function(data)
     if type(data) ~= 'table' or type(data.cells) ~= 'table' then return end
+    local byCell = actorsByCell()
     for _, ck in ipairs(data.cells) do
         local cell = type(ck) == 'string' and held[ck] or nil
-        if cell then guard.entry('actors.snapshotCell', snapshotCell, ck, cell.epoch) end
+        if cell then guard.entry('actors.snapshotCell', snapshotCell, ck, cell.epoch, byCell[ck] or {}) end
     end
 end
 
@@ -1395,7 +1790,7 @@ function actors.departTick(now)
                         cellKey = cellKey, epoch = d.epoch, toCellKey = toCell,
                         x = pos.x, y = pos.y, z = pos.z,
                     }, obj)
-                    if body then mp.sendEvent('ActorCellChange', body) end
+                    if body then body.led = actors.isLed(obj); mp.sendEvent('ActorCellChange', body) end
                     leftHome[refKeyOf(obj)] = obj -- OT3-1063 (finding 048)
                     d.actors[key] = nil
                 end
@@ -1410,6 +1805,7 @@ actors.handlers.MP_ActorAuthorityRevoke = function(data)
     local was = held[cellKey]
     held[cellKey] = nil
     actors.departing[cellKey] = { epoch = was.epoch, actors = was.actors, untilT = core.getRealTime() + actors.DEPART_GRACE_S }
+    variants.cellLeft(cellKey, was.epoch, core.getRealTime() + actors.DEPART_GRACE_S) -- finding 2104
     -- The peer walked its avatar out of a cell it still occupies via another anchor; the
     -- server re-grants at once (there is nobody else to hand it to). Attach in the gap.
     attachActorPuppets(cellKey)
@@ -1452,14 +1848,19 @@ actors.handlers.MP_ActorAuthorityInfo = function(data)
     end
 end
 
+-- Finding 1406: a pose reaches its copy in the frame it came in. An event a global script sends is handled a
+-- frame later, and at 10 fps that is another tenth of a second before a copy hears that its NPC has stopped.
+-- A body that got its script just now (`known` false) takes the ordinary way: the engine attaches it first.
+function actors.sendPose(obj, e, known)
+    if not (known and mp.sendPose and mp.sendPose(obj, e)) then obj:sendEvent('MP_Pose', e) end
+end
+
 -- ActorMoveBatch arrives decoded (like MP_MoveBatch) as an array of {ref,x,y,z,yaw,pitch,
 -- flags,animVel}; route each to its ref-keyed puppet.
-actors.handlers.MP_ActorMoveBatch = function(batch)
-    local now = core.getRealTime()
-    batchesIn = batchesIn + 1
-    -- OT3-278: each entry isolated (an unloaded handle threw in objectIsInstance and lost every
-    -- later actor's pose), and a puppet row whose body went stale is dropped and re-attached.
-    for _, e in ipairs(batch) do guard.entry('ActorMoveBatch', function()
+-- OT3-2704: one function for every entry of every batch, not two made anew for each (OT3-2537 did it for players).
+do
+    local function sameBody(row, obj) return row.obj:isValid() and row.obj.id == obj.id end
+    function actors.takePose(e, now)
         if type(e) ~= 'table' then return end
         local obj = nil
         if ghosts.isGhostNet(e.net) then ghosts.pose(e, now) else obj = actorOf(e) end -- OT3-274: a ghost-addressed entry
@@ -1473,7 +1874,7 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
             local key = refKeyOf(obj)
             local row = puppetActors[key]
             if row then
-                local okV, same = pcall(function() return row.obj:isValid() and row.obj.id == obj.id end)
+                local okV, same = pcall(sameBody, row, obj)
                 if not (okV and same) then puppetActors[key] = nil end
             end
             if not puppetActors[key] then
@@ -1490,6 +1891,9 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
                     if pendingDeaths[key] then
                         pendingDeaths[key] = nil
                         killRecorded1(obj, key)
+                    else
+                        -- Finding 882: a body the engine cleared is in no list the attach sweep reads.
+                        standIfForgotten(puppetActors[key].cellKey, key, obj)
                     end
                 end
             end
@@ -1498,17 +1902,40 @@ actors.handlers.MP_ActorMoveBatch = function(batch)
             -- OT3-903: the holder's z beside the drawn one, for the probe (row.hz): a copy drawn
             -- under its floor says whether the holder's body is there too.
             if puppetActors[key] and type(e.z) == 'number' then puppetActors[key].hz = e.z end
-            pcall(function() obj:sendEvent('MP_Pose', e) end)
+            pcall(actors.sendPose, obj, e, row ~= nil and puppetActors[key] == row)
         end
-    end) end
+    end
+end
+actors.handlers.MP_ActorMoveBatch = function(batch)
+    local now = core.getRealTime()
+    batchesIn = batchesIn + 1
+    -- OT3-278: each entry isolated (an unloaded handle threw in objectIsInstance and lost every
+    -- later actor's pose), and a puppet row whose body went stale is dropped and re-attached.
+    for _, e in ipairs(batch) do guard.entry('ActorMoveBatch', actors.takePose, e, now) end
 end
 
 -- The holder says an actor has LEFT the cell it was being simulated in. Without this the
 -- puppet stands where the pose stream stopped -- which is what left a travelling companion
 -- behind for everyone except the player who recruited them.
+-- Finding 2057: A CREATURE CAME OUT OF A ROOM THIS PAGE HAS NEVER LOADED: the rat a friend commands, whoever chased them out of
+-- a cave. A content ref names nothing until the cell the content files place it in is loaded, so the move was dropped here, every
+-- pose after it too, and it stood beside the friend unseen until we left the room and came back (then the state's `visitors` brings it).
+-- `home`: that cell, where it is not the one it left (worldstate.ts homeIfElsewhere). Loaded once: the ref resolves from then on.
+function actors.outOfUnseenRoom(data)
+    if data.ref == nil or data.net ~= nil or data.vphase ~= nil then return nil end
+    local home, t0 = type(data.home) == 'string' and data.home or data.cellKey, core.getRealTime()
+    local n = variants.loadCellStore(home)
+    local ms, obj = (core.getRealTime() - t0) * 1000, actorOf(data)
+    if obj then
+        print(string.format('[mp] actor %s came out of %s, which was not loaded here: loaded in %.1f ms (%s things)', tostring(obj.recordId), tostring(home), ms, tostring(n)))
+    end
+    return obj
+end
+
 actors.handlers.MP_ActorCellChange = function(data)
-    local obj = actorOf(data)
-    if not obj or type(data.toCellKey) ~= 'string' then return end
+    if type(data.toCellKey) ~= 'string' then return end
+    local obj = actorOf(data) or actors.outOfUnseenRoom(data)
+    if not obj then return end
     local key = refKeyOf(obj)
     -- DETACH FIRST. The puppet script suppresses this actor's own AI, and it is keyed to the
     -- cell it was puppeted in; carrying it across would leave an actor frozen in a cell whose
@@ -1532,7 +1959,12 @@ actors.handlers.MP_ActorCellChange = function(data)
     -- a fact of that phase, never a shared away row, so no cell state's silence may send it home.
     actors.phaseMoved[key] = data.phased == true or nil
     actors.noteNpcMove(obj, 'cellchange', data) -- OT3-903 (another cell: not judged)
-    if actors.isDisabled(obj) then return end -- OT3-1165: a move never enables a body this world holds off
+    -- OT3-1165: a move never enables a body this world holds off. Finding 1460: but a private copy's move is told to its
+    -- own world only (relayVariant), and a body hidden at home as "not here" (we met the copy later, or came home first) is it.
+    if actors.isDisabled(obj) then
+        if data.phased ~= true or not (deps and deps.showBodyFn) then return end
+        deps.showBodyFn(obj)
+    end
     retry.teleport(obj, cellArg, util.vector3(data.x or 0, data.y or 0, data.z or 0))
 end
 
@@ -1568,7 +2000,8 @@ actors.handlers.MP_ActorStatsDynamic = function(data)
                 actors.reviveLocal(obj)
             end
         end
-        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit }) end)
+        pcall(function() obj:sendEvent('MP_Stats', { hp = data.hp, mp = data.mp, ft = data.ft, hit = data.hit, was = data.was, kd = data.kd, pn = data.pn, arm = data.arm }) end)
+        if type(data.blk) == 'string' then pcall(function() obj:sendEvent('MP_Blocked', { snd = data.blk }) end) end -- finding 1978
     end
 end
 
@@ -1594,7 +2027,9 @@ actors.handlers.MP_ActorEffects = function(data)
     local named, byId, removed = {}, {}, {}
     for _, sp in ipairs(data.add or {}) do
         local localId = sp.id and deps.toLocal(sp.id)
-        if localId and type(sp.effects) == 'table' and #sp.effects > 0 then
+        -- Finding 1374: one that is only a glow (`effects` empty) was left out: nobody saw a body burn.
+        if localId and type(sp.effects) == 'table' and (#sp.effects > 0 or (type(sp.glow) == 'table' and #sp.glow > 0))
+            and Fx.concernsUs(obj.recordId, sp.by, deps.ownIdFn and deps.ownIdFn() or nil, ghosts.inParty) then -- finding 2147
             named[#named + 1] = localId
             byId[localId] = byId[localId] or sp
         end
@@ -1611,8 +2046,17 @@ actors.handlers.MP_ActorEffects = function(data)
     for _, localId in ipairs(toAdd) do
         local sp = byId[localId]
         local elapsed = type(sp.elapsed) == 'number' and sp.elapsed > 0 and sp.elapsed or nil
+        -- Finding 1374: the glowing ones go on as well, at a size of 0: no harm is done here (the holder's
+        -- bars say it), and a script that asks this copy GetEffect gets the holder's answer.
+        local put, none = {}, nil
+        for _, i in ipairs(sp.effects) do put[#put + 1] = i end
+        for _, i in ipairs(type(sp.glow) == 'table' and sp.glow or {}) do
+            put[#put + 1] = i
+            none = none or {}
+            none[i] = 0
+        end
         local ok = pcall(function()
-            spells:add({ id = localId, effects = sp.effects, caster = obj, stackable = true, elapsed = elapsed,
+            spells:add({ id = localId, effects = put, magnitudes = none, caster = obj, stackable = true, elapsed = elapsed,
                 ignoreResistances = true, ignoreSpellAbsorption = true, ignoreReflect = true, quiet = true })
         end)
         if ok then relayed[localId] = true end
@@ -1624,8 +2068,9 @@ actors.handlers.MP_ActorEffects = function(data)
         local burst = rec and sp.self == true and type(sp.effects) == 'table' and Fx.idsAt(rec, sp.effects) or {}
         if #glow > 0 or #burst > 0 then
             pcall(function()
-                obj:sendEvent('MP_EffectFx', { burst = #burst > 0 and burst or nil,
-                    glow = #glow > 0 and { key = localId, ids = glow, ttl = Fx.ttlOf(rec, sp.glow), sound = sp.self == true } or nil })
+                local before = Fx.castBefore(elapsed) -- OT3-2714
+                obj:sendEvent('MP_EffectFx', { burst = #burst > 0 and burst or nil, before = before or nil,
+                    glow = #glow > 0 and { key = localId, ids = glow, ttl = Fx.ttlOf(rec, sp.glow), sound = sp.self == true and not before } or nil })
             end)
         end
     end
@@ -1667,12 +2112,20 @@ end
 -- client against that client's own player.
 local dispBase = {}    -- refKey -> the shared base the holder last said
 local dispMod = {}     -- refKey -> this character's modifier
+actors.dispUnheard = {} -- finding 1503: refKey -> true: ours so far is only what lines of this session added
 local dispApplied = {} -- refKey -> the modifier currently written into the engine value
 local personalFor = {} -- holder only: refKey -> { [playerId] = modifier } (for its AI)
 -- OT3-883: refKey -> the engine value as this client last left it on purpose (applyPersonal's
 -- write, a conversation's end). Kept across reset like dispApplied: the engine still holds it.
 local dispWritten = {}
+actors.dispSaidAt = {} -- finding 1703: refKey -> when a talk's end was last sent
+actors.DISP_SAID_S = 3 -- a round trip with room
+actors.dispUnsaid = {} -- finding 1703: refKey -> what the open talk has changed and a base told since has taken into our modifier
 local function clampDisp(v) return math.max(0, math.min(100, math.floor(v + 0.5))) end
+-- Finding 909: the ENGINE's value is not 0 to 100. It leaves out race, Personality, faction, disease
+-- and crime; whoever these count against (the Nerevarine with a Temple priest: -24) is liked by 100
+-- at a base of 124. Written back as 100 the priest thought less of them after every new visit.
+local function engineDisp(v) return math.floor(v + 0.5) end
 
 function actors.appliedModOf(obj)
     return dispApplied[refKeyOf(obj)] or 0
@@ -1701,7 +2154,7 @@ local function applyPersonal(obj)
     if base == nil or not (ownPlayer and ownPlayer:isValid()) then return end
     dispBase[key] = base
     local mod = dispMod[key] or 0
-    local v = clampDisp(base + mod)
+    local v = engineDisp(base + mod)
     local ok = pcall(function() types.NPC.setBaseDisposition(obj, ownPlayer, v) end)
     if ok then dispApplied[key], dispWritten[key] = mod, v end
 end
@@ -1737,11 +2190,33 @@ function actors.notePersonalFor(obj, playerId, mod)
     local t = personalFor[key]
     if not t then t = {}; personalFor[key] = t end
     t[playerId] = math.max(-100, math.min(100, math.floor(mod + 0.5)))
+    -- Finding 564: THE ENGINE WEIGHS IT TOO. It decides whom an NPC attacks (getFightTerm), and it
+    -- knew the shared base only: an NPC this character had won over attacked them all the same.
+    local mine = actors.personalOf[playerId]
+    if not mine then mine = {}; actors.personalOf[playerId] = mine end
+    mine[key] = { obj = obj, mod = t[playerId] }
+    if actors.personalBody[playerId] ~= nil then actors.sendPersonal(playerId, actors.playerObjOf(playerId), mine[key]) end
+end
+actors.personalOf = {} -- holder: playerId -> refKey -> { obj, mod }
+actors.personalBody = {} -- holder: playerId -> the id of the body the engine was told about
+function actors.sendPersonal(playerId, body, e)
+    if not (mp.isSystem() and mp.setPersonalDisposition and body and body.id == actors.personalBody[playerId]) then return end
+    pcall(mp.setPersonalDisposition, e.obj, body, e.mod)
+end
+-- avatars.lua, once this body has its character key: the engine files it under the character.
+function actors.pushPersonals(playerId, body)
+    if actors.personalBody[playerId] == body.id then return end
+    actors.personalBody[playerId] = body.id
+    for _, e in pairs(actors.personalOf[playerId] or {}) do actors.sendPersonal(playerId, body, e) end
+end
+-- The player left: their session number goes to somebody else one day.
+function actors.forgetPersonals(playerId)
+    actors.personalOf[playerId], actors.personalBody[playerId] = nil, nil
+    for _, t in pairs(personalFor) do t[playerId] = nil end
 end
 
 -- How this NPC feels about one avatar on the holder: the shared base + that character's
--- modifier when the server told us one. For AI decisions about a specific avatar (the engine
--- does not read it yet: see PROTOCOL.md ActorDisposition `personalFor`).
+-- modifier when the server told us one (the engine adds the same: mp.setPersonalDisposition).
 function actors.dispositionToward(obj, playerId)
     local base = actors.sharedDispositionOf(obj)
     if base == nil then return nil end
@@ -1762,10 +2237,22 @@ actors.handlers.MP_ActorDisposition = function(data)
     -- about that avatar. Kept here only; never written into the shared value.
     if data.personalFor ~= nil then
         if type(data.personal) == 'number' then actors.notePersonalFor(obj, data.personalFor, data.personal) end
+        -- Finding 983: he runs from that player only ("Get away from me, vampire!" is ModFlee 100).
+        local body = type(data.flee) == 'number' and mp.isSystem() and actors.playerObjOf(data.personalFor)
+        if body and mp.setAvatarDread then pcall(mp.setAvatarDread, obj, body, math.floor(data.flee)) end
         return
     end
     actors.applyCombatMemory(obj, data.cm, deps.ownIdFn and deps.ownIdFn()) -- OT3-505: only a holder's beat carries it
     actors.applyAiPackage(obj, data.ap, deps.ownIdFn and deps.ownIdFn()) -- OT3-356: likewise
+    -- Finding 1304: a fight's end is said once, to those who stand there. Whoever had left (a thief, out of
+    -- the door) kept a Combat package on their copy, which runs no AI and so never ended it: back in the
+    -- shop the owner was "in combat" with them, sold nothing and kept them from resting. The holder says
+    -- what the actor does to everybody who comes in; an ordinary package and no foe is no fight.
+    -- Finding 1509: not while we talk to it. A line that begins a fight and changes its Fight as well brought this very word
+    -- back, and the fight was off our copy before companion.lua had claimed it for us (noteCombat).
+    if actors.apIsCalm(data.ap) and not mp.isSystem() and not held[data.cellKey or ''] and not actors.inTalkWith(obj) then
+        pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = 'fightover' }) end)
+    end
     local ownPlayer = world.players[1]
     if not (ownPlayer and ownPlayer:isValid()) then return end
     -- OT3-155/OT3-278: three kinds of body. `personal` is OUR character's modifier (the server
@@ -1775,8 +2262,20 @@ actors.handlers.MP_ActorDisposition = function(data)
     -- The engine always ends up holding base + our modifier.
     local key = refKeyOf(obj)
     if type(data.personal) == 'number' then
-        dispMod[key] = data.personal
-        applyPersonal(obj)
+        -- Finding 1703: he has walked into another cell since we last talked, and the server tells us our standing
+        -- with him again in the middle of a talk (quests.ts tellHolderOfNpc): the bribe just paid was written over
+        -- and never sent. What the talk has changed so far goes on top. And its word from before it had heard the
+        -- end of the talk is older than ours.
+        local said = actors.dispSaidAt[key]
+        if not (said and core.getRealTime() - said < actors.DISP_SAID_S) then
+            local ours = 0
+            if actors.inTalkWith(obj) then
+                ours = (actors.dispUnsaid[key] or 0) + unrecordedDrift(obj, key)
+                actors.dispUnsaid[key] = ours
+            end
+            dispMod[key], actors.dispUnheard[key] = math.max(-100, math.min(100, data.personal + ours)), nil
+            applyPersonal(obj)
+        end
     elseif type(data.own) == 'number' then
         local base = actors.sharedDispositionOf(obj)
         if base then
@@ -1786,10 +2285,15 @@ actors.handlers.MP_ActorDisposition = function(data)
     elseif type(data.disposition) == 'number' then
         -- OT3-883: what we changed since our last write stays ours, under the new base.
         local drift = unrecordedDrift(obj, key)
-        if drift ~= 0 then dispMod[key] = math.max(-100, math.min(100, (dispMod[key] or 0) + drift)) end
+        if drift ~= 0 then
+            dispMod[key] = math.max(-100, math.min(100, (dispMod[key] or 0) + drift))
+            actors.dispUnsaid[key] = actors.inTalkWith(obj) and (actors.dispUnsaid[key] or 0) + drift or nil -- finding 1703
+        end
         dispBase[key] = data.disposition
         applyPersonal(obj)
     end
+    -- Finding 732: the merchant's Mercantile as a line of ours left it, told on entering. Self-gated too.
+    if type(data.mc) == 'number' and not mp.isSystem() then pcall(function() obj:sendEvent('mpSetStats', { mc = clampDisp(data.mc) }) end) end
     -- FIGHT/FLEE/ALARM ON THE ACTOR. Stat setters are Self-gated (mwlua/stats.cpp), unlike
     -- setBaseDisposition: written from here they threw inside the pcall and no AI setting
     -- ever reached another client. companion.lua (on every NPC and creature) writes them.
@@ -1799,7 +2303,7 @@ actors.handlers.MP_ActorDisposition = function(data)
             local v = tonumber(data.ai[k])
             if v then ai[k] = math.floor(v) end
         end
-        if next(ai) then pcall(function() obj:sendEvent('mpSetStats', { ai = ai }) end) end
+        if next(ai) and actors.takesAi(obj, ai) then pcall(function() obj:sendEvent('mpSetStats', { ai = ai }) end) end -- finding 1703
     end
 end
 
@@ -1811,6 +2315,7 @@ end
 -- Holder-only, like every other actor fact: two clients both announcing the same follower
 -- would fight over it, and the holder is the one whose simulation is authoritative anyway.
 local claimedFollow = {} -- refKey -> true: actors we told the server follow US while not holding
+actors.followsDummy = {} -- refKey -> true: on the peer, who last said they follow its own dummy player
 
 function actors.noteFollow(obj, target, escort)
     if not (obj and obj:isValid()) then return end
@@ -1819,6 +2324,18 @@ function actors.noteFollow(obj, target, escort)
     -- nil target is a real value here: it means 'stopped following', which has to travel or a
     -- dismissed companion keeps trailing everyone else forever.
     local followId = deps.playerIdOf and deps.playerIdOf(target) or nil
+    -- Finding 271: on the peer a record's built-in "AIFollow player" (Rerlas Mon's pets, placed
+    -- for a buyer) resolves to the peer's parked dummy player, which names nobody. Sent, it read
+    -- as "follows nobody" and stripped the Follow off the buyer's puppet before the buyer's client
+    -- could file its claim. The owner's claim (worldstate.ts followClaim) is what starts it here.
+    -- And its end is as silent. The claim starts Follow on the buyer's avatar, an NPC to the pet's own script, which then
+    -- reports "nobody": sent, it took the follow off the buyer's puppet, and that page ended its own claim (s2033).
+    if mp.isSystem() then
+        local key = refKeyOf(obj)
+        local ofDummy = actors.followsDummy[key]
+        actors.followsDummy[key] = (target ~= nil and followId == nil) or nil
+        if followId == nil and (target ~= nil or ofDummy) then return end
+    end
     local epoch = actors.epochOf(cellKey)
     if not actors.isHolderOf(cellKey) then
         -- RECRUITING IS A DIALOGUE ACTION, and dialogue runs on the recruiting player's own
@@ -1843,7 +2360,12 @@ function actors.noteFollow(obj, target, escort)
     }, obj)
     -- Scenario mirror (s114): what went out, or why nothing did.
     pcall(function() mp.set('followClaim', body and ('sent:' .. tostring(followId)) or 'no-addr') end)
-    if body then mp.sendEvent('ActorAI', body) end
+    if not body then return end
+    if actors.isHolderOf(cellKey) then mp.sendEvent('ActorAI', body); return end
+    -- Finding 1442: said once, like the stage of the same line. In a socket that had died it was lost, and the
+    -- NPC stood there for good. `mine`: whoever says it, our id is another one after a reconnect.
+    body.mine = true
+    outbox.send('ActorAI', body)
 end
 
 -- OT3-278 (F5): the server refused our follow claim (another character has this NPC and no
@@ -1861,7 +2383,7 @@ end
 -- PERSUASION, the sending half. Called by quests.lua when a conversation ends and the NPC's
 -- disposition is not what it was when it began. The server admits it from the player who
 -- held that NPC's dialogue lock (worldstate.ts), so this is sent BEFORE the lock is released.
-function actors.noteDisposition(obj, disposition, ai, before)
+function actors.noteDisposition(obj, disposition, ai, before, mercantile)
     if not (obj and obj:isValid()) or type(disposition) ~= 'number' then return end
     local cellKey = actors.cellKeyOfObj(obj)
     if not cellKey then return end
@@ -1876,18 +2398,19 @@ function actors.noteDisposition(obj, disposition, ai, before)
     local mod = nil
     if base then
         mod = math.max(-100, math.min(100, math.floor(disposition - base + 0.5)))
-        dispBase[key], dispMod[key], dispApplied[key] = base, mod, mod
+        dispBase[key], dispMod[key], dispApplied[key], actors.dispUnheard[key] = base, mod, mod, nil
     end
-    dispWritten[key] = clampDisp(disposition) -- OT3-883: recorded now (the engine holds it)
+    dispWritten[key], actors.dispUnsaid[key] = engineDisp(disposition), nil -- OT3-883: recorded now (the engine holds it)
     local body = withAddr({
         cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0,
         disposition = clampDisp(disposition), -- absolute: what an older server stores
         mod = mod, -- OT3-278: this character's modifier over the shared base
         ai = ai, -- #229: Fight/Flee/Alarm the conversation changed (nil = unchanged)
+        mc = mercantile and clampDisp(mercantile), -- finding 732: the merchant's skill (nil = unchanged)
     }, obj)
     -- OT3-278: through the outbox. Replayed after a reconnect, the server admits it once for the
     -- conversation the dropped session was in (quests.ts noteDroppedTalks).
-    if body then outbox.send('ActorDisposition', body) end
+    if body then outbox.send('ActorDisposition', body); actors.dispSaidAt[key] = core.getRealTime() end
 end
 
 -- OT3-451: A SCRIPT CHANGED HOW THIS NPC FEELS, OUTSIDE ANY CONVERSATION (ScriptNote
@@ -1910,10 +2433,16 @@ function actors.noteScriptDisposition(n)
     if base == nil then base = before - (dispApplied[key] or 0) end
     local now = (n.recordId == 'set') and value or (before + value)
     local mod = math.max(-100, math.min(100, math.floor(now - base + 0.5)))
+    -- Finding 730: somebody this session has not met (Arrille in his shop, swayed by Fargoth's line). The server
+    -- may hold what they thought of us before, and tells us on entering only: it adds the change itself.
+    -- Finding 1503: and it goes on doing so until it has told us. What we knew after the first such line was that line alone,
+    -- and the second one (Caius sways the same six trainers at every report) went out whole, over a bribe of last week.
+    if dispMod[key] == nil or n.recordId ~= 'mod' then actors.dispUnheard[key] = n.recordId == 'mod' or nil end
+    local add = actors.dispUnheard[key] and value or nil
     dispBase[key], dispMod[key] = base, mod
     applyPersonal(obj)
     local cellKey = n.cellKey or actors.cellKeyOfObj(obj)
-    local body = cellKey and withAddr({ cellKey = cellKey, mod = mod, script = n.script }, obj)
+    local body = cellKey and withAddr({ cellKey = cellKey, mod = mod, add = add, script = n.script }, obj)
     if body then outbox.send('ScriptDisposition', body) end
 end
 
@@ -1937,13 +2466,74 @@ local function talkingTo(obj)
     local ok, quests = pcall(require, 'scripts.mp.quests')
     return ok and type(quests) == 'table' and quests.isTalkingTo ~= nil and quests.isTalkingTo(obj) == true
 end
+actors.inTalkWith = talkingTo
+function actors.takesAi(obj, ai)
+    if mp.isSystem() then return true end
+    local ok, quests = pcall(require, 'scripts.mp.quests')
+    return not (ok and type(quests) == 'table' and quests.takesAiOf and quests.takesAiOf(obj, ai) == false)
+end
 
 function actors.inCombat(obj)
     return inCombat[refKeyOf(obj)] == true
 end
 
-function actors.noteCombat(obj, target)
+-- Finding 1433: WE DIED, SO NOBODY FIGHTS US ANY MORE. The holder looks once a second whom an actor fights and
+-- says a change: a fight over sooner (Umbra, asked for a warrior's death, needs two blows) is never said, nor its
+-- end, and the one our own StartCombat had put on the copy stayed for good. Called as we get up again; whoever
+-- goes for us after that is said anew.
+local fightsSaidOfUs = {} -- refKey -> true: the holder said it fights us, and has not said the end
+function actors.fightsWithUsOver()
+    if mp.isSystem() or not mp.endFightWithUs then return end
+    for key, p in pairs(puppetActors) do
+        local ok, had = pcall(mp.endFightWithUs, p.obj)
+        if ok and had == true then -- s2171 reads it: one never said is one nobody would have ended
+            print(string.format('[mp] up again after our death: %s still fought us on this page, ended (%s)',
+                tostring(p.obj.recordId), fightsSaidOfUs[key] and 'said by the holder' or 'never said'))
+        end
+    end
+    fightsSaidOfUs = {}
+end
+
+-- OT3-1063 (finding 536): THE FIGHTS WE HOLD, FOR WHOEVER COMES LATER. The report below goes out
+-- when the foe changes and never again, so a player who walked in, came through the door or logged
+-- back in during the fight had no Combat package on their copy: no battle music, and an enemy
+-- swinging at them that their engine called calm. catchUpCell marks the fights in the newcomer's
+-- sight and fightsAgain says each once more, marked `again` (who has it already changes nothing).
+-- After a moment: said before the newcomer's copy is a puppet, their own engine would run the fight.
+local FIGHT_AGAIN_S = 1.5
+local fightsHeld = {} -- refKey -> { obj, target, at = when to say it again }
+-- Finding 1433: a player got up from their death, and their page took every fight with them off its copies
+-- (fightsWithUsOver). Who still fights them here has no change to report. By then companion.lua has looked again.
+function actors.fightsAgainFor(playerId)
+    for _, f in pairs(fightsHeld) do
+        local ok, theirs = pcall(function()
+            if not deps.playerIdOf then return false end
+            if deps.playerIdOf(f.target) == playerId then return true end
+            for _, o in ipairs(f.others or {}) do if deps.playerIdOf(o) == playerId then return true end end
+            return false
+        end)
+        if ok and theirs then f.at = core.getRealTime() + FIGHT_AGAIN_S end
+    end
+end
+function actors.fightsAgain(now)
+    for key, f in pairs(fightsHeld) do
+        local ok, live = pcall(function() return f.obj:isValid() and f.target:isValid() end)
+        if not (ok and live) then
+            fightsHeld[key] = nil
+        elseif f.at and now >= f.at then
+            f.at = nil
+            local cellKey = actors.cellKeyOfObj(f.obj)
+            if cellKey and actors.isHolderOf(cellKey) then actors.noteCombat(f.obj, f.target, true, f.others) end
+        end
+    end
+end
+
+-- `others` (finding 1435): the other players it fights. It strikes at one foe at a time, and somebody who went for our
+-- companion first fought us as well without our page or the server knowing: a talk with it was granted, potions were
+-- brewed and scrolls read in the middle of the fight.
+function actors.noteCombat(obj, target, again, others)
     if not (obj and obj:isValid()) then return end
+    if again ~= true then fightsHeld[refKeyOf(obj)] = target ~= nil and { obj = obj, target = target, others = others } or nil end
     inCombat[refKeyOf(obj)] = (target ~= nil) or nil
     local foeId = target ~= nil and deps.playerIdOf and deps.playerIdOf(target) or nil
     combatFoe[refKeyOf(obj)] = foeId
@@ -1962,7 +2552,16 @@ function actors.noteCombat(obj, target)
         -- back and claimed it as ours -- refused by the server, every time a creature engaged.
         if not talkingTo(obj) then return end
     end
-    local body = { cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = foeId or false }
+    local body = { cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = foeId or false, again = again == true or nil }
+    if target ~= nil and mp.isSystem() then
+        for _, o in ipairs(others or {}) do
+            local okO, id = pcall(function() return o:isValid() and deps.playerIdOf and deps.playerIdOf(o) or nil end)
+            if okO and id ~= nil and id ~= foeId and #(body.also or {}) < 512 then
+                body.also = body.also or {}
+                body.also[#body.also + 1] = id
+            end
+        end
+    end
     -- OT3-679: A FORK'S COPY has no content ref and no net id, so withAddr named nothing and its
     -- fight never left the peer: on its player's screen the copy (their copy of the original)
     -- swung with no Combat package, so rest stayed open mid-fight and no battle music played.
@@ -2023,9 +2622,10 @@ function actors.noteTravel(obj, dest, initial)
     end
     local body = withAddrOrFork({
         cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0,
-        travel ={ x = dest.x, y = dest.y or 0, z = dest.z or 0 },
+        travel ={ x = dest.x, y = dest.y or 0, z = dest.z or 0, sneak = mp.isForceSneaking and mp.isForceSneaking(obj) or nil },
     }, obj)
-    if body then mp.sendEvent('ActorAI', body) end
+    if not body then return end
+    if actors.isHolderOf(cellKey) then mp.sendEvent('ActorAI', body) else outbox.send('ActorAI', body) end -- finding 1442
 end
 
 -- SCRIPTED TELEPORT (backlog 216). "PositionCell" from a player-gated script (GetDistance
@@ -2096,10 +2696,13 @@ end
 actors.crimeWitnesses = {}
 -- That player's crimes are paid: each witness stops fighting THAT body (a fight with anyone
 -- else goes on: companion.lua MP_ScriptOrderSelf stopcombat). Returns how many were told.
+actors.finesPaid = {} -- finding 1868: playerId -> how many of their fines this simulator has heard of
 function actors.calmCrimeWitnesses(playerId, body)
+    actors.finesPaid[playerId] = (actors.finesPaid[playerId] or 0) + 1
     local list = actors.crimeWitnesses[playerId]
     actors.crimeWitnesses[playerId] = nil
     actors.crimePursuers[playerId] = nil -- OT3-1063 (015): no longer alarmed about them
+    actors.mindGen = actors.mindGen + 1
     if not (list and body) then return 0 end
     local n = 0
     for _, w in pairs(list) do
@@ -2116,13 +2719,22 @@ end
 -- that never executes it, so a Fight-70 NPC that would attack a thief just barked. Claimed to
 -- the holder like a taunt's combat result; the server admits it because it names ourselves.
 -- `pursue`: a guard that would ARREST (AiPursue) rather than fight -- a small crime's chase.
-function actors.noteCrimeCombat(n, pursue)
+-- `seen` (finding 1868): this one saw a crime of ours. False: a quest's script or line sent them at us, and no fine is about
+-- that. Said either way: a page that says nothing is an older one.
+function actors.noteCrimeCombat(n, pursue, seen)
     local obj = n.ref
     local cellKey = type(n.cellKey) == 'string' and n.cellKey ~= '' and n.cellKey or nil
     local me = deps and deps.ownIdFn and deps.ownIdFn()
     if not (obj and obj:isValid() and cellKey and me) or held[cellKey] then return end
+    -- Once per witness and reaction: a barrel emptied in front of a guard is one crime an item, and
+    -- the server takes five claims a minute (finding 561: the engine's copy no longer remembers it).
+    local claimed = actors.crimeClaimedAt or {}
+    actors.crimeClaimedAt = claimed
+    local now, key = core.getRealTime(), refKeyOf(obj) .. (pursue and '|pursue' or seen and '|combat' or '|script')
+    if claimed[key] and now - claimed[key] < 10 then return end
+    claimed[key] = now
     local body = withAddr({ cellKey = cellKey, epoch = actors.epochOf(cellKey) or 0, combat = me, crime = true,
-        pursue = pursue == true or nil }, obj)
+        pursue = pursue == true or nil, seen = seen == true }, obj)
     if body then mp.sendEvent('ActorAI', body) end
 end
 
@@ -2162,6 +2774,19 @@ function actors.noteVoice(d)
     if body then mp.sendEvent('ActorSay', body) end
 end
 
+-- Finding 537: a shot one of our NPCs or creatures loosed (combat.lua pollLaunches, peer only), for
+-- every screen that shows it. A fork's copy's goes to its own phase, as its voice does.
+-- Finding 538: also a spell it starts (`event` = 'ActorCast').
+function actors.noteShot(obj, shot, event)
+    if not (mp.isSystem() and obj and obj:isValid()) then return end
+    if deps and deps.playerIdOf and deps.playerIdOf(obj) ~= nil then return end
+    local cellKey = actors.cellKeyOfObj(obj)
+    if not (cellKey and held[cellKey]) then return end
+    shot.cellKey, shot.epoch = cellKey, held[cellKey].epoch
+    local body = withAddrOrFork(shot, obj)
+    if body then mp.sendEvent(event or 'ActorProjectile', body) end
+end
+
 -- OT3-510: "THIEF!" FOR THE BYSTANDERS. A theft is judged on the thief's own client, where its
 -- witness shouted to that player alone. The server, seeing the theft's bounty raise, asks the
 -- peer: the NPC nearest that player's avatar here (within fAlarmRadius, alive, not a player's
@@ -2182,11 +2807,22 @@ actors.handlers.MP_CrimeShout = function(data)
     local now = core.getRealTime()
     for k, p in pairs(pendingThief) do if now - p.at > THIEF_PENDING_S then pendingThief[k] = nil end end
     local radius = tonumber(core.getGMST('fAlarmRadius')) or 2000
+    -- OT3-1063 (finding 200): NEVER THE THIEF'S OWN SIDE. The nearest NPC to a player is most often
+    -- their companion (or a party friend's), standing at their shoulder: it shouted "Thief!" at its
+    -- own leader for everyone. In single player a follower is no witness (canReportCrime), and since
+    -- finding 022 neither is a party member's companion; the bystander shout follows the same rule.
+    local leaderOf = actors.followerLeaders()
+    local okP, parties = pcall(function()
+        return forkrule.partiesFrom(require('openmw.storage').globalSection('mpStory'))
+    end)
+    if not okP then parties = {} end
     local best, bestD = nil, nil
     for _, obj in ipairs(cellActors(cellKey)) do
         local ok, d = pcall(function()
             if not types.NPC.objectIsInstance(obj) or types.Actor.isDead(obj) then return nil end
             if deps.playerIdOf and deps.playerIdOf(obj) ~= nil then return nil end
+            local leader = leaderOf[obj.id]
+            if leader ~= nil and forkrule.friendlyBy({ leader }, data.byId, parties) ~= nil then return nil end
             return (obj.position - thief.position):length()
         end)
         if ok and d and d <= radius and (not bestD or d < bestD) then best, bestD = obj, d end
@@ -2254,11 +2890,28 @@ actors.handlers.MP_ActorSay = function(data)
     pcall(core.sound.say, data.file, obj, (type(data.text) == 'string' and data.text ~= '') and data.text or nil)
 end
 
+-- Finding 1442 (peer): WHO AGREED TO COME ALONG AS THE LINE DIED STARTS FROM WHERE THEY ARE. The engine starts a Follow only
+-- with its leader near (about 600 u) and in sight, which a talk always is; said again after a dead line, its player may
+-- have run on for seconds, and the NPC stood there for good. The server names such an order ahead of it (`late`); for a
+-- minute (the player's body may come later, or be made anew) it starts already active, in the player's cell or one beside it.
+actors.lateFollows, actors.LATE_FOLLOW_S = {}, 60 -- refKey of the original -> { id = the player, till = }
+function actors.startsNow(obj, target)
+    local key = refKeyOf(variants.originalOf(obj) or obj)
+    local w = actors.lateFollows[key]
+    if not w then return nil end
+    if core.getRealTime() > w.till then actors.lateFollows[key] = nil return nil end
+    local body = deps.playerObjOf and deps.playerObjOf(w.id) or nil
+    if not body or body.id ~= target.id then return nil end
+    local ok, near = pcall(function() return shared.cellsVisible(shared.cellKeyOf(obj.cell), shared.cellKeyOf(target.cell)) end)
+    return ok and near or nil
+end
+
 local function aimAt(obj, target, escort)
+    local now = mp.isSystem() and type(escort) ~= 'table' and actors.startsNow(obj, target) or nil
     if mp.isSystem() then
         local okd, d = pcall(function() return (obj.position - target.position):length() end)
-        print(string.format('[mp] aimAt %s -> %s at %.0f u (escort=%s)', tostring(obj.recordId), tostring(target.recordId),
-            okd and d or -1, tostring(type(escort) == 'table')))
+        print(string.format('[mp] aimAt %s -> %s at %.0f u (escort=%s%s)', tostring(obj.recordId), tostring(target.recordId),
+            okd and d or -1, tostring(type(escort) == 'table'), now and ', from there' or ''))
     end
     if type(escort) == 'table' and type(escort.x) == 'number' then
         pcall(function()
@@ -2267,7 +2920,7 @@ local function aimAt(obj, target, escort)
                 duration = escort.duration or 0 })
         end)
     else
-        pcall(function() obj:sendEvent('StartAIPackage', { type = 'Follow', target = target }) end)
+        pcall(function() obj:sendEvent('StartAIPackage', { type = 'Follow', target = target, started = now }) end)
     end
 end
 
@@ -2283,6 +2936,61 @@ local followersOf = {}
 
 function actors.followersOf(playerId)
     return followersOf[playerId] or {}
+end
+
+-- Finding 976: A DUEL ACROSS TWO WORLDS IS THE COMPANION'S TOO. The two players carry one shared key while
+-- they may fight (finding 970, global.lua applyAvatarPhase); a quest companion who stands in its leader's
+-- version of the place only had none, so it and the opponent walked through each other's blows. `able`
+-- = avatars.lua pvpAble, {[player id string] = true}. Again each second: a cell's tags are set whole
+-- (objects.lua applyPhaseRefs), and companions come and go. An untagged one meets everybody already.
+-- Finding 2105: AND THE ENEMY ONLY ITS LEADER HAS IS THE COMPANION'S TOO. An assassin in the night, a script's ambush stand under
+-- `own:<world>` (finding 120), which the leader's body carries while one lives; the companion stood by and watched. `owns` =
+-- global.lua avatarOwn, {[player id] = {keys}}. Only its own leader's: a stranger's private enemy it still never meets.
+local lent = {} -- obj.id -> { obj, keys = { [key] = true } }: what was added here, and nothing that was the body's own
+function actors.tagDuelCompanions(able, owns)
+    if not (mp.isSystem() and mp.refPhases and mp.setRefPhases) then return end
+    owns = owns or {}
+    if next(able) == nil and next(owns) == nil and next(lent) == nil then return end
+    local now = {}
+    local function tag(obj, add)
+        pcall(function()
+            if not obj:isValid() then return end
+            local keys, had, out, has = mp.refPhases(obj), lent[obj.id] and lent[obj.id].keys or {}, {}, {}
+            if type(keys) ~= 'table' or #keys == 0 then return end
+            for _, k in ipairs(keys) do if not had[k] then out[#out + 1] = k; has[k] = true end end
+            if #out == 0 then return end
+            local given
+            for _, k in ipairs(add) do
+                if not has[k] then out[#out + 1] = k; given = given or {}; given[k] = true end
+            end
+            if given then now[obj.id] = { obj = obj, keys = given } end
+            if table.concat(out, ' ') ~= table.concat(keys, ' ') then mp.setRefPhases(obj, out) end
+        end)
+    end
+    local leaders = {}
+    for pid in pairs(able) do leaders[tonumber(pid) or pid] = true end
+    for pid in pairs(owns) do leaders[tonumber(pid) or pid] = true end
+    for pid in pairs(leaders) do
+        local add = able[string.format('%.0f', pid)] and { 'pvp' } or {}
+        for _, k in ipairs(owns[pid] or {}) do add[#add + 1] = k end
+        for _, f in pairs(actors.followersOf(pid)) do tag(f.obj, add) end
+    end
+    for id, l in pairs(lent) do if not now[id] then tag(l.obj, {}) end end
+    lent = now
+end
+
+function actors.lentKeys(obj) return lent[obj.id] and lent[obj.id].keys end
+
+-- OT3-1063 (finding 200): object id -> the player id each tracked companion follows or escorts.
+function actors.followerLeaders()
+    local out = {}
+    for pid, list in pairs(followersOf) do
+        for _, f in pairs(list) do
+            local okf, fid = pcall(function() return f.obj and f.obj:isValid() and f.obj.id end)
+            if okf and fid then out[fid] = pid end
+        end
+    end
+    return out
 end
 
 -- OT3-1063 (finding 049): A COPY THIS ENGINE MOVED AWAY, WHICH THE WORLD SAYS IS NOT AWAY ANY MORE.
@@ -2397,6 +3105,30 @@ function actors.sendHome(obj, why)
     return retry.teleport(obj, cellArg, sp, nil, sr and { rotation = sr } or nil)
 end
 
+-- Finding 1472, sim peer: a runner drew it over a border and left it there, out of everybody's sight. The server has filed it at home.
+actors.handlers.MP_ActorGoHome = function(data)
+    if not mp.isSystem() or type(data) ~= 'table' or type(data.cellKey) ~= 'string' then return end
+    local obj = actorOf(data)
+    if not obj then variants.loadCellStore(data.cellKey); obj = actorOf(data) end
+    if not obj or actors.phaseMoved[refKeyOf(obj)] then return end
+    local ok, at, to = pcall(function()
+        if types.Actor.isDead(obj) or not obj.contentFile then return nil end
+        return shared.cellKeyOf(obj.cell), obj.startingPosition
+    end)
+    if not (ok and at and to) or string.lower(at) == string.lower(data.cellKey) then return end
+    if actors.sendHome(obj, 'left behind by who it ran after') and mp.setWanderHome then pcall(mp.setWanderHome, obj, to.x, to.y, to.z) end
+end
+
+-- Finding 773: the world we see has this NPC at home again (objects.lua takeHome). False: it stays where it is.
+function actors.homeFromQuest(obj)
+    local own = deps and deps.ownIdFn and deps.ownIdFn() or nil
+    local mine = own ~= nil and followersOf[own] or {}
+    if mine[refKeyOf(obj)] then return false end -- it walks with this player: the stream places it
+    local ok, at, home = pcall(function() return shared.cellKeyOf(obj.cell), shared.cellKeyOf(obj.startingCell) end)
+    if ok and at ~= nil and at == home then return true end
+    return actors.sendHome(obj, 'no quest has it away')
+end
+
 -- KILL CREDIT FOR WHAT THE SERVER NEVER SEES. Melee, arrows and summons resolve here on the
 -- peer, so the server's assist list (killeffects.ts) only knew relayed spells and the actor's
 -- own targets. companion.lua reports each blow (mpActorHitBy, once a second per attacker); the
@@ -2441,7 +3173,36 @@ function actors.noteHitBy(actor, attacker, now)
         hitBy[key], hitByN = {}, hitByN + 1
     end
     hitBy[key][pid] = now or core.getRealTime()
+    actors.reportBlow(actor, key, pid, hitBy[key][pid])
     actors.reportFought(actor, key, pid, hitBy[key][pid])
+end
+-- Finding 860 (peer): the server keeps who struck what as well. This list dies with the engine: after
+-- a crash, a restart or a hand-over to another peer the kill credited only who had struck since. Every
+-- actor, the first blow at once, then every BLOW_REPORT_S per player while the fight goes on.
+local BLOW_REPORT_S = 5
+local blowSent, blowSentN = {}, 0 -- refKey -> {[playerId] = real time reported}
+-- The actor as the server knows it: a private copy goes as its original plus `vphase`.
+local function struckAddr(actor)
+    local orig, ck = variants.originalOf(actor)
+    if orig then return { ref = orig, cellKey = ck, vphase = variants.phaseOf(actor) } end
+    local addr = actorAddr(actor)
+    if not addr then return nil end
+    return { ref = addr.ref, net = addr.net, cellKey = cellKeyOf(actor.cell) }
+end
+function actors.reportBlow(actor, key, pid, now)
+    if not mp.isSystem() then return end
+    local sent = blowSent[key]
+    if sent and sent[pid] and now - sent[pid] < BLOW_REPORT_S then return end
+    local body = struckAddr(actor)
+    if not (body and body.cellKey) then return end
+    if not sent then
+        if blowSentN >= 2048 then blowSent, blowSentN = {}, 0 end
+        sent = {}
+        blowSent[key], blowSentN = sent, blowSentN + 1
+    end
+    sent[pid] = now
+    body.by = pid
+    mp.sendEvent('ActorHitBy', body)
 end
 -- OT3-715 (peer): tell the server `pid` fought `actor` (see FOUGHT_REPORT_S). A fork's variant
 -- goes as its original plus `vphase`, as a knockout does.
@@ -2452,17 +3213,10 @@ function actors.reportFought(actor, key, pid, now)
     if last and now - last < FOUGHT_REPORT_S then return end
     local okS, script = pcall(world.mwscript.getLocalScript, actor)
     if not (okS and script) then return end
-    local body
-    local orig, ck = variants.originalOf(actor)
-    if orig then
-        body = { ref = orig, cellKey = ck, vphase = variants.phaseOf(actor) }
-    else
-        local addr = actorAddr(actor)
-        if not addr then return end
-        body = { ref = addr.ref, net = addr.net, cellKey = cellKeyOf(actor.cell) }
-    end
-    if not body.cellKey then return end
+    local body = struckAddr(actor)
+    if not (body and body.cellKey) then return end
     body.by = pid
+    body.script = script.recordId -- finding 1262: the server answers some scripts' OnPCHitMe
     if not last then
         if foughtSent.n >= 4096 then foughtSent.at, foughtSent.n = {}, 0 end
         foughtSent.n = foughtSent.n + 1
@@ -2512,6 +3266,7 @@ end
 function actors.forgetHits(actor)
     local key = refKeyOf(actor)
     if hitBy[key] then hitBy[key], hitByN = nil, hitByN - 1 end
+    if blowSent[key] then blowSent[key], blowSentN = nil, blowSentN - 1 end
 end
 
 -- OT3-271: an escort's variant follows its player like a recruit (carried through doors with the
@@ -2549,6 +3304,28 @@ end
 -- summoned Scamp or Atronach stayed at the door outside, its owner arrived alone. The summons of
 -- `master` are the creatures in its cell the engine noted it summoning (mp.summonerOf). Peer
 -- only; read BEFORE the master moves (its cell is the one they stand in).
+-- OT3-1063 finding 749: and the creatures under its Command, whose package (AiFollow, commanded) follows
+-- through doors as a summon's does. The spell names its caster; it holds the creature while its magnitude
+-- reaches the creature's level (engine actors.cpp isCommanded). Humanoids are never commanded here (OT3-169).
+function actors.commandedBy(creature, masterId)
+    local ok, held = pcall(function()
+        for _, spell in pairs(types.Actor.activeSpells(creature)) do
+            if masterId == nil or spell.caster and spell.caster.id == masterId then
+                for _, e in ipairs(spell.effects) do
+                    if string.lower(tostring(e.id)) == 'commandcreature' and (e.magnitudeThisFrame or 0) >= types.Actor.stats.level(creature).current then return true end
+                end
+            end
+        end
+        return false
+    end)
+    return ok and held
+end
+-- Finding 2422: IT CROSSES A BORDER UNDER SOMEBODY'S COMMAND. The server files it as led off, and has it go home once
+-- whoever led it is gone (finding 1472's way for an enemy a runner drew off).
+function actors.isLed(obj)
+    local ok, led = pcall(function() return types.Creature.objectIsInstance(obj) and actors.commandedBy(obj, nil) end)
+    return ok and led or nil
+end
 function actors.summonsOf(master)
     local out = {}
     if not (master and mp.isSystem() and mp.summonerOf) then return out end
@@ -2573,23 +3350,140 @@ function actors.summonsOf(master)
         local okL, list = pcall(function() return cell:getAll(types.Creature) end)
         for _, c in ipairs(okL and list or {}) do
             local okm, m = pcall(mp.summonerOf, c)
-            if okm and m and m.id == mid then out[#out + 1] = c end
+            if okm and m and m.id == mid or actors.commandedBy(c, mid) then out[#out + 1] = c end
         end
     end
     return out
 end
 
+-- Finding 1898: WHAT A BODY SUMMONED GOES WITH THE BODY. When the engine takes an actor out it ends the effects that have a
+-- time to run (ActiveSpells::unloadActor) and their creatures with them; a worn thing with a constant summon is not one of
+-- those, so each logout left a Golden Saint without a master, and the next body's ring made another. Not what it commands.
+function actors.dismissSummons(master)
+    if not (mp.isSystem() and mp.summonerOf) then return end
+    local okI, mid = pcall(function() return master.id end)
+    if not okI or mid == nil then return end
+    local own = {}
+    for _, c in ipairs(world.activeActors) do
+        local ok, m = pcall(mp.summonerOf, c)
+        if ok and m and m.id == mid then own[#own + 1] = c end
+    end
+    for _, c in ipairs(own) do retry.remove(c) end
+end
+
+-- OT3-1063 (finding 591): A SLEEP HEALS WHO TRAVELS WITH THE SLEEPER. Vanilla restores every NPC near
+-- when the player sleeps, takes a strider or sits in jail; here the rest ran on the sleeper's client
+-- alone, on copies, and the wounded guar or escort stayed wounded for good. The server sends the slept
+-- hours of an accepted rest; the player's own followers sleep them too. Everyone else's NPCs do not:
+-- the world did not rest.
+actors.handlers.MP_FollowersRest = function(data)
+    if not mp.isSystem() or type(data) ~= 'table' or data.id == nil then return end
+    local hours = tonumber(data.hours)
+    if not (hours and hours > 0) then return end
+    local seen = {}
+    for _, f in pairs(actors.followersOf(data.id)) do
+        pcall(function()
+            local o = f.obj
+            if not (o and o:isValid()) or seen[o.id] then return end
+            seen[o.id] = true
+            mp.sleepRestore(o, hours)
+        end)
+    end
+end
+
 function actors.forgetFollowers(playerId)
     followersOf[playerId] = nil
+    actors.finesPaid[playerId] = nil
+    if actors.crimeWitnesses[playerId] or actors.crimePursuers[playerId] then -- finding 2021: nobody is alarmed about them now
+        actors.crimeWitnesses[playerId], actors.crimePursuers[playerId] = nil, nil
+        actors.mindGen = actors.mindGen + 1
+    end
 end
 
 -- OT3-566: how far a talker's body may be from the NPC they park. A greeting starts within a few
 -- hundred units and a scripted ForceGreeting inside one room; a cell is 8192 across.
 -- (a module field, not a local: the chunk's local count is near the 5.4 compiler's limit)
 actors.DIALOGUE_HOLD_REACH = 4096
+-- Finding 703: "it has arrived" is said again with the cell's state to the one whose script sent it, and that
+-- comes before the actor is a puppet here: kept until it is (actors.tick), or for DONE_WAIT_S. An order needs
+-- a puppet too, so nothing can have been ordered meanwhile that this would answer.
+actors.DONE_WAIT_S = 60
+local doneWaiting = {} -- refKey -> { obj, till }
+function actors.markAiDone(data, obj)
+    if mp.isSystem() then return end
+    local key = refKeyOf(obj)
+    if puppetActors[key] then
+        doneWaiting[key] = nil
+        pcall(mp.setAiPackageDone, obj)
+    elseif not held[data.cellKey] then
+        doneWaiting[key] = { obj = obj, till = core.getRealTime() + actors.DONE_WAIT_S }
+    end
+end
+function actors.drainDoneWaiting()
+    local now = core.getRealTime()
+    for key, w in pairs(doneWaiting) do
+        if puppetActors[key] then
+            doneWaiting[key] = nil
+            pcall(mp.setAiPackageDone, puppetActors[key].obj or w.obj)
+        elseif now > w.till then doneWaiting[key] = nil end
+    end
+end
+-- Finding 862 (peer): a running fight (or a guard's chase) said before the player's body is here. Asked
+-- again once a second for a minute; a newer word about the actor's fight replaces it.
+actors.fightsWaiting, actors.FIGHT_WAIT_S = {}, 60
+function actors.fightsWaitTick(now)
+    if now < (actors.fightsWaitAt or 0) then return end
+    actors.fightsWaitAt = now + 1
+    for key, w in pairs(actors.fightsWaiting) do
+        local foe = deps.playerObjOf and deps.playerObjOf(w.data.combat) or nil
+        if now > w.till or foe then
+            actors.fightsWaiting[key] = nil
+            if now <= w.till then actors.handlers.MP_ActorAI(w.data) end
+        end
+    end
+end
+-- (Peer) A fight or a chase over a crime. crime-law F4: a witness's fight over a client-judged theft carries
+-- no crime id here, so the engine's calm-down on a paid fine never ran. Remembered per thief;
+-- MP_CrimeCleared (quests.lua) ends exactly this fight (calmCrimeWitnesses). OT3-1063 (015): a guard
+-- chasing to arrest is alarmed about that player (alp).
+function actors.noteCrimeFoe(obj, data)
+    if data.crime ~= true or data.seen == false or not mp.isSystem() then return end
+    local lists = data.pursue == true and actors.crimePursuers or actors.crimeWitnesses
+    lists[data.combat] = lists[data.combat] or {}
+    lists[data.combat][refKeyOf(obj)] = data.pursue == true or obj
+    actors.mindGen = actors.mindGen + 1
+    -- Finding 1866: filed in the engine too: their paid fine ends the fight for their companions and summons as well. The
+    -- guard's walk to an arrest also: it is a fight when they resist, and that one says nothing of a crime. Finding 1868:
+    -- as a crime seen (killing them is murder) only when the page said so. An older page, and a fight told again after a
+    -- restart, do not say why it began: the fine ends it, no more.
+    local body = mp.noteCrimeFight and deps.playerObjOf and deps.playerObjOf(data.combat) or nil
+    if body then pcall(mp.noteCrimeFight, obj, body, data.seen == true) end
+end
 actors.handlers.MP_ActorAI = function(data)
+    if data.late ~= nil then -- finding 1442: the order it is about comes next
+        if mp.isSystem() and data.ref ~= nil then
+            actors.lateFollows[refKeyOf(data.ref)] = { id = data.late, till = core.getRealTime() + actors.LATE_FOLLOW_S }
+        end
+        return
+    end
+    if mp.isSystem() and data.crime == true and data.seen ~= false and type(data.combat) == 'number' then
+        -- Finding 1868: a word about a crime can wait here for the actor or for the player's body (862), up to a minute. If the
+        -- fine was paid meanwhile it is over: begun now, no payment would ever end that fight.
+        local paid = actors.finesPaid[data.combat] or 0
+        if data.paidBefore == nil then data.paidBefore = paid elseif data.paidBefore ~= paid then return end
+    end
+    if mp.isSystem() and data.vphase ~= nil and type(data.travel) == 'table' and actors.holdWalk and actors.holdWalk(data) then return end -- finding 1474
     local obj = actorOf(data)
-    if not obj then return end
+    if mp.isSystem() and not (obj and actors.scriptsUp(obj)) and data.position == nil and data.done ~= true then
+        -- Finding 862: not here yet; its last word of each kind is acted on when it is.
+        local what = type(data.travel) == 'table' and 'travel' or data.combat ~= nil and 'combat'
+            or data.hold ~= nil and 'hold' or 'follow'
+        if actors.awaitActor(data.cellKey, data, what, data) then return end
+    end
+    if not obj then
+        if mp.isSystem() and data.vphase ~= nil and data.travel ~= nil then print('[mp] walk dropped: no copy ' .. tostring(data.vphase) .. ' here') end
+        return
+    end
     if type(data.position) == 'table' and type(data.position.x) == 'number' then
         -- A scripted teleport from a non-holder (notePosition); the server sends it to the
         -- holder only. An empty cell name is the default exterior, resolved from x,y.
@@ -2600,7 +3494,7 @@ actors.handlers.MP_ActorAI = function(data)
         return
     end
     if data.done == true then
-        if puppetActors[refKeyOf(obj)] then pcall(mp.setAiPackageDone, obj) end
+        actors.markAiDone(data, obj)
         return
     end
     if data.hold ~= nil then
@@ -2610,7 +3504,9 @@ actors.handlers.MP_ActorAI = function(data)
         -- in that cell, with the talker's body in the same cell and within DIALOGUE_HOLD_REACH,
         -- is parked: a forged lock on a far NPC froze it for everyone. Letting go always passes.
         local talker = data.hold == true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
-        if data.hold == true and (not shared.inClaimedCell(obj, data.cellKey)
+        -- Finding 866: `again`, the server repeating to a new engine a hold it took before: judged then, and the
+        -- actor may be on its way to where it stood this very frame, so it is not measured, nor turned (a move).
+        if data.hold == true and data.again ~= true and (not shared.inClaimedCell(obj, data.cellKey)
             or shared.bodyWithin(talker, obj, actors.DIALOGUE_HOLD_REACH) == false) then
             print('[mp] dialogue hold refused: ' .. tostring(obj.recordId) .. ' is not in reach of player ' .. tostring(data.by))
             return
@@ -2619,8 +3515,9 @@ actors.handlers.MP_ActorAI = function(data)
             -- FACE THE ONE TALKING. In single player the engine turns an NPC to the player on its
             -- greeting (actors.cpp updateGreetingState); here its "player" is the peer's dummy,
             -- so it kept its back to whoever spoke to it. Turned once, in place, toward their body.
-            local body = data.hold == true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
-            if body and body:isValid() then
+            -- Finding 1303: not toward one who sneaks: that is a hand in the pocket, not a talk (Npc::activate).
+            local body = data.hold == true and data.again ~= true and data.by ~= nil and deps.playerObjOf and deps.playerObjOf(data.by) or nil
+            if body and body:isValid() and not (deps.sneakingFn and deps.sneakingFn(data.by)) then
                 local okT, cellArg, pos, yaw = pcall(function()
                     local d = body.position - obj.position
                     local len = math.sqrt(d.x * d.x + d.y * d.y)
@@ -2643,6 +3540,7 @@ actors.handlers.MP_ActorAI = function(data)
         -- A scripted destination. On a puppet (AI off) it is state only; on the holder the
         -- actor walks there, which is the point.
         appliedTravel[refKeyOf(obj)] = travelKeyOf(data.travel.x, data.travel.y, data.travel.z)
+        if mp.isSystem() then actors.setCreeping(obj, data.travel.sneak == true) end
         pcall(function()
             obj:sendEvent('StartAIPackage', { type = 'Travel',
                 destPosition = util.vector3(data.travel.x, data.travel.y or 0, data.travel.z or 0) })
@@ -2654,31 +3552,54 @@ actors.handlers.MP_ActorAI = function(data)
         -- with its AI off it never executes; it only makes the state readable. On MP_Detach
         -- the AI resumes with the fight it was actually in, which is right.
         local foe = data.combat and deps.playerObjOf and deps.playerObjOf(data.combat) or nil
+        if mp.isSystem() then
+            local key = refKeyOf(obj)
+            actors.fightsWaiting[key] = nil
+            if type(data.combat) == 'number' and not foe then -- finding 862
+                data.again = true -- it may have seen the player by then: one fight
+                actors.fightsWaiting[key] = { data = data, till = core.getRealTime() + actors.FIGHT_WAIT_S }
+                return
+            end
+        end
+        if not mp.isSystem() then
+            local own = deps.ownIdFn and deps.ownIdFn() or nil
+            local also = false -- finding 1435: it strikes at somebody else now, and fights us too
+            for _, id in ipairs(type(data.also) == 'table' and data.also or {}) do also = also or (own ~= nil and id == own) end
+            fightsSaidOfUs[refKeyOf(obj)] = own ~= nil and (also or data.combat == own and data.pursue ~= true) or nil
+            local us = also and data.combat ~= own and deps.playerObjOf and deps.playerObjOf(own) or nil
+            if us then pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = 'fightagain', target = us }) end) end
+        end
         if not foe and (data.foeRef ~= nil or data.foeNet ~= nil) then
             -- #351: the holder's actor is fighting another actor; mirror it so the state is readable.
             local foeObj = actorOf({ ref = data.foeRef, net = data.foeNet })
             if foeObj and foeObj ~= obj then
+                if data.again == true then -- finding 536
+                    pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = 'fightagain', target = foeObj }) end)
+                    return
+                end
                 pcall(function() obj:sendEvent('StartAIPackage', { type = 'Combat', target = foeObj }) end)
                 return
             end
         end
+        -- Finding 536: said again for a newcomer. The actor's own script knows whether this fight
+        -- is on it already; no second package and no second shout for those who saw it start.
+        if data.again == true then
+            if foe and not (data.pursue == true and not mp.isSystem()) then -- a chase is the holder's alone (561)
+                actors.noteCrimeFoe(obj, data) -- finding 863: a new engine is told a crime's fight like this
+                pcall(function() obj:sendEvent('MP_ScriptOrderSelf', { kind = data.pursue == true and 'chaseagain' or 'fightagain', target = foe }) end)
+            end
+            return
+        end
         if foe then
             -- `pursue`: a guard's arrest chase for a small crime, not a fight.
             local pursue = data.pursue == true
+            -- OT3-1063 finding 561: only the engine that RUNS the guard chases. A viewer's copy never
+            -- executes a package, so a chase put on it never ended, and Npc::activate reads any
+            -- Pursue as "chasing the player here": the guard after a thief answered every bystander
+            -- "in combat" and could not be talked to for the rest of the visit.
+            if pursue and not mp.isSystem() and not held[data.cellKey or ''] then return end
             pcall(function() obj:sendEvent('StartAIPackage', { type = pursue and 'Pursue' or 'Combat', target = foe }) end)
-            -- crime-law F4: a witness's fight over a client-judged theft carries no crime id
-            -- here, so the engine's calm-down on a paid fine never ran. Remembered per thief;
-            -- MP_CrimeCleared (quests.lua) ends exactly this fight (calmCrimeWitnesses).
-            if data.crime == true and not pursue and mp.isSystem() then
-                local list = actors.crimeWitnesses[data.combat] or {}
-                actors.crimeWitnesses[data.combat] = list
-                list[refKeyOf(obj)] = obj
-            elseif data.crime == true and pursue and mp.isSystem() then
-                -- OT3-1063 (015): a guard chasing to arrest is alarmed about that player (alp).
-                local list = actors.crimePursuers[data.combat] or {}
-                actors.crimePursuers[data.combat] = list
-                list[refKeyOf(obj)] = true
-            end
+            actors.noteCrimeFoe(obj, data)
             -- The provoking shout (#227): rolled here, once at the fight's start, UNLESS the
             -- holder is known to relay its own AI's lines (OT3-278 actors.noteVoice): then every
             -- viewer plays the same relayed line instead. Known = a relayed combat voice reached
@@ -2715,8 +3636,45 @@ actors.handlers.MP_ActorAI = function(data)
     end
 end
 
+-- Finding 2102: GEAR OUT OF A RANDOM LIST IS ROLLED BY EVERY ENGINE FOR ITSELF. The holder names what its body wears; a copy that
+-- rolled something else does not own it, waited 30 s with the whole outfit (equipWhenReady) and then kept its own: a guard
+-- with an axe on one screen, a mace on the next, and a sword where the fight is. The copy is given what it lacks. (Pages only: a
+-- private copy on the simulator has its original's pack already, less what a quest took: variants.lua copyInventory.) At its first
+-- outfit it gives up its own piece of that slot for it, so that nobody can steal what the real one never had.
+actors.dressed = {} -- refKey -> { record id -> when it was given }
+function actors.giveWorn(obj, slots)
+    local objects = require('scripts.mp.objects')
+    if objects.packWatched and objects.packWatched(obj) then return end
+    local okD, dead = pcall(types.Actor.isDead, obj)
+    if okD and dead then return end -- a body's pack is loot: the server's list decides
+    local key, now = refKeyOf(obj), core.getRealTime()
+    local given, first = actors.dressed[key], false
+    if not given then given, first = {}, true; actors.dressed[key] = given end
+    local inv, worn, named = types.Actor.inventory(obj), types.Actor.getEquipment(obj), {}
+    for _, id in pairs(slots) do named[id] = true end
+    for slot, id in pairs(slots) do
+        if type(id) == 'string' and not inv:find(id) and now - (given[id] or -10) > 2
+            and not shared.isBoundRecord(core, id) then -- a conjured piece comes and goes with its effect
+            given[id] = now
+            local ok, err = pcall(function() world.createObject(id, 1):moveInto(inv) end)
+            local own = worn[tonumber(slot) or slot]
+            if not ok then print('[mp] ' .. guard.rid(obj) .. ' cannot be given ' .. tostring(id) .. ': ' .. tostring(err))
+            else
+                if first and own and not named[own.recordId] then own:remove() end
+                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                print(string.format('[mp] gear given "%s" %s %s', guard.rid(obj), tostring(obj.id), tostring(id):gsub(' ', '_'))) -- s2228
+                -- @testhook end
+            end
+        end
+    end
+end
+
 actors.handlers.MP_ActorEquip = function(data)
     local obj = actorOf(data)
+    -- Finding 1146: before the puppet's own script is up as well. Absent: it serves nobody (any more).
+    if obj and not mp.isSystem() and mp.setServedPlayer then
+        pcall(mp.setServedPlayer, obj, type(data.serves) == 'number' and data.serves or 0)
+    end
     if obj and puppetActors[refKeyOf(obj)] then
         -- OT3-1652: the holder's NPC is (or is no longer) a werewolf. Applied only on a change (the
         -- puppet's own copy of the script may have turned it already; setWerewolf re-equips on
@@ -2728,7 +3686,10 @@ actors.handlers.MP_ActorEquip = function(data)
                 print(string.format('[mp] actor %s werewolf form from its holder: %s (here: %s)', tostring(obj.recordId), tostring(data.ww), tostring(was))) -- s1575
             end)
         end
-        pcall(function() obj:sendEvent('MP_Equip', { slots = data.slots or {} }) end)
+        local slots = {}
+        for slot, id in pairs(data.slots or {}) do slots[slot] = deps.toLocal and deps.toLocal(id) or id end -- finding 905
+        if data.ww ~= true and not mp.isSystem() then guard.step('actors.giveWorn', actors.giveWorn, obj, slots) end -- finding 2102
+        pcall(function() obj:sendEvent('MP_Equip', { slots = slots }) end)
     end
 end
 
@@ -2766,11 +3727,13 @@ actors.handlers.MP_ActorDeath = function(data)
         if data.mute == true then
             sawDie[refKeyOf(obj)] = nil
             if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
+            actors.deathCounted(obj) -- not this character's
         else
             sawDie[refKeyOf(obj)] = true
             if mp.muteOnDeath then pcall(mp.muteOnDeath, obj, false) end
         end
     end
+    if obj and not mp.isSystem() and type(data.fall) == 'number' and mp.setDeathFall then pcall(mp.setDeathFall, obj, data.fall) end -- finding 1975
     if obj and puppetActors[refKeyOf(obj)] then
         pcall(function() obj:sendEvent('MP_Kill', {}) end)
     elseif obj and not mp.isSystem() then
@@ -2778,7 +3741,7 @@ actors.handlers.MP_ActorDeath = function(data)
         -- ActorCellChange (which detaches its puppet) and its next pose, or a neighbour cell's
         -- actor that has had no pose yet, took nothing from its death and stood on, alive, while
         -- the holder streamed its corpse. It dies when it is puppeted (here or on its next pose).
-        pendingDeaths[refKeyOf(obj)] = true
+        actors.keepDeath(refKeyOf(obj), obj, data.cellKey)
     end
     -- The one we were talking to (quests.lua closes the window, backlog 228).
     if obj and deps.actorDeathFn then pcall(deps.actorDeathFn, obj) end
@@ -2827,7 +3790,7 @@ end
 -- Karstaag, wrote BM_WildHunt 82 at his 2 h reset, Hircine's scene started (DisablePlayerControls)
 -- and the revived giant beat B to death. A block lifted on a dead actor now mutes OnDeath on it
 -- (the muted read drops the flag); a live death after this is a new one (MP_ActorDeath).
-local greetHeld = {} -- refKey -> true: blocked here ({mine:false}) and not lifted since
+local greetHeld = {} -- refKey -> { obj }: blocked here ({mine:false}) and not lifted since; `old`: told by a session that is over
 -- OT3-1063 finding 066 (s1344 on the release 8 images): THE CREDITED DEATH'S SCRIPT IS NOT A
 -- BYSTANDER'S. B, in A's party, landed every blow on A's Hircine aspect, so the server told A
 -- {mine:false} (only blow landers own the fight) and A's engine held the aspect's local script
@@ -2853,13 +3816,34 @@ actors.handlers.MP_ForcedGreeting = function(data)
     if data.mine ~= true and key and actors.deathOwned[key] then return end -- finding 066
     if data.mine == true and key then actors.deathOwned[key] = nil end
     if data.mine ~= true then
-        if key then greetHeld[key] = true end
+        if key then greetHeld[key] = { obj = obj } end
     elseif key and greetHeld[key] then
         greetHeld[key] = nil
         local okD, dead = pcall(types.Actor.isDead, obj)
         if okD and dead and mp.muteOnDeath then pcall(mp.muteOnDeath, obj, true) end
     end
     pcall(mp.blockForcedGreeting, obj, data.mine ~= true)
+end
+-- Finding 2003: "it is yours again" is said once. Into a dead line, or by a server that was started again and knows of no fight, it was
+-- never heard: the block has no end of its own, and that NPC never greeted this player again. The server says at each
+-- cell whose fights go on; what it has not said again GREET_OLD_S after the first cell state of the new session is over.
+-- A tick counts a second at most (net.lua, LIVENESS_STEP_MAX): a slow join, a frozen page and a laptop that slept are not
+-- time in which the server was heard. If no cell state ever comes, GREET_NEVER_S after the join ends it.
+actors.GREET_OLD_S, actors.GREET_NEVER_S = 15, 120
+actors.greetOld = nil -- { at = last tick, joined = seconds in the session, heard = seconds since its first cell state (nil: none yet) }
+function actors.greetingsOld()
+    for _, h in pairs(greetHeld) do h.old = true actors.greetOld = {} end
+end
+function actors.greetingsTick(now)
+    local g = actors.greetOld
+    if not deps.ownIdFn() then g.at, g.joined, g.heard = nil, nil, nil return end -- not joined yet
+    local step = math.max(0, math.min(1, now - (g.at or now)))
+    g.at, g.joined, g.heard = now, (g.joined or 0) + step, g.heard and g.heard + step
+    if (g.heard or 0) < actors.GREET_OLD_S and g.joined < actors.GREET_NEVER_S then return end
+    actors.greetOld = nil
+    local over = {}
+    for _, h in pairs(greetHeld) do if h.old then over[#over + 1] = h.obj end end
+    for _, obj in ipairs(over) do actors.handlers.MP_ForcedGreeting({ ref = obj, mine = true }) end
 end
 
 -- OT3-451: this character murdered that actor (server: quests.ts peerMurder). The murder
@@ -2920,7 +3904,33 @@ end
 
 -- The inverse of ActorDeath (#293): the holder's copy came back to life (scripted
 -- Resurrect). mp.resurrect(obj) is the engine's own revive; the puppet drops its dead latch.
-function actors.reviveLocal(obj)
+-- `byScript` (finding 630): a script's own Resurrect is the next step of that script, not a new
+-- actor. BM_spriggan (Solstheim's forest) dies three times, counted in her script's `deathvar`,
+-- which runs on each client: zeroed at every rise she never reached 3 and could not be killed
+-- for good, by anyone.
+-- OT3-1063 finding 529: WHO THE WORLD BRINGS BACK STANDS AT ITS OWN PLACE, as the engine's own respawn
+-- has it (Npc::respawn, "Reset to original position"). It stood up where it had been killed: a cave's
+-- bandits at the entrance they were drawn to, a guard down the road, one on the bed of a harbour, and
+-- Tarhiel at the foot of his fall. Not one a quest had taken elsewhere, nor a body without a place.
+local HOME_NEAR, HOME_FAR = 64, 8192
+function actors.riseAtHome(obj, key)
+    if actors.phaseMoved[key] then return end
+    local ok, cell, home, at, to, rot = pcall(function()
+        if not obj.contentFile then return nil end
+        return obj.cell, obj.startingCell, obj.position, obj.startingPosition, obj.startingRotation
+    end)
+    if not (ok and cell and home and at and to) then return end
+    if cell ~= home and not (cell.isExterior and home.isExterior) then return end
+    local dx, dy, dz = at.x - to.x, at.y - to.y, at.z - to.z
+    local far = dx * dx + dy * dy
+    if far + dz * dz <= HOME_NEAR * HOME_NEAR or (cell ~= home and far > HOME_FAR * HOME_FAR) then return end
+    actors.noteNpcMove(obj, 'back home', to, cell.isExterior and '' or cell.name)
+    retry.teleport(obj, cell.isExterior and '' or cell.name, to, nil, { rotation = rot })
+    if mp.setWanderHome then pcall(mp.setWanderHome, obj, to.x, to.y, to.z) end
+    print(string.format('[mp] %s (%s) comes back at its own place (%.0f,%.0f,%.0f), not where it fell (%.0f,%.0f,%.0f)',
+        tostring(obj.recordId), key, to.x, to.y, to.z, at.x, at.y, at.z))
+end
+function actors.reviveLocal(obj, byScript)
     local key = refKeyOf(obj)
     -- OT3-1464: a resurrect at base health 0 stands the body up alive at 0 HP (CreatureStats::
     -- resurrect sets current = base): a born corpse (or a SetHealth 0 kill) stays the corpse.
@@ -2937,7 +3947,7 @@ function actors.reviveLocal(obj)
         -- B's greetOnce went to -1 while Barilzar lay dead on B's engine (startDialogue refuses a
         -- dead speaker, but the script still sets the latch), and after the reset he fought B and
         -- never greeted. Only the locals are reset, and only on a body dead when the action runs.
-        pcall(mp.resurrect, obj, { locals = true })
+        if byScript then pcall(mp.resurrect, obj) else pcall(mp.resurrect, obj, { locals = true }) end
     else
         -- OT3-826 (s718 on 780a3d98): the holder's own actor is only ever stood up here when the
         -- server forgot its death (flushRevives: a respawn, a reset unique, a phase copy's death),
@@ -2945,6 +3955,7 @@ function actors.reviveLocal(obj)
         -- script's locals at 0 (luabindings.cpp resetToRecord). Without it the peer's one
         -- Almalexia stood up for B's phase with Fight 100 and Sotha_Alma at -1 from A's fight.
         pcall(mp.resurrect, obj, { fresh = true })
+        if not byScript then actors.risen[key] = true end -- finding 529: moved once it lives
     end
     sawDie[key] = nil -- OT3-616: alive again: its next death is a new one
     recordedDead[key] = nil
@@ -2966,14 +3977,28 @@ end
 -- revive applied on the grant's own tick (s595: B's entry granted the cave and asked for Melar
 -- Baram in the same breath) stood up a corpse not tracked yet, so no edge went out: the server
 -- re-asked on every entry and no viewer was ever sent the ActorRevive.
+-- OT3-1063 (finding 446): the row carries its body. Without it broadcastCell read the row as an
+-- actor that is gone and dropped it on the next frame, before a room just granted had its actors:
+-- no edge went out, the server asked again at every entry, and each ask ended the standing NPC's
+-- fight. A living one is answered too (nothing to stand up). True = it was dead here.
 local function trackReviveEdge(data, obj)
     local cell = type(data) == 'table' and type(data.cellKey) == 'string' and held[data.cellKey] or nil
-    if not cell or puppetActors[refKeyOf(obj)] then return end
+    if not cell or puppetActors[refKeyOf(obj)] then return true end
     local okd, dead = pcall(types.Actor.isDead, obj)
-    if not (okd and dead) then return end
     local key = refKeyOf(obj)
     cell.actors[key] = cell.actors[key] or { deathNo = 0 }
+    cell.actors[key].obj = cell.actors[key].obj or obj
     cell.actors[key].dead = true
+    return not okd or dead == true
+end
+-- OT3-1063 (finding 445): the cell state named a runtime actor this engine already has: its name
+-- outlives the hold. Tracked from here, so one that went while the cell was let go (its list rolled
+-- again, a summon that ran out) or stands in another cell is said by broadcastCell's left-cell loop.
+function actors.trackNamed(obj, netId, cellKey)
+    local cell = held[cellKey]
+    if not cell or puppetActors[refKeyOf(obj)] then return end
+    local key = refKeyOf(obj)
+    if not cell.actors[key] then cell.actors[key] = { deathNo = 0, obj = obj, netId = netId } end
 end
 actors._trackReviveEdge = trackReviveEdge -- test handle
 actors.handlers.MP_ActorRevive = function(data)
@@ -2984,9 +4009,9 @@ actors.handlers.MP_ActorRevive = function(data)
         print('[mp] revive queued (not loaded here yet) in ' .. tostring(data.cellKey))
         return
     end
+    if not trackReviveEdge(data, obj) then return end
     print('[mp] revive applied: ' .. tostring(obj.recordId))
-    trackReviveEdge(data, obj)
-    actors.reviveLocal(obj)
+    actors.reviveLocal(obj, data.script == true)
 end
 function actors.reviveRetryTick()
     local now = core.getRealTime()
@@ -2994,9 +4019,11 @@ function actors.reviveRetryTick()
         local p = pendingRevives[i]
         local obj = actorOf(p.data)
         if obj then
-            print('[mp] revive applied (queued): ' .. tostring(obj.recordId))
-            trackReviveEdge(p.data, obj)
-            actors.reviveLocal(obj); table.remove(pendingRevives, i)
+            if trackReviveEdge(p.data, obj) then
+                print('[mp] revive applied (queued): ' .. tostring(obj.recordId))
+                actors.reviveLocal(obj, p.data.script == true)
+            end
+            table.remove(pendingRevives, i)
         elseif now > p.untilT then
             print('[mp] revive expired (never loaded here) in ' .. tostring(p.data.cellKey))
             table.remove(pendingRevives, i)
@@ -3020,7 +4047,7 @@ actors.handlers.MP_ActorReroll = function(data)
     mp.sendEvent('ActorRerolled', { cellKey = data.cellKey, epoch = data.epoch, net = data.net, ok = did or nil })
 end
 
--- Server-authoritative kill tallies, re-asserted every mirror tick.
+-- THE KILL TALLIES (authKills, above).
 --
 -- A single setDeadCount on arrival is NOT enough: a non-holder ALSO increments its own
 -- engine death counter when its puppet dies, and that local bump can land after the
@@ -3028,15 +4055,16 @@ end
 -- non-holder=2). Since the shared tally is owned by the server, converging on it
 -- continuously is both correct and idempotent — the holder's own count already agrees,
 -- and any death the server hasn't counted yet arrives as a fresh WorldKillCount.
-local authKills = {}
-
+-- Finding 1465: the number names the body whose death it holds, so the end of that fall adds no second one.
 actors.handlers.MP_WorldKillCount = function(data)
     if data.refId and data.count then
         authKills[data.refId] = data.count
         mp.setDeadCount(data.refId, data.count)
+        if data.ref ~= nil or data.net ~= nil then actors.deathCounted(actorOf(data)) end
         watchKillRecord = data.refId -- mirror this record's tally for the scenarios
     end
 end
+actors.handlers.MP_KillNotCounted = function(data) actors.deathCounted(actorOf(data)) end -- seen, and somebody else's
 
 -- Test hook (holder side): damage a specific cell NPC to death so the death edge, the
 -- ActorDeath relay and the shared kill tally can be asserted end to end.
@@ -3056,6 +4084,7 @@ local function objOfWireKey(key)
     local ok, obj = pcall(function() return world.getObjectByFormId(core.getFormId(contentName, tonumber(index))) end)
     return ok and obj or nil
 end
+actors.objOfWireKey = objOfWireKey
 
 -- HOLDER RETRY (s157 #187: eldafire came back alive on the restarted peer while every screen
 -- showed her corpse). The record is answered ONCE per held cell and a key that does not resolve
@@ -3064,6 +4093,24 @@ end
 -- keys and retries each tick for DEATH_RETRY_SECONDS. Bounded: a scripted Resurrect after that
 -- must not be undone by a stale list.
 local DEATH_RETRY_SECONDS = 30
+-- OT3-1063 (finding 448): a recorded death on an actor alive here (a restarted peer loads it so):
+-- its body dies for real, in its own Self context (selfkill.lua), where the snapshot had the corpse.
+-- It used to die at its content spot, away from where every player had left the body.
+function actors.killHeld(cell, obj)
+    if obj:hasScript('scripts/mp/selfkill.lua') then return end
+    local key = refKeyOf(obj)
+    for i, a in ipairs(cell.deadSnap or {}) do
+        local o = actorOf(a)
+        if o and refKeyOf(o) == key then
+            table.remove(cell.deadSnap, i)
+            local cellArg = obj.cell and not obj.cell.isExterior and obj.cell.name or ''
+            retry.teleport(obj, cellArg, util.vector3(a.x, a.y, a.z), nil,
+                type(a.rotZ) == 'number' and { rotation = util.transform.rotateZ(a.rotZ) } or nil)
+            break
+        end
+    end
+    pcall(function() obj:addScript('scripts/mp/selfkill.lua', {}) end)
+end
 local function killRecorded(cell, now)
     local left = {}
     for _, wireKey in ipairs(cell.deathKeys or {}) do
@@ -3072,7 +4119,7 @@ local function killRecorded(cell, now)
         if okv and valid then
             local okd, dead = pcall(types.Actor.isDead, obj) -- a key that names a non-actor must not abort the holder tick
             if okd and not dead then
-                if not obj:hasScript('scripts/mp/selfkill.lua') then pcall(function() obj:addScript('scripts/mp/selfkill.lua', {}) end) end
+                actors.killHeld(cell, obj)
                 left[#left + 1] = wireKey -- until it reads dead
             end
         else
@@ -3138,6 +4185,7 @@ end
 actors._disposed = function() return disposed, disposedN end -- test handle
 
 function actors.noteCellDeaths(cellKey, keys)
+    if actors.greetOld then actors.greetOld.heard = actors.greetOld.heard or 0 end -- finding 2003
     -- OT3-781: A RECORD THAT NO LONGER LISTS A DEATH HAS FORGOTTEN IT (respawnpace.ts). The mark
     -- that guards a recorded death against the holder's bars is the server's word; once a state
     -- send for its cell leaves the actor out, it is no longer that word (s595: B kept the first
@@ -3152,6 +4200,9 @@ function actors.noteCellDeaths(cellKey, keys)
         lastRecord[cellKey] = { listed = listed, at = core.getRealTime() } -- OT3-839
         actors.drainDisposed() -- finding 158
         undisposeForgotten(cellKey, listed, lastRecord[cellKey].at)
+        for key, d in pairs(pendingDeaths) do -- finding 1493
+            if d.cellKey == cellKey and not listed[key] and lastRecord[cellKey].at - d.at > STATS_REVIVE_GUARD_S then pendingDeaths[key] = nil end
+        end
         for key, p in pairs(puppetActors) do
             if p.cellKey == cellKey and recordedDead[key] and not listed[key] then
                 recordedDead[key], killedAt[key] = nil, nil
@@ -3180,11 +4231,11 @@ function actors.noteCellDeaths(cellKey, keys)
             if held[cellKey] then
                 -- We simulate this cell: the body dies for real, in its own Self context
                 -- (dynamic stats are Self-gated; selfkill.lua is exactly that one write).
-                if not types.Actor.isDead(obj) then pcall(function() obj:addScript('scripts/mp/selfkill.lua', {}) end) end
+                if not types.Actor.isDead(obj) then actors.killHeld(held[cellKey], obj) end
             elseif puppetActors[key] then
                 killRecorded1(obj, key) -- OT3-616: no OnDeath for a death we were not shown
             else
-                pendingDeaths[key] = true
+                actors.keepDeath(key, obj, cellKey)
             end
         end
     end
@@ -3232,6 +4283,7 @@ end
 -- OT3-291 (scriptorders.lua): the actor a relayed body names, and a player's body here (the
 -- avatar on the peer, the puppet or our own player on a client).
 actors.actorOf = function(data) return actorOf(data) end
+function actors.scriptRise(obj) actors.scriptRisen[refKeyOf(obj)] = true end -- finding 630
 function actors.playerObjOf(id)
     return deps and deps.playerObjOf and deps.playerObjOf(id) or nil
 end
@@ -3257,10 +4309,18 @@ end
 -- next persuasion overwrote it). Forget the last-sent values for that cell; the next tick
 -- re-sends every actor's current state to the room.
 function actors.catchUpCell(cellKey)
+    if next(held) ~= nil then -- finding 536: also a fight in the next cell, which they see
+        for _, f in pairs(fightsHeld) do
+            local ok, seen = pcall(function() return shared.cellsVisible(actors.cellKeyOfObj(f.obj), cellKey) end)
+            if ok and seen then f.at = core.getRealTime() + FIGHT_AGAIN_S end
+        end
+    end
     local cell = cellKey and held[cellKey]
     if not cell then return end
     for _, tracked in pairs(cell.actors) do
         tracked.dispVal, tracked.equipFp = nil, nil
+        tracked.mindStamp, tracked.gearStamp = nil, nil -- finding 610: read them again, too
+        tracked.nextDisp, tracked.nextEquip = nil, nil -- finding 516: read at once, not on the next beat
         tracked.fxRefresh, tracked.nextFx, tracked.fxCatchUp = nil, nil, true -- OT3-1453: the newcomer hears the visible magic at once
     end
 end
@@ -3500,7 +4560,8 @@ function actors.placeHealOne(obj, cellKey, now)
         ph.judge(key, now, nil) -- mid-teleport, dead or fighting: nothing judged, the run restarts
         return
     end
-    local okS, swimming = pcall(types.Actor.isSwimming, obj)
+    -- Finding 520: types.Actor.isSwimming refuses a global script's object, and the refusal read as "dry".
+    local okS, _, swimming = pcall(mp.footing, obj)
     local okW, water = pcall(function() return obj.cell.waterLevel end)
     local verdict, drop = ph.judge(key, now, { x = body.x, y = body.y, z = body.z },
         { x = placed.x, y = placed.y, z = placed.z }, okS and swimming == true, okW and water or nil)
@@ -3526,8 +4587,69 @@ function actors.placeHealTick(now, byCell)
     for cellKey in pairs(held) do
         for _, obj in ipairs(byCell[cellKey] or {}) do
             guard.entry('actors.placeHealOne', actors.placeHealOne, obj, cellKey, now)
+            if mp.footing then guard.entry('actors.voidHealOne', actors.voidHealOne, obj, cellKey, now) end
         end
     end
+    actors.voidheal.sweep(now)
+end
+
+-- Finding 519: ANY LIVING ACTOR OF A HELD CELL WITH NOTHING BELOW IT is put back (voidheal.lua).
+actors.voidheal = require('scripts.mp.voidheal')
+
+-- The spots a lost body can go to, best first: { where it was last over a floor, beside the player it was
+-- made for, its placement, the land above it, beside the nearest player in the cell (never for an actor
+-- in the cell it is placed in) }.
+function actors.voidSpots(obj, key, cellKey)
+    local out, cell, p = {}, obj.cell, obj.position
+    local function add(what, x, y, z, rotation) out[#out + 1] = { what = what, x = x, y = y, z = z, rotation = rotation } end
+    local spot = actors.voidheal.spot(key, cellKey)
+    if spot then add('where it last stood', spot.x, spot.y, spot.z) end
+    local bornFor, near, nearD = actors.voidheal.bornFor(key), nil, nil
+    for id, a in pairs(deps.puppetsFn and deps.puppetsFn() or {}) do
+        local body = a.obj
+        if body and body:isValid() and cellKeyOf(body.cell) == cellKey then
+            local q = body.position
+            local d = id == bornFor and -1 or (q.x - p.x) ^ 2 + (q.y - p.y) ^ 2
+            if not nearD or d < nearD then near, nearD = body, d end
+        end
+    end
+    local function beside()
+        local x, y, z = mp.spotBeside(near, 1, 128)
+        if x then add('beside a player', x, y, z) end
+    end
+    if nearD == -1 then beside() end
+    local placed = obj.contentFile ~= nil and obj.startingCell == cell
+    if placed then
+        local at = obj.startingPosition
+        add('its placement', at.x, at.y, at.z, obj.startingRotation)
+    end
+    if cell.isExterior then add('the land above it', p.x, p.y, 0) end -- onGround starts at the land's height
+    if near and nearD ~= -1 and not placed then beside() end
+    return out
+end
+
+function actors.voidHealOne(obj, cellKey, now)
+    local carried = mp.footing(obj)
+    if carried == nil then return end -- not simulated now: it does not fall
+    local vh, key = actors.voidheal, refKeyOf(obj)
+    if not key then return end
+    if not carried and (obj.count == 0 or retry.pendingTeleport(obj) or types.Actor.isDead(obj)) then return end
+    local pos = obj.position
+    local verdict = vh.judge(key, now, pos, cellKey, carried)
+    if not verdict then return end
+    local line = string.format('[mp] %s (%s) fell out of the world in %s: body at (%.0f,%.0f,%.0f)',
+        tostring(obj.recordId), tostring(key), tostring(cellKey), pos.x, pos.y, pos.z)
+    if verdict == 'gaveup' then
+        print(line .. string.format(' -> put back %s times in %ss already: left for now', guard.int(vh.MAX_HEALS), guard.int(vh.HEAL_WINDOW)))
+        return
+    end
+    local spots = actors.voidSpots(obj, key, cellKey)
+    local to = spots[math.min(vh.heals(key) + 1, #spots)]
+    if not to then return end -- an interior with nobody in it: nobody misses it yet
+    vh.healed(key, now)
+    retry.teleport(obj, obj.cell.isExterior and '' or obj.cell.name, util.vector3(to.x, to.y, to.z), nil,
+        { rotation = to.rotation, onGround = true })
+    print(line .. string.format(' -> %s (%.0f,%.0f,%.0f)', to.what, to.x, to.y, to.z))
 end
 
 -- The cells this process holds, resolved (objects.lua polls their doors, #289).
@@ -3554,6 +4676,12 @@ function actors.cellKeyFor(key, obj)
     return cellKeyOf(obj.cell)
 end
 
+-- Finding 1460: the cell a body stands in, or is on its way to.
+function actors.bodyCell(obj)
+    local ok, at = pcall(function() return actors.cellKeyFor(refKeyOf(obj), obj) end)
+    return ok and type(at) == 'string' and string.lower(at) or nil
+end
+
 -- OT3-278: each part runs isolated (guard.step / guard.entry): one throwing cell stopped the
 -- broadcast for every later cell and the snapshot, and a throwing variants/ghosts tick took the
 -- attach sweep and the held-cell broadcast with it.
@@ -3561,9 +4689,14 @@ function actors.tick(now)
     guard.step('actors.flushSettlingMoves', actors.flushSettlingMoves, now)
     if onDeathWatch[1] then guard.step('actors.onDeathWatchTick', onDeathWatchTick, now) end
     guard.step('actors.variants.tick', variants.tick, now) -- OT3-268
+    if actors.heldOrdersTick then guard.step('scriptorders.heldTick', actors.heldOrdersTick, now) end -- finding 630 (scriptorders.lua)
     guard.step('actors.ghosts.tick', ghosts.tick, now) -- OT3-274: ghost fades
     if pendingRevives[1] then guard.step('actors.reviveRetryTick', actors.reviveRetryTick) end -- OT3-781
+    if actors.greetOld then guard.step('actors.greetingsTick', actors.greetingsTick, now) end -- finding 2003
+    if next(fightsHeld) ~= nil then guard.step('actors.fightsAgain', actors.fightsAgain, now) end -- finding 536
     guard.step('actors.drainDisposed', actors.drainDisposed) -- finding 158: stamped when disposed
+    if next(doneWaiting) then guard.step('actors.drainDoneWaiting', actors.drainDoneWaiting) end -- finding 703
+    if next(actors.fightsWaiting or {}) then guard.step('actors.fightsWaitTick', actors.fightsWaitTick, core.getRealTime()) end -- finding 862
     frameNo = frameNo + 1
     -- Non-holder: keep trying to puppet our cell's actors. Attaching ONLY on
     -- MP_ActorAuthorityInfo loses the race — that event lands on our PlayerCellChange,
@@ -3572,8 +4705,8 @@ function actors.tick(now)
     -- clients, yet the non-holder's NPCs ran their own AI and drifted hundreds of units.)
     -- attachActorPuppets is per-key idempotent, so re-running it is cheap and also picks up
     -- actors that spawn or wander in later.
-    if now - lastAttachSweep >= ATTACH_SWEEP_SECONDS then
-        lastAttachSweep = now
+    if now >= nextAttachSweep then
+        nextAttachSweep = shared.nextBeat(now, 'attach')
         local ownCell = deps.ownCellKeyFn()
         local holder = ownCell and holderOfCell[ownCell]
         if ownCell and holder and holder ~= deps.ownIdFn() and not held[ownCell] then
@@ -3582,6 +4715,7 @@ function actors.tick(now)
         -- OT3-1478: the neighbouring exterior cells' disabled actors too (CO_12's assassins
         -- stand in -25,19 while the player may be in -24,19).
         if ownCell then guard.step('actors.premarkNeighbours', actors.premarkNeighbours, ownCell) end
+        if ownCell and next(pendingDeaths) ~= nil then guard.step('actors.keptDeathsTick', actors.keptDeathsTick, ownCell) end
     end
 
     -- Holder broadcast loop: EVERY frame. The rate is set by the peer's own framerate cap
@@ -3593,27 +4727,39 @@ function actors.tick(now)
     -- peer's 50ms frames only cleared every SECOND frame, so a "15 Hz" stream was really 10 Hz,
     -- and the interpolator's 100ms render delay had no jitter margin left at that spacing.
     -- One knob, on the server, instead of two that alias against each other.
-    local okB, byCell = guard.entry('actors.actorsByCell', function() return next(held) and actorsByCell() or nil end)
+    -- Finding 618: before the scan. What it does (a teleport zeroes the count at once) is what the rows must say.
+    for _, cell in pairs(held) do
+        if cell.deathKeys then guard.entry('actors.killRecorded', killRecorded, cell, now) end
+    end
+    local okB, byCell = guard.entry('actors.actorsByCell', function() return next(held) and actorsByCell(true) or nil end)
     byCell = okB and byCell or {}
     if next(actors.departing) ~= nil then guard.step('actors.departTick', actors.departTick, now) end -- finding 068
     for cellKey, cell in pairs(held) do
-        if cell.deathKeys then guard.entry('actors.killRecorded', killRecorded, cell, now) end
+        if cell.waiting and byCell[cellKey] then guard.entry('actors.applyWaiting', actors.applyWaiting, cellKey, cell, byCell[cellKey], frameNo) end
+        if cell.settling then byCell[cellKey] = actors.withoutSettling(cell, byCell[cellKey], frameNo) end
         guard.entry('actors.broadcastCell', broadcastCell, cellKey, cell.epoch, cell, now, byCell[cellKey] or {})
     end
     guard.step('actors.placeHealTick', actors.placeHealTick, now, byCell) -- OT3-890: before the snapshot folds a fall
     if now - lastSnapshot >= SNAPSHOT_SECONDS then
         lastSnapshot = now
-        for cellKey, cell in pairs(held) do
-            guard.entry('actors.snapshotCell', snapshotCell, cellKey, cell.epoch)
-        end
+        actors.snapQueue = {}
+        for cellKey in pairs(held) do actors.snapQueue[#actors.snapQueue + 1] = cellKey end
+        actors.snapsPerFrame = math.max(8, math.ceil(#actors.snapQueue / 40)) -- finding 612: all within 2 s
+    end
+    -- OT3-2337: no scan, no snapshot. One with nobody in it would take the place of the cell's last one on the server.
+    for _ = 1, okB and actors.snapQueue and actors.snapsPerFrame or 0 do
+        local cellKey = table.remove(actors.snapQueue)
+        if not cellKey then actors.snapQueue = nil; break end
+        local cell = held[cellKey] -- nil: let go since
+        if cell then guard.entry('actors.snapshotCell', snapshotCell, cellKey, cell.epoch, byCell[cellKey] or {}) end
     end
     if next(pendingLoad) ~= nil and now - lastLoadCheck >= 0.5 then
         lastLoadCheck = now
         guard.step('actors.reportLoaded', actors.reportLoaded)
     end
 
-    if now - lastMirror >= 0.5 then
-        lastMirror = now
+    if now >= nextMirror then
+        nextMirror = shared.nextBeat(now, 'mirror')
         -- OT3-278: a puppet row whose body is gone (cell unloaded, removed) is dropped; nothing
         -- else removed it, and the table grew for the life of the world.
         for key, row in pairs(puppetActors) do
@@ -3645,12 +4791,19 @@ function actors.tick(now)
         for refId, count in pairs(authKills) do
             if mp.getDeadCount(refId) ~= count then mp.setDeadCount(refId, count) end
         end
+        -- Finding 611: THE REST IS FOR THE PAGE (window.omw.state). The peer has none: mp.set does
+        -- nothing there, and it scanned every actor of every held cell three times to feed it.
+        if mp.isSystem and mp.isSystem() then return end
         local ownCell = deps.ownCellKeyFn()
         -- Ids arrive over LSER as doubles: format as integers so "1" never reads as "1.0".
         local holderId = holderOfCell[ownCell]
         mp.set('authorityHolder', holderId and string.format('%.0f', holderId) or 'none')
         mp.set('isHolder', tostring(held[ownCell] ~= nil))
-        mp.set('actorCount', tostring(#cellActors(ownCell)))
+        -- OT3-2763: one question to the engine per person here (readBody), where each cost some 25, twice a second.
+        local ownActors = ownCell and actorsByCell(true, true)[ownCell] or {}
+        local rows = ownActors.rows or {}
+        mp.set('actorCount', tostring(#ownActors))
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
         -- Diagnostic: unfiltered active-actor census (distinguishes "filter too strict" from
         -- "content ships no actors"; the clean Example Suite ships none).
         local raw, census = 0, {}
@@ -3662,6 +4815,7 @@ function actors.tick(now)
         end
         mp.set('activeActorsRaw', tostring(raw))
         pcall(function() mp.set('actorCensus', json.encode(census)) end) -- OT3-278: json.encode throws on a NaN
+        -- @testhook end
         local puppeted = 0
         for _ in pairs(puppetActors) do puppeted = puppeted + 1 end
         mp.set('puppetedActors', tostring(puppeted))
@@ -3675,8 +4829,8 @@ function actors.tick(now)
         -- so the page's NPC path/facing/no-pose telemetry leaves it out.
         local me = world.players[1]
         local mePos = me and me:isValid() and me.position
-        for _, obj in ipairs(cellActors(ownCell)) do
-            local rec = obj.recordId
+        for i, obj in ipairs(ownActors) do
+            local rec, r = obj.recordId, rows[i]
             -- n: how many of this record stand in the cell. First-wins by record means two
             -- clients can be looking at DIFFERENT fish (s42 #117: slaughterfish_small 4859 u
             -- apart); a scenario compares records with n == 1 only.
@@ -3684,21 +4838,35 @@ function actors.tick(now)
             -- THE BODY THE HOLDER DRIVES, over a local-only twin of the same record: a twin
             -- stands still where the content placed it, and a scenario swung at it 150 u from
             -- the real NPC for a hundred swings (s157 #166: client 60 u, peer 153-213 u).
-            local puppeted = actors.isPuppetedActor(obj) == true
+            local puppeted = puppetActors[r and r.key or refKeyOf(obj)] ~= nil
             -- OT3-897: THE NEAREST OF TWO, not the engine's first. s401 on 358f964e: Seyda
             -- Neen's placed mudcrab stood 200 u from both players and bit B, while the row was a
             -- shore spawn from -3,-9 that had wandered onto the cell's west edge 1150 u off (n = 2);
             -- both players walked and snapped to that one, crossed into -3,-9 after it, and the
             -- fight ended with no swing. The one beside the player is the one a player fights.
             local d2
-            if mePos then local q = obj.position; d2 = (q.x - mePos.x) ^ 2 + (q.y - mePos.y) ^ 2 end
+            if mePos then local q = r or obj.position; d2 = (q.x - mePos.x) ^ 2 + (q.y - mePos.y) ^ 2 end
             if probe[rec] and actors.probePrefers(probe[rec].puppet == true, probeD2[rec], puppeted, d2) then
                 local n = probe[rec].n
                 probe[rec] = nil
                 probeN[rec] = n
             end
             if not probe[rec] then
-                local p = obj.position
+                local p = r or obj.position
+                local id = r and r.id or obj.id
+                local dead, yaw
+                if r then dead, yaw = r.dead, r.yaw else dead, yaw = types.Actor.isDead(obj), obj.rotation:getYaw() end
+                -- yaw: the drawn facing, which the page compares with the server's for the same
+                -- NPC (telemetry npcFacing) -- "they do 180s as they walk" was invisible in
+                -- every position metric (prod 2026-10-14).
+                -- id/net: WHICH stream is this body's -- the page matches it to its own poses
+                -- (telemetry npcPath), not to whichever actor happens to stand nearest.
+                probe[rec] = { x = p.x, y = p.y, yaw = yaw, dead = dead, n = probeN[rec] or 1, puppet = puppeted,
+                    id = id, net = deps.netIdOf and deps.netIdOf(obj, id) or nil,
+                    far = mePos and ((p.x - mePos.x) ^ 2 + (p.y - mePos.y) ^ 2) > 7168 * 7168 or nil }
+                probeD2[rec] = d2
+                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                -- z, guard and hp are read by scenarios alone.
                 -- `guard` so a scenario can find the actor that is supposed to REACT to a
                 -- bounty. Class is not otherwise visible from the harness, and "walks toward
                 -- you when you are wanted" is only meaningful about a guard.
@@ -3708,20 +4876,10 @@ function actors.tick(now)
                 -- reloaded alive reads dead here with hp climbing back up (s157).
                 local hp = -1
                 pcall(function() hp = types.Actor.stats.dynamic.health(obj).current end)
-                -- yaw: the drawn facing, which the page compares with the server's for the same
-                -- NPC (telemetry npcFacing) -- "they do 180s as they walk" was invisible in
-                -- every position metric (prod 2026-10-14).
-                -- id/net: WHICH stream is this body's -- the page matches it to its own poses
-                -- (telemetry npcPath), not to whichever actor happens to stand nearest.
-                probe[rec] = { x = p.x, y = p.y, z = p.z, yaw = obj.rotation:getYaw(), dead = types.Actor.isDead(obj),
-                    guard = isGuard, hp = hp, n = probeN[rec] or 1, puppet = puppeted,
-                    id = obj.id, net = deps.netIdOf and deps.netIdOf(obj) or nil,
-                    far = mePos and ((p.x - mePos.x) ^ 2 + (p.y - mePos.y) ^ 2) > 7168 * 7168 or nil }
-                probeD2[rec] = d2
-                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
                 -- OT3-278: enabled (true for every row: a disabled actor leaves activeActors, see
                 -- actorProbeOff below) and fight (the AI Fight setting, modified value).
                 local row = probe[rec]
+                row.z, row.guard, row.hp = p.z, isGuard, hp
                 row.enabled = obj.enabled
                 -- OT3-903: where the HOLDER has this body (z of the newest pose), for a puppet.
                 if puppeted then row.hz = (puppetActors[refKeyOf(obj)] or {}).hz end
@@ -3739,6 +4897,10 @@ function actors.tick(now)
                     -- effect reached the puppet's MagicEffects AND the draw, not only the relay.
                     local li = fx:getEffect('light')
                     row.light = li and li.magnitude or 0
+                    -- Finding 297 (s1700): Fire Shield (dagoth_ur_2's dagoth_ur_shield_01 while the
+                    -- Heart he reads has countHits 0), as the holder's effects reach this body.
+                    local fs = fx:getEffect('fireshield')
+                    row.fshield = fs and fs.magnitude or 0
                 end)
                 if mp.testActorFade then
                     pcall(function()
@@ -3779,6 +4941,14 @@ function actors.tick(now)
 end
 
 function actors.reset()
+    -- Finding 1904: whom nobody drives (the simulator went before the line did) may be in a fight or a chase this page began
+    -- itself. Those end here, too.
+    for _, obj in ipairs(world.activeActors) do
+        if not types.Player.objectIsInstance(obj) and not puppetActors[refKeyOf(obj)] then
+            pcall(function() obj:sendEvent('RemoveAIPackages', 'Combat') end)
+            pcall(function() obj:sendEvent('RemoveAIPackages', 'Pursue') end)
+        end
+    end
     -- Detach all puppets on session loss.
     for key, p in pairs(puppetActors) do
         if p.obj:isValid() then
@@ -3789,13 +4959,14 @@ function actors.reset()
             -- documented at the handoff site above; it just was not applied here. The puppet
             -- removes itself via mpPuppetDetached once AI is back on.
             actors.dropRelayedFx(key, p.obj) -- OT3-1453
-            pcall(function() p.obj:sendEvent('MP_Detach', {}) end)
+            pcall(function() p.obj:sendEvent('MP_Detach', { lost = true }) end) -- finding 1904
         end
     end
     variants.reset() -- OT3-268
     -- OT3-278: the modifiers were the session's character's; the server replays them on entry.
     -- dispApplied stays: it is what the engine value still carries.
-    dispMod, personalFor = {}, {}
+    dispMod, personalFor, actors.dispUnheard, actors.dispSaidAt, actors.dispUnsaid = {}, {}, {}, {}, {}
+    actors.personalOf, actors.personalBody = {}, {} -- finding 564
     held = {}
     holderOfCell = {}
     infoEpoch = {}
@@ -3809,8 +4980,11 @@ function actors.reset()
     movedTo = {}
     pendingDeaths = {}
     sawDie = {}
+    actors.scriptRisen = {}
+actors.risen = {} -- finding 529: refKey -> true: the server brings it back, its place is still to be given
     pendingRevives, killedAt, recordedDead = {}, {}, {} -- OT3-781
     netDeadAt, lastRecord = {}, {} -- OT3-839
+    actors.greetingsOld() -- finding 2003
 end
 
 function actors.init(d)
@@ -3823,6 +4997,12 @@ function actors.init(d)
         combatMemory = actors.combatMemory, -- OT3-562: the fight's GetAttacked ...
         aiPackageState = actors.aiPackageState, -- ... and GetTarget, for the phase's clients
         follow = followVariant, -- OT3-271
+        takeHitPos = takeHitPos, -- finding 633
+        blowNews = actors.blowNews, stoodUp = actors.stoodUp, -- finding 1977
+        isStruck = function(obj) return actors.struck[refKeyOf(obj)] == true end, -- finding 2101
+        lastBlowBy = actors.lastBlowBy, -- finding 639
+        effectsOf = effectsDelta, applyEffects = function(obj, fx) applyScriptState(obj, { fx = fx }) end, -- finding 864
+        standPose = function(orig, p, cellKey) return actors.grantPose(orig, p, cellKey) end,
     })
     ghosts.init({ playerObjOf = function(id) return deps.playerObjOf and deps.playerObjOf(id) or nil end }) -- OT3-274
 end

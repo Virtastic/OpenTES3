@@ -1,7 +1,9 @@
 #include "spellcasting.hpp"
 
+#include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadmgef.hpp>
+#include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadstat.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/resourcehelpers.hpp>
@@ -31,6 +33,17 @@
 
 namespace MWMechanics
 {
+    namespace
+    {
+        /** Finding 532 (sim peer): does the strike of `caster`'s weapon on `target` wait for the
+         *  verdict on its blow? mwmp/strikehold.hpp. */
+        bool strikeWaits(const MWWorld::Ptr& caster, const MWWorld::Ptr& target)
+        {
+            return MWMP::isSimPeer() && !caster.isEmpty() && MWMP::isAvatar(caster.getCellRef().getRefNum())
+                && forksForStriker(target);
+        }
+    }
+
     CastSpell::CastSpell(
         const MWWorld::Ptr& caster, const MWWorld::Ptr& target, const bool fromProjectile, const bool scriptedSpell)
         : mCaster(caster)
@@ -135,8 +148,23 @@ namespace MWMechanics
 
             ESM::EffectList effectsToApply;
             effectsToApply.mList = applyPair.second;
+            // Finding 966: a peaceful actor in the blast of a player's enchanted strike is everybody's. Like the
+            // one that was struck it waits for the scripts, which give the player a private copy to fight.
+            if (mStrike && strikeWaits(mCaster, applyPair.first))
+            {
+                holdStrike(applyPair.first, effectsToApply, true);
+                continue;
+            }
             inflict(applyPair.first, effectsToApply, rangeType, true);
         }
+    }
+
+    void CastSpell::holdStrike(const MWWorld::Ptr& victim, const ESM::EffectList& effects, bool splash) const
+    {
+        MWMP::HeldStrike held{ victim.getCellRef().getRefNum(), mId.serializeText(), {}, splash };
+        for (const ESM::IndexedENAMstruct& effect : effects.mList)
+            held.mIndexes.push_back(static_cast<int>(effect.mIndex));
+        MWMP::recordHeldStrike(mCaster.getCellRef().getRefNum(), std::move(held));
     }
 
     void CastSpell::launchMagicBolt() const
@@ -253,6 +281,27 @@ namespace MWMechanics
         if (!exploded)
             explodeSpell(effects, target, range);
 
+        // Finding 1616: harm that a player's creature does to a peaceful person who fights them is that player's
+        // own fight: like a blast of the player's (finding 966) it waits for the scripts, which stand up a private copy.
+        if (targetIsActor && !targetIsDeadActor)
+            if (const int player = creatureForksFor(mCaster, target); player > 0)
+            {
+                // What its weapon does as it strikes waits for that blow, which asks for the fight: a request of its
+                // own came first, and the blow's, a moment later, was dropped with its damage.
+                MWMP::HeldStrike held{ target.getCellRef().getRefNum(), mId.serializeText(), {}, exploded || !mStrike, true };
+                bool harms = false;
+                for (const auto& effect : params.getEffects())
+                {
+                    held.mIndexes.push_back(static_cast<int>(effect.mEffectIndex));
+                    harms = harms || (store.find(effect.mEffectId)->mData.mFlags & ESM::MagicEffect::Harmful);
+                }
+                if (harms)
+                {
+                    MWMP::recordHeldStrike(MWMP::avatarOfPlayer(player), std::move(held));
+                    return;
+                }
+            }
+
         if (!target.isEmpty())
         {
             if (!params.getEffects().empty())
@@ -314,9 +363,21 @@ namespace MWMechanics
             isProjectile = (weapclass == ESM::WeaponType::Thrown || weapclass == ESM::WeaponType::Ammo);
         }
         int type = enchantment->mData.mType;
+        mStrike = type == ESM::Enchantment::WhenStrikes;
+
+        // OT3-1063 finding 412: THE OWNER'S STRIKE ON A PUPPET IS NOT THE ONE THAT LANDS. The sim
+        // peer's avatar rolls the same blow, casts this enchantment natively (the effect itself is
+        // never forwarded: spelleffects.cpp onStrike), drains its copy's charge and counts the
+        // Enchant use. This engine's independent roll also drained the local copy (the server keeps
+        // the lower of the two figures for a weapon, so every swing drained as often as EITHER roll
+        // hit) and counted Enchant on hits the peer missed. Here the strike only ticks the local
+        // copy cosmetically; the charge comes back with the avatar's item states, the use as
+        // SelfSkillUse (avatar.lua). Empty registry in single player: never true there.
+        const bool strikeIsPeers = type == ESM::Enchantment::WhenStrikes && mCaster == getPlayer()
+            && !mTarget.isEmpty() && MWMP::isPuppet(mTarget.getCellRef().getRefNum());
 
         // Check if there's enough charge left
-        if (!godmode
+        if (!godmode && !strikeIsPeers
             && (type == ESM::Enchantment::WhenUsed || (!isProjectile && type == ESM::Enchantment::WhenStrikes)))
         {
             int castCost = getEffectiveEnchantmentCastCost(*enchantment, mCaster);
@@ -362,13 +423,36 @@ namespace MWMechanics
         }
         else if (type == ESM::Enchantment::WhenStrikes)
         {
-            if (mCaster == getPlayer())
+            // finding 412: the avatar's landed strike is the one that counts (avatar.lua forwards it).
+            if (isPlayerOrAvatar(mCaster) && !strikeIsPeers)
                 mCaster.getClass().skillUsageSucceeded(mCaster, ESM::Skill::Enchant, ESM::Skill::Enchant_CastOnStrike);
         }
 
+        // Finding 532: a player's strike on an actor whose blow may be withheld for a private fight
+        // waits for that verdict (strikehold.hpp). The charge and the skill use above are the
+        // blow's; what the wielder gets lands now; the victim's effects land where the blow went.
+        if (mStrike && strikeWaits(mCaster, mTarget))
+        {
+            if (!isProjectile)
+                inflict(mCaster, enchantment->mEffects, ESM::RT_Self);
+            ESM::EffectList victims;
+            for (const ESM::IndexedENAMstruct& effect : enchantment->mEffects.mList)
+                if (isProjectile || effect.mData.mRange != ESM::RT_Self)
+                    victims.mList.push_back(effect);
+            holdStrike(mTarget, victims, false);
+            // Finding 966: its blast (inflict's, which did not run) still reaches the others who stand there.
+            if (isProjectile)
+                explodeSpell(enchantment->mEffects, mTarget, ESM::RT_Self);
+            explodeSpell(enchantment->mEffects, mTarget, ESM::RT_Touch);
+            explodeSpell(enchantment->mEffects, mTarget, ESM::RT_Target);
+            return true;
+        }
+
+        // Finding 1892: nor is what it does to the wielder: the avatar's strike puts it on the body and the peer tells
+        // the owner. From here as well it was there twice, and on blows that missed on the peer too.
         if (isProjectile)
             inflict(mTarget, enchantment->mEffects, ESM::RT_Self);
-        else
+        else if (!strikeIsPeers)
             inflict(mCaster, enchantment->mEffects, ESM::RT_Self);
 
         if (isProjectile || !mTarget.isEmpty())

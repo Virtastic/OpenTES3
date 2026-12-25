@@ -2,14 +2,18 @@
 #define OPENMW_COMPONENTS_RESOURCE_IMAGEMANAGER_H
 
 #include <osg/Image>
+#include <osg/observer_ptr>
 #include <osg/Texture2D>
 #include <osg/ref_ptr>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 
 #include <components/vfs/pathutil.hpp>
 
+#include "cutoffimages.hpp"
+#include "imagerelease.hpp"
 #include "resourcemanager.hpp"
 
 namespace osgDB
@@ -41,9 +45,23 @@ namespace Resource
         /// Returns the dummy image if the given image is not found.
         osg::ref_ptr<osg::Image> getImage(VFS::Path::NormalizedView path, bool disableFlip = false);
 
+        /// OT3-1653: frees the bytes of a file image the WebGPU renderer has uploaded (`uploads`: the live
+        /// textures of it that have), if they and the cache are its only holders. A later getImage of the
+        /// file decodes it again.
+        ImageRelease releaseUploaded(osg::Image& image, int uploads);
+
+        /// Finding 1350: once a frame, on the thread that draws. A picture whose read failed while the connection
+        /// was away gets its real bytes when the page has them; the game never waits for one.
+        void refillCutOff();
+        /// Whether this file could not be read and somebody wears the warning picture for it.
+        bool isCutOff(VFS::Path::NormalizedView path) const { return mCutOff.holds(path.value()); }
+
         osg::Image* getWarningImage();
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
+
+        /// OT3-2819: the bytes of the pictures the cache holds (those whose bytes were freed count as nothing).
+        std::size_t getCachedBytes() const;
 
         /// OT3-1070: [General] build missing mipmaps (the page's ?mipgen=). On the web, a world
         /// texture stored block-compressed without mips (Resource::buildsMissingMips) is decoded
@@ -67,12 +85,25 @@ namespace Resource
         std::shared_ptr<GeneratedMaps> mGeneratedMaps;
 
         osg::ref_ptr<osg::Image> mWarningImage;
+        CutOffImages<osg::Image, osg::ref_ptr<osg::Image>, osg::observer_ptr<osg::Image>> mCutOff;
         osg::ref_ptr<osgDB::Options> mOptions;
 
         ImageManager(const ImageManager&);
         void operator=(const ImageManager&);
     };
 
+    // Set by the engine (ImageManager), called by the WebGPU bridge on the main thread.
+    struct UploadedImageHooks
+    {
+        std::function<ImageRelease(osg::Image& image, int uploads)> mRelease;
+        // The file decoded again, for a texture made from an image that was already freed.
+        std::function<osg::ref_ptr<osg::Image>(const osg::Image& image)> mReload;
+    };
+    inline UploadedImageHooks& uploadedImageHooks()
+    {
+        static UploadedImageHooks hooks;
+        return hooks;
+    }
 }
 
 #endif

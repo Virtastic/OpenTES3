@@ -80,6 +80,24 @@ enforce = "refuse"
 webgpu = "opt-in"
 webgpuFor = []
 
+# [fx]
+# OT3-1743: the live per-effect kill list (hotfix 15's look defaults). Name an effect to boot every
+# browser without it at its next page load, as ?x=0 would: ssao, godrays, volfog, hdr, adapt,
+# filmic, caustics, foam, uwcolor, pbr, gennormals, bloom, vd24k, grass. Edit, then restart opentes3-mp; no rebake. Empty = all on per tier.
+# ghosts (OT3-2475): off draws friends at another stage of a quest the old way, every layer over the next.
+# Lamps, moon and shadows (OT3-1065): lampamb, lampshadow, roomshape, lavalight, peoplecap, moonlight, suncap, lampcolour, daycolour, contact.
+# Smooth edges on high (OT3-2069; off = the pass the other tiers have): smaa.
+# The outdoor looks (OT3-1065): distland, seastate, shore, stars, grasstint, wind, grain, relief, ownstage, todease, blizzard, mirror, farlamps, farhills, plume, animblend.
+# idlegestures: people who stand about stretch, look round and dance (off = the plain idle, as before 2026-12-25;
+# the simulator hears it too: its own people are moved by their idles again, finding 1970).
+# WebGPU's off switches, not looks (docs/WEBGPU.md): wgappear (new things wait off the main thread),
+# wgfadehold (the black after a door waits for a whole picture),
+# wgkeep (an unchanged object's draw is taken from the frame before; off = every one worked out anew, slower),
+# wgshipped (a browser without a list of its own prepares the shipped pipelines).
+# startbytes: the first start waits only for the bytes it reads (finding 1930; off = for whole pieces and the intro, 250 MB, as before).
+# exact: the bytes a place needs come before the 2 MB pieces around them (finding 2074; off = whole pieces only, as before).
+# off = []
+
 [auth]
 # Password sign-in only ever reaches loopback/harness (auth/routes.ts:325); SSO-only removes the
 # dead path. The sim peer still signs in with [server] password.
@@ -115,9 +133,14 @@ dashboardToken = ""
 # requireTotp = false            # = default
 
 [server]
-# OT3-308 (docs/CAPACITY-2026-11-16.md; DECISIONS-V2 OT3-535 decision 9): 30 is the largest
-# population measured with the sim peer. Cap at the invite list so a leaked link cannot crowd it.
-maxPlayers = 30
+# 128: the maintainer's decision for the release (2026-12-24; 256 and 30 before). It counts heads; what keeps the world
+# at real speed is the admission valve below: when the sim peer is full, somebody who would open a NEW area waits
+# in the queue, entries into areas already held and reconnects always get in. Measured so far
+# (docs/CAPACITY-2026-11-16.md): 100 players in shared towns ran at full speed on one peer; 128 is not measured yet (s128 and o128, 24 December).
+maxPlayers = 128
+# Finding 1038: newcomers wait in line, before they make a character, while the world runs under 95 % of real time for
+# 30 s; nobody inside is touched. The valve below never judges a new character. Off until the maintainer switches it on.
+# holdJoinsSimReal = 0.95
 
 [simPeer]
 # OT3-308 admission valve (decision 9): a peer at 72 held cells or under 0.9 sim/real takes no NEW
@@ -125,6 +148,9 @@ maxPlayers = 30
 # reconnects always get in. One peer, no cluster (below).
 admitHeldCellsPerPeer = 72
 admitMinSimReal = 0.9
+# Finding 2152: how long somebody may be kept waiting there, in minutes; then they come in although it is busy, one every 30 s.
+# Off until the maintainer switches it on. At once, without a restart: /live admitMaxWaitMin 15 (and /live admitCells 100).
+# admitMaxWaitMin = 15
 # OT3-698 far-actor AI (off until a soak measures it): actors farther than farAiDistance from every
 # player body, doing only ambient AI (standing, wandering), run their AI every farAiEvery-th frame.
 # farAi = true
@@ -137,7 +163,7 @@ admitMinSimReal = 0.9
 # at sim/real 0.61 (docs/CAPACITY-2026-11-16.md). 100 players need several peers.
 # Turn it on ONLY after the cluster soak passed (docs/PEER-CLUSTER-RUNBOOK.md section 2, run with
 # --cluster 5:1) and with the maintainer's go-ahead for that deploy. Then, in place:
-#   1. [server] maxPlayers = 100 (above); leave measuredCapacityPerRegion unset (it would be
+#   1. [server] maxPlayers (above) stays the head count; leave measuredCapacityPerRegion unset (it would be
 #      multiplied by the 5 slots, and nothing has measured it yet);
 #   2. uncomment the lines below (they stay in this [simPeer] table, then open its sub-table);
 #   3. deploy with --config-profile production: the playtest profile refuses simpeer.cluster
@@ -270,6 +296,8 @@ maxBusyMin = 10
 # [rules]  restClock = "character"       a rest moves the rester's own script clock in full (OT3-1096)
 # [rules]  playerCollision = "off"       strangers do not block doorways
 # [rules]  partyCredit = "adjacent"      party quest credit only for a member one stage behind
+# [rules]  partyTarget = "leader"         "needed": a friend whose quest wants somebody dead whom the leader killed before gets them alive, leader helping (finding 1802); "story": also when a quest of theirs still needs somebody there to speak whom the leader's world no longer has (finding 2270)
+# [rules]  partyKill = "shared"           "needed": two friends have the same order to kill; the one who struck no blow keeps the person while another quest of theirs needs them to speak (finding 2097)
 # [economy] merchantPurse = "character"  each character sees its own merchant gold
 # [economy] fixedStockRestockHours = 72  a merchant's sold one-of stock returns after 3 game days;
 #                                        quest and bound items never do (OT3-640)
@@ -292,12 +320,18 @@ maxBusyMin = 10
 # Added since the 2026-11-09 build (OT3-327; the checker reports any of them moved):
 # [rules]  thiefShout = true             a reported theft's witness shouts "Thief!" (OT3-510)
 # [economy] handUnlocksShared = false    a lock one player opened stays locked for others (OT3-381)
-# [sharing] ownLocalScripts = ["pub_*"]  publicans' rent scripts filed per character
+# [sharing] ownLocalScripts = ["pub_*", "hessionscript"]  publicans' rent scripts filed per character
 # [limits] pickpocketCheck, doorLinkCheck, peerRecordIdCheck, peerPoisonCheck, spellCheck, progressCheck = "observe"
 # [limits] maxVisiblePlayers = 50        0 = no cap (WARN)
 # [limits] peerCrashQuarantine = true    a crash-the-peer input is cut off after two crashes
 # [limits] coalesceWrites = true         OT3-525, open decision (OT3-535 C1); ships on
+# [limits] compressMessages = true       false = no message to or from players is compressed (finding 1950: late answers from about 200 players); 1 to 2 % more bytes; needs a restart
+# [limits] crowdWriteMs = 0              16 = with 150 or more online, news of others waits up to 16 ms for more, never in a fight (OT3-2245)
+# [limits] mwdataMbit = 0  at most this many Mbit/s for all game file downloads together, fair between people; 0 = no ceiling (OT3-3071).
+#   Below the measured speed of the server's line, at least 1 for each place. Live, no restart: a number in <data dir>/mwdata-mbit counts instead.
+#   Does not count openmw.wasm and openmw.data (15 MB a visitor): the engine container sends those.
 # [phases] requireMatchingTables = true  refuse players while the tables do not fit the content list
+# [persist] stuckRepair = "apply"          at the login, gives a character stuck by an old fault back what it lost; "off" does nothing; never "report" first and "apply" later (finding 942)
 # [persist] viewIdleDays = 60            idle characters' per-cell copies pruned after 60 days
 # [moderation] appealContact = ""        INFO here; the production profile WARNs when empty
 # [gateway.layers] enabled = false, hubCells = []   unproven; hubCells without layers is an ERROR

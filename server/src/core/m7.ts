@@ -14,6 +14,7 @@ import type { LTable, LValue, JsLike } from '../proto/lser';
 import { lToJs, str } from '../proto/lser';
 import { fanOut } from '../proto/fanout';
 import type { Player, Roster } from './players';
+import { itemSources, MINT_CREDIT_N } from './itemsource';
 import { WorldClock } from './worldtime';
 import { WeatherRegions } from './weather';
 import type { RegionTable } from './regiontable';
@@ -24,8 +25,12 @@ import { RecordStore, RECORD_KINDS, type RecordKind, type CustomRecord } from '.
 import { log } from '../log';
 import { cureCheck } from './curecheck';
 import { metrics } from '../metrics';
-import { validateRecord, enchantPoints, type MagicCosts } from './recordschema';
+import { validateRecord, enchantPoints, MAX_NAME, type MagicCosts } from './recordschema';
+import { brewLimits } from './brewlimit';
 import { noteTimeSkip } from './stalestates';
+import { mapTilesOf, parseTiles, putMapTiles, TILES_PER_REPLY } from './maptiles';
+import { addShown, parseShown } from './mapshown';
+import { beat, guardedInterval, guardedTimeout } from './beat';
 
 const MAX_CELL_KEY = 128;
 // A DoS bound, not a gameplay bound. 1024 is inside what a thorough player explores across
@@ -36,6 +41,10 @@ const MAX_MAP_CELLS = 8192;
 // inside one Vvardenfell + mainland campaign, and the oldest -- Seyda Neen -- went first.
 // ~64 KB per doc at the cap; the welcome record stays well under maxMsgBytes.
 const MAX_EXPLORED = 8192;
+// Finding 723: a cell is entered every few seconds at most; a reconnect sends what it could not.
+const MAX_TILE_MSGS_PER_MIN = 60;
+const MAX_TILE_ASKS_PER_MIN = 4;
+const TILE_LINE_BYTES = 64 * 1024; // finding 707: what may wait on the line before the next part
 const MAX_RECORD_FIELDS = 128;
 // A DEPLOYMENT-WIDE CEILING ON CUSTOM RECORDS (the store is shared by every world since backlog
 // 315), for the same reason regions have one and for a worse consequence. Every RecordCreate is appended to the store, INSERTed into SQLite, and -- this is
@@ -137,6 +146,9 @@ export function clampRecordValue(data: unknown, kind?: string): void {
   const cap = kind === 'potion' ? MAX_POTION_VALUE : MAX_ITEM_VALUE;
   if (typeof d['value'] === 'number') d['value'] = Math.max(0, Math.min(cap, Math.floor(d['value'])));
   if (typeof d['weight'] === 'number' && d['weight'] < 0) d['weight'] = 0;
+  // Finding 1695: the name boxes take up to 2,048 characters. A longer name is cut, not refused: with the record went the
+  // item, the gem and the gold. Never through the middle of a character.
+  if (typeof d['name'] === 'string' && d['name'].length > MAX_NAME) d['name'] = d['name'].slice(0, MAX_NAME).replace(/[\ud800-\udbff]$/, '');
 }
 // (recordWithinCaps moved to recordschema.ts validateRecord; the value clamp above runs before it.)
 
@@ -165,6 +177,9 @@ const M7_EVENTS = new Set([
   'WorldModRegion',
   'RecordCreate',
   'WorldMapExplored',
+  'WorldMapTiles',
+  'WorldMapTilesGet',
+  'MapShown',
 ]);
 
 interface M7Ctx {
@@ -182,6 +197,8 @@ interface M7Ctx {
   maySkipTime?(player: Player): { may: true } | { may: false; why: Msg }; // OT3-721: a coded reason
   /** OT3-108: rest/wait move a personal clock offset instead of asking for the world's. */
   restsPersonal?(): boolean;
+  /** Finding 591: the peer that simulates a cell (it heals a sleeper's followers). */
+  peerFor?(cellKey?: string): Player | undefined;
   /** OT3-278: [rules] restSky: 'shared' (absent: only whole days of a rest offset reach the
    *  client's clock) or 'personal' (the OT3-108 rule: the whole offset). */
   restSky?(): 'shared' | 'personal';
@@ -272,7 +289,7 @@ export class WorldM7 {
   start(): void {
     this.clock.start();
     if (!this.resetTimer) {
-      this.resetTimer = setInterval(() => { this.weather.sweepSilent(); void this.sweepResets(); }, RESET_TICK_MS);
+      this.resetTimer = guardedInterval('m7', beat({ weather: () => this.weather.sweepSilent(), cellResets: () => this.sweepResets() }), RESET_TICK_MS);
       this.resetTimer.unref();
     }
   }
@@ -320,7 +337,7 @@ export class WorldM7 {
         const hrs = wholeRestHours(body.get('advanceHours'));
         if (reason === 'rest' && typeof hrs === 'number' && hrs >= 1) cureCheck.noteCause(player, 'rest');
         if ((reason === 'rest' || reason === 'wait') && this.ctx.restsPersonal?.()) {
-          this.personalRest(player, hrs);
+          if (this.personalRest(player, hrs)) this.followersRest(player, body.get('slept'), hrs as number);
           break;
         }
         const verdict = this.ctx.maySkipTime?.(player) ?? { may: true };
@@ -340,6 +357,9 @@ export class WorldM7 {
       case 'WorldModRegion': this.weather.handleModRegion(player, body); break;
       case 'RecordCreate': this.recordCreate(player, body); break;
       case 'WorldMapExplored': this.mapExplored(player, body); break;
+      case 'WorldMapTiles': this.mapTiles(player, body); break;
+      case 'WorldMapTilesGet': this.mapTilesGet(player); break;
+      case 'MapShown': this.mapShown(player, body); break;
     }
     return true;
   }
@@ -358,6 +378,14 @@ export class WorldM7 {
     // goes out: a client waiting on RecordsSync to know the set has arrived must not wait forever.
     player.knownRecords ??= new Set(); // (chat history may already have named some)
     this.sendRecordsSync(player, this.ctx.records.authoredBy(player.accountKey).filter((r) => !r.quarantined));
+    // Finding 609: and those the join record names, whoever made them. The Welcome is no event, so
+    // nothing shipped them: a friend's potion or sword in the pack was an unknown id to the page that
+    // restored it, was not created, and the next declaration of the pack dropped it.
+    const doc = this.ctx.players?.getCached(player.charId);
+    if (doc) {
+      const { inventory, equipment, spells, quickKeys, selection, actives } = doc;
+      this.deliverRecords(player, { inventory, equipment, spells, quickKeys, selection, actives } as unknown as JsLike);
+    }
   }
 
   /** OT3-81: lazy delivery. Called before any event body goes to `player`: ships (ahead of that
@@ -400,11 +428,11 @@ export class WorldM7 {
   }
 
   /** OT3-108: a rest/wait moves this character's clock offset, never the world's. */
-  private personalRest(player: Player, measured: unknown): void {
+  private personalRest(player: Player, measured: unknown): boolean {
     const hours = wholeRestHours(measured); // OT3-658 (a jail sentence comes straight here)
     if (typeof hours !== 'number' || !Number.isFinite(hours) || hours <= 0 || hours > MAX_PERSONAL_HOURS) {
       log('warn', 'time.request_dropped', { from: player.name, hours: String(hours) });
-      return;
+      return false;
     }
     let total = 0;
     this.ctx.players?.update(player.charId, (doc) => {
@@ -419,6 +447,14 @@ export class WorldM7 {
     noteTimeSkip(player, hours); // OT3-968: items recharge over the skipped hours
     log('info', 'time.personal', { from: player.name, hours, total });
     player.peer.sendEvent('TimeOffset', this.offsetBody(total));
+    return true;
+  }
+
+  /** OT3-1063 finding 591: the slept hours of an accepted rest (a bed, a trip, jail; the client's
+   *  word, never more than it skipped) go to the peer, which heals this player's followers. */
+  private followersRest(player: Player, slept: unknown, rested: number): void {
+    if (typeof slept !== 'number' || !Number.isFinite(slept) || slept <= 0) return;
+    this.ctx.peerFor?.(player.cellKey)?.peer.sendEvent('FollowersRest', { id: player.id, hours: Math.min(slept, rested) });
   }
 
   onDisconnect(playerId: number): void {
@@ -473,7 +509,10 @@ export class WorldM7 {
       const rec = this.ctx.records.get(id);
       return !!rec && rec.kind === 'enchantment' && !rec.quarantined
         && (rec.byAccount === accountKey || !!player.knownRecords?.has(id));
-    }, magic ? {
+    }, {
+      // OT3-2158: the potion is judged by its brewer's Alchemy, Intelligence, Luck and running potions.
+      ...(kind === 'potion' ? { brew: brewLimits(this.ctx.players?.getCached(player.charId)?.stats, player, (id) => this.ctx.records.get(id)) } : {}),
+      ...(magic ? {
       magic,
       // OT3-581: the enchantment an item names must fit the item's capacity.
       enchantPoints: (id) => {
@@ -481,7 +520,8 @@ export class WorldM7 {
         const d = rec?.kind === 'enchantment' ? rec.data as Record<string, unknown> : undefined;
         return d ? enchantPoints(d['effects'], d['type'], magic) : undefined;
       },
-    } : undefined) ?? this.bookTextOverBudget(kind, jsData, accountKey);
+      } : {}),
+    }) ?? this.bookTextOverBudget(kind, jsData, accountKey);
     if (verdict) {
       metrics.recordsRefused.inc();
       log('warn', 'records.dropped', { from: player.name, account: accountKey, kind, why: verdict.why });
@@ -505,15 +545,17 @@ export class WorldM7 {
     this.recordQueue = this.recordQueue
       .then(async () => {
         // #60/#323: an identical body (same kind, same data) is the SAME record -- two players
-        // brewing the same potion share one id instead of bloating the doc. Looked up inside
+        // brewing the same potion share one id instead of bloating the doc (a spell or an enchantment is its maker's: findings 1691, 1696). Looked up inside
         // the queue so two identical creates in flight cannot both mint.
         // OT3-81: a hash lookup (RecordStore.byContent), not a scan of every record.
-        const existing = this.ctx.records.findByContent(kind, json);
+        const existing = this.ctx.records.findByContent(kind, json, accountKey);
         if (existing) {
           log('info', 'records.deduped', { recordNetId: existing.recordNetId, kind, by: accountKey });
           const asker = this.ctx.roster.get(playerId);
           asker?.peer.sendEvent('RecordCreateAck', { tempId, recordNetId: existing.recordNetId });
           if (asker) (asker.knownRecords ??= new Set()).add(existing.recordNetId); // it can build it from its own body
+          // Finding 399: the brew made under the local id arrives in the pack as this id.
+          if (asker) itemSources.credit(asker, 'minted', existing.recordNetId, MINT_CREDIT_N, asker.cellKey, Date.now(), true);
           // A masked attempt is still evidence, though it minted nothing new.
           if (masked.length > 0) this.ctx.noteRecordTexts?.(player, kind, existing.recordNetId, texts);
           return;
@@ -550,6 +592,7 @@ export class WorldM7 {
         const creator = this.ctx.roster.get(playerId);
         creator?.peer.sendEvent('RecordCreateAck', { tempId, recordNetId: record.recordNetId });
         if (creator) (creator.knownRecords ??= new Set()).add(record.recordNetId);
+        if (creator) itemSources.credit(creator, 'minted', record.recordNetId, MINT_CREDIT_N, creator.cellKey, Date.now(), true); // finding 399
         // OT3-81: no push to the rest of the world. Whoever is shown an item bearing this id is sent
         // the record first (deliverRecords), which is when it can matter to them.
       })
@@ -692,6 +735,55 @@ export class WorldM7 {
     }
     // OT3-59: the map is the character's own. It is kept above and replayed to them at join
     // (exploredFor); no other player is told what they have explored.
+  }
+
+  // Finding 723: C->S WorldMapTiles {tiles={{cellKey, px}}}, the painted map of cells it explored.
+  private mapTiles(player: Player, body: LTable): void {
+    if (player.system || !this.ctx.players) return;
+    const w = this.mapTileWindow(player);
+    const tiles = ++w.n > MAX_TILE_MSGS_PER_MIN ? 'rate'
+      : parseTiles(body.get('tiles'), this.ctx.players.getCached(player.charId)?.explored);
+    if (typeof tiles === 'string') { log('warn', 'map.tiles_dropped', { from: player.name, why: tiles }); return; }
+    try { putMapTiles(this.ctx.players.database, player.charId, tiles); }
+    catch (err) { log('warn', 'map.tiles_failed', { from: player.name, error: String(err) }); } // a picture, never the session
+  }
+
+  private mapTileWindow(player: Player): { at: number; n: number; asks: number } {
+    const now = Date.now();
+    const w = player.mapTileWindow;
+    return w && now - w.at < 60_000 ? w : (player.mapTileWindow = { at: now, n: 0, asks: 0 });
+  }
+
+  // C->S WorldMapTilesGet {}: once after a login; answered in parts, the last one marked.
+  private mapTilesGet(player: Player): void {
+    if (player.system || !this.ctx.players) return;
+    if (++this.mapTileWindow(player).asks > MAX_TILE_ASKS_PER_MIN) return;
+    const all = mapTilesOf(this.ctx.players.database, player.charId);
+    // Finding 707: a much-travelled map is over 1 MB, and a client with 1 MB unread is dropped (and asks
+    // again): one part at a time, the next when the line has taken the last ones.
+    clearTimeout(this.mapPumps.get(player));
+    const part = (i: number): void => {
+      if (i > 0 && this.ctx.roster.get(player.id) !== player) return;
+      const behind = i > 0 && (player.peer.bufferedBytes ?? 0) > TILE_LINE_BYTES;
+      if (!behind) {
+        const last = i + TILES_PER_REPLY >= all.length;
+        player.peer.sendEvent('WorldMapTiles', { tiles: all.slice(i, i + TILES_PER_REPLY) as never, ...(last ? { last: true } : {}) });
+        if (last) { this.mapPumps.delete(player); return; }
+      }
+      const t = guardedTimeout('map_tiles', () => part(behind ? i : i + TILES_PER_REPLY), behind ? 100 : 15);
+      t.unref?.();
+      this.mapPumps.set(player, t);
+    };
+    part(0);
+  }
+  private readonly mapPumps = new WeakMap<Player, ReturnType<typeof setTimeout>>();
+
+  // Finding 558: C->S MapShown {names}: the places ShowMap marked on this character's world map.
+  private mapShown(player: Player, body: LTable): void {
+    if (player.system) return;
+    const names = parseShown(body.get('names'));
+    if (!names) { log('warn', 'map.dropped', { from: player.name, why: 'bad shown names' }); return; }
+    this.ctx.players?.update(player.charId, (doc) => addShown(doc, names));
   }
 
   // The keys a joining client replays through MP_WorldMapExplored: the campaign's when the

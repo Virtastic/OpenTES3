@@ -1,5 +1,7 @@
 # OT3-1187: what the sunless-weather shadow skip saves, per renderer and tier (OT3-1065, pass 208)
 
+**23 December: on WebGL2 this skip took the whole world away outdoors (OT3-2909, finding 1678): the shadow samplers got a colour texture and WebGL refused every draw that takes shadows. Mended for the next bake. Frame times measured on WebGL2 in sunless weather between `02728dfef` and the mend are of an empty world.**
+
 Notes only. Landed as `02728dfef` (Group C, off-switch `?wxlight=0`), rides hotfix 13; no harness number exists for it
 yet. This note estimates the saving from code and from earlier measurements, says how often it applies, and checks
 that WebGPU honours it.

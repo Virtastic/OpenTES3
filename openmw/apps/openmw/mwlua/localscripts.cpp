@@ -182,6 +182,8 @@ namespace MWLua
                 return;
             }
             MWMechanics::AiSequence& ai = ptr.getClass().getCreatureStats(ptr).getAiSequence();
+            // Finding 1433: said by the simulator, so not only this page's.
+            MWMP::forgetOwnFight(ptr.getCellRef().getRefNum());
             ai.stack(MWMechanics::AiCombat(target.ptr()), ptr, cancelOther);
         };
         selfAPI["_startAiPursue"] = [](SelfObject& self, const LObject& target, bool cancelOther) {
@@ -190,15 +192,18 @@ namespace MWLua
             ai.stack(MWMechanics::AiPursue(target.ptr()), ptr, cancelOther);
         };
         selfAPI["_startAiFollow"] = [](SelfObject& self, const LObject& target, sol::optional<LCell> cell,
-                                        float duration, const osg::Vec3f& dest, bool repeat, bool cancelOther) {
+                                        float duration, const osg::Vec3f& dest, bool repeat, bool cancelOther,
+                                        sol::optional<bool> started) {
             const MWWorld::Ptr& ptr = self.ptr();
             MWMechanics::AiSequence& ai = ptr.getClass().getCreatureStats(ptr).getAiSequence();
             std::string_view cellNameId;
             if (cell)
                 cellNameId = cell->mStore->getCell()->getNameId();
-            ai.stack(
-                MWMechanics::AiFollow(getId(target.ptr()), cellNameId, duration, dest.x(), dest.y(), dest.z(), repeat),
-                ptr, cancelOther);
+            MWMechanics::AiFollow follow(
+                getId(target.ptr()), cellNameId, duration, dest.x(), dest.y(), dest.z(), repeat);
+            if (started.value_or(false))
+                follow.start(); // OpenTES3 finding 1442
+            ai.stack(follow, ptr, cancelOther);
         };
         selfAPI["_startAiEscort"] = [](SelfObject& self, const LObject& target, LCell cell, float duration,
                                         const osg::Vec3f& dest, bool repeat, bool cancelOther) {
