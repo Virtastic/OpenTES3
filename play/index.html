@@ -2987,6 +2987,36 @@ function omwStateDump(s){
    optional: ['float32-filterable', 'depth32float-stencil8', 'clip-distances', 'timestamp-query'],
    wgsl: ['readonly_and_readwrite_storage_textures']
  };
+ // OT3-3573: PHONES CLIP WITHOUT clip-distances. A phone (Adreno 840) offers the feature, and its driver then refuses the
+ // vertex shader that uses it (VK_ERROR_UNKNOWN): two failed starts, then WebGL2. The feature only saves the graphics
+ // card some work under water's edge; without it the engine takes the .vert.wgsl of the same shader, and the fragment
+ // shader, which is the same one either way, drops what is cut off, as on WebGL2. So the page does not let the
+ // engine see the feature on a phone's graphics chip, whatever the system (the chip's maker as Chrome names it), on
+ // any Android, and on a card whose driver has refused such a shader before (opentes3.gpuNoClip = the card's name).
+ // ?wgclip=0 leaves it out anywhere (tests), ?wgclip=1 takes it anywhere (support: has the driver learnt it?).
+ // Returns why it is left out, or ''. info: the adapter's (vendor, architecture); null = not known yet.
+ var OMW_NOCLIP_VENDOR = /^(qualcomm|arm|img-tec|imgtec|imagination|samsung|broadcom)\b/i;
+ function omwGpuNoClip(info, ua, search, refused){
+   var m = /[?&]wgclip=([01])(?:&|#|$)/.exec(String(search || ''));
+   if (m) return m[1] === '0' ? 'asked' : '';
+   var v = String(info && info.vendor || '');
+   if (OMW_NOCLIP_VENDOR.test(v)) return v.toLowerCase();
+   if (refused && (!info || refused === omwAdapterName(info))) return 'refused-before';
+   return /Android/.test(String(ua || '')) ? 'android' : '';
+ }
+ // Did the driver refuse a pipeline BECAUSE of such a shader? The engine names a pipeline after its vertex shader.
+ // type 2 is a validation error, 4 the driver's own; a refused draw that merely names the pipeline is not one.
+ function omwGpuClipRefused(type, message){
+   var m = String(message || '');
+   return /\.vert\.clip\.wgsl/.test(m) && (omwGpuErrorFatal(type, m) || /\bCreate(Graphics|Render)Pipeline\w*[^\n]*\bfailed\b/.test(m));
+ }
+ // The adapter as the engine is to see it: the very same object (the browser takes no other), with one feature fewer.
+ function omwGpuWithout(adapter, feature){
+   var left = new Set();
+   adapter.features.forEach(function(f){ if (f !== feature) left.add(f); });
+   Object.defineProperty(adapter, 'features', { value: left, configurable: true });
+   return adapter;
+ }
  // The rollout policy (OT3-258), the same shape the server publishes on GET /worlds as
  // `renderer` (server config [renderer]; a webgpu-off file there is the live kill switch):
  //   webgpu: "off" (WebGL2 for everyone, a saved WebGPU choice too; ?renderer=webgpu still works),
@@ -3350,13 +3380,16 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
  // A saved choice or ?renderer=webgpu still tries (the player or support asked), and picking a
  // renderer in Settings clears it. raw: the stored string; '' when nothing applies.
  // Finding 821: it counts for the engine version that failed only (ver): the next one may be the fix.
+ // OT3-3573: noClip: this start goes without clip-distances. A pipeline refused in a start that still had them (no noClip in
+ // the record) says nothing about this one.
  var OMW_GPU_FAIL_KEEP_MS = 14 * 24 * 3600 * 1000;
- function omwGpuFailRemembered(raw, now, ver){
+ function omwGpuFailRemembered(raw, now, ver, noClip){
    var r = null;
    try { r = JSON.parse(String(raw || 'null')); } catch (e) { r = null; }
    if (!r || typeof r.why !== 'string' || !r.why || typeof r.at !== 'number') return '';
    if (!(now - r.at >= 0 && now - r.at < OMW_GPU_FAIL_KEEP_MS)) return '';
    if (String(r.ver || '') !== String(ver || '')) return '';
+   if (noClip && r.why === 'gpu-errors-pipeline' && !r.noClip) return '';
    return r.why;
  }
  // Which running failures CAN be the machine's (remembered), not a one-off.
@@ -4176,6 +4209,32 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    var glNone = function(){ return !!window.__omwNoGl && !sess('get', 'opentes3.glSeen'); };
    var lostCount = function(){ return Number(sess('get', 'opentes3.gpuLost')) || 0; };
    var engineVer = function(){ return typeof __ENGINE_VER === 'string' ? __ENGINE_VER : ''; }; // finding 821
+   // OT3-3573: why this start goes without clip-distances ('' = with them), known when the engine has its adapter; clipCard: that adapter's name.
+   var NOCLIP_KEY = 'opentes3.gpuNoClip', noClip = '', clipCard = '', clipGpu = null;
+   var noClipFor = function(info){ return omwGpuNoClip(info, navigator.userAgent, location.search, store('get', NOCLIP_KEY) || ''); };
+   // The engine asks the browser itself (navigator.gpu.requestAdapter, again after a refused start), so the answer is changed on its way.
+   var clipGuard = function(){
+     var gpu = clipGpu = navigator.gpu; // held: an object nobody holds may lose what was hung on it
+     if (!gpu || typeof gpu.requestAdapter !== 'function') return;
+     var ask = gpu.requestAdapter;
+     try {
+       gpu.requestAdapter = function(){
+         return ask.apply(gpu, arguments).then(function(a){
+           try {
+             if (!a) return a;
+             var info = a.info || (window.__omwRenderer || {}).adapterInfo || null;
+             clipCard = omwAdapterName(info);
+             noClip = noClipFor(info);
+             if (noClip && a.features.has('clip-distances')) {
+               omwGpuWithout(a, 'clip-distances');
+               append('[gpu] clip-distances left out: ' + noClip);
+             }
+           } catch (e) { noClip = ''; append('[gpu] clip-distances could not be left out: ' + e, 'err'); }
+           return a;
+         });
+       };
+     } catch (e) { append('[gpu] clip-distances could not be left out: ' + e, 'err'); }
+   };
    window.__omwRendererTelemetry = function(){ return omwRendererTelemetry(window.__omwRenderer); };
    // The settings switch (WG16): 'webgpu', 'webgl2', or null for the browser's default. Persists
    // and reloads, because the renderer is fixed for the life of the engine. Picking again is the
@@ -4322,7 +4381,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        sess('del', 'opentes3.gpuFallback'); sess('del', 'opentes3.gpuFallbackAt'); tabFailed = '';
      }
      if (!tabFailed && req.want === 'webgpu' && req.source === 'policy' && !window.__omwNoGl) {
-       var remembered = omwGpuFailRemembered(store('get', 'opentes3.gpuFailed'), Date.now(), engineVer());
+       var remembered = omwGpuFailRemembered(store('get', 'opentes3.gpuFailed'), Date.now(), engineVer(), noClipFor(null));
        if (remembered) tabFailed = 'browser:' + remembered;
      }
      // OT3-960: a software adapter only with ?gpufallback=1 (tests, support); the engine reads the
@@ -4431,7 +4490,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
        if (strike && String(strike.ver || '') !== engineVer()) strike = null;
        var verdict = omwGpuFailVerdict(why, { message: detail, runMs: typeof r.at === 'number' ? nowMs - r.at : -1,
          hidden: gpuAway(nowMs), strikeAt: strike && strike.at, now: nowMs });
-       if (verdict === 'remember') { store('set', 'opentes3.gpuFailed', JSON.stringify({ why: why, at: nowMs, ver: engineVer() })); store('del', 'opentes3.gpuLostStrike'); }
+       if (verdict === 'remember') { store('set', 'opentes3.gpuFailed', JSON.stringify({ why: why, at: nowMs, ver: engineVer(), noClip: noClip ? 1 : undefined })); store('del', 'opentes3.gpuLostStrike'); }
        else if (verdict === 'strike') store('set', 'opentes3.gpuLostStrike', JSON.stringify({ at: nowMs, ver: engineVer() }));
      }
      try { if (window.__omwSync) window.__omwSync(); } catch (ex) {}
@@ -4572,6 +4631,7 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      rtModule = M;
      if (window.__omwRt) rtSend(M, window.__omwRt.mask);
      pendingStart(M);
+     clipGuard();
      var ok = 0;
      try { ok = M._omw_webgpu_start(); } catch (e) { append('[gpu] start threw: ' + e, 'err'); }
      // #canvas now belongs to WebGPU, so a refusal would leave the player a black screen.
@@ -4626,17 +4686,18 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
    // OMW_GPU_RETRY_GAP_MS does this tab go on with WebGL2.
    // Finding 1421: a draw kept from the frame before (wg_keep.hpp) comes again in every frame, so one that names something
    // gone refuses them all. After a burst this tab draws everything in full: if that was it, the second start holds.
-   function gpuBroken(why, detail, lighter){
+   // OT3-3573: cured: the cause is known and the next start goes without it, so it is WebGPU again whatever came before.
+   function gpuBroken(why, detail, lighter, cured){
      if (failing) return;
      listLost();
      var now = Date.now();
-     if (!omwGpuLostPlan({ message: '', runMs: -1, hidden: false, rtMs: -1, rec: retryRead(), now: now, light: !!lighter }).retry) { window.omwWebGpuFail(why, detail); return; }
+     if (!cured && !omwGpuLostPlan({ message: '', runMs: -1, hidden: false, rtMs: -1, rec: retryRead(), now: now, light: !!lighter }).retry) { window.omwWebGpuFail(why, detail); return; }
      retryCount(now, lighter);
      var mask = (window.__omwRt ? window.__omwRt.mask : 0) | OMW_RT_LIGHTER;
      if (lighter) rtKeep(mask); // a hang, as for a loss that names one (omwGpuLostPlan)
      var plain = why === 'gpu-errors';
      if (plain) sess('set', 'opentes3.gpuPlain', '1');
-     append('[renderer] webgpu failed: ' + why + ' (' + detail.slice(0, 200) + ') -- reloading on webgpu' + (lighter ? ', lighter (R' + omwRtRung(mask) + ')' : '') + (plain ? ', every draw in full' : ''), 'err');
+     append('[renderer] webgpu failed: ' + why + ' (' + detail.slice(0, 200) + ') -- reloading on webgpu' + (lighter ? ', lighter (R' + omwRtRung(mask) + ')' : '') + (plain ? ', every draw in full' : '') + (cured || ''), 'err');
      window.__omwGpuStep('webgpu', why);
      gpuReloadSame('Restarting the graphics', 'The graphics stopped working for a moment. Your game is safe. Reloading…');
    }
@@ -4648,6 +4709,10 @@ function omwGpuFallbackForced(search){ return /[?&]gpufallback=1(?:&|#|$)/.test(
      if (!r || r.chosen !== 'webgpu') return;
      r.gpuErr = (r.gpuErr | 0) + 1;
      if (type === 3) gpuFull(String(message || '').slice(0, 160));
+     // Only in a start that had the feature, and only when the next one will know: without storage it would go round.
+     else if (!noClip && !/[?&]wgclip=1(?:&|#|$)/.test(location.search) && clipCard && omwGpuClipRefused(type, message)
+         && (store('set', NOCLIP_KEY, clipCard), store('get', NOCLIP_KEY) === clipCard))
+       gpuBroken('gpu-errors-pipeline', 'type=' + type + ': ' + String(message || '').slice(0, 160), false, ', without clip-distances');
      else if (omwGpuErrorFatal(type, message))
        gpuBroken('gpu-errors-pipeline', 'type=' + type + ': ' + String(message || '').slice(0, 160));
      else if (omwGpuErrorTrip(errTimes, Date.now(), OMW_GPU_ERROR_LIMIT))

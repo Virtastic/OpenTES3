@@ -2490,7 +2490,8 @@ Risk: storage-texture format support (rgba16float is core for storage).
    `.clip` variant first (`<hash>.vert.clip.wgsl`, which must write `clip_distances[0]` =
    passClipDist; **the WG5 bake has to emit these**); without the feature or the variant, the
    WebGL2 module and its fragment discard run. Logged once: `[gpu] water clip plane:
-   clip-distances|discard`.
+   clip-distances|discard`. OT3-3573: the page keeps the feature from the engine on phone chips, on Android and on a card that
+   has refused such a shader (`omwGpuNoClip`; `?wgclip=0|1` decides it by hand).
 3. Ripples: `RipplesSurface` is recorded as two compute dispatches (blobber into texture 1 from 0,
    simulate into 0 from 1, 64x64 workgroups of 16x16 over 1024x1024 rgba16float storage
    textures), with the frame's `positions/positionCount/offset` stateset and
