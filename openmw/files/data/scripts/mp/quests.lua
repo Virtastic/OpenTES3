@@ -1905,6 +1905,17 @@ handlers.MP_GlobalVarSync = function(data)
         end
     end
     if n > 0 then print('[mp] restored ' .. tostring(n) .. ' character globals') end
+    -- s2191: from here on a write is news. Until the first look at the globals (up to a second) one went into the cache untold.
+    if not globalsSeeded then
+        for engineName, value in pairs(globalStore()) do
+            local key = quests.globalKey[engineName]
+            if key and globals[key] == nil then
+                globals[key] = value
+                globalName[key] = globalName[key] or engineName
+            end
+        end
+        globalsSeeded = true
+    end
 end
 
 -- Phase 4: a one-shot scripted encounter this character was owed. Morrowind fires these

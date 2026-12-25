@@ -31001,6 +31001,50 @@ do
     for _, id in ipairs(started) do if id == 'strong_build1_h' then again = true end end
     check('finding 1158: a script that ended while the link was down is not started again, and is told', not again
       and su[#su].stopped[1] == 'strong_build1_h', tostring(again) .. '/' .. tostring(su[#su] and su[#su].stopped[1]))
+    -- s2191 (98b03052f): BETWEEN THE SYNC AND THE FIRST LOOK. A script writes a global after the server's values came and
+    -- before the next beat of the globals: it went into the cache unqueued, and the look saw nothing new.
+    do
+      local function told(name)
+        local v
+        for _, e in ipairs(s.events('GlobalVarUpdate')) do if e.name == name then v = e.value end end
+        return v
+      end
+      local function back(rejoin)
+        store = {}
+        s, q = boot()
+        if rejoin then
+          q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:' })
+          globals.storystep = 1
+          q.tick(100.1)
+          s.net.onClose()
+          q.reset()
+          s.welcome(5)
+        end
+        globals.storystep = 1
+        q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:', oseq = 5 })
+        q.handlers.MP_GlobalVarSync({ globals = { storystep = 1 }, oseq = 5 })
+      end
+      for _, how in ipairs({ { 'a rejoin', true }, { 'a login', false } }) do
+        for _, hook in ipairs({ true, false }) do
+          back(how[2])
+          globals.storystep = 2
+          if hook then q.onGlobalWritten('storystep', 2) end
+          q.tick(120.1)
+          q.tick(121.2)
+          check('s2191: a global written right after the sync of ' .. how[1] .. ' is told' .. (hook and '' or ' (no engine report)'), told('storystep') == 2, tostring(told('storystep')))
+          q.onQuestUpdate('some_quest', 10)
+          q.tick(122.3)
+          q.tick(127.4)
+          print('  later, with a stage: ' .. tostring(told('storystep')))
+          s.net.onClose()
+          q.reset()
+          s.welcome(5)
+          q.handlers.MP_JournalSync({ quests = {}, epoch = 'c1:', oseq = 5 })
+          q.handlers.MP_GlobalVarSync({ globals = { storystep = told('storystep') or 1 }, oseq = 5 })
+          check('s2191: ...and stands after the next dropped line', globals.storystep == 2, tostring(globals.storystep))
+        end
+      end
+    end
     -- Finding 986: THE LOCALS OF A QUEST SCRIPT BELONG TO THE STAGE IT WRITES. WereChangeScript writes
     -- BM_Ceremony2 10 and `dreamcount 1` in one run, and only dreamcount 1 ever leads to stage 100, so a character
     -- at stage 10 with dreamcount 0 has no further dream: the werewolf half of Bloodmoon is over. The stage
