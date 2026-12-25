@@ -1433,7 +1433,7 @@ end
 -- Finding 2653: WHOM THE TALK ITSELF HAS SET ON US ATTACKS WHEN IT ENDS. A taunt, or a line with SetFight or ModFight and no
 -- StartCombat (Foryn Gilnith), leaves that to the engine's aggression check, and a page's copy has none (finding 1433). So the
 -- check is asked once, here, about nobody else: a Fight the talk has not raised is the simulator's business. The fight goes on
--- the copy as one the simulator says (MP_ActorAI), and companion.lua claims it like a line's StartCombat.
+-- the copy as one the simulator says (MP_ActorAI), and is claimed like a line's StartCombat, but now: they may strike at once.
 quests.angry = {} -- obj.id -> the Fight a talk has left them with on this page
 function quests.angered(obj, why)
     local ai = deps and deps.aiSettingsFn and obj:isValid() and deps.aiSettingsFn(obj) or nil
@@ -1448,6 +1448,7 @@ function quests.angered(obj, why)
     if player and ok and fights == true then
         print('[mp] the talk has set ' .. tostring(obj.recordId) .. ' on us')
         pcall(function() obj:sendEvent('StartAIPackage', { type = 'Combat', target = player }) end)
+        if deps.talkFightFn then pcall(deps.talkFightFn, obj, player) end
     end
 end
 

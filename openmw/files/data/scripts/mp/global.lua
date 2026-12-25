@@ -1985,6 +1985,7 @@ local function start()
         dispositionOutFn = function(obj, d, ai, before, mc) actors.noteDisposition(obj, d, ai, before, mc) end,
         mercantileFn = actors.mercantileOf, -- finding 732
         aiSettingsFn = actors.aiSettings, -- #229: Fight/Flee/Alarm snapshot at lock grant
+        talkFightFn = actors.claimTalkFight, -- finding 2653
         netIdOf = objects.netIdOf, -- a script-placed quest NPC is a net actor; lock it like any other
         objOfNet = objects.objOfNet,
         heldCellsFn = function() return actors.heldCells() end, -- #217: the peer watches scripted locals there

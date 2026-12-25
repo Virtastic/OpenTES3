@@ -6505,6 +6505,19 @@ do
   actors.noteCombat(rat, me)
   actors.noteTravel(rat, { x = 1, y = 2, z = 3 }, true)
   check('...and a taunt or AITravel from our own conversation still is', claims() == 3, 'claims=' .. claims())
+  -- Finding 2653: claimed as the talk ends, and not again a second later, when companion.lua sees the same fight.
+  do
+    local before, kept = claims(), #env.calls.events
+    actors.claimTalkFight(rat, me)
+    check('finding 2653: the end of a talk claims the fight at once', claims() == before + 1, 'claims=' .. claims())
+    env.advance(1); actors.noteCombat(rat, me)
+    check('finding 2653: ...companion.lua\'s look after it is the same claim', claims() == before + 1, 'claims=' .. claims())
+    actors.claimTalkFight(rat, me)
+    check('finding 2653: ...the next talk claims anew', claims() == before + 2, 'claims=' .. claims())
+    env.advance(4); actors.noteCombat(rat, me)
+    check('finding 2653: ...and nothing later is swallowed', claims() == before + 3, 'claims=' .. claims())
+    while #env.calls.events > kept do table.remove(env.calls.events) end -- the counts below are of before
+  end
   -- #77: the holder parks the NPC someone is talking to; companion.lua does the parking.
   local sent = {}
   rat.sendEvent = function(_, name, data) sent[#sent + 1] = name .. '=' .. tostring(data and data.on) end
@@ -12987,8 +13000,14 @@ do
   do
     local mpQ, fight, would, asked, sent = package.loaded['openmw.mp'], 30, true, 0, {}
     local was = mpQ.wouldFightUs
+    local claimed
     q.init({ playerFn = function() return player end, ownCellKeyFn = function() return 'Corprusarium' end,
-      aiSettingsFn = function() return { fight = fight, flee = 30, alarm = 0 } end })
+      aiSettingsFn = function() return { fight = fight, flee = 30, alarm = 0 } end,
+      talkFightFn = function(o, p) -- how many locks were let go by then: the claim must be there first
+        local n = 0
+        for _, c in ipairs(e.calls.events) do if c.name == 'DialogueLock' and c.body.want == false then n = n + 1 end end
+        claimed = { id = o.id, on = p.id, letGo = n, mayClaim = q.isTalkingTo(o) }
+      end })
     mpQ.wouldFightUs = function() asked = asked + 1; return would end
     yagrum.sendEvent = function(_, name, d) sent[#sent + 1] = name .. ':' .. tostring(d.type) .. ':' .. tostring(d.target and d.target.id) end
     local function talk(before, during, why, says)
@@ -12998,6 +13017,7 @@ do
       creaH(yagrum, player)
       q.handlers.MP_DialogueLockResult({ ref = yagrum, granted = true })
       q.onLockWindowOpened(yagrum)
+      claimed = nil
       fight = during
       q.releaseLock(why or 'windowclosed')
       return #sent
@@ -13006,6 +13026,14 @@ do
     check('finding 2653: raised, and by the original\'s rule not enough: nobody attacks', talk(30, 50, nil, false) == 0 and asked == 1)
     check('finding 2653: raised, and enough: the copy fights us when the window closes', talk(30, 100) == 1 and sent[1] == 'StartAIPackage:Combat:player', table.concat(sent, ' '))
     check('finding 2653: ...once', asked == 1)
+    do
+      local n = 0
+      for _, c in ipairs(e.calls.events) do if c.name == 'DialogueLock' and c.body.want == false then n = n + 1 end end
+      check('finding 2653: ...and is claimed in that moment, before the talk is let go', claimed and claimed.id == yagrum.id and claimed.on == 'player'
+        and claimed.mayClaim == true and claimed.letGo == n - 1, claimed and (tostring(claimed.letGo) .. ' of ' .. n) or 'no claim')
+    end
+    check('finding 2653: no claim for a taunt that is not enough', talk(100, 30) == 0 and talk(30, 50, nil, false) == 0 and claimed == nil)
+    talk(30, 100)
     check('finding 2653: the next talk: they still hate us', talk(100, 100) == 1)
     check('finding 2653: the simulator has put the Fight back since: not ours any more', talk(30, 30) == 0 and asked == 0)
     check('finding 2653: ...nor when it is high again without a talk', talk(100, 100) == 0 and asked == 0)
