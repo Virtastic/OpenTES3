@@ -11104,7 +11104,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     e.preventDefault(); e.stopPropagation(); suppressSignals(); omwChatCloseTo(closeChat, canvasEl); });
 
   // ================================ SOCIAL ================================
-  var socialOpen = false, seenOpenSocial = 0, sTab = 'friends', seenSocialResult = '', seenFinderSeq = 0, answeredFollowSeq = 0, seenFollowSeq = 0, answeredTradeSeq = 0, seenTradeSeq = 0, tradeOpenedSocial = false, closedInspectSeq = 0;
+  var socialOpen = false, seenOpenSocial = 0, sTab = 'friends', seenSocialResult = '', seenFinderSeq = 0, finderUntil = 0, answeredFollowSeq = 0, seenFollowSeq = 0, answeredTradeSeq = 0, seenTradeSeq = 0, tradeOpenedSocial = false, closedInspectSeq = 0;
   // OT3-650: the letter being written, kept across re-renders (the panel rebuilds its DOM).
   var mailDraft = omwLetterPrior(chatWho), mailSentSeq = 0;
   // CHAT VISIBILITY, remembered per browser. Some players want the world without a chat box
@@ -11171,12 +11171,15 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
   }
   // Finding 589: the prompt on the way out of the Census office. Chat and Social were closed until now, so
   // whoever invited this player meanwhile is named here; the panel behind O has the answer buttons.
+  // The advert (page.prompt.finder) is said no more; its text leaves the tables with the next engine build (finding 2571).
   function omwFinderText(m){
     var p = (pj(m.partyInvites) || [])[0], q = (pj(m.friendRequests) || [])[0];
     return p ? pageT('page.prompt.party_waiting', { name: p.name })
-      : q ? pageT('page.prompt.friend_waiting', { name: q.name }) : pageT('page.prompt.finder');
+      : q ? pageT('page.prompt.friend_waiting', { name: q.name }) : '';
   }
   function omwPromptClear(){ window.__omwPrompt = null; if (promptEl) promptEl.classList.remove('show'); }
+  // Finding 2571: "Press O to open Social" has done its work once Social is open. A trade ask stays: Y and N answer it.
+  function omwPromptSeen(){ if (window.__omwPrompt && window.__omwPrompt.kind === 'info') omwPromptClear(); }
   function omwPromptAnswer(yes){
     var p = window.__omwPrompt; omwPromptClear();
     if (!p || p.kind !== 'trade') return;
@@ -11269,7 +11272,7 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
     if (b && document.contains(b)) try { b.focus(); } catch(e){}
   }
   /*END A11YDIALOG*/
-  function openSocial(){ if (socialOpen) return; socialOpen = true; rosterHeld = []; hand.fresh(); escPush('social'); sEl.classList.add('show'); uiHold(true); renderSocial(true); premintTicket(); focusDialog(sEl); }
+  function openSocial(){ if (socialOpen) return; socialOpen = true; omwPromptSeen(); rosterHeld = []; hand.fresh(); escPush('social'); sEl.classList.add('show'); uiHold(true); renderSocial(true); premintTicket(); focusDialog(sEl); }
   // Every world switch starts here, so the ticket it will need is fetched now, off the click's
   // critical path. One spare at a time; a failure costs nothing (rebootIntoWorld mints as before).
   function premintTicket(){
@@ -13091,7 +13094,11 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       // party-finder nudge used to open the Social panel, which pushes the Interface mode: the
       // mouse and movement were taken mid-fight, and a dialogue/barter underneath lost its NPC
       // lock. Now each is a toast (omwPrompt): Y accepts a trade, N dismisses, O opens Social.
-      if (pfs && pfs.nudge && pfs.seq > seenFinderSeq){ seenFinderSeq = pfs.seq; sTab = 'friends'; omwPromptShow({ kind: 'info', finder: true, text: omwFinderText(m) }); }
+      // Finding 2571: only when somebody is waiting for this player, never as an advert. Their invite may come just after.
+      if (pfs && pfs.nudge && pfs.seq > seenFinderSeq){ seenFinderSeq = pfs.seq; sTab = 'friends'; finderUntil = Date.now() + PROMPT_TTL_MS; }
+      if (finderUntil && !(window.__omwPrompt && window.__omwPrompt.kind === 'trade')){ var waiting = omwFinderText(m); // a trade ask keeps its Y and N
+        if (waiting || socialOpen || Date.now() > finderUntil) finderUntil = 0;
+        if (waiting && !socialOpen) omwPromptShow({ kind: 'info', text: waiting }); }
       var pfw = pjFollow(m.partyFollow);
       if (pfw && pfw.seq > seenFollowSeq){ seenFollowSeq = pfw.seq; sTab = 'friends';
         // Finding 461: a card back after a passing refusal is no news: no second toast.
@@ -13194,8 +13201,6 @@ body.omw-engine-window #omw-chat:not(.active) .feed{ opacity:0; transition:opaci
       (pj(m.partyInvites)||[]).forEach(function(iv){ now['p:'+iv.acct] = iv.name + ' invited you to their party.'; });
       if (ready) for (var k in now) if (!(k in seenPendingKeys)) { setStatus(now[k]); if (document.hidden) attentionCue(); }
       seenPendingKeys = now;
-      // The invite may arrive just after the prompt it belongs to.
-      if (window.__omwPrompt && window.__omwPrompt.finder && promptEl) promptEl.textContent = window.__omwPrompt.text = omwFinderText(m);
     }
     if (socialOpen) renderSocial();
   }, 150);
