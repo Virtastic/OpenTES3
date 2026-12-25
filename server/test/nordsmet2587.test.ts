@@ -73,7 +73,8 @@ test('wired: who joins the party after that evening has them too, in their own w
     const c = await TestClient.connect(server.port);
     t.after(() => c.close());
     await c.joinAsNew(name);
-    await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name), `${name} arrived`);
+    c.sendCellChange(CAMP, -20 * 8192 + 4096, 17 * 8192 + 4096, 0); // somebody who is nowhere is credited with nothing (creditParty)
+    await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CAMP), `${name} arrived`);
     const me = server.roster.inWorld().find((p) => p.name === name)!;
     me.lastInputAt = Date.now();
     return { c, me, stage: () => server.playerStore.getCached(me.charId)?.journal?.['CO_13a'],
