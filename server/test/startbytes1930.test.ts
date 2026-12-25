@@ -27,7 +27,7 @@ function lib(): any {
   const h = html(), at = h.indexOf('/*START BYTES*/'), end = h.indexOf('/*END START BYTES*/');
   return at < 0 ? {} : new Function(`${h.slice(at, end)}\nreturn { OMW_START_BYTES, omwStartBytes };`)();
 }
-const SHIPPED = lib().OMW_START_BYTES ?? {};
+const SHIPPED = skip ? {} : lib().OMW_START_BYTES ?? {};
 const sizeOf = (p: string) => Object.values(SHIPPED as Record<string, Record<string, [number, string]>>).map((t) => t[p]?.[0]).find(Boolean);
 
 /** Runs the page's boot list as it is: what is waited for, in order, and what is asked for once that is here. */
