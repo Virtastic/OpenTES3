@@ -228,6 +228,10 @@ export function checkpoint(db: DatabaseSync): void {
 //   - sync(paths): fdatasync of each database's -wal and .db, for persist/atomic.ts, which uses
 //     it to know when both sides of an item move are on the platter before it drops the records
 //     that could otherwise redo them after a power cut.
+// KEEP THE .db OPEN (OT3-3570). SQLite's lock on a .db is a POSIX lock, and closing ANY descriptor of a file drops every
+// such lock the process has on it (sqlite.org/howtocorrupt.html, 2.2). So a .db opened here for a datasync stays open, one
+// descriptor for each file. A -wal has no lock on it and is closed.
+// While a server runs on a data dir, other programs open its databases read-only (sqlite3 -readonly, mode=ro).
 // What stays on the loop: SQLite syncs a new WAL header once each time the WAL restarts (after a
 // complete checkpoint), whatever the connection's settings short of OFF; it is required against
 // corruption on power loss (sqlite.org ticket ff5be73dee). That is one in-place one-page datasync
@@ -246,10 +250,18 @@ const { parentPort, workerData } = require('node:worker_threads');
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('node:fs');
 const watched = new Set();
-const datasync = (file) => {
+const datasync = (file) => { // a -wal only: SQLite puts no lock on it
   let fd;
   try { fd = fs.openSync(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return; throw e; }
   try { fs.fdatasyncSync(fd); } finally { fs.closeSync(fd); }
+};
+const held = new Map(); // .db path -> { fd, ino }: KEPT OPEN, see KEEP THE .db OPEN below
+const datasyncDb = (file) => {
+  let ino;
+  try { ino = fs.statSync(file).ino; } catch (e) { if (e.code === 'ENOENT') return; throw e; }
+  let h = held.get(file);
+  if (!h || h.ino !== ino) { h = { fd: fs.openSync(file, 'r'), ino }; held.set(file, h); }
+  fs.fdatasyncSync(h.fd);
 };
 const checkpoint = (path, force) => {
   let size;
@@ -270,7 +282,7 @@ parentPort.on('message', (m) => {
   if (m.op === 'watch') { watched.add(m.path); return; }
   try {
     if (m.op === 'checkpoint') { const r = checkpoint(m.path, m.force); if (m.id !== undefined) parentPort.postMessage({ op: 'done', id: m.id, result: r }); return; }
-    if (m.op === 'sync') { for (const p of m.paths) { datasync(p + '-wal'); datasync(p); } parentPort.postMessage({ op: 'done', id: m.id }); return; }
+    if (m.op === 'sync') { for (const p of m.paths) { datasync(p + '-wal'); datasyncDb(p); } parentPort.postMessage({ op: 'done', id: m.id }); return; }
   } catch (e) { if (m.id !== undefined) parentPort.postMessage({ op: 'done', id: m.id, error: String(e) }); else parentPort.postMessage({ op: 'error', path: m.path, error: String(e) }); }
 });
 `;
@@ -283,7 +295,7 @@ class DiskWorker {
 
   private get(): Worker {
     if (this.worker) return this.worker;
-    const w = new Worker(WORKER_SRC, { eval: true, workerData: { bytes: CHECKPOINT_BYTES, pollMs: CHECKPOINT_POLL_MS } });
+    const w = new Worker(WORKER_SRC, { eval: true, trackUnmanagedFds: false /* a lost worker closes no .db either */, workerData: { bytes: CHECKPOINT_BYTES, pollMs: CHECKPOINT_POLL_MS } });
     w.on('message', (m: { op: string; id?: number; error?: string; path?: string; result?: unknown }) => {
       if (m.op === 'error') { log('warn', 'sqlite.disk_worker_error', { db: m.path, error: m.error }); return; }
       const wait = m.id === undefined ? undefined : this.waiting.get(m.id);
@@ -358,16 +370,17 @@ export function syncDbs(dbs: readonly DatabaseSync[]): Promise<void> {
   return paths.length ? diskWorker.sync(paths) : Promise.resolve();
 }
 
+const bootFds = new WeakMap<DatabaseSync, number>();
 /** OT3-954: the same, on the CALLING thread. Boot only (persist/atomic.ts replay), before any
  *  player is connected: there is no loop to stall yet. */
 export function syncDbsNow(dbs: readonly DatabaseSync[]): void {
   for (const d of dbs) {
     const path = dbPaths.get(d);
     if (!path) continue;
-    for (const f of [`${path}-wal`, path]) {
-      let fd: number;
-      try { fd = openSync(f, 'r'); } catch { continue; }
-      try { fdatasyncSync(fd); } finally { closeSync(fd); }
-    }
+    let wal: number | undefined, fd = bootFds.get(d);
+    try { wal = openSync(`${path}-wal`, 'r'); } catch { /* none yet */ }
+    if (wal !== undefined) { try { fdatasyncSync(wal); } finally { closeSync(wal); } }
+    if (fd === undefined) { try { fd = openSync(path, 'r'); } catch { continue; } bootFds.set(d, fd); } // never closed: KEEP THE .db OPEN
+    fdatasyncSync(fd);
   }
 }

@@ -22,14 +22,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { PlayerStore, readFullDoc, type PlayerDoc } from '../src/persist/playerstore';
 import { CellStore } from '../src/persist/cellstore';
 import { Atomic } from '../src/persist/atomic';
-import { checkpointSoon, openDb } from '../src/persist/sqlite';
+import { checkpointSoon, openDb, syncDbs, syncDbsNow } from '../src/persist/sqlite';
 import { onLog } from '../src/log';
 import { tmpDataDir } from './helpers';
 
@@ -240,6 +240,22 @@ test('the disk worker checkpoints a database opened on the loop; the loop never 
   ins.run('after'); // the loop keeps writing (the WAL restarts)
   assert.equal((db.prepare('SELECT count(*) AS n FROM t').get() as { n: number }).n, 51);
   db.close();
+});
+
+test('the server keeps SQLite\'s lock on a .db whose files it has synced (OT3-3570)', async (t) => {
+  // Closing any descriptor of a file drops the process's POSIX locks on it: a .db opened for a sync stays open.
+  for (const [how, sync] of [['on the disk worker', (db: DatabaseSync) => syncDbs([db])], ['at the boot', async (db: DatabaseSync) => syncDbsNow([db])]] as const) {
+    const file = join(tmpDataDir(), 'x.db');
+    const db = openDb(file, [{ name: '001', up: (d) => { d.exec('CREATE TABLE t (v TEXT)'); } }]);
+    db.prepare('INSERT INTO t VALUES (?)').run('a');
+    const locks = (): number => readFileSync('/proc/locks', 'utf8').split('\n').filter((l) => l.includes(` ${process.pid} `) && l.includes(`:${statSync(file).ino} `)).length;
+    if (!existsSync('/proc/locks') || locks() === 0) { db.close(); t.skip('the kernel\'s lock table does not show this file here'); return; }
+    await sync(db);
+    assert.ok(locks() > 0, `after a sync ${how}`);
+    await sync(db);
+    assert.ok(locks() > 0, `after a second sync ${how}`);
+    db.close();
+  }
 });
 
 test('commitWithIntent no longer switches the connection to synchronous FULL', () => {
