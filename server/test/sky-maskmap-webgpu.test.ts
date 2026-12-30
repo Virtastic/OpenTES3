@@ -39,3 +39,25 @@ test('OT3-1788: the web sky root binds a default texture on unit 1 with maskMap 
   assert.match(block, /addUniform\(new osg::Uniform\("maskMap", 1\)\)/);
   assert.doesNotMatch(block, /StateAttribute::OVERRIDE/);
 });
+
+test('OT3-3486: the sky root answers every name the sky shader asks for, so that no sky draw depends on the one before it', opts, () => {
+  const read = (f: string) => readFileSync(join(root, 'openmw', 'files', 'shaders', 'compatibility', f), 'utf8');
+  const src = read('sky.vert') + read('sky.frag');
+  const names = [...new Set([...src.matchAll(/^uniform\s+\w+\s+(\w+);/gm)].map((m) => m[1]!))];
+  if (/gl_TextureMatrix\[0\]/.test(src)) names.push('osg_TextureMatrix0');
+  for (const n of ['pass', 'diffuseMap', 'opacity', 'skyMaterialDiffuse', 'osg_TextureMatrix0']) assert.ok(names.includes(n), n);
+  const sky = readFileSync(skyPath, 'utf8'), from = sky.indexOf('void SkyManager::create()');
+  const create = sky.slice(from, sky.indexOf('void SkyManager::createRain()', from));
+  const given = new Set([...create.matchAll(/(?:mEarlyRenderBinRoot->getOrCreateStateSet\(\)|\bsky)->addUniform\(new osg::Uniform\("(\w+)"/g)].map((m) => m[1]!));
+  assert.match(create, /osg::StateSet\* sky = mEarlyRenderBinRoot->getOrCreateStateSet\(\);/);
+  given.add('osg_ViewMatrix').add('osg_ViewMatrixInverse'); // OSG's own, at the head of every frame's state (OT3-1209)
+  assert.deepEqual(names.filter((n) => !given.has(n)), [], 'names an earlier sky draw answers');
+  // diffuseMap has an answer now: with nothing on its unit WebGPU would count a missing texture for the dome
+  assert.match(create, /sky->setTextureAttribute\(0, maskDefault\);/);
+});
+
+test('OT3-3486: the engine names, once each, the values that keep a draw from being kept', opts, (t) => {
+  const p = join(root, 'wasm-build', 'webgpu', 'osg', 'osg_wgpu_bridge.cpp');
+  if (!existsSync(p)) return t.skip('wasm-build/ is not in this build context');
+  assert.match(readFileSync(p, 'utf8'), /if \(!top \|\| level < 0\)\s*\{\s*noteUnanswered\(s\.name\);/);
+});

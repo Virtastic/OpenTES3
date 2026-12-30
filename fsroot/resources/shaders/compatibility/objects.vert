@@ -95,6 +95,10 @@ uniform vec2 screenRes;
 // on the first-person root with a standard depth buffer (window depth [0, 0.01]) or (0.99, 0.99)
 // with reverse-Z (window depth [0.99, 1]): z' = z + y * w - x * z.
 uniform vec2 viewmodelDepth;
+#if (@shadows_enabled)
+// OT3-1211: how much nearer to the light the first-person arms look their shade up; 0 for everything else.
+uniform float viewmodelShade;
+#endif
 // OT3-1199: PBR-lite needs world up in view space (wetness, the hemisphere reflection).
 #if @pbrLite && PER_PIXEL_LIGHTING
 varying vec3 passPbrUp;
@@ -230,7 +234,14 @@ void main(void)
 #endif
 
 #if (@shadows_enabled)
-    setupShadowCoords(viewPos, viewNormal);
+    vec4 shadePos = viewPos;
+    // OT3-1211: the arms of first person look their shade up nearer to the light, past the player's own body, which casts one.
+    if (viewmodelShade > 0.0)
+    {
+        vec3 away = vec3(shadowSpaceMatrix0[0].z, shadowSpaceMatrix0[1].z, shadowSpaceMatrix0[2].z); // from the light
+        shadePos.xyz -= away * (viewmodelShade * inversesqrt(max(dot(away, away), 1e-20)));
+    }
+    setupShadowCoords(shadePos, viewNormal);
 #endif
 
     // OT3-1185: last, after every use of gl_Position (clipToScreen above reads the unmoved one).

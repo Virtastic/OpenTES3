@@ -31,6 +31,8 @@ import { log } from '../log';
 import { census, metrics } from '../metrics';
 import type { CaptureEvent } from './capture';
 import { journalHolds } from './stageenable';
+import { isViewLine, type ViewLine } from '../core/factionviews';
+import { isRoad, type Road } from '../core/roadgifts';
 
 export type EffectCheckMode = 'off' | 'observe' | 'enforce';
 export const EFFECT_CHECK_MODES: readonly EffectCheckMode[] = ['off', 'observe', 'enforce'];
@@ -72,6 +74,9 @@ export interface EffectTables {
   /** Finding 1620: "<quest>:<index>" -> what the stage's line takes for its reward, where that line stays open to whoever
    *  stands at the stage and still has theirs (phase-quests.json `handIn`: Tarer's book, MS_Apologies 10). */
   stageHandIn?: Map<string, Record<string, number>>;
+  /** Finding 2685: quest -> the money one person has the player carry to another (phase-quests.json `carried`: Manwe's dues for
+   *  Ranis Athrys, MG_PayDues). `give`: stage -> how much; `back`: the stages where it is taken -> whose death makes them free. */
+  carriedGold?: Map<string, CarriedRow>;
   /** Finding 1800: "<quest>:<index>" -> whom the stage's lines ask to be dead, and how many, while a later line counts them
    *  again (phase-quests.json `fell`: Burub gra-Bamog, FG_AlofsFarm 50). Lowercased ids. */
   stageFell?: Map<string, Record<string, number>>;
@@ -82,6 +87,12 @@ export interface EffectTables {
   /** Finding 736: "quest:index" -> what every writer of the stage adds to the player's own numbers with it
    *  (phase-quests.json `raises`: 'reputation', 'attributes:<id>', 'skills:<id>'). */
   stageRaises?: Map<string, Record<string, number>>;
+  /** Finding 2745: "quest:index" -> the lines that write the stage, where one changes what a faction thinks of another (phase-quests.json `views`). */
+  stageViews?: Map<string, ViewLine[]>;
+  /** Finding 2686: "quest:index" -> by how much whoever says every line of the stage likes the player more for it (phase-quests.json `likes`). */
+  stageLikes?: Map<string, number>;
+  /** Finding 2744: "quest:index" -> the lines that write the stage, where one gives more standing than another (phase-quests.json `thanks`). */
+  stageThanks?: Map<string, Road[]>;
   /** Finding 1000: "quest:index" -> the sky the stage's writer gives a region with it (EndGame's Red Mountain). */
   stageSky?: Map<string, StageSky[]>;
   /** OT3-1063 (finding 096): "<quest>:<index>" -> the speaker's locals that gate the stage's item-giving
@@ -250,8 +261,18 @@ const KIND_OPS: Partial<Record<CaptureEvent['kind'], string[]>> = {
 type Eff = { op?: unknown; target?: unknown; implicit?: unknown; site?: unknown; unresolved?: unknown; when?: unknown; also?: unknown; via?: unknown; character?: unknown; source?: unknown; cmd?: unknown; args?: unknown; said?: unknown; later?: unknown };
 const none = (v: unknown): boolean => v === undefined || (Array.isArray(v) && v.length === 0);
 const SITE_SCRIPT = /^script:(.+):\d+$/;
+/** Finding 2685: a row of `carried`, checked. */
+export interface CarriedRow { give: Record<number, number>; back: Record<number, string[]> }
+function carriedRow(v: unknown): CarriedRow | undefined {
+  const { give, back } = (v && typeof v === 'object' ? v : {}) as { give?: unknown; back?: unknown };
+  const at = (o: unknown): [string, unknown][] => Object.entries(o && typeof o === 'object' && !Array.isArray(o) ? o : {}).filter(([i]) => /^\d+$/.test(i)).slice(0, 16);
+  const out: CarriedRow = { give: {}, back: {} };
+  for (const [i, n] of at(give)) if (typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 10_000) out.give[Number(i)] = n;
+  for (const [i, who] of at(back)) out.back[Number(i)] = (Array.isArray(who) ? who : []).filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 64).slice(0, 8).map((x) => x.toLowerCase());
+  return Object.keys(out.give).length > 0 && Object.keys(out.back).length > 0 ? out : undefined;
+}
 export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; unattributed?: Eff[]; writers?: Record<string, unknown> },
-  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; maps?: unknown; asked?: unknown; standing?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; found?: unknown; handIn?: unknown; fell?: unknown; spells?: unknown; raises?: unknown; sky?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown; slips?: unknown; roads?: unknown; onlyFor?: unknown; pick?: unknown; byDeath?: unknown; unwritten?: unknown; clock?: unknown; ownDeaths?: unknown; endings?: unknown }>): EffectTables {
+  quests?: Record<string, { stages?: unknown; unlisted?: unknown; alternatives?: unknown; topics?: unknown; maps?: unknown; asked?: unknown; carried?: unknown; standing?: unknown; thanks?: unknown; views?: unknown; globals?: unknown; branches?: unknown; choices?: unknown; chains?: unknown; items?: unknown; found?: unknown; handIn?: unknown; fell?: unknown; spells?: unknown; raises?: unknown; likes?: unknown; sky?: unknown; creditLocals?: unknown; scripts?: unknown; dreams?: unknown; body?: unknown; journey?: unknown; slips?: unknown; roads?: unknown; onlyFor?: unknown; pick?: unknown; byDeath?: unknown; unwritten?: unknown; clock?: unknown; ownDeaths?: unknown; endings?: unknown }>): EffectTables {
   const byOpTarget = new Map<string, Listing[]>();
   const stagesSeen = new Map<string, Set<number>>();
   const selfToggles = new Set<string>();
@@ -285,8 +306,12 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
   const stageFound = new Map<string, string[]>();
   const stageHandIn = new Map<string, Record<string, number>>();
   const stageFell = new Map<string, Record<string, number>>();
+  const carriedGold = new Map<string, CarriedRow>();
   const stageSpells = new Map<string, { add: string[]; remove: string[] }>();
   const stageRaises = new Map<string, Record<string, number>>();
+  const stageViews = new Map<string, ViewLine[]>();
+  const stageLikes = new Map<string, number>();
+  const stageThanks = new Map<string, Road[]>();
   const stageSky = new Map<string, StageSky[]>();
   const stageLocals = new Map<string, string[]>();
   const stageScripts = new Map<string, string[]>();
@@ -554,6 +579,8 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
         if (/^-?\d+$/.test(i) && items.length > 0) stageHandIn.set(`${q.toLowerCase()}:${Number(i)}`, Object.fromEntries(items.map(([id, n]) => [id.toLowerCase(), n])));
       }
     }
+    const carried = carriedRow(row?.carried); // finding 2685
+    if (carried) carriedGold.set(q.toLowerCase(), carried);
     if (row?.found && typeof row.found === 'object' && !Array.isArray(row.found)) { // finding 1601
       for (const [i, v] of Object.entries(row.found as Record<string, unknown>)) {
         const ids = (Array.isArray(v) ? v : []).filter((n): n is string => typeof n === 'string' && n.length > 0 && n.length <= 64).slice(0, 8).map((n) => n.toLowerCase());
@@ -583,6 +610,21 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
           if (/^(reputation|(attributes|skills):[a-z]{1,32})$/.test(k) && typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 20) out[k] = n;
         }
         if (Object.keys(out).length > 0) stageRaises.set(`${q.toLowerCase()}:${Number(i)}`, out);
+      }
+    }
+    if (row?.views && typeof row.views === 'object' && !Array.isArray(row.views)) { // finding 2745
+      for (const [i, v] of Object.entries(row.views as Record<string, unknown>)) {
+        if (/^-?\d+$/.test(i) && Array.isArray(v) && v.length > 0 && v.length <= 64 && v.every(isViewLine)) stageViews.set(`${q.toLowerCase()}:${Number(i)}`, v);
+      }
+    }
+    if (row?.likes && typeof row.likes === 'object' && !Array.isArray(row.likes)) { // finding 2686
+      for (const [i, n] of Object.entries(row.likes as Record<string, unknown>)) {
+        if (/^-?\d+$/.test(i) && typeof n === 'number' && Number.isInteger(n) && n > 0 && n <= 100) stageLikes.set(`${q.toLowerCase()}:${Number(i)}`, n);
+      }
+    }
+    if (row?.thanks && typeof row.thanks === 'object' && !Array.isArray(row.thanks)) { // finding 2744
+      for (const [i, v] of Object.entries(row.thanks as Record<string, unknown>)) {
+        if (/^-?\d+$/.test(i) && Array.isArray(v) && v.length > 0 && v.every(isRoad)) stageThanks.set(`${q.toLowerCase()}:${Number(i)}`, v.slice(0, 64));
       }
     }
     if (row?.sky && typeof row.sky === 'object' && !Array.isArray(row.sky)) { // finding 1000
@@ -716,7 +758,7 @@ export function buildEffectTables(effects: { stages?: Record<string, Eff[]>; una
     for (const i of row.stages) if (typeof i === 'number' && Number.isFinite(i)) s.add(i);
   }
   const questStages = new Map([...stagesSeen].map(([q, s]) => [q, [...s].sort((a, b) => a - b)]));
-  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageAsked, stageMaps, stageStanding, stageGlobals, stageItems, stageFound, stageHandIn, stageFell, stageSpells, stageRaises, stageSky, stageLocals, stageScripts, questFinishing, choiceStages, deathEndings, dreamStages, bodyStages, journeyStages, slipStages, roadStages, sexStages, unwrittenStages, pickStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources, stageActs };
+  return { byOpTarget, questStages, unlistedStages, stageAlternatives, stageTopics, stageAsked, stageMaps, stageStanding, stageGlobals, stageItems, stageFound, stageHandIn, carriedGold, stageFell, stageSpells, stageRaises, stageThanks, stageLikes, stageViews, stageSky, stageLocals, stageScripts, questFinishing, choiceStages, deathEndings, dreamStages, bodyStages, journeyStages, slipStages, roadStages, sexStages, unwrittenStages, pickStages, clockStages, ownDeaths, endingGroups, choiceGroups, finishChains, selfToggles, refToggles, baseSelfDisablers, baseSelfDisabled, stageEnables, gatedEnables, stageWriters, stageEnableSources, stageActs };
 }
 
 /** Finding 1000: one region's sky a stage gives: ModRegion's chances and ChangeWeather's weather, region lowercase. */
@@ -758,8 +800,11 @@ export function judgeEffect(t: EffectTables, kind: CaptureEvent['kind'], target:
  *  Finding 1646: a line that stands somebody up and writes no stage (Athyn Sarethi's assassins) is a member's too when their own
  *  journal, with the quest begun, has it said as well. What such a line takes away is not shared: they may have to speak to them.
  *  Finding 2310: two quests may move one person, each somewhere else (Raven Rock's smith: into his shop, into the mine). A move to a
- *  place the tables know (`to`) is the business of the quests that move them there; to any other place, of all of them, as before. */
-export function sharedEffect(t: EffectTables, kind: CaptureEvent['kind'], target: string, member: Record<string, number> | undefined, causer: Record<string, number> | undefined, to?: { x?: number; y?: number }): boolean {
+ *  place the tables know (`to`) is the business of the quests that move them there; to any other place, of all of them, as before.
+ *  OT3-3430: `held`: a step party credit keeps back from this member ([rules] partyHoldSteps). Adusamsi goes with the line that writes it, and
+ *  the page may say that first: the friend would be sent for somebody who is gone. */
+export function sharedEffect(t: EffectTables, kind: CaptureEvent['kind'], target: string, member: Record<string, number> | undefined, causer: Record<string, number> | undefined, to?: { x?: number; y?: number },
+  held?: (quest: string, stage: number) => boolean): boolean {
   const lower = (r: Record<string, number> | undefined) => new Map(Object.entries(r ?? {}).map(([q, i]) => [q.toLowerCase(), i]));
   const m = lower(member), c = lower(causer);
   for (const op of KIND_OPS[kind] ?? []) {
@@ -777,7 +822,7 @@ export function sharedEffect(t: EffectTables, kind: CaptureEvent['kind'], target
       for (const i of at) {
         const prev = (t.questStages.get(q) ?? []).filter((s) => s < i).pop();
         if (i > his && have < i && (prev === undefined || (have >= prev && his >= prev))
-          && ![t.choiceStages, t.dreamStages, t.bodyStages, t.journeyStages, t.slipStages, t.pickStages].some((own) => own?.get(q)?.has(i))) return true;
+          && ![t.choiceStages, t.dreamStages, t.bodyStages, t.journeyStages, t.slipStages, t.pickStages].some((own) => own?.get(q)?.has(i)) && held?.(q, i) !== true) return true;
       }
     }
   }
@@ -817,6 +862,8 @@ export interface EffectCheckDeps {
   tables: () => EffectTables | undefined;
   refId: (cellKey: string, refKey: string) => string | undefined;
   journal: (charId: string) => Record<string, number> | undefined;
+  /** OT3-3430: is this step kept back from the character (quests.ts heldFor)? */
+  held?: (charId: string, quest: string, stage: number) => boolean;
   /** Finding 2460: does this global script run for the character (their doc's `scripts`)? */
   runs?: (charId: string, script: string) => boolean;
 }
@@ -844,7 +891,8 @@ export class EffectCheck {
     // timer only moves is shared: a friend who follows them sees their world, and would look for those in vain.
     const timer = ev.kind === 'kill' ? ev.script?.toLowerCase() : undefined;
     if (timer !== undefined && [...(t.clockStages?.values() ?? [])].includes(timer) && this.deps.runs?.(charId, timer) === true) return false;
-    return sharedEffect(t, ev.kind, target, this.deps.journal(charId), this.deps.journal(causer), ev.kind === 'move' ? ev.args : undefined);
+    return sharedEffect(t, ev.kind, target, this.deps.journal(charId), this.deps.journal(causer), ev.kind === 'move' ? ev.args : undefined,
+      (q, i) => this.deps.held?.(charId, q, i) === true);
   }
 
   /** Finding 1184: atWalk for the NPC at (`cellKey`, `refKey`). */

@@ -30,6 +30,14 @@ namespace MWMP
         static constexpr float sMost = 6000.f;
         static constexpr float sJump = 4096.f; // more than this between two looks is no walk
 
+        /// OT3-1679: how far ahead of the player the cells of the next grid are looked for. They are named `reach` units
+        /// before they are loaded and `usual` (a second of the way) sooner: seven seconds at a run, two with a strong
+        /// spell of flying or jumping. From 600 units a second on it is sSeconds, as far as sMost.
+        static float nextGrid(float speed, float usual, float reach)
+        {
+            return std::max(usual, std::min(speed * sSeconds - reach, sMost));
+        }
+
         /// A grid load has begun and names all that is read from where the player stands.
         void reset() { mKnown = false; }
 

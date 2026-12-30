@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 import { adminApi, withRunConfig, withScriptClasses } from './_gateway.mjs';
 import { drown } from './_death.mjs';
 import { focus, swingUntil } from './_realfight.mjs';
-import { avatarRules } from './_probe.mjs';
+import { avatarRules, settledAfterRespawn, snapAcross } from './_probe.mjs';
 import { waitClasses } from './_phase.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -88,7 +88,7 @@ async function walkSomewhere(c, minDist = 80) {
   }
   throw last;
 }
-async function hopTo(ctx, c, x, y, z) {
+async function hopTo(ctx, c, x, y, z, { tries = 1 } = {}) {
   for (let leg = 0; leg < 12; leg++) {
     const at = await poseOf(c);
     const dx = x - at.x, dy = y - at.y, dz = z - at.z, d = Math.hypot(dx, dy, dz); // 3D: so is the server's rule
@@ -98,7 +98,8 @@ async function hopTo(ctx, c, x, y, z) {
     const cellOf = (x, y) => `${Math.floor(x / 8192)},${Math.floor(y / 8192)}`;
     if (cellOf(at.x, at.y) !== cellOf(x, y)) {
       ctx.log(`  ${c.name} hop ${leg + 1}: into cell ${cellOf(x, y)} from ${cellOf(at.x, at.y)}, one snap (${Math.round(d)} u)`);
-      await c.cmd(`snapto:${Math.round(x)},${Math.round(y)},${Math.round(z)}`);
+      if (tries > 1) await snapAcross(ctx, c, { x, y, z }, `hop ${leg + 1}`, { tries }); // whoever is still in the old cell after the last snap fails below
+      else await c.cmd(`snapto:${Math.round(x)},${Math.round(y)},${Math.round(z)}`);
       await avatarRules(ctx, c, 60_000, `${c.name} hop ${leg + 1}: the avatar came along (cell change)`, { at: { x, y, r: 200 }, divergence: 100 });
       continue;
     }
@@ -842,6 +843,7 @@ export default async function run(ctx) {
   const fellBefore = { host: Number(await host.eval(fallenN)), guest: Number(await guest.eval(fallenN)) };
   await host.eval(`window.__guestDied = false; clearInterval(window.__guestDiedTimer); window.__guestDiedTimer = setInterval(function(){ try { if (${puppetOf(guestId)}.dead === true) window.__guestDied = true; } catch (e) {} }, 200); 'armed'`);
   await guest.eval(`window.__iDied = false; clearInterval(window.__iDiedTimer); window.__iDiedTimer = setInterval(function(){ try { if (Number(window.omw.state.hp||'1') <= 0) window.__iDied = true; } catch (e) {} }, 200); 'armed'`);
+  const under = new Date().toISOString();
   await drown(guest, ctx, 180_000);
   const fell = await poseOf(guest);
   await guest.waitFor('window.__iDied === true', 240_000, 'the friend drowned (own bar hit 0)');
@@ -859,7 +861,9 @@ export default async function run(ctx) {
   await host.waitFor(`${fallenN} > ${fellBefore.host}`, 60_000, 'the host (party) is told the friend died');
   ctx.log('ok: the friend and the host (party) were told the friend fell, in chat');
   await guest.waitFor('Number(window.omw.state.hp||"0") > 0', 90_000, 'health restored by the respawn (after the 30 s downed window)');
-  { const [sx, sy, sz] = SPOT.split(',').map(Number); await hopTo(ctx, guest, sx, sy, sz); } // out of the water before it drowns again (stock rules respawn in place)
+  await settledAfterRespawn(ctx, guest, { ms: 8_000 }); // not longer: a body that sinks is under water
+  ctx.log(`  this death got ${String(ctx.childLogTail('gateway', 200_000)).split('\n').filter((l) => l.includes('"respawn.sent"') && (/"ts":"([^"]+)"/.exec(l)?.[1] ?? '') > under).length} respawn(s) from the server (one is right, finding 2807)`);
+  { const [sx, sy, sz] = SPOT.split(',').map(Number); await hopTo(ctx, guest, sx, sy, sz, { tries: 3 }); } // out of the water before it drowns again (stock rules respawn in place)
   assert.equal(await guest.eval('window.omw.state.state'), 'Joined', 'dying keeps the friend connected');
   await host.waitFor(`${puppetOf(guestId)}.dead !== true`, STEP, 'the host sees the friend get up');
   assert.match(gwLog(), /respawn.sent.*"via":"surfaced"/, 'the world logged the respawn under the stock rule for a drowning: surfaced (485), not the seabed'); // where-you-fell below an exterior's water comes back at the surface

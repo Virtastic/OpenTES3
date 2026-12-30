@@ -245,6 +245,10 @@ into `_omw_wg_glq_plan` resolve (it is `EMSCRIPTEN_KEEPALIVE`; with `OMW_CLOSURE
   finding 829. `?wgshipped=0`: the shipped list is not fetched; `?wgprewarm=0`: nothing is prepared at all. The server's live
   kill list turns any of the first three off for every browser at its next page load: `[fx] off = ["wgappear"]`,
   `["wgfadehold"]`, `["wgshipped"]`, then a restart of the server. `["wgkeep"]` (finding 1420) is `?wgkeep=0` for everybody.
+- **While the first area loads** (OT3-3339, off): with `?wgprepare=N` the page waits for the graphics device, a second at most,
+  asks for N prepared shaders and then calls `main()`; the browser makes them while the area loads. Until `main()` is over the
+  engine sees a device that is still on its way (`omw_webgpu_prepare`, `omw_webgpu_first_load_done`). `[boot]` gets `deviceMs`
+  (the wait) and `prepared`. On for everybody: `OMW_WGPREPARE` in `play/index.html`, once a run has measured it.
 - **To look at it:** `Module._omw_wgpu_picture_waiting()` is 1 when the last frame left something out;
   `_omw_wgpu_pipelines_async(0..3)`: pending, started, draws left out, failed. Scenarios s2093, s2094.
 - **A hidden tab** draws one frame a second (`misc/hiddendraw.hpp`); `globalThis.__omwDrawHidden = true` draws them all.
@@ -612,7 +616,8 @@ the web engine builds translates to WGSL that naga validates, with sidecars WG6'
 - **Bake**: `node wasm-build/webgpu/wgsl-bake.mjs` (28 s): per source `glslang -E`, then
   `wgsl-prep.mjs` (below), `glslang -V`, naga to WGSL (with `--keep-coordinate-space`: by default naga's SPIR-V reader negates `gl_Position.y` in every vertex module, assuming Vulkan's y-down clip space, which drew every canvas pass upside down and cancelled the render-texture flip; OT3-921), naga again on the WGSL; then each program's
   stage interface is compared (every fragment input is a vertex output at the same location with
-  the same type). Writes `wgsl/out/<hash>.<stage>.wgsl` + `.wgsl.reflect` + `manifest.json`.
+  the same type). Writes `wgsl/out/<hash>.<stage>.wgsl` + `.wgsl.reflect` + `manifest.json`, and from them
+  `wgsl/pack` (OT3-1865, `wgsl-pack.mjs`): all of it in one file with each different line once, which is what ships.
   Result: **105/105 translate and validate, 68/68 programs match, 105/105 sidecars parse with
   `scene_logic.cpp parseReflection`** within WebGPU's default limits (`test/reflect_check.cpp`),
   and the block offsets equal glslang's std140 offsets for all 1163 members glslang reports.
@@ -659,10 +664,18 @@ are valid; it only matters with MSAA); the omwfx sources are re-assembled, not c
 permutations a real walk adds (mods' materials, settings other than the page defaults) need a
 capture or a new entry in `permutations.mjs`; the miss path covers the rest at runtime.
 
-**To run it before an `OMW_WEBGPU=1` bake** (the link packs whatever `wgsl/out` holds):
+**To run it before an `OMW_WEBGPU=1` bake** (the link ships whatever `wgsl/pack` holds, and stops when that is not the pack of `wgsl/out`):
 `bash wasm-build/webgpu/fetch-shader-tools.sh && node wasm-build/webgpu/permutations.mjs && node wasm-build/webgpu/wgsl-bake.mjs`
-in the checkout the image is built from. Tests: `server/test/webgpu-wgsl.test.ts` (the host
+in the checkout the image is built from. `permutations.mjs` first asks `keycheck.mjs` whether every shader a player can
+meet is in its list, with the settings the page itself writes at every start (OT3-1189), and ends the bake when not,
+or when the check itself breaks (`OMW_KEYCHECK=warn` goes on). Until 25 December
+the part that runs the page's settings had never read the real page: from its first commit (af813c77c, 24 December) it broke on the
+first line it looked for, so it had passed nothing. Its first real run found no start without its shaders. Tests: `server/test/webgpu-wgsl.test.ts` (the host
 corpus end to end when the tools are there, ~35 s).
+
+A shader that names a new texture or value, even with its look off, is drawn on the old path by the WebGPU rebuild, or stops the
+rebuild's shader build. `node wasm-build/webgpu/rebuildcheck.mjs` says which (`rebuild-knows.json` is the list of what has a place there;
+test: `rebuildknows1238.test.ts`).
 
 Then `node wasm-build/webgpu/tintcheck.mjs [bake dir]` (OT3-2640) puts every module, and every program as a
 pipeline with the default limits, through Chrome's compiler on its software adapter: the bake asks naga only, and
@@ -814,7 +827,8 @@ The bridge remaps `osg_ProjectionMatrix` and `osg_ModelViewProjectionMatrix` per
 remapped: check each where it reaches `gl_Position`.
 
 **WG5 <-> WG6 module contract.** Lookup, under `/resources/shaders/wgsl` (the link preloads
-`wasm-build/webgpu/wgsl/out` there and `wgsl/templates` at `.../templates`, opt-in bake only):
+`wasm-build/webgpu/wgsl/pack` there and `wgsl/templates` at `.../templates`, opt-in bake only; since OT3-1865 a name is
+looked up in `modules.pack`, `wg_shaderpack.hpp`, and only then as a file):
 `<sha256-16>.<vert|frag|comp>[.clip].wgsl` where the hash is over the source as WebGL compiles it
 (the bridge reproduces it: `osg::Shader::getShaderSource()` plus OSG's
 `convertVertexShaderSourceToOsgBuiltIns`, on EVERY stage as OSG's Shader.cpp runs it, whose stage
@@ -2707,6 +2721,9 @@ quiet: on`. The speckle (acne's fine pattern) and the GPU process memory are rep
    its own attachment; the host test runs ~2,300 chain shapes and finds no pass that does. The
    EMSCRIPTEN viewport fix (:319) is not needed on WebGPU: each pass is its own render pass and
    the viewport defaults to its attachment's size.
+   A ping-pong texture is made when the plan first draws into it (`workMask`, `Scene::ensurePostWork`, OT3-3639): no
+   shipped chain needs the third. The web's WebGL2 does the same (`workpictures.hpp`) and keeps one set of scene targets,
+   not one for even and one for odd frames. `?lazywork=0` and `?oneset=0` go back, to measure.
 2. **MSAA under post** (`planMsaa`): WebGL2 keeps single-sample under post (the plan reproduces
    it; the test pins the `effectiveSamples = 1` line). WebGPU: any `antialiasing` > 1 becomes 4x
    (WebGPU core has 1 and 4 only); colour and normals resolve in the scene pass through

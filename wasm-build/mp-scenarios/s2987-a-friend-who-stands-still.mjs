@@ -23,6 +23,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { film, filmSheet } from '../film.mjs';
 import { setupCamera } from './_fixedpose.mjs';
+import { boxOf } from './_daedric.mjs';
+import { bot } from './_dialogue.mjs';
 import { YURT, enterDoor, poseOf } from './_journey.mjs';
 
 export const managedPeer = true;
@@ -35,6 +37,8 @@ const SHOP = { cell: "Seyda Neen, Arrille's Tradehouse", outsideCell: '-2,-9', o
 const SWORD = 'iron shortsword';
 const CUIRASS = 'imperial_chain_cuirass';
 const SHOTS = join(dirname(dirname(dirname(fileURLToPath(import.meta.url)))), 'wasm-build', 'harness-out', 's2987');
+// Where W stands for the film, and F comes to: a street, open to the north-east (the first runs filmed a door and two walls).
+const OPEN = { x: -10700, y: -71800, z: 200 };
 const DRAWN = 1, AWAY = 0; // types.Actor.STANCE
 const turn = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
@@ -68,6 +72,7 @@ export default async function run(ctx) {
   };
   const shot = async (name) => { try { mkdirSync(SHOTS, { recursive: true }); await w.screenshot(join(SHOTS, name)); } catch (e) { ctx.log(`no screenshot ${name}: ${e.message}`); } };
 
+  if (process.env.S2987_FILM !== '1') { // S2987_FILM=1: the film alone
   // 1. F in the shop, long before W.
   await enterDoor(ctx, f, SHOP);
   await f.cmd(`equip:${SWORD}:16`);
@@ -106,6 +111,7 @@ export default async function run(ctx) {
     await shows((await poseOf(f)).yaw, st, `2. ${what}, ${d.toFixed(0)} u away`);
   }
   await shot('2-w-sees-f-far.png');
+  }
 
   // 3. The first picture: F from far away onto a spot W is looking at.
   await f.cmd(`equip:${CUIRASS}:1`);
@@ -113,11 +119,15 @@ export default async function run(ctx) {
   await f.cmd(`snapto:${YURT.outside.x},${YURT.outside.y},${YURT.outside.z}`);
   await f.waitFor(`String(window.omw.state.cell||"") === ${JSON.stringify(YURT.outsideCell)}`, 60_000, '3. F is far away');
   await w.waitFor(`${row}.x === undefined`, 60_000, '3. W has no body of F any more');
+  await w.cmd(`snapto:${OPEN.x},${OPEN.y},${OPEN.z}`);
+  await ctx.sleep(5_000);
   await setupCamera(ctx, w);
+  for (let i = 0; i < 5 && (await boxOf(w))?.msgbox; i++) { await bot(w, 'msgbox:0', { allowFail: true }); await ctx.sleep(1_000); } // a fresh character's first message (the map) lies over the middle of the view
   const at = await poseOf(w);
-  const spot = { x: Math.round(at.x + 250), y: Math.round(at.y), z: Math.round(at.z + 8) };
+  const spot = { x: Math.round(at.x + 180), y: Math.round(at.y + 180), z: Math.round(at.z + 8) };
   await w.cmd(`face:${spot.x},${spot.y},${Math.round(at.z + 100)}`);
   await ctx.sleep(3_000);
+  await shot('3-the-empty-spot.png');
   assert.equal(await w.eval(`${row}.x === undefined`), true, '3. F is in view before the film: it would prove nothing');
   let reel;
   await w.cdp('Emulation.setCPUThrottlingRate', { rate: 4 });
@@ -132,6 +142,7 @@ export default async function run(ctx) {
   writeFileSync(join(SHOTS, 'film.html'), filmSheet('s2987: somebody comes into view (finding 1914)', [reel]));
   await w.waitFor(`(${row}.eq||[]).indexOf(${JSON.stringify(CUIRASS)}) >= 0`, 30_000, '3. F stands there in the cuirass');
   assert.ok(reel.frames.length >= 10, `3. only ${reel.frames.length} pictures: no film to judge`);
+  await shot('3-f-has-come.png');
   ctx.log(`3. FOR THE EYE: ${reel.frames.length} pictures in ${join(SHOTS, 'film.html')}: the first with a body in it has to show the cuirass`);
   ctx.log('PASS: somebody who stands still is shown as they stand, to who walks in and to who is far off; the first picture (3) is judged by eye');
 }

@@ -1,3 +1,4 @@
+local mp = require('openmw.mp')
 local types = require('openmw.types')
 local util = require('openmw.util')
 local world = require('openmw.world')
@@ -19,11 +20,21 @@ local function getRandomOffset()
     return v:normalize() * 100
 end
 
-local function getPlayerLevel()
+-- Finding 2662: on the multiplayer simulator players[1] is its idle body, for ever at level 1; a levelled list there rolls
+-- at the level of who is near, and so does this. 0: nobody is.
+local function getPlayerLevel(cell)
+    if mp.isSystem() and mp.spawnLevelIn then
+        local level = mp.spawnLevelIn(cell)
+        if level > 0 then return level end
+    end
     return types.Player.stats.level(world.players[1]).current
 end
 
 local function spawnFish(cell)
+    -- Finding 2662: a multiplayer page makes no creature of its own (as with levelled lists): these are the simulator's.
+    if mp.isEnabled() and not mp.isSystem() then
+        return
+    end
     if (cell.worldSpaceId ~= 'sys::default') then
         return
     end
@@ -37,7 +48,7 @@ local function spawnFish(cell)
     end
     local cellX = cell.gridX * CELL_SIZE
     local cellY = cell.gridY * CELL_SIZE
-    local level = getPlayerLevel()
+    local level = getPlayerLevel(cell)
     if (spawnCount <= 5) then -- spawn a number of random creatures selected from the list
         while(spawnCount > 0) do
             local id = list:getRandomId(level)

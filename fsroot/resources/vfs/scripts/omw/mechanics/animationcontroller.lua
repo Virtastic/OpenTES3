@@ -30,19 +30,15 @@ local function onAnimationTextKey(groupname, key)
     auxUtil.callMultipleEventHandlers({ textKeyHandlers[groupname], textKeyHandlers[''] }, groupname, key)
 end
 
-local initialized = false
-
-local function onUpdate(dt)
+local function onDue(dt)
     if dt <= 0 then
         return
     end
 
     -- The script is loaded before the actor's CharacterController object is initialized, therefore
     -- we have to delay this initialization step or the call won't have any effect.
-    if not initialized then
-        self:_enableLuaAnimations(true)
-        initialized = true
-    end
+    self:_enableLuaAnimations(true)
+    return math.huge -- OpenTES3 (OT3-3485): nothing more to do, so it is not called again
 end
 
 return {
@@ -50,7 +46,7 @@ return {
         _onPlayAnimation = playBlendedAnimation,
         _onAnimationEnded = onAnimationEnded,
         _onAnimationTextKey = onAnimationTextKey,
-        onUpdate = onUpdate,
+        _onDue = onDue,
     },
     
     interfaceName = 'AnimationController',

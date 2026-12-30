@@ -7,6 +7,7 @@ import type { Config } from '../config';
 import type { LogLevel } from '../log';
 import type { ChatMessageBody } from '../core/chat';
 import type { Msg } from '../l10n';
+import type { TownPoint } from '../core/comeback';
 import type { JsLike } from '../proto/lser';
 import type { ShareFamily } from '../core/quests';
 
@@ -49,6 +50,9 @@ export interface PluginApi {
   /** Where a player currently is, or undefined if they have not reported a pose yet. Needed by
    *  any rule that has to put somebody NEXT TO somebody else — summons, travel. */
   posOfPlayer?(playerId: number): { cellKey: string; x: number; y: number; z: number } | undefined;
+  /** Finding 2600: the cell somebody fell in. A death told at the join comes before the page has named its
+   *  cell; then it is the one the record was left in. */
+  cellOfFall?(playerId: number): string | undefined;
   /** OT3-163: why these two may fight (an accepted duel, both flagged, both in the Arena), or undefined. */
   pvpConsent?(attackerId: number, victimId: number): 'duel' | 'flag' | 'arena' | undefined;
   /** OT3-163: this death was a consented fight (ends the duel). Idempotent. */
@@ -63,7 +67,9 @@ export interface PluginApi {
    *  in the same cell; else undefined (nowhere dry there). Without the cell water table: `p`. */
   dryPoint?<P extends { cellKey: string; x: number; y: number; z: number }>(p: P): P | undefined;
   /** The last temple town this character entered a building of, and where to respawn. */
-  settlementOf?(playerId: number): { name: string; cellKey: string; x: number; y: number; z: number } | undefined;
+  settlementOf?(playerId: number): TownPoint | undefined;
+  /** Finding 2804: what kills this character outside every door just now (core/comeback.ts). */
+  outsideKills?(playerId: number): 'guards' | 'sun' | undefined;
   /** OT3-199: the character's rank in a faction (lowercase id, e.g. 'fighters guild'), or
    *  undefined when not a member (or expelled). */
   factionRankOf?(playerId: number, factionId: string): number | undefined;
@@ -82,6 +88,8 @@ export interface PluginApi {
   spawnNear?(playerId: number, recordId: string, count: number): boolean;
   /** OT3-198: this character's journal (questId -> highest index). */
   journalOf?(playerId: number): Record<string, number>;
+  /** Finding 2501: whoever died as a werewolf wakes in the morning ([rules] wolfDeathEndsNight). */
+  endWolfNight?(playerId: number): void;
   /** OT3-294: the downed state machine (core/downed.ts); present when [rules] downed = true. */
   downed?: {
     onDeath(playerId: number): 'down' | 'resend' | 'respawn' | 'again';

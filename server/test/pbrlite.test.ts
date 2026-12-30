@@ -54,7 +54,9 @@ test('OT3-1181/1199: the material table and the PBR-lite maths pass on the host'
   assert.equal(run.status, 0, `host test failed:\n${out.split('\n').filter((l) => l.startsWith('FAIL')).join('\n') || out.slice(-2000)}`);
   srcMatch(out, /^0 failure\(s\)$/m);
   for (const line of ['tx_a_silver_cuirass is silver gear, painted 0.35', 'tx_dwrv_wall60: Dwemer, not painted, grit', 'grit floors the roughness at 0.55',
-    'GGX D is normalised at roughness 0.5', 'energy: f0 1, roughness 0.1, NdotV 0.1 reflects at most 1', 'the default class (0.04, 0.85) adds almost nothing',
+    'GGX D is normalised at roughness 0.5', 'energy: f0 1, roughness 0.1, NdotV 0.1 reflects at most 1', 'the default class (0.04, 0.85) adds almost nothing', 'dull edges: rough stone keeps its colour against a low sun', 'dull edges: head-on nothing changes', 'dull edges: soaked ground still shines',
+    'aged iron: the bands of doors, with the switch alone', 'aged iron: silver, pewter, brass and the metal of ruins and gear stay', 'aged iron: the same relief',
+    'aged iron: another table, another number', 'aged iron: its own paint is what one sees',
     '30 s of rain soaks', '3 minutes after the rain it is dry', 'out of a door into the rain: wet at once', 'a shower that begins and ends is the plain ramp', 'covered (no sky): dry', 'an unlisted stone name falls back']) {
     srcMatch(out, new RegExp(`^ok {3}${line.replace(/[()]/g, '\\$&')}`, 'm'), line);
   }
@@ -123,7 +125,7 @@ test('OT3-1181: the visitor, the root defaults and the frame state use the names
   const sv = read('openmw', 'components', 'shader', 'shadervisitor.cpp');
   srcMatch(sv, /new osg::Uniform\("matF0", f0\)/);
   srcMatch(sv, /new osg::Uniform\("matParams", params\)/);
-  srcMatch(sv, /if \(f0 != SceneUtil::kPbrDefaultF0 \|\| params != SceneUtil::kPbrDefaultParams\)/, 'the default class costs nothing');
+  srcMatch(sv, /if \(whiteChanged \|\| f0 != SceneUtil::kPbrDefaultF0 \|\| params != SceneUtil::kPbrDefaultParams\)/, 'the default class costs nothing');
   const su = read('openmw', 'components', 'sceneutil', 'stateupdater.cpp');
   for (const n of ['matF0', 'matParams', 'pbrState', 'pbrEnvSky', 'pbrEnvHorizon', 'pbrEnvGround']) srcMatch(su, new RegExp(`new osg::Uniform\\("${n}"`), n);
   // The root default is the YAML's default (f0 0.04, roughness 0.85, wets).
@@ -235,7 +237,8 @@ test('OT3-1199/1216: s990 records PBR-lite and wetness off against on, per tier'
   const t = m.TICKETS.find((x: { id: string }) => x.id === 'OT3-1199');
   assert.deepEqual(t.views, ['balmora-street', 'glass-closeup']);
   assert.equal(t.weather, 'clear');
-  assert.deepEqual(t.variants.map((v: { name: string }) => v.name), ['high-base', 'high-pbr1', 'high-pbr1-noambient', 'mid-base', 'mid-pbr1']);
+  assert.deepEqual(t.variants.map((v: { name: string }) => v.name), ['high-base', 'high-pbr0', 'high-pbr1-noambient', 'mid-base', 'mid-pbr0']);
+  for (const v of t.variants) if (/pbr0/.test(v.name)) assert.equal(v.params.pbr, 0, `${v.name}: the default page has them on`);
   const w = m.TICKETS.find((x: { id: string }) => x.id === 'OT3-1216');
   assert.equal(w.weather, 'rain');
   assert.deepEqual(w.views, ['balmora-street']);
@@ -253,5 +256,29 @@ test('OT3-2556: the bed of the sea does not get wet in rain, seen from the shore
   srcMatch(fn, /const float wet = Settings::shaders\(\)\.mPbrWetness && exposed && !underwater \? mPbrWetness : 0\.f;/, 'the eye under water: dry; the ramp goes on');
   srcMatch(fn, /const osg::Vec3f sky = !exposed\s+\? room\s+: underwater \? horizon\s+:/, 'under water the fog is all there is to mirror');
   const water = read('openmw', 'apps', 'openmw', 'mwrender', 'water.cpp'), refraction = water.slice(water.indexOf('class Refraction :'), water.indexOf('class Reflection :'));
-  srcMatch(refraction, /addUniform\(new osg::Uniform\("pbrState",\s+osg::Vec4f\(Settings::shaders\(\)\.mPbrAmbientSpecular \? 1\.f : 0\.f, 0\.f,\s+Settings::shaders\(\)\.mPbrGlass \? 1\.f : 0\.f, 0\.f\)\)\);/, 'the picture through the surface is dry, and else as the scene');
+  srcMatch(refraction, /addUniform\(new osg::Uniform\("pbrState",\s+osg::Vec4f\(SceneUtil::pbrHighlightState\(\), 0\.f,\s+Settings::shaders\(\)\.mPbrGlass \? 1\.f : 0\.f, 0\.f\)\)\);/, 'the picture through the surface is dry, and else as the scene');
+});
+
+test('OT3-2885: ?dullrock=1 says in a number that was there that rough edges stay dull; off it is the full Schlick', engine, () => {
+  const brdf = glsl('lib', 'light', 'pbrlite_brdf.glsl');
+  srcMatch(brdf, /return pbrState\.x < 0\.0 \|\| pbrState\.x > 1\.5;/);
+  srcMatch(brdf, /vec3 edge = vec3\(1\.0\);\n\s+if \(pbrDullEdge\(\)\)\n\s+edge = max\(vec3\(1\.0 - sqrt\(alpha\)\), f0\);\n\s+vec3 F = f0 \+ \(edge - f0\) \* \(m2 \* m2 \* m\);/);
+  // The two files of one merged shader: declared once.
+  for (const f of ['pbrlite.glsl', 'pbrlite_brdf.glsl']) srcMatch(glsl('lib', 'light', f), /#ifndef OMW_PBR_STATE\n#define OMW_PBR_STATE\nuniform vec4 pbrState;[^\n]*\n#endif/, f);
+  srcMatch(read('openmw', 'components', 'sceneutil', 'stateupdater.cpp'), /if \(Settings::shaders\(\)\.mWebDullEdge\)\n\s+return ambient \? 2\.f : -1\.f;\n\s+return ambient \? 1\.f : 0\.f;/);
+  // One rule for the scene, the bed of the sea and the inventory figure.
+  for (const f of ['renderingmanager.cpp', 'water.cpp', 'characterpreview.cpp']) {
+    const s = read('openmw', 'apps', 'openmw', 'mwrender', f);
+    assert.equal(s.match(/SceneUtil::pbrHighlightState\(\)/g)?.length, 1, f);
+    srcNoMatch(s, /mPbrAmbientSpecular/, f);
+  }
+  srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb dull edge = false\n/);
+});
+
+test('OT3-3645: ?agediron=1: both tables have the one rule, it is off by default and counts from the start', engine, () => {
+  const block = (f: string) => /\naged-iron: \{class: old-iron, match: \[[^\]]+\]\}\n/.exec(read('openmw', 'files', 'data', 'materials', f))?.[0];
+  assert.ok(block('materials.yaml') && block('materials.yaml') === block('materials-old.yaml'), 'the same names in both');
+  srcMatch(read('openmw', 'files', 'settings-default.cfg'), /\nweb aged iron = false\n/);
+  srcMatch(read('openmw', 'components', 'resource', 'materialsvfs.cpp'), /table = MaterialTable::parse\(text, agedIron\);/);
+  srcMatch(read('openmw', 'apps', 'openmw', 'engine.cpp'), /"materials\/materials-old\.yaml",\s*Settings::shaders\(\)\.mWebAgedIron\);/);
 });

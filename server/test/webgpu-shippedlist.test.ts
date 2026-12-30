@@ -164,7 +164,7 @@ test('830: the tool puts recorded runs together, first drawn first, and says wha
 });
 
 test('830: a build carries the list beside the page, outside the engine hash, and works without one', tree, () => {
-  srcMatch(read('Dockerfile'), /^COPY play\/index\.html [^\n]*play\/gpu-pipelines\.txt \/srv\/$/m);
+  srcMatch(read('Dockerfile'), /^COPY play\/index\.html [^\n]*play\/gpu-pipelines\.txt play\/gen-wgsl\.txt\* \/srv\/$/m); // the last one may be missing (OT3-2589): only a wildcard may
   assert.equal(existsSync(join(ROOT, 'play', 'gpu-pipelines.txt')), true, 'the COPY needs the file, recorded or not');
   srcMatch(read('play', 'gpu-pipelines.txt'), /^omw-pipelines 2\n/);
   srcNoMatch(read('wasm-build', 'version-engine.sh'), /gpu-pipelines/, 'recording a list does not change the engine or the pin');
@@ -212,6 +212,8 @@ test('830: the recording tour: every part of the list, places and weathers that 
     if (s.weather !== undefined) assert.equal(forced.get(s.region), s.weather, `${s.name} waits for a sky somebody has forced`);
   }
   assert.ok(short.includes('seyda-ghosts') && Number.isFinite(STOPS.find((s: Any) => s.name === 'seyda-ghosts').yaw), 'OT3-2475: a ghost near by has pipelines of its own');
+  const acts = STOPS.find((s: Any) => s.name === 'seyda-noon').acts;
+  assert.ok(acts.indexOf('glow') > acts.indexOf('spell'), 'OT3-1177: the glow of a cast on a whole body, with the spell learned before it');
   const src = read('wasm-build', 'mp-scenarios', 's2096-pipeline-list-tour.mjs');
   for (const a of STOPS.flatMap((s: Any) => s.acts ?? [])) srcMatch(src, new RegExp(`^  ${a}: async \\(ctx, c(, stop)?\\) =>`, 'm'));
   for (const a of STOPS.map((x: Any) => x.drive).filter(Boolean)) srcMatch(src, new RegExp(`^  ${a}: async \\(ctx, c\\) =>`, 'm'));

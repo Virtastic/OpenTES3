@@ -75,6 +75,7 @@ local lastTickAt = nil
 local pendingSince = nil
 local PENDING_HOLD_SECONDS = 30
 local ECHO_HOURS = 0.5
+local LATE_WORD_HOURS = 0.5 -- finding 2954: a minute of play; further back than that is no late word
 local timeScale = nil
 local timeRequests = 0 -- WorldTimeRequests WE originated (mechanism evidence)
 -- Hours we adopted locally on the strength of a request the server has not answered yet. A
@@ -97,6 +98,7 @@ local skyOffset = 0
 -- The server keeps our sky behind our clock (TimeOffset `split`); until it says so, a rest of
 -- ours moves the sky with the clock, as before.
 local splitSky = false
+local splitWas = false -- finding 2603: ...what it said in this page's last session
 -- The hours of our own rest that the sky is held back for before the server has answered it
 -- (the jump detector's; TimeOffset replaces them with the filed offset, a refusal drops them).
 local pendingSky = 0
@@ -126,6 +128,7 @@ local lastPersonalSkyAt = 0
 
 local netToLocal = {} -- recordNetId -> local record id
 local localToNet = {} -- local record id -> recordNetId
+local olderLocals = {} -- recordNetId -> the local ids it had before the one in netToLocal (OT3-3804)
 local pendingRecords = {} -- tempId -> local record id
 -- A gain of a just-made item whose record has no net id yet: held back by global's
 -- mpItemAcquiredOut and credited the moment the ack names it (see MP_RecordCreateAck).
@@ -148,7 +151,7 @@ local holdSince, holdNudged = nil, false
 -- Finding 1417: THE PACK GOES BEHIND THE REPORTS IT ALREADY COUNTS. It is not in the outbox, whose replay is paced (20 a
 -- second): declared past a queued PlayerItemAcquired, the server took that report for one more item, and past a queued
 -- stage it owed the stage's item once more (finding 737).
-local HOLD_BEHIND_S = 30 -- a full outbox (400) is out in 20 s
+local HOLD_BEHIND_S = 40 -- a full outbox (600) is out in 28.5 s, and something is always added meanwhile
 local behindSince, behindOwes = nil, false
 local noHold = {} -- local record id -> true: refused, or waited for long enough
 local readyCredits = {} -- { id = net id, n = }: acked, to go out with the declaration
@@ -175,6 +178,10 @@ local SHOWN_PER_MSG = 64
 local mapTilesPainted = false -- once per page: the engine keeps the painted map across a reconnect
 local mapTilesIn = {} -- the parts of the answer so far
 local mapTilesOut = 0 -- pictures sent by this page (s1786)
+-- Finding 2820: HOW FAR A ROOM'S OWN MAP WAS WALKED. A save game keeps it; online only the room's name was kept, and at the next login
+-- its whole map lay open. asked, ready: the page has the character's rooms of before. Nothing is said until then: the room around
+-- a player who has just logged in stands open, and would be told as walked.
+local rooms = { asked = false, ready = false, known = {}, due = {}, at = 0, EVERY = 30.0, PER_MSG = 4, CHARS = 16 * 1024, told = {}, now = 0 }
 
 local lastMirror = 0
 local nextTickAt = 0
@@ -351,6 +358,7 @@ local function tickClock(now)
     local localT = readLocalTime()
     if not localT then return end
     local localAbs = absHours(localT)
+    if pendingJump > 0 then pendingSince = pendingSince or now end -- finding 2603: taken over from the outbox
 
     -- Engine-side advance detector: the player rested/waited (or a script moved the clock).
     -- Anything beyond the free-run we expect since the last tick is a local jump, and §M7
@@ -396,7 +404,12 @@ local function tickClock(now)
             -- A gap this big is a desync, not arrival (see SNAP_HOURS) -- take it in one step.
             local step = (math.abs(delta) >= SNAP_HOURS) and delta or (delta * SLEW_FRACTION)
             local newAbs = localAbs + step
-            if writeLocalTime(fromAbs(newAbs)) then
+            -- Finding 2954: A DAY DOES NOT COME BACK BECAUSE THE SERVER'S WORD WAS LATE. Over a line that stood still for some
+            -- seconds WorldTime says an hour that is past. A moment after midnight that put the calendar back a day and forward
+            -- again, and every "come back tomorrow" counter saw two new days. The hour is put right once both are over midnight.
+            if delta < 0 and delta > -LATE_WORD_HOURS and math.floor(newAbs / 24) < math.floor(localAbs / 24) then
+                newAbs = localAbs
+            elseif writeLocalTime(fromAbs(newAbs)) then
                 localAbs = newAbs
             end
         end
@@ -447,6 +460,9 @@ local function tellRolledRegions()
 end
 
 local lastWeatherSaidAt = nil
+-- Finding 2953: a region just handed to us -> { target =, till = }: the weather the world has there, not yet the one we are heading for.
+local handed = {}
+local HANDED_SECONDS = 120 -- two changes of weather, one after the other
 local lastSkyLogged = nil -- region|current|next of the last 'weather said' line
 local WEATHER_RESAY = 60 -- seconds
 local function isOverridden(region)
@@ -469,12 +485,23 @@ local function tickWeather(now)
     local p = playerObj()
     local cell = p and p.cell
     if not cell then return end
+    -- Finding 2953: over the border already, and tickRegion has not looked yet (four times a second): the sky turns to the next
+    -- region's weather, and said now that would be this one's, for everybody in it, until it rolls again.
+    local okr, here = pcall(function() return cell.region end)
+    if okr and type(here) == 'string' and here ~= '' and here ~= ownRegion then return end
     local okc, current = pcall(function() return core.weather.getCurrent(cell) end)
     if not okc or not current then return end -- interiors have no sky
     local index = buildWeatherIndex()
     local body = { region = ownRegion, current = index[current.recordId] or 0 }
     local okn, nextW = pcall(function() return core.weather.getNext(cell) end)
     if okn and nextW then body.next = index[nextW.recordId] end
+    -- ...and back over the border within one change of weather: the engine first ends the change to the neighbour's weather and has
+    -- ours queued behind it (live, 25 December: the Ascadian Isles were told the Bitter Coast's for 8 s). Nothing is said meanwhile.
+    local wait = handed[string.lower(ownRegion)]
+    if wait then
+        if (body.next or body.current) ~= wait.target and now < wait.till then return end
+        handed[string.lower(ownRegion)] = nil
+    end
     local okt, transition = pcall(function() return core.weather.getTransition(cell) end)
     if okt and type(transition) == 'number' then
         body.transition = math.max(0, math.min(1, transition))
@@ -500,8 +527,8 @@ end
 
 -- OT3-1021: our character's own ChangeWeather (personalWeather) in the region we stand in is
 -- the sky this engine must END on. The engine queues a change asked for during a transition
--- (WeatherManager::addWeatherTransition) and keeps that queue when the weather it is already
--- turning to is asked for again, so a shared weather applied between our script's ChangeWeather
+-- (WeatherManager::addWeatherTransition) and kept that queue when the weather it was already
+-- turning to was asked for again (until OT3-3780), so a shared weather applied between our script's ChangeWeather
 -- and the override taking hold played out AFTER it: s992 on 88b3e8a1, walk-a's ChangeWeather
 -- Clear sat 3 s behind 200 gold notes while two WorldWeather applies queued the Bitter Coast's
 -- Cloudy behind it, and the engine drew Cloudy, settled, for six minutes with the override filed.
@@ -516,16 +543,35 @@ local function tickPersonalSky(now)
     local p = playerObj()
     local cell = p and p.cell
     if not cell then return end
+    -- Over the border already, and tickRegion has not looked yet (as in tickWeather): the sky turns to the next region's weather.
+    local okr, here = pcall(function() return cell.region end)
+    if okr and type(here) == 'string' and here ~= '' and here ~= ownRegion then return end
     local okc, current = pcall(function() return core.weather.getCurrent(cell) end)
     if not okc or not current then return end -- interiors have no sky
     local index = buildWeatherIndex()
     local okn, nextW = pcall(function() return core.weather.getNext(cell) end)
     local heading = index[((okn and nextW) or current).recordId]
+    -- Finding 2951: A SCRIPT'S ChangeWeather LASTS UNTIL THE REGION ROLLS AGAIN. For who holds the region that roll is this
+    -- engine's own (nobody else tells it one). Asked for ours again each time, a new character alone on the Bitter Coast kept the
+    -- weather of the opening for good, and as the holder said none to anybody. Settled on ours once, another one here is the roll.
+    if isHolderOf(ownRegion) then
+        if heading == pw.current and not (okn and nextW) then
+            pw.settled = true
+        elseif pw.settled and heading ~= nil and heading ~= pw.current then
+            personalWeather[string.lower(ownRegion)] = nil
+            lastWeatherSent = nil -- the region's weather again: said at the next look
+            print('[mp] weather: our own over ' .. ownRegion .. ' is over')
+            return
+        end
+    end
     if heading == nil or heading == pw.current then
         pw.answered = nil
         return
     end
-    if pw.answered == heading then return end -- asked already: ours is queued behind this transition
+    -- Asked already: ours is queued behind this transition. OT3-3780: that queue is dropped when the weather on its way is asked
+    -- for again (the region's own roll can do that), so once the engine has settled on it, ours is asked for once more.
+    local asked = heading .. (okn and nextW and ' coming' or ' here')
+    if pw.answered == asked then return end
     local rec = weatherRecordAt(pw.current)
     if not rec then return end
     local ok, err = pcall(function() core.weather.changeWeather(ownRegion, rec) end)
@@ -533,7 +579,7 @@ local function tickPersonalSky(now)
         print('[mp] personal changeWeather(' .. ownRegion .. ') failed: ' .. tostring(err))
         return
     end
-    pw.answered = heading
+    pw.answered = asked
     personalReasserts = personalReasserts + 1
     print(string.format('[mp] weather reasserted: %s heading=%s ours=%.0f', ownRegion, tostring(heading), pw.current))
 end
@@ -646,6 +692,15 @@ local function inFlight(localId)
         if pendingId == localId then return true end
     end
     return false
+end
+
+local function keepOlder(netId, localId)
+    local had = netToLocal[netId]
+    if had == nil or had == localId then return end
+    local list = olderLocals[netId] or {}
+    olderLocals[netId] = list
+    for i = #list, 1, -1 do if list[i] == had or list[i] == localId then table.remove(list, i) end end
+    list[#list + 1] = had
 end
 
 function worldmp.registerRecord(localId)
@@ -796,6 +851,15 @@ function worldmp.toLocal(netId)
     return netToLocal[netId] or netId
 end
 
+-- OT3-3804: EVERY local id of a wire id, the one of toLocal last. Two things alike made in one session are two records of
+-- this engine and one of the server's, and both can lie in the pack.
+function worldmp.localsOf(netId)
+    local list = {}
+    for _, id in ipairs(olderLocals[netId] or {}) do list[#list + 1] = id end
+    list[#list + 1] = worldmp.toLocal(netId)
+    return list
+end
+
 function worldmp.isNetRecord(netId)
     return netToLocal[netId] ~= nil
 end
@@ -919,6 +983,18 @@ handlers.MP_WorldTime = function(data)
     -- see Day go back and forward). Keep them held -- unless the server's own clock took them
     -- (a shared rest, [rules] restsPersonal off: the WorldTime is the echo) or no answer came.
     local serverAbs = targetAbsOf(data)
+    -- Finding 2603: A REST THE SERVER HAS NOT HEARD OF IS IN FLIGHT AT THE JOIN TOO. It waits in the outbox and goes out
+    -- again after this. Without it the arrival below put the calendar back by the rest, and the answer forward again: every
+    -- day counter saw two new days. The Welcome has taken out of the outbox what the server did apply (its offset has that).
+    if not adoptedClock then
+        local hours = 0
+        for _, b in ipairs(outbox.pending('WorldTimeRequest')) do hours = hours + (tonumber(b.advanceHours) or 0) end
+        if hours > pendingJump then
+            splitSky = splitSky or splitWas
+            if splitSky then pendingSky = pendingSky + hours - pendingJump end
+            pendingJump = hours
+        end
+    end
     local held = pendingJump
     if held > 0 and targetAbs then
         local advance = serverAbs - (targetAbs - personalOffset - pendingJump)
@@ -986,6 +1062,7 @@ handlers.MP_WorldWeather = function(data)
     -- ours for good; a ChangeWeather holds until the shared sky moves on from what it was.
     local low = string.lower(data.region)
     lastShared[low] = target
+    if isHolderOf(data.region) then handed[low] = { target = target, till = lastWeatherAt + HANDED_SECONDS } end -- finding 2953
     if personalChances[low] then return end
     local pw = personalWeather[low]
     if pw then
@@ -1082,6 +1159,7 @@ handlers.MP_RecordCreateAck = function(data)
     local localId = pendingRecords[data.tempId]
     pendingRecords[data.tempId] = nil
     if not localId or type(data.recordNetId) ~= 'string' then return end
+    keepOlder(data.recordNetId, localId)
     netToLocal[data.recordNetId] = localId
     localToNet[localId] = data.recordNetId
     local gained = pendingAcquired[localId]
@@ -1189,6 +1267,18 @@ handlers.MP_WorldMapTiles = function(data)
     mp.set('mapTilesIn', string.format('%.0f', #tiles))
 end
 
+-- Finding 2820: the rooms walked before, in parts.
+handlers.MP_RoomsWalked = function(data)
+    if not mp.setWalkedRoom then return end
+    for _, r in ipairs(type(data.rooms) == 'table' and data.rooms or {}) do
+        if type(r.cellKey) == 'string' and type(r.walked) == 'string' then
+            rooms.known[r.cellKey] = r.walked
+            mp.setWalkedRoom(r.cellKey, r.walked)
+        end
+    end
+    if data.last == true then rooms.ready = true end
+end
+
 worldmp.handlers = handlers
 
 -- The server refused our Rest/Wait ([rules] timeSkip: a guest may not fast-forward the
@@ -1225,6 +1315,21 @@ handlers.MP_TimeOffset = function(data)
     -- Finding 198: hours still in flight (a later part's answer) keep the sky held back.
     pendingSky = splitSky and math.min(pendingSky, pendingJump) or 0
     applySkyLag()
+    -- Finding 2501: a werewolf who died wakes in the morning. In one step: walked there, it took a quarter of a minute among
+    -- people who attack a wolf. And nobody there saw them change: known as a werewolf for good is worse than the night (quietturn.hpp).
+    if data.now == true and mp.quietWolfTurn then pcall(mp.quietWolfTurn) end
+    if data.now == true and targetAbs and adoptedClock and writeLocalTime(fromAbs(targetAbs)) then lastLocalAbs = targetAbs end
+end
+
+-- OT3-3689 (the rest of finding 2678): while the computer slept with the tab open nobody played, and the server has put the next
+-- worsening of Corprus as much later. This engine's own copy goes above the record's (identity.lua keepLiveExtras), so that one is
+-- moved: at the Welcome, before the world's clock comes in and the engine makes up for every day in between.
+function worldmp.corprusWaited(record)
+    local due = type(record.corprus) == 'table' and tonumber(record.corprus.next)
+    local ok, st = pcall(function() return mp.corprusState() end)
+    if due and ok and type(st) == 'table' and type(st.next) == 'number' and due > st.next then
+        pcall(function() mp.setCorprusState(st.worsenings, due) end)
+    end
 end
 
 function worldmp.timeRefused()
@@ -1248,6 +1353,8 @@ local function tickRegion()
     if type(region) ~= 'string' or region == '' or region == ownRegion then return end
     ownRegion = region
     lastWeatherSent = nil
+    -- Finding 2951: back within one change of weather the sky still turns to the neighbour's, and that is no roll of this region's.
+    for _, pw in pairs(personalWeather) do pw.settled = nil end
     mp.sendEvent('WorldRegionChange', { region = region })
 end
 
@@ -1307,11 +1414,40 @@ local function tickMapShown()
     end
 end
 
+-- Finding 2820: a room that was left is told at the next beat, the one around the player twice a minute.
+local function tickRooms(now)
+    if not mp.takeWalkedRooms then return end -- an engine without the binding
+    if not rooms.ready then
+        if not rooms.asked and (next(exploredSent) or next(exploredIn)) then
+            rooms.asked = true
+            mp.sendEvent('RoomsWalkedGet', {})
+        end
+        return
+    end
+    rooms.now = now
+    local here = deps.ownCellKeyFn and deps.ownCellKeyFn() or nil
+    for key, walked in pairs(mp.takeWalkedRooms()) do
+        if walked == rooms.known[key] then rooms.due[key] = nil else rooms.due[key] = walked end
+    end
+    local list, chars = {}, 0
+    for key, walked in pairs(rooms.due) do
+        if #list < rooms.PER_MSG and (chars == 0 or chars + #walked <= rooms.CHARS) and (key ~= here or now >= rooms.at) then
+            list[#list + 1] = { cellKey = key, walked = walked }
+            chars = chars + #walked
+            if key == here then rooms.at = now + rooms.EVERY end
+        end
+    end
+    if #list == 0 then return end
+    if mp.sendEvent('RoomsWalked', { rooms = list }) == false then return end -- no line: they stay due
+    for _, r in ipairs(list) do rooms.known[r.cellKey], rooms.due[r.cellKey], rooms.told[r.cellKey] = r.walked, nil, now end
+end
+
 local function tickMap(now)
     if now - lastMapFlush < MAP_FLUSH then return end
     lastMapFlush = now
     guard.step('worldmp.tickMapTiles', tickMapTiles, now)
     guard.step('worldmp.tickMapShown', tickMapShown)
+    guard.step('worldmp.tickRooms', tickRooms, now)
     local keys = {}
     for key in pairs(exploredPending) do keys[#keys + 1] = key end
     if #keys == 0 then return end
@@ -1453,9 +1589,12 @@ function worldmp.reset()
     personalOffset = 0
     personalRaw = 0
     skyOffset = 0 -- OT3-1096: the next world's TimeOffset says again
+    splitWas = splitWas or splitSky
     splitSky = false
     pendingSky = 0
-    applySkyLag()
+    -- Finding 2950: THE SKY STAYS WHERE IT IS. This runs when the line is lost, too, and the engine goes on drawing: with the lag
+    -- dropped here, whoever had rested saw noon turn to midnight until the join was answered. The clock runs on, so the sky
+    -- behind it does; every join says the lag anew (MP_TimeOffset, and MP_WorldTime for a character without one).
     pcall(function() mp.takeSleptHours() end) -- finding 591: hours slept before this world are not its followers'
     timeApplied = 0
     ownRegion = nil
@@ -1468,6 +1607,7 @@ function worldmp.reset()
     tellRolledRegions()
     lastShared = {}
     lastSaidTarget = {}
+    handed = {}
     personalReasserts = 0
     lastPersonalSkyAt = 0
     -- netToLocal / localToNet STAY (finding 554). This engine keeps every record it made or built
@@ -1490,6 +1630,12 @@ function worldmp.reset()
     -- cut off half way is asked for again at the next restore.
     mapTileDue, mapTileKnown, mapTilesIn, mapTilesWanted = {}, {}, {}, false
     shownPending, shownKnown = {}, {}
+    -- Finding 2820: a room told on the lost line may not have arrived: what was told in the last half minute is told again.
+    for key, at in pairs(rooms.told) do
+        if rooms.now - at <= rooms.EVERY then rooms.due[key] = rooms.due[key] or rooms.known[key] end
+    end
+    rooms.told = {}
+    rooms.known, rooms.asked = {}, rooms.ready
 end
 
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)

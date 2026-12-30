@@ -1,5 +1,8 @@
 #include "filter.hpp"
 
+#include <array>
+#include <string_view>
+
 #include <components/compiler/locals.hpp>
 #include <components/esm/refid.hpp>
 #include <components/esm3/loadcrea.hpp>
@@ -25,10 +28,37 @@
 #include "../mwmechanics/magiceffects.hpp"
 #include "../mwmechanics/npcstats.hpp"
 
+#include "../mwmp/askedfor.hpp"
+#include "../mwmp/puppets.hpp"
+
 #include "selectwrapper.hpp"
 
 namespace
 {
+    // OT3-1063 (finding 2659): WHOM A BATTLE CRY IS FOR. The simulator picks the lines its people shout in a fight, and every page
+    // plays the one it picked. A line may ask for the race or the sex of "the player", how badly hurt they are, or where they are:
+    // there that is the player whose body this actor fights, not the simulator's own idle one. Everywhere else it is the player.
+    MWWorld::Ptr playerMeant(const MWWorld::Ptr& actor)
+    {
+        MWWorld::Ptr foe;
+        if (MWMP::isSimPeer() && actor.getClass().isActor()
+            && actor.getClass().getCreatureStats(actor).getAiSequence().getCombatTarget(foe)
+            && MWMP::isAvatar(foe.getCellRef().getRefNum()))
+            return foe;
+        return MWMechanics::getPlayer();
+    }
+
+    // The global PCRace as the game's own start script counts it; 0 for a race it does not know.
+    int raceNumber(const MWWorld::Ptr& npc)
+    {
+        static constexpr std::array<std::string_view, 10> races{ "Argonian", "Breton", "Dark Elf", "High Elf", "Imperial",
+            "Khajiit", "Nord", "Orc", "Redguard", "Wood Elf" };
+        for (std::size_t i = 0; i < races.size(); ++i)
+            if (npc.get<ESM::NPC>()->mBase->mRace == races[i])
+                return static_cast<int>(i) + 1;
+        return 0;
+    }
+
     bool matchesStaticFilters(const MWDialogue::SelectWrapper& select, const MWWorld::Ptr& actor)
     {
         const ESM::RefId selectId = select.getId();
@@ -198,7 +228,8 @@ bool MWDialogue::Filter::testPlayer(const ESM::DialInfo& info) const
     if (!info.mCell.empty())
     {
         // supports partial matches, just like getPcCell
-        std::string_view playerCell = MWBase::Environment::get().getWorld()->getCellName(player.getCell());
+        std::string_view playerCell
+            = MWBase::Environment::get().getWorld()->getCellName(playerMeant(mActor).getCell()); // finding 2659
         if (!Misc::StringUtils::ciStartsWith(playerCell, info.mCell.getRefIdString()))
             return false;
     }
@@ -306,6 +337,9 @@ bool MWDialogue::Filter::testSelectStructNumeric(const SelectWrapper& select) co
             const auto& world = MWBase::Environment::get().getWorld();
             if (world->getGlobalVariableType(select.getName()) == ' ')
                 return true; // ignore this filter if the global doesn't exist
+            if (const MWWorld::Ptr meant = playerMeant(mActor); // finding 2659
+                meant != MWMechanics::getPlayer() && Misc::StringUtils::ciEqual(select.getName(), "pcrace"))
+                return select.selectCompare(raceNumber(meant));
             // internally all globals are float :(
             return select.selectCompare(world->getGlobalFloat(select.getName()));
         }
@@ -322,7 +356,7 @@ bool MWDialogue::Filter::testSelectStructNumeric(const SelectWrapper& select) co
 
         case ESM::DialogueCondition::Function_PcHealthPercent:
         {
-            MWWorld::Ptr player = MWMechanics::getPlayer();
+            MWWorld::Ptr player = playerMeant(mActor); // finding 2659
             return select.selectCompare(
                 static_cast<int>(player.getClass().getCreatureStats(player).getHealth().getRatio() * 100));
         }
@@ -364,7 +398,9 @@ int MWDialogue::Filter::getSelectStructInteger(const SelectWrapper& select) cons
         {
             MWWorld::ContainerStore& store = player.getClass().getContainerStore(player);
 
-            return store.count(select.getId());
+            const int count = store.count(select.getId());
+            // Finding 2350: a friend's find added to one's own is no reason for a line to go away (mwmp/askedfor.hpp).
+            return MWMP::isClient() ? MWMP::countedByLine(select.getId().toString(), count) : count;
         }
 
         case ESM::DialogueCondition::Function_Dead:
@@ -447,7 +483,7 @@ int MWDialogue::Filter::getSelectStructInteger(const SelectWrapper& select) cons
 
         case ESM::DialogueCondition::Function_PcGender:
 
-            return player.get<ESM::NPC>()->mBase->isMale() ? 0 : 1;
+            return playerMeant(mActor).get<ESM::NPC>()->mBase->isMale() ? 0 : 1; // finding 2659
 
         case ESM::DialogueCondition::Function_PcClothingModifier:
         {
@@ -608,7 +644,7 @@ bool MWDialogue::Filter::getSelectStructBoolean(const SelectWrapper& select) con
         case ESM::DialogueCondition::Function_SameRace:
             if (!mActor.getClass().isNpc())
                 return false;
-            return mActor.get<ESM::NPC>()->mBase->mRace == player.get<ESM::NPC>()->mBase->mRace;
+            return mActor.get<ESM::NPC>()->mBase->mRace == playerMeant(mActor).get<ESM::NPC>()->mBase->mRace; // finding 2659
 
         case ESM::DialogueCondition::Function_SameFaction:
 

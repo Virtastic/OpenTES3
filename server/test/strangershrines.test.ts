@@ -35,8 +35,7 @@ const only = (process.env.OMW_CAREERS ?? '').toLowerCase();
 // Not faults: the server hands Heart-Fang's key to who killed him and the plan picks it up once more (the original's body has one, and it is
 // no use twice); one of the High Fane's four Ordinators, a guard everybody shares, was just killed by a stranger (finding 497); Tharsten's line
 // sends Korst to Lake Fjalding, and the server did so for who lost their line in that talk, while the test looks for him at home.
-// The plaza guards of TR_MHAttack come back by themselves, in the original too, and are everybody's until then (OT3-3436); anybody else in Mournhold
-// has the same line. The contract Dandras Vules carried is paid to who killed him, later than the picture this test compares with.
-(globalThis as { strangerFine?: RegExp }).strangerFine = /item key_hircine2: 1 \/ 2$|^the one on no quest: item bk_dbcontract: - \/ 1$|^tr_mhattack 10[05], .*guard_(helseth|highord)_attack lies dead|^b8_meetvivec 20, .*ordinator_high fane lies dead|^bm_draugr .*korst wind-eye does not talk: absent_in_phase/;
+// The contract Dandras Vules carried is paid to who killed him, later than the picture this test compares with.
+(globalThis as { strangerFine?: RegExp }).strangerFine = /item key_hircine2: 1 \/ 2$|^the one on no quest: item bk_dbcontract: - \/ 1$|^b8_meetvivec 20, .*ordinator_high fane lies dead|^bm_draugr .*korst wind-eye does not talk: absent_in_phase/;
 await import('./strangerplaces.test');
 export {};

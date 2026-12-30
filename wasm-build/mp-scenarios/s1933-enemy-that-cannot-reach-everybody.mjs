@@ -29,13 +29,14 @@ export const serverRules = '\n[rules]\nrespawnCellKey = ""\n\n[aggro]\ndamage = 
 export const QUIET_MS = 30_000, HOVER_U = 400;
 const CRAB = 'mudcrab', SHE = CAVE.slavers[0];
 
-/** The enemy the peer says `pid` struck, and whom that one body was last said to fight. Pure. */
+/** The enemy the peer says `pid` struck, and whom that one body was last said to fight: a new choice (target), or the one it had as it
+ *  was struck (hit: an enemy that keeps to its first choice says no `target` again, r-s1933). Pure. */
 export function lastTarget(lines, rec, pid) {
   const of = lines.map((l) => l.match(new RegExp(`\\[mp\\] aggro (target|hit|reset): ${rec} ref=(-?\\d+:\\d+)(.*)$`))).filter(Boolean)
-    .map((m) => ({ kind: m[1], ref: m[2], pid: Number((m[3].match(m[1] === 'target' ? /-> pid=(\d+)/ : /pid=(\d+)/) ?? [])[1] ?? 0) }));
+    .map((m) => ({ kind: m[1], ref: m[2], pid: Number((m[3].match(m[1] === 'target' ? /-> pid=(\d+)/ : /pid=(\d+)/) ?? [])[1] ?? 0), on: Number((m[3].match(/ target=pid=(\d+)/) ?? [])[1] ?? 0) }));
   const ref = of.find((e) => e.kind !== 'reset' && e.pid === pid)?.ref;
   let target = null;
-  for (const e of of) if (e.ref === ref) { if (e.kind === 'target') target = e.pid; else if (e.kind === 'reset') target = null; }
+  for (const e of of) if (e.ref === ref) { if (e.kind === 'target') target = e.pid; else if (e.kind === 'reset') target = null; else if (e.on) target = e.on; }
   return { ref: ref ?? null, target };
 }
 /** Samples {t, hp: [..]} -> how often each one's health fell, and the longest time nobody's did. Pure. */

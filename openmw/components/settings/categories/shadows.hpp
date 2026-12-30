@@ -45,6 +45,8 @@ namespace Settings
         // OT3-1065 SW2: compare taps on the nearest cascade (1 = the single hardware 2x2 tap, 4 = a
         // 4-tap grid at +-0.5 texel, each tap itself 2x2 bilinear: a 3x3-wide soft edge).
         SettingValue<int> mPcfTaps{ mIndex, "Shadows", "pcf taps", makeEnumSanitizerInt({ 1, 4 }) };
+        SettingValue<bool> mWebSnugFit{ mIndex, "Shadows", "web snug fit" }; // OT3-3353
+        SettingValue<bool> mWebOwnShadow{ mIndex, "Shadows", "web own shadow" }; // OT3-1211
     };
 }
 

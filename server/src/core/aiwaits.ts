@@ -14,12 +14,12 @@
 // body itself was last told (`walks`), never by an answer to another order. And so is whoever left the cell soon after
 // (`left`): the word may have met a page that was already through the door, which keeps it for a minute only.
 import type { ObjRef } from '../proto/ref';
-import type { OrderInput } from './scriptorders';
+import { argSig, type OrderInput } from './scriptorders';
 
 /** Finding 2001: a walk as it was ordered, and the simulator (its session) that was told of it. */
 export interface Walk { o: OrderInput; holder: number; tries?: number }
 /** `sig`: the order they wait for; none: a walk that waits for a copy (walkqueue.ts), or a page's own claim (then `walk` is here). */
-interface Wait { ref: ObjRef; vphase: string | undefined; sig?: string; doneIn?: string; told?: number; toldAt?: number; walk?: Walk }
+interface Wait { ref: ObjRef; vphase: string | undefined; sig?: string; doneIn?: string; pkg?: number; told?: number; toldAt?: number; walk?: Walk }
 
 export class AiWaits {
   static MAX_PER_CHAR = 64;
@@ -88,10 +88,10 @@ export class AiWaits {
       order: body?.sig ?? null, orderDone: body?.doneIn !== undefined, orderAgeMs: body ? Date.now() - body.at : null };
   }
 
-  /** The holder says the actor's package is done, in this cell. */
-  finished(refKey: string, vphase: string | undefined, cellKey: string): void {
+  /** The holder says the actor's package is done, in this cell. `pkg` (finding 1064): which one, when it says so. */
+  finished(refKey: string, vphase: string | undefined, cellKey: string, pkg?: number): void {
     const k = `${refKey}|${vphase ?? ''}`;
-    for (const m of this.byChar.values()) { const w = m.get(k); if (w) w.doneIn = cellKey; }
+    for (const m of this.byChar.values()) { const w = m.get(k); if (w) { w.doneIn = cellKey; if (pkg !== undefined) w.pkg = pkg; } }
     const walk = this.walks.get(k);
     if (walk) walk.doneIn = cellKey;
   }
@@ -100,13 +100,19 @@ export class AiWaits {
    *  that walk as well. True = it is over already: say so, for the order has cleared what their page had heard. */
   repeated(charId: string, ref: ObjRef, vphase: string | undefined, sig: string, cellKey: string): boolean {
     const k = `${ref.key}|${vphase ?? ''}`, mine = this.byChar.get(charId)?.get(k), walk = this.walks.get(k);
-    if (mine && (mine.sig === undefined || mine.sig === sig)) return mine.doneIn !== undefined;
+    // Finding 2526: a page's own claim names its walk too. Taken for any order, its arrival was the answer to the next one.
+    const asked = mine && (mine.sig ?? (mine.walk && argSig(mine.walk.o.args)));
+    if (mine && (asked === undefined || asked === sig)) return mine.doneIn !== undefined;
     // On its way with this order, or not sent off yet (deferred: somebody talks to it): they wait. Sent on since (they run
     // behind): that walk is over for them as well.
     const doneIn = walk?.sig === sig ? walk.doneIn : walk?.before.includes(sig) ? cellKey : undefined;
     this.wait(charId, { ref, vphase, sig, ...(doneIn !== undefined ? { doneIn } : {}) });
     return doneIn !== undefined;
   }
+
+  /** OT3-3435: `charId`'s script asked for this walk and nobody was sent: it waits for this one all the same. By the one before it, which was
+   *  over, a new login heard "done", and "over" ten seconds later as well. */
+  joins(charId: string, ref: ObjRef, vphase: string | undefined, sig: string): void { this.wait(charId, { ref, vphase, sig }); }
 
   /** `playerId` (this login of `charId`) has just been told that the actor arrived. */
   toldNow(charId: string, playerId: number, refKey: string, vphase: string | undefined): void {
@@ -151,6 +157,22 @@ export class AiWaits {
     return out;
   }
 
+  /** Finding 2461: the body `chars` waited for goes on in `phase`, which is not their world: one of their own stands at the end of the way.
+   *  Returns those who had not heard yet that it is there. */
+  parted(refKey: string, phase: string, chars: ReadonlySet<string>, cellKey: string): string[] {
+    const out: string[] = [], k = `${refKey}|${phase}`;
+    for (const charId of chars) {
+      const m = this.byChar.get(charId), w = m?.get(k);
+      if (!m || !w) continue;
+      m.delete(k);
+      w.vphase = undefined;
+      if (w.doneIn === undefined) out.push(charId);
+      w.doneIn = cellKey;
+      m.set(`${refKey}|`, w);
+    }
+    return out;
+  }
+
   /** Finding 1400: `charId` waits for the shared one, which is not going anywhere for them: as good as arrived. */
   arrivedFor(charId: string, refKey: string, cellKey: string): void {
     const w = this.byChar.get(charId)?.get(`${refKey}|`);
@@ -166,6 +188,12 @@ export class AiWaits {
     }
   }
 
+  /** Finding 1064: the package that was done, for whoever is told of it later. */
+  packageOf(charId: string, refKey: string): number | undefined {
+    for (const [k, w] of this.byChar.get(charId) ?? []) if (k.startsWith(`${refKey}|`)) return w.pkg;
+    return undefined;
+  }
+
   /** Finding 1476: the walk of this actor that `charId` waits for; undefined = this process has never heard of one. */
   stateOf(charId: string, refKey: string): 'out' | 'done' | undefined {
     for (const [k, w] of this.byChar.get(charId) ?? []) if (k.startsWith(`${refKey}|`)) return w.doneIn !== undefined ? 'done' : 'out';
@@ -178,8 +206,8 @@ export class AiWaits {
     return undefined;
   }
 
-  /** Finding 1476: it was over before this process began. */
-  overBefore(charId: string, ref: ObjRef, cellKey: string): void { this.wait(charId, { ref, vphase: undefined, doneIn: cellKey }); }
+  /** Finding 1476: it was over before this process began. `sig`: that walk, and no other (finding 2526). */
+  overBefore(charId: string, ref: ObjRef, cellKey: string, sig: string): void { this.wait(charId, { ref, vphase: undefined, sig, doneIn: cellKey }); }
 
   /** The actor died: nobody waits for it any more. */
   forgetActor(refKey: string): void {

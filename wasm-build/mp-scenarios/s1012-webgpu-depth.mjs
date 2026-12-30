@@ -42,12 +42,13 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { decodePng } from '../image-diff.mjs';
 import { SERVER_RULES } from '../look-ab.mjs';
+import { inBrowserDir } from '../firefox-cdp.mjs';
 import { CHAINS, CLEAR, DEPTH_PLAN, HOUR, PAIR, SEYDA_REGIONS, bandLum, bloomSkyLift, depthViewProblems, depthViewStats, glDepthProblems, postProblems, shotFile,
   skyAgree, viewOf } from '../webgpu-accept.mjs';
 import { RENDERERS, acceptSkip, apart, atPose, bootClient, errMsg, faultLines, pairRow, poseHolds, sameWorld, setChain, shoot, TOGGLE_S, writeReport } from './_abrun.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const OUT = join(ROOT, 'wasm-build', 'harness-out', 's1012');
+const OUT = join(ROOT, 'wasm-build', 'harness-out', inBrowserDir('s1012'));
 
 export const windowSize = process.env.S1012_WINDOW || '1280,720';
 export const managedPeer = true;

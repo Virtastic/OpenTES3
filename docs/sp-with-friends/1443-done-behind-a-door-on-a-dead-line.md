@@ -20,4 +20,8 @@
   the line dying again; a page that needs nine seconds to its place, whose chat line is heard meanwhile; a death after the chest, repeated before the cell is known. Three of the first four fail on the old server. The page's order (cell after Ready) was read.
   s2175 played it: passed on `65b8c54f`, 24 December, 10:44 UTC.
 - **Left:** after a new login, something done in the room before the last door is still judged by the room they stand in now.
+- **Exit in that moment (OT3-3560):** whoever presses Exit before the page has said its cell leaves with all of it unapplied: the shield is in the pack,
+  the chest as it was, and the browser says the stages, topics, spells and script rewards again at the next login. That is on purpose, the same as a
+  tab closed on the dead line. Applied at the exit, the first of them would be refused (its cell is not known) and count as said, with everything
+  behind it, and the browser would forget it. Test in `deadcell1443.test.ts` (run, green, 27 December).
 - **Needs:** a server rebuild.

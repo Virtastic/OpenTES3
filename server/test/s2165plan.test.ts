@@ -29,7 +29,7 @@ test('s2165: the views in play order, level enough to be a view, clear of the sc
   for (const n of ['office', 'desk']) assert.ok(far(n, 242, -111) > 100, `${n} is ${Math.round(far(n, 242, -111))} from Socucius`);
   // CharGenRaceNPC sends the dock guard here as soon as the cell runs; he may stop short, on the player's side
   for (const n of ['hatch', 'dock']) assert.ok(far(n, -8914, -73093) > 108 + 200, `${n} is ${Math.round(far(n, -8914, -73093))} from where the dock guard stops`);
-  for (const n of ['hatch', 'dock', 'yard', 'street']) for (const v of ['x', 'y'] as const) {
+  for (const n of ['hatch', 'dock', 'yard', 'street', 'strider', 'strider-deck']) for (const v of ['x', 'y'] as const) {
     const off = ((m.VIEWS[n]!.pose![v] % 8192) + 8192) % 8192;
     assert.ok(Math.min(off, 8192 - off) > 50, `${n} stands on the border of its cell`);
   }

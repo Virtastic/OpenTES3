@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/notanumber.hpp>
 #include <components/misc/rng.hpp>
 #include <components/settings/values.hpp>
 
@@ -33,6 +34,7 @@
 #include "../mwmp/clanlair.hpp"
 #include "../mwmp/friendlyfire.hpp"
 #include "../mwmp/hitcontact.hpp"
+#include "../mwmp/lagrewind.hpp"
 #include "../mwmp/meleelag.hpp"
 #include "../mwmp/puppets.hpp"
 
@@ -269,7 +271,7 @@ namespace MWMechanics
 
         // WHERE AN AVATAR'S ARROW ENDS, on the sim peer (s138 #186: 24 real shots, the mark never died,
         // and nothing said whether an arrow ever hit anything). One line per arrow that reaches here.
-        if (attacker != getPlayer() && MWMP::isAvatar(attacker.getCellRef().getRefNum()))
+        if (!attacker.isEmpty() && attacker != getPlayer() && MWMP::isAvatar(attacker.getCellRef().getRefNum()))
             Log(Debug::Info) << "[mp] avatar arrow hit: victim="
                              << (victim.isEmpty() ? std::string("none") : victim.getCellRef().getRefId().toDebugString())
                              << " actor=" << validVictim << " strength=" << attackStrength;
@@ -827,6 +829,38 @@ namespace MWMechanics
         return std::abs(heightDiff) < reach && getDistanceToBounds(actor, target) < reach;
     }
 
+    bool avatarSawInReach(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target, float reach,
+        const osg::Vec3f* facing, float sinHalf, float* dist)
+    {
+        if (attacker.isEmpty() || target.isEmpty() || !MWMP::keepsTrails())
+            return false;
+        const float line = MWMP::lineOfAvatar(attacker.getCellRef().getRefNum());
+        const ESM::RefNum body = target.getCellRef().getRefNum();
+        if (line <= 0.f || MWMP::isAvatar(body))
+            return false;
+        const MWMP::Trail* trail = MWMP::trailOf(body);
+        if (trail == nullptr)
+            return false;
+        const MWBase::World* world = MWBase::Environment::get().getWorld();
+        const osg::Vec3f from(attacker.getRefData().getPosition().asVec3());
+        const osg::Vec3f now(target.getRefData().getPosition().asVec3());
+        const float halves = world->getHalfExtents(attacker).y() + world->getHalfExtents(target).y();
+        const float most = reach + MWMP::MeleeLag::kBase; // the avatar's own place is a little old here too
+        return trail->lately(Misc::steadySeconds(), line + MWMP::LagRewind::kPictureMost, now.x(), now.y(), now.z(),
+            [&](float x, float y, float z) {
+                const osg::Vec3f way = osg::Vec3f(x, y, z) - from;
+                const float off = way.length() - halves; // as getDistanceToBounds
+                if (std::abs(way.z()) >= most || off >= most)
+                    return false;
+                if (facing != nullptr
+                    && !MWMP::inMeleeArc(way.x(), way.y(), facing->x(), facing->y(), sinHalf, MWMP::MeleeLag::kBase))
+                    return false;
+                if (dist != nullptr)
+                    *dist = off;
+                return true;
+            });
+    }
+
     std::pair<MWWorld::Ptr, osg::Vec3f> getHitContact(const MWWorld::Ptr& actor, float reach)
     {
         // Lasciate ogne speranza, voi ch'entrate
@@ -888,6 +922,9 @@ namespace MWMechanics
                 continue;
             if (sHeadlessPeer && target == peerDummy)
                 continue;
+            // OT3-3714: not drawn on this page, and it stands here where it no longer is. Never on the simulator.
+            if (MWMP::masterUnshown(target.getCellRef().getRefNum()))
+                continue;
             // OT3-268: a body in another phase is not there for this swing. On the sim peer a
             // phase-only variant stands where its original does; without this an avatar in the
             // variant's phase struck the original (and one outside it struck the variant).
@@ -911,8 +948,13 @@ namespace MWMechanics
             // OT3-1081: an avatar's swing forgives the lag the player aimed through (bounded, 0 for
             // anyone else: vanilla).
             const float slack = whyNot ? avatarMeleeSlack(actor, target) : 0.f;
-            const float dist = getDistanceToBounds(actor, target);
-            if (!isInMeleeReach(actor, target, reach + slack))
+            float dist = getDistanceToBounds(actor, target);
+            // Finding 1919: or it stood in reach and in front when the player saw it, over a slow line.
+            bool seen = false;
+            const auto sawIt = [&] {
+                return seen = whyNot && avatarSawInReach(actor, target, reach, &actorDirXY, fCombatAngleXY, &dist);
+            };
+            if (!isInMeleeReach(actor, target, reach + slack) && !sawIt())
             {
                 reject(target, "reach", dist);
                 continue;
@@ -932,10 +974,11 @@ namespace MWMechanics
             const bool wide = !behind
                 && std::abs(actorToTargetXY.x() * actorDirXY.y() - actorToTargetXY.y() * actorDirXY.x()) > fCombatAngleXY;
             // OT3-1081: within `slack` of the arc counts for an avatar (mwmp/meleelag.hpp inMeleeArc).
-            if ((behind || wide)
+            if ((behind || wide) && !seen
                 && !(slack > 0.f
                     && MWMP::inMeleeArc(actorToTargetRaw.x(), actorToTargetRaw.y(), actorDirXY.x(), actorDirXY.y(),
-                        fCombatAngleXY, slack)))
+                        fCombatAngleXY, slack))
+                && !sawIt())
             {
                 reject(target, behind ? "behind" : "angleXY", dist);
                 continue;

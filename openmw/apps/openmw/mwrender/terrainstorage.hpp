@@ -1,11 +1,19 @@
 #ifndef MWRENDER_TERRAINSTORAGE_H
 #define MWRENDER_TERRAINSTORAGE_H
 
+#include <map>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 #include <components/esmterrain/storage.hpp>
 
 #include <components/resource/resourcesystem.hpp>
+
+namespace ESM
+{
+    class ReadersCache;
+}
 
 namespace MWRender
 {
@@ -32,9 +40,21 @@ namespace MWRender
         /// Get bounds of the whole terrain in cell units
         void getBounds(float& minX, float& maxX, float& minY, float& maxY, ESM::RefId worldspace) override;
 
+        std::shared_ptr<const ESMTerrain::TreeShade::Shade> getTreeShade(
+            const ESM::ExteriorCellLocation& cellLocation) override;
+
         LandManager* getLandManager() const;
 
     private:
+        using Trees = std::vector<ESMTerrain::TreeShade::Tree>;
+        std::shared_ptr<const Trees> getTrees(int cellX, int cellY, ESM::ReadersCache& readers);
+
+        /// OT3-1275: read once; [Shaders] web tree shade, and only where trees cast real shadows.
+        const bool mTreeShade;
+        std::mutex mTreeShadeMutex; // chunks are built on several threads
+        std::map<std::pair<int, int>, std::shared_ptr<const Trees>> mTrees;
+        std::map<std::pair<int, int>, std::shared_ptr<const ESMTerrain::TreeShade::Shade>> mShades;
+
         std::unique_ptr<LandManager> mLandManager;
 
         Resource::ResourceSystem* mResourceSystem;

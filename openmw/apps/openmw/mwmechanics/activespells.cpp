@@ -26,6 +26,8 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "../mwrender/animation.hpp"
 
 #include "../mwworld/class.hpp"
@@ -435,6 +437,9 @@ namespace MWMechanics
                     = Misc::ResourceHelpers::correctMeshPath(reflectStatic->mModel.getNormalized());
                 animation->addEffect(reflectStaticModel, ESM::MagicEffect::Reflect.getValue(), false);
             }
+            // OT3-3607: online this is the simulator, where nobody sees it.
+            MWMP::noteBodyFlash(ptr.getCellRef().getRefNum(),
+                caster.isEmpty() ? ESM::RefNum{} : caster.getCellRef().getRefNum(), MWMP::FlashKind::Reflect, false, {});
             if (!backfireForks(caster, ptr)) // finding 1617
                 caster.getClass().getCreatureStats(caster).getActiveSpells().addSpell(*reflected);
         }

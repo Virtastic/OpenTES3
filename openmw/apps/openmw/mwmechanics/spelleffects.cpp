@@ -8,7 +8,12 @@
 #include "../mwmp/playersides.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/steadyroll.hpp"
+#include "../mwmp/teleportwait.hpp"
 #include "threat.hpp" // OT3-1077: the sim peer's threat table
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -168,6 +173,38 @@ namespace
         return MWMP::isSimPeer() && MWMP::isAvatar(target.getCellRef().getRefNum());
     }
 
+    // Of a weapon that casts when it strikes?
+    bool castByAStrike(const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams)
+    {
+        const ESM::RefId enchantment = spellParams.getEnchantment();
+        if (enchantment.empty())
+            return false;
+        const ESM::Enchantment* record
+            = MWBase::Environment::get().getESMStore()->get<ESM::Enchantment>().search(enchantment);
+        return record != nullptr && record->mData.mType == ESM::Enchantment::WhenStrikes;
+    }
+
+    // OT3-3667 (mwmp/bodyflash.hpp): on the simulator, where nobody sees playEffects: said to the pages. Not of a spell a
+    // script only mirrors here (it was rolled where it came from: Ignore_Resistances). A player's cast comes through Lua
+    // (scripts/mp/combat.lua landSpell) and their page drew it at once; but not when it was thrown back (activespells.cpp).
+    void tellFlash(const MWWorld::Ptr& target, const MWWorld::Ptr& caster,
+        const MWMechanics::ActiveSpells::ActiveSpellParams& spellParams, const ESM::ActiveEffect& effect)
+    {
+        if (!MWMP::isSimPeer() || caster.isEmpty() || !target.getClass().isActor())
+            return;
+        const bool byLua = spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua);
+        if (byLua && (effect.mFlags & ESM::ActiveEffect::Flag_Ignore_Resistances))
+            return;
+        const bool strike = castByAStrike(spellParams);
+        const bool thrownBack = (effect.mFlags & ESM::ActiveEffect::Flag_Ignore_Reflect)
+            && (effect.mFlags & ESM::ActiveEffect::Flag_Ignore_SpellAbsorption);
+        const MWMP::FlashKind kind = thrownBack ? MWMP::FlashKind::Back
+            : strike                            ? MWMP::FlashKind::Strike
+                                                : MWMP::FlashKind::Spell;
+        MWMP::noteBodyFlash(target.getCellRef().getRefNum(), caster.getCellRef().getRefNum(), kind,
+            byLua && kind == MWMP::FlashKind::Spell, effect.mEffectId.serializeText());
+    }
+
     void noteTakenOff(const MWWorld::Ptr& target, const MWMechanics::ActiveSpells::ActiveSpellParams& params)
     {
         MWMP::noteAvatarMagic(target.getCellRef().getRefNum(),
@@ -300,8 +337,10 @@ namespace
 
             if (charge == 0)
             {
-                // Will unequip the broken item and try to find a replacement
-                if (ptr != MWMechanics::getPlayer())
+                // Will unequip the broken item and try to find a replacement.
+                // Finding 2787: not on a player's body on the simulator. It put on the spare from the pack, the spell went on
+                // and ate that too, and the player lost both. The slot stays empty, as on the player's own page.
+                if (!MWMechanics::isPlayerOrAvatar(ptr))
                     inv.autoEquip();
                 else
                     inv.unequipItem(*item);
@@ -376,8 +415,8 @@ namespace
 
         if (actor != MWMechanics::getPlayer())
         {
-            // Equip a replacement
-            if (!wasEquipped)
+            // Equip a replacement. Finding 2787: a player's body waits for what its owner's page puts on again.
+            if (!wasEquipped || MWMechanics::isPlayerOrAvatar(actor))
                 return;
 
             auto type = currentItem->getType();
@@ -440,6 +479,9 @@ namespace
                 = Misc::ResourceHelpers::correctMeshPath(absorbStatic->mModel.getNormalized());
             animation->addEffect(absorbStaticModel.value(), ESM::MagicEffect::SpellAbsorption.getValue(), false);
         }
+        // OT3-3607: online this is the simulator, where nobody sees it.
+        MWMP::noteBodyFlash(target.getCellRef().getRefNum(),
+            caster.isEmpty() ? ESM::RefNum{} : caster.getCellRef().getRefNum(), MWMP::FlashKind::Absorb, false, {});
 
         int spellCost = 0;
         if (const ESM::Spell* spell = esmStore.get<ESM::Spell>().search(spellParams.getSourceSpellId()))
@@ -671,6 +713,7 @@ namespace MWMechanics
                     world->teleportToClosestMarker(target, ESM::RefId::stringRefId(marker));
                     if (!caster.isEmpty())
                     {
+                        MWMP::noteSelfTeleportLight(); // OT3-2696: the others see it too
                         MWRender::Animation* anim = world->getAnimation(caster);
                         anim->removeEffect(effect.mEffectId.getRefIdString());
                         const ESM::Static* fx
@@ -737,7 +780,7 @@ namespace MWMechanics
             {
                 if (!target.getClass().hasInventoryStore(target))
                     return ESM::ActiveEffect::Flag_Invalid;
-                if (target != getPlayer())
+                if (!isPlayerOrAvatar(target)) // finding 2787
                 {
                     auto& store = target.getClass().getInventoryStore(target);
                     for (int slot = 0; slot < MWWorld::InventoryStore::Slots; ++slot)
@@ -1290,7 +1333,7 @@ namespace MWMechanics
             }
             else if (effect.mEffectId == ESM::MagicEffect::ExtraSpell)
             {
-                if (magnitudes.getOrDefault(effect.mEffectId).getMagnitude() <= 0.f && target != getPlayer())
+                if (magnitudes.getOrDefault(effect.mEffectId).getMagnitude() <= 0.f && !isPlayerOrAvatar(target))
                     target.getClass().getInventoryStore(target).autoEquip();
             }
             else if (effect.mEffectId == ESM::MagicEffect::TurnUndead)
@@ -1501,6 +1544,36 @@ namespace MWMechanics
         }
     }
 
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        /// Is this effect about to carry the player to another place? (Not without a mark, or where teleporting is off.)
+        bool goesFarAway(const MWWorld::Ptr& target, const ESM::ActiveEffect& effect)
+        {
+            if (target != getPlayer() || effect.mFlags & (ESM::ActiveEffect::Flag_Applied | ESM::ActiveEffect::Flag_Remove)
+                || !MWBase::Environment::get().getWorld()->isTeleportingEnabled())
+                return false;
+            if (effect.mEffectId == ESM::MagicEffect::Recall)
+                return !target.getClass().getNpcStats(target).getMarkedCell().empty();
+            return effect.mEffectId == ESM::MagicEffect::DivineIntervention
+                || effect.mEffectId == ESM::MagicEffect::AlmsiviIntervention;
+        }
+
+        /// The page's loading screen, as TravelWindow::onTravelButtonClick raises it: one count for both.
+        void raiseLoadingScreen()
+        {
+            // clang-format off
+            EM_ASM({
+                var w = typeof window !== 'undefined' ? window : null;
+                if (!w || !w.omw || !w.omw.state) return;
+                w.__omwTrips = (w.__omwTrips || 0) + 1;
+                w.omw.state.cellLoad = 'trip-' + w.__omwTrips;
+            });
+            // clang-format on
+        }
+    }
+#endif
+
     MagicApplicationResult applyMagicEffect(const MWWorld::Ptr& target, const MWWorld::Ptr& caster,
         ActiveSpells::ActiveSpellParams& spellParams, ESM::ActiveEffect& effect, float dt, bool playNonLooping)
     {
@@ -1568,13 +1641,7 @@ namespace MWMechanics
             // swing cast it too, and forwarding that applied every on-strike effect twice and
             // drained the charge on both copies. Cast-once (a scroll) and cast-when-used items
             // are the owner's casts and still travel.
-            bool onStrike = false;
-            const ESM::RefId ench = spellParams.getEnchantment();
-            if (!ench.empty())
-            {
-                const ESM::Enchantment* rec = world->getStore().get<ESM::Enchantment>().search(ench);
-                onStrike = rec != nullptr && rec->mData.mType == ESM::Enchantment::WhenStrikes;
-            }
+            const bool onStrike = castByAStrike(spellParams);
             if (!(effect.mFlags & ESM::ActiveEffect::Flag_Applied) && !onStrike)
             {
                 // OT3-339: THE PLAYER'S HARMFUL SPELL ON A PUPPET WITH A CLIENT-CLASS SCRIPT.
@@ -1637,7 +1704,9 @@ namespace MWMechanics
                 effect.mFlags |= ESM::ActiveEffect::Flag_Applied;
                 // MP #255: the seam returns before the desktop path's playEffects, so the puppet
                 // never showed the hit VFX/sound on the caster's screen. Play them once here.
-                if (!spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua))
+                // OT3-3667: not a blade's: this swing is rolled by our own dice, and flashed when the blow had missed and
+                // not when it had struck. The simulator says when it struck (combat.lua MP_ActorFlash).
+                if (!spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua) && !(onStrike && MWMP::strikesTold()))
                     playEffects(target, *magicEffect,
                         spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary)
                             || (spellParams.hasFlag(ESM::ActiveSpells::Flag_Equipment) && playNonLooping));
@@ -1725,6 +1794,21 @@ namespace MWMechanics
                     || effect.mEffectId == ESM::MagicEffect::AlmsiviIntervention
                     || effect.mEffectId == ESM::MagicEffect::Invisibility))
                 return { MagicApplicationResult::Type::APPLIED, receivedMagicDamage, affectedHealth };
+#ifdef __EMSCRIPTEN__
+            // OT3-3272: the player's own journey waits until the page's loading screen is on the display. Before the
+            // protections, which roll once: a spell they swallow goes nowhere, and the page takes its screen away unseen.
+            if (goesFarAway(target, effect))
+            {
+                // Dead while it waited: a body's effects go on until its death animation ends (Actors::update).
+                if (target.getClass().getCreatureStats(target).isDead())
+                    return { MagicApplicationResult::Type::REMOVED, receivedMagicDamage, affectedHealth };
+                const MWMP::TeleportWait::Answer answer = MWMP::teleportWait().ask();
+                if (answer == MWMP::TeleportWait::Answer::Raise)
+                    raiseLoadingScreen();
+                if (answer != MWMP::TeleportWait::Answer::Go)
+                    return { MagicApplicationResult::Type::APPLIED, receivedMagicDamage, affectedHealth };
+            }
+#endif
             auto& stats = target.getClass().getCreatureStats(target);
             auto& magnitudes = stats.getMagicEffects();
             if (!spellParams.hasFlag(ESM::ActiveSpells::Flag_AffectsBaseValues)
@@ -1745,6 +1829,8 @@ namespace MWMechanics
 
                 if (!spellParams.hasFlag(ESM::ActiveSpells::Flag_Lua))
                     playEffects(target, *magicEffect, (isTemporary || (isEquipment && playNonLooping)));
+                if (isTemporary)
+                    tellFlash(target, caster, spellParams, effect);
 
                 if (effect.mEffectId == ESM::MagicEffect::Soultrap && !target.getClass().isNpc()
                     && target.getType() == ESM::Creature::sRecordId

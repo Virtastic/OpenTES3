@@ -12,6 +12,8 @@ import { creditServer } from './creditserver';
 import { buildEffectTables } from '../src/phase/effectcheck';
 // @ts-ignore -- a plain .mjs tool, no types
 import * as sq from '../tools/scan-quests.mjs';
+// @ts-ignore -- a plain .mjs tool, no types
+import { newState, collect, finish } from '../tools/quest-items.mjs';
 
 const EQ = '0', GT = '2', GE = '3', LT = '4';
 const dead = (name: string, cmp = GE, value = 1) => ({ type: '6', fn: 'DX', cmp, name, value });
@@ -51,4 +53,21 @@ test('1800: on the retail data a friend credited a stage that rests on a kill ha
   assert.deepEqual(s.docOf('waited')['kills'], { 'burub gra-bamog': 1 });
   assert.deepEqual(s.docOf('fought')['kills'], { 'Burub gra-Bamog': 2 });
   assert.deepEqual(said, [['waited', { refId: 'burub gra-bamog', count: 1 }]], 'the page is told, once');
+});
+
+// OT3-3557 (finding 2596): the count comes without the death, so the friend can still kill them. Where a line asks for exactly one, that
+// kill must not count (worldstate.ts tallyKill, by the table's killedOnce; phasefork.test.ts plays it).
+test('2596: on the retail data everybody a credited count is about, and of whom something asks exactly one death, is known to die once', { skip }, async (t) => {
+  // @ts-ignore -- a plain .mjs tool, no types
+  const { defaultContentList } = await import('../tools/content-args.mjs') as { defaultContentList(d: string): string[] };
+  const { readRecords } = await import('../tools/esm-reader.mjs' as string) as { readRecords(f: string): Iterable<never> };
+  const scanned = sq.scan(defaultContentList(MW!)) as { quests: Record<string, { fell?: Record<string, Record<string, number>> }> };
+  const st = newState() as { exactlyOne: Set<string> };
+  for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MW!, f))) collect(st, r);
+  const once = new Set((finish(st) as { killedOnce: string[] }).killedOnce);
+  const counted = new Set(Object.values(scanned.quests).flatMap((r) => Object.values(r.fell ?? {}).flatMap((f) => Object.keys(f))));
+  const exact = [...counted].filter((id) => st.exactlyOne.has(id)).sort();
+  t.diagnostic(exact.join(', '));
+  assert.ok(exact.includes('corprus_stalker_fgcs') && exact.includes('teres arothan'), exact.join(', '));
+  assert.deepEqual(exact.filter((id) => !once.has(id)), []);
 });

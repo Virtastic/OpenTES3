@@ -48,6 +48,30 @@ alone gains nothing: their own line is the limit. It counts when our line is ful
 
 The same table for finding 1930: 251 -> 74 MB before the start, so 256 at once wait 152 s instead of 514.
 
+## F1 and F2 below: what is left of them (OT3-1683, OT3-1684; 2026-12-24)
+
+**F2, the 277 MB wait: done by finding 1930, nothing left to split.** The page waits for the content files and the 21 MB of the archives that
+the load reads. Film, guide, sounds and the pieces around those bytes come behind it. More cannot be moved: the engine loads the ship in one call
+before the film's first picture and reads all of it there; whatever is not here then is a wait with the page frozen.
+
+| new character, s2221, 24 December, one run, 25 Mbit/s, WebGPU, asset pack (measured) | as it ships | whole pieces (`?startbytes=0`) |
+|---|---|---|
+| everything downloaded when the engine starts, the engine itself included | 134 MB | 309 MB |
+| first picture | 48.9 s | 109 s |
+| the ship is there, behind the film | 69 s | 129 s |
+| waits for an archive before the first picture, and on the ship | none over 1 ms | none |
+
+The 134 MB are more than the 74 MB of 1930's own runs. Most likely (computed, not looked at on the line): the harness has no compressed content
+files, so they travel as 94 MB and not as 36; 94, the 21 of the archives and the engine's 15 make 130.
+
+**F1, the list of pieces:** the new character's is not stale. Computed from the archives' directories: the start recorded for finding 1930
+touches exactly the 77 archive pieces on the list of October, none more, none fewer. The seven pieces this note missed in it (S2) hold outdoor
+and house models of towns and textures: no file in them is read by that start. They belong to what lies behind the hatch (OT3-762, findings 661, 668, 1214),
+not to the start. The returning character's list was the stale one: ten pieces, mended.
+
+**Not known:** the run watched the ship for about 20 s after the film. s1683 records 60 s and the dock. It must show no file of the archives read
+for the first time on the ship that is neither among the start's pieces nor named ahead.
+
 ## The boot path on 2026-12-04, with the live numbers
 
 | step | warm (returning, same engine) | cold, new character | source |
@@ -147,29 +171,37 @@ Filed as Backlog, children of OT3-1065: **F1 = OT3-1683** (stale boot set), **F2
 
 ## OT3-1683: re-recording the new-game boot set (pass 227)
 
-- **Where the list lives:** `play/index.html`, the `if (window.__omwNewGame) [ ... ]` block after the comment
+- **Where the list lives:** `play/index.html`, `var NEW_GAME_SET = [ ... ]` after the comment
   `// OT3-1683 bootset-stamp: recorded=... dirs=...` (archive path + 2 MB chunk indices). It was produced by s183's
-  `[bootset]` log line (`StreamFS.bootSet()`, `play/streamfs.js`), which only covers init up to the boot's release
-  (`StreamFS.record(false)` in index.html). The ship's own reads after the release were never recorded: that is why
-  live sessions block on `pf=0` chunks inside the ship.
+  `[bootset]` log line (`StreamFS.bootSet()`, `play/streamfs.js`), which covers init up to the boot's release
+  (`StreamFS.record(false)` in index.html). Since finding 1930 a start waits only for the bytes it reads
+  (`OMW_START_BYTES` above the list); the rest of the list's chunks comes behind it, and the whole chunks count where the
+  bytes do not: `?startbytes=0`, or an archive of another size than the recorded one.
 - **Staleness test:** `server/test/bootsetstale.test.ts` (helpers in `wasm-build/mp-scenarios/_bootset.mjs`). The stamp
   is a hash of each archive's directory (Morrowind/Tribunal/Bloodmoon `.bsa` + `play/moddata/openmw-web-assets.bsa`);
   a mismatch with play/'s archives fails, and so does any chunk of a model referenced in "Imperial Prison Ship"
-  (Morrowind.esm refs -> MODL -> archive, later wins) missing from the list. While the stamp reads `dirs=unknown`
-  (the Jenkins #245 list) both data checks report as a TODO, not a failure. Today: every ship *model* chunk is
-  covered; the live misses are textures and the hatch-side exterior meshes, which only a recording catches.
+  (Morrowind.esm refs -> MODL -> archive, later wins) missing from the list. The list has its stamp since 24 December. The
+  lists of all three starts must also name every chunk that `OMW_START_BYTES` reads, and at most five others: list and bytes
+  are taken from one recording and go into the page together.
 - **Recorder:** `wasm-build/mp-scenarios/s1683-record-bootset.mjs` (never run yet). A cold real new game (#mpnew=1),
   three windows: `boot` (to the release), `ship` (60 s on the ship after it), `dock` (30 s after a script Position to
-  -2,-9; for OT3-1685's background prefetch, not the blocking list). Boot + ship is the new list, printed as
-  `[bootset:paste]` lines with the current stamp.
-- **Procedure (coordinator, on the next baked images, after the hotfix 13 proof):** from the sweep worktree pinned to
-  the baked commit,
+  -2,-9). The new list is the boot window, printed as `[bootset:paste]` lines with the current stamp. Ship and dock are
+  for looking only: what they read and nobody named ahead belongs behind the start (OT3-1685), not in the list. The file
+  of `OMW_BOOTSET_OUT` also holds the bytes the start read, for `wasm-build/start-bytes.mjs`.
+- **Procedure (coordinator, after a new asset pack):** from the sweep worktree pinned to the baked commit,
   ```
   SRC=<wt> HOST_SRC=<wt> ENGINE_TAG=morrowind:test PEER_TAG=openmw-mp:tier2 HARNESS_LANES=1 HARNESS_RETRY=0 \
+    OMW_BOOTSET_OUT=/repo/wasm-build/harness-out/bootset.json \
     SCENARIOS="s1683" LOG=~/opentes3-work/s1683-bootset.log bash ci/jenkins/run-harness.sh
   grep -o '\[bootset:paste\] .*' ~/opentes3-work/s1683-bootset.log | sed 's/^\[bootset:paste\] //'
   ```
-  Replace the stamp comment and the `[ ... ]` array in index.html with that block (keep the indentation and the
-  `.forEach(...)` that follows), run `ci/capped.sh 4 -- npx tsx --test test/bootsetstale.test.ts` (no TODO left, all
-  pass), rebake the engine. A larger list grows the blocking hold (S1/OT3-1684): check the printed MB before taking it.
+  1. Replace the stamp comment and the `var NEW_GAME_SET = [ ... ]` array in index.html with that block (keep the
+     indentation and the `.map(...)` that follows).
+  2. `node wasm-build/start-bytes.mjs <data dir> new=<wt>/wasm-build/harness-out/bootset.json --write` puts the same start's
+     bytes into `OMW_START_BYTES`. The data dir holds `mwdata/` and `moddata/`. **Until this has run the test stays red.**
+  3. The two other starts (`room`, `menu`) read the new pack too: record each with `?startrec=1` as the head of
+     start-bytes.mjs says, write their bytes the same way, and bring their lists in line with what the test names.
+  4. Run `ci/capped.sh 4 -- npx tsx --test test/bootsetstale.test.ts test/startbytes1930.test.ts` (all pass), rebake the
+     engine image.
+
   Proof on live: zero `[sfs] slow read ... pf=0` lines in `imperial prison ship` for new characters.

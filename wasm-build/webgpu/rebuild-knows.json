@@ -1,0 +1,25 @@
+{
+ "note": "What the WebGPU engine rebuild (branch ot3-jan-wgen, wasm-build/webgpu/gen/gen-wgsl.mjs and gen-ground.mjs) has a place for. rebuildcheck.mjs holds the shaders of today against it. Give a texture or a value its place there first, then write it down here.",
+ "textures": {
+  "objects": ["diffuseMap", "normalMap", "detailMap", "decalMap", "emissiveMap", "specularMap"],
+  "terrain": ["diffuseMap", "normalMap", "blendMap", "diffuseMap1", "blendMap1", "diffuseMap2", "blendMap2", "diffuseMap3", "blendMap3"],
+  "both": ["shadowTexture0", "shadowTexture1", "sky"]
+ },
+ "values": {
+  "frame": ["aerialHaze", "pbrState", "pbrEnvSky", "viewmodelShade", "pbrEnvHorizon", "pbrEnvGround", "viewmodelDepth", "webDayCap", "sunDirectness"],
+  "both": ["matF0", "matParams", "alphaRef", "distortionStrength", "emissiveMult", "specStrength", "skinAmount", "selfGrain", "colorMode", "windowGlow", "whiteWater", "ghostLook", "flameBreath"],
+  "terrain": ["layerGrain"]
+ },
+ "old": {
+  "note": "What draws these stays on the old path on purpose: the name, and the define of the material that must be on (one of them). Without that it is a fault like any other.",
+  "darkMap": "darkMap",
+  "envMap": "envMap", "envMapColor": "envMap",
+  "glowMap": "glowMap", "glowMapColor": "glowMap",
+  "bumpMap": "bumpMap", "envMapLumaBias": "bumpMap", "bumpMapMatrix": "bumpMap",
+  "glossMap": "glossMap",
+  "orthoDepthMap": "particleOcclusion", "depthSpaceMatrix": "particleOcclusion",
+  "opaqueDepthTex": "softParticles DISTORTION", "particleSize": "softParticles", "particleFade": "softParticles", "softFalloffDepth": "softParticles",
+  "specularMap": "specularMap",
+  "layerRelief": "normalMap", "normalMap1": "normalMap", "normalMap2": "normalMap", "normalMap3": "normalMap"
+ }
+}

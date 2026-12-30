@@ -67,19 +67,22 @@ test('WG9: wg_shadows.hpp mirrors the web stabilisation still in mwshadowtechniq
   const both = [
     'double ciLog = n * pow(f / n, i / m);',
     'double ciUniform = n + (f - n) * i / m;',
-    'if (std::abs(positionedLight.lightDir * worldUp) > 0.99) // light ~parallel to up (noon sun)',
-    'half = std::pow(2.0, std::ceil(std::log2(half)));',
+    'if (std::abs(positionedLight.lightDir * beside) > 0.99) // light along it: level, from north or south',
     'if (mapRes < 1.0) mapRes = 1024.0;',
-    'cx = std::floor(cx / texel) * texel;',
-    'static std::map<const osg::Camera*, double> sStableBaseHalf;',
-    'static std::map<const osg::Camera*, double> sStableCropHalf;',
+    'cx = std::floor(cx / texel[0]) * texel[0];', // OT3-3500: a texel per axis; the size itself is webshadowfit.hpp cropShare
+    'static std::map<const osg::Camera*, SceneUtil::WebShadowFit::Kept> sStableBaseHalf;',
+    'static std::map<const osg::Camera*, SceneUtil::WebShadowFit::Kept> sStableCropHalf;',
     '_texture->setInternalFormat(GL_DEPTH_COMPONENT24);',
     'double ci = (1.0 - ratio) * maxDistance * i / m + bias;', // OT3-1048 webCascadeSplit / webSplitDistance
   ];
   for (const line of both) assert.ok(src.includes(line), `mwshadowtechnique.cpp lost: ${line}`);
   for (const line of both.slice(-1)) assert.ok(hpp.includes(line), `wg_shadows.hpp lost: ${line}`);
   srcMatch(hpp, /ratio \* ciLog \+ \(1\.0 - ratio\) \* ciUniform \+ bias/);
-  srcMatch(hpp, /if \(std::abs\(dot\(lightDir, worldUp\)\) > 0\.99\)/);
+  srcMatch(hpp, /if \(std::abs\(dot\(lightDir, beside\)\) > 0\.99\)/);
+  // Finding 2167: the axis for the sun and what stands in for it, the same numbers in both.
+  srcMatch(src, /beside\.set\(0\.0, 0\.0, 1\.0\);/);
+  srcMatch(hpp, /Vec3 beside = Vec3\{ 0\.0, 1\.0, 0\.0 \}\)[\s\S]{0,200}?beside = Vec3\{ 0\.0, 0\.0, 1\.0 \};/);
+  srcMatch(readFileSync(join(ROOT, 'openmw', 'components', 'sceneutil', 'mwshadowtechnique.hpp'), 'utf8'), /mBesideLight\{ 0\.0, 1\.0, 0\.0 \};/);
   srcMatch(hpp, /return std::pow\(2\.0, std::ceil\(std::log2\(half\)\)\);/);
   srcMatch(hpp, /mapRes = 1024\.0;/);
   srcMatch(hpp, /std::floor\(c \/ texel\) \* texel/);
@@ -89,6 +92,8 @@ test('WG9: wg_shadows.hpp mirrors the web stabilisation still in mwshadowtechniq
   srcMatch(src, /#include "webshadowfit\.hpp"/);
   srcMatch(src, /SceneUtil::WebShadowFit::fit\(grid\.side \+ ahead \* lightSide, grid\.up \+ ahead \* lightUp,/);
   const fit = readFileSync(join(ROOT, 'openmw', 'components', 'sceneutil', 'webshadowfit.hpp'), 'utf8');
+  srcMatch(fit, /return std::pow\(2\.0, std::ceil\(std::log2\(v\)\)\);/);
+  srcMatch(fit, /const double half = std::max\(pow2Ceil\(need \* \(1\.0 - 1e-9\)\), latch\);/);
   srcMatch(fit, /const double wx = std::floor\(\(originSide \+ boxCx\) \/ o\.texel\) \* o\.texel;/);
   srcNoMatch(fit, /osg/);
   srcMatch(hpp, /OT3-1415 moved the BASE ortho out of this mirror: mwshadowtechnique\.cpp now calls\s*\/\/ openmw\/components\/sceneutil\/webshadowfit\.hpp/);
@@ -253,7 +258,7 @@ test('WG12: the synchronous readers (F12, save thumbnails) reach WebGPU through 
   // Only the OMW_WEBGPU=1 bake compiles it: link-openmw.sh's loop over wasm-build/webgpu/*.cpp
   // sits inside the OMW_WEBGPU branch (webgpu-build.test.ts runs the default expansion).
   const link = readFileSync(join(ROOT, 'wasm-build', 'link-openmw.sh'), 'utf8');
-  srcMatch(link, /if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then[\s\S]*for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp; do[\s\S]*?\nfi\n/);
+  srcMatch(link, /if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then[\s\S]*for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp "\$ROOT"\/wasm-build\/webgpu\/gen\/\*\.cpp; do[\s\S]*?\nfi\n/);
 });
 
 test('WG12 (OT3-254): the thumbnail is the scene before the GUI, and the global map cpuCopy is read back from WebGPU', opts, () => {
@@ -471,7 +476,7 @@ test('OT3-967: a full uniform or vertex ring chains another buffer mid-frame ins
   // WebGL2 untouched: the rings exist only in wasm-build/webgpu, which only the OMW_WEBGPU=1 bake
   // compiles.
   const link = readFileSync(join(ROOT, 'wasm-build', 'link-openmw.sh'), 'utf8');
-  srcMatch(link, /if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then[\s\S]*?for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp; do/);
+  srcMatch(link, /if \[ "\$\{OMW_WEBGPU:-0\}" = 1 \]; then[\s\S]*?for src in "\$ROOT"\/wasm-build\/webgpu\/\*\.cpp "\$ROOT"\/wasm-build\/webgpu\/gen\/\*\.cpp; do/);
   const bridge = readFileSync(join(DIR, 'osg', 'osg_wgpu_bridge.cpp'), 'utf8');
   srcNoMatch(bridge, /RingAllocator|RingSlice/);
 });

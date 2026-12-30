@@ -5,6 +5,10 @@
 #include <optional>
 #include <sstream>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include <components/debug/debuglog.hpp>
 
 #include <components/esm3/dialoguestate.hpp>
@@ -56,6 +60,18 @@
 
 namespace MWDialogue
 {
+    // OT3-3703: ?topicsonce=0 = every topic asked for the line and again for the list, as before.
+    static bool topicsOnce()
+    {
+#ifdef __EMSCRIPTEN__
+        static const bool on
+            = EM_ASM_INT({ return new RegExp('[?&]topicsonce=0(&|$)').test(location.search) ? 0 : 1; }) != 0;
+        return on;
+#else
+        return true;
+#endif
+    }
+
     DialogueManager::DialogueManager(
         const Compiler::Extensions& extensions, Translation::Storage& translationDataStorage)
         : mTranslationDataStorage(translationDataStorage)
@@ -74,6 +90,7 @@ namespace MWDialogue
 
     void DialogueManager::clear()
     {
+        mAsked = false;
         mKnownTopics.clear();
         mTalkedTo = false;
         mOriginalDisposition = 0;
@@ -125,9 +142,13 @@ namespace MWDialogue
         return topicIdList;
     }
 
-    void DialogueManager::addTopicsFromText(const std::string& text)
+    void DialogueManager::addTopicsFromText(const std::string& text, bool listFollows)
     {
-        updateActorKnownTopics();
+        mAsked = listFollows && topicsOnce();
+        if (mAsked)
+            askActor(); // which of them are exhausted depends on what is learned below: with the list
+        else
+            updateActorKnownTopics();
 
         for (const auto& topicId : parseTopicIdsFromText(text))
         {
@@ -152,7 +173,9 @@ namespace MWDialogue
 
     bool DialogueManager::startDialogue(const MWWorld::Ptr& actor, ResponseCallback* callback)
     {
+        mAsked = false;
         updateGlobals();
+        settlePartner(actor);
 
         // Dialogue with dead actor (e.g. through script) should not be allowed.
         if (actor.getClass().getCreatureStats(actor).isDead())
@@ -167,6 +190,7 @@ namespace MWDialogue
         mChoices.clear();
 
         mActor = actor;
+        mPartner = MWWorld::SafePtr(actor);
 
         MWMechanics::CreatureStats& creatureStats = actor.getClass().getCreatureStats(actor);
         mTalkedTo = creatureStats.hasTalkedToPlayer();
@@ -326,6 +350,7 @@ namespace MWDialogue
                 Log(Debug::Error) << std::string("Dialogue error: An exception has been thrown: ") + error.what();
             }
         }
+        mAsked = false; // it may have changed anything
     }
 
     bool DialogueManager::inJournal(const ESM::RefId& topicId, const ESM::RefId& infoId) const
@@ -403,6 +428,12 @@ namespace MWDialogue
 
     void DialogueManager::updateActorKnownTopics()
     {
+        askActor();
+        markExhausted();
+    }
+
+    void DialogueManager::askActor()
+    {
         updateGlobals();
 
         mActorKnownTopics.clear();
@@ -433,7 +464,10 @@ namespace MWDialogue
                 }
             }
         }
+    }
 
+    void DialogueManager::markExhausted()
+    {
         // If response to a topic leads to a new topic, the original topic is not exhausted.
 
         for (auto& [dialogId, topicInfo] : mActorKnownTopics)
@@ -457,7 +491,11 @@ namespace MWDialogue
 
     std::list<std::string> DialogueManager::getAvailableTopics()
     {
-        updateActorKnownTopics();
+        if (mAsked)
+            markExhausted();
+        else
+            updateActorKnownTopics();
+        mAsked = false; // asked for again later, by whom ever: anew
 
         std::list<std::string> keywordList;
         const auto& store = MWBase::Environment::get().getESMStore()->get<ESM::Dialogue>();
@@ -483,6 +521,7 @@ namespace MWDialogue
 
     void DialogueManager::keywordSelected(std::string_view keyword, ResponseCallback* callback)
     {
+        mAsked = false;
         if (!mIsInChoice)
         {
             const ESM::Dialogue* dialogue = searchDialogue(ESM::RefId::stringRefId(keyword));
@@ -496,6 +535,21 @@ namespace MWDialogue
     bool DialogueManager::isInChoice() const
     {
         return mIsInChoice;
+    }
+
+    void DialogueManager::settlePartner(const MWWorld::Ptr& actor)
+    {
+        if (mPartner.id() == actor.getCellRef().getRefNum())
+            return; // the same person speaks up again: their talk goes on
+        const MWWorld::Ptr before = mPartner.ptrOrEmpty(); // (mActor may point into a cell that is gone)
+        if (!before.isEmpty())
+        {
+            mActor = before;
+            goodbyeSelected();
+        }
+        mPermanentDispositionChange = 0;
+        mOriginalDisposition = 0;
+        mCurrentDisposition = 0;
     }
 
     void DialogueManager::goodbyeSelected()
@@ -521,8 +575,29 @@ namespace MWDialogue
         mCurrentDisposition = 0;
     }
 
+    // The same sum as in goodbyeSelected, with nothing changed by it.
+    std::optional<int> DialogueManager::settledDisposition(const MWWorld::Ptr& actor)
+    {
+        const MWWorld::Ptr partner = mPartner.ptrOrEmpty();
+        if (partner.isEmpty() || actor.isEmpty() || mPartner.id() != actor.getCellRef().getRefNum()
+            || !partner.getClass().isNpc())
+            return std::nullopt;
+        MWMechanics::NpcStats& npcStats = partner.getClass().getNpcStats(partner);
+        const int base = npcStats.getBaseDisposition();
+        if (!mPermanentDispositionChange && mOriginalDisposition == mCurrentDisposition)
+            return base;
+        const int original = base != mCurrentDisposition ? base : mOriginalDisposition; // (updateOriginalDisposition)
+        npcStats.setBaseDisposition(0);
+        const int zero = static_cast<int>(
+            MWBase::Environment::get().getMechanicsManager()->getDerivedDisposition(partner, false)
+            - npcStats.getMagicEffects().getOrDefault(ESM::MagicEffect::Charm).getMagnitude());
+        npcStats.setBaseDisposition(base);
+        return std::clamp(original + mPermanentDispositionChange, -zero, 100 - zero);
+    }
+
     void DialogueManager::questionAnswered(int answer, ResponseCallback* callback)
     {
+        mAsked = false;
         mChoice = answer;
 
         const ESM::Dialogue* dialogue = searchDialogue(mLastTopic);
@@ -565,7 +640,12 @@ namespace MWDialogue
             }
         }
 
-        updateActorKnownTopics();
+        // The answer's script has run: asked anew, for the list that follows.
+        mAsked = topicsOnce();
+        if (mAsked)
+            askActor();
+        else
+            updateActorKnownTopics();
     }
 
     void DialogueManager::addChoice(std::string_view text, int choice)
@@ -592,6 +672,7 @@ namespace MWDialogue
 
     void DialogueManager::persuade(int type, ResponseCallback* callback)
     {
+        mAsked = false;
         bool success;
         int temp, perm;
         MWBase::Environment::get().getMechanicsManager()->getPersuasionDispositionChange(
@@ -654,6 +735,7 @@ namespace MWDialogue
 
     bool DialogueManager::checkServiceRefused(ResponseCallback* callback, ServiceType service)
     {
+        mAsked = false;
         Filter filter(mActor, service, mTalkedTo);
 
         const MWWorld::Store<ESM::Dialogue>& dialogues = MWBase::Environment::get().getESMStore()->get<ESM::Dialogue>();
@@ -665,7 +747,7 @@ namespace MWDialogue
         {
             const ESM::DialInfo* info = infos[0].second;
 
-            addTopicsFromText(info->mResponse);
+            addTopicsFromText(info->mResponse, false); // the script comes after it, and not every refusal brings a new list
 
             const MWWorld::Store<ESM::GameSetting>& gmsts
                 = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();

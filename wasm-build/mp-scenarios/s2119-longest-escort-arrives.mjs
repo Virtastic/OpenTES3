@@ -90,9 +90,12 @@ export default async function run(ctx) {
   const t0 = Date.now();
   await snap(a, road[0]);
   while (i < road.length - 1 || flat(her, SHRINE) > 512) {
-    const g = (await probeOf(a))[REC];
+    // A page's probe lists its own cell only, and she walks behind A: at a border she is in B's (26 December, point 30: she stood 245 from A, across the line, and was called gone). B stands two points back;
+    // if a border lies between those two as well, B goes to where she was last.
+    const g = (await probeOf(a))[REC] ?? (await probeOf(b))[REC];
     if (!g) {
-      assert.ok(++missed < 60, `"${REC}" is gone from A's screen at point ${i} of ${road.length} (last at ${show(her)}); the escort's last lines: ${JSON.stringify(srvEvents(ctx, 'phase.escort_end').slice(-2))}`);
+      if (missed === 8) await snap(b, her);
+      assert.ok(++missed < 60, `"${REC}" is gone from A's and B's screens at point ${i} of ${road.length} (last at ${show(her)}); the escort's last lines: ${JSON.stringify(srvEvents(ctx, 'phase.escort_end').slice(-2))}`);
       await ctx.sleep(500);
       continue;
     }

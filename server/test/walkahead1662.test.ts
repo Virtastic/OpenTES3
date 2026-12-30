@@ -102,5 +102,5 @@ test('1662: what comes into view on foot is named seconds before the terrain rea
 test('1662: asked outdoors every tick, started again by a grid load, listed a few cells a tick, off with ?pfwalk=0', here, () => {
   const scene = readFileSync(join(APP, 'mwworld', 'scene.cpp'), 'utf8');
   srcMatch(scene, /mAreaPrefetch\.clear\(\);[^\n]*\n\s*mWalkAhead\.reset\(\);/);
-  srcMatch(scene, /if \(!mWorld\.isCellExterior\(\)\)\s*return;[\s\S]{0,2500}pfwalk=0[\s\S]{0,300}for \(const MWMP::GridLoadCell& c : mWalkAhead\.look\([\s\S]{0,400}mAreaPrefetch\.add\(ESM::ExteriorCellLocation\(c\.mX, c\.mY, worldspace\), c\.mRing\);/);
+  srcMatch(scene, /if \(!mWorld\.isCellExterior\(\)\)\s*return;[\s\S]{0,1200}static const bool sWalk\s*=[^;]*pfwalk=0[\s\S]{0,2500}if \(!sWalk[^\n]*\n\s*return;\s*for \(const MWMP::GridLoadCell& c : mWalkAhead\.look\([\s\S]{0,400}mAreaPrefetch\.add\(ESM::ExteriorCellLocation\(c\.mX, c\.mY, worldspace\), c\.mRing\);/);
 });

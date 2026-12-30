@@ -12,6 +12,7 @@
 #include "wg_rtscope.hpp"
 
 #include "wg_device.hpp"
+#include "wg_losttrail.hpp"
 
 #include <emscripten.h>
 
@@ -177,6 +178,8 @@ namespace omw::wg::rtguard
     {
         const std::uint64_t bytes = std::uint64_t(d.size.width) * d.size.height * d.size.depthOrArrayLayers
             * d.sampleCount * texelBytes(d.format);
+        if (target != Target::None)
+            lost::gTrail.made(targetName(target), bytes); // OT3-2107
         if (!guarded(target, bytes))
             return wgpuDeviceCreateTexture(omw::wg::device(), &d);
         pushCreation();

@@ -3,6 +3,8 @@
 #ifndef OPENMW_MWMP_NAVROOMS_H
 #define OPENMW_MWMP_NAVROOMS_H
 
+#include <optional>
+
 // WHICH PLACES ARE IN THE NAVMESH (finding 1751), pure (no engine headers), so the host compiler tests it
 // (server/test/simtileshare.test.ts).
 //
@@ -25,6 +27,26 @@ namespace MWMP
     inline bool inNavmesh(bool simPeer, bool exterior, const void* cell)
     {
         return !simPeer || exterior || cell == navigatedRoom();
+    }
+
+    /// The navigator keeps one mesh of the outdoors for every size of body it has in its count (finding 2570). `counted`
+    /// is the size this body is in the count with, `wanted` the one it should be: none in a room that is not in the
+    /// mesh. What goes out is what was put in: asked anew, the size is another one once the body has changed places.
+    /// False when the navigator does not take that size.
+    template <class Navigator, class Bounds>
+    bool countAgent(Navigator& navigator, std::optional<Bounds>& counted, const std::optional<Bounds>& wanted)
+    {
+        if (counted == wanted)
+            return true;
+        if (counted)
+            navigator.removeAgent(*counted);
+        counted.reset();
+        if (!wanted)
+            return true;
+        if (!navigator.addAgent(*wanted))
+            return false;
+        counted = wanted;
+        return true;
     }
 }
 

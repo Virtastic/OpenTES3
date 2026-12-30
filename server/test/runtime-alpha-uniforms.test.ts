@@ -43,7 +43,7 @@ test('TransparencyUpdater overrides and updates osg_FrontMaterial_diffuse on the
   const src = readFileSync(anim, 'utf8');
   const cls = body(src, /class TransparencyUpdater\b[^{]*\{/);
   const defaults = body(cls, /void setDefaults\(osg::StateSet\* stateset\) override\s*\{/);
-  const apply = body(cls, /void apply\(osg::StateSet\* stateset, osg::NodeVisitor\* \/\*nv\*\/\) override\s*\{/);
+  const apply = body(cls, /void apply\(osg::StateSet\* stateset, osg::NodeVisitor\* (?:\/\*nv\*\/|nv)\) override\s*\{/);
   const add = 'new osg::Uniform("osg_FrontMaterial_diffuse", osg::Vec4f(1, 1, 1, mAlpha)), ov)';
   assert.ok(defaults.includes(add), 'setDefaults adds the diffuse uniform with OVERRIDE');
   assert.ok(webGuarded(defaults, add), 'under #ifdef __EMSCRIPTEN__');
@@ -70,6 +70,19 @@ test('AlphaController gives each instance its own osg_FrontMaterial_diffuse', en
   const add = 'new osg::Uniform("osg_FrontMaterial_diffuse"';
   assert.ok(defaults.includes('stateset->addUniform(') && defaults.includes(add), 'setDefaults adds a fresh uniform');
   assert.ok(webGuarded(defaults, add), 'under #ifdef __EMSCRIPTEN__');
+});
+
+// OT3-1540: the same trap for the colours a mesh runs through (spell glows, pulsing stones): each of the four apply() can write.
+test('MaterialColorController gives each instance its own uniform for the colour it changes', engine, () => {
+  const src = readFileSync(ctrl, 'utf8');
+  const defaults = body(src, /void MaterialColorController::setDefaults\(osg::StateSet\* stateset\)\s*\{/);
+  const apply = body(src, /void MaterialColorController::apply\(osg::StateSet\* stateset, osg::NodeVisitor\* nv\)\s*\{/);
+  const cases = (s: string) => new Map([...s.matchAll(/case TargetColor::(\w+):(?:\s*default:)?([\s\S]*?)(?=case TargetColor::|$)/g)].map((m) => [m[1]!, /osg_FrontMaterial_\w+/.exec(m[2]!)?.[0]]));
+  const written = cases(apply), own = cases(defaults);
+  assert.deepEqual([...written.keys()].sort(), ['Ambient', 'Diffuse', 'Emissive', 'Specular']);
+  for (const [target, name] of written) assert.equal(own.get(target), name, `${target}: a uniform of its own`);
+  assert.equal([...defaults.matchAll(/stateset->addUniform\(\s*new osg::Uniform\(/g)].length, 4);
+  assert.ok(webGuarded(defaults, 'osg_FrontMaterial_'), 'under #ifdef __EMSCRIPTEN__');
 });
 
 test('TransparencyUpdater allocates its uniforms per actor stateset', engine, () => {

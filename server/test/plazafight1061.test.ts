@@ -35,8 +35,8 @@ const TABLES = { 'story-kills.json': Object.fromEntries(kills.map((k) => [k.acto
 /** The table as it was before finding 1061: one dead of each kind is enough. */
 const OLD = { 'story-kills.json': Object.fromEntries(kills.map((k) => [k.actor, [{ quest: k.quest, index: k.index, source: 'script:check' }]])) };
 
-async function plaza(t: Parameters<typeof groupWorld>[0], tables: Record<string, unknown> = TABLES, again?: string) {
-  const w = await groupWorld(t, { rules: { partyCredit: 'adjacent' } }, REFS, tables, again);
+async function plaza(t: Parameters<typeof groupWorld>[0], tables: Record<string, unknown> = TABLES, again?: string, rules: Record<string, unknown> = {}) {
+  const w = await groupWorld(t, { rules: { partyCredit: 'adjacent', ...rules } }, REFS, tables, again);
   w.server.world.peerHolds = (ck) => ck === CELL;
   const lying = (): Record<string, { reset?: boolean }> => (w.server.world as unknown as { cells: { getCached(c: string): { actorDeaths?: Record<string, { reset?: boolean }> } | undefined } }).cells.getCached(CELL)?.actorDeaths ?? {};
   const up = new Set(ALL.filter((i) => !again || lying()[`c:${i}:1`] === undefined)); let stood = 0, no = again ? 100 : 0;
@@ -171,6 +171,23 @@ test('the leader lacks two of each, the friend has four of each: they stand up f
   assert.ok(seen <= ALL.length, `each once at most: ${seen}`);
   await settle(LONG);
   assert.deepEqual([p.rises(), p.seen(a), p.seen(b)], [had, seen, friend], 'and then no more');
+});
+
+for (const partyTarget of ['leader', 'needed', 'story']) test(`the leader has four of each and the friend lacks two: with partyTarget "${partyTarget}" they ${partyTarget === 'leader' ? 'do not stand up, and the friend stays below four' : 'stand up for the friend'}, and the leader counts none twice`, async (t) => {
+  const p = await plaza(t, { ...TABLES, 'victim-refs.json': { [CELL]: Object.fromEntries([...KIND].map(([i, id]) => [`c:${i}:0`, id])) } }, undefined, { partyTarget });
+  const a = await p.w.join('Avis');
+  await p.attack(a); p.show(a, true);
+  await settle(500);
+  await fight(p, () => full(p, a), a);
+  assert.deepEqual(p.both(a), [4, 4]);
+  const b = await p.w.join('Brannoc');
+  p.w.server.playerStore.getCached(b.charId)!.kills = { [HULKIN]: 2, [VERM]: 2 };
+  p.w.party(a, b);
+  await p.attack(b); p.show(b, true);
+  for (const f of [a, b]) p.w.awake(f);
+  await fight(p, () => full(p, b), a, partyTarget === 'leader' ? 15_000 : undefined);
+  assert.ok(p.both(b).every((n) => (partyTarget === 'leader' ? n < 4 : n >= 4)), `the friend: ${p.both(b).join()}`);
+  assert.deepEqual(p.both(a), [4, 4], 'the leader');
 });
 
 test('a character who is stuck at three of four when the new table comes goes on without a repair', async (t) => {

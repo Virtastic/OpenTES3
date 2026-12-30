@@ -22,8 +22,8 @@ test('finding 1379 scan: the quest lines that begin a fight with the player and 
       if (result) for (const a of questAttacksOf(result, zstr(sub(rec, 'ONAM')), rec.subs, zstr)) got.add(a.join('|'));
     }
   }
-  assert.deepEqual([...got].filter((r) => !r.endsWith('|co_13a')).sort(), ['carnius magius|carnius magius|co_13', 'hairan|hairan|mv_innocentashlanders',
-    'lucan ostorius2|lucan ostorius2|mv_thieftrader', 'mastrius|mastrius|va_vampcurse']);
+  assert.deepEqual([...got].filter((r) => !r.endsWith('|co_13a|30')).sort(), ['carnius magius|carnius magius|co_13|40', 'hairan|hairan|mv_innocentashlanders|75',
+    'lucan ostorius2|lucan ostorius2|mv_thieftrader|90', 'mastrius|mastrius|va_vampcurse|90']);
 });
 
 const world = (t: TestContext): Promise<GroupWorld> => groupWorld(t, {}, { [CELL]: { 'c:50:0': { id: NPC, stages: ['co_13'], ops: ['kill'] } } },
@@ -75,4 +75,19 @@ test('finding 1379: only a line the game has, said in a conversation', async (t)
   await again(w, a);
   await settle(6300);
   assert.equal(orders(w).length, 0, 'no such line');
+});
+
+// Finding 2545 (OT3-3413): who left the build before 1379 in the middle of it has the stage and no record of the fight.
+test('finding 2545: a character from before the fix finds him fighting on at the next login', async (t) => {
+  const w = await world(t);
+  const a = await w.join('Avis');
+  stage(w, a, 40);
+  // Made long ago: the login puts nothing right for somebody who has no looks yet (connection.ts).
+  w.server.playerStore.update(a.charId, (d) => { d.appearance = { race: 'nord', isMale: true, head: 'h', hair: 'h', class: 'warrior', name: 'Avis' }; });
+  a.c.close();
+  await until(() => !w.server.roster.inWorld().some((p) => p.name === 'Avis'), 'the page is closed');
+  assert.equal(w.server.playerStore.getCached(a.charId)?.calledOut, undefined, 'nothing is kept');
+  const back = await w.join('Avis', true);
+  await until(() => live(w).length === 1 && orders(w).length === 1, 'he fights them');
+  assert.equal(orders(w)[0]!['by'], back.id);
 });

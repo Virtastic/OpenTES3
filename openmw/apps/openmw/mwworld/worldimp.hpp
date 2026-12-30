@@ -618,6 +618,8 @@ namespace MWWorld
         const osg::Vec4f& getSunLightPosition() const override;
         float getSunVisibility() const override;
         float getSunVisibilityIn(const ESM::RefId& region) const override;
+        std::optional<osg::Vec3f> getStormDirectionIn(
+            const MWWorld::CellStore& cell, const osg::Vec3f& position) const override;
         float getSunPercentage() const override;
 
         float getPhysicsFrameRateDt() const override;
@@ -633,6 +635,7 @@ namespace MWWorld
         void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos) override;
         void prefetchBodies(const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn,
             const std::string& key) override;
+        bool bodyMade(const std::string& key) override;
         void prefetchShown(const std::vector<ESM::RefId>& items) override;
         bool playerKitHere() override;
 
@@ -705,6 +708,12 @@ namespace MWWorld
         void setNavMeshNumberToRender(const std::size_t value) override;
 
         DetourNavigator::AgentBounds getPathfindingAgentBounds(const MWWorld::ConstPtr& actor) const override;
+
+        /// Counts a body with the navigator by where it is and how big it is now, or not at all in a room that is not in
+        /// the navmesh (findings 1751, 2570). Again after every change of place or size.
+        void updateNavigatorAgent(const Ptr& actor);
+        /// Before its physics body goes.
+        void removeNavigatorAgent(const Ptr& actor);
 
         bool hasCollisionWithDoor(
             const MWWorld::ConstPtr& door, const osg::Vec3f& position, const osg::Vec3f& destination) const override;

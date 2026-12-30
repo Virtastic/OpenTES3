@@ -30,6 +30,9 @@ namespace MWGui
         void applyWebGpuPins();
         void applyWebGpuPins(MyGUI::Widget* widget, bool webgpu);
 
+        // OT3-1258: Auto / Low / Medium / High, the page's quality tier. Not there without the page.
+        void updateQuality();
+
         void updateVSyncModeSettings();
 
         void updateWindowModeSettings();
@@ -47,6 +50,7 @@ namespace MWGui
         MyGUI::ComboBox* mWindowModeList;
         MyGUI::ComboBox* mVSyncModeList;
         MyGUI::Button* mWindowBorderButton;
+        MyGUI::ComboBox* mQualityList;
         MyGUI::ComboBox* mTextureFilteringButton;
         MyGUI::ComboBox* mAntialiasingButton;
 
@@ -87,6 +91,7 @@ namespace MWGui
 
         void onTabChanged(MyGUI::TabControl* sender, size_t index);
         void onOkButtonClicked(MyGUI::Widget* sender);
+        void onQualityChanged(MyGUI::ComboBox* sender, size_t pos);
         void onTextureFilteringChanged(MyGUI::ComboBox* sender, size_t pos);
         void onAntialiasingChanged(MyGUI::ComboBox* sender, size_t pos);
         void onSliderChangePosition(MyGUI::ScrollBar* scroller, size_t pos);

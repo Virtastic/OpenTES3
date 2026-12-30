@@ -10,7 +10,7 @@
 //   4. Ingmar kills it: 50 for A and for B, 40 never. His greeting (60), then at home the belt (100), for each.
 //   5. Both relog; players.db agrees.
 // SEAMS (logged): PositionCell for A, B and Ingmar (the walk is not played), B's first stages (quest:), Ingmar's health
-// (mwscript: SetHealth 600: s1884 asks what the script hears, not whether he wins: finding 633 leaves that to a played run), toughen.
+// (SetHealth 600, ordered of the simulator: _orders.mjs. s1884 asks what the script hears, not whether he wins: finding 633 leaves that to a played run), toughen.
 // The draugr's own health is never touched: raising it would hide what step 2 looks for.
 // NOT JUDGED is logged, and is no finding, when the duel is over before step 2 or 3 could be asked (200 health, blows of 1 to 20).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: with nobody in the barrow during A's reload the duel stands still or goes on, but the
@@ -22,6 +22,7 @@ import { converse } from './_contract.mjs';
 import { go } from './_daedric.mjs';
 import { countOf, relogFresh, toughen } from './_journey.mjs';
 import { SCRIPT_CLASSES_RULES, STEP, deadOrGoneExpr, partyUp, rowOf, standingExpr, waitClasses } from './_phase.mjs';
+import { ORDER_SCRIPT, strengthen } from './_orders.mjs';
 import { SOL_ANCH, solSkip, tablesEnv } from './_solsplay.mjs';
 import { MARKS, findings, pair, reaches, relogBoth, runLine, seam, stageByHook, stageNow, stageWithin, stored, storedHas, storedStage } from './_trib.mjs';
 
@@ -57,10 +58,10 @@ export default async function run(ctx) {
   await reaches(a, Q, 30, `the help promised (INFO ${INFO.help})`);
   await go(ctx, a, ANCHORS, BARROW, AT.entry, 'the walk to the barrow');
   const via = ANCHORS[BARROW.toLowerCase()];
-  seam(ctx, a, `${INGMAR} put beside A in the barrow, health 600`);
+  seam(ctx, a, `${INGMAR} put beside A in the barrow`);
   await runLine(ctx, a, via, `"${INGMAR}"->PositionCell ${AT.entry.x} ${AT.entry.y - 120} ${AT.entry.z} 180 "${BARROW}"`);
-  await runLine(ctx, a, INGMAR, 'SetHealth 600');
   await a.waitFor(standingExpr(INGMAR), 60_000, 'Ingmar stands in the barrow');
+  await strengthen(ctx, a, ORDER_SCRIPT, INGMAR, 600);
   for (const until = Date.now() + 180_000; Date.now() < until && !wounded(await hp(a)) && !(await a.eval(deadOrGoneExpr(DRAUGR)));) await ctx.sleep(500);
   ctx.log(`the draugr at ${await hp(a)} of ${FULL}`);
   if ((await never40(a, "after Ingmar's first blow")) !== 30 && (await hp(a)) !== null) f.add(`A's ${Q} reads ${await stageNow(a, Q)} during the duel (finding 633)`);

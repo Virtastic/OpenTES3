@@ -88,8 +88,10 @@ export function adapterWords(decision) {
 /**
  * OT3-960: the GPU vendor a run requires of its WebGPU clients, from run-harness.sh's
  * HARNESS_GPU_VENDOR (HARNESS_GPU=intel -> intel, nvidia -> nvidia; auto requires none), or null.
+ * OT3-1733: and none of Firefox, which names no adapter; run-harness.sh hides the software one from it.
  */
 export function requiredVendor(env = process.env) {
+  if (env.HARNESS_BROWSER === 'firefox') return null;
   const v = String(env.HARNESS_GPU_VENDOR || '').trim().toLowerCase();
   return /^[a-z0-9-]+$/.test(v) ? v : null;
 }

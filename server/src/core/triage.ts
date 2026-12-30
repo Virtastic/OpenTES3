@@ -21,7 +21,8 @@ export function triageDiagnostics(): boolean {
 /** Peer output lines that are triage-only (see above). */
 // OT3-1077: "aggro hit:" is one line per blow on a threat-tracked NPC (mechanics/threat.cpp).
 // Finding 1750: "combat way:" is what an enemy's way was planned by (mechanics/aicombat.cpp sayWay).
-const PEER_TRIAGE = /\[mp\] (avatar hit roll:|avatar doc stats:|OnDeath watch |aggro hit:|combat way:)/;
+// Finding 2533: "phase marks in use:" is how many phase keys the engine has bits taken for (actors.lua marksTick).
+const PEER_TRIAGE = /\[mp\] (avatar hit roll:|avatar doc stats:|OnDeath watch |aggro hit:|combat way:|phase marks in use:)/;
 
 export function isPeerTriageLine(text: string): boolean {
   return PEER_TRIAGE.test(text);

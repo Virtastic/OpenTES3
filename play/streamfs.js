@@ -72,8 +72,9 @@
   // kept would help neither pass, and the memory is not there.
   const START_SPARE = 24, START_LIMIT = 96;
   let startMax = 0;
-  // The high tier's worker may hold twice the exact bytes (nearCap): they count in these pieces, so the page takes no more memory for them.
-  const lruMax = () => Math.max(LRU_MAX - (LRU_MAX >= 192 && S.ctrl ? Math.ceil(S.ctrl[16] / CHUNK) : 0), startMax);
+  // The worker of the middle and the high tier may hold more exact bytes (nearCap): they count in these pieces, so the page takes no more memory for them.
+  // So do the start's own bytes that are still kept once the game runs (bitsStored).
+  const lruMax = () => Math.max(LRU_MAX - (LRU_MAX >= 96 && S.ctrl ? Math.ceil(S.ctrl[16] / CHUNK) : 0) - (startOver ? Math.ceil(startBytes / CHUNK) : 0), startMax);
   // Finding 1663: ON A LOW-MEMORY DEVICE A PIECE THAT IS IN THE DEVICE'S STORE IS READ BY THE PART. The 48 pieces do not
   // hold what one place reads: a cell border read up to 28 of them back from the disk, 2 MB each, with the game stopped,
   // for files of 20 KB. A part is 512 KB: a quarter of the wait, and four times as many places in the same memory.
@@ -95,7 +96,7 @@
 
   // cache is a Map used as an LRU: insertion order IS the recency order (delete+set moves to end),
   // so eviction pops the first (oldest) key. No separate order array → O(1) hit path, no linear scan.
-  const S = { held: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), paths: new Map(), waited: {}, stop: null, netAsked: 0, stops: { n: 0, ms: 0, top: [] }, preloads: new Map(), rec: new Set(), recDone: null, pfQueue: [], pfBusy: false, urgentOut: 0, later: [], idle: [], idleEnd: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
+  const S = { held: 0, areaOut: new Set(), menus: null, menusOut: false, menusAt: 0, partsOn: false, worker: null, told: null, noWorker: false, stoppedAt: null, gaveUp: false, bootWaits: new Set(), ctrl: null, data: null, cache: new Map(), nextId: 1, urlSrcs: new Map(), all: new Map(), paths: new Map(), waited: {}, stop: null, netAsked: 0, stops: { n: 0, ms: 0, top: [] }, each: null, sums: {}, preloads: new Map(), rec: new Set(), recDone: null, recAt: /[?&]startrec=1\b/.test(_q) ? new Set() : null, pfQueue: [], pfBusy: false, ahead: new Set(), urgentOut: 0, later: [], idle: [], idleEnd: [], idleNamed: new Map(), pfSeen: new Set(), soon: new Map(), waits: new Map(), slots: [], biteBad: 0, biteOff: 0 };
   const SOON_AGAIN_MS = 5000, LEAVE_MS = 400;
 
   // Streaming cost counters, exposed as window.__streamfsStats. Chunk misses block the main thread
@@ -176,8 +177,10 @@
       // THE LINE'S SPEED, over all requests together: slowness = ms a byte, 0 until known. Halfway to each
       // new second's, so one slow second counts at once and a fast one has to last.
       let slowness = 0, flying = 0, winAt = 0, winGot = 0;
+      let samples = 0, latest = 0; // how often it was measured; the last second alone (finding 2165)
       const sample = () => {
         const t = Date.now() - winAt;
+        if (t > 0 && winGot > 0) { samples++; latest = t / winGot; }
         if (t > 0 && winGot > 0) slowness = slowness ? (slowness + t / winGot) / 2 : t / winGot;
         winAt = Date.now(); winGot = 0;
       };
@@ -221,7 +224,7 @@
           // that one take three times as long.
           // Finding 2074: and so does everything fetched ahead, once a place's exact bytes are used; those give way to the place being entered.
           const soon = () => slowness * (end - start - part.got) < 50;
-          const gives = () => !bg.wanted && !(slowness && soon())
+          const gives = () => bg.cut || !bg.wanted && !(slowness && soon())
             && (bg.near ? fg > 0 || nearUrgent > 0 : fg > 0 ? bite || nearOn || Date.now() - t0 > 1500 : nearOut > 0);
           const yi = bg && setInterval(() => { if (gives()) { yielded = true; ac.abort(); } }, bite || nearOn ? 20 : 100);
           try {
@@ -380,7 +383,7 @@
       let spare = null, sparing = false, gaveRoom = false;
       // The page asks the browser and answers { room: { quota, usage } } when it is free to; until then what was known
       // stands (nothing known: pieces are stored), and nobody waits here (finding 1340).
-      const usages = []; // giveRoom's questions
+      const usages = [], USAGE_MS = 2000; // giveRoom's questions, and how long it waits for an answer (the page gives it 10 s in all)
       function askSpare() {
         if (sparing) return;
         sparing = true;
@@ -391,7 +394,7 @@
         spare = e.quota ? e.quota - (e.usage || 0) - Math.min(KEEP_FREE, e.quota / 10) : Infinity;
         for (const f of usages.splice(0)) f(e.usage || 0);
       }
-      const usage = () => new Promise((r) => { usages.push(r); sparing = false; askSpare(); });
+      const usage = () => Promise.race([new Promise((r) => { usages.push(r); sparing = false; askSpare(); }), nap(USAGE_MS)]);
       let saidFull = false;
       const noRoom = () => { if (!saidFull) { saidFull = true; postMessage({ full: 1 }); } return false; }; // the page: arrived()
       const mayStore = (n) => {
@@ -429,7 +432,14 @@
       // opened again when it is next read. Its close is queued behind the open, and every user
       // of a handle reads or writes synchronously right after its await, so a caller already
       // holding it finishes before the close runs.
-      const OPFS_OPEN = 64;
+      // Finding 1342, ?storewait=1 (calm): closing one is no quicker than a flush (up to 5.6 s in Firefox) and came with every
+      // file opened past 64, so while the game reads. It waits for a moment without a read; OPFS_MOST is the end of that.
+      const OPFS_OPEN = 64, OPFS_MOST = 128;
+      function opfsEvict() {
+        const [oldKey, old] = opfsFiles.entries().next().value;
+        opfsFiles.delete(oldKey);
+        old.then(opfsClose);
+      }
       // Finding 883: THE BROWSER MAY NEVER ANSWER AN OPEN. Chrome left one file of the boot's 110 unanswered in
       // 4 of 12 boots (2026-12-22): the boot's download waited for it to its cap of three minutes, with every
       // byte there. The game's own reads had a deadline (OT3-683), the boot, the cell prefetch and the warm-up had
@@ -456,11 +466,7 @@
       function opfsOpen(pkey) {
         let f = opfsFiles.get(pkey);
         if (f) { opfsFiles.delete(pkey); opfsFiles.set(pkey, f); return f; }
-        if (opfsFiles.size >= OPFS_OPEN) {
-          const [oldKey, old] = opfsFiles.entries().next().value;
-          opfsFiles.delete(oldKey);
-          old.then(opfsClose);
-        }
+        if (opfsFiles.size >= OPFS_OPEN && (!calm || opfsFiles.size >= OPFS_MOST || !(givesNow() || gameReadsNow()))) opfsEvict();
         f = (async () => {
           if (!opfsRoot) opfsRoot = await (await navigator.storage.getDirectory()).getDirectoryHandle('sfs-chunks-v1', { create: true });
           const name = opfsName(pkey);
@@ -480,6 +486,7 @@
         });
         f.then(() => { f.answered = true; });
         opfsFiles.set(pkey, f);
+        if (opfsFiles.size > OPFS_OPEN && !settling) settle();
         return f;
       }
       async function opfsGet(pkey, start, end, chunk) {
@@ -528,7 +535,7 @@
           if (!f.due.has(i)) dueCount++; // two may store the same piece (finding 1543)
           f.due.add(i); unsettled.add(f);
           sayDue();
-          if (flushEach) settleFile(f);
+          if (flushEach && !(calm && gameReadsNow())) settleFile(f);
           else if (!settling) settle();
           return true;
         } catch (err) { return false; } // full, or the handle went away: the Cache API takes it
@@ -544,6 +551,16 @@
       // Finding 1543: a game that is never without a read for 2 s: after 5 minutes at any moment without one. And ctrl[13] is how
       // many pieces are due: a page that goes away waits for them (release()), for this worker ends with it.
       const SETTLE_READ = 2000, SETTLE_PUT = 10000, SETTLE_MS = 120000, SETTLE_LAST = 300000;
+      // Finding 1342, ?storewait=1 (calm): BEHIND THE LOADING SCREEN TOO NO READ WAITS FOR THE DISK. The game reads one file after
+      // the other there, and each piece that came for it was flushed before the next read was heard. While it reads, the
+      // flush waits for CALM_READ without a read, CALM_MS at most; a download nobody waits for is kept piece by piece, as before.
+      // A save that needs room comes before both: nothing is flushed or closed while giveRoom is at work.
+      const CALM_READ = 250, CALM_MS = 15000;
+      // For 10 s at most (the page has given up by then): the browser may never answer giveRoom about a file or the older store.
+      const GIVE_MS = 10000;
+      let calm = false, giving = 0, gaveAt = 0;
+      const givesNow = () => giving > 0 && Date.now() - gaveAt < GIVE_MS;
+      const gameReadsNow = () => fg > 0 || Date.now() - lastFg < CALM_READ;
       const unsettled = new Set(); // open files with pieces due
       let dueCount = 0, dueSince = 0, lastPut = 0, settling = false, flushEach = true;
       const sayDue = () => { if (ctrl && ctrl.length > 13) Atomics.store(ctrl, 13, dueCount); };
@@ -558,10 +575,13 @@
       }
       async function settle() {
         settling = true;
-        while (unsettled.size) {
+        while (unsettled.size || opfsFiles.size > OPFS_OPEN) {
           await nap(250);
-          const t = Date.now();
-          if (fg || (t - lastFg < SETTLE_READ && t - dueSince < SETTLE_LAST) || (t - lastPut < SETTLE_PUT && t - dueSince < SETTLE_MS) || !unsettled.size) continue;
+          const t = Date.now(), quiet = !fg && !givesNow() && t - lastFg >= (flushEach ? CALM_READ : SETTLE_READ);
+          if (!unsettled.size) { if (quiet && opfsFiles.size > OPFS_OPEN) opfsEvict(); continue; }
+          if (calm && givesNow()) continue;
+          if (flushEach) { if (!quiet && t - dueSince < CALM_MS) continue; } // only with calm
+          else if (fg || (t - lastFg < SETTLE_READ && t - dueSince < SETTLE_LAST) || (t - lastPut < SETTLE_PUT && t - dueSince < SETTLE_MS)) continue;
           try { settleFile(unsettled.values().next().value); } catch (err) { /* not flagged: the next start downloads it */ }
         }
         settling = false;
@@ -578,7 +598,7 @@
       // read), then the whole of the Cache API store. A file another tab holds is passed over.
       async function giveRoom(bytes, chunk) {
         let got = 0;
-        gaveRoom = true;
+        gaveRoom = true; giving++; gaveAt = Date.now();
         try {
           const dir = opfsRoot || await (await navigator.storage.getDirectory()).getDirectoryHandle('sfs-chunks-v1');
           const open = new Map(), list = [];
@@ -612,11 +632,45 @@
         } catch (err) { /* no file store */ }
         try {
           if (got < bytes) {
-            const was = await usage();
-            if (await caches.delete('mwdata-chunks-v1')) got += Math.max(0, was - await usage());
+            const was = await usage(); // undefined: no answer
+            if (await caches.delete('mwdata-chunks-v1')) {
+              const is = was === undefined ? was : await usage();
+              got += is === undefined ? 1 : Math.max(1, was - is); // there was one: the save is tried again, also when its size is not known (no answer, or an old one)
+            }
           }
         } catch (err) { /* no Cache API */ }
+        giving--;
         return got;
+      }
+      // OT3-2208: what is stored of the same archives under another version. An archive's address is
+      // <stem>.bsa, with ?v=<version> or not, or <stem>.<ten letters>.bsa (in play order); what follows is its size and the size of a piece. A file another tab
+      // holds stays until the next start.
+      async function dropOld(keys) {
+        const now = new Set(keys), names = new Set(keys.map(opfsName)), esc = (t) => t.replace(/[^A-Za-z0-9_/%-]/g, (c) => '[' + c + ']');
+        const stems = keys.map((k) => k.replace(/([.][0-9a-z]{10})?[.]bsa[?@].*$/i, ''));
+        const like = (t, end) => new RegExp('^(' + t.map(esc).join('|') + ')([.][0-9a-z]{10})?[.]bsa' + end, 'i');
+        let gone = 0;
+        try {
+          const dir = opfsRoot || await (await navigator.storage.getDirectory()).getDirectoryHandle('sfs-chunks-v1');
+          const old = like(stems.map((t) => t.replace(/[^A-Za-z0-9_.-]+/g, '_')), '_'), list = [];
+          for await (const [name] of dir.entries()) if (old.test(name) && !names.has(name.slice(0, -4)) && !list.includes(name.slice(0, -4))) list.push(name.slice(0, -4));
+          for (const name of list) {
+            // The flags first: without them the rest reads as absent. They may be gone already: a page that died in between.
+            try { await dir.removeEntry(name + '.map'); } catch (err) { if (err.name !== 'NotFoundError') continue; /* another tab holds it */ }
+            try { await dir.removeEntry(name + '.dat'); gone++; } catch (err) { /* held, or not there */ }
+          }
+        } catch (err) { /* no file store */ }
+        try {
+          if (await caches.has('mwdata-chunks-v1')) {
+            const c = await store(), old = like(stems, '[?@]');
+            for (const r of await c.keys()) {
+              const k = decodeURIComponent(r.url.slice('https://sfs.chunk/'.length).replace(/[/][0-9]+$/, ''));
+              if (old.test(k) && !now.has(k) && await c.delete(r)) gone++;
+            }
+          }
+        } catch (err) { /* no Cache API */ }
+        if (gone) spare = null; // there is more room than was asked about
+        return gone;
       }
       // share: the most of the link the warm-up may hold, 0..1. After each chunk it rests for the
       // fetch time scaled to fit, so a link that slows down (an operator's upload carrying every
@@ -936,7 +990,7 @@
           const ckey = 'https://sfs.chunk/' + encodeURIComponent(j.f.pkey) + '/' + j.s;
           let buf;
           try {
-            if (!j.k && await opfsHas(j.f.pkey, j.s, chunk)) return; // a texture's: only to be stored
+            if (!uses.has(j.k) && await opfsHas(j.f.pkey, j.s, chunk)) return; // no model in it: only to be stored
             buf = await opfsGet(j.f.pkey, j.s, end, chunk);
             if (!buf) {
               buf = cacheDead ? undefined : await cacheRead(ckey);
@@ -986,7 +1040,11 @@
             try {
               for (const k of x.ks) {
                 const s = +k.slice(k.indexOf(':') + 1), b = await held(fi, s);
-                if (!b) { names = []; break; }
+                if (!b) {
+                  names = [];
+                  if (m.ahead) lost.push(m.files[fi].key + ':' + s); // OT3-1679: in the page's memory alone; its textures are not known
+                  break;
+                }
                 const from = Math.max(off, s), to = Math.min(off + size, s + b.length);
                 bytes.set(b.subarray(from - s, to - s), from - off);
               }
@@ -1032,6 +1090,20 @@
       const nearAt = new Map();  // pkey -> its runs by place: { f, at, end, buf, done, fl, begun, dead }
       const nearOld = [], nearLists = new Set();
       let nearHeld = 0, nearAir = 0, nearGoing = 0, nearParked = 0, nearBad = 0;
+      // Finding 2165, ?nearcut=1: SIXTEEN BEGUN BEFORE THE LINE'S SPEED WAS KNOWN, AND IT IS A SLOW ONE. They share the line, so the
+      // first came with the last, and past 20 s none came. Once the speed was measured twice (the first second of a line far
+      // away says little) and what is under way needs CUT_MS and more at the speed of the last second, only the oldest half
+      // a megabyte goes on; the others keep what they have and follow. On a line that is quicker nothing happens at all.
+      const CUT_MS = 6000, NEAR_AIR = 524288, nearLive = new Set();
+      let nearCuts = false, nearBlind = false, nearWait = 0;
+      const nearFits = () => nearAir < NEAR_AIR || nearAir * slowness < 250;
+      function nearCut() {
+        nearBlind = false;
+        let left = 0, kept = 0;
+        for (const r of nearLive) left += r.end - r.at - (r.fl.cur ? r.fl.cur.part.got : 0);
+        if (left * latest < CUT_MS) return;
+        for (const r of nearLive) if (r.fl.asked || kept < NEAR_AIR) kept += r.end - r.at; else r.fl.cut = true;
+      }
       // The last run that begins at or before pos.
       const nearIndex = (l, pos) => { let lo = 0, hi = l.length; while (lo < hi) { const c = (lo + hi) >> 1; if (l[c].at <= pos) lo = c + 1; else hi = c; } return lo - 1; };
       function nearFind(pkey, pos) { const l = nearAt.get(pkey), i = l ? nearIndex(l, pos) : -1; return i >= 0 && pos < l[i].end ? l[i] : undefined; }
@@ -1109,17 +1181,24 @@
         };
         const fetchRun = async (r) => {
           const n = r.end - r.at;
-          nearAir += n; nearGoing++;
-          for (;;) {
+          nearAir += n; nearGoing++; nearLive.add(r);
+          if (nearCuts && !slowness) nearBlind = true;
+          for (let off = false; !off;) {
             try { r.buf = await rangeFetch(r.f.url, r.at, r.end, 2, 20000, r.fl); break; }
             catch (err) {
               if (!err || !err.yielded) break;
               nearAir -= n; nearGoing--; nearParked++; // it is not on the line while it waits: what is entered needs the room there too
-              while (!r.fl.wanted && (fg > 0 || nearUrgent)) await nap(10);
+              if (r.fl.cut) {
+                nearLive.delete(r); nearWait++;
+                while (nearBad < 3 && !r.fl.asked && !nearFits()) await nap(10);
+                r.fl.cut = false; nearWait--; nearLive.add(r);
+                off = nearBad >= 3; // the line died: the rule below is for the ones that wait here too
+              }
+              while (!off && !r.fl.wanted && (fg > 0 || nearUrgent)) await nap(10);
               nearAir += n; nearGoing++; nearParked--;
             }
           }
-          nearAir -= n; nearGoing--; r.fl.part = null;
+          nearAir -= n; nearGoing--; r.fl.part = null; nearLive.delete(r);
           if (r.buf) { nearBad = 0; nearOld.push(r); } else { nearBad++; nearDrop(r); } // without: the game reads it the old way
           r.ok();
           // Refused or cut off three times in a row: the rest of the place comes in pieces, as it always did.
@@ -1166,8 +1245,9 @@
           let left = (m.meshes || []).length;
           for (const x of m.meshes || []) scan(x).catch(() => {}).then(() => { left--; });
           // Those that wait go first (nearParked): with new ones begun in their place there were more on the line after every read of the game.
-          const may = () => (urgent || (fg === 0 && !nearUrgent && !nearParked)) && nearGoing < NEAR_LANES && (nearAir < 524288 || nearAir * slowness < 250);
+          const may = () => (urgent || (fg === 0 && !nearUrgent && !nearParked)) && nearGoing < NEAR_LANES && !nearWait && nearFits();
           for (;;) {
+            if (nearBlind && samples > 1) nearCut();
             if (found.length && !q.length) await list.flush();
             while (q.length && (q[0].begun || may())) q.shift().go();
             if (!q.length && !found.length && !left && !open) break;
@@ -1184,11 +1264,11 @@
         const gen = m.gen;
         Atomics.store(ctrl, 5, gen); // picked up
         let r = nearFind(m.pkey, m.pos);
-        if (!r || !r.buf) {
+        if (r ? !r.buf : !m.have) {
           wants(1);
           try {
             if (!r) { await Promise.race([Promise.all([...nearLists].map((l) => l.flush())), nap(OPFS_MS)]); r = nearFind(m.pkey, m.pos); }
-            if (r && !r.buf) { onLine(true); r.fl.wanted = true; r.go(); await r.done; }
+            if (r && !r.buf) { onLine(true); r.fl.wanted = r.fl.asked = true; r.go(); await r.done; }
           } finally { wants(-1); }
         }
         if (gen <= Atomics.load(ctrl, 6)) return; // the page has gone on without it
@@ -1398,8 +1478,9 @@
         if (m.texUrl) { if (texDir) for (const f of texDir.srcs) if (f.pkey === m.texUrl[0]) f.url = m.texUrl[1]; return; }
         if (m.preload) { preload(m.preload, m.chunk, m.id); return; }
         if (m.still) { still(m.still); return; }
-        if (m.init) { ctrl = new Int32Array(m.ctrl); Atomics.add(ctrl, 7, 1); data = new Uint8Array(m.data); pageT0 = m.t0; askSpare(); return; }
+        if (m.init) { ctrl = new Int32Array(m.ctrl); calm = !!m.calm; nearCuts = !!m.nearCuts; Atomics.add(ctrl, 7, 1); data = new Uint8Array(m.data); pageT0 = m.t0; askSpare(); return; }
         if (m.warm) { warm(m.warm, m.chunk, m.budget, m.share); return; }
+        if (m.dropOld) { dropOld(m.keys).then((bytes) => postMessage({ gave: m.dropOld, bytes })); return; }
         if (m.giveRoom) { giveRoom(m.bytes, m.chunk).then((bytes) => postMessage({ gave: m.giveRoom, bytes })); return; }
         if (m.room) { roomIs(m.room); return; }
         if (m.inPlay) { flushEach = false; return; }
@@ -1541,7 +1622,7 @@
     S.data = new Uint8Array(dataBuf);
     const w = S.worker = new Worker(URL.createObjectURL(new Blob([workerSource()], { type: 'text/javascript' })));
     ST.workerStarts = (ST.workerStarts || 0) + 1;
-    w.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0 });
+    w.postMessage({ init: 1, ctrl: ctrlBuf, data: dataBuf, t0: S.t0, calm: /[?&]storewait=1\b/.test(_q) && !/[?&]storeflush=1\b/.test(_q), nearCuts: /[?&]nearcut=1\b/.test(_q) }); // findings 1342, 2165
     let ticks = 0, failed = false;
     w.onmessage = fromWorker;
     // OT3-683: a worker that died says why (the stall's next report carries it).
@@ -1590,7 +1671,7 @@
   // src: {url} for a range-fetched URL, or {id} for a local file handle. cacheKey uniquely
   // identifies the (source, offset) chunk across both modes.
   function fetchChunkSync(src, cacheKey, start, end, size, pos, len) {
-    if (S.rec) S.rec.add(cacheKey);
+    if (S.rec) { S.rec.add(cacheKey); if (S.recAt) S.recAt.add(src.key + '@' + pos); }
     if (S.slots.length) slotsDone();
     const hit = S.cache.get(cacheKey);
     if (hit) {
@@ -1604,6 +1685,7 @@
     const direct = !!src.url && (S.stoppedAt !== null || S.noWorker && !isUp()); // finding 1343
     let slot = S.slots.find((s) => s.key === cacheKey);
     if (slot && slotHas(slot, lo, hi)) { ST.hits++; return slot.buf; } // copied by readSync before anything else runs
+    if (slot && direct) { tell({ bite: slot.gen, drop: 1 }); biteFailed(slot); slot = undefined; } // OT3-2405: nearSync has just found the worker stopped: not another 4 s for it
     const t0 = performance.now(), again = !!slot;
     ST.reading = cacheKey; // until it is here: a page stopped in a read says in which (wasm-build/stall-evidence.mjs)
     // Backlog 389: a miss right after the previous chunk of the same file is a sequential
@@ -1675,7 +1757,7 @@
     // two files per session, which cannot say what a hitch mid-game was waiting on (prod 2026-10-21:
     // 0.5-0.9 s single misses with the archives already warmed).
     if (waited > 300 && typeof window !== 'undefined' && typeof window.__omwSlowRead === 'function') {
-      try { window.__omwSlowRead(decodeURIComponent(cacheKey.slice(0, cacheKey.lastIndexOf(':')).split('/').pop()).replace(/\?.*$/, ''), start, Math.round(waited), named, pos); } catch (e) {}
+      try { window.__omwSlowRead(decodeURIComponent(cacheKey.slice(0, cacheKey.lastIndexOf(':')).split('/').pop()).replace(/\?.*$/, '').replace(/[.][0-9a-z]{10}(?=[.]bsa$)/, ''), start, Math.round(waited), named, pos); } catch (e) {}
     }
     if (own) chunk = own;
     else if (!chunk) {
@@ -1707,6 +1789,7 @@
     const w = S.waited[part] || (S.waited[part] = {}), sum = w[hit ? hit[0] : 'other'] || (w[hit ? hit[0] : 'other'] = [0, 0]);
     sum[0]++; sum[1] += ms;
     if (net) { const line = w.net || (w.net = [0, 0]); line[0]++; line[1] += ms; }
+    if (S.each && S.each.push([path, pos, ms, net]) > 4096) sumWaits();
     if (S.stop && S.stop.frame !== S.ctrl[8]) stopOver();
     const s = S.stop || (S.stop = { frame: S.ctrl[8], n: 0, ms: 0, most: -1 });
     s.n++; s.ms += ms;
@@ -1714,6 +1797,32 @@
     if (!s.when && s.ms >= STOP_MS) {
       const now = performance.now(), cell = window.__omwCellAt, up = boot.released === undefined ? 0 : now - boot.released, since = cell > boot.released ? now - cell : up;
       s.when = up < 120000 ? 'start' + Math.round(up / 1000) : (since <= 10000 ? 'cell' : 'place') + Math.round(since / 1000);
+    }
+  }
+  // OT3-2210: EVERY WAIT, however short, by kind of file (waited()): the slow-read log ends after 30 lines a page and names none under
+  // 300 ms, stops() names three a window. S.each: [path, byte, ms, over the line], from the first time waited() was asked, so nothing
+  // is kept in single player. What lies in an archive counts as what it is, by the directory a prefetch has read; else 'archive'.
+  const WAITED = [['voice', /(^|\/)sound\/vo\//i], ['music', /(^|\/)music\//i], ['sound', KINDS[2][1]], ['tex', /\.(dds|tga|bmp|png|jpe?g)$/i],
+    ['mesh', /\.(nif|kf|osgt|osg|dae)$/i], ['video', KINDS[3][1]], ['content', KINDS[1][1]], ['archive', KINDS[0][1]]];
+  function sumWaits() {
+    const add = (kind, ms) => { const k = S.sums[kind] || (S.sums[kind] = [0, 0]); k[0]++; k[1] += ms; };
+    const kindOf = (path) => (WAITED.find((k) => k[1].test(path)) || ['other'])[0], inside = new Map();
+    for (const w of S.each) {
+      if (w[3]) add('net', w[2]);
+      if (w[1] >= 0 && bsaDirs.get(w[0])) (inside.get(w[0]) || inside.set(w[0], []).get(w[0])).push(w);
+      else add(kindOf(w[0]), w[2]);
+    }
+    S.each = [];
+    // One walk through an archive's directory (20,000 files), however many waits.
+    for (const [path, l] of inside) {
+      l.sort((a, b) => a[1] - b[1]);
+      const names = [];
+      for (const [file, e] of bsaDirs.get(path)) {
+        let i = 0, hi = l.length;
+        while (i < hi) { const m = (i + hi) >> 1; if (l[m][1] < e[0]) i = m + 1; else hi = m; }
+        for (; i < l.length && l[i][1] < e[0] + e[1]; i++) names[i] = file;
+      }
+      l.forEach((w, i) => add(kindOf(names[i] || path), w[2]));
     }
   }
   function stopOver() {
@@ -1809,13 +1918,43 @@
 
   // Finding 1930: THE START'S OWN BYTES. The first load reads 20 MB of files that lie all over the archives, and the game waited for
   // the 160 MB of pieces around them. preload() can fetch just those bytes (`spans`). They lie here, not in the store and not in the
-  // cache, until the loading screen goes (started()); what is not among them is read as ever. key -> [[at, bytes]], by place.
-  const bits = new Map();
-  function putBits(key, at, buf) {
+  // cache; what is not among them is read as ever. key -> [[at, bytes, the start's own?]], by place.
+  // OT3-2405: AND UNTIL THE PIECE ROUND THEM IS ON THE DEVICE. They used to be thrown away when the loading screen went. The game lets a
+  // picture go that nothing shows, reads the moons again as the first hatch opens, and their pieces are the last thing fetched ahead:
+  // what a new player had downloaded a few minutes before came a second time, with the game stopped (live 2026-12-25: 10.4 and 4.4 s for
+  // two pictures). They count in the page's own room (lruMax). onDevice: the pieces that are there.
+  const bits = new Map(), onDevice = new Set();
+  let startBytes = 0;
+  function bitsLetGo(key) {
+    const l = (bits.get(key) || []).filter((e) => {
+      if (!e[2]) return true;
+      for (let s = Math.floor(e[0] / CHUNK) * CHUNK; s < e[0] + e[1].length; s += CHUNK) if (!onDevice.has(key + ':' + s)) return true;
+      startBytes -= e[1].length;
+      return false;
+    });
+    if (l.length) bits.set(key, l); else bits.delete(key);
+  }
+  /** `d`: the worker's answer to a request for `files`: what it was asked for or found (d.named) and did not lose is stored. */
+  function bitsStored(files, d) {
+    if (!startBytes || !keeps()) return;
+    const lost = new Set(d.lost || []), at = new Set();
+    for (const k of files.flatMap((f) => f.offs.map((s) => f.key + ':' + s)).concat(d.named || [])) {
+      const key = k.slice(0, k.lastIndexOf(':'));
+      if (!lost.has(k) && bits.has(key)) { onDevice.add(k); at.add(key); }
+    }
+    if (startOver) at.forEach(bitsLetGo);
+  }
+  /** Some of the start's bytes lie in piece `s` of `key`, which is not known to be on the device: it is asked for even when the game has
+   *  read it itself, for the worker's answer lets them go. */
+  function bitsOwed(key, s) {
+    return startBytes > 0 && keeps() && !onDevice.has(key + ':' + s) && (bits.get(key) || []).some((e) => e[2] && e[0] < s + CHUNK && e[0] + e[1].length > s);
+  }
+  function putBits(key, at, buf, own) {
     const l = bits.get(key) || [];
     let i = l.length;
     while (i && l[i - 1][0] > at) i--;
-    l.splice(i, 0, [at, buf]);
+    l.splice(i, 0, [at, buf, own]);
+    if (own) startBytes += buf.length;
     bits.set(key, l);
   }
   function bitsAt(key, pos) {
@@ -1833,15 +1972,21 @@
   // first. What it answers is kept as `bits`, the last NEAR_KEEP of it: the game reads a file in several goes. ?exact=0 = off.
   const EXACT = !/[?&]exact=0\b/.test(_q), NEAR_KEEP = 4 * 1048576, NEAR_MB = 24; // the dearest nine cells need 22 MB, the dearest house 11
   // The high tier draws land as far as 24576, and the load reads the models of 80 cells: 28 MB in Seyda Neen, 33 in Balmora, 39 in Vivec (s2221: a
-  // returning player's home never fitted, so the wait for it always ran out). At the distance of the middle tier 24 are enough.
-  const nearCap = () => (LRU_MAX >= 192 ? 2 : 1) * NEAR_MB * 1048576;
+  // returning player's home never fitted, so the wait for it always ran out). At the distance of the middle tier 24 are enough
+  // for a place that is entered; Seyda Neen with the land around it, named from the ship, needs 27 (OT3-2405).
+  const nearCap = () => (LRU_MAX >= 192 ? 2 : LRU_MAX >= 96 ? 1.5 : 1) * NEAR_MB * 1048576;
   const nearKept = [];
   let nearBytes = 0;
-  function nearSync(src, keyPrefix, whole, pos) {
+  // OT3-2405: ALSO WHILE THE REST OF THE PIECE IS ON ITS WAY. Somebody else's file out of it was read a moment before, and its slot was
+  // taken for an answer: what lay here since the ship waited for 2 MB with the game stopped (s2495, 10 Mbit/s: 1.5 s for a flower's
+  // 29 KB behind a banner, 1.7 s for a planter's 10 behind a flag). `have` then: only what is here or in line, no search for it.
+  function nearSync(src, keyPrefix, whole, pos, len) {
     if (S.slots.length) slotsDone();
-    if (S.cache.has(whole) || S.slots.some((s) => s.key === whole) || S.stoppedAt !== null || S.noWorker || !isUp()) return null;
+    if (S.cache.has(whole) || S.stoppedAt !== null || S.noWorker || !isUp()) return null;
+    const slot = S.slots.find((s) => s.key === whole), from = pos % CHUNK;
+    if (slot && slotHas(slot, from, Math.min(from + len, slot.buf.length))) return null;
     if (S.partsOn && S.cache.has(whole + '/' + Math.floor((pos % CHUNK) / PART))) return null;
-    const t0 = performance.now(), gen = askSync({ ask: 1, pkey: src.pkey, pos }, whole, t0), n = gen ? S.ctrl[1] : 0, waited = performance.now() - t0;
+    const t0 = performance.now(), gen = askSync({ ask: 1, pkey: src.pkey, pos, have: slot ? 1 : 0 }, whole, t0), n = gen ? S.ctrl[1] : 0, waited = performance.now() - t0;
     if (!n) { ST.stallMs += waited; return null; }
     const buf = new Uint8Array(n), at = pos - S.ctrl[15];
     buf.set(S.data.subarray(0, n));
@@ -1859,7 +2004,7 @@
       nearBytes -= b.length;
       if (i >= 0) { l.splice(i, 1); if (!l.length) bits.delete(k); }
     }
-    return bitsAt(keyPrefix, pos);
+    return [at, buf]; // not bitsAt: some of the start's bytes may lie inside this run, and hide what is behind them (OT3-2405)
   }
 
   function readSync(src, keyPrefix, size, buffer, offset, length, position) {
@@ -1868,11 +2013,11 @@
     while (done < length && position + done < size) {
       const pos = position + done;
       const cs = Math.floor(pos / CHUNK) * CHUNK;
-      const bit = (bits.size ? bitsAt(keyPrefix, pos) : null) || (S.near && src.pkey ? nearSync(src, keyPrefix, keyPrefix + ':' + cs, pos) : null);
+      const bit = (bits.size ? bitsAt(keyPrefix, pos) : null) || (S.near && src.pkey ? nearSync(src, keyPrefix, keyPrefix + ':' + cs, pos, length - done) : null);
       if (bit) {
         const at = pos - bit[0], n = Math.min(length - done, bit[1].length - at);
         buffer.set(bit[1].subarray(at, at + n), offset + done);
-        if (S.rec) S.rec.add(keyPrefix + ':' + cs);
+        if (S.rec) { S.rec.add(keyPrefix + ':' + cs); if (S.recAt) S.recAt.add(src.key + '@' + pos); }
         ST.hits++; done += n;
         continue;
       }
@@ -1890,11 +2035,13 @@
 
   // Shared lazy read-only FS node: reports `size` for stat/seek, forces the read() path
   // (no mmap), and routes reads through `doRead(buffer, offset, length, position)`.
-  function makeNode(path, size, doRead) {
+  // stamp: what tells this file from another of its name (OT3-2514); its size when nothing more is known.
+  function makeNode(path, size, doRead, stamp) {
     const name = path.substring(path.lastIndexOf('/') + 1);
     const dir = path.substring(0, path.lastIndexOf('/')) || '/';
     const node = FS.createFile(dir, name, {}, /*canRead*/ true, /*canWrite*/ false);
     node.usedBytes = size; // some FS paths consult this
+    S.all.set(path, stamp || size);
     const getattr = node.node_ops.getattr;
     node.node_ops = Object.assign({}, node.node_ops, {
       getattr(n) { const a = getattr(n); a.size = size; return a; },
@@ -1934,6 +2081,14 @@
   // starts after the hashes. The directory sits in the archive's first chunk(s), which the
   // engine read at boot, so this is a local read.
   const bsaDirs = new Map();
+  // OT3-3309: models the engine takes from the original's archive although the asset pack has a copy (openmw/components/vfs/assetpack.hpp).
+  const OWN_MODELS = [
+    'i/in_hlaalu_hall_stairsl', 'i/in_hlaalu_hall_stairsr', 'i/in_dae_hall_l_staircurve1', 'x/ex_dae_buttress_ruin_01',
+    'x/ex_dae_ruin_03', 'x/ex_dae_ruin_04_skew_01', 'f/active_bubbles00', 'i/in_c_plain_r_cwin_rec_01',
+    'i/in_c_plain_r_cwin_rec_02', 'i/in_c_plain_r_cwin_rec_03', 'i/in_c_plain_r_cwin_rec_04', 'i/in_c_plain_r_cwin_tri_01',
+    'i/in_c_plain_r_cwin_tri_02', 'i/in_c_plain_r_swin_rec_01', 'i/in_c_plain_r_swin_tri_01', 'i/in_c_rich_r_cwin_tri_01',
+    'i/in_c_rich_r_cwin_tri_02', 'i/in_c_stair_rich_pend_01', 'i/in_c_stair_rich_pend_02', 'i/in_c_stair_thatch_pend_01',
+    'i/in_c_stair_thatch_pend_02', 'i/bm_colony_bar-inn01', 'i/bm_colony_playerhome01', 'i/bm_colony_sop02'];
   function bsaDir(path) {
     if (bsaDirs.has(path)) return bsaDirs.get(path);
     let dir = null;
@@ -1952,6 +2107,7 @@
           while (p < b.length && b[p]) name += String.fromCharCode(b[p++]);
           dir.set(name.toLowerCase().replace(/\\/g, '/'), [dataStart + v.getUint32(i * 8 + 4, true), v.getUint32(i * 8, true)]);
         }
+        if (/\/openmw-web-assets\.bsa$/.test(path)) for (const f of OWN_MODELS) dir.delete(`meshes/${f}.nif`);
       }
     } catch (e) { dir = null; }
     bsaDirs.set(path, dir);
@@ -2031,6 +2187,18 @@
     }
     return { files, scan, named: mine.size };
   }
+  const keeps = () => !ST.full && !(ST.cacheSlow && ST.store !== 'file');
+  // By rank: the cells around the player, a trip, the area behind a door.
+  function pfLine(m) {
+    const first = S.pfQueue.findIndex((q) => q.rank > m.rank);
+    S.pfQueue.splice(first < 0 ? S.pfQueue.length : first, 0, m);
+    pfNext();
+  }
+  /** OT3-1679: the pieces of `paths` that are not in memory, also those somebody has named (the worker joins or skips them). */
+  function sendAhead(id, paths, meshes) {
+    const { files, scan, named } = piecesOf(paths, meshes, true);
+    if (named || scan.length) pfLine({ prefetch: 1, files, chunk: CHUNK, meshes: scan, rank: 0, ahead: id }); else S.ahead.delete(id);
+  }
   function pfNext() {
     if (S.pfBusy) return;
     const m = S.pfQueue.shift() || idleNext() || laterNext();
@@ -2042,11 +2210,14 @@
       ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
       S.pfBusy = false;
       for (const k of d.lost || []) S.pfSeen.delete(k); // finding 668: not named for good
+      bitsStored(m.files, d);
       if (m.idle) {
         ST.idleFetched = (ST.idleFetched || 0) + (d.fetched || 0);
         if (d.lost && d.lost.length && S.idleNamed.get(m.idle) < 3) S.idle.push(m.idle);
       }
-      if (d.tex && d.tex.length) {
+      if (m.ahead) {
+        if (!(d.lost && d.lost.length)) sendAhead(m.ahead, texturePaths(d.tex || []), false);
+      } else if (d.tex && d.tex.length) {
         if (m.idle) nameIdle(texturePaths(d.tex), true);
         else window.StreamFS.prefetchPaths(texturePaths(d.tex), false, false, 'tex'); // their exact bytes came with the models
       }
@@ -2078,6 +2249,25 @@
     tell({ near: id, urgent: urgent ? 1 : 0, soft: soft ? 1 : 0, files, meshes, others, loose, chunk: CHUNK, cap: nearCap() });
     return id;
   }
+  /** Finding 2910, OT3-3832: a new character's menus lie in 30 pieces, 63 MB for the 22 MB they show. Their exact bytes come too, but only
+   *  once the place behind the ship's hatch has its own (OT3-2405), and only as far as there is room: the pictures and the beast
+   *  races' skeleton first (small, or the longest wait), then the heads and hair. */
+  function menuLists(paths) {
+    const first = paths.filter((p) => !/\/b_n_/i.test(p)), rest = paths.filter((p) => /\/b_n_/i.test(p));
+    return [first, rest].filter((l) => l.length);
+  }
+  // The engine names the place a few cells at a time: not before it has been silent for 3 s, or the menus would sit in its room.
+  function menusSoon() {
+    clearTimeout(S.menusAt);
+    if (S.menus && S.menus.length && !S.areaOut.size) S.menusAt = setTimeout(menusNext, 3000);
+  }
+  function menusNext() {
+    if (S.menusOut || S.areaOut.size || !S.menus || !S.menus.length) return;
+    const id = sendNear(S.menus.shift(), false, true);
+    if (!id) return menusNext();
+    S.menusOut = true;
+    S.preloads.set(id, () => { S.preloads.delete(id); S.menusOut = false; menusNext(); });
+  }
   /** A request that goes out at once, beside the queue. `tag`: arrived(tag) says when it is answered. */
   function sendUrgent(files, scan, tag, exact) {
     const m = { prefetch: 1, urgent: 1, files, chunk: CHUNK, meshes: scan, id: ++S.nextId };
@@ -2096,6 +2286,7 @@
       ST.pfFetched = (ST.pfFetched || 0) + (d.fetched || 0);
       for (const k of d.named || []) S.pfSeen.add(k);
       for (const k of d.lost || []) S.pfSeen.delete(k);
+      bitsStored(files, d);
       pfNext();
     });
     if (scan.length) sendTexDir();
@@ -2129,7 +2320,7 @@
     if (ST.full) S.later.length = 0;
     while (!S.urgentOut && S.later.length) {
       const { f, s } = S.later.shift(), k = f.key + ':' + s;
-      if (S.cache.has(k) || S.pfSeen.has(k)) continue;
+      if (S.pfSeen.has(k) || S.cache.has(k) && !bitsOwed(f.key, s)) continue;
       S.pfSeen.add(k);
       return { prefetch: 1, files: [{ ...f, offs: [s] }], chunk: CHUNK, meshes: [] };
     }
@@ -2143,7 +2334,100 @@
     return fresh.length;
   }
 
+  // OT3-2514: THE GENERATED RELIEF OF EARLIER VISITS (components/resource/generatedmaps.cpp). Packs of maps, a
+  // file each, in the origin's private file system: written as they are made, read while the engine starts.
+  // Everything here can be made again, so it is the first to go and the last to come: nothing is stored
+  // into the room the saves need (findings 1087, 1088), and one save that does not fit empties it.
+  const maps = (() => {
+    const DIR = 'genmaps-v1', FREE = 128 * 1048576, DROP_MS = 3000;
+    let dir = null, mine = '', cap = 0, off = true, seq = 0, last = null, waiting = 0;
+    let ready = [], line = Promise.resolve();
+    const held = new Map(); // name -> bytes, the oldest first
+    const inLine = (fn) => (line = line.then(fn).catch(() => { off = true; })); // one at a time; a store that fails is left alone
+    const gone = async (name) => { held.delete(name); await dir.removeEntry(name).catch(() => {}); }; // another tab may hold it: it stays
+    // The textures' files, by what tells each from another of its name, and the order of the mods that have textures:
+    // another set of data files has other textures under the same names.
+    const print = () => {
+      let h = 2166136261;
+      const files = [...S.all].filter(([p]) => /\.(bsa|ba2)$|\/textures\//i.test(p));
+      const mods = new Set(files.map(([p]) => (/^\/omwspmods\/[^/]+/.exec(p) || [''])[0]));
+      for (const f of [...files.map(([p, n]) => p.toLowerCase() + '|' + n).sort(), ...mods])
+        for (let i = 0; i < f.length; i++) h = Math.imul(h ^ f.charCodeAt(i), 16777619) >>> 0;
+      return h.toString(16);
+    };
+    return {
+      /** Once, when the data files are mounted: `level` of the maps, `mb` this may take. */
+      open(level, mb) {
+        if (typeof navigator === 'undefined' || !navigator.storage || !navigator.storage.getDirectory || !S.all.size) return line;
+        off = false;
+        mine = level + '-' + print() + '-';
+        cap = mb * 1048576;
+        return inLine(async () => {
+          dir = await (await navigator.storage.getDirectory()).getDirectoryHandle(DIR, { create: true });
+          const files = [];
+          for await (const [name, f] of dir.entries()) {
+            let file = null;
+            try { file = await f.getFile(); } catch (e) { continue; } // another tab has just deleted it
+            // Empty: the page went away between making the file and filling it. The engine would take it for the end.
+            if (file.size) files.push({ name, file }); else await gone(name);
+          }
+          files.sort((a, b) => a.file.lastModified - b.file.lastModified);
+          for (const { name, file } of files) held.set(name, file.size);
+          // The newest first: past the engine's own limit the older ones are left out.
+          for (const { name, file } of files.reverse()) if (name.startsWith(mine) && !off) {
+            const bytes = await file.arrayBuffer().catch(() => null);
+            if (bytes && !off) ready.push({ name, bytes: new Uint8Array(bytes) });
+          }
+        });
+      },
+      /** The size of the next pack for the engine, 0: none (yet). */
+      next() { return ready.length ? ready[0].bytes.length : 0; },
+      take() { last = ready.shift(); const b = last.bytes; last.bytes = null; return b; },
+      /** The engine could not use the pack it took: another version's. */
+      stale() { const n = last.name; inLine(() => gone(n)); },
+      put(bytes) {
+        if (off || bytes.length > cap || waiting >= 4) return line; // a disk that does not answer: these are made again
+        waiting++;
+        return inLine(async () => {
+          waiting--;
+          if (off || ST.full) return;
+          const e = navigator.storage.estimate ? await navigator.storage.estimate() : {};
+          if (e.quota && e.quota - (e.usage || 0) - Math.min(FREE, e.quota / 10) < bytes.length) { off = true; return; }
+          let sum = bytes.length;
+          for (const n of held.values()) sum += n;
+          for (const [name, n] of [...held]) { if (sum <= cap) break; await gone(name); sum -= n; }
+          const name = mine + Date.now().toString(36) + '-' + (++seq) + Math.random().toString(36).slice(2, 6);
+          let out = null;
+          try { // on the disk whole, or not at all
+            out = await (await dir.getFileHandle(name, { create: true })).createWritable();
+            await out.write(bytes); await out.close();
+          } catch (err) { if (out) await out.abort().catch(() => {}); await gone(name); throw err; }
+          held.set(name, bytes.length);
+        });
+      },
+      /** A save needs the room: all of it goes, and nothing is stored again this visit. Resolves with the bytes freed.
+       *  A browser that does not answer (finding 883) keeps no save waiting: DROP_MS, then with what is gone by then. */
+      async drop() {
+        off = true;
+        ready = [];
+        let got = 0, timer = 0;
+        const all = (async () => {
+          await line;
+          try {
+            const root = await navigator.storage.getDirectory(), d = await root.getDirectoryHandle(DIR);
+            for await (const [name, f] of d.entries()) { try { const n = (await f.getFile()).size; await d.removeEntry(name); got += n; } catch (e) { /* another tab's */ } }
+          } catch (e) { /* there is none */ }
+          held.clear();
+        })();
+        await Promise.race([all, new Promise((r) => { timer = setTimeout(r, DROP_MS); })]);
+        clearTimeout(timer);
+        return got;
+      },
+    };
+  })();
+
   window.StreamFS = {
+    maps,
     // WHAT INSIDE AN ARCHIVE a slow read was for: the entries of BSA `name` (its file name, as the
     // slow-read line gives it) overlapping the chunk at `off`, at most `max`. Morrowind.bsa reads
     // that no prefetch named (prod 2026-10-24: 9 of 26) cannot be fixed without knowing the file.
@@ -2172,6 +2456,15 @@
       const all = S.stops;
       S.stops = { n: 0, ms: 0, top: [] };
       return all.n ? ' stops=' + all.n + '/' + Math.round(all.ms) + ':' + all.top.map((s) => [s.when, Math.round(s.ms), s.n, s.named, s.from, gameName(s.key, s.pos)].join(',')).join(';') : '';
+    },
+    /** OT3-2210: every wait since the last call by kind of file, for the telemetry line: ' sfsWaited=<kind>:<reads>/<ms>,...', only
+     *  the kinds that were waited for; net = the share over the line, not a kind of its own. '' without one, and the first time. */
+    waited() {
+      if (!S.each) S.each = []; else sumWaits();
+      const sums = S.sums;
+      S.sums = {};
+      const l = WAITED.map((k) => k[0]).concat('other', 'net').filter((k) => sums[k]).map((k) => k + ':' + sums[k][0] + '/' + Math.round(sums[k][1]));
+      return l.length ? ' sfsWaited=' + l.join(',') : '';
     },
     /** Finding 1769: one line for a part of the page's life ('start' to the first picture, 'screen' to the end of the loading
      *  screen, 'play'), each wait told once; '' when there was none. */
@@ -2205,7 +2498,7 @@
     },
     stood() { return S.ctrl && S.ctrl.length > 14 ? Atomics.exchange(S.ctrl, 14, 0) : 0; }, // finding 1980; ms, about 250 when all is well, 0 when not known
 
-    stats() { return Object.assign({ cached: Math.ceil(heldPieces()), lruMax: LRU_MAX }, ST); },
+    stats() { return Object.assign({ cached: Math.ceil(heldPieces()), lruMax: LRU_MAX, startKept: startBytes }, ST); },
     // OT3-648: the misses that ended at or after `since` (performance.now() ms), oldest first: [begun, ms, file, from, bytes, named, the byte the game asked for].
     missLog(since) { const t = +since || 0; return missLog.filter((m) => m[0] + m[1] >= t); },
 
@@ -2249,7 +2542,7 @@
       S.paths.set(abs, [path, !pkey]);
       return makeNode(path, size, function (buffer, offset, length, position) {
         return readSync(src, abs, size, buffer, offset, length, position);
-      });
+      }, pkey);
     },
 
     // WHAT THE BACKGROUND WARM-UP FILLS (OT3-57). It used to be every BSA plus Sound/Music and the
@@ -2297,6 +2590,8 @@
     //                     of broken vanilla meshes; collision the same either way; the before/after)
     //   ?meshfoliage=0|1  [Models] mesh foliage normals (OT3-1131: the leaf clumps of flora shade as a
     //                     rounded canopy; visual only; off by default, ?meshfoliage=1 shows it)
+    //   ?meshsmooth=0|1   [Models] mesh smooth normals (OT3-1123: the few round things modelled with a
+    //                     normal per side shade smoothly; visual only; off by default)
     //   ?mipgen=0|1       [General] build missing mipmaps (OT3-1070: mip chains for the compressed
     //                     world textures stored without them; visual only; the before/after)
     //   ?physthreads=0|1|2  [Physics] async num threads (OT3-213 experiment; absent = the engine
@@ -2318,6 +2613,8 @@
       if (mr) out.push(['Models', 'mesh repair', mr[1] === '1' ? 'true' : 'false']);
       const mf = /[?&]meshfoliage=([01])\b/.exec(q);
       if (mf) out.push(['Models', 'mesh foliage normals', mf[1] === '1' ? 'true' : 'false']);
+      const ms = /[?&]meshsmooth=([01])\b/.exec(q);
+      if (ms) out.push(['Models', 'mesh smooth normals', ms[1] === '1' ? 'true' : 'false']);
       const mg = /[?&]mipgen=([01])\b/.exec(q);
       if (mg) out.push(['General', 'build missing mipmaps', mg[1] === '1' ? 'true' : 'false']);
       const p = /[?&]physthreads=([012])\b/.exec(q);
@@ -2400,7 +2697,7 @@
         // Into the LRU in arrival order while it has room (the content files come first in `items`),
         // under the key readSync looks up. What does not fit stays in the store.
         S.preloads.set(id, (d) => {
-          if (d.buf && files[d.fi].spans) { if (!startOver) { putBits(files[d.fi].key, d.s, d.buf); ST.startBits = (ST.startBits || 0) + 1; } }
+          if (d.buf && files[d.fi].spans) { if (!startOver) { putBits(files[d.fi].key, d.s, d.buf, true); ST.startBits = (ST.startBits || 0) + 1; } }
           else if (d.buf && heldPieces() < lruMax() - 8) { hold(files[d.fi].key + ':' + d.s, d.buf); ST.preMem = (ST.preMem || 0) + 1; }
           delete d.buf;
           if (onProgress) try { onProgress(d); } catch (e) {} if (d.end) { contentLast(files); clearTimeout(timer); end(d); } });
@@ -2410,8 +2707,10 @@
     // Finding 1088: a save did not fit into the browser's storage. The stored pieces of the game's files, which
     // can be downloaded again, give up twice its size, 64 MB at least. Resolves with the bytes freed, 0 when there
     // are none. A game that streams nothing itself can sit beside the store of an online session: init() then.
-    giveRoom(bytes) {
-      return new Promise((resolve) => {
+    async giveRoom(bytes) {
+      const own = await maps.drop(); // OT3-2514: what is only made again goes before what is downloaded again
+      if (own >= Math.max(bytes * 2, 64 * 1048576)) return own;
+      return own + await new Promise((resolve) => {
         try { this.init(); } catch (e) { return resolve(0); }
         const id = ++S.nextId, end = (n) => { clearTimeout(timer); S.preloads.delete(id); resolve(n); };
         const timer = setTimeout(() => end(0), 10000);
@@ -2465,6 +2764,9 @@
     // be shown. arrived(tag) says when all of it is here.
     // `tag` 'area' (OT3-762): the surroundings of a nearby door's exterior landing (counted in
     // stats().pfArea, the chunks it named).
+    // `tag` 'menus' (OT3-2405): what a new character's menus show, whole pieces at first. Its 20 MB of exact bytes, asked for at once,
+    // filled the worker's 24, and the first place behind the ship's hatch, named after them and `soft`, got none of its own: they come
+    // after that place now (menuLists).
     prefetchPaths(paths, meshes, urgent, tag) {
       if (!S.worker || !paths || !paths.length) return 0;
       const waited = tag === 'arrival' || String(tag).startsWith('body:');
@@ -2474,15 +2776,15 @@
       if (!live.length && !scan.length) return 0;
       ST.pfFiles = (ST.pfFiles || 0) + paths.length;
       if (tag === 'area') ST.pfArea = (ST.pfArea || 0) + live.reduce((n, f) => n + f.offs.length, 0);
-      const exact = tag === 'tex' ? 0 : sendNear(paths, urgent, tag === 'area' || tag === 'trip');
+      const exact = tag === 'tex' || tag === 'menus' ? 0 : sendNear(paths, urgent, tag === 'area' || tag === 'trip');
+      if (tag === 'menus') S.menus = menuLists(paths);
+      else if (tag === 'area' && exact) S.preloads.set(exact, () => { S.preloads.delete(exact); S.areaOut.delete(exact); menusSoon(); }), S.areaOut.add(exact);
       if (urgent) {
         sendUrgent(files, scan, waited ? tag : undefined, exact);
       } else {
         // Finding 668: the cells around the player before the area behind a door (up to 84 cells of it).
         // OT3-1697: and between the two, where a trip may take them (a Travel window is open, or a Follow card).
-        const rank = tag === 'area' ? 2 : tag === 'trip' ? 1 : 0, first = S.pfQueue.findIndex((q) => q.rank > rank);
-        S.pfQueue.splice(first < 0 ? S.pfQueue.length : first, 0, { prefetch: 1, files, chunk: CHUNK, meshes: scan, rank });
-        pfNext();
+        pfLine({ prefetch: 1, files, chunk: CHUNK, meshes: scan, rank: tag === 'area' ? 2 : tag === 'trip' ? 1 : 0 });
       }
       return live.reduce((n, f) => n + f.offs.length, 0);
     },
@@ -2506,7 +2808,7 @@
         const src = S.urlSrcs.get(it.path);
         if (!src || !src.pkey || !src.size) continue;
         const f = { url: src.url, pkey: src.pkey, key: src.key, size: src.size, offs: [] };
-        for (const s of it.offs || Array.from({ length: Math.ceil(src.size / CHUNK) }, (_, i) => i * CHUNK)) if (s < src.size && !S.cache.has(f.key + ':' + s) && !S.pfSeen.has(f.key + ':' + s)) f.offs.push(s);
+        for (const s of it.offs || Array.from({ length: Math.ceil(src.size / CHUNK) }, (_, i) => i * CHUNK)) if (s < src.size && !S.pfSeen.has(f.key + ':' + s) && (!S.cache.has(f.key + ':' + s) || bitsOwed(f.key, s))) f.offs.push(s);
         if (f.offs.length) files.push(f);
       }
       const n = files.reduce((a, f) => a + f.offs.length, 0);
@@ -2515,11 +2817,25 @@
       return n;
     },
 
+    /** OT3-1679: the files of a cell the engine means to read before the border, and the textures they carry, behind no door's
+     *  area and no trip: those may have named them long ago and still wait. A number for aheadHere(); 0: this browser
+     *  keeps nothing or has no worker, so what is read early would stop the game. */
+    readAhead(paths) {
+      const id = ++S.nextId;
+      if (!paths.some((p) => resolveVfs(p))) return id; // the player's own files, on their own disk
+      if (!S.worker || isGone() || !keeps()) return 0;
+      S.ahead.add(id);
+      sendAhead(id, paths);
+      return id;
+    },
+    /** All of it is here. Never, when a piece was lost: then the border reads it, as it would have. */
+    aheadHere(id) { return !S.ahead.has(id) && !isGone() && keeps(); },
+
     /** Finding 924: is the place the player is about to be put in (tag 'arrival'), or a body (finding 927), here,
      *  its textures too? Yes when none was named, and when this browser can keep nothing (no file store, the cache given up as too slow;
      *  or no room left for more, finding 1088):
      *  waiting would only fetch it all twice. */
-    arrived(tag = 'arrival') { return S.waits.has(tag) && !isGone() && !ST.full && !(ST.cacheSlow && ST.store !== 'file') ? 0 : 1; },
+    arrived(tag = 'arrival') { return S.waits.has(tag) && !isGone() && keeps() ? 0 : 1; },
 
     // Which chunks the engine read while recording, as [{path, offs}] -- the list preload() takes.
     // Recording starts at init and ends with record(false) (index.html: when the boot is released).
@@ -2537,14 +2853,21 @@
       return [...out];
     },
     record(on) { if (on) S.rec = S.rec || new Set(); else if (S.rec) { S.recDone = S.rec; S.rec = null; } },
-    /** Finding 925: the game has started (index.html, the loading screen goes): the content files' room is given back. */
-    started() { startMax = 0; S.partsOn = PART > 0 && (LRU_MAX <= 48 || !!PART_SET); evict(); startOver = true; bits.clear(); nearKept.length = nearBytes = 0; if (S.worker && !/[?&]storeflush=1\b/.test(_q)) tell({ inPlay: 1 }); },
+    /** Finding 925: the game has started (index.html, the loading screen goes): the content files' room is given back. The start's own bytes
+     *  stay until they are on the device (OT3-2405); ?startkeep=0: they go here, as before. */
+    started() {
+      startMax = 0; S.partsOn = PART > 0 && (LRU_MAX <= 48 || !!PART_SET); startOver = true;
+      if (/[?&]startkeep=0\b/.test(_q)) { bits.clear(); startBytes = 0; }
+      for (const [k, l] of [...bits]) { bits.set(k, l.filter((e) => e[2])); bitsLetGo(k); }
+      nearKept.length = nearBytes = 0; evict();
+      if (S.worker && !/[?&]storeflush=1\b/.test(_q)) tell({ inPlay: 1 });
+    },
     /** Finding 1210: the page is going away (index.html, pagehide): the memory of every piece is given back now, not at
      *  the browser's next collection. A page the browser brings back reads what it needs again. */
     release() {
       const held = [...S.cache.values()];
       for (const l of bits.values()) for (const b of l) held.push(b[1]);
-      S.cache.clear(); S.held = 0; bits.clear(); nearKept.length = nearBytes = 0;
+      S.cache.clear(); S.held = 0; bits.clear(); startBytes = nearKept.length = nearBytes = 0;
       for (const s of S.slots) if (s.key) tell({ bite: s.gen, drop: 1 });
       S.slots = [];
       if (S.worker) {
@@ -2569,6 +2892,35 @@
       return [...out].map(([path, offs]) => ({ path, offs: offs.sort((a, b) => a - b) }));
     },
 
+    /** OT3-2208: the files inside the archives that were read while recording, by VFS path, first read first: what
+     *  tools/play-order.mjs puts at the front. Only with ?startrec=1. The next recording starts empty. */
+    recordedNames() {
+      if (!S.recAt) return [];
+      const at = new Map(), out = new Set();
+      for (const [path, src] of S.urlSrcs) if (/\.bsa$/i.test(path)) at.set(src.key, [...bsaDir(path) || []].sort((a, b) => a[1][0] - b[1][0]));
+      for (const k of S.recAt) {
+        const i = k.lastIndexOf('@'), files = at.get(k.slice(0, i)), pos = +k.slice(i + 1);
+        let lo = 0, hi = files ? files.length : 0; // the last file that starts at or before pos
+        while (lo < hi) { const m = (lo + hi) >> 1; if (files[m][1][0] <= pos) lo = m + 1; else hi = m; }
+        if (lo && pos < files[lo - 1][1][0] + files[lo - 1][1][1]) out.add(files[lo - 1][0]);
+      }
+      S.recAt.clear();
+      return [...out];
+    },
+
+    /** OT3-2208: the pieces stored of ANOTHER VERSION of a mounted archive are thrown away: this page cannot read them (the version
+     *  is part of their name) and they take up to 0.6 GB of the room the new ones need. Resolves with how many files went.
+     *  `keep`: mounted paths whose other versions stay. */
+    dropOld(keep = []) {
+      const keys = [...S.urlSrcs].filter(([p, src]) => /\.bsa$/i.test(p) && src.pkey && !keep.includes(p)).map(([, src]) => src.pkey);
+      if (!S.worker || !keys.length) return Promise.resolve(0);
+      return new Promise((resolve) => {
+        const id = ++S.nextId;
+        S.preloads.set(id, (d) => { S.preloads.delete(id); ST.droppedOld = d.bytes; resolve(d.bytes); });
+        tell({ dropOld: id, keys });
+      });
+    },
+
     // Swap in a freshly-signed URL for an already-mounted path. The read path is synchronous
     // (it blocks on the worker), so it cannot re-sign on a 403; instead the app renews each
     // locker URL on a timer, before expiry, by calling this.
@@ -2582,14 +2934,14 @@
     // Mount a local `FileSystemFileHandle` at FS path `path` with known byte size. The handle
     // is posted to the worker once (keyed by a per-file id); reads slice bytes from disk on
     // demand — nothing is copied into browser memory up front.
-    mountLocal(path, handle, size) {
+    mountLocal(path, handle, size, stamp) {
       const id = S.nextId++;
       tell({ mountLocal: { id, handle } });
       const src = { id, size }; // size: the worker refuses a re-opened file that is not this one
       S.paths.set('id' + id, [path, true]);
       return makeNode(path, size, function (buffer, offset, length, position) {
         return readSync(src, 'id' + id, size, buffer, offset, length, position);
-      });
+      }, stamp && size + '@' + stamp);
     },
 
     // Mount a Blob (e.g. a BSA held in the browser Cache API) at FS path `path`. Reads slice
@@ -2602,7 +2954,7 @@
       S.paths.set('id' + id, [path, true]);
       return makeNode(path, size, function (buffer, offset, length, position) {
         return readSync(src, 'id' + id, size, buffer, offset, length, position);
-      });
+      }, blob.lastModified && size + '@' + blob.lastModified);
     },
   };
 })();

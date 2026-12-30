@@ -14,11 +14,12 @@
 // unit-tested in peerglobals.test.ts, the engine's read of it by the Lua runner's source checks).
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM: stance:weapon readies the claws of a werewolf with nothing in
 // hand; the mark's fatigue loss is not shown as health (actorProbe hp is health).
-// RETAIL DATA + sim peer + TEST_HOOKS. Needs an engine and a peer with OT3-2040. Unrun at commit time.
+// RETAIL DATA + sim peer + TEST_HOOKS. Needs an engine and a peer with OT3-2040. Played 28 December 2026: PASS.
 import assert from 'node:assert/strict';
 import { BOOT, FARGOTH, PEACEFUL, RETAIL, SEYDA, STEP, pickShared } from './_phase.mjs';
 import { storedDocs, toughen } from './_journey.mjs';
 import { focus, probeOf, swingUntil } from './_realfight.mjs';
+import { keepFull, maxHp } from './_bm2.mjs';
 
 // Not Darvame Hleran, the first of PEACEFUL: she stands up on the silt strider's platform (s2014).
 const TOWNSFOLK = PEACEFUL.filter((r) => r !== 'darvame hleran');
@@ -39,7 +40,7 @@ export default async function run(ctx) {
     await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name} puppeted the cell actors (the peer holds Seyda Neen)`);
     await c.waitFor('String(window.omw.state.authorityHolder||"none") !== "none"', 120_000, `${c.name}: the cell has a holder`);
   }
-  await toughen(ctx, b);
+  maxHp[b.name] = await toughen(ctx, b, 4);
   const storedUntil = async (pred, what) => {
     for (const until = Date.now() + STEP; !(await storedDocs(ctx)).some(pred); await ctx.sleep(1_000)) {
       assert.ok(Date.now() < until, `the server's record never showed ${what}`);
@@ -65,7 +66,11 @@ export default async function run(ctx) {
   assert.ok(full > 0, `no health to read for "${X}"`);
   const hurt = async () => { const r = await probeOf(b, X); return !!r && (r.dead === true || Number(r.hp) < full - 1); };
   await focus(b);
+  // A werewolf in the street: the guards had killed B after one swing (r-s1845, 28 December 2026).
+  ctx.log("SEAM: B's health is kept full against the guards");
+  const stop = keepFull(ctx, b);
   const fight = await swingUntil(ctx, b, () => probeOf(b, X), hurt, { budgetMs: 180_000, maxSwings: 40 });
+  await stop();
   assert.ok(fight.swings > 0 || fight.done, `B never swung at "${X}": nothing is proved either way`);
   assert.ok(await hurt(), `${fight.swings} swings of B's claws took no health from "${X}" (${full}): the peer's claw strength is 0`);
   ctx.log(`ok: "${X}" had ${full} and has ${(await probeOf(b, X))?.hp ?? 'gone'} after ${fight.swings} swing(s)`);

@@ -32,6 +32,14 @@ float lambert(vec3 viewNormal, vec3 lightDir, vec3 viewDir)
     return lambert;
 }
 
+// OT3-1249: one of the game's lights that darken ([Shaders] web soft darkness: its ambient is minus its strength). It takes
+// a share of the room's own light away, softly out to its radius, and nothing of the sun or a lamp. As a light below zero it
+// drew a round black hole on every wall near it: the original spread it over the corners of a wall.
+float darkShare(float strength, float dist, float radius)
+{
+    return 1.0 - clamp(strength, 0.0, 1.0) * (1.0 - fade(dist / radius));
+}
+
 float specularIntensity(vec3 viewNormal, vec3 viewDir, float shininess, vec3 lightDir)
 {
     if (dot(viewNormal, lightDir) > 0.0)
@@ -79,7 +87,7 @@ float clusterFade(vec3 viewPos, float radius) {
 #endif
 }
 
-void calcPointLighting(PointLight light, vec3 viewDir, vec3 viewPos, vec3 viewNormal, float shininess, inout vec3 diffuseLight, inout vec3 ambientLight, inout vec3 specularLight) {
+void calcPointLighting(PointLight light, vec3 viewDir, vec3 viewPos, vec3 viewNormal, float shininess, inout vec3 diffuseLight, inout vec3 ambientLight, inout vec3 specularLight, inout float roomShare) {
     vec3 lightPos = light.position.xyz - viewPos;
     float lightDistance = length(lightPos);
 
@@ -88,6 +96,12 @@ void calcPointLighting(PointLight light, vec3 viewDir, vec3 viewPos, vec3 viewNo
     if (lightDistance > light.radius)
         return;
 #endif
+
+    if (light.ambient.x < 0.0)
+    {
+        roomShare *= darkShare(-light.ambient.x, lightDistance, light.radius);
+        return;
+    }
 
     vec3 lightDir = lightPos / lightDistance;
 

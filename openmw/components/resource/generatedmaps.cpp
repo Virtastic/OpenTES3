@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 #include "generatedmaps.hpp"
 
+#include "mappack.hpp"
 #include "materials.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 #include <osg/GL>
@@ -16,6 +18,34 @@
 
 #include "normalgen.hpp"
 #include "s3tcdecode.hpp"
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+
+// The page's store of the maps (play/streamfs.js, StreamFS.maps). Main thread. Addresses go over as doubles:
+// a wasm64 pointer would arrive as a BigInt.
+// clang-format off
+EM_JS(double, omw_maps_next, (), {
+    const m = globalThis.StreamFS && globalThis.StreamFS.maps;
+    return m ? m.next() : 0;
+});
+EM_JS(void, omw_maps_copy, (double to), {
+    HEAPU8.set(globalThis.StreamFS.maps.take(), to);
+});
+EM_JS(void, omw_maps_stale, (), {
+    globalThis.StreamFS.maps.stale();
+});
+EM_JS(void, omw_maps_put, (double from, double size), {
+    const m = globalThis.StreamFS && globalThis.StreamFS.maps;
+    if (m) m.put(HEAPU8.slice(from, from + size));
+});
+// clang-format on
+#else
+static double omw_maps_next() { return 0; }
+static void omw_maps_copy(double) {}
+static void omw_maps_stale() {}
+static void omw_maps_put(double, double) {}
+#endif
 
 #ifndef GL_RG
 #define GL_RG 0x8227
@@ -34,64 +64,61 @@ namespace Resource
 {
     namespace
     {
-        /// Level 0 of the diffuse as tightly packed RGBA8, or false (unsupported format).
-        bool decodeLevel0(const osg::Image& image, std::vector<std::uint8_t>& rgba)
+        /// Copies level 0 of the diffuse into the job, or false (unsupported format, no bytes).
+        bool copyLevel0(const osg::Image& image, MapJob& job)
         {
-            const int w = image.s(), h = image.t();
-            if (w <= 0 || h <= 0 || image.r() != 1 || image.data() == nullptr)
+            if (image.s() <= 0 || image.t() <= 0 || image.r() != 1 || image.data() == nullptr)
                 return false;
-            rgba.assign(static_cast<std::size_t>(w) * h * 4, 255);
+            job.mWidth = image.s();
+            job.mHeight = image.t();
+            std::size_t size = 0;
             if (const auto format = s3tcFormatOf(image.getPixelFormat()))
             {
-                const int channels = s3tcDecodedChannels(*format);
-                std::vector<std::uint8_t> decoded(static_cast<std::size_t>(w) * h * channels);
-                const std::size_t size = s3tcLevelSize(*format, w, h);
-                if (!decodeS3tc(*format, image.data(), size, w, h, decoded.data()))
-                    return false;
-                for (std::size_t i = 0, n = static_cast<std::size_t>(w) * h; i < n; ++i)
-                    for (int c = 0; c < channels; ++c)
-                        rgba[i * 4 + c] = decoded[i * channels + c];
-                return true;
-            }
-            if (image.getDataType() != GL_UNSIGNED_BYTE)
-                return false;
-            const GLenum pf = image.getPixelFormat();
-            int channels = 0;
-            bool bgr = false;
-            switch (pf)
-            {
-                case GL_RGB:
-                    channels = 3;
-                    break;
-                case GL_RGBA:
-                    channels = 4;
-                    break;
-                case GL_BGR:
-                    channels = 3;
-                    bgr = true;
-                    break;
-                case GL_BGRA:
-                    channels = 4;
-                    bgr = true;
-                    break;
-                default:
-                    return false;
-            }
-            const unsigned int rowStep = image.getRowStepInBytes();
-            for (int y = 0; y < h; ++y)
-            {
-                const unsigned char* row = image.data() + static_cast<std::size_t>(y) * rowStep;
-                for (int x = 0; x < w; ++x)
+                switch (*format)
                 {
-                    std::uint8_t* o = &rgba[(static_cast<std::size_t>(y) * w + x) * 4];
-                    const unsigned char* p = row + static_cast<std::size_t>(x) * channels;
-                    o[0] = bgr ? p[2] : p[0];
-                    o[1] = p[1];
-                    o[2] = bgr ? p[0] : p[2];
-                    if (channels == 4)
-                        o[3] = p[3];
+                    case S3tcFormat::Dxt1Rgb:
+                        job.mPixels = MapPixels::Dxt1Rgb;
+                        break;
+                    case S3tcFormat::Dxt1Rgba:
+                        job.mPixels = MapPixels::Dxt1Rgba;
+                        break;
+                    case S3tcFormat::Dxt3:
+                        job.mPixels = MapPixels::Dxt3;
+                        break;
+                    case S3tcFormat::Dxt5:
+                        job.mPixels = MapPixels::Dxt5;
+                        break;
                 }
+                size = s3tcLevelSize(*format, job.mWidth, job.mHeight);
             }
+            else
+            {
+                if (image.getDataType() != GL_UNSIGNED_BYTE)
+                    return false;
+                std::size_t channels = 4;
+                switch (image.getPixelFormat())
+                {
+                    case GL_RGB:
+                        job.mPixels = MapPixels::Rgb;
+                        channels = 3;
+                        break;
+                    case GL_RGBA:
+                        job.mPixels = MapPixels::Rgba;
+                        break;
+                    case GL_BGR:
+                        job.mPixels = MapPixels::Bgr;
+                        channels = 3;
+                        break;
+                    case GL_BGRA:
+                        job.mPixels = MapPixels::Bgra;
+                        break;
+                    default:
+                        return false;
+                }
+                job.mRowStep = image.getRowStepInBytes();
+                size = job.mRowStep * (job.mHeight - 1) + job.mWidth * channels; // the last row may end early
+            }
+            job.mBytes.assign(image.data(), image.data() + size);
             return true;
         }
 
@@ -139,6 +166,10 @@ namespace Resource
         , mConfig(std::move(config))
         , mLoadDiffuse(std::move(loadDiffuse))
     {
+        const std::uint32_t parts[] = { kMapsVersion, sharedMaterials(mVFS).hash(),
+            static_cast<std::uint32_t>(mConfig.mLevel), mConfig.mPainted ? 1u : 0u, mConfig.mOldRelief ? 1u : 0u };
+        mVersion = hashBytes(parts, sizeof(parts));
+        restore(1000);
     }
 
     std::string GeneratedMaps::diffuseOf(std::string_view mapPath, std::string_view pattern)
@@ -212,88 +243,178 @@ namespace Resource
 
     bool GeneratedMaps::update(double frameMs)
     {
-        std::string next;
+        std::vector<MapDone> done;
+        mWorker.collect(done);
+        bool made = false;
+        for (const MapDone& d : done)
         {
-            std::lock_guard<std::mutex> lock(mMutex);
-            // At the cap, look every few seconds for maps the scene let go of.
-            if (mFull && ++mFullFrames % 300 == 0)
-                evictTo(mConfig.mBudgetBytes - mConfig.mBudgetBytes / 8);
-            if (mCooldown > 0)
+            osg::Image::Origin origin = osg::Image::BOTTOM_LEFT;
+            if (const auto it = mOrigins.find(d.mName); it != mOrigins.end())
             {
-                --mCooldown;
-                return false;
+                origin = it->second;
+                mOrigins.erase(it);
             }
-            if (mQueue.empty() || frameMs > mConfig.mFrameMsTarget)
-                return false;
-            next = std::move(mQueue.front());
-            mQueue.pop_front();
-            mQueuedSet.erase(next);
+            made = keep(d, origin, false) || made;
         }
-        const auto t0 = std::chrono::steady_clock::now();
-        const bool made = generateOne(next);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        // Rest a frame per kAverageMs the map cost, so the average added frame time stays under it.
-        std::lock_guard<std::mutex> lock(mMutex);
-        mCooldown = cooldownFrames(ms);
+        restore(1); // what came after the start: a pack of 2 MB a frame
+        save();
+
+        if (!mJob)
+        {
+            std::string next;
+            {
+                std::lock_guard<std::mutex> lock(mMutex);
+                // At the cap, look every few seconds for maps the scene let go of.
+                if (mFull && ++mFullFrames % 300 == 0)
+                    evictTo(mConfig.mBudgetBytes - mConfig.mBudgetBytes / 8);
+                if (mCooldown > 0)
+                {
+                    --mCooldown;
+                    return made;
+                }
+                // A device that is behind its target still gets its maps, one at a time. One that is far behind
+                // gets none: on WebGPU each diffuse is read again here, on the main thread.
+                const std::size_t most = frameMs > 2 * mConfig.mFrameMsTarget ? 0
+                    : frameMs > mConfig.mFrameMsTarget                        ? 1
+                                                                              : kMostInFlight;
+                if (mQueue.empty() || mWorker.inFlight() >= most)
+                    return made;
+                next = std::move(mQueue.front());
+                mQueue.pop_front();
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            mJob = prepare(next);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            // Reading a diffuse whose bytes were freed costs this thread time: rest a frame per kAverageMs.
+            std::lock_guard<std::mutex> lock(mMutex);
+            mCooldown = cooldownFrames(ms);
+            if (!mJob)
+            {
+                mQueuedSet.erase(next);
+                return made;
+            }
+        }
+        if (mWorker.submit(*mJob))
+            mJob.reset();
         return made;
     }
 
-    bool GeneratedMaps::generateOne(const std::string& diffuse)
+    std::optional<MapJob> GeneratedMaps::prepare(const std::string& diffuse)
     {
         osg::ref_ptr<osg::Image> image = mLoadDiffuse(VFS::Path::Normalized(diffuse));
         if (!image) // cut off (finding 1350): not refused for good, a later load asks again
-            return false;
-        std::vector<std::uint8_t> rgba;
-        NormalGen::Result result;
-        NormalGen::Options options;
+            return std::nullopt;
+        MapJob job;
+        if (!copyLevel0(*image, job))
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mRefused.insert(diffuse);
+            return std::nullopt;
+        }
+        job.mName = diffuse;
         // OT3-1181: the class and the gloss map's roughness come from the shared material table
         // (materials.yaml), so the generated maps and PBR-lite agree on every texture.
+        NormalGen::Options& options = job.mOptions;
         const Material material = sharedMaterials(mVFS).lookup(diffuse);
         options.mClass = material.mNormal.value_or(NormalGen::classify(diffuse));
         // The gloss map's shininess replaces the roughness uniform in the shader, so it is made from the same
         // number: grit floor and painted bump included (else high shows a metal shinier than mid does).
         options.mRoughness = effectiveRoughness(material, mConfig.mPainted);
         options.mLightIsLow = material.mLightJoints;
-        auto* const generate = mConfig.mOldRelief ? &NormalGen::Old::generate : &NormalGen::generate;
+        job.mOldRelief = mConfig.mOldRelief;
         if (mConfig.mOldRelief)
             options.mRoughness = material.mMatched ? std::optional(material.mRoughness) : std::nullopt;
         options.mDownscale = mConfig.mLevel >= 2 ? 1 : 2;
         options.mMaxSize = mConfig.mLevel >= 2 ? 256 : 128;
         options.mGloss = mConfig.mLevel >= 2;
-        if (!decodeLevel0(*image, rgba)
-            || !generate(rgba.data(), image->s(), image->t(), options, result))
+        mOrigins[diffuse] = image->getOrigin();
+        return job;
+    }
+
+    void GeneratedMaps::restore(std::size_t packs)
+    {
+        for (; packs > 0; --packs)
         {
-            std::lock_guard<std::mutex> lock(mMutex);
+            const auto size = static_cast<std::size_t>(omw_maps_next());
+            if (size == 0)
+                return;
+            std::vector<std::uint8_t> pack(size);
+            omw_maps_copy(static_cast<double>(reinterpret_cast<std::uintptr_t>(pack.data())));
+            std::vector<StoredMap> maps;
+            if (!readMaps(pack.data(), pack.size(), mVersion, maps))
+            {
+                omw_maps_stale();
+                continue;
+            }
+            std::size_t kept = 0;
+            for (const StoredMap& m : maps)
+            {
+                mSaved.insert(m.mMap.mName);
+                kept += keep(m.mMap, m.mOrigin == osg::Image::TOP_LEFT ? osg::Image::TOP_LEFT : osg::Image::BOTTOM_LEFT, true);
+            }
+            Log(Debug::Info) << "Generated maps: " << kept << " kept from an earlier visit";
+        }
+    }
+
+    void GeneratedMaps::save()
+    {
+        constexpr std::size_t part = 2u << 20; // about a millisecond to hand over
+        constexpr unsigned quietFrames = 600;
+        if (mUnsaved.empty() || (mUnsaved.size() < part && ++mSaveFrames < quietFrames))
+            return;
+        omw_maps_put(static_cast<double>(reinterpret_cast<std::uintptr_t>(mUnsaved.data())), static_cast<double>(mUnsaved.size()));
+        mUnsaved.clear();
+        mSaveFrames = 0;
+    }
+
+    bool GeneratedMaps::keep(const MapDone& done, osg::Image::Origin origin, bool fromStore)
+    {
+        const std::string& diffuse = done.mName;
+        const NormalGen::Result& result = done.mResult;
+        Entry entry;
+        const std::size_t bytes = entry.mBytes = NormalGen::byteSize(result);
+        if (done.mMade)
+        {
+            const std::string stem = diffuse.substr(0, diffuse.rfind('.'));
+            const std::string ext = diffuse.substr(diffuse.rfind('.'));
+            entry.mNormal = makeImage(result.mNormal, GL_RG8, GL_RG, stem + mConfig.mNormalPattern + ext, origin);
+            if (!result.mGloss.empty())
+                entry.mGloss
+                    = makeImage(result.mGloss, GL_RGBA8, GL_RGBA, stem + mConfig.mSpecularPattern + ext, origin);
+        }
+
+        std::lock_guard<std::mutex> lock(mMutex);
+        mQueuedSet.erase(diffuse);
+        if (!done.mMade)
+        {
             mRefused.insert(diffuse);
             return false;
         }
-
-        const std::size_t bytes = NormalGen::byteSize(result);
-        Entry entry;
-        entry.mBytes = bytes;
-        std::string stem = diffuse.substr(0, diffuse.rfind('.'));
-        std::string ext = diffuse.substr(diffuse.rfind('.'));
-        entry.mNormal = makeImage(result.mNormal, GL_RG8, GL_RG, stem + mConfig.mNormalPattern + ext, image->getOrigin());
-        if (!result.mGloss.empty())
-            entry.mGloss
-                = makeImage(result.mGloss, GL_RGBA8, GL_RGBA, stem + mConfig.mSpecularPattern + ext, image->getOrigin());
-
-        std::lock_guard<std::mutex> lock(mMutex);
-        if (mBytes + bytes > mConfig.mBudgetBytes)
+        if (!fromStore && mBytes + bytes > mConfig.mBudgetBytes)
             evictTo(mConfig.mBudgetBytes > bytes ? mConfig.mBudgetBytes - bytes : 0);
         if (mBytes + bytes > mConfig.mBudgetBytes)
         {
+            if (fromStore)
+                return false;
             // Everything held is in use: stop generating until the scene lets some go.
+            if (!mFull)
+                Log(Debug::Info) << "Generated maps: budget of " << (mConfig.mBudgetBytes >> 20) << " MB reached ("
+                                 << mHeld.size() << " maps)";
             mFull = true;
             mQueue.clear();
             mQueuedSet.clear();
-            Log(Debug::Info) << "Generated maps: budget of " << (mConfig.mBudgetBytes >> 20) << " MB reached ("
-                             << mHeld.size() << " maps)";
             return false;
         }
-        entry.mSerial = ++mSerial;
-        mBytes += bytes;
-        mHeld.emplace(diffuse, std::move(entry));
+        if (!fromStore && mSaved.insert(diffuse).second)
+        {
+            writeMap(mUnsaved, mVersion, done, origin);
+            mSaveFrames = 0;
+        }
+        // The newest pack comes first: by order of arrival the last place's maps would go before the oldest.
+        // A kept map counts from its first use in this visit (request).
+        entry.mSerial = fromStore ? 0 : ++mSerial;
+        if (mHeld.emplace(diffuse, std::move(entry)).second)
+            mBytes += bytes;
         return true;
     }
 

@@ -62,6 +62,8 @@ namespace Resource
 
         /// OT3-2819: the bytes of the pictures the cache holds (those whose bytes were freed count as nothing).
         std::size_t getCachedBytes() const;
+        /// OT3-1724: the bytes of all pictures read from files so far; one read again counts again.
+        std::size_t getReadBytes() const { return mReadBytes; }
 
         /// OT3-1070: [General] build missing mipmaps (the page's ?mipgen=). On the web, a world
         /// texture stored block-compressed without mips (Resource::buildsMissingMips) is decoded
@@ -84,6 +86,7 @@ namespace Resource
         static std::atomic_bool sBuildMissingMips;
         std::shared_ptr<GeneratedMaps> mGeneratedMaps;
 
+        std::atomic<std::size_t> mReadBytes{ 0 };
         osg::ref_ptr<osg::Image> mWarningImage;
         CutOffImages<osg::Image, osg::ref_ptr<osg::Image>, osg::observer_ptr<osg::Image>> mCutOff;
         osg::ref_ptr<osgDB::Options> mOptions;

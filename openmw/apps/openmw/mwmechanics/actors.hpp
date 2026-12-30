@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "../mwmp/farfade.hpp"
 #include "../mwmp/farplayers.hpp"
 #include "../mwworld/simanchorgrid.hpp"
 
@@ -240,8 +241,9 @@ namespace MWMechanics
         MWMP::FarPlayers<ESM::RefNum> mFarPlayers; // finding 1512
         float mFarPlayersLand = 0.f; // how far the land is drawn this frame
         void chooseFarPlayers();
+        MWMP::FarFade mFarFade; // OT3-3299
 
-        void updateVisibility(const MWWorld::Ptr& ptr, CharacterController& ctrl) const;
+        void updateVisibility(const MWWorld::Ptr& ptr, CharacterController& ctrl);
 
         void adjustMagicEffects(const MWWorld::Ptr& creature, float duration) const;
 

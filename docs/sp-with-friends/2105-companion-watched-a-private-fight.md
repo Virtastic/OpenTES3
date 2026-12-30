@@ -20,15 +20,14 @@ A companion with a mark is lent the keys of its own leader's private enemies, as
 and looked at again every second. It goes when the enemy is gone or the companion leaves. A stranger's companion never gets it, so it neither strikes nor is
 struck by your enemy.
 
-What a companion summons does not get the key: the server would take the summoned creature for a private enemy.
+What a companion summons gets the key as well (January, the rest of OT3-3201), but only in the simulator: the server is told the summoner's other keys, because it would take the summoned creature for a private enemy.
 
 ## Not solved
 
 - A companion without any mark (a creature under a Command spell) meets everybody's private enemies, also a stranger's. That was so before.
-- A creature summoned by a marked companion does not fight its leader's private enemy.
 
 ## Proof
 
 - The Lua runner, "finding 2105": who gets the key and who does not, with a duel at the same time, beside a stranger with an enemy of their own, when the enemy
-  is gone, and what a summon inherits.
+  is gone, and what a summon inherits. The checks of the summon's own key are written, not run.
 - That two bodies with a common key fight is the engine's rule (`mwmp/phases.hpp`), not tested here. Not played yet: s1983 judges it.

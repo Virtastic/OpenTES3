@@ -9,5 +9,11 @@
 - **Who:** two friends in a party at one of the 14 inns whose rooms have a locked door. **Severity:** low: the price of one night. Whoever
   is in the room can stay in it, and the next day the publican lets it again.
 - **Checked:** on the real server with a model of the page's rule: the friend is locked out in both endings. Not played.
-- **Mend, after the release (OT3-3300, engine rebake):** report the `Unlock` also where only the leader's world has the door open, once for
-  each door, as 812 does for `Enable`. A script that calls `Unlock` on every frame must not report on every frame.
+- **Fix (OT3-3300, `mwmp/unlocknews.hpp`):** a script's `Unlock` of a door that stands open already is told to the server as well, once for each door,
+  and once more after a `Lock` of the script (their day is over). A script that says `Unlock` on every frame still says it once. The server needed
+  nothing new: since 1567 a door their own story has opened stays open for a friend in anybody's world.
+- **What changes besides:** next to nothing. The game's scripts say `Unlock` only for the rented rooms, the door of the Velas manor and the first door of character
+  creation, and for no chest. The manor's door, open on the screen already, is the character's own then, as if it had been locked. Nobody else's world changes.
+- **Proof:** `server/test/secondrent1568.test.ts`: the rule compiled, where the engine asks it, and both payments on a real server. Not run yet.
+  **Not played: unproven.**
+- **Needs:** an engine rebake.

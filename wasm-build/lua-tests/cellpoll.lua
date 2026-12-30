@@ -199,8 +199,8 @@ local function town(frames)
   package.loaded['openmw.interfaces'] = { AI = { getActivePackage = function() return nil end,
     getTargets = function(kind) if kind == 'Follow' then polled = polled + 1 end; return {} end } }
   local npcs, last, perFrame, longest, shortest, seed = {}, {}, {}, 0, 99, 7
-  for i = 1, 35 do npcs[i] = dofile('./openmw/files/data/scripts/mp/companion.lua').engineHandlers.onUpdate end
-  local frame = 0
+  for i = 1, 35 do npcs[i] = dofile('./openmw/files/data/scripts/mp/companion.lua').engineHandlers._onDue end
+  local frame, due, calls = 0, {}, 0 -- as the engine does it (scriptscontainer.cpp callDueHandlers)
   for f = 1, frames do
     seed = (seed * 16807) % 2147483647
     frame = seed % 97 == 0 and 0.7 or 1 / 30 + (seed % 17) / 1000
@@ -208,7 +208,10 @@ local function town(frames)
     perFrame[f] = { n = 0, late = frame > 0.1 }
     for i, update in ipairs(npcs) do
       polled = 0
-      update(frame)
+      if now >= (due[i] or 0) then
+        local wait = update(frame)
+        due[i], calls = type(wait) == 'number' and now + wait or 0, calls + 1
+      end
       if polled > 0 then
         perFrame[f].n = perFrame[f].n + 1
         if last[i] then longest, shortest = math.max(longest, now - last[i] - frame), math.min(shortest, now - last[i]) end
@@ -217,17 +220,43 @@ local function town(frames)
     end
   end
   for _, m in ipairs(names) do package.loaded[m] = saved[m] end
-  return perFrame, longest
+  return perFrame, longest, calls / 35 / (now - 50)
+end
+
+-- OT3-3485: the two scripts that tell the engine when to come again (`_onDue`).
+function M.dueChecks(check)
+  local saved = {}
+  for _, m in ipairs({ 'openmw.self', 'openmw.animation', 'openmw_aux.util', 'openmw.core', 'openmw.types', 'openmw.interfaces', 'openmw.mp' }) do
+    saved[m] = package.loaded[m] or false
+  end
+  local enabled = 0
+  package.loaded['openmw.self'] = { object = { id = 'n', recordId = 'n' }, _enableLuaAnimations = function() enabled = enabled + 1 end }
+  package.loaded['openmw.animation'] = { isPlaying = function() return false end }
+  package.loaded['openmw_aux.util'] = {}
+  local E = dofile('./openmw/files/data/scripts/omw/mechanics/animationcontroller.lua').engineHandlers
+  local paused, first
+  if E._onDue then paused, first = E._onDue(0), E._onDue(0.02) end
+  check('animationcontroller.lua: asked again while the game is paused, set up once in the first frame, then never called again',
+    E.onUpdate == nil and paused == nil and first == math.huge and enabled == 1, tostring(first) .. ' ' .. enabled)
+  package.loaded['openmw.core'] = { getRealTime = function() return 50 end, sendGlobalEvent = function() end }
+  package.loaded['openmw.types'] = { Actor = {}, Player = { objectIsInstance = function() return false end } }
+  package.loaded['openmw.interfaces'] = { AI = { getActivePackage = function() end, getTargets = function() return {} end } }
+  package.loaded['openmw.mp'] = { isEnabled = function() return true end, isSystem = function() return true end }
+  local C = dofile('./openmw/files/data/scripts/mp/companion.lua').engineHandlers
+  check('companion.lua: the simulator still calls it in every frame (a cast lasts a second)', C._onDue and C._onDue(0.02) == nil and C._onDue(0.02) == nil)
+  for m, v in pairs(saved) do package.loaded[m] = v or nil end
 end
 
 function M.beats(check)
+  M.dueChecks(check)
   print('OT3-1063 finding 712: what the client does once a second is spread over the second')
-  local perFrame, longest = town(3000)
+  local perFrame, longest, calls = town(3000)
   local worst, first = 0, perFrame[1].n
   for f = 2, #perFrame do if not perFrame[f].late then worst = math.max(worst, perFrame[f].n) end end
   check('every NPC reads itself in its first frame, as before', first == 35, first .. ' of 35')
   check('...and after that never more than a few in one frame, hitches or not', worst <= 8, worst .. ' of 35 in one frame')
   check('...each still once a second at the latest', longest <= 1.0001, string.format('%.3f s', longest))
+  check('OT3-3485: ...and the engine comes to it for that alone, not in every frame', calls <= 1.5, string.format('%.1f calls a second', calls))
 
   package.loaded['scripts.mp.shared'] = nil
   local shared = require('scripts.mp.shared')

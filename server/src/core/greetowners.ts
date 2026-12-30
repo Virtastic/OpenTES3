@@ -23,7 +23,12 @@
 // owners are kept as long: killeffects.ts REPLAY_MS): the bystander's engine keeps the beaten
 // state in the script's local, and would greet the moment the block lifted. Fighting the actor
 // yourself makes you an owner: your own run of the beat greets you.
-import type { ObjRef } from '../proto/ref';
+//
+// OT3-3268: AND OVER A RESTART OF THE SERVER. The rows are kept with the cell's document (CellDoc.fought) and read again the
+// first time the cell is asked about. A bystander's page that played on through the restart holds the greeting back until it hears
+// nothing more of the fight (finding 2003); without the rows it then got the greeting of a fight it had only watched.
+import type { CellDoc } from '../persist/cellstore';
+import { parseRefKey, type ObjRef } from '../proto/ref';
 
 export interface FoughtRow {
   cellKey: string;
@@ -34,6 +39,13 @@ export interface FoughtRow {
   owners: Map<string, number>;
   /** OT3-803: the phase key the first fighter saw the actor in (undefined = unknown). */
   phaseKey?: string;
+  /** OT3-3268: when it was last written to the cell's document (ms). */
+  savedAt?: number;
+}
+/** The cell documents. `read`: undefined = the cell is not loaded. */
+export interface FoughtKeep {
+  read(cellKey: string): NonNullable<CellDoc['fought']> | undefined;
+  write(cellKey: string, rows: NonNullable<CellDoc['fought']>): void;
 }
 
 export class GreetOwners {
@@ -41,7 +53,42 @@ export class GreetOwners {
   static MAX_ROWS = 2048;
   /** Finding 513: at 32 the 33rd fighter pushed out the first, whose greeting was then blocked. */
   static MAX_OWNERS = 1024;
+  /** A further blow by somebody already on the row is written this often: what counts is the hours since the last one. */
+  static RESAVE_MS = 10 * 60_000;
   private rows = new Map<string, FoughtRow>();
+  keep?: FoughtKeep;
+  /** The cells whose stored rows are in `rows`: from then on `rows` is right and the document follows it. */
+  private readonly known = new Set<string>();
+
+  private recall(cellKey: string, now = Date.now()): void {
+    if (this.known.has(cellKey)) return;
+    const stored = this.keep?.read(cellKey);
+    if (!stored) return;
+    this.known.add(cellKey);
+    for (const [refKey, list] of Object.entries(stored)) {
+      const ref = parseRefKey(refKey);
+      if (!ref || !Array.isArray(list)) continue;
+      for (const r of list) {
+        const owners = new Map(Object.entries(r.by ?? {}).filter(([, at]) => now - at <= GreetOwners.MEMORY_MS).sort((a, b) => a[1] - b[1]));
+        const key = GreetOwners.keyOf(cellKey, refKey, r.v), had = this.rows.get(key);
+        if (owners.size === 0) continue;
+        for (const [c, at] of had?.owners ?? []) { owners.delete(c); owners.set(c, at); }
+        this.rows.set(key, { cellKey, ref, ...(r.v !== undefined ? { vphase: r.v } : {}), ...(r.k !== undefined ? { phaseKey: r.k } : {}), ...had, owners });
+      }
+    }
+  }
+
+  /** The cell's document says what the rows say. */
+  save(cellKey: string, now = Date.now()): void {
+    if (!this.keep) return;
+    const out: NonNullable<CellDoc['fought']> = {};
+    for (const row of this.rows.values()) {
+      if (row.cellKey !== cellKey || row.owners.size === 0) continue;
+      row.savedAt = now;
+      (out[row.ref.key] ??= []).push({ ...(row.vphase !== undefined ? { v: row.vphase } : {}), ...(row.phaseKey !== undefined ? { k: row.phaseKey } : {}), by: Object.fromEntries(row.owners) });
+    }
+    this.keep.write(cellKey, out);
+  }
 
   private static keyOf(cellKey: string, refKey: string, vphase?: string): string {
     return `${cellKey}|${refKey}|${vphase ?? ''}`;
@@ -50,6 +97,7 @@ export class GreetOwners {
   /** `charId` fought the actor. Returns the row and whether its owners changed (a new fighter,
    *  or one whose memory had lapsed): only then are the viewers told. */
   note(cellKey: string, ref: ObjRef, vphase: string | undefined, charId: string, now = Date.now()): { row: FoughtRow; changed: boolean } {
+    this.recall(cellKey, now);
     const key = GreetOwners.keyOf(cellKey, ref.key, vphase);
     let row = this.rows.get(key);
     if (row) this.expire(row, now);
@@ -71,30 +119,50 @@ export class GreetOwners {
     row.owners.set(charId, now);
     this.rows.delete(key);
     this.rows.set(key, row);
+    if (!had || now - (row.savedAt ?? 0) > GreetOwners.RESAVE_MS) this.save(cellKey, now);
     return { row, changed: !had };
   }
 
   /** OT3-803: the fight with this actor is over (its death became its fighters' private fact and the
    *  peer stands the copy up again): forget its rows, so a later phase is no bystander of it. */
   forget(cellKey: string, refKey: string): number {
+    this.recall(cellKey);
     let n = 0;
     for (const [key, row] of this.rows) if (row.cellKey === cellKey && row.ref.key === refKey) { this.rows.delete(key); n++; }
+    if (n > 0) this.save(cellKey);
     return n;
   }
 
   /** Finding 775: the fought copy goes on under another key (the quest moved on in the fight), or in another cell. */
   rename(fromCell: string, refKey: string, vphase: string, toCell: string, toPhase: string): void {
+    this.recall(fromCell); this.recall(toCell);
     const from = GreetOwners.keyOf(fromCell, refKey, vphase), row = this.rows.get(from);
     if (!row) return;
     this.rows.delete(from);
     const to = GreetOwners.keyOf(toCell, refKey, toPhase), there = this.rows.get(to);
     this.rows.set(to, { ...row, cellKey: toCell, vphase: toPhase, owners: new Map([...(there?.owners ?? []), ...row.owners]) });
+    this.save(fromCell);
+    if (toCell !== fromCell) this.save(toCell);
+  }
+
+  /** Finding 2921: the blows of `who` at the shared actor were the first of a fight with their own copy, `to`. The shared one's row keeps the others. */
+  toCopy(cellKey: string, refKey: string, to: string, who: ReadonlySet<string>): boolean {
+    this.recall(cellKey);
+    const from = GreetOwners.keyOf(cellKey, refKey), row = this.rows.get(from), moved = [...row?.owners ?? []].filter(([c]) => who.has(c));
+    if (!row || moved.length === 0) return false;
+    for (const [c] of moved) row.owners.delete(c);
+    if (row.owners.size === 0) this.rows.delete(from);
+    const key = GreetOwners.keyOf(cellKey, refKey, to), there = this.rows.get(key);
+    this.rows.set(key, { cellKey, ref: row.ref, vphase: to, ...there, owners: new Map([...(there?.owners ?? []), ...moved]) });
+    this.save(cellKey);
+    return true;
   }
 
   all(): IterableIterator<FoughtRow> { return this.rows.values(); }
 
   /** OT3-815: every row (each phase's variant) on this actor, remembered or lapsed. */
   rowsOf(cellKey: string, refKey: string): FoughtRow[] {
+    this.recall(cellKey);
     const out: FoughtRow[] = [];
     for (const row of this.rows.values()) if (row.cellKey === cellKey && row.ref.key === refKey) out.push(row);
     return out;
@@ -103,6 +171,7 @@ export class GreetOwners {
   /** OT3-902: the characters who landed a blow on the SHARED actor (no fork's copy) in the last
    *  `withinMs`, cell keys compared without case. */
   recentFighters(cellKey: string, refKey: string, withinMs: number, now = Date.now()): string[] {
+    this.recall(cellKey, now);
     const out = new Set<string>();
     const ck = cellKey.toLowerCase();
     for (const row of this.rows.values()) {
@@ -114,6 +183,7 @@ export class GreetOwners {
 
   /** The rows of `cellKey` with a fighter still remembered. */
   rowsIn(cellKey: string, now = Date.now()): FoughtRow[] {
+    this.recall(cellKey, now);
     const out: FoughtRow[] = [];
     for (const [key, row] of this.rows) {
       if (row.cellKey !== cellKey) continue;

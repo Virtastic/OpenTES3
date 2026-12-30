@@ -12,4 +12,5 @@
   because the quest goes on without it: a fight started or allowed (about 100 lines; the player has to strike first, which may cost a bounty), a change of disposition (about 950), reputation (208), things handed
   over that stay in the player's pack. Read only.
 - **Proof:** `server/test/stageenable.test.ts` ("finding 1558") and `lostscript1550.test.ts` (the five errands in the retail tables). Not played.
+- **For a friend who is credited with such a step:** finding [2589](2589-the-price-list-in-my-friends-chest.md).
 - **Needs:** server rebuild only. In the live build 8093645c: yes.

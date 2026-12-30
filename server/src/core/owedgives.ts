@@ -31,15 +31,20 @@
 // Finding 2220: A CREDITED ITEM WAITS A MOMENT FOR SOMEBODY WHO IS TALKING. Friends who choose the same line in the same moment
 // each have its item from their own page; whoever the server heard second had the credited one as well. Their own report of
 // the stage is on its way then, and the item behind it. Not sent only when both have come: a stage their own script wrote gives nothing.
+// Finding 2203: on a line that stands still for longer than the moment, their report comes later than that. So it is not sent
+// before the line has answered once more: what the page had said by then stands in front of the answer.
 import { randomBytes } from 'node:crypto';
 import { guardedTimeout } from './beat';
 import { log } from '../log';
 import type { JsLike } from '../proto/lser';
 import type { Player } from './players';
+import { takesBehind } from './opentakes';
 
 export const SETTLE_MS = 5_000;
 /** How long a credited item waits for the page's own line (finding 2220). */
 export const LINE_HOLD_MS = 1_500;
+/** ...and at the longest for the line to answer (finding 2203); a page is given up after some 12 s. */
+export const LINE_ANSWER_MS = 10_000;
 const MAX_OWED = 64;
 
 /** The records (PlayerStore). */
@@ -48,7 +53,8 @@ export interface GiveStore {
   update(key: string, fn: () => void, flush: 'now'): unknown;
 }
 
-export type OwedGive = { id: string; n: number; base: number; at: number; k?: string; line?: true; held?: Held };
+/** `behind`: so many of a line's have been reported and stand behind an open pickup already (opentakes.ts takesBehind). */
+export type OwedGive = { id: string; n: number; base: number; at: number; k?: string; line?: true; held?: Held; behind?: number };
 /** `said`: their own page reported stage `i` of `q` since; `came`: how many of the item it reported as given by a line or a script (finding 2220). */
 type Held = { q: string; i: number; said?: true; came: number };
 /** An entry of PlayerDoc.gives. `line`: a quest line on the page itself gave it (finding 737); the page has it. */
@@ -90,7 +96,7 @@ export function giveLineItem(p: Player, store: GiveStore | undefined, id: string
   if (!g) { p.peer.sendEvent('AdminGive', { recordId: id, count: n }); return; }
   g.held = { q: q.toLowerCase(), i, came: 0 };
   store?.update(p.charId, () => undefined, 'now');
-  guardedTimeout('line_item', () => {
+  const send = (): void => {
     if (p.owedGives?.includes(g) !== true) return; // the session ended: folded into the pack
     const left = due(g);
     delete g.held;
@@ -100,7 +106,8 @@ export function giveLineItem(p: Player, store: GiveStore | undefined, id: string
     if (left > 0) { g.n = left; g.at = Date.now(); g.base = heldOf(p, store, id) + open; } else { p.owedGives = p.owedGives.filter((x) => x !== g); if (p.owedGives.length === 0) delete p.owedGives; }
     store?.update(p.charId, () => undefined, 'now');
     if (left > 0) p.peer.sendEvent('AdminGive', { recordId: id, count: left, k: k! });
-  }, LINE_HOLD_MS).unref();
+  };
+  guardedTimeout('line_item', () => (p.peer.whenHeard ? p.peer.whenHeard(LINE_ANSWER_MS, send) : send()), LINE_HOLD_MS).unref();
 }
 /** Their own page reports stage `i` of `q`. */
 export function lineSaid(p: Player, q: string, i: number): void {
@@ -120,6 +127,30 @@ export function oweLineItem(p: Player, store: GiveStore | undefined, id: string,
   return Math.max(0, left);
 }
 
+/** Finding 1500: `n` of `id` are reported as given (`line`: by a quest line), and takesBehind has them. The report may be spent on what the
+ *  server credited (a pickup whose answer nobody heard), and the give stays owed: the session's end must not put it behind that pickup again. */
+export function owedBehind(p: Player, id: string, n: number, line: boolean): void {
+  const lc = id.toLowerCase();
+  for (const g of p.owedGives ?? []) {
+    const use = !g.held && (g.line === true) === line && g.id.toLowerCase() === lc ? Math.min(n, g.n - (g.behind ?? 0)) : 0;
+    if (use > 0) { g.behind = (g.behind ?? 0) + use; n -= use; }
+  }
+}
+
+/** Finding 1542: `n` of `id` came out of a container: a give still owed shows only on top of them. A ring taken out of a chest, by a page that
+ *  no longer hears the server, passed for the ring that was given, and nobody had that one. */
+export function owedBeside(p: Player, id: string, n: number): void {
+  const lc = id.toLowerCase();
+  if (n > 0) for (const g of p.owedGives ?? []) if (g.id.toLowerCase() === lc) g.base += n;
+}
+
+/** Finding 1500: how many of a report of `n` of `id` are what the server gave. It sent the give before it answered any pickup that is
+ *  open since (`before`): a page that shows one more has the given one, and may never hear of the other. */
+export function ofGive(p: Player, id: string, n: number, before: number): number {
+  const lc = id.toLowerCase();
+  return Math.min(n, (p.owedGives ?? []).reduce((sum, g) => sum + (!g.line && !g.held && g.at <= before && g.id.toLowerCase() === lc ? g.n - (g.behind ?? 0) : 0), 0));
+}
+
 /** The client reports `n` of `id` in its pack: from here Player.pendingAcquired carries them to the record, and a session
  *  that ends before the next declaration must not fold them in a second time (finding 735). */
 export function owedArrived(p: Player, id: string, n: number, now = Date.now(), byLine = false): void {
@@ -128,11 +159,23 @@ export function owedArrived(p: Player, id: string, n: number, now = Date.now(), 
   const lately = (p.gainedLately ??= new Map());
   for (const [k, g] of lately) if (now - g.at >= SETTLE_MS) lately.delete(k);
   if (lately.size < MAX_OWED) lately.set(lc, { n: (lately.get(lc)?.n ?? 0) + n, at: now });
-  for (const g of p.owedGives ?? []) {
+  if (byLine) { // finding 2164: what a quest line gave is not what the server gave: a gift shows on top of it, and stays owed
+    let own = n;
+    for (const g of p.owedGives ?? []) {
+      if (g.id.toLowerCase() !== lc || g.held) continue;
+      if (g.line) own -= Math.min(own, g.n); else g.base += own; // (a line's item owed before the gift is in its base already: oweGive)
+    }
+  }
+  // Its own kind first (finding 1500): a line's report spent on a gift left the line's marked as reported.
+  for (const g of [...(p.owedGives ?? [])].sort((a, b) => Number((b.line === true) === byLine) - Number((a.line === true) === byLine))) {
     if (left <= 0) break;
-    if (g.id.toLowerCase() !== lc || g.held) continue;
+    if (g.id.toLowerCase() !== lc || g.held || (byLine && !g.line)) continue;
     const use = Math.min(left, g.n);
+    // Finding 1500: owed before it and still owed, it shows only on top of this one (oweGive counted the earlier ones for the later). A
+    // quest's ring, reported and in the pack, passed for the ring the server had given just before and nobody had heard of.
+    if (!byLine) for (const e of p.owedGives!) { if (e === g) break; if (e.id.toLowerCase() === lc) e.base += use; }
     g.n -= use; g.base += use; left -= use;
+    if (g.behind) g.behind = Math.max(0, g.behind - use);
   }
   // Not sent yet: it is their own, and counts against the credited one if a line gave it, not from the floor or a friend (2220).
   const held = byLine ? (p.owedGives ?? []).filter((g) => g.held && g.id.toLowerCase() === lc) : [];
@@ -174,6 +217,7 @@ export function foldOwedGives(p: Player, inv: { id: string; n: number }[], heard
     const have = inv.find((i) => i.id.toLowerCase() === lc);
     if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });
     gives.push(listed(g));
+    takesBehind(p, g.id, g.n - (g.behind ?? 0)); // finding 1500: not a part of what was picked up (closeTakes)
   }
   return gives;
 }
@@ -185,7 +229,7 @@ export const listMore = <T>(had: T[] | undefined, more: readonly T[]): T[] => [.
 /** At a join: the record counts these, and the page reports each once more (it had it unheard, or adds it now). */
 export function creditListed(p: Player, gives: readonly ListedGive[] | undefined): void {
   for (const g of gives ?? []) {
-    const sc = (p.serverCredited ??= new Map()), lc = g.id.toLowerCase();
+    const sc = g.line ? (p.lineCredited ??= new Map()) : (p.serverCredited ??= new Map()), lc = g.id.toLowerCase();
     sc.set(lc, (sc.get(lc) ?? 0) + g.n);
   }
 }

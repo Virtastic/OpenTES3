@@ -43,7 +43,11 @@ namespace MWPhysics
                 , mVelocity(Misc::Convert::toBullet(velocity))
             {
                 m_collisionFilterGroup = me.getBroadphaseHandle()->m_collisionFilterGroup;
-                m_collisionFilterMask = me.getBroadphaseHandle()->m_collisionFilterMask & ~CollisionType_Projectile;
+                // People do not push each other out of the way here, so they are left out before Bullet measures
+                // how far they overlap (OT3-2212, upstream !5790). Only actors get unstuck.
+                assert(isActor(&me));
+                m_collisionFilterMask = me.getBroadphaseHandle()->m_collisionFilterMask
+                    & ~(CollisionType_Projectile | CollisionType_Actor);
             }
 
             // OT3-207: overlaps with another phase's refs do not push us out.
@@ -52,12 +56,10 @@ namespace MWPhysics
                 return btCollisionWorld::ContactResultCallback::needsCollision(proxy) && bodiesCollide(mMe, proxy);
             }
 
-            btScalar addSingleResult(btManifoldPoint& contact, const btCollisionObjectWrapper* colObj0Wrap,
-                int /*partId0*/, int /*index0*/, const btCollisionObjectWrapper* colObj1Wrap, int /*partId1*/,
+            btScalar addSingleResult(btManifoldPoint& contact, const btCollisionObjectWrapper* /*colObj0Wrap*/,
+                int /*partId0*/, int /*index0*/, const btCollisionObjectWrapper* /*colObj1Wrap*/, int /*partId1*/,
                 int /*index1*/) override
             {
-                if (isActor(colObj0Wrap->getCollisionObject()) && isActor(colObj1Wrap->getCollisionObject()))
-                    return 0.0;
                 // ignore overlap if we're moving in the same direction as it would push us out (don't change this to
                 // >=, that would break detection when not moving)
                 if (contact.m_normalWorldOnB.dot(mVelocity) > 0.0)
@@ -187,12 +189,13 @@ namespace MWPhysics
         }
 
         // Now that we have the effective movement vector, apply wind forces to it
-        if (worldData.mIsInStorm && velocity.length() > 0)
+        const StormWind<osg::Vec3f>& wind = windOver(worldData.mSimPeer, actor.mOwnWind, worldData.mSky);
+        if (wind.mStorm && velocity.length() > 0)
         {
             const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
             const float fStromWalkMult = store.get<ESM::GameSetting>().find("fStromWalkMult")->mValue.getFloat();
-            const float angleCos = worldData.mStormDirection * velocity / velocity.length();
-            velocity *= 1.f + fStromWalkMult * angleCos;
+            const float angleCos = wind.mDirection * velocity / velocity.length();
+            velocity *= windPace(fStromWalkMult, angleCos);
         }
 
         Stepper stepper(collisionWorld, actor.mCollisionObject);
@@ -467,8 +470,10 @@ namespace MWPhysics
 
         assert(projectile.mProjectile != nullptr);
 
-        ProjectileConvexCallback resultCallback(
-            projectile.mCaster, projectile.mCollisionObject, btFrom, btTo, *projectile.mProjectile);
+        // OT3-3496: the caster is asked for here, while this step holds the collision world, and not taken along from
+        // the start of the frame: its body may have gone since.
+        ProjectileConvexCallback resultCallback(projectile.mProjectile->getCasterCollisionObject(),
+            projectile.mCollisionObject, btFrom, btTo, *projectile.mProjectile);
         resultCallback.m_collisionFilterMask = CollisionType_AnyPhysical;
         resultCallback.m_collisionFilterGroup = CollisionType_Projectile;
 
@@ -478,9 +483,11 @@ namespace MWPhysics
         assert(shape->isConvex());
         collisionWorld->convexSweepTest(static_cast<const btConvexShape*>(shape), btTransform(btrot, btFrom),
             btTransform(btrot, btTo), resultCallback);
+        resultCallback.settle();
 
-        projectile.mPosition
-            = Misc::Convert::toOsg(projectile.mProjectile->isActive() ? btTo : resultCallback.m_hitPointWorld);
+        // Not isActive(): another shot may have struck this one meanwhile, and then the callback has no point.
+        projectile.mPosition = Misc::Convert::toOsg(
+            resultCallback.m_hitCollisionObject != nullptr ? resultCallback.m_hitPointWorld : btTo);
     }
 
     btVector3 addMarginToDelta(btVector3 delta)

@@ -1,6 +1,7 @@
 // Modified by Virtastic (https://virtastic.app) for OpenTES3, 2025-2026.
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "skyutil.hpp"
+#include "starfield.hpp"
 
 #include <algorithm>
 #include <array>
@@ -36,6 +37,7 @@
 #include <components/fallback/fallback.hpp>
 
 #include <components/sceneutil/statesetupdater.hpp>
+#include <components/sceneutil/teststill.hpp>
 
 #include "../mwbase/environment.hpp"
 
@@ -652,7 +654,7 @@ namespace MWRender
 #endif
     }
 
-    osg::ref_ptr<osg::Node> createStarDome()
+    osg::ref_ptr<osg::Node> createStarDome(bool quads)
     {
         // Rows by elevation in degrees; sky.frag takes the direction from the vertex and the fade from its alpha.
         constexpr int sides = 24;
@@ -662,23 +664,37 @@ namespace MWRender
         osg::ref_ptr<osg::Vec4Array> colors = new osg::Vec4Array(osg::Array::BIND_PER_VERTEX);
         osg::ref_ptr<osg::Vec2Array> uvs = new osg::Vec2Array;
         osg::ref_ptr<osg::DrawElementsUShort> tris = new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLES);
-        for (const auto& [elevation, alpha] : rows)
-            for (int i = 0; i < sides; ++i)
+        if (quads) // OT3-3716: the stars themselves in place of a dome that covers the sky
+        {
+            const StarField::Mesh field = StarField::build();
+            for (const StarField::Point& p : field.mPoints)
             {
-                const float up = osg::DegreesToRadians(elevation);
-                const float around = 2.f * osg::PIf * static_cast<float>(i) / sides;
-                verts->push_back(osg::Vec3f(std::cos(up) * std::cos(around), std::cos(up) * std::sin(around), std::sin(up)) * radius);
-                colors->push_back(osg::Vec4f(0.f, 0.f, 0.f, alpha));
-                uvs->push_back(osg::Vec2f());
+                verts->push_back(osg::Vec3f(p.mAt.x, p.mAt.y, p.mAt.z) * radius);
+                colors->push_back(osg::Vec4f(p.mColour.x, p.mColour.y, p.mColour.z, p.mAlpha));
+                uvs->push_back(osg::Vec2f(p.mU, p.mV));
             }
-        for (int row = 0; row + 1 < static_cast<int>(rows.size()); ++row)
-            for (int i = 0; i < sides; ++i)
-            {
-                const int next = (i + 1) % sides;
-                for (int v : { row * sides + i, row * sides + next, (row + 1) * sides + next, row * sides + i,
-                         (row + 1) * sides + next, (row + 1) * sides + i })
-                    tris->push_back(static_cast<unsigned short>(v));
-            }
+            tris->assign(field.mTriangles.begin(), field.mTriangles.end());
+        }
+        else
+        {
+            for (const auto& [elevation, alpha] : rows)
+                for (int i = 0; i < sides; ++i)
+                {
+                    const float up = osg::DegreesToRadians(elevation);
+                    const float around = 2.f * osg::PIf * static_cast<float>(i) / sides;
+                    verts->push_back(osg::Vec3f(std::cos(up) * std::cos(around), std::cos(up) * std::sin(around), std::sin(up)) * radius);
+                    colors->push_back(osg::Vec4f(0.f, 0.f, 0.f, alpha));
+                    uvs->push_back(osg::Vec2f());
+                }
+            for (int row = 0; row + 1 < static_cast<int>(rows.size()); ++row)
+                for (int i = 0; i < sides; ++i)
+                {
+                    const int next = (i + 1) % sides;
+                    for (int v : { row * sides + i, row * sides + next, (row + 1) * sides + next, row * sides + i,
+                             (row + 1) * sides + next, (row + 1) * sides + i })
+                        tris->push_back(static_cast<unsigned short>(v));
+                }
+        }
         osg::ref_ptr<osg::Geometry> dome = new osg::Geometry;
         dome->setName("omw-star-dome");
         dome->setUseDisplayList(false);
@@ -690,6 +706,8 @@ namespace MWRender
 
         osg::StateSet* stateset = dome->getOrCreateStateSet();
         stateset->addUniform(new osg::Uniform("starLayer", 1.f));
+        if (quads)
+            stateset->getUniform("starLayer")->set(2.f); // sky.frag omwStarQuad
         // light added to the sky; the target's alpha stays as it is
         stateset->setAttributeAndModes(
             new osg::BlendFunc(osg::BlendFunc::SRC_ALPHA, osg::BlendFunc::ONE, osg::BlendFunc::ZERO, osg::BlendFunc::ONE));
@@ -1339,6 +1357,9 @@ namespace MWRender
         // limit dt to avoid large particle emissions if there are jumps in the simulation time
         // 0.2 seconds is the same cap as used in Engine's frame loop
         dt = std::min(dt, 0.2);
+#ifdef OMW_TEST_HOOKS
+        SceneUtil::TestStill::clock().seedDrops(); // OT3-1193: the emitter places the drops right after this
+#endif
         return ConstantRateCounter::numParticlesToCreate(dt);
     }
 

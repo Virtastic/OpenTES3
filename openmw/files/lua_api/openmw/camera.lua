@@ -219,6 +219,11 @@
 -- @function [parent=#camera] isBaseViewDistancePicked
 -- @return #boolean
 
+--- Whether the graphics card is what makes the frames long and the page answers with a coarser picture (OpenTES3).
+-- The view distance is best left alone then. Always false on the desktop.
+-- @function [parent=#camera] isCardTheLimit
+-- @return #boolean
+
 --- Return the current view distance.
 -- @function [parent=#camera] getViewDistance
 -- @return #number

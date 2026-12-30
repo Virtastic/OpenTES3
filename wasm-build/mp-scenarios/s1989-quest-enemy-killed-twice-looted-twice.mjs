@@ -8,7 +8,7 @@
 //   2. A takes the blade: the skeleton champion stands for A and not for B.
 //   3. A kills it and takes the iron shield it carries.
 //   4. B takes their own copy of the blade: the champion stands for B, who kills it and takes their own shield.
-//   5. A opens the body once more: no second shield. No open or take was refused, and the shared world recorded no death.
+//   5. A opens the body once more: no second shield. No open or take was refused, and each death was its own killer's alone.
 //   6. VERDICT 1844, of its own: A reloads the page. The body lies there for A as they left it, and opened again it gives no second shield (findings
 //      1842 and 1844: without A's own record of it, it is full again). That the record outlives two weeks is proven by dungeontwice1844.test.ts only.
 // SEAMS: PositionCell into the barrow, the activate: hook on the blade, hitn: blows, the loot: hook on the body, toughen.
@@ -63,8 +63,9 @@ export default async function run(ctx) {
   if (solSkip('-22,16')(ctx)) return;
   const [a, b] = await pairIn(ctx, HUT, 'n89', [1989, 1990]);
   await Promise.all([toughen(ctx, a, 8), toughen(ctx, b, 8)]);
-  const kills = () => srvEvents(ctx, 'world.kill').filter((e) => String(e.refId).toLowerCase() === FOE).length;
-  const kills0 = kills();
+  // Whose death each was. (Not world.kill: that is the tally of the world's own scripts, and it counts every kill.)
+  const deaths = () => srvEvents(ctx, 'phase.phase_copy_death').filter((e) => String(e.recordId).toLowerCase() === FOE);
+  const deaths0 = deaths().length;
   const refused0 = srvEvents(ctx, 'phase.refused').length;
 
   // --- 1. both by the blade.
@@ -86,7 +87,8 @@ export default async function run(ctx) {
   assert.equal(await countOf(a, BLADE), 1, 'A holds the blade once');
   const refused = srvEvents(ctx, 'phase.refused').slice(refused0).filter((e) => /^Container/.test(String(e.name)));
   assert.equal(refused.length, 0, `opens or takes were refused: ${JSON.stringify(refused.slice(0, 5))}`);
-  assert.equal(kills(), kills0, `the shared world recorded a death of ${FOE}, which only a quest brings in`);
+  const own = deaths().slice(deaths0);
+  assert.ok(own.length === 2 && own.every((e) => e.chars === 1), `each death of ${FOE} is its own killer's alone: ${JSON.stringify(own)}`);
   noLuaErrors(a, b);
 
   // --- 6. A comes back to a body that is searched. Its own verdict: the steps before are judged already.

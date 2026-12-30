@@ -42,6 +42,17 @@ namespace MWMP
     {
         return (itemMark & wornMarks) != 0 && !itemWorn;
     }
+
+    /** Finding 2907: the scripts of a thing that are about the PLACE where it lies. Tarhiel's journal lets him fall and
+     *  cries out on the player once somebody is near, and remembers that it did. The original keeps that memory wherever
+     *  the journal goes; a journal the network makes anew (a trader's goods, a chest, a friend's body, a drop) has none,
+     *  so the shop it lay in heard the cry, and he fell outside Seyda Neen. Lower case. */
+    inline constexpr std::string_view sScriptsOfAPlace[] = { "fallingscript" };
+    /** `lies`: it is the thing of the game's own files, lying where they put it. */
+    constexpr bool placeScriptRuns(bool lies)
+    {
+        return lies;
+    }
 }
 
 #endif

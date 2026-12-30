@@ -16,7 +16,7 @@ export interface PlayerPose {
   pitch: number; // u8, 0..255 = -pi/2..+pi/2
   flags: number; // u8: bit0 run, bit1 sneak, bit2 jump-edge, bit3 use (attacking), bit4 weaponDrawn, bit5 spellReady, bits6-7 which attack while bit3 is set (1 chop, 2 slash, 3 thrust)
   animVel: number; // u8, 0..255 = 0..2x base walk speed
-  counter: number; // u8: bit0 = bytes 18-19 hold a u16 sample time (peer actor poses; PROTOCOL.md)
+  counter: number; // u8: bit0 = bytes 18-19 hold a u16 sample time (peer actor poses); bits 1-4 a creature's stride, animVel then its moment (PROTOCOL.md; relayed as they are)
 }
 
 // ------------------------------------------------------------- quantization

@@ -1,10 +1,14 @@
 #ifndef GAME_MWWORLD_SCENE_H
 #define GAME_MWWORLD_SCENE_H
 
+#include <osg/Object>
 #include <osg/Vec2i>
 #include <osg/Vec4i>
 #include <osg/ref_ptr>
 
+#include "arrivalbehindmenu.hpp"
+#include "gridarrival.hpp"
+#include "loginarrival.hpp"
 #include "positioncellgrid.hpp"
 #include "simanchorgrid.hpp"
 #include "roomentry.hpp"
@@ -23,6 +27,7 @@
 #include <components/misc/constants.hpp>
 
 #include "../mwmp/areaprefetch.hpp"
+#include "../mwmp/bodyahead.hpp"
 #include "../mwmp/walkahead.hpp"
 #include "../mwmp/kithold.hpp"
 
@@ -93,6 +98,7 @@ namespace MWWorld
         void prefetchArrival(const ESM::RefId& cellId, const osg::Vec3f& pos);
         void prefetchBodies(
             const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key);
+        bool bodyMade(const std::string& key); // see MWBase::World
         /// The player waits in MWMP::kBootRoom, until the next cell load: nothing around it is worth fetching.
         void setBootRoom() { mBootRoom = true; }
         void prefetchShown(const std::vector<ESM::RefId>& items); // see MWBase::World
@@ -100,6 +106,9 @@ namespace MWWorld
 #endif
 
     private:
+        /// Finding 2788: a login, and the script on \a ref would lock or hide something for good if it heard of an arrival.
+        bool loginCosts(const Ptr& ref) const;
+
         struct ChangeCellGridRequest
         {
             osg::Vec3f mPosition;
@@ -110,6 +119,7 @@ namespace MWWorld
         CellStore* mCurrentCell; // the cell the player is in
         CellStoreCollection mActiveCells;
         bool mCellChanged;
+        LoginArrival mLoginArrival; // a multiplayer page only
         RoomEntry<ESM::RefId, ESM::RefNum> mRoomEntry; // sim peer only
         bool mCellLoaded = false;
         MWWorld::World& mWorld;
@@ -137,6 +147,9 @@ namespace MWWorld
         std::vector<osg::ref_ptr<SceneUtil::WorkItem>> mWorkItems;
 
         std::optional<ChangeCellGridRequest> mChangeCellGridRequest;
+        GridArrival<CellStore> mArrival; // empty unless ?gridsteps=1
+        void endArrival(bool whole = false);
+        ArrivalBehindMenu<ESM::RefNum> mArrivalBehindMenu; // finding 2664, a multiplayer page only
 
         void insertCell(CellStore& cell, Loading::Listener* loadingListener,
             const DetourNavigator::UpdateGuard* navigatorUpdateGuard);
@@ -204,6 +217,8 @@ namespace MWWorld
 
         void preloadCells(float dt);
 #ifdef __EMSCRIPTEN__
+        /// OT3-3253: does this frame's part of a grid change on foot. False: nothing left to do in parts, change it now.
+        bool arriveInParts(const ChangeCellGridRequest& request);
         // The browser build's preloader runs inline (no worker threads), so it is off. Instead the
         // page is told which model files the nearby door destinations and exterior cells will need,
         // and fetches their bytes in the background; the cell is still built when it is entered.
@@ -233,6 +248,9 @@ namespace MWWorld
         void addSummoned(const ESM::RefId& effect, std::vector<std::string_view>& models);
         void addBrought(CellStore& cell, std::vector<std::string_view>& models);
         std::set<ESM::RefId> mIdleNamed; // items, effects, records
+        MWMP::BodyAhead<osg::ref_ptr<const osg::Object>> mBodyAhead; // OT3-3712
+        // Made once: getModelInstance keeps the skeletons it has used. If the body was not shown after all, the next pays.
+        std::set<std::string, std::less<>> mBodySkeletons;
         std::set<const CellStore*> mIdleCells; // the active cells addBrought has looked through
         int mIdleRound = 0;
         MWMP::KitHold<ESM::RefId> mKitHold;
@@ -304,6 +322,9 @@ namespace MWWorld
 
         void playerMoved(const osg::Vec3f& pos);
 
+        /// The cell in the middle of the active grid (outdoors).
+        const osg::Vec2i& getCurrentGridCenter() const { return mCurrentGridCenter; }
+
         void changePlayerCell(CellStore& newCell, const ESM::Position& position, bool adjustPlayerPos);
 
         CellStore* getCurrentCell();
@@ -316,6 +337,14 @@ namespace MWWorld
         /// MWScript's CellChanged for a script on something in \a cell (nullptr: a global script).
         /// On the sim peer a room answers for itself (roomentry.hpp); everything else is hasCellChanged.
         bool hasCellChangedFor(const CellStore* cell) const;
+
+        /// Finding 2788: the page takes a returning character home at the end of this frame (loginarrival.hpp).
+        void announceLoginArrival() { mLoginArrival.announced(); }
+
+        /// Finding 2664: the script on \a ref asks MenuMode and is told \a open.
+        void scriptAskedMenuMode(const Ptr& ref, bool open);
+        /// MWScript's CellChanged for the script on \a ref (empty: a global script).
+        bool scriptAskedCellChanged(const Ptr& ref, bool menuOpen);
 
         bool hasCellLoaded() const { return mCellLoaded; }
 

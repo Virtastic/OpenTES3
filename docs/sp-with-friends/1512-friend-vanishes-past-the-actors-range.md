@@ -10,7 +10,9 @@
   distance again without the exemption and hid the body.
 - **Fix (OT3-2725, engine rebake and page):** past the range a few other players are drawn as far as the land is, and fade in its
   last tenth. Not everybody: 100 people can stand in the loaded cells, and drawing is most of a frame on the low setting.
-  - Places: 8 on low, 24 on mid and on an integrated GPU, all on high (`[Game] far players`, written by the page).
+  - Places: 5 on low and on an integrated GPU, 24 on mid, all on high (`[Game] far players`, written by the page). The Christmas
+    release has 8 on low and 24 on an integrated GPU; 5 is the rest of a full party (OT3-3529, January, page and server, not run).
+    `[fx] off = ["farfriends"]`, or `?farfriends=0` for one player: nobody, as before this finding.
   - Who gets them (`mwmp/farplayers.hpp`, chosen once a frame): members of the own party first, then the nearest. Who has a place
     counts as a tenth nearer, so two people do not take it from each other in turns.
   - Where the land ends: the live view distance, which the page lowers by itself on a slow machine. The party neither is drawn past it.
@@ -20,5 +22,5 @@
   Who has no place is hidden as before and has no size; the guards of [1511](1511-blood-of-a-hidden-friend-froze-the-page.md) are for them.
 - **Known:** somebody past the range who loses their place, or gets one, goes or comes at once, without a fade.
 - **Proof:** `farcreatures.test.ts` with `mwmp/test/farplayers_test.cpp` (the choice, compiled and run on the host) and the source
-  rules. Not seen in a browser yet, and the cost of the 8 bodies on low is not measured: two players, one with `?tier=low`, 5,000 units
+  rules. Not seen in a browser yet, and the cost of the far bodies is measured only once (s2189, 8 of them on low: 34.5 to 39.3 ms and 42.1 to 44.6 ms a frame, processor-bound machine): two players, one with `?tier=low`, 5,000 units
   apart outdoors.

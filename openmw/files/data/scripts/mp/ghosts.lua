@@ -42,7 +42,7 @@ ghosts.PLAYER_PHASE = '\0player'
 local CHAMELEON = 75
 local FADE_SECONDS = 0.5
 
-local deps = {} -- { playerObjOf(id) -> puppet object }
+local deps = {} -- { playerObjOf(id) -> puppet object, mayHurt(id) -> may our player hurt that one now }
 local players = {} -- playerId -> { want = bool, applied = n, obj }
 local actorsG = {} -- gid -> { gid, of, cellKey, ref, net, recordId, dead, obj, applied, ending, endAt }
 local byObj = {} -- ghost obj.id -> gid
@@ -58,8 +58,9 @@ local retired = {} -- obj.id -> obj
 --     blocks us nor takes our arrows/bolts/blows, and is not activatable (isGhost);
 --   * PLAYERS DO NOT BLOCK PLAYERS (SessionWelcome.flags.playerCollision == false) while world
 --     pvp is off: a stranger's body gets PLAYER_PHASE. Party members stay untagged so a heal bolt
---     still lands on them (we walk past them: phasefilter.hpp avatarBodiesPass, finding 688); with pvp on every body stays solid (the client does not know who is
---     in a duel with whom, and a duel needs bolts that land).
+--     still lands on them (we walk past them: phasefilter.hpp avatarBodiesPass, finding 688); with pvp on every body stays solid.
+--     Finding 2523: untagged as well is whoever we may hurt (a duel, two flags, the Arena; MP_PvpPairs): our spell flies here,
+--     and it went through an opponent who was not in our party.
 -- Either way OUR body is tagged VIEWER_PHASE (setViewerTag): two tagged objects with disjoint
 -- keys never meet (mwphysics/phasefilter.hpp), and an untagged one meets everything.
 local bodies = {}
@@ -143,7 +144,8 @@ function ghosts.bodyKey(id)
     local p = players[id]
     if p and p.want then return ghosts.GHOST_PHASE end
     local f = flags()
-    if f.playerCollision == false and f.pvp ~= true and not partyIds[id] then return ghosts.PLAYER_PHASE end
+    if f.playerCollision == false and f.pvp ~= true and not partyIds[id]
+        and not (deps.mayHurt and deps.mayHurt(id)) then return ghosts.PLAYER_PHASE end
     return nil
 end
 local function applyBody(id, obj)

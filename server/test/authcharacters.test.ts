@@ -22,7 +22,7 @@ async function adopt(accounts: AccountStore, name: string) {
   const id = accounts.provisionalCharacterId();
   const c = accounts.adoptCharacter(account, id, name);
   await accounts.flush();
-  return c as Exclude<typeof c, 'full' | 'exists'>;
+  return c as Exclude<typeof c, 'full' | 'exists' | 'later'>;
 }
 
 async function boot(t: { after(fn: () => unknown): void }) {

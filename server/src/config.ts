@@ -20,6 +20,7 @@ import { parseLayerSettings, type LayerSettings } from './gateway/layers';
 import { RESPAWN_DELAY_DEFAULT_SEC, RESPAWN_DELAY_MAX_SEC } from './core/deathwait';
 import { envValue } from './envnames';
 import { ENGINE_PHASE_BITS } from './phase/budget';
+import { LINE_LEAST_MS, LINE_MOST_MS } from './core/lines';
 import { AGGRO_BOUNDS, AGGRO_DEFAULTS, type AggroSettings } from './core/aggro';
 
 export interface Config {
@@ -330,6 +331,8 @@ export interface Config {
     containerSeedFallback: boolean;
     /** OT3-381: true = a lock one player picked or keyed open stays open for everyone (the old rule); false (default) = per character. */
     handUnlocksShared: boolean;
+    /** Finding 791: the 65 quest items the game only hands out (letters, writs, Trueflame's pieces) are bound as other quest items are. */
+    bindHandedOut: boolean;
     /** OT3-278 economy fix: a merchant purse delta must come from that merchant's talker, by an
      *  amount a barter could make, rate-limited. enforce = refuse the rest; observe = count+log. */
     merchantGoldCheck: 'enforce' | 'observe' | 'off';
@@ -339,6 +342,8 @@ export interface Config {
     /** OT3-640: game hours (world clock) after which a merchant's sold FIXED stock (first-seen,
      *  not a restocking entry) returns, per item; quest and bound items never do. 0 = never. */
     fixedStockRestockHours: number;
+    /** Finding 1960: a purchase leaves a trader's restocking goods on the shelf, as in the original. false: gone for everybody for 24 game hours. */
+    restockingStays: boolean;
     /** Refuse a put into a shared row (merchant stock) of an item the sender does not hold. */
     refuseUnownedPuts: boolean;
     /** A contained (quarantined) account may not trade (as for drops and puts). Probation no
@@ -361,7 +366,13 @@ export interface Config {
     /** OT3-1063 finding 063: characters stored with an ability's points off (core/abilityrepair.ts). 'apply' is a data operation. */
     abilityRepair: 'off' | 'report' | 'apply';
     /** Finding 942: at login, repair a character a defect fixed since left stuck, where the record proves it (core/stuckrepair.ts). */
-    stuckRepair: 'off' | 'report' | 'apply' };
+    stuckRepair: 'off' | 'report' | 'apply';
+    /** Finding 2547: two stories that can only go on from a step back (core/journalback.ts). 'apply' changes stored journals. */
+    stuckJournal?: 'off' | 'report' | 'apply';
+    /** Finding 2595 (core/unreaddeaths.ts): quest kills struck off unread before the mend. 'apply' opens them again. */
+    unreadDeaths?: 'off' | 'report' | 'apply';
+    /** Finding 2266 (core/lostwalks.ts): somebody a quest sent off on a dead line stands still for good. 'apply' changes stored characters. */
+    lostWalks?: 'off' | 'report' | 'apply' };
   /** OT3-641 (core/respawnpace.ts): how soon a shared death of an ordinary content actor is
    *  forgotten in a cell many characters use. All game hours on the world clock. */
   respawn: { busyHours: number; busyVisitors: number; windowHours: number; killerHoldHours: number };
@@ -455,11 +466,32 @@ export interface Config {
      *  dialogue read them), while the drawn sky keeps restSky's part; 'sky': the clock is the sky
      *  (the OT3-278 behaviour: under restSky = shared only whole days reach the clock). */
     restClock?: 'character' | 'sky';
+    /** OT3-1063 finding 748: the days the world's calendar moves on while a character is logged out
+     *  (about 30 for one real one). 'world' (default): they pass for that character too; 'own': they do
+     *  not, so a contract, a room or a disease does not run down overnight. */
+    offlineDays?: 'own' | 'world';
+    /** Finding 2501: a werewolf who dies and comes back in town wakes in the morning, a man again. */
+    wolfDeathEndsNight: boolean;
+    /** OT3-1063 findings 2695, 2696: whoever dies without whom a quest is over for good stands again after two game hours (phase/comeback.ts). false: they stay dead. */
+    secondTry: boolean;
+    /** OT3-1063 finding 2747: whoever was credited one of sixteen main-quest steps before 4 December without the thing its line hands over gets it at a login, once. */
+    oldStepThings: boolean;
     // affected because the rule keys on co-present members beyond the first.
     difficulty: number;
     // OT3-289: the attacker's client plays an NPC hit's sound/blood/flinch at swing time
     // (puppet.lua predictHit); health and death still come from the peer. Default off (OT3-1093).
     hitPrediction?: boolean;
+    /** Finding 1796: an enemy led far from where its fight began goes home a minute after it (strayhome.lua). */
+    strayMonstersGoHome?: boolean;
+    /** Finding 2533 (worldstate.ts besideField): a player's body also has the keys its own world has in the outdoor cells beside its own. */
+    fightsOverBorders?: boolean;
+    /** Finding 2363 (core/homethings.ts): what is laid down in a stronghold or the factor's estate is seen only in the world it was laid down in. */
+    homeThingsApart?: boolean;
+    /** Finding 1919 (core/lines.ts): the slowest line, ms there and back, whose blows also land where the enemy stood when the player saw it. 0 = off. */
+    forgivenLineMs?: number;
+    /** Finding 1906 (core/arrivalshield.ts): nothing hurts a character behind the loading screen of a login or a door, until
+     *  the picture is there or the player acts; a minute, a door 20 s at most. Default off: the maintainer decides. */
+    arrivalShield?: boolean;
     // OT3-278: do players' bodies block each other on a viewer's screen? 'off' (default) = a
     // stranger's body is intangible to you while world PvP is off (party members stay solid);
     // 'on' = every body collides, as before.
@@ -474,6 +506,14 @@ export interface Config {
     // Finding 2097 (core/content-table.ts storyGoesOnWith): two friends have the same order to kill, one strikes. 'shared' = dead for both;
     // 'needed' = the friend who struck no blow keeps the person while another quest they have begun still needs them to speak.
     partyKill?: 'shared' | 'needed';
+    // Finding 1797 (core/helperrewards.ts): the 40 gold for helping with a quest step: 'friend' = for every friend who reaches it; 'step' = once.
+    helperGold?: 'friend' | 'step';
+    // Finding 1604 (core/quests.ts HELD_BY): BM_Draugr 100 and BM_CursedCaptain 40 are not credited to a friend before the quest each of them shuts is done.
+    partyHoldSteps?: boolean;
+    // Finding 2332 (storyGoesOnWith too): two friends are on a quest that somebody must survive, one kills them: 'shared' = it has failed for both; 'killer' = for the killer alone.
+    partyFailure?: 'shared' | 'killer';
+    // Finding 684 (phase/partyphase.ts): friends who are together, but not with the leader: 'own' = each in their own story; 'together' = they share one.
+    partyAway?: 'own' | 'together';
     // OT3-294: downed, not dead (core/downed.ts). false = OT3-174 exactly as before.
     downed?: boolean;
     downedWhenAlone?: boolean;
@@ -492,6 +532,13 @@ export interface Config {
     stuckCooldownMin?: number;
     /** OT3-1076: seconds a dead player lies before the respawn (core/deathwait.ts); 0 = at once. */
     respawnDelaySeconds?: number;
+    /** Finding 2430: how long nobody attacks a respawned player on their own account. */
+    respawnGraceSeconds?: number;
+    /** Finding 2430: an enemy that was fighting a player when they died begins no fight with them any more (OPENMW_MP_DEATH_ENDS_AGGRO). */
+    deathEndsAggro?: boolean;
+    /** Finding 2804 (core/comeback.ts): the dead come back behind the town door, not outside it, when the outside would kill them again:
+     *  a vampire by day, a bounty of 5000 or more, a death close to that door. */
+    respawnInside?: boolean;
   };
   engine: {
     enforce: 'warn' | 'refuse' | 'off';
@@ -521,8 +568,9 @@ export interface Config {
   /** OT3-1743: the live per-effect kill list. `off` names look effects (FX_EFFECTS) every browser
    *  boots without, exactly as with that effect's ?x=0 (a player's explicit ?x= still wins).
    *  Published on GET /worlds as `fx: { off }`; read at boot, so an edit takes a restart of the
-   *  server (opentes3-mp), never a rebake. Default empty. */
-  fx: { off: string[] };
+   *  server (opentes3-mp), never a rebake. Default empty. `on` (OT3-1127) names what no browser does
+   *  unasked (FX_ASKED); left out when empty, and `off` wins. */
+  fx: { off: string[]; on?: string[] };
   /** OT3-1077: the sim peer's MMO-style threat table (core/aggro.ts), passed as OPENMW_MP_AGGRO. */
   aggro: AggroSettings;
   // M7 world state.
@@ -683,11 +731,15 @@ export interface Config {
     lodNearHz: number;
     lodMidHz: number;
     lodFarHz: number;
+    /** OT3-3660: the party is sent at lodMidHz past lodMidRadius too, and walked there by the page. */
+    lodPartyMid?: boolean;
     // Relayed to clients in SessionWelcome: how hard the client degrades distant AVATARS.
     // "full" is the pre-G2 behaviour and exists as the measurement control.
     renderLod: 'full' | 'tiered';
     // Hard ceiling on fully-simulated avatars per client. 0 = no cap (radius alone).
     lodNearMaxAvatars: number;
+    /** OT3-1063 finding 1912: ...and up to this many while the page holds its frame rate. 0 = never more. */
+    lodNearRoomAvatars?: number;
     /** OT3-197: most other players one client is sent (party members always included). 0 = no cap. */
     maxVisiblePlayers?: number;
     /** OT3-278: character record size (JSON bytes) past which a join logs player.doc_large and notes a doc_size anomaly. 0 = off. */
@@ -948,6 +1000,16 @@ function parseRespawnDelay(t: Tree): number {
     ? v : fail('[rules].respawnDelaySeconds', `a number of seconds >= 0 and <= ${RESPAWN_DELAY_MAX_SEC}`);
 }
 
+/** Finding 2430: [rules] respawnGraceSeconds. 5 is what the simulator does unasked (avatars.lua RESPAWN_GRACE_S, OT3-788), and only a longer
+ *  one ends at the player's own first blow; 60 is the most the simulator takes. */
+export const RESPAWN_GRACE_DEFAULT_SEC = 5, RESPAWN_GRACE_MAX_SEC = 60;
+function parseRespawnGrace(t: Tree): number {
+  const v = (t['rules'] as Tree | undefined)?.['respawnGraceSeconds'];
+  if (v === undefined) return RESPAWN_GRACE_DEFAULT_SEC;
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= RESPAWN_GRACE_MAX_SEC
+    ? v : fail('[rules].respawnGraceSeconds', `a number of seconds >= 0 and <= ${RESPAWN_GRACE_MAX_SEC}`);
+}
+
 /** OT3-647: the player's /stuck in [rules]. */
 function parseStuck(t: Tree) {
   const ranged = (key: string, dflt: number, hi: number): number => {
@@ -1037,7 +1099,9 @@ function optNum(t: Tree, sec: string, key: string, dflt: number): number {
 
 /** OT3-1077: [aggro]. A number outside the engine's clamp is refused at boot. */
 function aggroConfig(t: Tree): AggroSettings {
-  const out: AggroSettings = { ...AGGRO_DEFAULTS };
+  const out: AggroSettings = { ...AGGRO_DEFAULTS, hirelings: optStrArray(t, 'aggro', 'hirelings', []).map((id) => id.trim().toLowerCase()) };
+  // They travel in one "key=value;hired=id,id" string.
+  if (out.hirelings.length > 32 || out.hirelings.some((id) => !/^[^,;=]{1,64}$/.test(id))) fail('[aggro] hirelings', 'at most 32 record ids, without , ; or =');
   out.enabled = optBool(t, 'aggro', 'enabled', AGGRO_DEFAULTS.enabled);
   out.resetHeal = optBool(t, 'aggro', 'resetHeal', AGGRO_DEFAULTS.resetHeal);
   for (const [k, [lo, hi]] of Object.entries(AGGRO_BOUNDS) as [keyof typeof AGGRO_BOUNDS, readonly [number, number]][]) {
@@ -1077,17 +1141,23 @@ export const RENDERER_FAMILIES = ['chrome-desktop', 'chrome-android', 'edge', 'f
 
 /** OT3-1065: the graphics overhaul's looks, indoors too: play/index.html omwOutdoorLooks() (keep in step). */
 export const OUTDOOR_FX = [
-  'lampamb', 'lampshadow', 'roomshape', 'lavalight', 'peoplecap', 'moonlight', 'suncap', 'lampcolour', 'daycolour', 'contact', // lamps, moon and shadows
-  'smaa', // edges
-  'distland', 'seastate', 'shore',
+  'lampamb', 'lampshadow', 'roomshape', 'shadeshape', 'skycurve', 'dullrock', 'agediron', 'farflame', 'softdark', 'lavalight', 'cleanhair', 'peoplecap', 'moonlight', 'moonsoft', 'lownight', 'lowsky', 'suncap', 'snowsoft', 'lampcolour', 'flameglow', 'flamebreath', 'daycolour', 'contact', 'cloudshade', // lamps, moon and shadows
+  'smaa', 'calmleaves', 'worldedge', // edges
+  'roomcolour',
+  'snoweye', // the eye over white ground
+  'distland', 'seastate', 'shore', 'waterhue', 'bodysplash', 'wakefoam',
   'ghosts', // people at another stage of a quest
-  'stars', 'grasstint', 'wind', 'grain', 'relief', 'ownstage', 'todease', 'blizzard', 'mirror', 'farlamps', 'farhills', 'plume', 'watercut', 'rainlite', 'lowfog', 'animblend',
+  'stars', 'starlite', 'grasstint', 'treeshade', 'wetshade', 'softrim', 'wind', 'grain', 'grainfar', 'relief', 'ownstage', 'todease', 'blizzard', 'calmflash', 'shelter', 'dryroof', 'mirror', 'snugshadow', 'ownshadow', 'farlamps', 'farpose', 'swapease', 'farbeasts', 'smallfar', 'farleave', 'sharpland', 'farhills', 'groundpass', 'plume', 'plumewind', 'ashnight', 'fulldust', 'steamfade', 'eventrail', 'ashstream', 'evenlight', 'grit', 'splash', 'rainlamps', 'farrain', 'windowlight', 'watercut', 'watercull', 'refrdist', 'smoothmap', 'ripplebody', 'whitewater', 'fallfoam', 'fallripple', 'fallspeed', 'rainlite', 'lowfog', 'stormfog', 'meshround', 'meshflat', 'weaponclose', 'stormsight', 'cityfog', 'animblend', 'legturn', 'bodyslope',
   'idlegestures', // the gestures of people who stand about
+  'onename', // no name plate over the player the game's own label names
 ] as const;
 /** Findings 827, 829, 830, 1420: not looks, but the WebGPU path's off switches: play/index.html omwGpuSwitches (keep in step). */
-export const WEBGPU_FX = ['startbytes', 'exact', 'wgappear', 'wgfadehold', 'wgkeep', 'wgshipped'] as const; // startbytes: finding 1930, exact: 2074, either renderer
+export const WEBGPU_FX = ['startbytes', 'exact', 'farfriends', 'killstep', 'dynres', 'wgappear', 'wgfadehold', 'wgkeep', 'wgshipped'] as const; // startbytes: finding 1930, exact: 2074, farfriends: OT3-3529 (other players past the actors' range), killstep: OT3-3641 (less memory after a run the browser killed), dynres: OT3-1127, either renderer
 /** OT3-1743: the look effects [fx] off may name: play/index.html OMW_FX_EFFECTS (keep in step). */
 export const FX_EFFECTS = ['ssao', 'godrays', 'volfog', 'hdr', 'adapt', 'filmic', 'caustics', 'foam', 'uwcolor', 'pbr', 'gennormals', 'bloom', 'vd24k', 'grass', ...WEBGPU_FX, ...OUTDOOR_FX] as const;
+
+/** OT3-1127: what a browser does only when [fx] on names it (or its own address asks): play/index.html, body.fx.on. */
+export const FX_ASKED = ['dynres', 'cardtier', 'calmflash', 'applecap', 'truemem'] as const; // cardtier: OT3-1134; calmflash: OT3-1263, a look that is off on every tier; applecap: OT3-1229; truemem: OT3-3641
 
 /** OT3-1743: [fx]. Optional table: none = nothing off. */
 function parseFx(t: Tree): Config['fx'] {
@@ -1095,7 +1165,11 @@ function parseFx(t: Tree): Config['fx'] {
   for (const f of off) {
     if (!(FX_EFFECTS as readonly string[]).includes(f)) fail('[fx].off', `effects from ${FX_EFFECTS.join('|')} (got "${f}")`);
   }
-  return { off: [...new Set(off)] };
+  const on = optStrArray(t, 'fx', 'on', []);
+  for (const f of on) {
+    if (!(FX_ASKED as readonly string[]).includes(f)) fail('[fx].on', `effects from ${FX_ASKED.join('|')} (got "${f}"); the looks are on per tier`);
+  }
+  return { off: [...new Set(off)], ...(on.length ? { on: [...new Set(on)] } : {}) };
 }
 
 /** OT3-258: [renderer]. Optional table: a config without it keeps WebGL2 for everyone. */
@@ -1363,9 +1437,11 @@ function validate(t: Tree): Config {
       containerSeedWaitMs: optNonNeg(t, 'economy', 'containerSeedWaitMs', 2500),
       containerSeedFallback: optBool(t, 'economy', 'containerSeedFallback', true),
       handUnlocksShared: optBool(t, 'economy', 'handUnlocksShared', false),
+      bindHandedOut: optBool(t, 'economy', 'bindHandedOut', false),
       merchantGoldCheck: optEnum(t, 'economy', 'merchantGoldCheck', ['enforce', 'observe', 'off'] as const, 'enforce'),
       merchantPurse: optEnum(t, 'economy', 'merchantPurse', ['character', 'shared'] as const, 'character'),
       fixedStockRestockHours: optNonNeg(t, 'economy', 'fixedStockRestockHours', 72),
+      restockingStays: optBool(t, 'economy', 'restockingStays', false),
       refuseUnownedPuts: optBool(t, 'economy', 'refuseUnownedPuts', true),
       containTrade: optBool(t, 'economy', 'containTrade', true),
       newAccountSalesHours: optNonNeg(t, 'economy', 'newAccountSalesHours', 24),
@@ -1374,7 +1450,10 @@ function validate(t: Tree): Config {
     },
     persist: { progressFlushMs: optNonNeg(t, 'persist', 'progressFlushMs', 1500), viewIdleDays: optNonNeg(t, 'persist', 'viewIdleDays', 60),
       abilityRepair: optEnum(t, 'persist', 'abilityRepair', ['off', 'report', 'apply'] as const, 'report'),
-      stuckRepair: optEnum(t, 'persist', 'stuckRepair', ['off', 'report', 'apply'] as const, 'apply') },
+      stuckRepair: optEnum(t, 'persist', 'stuckRepair', ['off', 'report', 'apply'] as const, 'apply'),
+      stuckJournal: optEnum(t, 'persist', 'stuckJournal', ['off', 'report', 'apply'] as const, 'report'),
+      unreadDeaths: optEnum(t, 'persist', 'unreadDeaths', ['off', 'report', 'apply'] as const, 'report'),
+      lostWalks: optEnum(t, 'persist', 'lostWalks', ['off', 'report', 'apply'] as const, 'report') },
     respawn: {
       busyHours: optRange(t, 'respawn', 'busyHours', 12, 1, 72),
       busyVisitors: optRange(t, 'respawn', 'busyVisitors', 6, 2, 64),
@@ -1417,15 +1496,32 @@ function validate(t: Tree): Config {
       timeSkip: reqEnum(t, 'rules', 'timeSkip', ENUM_OPTIONS['rules.timeSkip']),
       restSky: optEnum(t, 'rules', 'restSky', ['shared', 'personal'] as const, 'shared'),
       restClock: optEnum(t, 'rules', 'restClock', ['character', 'sky'] as const, 'character'), // OT3-1096
+      offlineDays: optEnum(t, 'rules', 'offlineDays', ['own', 'world'] as const, 'world'), // finding 748
+      wolfDeathEndsNight: optBool(t, 'rules', 'wolfDeathEndsNight', false), // finding 2501
+      secondTry: optBool(t, 'rules', 'secondTry', true), // findings 2695, 2696
+      oldStepThings: optBool(t, 'rules', 'oldStepThings', true), // finding 2747
       difficulty: reqSignedNum(t, 'rules', 'difficulty'),
       hitPrediction: optBool(t, 'rules', 'hitPrediction', false), // OT3-1093: off by default
+      strayMonstersGoHome: optBool(t, 'rules', 'strayMonstersGoHome', false),
+      fightsOverBorders: optBool(t, 'rules', 'fightsOverBorders', false), // finding 2533
+      homeThingsApart: optBool(t, 'rules', 'homeThingsApart', false),
+      forgivenLineMs: ((v) => v === 0 || (v >= LINE_LEAST_MS && v <= LINE_MOST_MS) ? v
+        : fail('[rules] forgivenLineMs', `0 (off) or ${LINE_LEAST_MS}..${LINE_MOST_MS} ms`))(optNum(t, 'rules', 'forgivenLineMs', 0)),
+      arrivalShield: optBool(t, 'rules', 'arrivalShield', false), // finding 1906
       playerCollision: optEnum(t, 'rules', 'playerCollision', ['on', 'off'] as const, 'off'),
       partyCredit: optEnum(t, 'rules', 'partyCredit', ['adjacent', 'any'] as const, 'adjacent'),
       partyTarget: optEnum(t, 'rules', 'partyTarget', ['leader', 'needed', 'story'] as const, 'leader'), // findings 1802, 2270
       partyKill: optEnum(t, 'rules', 'partyKill', ['shared', 'needed'] as const, 'shared'), // finding 2097
+      helperGold: optEnum(t, 'rules', 'helperGold', ['friend', 'step'] as const, 'friend'), // finding 1797
+      partyHoldSteps: optBool(t, 'rules', 'partyHoldSteps', false), // finding 1604
+      partyFailure: optEnum(t, 'rules', 'partyFailure', ['shared', 'killer'] as const, 'shared'), // finding 2332
+      partyAway: optEnum(t, 'rules', 'partyAway', ['own', 'together'] as const, 'own'), // finding 684
       ...parseDowned(t),
       ...parseStuck(t),
       respawnDelaySeconds: parseRespawnDelay(t),
+      respawnGraceSeconds: parseRespawnGrace(t),
+      deathEndsAggro: optBool(t, 'rules', 'deathEndsAggro', true), // finding 2430
+      respawnInside: optBool(t, 'rules', 'respawnInside', false), // finding 2804
     },
     presence: parsePresence(t),
     social: parseSocial(t),
@@ -1563,8 +1659,10 @@ function validate(t: Tree): Config {
       lodNearHz: reqPosNum(t, 'limits', 'lodNearHz'),
       lodMidHz: reqPosNum(t, 'limits', 'lodMidHz'),
       lodFarHz: reqPosNum(t, 'limits', 'lodFarHz'),
+      lodPartyMid: optBool(t, 'limits', 'lodPartyMid', true),
       renderLod: reqEnum(t, 'limits', 'renderLod', ENUM_OPTIONS['limits.renderLod']),
       lodNearMaxAvatars: reqNum(t, 'limits', 'lodNearMaxAvatars'),
+      lodNearRoomAvatars: optCount(t, 'limits', 'lodNearRoomAvatars', 0),
       maxVisiblePlayers: optNum(t, 'limits', 'maxVisiblePlayers', 50),
       playerDocSoftBytes: optNum(t, 'limits', 'playerDocSoftBytes', 2_000_000),
       relayCrowdThreshold: optCount(t, 'limits', 'relayCrowdThreshold', 12),

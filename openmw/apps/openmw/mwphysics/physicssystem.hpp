@@ -17,6 +17,7 @@
 #include <osg/BoundingBox>
 #include <osg/Quat>
 #include <osg/Timer>
+#include <osg/Vec3f>
 #include <osg/ref_ptr>
 
 #include <components/vfs/pathutil.hpp>
@@ -26,6 +27,7 @@
 
 #include "collisiontype.hpp"
 #include "raycasting.hpp"
+#include "stormwind.hpp"
 
 namespace osg
 {
@@ -73,18 +75,17 @@ namespace MWPhysics
 
     struct LOSRequest
     {
-        LOSRequest(const std::weak_ptr<Actor>& a1, const std::weak_ptr<Actor>& a2);
         std::array<std::weak_ptr<Actor>, 2> mActors;
-        std::array<const Actor*, 2> mRawActors;
-        bool mResult;
-        bool mStale;
-        int mAge;
+        std::array<const Actor*, 2> mRawActors; // the lower address first
+        bool mResult = false;
+        bool mStale = false;
+        int mAge = 0;
     };
-    bool operator==(const LOSRequest& lhs, const LOSRequest& rhs) noexcept;
 
     struct ActorFrameData
     {
-        ActorFrameData(Actor& actor, bool inert, bool waterCollision, float slowFall, float waterlevel, bool isPlayer);
+        ActorFrameData(Actor& actor, bool inert, bool waterCollision, float slowFall, float waterlevel, bool isPlayer,
+            const StormWind<osg::Vec3f>& ownWind);
         osg::Vec3f mPosition;
         osg::Vec3f mInertia;
         const btCollisionObject* mStandingOn;
@@ -108,6 +109,7 @@ namespace MWPhysics
         const bool mWaterCollision;
         const bool mSkipCollisionDetection;
         const bool mIsPlayer;
+        const StormWind<osg::Vec3f> mOwnWind; // the sim peer only (stormwind.hpp)
     };
 
     struct ProjectileFrameData
@@ -115,7 +117,6 @@ namespace MWPhysics
         explicit ProjectileFrameData(Projectile& projectile);
         osg::Vec3f mPosition;
         osg::Vec3f mMovement;
-        const btCollisionObject* mCaster;
         const btCollisionObject* mCollisionObject;
         Projectile* mProjectile;
     };
@@ -123,8 +124,8 @@ namespace MWPhysics
     struct WorldFrameData
     {
         WorldFrameData();
-        bool mIsInStorm;
-        osg::Vec3f mStormDirection;
+        const bool mSimPeer;
+        const StormWind<osg::Vec3f> mSky;
     };
 
     template <class Ptr, class FrameData>

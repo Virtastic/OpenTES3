@@ -55,6 +55,10 @@ namespace MWMechanics
          *  and an actor that still had players in it resets (forgives; heals with resetHeal). */
         void idle(const MWWorld::Ptr& actor, AiSequence& seq);
 
+        /** Finding 2251: a friend of `actor` follows the other side now (a Command), and the engine ends `actor`'s fight with
+         *  it (AiSequence::stack): its players have not left it, so it keeps its wounds. */
+        void noteTruce(const MWWorld::Ptr& actor);
+
         /** One line: the actor's table, highest first ("pid=3:42.0* pid=4:12.5"; * = current). */
         std::string describe(const MWWorld::Ptr& actor);
     }

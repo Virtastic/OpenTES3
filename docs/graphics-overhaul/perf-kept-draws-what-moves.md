@@ -34,7 +34,23 @@ A small host model (the real slot table and back-off, my model of the rest) did 
 
 **The fix:** the callback remembers its mesh, and a copy gets its own. **Built: finding 1422, `66acd1393`** on `ot3-fan-b4-wgdevice` (23 December), with a host test (`scenekeep.test.ts`, third story) that shows the wrong shape before and the right picture after. It needs an engine bake and has not run in the game. Until then the gain and "the 340 are the merged pieces" are unmeasured. Worth about 1.5 ms on high at Hla Oad (340 x 4.3 µs, computed).
 
-**What confirms it on the next build,** in a still outdoor view on high, 20 s or more after its load:
+**Seen on the next build (OT3-2635, 24 December): the explanation holds.** `65b8c54f` has the fix, and its runs of 23 December saved the counters. Still views outdoors on high:
+
+| view | leaves | not kept | reasons, a frame | re-skinned meshes | moved for each |
+|---|---|---|---|---|---|
+| s2009 edge-night, before | 1,543 | 91 | moved 47, value 36, kind 7, new 1 | 23 | 2.0 |
+| s2009 edge-night, after | 1,649 | 126 | moved 82, value 36, kind 7, new 1 | 44 | 1.9 |
+| s2005 Balmora, afternoon | 1,465 | 141 | moved 129, kind 5, value 4, new 2 | 77 | 1.7 |
+
+- Every draw that is not kept has a reason, and `moved` goes with the re-skinned bodies. At Hla Oad on `e737b718`, which printed no reasons yet, about 40 draws were not kept for each of them.
+- `keepTexture`, `keepUniform` and `keepChain` are 0.
+- **Not shown:** no view was taken at the same place on both builds, and the 1.5 ms are still computed. Counts from loaded machines are good, times are not.
+- `value` is 36 at night: draws that read a value their state does not set. Read on 24 December (OT3-3486): the sky's. All its parts share one
+  shader, and each part's state gave only the names it uses itself. The picture was right; the draws were built anew every frame. The state above them
+  gives them all on the next build, and the engine then names, once each, whatever is still missing (`[gpu] draws not kept: no value for`).
+- From now on s2005 and s2009 print all this after each view, in a line that begins with `KEPT`.
+
+**What was to confirm it on that build,** in a still outdoor view on high, 20 s or more after its load:
 
 | look at | without the fix | with it |
 |---|---|---|

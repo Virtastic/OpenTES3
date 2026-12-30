@@ -80,5 +80,5 @@ test('1664: behind the loading screen each piece is flushed and flagged at once,
   w.prefetch(ahead.slice(0, 2), true);
   await w.wait(1500);
   assert.deepEqual(log, ['data 100', 'flush', 'flag 100', 'data 101', 'flush', 'flag 101']);
-  srcMatch(readFileSync(join(process.cwd(), '..', 'play', 'streamfs.js'), 'utf8'), /started\(\) \{[^\n]*if \(S\.worker && !\/\[\?&\]storeflush=1\\b\/\.test\(_q\)\) tell\(\{ inPlay: 1 \}\); \}/);
+  srcMatch(readFileSync(join(process.cwd(), '..', 'play', 'streamfs.js'), 'utf8'), /started\(\) \{[\s\S]{0,600}if \(S\.worker && !\/\[\?&\]storeflush=1\\b\/\.test\(_q\)\) tell\(\{ inPlay: 1 \}\);\s*\}/);
 });

@@ -13,6 +13,7 @@ namespace SceneUtil
         float mSize = 45.f;
         float mFalloffDepth = 300.f;
         bool mFalloff = false;
+        bool mByAngle = true; // false: the falloff goes by the distance alone (OT3-2838: right for particles)
     };
 
     struct DistortionConfig

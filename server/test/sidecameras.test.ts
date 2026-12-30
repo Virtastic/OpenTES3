@@ -15,10 +15,10 @@ const src = (...p: string[]): string => readFileSync(join(root, 'openmw', ...p),
 const engine = existsSync(join(root, 'openmw')) ? {} : { skip: 'openmw/ is not part of the server image' };
 
 const SAME = 'one value everywhere, or set by each material';
-const MATERIAL = Object.fromEntries(['emissiveMult', 'specStrength', 'skinAmount', 'distortionStrength', 'viewmodelDepth', 'matF0', 'matParams',
-  'useTreeAnim', 'selfGrain', 'layerGrain', 'layerPuddle', 'ghostLook', 'sky', 'wetCoverMap'].map((n) => [n, SAME]));
+const MATERIAL = Object.fromEntries(['emissiveMult', 'specStrength', 'skinAmount', 'distortionStrength', 'viewmodelDepth', 'viewmodelShade', 'matF0', 'matParams',
+  'useTreeAnim', 'selfGrain', 'layerGrain', 'whiteWater', 'layerPuddle', 'ghostLook', 'flameBreath', 'windowGlow', 'sky', 'wetCoverMap'].map((n) => [n, SAME]));
 const WATER = {
-  ...MATERIAL, osg_Fog_density: 'read by no shader', playerPos: 'read by grass only',
+  ...MATERIAL, playerPos: 'read by grass only',
   near: 'the eye\'s own frustum', far: 'as near', skyBlendingStart: 'as near', projectionMatrix: 'as near',
   windSpeed: 'a tree sways in the water as it does above it', webDayCap: 'the lamps by day, as above the water', sunDirectness: 'the sun behind clouds, as above',
 };
@@ -27,7 +27,7 @@ const HARMLESS: Record<string, Record<string, string>> = {
     pbrEnvSky: 'the hemisphere above the water', pbrEnvHorizon: 'as pbrEnvSky', pbrEnvGround: 'as pbrEnvSky' },
   reflection: { ...WATER, osg_Fog_color: 'the scene\'s own', aerialHaze: 'what is mirrored stands in the same air', pbrState: 'and in the same rain', wetState: 'as pbrState',
     pbrEnvSky: 'as pbrState', pbrEnvHorizon: 'as pbrState', pbrEnvGround: 'as pbrState' },
-  figure: { ...MATERIAL, osg_Fog_color: 'no fog: scale 0', osg_Fog_density: 'read by no shader', playerPos: 'read by grass only', isReflection: 'false is right',
+  figure: { ...MATERIAL, osg_Fog_color: 'no fog: scale 0', playerPos: 'read by grass only', isReflection: 'false is right',
     windSpeed: 'no tree in there', clipPlane: 'constant 0' },
 };
 

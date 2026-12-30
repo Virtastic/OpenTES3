@@ -40,6 +40,9 @@ and the ripple map (OT3-1174).
 
 ## Cheapest visible wins
 
+- **LT1, written 24 December 2026 (ot3-january, not played yet), not as the draft below:** the die comes from the *server's* clock
+  (`mwmp/sharedlightning.hpp`), not the game's. Two players' game clocks may lie 2.4 real seconds either side of the server's before
+  anything corrects them, so the draft's strikes would still have come seconds apart.
 - **LT1 (P2, all tiers, CPU only): lightning from a shared seed.** Derive the strike roll from
   `hash(region, floor(serverGameSeconds x 4))` instead of the world prng, so every client in the region rolls the
   same strike at the same quarter-second (distance/thunder sound pick from the same hash). No new message: the clock

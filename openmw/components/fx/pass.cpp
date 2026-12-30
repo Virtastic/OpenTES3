@@ -368,6 +368,13 @@ float omw_EstimateFogCoverageFromUV(vec2 uv)
 
     void Pass::prepareStateSet(osg::StateSet* stateSet, const std::string& name) const
     {
+        // OT3-1127: one program for a pass, not one for every change of the picture's size: WebGL2 compiled and linked
+        // the whole chain anew each time, and WebGPU looked every module up again.
+        if (mProgram)
+        {
+            applyProgram(stateSet);
+            return;
+        }
         osg::ref_ptr<osg::Program> program = new osg::Program;
         if (mType == Type::Pixel)
         {
@@ -395,7 +402,13 @@ float omw_EstimateFogCoverageFromUV(vec2 uv)
             program->addBindAttribLocation("_omw_Vertex", 0);
         }
 
-        stateSet->setAttribute(program);
+        mProgram = program;
+        applyProgram(stateSet);
+    }
+
+    void Pass::applyProgram(osg::StateSet* stateSet) const
+    {
+        stateSet->setAttribute(mProgram);
 
         if (mBlendSource && mBlendDest)
             stateSet->setAttributeAndModes(new osg::BlendFunc(mBlendSource.value(), mBlendDest.value()));
@@ -409,6 +422,7 @@ float omw_EstimateFogCoverageFromUV(vec2 uv)
         mVertex = nullptr;
         mFragment = nullptr;
         mCompute = nullptr;
+        mProgram = nullptr;
         mCompiled = false;
     }
 

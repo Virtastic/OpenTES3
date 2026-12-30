@@ -26,12 +26,19 @@ namespace MWPhysics
         };
     }
 
+    bool ActorConvexCallback::meets(const btBroadphaseProxy* proxy) const
+    {
+        if (proxy->m_collisionFilterGroup != CollisionType_Projectile)
+            return bodiesCollide(mMe, proxy);
+        const auto* shot = static_cast<const btCollisionObject*>(proxy->m_clientObject);
+        const btCollisionObject* shooter
+            = static_cast<const Projectile*>(shot->getUserPointer())->getCasterCollisionObject();
+        return shooter == nullptr || phasesCollide(shooter, mMe);
+    }
+
     btScalar ActorConvexCallback::addSingleResult(
         btCollisionWorld::LocalConvexResult& convexResult, bool normalInWorldSpace)
     {
-        if (convexResult.m_hitCollisionObject == mMe)
-            return 1;
-
         // override data for actor-actor collisions
         // vanilla Morrowind seems to make overlapping actors collide as though they are both cylinders with a diameter
         // of the distance between them For some reason this doesn't work as well as it should when using capsules, but

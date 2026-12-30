@@ -178,13 +178,30 @@ function friend.settled(now, nw, gap)
     end
     return now - r.since > friend.SETTLE_S and r.tries < 3 and gap > friend.SETTLE_GAP
 end
+-- A HAIR OF TURN IS A TURN. A biped is in its turn state for ANY non-zero rotation and plays the turn clip at a speed
+-- proportional to it (character.cpp effectiveRotation, turnSpeed): facing the server's heading to the last rounding
+-- error, every puppet that had turned stood frozen mid-turn afterwards -- a friend's arm on turnleft1h at a fixed time
+-- 1.5 s after a blow (s194, Jenkins #256), the 2026-10-21 re-shoot's "half-turned" pose. Under DEADBAND the body is
+-- facing: no turn, so the stance's idle plays.
+-- OT3-3330: ...ONCE THE HEADING STANDS. Held back while they were still turning, a turn slower than some 18 degrees a second
+-- was given a degree at a time, and in between the engine left the turn state (0.05 s after the last turn): somebody who
+-- looked round slowly trembled, 5 to 9 times a second.
+friend.DEADBAND = 0.02 -- rad, ~1.1 degrees
+friend.STILL = 1e-4 -- rad in a frame: one step of the wire's heading is a little less
+function friend.turn(target, curYaw)
+    local yaw = target.yaw or curYaw
+    local err = shared.shortestArc(yaw - curYaw)
+    local turning = friend.lastYaw ~= nil and math.abs(shared.shortestArc(yaw - friend.lastYaw)) >= friend.STILL
+    friend.lastYaw = yaw
+    return (turning or math.abs(err) >= friend.DEADBAND) and err or 0
+end
+friend.GAIT_KEEP_S = 0.3 -- the gait a creature's copy was last told goes on so long without a word of it (OT3-3165)
+friend.STRIDE_MAX = 3 -- times the pace of its gait, for a copy in step with its creature (OT3-3165; mwmp/stride.hpp has the same)
 -- OT3-1063 finding 1910: HOW THEY STAND: heading, look, sneaking and what is in the hands, for a friend's copy that is not
 -- walked in this frame. The heading and the weapon were only given on the way to a place, so a copy that had arrived
 -- before it was told (a place still loading: frames of a second and more) kept the ones it was made with.
 function friend.stand(target, curYaw, curPitch, stance)
-    local turn = shared.shortestArc((target.yaw or curYaw) - curYaw)
-    if math.abs(turn) < 0.02 then turn = 0 end -- YAW_DEADBAND
-    mp.puppetControls(self, 0, 0, turn, false, (target.pitch or 0) - curPitch, false, shared.bit(target.flags, 1))
+    mp.puppetControls(self, 0, 0, friend.turn(target, curYaw), false, (target.pitch or 0) - curPitch, false, shared.bit(target.flags, 1))
     friend.arms(target.flags, stance)
 end
 -- Posture: a friend with a sword out looks like it. Purely visual here -- the puppet never
@@ -440,7 +457,7 @@ end
 -- priority: at that pair the swing deleted the character's weapon idle until the engine next
 -- refreshed it. At Block on the arms and torso the swing shows over the idle and leaves it in
 -- place; the legs stay at WeaponLowerBody, under the walk (s120). (The frozen half-turn after a
--- blow was the yaw steering, YAW_DEADBAND.)
+-- blow was the yaw steering, friend.turn.)
 local function swingPriority(anim)
     local P, G = anim.PRIORITY, anim.BONE_GROUP
     local up = P.Block or P.Weapon
@@ -551,7 +568,7 @@ local equipRetryUntil = 0
 -- movement, sideMovement, yawChange, jump (pitch, run and sneak keep their value)
 local function zeroControls() mp.puppetControls(self, 0, 0, 0, false) end
 
-local bit, shortestArc = shared.bit, shared.shortestArc
+local bit = shared.bit
 
 -- True when the request went out (false: the last one is still landing).
 local function requestSnap(target, why, force)
@@ -796,7 +813,6 @@ local CATCHUP_S = 0.15
 -- (s172 #161: 91 u behind at p50 while the wire was 14). The engine honours up to this factor
 -- for puppets only (character.cpp).
 local PUPPET_MAX_SPEED = 1.25
-local YAW_DEADBAND = 0.02 -- rad, ~1.1 degrees: below it a puppet is facing, not turning
 local gaitScale = {} -- OT3-1082: [run] -> mp.gaitSpeedScale, once the body's animations answer; .creature: is it one
 
 -- OT3-1063 (finding 012): WHAT ANOTHER ENGINE'S MAGIC SHOWS ON THIS BODY (scripts/mp/effectfx.lua).
@@ -805,14 +821,54 @@ local gaitScale = {} -- OT3-1082: [run] -> mp.gaitSpeedScale, once the body's an
 -- the applied effect ends). A glow is the looping static of an effect that is never applied to a
 -- copy (a shield, a burning body), kept in the glow book until the relay's remove or its expiry.
 local glowBook = EffectFx.newBook()
+-- THE WOUND OF A BLOW THAT TOOK HEALTH: the thud, the armour it met, the blood. Asked by MP_Stats for the bar that fell, and
+-- by MP_Kill for the blow that killed a private copy (finding 2905).
+function friend.wound(data, resync)
+    core.sound.playSound3d('Health Damage', self)
+    if type(data.arm) == 'string' then core.sound.playSound3d(data.arm, self) end -- finding 2100: it met armour
+    local recent = core.getRealTime() - lastSwingAt <= SWING_FEEL_WINDOW_S
+    local hit = type(data.hit) == 'table' and data.hit or {}
+    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+    print(string.format('[mp] wound on %s dying=%s ours=%s point=%s ring=%s', friend.whoIs(), tostring(dead or data.hp ~= nil and (data.hp.c or 1) <= 0),
+        tostring(recent), tostring(recent and lastSwingPos ~= nil or type(hit.x) == 'number'), friend.playing('Health Damage'))) -- s2491
+    -- @testhook end
+    if not (I.Combat and I.Combat.spawnBloodEffect) then return end
+    if recent and lastSwingPos then
+        I.Combat.spawnBloodEffect(lastSwingPos)
+    elseif type(hit.x) == 'number' and type(hit.y) == 'number' and type(hit.z) == 'number' then
+        -- Finding 2905: also in the first report we hear of this body (it names this moment's blow): on a slow line our own
+        -- first blow is answered when the swing is long over.
+        I.Combat.spawnBloodEffect(require('openmw.util').vector3(hit.x, hit.y, hit.z)) -- OT3-1220b: the holder's contact point
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', hit.x, hit.y, hit.z)) -- s1580's contact check
+        -- @testhook end
+    elseif not recent and not resync
+        and core.getRealTime() - magicFxAt > OTHERS_BLOOD_MAGIC_WINDOW_S
+        and next(EffectFx.bookWanted(glowBook, core.getRealTime())) == nil then
+        local at = othersBloodPos()
+        if at then
+            I.Combat.spawnBloodEffect(at) -- OT3-1220
+            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+            print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', at.x, at.y, at.z)) -- s1580
+            -- @testhook end
+        end
+    end
+end
 local glowShown = {} -- effect id -> true: its glow is on this body
 local glowCheckAt = 0
+-- OT3-3667: the lights the simulator named (MP_BodyFlash) of effects that burn on: until the relay of the spell takes over
+-- (0.3 s later). A book of its own: a burning body bleeds from no blow, but the blow of a burning blade does draw blood.
+local flashBook = EffectFx.newBook()
 local function effectRecord(id) return EffectFx.effectRecord(core, id) end
 local function hitModel(eff) return EffectFx.hitModel(types, eff) end
 local function playHitSound(eff) EffectFx.playHitSound(core, self, eff) end
-local function playBurst(id, before) EffectFx.playBurst(core, types, self, id, before) end
+-- The simulator's word may have shown the same light already (or shows it next): once.
+local function flashDue(id, told) return not mp.flashDue or mp.flashDue(self, id, told) end
+local function playBurst(id, before) EffectFx.playBurst(core, types, self, id, before or not flashDue(id, false)) end
 local function refreshGlow(now)
-    local add, remove = EffectFx.diff(glowShown, EffectFx.bookWanted(glowBook, now))
+    local wanted = EffectFx.bookWanted(glowBook, now)
+    for id in pairs(EffectFx.bookWanted(flashBook, now)) do wanted[id] = true end
+    local add, remove = EffectFx.diff(glowShown, wanted)
     if #add == 0 and #remove == 0 then return end
     local anim = require('openmw.animation')
     for _, id in ipairs(remove) do
@@ -831,7 +887,7 @@ local function refreshGlow(now)
     end
 end
 local function glowTick(now)
-    if now < glowCheckAt or (glowBook.list[1] == nil and next(glowShown) == nil) then return end
+    if now < glowCheckAt or (glowBook.list[1] == nil and flashBook.list[1] == nil and next(glowShown) == nil) then return end
     glowCheckAt = now + 1
     refreshGlow(now)
 end
@@ -1208,6 +1264,17 @@ local function onUpdate(dt)
     local run = (bit(target.flags, 0) and (steering or tgtV >= 20)) or (steering and gap2d > 48)
     if run then runUntil = now + RUN_HOLD_S end
     run = run or now < runUntil
+    -- OT3-3165: A CREATURE'S LEGS WHERE THE CREATURE'S ARE. It goes on in surges, in step with its legs: with the copy's
+    -- legs at the same moment (mwmp/stride.hpp) the foot on the ground stays there, if the copy goes along with the surge.
+    -- And the gait is the creature's own: the run flag is guessed from its pace, which a surge throws out.
+    local most, stride, strides = PUPPET_MAX_SPEED, nil, nil
+    if gaitScale.creature and not flying and gap2d <= 48 then
+        stride, strides = interp:stride(now)
+        -- Poses further apart than interp.lua's STRIDE_GAP say nothing of the stride. The last gait told goes on for a moment:
+        -- by the flag's guess instead, each such hole changed the animation and began the stride at its first step.
+        if stride then gaitScale.toldRun, gaitScale.toldAt = stride >= 4, now end
+        if gaitScale.toldAt and now - gaitScale.toldAt < friend.GAIT_KEEP_S then run = gaitScale.toldRun end
+    end
     -- AHEAD OF A WALKING TARGET: DO NOT TURN AROUND. Steering at the target point from in front
     -- of it means a bearing ~180 degrees off the way the NPC is walking: the puppet spun round,
     -- stood (movement is zero past 60 degrees), the target passed, it spun back -- NPCs "doing
@@ -1223,14 +1290,7 @@ local function onUpdate(dt)
     -- CATCHUP_S. The split uses the heading the body HAS this frame: that is the one the engine
     -- moves it along (character.cpp). Out of steering (close and standing still) only the
     -- target's own velocity is followed, so a slow shuffle is still mirrored.
-    -- A HAIR OF TURN IS A TURN. A biped is in its turn state for ANY non-zero rotation and plays
-    -- the turn clip at a speed proportional to it (character.cpp effectiveRotation, turnSpeed):
-    -- facing the server's heading to the last rounding error, every puppet that had turned stood
-    -- frozen mid-turn afterwards -- a friend's arm on turnleft1h at a fixed time 1.5 s after a blow
-    -- (s194, Jenkins #256), the 2026-10-21 re-shoot's "half-turned" pose. Under YAW_DEADBAND the
-    -- body is facing: no turn, so the stance's idle plays.
-    local yawErr = shortestArc((target.yaw or curYaw) - curYaw)
-    if math.abs(yawErr) < YAW_DEADBAND then yawErr = 0 end
+    local yawErr = friend.turn(target, curYaw)
     -- Finding 1754: who had turned to greet you (on this page alone) spun round in one picture when they walked on.
     -- 16 rad/s is the AI's own fastest turn for a body of speed 200 (steering.hpp getAngularVelocity).
     if actorKey ~= nil then yawErr = math.max(-16 * dt, math.min(16 * dt, yawErr)) end
@@ -1259,6 +1319,8 @@ local function onUpdate(dt)
         top = top * g
     end
     if actorKey == nil then top = friend.keepPace(now, flying and math.sqrt(tgtV * tgtV + (vz or 0) ^ 2) or tgtV, top) end
+    -- A surge at its height is two to three times the pace of the gait (OT3-3165): so fast only where the creature goes so fast.
+    if stride then most = math.max(most, math.min(friend.STRIDE_MAX, PUPPET_MAX_SPEED * tgtV / top)) end
     local cx, cy = vx, vy
     if steering then cx, cy = vx + gx / math.max(CATCHUP_S, interp.next), vy + gy / math.max(CATCHUP_S, interp.next) end
     -- OT3-1063 finding 380: A LEVITATING OR SWIMMING COPY MOVES IN 3D. The engine moves it along its
@@ -1276,16 +1338,19 @@ local function onUpdate(dt)
         if not steering and not vertGap and tgtV < 20 and math.abs(cz) < 20 then fwd, side, flyPitch = 0, 0, nil end
     else
         -- (The heading it moves along is the one it will have: the engine turns the body before it moves it.)
-        fwd, side = Interp.bodyControls(cx, cy, curYaw + yawErr, top, PUPPET_MAX_SPEED)
+        fwd, side = Interp.bodyControls(cx, cy, curYaw + yawErr, top, most)
         -- A puppet that only needs to creep less than a step stands; the hysteresis above decides
         -- when it steers again.
         if not steering and tgtV < 20 then fwd, side = 0, 0 end
     end
     fwd, side = fwd * share, side * share
+    if stride then fwd, side = Interp.holdGait(fwd, side, stride) end
     interp:orderedControls(fwd, side, curYaw + yawErr, top, flyPitch)
     -- Look up and down too (avatar.lua applies the input's pitch the same way); a flying copy
-    -- that is moving holds the pitch that carries its vertical motion.
-    mp.puppetControls(self, fwd, side, yawErr, jumped, (flyPitch or target.pitch or 0) - curPitch, run, bit(target.flags, 1))
+    -- that is moving holds the pitch that carries its vertical motion, and is told where the friend looks beside it:
+    -- an archer leans into the aim, and one who rose with the bow drawn was bent straight up (OT3-3331).
+    mp.puppetControls(self, fwd, side, yawErr, jumped, (flyPitch or target.pitch or 0) - curPitch, run, bit(target.flags, 1),
+        flyPitch and (target.pitch or 0) or nil, stride, strides)
     friend.arms(target.flags, stance)
 end
 
@@ -1408,6 +1473,12 @@ return guard.script(waking({
             -- Absent tier (a server predating G2, or renderLod = "full") means near: the
             -- fallback must be full fidelity, never a silent degrade.
             tier = e.tier or TIER_NEAR
+            -- OT3-3714: not seen until now, and left standing meanwhile (actors.lua seenAgain): set down, however near it is.
+            if e.afresh then
+                interp:clear()
+                placed = false
+                rxUse = bit(e.flags, 3) -- a button it pressed or let go meanwhile is no blow now
+            end
             -- A TELEPORT IS NOT A PATH. A friend who respawns or takes a door within the cell
             -- jumps thousands of units between two poses; interpolated, the render-delayed target
             -- swept the line between them, the distance snap put the body on a point of it, and
@@ -1485,9 +1556,17 @@ return guard.script(waking({
             local wasHp = wasStat and wasStat.current or -1
             -- @testhook end
             local hpDrop = apply(d.health(self), data.hp)
-            local resync = not statsSeen or friend.barsOwed == true
+            local resync = not statsSeen or friend.barsOwed == true or data.again == true -- finding 2762: said again, or another world's body
             statsSeen = true
             friend.barsOwed = nil
+            -- Finding 2905: their death was told just before these bars (OT3-672) and has put the bar at 0 already: the blow
+            -- that killed took nothing away any more, and was the one blow without a sound or blood. Only a blow: the holder
+            -- names it (`hit`), or we struck just now ourselves. A fall, a drowning, a script that kills stay as they were.
+            if data.hp and (data.hp.c or 1) <= 0 then
+                if friend.fellAt and core.getRealTime() - friend.fellAt <= 2 and (type(data.hit) == 'table'
+                    or core.getRealTime() - lastSwingAt <= SWING_FEEL_WINDOW_S) then hpDrop = true end
+                friend.fellAt = nil
+            end
             -- OT3-2718, finding 1900: the first bars after we came: an old wound is no blow, no thud and no flinch. For an
             -- NPC it is one when the holder names the contact (`hit`: this moment's), when we struck just now ourselves, or
             -- when it is their death (who was dead before we came is in the cell's record).
@@ -1531,28 +1610,8 @@ return guard.script(waking({
                 if predicted then
                     hitPredictedAt = 0
                 elseif hpDrop then
-                    core.sound.playSound3d('Health Damage', self)
-                    if type(data.arm) == 'string' then core.sound.playSound3d(data.arm, self) end -- finding 2100: it met armour
                     flinch()
-                    if recent and lastSwingPos and I.Combat and I.Combat.spawnBloodEffect then
-                        I.Combat.spawnBloodEffect(lastSwingPos)
-                    elseif not recent and not resync and type(data.hit) == 'table' and I.Combat and I.Combat.spawnBloodEffect
-                        and type(data.hit.x) == 'number' and type(data.hit.y) == 'number' and type(data.hit.z) == 'number' then
-                        I.Combat.spawnBloodEffect(require('openmw.util').vector3(data.hit.x, data.hit.y, data.hit.z)) -- OT3-1220b: the holder's contact point
-                        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
-                        print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', data.hit.x, data.hit.y, data.hit.z)) -- s1580's contact check
-                        -- @testhook end
-                    elseif not recent and not resync and I.Combat and I.Combat.spawnBloodEffect
-                        and core.getRealTime() - magicFxAt > OTHERS_BLOOD_MAGIC_WINDOW_S
-                        and next(EffectFx.bookWanted(glowBook, core.getRealTime())) == nil then
-                        local at = othersBloodPos()
-                        if at then
-                            I.Combat.spawnBloodEffect(at) -- OT3-1220
-                            -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
-                            print(string.format('[mp] OT3-1220 spray %.0f,%.0f,%.0f', at.x, at.y, at.z)) -- s1580
-                            -- @testhook end
-                        end
-                    end
+                    friend.wound(data, resync)
                 -- Finding 1979: an enemy's fatigue also falls for a swing of their own, a block, a run: a miss of ours beside
                 -- one of these was heard as a punch that landed, and a friend's punch not at all. The simulator says it (`pn`).
                 -- A friend's body (a duel) has no such word: there our own swing decides, as before.
@@ -1580,12 +1639,25 @@ return guard.script(waking({
             -- OT3-2718: a body made dead (ghosts.lua: what a friend loots) lies there; it does not fall now.
             if type(data) == 'table' and data.lies == true and mp.layDead then pcall(mp.layDead, self.object) end
             -- A corpse does not glow (vanilla's updateContinuousVfx drops a dead body's loops).
+            if next(EffectFx.bookWanted(glowBook, core.getRealTime())) ~= nil then magicFxAt = core.getRealTime() end -- of magic: no blood (OT3-1220)
             glowBook = EffectFx.newBook()
+            flashBook = EffectFx.newBook()
             pcall(refreshGlow, core.getRealTime())
-            pcall(function() types.Actor.stats.dynamic.health(self).current = 0 end)
+            pcall(function()
+                local health = types.Actor.stats.dynamic.health(self)
+                local lived = health.current > 0
+                health.current = 0
+                -- Finding 2905: the blow that killed. A private copy's death names it (`hit`), and no bars follow; anybody
+                -- else's bars come right after this (MP_Stats).
+                if not lived then return end
+                if type(data) ~= 'table' or type(data.hit) ~= 'table' then friend.fellAt = core.getRealTime() return end
+                if core.getRealTime() - hitPredictedAt > SWING_FEEL_WINDOW_S then friend.wound(data) end -- else OT3-289: played
+                hitPredictedAt, lastSwingAt = 0, 0
+            end)
         end,
         MP_Revive = function()
             dead = false
+            friend.fellAt = nil
             friend.letGo() -- a friend falls by their bar alone: nothing above ran when they died with the weapon raised
             -- OT3-2718: global.lua stood this friend up in the frame before. When their death reached us in that same
             -- frame, there was no dead body to stand up yet. Nothing on one that lives.
@@ -1594,6 +1666,12 @@ return guard.script(waking({
         -- M5 cosmetic: mirror a remote caster's spell animation (best effort — a missing
         -- animation group must never break the puppet).
         -- Finding 575: this friend's shield stopped a blow on the peer: seen and heard here too.
+        MP_CriesOut = function(data) -- finding 2675: a friend was struck
+            if not dead and data then pcall(shared.cryOut, core, self, data.file) end
+        end,
+        MP_ArmourRang = function(data) -- finding 2781: the blow met a friend's armour, the killing one too
+            if type(data) == 'table' and type(data.snd) == 'string' then pcall(core.sound.playSound3d, data.snd, self) end
+        end,
         MP_Blocked = function(data)
             if dead or not data then return end
             pcall(flinch.block)
@@ -1610,10 +1688,11 @@ return guard.script(waking({
         MP_Summoned = function(data)
             local anim, n = require('openmw.animation'), type(data) == 'table' and data.n or 0
             if anim.hasAnimation(self) then
-                local static = types.Static.record('VFX_Summon_Start')
+                -- OT3-2696: a player who arrives by an Intervention has the other one around them (spelleffects.cpp).
+                local static = types.Static.record(type(data) == 'table' and data.fx or 'VFX_Summon_Start')
                 if static then anim.addVfx(self, static.model) end
             elseif n < 30 then
-                self:sendEvent('MP_Summoned', { n = n + 1 })
+                self:sendEvent('MP_Summoned', { n = n + 1, fx = type(data) == 'table' and data.fx or nil })
             end
         end,
         MP_CastFx = function(data)
@@ -1678,7 +1757,7 @@ return guard.script(waking({
             local now = core.getRealTime()
             local l = data.landed
             if type(l) == 'table' and type(l.ids) == 'table' and EffectFx.landsHere(l, friend.cast or {}, now) then
-                for _, id in ipairs(l.ids) do if type(id) == 'string' then playBurst(id) end end
+                for _, id in ipairs(l.ids) do if type(id) == 'string' then EffectFx.playBurst(core, types, self, id) end end -- their own doing: no word comes
             end
             local g = data.glow
             if type(g) == 'table' and type(g.key) == 'string' and type(g.ids) == 'table' then
@@ -1691,11 +1770,40 @@ return guard.script(waking({
                 if g.sound then
                     for _, id in ipairs(ids) do
                         local eff = effectRecord(id)
-                        if eff then pcall(playHitSound, eff) end
+                        if eff and flashDue(id, false) then pcall(playHitSound, eff) end
                     end
                 end
             end
             if type(data.unglow) == 'string' then EffectFx.bookRemove(glowBook, data.unglow) end
+            refreshGlow(now)
+        end,
+        -- OT3-3667: a spell or a blade has landed on this body, by the simulator's word: { fx = { effect ids }, k = 'strike' or
+        -- nil }. As playEffects would show it: on a dead body too, for the blow may be what killed it.
+        MP_BodyFlash = function(data)
+            if type(data) ~= 'table' then return end
+            if EffectFx.showTurned(types, self, data.k) then -- OT3-3607
+                -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                print(string.format('[mp] OT3-3667 light %s on %s', data.k, tostring(self.object.recordId)))
+                -- @testhook end
+                return
+            end
+            if type(data.fx) ~= 'table' then return end
+            local now = core.getRealTime()
+            for _, id in ipairs(data.fx) do
+                local eff = type(id) == 'string' and effectRecord(id)
+                if eff and flashDue(id, true) then
+                    if not EffectFx.GLOW_ONLY[id] then EffectFx.playBurst(core, types, self, id)
+                    elseif dead then EffectFx.playBurst(core, types, self, id, false, true)
+                    else
+                        pcall(playHitSound, eff)
+                        EffectFx.bookAdd(flashBook, 'flash', { id }, now + EffectFx.FLASH_GLOW_S)
+                    end
+                    -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+                    print(string.format('[mp] OT3-3667 light %s %s on %s', tostring(data.k or 'spell'), id, tostring(self.object.recordId)))
+                    -- @testhook end
+                end
+            end
+            if data.k ~= 'strike' then magicFxAt = now end -- the harm of a spell draws no blood (OT3-1220)
             refreshGlow(now)
         end,
         -- The holder stopped driving this actor: it left the cell, changed cell, or (with

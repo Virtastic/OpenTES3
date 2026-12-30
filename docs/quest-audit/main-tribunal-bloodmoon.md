@@ -220,7 +220,7 @@ dialogue and the server's own party credit.
 | ms_estatesale | 10 | ok by replay | defect 471, fixed | ok by test | ok by test | gap at 50; own: 90 answer, 60 answer, 70 answer | unrun: s1453 |
 | ms_warlords_a | 5 | ok by replay | defect 466 468 471, fixed | ok by test | ok by test | script at 30; gap at 40; day timer: 35 | - |
 | ms_matchmaker | 14 | ok by replay | defect 466 468 471, fixed | ok by test | ok by test | script at 90 100 110; gap at 50 80 120; own: 200 answer; day timer: 118 | unrun: s1453 |
-| ms_performers | 8 | ok by replay | ok by reading | ok by test | ok by test | own: 100 answer; 120 gives its amulet in some answers only: the member's own reward | unrun: s1453 |
+| ms_performers | 8 | ok by replay | ok by reading | ok by test | ok by test | own: 30, sent on the stage (finding 2588); 100 answer; 120 gives its amulet in some answers only: the member's own reward | unrun: s1453 |
 | tr_shrinedead | 12 | part run | defect 471, fixed | ok by test | ok by test | gap at 100 | ran: s715; unrun: s1451 |
 | tr08_hlaalu_a | 1 | ok by replay | ok by test | ok by test | ok by test | all stages credited | - |
 | ms_adulterer | 11 | part run | defect 471, fixed | ok by test | ok by test | gap at 110 160; the walk is the scene's own state (finding 396) | ran: s661; unrun: s1453 |

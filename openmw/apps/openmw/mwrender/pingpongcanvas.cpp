@@ -4,6 +4,7 @@
 
 #include <cassert>
 
+#include <components/debug/debuglog.hpp>
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/multiview.hpp>
 #include <components/stereo/stereomanager.hpp>
@@ -11,6 +12,7 @@
 #include <osg/Texture2DArray>
 
 #include "postprocessor.hpp"
+#include "workpictures.hpp"
 
 namespace MWRender
 {
@@ -53,11 +55,12 @@ namespace MWRender
         mPasses = std::move(passes);
     }
 
-    void PingPongCanvas::setMask(bool underwater, bool exterior)
+    void PingPongCanvas::setMask(bool underwater, bool exterior, bool cloudShade)
     {
         mMask = 0;
         mMask |= underwater ? Fx::Technique::Flag_Disable_Underwater : Fx::Technique::Flag_Disable_Abovewater;
         mMask |= exterior ? Fx::Technique::Flag_Disable_Exteriors : Fx::Technique::Flag_Disable_Interiors;
+        mMask |= cloudShade ? 0 : Fx::Technique::Flag_Cloud_Shade;
     }
 
     void PingPongCanvas::drawGeometry(osg::RenderInfo& renderInfo) const
@@ -130,19 +133,28 @@ namespace MWRender
             return;
         }
 
-        const unsigned int handle = mFbos[0] ? mFbos[0]->getHandle(state.getContextID()) : 0;
+        // OT3-3639: the work pictures this frame's passes draw into. Two for every chain we ship; the third is only for a
+        // technique with two full-size passes that have no target of their own.
+        const unsigned needed = WorkPictures::onDemand()
+            ? WorkPictures::needed(
+                  filtered.size(), [&](size_t t) { return mPasses[filtered[t]].mPasses.size(); },
+                  [&](size_t t, size_t p) { return mPasses[filtered[t]].mPasses[p].mRenderTarget.valid(); },
+                  [&](size_t t, size_t p) { return mPasses[filtered[t]].mPasses[p].mResolve; })
+            : WorkPictures::sAll;
 
-        if (handle == 0 || mDirty)
+        bool remake = mDirty || !mFbos[0];
+        for (size_t i = 0; i < mFbos.size(); ++i)
+            remake = remake || ((mMadeFbos >> i & 1) != 0 && mFbos[i]->getHandle(state.getContextID()) == 0);
+
+        if (remake)
         {
             makeTexturesOnUnitZero(state);
             for (auto& fbo : mFbos)
             {
                 fbo = new osg::FrameBufferObject;
                 attachCloneOfTemplate(fbo, osg::FrameBufferObject::BufferComponent::COLOR_BUFFER0, mTextureScene);
-                fbo->apply(state);
-                glClearColor(0.5, 0.5, 0.5, 1);
-                glClear(GL_COLOR_BUFFER_BIT);
             }
+            mMadeFbos = 0;
 
             if (Stereo::getMultiview())
             {
@@ -169,6 +181,22 @@ namespace MWRender
             mDirty = false;
         }
 
+        if ((needed & ~mMadeFbos) != 0)
+        {
+            makeTexturesOnUnitZero(state);
+            for (size_t i = 0; i < mFbos.size(); ++i)
+            {
+                if (((needed & ~mMadeFbos) >> i & 1) == 0)
+                    continue;
+                mFbos[i]->apply(state);
+                glClearColor(0.5, 0.5, 0.5, 1);
+                glClear(GL_COLOR_BUFFER_BIT);
+                mMadeFbos |= 1u << i;
+                Log(Debug::Info) << "[pp] work picture " << i << " made, " << mTextureScene->getTextureWidth() << "x"
+                                 << mTextureScene->getTextureHeight();
+            }
+        }
+
         constexpr std::array<std::array<int, 2>, 3> buffers
             = { { { GL_COLOR_ATTACHMENT1_EXT, GL_COLOR_ATTACHMENT2_EXT },
                 { GL_COLOR_ATTACHMENT0_EXT, GL_COLOR_ATTACHMENT2_EXT },
@@ -185,9 +213,9 @@ namespace MWRender
         int lastDraw = 0;
         int lastShader = 0;
 
-        unsigned int lastApplied = handle;
-
         const unsigned int cid = state.getContextID();
+
+        unsigned int lastApplied = mFbos[0]->getHandle(cid);
 
         const osg::ref_ptr<osg::FrameBufferObject>& destinationFbo = mDestinationFBO ? mDestinationFBO : nullptr;
         unsigned int destinationHandle = destinationFbo ? destinationFbo->getHandle(cid) : 0;
@@ -245,6 +273,14 @@ namespace MWRender
             }
         }
 
+        // OT3-3672: the edges are smoothed in the world's own points, before the picture is enlarged. The third buffer
+        // is free by then (the last technique reads the other two at most), so this takes no memory more.
+        const bool smoothFirst = !Stereo::getStereo()
+            && smoothsFirst(filtered,
+                mTextureScene->getTextureWidth() != static_cast<int>(resolveViewport->width())
+                    || mTextureScene->getTextureHeight() != static_cast<int>(resolveViewport->height()));
+        int smoothed = 0;
+
         for (const size_t& index : filtered)
         {
             const auto& node = mPasses[index];
@@ -297,9 +333,22 @@ namespace MWRender
 
                 if (pass.mRenderTarget)
                 {
+                    // OT3-3289: an effect switched on or off, or given up for lack of memory, has every effect's
+                    // target made anew without a word in mDirtyAttachments: then this apply makes it.
+                    const osg::Texture* target
+                        = pass.mRenderTarget->getAttachment(osg::Camera::COLOR_BUFFER0).getTexture();
+                    if (target && !target->getTextureObject(cid))
+                        makeTexturesOnUnitZero(state);
                     pass.mRenderTarget->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
 
                     lastApplied = pass.mRenderTarget->getHandle(state.getContextID());
+                }
+                else if (pass.mResolve && index == filtered.back() && smoothFirst)
+                {
+                    smoothed = buffer[0];
+                    mFbos[smoothed - GL_COLOR_ATTACHMENT0_EXT]->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
+
+                    lastApplied = mFbos[smoothed - GL_COLOR_ATTACHMENT0_EXT]->getHandle(cid);
                 }
                 else if (pass.mResolve && index == filtered.back())
                 {
@@ -383,6 +432,21 @@ namespace MWRender
             }
 
             state.popStateSet();
+        }
+
+        if (smoothed != 0)
+        {
+            bindDestinationFbo();
+            state.pushStateSet(mFallbackStateSet);
+            state.apply();
+            state.applyTextureAttribute(0,
+                mFbos[smoothed - GL_COLOR_ATTACHMENT0_EXT]->getAttachment(osg::Camera::COLOR_BUFFER0).getTexture());
+            resolveViewport->apply(state); // after state.apply(), which may bring back a viewport of its own
+
+            drawGeometry(renderInfo);
+
+            state.popStateSet();
+            state.apply();
         }
 
         if (Stereo::getMultiview())

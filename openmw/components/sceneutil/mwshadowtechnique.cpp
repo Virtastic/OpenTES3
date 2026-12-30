@@ -40,22 +40,34 @@
 #include <components/debug/debuglog.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/notanumber.hpp>
+#include <components/nifosg/matrixtransform.hpp>
 
 #if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
 namespace
 {
     // OT3-1105: WeatherManager's isNight, for window.__omwShadowStats.night.
     bool sWebShadowNight = false;
+
+    // OT3-2583: the kinds the main view leaves out, and the range the sun's maps had before that.
+    unsigned int sWebMainHidden = 0;
+    double sWebHeldNear = 0.0;
+    double sWebHeldFar = -1.0; // below 0: no range yet
 }
 void SceneUtil::setWebShadowNight(bool night)
 {
     sWebShadowNight = night;
 }
+void SceneUtil::setWebMainViewHidden(unsigned int kinds)
+{
+    sWebMainHidden = kinds;
+}
 #endif
 
 #include "glextensions.hpp"
+#include "wgen.hpp"
 #include "noshadowuniforms.hpp"
 #include "postsunshadow.hpp"
+#include "rendertargets.hpp"
 #include "shadowcasteruniforms.hpp"
 #include "shadowsbin.hpp"
 
@@ -88,6 +100,75 @@ std::string unusableBoundPath(const osg::Node& node, int depth = 0)
     }
     return path;
 }
+
+// OT3-2590: the walk of the main scene, for the WebGPU engine rebuild (wgen.hpp). What the new path draws carries the claimed
+// mask bit, and the scene camera's walk leaves it out; every other camera still finds it. The bit goes off here and not in the
+// camera's own mask, because the sun's cameras take that one over. While the switch is off this does nothing.
+class MainSceneWalk
+{
+public:
+    explicit MainSceneWalk(osgUtil::CullVisitor& cv)
+        : mCv(cv)
+        , mMask(cv.getTraversalMask())
+        , mHooks(WGen::hooks())
+    {
+        if (mHooks && !(cv.getCurrentCamera() && cv.getCurrentCamera()->getName() == Constants::SceneCamera))
+            mHooks = nullptr;
+        if (mHooks)
+            cv.setTraversalMask(mMask & ~mHooks->claimedMask());
+    }
+
+    // After the walk, once: the new path finds what it has in this view. If shadow maps are fitted to what the view saw, the
+    // boxes it found widen that range, as they did when OSG still walked them. The two depths go straight into the visitor:
+    // updateCalculatedNearFar() takes its corners from the matrix pushed last, which is not these boxes' own.
+    bool isMain() const { return mHooks != nullptr; }
+
+    void end(bool shadowsFollow)
+    {
+        if (!mHooks)
+            return;
+        mCv.setTraversalMask(mMask);
+        const WGen::DepthRange range = mHooks->viewTest(mCv, shadowsFollow);
+        if (!shadowsFollow || range.empty())
+            return;
+        mCv.setCalculatedNearPlane(osg::minimum<double>(mCv.getCalculatedNearPlane(), range.mNear));
+        mCv.setCalculatedFarPlane(osg::maximum<double>(mCv.getCalculatedFarPlane(), range.mFar));
+    }
+
+private:
+    osgUtil::CullVisitor& mCv;
+    const osg::Node::NodeMask mMask;
+    WGen::Hooks* mHooks;
+};
+
+// OT3-2576: the walk of one of the main view's shadow maps. Where the new path casts for the claimed groups itself (?wgenshadow=1) the
+// claimed bit goes off here too, and it is told what the map shows. Otherwise nothing changes: the old path finds them by the bit.
+class SunWalk
+{
+public:
+    SunWalk(osgUtil::CullVisitor& cv, bool mainView, float offsetFactor, float offsetUnits, bool onlyBackFaces)
+        : mCv(cv)
+        , mMask(cv.getTraversalMask())
+        , mHooks(mainView && !onlyBackFaces ? WGen::hooks() : nullptr)
+        , mTaken(mHooks ? mHooks->sunBegins(offsetFactor, offsetUnits) : 0)
+    {
+        cv.setTraversalMask(mMask & ~mTaken);
+    }
+
+    // `inLight`: what the map shows, in the light's own space, as the old path's casters are tested.
+    void end(const osg::Camera& camera, const osg::Polytope& inLight, unsigned int castingMask)
+    {
+        mCv.setTraversalMask(mMask);
+        if (mTaken && Misc::usableMatrix(camera.getViewMatrix()) && Misc::usableMatrix(camera.getProjectionMatrix()))
+            mHooks->sunWalked(camera, inLight, mMask & castingMask);
+    }
+
+private:
+    osgUtil::CullVisitor& mCv;
+    const osg::Node::NodeMask mMask;
+    WGen::Hooks* mHooks;
+    const osg::Node::NodeMask mTaken;
+};
 
 #define dbl_max std::numeric_limits<double>::max()
 
@@ -484,6 +565,9 @@ void MWShadowTechnique::ComputeLightSpaceBounds::apply(osg::Transform& transform
 
 void MWShadowTechnique::ComputeLightSpaceBounds::apply(osg::MatrixTransform& transform)
 {
+    // OT3-2646: this walk only gathers the boxes of drawables, and there is none below such a bone.
+    if (NifOsg::MatrixTransform::isBare(transform)) return;
+
     apply(static_cast<osg::Transform&>(transform));
 }
 
@@ -676,6 +760,7 @@ MWShadowTechnique::ShadowData::ShadowData(MWShadowTechnique::ViewDependentData* 
         // attach the texture and use it as the color buffer.
         _camera->attach(osg::Camera::DEPTH_BUFFER, _texture.get());
         //_camera->attach(osg::Camera::COLOR_BUFFER, _texture.get());
+        makeTargetsBeforeDraw(*_camera); // OT3-3289
     }
 }
 
@@ -962,6 +1047,11 @@ void SceneUtil::MWShadowTechnique::setShadowFadeStart(float shadowFadeStart)
     _shadowFadeStart = shadowFadeStart;
 }
 
+void SceneUtil::MWShadowTechnique::setWebSnugFit(bool snug)
+{
+    _webSnugFit = snug;
+}
+
 void SceneUtil::MWShadowTechnique::enableFrontFaceCulling()
 {
     _useFrontFaceCulling = true;
@@ -1146,7 +1236,9 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             cv.pushStateSet(_disabledDummyStateSet.get());
         }
 
+        MainSceneWalk walk(cv); // OT3-2590
         _shadowedScene->osg::Group::traverse(cv);
+        walk.end(false);
 
         if (mSetDummyStateWhenDisabled)
             cv.popStateSet();
@@ -1159,7 +1251,9 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     if (!_shadowCastingStateSet)
     {
         OSG_INFO<<"Warning, init() has not yet been called so ShadowCastingStateSet has not been setup yet, unable to create shadows."<<std::endl;
+        MainSceneWalk walk(cv); // OT3-2590
         _shadowedScene->osg::Group::traverse(cv);
+        walk.end(false);
         return;
     }
 
@@ -1168,7 +1262,9 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     if (!vdd)
     {
         OSG_INFO<<"Warning, now ViewDependentData created, unable to create shadows."<<std::endl;
+        MainSceneWalk walk(cv); // OT3-2590
         _shadowedScene->osg::Group::traverse(cv);
+        walk.end(false);
         return;
     }
     
@@ -1215,9 +1311,13 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     shadowReceiverStateSet->clear();
     cv.pushStateSet(shadowReceiverStateSet);
 
+    MainSceneWalk walk(cv); // OT3-2590
     cullShadowReceivingScene(&cv);
 
     cv.popStateSet();
+
+    // Must stay ahead of `Frustum frustum(&cv, ...)` below: the sun's base map and the crop are both fitted to this range.
+    walk.end(cv.getComputeNearFarMode() != osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR);
 
     if (cv.getComputeNearFarMode()!=osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR)
     {
@@ -1225,6 +1325,20 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         // make sure that the near plane is computed correctly so that any projection matrix computations
         // are all done correctly.
         cv.computeNearPlane();
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
+        // OT3-2583: the maps are fitted to what the main view found. While it leaves kinds out they keep the range
+        // from before, so the frame with them and the frame without draw the same maps. Before Frustum reads it.
+        if (sWebMainHidden == 0)
+        {
+            sWebHeldNear = cv.getCalculatedNearPlane();
+            sWebHeldFar = cv.getCalculatedFarPlane();
+        }
+        else if (sWebHeldFar >= 0.0)
+        {
+            cv.setCalculatedNearPlane(sWebHeldNear);
+            cv.setCalculatedFarPlane(sWebHeldFar);
+        }
+#endif
     }
  
     // clamp the minZNear and maxZFar to those provided by ShadowSettings
@@ -1635,8 +1749,22 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
             }
 
             std::vector<osg::Plane> extraPlanes;
+#ifdef __EMSCRIPTEN__
+            // OT3-3500: not clamped into the scene's range, unlike cascadeFar.
+            _webOwnEnd = sm_i + 1 == numShadowMapsPerLight ? maxZFar
+                                                           : webCascadeSplit(maxZFar, sm_i + 1, numShadowMapsPerLight,
+                                                               _splitPointUniformLogRatio, _splitPointDeltaBias, 0.0, 0.0);
+#endif
             if (settings->getMultipleShadowMapHint() == ShadowSettings::CASCADED)
             {
+#ifdef __EMSCRIPTEN__
+                if (_webSnugFit)
+                {
+                    // OT3-3353: the first map begins at the eye; the next one where the shader starts to read it.
+                    cascaseNear = sm_i == 0 ? 0.0 : std::min(cascaseNear, _webSnugFrom);
+                    _webSnugLast = sm_i + 1 == numShadowMapsPerLight;
+                }
+#endif
                 cropShadowCameraToMainFrustum(frustum, camera, cascaseNear, cascadeFar, extraPlanes);
                 for (const auto& plane : extraPlanes)
                     local_polytope.getPlaneList().push_back(plane);
@@ -1657,7 +1785,9 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 
             cv.pushStateSet(_shadowCastingStateSet.get());
 
+            SunWalk sun(cv, walk.isMain(), _polygonOffsetFactor, _polygonOffsetUnits, _useFrontFaceCulling); // OT3-2576
             cullShadowCastingScene(&cv, camera.get());
+            sun.end(*camera, local_polytope, settings->getCastsShadowTraversalMask());
 
             cv.popStateSet();
 
@@ -2093,16 +2223,21 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
     const ShadowSettings* settings = getShadowedScene()->getShadowSettings();
 
 #ifdef __EMSCRIPTEN__
-    // Stable shadow basis: derive lightSide/lightUp from a FIXED world up-vector (+Z in OpenMW)
+    // Stable shadow basis: derive lightSide/lightUp from a FIXED axis of the world (mBesideLight)
     // so the shadow raster's X/Y axes do NOT rotate with camera yaw. The upstream basis is
     // view-derived (lightDir ^ frustumCenterLine), which spins the whole shadow map under the
-    // scene as you mouse-look -> severe shadow swim. World-up basis costs a little effective
+    // scene as you mouse-look -> severe shadow swim. A fixed basis costs a little effective
     // resolution but keeps shadows still while standing and rotating the camera.
+    // Finding 2167: north, not up. The sun and Masser pass high overhead from side to side, so
+    // around their highest point the bearing swings round and a basis taken from "up" spins the
+    // map with it, five times faster than the light itself moves. The axis is the one square to the
+    // light's own path: north for the sun, 35 degrees off it for Masser (OT3-3283), whose map
+    // is no coarser that way, but in few window shapes at few hours.
     {
-        osg::Vec3d worldUp(0.0, 0.0, 1.0);
-        if (std::abs(positionedLight.lightDir * worldUp) > 0.99) // light ~parallel to up (noon sun)
-            worldUp.set(0.0, 1.0, 0.0);
-        lightSide = positionedLight.lightDir ^ worldUp;
+        osg::Vec3d beside = mBesideLight;
+        if (std::abs(positionedLight.lightDir * beside) > 0.99) // light along it: level, from north or south
+            beside.set(0.0, 0.0, 1.0);
+        lightSide = positionedLight.lightDir ^ beside;
         lightSide.normalize();
     }
 #else
@@ -2226,12 +2361,17 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
                 double radius = 0.0;
                 for (const osg::Vec3d& corner : frustum.corners)
                     radius = osg::maximum(radius, (corner - frustum.center).length());
-                static std::map<const osg::Camera*, double> sStableBaseHalf;
-                double& stableBase = sStableBaseHalf[_emsLatchViewCamera];
+                static std::map<const osg::Camera*, double> sViewShape;
+                if (SceneUtil::WebShadowFit::shapeChanged(sViewShape[_emsLatchViewCamera], frustum.projectionMatrix(1, 1) / frustum.projectionMatrix(0, 0)))
+                    ++_webShapes; // OT3-3673: a resize
+                static std::map<const osg::Camera*, SceneUtil::WebShadowFit::Kept> sStableBaseHalf;
+                double& stableBase = sStableBaseHalf[_emsLatchViewCamera].at(_webShapes);
                 static std::map<const osg::Camera*, SceneUtil::WebShadowFit::Grid<osg::Vec3d>> sGrid;
                 SceneUtil::WebShadowFit::Grid<osg::Vec3d>& grid = sGrid[_emsLatchViewCamera];
                 grid.follow(frustum.eye, lightSide, lightUp);
                 const osg::Vec3d ahead = frustum.center - frustum.eye;
+                _webGridAt[0] = grid.side + ahead * lightSide; // OT3-3353: the cascades' own grid (WebShadowFit::snugCrop)
+                _webGridAt[1] = grid.up + ahead * lightUp;
                 const SceneUtil::WebShadowFit::Ortho o = SceneUtil::WebShadowFit::fit(grid.side + ahead * lightSide, grid.up + ahead * lightUp, 0.0, 0.0,
                     radius, static_cast<double>(settings->getTextureSize().x()), stableBase);
 #ifdef OMW_TEST_HOOKS
@@ -2941,6 +3081,12 @@ bool MWShadowTechnique::cropShadowCameraToMainFrustum(Frustum& frustum, osg::Cam
     double yMin = -1.0, yMax = 1.0;
     double zMin = -1.0, zMax = 1.0;
 
+#ifdef __EMSCRIPTEN__
+    // OT3-3353: "web snug fit". A view without an eye (orthographic) keeps the old crop.
+    const bool snug = _webSnugFit && frustum.projectionMatrix(2, 3) != 0.0;
+    SceneUtil::WebShadowFit::Crop crop{};
+#endif
+
     if (convexHull.valid())
     {
         xMin = osg::maximum(-1.0, convexHull.min(0));
@@ -2957,6 +3103,37 @@ bool MWShadowTechnique::cropShadowCameraToMainFrustum(Frustum& frustum, osg::Cam
         xMax != 1.0 || yMax != 1.0 || zMax != 1.0)
     {
 #ifdef __EMSCRIPTEN__
+        if (snug)
+        {
+            // x and y in the light camera's view are units from frustum.center along its side and up.
+            SceneUtil::WebShadowFit::ViewRays rays{};
+            const osg::Vec3d eye = frustum.eye * light_v;
+            rays.eye[0] = eye.x();
+            rays.eye[1] = eye.y();
+            constexpr unsigned int farCorners[4] = { 2, 3, 6, 7 }; // Frustum::init
+            for (unsigned int i = 0; i < 4; ++i)
+            {
+                const osg::Vec3d edge = frustum.corners[farCorners[i]] - frustum.eye;
+                const double depth = edge * frustum.frustumCenterLine;
+                const osg::Vec3d corner = frustum.corners[farCorners[i]] * light_v;
+                rays.ray[i][0] = (corner.x() - eye.x()) / depth;
+                rays.ray[i][1] = (corner.y() - eye.y()) / depth;
+                rays.spread = std::max(rays.spread, (edge / depth - frustum.frustumCenterLine).length());
+            }
+            static std::map<const osg::Camera*, SceneUtil::WebShadowFit::Kept> sSnugHalf;
+            crop = SceneUtil::WebShadowFit::snugCrop(rays, viewNear, viewFar, _webSnugLast, _webGridAt,
+                static_cast<double>(getShadowedScene()->getShadowSettings()->getTextureSize().x()), sSnugHalf[camera].at(_webShapes),
+                _webOwnEnd);
+            _webSnugFrom = crop.nextFrom;
+            xMin = (crop.centre[0] - crop.half) * oldLightP(0, 0) + oldLightP(3, 0);
+            xMax = (crop.centre[0] + crop.half) * oldLightP(0, 0) + oldLightP(3, 0);
+            yMin = (crop.centre[1] - crop.half) * oldLightP(1, 1) + oldLightP(3, 1);
+            yMax = (crop.centre[1] + crop.half) * oldLightP(1, 1) + oldLightP(3, 1);
+#ifdef OMW_TEST_HOOKS
+            _webCropHalf = crop.half * oldLightP(0, 0); // for __omwShadowStats, as below
+#endif
+        }
+        else
         // Stabilize the per-cascade crop: make X/Y a square, invariant extent and snap the crop
         // center to whole shadow-map texels (in the base light clip space, where texel = 2*half/res)
         // so the rendered cascade does not swim under camera rotation. With the stable basis above,
@@ -2964,49 +3141,45 @@ bool MWShadowTechnique::cropShadowCameraToMainFrustum(Frustum& frustum, osg::Cam
         {
             double cx = 0.5 * (xMin + xMax);
             double cy = 0.5 * (yMin + yMax);
-            double half = 0.5 * osg::maximum(xMax - xMin, yMax - yMin);
-            if (half <= 0.0) half = 1.0;
             // Quantize to a power-of-two extent so texel size is invariant to the cascade box
             // changing as the camera turns — a varying texel makes the snap below shift every frame
             // (shadow crawl). Fixed texel => the crop stays locked to whole-texel positions.
-            half = std::pow(2.0, std::ceil(std::log2(half)));
             // Grow-only latch, per cascade (keyed by its shadow camera): even the pow2 step jumps
             // 2x when the cascade box crosses a boundary on camera yaw (and oscillates near one),
             // sliding the crop = residual swim. Latch to the per-cascade running max so texel size
             // stops changing after the first frames and the crop stays locked. Per-camera keying
             // keeps each cascade's own resolution (a single shared max would blow up near cascades).
-            {
-                static std::map<const osg::Camera*, double> sStableCropHalf;
-                double& stable = sStableCropHalf[camera];
-                if (half < stable)
-                    half = stable;
-                else
-                    stable = half;
-            }
+            // OT3-3500: the max is kept in units (WebShadowFit::cropShare), not as a share of a base map that is another
+            // in every room. In a room the base map is cut to its people and need not be square: a texel per axis.
+            static std::map<const osg::Camera*, SceneUtil::WebShadowFit::Kept> sStableCropHalf;
+            const double box[2] = { 0.5 * (xMax - xMin), 0.5 * (yMax - yMin) };
+            const double scale[2] = { std::abs(oldLightP(0, 0)), std::abs(oldLightP(1, 1)) };
+            double half[2];
+            SceneUtil::WebShadowFit::cropShare(box, scale, viewFar > _webOwnEnd + 1.0, sStableCropHalf[camera].at(_webShapes), half);
             const ShadowSettings* s = getShadowedScene()->getShadowSettings();
             double mapRes = static_cast<double>(s->getTextureSize().x());
             if (mapRes < 1.0) mapRes = 1024.0;
-            double texel = (2.0 * half) / mapRes;
+            const double texel[2] = { (2.0 * half[0]) / mapRes, (2.0 * half[1]) / mapRes };
 #ifdef OMW_TEST_HOOKS
-            _webCropHalf = half; // OT3-1105: cascade 0's crop in __omwShadowStats (width0/texel0)
+            _webCropHalf = half[0]; // OT3-1105: cascade 0's crop in __omwShadowStats (width0/texel0)
 #endif
             double cxRawC = cx, cyRawC = cy;
-            if (texel > 0.0)
+            if (texel[0] > 0.0 && texel[1] > 0.0)
             {
-                cx = std::floor(cx / texel) * texel;
-                cy = std::floor(cy / texel) * texel;
+                cx = std::floor(cx / texel[0]) * texel[0];
+                cy = std::floor(cy / texel[1]) * texel[1];
             }
             if (getenv("OMW_SHADOW_DEBUG"))
             {
                 static std::map<const osg::Camera*, int> sDbgCropN;
                 if ((sDbgCropN[camera]++ % 12) == 0)
                     OSG_NOTICE << "[shadowdbg CROP] cam=" << camera
-                        << " half=" << half << " texel=" << texel
+                        << " half=" << half[0] << " texel=" << texel[0]
                         << " cxRaw=" << cxRawC << " cxSnap=" << cx
                         << " cyRaw=" << cyRawC << " cySnap=" << cy << std::endl;
             }
-            xMin = cx - half; xMax = cx + half;
-            yMin = cy - half; yMax = cy + half;
+            xMin = cx - half[0]; xMax = cx + half[0];
+            yMin = cy - half[1]; yMax = cy + half[1];
         }
         // OT3-2128: no GL_DEPTH_CLAMP here, so the casters between the sun and the view need room.
         zMin = SceneUtil::WebShadowFit::casterNear(zMin, 1.0 / std::abs(oldLightP(2, 2)));
@@ -3030,6 +3203,16 @@ bool MWShadowTechnique::cropShadowCameraToMainFrustum(Frustum& frustum, osg::Cam
         yMin = convexHull.min(1);
         yMax = convexHull.max(1);
         zMin = convexHull.min(2);
+#ifdef __EMSCRIPTEN__
+        if (snug)
+        {
+            // Everything that is read from this map, not the slice alone (finding 2172).
+            xMin = crop.lo[0];
+            xMax = crop.hi[0];
+            yMin = crop.lo[1];
+            yMax = crop.hi[1];
+        }
+#endif
 
         planeList.emplace_back(0.0, -1.0, 0.0, yMax);
         planeList.emplace_back(0.0, 1.0, 0.0, -yMin);
@@ -3497,6 +3680,9 @@ void MWShadowTechnique::cullShadowReceivingScene(osgUtil::CullVisitor* cv) const
     unsigned int traversalMask = cv->getTraversalMask();
 
     cv->setTraversalMask( traversalMask & _shadowedScene->getShadowSettings()->getReceivesShadowTraversalMask() );
+#if defined(__EMSCRIPTEN__) && defined(OMW_TEST_HOOKS)
+    cv->setTraversalMask(cv->getTraversalMask() & ~sWebMainHidden); // OT3-2583
+#endif
 
     _shadowedScene->osg::Group::traverse(*cv);
 

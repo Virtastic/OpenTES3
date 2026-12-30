@@ -112,6 +112,7 @@ const CASES: Case[] = [
   { cmd: 'unstick', args: (w) => [w, 'fell through'], offline: true, target: 'char' },
   { cmd: 'rename', args: (w) => [w, 'New Name', '--', 'offensive'], offline: true, target: 'char' },
   { cmd: 'restoreitem', args: (w) => [w, 'iron_dagger', '1', 'crash'], offline: true, target: 'char' },
+  { cmd: 'deathcount', args: (w) => [w, 'mudcrab', '0', 'not theirs'], offline: true, target: 'char' }, // OT3-3623
   { cmd: 'takeitem', args: (w) => [w, 'iron_dagger', '1', 'dupe'], offline: true, target: 'char' },
   { cmd: 'restore', args: (w) => [w, '60', 'duped gold'], offline: true, target: 'char' },
   { cmd: 'quest', args: (w) => ['set', w, 'a1_1_findspymaster', '10'], offline: true, target: 'char' },

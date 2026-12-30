@@ -53,11 +53,18 @@ export function bsaFiles(head) {
 
 export const dirHash = (head) => createHash('sha256').update(head).digest('hex').slice(0, 12);
 
+/** Where the archive `rel` of ARCHIVES is: under OMW_MWDATA (the asset pack beside it, in moddata/) when that is set, else under `root`. */
+export function archiveAt(root, rel) {
+  const data = process.env.OMW_MWDATA;
+  if (!data) return join(root, rel);
+  return rel.startsWith('play/mwdata/') ? join(data, rel.slice(12)) : join(data, '..', rel.slice(5));
+}
+
 /** The stamp of the archives under `root` ("Morrowind.bsa:ab12...,..."), or null when one is absent. */
 export function currentStamp(root) {
   const parts = [];
   for (const [, rel] of ARCHIVES) {
-    const p = rel.startsWith('play/mwdata/') && process.env.OMW_MWDATA ? join(process.env.OMW_MWDATA, rel.slice(12)) : join(root, rel);
+    const p = archiveAt(root, rel);
     if (!existsSync(p)) return null;
     parts.push(`${rel.slice(rel.lastIndexOf('/') + 1)}:${dirHash(bsaHead(p))}`);
   }

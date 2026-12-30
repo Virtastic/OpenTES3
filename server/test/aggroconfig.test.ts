@@ -69,6 +69,16 @@ test('sim peer: [aggro] reaches the spawner as OPENMW_MP_AGGRO, every key, alway
   srcMatch(off, /(^|;)heal=0\.75(;|$)/);
 });
 
+test('OT3-3409: [aggro] hirelings: nobody by default, named ones ride the same string, what would break the string is refused', () => {
+  assert.deepEqual(loadConfig(tmpDataDir()).aggro.hirelings, []);
+  assert.equal(aggroSpec(AGGRO_DEFAULTS).includes('hired'), false, 'without a name the peer hears what it heard before');
+  const c = loadConfig(tmpDataDir(), { aggro: { hirelings: [' Calvus Horatius', 'rat_pack_rerlas'] } });
+  srcMatch(spawnEnv(c.aggro).OPENMW_MP_AGGRO!, /;resetHeal=1;hired=calvus horatius,rat_pack_rerlas$/);
+  for (const bad of ['', 'a,b', 'a;enabled=0', 'x'.repeat(65)]) {
+    assert.throws(() => loadConfig(tmpDataDir(), { aggro: { hirelings: [bad] } }), /\[aggro\] hirelings/, JSON.stringify(bad.slice(0, 20)));
+  }
+});
+
 test('OT3-1077: the per-blow "aggro hit:" line is triage-only; switches, drops and resets are not', () => {
   assert.equal(isPeerTriageLine('[mp] aggro hit: mudcrab ref=0:341046 pid=3 +4 threat=19 target=pid=3'), true);
   assert.equal(isPeerTriageLine('[mp] combat way: "nix-hound" navmesh at -24223,57791'), true, 'finding 1750: kept off a real server');
@@ -84,7 +94,7 @@ const haveCxx = spawnSync(CXX, ['--version'], { encoding: 'utf8' }).status === 0
 test('OT3-1077: mwmp/aggro.cpp parseTunables applies every key of OPENMW_MP_AGGRO (host c++)',
   !existsSync(join(MWMP, 'aggro.cpp')) ? { skip: 'openmw/ is not part of the server image' } : !haveCxx ? { skip: `no host C++ compiler (${CXX})` } : {},
   () => {
-    const spec = aggroSpec({ ...AGGRO_DEFAULTS, enabled: false, heal: 0.25, leash: 2048, resetHeal: false });
+    const spec = aggroSpec({ ...AGGRO_DEFAULTS, enabled: false, heal: 0.25, leash: 2048, resetHeal: false, hirelings: ['calvus horatius', 'rat_pack_rerlas'] });
     const out = tmpDir('omw-aggrocfg-');
     try {
       const src = join(out, 'main.cpp');
@@ -94,14 +104,14 @@ test('OT3-1077: mwmp/aggro.cpp parseTunables applies every key of OPENMW_MP_AGGR
 int main(int argc, char** argv) {
   MWMP::Aggro::Tunables t;
   const int n = MWMP::Aggro::parseTunables(argc > 1 ? argv[1] : "", t);
-  std::printf("%d %d %g %g %d\\n", n, t.enabled ? 1 : 0, t.heal, t.leash, t.resetHeal ? 1 : 0);
+  std::printf("%d %d %g %g %d %s\\n", n, t.enabled ? 1 : 0, t.heal, t.leash, t.resetHeal ? 1 : 0, t.hired.size() == 2 ? t.hired[0].c_str() : "?");
   return 0;
 }
 `);
       const cc = spawnSync(CXX, ['-std=c++17', '-O1', '-Wall', '-Werror', '-I', MWMP, '-o', exe, src, join(MWMP, 'aggro.cpp')], { encoding: 'utf8' });
       assert.equal(cc.status, 0, `compile failed:\n${(cc.stderr || '').slice(0, 4000)}`);
       const run = spawnSync(exe, [spec], { encoding: 'utf8', timeout: 30_000 });
-      assert.equal(run.stdout.trim(), `${spec.split(';').length} 0 0.25 2048 0`, `spec: ${spec}`);
+      assert.equal(run.stdout.trim(), `${spec.split(';').length} 0 0.25 2048 0 calvus horatius`, `spec: ${spec}`);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

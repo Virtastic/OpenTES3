@@ -148,13 +148,13 @@ test('OT3-249: the weather keys are exactly permutations.mjs\'s inferred weather
   const perms = P.permutations();
   const keyOf = ([t, d]: Any) => P.permutationKey(t, d);
   const weather = perms.filter((p: Any) => /^objects weather particle/.test(p[2])).map(keyOf);
-  assert.equal(weather.length, 8, 'four weather materials, a vertex and a fragment key each');
+  assert.equal(weather.length, 16, 'eight weather materials (rain and snow also as ?shelter=1 draws them, rain with ?rainlamps=1 in both), a vertex and a fragment key each');
   for (const k of weather) assert.ok(isWeatherKey(k), k);
   for (const p of perms.filter((x: Any) => /^objects (particle|diffuse$|simple lighting)/.test(x[2]))) assert.equal(isWeatherKey(keyOf(p)), false, p[2]);
   // The 2026-11-24 capture's particles (NIF effects, no simpleLighting) are not weather keys.
   for (const k of P.readCapturedKeys().filter((x: string) => x.includes('particle=1'))) assert.equal(isWeatherKey(k), false);
   const known = perms.map(keyOf);
-  const rain = weather.find((k: string) => k.includes('softParticles=0') && k.startsWith('compatibility/objects.vert'));
+  const rain = weather.find((k: string) => k.includes('softParticles=0') && k.includes('particleOcclusion=0') && k.startsWith('compatibility/objects.vert'));
   assert.ok(rain, 'the rain key (no soft effect)');
   assert.deepEqual(weatherKeyCheck([rain, rain, 'compatibility/sky.vert|x=1'], known), { weather: [rain], earlier: 0, missing: [], ok: true });
   const odd = rain.replace('alphaFunc=519', 'alphaFunc=516');
@@ -330,12 +330,12 @@ test('OT3-249/250: s1000 and s1001 wait for the sky they forced and judge the di
   srcMatch(s1000, /const sky = await awaitSky\(ctx, a, want, \{ timeoutS: ARRIVE_S \}\)/);
   srcMatch(s1000, /before\.mirror && !before\.arrived/, 'a state forces its weather again when a rest re-rolled it');
   srcMatch(s1000, /failures\.push\(`\$\{st\.name\}: the sky never became/);
-  srcMatch(s1000, /\{ night: st\.night, dim: st\.dim \}/);
+  srcMatch(s1000, /\{ night: st\.night, dim: st\.dim, still: st\.still \}/);
   srcMatch(s1000, /awaitSky\(ctx, n, SKY_WEATHER\.clear/, 'the chargen deck waits for its Clear too');
   const s1001 = scenario('s1001').text;
   srcMatch(s1001, /awaitSky\(ctx, a, SKY_WEATHER\.clear, \{ timeoutS: ARRIVE_S \}\)/);
-  srcMatch(s1001, /dim: v\.dim, settle: false/);
-  srcMatch(s1001, /\{ what: v\.what, dim: v\.dim \}/);
+  srcMatch(s1001, /dim: v\.dim, still: v\.still, settle: false/);
+  srcMatch(s1001, /\{ what: v\.what, dim: v\.dim, still: v\.still \}/);
   const world = read(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'world.lua'));
   srcMatch(world, /mp\.set\('skyWeather', sky\)/, 'world.lua mirrors the drawn sky');
 });
@@ -455,7 +455,7 @@ test('OT3-250: s1001 wires the plan: the docks, the steps before the ripples, th
   srcMatch(text, /webgpuBakeHere\(\) === false\) \{ ctx\.log\('SKIP/);
   srcMatch(text, /jump\(ctx, a, WATER_INTERIOR\.via, WATER_INTERIOR\.cell, WATER_INTERIOR\.at/);
   srcMatch(text, /a\.cmd\(`walk:0,\$\{i % 2 \? -1 : 1\},500`\)/);
-  srcMatch(text, /pass\.shot\(a, v\.name, \{ what: v\.what, dim: v\.dim, settle: false \}\)/, 'the ripples are shot at once');
+  srcMatch(text, /pass\.shot\(a, v\.name, \{ what: v\.what, dim: v\.dim, still: v\.still, settle: false \}\)/, 'the ripples are shot at once');
   srcMatch(text, /if \(pass\.mode\) \{\s+const lines = pass\.gpuSince\(a, 0\);\s+const clip = clipVerdict\(lines\);\s+const rip = ripplesVerdict\(lines\);/);
   srcMatch(text, /if \(!clip\.ok\) failures\.push/);
   srcMatch(text, /if \(!rip\.ok\) failures\.push/);
@@ -686,6 +686,75 @@ test('OT3-1013: _webgpuab.mjs pins each client at the ceiling, records each shot
   }
 });
 
+test('OT3-1193: a pair held still on both renderers is judged; one hold that did not take, or no number, fails', opts, async () => {
+  const { STILL_SSIM, stillPairVerdict, SKY_STATES, WATER_VIEWS } = await lib();
+  const held = { still: { held: true, reason: null, ms: 1700 } }, loose = { still: { held: false, reason: 'an engine without omw_debug_still', ms: 0 } };
+  assert.equal(STILL_SSIM, 0.97);
+  assert.deepEqual(stillPairVerdict({}, {}, 0.2), [], 'nobody asked: rain that falls by chance is not judged');
+  assert.deepEqual(stillPairVerdict(held, held, 0.97), []);
+  srcMatch(stillPairVerdict(held, held, 0.861).join('; '), /ssim 0\.861 is under 0\.97/);
+  assert.equal(stillPairVerdict(held, held, undefined).length, 1, 'not compared is not a pass');
+  srcMatch(stillPairVerdict(held, loose, 0.99).join('; '), /the webgpu shot was not held still \(an engine without omw_debug_still\)/);
+  srcMatch(stillPairVerdict({}, held, 0.99).join('; '), /the webgl2 shot was not held still \(nobody asked\)/);
+  assert.deepEqual(SKY_STATES.filter((s: Any) => s.still).map((s: Any) => s.name), ['rain', 'thunder']);
+  assert.deepEqual(WATER_VIEWS.filter((v: Any) => v.still).map((v: Any) => v.name), ['bay', 'shore', 'dock', 'ripples']);
+  srcMatch(scenario('s1000').text, /pass\.shot\(a, skyShot\(st\.name, v\), \{ night: st\.night, dim: st\.dim, still: st\.still \}\)/);
+  srcMatch(scenario('s1001').text, /pass\.shot\(a, v\.name, \{ what: v\.what, dim: v\.dim, still: v\.still \}\)/);
+});
+
+test('OT3-1193: a shot is held before its picture and let go before its frames are counted, and the second pass fails on two different ones', opts, async () => {
+  const ab: Any = await import(join(SC, '_webgpuab.mjs'));
+  const { encodePng }: Any = await import(join(WB, 'image-diff.mjs'));
+  const noise = (seed: number) => {
+    const rnd = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed >>> 24; };
+    return encodePng(img(64, 48, () => [rnd(), rnd(), rnd()]));
+  };
+  const dir = `test-ot3-1193-${process.pid}`;
+  const out = join(WB, 'harness-out', dir);
+  const smoke = process.env.SMOKE_GL;
+  const ctx = { log: () => {}, sleep: (ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 5))) };
+  const runPass = async (chosen: string, png: Uint8Array, hook = true) => {
+    if (chosen === 'webgl2') delete process.env.SMOKE_GL; else process.env.SMOKE_GL = 'webgpu-gpu';
+    const pass = ab.openPass(ctx, { dir, title: 't', ticket: 'OT3-1193', sampleS: 0.01 });
+    pass.manifest.engine = 'e-test';
+    const c: Any = fakeClient(`c-${chosen}`, chosen, { ceiling: 16384, free: 16384 }, png);
+    const said: string[] = [];
+    let state = 0;
+    const plain = c.eval.bind(c), picture = c.screenshot.bind(c), frames = c.evalAsync.bind(c);
+    c.eval = async (x: string) => {
+      const call = /Module\.(_omw_debug_\w+)\((-?\d)\)/.exec(x);
+      if (!call) return plain(x);
+      if (!hook) return -1;
+      if (call[1] === '_omw_debug_hide_actors') { said.push(`actors ${call[2]}`); return 0; }
+      if (call[2] === '-1') return state === 1 ? ++state : state; // it takes a moment
+      state = Number(call[2]);
+      return state;
+    };
+    c.screenshot = async (p: string) => { said.push(`picture ${state}`); return picture(p); };
+    c.evalAsync = async () => { said.push(`frames ${state}`); return frames(); };
+    pass.client(c);
+    await pass.shot(c, 'dock', { settle: false, still: true });
+    pass.finish(['dock']);
+    return { pass, said };
+  };
+  try {
+    const gl = await runPass('webgl2', noise(7));
+    assert.deepEqual(gl.said, ['actors 1', 'picture 2', 'actors 0', 'frames 0']);
+    assert.deepEqual(gl.pass.failures, []);
+    assert.deepEqual((await runPass('webgpu', noise(7))).pass.failures, [], 'the same picture');
+    const other = (await runPass('webgpu', noise(8))).pass.failures;
+    assert.equal(other.length, 1);
+    srcMatch(other[0], /^pair dock: held still on both, and yet ssim .* is under 0\.97/);
+    const old = (await runPass('webgpu', noise(7), false)).pass.failures;
+    srcMatch(old.join('; '), /dock: not held still: an engine without omw_debug_still; pair dock: the webgpu shot was not held still/);
+  } finally {
+    const kept = join(WB, 'harness-out', 'kept-pairs');
+    for (const f of existsSync(kept) ? readdirSync(kept) : []) if (f.startsWith(dir)) rmSync(join(kept, f), { recursive: true, force: true });
+    if (smoke === undefined) delete process.env.SMOKE_GL; else process.env.SMOKE_GL = smoke;
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
 test('OT3-1013: s1000, s1001 and s1002 pin the view distance after their sky wait and keep waiting for the drawn sky', opts, async () => {
   const s1000 = scenario('s1000').text;
   srcMatch(s1000, /const sky = await awaitSky\(ctx, a, want, \{ timeoutS: ARRIVE_S \}\)[\s\S]*await pass\.pinViewDist\(a\);\n\s*\/\/ From here the weather holds/,
@@ -781,7 +850,7 @@ test('OT3-1029 (round 7): every comparable pair gets its frame p50 ratio, webgpu
   assert.equal(L.speedSummary([]).met, false);
   // the shared A/B half logs it with the sheet, and each WebGPU shot carries the recording's split
   const ab = read(join(SC, '_webgpuab.mjs'));
-  srcMatch(ab, /const speed = speedSummary\(rows\);\s*ctx\.log\(speed\.line\);/);
+  srcMatch(ab, /const speed = wantsFirefox\(\) \? [^\n]*: speedSummary\(rows\);\s*ctx\.log\(speed\.line\);/); // OT3-1733: Firefox has no speed to judge
   srcMatch(ab, /globalThis\.__omwWgpuPerf/);
   srcMatch(ab, /perf: \$\{wgpuPerfLine\(perf\)\}/);
   // s1000 and s1001 shoot through it, pinned (OT3-1013)

@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { retail, scriptOn, shape, skipRetail, skipUnless } from './tmaplan';
+import { markersAreCode } from './partsplan';
 
 const FILE = 's1420-puzzle-canal-drowning.mjs';
 
@@ -13,9 +14,15 @@ test('s1420: one scenario of that id, class table on, per-character reads, docum
   const s = shape(FILE);
   assert.match(s, /export const serverRules = SCRIPT_CLASSES_RULES/);
   assert.match(s, /mwRead\(ctx, c, READER, `"\$\{rec\}"->GetDisabled`\)/);
-  assert.match(s, /sethp:5/);
+  assert.match(s, /await loseHealth\(ctx, c, READER, 5\)/, 'the simulator has the health down too');
   assert.match(s, /pair\(ctx, 'pcd', HOUSE\.cell\)/, 'who starts in the room starts under water and drowns while the other page loads');
   assert.match(s, /f\.add\(`A drowned and B, who did not/);
+});
+
+test('s1420: the step beside a leader (finding 2283) waits for its mend, and is told by code', { skip: skipUnless(FILE) }, async () => {
+  const m = await import('../../wasm-build/mp-scenarios/s1420-puzzle-canal-drowning.mjs' as string) as { ORDER: number[]; EXTRA: number[]; NEEDS: Record<string, [string, string]> };
+  assert.deepEqual([...m.ORDER, ...m.EXTRA], [2283]);
+  markersAreCode(m);
 });
 
 test('s1420 on the retail masters: the stairs script, the four objects and the reader are what the scenario says', { skip: skipRetail(FILE) }, async () => {

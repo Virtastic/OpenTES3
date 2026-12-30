@@ -32,6 +32,7 @@ def place(c):
     return 'other outdoors'
 
 def gpu_name(gl):
+    if re.search(r'\bApple\b.*, or similar', gl or ''): return 'Apple, which one hidden (Firefox)'  # it calls every Apple chip M1
     n = re.sub(r'^ANGLE \([\w ]+, |ANGLE Metal Renderer: |Mesa |Unspecified Version|\((?:R|TM|tm)\)', '', gl or '')
     n = re.split(r' Direct3D|, OpenGL|/PCIe|, D3D| \(powerPref|, or similar|, *\)', n)[0]
     return ' '.join(re.sub(r'\(0x0*([0-9A-Fa-f]+)\)', r'0x\1', n).split())[:44] or 'not named'

@@ -265,9 +265,7 @@ test('space: refused with the numbers when it will not fit; the large-set warnin
 
 test('the mod flow uploads nothing: no fetch, XHR, beacon or socket in its modules and pages', opts, () => {
   for (const f of ['spmods.js', 'spsaves.js', 'mods.html']) {
-    const p = join(PLAY, f);
-    if (!existsSync(p)) continue;
-    const src = readFileSync(p, 'utf8').replace(/^\s*\/\/.*$/gm, '');
+    const src = readFileSync(join(PLAY, f), 'utf8').replace(/^\s*\/\/.*$/gm, '');
     srcNoMatch(src, /XMLHttpRequest|sendBeacon|new WebSocket|FormData|\bmethod\s*:\s*['"](POST|PUT|PATCH|DELETE)|\bbody\s*:(?!:)/i, `${f} must not send anything`);
     // The only request in the whole mod flow is the manager's GET of the server's own mod list.
     const fetches = src.match(/\bfetch\s*\([^)]*\)/g) ?? [];
@@ -419,8 +417,8 @@ async function localCfg(names: string[], plugins: { file: string; masters: strin
   const window: Any = { OmwSpMods: S, __mwLoosePlugins: plugins, __mwRootFiles: new Map(names.map((n) => [n.toLowerCase(), n])), __mwDisabled: o.disabled ?? [], __noMovies: true, __omwSpModsReady: Promise.resolve(),
     __omwMPEnabled: !!o.online, __omwSpSource: o.online ? '' : 'local', __omwSpMods: { modlib, profile: { id: 'p', name: 'P', operator: {} }, playerMods: o.mods ?? [], safe: false } };
   await new Promise<void>((done, fail) => {
-    const g: Any = { window, Map, Set, Array, JSON, Promise, setTimeout, location: { search: '' }, rootFiles: window.__mwRootFiles,
-      append: (t: string, c?: string) => { said.push([t, c]); }, mountAssetPack: async () => null, omwLookCfgLines: () => [], omwTextsCfgWritten() {}, removeRunDependency: () => done(),
+    const g: Any = { window, Map, Set, Array, JSON, Promise, setTimeout, location: { search: '' }, rootFiles: window.__mwRootFiles, files: [{ rel: 'Morrowind.esm', blob: async () => null }], omwOwnAlphabet: async () => '', // finding 2824: an English copy
+      append: (t: string, c?: string) => { said.push([t, c]); }, mountAssetPack: async () => null, omwLookCfgLines: () => [], omwTextsCfgWritten() {}, __keptMaps() {}, removeRunDependency: () => done(),
       FS: { analyzePath: () => ({ exists: true }), readFile: () => file, writeFile: (_: string, t: string) => { file = t; } } };
     vm.runInNewContext([pageFn(html, 'buildLoadOrder'), pageFn(html, '__spModCfg'),
       'if (window.__omwSpSource) window.__omwSpFinishCfg = function(l, o){ return __spModCfg(l, o || {}); };',

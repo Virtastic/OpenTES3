@@ -1,7 +1,7 @@
 # 2167: round noon, and with Masser high, shadow edges near the player still step once or twice a second
 
 - **Where:** engine, `MWShadowTechnique::computeShadowCameraSettings` (web build only), mirror in `wasm-build/webgpu/wg_shadows.hpp`.
-  **Ticket:** OT3-3283 (OT3-1065). **Status:** open. A mend is written and tested (branch `ot3-fan-shadownorth`), and held: it makes the shadows coarser in some window shapes.
+  **Ticket:** OT3-3283 (OT3-1065). **Status:** mended on `ot3-january`, 24 December 2026, not played yet. Needs an engine image.
 - **What:** what 2162 leaves over. The shadow map's side axis is taken from the light and "up". The sun passes high overhead from east to west, so
   round noon its bearing swings from one side to the other, and the map turns with it, about five times as fast as the light itself moves. Masser does
   the same near its highest point. The pattern of texels turns about the player, so a few metres off each edge goes from texel to texel.
@@ -23,5 +23,7 @@
 
 - **What holds:** the axis from north never lies along the light (0.99 is where the other axis is taken; sun 0.26, or 0.60 with "match sunlight to sun" off, Masser 0.82, rooms 0.53,
   a night without a moon 0.00), so it never flips. Both renderers use this one function. The test of the mirror is red when only one file is changed. The syntax gate is ok in all six modes.
-- **To finish it:** size the square so that the turn does not cost a power of two (for example by steps finer than a power of two, which must still lie on the base map's
-  grid), or take the axis from north only where the square stays the same. Neither is a change for the last evening before a release.
+- **How it was finished (24 December):** the axis is square to the path of the light that shines: north for the sun, and for Masser, whose path lies 35 degrees off north,
+  his own (`MWShadowTechnique::setBesideLight`). Counted over 24 window shapes, the five cascades and 29 hours of light, his texels are larger than with the axis from up in 16 of
+  1,680 cases instead of 84 with north, and his pattern runs 0.37 texel a second instead of 0.55. For the sun it stays 46 of 1,800 (3 in 100), at hours when it stands low: shadows half as
+  fine there, against edges that no longer step round noon in any window. Taken: a step is seen in motion by everybody, the coarser edge by few.

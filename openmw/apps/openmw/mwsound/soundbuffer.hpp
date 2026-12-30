@@ -84,6 +84,9 @@ namespace MWSound
         /// minRange, and maxRange), and ensure it's ready for use.
         SoundBuffer* load(const ESM::RefId& soundId);
 
+        /// The file load(soundId) would have to read; null when there is nothing to read (loaded, or no such sound).
+        const VFS::Path::Normalized* toRead(const ESM::RefId& soundId);
+
         // Lookup for a sound by file name, and ensure it's ready for use.
         SoundBuffer* load(VFS::Path::NormalizedView fileName);
 
@@ -107,6 +110,7 @@ namespace MWSound
 
     private:
         SoundBuffer* loadSfx(SoundBuffer* sfx);
+        SoundBuffer* find(const ESM::RefId& soundId);
 
         SoundOutput* mOutput;
         std::deque<SoundBuffer> mSoundBuffers;

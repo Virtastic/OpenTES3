@@ -1,5 +1,6 @@
 #include "objectpaging.hpp"
 
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -31,6 +32,7 @@
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
+#include <components/nifosg/controller.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
@@ -38,7 +40,10 @@
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/riggeometryosgaextension.hpp>
+#include <components/sceneutil/softrim.hpp>
+#include <components/sceneutil/statesetupdater.hpp>
 #include <components/sceneutil/util.hpp>
+#include <components/sceneutil/wgen.hpp>
 #include <components/settings/values.hpp>
 #include <components/vfs/manager.hpp>
 
@@ -47,7 +52,9 @@
 #include "apps/openmw/mwclass/esm4base.hpp"
 #include "apps/openmw/mwworld/esmstore.hpp"
 
+#include "pagingsize.hpp"
 #include "vismask.hpp"
+#include "windowlights.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include <atomic>
@@ -181,6 +188,28 @@ namespace MWRender
             return { r.first / div, r.second / div };
         }
 
+        /// OT3-1405: a shape whose alpha a NiAlphaController drives (it comes and goes: smoke, force fields). Its file's own
+        /// alpha is whatever key it was saved at, no look of its own.
+        inline bool fadesInAndOut(const osg::Node& node)
+        {
+            const auto drives = [](const osg::Callback* callback) {
+                for (; callback != nullptr; callback = callback->getNestedCallback())
+                {
+                    if (dynamic_cast<const NifOsg::AlphaController*>(callback))
+                        return true;
+                    if (auto* all = dynamic_cast<const SceneUtil::CompositeStateSetUpdater*>(callback))
+                    {
+                        auto* composite = const_cast<SceneUtil::CompositeStateSetUpdater*>(all); // its getters are not const
+                        for (std::size_t i = 0; i < composite->getNumControllers(); ++i)
+                            if (dynamic_cast<const NifOsg::AlphaController*>(composite->getController(i)))
+                                return true;
+                    }
+                }
+                return false;
+            };
+            return drives(node.getCullCallback()) || drives(node.getUpdateCallback());
+        }
+
         class CopyOp : public osg::CopyOp
         {
         public:
@@ -190,12 +219,26 @@ namespace MWRender
             osg::Vec3f mViewVector;
             osg::Node::NodeMask mCopyMask = ~0u;
             mutable std::vector<const osg::Node*> mNodePath;
+            bool mPose = false; ///< OT3-1408: skinned shapes in the pose of their bones
 
             CopyOp(bool activeGrid, osg::Node::NodeMask copyMask)
                 : mActiveGrid(activeGrid)
                 , mCopyMask(copyMask)
             {
             }
+
+            /// The node is on the path until the end of the scope.
+            struct Below
+            {
+                std::vector<const osg::Node*>& mPath;
+                Below(std::vector<const osg::Node*>& path, const osg::Node* node)
+                    : mPath(path)
+                {
+                    mPath.push_back(node);
+                }
+                ~Below() { mPath.pop_back(); }
+                Below(const Below&) = delete;
+            };
 
             void copy(const osg::Node* toCopy, osg::Group* attachTo)
             {
@@ -204,6 +247,7 @@ namespace MWRender
                     attachTo->addChild(operator()(toCopy));
                 else
                 {
+                    const Below below(mNodePath, toCopy);
                     for (unsigned int i = 0; i < groupToCopy->getNumChildren(); ++i)
                         attachTo->addChild(operator()(groupToCopy->getChild(i)));
                 }
@@ -221,9 +265,13 @@ namespace MWRender
                     return nullptr;
                 if (dynamic_cast<const osgParticle::ParticleSystemUpdater*>(node))
                     return nullptr;
+                // A far copy does not move: the blight cloud in Red Mountain's crater stood there as ten still tubes.
+                if (!mActiveGrid && fadesInAndOut(*node))
+                    return nullptr;
 
                 if (const osg::Switch* sw = node->asSwitch())
                 {
+                    const Below below(mNodePath, node);
                     osg::Group* n = new osg::Group;
                     for (unsigned int i = 0; i < sw->getNumChildren(); ++i)
                         if (sw->getValue(i))
@@ -233,6 +281,7 @@ namespace MWRender
                 }
                 if (const osg::LOD* lod = dynamic_cast<const osg::LOD*>(node))
                 {
+                    const Below below(mNodePath, node);
                     std::vector<std::pair<osg::ref_ptr<osg::Node>, LODRange>> children;
                     for (unsigned int i = 0; i < lod->getNumChildren(); ++i)
                         if (const auto r = intersection(lod->getRangeList()[i], mDistances); !empty(r))
@@ -257,6 +306,7 @@ namespace MWRender
                 }
                 if (const osg::Sequence* sq = dynamic_cast<const osg::Sequence*>(node))
                 {
+                    const Below below(mNodePath, node);
                     osg::Group* n = new osg::Group;
                     n->addChild(operator()(sq->getChild(sq->getValue() != -1 ? sq->getValue() : 0)));
                     n->setDataVariance(osg::Object::STATIC);
@@ -353,7 +403,12 @@ namespace MWRender
                 if (dynamic_cast<const SceneUtil::OsgaRigGeometry*>(drawable))
                     return nullptr;
                 if (const SceneUtil::RigGeometry* rig = dynamic_cast<const SceneUtil::RigGeometry*>(drawable))
+                {
+                    if (mPose)
+                        if (const osg::Drawable* posed = getPosed(*rig))
+                            return operator()(posed);
                     return operator()(rig->getSourceGeometry());
+                }
                 if (const SceneUtil::MorphGeometry* morph = dynamic_cast<const SceneUtil::MorphGeometry*>(drawable))
                     return operator()(morph->getSourceGeometry());
 
@@ -369,6 +424,28 @@ namespace MWRender
                     return const_cast<osg::Drawable*>(drawable);
             }
             osg::Callback* operator()(const osg::Callback* callback) const override { return nullptr; }
+
+        private:
+            /// OT3-1408: the mesh of a skinned shape is stored as it was laid out for its bones: most banners lie flat, and
+            /// the arms under a silt strider's head are 700 units below the ground. This one stands as the bones in its file
+            /// do; the live copy starts from there, but its idle animation may have moved it in its first frame already. Made
+            /// once for all copies in a chunk.
+            const osg::Drawable* getPosed(const SceneUtil::RigGeometry& rig) const
+            {
+                const auto [it, isNew] = mPosed.try_emplace(&rig);
+                if (isNew)
+                {
+                    osg::NodePath path;
+                    path.reserve(mNodePath.size() + 1);
+                    for (const osg::Node* node : mNodePath)
+                        path.push_back(const_cast<osg::Node*>(node)); // there is no NodePath of const nodes
+                    path.push_back(const_cast<SceneUtil::RigGeometry*>(&rig));
+                    it->second = rig.createPosedCopy(path);
+                }
+                return it->second.get();
+            }
+
+            mutable std::unordered_map<const SceneUtil::RigGeometry*, osg::ref_ptr<osg::Geometry>> mPosed;
         };
 
         class RefnumSet : public osg::Object
@@ -537,6 +614,7 @@ namespace MWRender
             osg::Vec3f mPosition;
             osg::Vec3f mRotation;
             float mScale;
+            std::string mLeadsTo{}; // OT3-1245: the room behind a door
         };
 
         PagedCellRef makePagedCellRef(const ESM::CellRef& value)
@@ -547,6 +625,7 @@ namespace MWRender
                 .mPosition = value.mPos.asVec3(),
                 .mRotation = value.mPos.asRotationVec3(),
                 .mScale = value.mScale,
+                .mLeadsTo = value.mTeleport ? value.mDestCell : std::string(),
             };
         }
 
@@ -680,6 +759,47 @@ namespace MWRender
         }
     }
 
+    namespace
+    {
+        void addDoors(const std::map<ESM::RefNum, PagedCellRef>& refs, std::vector<SceneUtil::WindowGlow::Door>& doors)
+        {
+            for (const auto& [_, ref] : refs)
+                if (!ref.mLeadsTo.empty())
+                    doors.push_back({ ref.mPosition.x(), ref.mPosition.y(), ref.mPosition.z(), ref.mLeadsTo });
+        }
+    }
+
+    void ObjectPaging::addDoorsAround(const osg::Vec3f& window, float size, const osg::Vec2i& startCell,
+        std::set<osg::Vec2i>& known, std::vector<SceneUtil::WindowGlow::Door>& doors)
+    {
+        const float cellSize = static_cast<float>(getCellSize(mWorldspace));
+        const auto cellAt = [&](float v) { return static_cast<int>(std::floor(v / cellSize)); };
+        constexpr float reach = SceneUtil::WindowGlow::sNear;
+        for (int x = cellAt(window.x() - reach); x <= cellAt(window.x() + reach); ++x)
+        {
+            for (int y = cellAt(window.y() - reach); y <= cellAt(window.y() + reach); ++y)
+            {
+                const osg::Vec2i cell(x, y);
+                if ((x >= startCell.x() && x < startCell.x() + size && y >= startCell.y() && y < startCell.y() + size)
+                    || !known.insert(cell).second)
+                    continue;
+                {
+                    const std::lock_guard<std::mutex> lock(mCellDoorsMutex);
+                    if (const auto found = mCellDoors.find(cell); found != mCellDoors.end())
+                    {
+                        doors.insert(doors.end(), found->second.begin(), found->second.end());
+                        continue;
+                    }
+                }
+                std::vector<SceneUtil::WindowGlow::Door> read;
+                addDoors(collectESM3References(1.f, cell, MWBase::Environment::get().getWorld()->getStore()), read);
+                doors.insert(doors.end(), read.begin(), read.end());
+                const std::lock_guard<std::mutex> lock(mCellDoorsMutex);
+                mCellDoors.emplace(cell, std::move(read));
+            }
+        }
+    }
+
     osg::ref_ptr<osg::Node> ObjectPaging::createChunk(float size, const osg::Vec2f& center, bool activeGrid,
         const osg::Vec3f& viewPoint, bool compile, unsigned char lod)
     {
@@ -699,6 +819,14 @@ namespace MWRender
         {
             refs = collectESM4References(size, startCell, mWorldspace);
         }
+
+        // OT3-1245: the houses' doors, before a door that was moved is taken out below
+        WindowLights* const windowLights
+            = mWorldspace == ESM::Cell::sDefaultWorldspaceId ? WindowLights::get() : nullptr;
+        std::vector<SceneUtil::WindowGlow::Door> doors;
+        std::set<osg::Vec2i> cellsWithDoorsRead;
+        if (windowLights != nullptr)
+            addDoors(refs, doors);
 
         if (activeGrid && !refs.empty())
         {
@@ -726,6 +854,7 @@ namespace MWRender
             std::vector<const PagedCellRef*> mInstances;
             AnalyzeVisitor::Result mAnalyzeResult;
             bool mNeedCompile = false;
+            std::string mWindowModel{}; // OT3-1245: its name, if it has panes that can be lit
         };
         typedef std::map<osg::ref_ptr<const osg::Node>, InstanceList> NodeMap;
         NodeMap nodes;
@@ -741,6 +870,18 @@ namespace MWRender
         const float smallestDistanceToChunk = (size > 1 / 8.f) ? (size * cellSize) : 0.f;
         const float higherDistanceToChunk
             = activeGrid ? ((size < 1) ? 5 : 3) * cellSize * size + 1 : smallestDistanceToChunk + 1;
+        // OpenMW !5470: near the player every level of detail is kept and chosen by the distance as one walks
+        const LODRange lodDistances = activeGrid ? LODRange{ 0.f, std::numeric_limits<float>::max() }
+                                                 : LODRange{ smallestDistanceToChunk, higherDistanceToChunk };
+
+        // OT3-3651: near the player the leaves get their soft rim back. The other places are too far away for it.
+        const bool softRims = activeGrid && Settings::shaders().mWebSoftRim;
+        SceneUtil::SoftRimStates leaves;
+
+        // OT3-3718
+        const float nearest = !activeGrid && Settings::terrain().mObjectPagingNearestUse
+            ? nearestUse(size, static_cast<float>(cellSize), Settings::terrain().mLodFactor)
+            : 0.f;
 
         AnalyzeVisitor analyzeVisitor(copyMask);
         const float minSize = mMinSizeMergeFactor ? mMinSize * mMinSizeMergeFactor : mMinSize;
@@ -756,7 +897,7 @@ namespace MWRender
                     continue;
             }
 
-            const float dSqr = (viewPoint - ref.mPosition).length2();
+            const float dSqr = judgedFromSqr((viewPoint - ref.mPosition).length2(), nearest);
             if (!activeGrid)
             {
                 std::lock_guard<std::mutex> lock(mSizeCacheMutex);
@@ -806,7 +947,9 @@ namespace MWRender
                                 ->second;
             }
 
-            osg::ref_ptr<const osg::Node> cnode = mSceneManager->getTemplate(model, false);
+            // OT3-2501: far away nobody sees the finer outline, and the cells out there are many.
+            osg::ref_ptr<const osg::Node> cnode = activeGrid ? mSceneManager->getTemplate(model, false)
+                                                             : mSceneManager->getDistantTemplate(model, false);
 
             if (activeGrid)
             {
@@ -845,12 +988,22 @@ namespace MWRender
             const auto emplaced = nodes.emplace(std::move(cnode), InstanceList());
             if (emplaced.second)
             {
-                analyzeVisitor.mDistances = LODRange{ smallestDistanceToChunk, higherDistanceToChunk } / ref.mScale;
+                analyzeVisitor.mDistances = lodDistances / ref.mScale;
                 const osg::Node* const nodePtr = emplaced.first->first.get();
                 // const-trickery required because there is no const version of NodeVisitor
                 const_cast<osg::Node*>(nodePtr)->accept(analyzeVisitor);
                 emplaced.first->second.mAnalyzeResult = analyzeVisitor.retrieveResult();
+                // OT3-2501: merged by the size of the file's mesh, so rounder outlines change no draw.
+                if (activeGrid)
+                {
+                    unsigned int& vertices = emplaced.first->second.mAnalyzeResult.mNumVerts;
+                    vertices -= std::min(vertices, mSceneManager->getRoundVertices(model));
+                }
                 emplaced.first->second.mNeedCompile = compile && nodePtr->referenceCount() <= 2;
+                if (windowLights != nullptr && windowLights->hasPanes(model.value(), const_cast<osg::Node&>(*nodePtr)))
+                    emplaced.first->second.mWindowModel = model.value();
+                if (softRims && SceneUtil::SoftRims::isPlant(model.value()))
+                    SceneUtil::collectSoftRims(*nodePtr, copyMask, leaves);
             }
             else
                 analyzeVisitor.addInstance(emplaced.first->second.mAnalyzeResult);
@@ -905,6 +1058,7 @@ namespace MWRender
 #endif
         osgUtil::StateToCompile stateToCompile(0, nullptr);
         CopyOp copyop(activeGrid, copyMask);
+        copyop.mPose = Settings::terrain().mObjectPagingPose;
         for (const auto& pair : nodes)
         {
             const osg::Node* cnode = pair.first;
@@ -927,7 +1081,7 @@ namespace MWRender
 
                 if (!activeGrid && minSizeMerged != minSize
                     && cnode->getBound().radius2() * ref.mScale * ref.mScale
-                        < (viewPoint - ref.mPosition).length2() * minSizeMerged * minSizeMerged)
+                        < judgedFromSqr((viewPoint - ref.mPosition).length2(), nearest) * minSizeMerged * minSizeMerged)
                     continue;
 
                 const osg::Vec3f nodePos = ref.mPosition - worldCenter;
@@ -967,10 +1121,16 @@ namespace MWRender
                                           : osg::CopyOp::DEEP_COPY_NODES);
                 copyop.mOptimizeBillboards = (size > 1 / 4.f);
                 copyop.mNodePath.push_back(trans);
-                copyop.mDistances = LODRange{ smallestDistanceToChunk, higherDistanceToChunk } / ref.mScale;
+                copyop.mDistances = lodDistances / ref.mScale;
                 copyop.mViewVector = (viewPoint - worldCenter);
                 copyop.copy(cnode, trans);
                 copyop.mNodePath.pop_back();
+
+                if (!pair.second.mWindowModel.empty())
+                {
+                    addDoorsAround(ref.mPosition, size, startCell, cellsWithDoorsRead, doors);
+                    windowLights->light(*trans, pair.second.mWindowModel, ref.mPosition, doors);
+                }
 
                 if (activeGrid)
                 {
@@ -1038,6 +1198,14 @@ namespace MWRender
             }
         }
 
+        // Before the WebGPU rebuild reads the chunk (chunkMade, at the end): it counts the children of a plant that is not merged.
+        if (!leaves.empty() && SceneUtil::addSoftRims(*group, leaves, Mask_Effect) != 0 && compile)
+        {
+            stateToCompile._mode = osgUtil::GLObjectsVisitor::COMPILE_STATE_ATTRIBUTES;
+            for (const osg::StateSet* const leaf : leaves)
+                stateToCompile.apply(const_cast<osg::StateSet&>(*SceneUtil::SoftRim::find(leaf)->getState(0)));
+        }
+
         osgUtil::IncrementalCompileOperation* const ico = mSceneManager->getIncrementalCompileOperation();
         if (!stateToCompile.empty() && ico)
         {
@@ -1058,6 +1226,8 @@ namespace MWRender
             group->addCullCallback(new SceneUtil::LightListCallback);
         }
         udc->addUserObject(templateRefs);
+        if (auto* wgen = SceneUtil::WGen::hooks())
+            wgen->chunkMade(*group, mergeGroup->getNumParents() ? mergeGroup.get() : nullptr, worldCenter, activeGrid);
 
         return group;
     }

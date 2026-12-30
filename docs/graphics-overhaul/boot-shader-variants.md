@@ -62,6 +62,11 @@ any s1280 or player log, on hotfix 12 and hotfix 13 images side by side.
 
 ## Cheapest ways to shrink the boot set (ranked)
 
+> **Item 1 is dropped (OT3-1688, 24 December, by reading).** Eight program objects are made at the start, but a program is linked when it is
+> first drawn with, and `ShadowsBin` only takes the one a caster's alpha function asks for. The game's models use three of the eight
+> (`wasm-build/webgpu/nif-materials.json`: ALWAYS, GREATER, GEQUAL), so at most two links of a ten-line shader would be saved, not seven, and
+> the shader text is shared with WebGPU, which would get the branch too. Item 2 is where the time is.
+
 1. **Fold the eight `shadowcasting.frag` alphaFunc variants into one program** (`mwshadowtechnique.cpp:959`,
    `setupCastingShader`). Each alpha function is its own program, made at start-up. An `int` uniform
    (`alphaFuncMode`) and a branch in the fragment do the same job (the shader is ten lines; the branch is

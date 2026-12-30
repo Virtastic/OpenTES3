@@ -67,6 +67,7 @@
 #include "../mwworld/inventorystore.hpp"
 #include "../mwworld/manualref.hpp"
 #include "../mwworld/player.hpp"
+#include "../mwworld/scene.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/aicast.hpp"
@@ -162,7 +163,10 @@ namespace MWScript
         public:
             void execute(Interpreter::Runtime& runtime) override
             {
-                runtime.push(MWBase::Environment::get().getWindowManager()->isGuiMode());
+                const bool open = MWBase::Environment::get().getWindowManager()->isGuiMode();
+                MWBase::Environment::get().getWorldScene()->scriptAskedMenuMode( // finding 2664
+                    static_cast<MWScript::InterpreterContext&>(runtime.getContext()).getReference(false), open);
+                runtime.push(open);
             }
         };
 
@@ -500,6 +504,7 @@ namespace MWScript
                 }
 
                 ptr.getCellRef().lock(lockLevel);
+                MWMP::scriptLocked(ptr); // finding 1568
                 // OT3-286: the lock opcode itself, with its level (the Lua lock poll still
                 // reports the resulting state as ObjectLock, as before).
                 if (MWMP::notesEffectOn(ptr))
@@ -525,16 +530,16 @@ namespace MWScript
             void execute(Interpreter::Runtime& runtime) override
             {
                 MWWorld::Ptr ptr = R()(runtime);
-                if (ptr.getCellRef().isLocked())
-                {
+                const bool locked = ptr.getCellRef().isLocked();
+                if (locked)
                     ptr.getCellRef().unlock();
-                    // OT3-286: see OpLock. The level is what the lock had (unlock keeps it).
-                    if (MWMP::notesEffectOn(ptr))
-                    {
-                        MWMP::ScriptNote note = MWMP::effectNote("unlock", ptr);
-                        note.mLevel = std::abs(ptr.getCellRef().getLockLevel());
-                        MWMP::recordScriptNote(std::move(note));
-                    }
+                // OT3-286: see OpLock. The level is what the lock had (unlock keeps it).
+                // Finding 1568: open already (a party's leader has rented it), it is still this character's own unlock.
+                if (MWMP::scriptUnlockIsNews(ptr, locked) && MWMP::notesEffectOn(ptr))
+                {
+                    MWMP::ScriptNote note = MWMP::effectNote("unlock", ptr);
+                    note.mLevel = std::abs(ptr.getCellRef().getLockLevel());
+                    MWMP::recordScriptNote(std::move(note));
                 }
             }
         };
@@ -1527,6 +1532,9 @@ namespace MWScript
         // empty = the caster itself (ExplodeSpell).
         static bool noteCastOrder(const MWWorld::Ptr& ptr, const ESM::RefId& spell, const ESM::RefId& target)
         {
+            // The simulator away: cast here, at once (finding 1789): minutes later nobody waits for it.
+            if (ptr.getClass().isActor() && !MWMP::isPuppet(ptr.getCellRef().getRefNum()))
+                return false;
             // Finding 1375: or a dialogue result's cast at the player (a blessing bought in talk).
             if (!MWMP::notesEffectOn(ptr) || !(MWMP::ordersPuppet(ptr) || MWMP::dialogueOrdersCast(ptr, target)))
                 return false;

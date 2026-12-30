@@ -36,15 +36,32 @@ Low may not get slower. The rows marked *saves* come first and pay for the other
 | # | what the player sees | cost a frame | needs | the rebuild |
 |---|---|---|---|---|
 | 1 | Distance instead of a white wall (`lowfog`) | 0 | page | same |
-| 2 | *Saves:* no people's shadows in rooms, no loss seen in two rooms (`indoorshadow=0`) | card -0.1 (m); main -0.2 to -0.4 (e) | page | step 3 may bring them back |
-| 3 | *Saves:* steady frames by the sea in rain, calmer drops (`rainlite`) | card -7 on a small laptop with half a screen of sea (c) | page; pictures `rainlite` | same |
-| 4 | **People keep their shadow beyond 7 m:** to 11 m (`shadowdist=768`), and a wider fade costs nothing (`shadowfade=0.8`) | main 0.05 to 0.15, 25 to 50 draws (e); two to three times that on a weak processor. Paid by row 2 | page; look at a slope first | step 3 draws a person in a few steps, then farther still |
+| 2 | *Saves:* no people's shadows in rooms, no loss seen in two rooms (`indoorshadow=0`) | card -0.1 (m); main -0.2 to -0.4 (e) | page; pair `indoorshadow` ready | step 3 may bring them back |
+| 3 | *Saves:* steady frames by the sea in rain, calmer drops (`rainlite`) | card -7 on a small laptop with half a screen of sea (c) | **on for low since 2026-12-23** (`ce9ad8de0`), measured 9 to 13% less card time in rain by the sea; it pays for nothing more | same |
+| 4 | **People keep their shadow beyond 7 m:** to 11 m (`shadowdist=768`), and a wider fade costs nothing (`shadowfade=0.8`) | main 0.05 to 0.15, 25 to 50 draws (e); two to three times that on a weak processor. Paid by row 2 | page; pair `lowfarshadow` ready, with a slope | step 3 draws a person in a few steps, then farther still |
 | 5 | **People stand on the ground in cloudy weather and in rooms:** one soft dark patch under each | one draw for all, if made so; ? | 2 days, bake +S; stairs and slopes need a design | cheaper with step 3 (the list of people is there); needed even then, as there is no sun |
-| 6 | A soft shoreline with foam (`shore`, `foam`) | card 0.6 (c), paid by `aniso=8`, -0.3 to -0.6 (c) | page | same |
+| 6 | A soft shoreline with foam (`shore`, `foam`) | card 0.6 (c), paid by `aniso=8`, -0.3 to -0.6 (c) | page; pairs `lowshore`, `lowaniso` ready | same |
 | 7 | Nights lit from where the moon stands (`moonlight`) | 0 or less (read) | page; pair `lowmoon` | same |
 | 8 | Nobody comes out of nothing at 43 m | main 0.45 to 0.6 a person (m) | - | **step 3 must come first** |
-| 9 | Steady frames where the card is too slow: a coarser picture while it lasts (OT3-1127) | card about 0.56 of the pixel cost at 0.75 (c) | 2 days, page | same; steps 1 to 3 do not help such a card |
+| 9 | Steady frames where the card is too slow: a coarser picture while it lasts (OT3-1127) | card about 0.56 of the pixel cost at 0.75 (c) | **built, not run, off for everybody**: page and engine; `?dynres=1`, or `[fx] on = ["dynres"]` for low; before that pictures at 0.75 and 0.6 and a timing on a built-in card ([note](perf-coarser-picture-when-the-card-is-slow.md)) | same; steps 1 to 3 do not help such a card |
 | 10 | A machine at 28 ms no longer gives up half its land for 4 ms (OT3-2295) | - | half a day, page; a yes | less often needed |
+
+**How rows 2, 4 and 6 are judged** (all are switches in the address, none is on). Pictures and times side by side, seven boots, on the harness machine:
+
+`MEASURE_ON=1 HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_RENDERER=webgpu S2005_LOOKS=lowfarshadow,lowshore,lowaniso,lowplan,indoorshadow SCENARIOS="s2005"`
+
+`lowplan` is rows 2, 4 and 6 at once against low as it is: no view may be slower. That machine's card is far stronger than a laptop's, so its processor times and draws count, its card times only show the direction. The times that decide come from a laptop with built-in graphics, each run with and without (off, on, on, off), s2097:
+
+| row | `MEASURE_AB_QUERY=` | expected a frame (c, e: not measured) | where in s2097 |
+|---|---|---|---|
+| 2 | `indoorshadow=0` | main -0.2 to -0.4 ms | Arrille's Tradehouse only |
+| 3 | `rainlite=0` with `MEASURE_LOW_WEATHER=rain` | the old way, slower by the sea | Seyda Neen, Vivec |
+| 4 | `shadowdist=768&shadowfade=0.8` | main +0.05 to +0.15 ms, 25 to 50 draws more in a crowd | Balmora, turning |
+| 6 | `shore=1&foam=1` | card +0.6 ms by the sea | Seyda Neen, Vivec |
+| 6, its saving | `aniso=8` | card -0.3 to -0.6 ms | everywhere outdoors |
+| 2, 4 and 6 | `indoorshadow=0&shadowdist=768&shadowfade=0.8&shore=1&foam=1&aniso=8` | 0 or less | every view |
+
+Row 2 saves in rooms and row 4 costs outdoors, so row 2 does not pay for row 4 in the same frame. If row 4 is slower in Balmora on the laptop, take the wider fade alone (`shadowfade=0.8`), which costs nothing. Row 4 also spreads the same 2048 texels over 768 units, not 512, so the edge of a shadow close by is 1.5 times as coarse: look at that too.
 
 **Not for low:** haze (0.7 to 1.1 ms, c), stars (up to 1.5 ms, c), shadows of houses (hundreds of draws). **Under water** low mirrors the bright sky from below where it should be dark: one line, with the next shader bake.
 
@@ -60,7 +77,7 @@ Low may not get slower. The rows marked *saves* come first and pay for the other
 | Running guars and rats slide over the ground (OT3-3165) | all | 0 | 2 days, bake of **page and simulator**: multiplayer | same |
 | WebGL2 has no film curve and no eyes that adapt, so bright rooms look different there (OT3-2730) | mid, high on WebGL2 | card 0.2 to 0.5 (e) | draft; one WebGL2 run first, bake | not touched, it is the fallback |
 | Recall and Intervention: the picture stands still with no loading screen (OT3-3272) | all | 0 | 1 day, bake | same |
-| A stop at a border crossed on foot: one new cell a frame instead of three to five (OT3-3253) | all | the same work, spread | draft, 2 days, bake; touches what friends see arrive | step 1 has its own spreading |
+| A stop at a border crossed on foot: one new cell a frame instead of three to five (OT3-3253) | all | the same work, spread | built, off (`?gridsteps=1`), unmeasured; bake, then s2227 | step 1 has its own spreading |
 | Storm dust half as thick as the original's (OT3-2838, a look decision) | all | 0 (c) | page to try, `eyefade=0`, `nosoft=1` | same |
 | Glows and colours of one copy of a thing show on all copies (OT3-1540) | all | 0 | 1 day, bake; check first that it is still so | step 3 gives each its own |
 
@@ -139,7 +156,7 @@ Not checked in the code again: the state is that of the notes and tickets. Effor
 **Sharpness and interface**
 - Smooth edges as on high for mid (`smaa`). Card 0.3, 17 MB (e). Page. Only if mid is under its limit.
 - Relief on walls at the first visit, kept on the player's disk (OT3-2513, 2514, with 1324, 1333). M, written. Disk instead of time.
-- World map without blocks (OT3-1520), sharp letters on dense screens (OT3-1521, judged once, little gain), a quality choice in the game's own menu (OT3-1258, 1273), its words in the player's language (OT3-1268). All, 0. S to M.
+- World map without blocks (OT3-1520), sharp letters on dense screens (OT3-1521, judged once, little gain), a quality choice in the game's own menu (OT3-1258: written 24 December, not baked; Auto, Low, Medium or High at the top of Options, Video, Detail Level; it is the page's tier from the next start on, what a player set option by option stays, and a built-in card keeps its cap under High; a choice above Auto that the browser killed a run on is left out for one start, and dropped the second time within a week; OT3-1273 open), its words in the player's language (OT3-1268, done). All, 0. S to M.
 - Finer picture or sharpening where the card has room (OT3-1138, 1139). High. Page or S. After a week of `gpuMs=`.
 - HDR screens: not worth it now (`displays-wide-colour-and-hdr.md`). No red flash for those who cannot bear it (OT3-3070): all, 0, page, a decision.
 

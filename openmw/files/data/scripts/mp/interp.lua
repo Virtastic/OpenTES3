@@ -37,7 +37,7 @@ function Interp.new()
     return setmetatable({ buf = {}, mean = nil, dev = 0.01, cur = START_DELAY, lastNow = nil, off = 0, out = {}, flight = {} }, Interp)
 end
 
--- s = {t=arrival realTime, x=, y=, z=, yaw=, pitch=, flags=, animVel=, st=sender ms mod 65536 (optional)}
+-- s = {t=arrival realTime, x=, y=, z=, yaw=, pitch=, flags=, animVel=, st=sender ms mod 65536 (optional), stride= (optional)}
 --
 -- THE SAMPLE'S TIME IS WHEN IT WAS MADE, NOT WHEN IT ARRIVED. The server generates poses evenly
 -- (one per batch interval) but they reach us bunched and late; stamping each with its arrival
@@ -80,8 +80,17 @@ function Interp:push(s)
             s.su, self.off = s.t, 0
         end
     end
+    -- OT3-2651: A FULL BUFFER USES ITS OLDEST SAMPLE AGAIN. Kept, the event's own table lived for about a second: long
+    -- enough for the collector to take it for a lasting one, so in a crowd they piled up for a full collection, which is
+    -- one stop of the page. No list of fields: whatever the old pose had and the new one has not is wiped (puppet.lua's
+    -- mark jumpSeen among it), so a field added to the poses later cannot stay behind from 16 poses ago.
+    if #buf >= MAX_SNAPSHOTS then
+        local o = table.remove(buf, 1)
+        for k in pairs(o) do if s[k] == nil then o[k] = nil end end
+        for k, v in pairs(s) do o[k] = v end
+        s = o
+    end
     buf[#buf + 1] = s
-    if #buf > MAX_SNAPSHOTS then table.remove(buf, 1) end
 end
 
 function Interp:newestTime()
@@ -261,6 +270,27 @@ function Interp:settled(now)
     return s ~= nil and now - self.cur - s.t >= EXTRAP_S and math.abs(self:wantedDelay() - self.cur) < 1e-9
 end
 
+-- OT3-3165: WHERE IN ITS STRIDE THE CREATURE IS at the drawn moment (mwmp/stride.hpp: the gait, 0 to 7, plus the part of
+-- the loop that is over), and how many turns a second it makes. nil when the poses do not say, when the gait changes
+-- between two of them, and when they lie so far apart that a quick walker may have made a whole turn in between.
+local STRIDE_GAP = 0.12
+function Interp:stride(now)
+    local buf, rt = self.buf, now - self.cur
+    for i = #buf, 1, -1 do
+        local a, b = buf[i], buf[i + 1]
+        if a.t <= rt then
+            if not b then a, b = buf[i - 1], a end -- past the newest: on as between the last two
+            if not (a and a.stride and b.stride) then return nil end
+            local gait, d = math.floor(a.stride), b.t - a.t
+            if math.floor(b.stride) ~= gait or d < 0.01 or d > STRIDE_GAP then return nil end
+            local part = (b.stride - a.stride) % 1
+            if part > 0.5 then return nil end -- it began its stride anew
+            return gait + (a.stride - gait + part / d * (math.min(rt, b.t + EXTRAP_S) - a.t)) % 1, part / d
+        end
+    end
+    return nil
+end
+
 -- Ground speed (u/s) of the rendered path at `now`: the same delayed target the puppet steers to,
 -- over SPEED_WINDOW so one jittery arrival time cannot spike it. 0 with fewer than two samples.
 local SPEED_WINDOW = 0.1
@@ -296,6 +326,22 @@ function Interp.bodyControls(cx, cy, yaw, top, cap)
     local frac = math.min(cap or 1.25, want / top)
     local fx, fy = math.sin(yaw), math.cos(yaw)
     return frac * (cx * fx + cy * fy) / want, frac * (cx * fy - cy * fx) / want
+end
+
+-- OT3-3165: A STRIDE HAS MOMENTS WITHOUT MOVEMENT. While its creature's body stands between two surges (a kwama forager's for
+-- most of a second) a copy that is where it belongs has nothing to do; ordered to stand, or a hair back, it went over to
+-- standing or to walking backwards and began its stride anew at the next surge. It gets the least movement the way its gait goes.
+function Interp.holdGait(fwd, side, stride)
+    local way = math.floor(stride) % 4 -- mwmp/stride.hpp strideKind: forward, back, left, right
+    local along, across = way < 2 and fwd or side, way < 2 and side or fwd
+    if way == 1 or way == 2 then along = -along end
+    along = math.max(0.01, along)
+    -- (No more across than leaves it in this gait: character.cpp steps sideways past twice as much.)
+    local most = way < 2 and along or 0.4 * along
+    across = math.max(-most, math.min(most, across))
+    if way == 1 or way == 2 then along = -along end
+    if way < 2 then return along, across end
+    return across, along
 end
 
 -- The ground speed those controls give a body whose top speed is `top`: what `moved` counts.

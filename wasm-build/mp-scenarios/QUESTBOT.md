@@ -719,6 +719,10 @@ things lying about. `HARNESS_KEEP_SERVER_LOG=1` keeps the server's log for that.
 way reaches gets a plan and a character of its own (`hh_bankfraud+100`), played from the quest's start with no
 hook on its journal: 372 plans more, tier 5, after the rest. Off unless asked for.
 
+**The ways read by hand (`--hand`, OT3-3418).** 22 plans the planner does not find (`server/tools/quest-handplans.mjs`), alone and in a folder of
+their own. `needs` (a woman, a bribe) is for the model: the browser runner blocks those five and says so. `bounty` is the price on the head a
+line asks for, `reach.cast` a spell put on the owner of a script.
+
 **What a step may ask of the runner:** `before` (lines asked first in the same talk), `leave` (the answer that
 puts a menu off, given before goodbye), `spots` (a speaker a script puts at one of several places), `bring` (a
 victim a script brings), `clothes`, `again` (a line behind a random number is asked again). A menu left open

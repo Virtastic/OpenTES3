@@ -10,7 +10,7 @@ import { startServer } from '../src/server';
 import { recentLogs } from '../src/log';
 import type { PlayerDoc } from '../src/persist/playerstore';
 import { PlayerStore } from '../src/persist/playerstore';
-import { COURT, CORPRUS_IMMUNITIES, NAVIL, RITUALS, SCRIPT_SPEAKER, SLAVE_SALES, UNDERGROUND, VAMPIRE_CLANS, VAMPIRE_COMMON, VAMPIRE_POINTS, WOMANS_ERRAND, repairStuck, stuckRepairAtLogin, type StuckRepairTables } from '../src/core/stuckrepair';
+import { COURT, CORPRUS_IMMUNITIES, LINE_FIGHTS, NAVIL, RITUALS, SCRIPT_SPEAKER, SLAVE_SALES, UNDERGROUND, VAMPIRE_CLANS, VAMPIRE_COMMON, VAMPIRE_POINTS, WOMANS_ERRAND, repairStuck, stuckRepairAtLogin, type StuckRepairTables } from '../src/core/stuckrepair';
 // @ts-expect-error plain JS tool, no types
 import { newState, collect, finish } from '../tools/quest-items.mjs';
 // @ts-expect-error plain JS tool, no types
@@ -42,6 +42,34 @@ test('finding 469: a script that runs without the NPC it was started on gets tha
   healthy('a script that needs none', { scripts: ['colonytimer'] });
 });
 
+test('finding 2464: sent on by his own script, and the walk was thrown away: the script gives the order again', () => {
+  const REF = 'c:21610:2', HOME = 'the office';
+  for (const w of [ // as s2237 saw them stand there on 65b8c54f: approach 3, rigmormove 1
+    { npc: 'urvel dulni', quest: 'TR_ShrineDead', stage: 50, cell: 'old mournhold: temple shrine', local: 'approach', waits: [3, 4], again: 2 },
+    { npc: 'rigmor halfhand', quest: 'BM_Trial', stage: 105, cell: '-20,25', local: 'rigmorMove', waits: [1], again: 0 },
+    // The door of the Great Hall opens into this cell, 46 units from the other: let go right there he was not found.
+    { npc: 'rigmor halfhand', quest: 'BM_Trial', stage: 105, cell: '-20,26', local: 'rigmorMove', waits: [1], again: 0 }]) {
+    const tab: StuckRepairTables = { ...T, phaseRefsOf: (id) => (id === w.npc ? [{ cellKey: HOME, refKey: REF }] : T.phaseRefsOf(id)) };
+    const fix = (doc: PlayerDoc): [number[], PlayerDoc] => { const d = structuredClone(doc); return [repairStuck(tab, d, NOW).map((r) => r.finding), d]; };
+    const at = (n: number, more: PlayerDoc = {}): PlayerDoc => ({ journal: { [w.quest]: w.stage }, memberVars: { [w.cell]: { [REF]: { [w.local]: n, timer: 7 } } },
+      facts: { [HOME]: { [REF]: { t: 'moved', cell: w.cell, pos: [1, 2, 3], rot: [0, 0, 0] } } }, ...more } as PlayerDoc);
+    const fine = (why: string, doc: PlayerDoc) => { const [g, e] = fix(doc); assert.deepEqual(g, [], `${w.npc}: ${why}`); assert.deepEqual(e, doc, `${w.npc}: ${why}`); };
+    for (const n of w.waits) {
+      const [f, d] = fix(at(n));
+      assert.deepEqual([f, d], [[2464], at(w.again)], `${w.npc}: only that number`);
+      fine('repaired already', d);
+    }
+    const n = w.waits[0]!;
+    fine('his walk is on record (finding 1476)', at(n, { walkOrders: { [REF]: { cell: w.cell, args: { package: 'travel', x: 1, y: 2, z: 3 } } } }));
+    fine('another stage', at(n, { journal: { [w.quest]: w.stage - 5 } }));
+    fine('the script gives the order itself', at(w.again));
+    fine('he is at home', at(n, { facts: {} }));
+    fine('he was taken elsewhere', at(n, { facts: { [HOME]: { [REF]: { t: 'moved', cell: '1,1', pos: [1, 2, 3], rot: [0, 0, 0] } } } } as PlayerDoc));
+    fine('he is dead for them', at(n, { facts: { [HOME]: { [REF]: { t: 'dead' } } } }));
+    fine('nothing is known of his script', at(n, { memberVars: {} }));
+  }
+});
+
 test('finding 1478: the bet is placed, and the robots\' fight was lost: they begin it again', () => {
   const at = (s: string) => (({ ignatiusscript: 'c:1:2', battlebot1script: 'c:2:2', battlebot2script: 'c:3:2' }) as Record<string, string>)[s];
   const tab: StuckRepairTables = { ...T, scriptPlace: (s) => (at(s) ? { cellKey: 'house', refKey: at(s)! } : undefined) };
@@ -59,6 +87,23 @@ test('finding 1478: the bet is placed, and the robots\' fight was lost: they beg
   fine('a robot fell', lost({}, {}, { kills: { centurion_steam_bbot2: 1 } }));
   fine('a robot is dead for them', lost({}, {}, { facts: { house: { 'c:3:2': { t: 'dead' } } } } as never));
   fine('paid out', lost({}, {}, { journal: { MS_BattleBots1: 80 } }));
+});
+
+test('finding 2545: a line had set him on the player before anybody kept such a fight: he fights on', () => {
+  const refs: Record<string, { cellKey: string; refKey: string; home?: string }[]> = { 'carnius magius': [{ cellKey: '-27,21', refKey: 'c:9:2', home: 'the shrine' }, { cellKey: 'the shrine', refKey: 'c:9:2' }],
+    toralf: [{ cellKey: '-20,17', refKey: 'c:10:2' }], hairan: [{ cellKey: '13,-1', refKey: 'c:11:0' }] };
+  const tab: StuckRepairTables = { ...T, phaseRefsOf: (id) => refs[id] ?? [] };
+  const fix = (doc: PlayerDoc): [number[], PlayerDoc] => { const d = structuredClone(doc); return [repairStuck(tab, d, NOW).map((r) => r.finding), d]; };
+  const [f, d] = fix({ journal: { CO_13: 40 } });
+  assert.deepEqual([f, d.calledOut], [[2545], { 'c:9:2': { cell: 'the shrine', script: '@dialogue:carnius magius', stages: { co_13: 40 } } }]);
+  assert.deepEqual(Object.keys(fix({ journal: { CO_13a: 30 } })[1].calledOut!), ['c:10:2']);
+  const fine = (why: string, doc: PlayerDoc) => { const [g, e] = fix(doc); assert.deepEqual(g, [], why); assert.deepEqual(e, doc, why); };
+  fine('repaired already', d);
+  fine('the line is still to come', { journal: { CO_13: 30 } });
+  fine('over', { journal: { CO_13: 60 } });
+  fine('he fell: one of six at that stage', { journal: { CO_13a: 30 }, kills: { toralf: 1 } });
+  fine('he is dead for them', { journal: { CO_13: 40 }, facts: { 'the shrine': { 'c:9:2': { t: 'dead' } } } } as never);
+  fine('Tinti writes the same stage, with no fight', { journal: { MV_InnocentAshlanders: 75 } });
 });
 
 test('finding 1477: the court was on its way to the walls when a restart took the walk: Karrod\'s script sends them again', () => {
@@ -110,6 +155,15 @@ test('finding 465: the Skaal stones count as many as the rituals that are done',
   healthy('counted out: the stone set it to -1', { journal: { ...six, bm_stones: 80 }, globals: { stones: -1 } });
   healthy('its last stage is written, the journal is a step behind', { journal: { ...six, bm_stones: 70 }, globals: { stones: -1 } });
   healthy('not begun', { journal: { bm_stones: 50 } });
+});
+
+test('finding 2694: the Good Beast is dead, and the six stones can still be filled', () => {
+  const five = { bm_water: 100, bm_earth: 100, bm_trees: 100, bm_sun: 100, bm_wind: 100 };
+  const [f, d] = run({ journal: { ...five, bm_beasts: 105, bm_stones: 70 }, globals: { stones: 5 } });
+  assert.deepEqual([f, d.globals], [[465], { stones: 6 }], 'the next stone they stand by writes 80');
+  once(d);
+  assert.deepEqual(run({ journal: { bm_beasts: 105, bm_stones: 50 } })[1].globals, { stones: 1 }, 'the bear first, the other five to come');
+  healthy('the bear still walks to the stone', { journal: { ...five, bm_beasts: 50, bm_stones: 70 }, globals: { stones: 5 } });
 });
 
 test('2124: a stone whose ritual was begun for a friend remembers that it spoke', () => {
@@ -301,6 +355,19 @@ test('finding 2292: a man who was handed the woman\'s errand has his own; hers, 
   for (const i of [60, 105, 110, 115]) fine(`a man at ${i}`, at(i, true));
 });
 
+test('finding 2545: over the retail files, only that one\'s line writes the stage, and it sets them on the player', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, () => {
+  const said = new Map<string, Set<string>>();
+  for (const file of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const rec of readRecords(join(MW!, file))) {
+    const text = rec.type === 'INFO' ? zstr(sub(rec, 'BNAM')) : rec.type === 'SCPT' ? zstr(sub(rec, 'SCTX')) : '';
+    for (const [who, quest, at] of LINE_FIGHTS) {
+      if (!new RegExp(`^[ \\t]*journal[ ,\\t]+"?${quest}"?[ ,\\t]+${at}\\b`, 'im').test(text)) continue;
+      const by = rec.type === 'INFO' ? zstr(sub(rec, 'ONAM')).toLowerCase() : 'a script';
+      said.set(who, (said.get(who) ?? new Set()).add(`${by}, ${/startcombat[ ,\t]+"?player/i.test(text) ? 'a fight' : 'no fight'}`));
+    }
+  }
+  for (const [who] of LINE_FIGHTS) assert.deepEqual([...said.get(who) ?? []], [`${who}, a fight`]);
+});
+
 test('the names and places the repairs rely on are the game\'s own', { skip: !MW || !existsSync(join(MW, 'Bloodmoon.esm')) }, () => {
   const starts = new Map<string, Set<string>>(), sales = new Map<string, string>(), scripts = new Map<string, string>(), results: string[] = [];
   let navil: number[] | undefined;
@@ -341,6 +408,10 @@ test('the names and places the repairs rely on are the game\'s own', { skip: !MW
   const court = scripts.get('karrodmovement')!;
   assert.deepEqual([...court.matchAll(/"([^"\r\n]+)"->aitravel/g)].map((m) => m[1]), [...COURT]);
   assert.match(court, /if \( moveonce == 0 \)\s+if \( karrodfightstart == 3 \)[^]*?set moveonce to 1/);
+  // Finding 2464: at `again` the order to walk is still to come, and the number his script waits with is set after it.
+  assert.match(scripts.get('dulniscript')!, /approach == 2 \)[^]*?set approach to 3/);
+  assert.match(scripts.get('rigmorscript')!, /aitravel[^]*?set rigmormove to 1/);
+  assert.match(scripts.get('rigmorscript')!, /rigmormove == 1 \)\s*if \( getaipackagedone/, 'at 1 it only waits');
   // Finding 2292: 1 is a woman, 0 a man; Emusette asks nobody.
   assert.deepEqual(Object.assign({}, ...errand), { [`maurrie aurmine ${WOMANS_ERRAND[1]}`]: 1, [`maurrie aurmine ${WOMANS_ERRAND[2]}`]: 0, 'barnand erelie 110': 1, 'emusette bracques 115': undefined });
   assert.ok(![...scripts.values()].some((text) => /journal[\s,]+"?mv_victimromance/.test(text)), 'and no script');

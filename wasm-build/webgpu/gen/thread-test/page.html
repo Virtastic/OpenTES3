@@ -1,0 +1,77 @@
+<!doctype html>
+<!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+     SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+     Can the picture be made on a thread that is not the page's? run.mjs opens this page and collects its answers. -->
+<title>thread test</title>
+<style>body { margin: 0; background: #000 } canvas { display: block; width: 320px; height: 240px }</style>
+<canvas id="c" width="320" height="240"></canvas>
+<script>
+'use strict';
+const soft = /[?&]soft=1/.test(location.search);
+const now = () => performance.timeOrigin + performance.now();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const block = (ms) => { const t = performance.now(); while (performance.now() - t < ms); return t; };
+const say = (k, v) => fetch('/say', { method: 'POST', body: JSON.stringify({ k, v }) });
+const ctl = new Int32Array(new SharedArrayBuffer(64));
+let id = 0; const open = new Map();
+const w = new Worker('worker.js');
+w.onmessage = (e) => { const f = open.get(e.data.id); open.delete(e.data.id); f && f(e.data); };
+w.onerror = (e) => say('workerError', e.message);
+// An answer is waited for 20 s at most: a call that never answers is a result too.
+const ask = (job, m = {}, move = []) => Promise.race([
+  new Promise((r) => { open.set(++id, r); w.postMessage({ ...m, id, job }, move); }),
+  sleep(20000).then(() => ({ ok: false, error: 'no answer in 20 s' }))]);
+const mid = (a) => { const b = a.filter((x) => x === x).sort((x, y) => x - y); return b.length ? { median: +b[b.length >> 1].toFixed(1), worst: +b[b.length - 1].toFixed(1), of: b.length } : null; };
+const gaps = (f) => { let g = 0; for (let i = 1; i < f.length; ++i) g = Math.max(g, f[i] - f[i - 1]); return Math.round(g); };
+
+(async () => {
+  const el = document.getElementById('c');
+  await say('page', { isolated: crossOriginIsolated, gpu: !!navigator.gpu, agent: navigator.userAgent });
+  if (!navigator.gpu || !el.transferControlToOffscreen) return say('end', 'no WebGPU or no OffscreenCanvas');
+  const off = el.transferControlToOffscreen();
+  try { const g = el.getContext('webgl2'); await say('webgl2OnTheSameElement', g ? 'works' : 'null'); }
+  catch (e) { await say('webgl2OnTheSameElement', `${e.name}: ${e.message}`.slice(0, 120)); }
+
+  // 1. The device is asked for while the main thread is already blocked.
+  const started = ask('start', { soft, ctl: ctl.buffer, canvas: off }, [off]);
+  const from = now(); if (!/[?&]easy=1/.test(location.search)) block(3000); const to = now(); // easy=1: the start alone is not blocked
+  const s = await started; await say('startWhileBlocked', { ...s, blockedMs: Math.round(to - from), readyBeforeTheEnd: s.ok ? s.value.at < to : null });
+  if (!s.ok) return say('end', 'no device');
+
+  // 2. Frames while the main thread runs, then while it is blocked for 4 s.
+  await ask('loop'); await sleep(2000);
+  await say('beforeTheBlock', { submitted: Atomics.load(ctl, 0), finished: Atomics.load(ctl, 1) });
+  await say('blockStarts', now());           // run.mjs takes pictures of the screen from here on
+  const f0 = Atomics.load(ctl, 0), d0 = Atomics.load(ctl, 1), t0 = now();
+  block(4000);
+  const f1 = Atomics.load(ctl, 0), d1 = Atomics.load(ctl, 1), t1 = now();
+  await sleep(1000);
+  // Input: a number written into shared memory, and when the worker's next frame saw it.
+  // And the wait until that frame is the one this page shows: its number is in the colour of the canvas.
+  const lag = [], shown = [], c2 = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+  const colour = () => { c2.drawImage(el, 0, 0, 1, 1); const p = c2.getImageData(0, 0, 1, 1).data; return Math.abs(p[2] - 128) < 3 ? (Math.round(p[0] / 17) + 16 * Math.round(p[1] / 17)) & 255 : NaN; };
+  let looking = true;
+  (function look() { if (!looking) return; try { shown.push([now(), colour()]); } catch (e) { shown.error = String(e); return; } requestAnimationFrame(look); })();
+  for (let i = 1; i <= 20; ++i) { Atomics.store(ctl, 3, i); lag.push(now()); await sleep(50); }
+  await sleep(300); looking = false;
+  const h = (await ask('halt')).value, inside = h.frames.filter((t) => t >= t0 && t <= t1), free = h.frames.filter((t) => t < t0 || t > t1);
+  await say('framesWhileBlocked', { submitted: f1 - f0, finishedByTheQueue: d1 - d0, longestGapMs: gaps(inside), longestGapFreeMs: gaps(free.filter((t) => t < t0)), inputToFrame: mid(h.seen.filter(([i]) => i > 0).map(([i, t]) => t - lag[i - 1])),
+    inputToPage: mid(h.seen.filter(([i]) => i > 0).map(([i, , n]) => { const s = shown.find(([t, c]) => t >= lag[i - 1] && c === c && ((c - n) & 255) < 128); return s ? s[0] - lag[i - 1] : NaN; })), lookError: shown.error, picturesThePageRead: new Set(shown.map((x) => x[1]).filter((x) => x === x)).size });
+
+  // 3. Calls that answer later, each asked while the main thread is blocked for 1.2 s.
+  for (const name of (await ask('late', { names: true })).value) {
+    const p = ask('late', { name }), t = now(); block(1200); const free = now(), { value: v, error } = await p;
+    await say('late ' + name, !v || !v.ok ? error || v.error : { duringTheBlock: v.at < free, ms: Math.round(v.at - t), threadFrozenMs: v.longestSilenceMs });
+  }
+
+  // 4. A worker that never yields.
+  const n = ask('neverYield', { frames: 60 }); await say('neverYieldStarts', now());
+  await say('neverYield', await n);
+
+  await say('shared', await ask('shared'));
+  await say('resize', await ask('resize', { w: 640, h: 400 }));
+  await say('lose', await ask('lose'));
+  await say('errors', await ask('errors'));
+  await say('end', 'done');
+})().catch((e) => say('end', `${e.name}: ${e.message}`));
+</script>

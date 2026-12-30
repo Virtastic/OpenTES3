@@ -57,3 +57,36 @@ export async function avatarRules(ctx, c, ms, label, { at = null, divergence = 9
     await ctx.sleep(1_000);
   }
 }
+
+/** UP, AND LEFT THERE. The server can answer one death twice, 0.3 s apart (s170 on update 1, finding 2807): whoever snapped at
+ *  the first health above 0 was put back by the second answer. After a respawn, before the first move: true once the pose has
+ *  stood still for `stillMs` (a swimmer bobs, so 60 units), false when it never did within `ms`; that is said, and no fault here. */
+export async function settledAfterRespawn(ctx, c, { stillMs = 2_000, ms = 20_000, every = 250 } = {}) {
+  let from = null, since = Date.now(), moves = 0;
+  for (const by = Date.now() + ms; Date.now() < by; await ctx.sleep(every)) {
+    const at = JSON.parse(await c.eval('window.omw.state.pose||"null"'));
+    if (!at || !from || Math.hypot(at.x - from.x, at.y - from.y, at.z - from.z) > 60) {
+      if (at && from) moves++;
+      from = at; since = Date.now();
+    } else if (Date.now() - since >= stillMs) {
+      if (moves) ctx.log(`  ${c.name}: moved ${moves} more time(s) after standing up, still now`);
+      return true;
+    }
+  }
+  ctx.log(`  ${c.name}: not still for ${stillMs} ms within ${ms / 1000} s of standing up; going on`);
+  return false;
+}
+
+/** A snap into another outdoor cell, up to `tries` times. More than one only for the first move after a respawn: the second answer
+ *  to a death puts the body back into the old cell; anywhere else a move the server undoes is a fault. Every snap that did not hold
+ *  is said. Returns how many it took, or 0 when the last did not hold either: the caller's own wait then fails. */
+export async function snapAcross(ctx, c, { x, y, z }, label, { tries = 1, waitMs = 10_000, holdMs = 1_500 } = {}) {
+  const there = `(function(){ var p = JSON.parse(window.omw.state.pose || "null"); return !!p && Math.floor(p.x / 8192) === ${Math.floor(x / 8192)} && Math.floor(p.y / 8192) === ${Math.floor(y / 8192)}; })()`;
+  for (let n = 1; n <= tries; n++) {
+    await c.cmd(`snapto:${Math.round(x)},${Math.round(y)},${Math.round(z)}`);
+    const came = await c.waitFor(there, waitMs, 'the new cell').then(() => true, () => false);
+    if (came) { await ctx.sleep(holdMs); if (await c.eval(there)) return n; }
+    ctx.log(`  ${c.name} ${label}: snap ${n} of ${tries} ${came ? 'landed, and the body was put back' : `did not land within ${waitMs / 1000} s`}; pose ${await c.eval('window.omw.state.pose')}`);
+  }
+  return 0;
+}

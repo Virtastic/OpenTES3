@@ -71,16 +71,16 @@ test('s1545: every client closes the first-join tour before the first frame', { 
 });
 
 // Proof run 4af9ae17: `Player->Cast "<spell>" Player` only selects the spell on the player (OpCast), so
-// no frame ever had an effect on A. A now casts for real (s156's castSelf) and B's puppet must carry it.
-test('s1545: A casts each effect for real and B\'s puppet carries it before the frame', { skip }, () => {
+// no frame ever had an effect on A. A now drinks for real (the made spells are refused since finding 1690) and B's puppet must carry it.
+test('s1545: A takes each effect for real and B\'s puppet carries it before the frame', { skip }, () => {
   const src = readFileSync(FILE, 'utf8');
   srcNoMatch(src, /runLine\([^)]*Player->Cast/, 'Player->Cast on the player selects, never casts');
   const body = src.slice(src.indexOf("const solid = await frame('solid')"));
-  for (const [cast, fr] of <[string, string][]>[["castSelf(ctx, a, 'chameleon'", "frame('cham')"], ["castSelf(ctx, a, 'invisibility'", "frame('invis')"]]) {
-    const at = body.indexOf(cast), carry = body.indexOf('puppetCarries(ctx, b, idA, 1', at), f = body.indexOf(fr);
+  for (const [cast, fr] of <[string, string][]>[["takes(ctx, a, 'chameleon'", "frame('cham')"], ["takes(ctx, a, 'invisibility'", "frame('invis')"]]) {
+    const at = body.indexOf(cast), carry = body.indexOf('puppetCarries(ctx, b, idA, DRINKS.', at), f = body.indexOf(fr);
     assert.ok(at > 0 && carry > at && f > carry, `${cast}: cast, then the puppet check, then ${fr}`);
   }
-  const dispel = body.indexOf('dispel:${invisId}'), zero = body.indexOf('puppetCarries(ctx, b, idA, 0', dispel);
+  const dispel = body.indexOf("dispels(a, 'invisibility')"), zero = body.indexOf('puppetCarries(ctx, b, idA, 0', dispel);
   assert.ok(dispel > 0 && zero > dispel && body.indexOf("frame('after')") > zero, 'after: dispelled and seen gone first');
 });
 

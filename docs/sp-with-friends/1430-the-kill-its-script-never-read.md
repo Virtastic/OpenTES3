@@ -40,10 +40,21 @@
     place where it was, and only when it is counted, dead for that character, and its quest is under way below every stage the script writes.
 - **Known limits:** the body can be opened during the seconds it lies there again, so somebody who had emptied it before leaving could
   empty it once more, once per kill. A quest NPC who fell far from where they belong (a companion) is played at their own place.
+- **Too late or too far away (OT3-3443, found by reading, unproven in play):** three cases of a death that was lost or played wrongly.
+  - The killer had already crossed into the next outdoor cell when the kill was counted. That cell still sees the victim's, so the place where
+    they stood was noted as the place of the body, and on the return the server waited for them to come near a wrong spot. A place is noted
+    now only for somebody who stands in the cell itself. Otherwise the actor's own place counts, which the server did not know before: the
+    phase tables (`actor-homes.json`) now say where each outdoor actor stands. A page that saw the fall has the body where it fell; a new
+    page stands it at its own place.
+  - A death farther off than the engine moves anybody (7168 units) was struck off as seen after 8 s. The 8 s now run only while the player
+    is near enough for it to fall. Meanwhile other deaths may be played.
+  - Back by the door, the page reads the death it had kept by itself (seen in s2167) and says so up to a second later. The server's turn came
+    after 3 s and could play it a second time. For a page that was told of the death itself the server now waits 10 s; for a new page 3 s as before.
+  - With tables from before this change everything is as it was, except that no wrong place is noted.
 - **Proof:** `server/test/deathscene1430.test.ts`: a door, a dropped page, a server restart; a friend with the credit and a stranger; the
   stage that arrived meanwhile; seen to the end; the stuck characters, those it must not touch, and once only; the retail writ of Bedal
   Alen frame by frame. Seven of its first nine tests fail without the fix; the later ones are for the points added after the review. In a browser: s2167 on 65b8c54f, script classes
   on (2026-12-24): page reloaded at once, the server played the death once, stage 90, and not again after going in and out (14302, 14303
   PASS). Out by the door the stage was there within 4 s of the return, before the server's turn: right for the player, but 14301 FAILED
   as it was then written (it asked for the server's part); the scenario is mended (OT3-2647) and has not run again.
-- **Needs:** a server rebuild. **Ticket:** OT3-2647.
+- **Needs:** a server rebuild, with new phase tables for the places (OT3-3443). **Tickets:** OT3-2647, OT3-3443.

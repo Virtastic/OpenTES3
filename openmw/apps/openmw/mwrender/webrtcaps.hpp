@@ -11,11 +11,18 @@
 
 namespace MWRender::WebRtCaps
 {
-    inline float sSceneScale = 1.f; // times [Video] internal render scale (R4: 0.75, R7: 0.5)
+    inline float sSceneScale = 1.f; // times [Video] internal render scale: the two below, multiplied
+    inline float sCapScale = 1.f; // R4: 0.75, R7: 0.5
+    // OT3-1127: a coarser picture while the graphics card is what makes the frames long (play/index.html omwDynRes*).
+    inline float sLoadScale = 1.f;
+    // The card is the limit and the page is about to draw fewer pixels, or just did: the view distance
+    // (scripts/mp/viewdistctl.lua) leaves the land alone meanwhile, or the two would answer the same long frames.
+    inline bool sCardLimit = false;
     inline bool sWaterHalved = false; // R5
     inline bool sNoScreenEffects = false; // R6: SSAO and god rays
     // Set while the scene exists: applies a change to it. Empty at boot (the values are read as it is made).
     inline std::function<void()> sApply;
+    inline std::function<void()> sApplyScale; // the same for the size of the scene alone: the water keeps its textures
 
     inline int waterTextureSize(int setting)
     {
@@ -26,13 +33,24 @@ namespace MWRender::WebRtCaps
     inline bool set(float sceneScale, bool waterHalved, bool noScreenEffects)
     {
         if (!(sceneScale > 0.f && sceneScale <= 1.f))
-            sceneScale = sSceneScale;
-        const bool changed = sceneScale != sSceneScale || waterHalved != sWaterHalved
+            sceneScale = sCapScale;
+        const bool changed = sceneScale != sCapScale || waterHalved != sWaterHalved
             || noScreenEffects != sNoScreenEffects;
-        sSceneScale = sceneScale;
+        sCapScale = sceneScale;
+        sSceneScale = sCapScale * sLoadScale;
         sWaterHalved = waterHalved;
         sNoScreenEffects = noScreenEffects;
         return changed;
+    }
+
+    // OT3-1127. Whether anything changed. A scale outside [0.2, 1] is ignored.
+    inline bool setLoad(float scale)
+    {
+        if (!(scale >= 0.2f && scale <= 1.f) || scale == sLoadScale)
+            return false;
+        sLoadScale = scale;
+        sSceneScale = sCapScale * sLoadScale;
+        return true;
     }
 }
 

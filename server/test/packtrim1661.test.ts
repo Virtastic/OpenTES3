@@ -72,10 +72,11 @@ function files() {
   f['/resources/shaders/wgsl/bytes.vert.wgsl.reflect'] = Buffer.from(Array.from({ length: 1024 }, (_, i) => i & 255));
   f['/resources/shaders/wgsl/empty.vert.wgsl'] = Buffer.alloc(0);
   f['/resources/shaders/wgsl/fallback.idx'] = Buffer.from('0\tabc\tkey\n');
+  f['/resources/shaders/wgsl/modules.pack'] = Buffer.alloc(300_000, 'pack'); // OT3-1865: what the engine's build ships
   f['/resources/vfs/scripts/mp/player.lua'] = Buffer.from('return 1');
   return f;
 }
-const SHADER = /\.(wgsl|reflect)$/;
+const SHADER = /\.(wgsl|reflect|pack)$/, PACK = '/resources/shaders/wgsl/modules.pack';
 
 function boot(renderer: string, search = '') {
   const FS = memfs(), src = files(), said: string[] = [], timers: (() => void)[] = [];
@@ -102,6 +103,7 @@ const kept = (FS: any) => { // every byte the files still hold, each buffer once
 test('1661: on WebGL2 the package goes when the loading screen does, and ICU file stays readable in the engine\'s heap', opts, async () => {
   const t = boot('webgl2');
   assert.throws(() => t.FS.open('/resources/shaders/wgsl/noend.vert.wgsl'));
+  assert.throws(() => t.FS.open(PACK), 'nor the pack, which nothing reads there');
   assert.ok(Buffer.from(t.FS.mmap('/icu/icudt68l.dat')).equals(t.src['/icu/icudt68l.dat']!), 'ICU gets every byte');
   t.tick(5);
   assert.equal(t.said.length, 0, 'the loading screen is still up');
@@ -137,8 +139,11 @@ test('1661: on WebGPU every shader text stays readable, before, during and after
   assert.equal(t.window['__omwPack'].done, true);
   same('after');
   assert.equal(await t.pack(), false, 'the package is still held');
-  const texts = Object.entries(t.src).filter(([p]) => SHADER.test(p)).reduce((a, [, b]) => a + b.length, 0);
-  assert.ok(t.window['__omwPack'].kept < texts / 8, `${t.window['__omwPack'].kept} bytes kept of ${texts}`);
+  const before = kept(t.FS);
+  t.FS.unlink(PACK); // the engine has taken it into its own memory
+  assert.equal(before - kept(t.FS), 300_000, 'the pack had memory of its own, and nothing else holds it');
+  const texts = Object.entries(t.src).filter(([p]) => SHADER.test(p) && p !== PACK).reduce((a, [, b]) => a + b.length, 0);
+  assert.ok(t.window['__omwPack'].kept - 300_000 < texts / 8, `${t.window['__omwPack'].kept} bytes kept of ${texts}`);
   const s = t.FS.open('/resources/shaders/wgsl/noend.vert.wgsl'), b = new Uint8Array(5);
   assert.equal(s.stream_ops.read(s, b, 0, 5, 3), 5);
   assert.equal(Buffer.from(b).toString(), 'a() {');

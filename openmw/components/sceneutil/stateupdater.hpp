@@ -103,6 +103,9 @@ namespace SceneUtil
 
         void setFogEnd(float end);
 
+        /// OT3-1209: the number of lib/sky/horizon.glsl (skycurve.hpp), 0 = off.
+        void setSkyCurve(float number);
+
         void setWireframe(bool wireframe);
         bool getWireframe() const;
 
@@ -111,6 +114,7 @@ namespace SceneUtil
         osg::Vec4f mFogColor;
         float mFogStart = 0.f;
         float mFogEnd = 0.f;
+        float mSkyCurve = 0.f;
         bool mWireframe = false;
     };
 }

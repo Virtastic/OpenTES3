@@ -24,7 +24,8 @@
 - **How it was found:** every two ways through one quest (825 pairs, 477 extra plans) played by two characters of the quest model on the real
   server, in both orders, as one party and as strangers (`server/bots/questfork.ts`). IC27_Oracle_A was found apart from it, by the hunt of finding 1622.
 - **Fix (OT3-3377):** the five are in the list of 1851, the refusals in a list of their own (`REFUSED_STAGES`). Each keeps their own answer. Who
-  refused is not taken along when the friend says yes (before and after); who only went wrong still is, as in 1851. A
+  refused is not taken along by the friend's yes itself; a later stage with a number above the no does take them along (finding
+  [2586](2586-seven-more-answers-that-were-mine-too.md)), and who only went wrong is taken along by the next one, as in 1851. A
   question the talker opened is still asked of the friend at their next talk with that person (finding [436](436-unanswered-choice-menu-lost.md)).
 - **Adusamsi (IC27_Oracle_A 50):** the line that takes the ring also takes them away. While the friend at 10 follows the other's world they do not
   see Adusamsi; in their own world they do, and can still help them. Tried on the real server in review, whether the server hears first that

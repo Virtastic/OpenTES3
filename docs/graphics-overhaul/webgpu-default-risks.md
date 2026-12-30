@@ -46,3 +46,24 @@ absence is a clean fallback on every family. No family needs excluding on that g
 - Candidate tickets (Backlog, link OT3-1065): (1) an `fx=` field on [telemetry] naming the post effects in
   the chain (godrays, volfog) so a row 28 regression can be split from a renderer regression; (2) a
   "boot never reached a frame" sticky mark for tab kills; (3) a Firefox WebGPU parity pass by hand.
+
+## The Firefox parity run (OT3-1733, January session; written, not run)
+
+By hand is not needed any more: the harness drives Firefox (`wasm-build/firefox-cdp.mjs`), and s98, s80, s2216 passed there on
+WebGPU on 24 December. The seven scenarios that compare the renderers run there too, Firefox's WebGPU against Firefox's own WebGL2:
+
+    HARNESS_BROWSER=firefox HARNESS_IMAGE=openmw-harness-peer:firefox HARNESS_RENDERER=webgpu SCENARIOS="s1012 s1011 s1010 s1013"
+    HARNESS_BROWSER=firefox HARNESS_IMAGE=openmw-harness-peer:firefox HARNESS_RENDERER=both SCENARIOS="s1001 s1002 s1000" HARNESS_BUILD_IMAGE=0
+
+each with `HARNESS_LANES=1 HARNESS_RETRY=0 HARNESS_GPU=intel` and the engine and peer of one commit (a test build). About 100 minutes
+(a guess: 80 in Chrome). The pictures go to `harness-out/<dir>-firefox/`.
+
+- **s1012 first, and stop if its WebGPU pictures are "not a rendered scene":** nobody has yet taken a picture of a WebGPU canvas over
+  Firefox's own protocol. Then the run says nothing about the renderer, and the pictures have to be taken another way.
+- **What decides:** a `[gpu] error type=` line, a pair outside its bar, a held pair (s1000, s1001: rain, thunder, waves, rings) under 0.97.
+  A pair that is as red in Chrome is no fault of Firefox: play the same scenario there before a ticket is written.
+- **What it cannot say:** it is Firefox on Linux, where wgpu draws through Vulkan and WebGPU is off for players. Players have it on Windows
+  (Direct3D 12) and on Macs (Metal). A shader Firefox's translator reads wrongly shows here; a fault of the driver side does not.
+  Nor speed: Firefox keeps to 60 frames a second, and the adapter has no name there.
+- **Green:** Firefox stays in `webgpuFor`. **Red in something players see:** take `firefox` out of the live list until it is mended
+  (config only; the maintainer's decision).

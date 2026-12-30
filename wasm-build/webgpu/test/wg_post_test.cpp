@@ -92,6 +92,20 @@ static void noFeedbackAnyChain()
                 }
                 CHECK(io.dst != Scene); // the scene colour is never overwritten by post
             }
+            // OT3-3672: nor with the last pass in the free target, and what goes on the canvas stays as it was drawn.
+            int smoothed = Scene;
+            const auto q = planPingPong(t, &smoothed);
+            bool drawn = false;
+            CHECK(q.size() == p.size());
+            for (std::size_t i = 0; i < q.size(); ++i)
+            {
+                CHECK(q[i].lastShader == p[i].lastShader && q[i].lastPass == p[i].lastPass && q[i].dst != Canvas);
+                CHECK(q[i].dst < 0 || (q[i].dst != q[i].lastPass && q[i].dst != q[i].lastShader));
+                CHECK(p[i].dst == Canvas ? q[i].dst == smoothed : q[i].dst == p[i].dst);
+                CHECK(!drawn || q[i].dst != smoothed);
+                drawn = drawn || p[i].dst == Canvas;
+            }
+            CHECK(drawn == (smoothed >= PingPong0));
             ++chains;
         }
     CHECK(chains > 1000);

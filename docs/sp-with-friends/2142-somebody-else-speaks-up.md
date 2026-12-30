@@ -23,7 +23,7 @@
   - what a bribe or an admire changes for good is not settled with the first person: the engine adds it to the second one at their "Goodbye"
     (`DialogueManager` keeps `mPermanentDispositionChange` over a change of speaker). The engine did so before; now the server records it as well;
   - a training ended while its bar runs, about a twentieth of a second: the two hours do not pass and the bar stays on the screen until the next training. An
-    arrest (563) has the same gap. Both are OT3-3275, for after Christmas.
+    arrest (563) has the same gap. Both are mended on ot3-january with [2503](2503-what-was-paid-for-is-lost-as-somebody-speaks-up.md) (OT3-3275).
 - **Proof:** Lua runner, "finding 2142": the real handler (failed before for the talk, the trade, the pocket and the arrest); `speaksup2142.test.ts`: the engine's list
   compiled and compared with the arrest's, the wiring, the count. C++ syntax gate. Not played.
 - **Needs:** an engine rebake. The live build 8093645c has the fault (read).

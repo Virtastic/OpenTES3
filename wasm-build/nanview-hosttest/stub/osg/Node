@@ -1,4 +1,4 @@
-// The little of OSG that openmw/components/terrain/{viewdata,quadtreenode}.cpp use, for the host test.
+// The little of OSG that openmw/components/terrain/{viewdata,quadtreenode}.cpp use, for the host tests.
 #pragma once
 #include <algorithm>
 #include <cfloat>

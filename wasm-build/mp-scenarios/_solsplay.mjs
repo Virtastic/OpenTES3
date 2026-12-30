@@ -21,10 +21,10 @@ export const SOL_ANCH = {
   'solstheim, rimhull': 'bm_ic_room_inner',
   "solstheim, ulfgar the unending's dwelling": 'furn_coals_hot',
   'raven rock, bar': 'furn_com_rm_table_03',
-  'solstheim, thirsk': 'furn_table_thirsk_up',
+  'solstheim, thirsk': 'furn_firepit00', // not the table: thirskrubble sets it up when the hall is mended (28 December)
   'solstheim, lair of the udyrfrykte': 'bm_ka_bedding',
   "solstheim, hrothmund's barrow": 'furn_pedestal',
-  '-19,23': 'ex_de_thirsk_plank',
+  '-19,23': 'terrain_rock_bm_70', // not the plank at the hall's door: it is there only while the hall is under repair (28 December)
   '-20,20': 'terrain_rock_bm_03',
   '-20,23': 'flora_bm_snowstump_01',
 };

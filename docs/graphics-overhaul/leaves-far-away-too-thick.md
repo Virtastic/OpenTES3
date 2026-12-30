@@ -50,6 +50,8 @@ Zero would suit the trees but not chains, hair, dead branches and banners, which
 | multiplayer, licence | nothing |
 | priority | **P3**, together with the next shader bake. Not for Christmas |
 
+**Built, not baked, not seen; not for 1 January (decided 25 December):** 0.1 in that line, on `ot3-jan-next` only, together with OT3-3219; `ot3-january` has 0.25 again (`9aab6e7e0`). `leaves3153.test.ts` holds the number in both shader copies. It has no switch: by itself it makes the flicker of far leaves 3 to 7% worse ([`shimmer-far-away.md`](shimmer-far-away.md)), so it goes live only when `?calmleaves` is on for everybody on low and mid. Why no switch: a define would bake every cut-out shader twice, and the WebGPU frame block has no free place for a number (512 of 512 bytes). Before the two ship: a film of a tree line at 4,000 to 7,000 units, and chains, dead trees and the bare West Gash twigs far away (their textures keep 60 and 36% of their cover at levels 4 and 5; if they get too thin: raise more from level 4 on).
+
 ## Alpha to coverage: not a way for us
 
 | | WebGL2 | WebGPU |

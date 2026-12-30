@@ -60,6 +60,13 @@ test('finding 1817: a good minute, a slow one, a full disk, failed saves', { ski
   assert.doesNotMatch(out.join('\n'), /Nerevar|10\.1/);
 });
 
+test('OT3-3657: every way a save can fail is a failed save, not only the three first ones', { skip }, () => {
+  const all = ['players.flush_failed', 'players.batch_with_failed', 'players.doc_unsavable', 'players.sweep_failed', 'accounts.flush_failed', 'persist.intent_failed', 'world.cell_flush_failed',
+    'world.global_flush_failed', 'world.cells_together_failed', 'world.kill_write_failed', 'cells.sweep_failed', 'records.flush_failed', 'sqlite.corrupt'];
+  const out = watch(all.map((e) => [`{"level":"error","event":"${e}","error":"x"}`, minute(1)]), Array(all.length).fill(9000), '60');
+  all.forEach((e, i) => assert.match(out[i]!, new RegExp(`failed saves ${i + 1} .*ACT: saves fail`), e));
+});
+
 test('finding 1817: five slow minutes are one to act on; an hour later the failed saves are forgotten; silence is shown', { skip }, () => {
   const slow = watch(Array.from({ length: 6 }, (_, i) => [minute(i === 5 ? 0.95 : 0.8)]), Array(6).fill(9000), '60');
   assert.deepEqual(slow.map((l) => (l.includes('ACT') ? 'act' : l.endsWith('ok') ? 'ok' : 'look')), ['look', 'look', 'look', 'look', 'act', 'ok']);

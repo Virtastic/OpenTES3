@@ -52,16 +52,32 @@ export function strongholdAt(cellKey: string): Stronghold | undefined {
   return s;
 }
 
-/** Findings 330, 2360: a home a quest gives to the player, where what somebody laid down is theirs: the strongholds, and the
- *  estate the East Empire Company builds for its factor in Raven Rock. */
-export const ownedHomeAt = (cellKey: string): boolean => strongholdAt(cellKey) !== undefined || /^raven rock, factor's estate$/i.test(cellKey);
+/** Findings 330, 2360, 2621: a home a quest gives to the player, where what somebody laid down is theirs: the strongholds, the
+ *  estate the East Empire Company builds for its factor in Raven Rock, and the house the Skaal give to their blood friend. */
+export const ownedHomeAt = (cellKey: string): boolean => strongholdAt(cellKey) !== undefined || givenAt(cellKey) !== undefined;
+const GIVEN: { cell: RegExp; quest: string; from: number }[] = [
+  { cell: /^raven rock, factor's estate$/i, quest: 'co_estate', from: 50 }, // built
+  { cell: /^skaal village, the blodskaal's house$/i, quest: 'bm_skaalattack', from: 100 }, // cured by the shaman (100) or without him (105)
+];
+const givenAt = (cellKey: string): (typeof GIVEN)[number] | undefined => GIVEN.find((g) => g.cell.test(cellKey));
+
+/** Finding 2363: whose guest `playerId` is in the factor's estate or the blood friend's house: an online member of their party who has it, when they have not. Only
+ *  for what is laid down there: the room itself is, as anywhere, the world of whoever leads the party. */
+export function estateHost(api: PluginApi, playerId: number, cellKey: string): number | undefined {
+  const home = givenAt(cellKey);
+  if (!api.config.strongholds.guestView || !home) return undefined;
+  const has = (id: number): boolean => Object.entries(api.journalOf?.(id) ?? {}).some(([q, idx]) => idx >= home.from && q.toLowerCase() === home.quest);
+  return has(playerId) ? undefined : (api.partyOnline?.(playerId) ?? []).find(has);
+}
 
 /** Finding 1285: the stronghold built in this exterior cell. */
 export const siteAt = (cellKey: string): Stronghold | undefined => STRONGHOLDS.find((s) => s.site === cellKey);
 
 /** Finding 2381: exteriors a quest builds up house by house. Whoever arrives there other than on foot (a door, Recall, signing in)
  *  may have been put where somebody else's roof or stair stands, and not theirs. */
-export const builtUp = (cellKey: string): boolean => siteAt(cellKey) !== undefined || cellKey === '-25,19' || cellKey === '-24,19';
+export const builtUp = (cellKey: string): boolean => siteAt(cellKey) !== undefined || BUILT_UP.has(cellKey);
+/** Raven Rock; the walls of Fort Frostmoth, that its towers' upper doors lead out on; the scaffold and the shrine at Khartag Point (finding 2555). */
+const BUILT_UP = new Set(['-25,19', '-24,19', '-22,17', '-9,4']);
 
 function owns(api: PluginApi, id: number, s: Stronghold): boolean {
   const j = api.journalOf?.(id);

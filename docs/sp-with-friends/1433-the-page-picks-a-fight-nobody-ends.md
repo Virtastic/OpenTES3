@@ -47,3 +47,4 @@
 - **Proof:** `server/test/pagefight1433.test.ts` (the rule compiled on the host, and its places in the engine) and the Lua runner's "finding
   1433" checks; they fail without the fix. Not seen in a browser: scenario **s2171** (Umbra) is for that.
 - **Needs:** engine and peer rebuild. **Ticket:** OT3-2676.
+- **What this took away:** a taunt, and a line with SetFight and no StartCombat, needed that check to end in a fight. Mended in finding 2653: asked once, at the end of the talk that raised the Fight.

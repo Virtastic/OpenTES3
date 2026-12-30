@@ -35,12 +35,13 @@ import type { SharedLine } from './sharedline';
 import { log } from '../log';
 import { DATA_ORIGIN_HEADER } from './data-origin';
 import { INI_FILE, iniTextsReader } from '../data/ini-texts';
+import { orderedPath, playOrderStamp, readPlayOrder, type Ordered } from './play-order';
 import { MODS_SUBDIR, resolveMods, type ModDoc } from '../core/mods';
 
 /** One entry of mwdata-manifest.json: `p`ath relative to the folder, `s`ize, and `m`time
  *  (ms, integer). The browser folds `m` into its persistent chunk-cache key so a re-installed
  *  mod file of the same size does not serve the old bytes (backlog 306). */
-interface Entry { p: string; s: number; m: number }
+interface Entry { p: string; s: number; m: number; o?: Ordered }
 
 /** OT3-523: compressed on a whole-file GET: the content files the boot downloads whole (streamfs.js
  *  wholeFetch). Archives and media are already compressed or read by range, and stay raw. */
@@ -106,6 +107,8 @@ interface MwDataDeps {
   gameDataDir: string;
   /** OT3-2657: where else the operator's Morrowind.ini may lie (gameDataDir comes first). */
   iniDirs?: string[];
+  /** OT3-2208: the same archives in play order (net/play-order.ts). Absent, or no list in it = the originals. */
+  playOrderDir?: string;
   /** Installed mods, in order. Read per request so a change lands without a restart. */
   modDoc?(): ModDoc;
   /** `[content] allowStockSwap`. Read per request. Absent = off. */
@@ -132,24 +135,33 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
   // The manifest is a directory walk over thousands of files, and the client asks for it once
   // per boot. Cached until the folder's own mtime moves, so a dashboard upload invalidates it
   // without anything having to remember to.
-  let cache: { at: number; body: string; etag: string } | undefined;
+  let cache: { at: string; body: string; etag: string } | undefined;
   // Finding 1638: one walk for everybody who asks while it is made. After a restart each visitor started their own over
   // all 7000 files, and none was ready for many seconds.
-  let making: { at: number; made: Promise<{ at: number; body: string; etag: string }> } | undefined;
-  const manifest = async (): Promise<{ at: number; body: string; etag: string }> => {
+  let making: { at: string; made: Promise<{ at: string; body: string; etag: string }> } | undefined;
+  const manifest = async (): Promise<{ at: string; body: string; etag: string }> => {
     // BOTH directories. Creating gamedata/mods bumps gamedata's mtime once, when the folder
     // first appears; every install after that bumps gamedata/mods and leaves the parent
     // untouched — so a single-stat cache serves a stale manifest from the SECOND mod onwards,
     // with a dashboard that looks right and a browser that never sees the files.
-    let at = 0;
-    try { at = (await stat(deps.gameDataDir)).mtimeMs; } catch { /* missing folder = empty */ }
-    try { at += (await stat(join(deps.gameDataDir, MODS_SUBDIR))).mtimeMs; } catch { /* no mods yet */ }
+    let mtime = 0;
+    try { mtime = (await stat(deps.gameDataDir)).mtimeMs; } catch { /* missing folder = empty */ }
+    try { mtime += (await stat(join(deps.gameDataDir, MODS_SUBDIR))).mtimeMs; } catch { /* no mods yet */ }
+    // A data origin serves the originals and looks at no version: no play order beside one.
+    const poDir = (deps.dataOrigin?.() ?? '') === '' ? deps.playOrderDir : undefined;
+    const at = `${mtime}|${poDir ? await playOrderStamp(poDir) : ''}`;
     if (cache?.at === at) return cache;
     if (making?.at === at) return making.made;
-    const mine = { at, made: walk(deps.gameDataDir, deps.gameDataDir, [], MODS_SUBDIR).then((files) => {
+    const mine = { at, made: walk(deps.gameDataDir, deps.gameDataDir, [], MODS_SUBDIR).then(async (files) => {
+      let sure = true;
+      if (poDir) {
+        const ordered = await readPlayOrder(poDir, deps.gameDataDir, () => { sure = false; });
+        for (const f of files) { const o = ordered.get(f.p); if (o) f.o = o; }
+      }
       const body = JSON.stringify(files);
       log('info', 'mwdata.manifest_built', { files: files.length });
-      return { at, body, etag: `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"` };
+      // Not sure: this answer goes out, and the next page asks the disk again.
+      return { at: sure ? at : 'unsure', body, etag: `"${createHash('sha256').update(body).digest('hex').slice(0, 16)}"` };
     }) };
     making = mine;
     try { return cache = await mine.made; } finally { if (making === mine) making = undefined; }
@@ -225,10 +237,10 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
 
     if (isManifest) {
       const cache = await manifest();
+      const origin = deps.dataOrigin?.() ?? '';
       // OT3-48: an unchanged library is a 304, and the client's per-file ?v= keys (index.html)
       // then hit its own cache: a returning player refetches nothing.
       const mh: Record<string, string> = { 'content-type': 'application/json', 'cache-control': noCache, etag: cache.etag };
-      const origin = deps.dataOrigin?.() ?? '';
       if (origin !== '') mh[DATA_ORIGIN_HEADER] = origin;
       if (await iniTexts()) mh['x-mwdata-texts'] = '1'; // the page asks for them only then
       if (req.headers['if-none-match'] === cache.etag) { res.writeHead(304, mh); res.end(); return true; }
@@ -337,6 +349,8 @@ export function mwDataRoutes(deps: MwDataDeps): HttpRoute {
       path = resolve(deps.gameDataDir, rel);
       if (!path.startsWith(resolve(deps.gameDataDir) + sep)) throw new Error('escape');
       if (INI_FILE.test(basename(path))) throw new Error('the ini'); // OT3-2657: never as a file
+      const ordered = deps.playOrderDir ? orderedPath(deps.playOrderDir, rel) : undefined;
+      if (ordered) { try { if ((await stat(ordered)).isFile()) path = ordered; } catch { /* an operator's own file of such a name, or 404 */ } }
     } catch {
       res.writeHead(404); res.end(); return true;
     }

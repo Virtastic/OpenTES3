@@ -165,6 +165,10 @@ namespace MWGui
         mItems.clear();
         for (auto& source : mItemSources)
         {
+            if (source.first.getClass().isActor()
+                && source.first.getClass().getCreatureStats(source.first).isBodyNotOurs()) // OT3-2641
+                continue;
+
             MWWorld::ContainerStore& store = source.first.getClass().getContainerStore(source.first);
 
             for (MWWorld::ContainerStoreIterator it = store.begin(); it != store.end(); ++it)

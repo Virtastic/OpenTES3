@@ -41,6 +41,7 @@ interface StatusSnapshot {
   mode?: 'public'; // OT3-31: one world, always public
   uptime: number; // seconds
   version: string;
+  unsaved?: { characters: number; places: number }; // OT3-3767: whose last write failed; a stop would lose what is new of them
 }
 
 // enabled=false or an empty token makes /metrics indistinguishable from any other unknown

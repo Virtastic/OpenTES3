@@ -7,6 +7,7 @@
 // character dies from a drop they should walk away from. The peer-reported bars (selfStats)
 // are the truth; the client's own bar must agree with them once the dust settles.
 import assert from 'node:assert/strict';
+import { LEVITATION, drinkLevitation } from './_journey.mjs';
 
 // THE SERVER'S OWN PEER, anchored on the players: a hand-started peer processes actors only
 // within range of its parked avatar, and this spot is out of that range -- the avatar sat
@@ -18,7 +19,9 @@ const BOOT = { retail: true, joinTimeoutMs: 420_000 };
 // No snap: the retail start (Seyda Neen, -2,-9) is dry land. The first draft dropped onto the
 // s109 spot, whose ground turned out to be z=-133 -- the sea -- and a fall into water costs
 // nothing, correctly.
-const DROP = 450; // units above the ground: past fFallDamageDistanceMin (400 + 1.5 x Acrobatics). NOT 600: the avatar climbs on at ~400 u/s for the second it takes the dispel to reach it, topped at 1081 from a 600 release and the 1014 u fall KILLED a 35 hp character -- the respawn then read as 'cost nothing' (builder run after the peer's dummy moved aside). From ~650-850 a level-1 body loses 20-33 and lives.
+const DROP = 650; // units above the ground. On 20 points of Levitate the body climbs about 65 units/s (s148) and is let go within 70 of this: a fall of 650 to 720 costs a beginner about
+// 20 health (nothing counts below 400 + 1.5 x Acrobatics). It was 450 for a spell that climbed 300 to 400 units/s and came down from 650 to 850; from 450 a potion's fall costs 4, or
+// nothing, and half of so little hides a second hit. 10 s of climb, inside the walk's 25 s and the potion's 60 s.
 
 const parseBars = (s) => { const m = /^(\d+)\/(\d+)$/.exec(String(s ?? '')); return m ? { c: Number(m[1]), b: Number(m[2]) } : null; };
 const bars = async (c) => parseBars(await c.eval('window.omw.state.selfStats'));
@@ -31,51 +34,7 @@ async function climbUp(c, ctx, ms) {
   await ctx.sleep(600);
   await c.cmd(`walk:0,1,${ms}:run`);
 }
-// The player's own cast path with a minted spell: one effect, cheap, always lands. Learned
-// and selected by the engine, then the spell stance and the use key on THIS engine -- a real
-// cast is what the effect mirror forwards to the avatar. Returns the spell id.
-async function castSelf(c, ctx, effect, magnitude, seconds) {
-  await c.eval("if (window.omw.state) { window.omw.state.mintedSpell = null; window.omw.state.actives = null; } 'cleared';");
-  await c.cmd(`mintspell:${effect}:${magnitude}:${seconds}`);
-  await c.waitFor("typeof window.omw.state.mintedSpell === 'string'", 10_000, 'the spell was minted and selected');
-  const id = await c.eval('window.omw.state.mintedSpell');
-  // Registered with the server (netRecords maps net id -> local id): the avatar can only
-  // receive an effect whose spell it can name.
-  await c.waitFor(`Object.values(JSON.parse(window.omw.state.netRecords||"{}")).includes(${JSON.stringify(id)})`, 20_000, 'the minted spell is registered with the server');
-  // A fresh character fizzles most self-spells (chance ~ 2 x Alteration + a little - cost);
-  // a fizzle is the spell system working, not the thing under test. Within the server's
-  // legal base step so the avatar's copy agrees.
-  await c.cmd('setskill:alteration:65');
-  // THE POOL MUST FUND THE CAST (#391 priced this spell at mag x dur / 100 = 60): setmp: alone
-  // is a raise claim the server caps at the BASE (~40 on a fresh character) and the peer's
-  // avatar bar overwrites the local one at 4 Hz, so every press said 'not enough magicka'
-  // (#105: three presses, nothing in actives). One legal base step (+60, playerstate
-  // MAX_BASE_STEP) first, then the pool up to it.
-  const peerMp = String(await c.eval('window.omw.state.selfMagicka||""')); // 'c/b' once the peer rules the bars
-  const mpBase = Number(peerMp.split('/')[1]) || 40;
-  await c.cmd(`setmpbase:${mpBase + 60}`);
-  await ctx.sleep(1_500); // the base claim lands before the pool claim is capped against it
-  await c.cmd('setmp:300');
-  if (peerMp.includes('/')) await c.waitFor(`Number(String(window.omw.state.selfMagicka||"0/0").split("/")[0]) >= ${mpBase + 55}`, 30_000, 'the peer reports a pool that funds the cast');
-  await c.cmd('stance:spell');
-  await ctx.sleep(700);
-  await c.cmd('press:500'); // the use key on THIS engine: the cast
-  await ctx.sleep(1_800);
-  let actives = '';
-  for (let attempt = 0; attempt < 5; attempt++) { // 5, not 3: at load 27 three presses took nothing (s147 on the builder beside a sweep)
-    await c.eval("if (window.omw.state) window.omw.state.actives = null; 'cleared';");
-    await c.cmd('actives');
-    await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
-    actives = await c.eval('window.omw.state.actives');
-    if (String(actives).split(',').includes(id)) break;
-    ctx.log(`cast ${id} did not take yet (actives [${actives}]); pressing again`);
-    await c.cmd('press:500');
-    await ctx.sleep(1_800);
-  }
-  ctx.log(`cast ${id}: active spells now [${actives}]`);
-  if (!String(actives).split(',').includes(id)) throw new Error(`the cast of ${id} did not take (actives: ${actives})`);
-  return id;
-}
+// Levitate comes from a potion, 20 points for 60 s: the server refuses the spell this made until 2026-12-25 (finding 1690, _journey.mjs drink). The avatar is told of a potion as of a spell.
 
 export default async function run(ctx) {
   const simPeer = ctx.startSimPeer('-2,-9');
@@ -106,14 +65,14 @@ export default async function run(ctx) {
   // and a teleport resets that (a 900-unit snapto costs nothing, measured). So climb on
   // Levitate, then dispel it mid-air: the body is in the air with no ground reference below
   // the point it was released, exactly as a fall from a ledge.
-  const lev = await castSelf(a, ctx, 'levitate', 100, 60); // 100 pts: ~300 units/s of climb
+  await drinkLevitation(ctx, a, 1); // 20 points: about 65 units/s of climb (s148), so the body is let go near DROP
   // A levitating body moves where it LOOKS (movementsolver: velocity = pitch x yaw x
   // movement); jump is zeroed while flying. Look steeply up, walk forward.
-  await climbUp(a, ctx, 8000);
+  await climbUp(a, ctx, 25_000);
   await a.waitFor(`JSON.parse(window.omw.state.pose||"{}").z > ${ground + DROP}`, STEP, `climbed ${DROP} units`);
   const top = (await pose(a)).z;
   await a.cmd('walk:0,1,1'); // end the climb now
-  await a.cmd(`dispel:${lev}`);
+  await a.cmd(`dispel:${LEVITATION.id}`);
   ctx.log(`released at z=${top.toFixed(0)} (+${(top - ground).toFixed(0)})`);
   // Landed = the engine says on-ground again (the flight drifted, so the ground here is not
   // the ground we left). Poll the body mirror.

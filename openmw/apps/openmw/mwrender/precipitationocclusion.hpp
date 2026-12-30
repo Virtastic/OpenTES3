@@ -4,7 +4,10 @@
 #include <osg/Camera>
 #include <osg/Texture2D>
 
+#include <memory>
 #include <optional>
+
+#include "precipitationredraw.hpp"
 
 namespace MWRender
 {
@@ -13,13 +16,21 @@ namespace MWRender
     public:
         PrecipitationOccluder(osg::Group* skyNode, osg::Group* sceneNode, osg::Group* rootNode, osg::Camera* camera);
 
-        void update();
+        /// Once a frame while the sky is shown.
+        void update(float duration);
+
+        /// The sky is hidden (a house): the map is not drawn until the next update().
+        void pause();
 
         void enable();
 
         void disable();
 
         void updateRange(const osg::Vec3f range);
+
+        /// OT3-1256: the land as well, until disable(). What falls needs roofs alone, a drop under the land being unseen; what stands on
+        /// the ground has to find it.
+        void showLand(bool shown);
 
     private:
         osg::Group* mSkyNode;
@@ -29,7 +40,9 @@ namespace MWRender
         osg::ref_ptr<osg::Camera> mCamera;
         osg::ref_ptr<osg::Camera> mSceneCamera;
         osg::ref_ptr<osg::Texture2D> mDepthTexture;
+        std::shared_ptr<osg::Matrixf> mDepthSpaceMatrix;
         std::optional<osg::Vec3f> mRange;
+        PrecipitationRedraw mRedraw;
     };
 }
 

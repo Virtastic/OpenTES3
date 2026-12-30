@@ -1,6 +1,8 @@
 #include "../mwmp/puppets.hpp"
 #include "summoning.hpp"
 
+#include <algorithm>
+
 #include <components/debug/debuglog.hpp>
 #include <components/esm/refid.hpp>
 #include <components/esm3/loadmgef.hpp>
@@ -180,8 +182,31 @@ namespace MWMechanics
         }
     }
 
+    namespace
+    {
+        // Finding 2763 (puppets.hpp MagicNews): somebody killed what a player had summoned. The spell ends here with it, and
+        // the player's own page, which holds it too, has to hear so; one that does something else as well runs on.
+        void tellSummonerItDied(const MWWorld::Ptr& summoner, const std::pair<ESM::RefId, ESM::RefNum>& summon)
+        {
+            const ESM::RefNum body = summoner.getCellRef().getRefNum();
+            if (!MWMP::isSimPeer() || !MWMP::isAvatar(body))
+                return;
+            for (const auto& params : summoner.getClass().getCreatureStats(summoner).getActiveSpells())
+            {
+                const auto& effects = params.getEffects();
+                if (params.hasFlag(ESM::ActiveSpells::Flag_Temporary) && !effects.empty()
+                    && std::all_of(effects.begin(), effects.end(), [&](const auto& effect) {
+                           return effect.mEffectId == summon.first && effect.getActor() == summon.second;
+                       }))
+                    MWMP::noteAvatarMagic(body,
+                        { params.getSourceSpellId().serializeText(), params.getActiveSpellId().serializeText(), -1, 0.f });
+            }
+        }
+    }
+
     void purgeSummonEffect(const MWWorld::Ptr& summoner, const std::pair<ESM::RefId, ESM::RefNum>& summon)
     {
+        tellSummonerItDied(summoner, summon);
         auto& creatureStats = summoner.getClass().getCreatureStats(summoner);
         creatureStats.getActiveSpells().purge(
             [summon](const auto& spell, const auto& effect) {

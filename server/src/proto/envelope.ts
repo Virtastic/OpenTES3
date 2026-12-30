@@ -3,6 +3,8 @@
 // Binary-frame envelope per PROTOCOL.md: [u16 type LE][u32 seq LE][payload].
 // Event (0x0002) payload: [u8 nameLen][name ASCII][body: LSER blob].
 
+import { log } from '../log';
+
 export const MSG_EVENT = 0x0002;
 // Reserved for later milestones; listed so the router can drop them knowingly.
 export const MSG_PLAYER_MOVE = 0x0100; // M1
@@ -42,14 +44,31 @@ export function packEnvelope(type: number, seq: number, payload: Buffer): Buffer
 // Minted once per BROADCAST GROUP, not per send: a group emits at most one frame to any
 // given recipient (one MoveBroadcaster tick = one batch each; one relayed ActorMoveBatch =
 // one frame each), so sharing a seq inside a group keeps every socket strictly increasing
-// while burning ~30 values/s per active cell instead of ~1000/s. At that rate the u32 space
-// lasts years of uptime; wrapping would look like a total movement stall to every client,
-// so keep group-minting if this is ever extended.
+// while burning ~30 values/s per active cell instead of ~1000/s.
+//
+// Finding 2673: IT DOES COME ROUND. Every player's own correction and every step told on arrival take one as well: about 100 a second for each
+// player online, so 2^32 are used up in 16 days with 30 of them and in 4 with 128. A page built before that finding takes all that follows for
+// old, and nobody moves on it until it connects anew: with such pages about, restart the server before (docs/PLAYTEST-OPS.md, `net.pose_count`).
+// The later ones go on (inbounddecode.hpp isStaleSeq).
 let broadcastSeq = 0;
 
 export function nextBroadcastSeq(): number {
   broadcastSeq = (broadcastSeq + 1) >>> 0;
+  if ((broadcastSeq & 0x0fffffff) === 0) sayPoseCount((broadcastSeq >>> 28) || 16);
   return broadcastSeq;
+}
+
+/** One line for each sixteenth of the count, a warning from the half on. */
+export function sayPoseCount(sixteenths: number): void {
+  log(sixteenths >= 8 ? 'warn' : 'info', 'net.pose_count', { used: `${sixteenths}/16`, upDays: Math.round(process.uptime() / 8640) / 10 });
+}
+
+/** Finding 2673: what players press goes to the simulator, 30 times a second for each, and it does not look at the number of such a
+ *  frame. They have a count of their own: with the poses' they used up nearly half of it. */
+let inputSeq = 0;
+export function nextInputSeq(): number {
+  inputSeq = (inputSeq + 1) >>> 0;
+  return inputSeq;
 }
 
 export function unpackEnvelope(buf: Buffer): Envelope {

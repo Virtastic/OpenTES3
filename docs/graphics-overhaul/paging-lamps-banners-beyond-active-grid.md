@@ -24,6 +24,8 @@ rule: what object paging keeps, strips and drops for every record type that is p
   about 16,384 units, so the flora reaches every tier's view distance). **`LIGH` is not in the list.** Nor are actors
   and items, which is expected.
 - **What a paged copy keeps** (`CopyOp`, `:182-360`): the meshes and their state sets, in the pose the file stores.
+  (Corrected 2026-12-24, OT3-1402: cull callbacks are kept, so what an auto-play mesh does to its material or texture, the
+  Ghostfence's and the Vivec falls' scroll among it, goes on; what is lost are the update callbacks.)
   It **drops** every particle system and particle processor (`:208-211`, `:338`), every update and cull callback
   except the billboard one (`:359`, `:268-292`), so `NiKeyframeController`, `NiUVController`, `NiAlphaController`,
   `NiVisController` and flip controllers all stop. A `Sequence` keeps its current child (`:245-251`); skinned and
@@ -79,13 +81,24 @@ read at any distance a building does.
 | falls and mist (`ex_vivec_waterfall_*`, `ex_waterfall_mist*`) | 180 | scroll; mist dropped | WF6 |
 | ashmire pools | 78 | scroll; bubbles dropped | MP1 |
 | **banners and flags** (53 models: `ex_v_ban_*`, `furn_banner*`, `furn_bannerd_*`, `act_banner_tel_*`, `furn_imp_flag_01`) | **246** | the keyframed flutter (3 `NiKeyframeController`s each) | **new: PL3** |
-| **silt striders** (`a_siltstrider`, `r\siltstrider.nif`) | **9** | the 53 s breathing idle (51 keyframed rigid parts, not skinned) | **new: PL4** |
+| **silt striders** (`a_siltstrider`, `r\siltstrider.nif`) | **9** | the 53 s breathing idle (51 keyframed parts; its arms are skinned) | **new: PL4** |
 
 The banners hang still past the grid, which is right in a calm and wrong in an ashstorm. More visible is **the swap**:
 the paged copy shows the file's rest pose, and the live copy runs its loop from wherever the cell load starts it, so
 each banner and each strider can jump when its cell enters the grid. The animated strider's parts reach about 950 units
 from its origin, and the ports sit at the grid's edge for anyone walking up to them. (The 19 placed
 `x\ex_siltstrider_0*` copies are plain statics with no animation, so they do not jump.)
+
+**Corrected 2026-12-25 (OT3-1408, after OpenMW !5930).** The paged copy does not show the file's rest pose where a shape is
+skinned: it is the mesh as stored, without its bones. Read from the files:
+
+| model | stored (what is drawn from afar) | in the pose of its bones |
+|---|---|---|
+| shop signs, town and temple banners (`furn_banner*`, `furn_bannerd_*`, `act_banner_*`, `furn_imp_flag_01`) | flat: 0 high, 128 long | hanging: 128 high |
+| `ex_v_ban_*` (Vivec) | upright, 10 thick | the same, bent by up to 24 units: next to no difference |
+| `r\siltstrider.nif`, the 3 `Arms` shapes of 88 | 242 to 695 units **below its feet** | under its head, 549 to 1,002 up |
+
+`[Terrain] object paging pose` (`?farpose=1`, off) poses them. `?swapease=1` eases out of the pose of the bones, so it needs it.
 
 ## What goes wrong for realism
 

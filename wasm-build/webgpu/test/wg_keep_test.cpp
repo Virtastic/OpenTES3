@@ -480,8 +480,8 @@ namespace
     // OT3-1029 (round 13): two leaves under the same root share its frame sources (wg_keep.hpp Shared, made
     // from the first record as the bridge's shareKeptBlocks does): their own level loops no longer carry them,
     // the first check of a frame that moved them syncs the shared block once, the second finds it in sync. A
-    // root found again (new uniform objects) is followed; a remapped source that moves, or a name gone,
-    // refuses every record sharing it.
+    // root found again (new uniform objects) is followed, and so is a remapped source that moves (OT3-3491: the
+    // caller remaps it once); a name gone refuses every record sharing it.
     void sharedFrameBlock()
     {
         World a;
@@ -549,8 +549,7 @@ namespace
         CHECK(keep(ra, a));
         CHECK((movedNames(ra, changed) == std::vector<std::string>{ "LightBuffer", "PointLightCount" }));
         CHECK(refound == (1ull << 1));
-        // The root found again: another StateSet, a new fogColor object (projectionMatrix the same one: a remapped
-        // source that is another object refuses, as a record's own does), the same names.
+        // The root found again: another StateSet, a new fogColor object (projectionMatrix the same one), the same names.
         {
             Set* root = set();
             *root = *a.root;
@@ -562,13 +561,29 @@ namespace
         CHECK(ops.syncs == before + 1);
         CHECK(refound == 1); // (the record holds the new root too)
         CHECK(fog.uniform == a.root->uniforms["fogColor"].first.get());
-        // projectionMatrix moved: a new object of its own is fine only when found as a new level above; set
-        // in place (a new count), the remap would be another one: refused, for every sharer.
+        // OT3-3491: projectionMatrix moved (a new far plane, a zoom), set in place or as another object: listed as
+        // moved once, for the caller to remap, and every sharer keeps its record.
         CHECK(keep(rb, b));
-        ++a.root->uniforms["projectionMatrix"].first->modified;
-        CHECK(check(ra, a) == K::Verdict::Uniform); // (a fresh Ops: the default world's)
-        CHECK(!sh.valid);
-        CHECK(check(rb, b, ops, changed, refound) == K::Verdict::Uniform);
+        for (int step = 0; step < 2; ++step)
+        {
+            const int syncs = ops.syncs;
+            const std::uint64_t was = sh.gen;
+            if (step == 0)
+                ++a.root->uniforms["projectionMatrix"].first->modified;
+            else
+            {
+                Set* root = set();
+                *root = *a.root;
+                addUniform(*root, "projectionMatrix", 1);
+                a.root = b.root = root;
+            }
+            CHECK(keep(ra, a));
+            CHECK(changed.empty());
+            CHECK((ops.synced == std::vector<std::string>{ "projectionMatrix" }));
+            CHECK(keep(rb, b));
+            CHECK(ops.syncs == syncs + 1);
+            CHECK(sh.valid && sh.gen == was + 1);
+        }
         // A name gone from the root refuses too.
         {
             World c;

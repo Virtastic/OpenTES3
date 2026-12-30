@@ -14,10 +14,9 @@
 #include "apps/openmw/mwworld/cell.hpp"
 
 #include "webaerial.hpp"
-
-#ifdef __EMSCRIPTEN__
 #include "webfog.hpp"
 
+#ifdef __EMSCRIPTEN__
 #include <components/sceneutil/webclamps.hpp>
 #endif
 
@@ -50,6 +49,7 @@ namespace MWRender
         // OT3-1186: interiors keep their own fog (OT3-1194), never the aerial haze.
         mExterior = false;
         mAerialHaze = osg::Vec4f();
+        mOriginalFog = 0.f;
 
         const float fogDensity = cell.getMood().mFogDensity;
         if (Settings::fog().mUseDistantFog)
@@ -76,7 +76,7 @@ namespace MWRender
     }
 
     void FogManager::configure(float viewDistance, float fogDepth, float underwaterFog, float dlFactor, float dlOffset,
-        const osg::Vec4f& color)
+        const osg::Vec4f& color, [[maybe_unused]] float hazeHeight)
     {
         if (Settings::fog().mUseDistantFog)
         {
@@ -85,9 +85,18 @@ namespace MWRender
             // distance drawn (the tier's, or the Options slider's), so the land always ends in fog.
             const WebFog::Range land = WebFog::distantLandFog(Settings::fog().mDistantLandFogStart,
                 Settings::fog().mDistantLandFogEnd, dlFactor, dlOffset, viewDistance);
-            mLandFogStart = WebFog::earlyFogStart(
-                land, dlFactor * (1.0f - dlOffset) * Settings::fog().mDistantLandFogEnd, Settings::fog().mWebEarlyFogStart);
+            const float weatherEnd = dlFactor * (1.0f - dlOffset) * Settings::fog().mDistantLandFogEnd;
+            mLandFogStart = WebFog::earlyFogStart(land, weatherEnd, Settings::fog().mWebEarlyFogStart);
             mLandFogEnd = land.mEnd;
+            if (Settings::fog().mWebStormFog)
+                mLandFogStart = WebFog::stormFogStart({ mLandFogStart, mLandFogEnd }, weatherEnd, hazeHeight);
+            if (mOriginalFog > 0.f) // OT3-3696: setOriginalFog
+            {
+                const WebFog::Range original
+                    = WebFog::originalFog({ mLandFogStart, mLandFogEnd }, mOriginalFogDepth, viewDistance, mOriginalFog);
+                mLandFogStart = original.mStart;
+                mLandFogEnd = original.mEnd;
+            }
 #else
             mLandFogStart
                 = dlFactor * (Settings::fog().mDistantLandFogStart - dlOffset * Settings::fog().mDistantLandFogEnd);
@@ -136,7 +145,7 @@ namespace MWRender
         }
         const WebAerial::Params p = WebAerial::params(
             mDLFactor, mDLOffset, Settings::fog().mDistantLandFogEnd, fogDepthRatio, height);
-        mAerialHaze = osg::Vec4f(p.mSigma, p.mStart, p.mHeight, 0.f);
+        mAerialHaze = osg::Vec4f(p.mSigma * WebFog::hazeLeft(mOriginalFog), p.mStart, p.mHeight, 0.f);
     }
 
     osg::Vec4f FogManager::getAerialHaze(bool isUnderwater) const

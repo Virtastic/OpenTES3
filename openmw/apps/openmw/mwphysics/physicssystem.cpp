@@ -150,7 +150,11 @@ namespace MWPhysics
 
         mCollisionConfiguration = std::make_unique<btDefaultCollisionConfiguration>();
         mDispatcher = std::make_unique<btCollisionDispatcher>(mCollisionConfiguration.get());
-        mBroadphase = std::make_unique<btDbvtBroadphase>();
+        // OT3-2212 (upstream !5790, Ember2528): the game asks Bullet its questions one at a time (rays, sweeps,
+        // contact tests) and never reads the list of touching pairs, so Bullet need not keep one at every move.
+        auto broadphase = std::make_unique<btDbvtBroadphase>();
+        broadphase->m_deferedcollide = true;
+        mBroadphase = std::move(broadphase);
 
         mCollisionWorld
             = std::make_unique<btCollisionWorld>(mDispatcher.get(), mBroadphase.get(), mCollisionConfiguration.get());
@@ -527,12 +531,12 @@ namespace MWPhysics
         if (auto foundObject = mObjects.find(old.mRef); foundObject != mObjects.end())
         {
             foundObject->second->updatePtr(updated);
-            foundObject->second->setRoom(roomOfCell(updated.getCell()));
+            mTaskScheduler->changeRoom(*foundObject->second, roomOfCell(updated.getCell()));
         }
         else if (auto foundActor = mActors.find(old.mRef); foundActor != mActors.end())
         {
             foundActor->second->updatePtr(updated);
-            foundActor->second->setRoom(roomOfCell(updated.getCell()));
+            mTaskScheduler->changeRoom(*foundActor->second, roomOfCell(updated.getCell()));
         }
 
         for (auto& [_, actor] : mActors)
@@ -573,7 +577,7 @@ namespace MWPhysics
         const int master = MWMechanics::bodyMaster(ptr);
         found->second->setMaster(master);
         if (MWMP::isSimPeer() && !isPlayersBody(ptr)) // the pages are told when it changes (streamStamps)
-            MWMP::setServedPlayer(ptr.getCellRef().getRefNum(), master);
+            MWMP::setServedPlayer(ptr.getCellRef().getRefNum(), master, MWMechanics::servesByCommand(ptr));
     }
 
     Actor* PhysicsSystem::getActor(const MWWorld::Ptr& ptr)
@@ -685,6 +689,10 @@ namespace MWPhysics
             actor->setMaster(MWMechanics::bodyMaster(ptr));
         actor->setRoom(roomOfCell(ptr.getCell())); // OT3-874
         mActors.emplace(ptr.mRef, std::move(actor));
+        // OT3-3496: a body made again (World::renderPlayer, somebody back in the active cells) is known to its shots.
+        for (auto& [_, projectile] : mProjectiles)
+            if (projectile->getCaster() == ptr)
+                projectile->setCaster(ptr);
     }
 
     int PhysicsSystem::addProjectile(
@@ -785,8 +793,14 @@ namespace MWPhysics
             const bool inert = stats.isDead()
                 || (!godmode && stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Paralyze).getModifier() > 0);
 
-            simulations.emplace_back(ActorSimulation{
-                physicActor, ActorFrameData{ *physicActor, inert, waterCollision, slowFall, waterlevel, isPlayer } });
+            // Finding 2657: the wind where this body is, not where the peer's own player stands (stormwind.hpp).
+            StormWind<osg::Vec3f> wind;
+            if (MWMP::isSimPeer())
+                if (const auto blows = world->getStormDirectionIn(cell, ptr.getRefData().getPosition().asVec3()))
+                    wind = { true, *blows };
+
+            simulations.emplace_back(ActorSimulation{ physicActor,
+                ActorFrameData{ *physicActor, inert, waterCollision, slowFall, waterlevel, isPlayer, wind } });
 
             // if the simulation will run, a jump request will be fulfilled. Update mechanics accordingly.
             if (willSimulate)
@@ -1020,7 +1034,8 @@ namespace MWPhysics
     }
 
     ActorFrameData::ActorFrameData(
-        Actor& actor, bool inert, bool waterCollision, float slowFall, float waterlevel, bool isPlayer)
+        Actor& actor, bool inert, bool waterCollision, float slowFall, float waterlevel, bool isPlayer,
+        const StormWind<osg::Vec3f>& ownWind)
         : mPosition()
         , mStandingOn(nullptr)
         , mIsOnGround(actor.getOnGround())
@@ -1048,49 +1063,22 @@ namespace MWPhysics
         , mWaterCollision(waterCollision)
         , mSkipCollisionDetection(!actor.getCollisionMode())
         , mIsPlayer(isPlayer)
+        , mOwnWind(ownWind)
     {
     }
 
     ProjectileFrameData::ProjectileFrameData(Projectile& projectile)
         : mPosition(projectile.getPosition())
         , mMovement(projectile.velocity())
-        , mCaster(projectile.getCasterCollisionObject())
         , mCollisionObject(projectile.getCollisionObject())
         , mProjectile(&projectile)
     {
     }
 
     WorldFrameData::WorldFrameData()
-        : mIsInStorm(MWBase::Environment::get().getWorld()->isInStorm())
-        , mStormDirection(MWBase::Environment::get().getWorld()->getStormDirection())
+        : mSimPeer(MWMP::isSimPeer())
+        , mSky{ MWBase::Environment::get().getWorld()->isInStorm(),
+            MWBase::Environment::get().getWorld()->getStormDirection() }
     {
-    }
-
-    LOSRequest::LOSRequest(const std::weak_ptr<Actor>& a1, const std::weak_ptr<Actor>& a2)
-        : mResult(false)
-        , mStale(false)
-        , mAge(0)
-    {
-        // we use raw actor pointer pair to uniquely identify request
-        // sort the pointer value in ascending order to not duplicate equivalent requests, eg. getLOS(A, B) and
-        // getLOS(B, A)
-        auto* raw1 = a1.lock().get();
-        auto* raw2 = a2.lock().get();
-        assert(raw1 != raw2);
-        if (raw1 < raw2)
-        {
-            mActors = { a1, a2 };
-            mRawActors = { raw1, raw2 };
-        }
-        else
-        {
-            mActors = { a2, a1 };
-            mRawActors = { raw2, raw1 };
-        }
-    }
-
-    bool operator==(const LOSRequest& lhs, const LOSRequest& rhs) noexcept
-    {
-        return lhs.mRawActors == rhs.mRawActors;
     }
 }

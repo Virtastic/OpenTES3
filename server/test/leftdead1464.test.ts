@@ -115,6 +115,19 @@ test('finding 1464: a spriggan of the grove rises until her third death; nobody 
   assert.deepEqual([S2, BANDIT].map(a.fact), ['dead', 'dead'], 'not her who died three times, nor an actor no script raises');
 });
 
+test('finding 2666: behind an open window nobody rises by the server; the time starts when it is closed', async (t) => {
+  quick(t);
+  const s = await start(t, dataDir(), true);
+  const a = await s.enter(GROVE, 'Avis', false);
+  s.server.playerStore.update(a.charId, (d) => { d.journal = { ...d.journal, co_10: 20 }; });
+  a.c.sendEvent('UiBusy', { busy: true });
+  await a.die(S1, 'bm_spriggan_co1');
+  await settle(6_000);
+  assert.equal(a.fact(S1), 'dead', 'her script has not read the death yet');
+  a.c.sendEvent('UiBusy', { busy: false });
+  await a.c.waitUntil(() => a.fact(S1) === 'forked', 'she rises once the window is closed', 8_000);
+});
+
 test('finding 1464: two friends in a party: what has died for the last time for both stays dead, whoever struck and whoever has the locals', async (t) => {
   quick(t);
   for (const [cell, key, rec, quest, stage, script, lives] of [[GROVE, S1, 'bm_spriggan_co1', 'co_10', 20, 'colonyspriggan1', 3], [ALTAR, INNOCENT, 'wolfgiver_f_nord', 'bm_wolfgiver', 110, 'ritualtransform', 2]] as const) {

@@ -398,6 +398,16 @@ class H(http.server.SimpleHTTPRequestHandler):
                                         's': os.path.getsize(p)})
                         except OSError:
                             pass
+                # OT3-2208: play/playorder/ (tools/play-order.mjs build), named as the gateway names it (net/play-order.ts).
+                try:
+                    with open(os.path.join('playorder', 'playorder.json')) as f:
+                        ordered = json.load(f)['files']
+                    for e in out:
+                        o = ordered.get(e['p'])
+                        if o and os.path.getsize(os.path.join('playorder', o['file'])) == o['size']:
+                            e['o'] = {'f': o['file'], 's': o['size'], 'b': o['b']}
+                except (OSError, ValueError, KeyError):
+                    pass
             body = json.dumps(out).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -438,6 +448,8 @@ class H(http.server.SimpleHTTPRequestHandler):
         # ?stream lazy-BSA mode (emscripten FS.createLazyFile reads the archives in chunks).
         rng = self.headers.get('Range')
         path = self.translate_path(self.path.split('?', 1)[0])
+        if re.match(r'/mwdata/[^/]+\.[0-9a-z]{10}\.bsa$', self.path.split('?', 1)[0]):
+            path = os.path.join(os.getcwd(), 'playorder', os.path.basename(path)) # OT3-2208
         shape = _shape_now() if TEST_SHAPING and rng and self.path.startswith('/mwdata/') else None
         if shape and shape['line']: shape = None # copyfile does it, for every file
         if shape and shape['latencyMs']:

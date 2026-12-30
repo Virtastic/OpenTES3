@@ -1,0 +1,9 @@
+# 2580: in a crowded room a quest's opponent never went for the seventeenth player
+
+- **Where:** `server/src/core/scriptorders.ts` (a StartCombat the server refuses), `server/src/core/calledout.ts` (who is owed a fight), `server/src/core/worldstate.ts` (the same by a line of a talk).
+- **What the player sees:** the room is full of people on their own fights. Their quest sets somebody on them, and he just stands there. When they strike him themselves, the guards want them for assault.
+- **Cause:** a cell holds sixteen private copies of people (finding [2089](2089-how-many-worlds-a-crowd-needs.md)). Whoever strikes and finds no place strikes again a little later. A quest's script or line sets him on them once: that order was refused and forgotten. Nothing wrote down that a quest had set him on them either (finding 2556), so their own blow began the fight.
+- **Who:** the 17th player and later in one place, alone or with friends. Rare with 30 players, more likely with 128. **Severity:** medium. Read in the code while the crowd runs were prepared (OT3-3050), seen by nobody.
+- **Fix (OT3-3493):** the order is owed, like that of a fight broken off (1378). Every two seconds the server looks whether the cell has a place, and gives it to whoever has waited longest; who is refused on their turn goes behind the others. Meanwhile a blow of theirs is no assault. When the quest goes on without the fight, or they leave, it is dropped, or given again when they are back, as before.
+- **Left:** somebody a script only makes hostile by a number (SetFight) without naming a fight with one player is not owed. The sixteen places themselves stay.
+- **Proof:** `server/test/fullroomfoe2580.test.ts` (sixteen fights and a seventeenth, on a real server with a stand-in simulator), not run yet, not played. No switch. **Needs:** server only (peer image).

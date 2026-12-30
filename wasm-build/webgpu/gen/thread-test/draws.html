@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+     SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
+     Host of part cull's question (indirect-draws.mjs): the same cases on the page's own thread, then in a worker with an
+     OffscreenCanvas. measure.mjs (or run.mjs) reads the GPU process's CPU between the marks. ?soft=1: works or not, no times.
+     ?only=<text>: the cases whose name has it. ?where=page|worker: one of the two. ?name=<card>: Firefox names none. -->
+<title>draws test</title>
+<canvas id="page"></canvas><canvas id="worker"></canvas>
+<script type="module">
+const say = (k, v) => fetch('/say', { method: 'POST', body: JSON.stringify({ k, v }) });
+const where = new URLSearchParams(location.search).get('where');
+let hidden = document.hidden; document.addEventListener('visibilitychange', () => { hidden = hidden || document.hidden; });
+try {
+  if (where !== 'worker') { const { host } = await import('./draws-host.mjs'); await host('page', document.getElementById('page'), location.search); }
+  if (where !== 'page') {
+    const off = document.getElementById('worker').transferControlToOffscreen(), w = new Worker('draws-host.mjs', { type: 'module' });
+    await new Promise((r, no) => { w.onmessage = r; w.onerror = (e) => no(new Error(e.message)); w.postMessage({ canvas: off, search: location.search }, [off]); });
+  }
+  const b = navigator.getBattery ? await navigator.getBattery() : null;
+  await say('about', { hidden, agent: navigator.userAgent, battery: b ? (b.charging ? 'plugged in' : 'on battery') : 'unknown' });
+  await say('end', 'done');
+} catch (e) { await say('end', `${e.name}: ${e.message}`); }
+</script>

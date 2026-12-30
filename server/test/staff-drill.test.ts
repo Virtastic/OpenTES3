@@ -311,6 +311,26 @@ test('items: /inventory reads the saved record with the item-source tally; /take
   assert.equal(x.rows().find((e) => e.cmd === 'takeitem' && e.outcome === 'ok')?.fields?.count, 1);
 });
 
+test('OT3-3623: /deathcount sets one actor\'s count for one character; the old value is audited', async () => {
+  const docs: Record<string, { kills?: Record<string, number> }> = { 'ann#1': { kills: { Huleeya: 1, mudcrab: 4 } }, 'bare#1': {} };
+  const disconnects: string[] = [];
+  const x = staffRig({ chars: { resolve: async (w: string) => (docs[w] ? w : undefined), edit: (k: string, fn: (d: unknown) => void) => fn(docs[k]),
+    doc: async (k: string) => docs[k], safePoint: () => ({ cellKey: 'x', x: 0, y: 0, z: 0 }) } });
+  x.players[0]!.peer.disconnect = (() => disconnects.push('Ann')) as never;
+  const admin = { ...x.staff, rank: 2 } as Player;
+  const run = (...args: string[]) => x.admin.execRec(admin, 'deathcount', args);
+  const r = await run('Ann', 'huleeya', '0', 'a', 'friend', 'did', 'it');
+  assert.equal(r.message, 'Ann: huleeya is counted dead 0 time(s) now (was 1); it holds from their next login.');
+  assert.deepEqual([docs['ann#1']!.kills, disconnects], [{ mudcrab: 4 }, ['Ann']]);
+  assert.equal((await run('bare#1', 'Huleeya', '1', 'theirs')).outcome, 'ok');
+  assert.deepEqual(docs['bare#1']!.kills, { huleeya: 1 });
+  for (const bad of ['-1', '101', 'x', '1.5']) assert.equal((await run('Ann', 'mudcrab', bad, 'why')).outcome, 'error', bad);
+  assert.equal((await run('Ann', 'mudcrab', '1')).outcome, 'error', 'a reason is asked for');
+  assert.equal((await x.run('deathcount Ann mudcrab 1 x')).outcome, 'refused', 'rank 2, like /takeitem');
+  assert.deepEqual(docs['ann#1']!.kills, { mudcrab: 4 });
+  assert.equal(x.rows().find((e) => e.cmd === 'deathcount' && e.outcome === 'ok' && e.fields?.count === 0)?.fields?.was, 1);
+});
+
 // ----------------------------------------------------------------------------- 9. server-wide
 
 test('live: the owner changes max players, registration and probation hours in memory; audited with before/after', async () => {

@@ -13,11 +13,11 @@
 
 namespace Resource
 {
-    const MaterialTable& sharedMaterials(const VFS::Manager* vfs, const char* path)
+    const MaterialTable& sharedMaterials(const VFS::Manager* vfs, const char* path, bool agedIron)
     {
         static MaterialTable table = MaterialTable::parse("");
         static std::once_flag once;
-        std::call_once(once, [vfs, path] {
+        std::call_once(once, [vfs, path, agedIron] {
             const VFS::Path::NormalizedView view(path);
             if (vfs == nullptr || !vfs->exists(view))
             {
@@ -28,7 +28,7 @@ namespace Resource
             {
                 Files::IStreamPtr stream = vfs->get(view);
                 const std::string text((std::istreambuf_iterator<char>(*stream)), std::istreambuf_iterator<char>());
-                table = MaterialTable::parse(text);
+                table = MaterialTable::parse(text, agedIron);
                 Log(Debug::Info) << "Material table: " << table.classCount() << " classes, " << table.ruleCount()
                                  << " rules";
             }

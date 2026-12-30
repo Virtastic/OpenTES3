@@ -61,6 +61,51 @@ test('finding 638 wired: a guard the quest\'s werewolf was set on is a story dea
   assert.deepEqual([fact(a), fact(b)], ['dead', undefined], 'dead for the character whose quest it was, and nobody else');
 });
 
+test('OT3-3436: a guard with the Respawn flag that a quest\'s script was set on: back after 2 h for the next player, after 72 h for whose fight it was; another guard is not', async (t) => {
+  const dir = tmpDataDir(), GUARD = 'c:81:1', OTHER = 'c:82:1';
+  const w = (f: string, v: unknown) => writeFileSync(pathJoin(dir, f), JSON.stringify(v));
+  w('content-table.json', {}); w('phase-refs.json', {});
+  w('script-classes.json', { fab_attack_2: { run: 'client', attachedTo: ['fabricant_verm_attack'], analysis: { refWrites: ['startcombat'], fights: ['guard_helseth_attack'] } } });
+  const saved = process.env.OMW_PHASE_TABLES;
+  process.env.OMW_PHASE_TABLES = dir;
+  const server = await startServer({ requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, sharing: { scriptClasses: true } } });
+  if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
+  t.after(async () => { await server.flush(); await server.close(); });
+  const peer = await TestClient.simPeer(server.port, PEER_PASS, 'simpeer-world');
+  t.after(() => peer.close());
+  peer.sendCellChange(CELL, 4096, 4096, 0);
+  const epoch = ((await peer.waitEvent('ActorAuthorityGrant', (v) => (v as { cellKey: string }).cellKey === CELL)).value as { epoch: number }).epoch;
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    await c.joinAsNew(name);
+    c.sendCellChange(CELL, 4096, 4096, 0);
+    await c.waitUntil(() => server.roster.inWorld().some((p) => p.name === name && p.cellKey === CELL), 'arrived');
+    return { c, charId: server.roster.inWorld().find((p) => p.name === name)!.charId, id: server.roster.inWorld().find((p) => p.name === name)!.id };
+  };
+  const a = await join('Avis'), b = await join('Brannoc'); // strangers
+  const away = (who: { c: TestClient }) => who.c.sendCellChange('40,40', 40 * 8192 + 4096, 40 * 8192 + 4096, 0);
+  const fact = (who: { charId: string }, key: string) => server.playerStore.getCached(who.charId)?.facts?.[CELL]?.[key]?.t;
+  for (const [i, id] of [[81, 'guard_helseth_attack'], [82, 'helseth guard']] as const)
+    peer.sendEvent('ActorDeath', { ref: R(i), cellKey: CELL, epoch, deathNo: 1, killedRecordId: id, killerPlayerId: a.id, hitters: [a.id], respawns: true });
+  await b.c.waitUntil(() => b.c.inbox.events.filter((e) => e.name === 'ActorDeath').length >= 2, 'both fell');
+  await settle(300);
+  assert.deepEqual([fact(a, GUARD), fact(b, GUARD), fact(a, OTHER)], ['dead', undefined, undefined]);
+  server.api.world.advanceTime(2.5);
+  away(b);
+  await settle(300);
+  b.c.inbox.events.length = 0;
+  b.c.sendCellChange(CELL, 4096, 4096, 0);
+  const seen = ((await b.c.waitEvent('WorldCellState', (v) => (v as { cellKey: string }).cellKey === CELL)).value as { deaths: string[] }).deaths;
+  assert.deepEqual([seen.includes(GUARD), seen.includes(OTHER)], [false, true], 'he stands again for the stranger; the other one does not yet');
+  assert.equal(fact(a, GUARD), 'dead');
+  server.api.world.advanceTime(71);
+  away(a);
+  for (let i = 0; i < 40 && fact(a, GUARD) !== undefined; i++) await settle(200);
+  assert.equal(fact(a, GUARD), undefined, 'and after 72 h for whose fight it was, as in single player');
+});
+
 const mw = [process.env.OMW_MWDATA, fileURLToPath(new URL('../../play/mwdata', import.meta.url))]
   .find((d): d is string => !!d && ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm'].every((f) => existsSync(pathJoin(d, f))));
 
@@ -90,4 +135,5 @@ test('finding 638, retail: every placed actor a quest\'s script sets on another,
   assert.deepEqual([...new Set(missing)].sort(), []);
   for (const id of ['skaal_guard_a1', 'skaal_guard_a2', 'skaal_guard_a3', 'skaal_guard_a4', 'alvring whitebeard', 'horski tallowhand', 'baslod', 'tirvel balen']) assert.ok(fighters.has(id), id);
   assert.equal(table.storyRelevant('0,0', 'c:1:0', 'uresa omoril'), false, 'the brawls the world runs (Ald Daedroth) stay the world\'s');
+  for (const [id, is] of [['guard_helseth_attack', true], ['guard_highord_attack', true], ['ordinator wander', false], ['uresa omoril', false]] as const) assert.equal(table.setOnByScript(id), is, id);
 });

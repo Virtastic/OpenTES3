@@ -13,6 +13,18 @@
 
 namespace SDLUtil
 {
+#ifdef __EMSCRIPTEN__
+    namespace
+    {
+        // Finding 2900: whether the browser held the mouse is known when a motion comes in, not when it is read.
+        int SDLCALL markFreeCursor(void*, SDL_Event* evt)
+        {
+            if (evt->type == SDL_MOUSEMOTION && EM_ASM_INT({ return document.pointerLockElement ? 1 : 0; }) == 0)
+                evt->motion.which = WebRelativeMotion::sFreeCursor;
+            return 1;
+        }
+    }
+#endif
 
     InputWrapper::InputWrapper(SDL_Window* window, osg::ref_ptr<osgViewer::Viewer> viewer, bool grab)
         : mSDLWindow(window)
@@ -43,9 +55,17 @@ namespace SDLUtil
         mWindowHasFocus = (flags & SDL_WINDOW_INPUT_FOCUS);
         mMouseInWindow = (flags & SDL_WINDOW_MOUSE_FOCUS);
         _setWindowScale();
+#ifdef __EMSCRIPTEN__
+        SDL_AddEventWatch(markFreeCursor, nullptr);
+#endif
     }
 
-    InputWrapper::~InputWrapper() = default;
+    InputWrapper::~InputWrapper()
+    {
+#ifdef __EMSCRIPTEN__
+        SDL_DelEventWatch(markFreeCursor, nullptr);
+#endif
+    }
 
     void InputWrapper::_setWindowScale()
     {
@@ -85,7 +105,7 @@ namespace SDLUtil
         }
 
 #ifdef __EMSCRIPTEN__
-        const bool look = mWebMotion.isLook(EM_ASM_INT({ return document.pointerLockElement ? 1 : 0; }) != 0);
+        mWebMotion.isLook(EM_ASM_INT({ return document.pointerLockElement ? 1 : 0; }) != 0); // remembers a lock
 #endif
 
         while (SDL_PollEvent(&evt))
@@ -115,8 +135,16 @@ namespace SDLUtil
                         // canvas reports no input focus. Deliver it, so first-person camera look
                         // works where the lock is never given; once it was, the free cursor is not
                         // the camera's (finding 604).
+                        const bool look = mWebMotion.isLook(evt.motion.which != WebRelativeMotion::sFreeCursor);
                         if (look || !mWantRelative)
-                            mMouseListener->mouseMoved(_packageMouseMotion(evt));
+                        {
+                            MouseMotionEvent motion = _packageMouseMotion(evt);
+                            // Finding 2900: a cell load stands in one call here, so what the mouse did meanwhile comes
+                            // after it, with the loading screen gone and the mouse not yet asked back. A desktop
+                            // window throws it away during the load (above).
+                            motion.mTurnsView = look && mWantRelative;
+                            mMouseListener->mouseMoved(motion);
+                        }
 #else
                         if (!mWantRelative || mWindowHasFocus)
                             mMouseListener->mouseMoved(_packageMouseMotion(evt));

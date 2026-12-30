@@ -116,14 +116,15 @@ function M.run(opts)
   local function flying() return B.swim or B.levitate > 0 end
   local mpT = {
     set = function() end, setPuppet = function() end, setPlayerPuppet = function() end,
-    gaitSpeedScale = function() return 2 end,
+    gaitSpeedScale = function() return opts.gait or 2 end,
     takeMagicHits = function() local h = B.hits; B.hits = {}; return h end,
     puppetState = function() return B.x, B.y, B.z, B.yaw, B.pitch, flying(), B.stance, #B.hits > 0 end,
-    puppetControls = function(_, m, s, y, j, p, r, sn)
+    puppetControls = function(_, m, s, y, j, p, r, sn, look, stride, strides)
       C.movement, C.sideMovement, C.yawChange, C.jump, C.changed = m, s, y, j, true
       if p ~= nil then C.pitchChange = p end
       if r ~= nil then C.run = r end
       if sn ~= nil then C.sneak = sn end
+      B.look, B.stride, B.strides = look, stride, strides -- said with every order (mwmp/puppets.hpp setPuppetLook)
     end,
     puppetAtRest = function(_, x, y, z) return not opts.noRest and B.x == x and B.y == y and B.z == z and #B.hits == 0 end,
   }
@@ -357,6 +358,59 @@ function M.interpChecks(check)
   local made = (collectgarbage('count') - before) * 1024 / 1000
   collectgarbage('restart')
   check('interp: ...and a frame makes no garbage', made < 1, string.format('%.1f bytes a frame', made))
+  M.pooledChecks(check, Interp)
+end
+
+-- OT3-2651: a full stream writes a new pose into its oldest sample. The buffer must read as if each pose had kept its
+-- own table (a copy of every sample is kept here beside it), and no event's table may live on in it.
+function M.pooledChecks(check, Interp)
+  local FIELDS = { 't', 'at', 'st', 'su', 'x', 'y', 'z', 'yaw', 'pitch', 'flags', 'animVel', 'jumpSeen' }
+  local r = 99
+  local function rnd(n) r = (r * 16807) % 2147483647; return r % n end
+  local compared, wrong = 0, nil
+  for life = 1, 40 do
+    local it, now, copies = Interp.new(), 100, {}
+    for _ = 1, 200 do
+      now = now + rnd(60) / 1000
+      if rnd(100) == 0 then it:clear(); copies = {} end
+      it:push({ t = now, x = rnd(1e5) / 7, y = rnd(1e5) / 9, z = rnd(1e4) / 3, yaw = rnd(628) / 100, pitch = rnd(9), flags = rnd(256),
+        animVel = rnd(3) == 0 and rnd(50) or nil, st = life % 2 == 0 and rnd(9) > 0 and rnd(65536) or nil })
+      local copy = {}
+      for _, k in ipairs(FIELDS) do copy[k] = it.buf[#it.buf][k] end
+      if copy.jumpSeen ~= nil then wrong = wrong or 'a new pose came with the mark of an old jump' end
+      copies[#copies + 1] = copy
+      if #copies > 16 then table.remove(copies, 1) end
+      if #copies ~= #it.buf then wrong = wrong or 'length' end
+      for i = 1, #it.buf do
+        for _, k in ipairs(FIELDS) do if it.buf[i][k] ~= copies[i][k] then wrong = wrong or 'sample ' .. i .. ' ' .. k end end
+        if rnd(4) == 0 then it.buf[i].jumpSeen, copies[i].jumpSeen = true, true end -- as puppet.lua marks them
+        compared = compared + 1
+      end
+    end
+  end
+  check('interp: a stream that uses its samples again reads as if it did not', wrong == nil and compared > 50000, tostring(wrong or compared))
+  local it, seen = Interp.new(), setmetatable({}, { __mode = 'k' })
+  for i = 1, 200 do
+    local e = { t = i / 20, x = i, y = i, z = i, yaw = 0, pitch = 0, flags = 0 }
+    if i > 16 then seen[e] = true end
+    it:push(e)
+  end
+  collectgarbage(); collectgarbage()
+  local kept = 0
+  for _ in pairs(seen) do kept = kept + 1 end
+  check('interp: ...and keeps no table of a pose that came once it was full', kept == 0 and it.buf[16].x == 200 and #it.buf == 16, kept .. ' kept')
+  -- A field nobody here knows of: it comes with its pose, and goes with it.
+  local extra, strays, missing = Interp.new(), 0, 0
+  local function feed(from, to, stride)
+    for i = from, to do
+      extra:push({ t = i / 20, x = i, y = i, z = i, yaw = 0, pitch = 0, flags = 0, stride = stride })
+      if extra.buf[#extra.buf].stride ~= stride then missing = missing + 1 end
+    end
+  end
+  feed(1, 40, 7); feed(41, 57, nil)
+  for _, s in ipairs(extra.buf) do if s.stride ~= nil then strays = strays + 1 end end
+  check('interp: ...and a field added to the poses later is taken over, and gone when a pose has none', strays == 0 and missing == 0,
+    strays .. ' left behind, ' .. missing .. ' not taken over')
 end
 
 -- Finding 713: the combat-music script on every NPC and creature (omw/music/actor.lua), against the one OpenMW

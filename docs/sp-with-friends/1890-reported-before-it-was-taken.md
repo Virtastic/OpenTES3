@@ -1,6 +1,6 @@
 # 1890: reported before it was taken, and there twice when the line died in between
 
-- **Where:** `openmw/files/data/scripts/mp/objects.lua` (`objects.takesFirst`), `global.lua` (`mpItemAcquiredOut`, `mpInventoryOut`).
+- **Where:** `openmw/files/data/scripts/mp/objects.lua` (`objects.takesFirst`, `objects.reset`), `global.lua` (`mpItemAcquiredOut`, `mpInventoryOut`).
 - **What the player notices:** they take a ring out of a chest, the connection drops in that quarter of a second, and after the reconnect they have two.
 - **Who:** whoever loses the line, or closes the page, within 0.25 s of taking something. **Severity:** high (things out of nothing in a shared world), rare.
 - **Root cause:** the player script sees a gain on a beat of 0.25 s of its own, the global script looks into the open chest on another. About every second
@@ -13,5 +13,6 @@
   stacks and a pack of 100, 2.7 ms for 500 and 200. In the browser a look costs more, but there are not more of them. Not measured there.
 - **To measure after Christmas:** the early look goes into every watched chest in one frame, and the next regular looks then fall due together. There are not more
   looks, but with several big chests open around a player they land in one frame. Take the longest frame on a slow machine with 1 and with 5 such chests.
+- **Second part (OT3-2932, on ot3-january):** the page looks into what has just been opened, refilled or picked sooner than before, and once more when its line is gone. No report is held back.
 - **Proof:** Lua runner, "finding 1890". On the wire `OMW_FIRST=report` (`everyplace1500.test.ts`) plays a page that always reports first. Not played.
 - **Needs:** an engine rebake (client Lua). It does not need 1500's server part, nor that this one.

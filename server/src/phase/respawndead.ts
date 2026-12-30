@@ -18,11 +18,22 @@ export const RESPAWN_DEAD_HOURS = 72;
 /** A shared story death's, in game hours (worldstate.ts UNIQUE_RESET_HOURS). */
 export const LENT_UNTIL_HOURS = 2;
 
+/** Findings 2212 and 2742: whether a character's quest cannot go on while Krish is dead. `one` and `two` are BM_FrostGiant1 and 2.
+ *  On the human's way he opens the castle. A werewolf has to kill him, and `krishScript` counts that at 50 exactly: whoever had him dead before Dulk
+ *  spoke (50), or was not there yet as a friend killed him, stays at eight deaths of nine and never comes to 70. A troll adds one to both counts,
+ *  Krish to `krishCount` alone, so while that is not the larger one his death was never counted. With the human's way at 75 or more the script never
+ *  counts him at all: then he is not called back for it. */
+export function krishNeeded(one: number, two: number, krishCount: number, trollsDead: number): boolean {
+  if (two >= 10) return one < 75 && two < 70 && krishCount <= trollsDead;
+  return one >= 30 && one < 90;
+}
+
 /** `was` (finding 1956): a lent death only: what the character's own quests had left on the actor (a thing given or taken, a place).
  *  `home` (finding 2230): the same for the cell he lives in, when he died in another: he is dead there as well (finding 1468).
  *  `also` (finding 2230): cells of earlier such deaths that had not ended yet when he died again in this one. They all end together.
- *  `until` (finding 2450): a lent death that ends at `atH`, whether they are there or not: their quest has him speak. */
-export interface RespawnDue extends DeadAt { atH: number; home?: { cell: string; was: Fact }; also?: DeadAt[]; until?: true }
+ *  `until` (finding 2450): a lent death that ends at `atH`, whether they are there or not: their quest has him speak.
+ *  `need` (finding 2742): it is their own, and ends only if their quest still needs him by then: a page's count can come after the death. */
+export interface RespawnDue extends DeadAt { atH: number; home?: { cell: string; was: Fact }; also?: DeadAt[]; until?: true; need?: true }
 interface DeadAt { cell: string; was?: Fact }
 
 export interface RespawnDeadDeps {
@@ -34,10 +45,13 @@ export interface RespawnDeadDeps {
   near(charId: string, cellKey: string): boolean;
   due(charId: string): Record<string, RespawnDue> | undefined;
   setDue(charId: string, refKey: string, d: RespawnDue | undefined): void;
-  /** Finding 2212: a dead man this character's quest cannot go on without, and the cells they have him dead in (his home first). */
-  needed?(charId: string): { refKey: string; cells: string[] } | undefined;
+  /** Findings 2212, 2696 (comeback.ts): the dead this character's quests cannot go on without, the cells they have each dead in (the home first), after how
+   *  many hours they stand again, and what lies on them at home then. `still` (finding 2742): only if they are needed by then as well. */
+  needed?(charId: string): { refKey: string; cells: string[]; hours: number; was?: Fact; still?: true }[];
   /** ... and he stands again. */
   backFor?(charId: string, home: string, refKey: string): void;
+  /** A passing death that is no such comeback has ended (finding 2516): its body on their record goes. */
+  risen?(charId: string, refKey: string): void;
   homeOf?(refKey: string): string | undefined;
 }
 
@@ -84,8 +98,8 @@ export class RespawnDead {
     return d && cells.length > 0 ? { ...d, cells } : undefined;
   }
   private others(r: { cells: DeadAt[] } | undefined, cellKey: string): DeadAt[] { return r?.cells.filter((x) => x.cell !== cellKey) ?? []; }
-  private put(charId: string, refKey: string, [first, ...also]: DeadAt[], atH: number, home: RespawnDue['home'], until?: boolean): void {
-    this.deps.setDue(charId, refKey, first && { ...first, atH, ...(home ? { home } : {}), ...(also.length > 0 ? { also } : {}), ...(until ? { until: true as const } : {}) });
+  private put(charId: string, refKey: string, [first, ...also]: DeadAt[], atH: number, home: RespawnDue['home'], until?: boolean, need?: boolean): void {
+    this.deps.setDue(charId, refKey, first && { ...first, atH, ...(home ? { home } : {}), ...(also.length > 0 ? { also } : {}), ...(until ? { until: true as const } : {}), ...(need ? { need: true as const } : {}) });
   }
 
   /** What lies on him at home, his own earlier death too (`passing`: one that would have ended by itself does not come back for good). */
@@ -102,20 +116,22 @@ export class RespawnDead {
     const now = this.deps.nowH();
     for (const p of this.deps.online()) {
       if (p.system === true || p.bot === true) continue;
-      const him = this.deps.needed?.(p.charId); // finding 2212: whoever killed him, and whenever: after the two hours of a shared story death
-      if (him && !this.running(p.charId, him.refKey)) {
-        this.put(p.charId, him.refKey, him.cells.map((cell) => ({ cell })), now + LENT_UNTIL_HOURS, undefined, true);
+      const needed = this.deps.needed?.(p.charId) ?? []; // whoever killed them, and whenever
+      for (const him of needed) {
+        if (this.running(p.charId, him.refKey)) continue;
+        this.put(p.charId, him.refKey, him.cells.map((cell, i) => ({ cell, ...(i === 0 && him.was ? { was: him.was } : {}) })), now + him.hours, undefined, true, him.still);
         log('info', 'phase.needed_dead', { charId: p.charId, cells: him.cells, refKey: him.refKey });
       }
       for (const [refKey, d] of Object.entries(this.deps.due(p.charId) ?? {})) {
         const cells = this.running(p.charId, refKey)?.cells ?? []; // none: a staff reset, or a quest's own fact since
         if (cells.length > 0 && (now < d.atH || (d.until !== true && cells.some((x) => this.deps.near(p.charId, x.cell))))) continue;
         this.deps.setDue(p.charId, refKey, undefined);
-        if (cells.length === 0) continue;
+        if (cells.length === 0 || (d.need === true && !needed.some((x) => x.refKey === refKey))) continue;
         for (const x of cells) this.deps.writeFacts([p.charId], x.cell, refKey, x.was);
         if (d.home && this.deps.facts(p.charId, d.home.cell)?.[refKey] === undefined) this.deps.writeFacts([p.charId], d.home.cell, refKey, d.home.was); // finding 2230
         log('info', 'phase.respawned', { charId: p.charId, cellKey: d.cell, refKey });
-        if (him?.refKey === refKey) this.deps.backFor?.(p.charId, him.cells[0]!, refKey);
+        const him = needed.find((x) => x.refKey === refKey);
+        if (him) this.deps.backFor?.(p.charId, him.cells[0]!, refKey); else this.deps.risen?.(p.charId, refKey);
         n++;
       }
     }

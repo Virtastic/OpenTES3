@@ -69,7 +69,9 @@ test('pure: deltas move the screen from one fact to the next, and back to base',
   assert.deepEqual(d({ t: 'dead' }, undefined, { dead: true }).events, [], 'dead in the shared world too: nothing to revive');
   assert.deepEqual(d({ t: 'disabled' }, undefined, { dead: false, enabled: false }).events, [], 'base already disabled: nothing to change');
   assert.deepEqual(d({ t: 'enabled' }, undefined).events, [{ name: 'ObjectEnabled', enabled: false }]);
-  assert.deepEqual(d({ t: 'dead' }, { t: 'disabled' }).events, [], 'same presentation: nothing sent');
+  assert.deepEqual(d({ t: 'dead' }, { t: 'disabled' }).events, [{ name: 'ObjectEnabled', enabled: false }],
+    'both read as "not shown", but whoever killed them may have the body lying there (finding 3859); a body already hidden stays hidden');
+  assert.deepEqual(d({ t: 'disabled' }, { t: 'dead' }).events, [], 'the other way about: same presentation, nothing sent');
   assert.deepEqual(d(undefined, { t: 'lock', level: 20 }).events, [{ name: 'ObjectLock', lockLevel: 20 }]);
   assert.deepEqual(d({ t: 'lock', level: 20 }, undefined, { dead: false, lock: null }).events, [{ name: 'ObjectLock', lockLevel: null }]);
   assert.deepEqual(d({ t: 'lock', level: 20 }, undefined).unrestorable, ['lock'], 'a content lock level the server never saw');

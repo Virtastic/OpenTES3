@@ -24,7 +24,7 @@ test('one mode: no single-player branch, no password form', () => {
     const launcher = readFileSync(launcherPath, 'utf8');
     srcNoMatch(launcher, /registration_disabled/, 'the error map lives in play.js only');
     // OT3-293: "/" is the chooser now; the sign-in page (and its error map) is /play.
-    assert.ok(launcher.includes("location.replace('/play#mperror=' + err[1])"), '/join forwards its errors to the sign-in page');
+    assert.ok(launcher.includes("location.replace('/play' + h);\n     return;"), '/join forwards its errors to the sign-in page, with what stands behind the code');
   }
   for (const c of ['email_unverified', 'signup_limited']) assert.ok(play.includes(c + ": '"), c);
 });

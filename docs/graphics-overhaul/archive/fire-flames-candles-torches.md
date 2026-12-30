@@ -155,6 +155,23 @@ INDEX). The torches' particle cost stays with OT3-1144.
 
 ### FL2: the minimum flame size
 
+**January, off, `?farflame=1` (OT3-1195, branch `ot3-jan-next`, not run), in another way than below:** both renderers make a
+particle's quad from its size and alpha on the main thread when they draw it, so no shader and no uniform is needed. A
+system that shines (blended by its own alpha and added to the picture, or laid over it with emissive 0.9 and more; no alpha test) whose largest particle is under 3
+pixels wide is drawn with every particle wider about its own middle, up to 4 times, and its alpha divided by the square
+(`nifosg/leastsize.hpp`). At 1080p a candle (5 units wide) begins at about 1,560 units; at 3,840 it is 2.5 times as wide as
+now. Nearer than that nothing changes, to the bit. Rain, snow, storms and dark smoke are left out, and so is what is added whole
+whatever its alpha (`magic_cast_frost.nif`: it could not be dimmed). The few smokes and steams that shine are taken, but their particles are so large that
+it begins only at about 20,000 units. The water's reflection asks
+for its own camera. As before, a flame whose whole box is under 3 pixels (30 in the water) is not drawn at all. 3 pixels is one figure for every tier, not three. The original does nothing of the kind: its flames
+simply shrink, so this is off until pictures were judged: s2005, `S2005_LOOKS=farflame` (the Redoran council hall, eight
+frames of each side; the mages guild as the control). Also to be looked at there: sparks are the smallest particles and
+are caught much nearer, from some 600 units on. Cost: a distance and a comparison for each system drawn, one pass more
+over the 5 to 20 particles of those far off; not measured. The light in all is the same for a particle by itself, not for a
+flame that is burnt out: low cuts off what adds up to more than white, and spread out it is not cut, so a flame 1.6 pixels wide and four times too
+bright gives 3.7 times the light it gave; at half of white nothing changes. High's display curve does it more softly. On low the faintest rim of a
+sprite rounds to nothing. So low has a pair of its own, `lowfarflame`. The figures of point 4 have no tool yet.
+
 1. `openmw/components/nifosg/particle.cpp`: give `NifOsg::ParticleSystem` a cull callback (or extend the existing
    one) that, for systems whose material has emissive >= 0.9 (flames and sparks, not smoke), computes the eye depth of
    the bound centre `z`, the pixel size `px = maxSize * viewportHeight / (2 * z * tan(fovy / 2))` and the scale

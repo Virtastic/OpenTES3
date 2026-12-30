@@ -4,19 +4,21 @@
 // a player runs on that player's body on the sim peer. The peer told the player's own screen and nobody else, so
 // a restarted peer built the body without it: the icon ran on, the protection was gone.
 //
-// The play: H casts a real touch spell, Shield for 240 s, on A. The peer is killed like a crash and comes back. The
+// The play: H throws a real spell, Shield for 240 s, at A. The peer is killed like a crash and comes back. The
 // new engine must list the Shield on A's body with less than the full time left ("carries on under", read from the
 // engine's own list of active spells one beat after it was handed over). A's screen shows it all along.
 //
-// Needs the peer image with finding 865 (peer Lua, server) and the engine bake (TEST_HOOKS). Written, not yet run.
+// Needs the peer image with finding 865 (peer Lua, server) and the engine bake (TEST_HOOKS). First run 28 December: H stood 60 units away, and this
+// spell is no touch: it is thrown (range 2), and the two were strangers,
+// whose bodies nothing thrown touches (scripts/mp/ghosts.lua). A party now, and 400 units, as in s520.
 import assert from 'node:assert/strict';
 import { holderOf, restartPeer, until } from './_peerdown.mjs';
-import { BOOT, srvEvents } from './_phase.mjs';
+import { BOOT, partyUp, srvEvents } from './_phase.mjs';
 import { castAt, prepareCast } from './_spell.mjs';
 
 export const managedPeer = true;
 export const timeoutMs = 20 * 60_000;
-const SHIELD = 'sp_touchprotect'; // Morrowind.esm: touch, Shield 20 to 40, 240 s, cost 1
+const SHIELD = 'sp_touchprotect'; // Morrowind.esm: on target (thrown), Shield 20 to 40, 240 s, cost 1
 const FULL_S = 240;
 
 export default async function run(ctx) {
@@ -31,13 +33,20 @@ export default async function run(ctx) {
   const at = await until(ctx, 30_000, 'H never saw A', async () => JSON.parse(await h.eval(`JSON.stringify(${puppet})`)));
   const under = async () => { await a.cmd('actives'); await ctx.sleep(400); return String(await a.eval('window.omw.state.actives||""')).toLowerCase().includes(SHIELD); };
 
+  // Friends: what is thrown flies past a stranger's body (scripts/mp/ghosts.lua), and help lands on a party member.
+  await partyUp(ctx, a, [[h, 'sh-h']]);
+
   // 1. The Shield, by a real cast.
-  await h.cmd(`snapto:${Math.round(at.x + 60)},${Math.round(at.y)},${Math.round(at.z + 8)}`);
+  await h.cmd(`snapto:${Math.round(at.x + 400)},${Math.round(at.y)},${Math.round(at.z + 8)}`);
   await ctx.sleep(3_000);
   await prepareCast(h, ctx, SHIELD, 'alteration');
+  let casts = 0;
   await until(ctx, 60_000, `H's ${SHIELD} never landed on A`, async () => {
     await castAt(h, ctx, JSON.parse(await h.eval(`JSON.stringify(${puppet})`)) ?? at);
-    return srvEvents(ctx, 'state.peer_effects').some((e) => (e.add ?? []).includes(SHIELD));
+    casts++;
+    const landed = srvEvents(ctx, 'state.peer_effects').some((e) => (e.add ?? []).includes(SHIELD));
+    if (landed || casts % 5 === 0) ctx.log(`   cast ${casts}: ${landed ? 'landed' : 'nothing yet'}; H threw ${await h.eval('window.omw.state.projSent||0')}, last hit passed on: ${await h.eval('String(window.omw.state.spellFwd||"none")')}`);
+    return landed;
   });
   await until(ctx, 15_000, 'A never showed the Shield', under);
 

@@ -107,6 +107,12 @@ test('1251: a locked player is told when to try again and can change the code', 
   assert.match((await refused('invite_locked', 'X')).note(), /a few minutes/, 'an old server sends no time');
 });
 
+test('2830: a timed ban says until when; a permanent one and an address made by hand do not', async () => {
+  const at = Date.UTC(2031, 5, 15, 12) / 1000;
+  assert.match((await refused('banned', undefined, `&mpuntil=${at}`)).note(), /banned from this server until .*2031/);
+  for (const more of ['', '&mpuntil=', '&mpuntil=soon', '&mpuntil=<b>1</b>']) assert.equal((await refused('banned', undefined, more)).note(), 'This account is banned from this server.', more);
+});
+
 test('1251: after a cancelled sign-in the code is still there to be read and changed', async () => {
   const d = await refused('provider_refused', 'ABCD-EFGH-JKMN');
   assert.equal(d.field()?.value, 'ABCD-EFGH-JKMN'); assert.deepEqual(d.sent(), ['ABCD-EFGH-JKMN', 'ABCD-EFGH-JKMN']);

@@ -159,6 +159,9 @@ cp "$ROOT/openmw/files/data/meshfixes/meshfixes.yaml" "$ROOT/fsroot/resources/vf
 mkdir -p "$ROOT/fsroot/resources/vfs/materials"
 cp "$ROOT/openmw/files/data/materials/materials.yaml" "$ROOT/fsroot/resources/vfs/materials/materials.yaml"
 cp "$ROOT/openmw/files/data/materials/materials-old.yaml" "$ROOT/fsroot/resources/vfs/materials/materials-old.yaml" # ?relief=old
+# OT3-1245: which textures are windows and which houses are empty, at windows/windowglow.yaml (?windowlight=1).
+mkdir -p "$ROOT/fsroot/resources/vfs/windows"
+cp "$ROOT/openmw/files/data/windows/windowglow.yaml" "$ROOT/fsroot/resources/vfs/windows/windowglow.yaml"
 
 # fsroot/defaults.bin is the engine's built-in default settings: the base64 of
 # openmw/files/settings-default.cfg, exactly what CMake's pack_resource_file writes for a native
@@ -249,7 +252,8 @@ if [ "${OMW_WEBGPU:-0}" = 1 ]; then
   # shadows, WG10 post, WG11 GUI/maps, WG12 readback). Their tests (webgpu/test/) are host-only.
   echo "==> OMW_WEBGPU=1: linking emdawnwebgpu + wasm-build/webgpu/*.cpp (dual renderer, WebGL2 default)"
   WEBGPU_OBJS=()
-  for src in "$ROOT"/wasm-build/webgpu/*.cpp; do
+  shopt -s nullglob # OT3-2587: gen/ has headers only until its first .cpp comes
+  for src in "$ROOT"/wasm-build/webgpu/*.cpp "$ROOT"/wasm-build/webgpu/gen/*.cpp; do
     obj="$BUILD/$(basename "${src%.cpp}").o"
     # A test build's "out of memory" answer (?rtoomtest=, s1999) is in this one file. Not for all of them: wgpu_scene.cpp
     # would time every draw and log each second, and a measurement would no longer be of what players get.
@@ -264,13 +268,18 @@ if [ "${OMW_WEBGPU:-0}" = 1 ]; then
   # WG10 (OT3-252) reads the PostProcessor/PingPongCanvas headers: components/fx pulls in
   # settings/shadermanager.hpp (yaml-cpp, fetched by openmw/extern into the build tree) and
   # settings.hpp (MyGUI_Colour.h).
-  "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++20 \
-    -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES -DBT_USE_DOUBLE_PRECISION \
-    -include "$OMW_FORCE_INC/mygui_char_traits_fix.h" -include "$OMW_FORCE_INC/gl_compat.h" \
-    -I"$ROOT/openmw" -I"$INC" -I"$ROOT/deps/src/bullet3/src" -I"$ROOT/deps/src/boost_1_85_0" \
-    -I"$INC/MYGUI" -I"$BUILD/extern/fetched/yaml-cpp/include" -I"$BUILD/_deps/yaml-cpp-src/include" \
-    -c "$ROOT/wasm-build/webgpu/osg/osg_wgpu_bridge.cpp" -o "$BUILD/osg_wgpu_bridge.o"
-  WEBGPU_OBJS+=("$BUILD/osg_wgpu_bridge.o")
+  # OT3-2587: and the new path's OSG side (osg/gen_*.cpp), which reads the same headers.
+  for src in "$ROOT"/wasm-build/webgpu/osg/osg_wgpu_bridge.cpp "$ROOT"/wasm-build/webgpu/osg/gen_*.cpp; do
+    obj="$BUILD/$(basename "${src%.cpp}").o"
+    "$EMSDK_BIN/em++" $ARCH_FLAG -O2 -pthread -fwasm-exceptions -msimd128 --use-port=emdawnwebgpu -std=c++20 \
+      -D_LIBCPP_ENABLE_CXX17_REMOVED_FEATURES -DBT_USE_DOUBLE_PRECISION \
+      -include "$OMW_FORCE_INC/mygui_char_traits_fix.h" -include "$OMW_FORCE_INC/gl_compat.h" \
+      -I"$ROOT/openmw" -I"$INC" -I"$ROOT/deps/src/bullet3/src" -I"$ROOT/deps/src/boost_1_85_0" \
+      -I"$INC/MYGUI" -I"$BUILD/extern/fetched/yaml-cpp/include" -I"$BUILD/_deps/yaml-cpp-src/include" \
+      -c "$src" -o "$obj"
+    WEBGPU_OBJS+=("$obj")
+  done
+  shopt -u nullglob
   # UA1 (OT3-1510) step 2: fast_uniforms.cpp (the one explicit instantiation behind appliedListOf, used
   # by the bridge and the WebGL2 leaf) and osg_gl_fastleaf.cpp (the WebGL2 render leaf; its
   # omw_gl_fastleaf_start is EMSCRIPTEN_KEEPALIVE, like omw_webgpu_start). OSG headers only, C++20.
@@ -280,11 +289,18 @@ if [ "${OMW_WEBGPU:-0}" = 1 ]; then
       -c "$ROOT/wasm-build/webgpu/osg/$src.cpp" -o "$BUILD/$src.o"
     WEBGPU_OBJS+=("$BUILD/$src.o")
   done
-  # WGSL modules (the WG5 bake output in wgsl/out + hand-written templates/), with their .reflect
+  # WGSL modules (the WG5 bake output, packed in wgsl/pack + hand-written templates/), with their .reflect
   # sidecars, ride in this bake's openmw.data at /resources/shaders/wgsl. The default bake
   # preloads only fsroot/, so its openmw.data is unchanged.
+  # OT3-1865: wgsl/out is the same modules one file each, 49 MB in the page's memory; it stays out. An output without
+  # its pack, or beside the pack of another bake, stops the build: it would ship no shaders, or old ones.
+  if [ -d "$ROOT/wasm-build/webgpu/wgsl/out" ] && ! { [ -s "$ROOT/wasm-build/webgpu/wgsl/pack/modules.pack" ] &&
+      cmp -s "$ROOT/wasm-build/webgpu/wgsl/out/content.hash" "$ROOT/wasm-build/webgpu/wgsl/pack/content.hash"; }; then
+    echo "FATAL: wasm-build/webgpu/wgsl/pack is not the pack of wgsl/out: run the shader bake again (docs/WEBGPU.md, WG5)" >&2
+    exit 1
+  fi
   WGSL_PRELOAD=()
-  for d in out templates; do
+  for d in pack templates; do
     if [ -d "$ROOT/wasm-build/webgpu/wgsl/$d" ]; then
       dst=/resources/shaders/wgsl; [ "$d" = templates ] && dst=/resources/shaders/wgsl/templates
       WGSL_PRELOAD+=(--preload-file "$ROOT/wasm-build/webgpu/wgsl/$d@$dst")
@@ -319,7 +335,7 @@ fi
   --use-port=sdl2 --use-port=freetype --use-port=harfbuzz --use-port=libpng \
   --use-port=libjpeg --use-port=zlib --use-port=ogg --use-port=vorbis \
   -sALLOW_MEMORY_GROWTH=1 -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2 -sFULL_ES3=1 \
-  -sEXIT_RUNTIME=0 -sPTHREAD_POOL_SIZE=8 -sINITIAL_MEMORY=536870912 \
+  -sEXIT_RUNTIME=0 -sPTHREAD_POOL_SIZE=9 -sINITIAL_MEMORY=536870912 \
   `# OT3-1820: INITIAL_MEMORY is only the SMALLEST start. play/index.html (STARTMEM) makes the memory: 1.5` \
   `# GiB as before, 512 MiB on a small machine or when 1.5 GiB is refused. Its smallest size must` \
   `# equal this, and its maximum not pass MAX_MEMORY, or the wasm does not instantiate (startmemorypage.test.ts).` \

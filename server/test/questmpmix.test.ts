@@ -31,7 +31,7 @@ type Who = Awaited<ReturnType<World['join']>>;
 interface Solo { on: boolean; dead: boolean; x?: number; items: Record<string, number>; fight: boolean; walk: boolean }
 interface Mind { stage: number; topics: Set<string>; likes: Map<number, number> } // what only the character knows
 type Op = 'on' | 'off' | 'give' | 'place' | 'hit' | 'kill' | 'follow' | 'wait' | 'talk' | 'ambush';
-interface Foe { net: number; by: number; world: number } // the assassin a character's script placed, and whose world they saw then
+interface Foe { net: number; by: number; world: number; tag: string; named: number } // the assassin a character's script placed, and whose world they saw then
 interface Seen { at: number; fell: Map<number, number>; on: Map<number, boolean>; dead: Set<number>; x: Map<number, number>; hold: Map<number, boolean>; foes: Set<number> }
 
 const SPOTS = [4200, 4300, 4400];
@@ -184,11 +184,12 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     if (!came) return;
     sent.set(n, Date.now());
     // Whose world the server sends him into: a leader who has just gone counts as there until its 2 s pass (seed 1049).
-    const phase = String(evs(w.peer, 'QuestSpawn').filter((v) => v['forId'] === p.id).at(-1)!['phase']), world = who.findIndex((q) => phase === `own:${q.charId}`);
+    const phase = String(evs(w.peer, 'QuestSpawn').filter((v) => v['forId'] === p.id).at(-1)!['phase']), world = who.findIndex((q) => phase.split('/')[0] === `own:${q.charId}`);
     assert.ok(world === worldOf(n) || (party[0] === world && back.has(world)), `whose world the assassin for ${p.name} is in (${names[world]}): seed ${seed0}, ${log.join(' ')}`);
     w.peer.sendEvent('ObjectSpawnRequest', { ...at, tempId, forId: p.id });
     await w.peer.waitUntil(() => evs(w.peer, 'ObjectSpawnAck').some((v) => v['tempId'] === tempId), 'its name');
-    foes.push({ net: evs(w.peer, 'ObjectSpawnAck').find((v) => v['tempId'] === tempId)!['netId'] as number, by: n, world });
+    const ack = w.peer.inbox.events.find((e) => e.name === 'ObjectSpawnAck' && (e.value as Body)['tempId'] === tempId)!;
+    foes.push({ net: (ack.value as Body)['netId'] as number, by: n, world, tag: phase, named: ack.seq });
   };
   const struck = new Map<number, Set<number>>();
   const act = async (n: number, i: number, op: Op, x: number): Promise<void> => {
@@ -292,6 +293,8 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
     .map((e) => { const v = e.value as Body; return `${e.name}${v['enabled'] === undefined ? '' : `=${v['enabled']}`}${Array.isArray(v['deaths']) ? `(${(v['deaths'] as string[]).includes(K(i)) ? 'dead' : ''}${((v['disabled'] ?? []) as string[]).includes(K(i)) ? 'gone' : ''})` : ''}`; }).join(' ');
   /** The place the one everybody sees was last sent to: in a fight on an NPC only quests show, that one is moved. */
   const ordered = (i: number): Body | undefined => evs(w.peer, 'ActorAI').filter((b) => b['position'] && b['vphase'] === undefined && JSON.stringify(b['ref']) === JSON.stringify(R(i))).at(-1)?.['position'] as Body | undefined;
+  /** The tag this assassin stands under on the simulator now: the ask's, or the last it was told since it has the name. */
+  const tagNow = (f: Foe): string => (w.peer.inbox.events.filter((e) => e.name === 'SpawnOwn' && e.seq > f.named && (e.value as Body)['netId'] === f.net).at(-1)?.value as Body | undefined)?.['own'] as string | undefined ?? f.tag;
   const compare = async (): Promise<void> => {
     await w.reread();
     follow();
@@ -313,8 +316,9 @@ async function mix(t: test.TestContext, seed0: number, rounds: number, friends: 
       }
       if (!afar.has(n)) for (const f of foes) {
         const own = [evs(w.peer, 'AvatarOwn').filter((v) => v['id'] === p.id).at(-1)?.['own'] ?? []].flat() as string[], there = f.by === n || worldOf(f.by) === lead || f.world === lead;
-        assert.deepEqual([eyes.foes.has(f.net), w.server.world.refPresentFor(w.server.roster.get(p.id)!, CELL, `n:${f.net}`), own.includes(`own:${who[f.world]!.charId}`)],
-          [there, there, there || foes.some((o) => o.world === f.world && (o.by === n || worldOf(o.by) === lead || o.world === lead))], `the assassin sent for ${names[f.by]} (screen, touch, simulator): seed ${seed0}, ${p.name} after ${all}`);
+        assert.deepEqual([eyes.foes.has(f.net), w.server.world.refPresentFor(w.server.roster.get(p.id)!, CELL, `n:${f.net}`), own.includes(tagNow(f))],
+          [there, there, there], // finding 2550: whoever is not shown them does not carry their tag either
+           `the assassin sent for ${names[f.by]} (screen, touch, simulator): seed ${seed0}, ${p.name} after ${all}`);
       }
       for (const i of NPCS) {
         const told = `seed ${seed0}, ${p.name} and npc${i}${lead === n ? '' : ` in ${names[lead]}'s world`} after ${all}`;
@@ -614,9 +618,9 @@ for (const s of seeds) for (const kind of KINDS) {
   test(`${friends ? `${four ? 'four' : 'three'} friends and a stranger, parties, talks, walks away and a restart` : 'four strangers, one room'}, anything in any order: each has their own game (seed ${s})`, async (t) => {
     const was = WorldState.REST_RISE_MS;
     WorldState.REST_RISE_MS = 150;
-    const shown = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
-    [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [SHOW_MS, 150, 90];
-    t.after(() => { WorldState.REST_RISE_MS = was; [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = shown; });
+    const shown = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] as const;
+    [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] = [SHOW_MS, 150, 150, 90];
+    t.after(() => { WorldState.REST_RISE_MS = was; [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] = shown; });
     await mix(t, s, Number(process.env.QMP_ROUNDS ?? 10), friends, four);
   });
 }

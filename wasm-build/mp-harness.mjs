@@ -20,7 +20,7 @@
 import { spawn, execSync, spawnSync } from 'node:child_process';
 import { meshListErrors, moveLines, tellRefused } from './harness-loglines.mjs';
 import { errorPageOf, httpProblem, playPort } from './harness-health.mjs';
-import { stallEvidence } from './stall-evidence.mjs';
+import { stallEvidence, stallLook } from './stall-evidence.mjs';
 import { imeStep, tabletEmulation, touchTracker } from './harness-input.mjs'; // OT3-326: a real IME composition; OT3-321: a tablet's fingers
 import { walkFailure, parseWalkReport, flatDist, WALK_MIRRORS_EXPR, nextHeading, headingText } from './harness-walk.mjs'; // OT3-997: a walk that went nowhere says who, where and why
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
@@ -528,7 +528,7 @@ function startSimPeer(port, password, cellKey, gameDataDir, watch) {
       // refused at register with AUTH_FAILED and the cell then has no owner at all — which
       // surfaces three minutes later as "the simulating peer never took it", pointing at the
       // engine rather than at a comma.
-      OPENMW_MP_NAME: `simpeer-${cellKey.replace(/[^A-Za-z0-9_-]/g, '_')}`,
+      OPENMW_MP_NAME: `simpeer-${cellKey.replace(/[^A-Za-z0-9_-]/g, '_')}`.slice(0, 24), // an account name's length
       OPENMW_MP_PASS: password,
     },
   });
@@ -695,6 +695,9 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
   if (/^[01]$/.test(process.env.HARNESS_WGLEAF ?? '') && opts.rawPath === undefined && opts.url === undefined) extraParams += `&wgleaf=${process.env.HARNESS_WGLEAF}`;
   // OT3-1029 (round 11): HARNESS_WGKEEP=0 draws every leaf in full (?wgkeep=0), =1 keeps unchanged draws (the default).
   if (/^[01]$/.test(process.env.HARNESS_WGKEEP ?? '') && opts.rawPath === undefined && opts.url === undefined) extraParams += `&wgkeep=${process.env.HARNESS_WGKEEP}`;
+  // OT3-1127: a server's [fx] on = ["dynres"] has low draw a coarser scene while the graphics card is too slow, and software
+  // rendering always is: off, or two pictures of one place would differ in size. A scenario that wants it says &dynres=1.
+  if (!/[?&](dynres|rs)=/.test(extraParams) && opts.rawPath === undefined && opts.url === undefined) extraParams += '&dynres=0';
   const gameUrl = opts.rawPath !== undefined ? `http://127.0.0.1:${PLAY_PORT}${opts.rawPath.startsWith('/') ? '' : '/'}${opts.rawPath}` : opts.url ?? (`http://127.0.0.1:${PLAY_PORT}/index.html${world}`
     + `&mp=${encodeURIComponent(mpUrl)}${auth}`
     + extraParams + frag);
@@ -1038,10 +1041,22 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
           dominantRgb: [(topKey >> 8) * 17, ((topKey >> 4) & 15) * 17, (topKey & 15) * 17], meanLum: lum / n };
       })()`);
     };
+    // Finding 1510: a page that stood still for 50 s and went on was never asked. opts.stallLookMs (or HARNESS_STALL_LOOK_MS; off
+    // by default, the quest matrix has it on): a question open for that long has the page looked at from outside, not touched,
+    // once a minute and six times at most, in the client's log.
+    const lookMs = Number(opts.stallLookMs ?? process.env.HARNESS_STALL_LOOK_MS ?? 0);
+    const outside = { chromePid: chrome.pid, browser: { send: (m, params, s) => bsend(m, params, s), on: (m, fn) => handle.onBrowserCdp(m, fn) } };
+    let looks = 0, lookedAt = 0, looking = null;
+    const lookAtPage = () => {
+      if (looking || handle.stuck || looks >= 6 || Date.now() - lookedAt < 60_000) return;
+      looks++; lookedAt = Date.now();
+      looking = stallLook(outside).then((l) => { logs.push(`[harness] no answer from the page for ${Math.round(lookMs / 1000)} s (${new Date(lookedAt).toISOString()}): ${l.join('\n  ')}`); }, () => {}).finally(() => { looking = null; });
+    };
     handle.eval = async (expr) => {
       // A tab this harness killed never answers: each later question waited 300 s and hid why (2026-12-23).
       if (handle.stuck) throw new Error(`[${name}] eval(${String(expr).slice(0, 80)}): the tab was killed, its main thread was blocked\n--- last logs ---\n${handle.stuck}`);
-      const r = await bsend('Runtime.evaluate', { expression: expr, returnByValue: true }, sessionId);
+      const late = lookMs > 0 ? setTimeout(lookAtPage, lookMs) : null;
+      const r = await bsend('Runtime.evaluate', { expression: expr, returnByValue: true }, sessionId).finally(() => clearTimeout(late));
       if (r.exceptionDetails) throw new Error(`eval(${expr}): ` + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
       return r.result.value;
     };
@@ -1059,7 +1074,9 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
           expired = true;
           const waitedMs = Date.now() - t0;
           // What it was doing, before the tab goes: this ends its script (Runtime.terminateExecution).
-          const why = await stallEvidence({ chromePid: chrome.pid, send: (m, params) => bsend(m, params, sessionId) });
+          await looking; // two traces at once are refused
+          const why = await stallEvidence({ ...outside, send: (m, params) => bsend(m, params, sessionId) });
+          handle.stuckWhy = why;
           handle.stuck = `${why}\n${handle.logTail()}`;
           bsend('Target.closeTarget', { targetId: t.targetId }).catch(() => {});
           const err = new Error(`[${name}] eval(${String(expr).slice(0, 80)}): no answer in ${ms} ms (main thread blocked); tab killed\n${why}`);
@@ -1167,7 +1184,9 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
     // the walk is done once the player is minDist from where it started, whichever way. A caller
     // that needs the heading itself passes { strict: true } (6th argument, or 5th in place of
     // tries) and keeps pushing the one it asked for.
+    const keepTour = opts.keepTour === true;
     handle.walk = async (dx, dy, ms = 2500, minDist = 40, tries = 6, opts = {}) => {
+      if (!keepTour) await handle.dismissTour(0); // finding 2584: one may have come up since (creation just ended)
       if (tries && typeof tries === 'object') { opts = tries; tries = 6; }
       const strict = opts?.strict === true;
       const read = async () => JSON.parse(await handle.eval('window.omw.state.pose||"null"'));
@@ -1562,6 +1581,9 @@ async function launchClient(name, mpPort, extraParams = '', opts = {}) {
         Number(process.env.LOADING_CLEAR_MS || 45_000),
         'the loading screen to clear (is the player actually IN the world?)');
       console.log(`[harness] ${name}: loading screen cleared`);
+      // Finding 2584: the first-join card holds the game while it is up, so a scenario that walks closes it first, as a
+      // player does. opts.keepTour: the scenario is about the card.
+      if (!keepTour) await handle.dismissTour(0);
     }
     return handle;
   } catch (e) {

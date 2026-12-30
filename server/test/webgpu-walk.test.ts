@@ -321,14 +321,11 @@ test('OT3-966: s992 runs the walk on either renderer and wires the checks', opts
   srcMatch(sheet, /const pv = pairVerdict\(va, vb\);/);
   srcMatch(sheet, /for \(const r of pv\.reasons\) failures\.push\(`pair \$\{p\.view\}: \$\{r\}`\);/);
   srcMatch(sheet, /if \(PARITY_GATE && pv\.comparable && !parity\.pass\) failures\.push/);
-  // The notes the shots hide are the page's: the lock hint's id, and its tick toggles display only.
+  // The notes the shots hide are the page's (the lock hint only on builds before 25 December 2026).
   const { HIDE_PAGE_NOTES } = await lib();
   const page = join(ROOT, 'play', 'index.html');
   if (existsSync(page)) {
     const html = readFileSync(page, 'utf8');
-    srcMatch(html, /hint\.id = 'omw-lock-hint';/);
-    srcMatch(html, /hint\.style\.display = on \? '' : 'none';/);
-    srcNoMatch(html, /hint\.style\.visibility/);
     assert.ok(HIDE_PAGE_NOTES.includes('#omw-lock-hint,#omw-pad-note{visibility:hidden !important}'));
     srcMatch(html, /n\.id = 'omw-pad-note';/);
   }

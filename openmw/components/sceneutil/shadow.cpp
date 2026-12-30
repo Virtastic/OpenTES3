@@ -97,6 +97,8 @@ namespace SceneUtil
 
         mShadowTechnique->setPolygonOffset(settings.mPolygonOffsetFactor, settings.mPolygonOffsetUnits);
 
+        mShadowTechnique->setWebSnugFit(settings.mWebSnugFit);
+
         if (settings.mUseFrontFaceCulling)
             mShadowTechnique->enableFrontFaceCulling();
         else
@@ -233,6 +235,7 @@ namespace SceneUtil
     void ShadowManager::enableIndoorMode(const Settings::ShadowsCategory& settings)
     {
         mOutdoors = false;
+        mIndoorShadows = settings.mEnableIndoorShadows;
         if (settings.mEnableIndoorShadows)
         {
             mShadowSettings->setCastsShadowTraversalMask(mIndoorShadowCastingMask);
@@ -267,6 +270,11 @@ namespace SceneUtil
         // Called every frame; a value set again counts as a change, and WebGPU keeps the draws of a frame without one.
         if (float now = 0.f; mLampBias->get(now) && now != LampAim::sOwnShade)
             mLampBias->set(LampAim::sOwnShade);
+    }
+
+    void ShadowManager::setBesideLight(const osg::Vec3f& beside)
+    {
+        mShadowTechnique->setBesideLight(beside);
     }
 
     void ShadowManager::setPostSunShadow(PostSunShadow* post)

@@ -152,3 +152,26 @@ test("finding 1697: a report between the use and the page's next declaration doe
   const next = (await a.waitEvent('SelfItemStates')).value as { itemStates?: Record<string, St[]> };
   assert.equal(next.itemStates?.[STAR]?.[0]?.soul, 'golden saint', 'a new soul is told');
 });
+
+test('finding 1697: a Star that was full at the login is emptied for good too (s2206, 28 December)', async (t) => {
+  const server = await boot(t);
+  const { peer, a, charId } = await enter(server, t, 'Stargazer');
+  const full = { [STAR]: [{ n: 1, soul: 'golden saint' }] }, me = server.roster.get(a.playerId)!;
+  const report = async (vSeen: number) => {
+    a.inbox.events.length = 0;
+    peer.sendEvent('AvatarItemStatesBatch', { entries: [{ id: a.playerId, itemStates: full, vSeen }] });
+    return (await a.waitEvent('SelfItemStates')).value as { itemStates?: Record<string, St[]>; seq: number };
+  };
+  a.sendEvent('PlayerInventory', { items: [{ id: STAR, n: 1 }] });
+  await wait(150);
+  const told = await report(0);
+  a.sendEvent('PlayerInventory', { items: [{ id: STAR, n: 1 }], itemStates: full, statesSeen: told.seq });
+  await wait(150);
+  me.itemStateStamps = undefined; // a new session: nobody has changed the Star in it
+  const seen = (await report(0)).seq;
+  peer.inbox.events.length = 0;
+  a.sendEvent('PlayerInventory', { items: [{ id: STAR, n: 1 }], itemStates: { [STAR]: [{ n: 1 }] }, statesSeen: seen });
+  await peer.waitEvent('AvatarState', (v) => ((v as { itemStatesV?: Record<string, number[]> }).itemStatesV?.[STAR]?.[0] ?? 0) > 0); // old: the body was never told
+  assert.equal((await report(0)).itemStates?.[STAR]?.[0]?.soul, undefined, 'the body\'s older word does not reach the page (old: full again within a second)');
+  assert.equal(record(server, charId, STAR)?.[0]?.soul, undefined, 'nor the record');
+});

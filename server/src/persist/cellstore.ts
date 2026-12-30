@@ -13,6 +13,7 @@ import { checkpoint, checkpointSoon, openDb, tx } from './sqlite';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 import type { CellGate } from '../core/hubcells';
 import type { ItemStateDoc } from './playerstore';
+import type { EscortOrder } from '../phase/walkend';
 import { addStates, entryKey } from '../core/containerstates';
 
 import type { StolenEntry } from '../core/stolen';
@@ -148,13 +149,6 @@ function takenSet(taken: Record<string, string[]> | undefined): Set<string> {
   return s;
 }
 
-/** The doc as stored: everything but `taken`, which lives in its own rows (OT3-508). */
-function docJson(doc: CellDoc): string {
-  if (!('taken' in doc)) return JSON.stringify(doc);
-  const { taken: _t, ...rest } = doc;
-  return JSON.stringify(rest);
-}
-
 /** OT3-508, for tools and tests that open world.db directly: the cell doc as the game sees it,
  *  its pickup rows folded back into `taken` (merged with any inline copy). */
 export function readFullCellDoc(db: DatabaseSync, cellKey: string, json: string): CellDoc {
@@ -164,11 +158,12 @@ export function readFullCellDoc(db: DatabaseSync, cellKey: string, json: string)
   if (Object.keys(taken).length) doc.taken = taken; else delete doc.taken;
   return doc;
 }
+import { CellText, plainText, type Copy } from './celltext';
 import { log } from '../log';
 import { metrics, timeFlush } from '../metrics';
 import { guardedInterval } from '../core/beat';
 
-interface PlacedObject {
+export interface PlacedObject {
   netId: number;
   recordId: string;
   cellKey: string;
@@ -188,7 +183,7 @@ interface PlacedObject {
   /** OT3-278: a PRIVATE script spawn (a sleeper's assassin): the character whose client-run
    *  script placed it. Named, listed and relayed only to viewers of that character's world
    *  (them and party members following them); never on the wire. */
-  owner?: { charId: string; at: number; by?: string; also?: string[]; // by (finding 637): the character whose script asked, when it is not charId
+  owner?: { charId: string; at: number; tag?: string; by?: string; also?: string[]; k?: string; // by (finding 637): the character whose script asked, when it is not charId
     summon?: true; // finding 903: conjured by a private spawn; ends with the engine that ran the spell
     owed?: true; // finding 890: a counted spawn killed while its character was away stands again for them
     uncounted?: true; // finding 1555: owed because their page left first; its late report may still say it was counted
@@ -211,7 +206,9 @@ interface PlacedObject {
 export type ContainerItems = { id: string; n: number; st?: ItemStateDoc[] }[];
 
 /** OT3-126: what `now` holds above the first-seen `origin`, per record id (a deposit), with the
- *  states the deposit holds (OT3-969: what was put in is what carries a state). */
+ *  states the deposit holds (OT3-969: what was put in is what carries a state).
+ *  Finding 2771: a stack in a state the first-seen row does not have (a filled gem where an empty one lay) is a deposit too,
+ *  whatever the counts say: by the count alone it was the chest's own one, and went when the chest was filled again. */
 export function depositsOver(origin: ContainerItems, now: ContainerItems): ContainerItems {
   const base = new Map<string, number>();
   for (const o of origin) base.set(o.id.toLowerCase(), (base.get(o.id.toLowerCase()) ?? 0) + o.n);
@@ -223,13 +220,28 @@ export function depositsOver(origin: ContainerItems, now: ContainerItems): Conta
   }
   const extra: ContainerItems = [];
   for (const [k, e] of out) {
-    const n = e.n - (base.get(k) ?? 0);
+    const over = e.n - (base.get(k) ?? 0);
+    const mine = notAmong(e.st, origin.flatMap((o) => (o.id.toLowerCase() === k ? o.st ?? [] : [])));
+    const n = Math.min(e.n, Math.max(over, mine.reduce((s, st) => s + (st.n ?? 1), 0)));
     if (n <= 0) continue;
     const dep: ContainerItems[number] = { id: e.id, n };
-    addStates(dep, e.st);
+    addStates(dep, mine);
     extra.push(dep);
   }
   return extra;
+}
+
+/** The stateful stacks of `now` that `was` does not have, unit by unit. */
+function notAmong(now: readonly ItemStateDoc[], was: readonly ItemStateDoc[]): ItemStateDoc[] {
+  const key = (s: ItemStateDoc): string => JSON.stringify([s.condition ?? null, s.charge ?? null, s.soul?.toLowerCase() ?? null]);
+  const had = new Map<string, number>();
+  for (const s of was) had.set(key(s), (had.get(key(s)) ?? 0) + (s.n ?? 1));
+  return now.flatMap((s) => {
+    if (s.condition === undefined && s.charge === undefined && s.soul === undefined) return [];
+    const same = Math.min(had.get(key(s)) ?? 0, s.n ?? 1), left = (s.n ?? 1) - same;
+    had.set(key(s), (had.get(key(s)) ?? 0) - same);
+    return left > 0 ? [{ ...s, n: left }] : [];
+  });
 }
 
 // THE KEYED MAPS HAVE A CEILING TOO. placed and deleted were capped (worldstate.ts) after
@@ -317,6 +329,7 @@ export interface CellDoc {
   // `rec`, `by` (finding 1470): a content actor's record, and the characters who hold this death as their own fact: the body
   // becomes theirs (forkCorpses) when it is forgotten. `fell` (finding 1720): where it lies, for after a restart.
   actorDeaths?: Record<string, { deathNo: number; atH: number; respawns?: true; story?: true; reset?: true; openWorld?: true; paced?: true; lev?: true; rec?: string; by?: string[];
+    kept?: true; // finding 2620: a runtime creature's body that outlived its engine, for what somebody had put on it
     fell?: { x: number; y: number; z: number; rotZ: number }; paid?: Record<string, string[]>; // `paid` (finding 1841): handed over before anybody had looked at the body
     gifts?: Record<string, Record<string, number>>; had?: string[]; mates?: string[]; host?: string }>; // `mates` (finding 2450): the killers' friends beside them, to whom it does not count, `host` the one of them whose lent room it was (1802); `gifts` (finding 1621): what its own death script puts on each killer's copy; 0 once it lies there; `had` (1802): noShare
   // OT3-1063 (findings 294/295): arrows an avatar left in a peer actor, refKey -> charId -> item ->
@@ -325,6 +338,18 @@ export interface CellDoc {
   // Finding 1721: what characters had put on a body that has stood up again, refKey -> charId -> items: he carries it,
   // and it is on their own copy of his next body (worldstate.ts keepLaid, applyStuck).
   leftOn?: Record<string, Record<string, ContainerItems>>;
+  // Finding 2622: what players had sold to a trader who died and stood up again: his to sell when he trades again. `own`: how many of
+  // each thing were his own when he was first seen, to tell the two apart on a body that still has both (worldstate.ts withoutSold).
+  soldLeft?: Record<string, { items: ContainerItems; own: Record<string, number> }>;
+  // OT3-3268: who fought an actor of this cell, refKey -> one row for the original and one for each copy (`v`): the characters and
+  // when they last landed a blow (ms), and the phase the fight is in (`k`). core/greetowners.ts keeps it, for six hours.
+  fought?: Record<string, { v?: string; k?: string; by: Record<string, number> }[]>;
+  /** Finding 2363 (OT3-3346): in a player's home, whose world a thing somebody laid down lies in, refKey -> the character
+   *  (core/homethings.ts). With [rules] homeThingsApart off: whoever laid it down. Beside the rows, not in them: an older build
+   *  sends a row with every field it does not know. Not listed = laid down before; its account says whose. */
+  homes?: Record<string, string>;
+  /** Of `homes`, what a guest laid down in somebody else's world: refKey -> that guest, who sees it wherever they stand in that room. */
+  homesBy?: Record<string, string>;
   // M6: per-object MWScript locals, refKey -> {varName: value}.
   memberVars?: Record<string, Record<string, number>>;
   // Phase 4: refKey -> the enabled state a script last set. A `true` is a scripted reveal
@@ -332,7 +357,7 @@ export interface CellDoc {
   enabled?: Record<string, boolean>;
   // Who follows whom, refKey -> the CHARACTER followed (a session id dies with the process;
   // WorldState.hydrateFollows resolves it back to one). Escort rides along as claimed.
-  follows?: Record<string, { charId: string; escort?: Record<string, number> }>;
+  follows?: Record<string, { charId: string; escort?: EscortOrder; followTo?: EscortOrder /* a Follow's end: phase/walkend.ts storedEnd */ }>;
   // OT3-165: content-ref world items a CHARACTER took, refKey -> charIds. Gone for them only;
   // `deleted` stays the shared tombstone (the peer's, and anything a script removed).
   taken?: Record<string, string[]>;
@@ -428,6 +453,7 @@ export interface WeatherState {
   current: number;
   next?: number;
   transition?: number;
+  movedAt?: number; // finding 2952: wall clock, when it last began to turn to another weather
 }
 
 interface CellResetEntry {
@@ -447,8 +473,9 @@ interface WorldM7State {
 }
 
 function emptyWorldM7State(): WorldM7State {
-  // Morrowind's own start date; timeScale 30 = vanilla.
-  return { time: { gameHour: 9, day: 16, month: 7, year: 427, timeScale: 30 }, weather: {}, modRegions: {}, resets: {} };
+  // Morrowind's own start date, 16 Last Seed (months count from 1; DaysPassed counts from this day, worldtime.ts
+  // EPOCH_DAYS; OT3-3462: it was month 7, and DaysPassed stood still for 31 days); timeScale 30 = vanilla.
+  return { time: { gameHour: 9, day: 16, month: 8, year: 427, timeScale: 30 }, weather: {}, modRegions: {}, resets: {} };
 }
 
 interface GlobalDoc {
@@ -489,6 +516,8 @@ function remapCellDoc(doc: CellDoc, idxMap: Map<number, number>): { changed: num
   rekey(doc.farBodies); // finding 1143
   rekey(doc.stuckArrows); // OT3-1063 (finding 295)
   rekey(doc.leftOn); // finding 1721
+  rekey(doc.soldLeft); // finding 2622
+  rekey(doc.fought); // OT3-3268
   const deleted: string[] = [];
   for (const k of doc.deleted) {
     const nk = rk(k);
@@ -506,12 +535,19 @@ function copyLevStock(l: NonNullable<CellDoc['containers'][string]['levStock']>)
 }
 
 export class CellStore {
+  /** Finding 2363: a room's record this long (characters of JSON) is said in the log, once a run: it is read and written whole, on the
+   *  loop everybody waits for. 2000 things, all a room could hold before each world and each account had a limit of its own, are some 600,000
+   *  (300 each): with a room's chests and locals beside them an ordinary room stays under it, and past it several full shelves share one record. */
+  static LARGE_RECORD = 1_000_000;
+  private readonly largeSaid = new Set<string>();
   private readonly db: DatabaseSync;
   private cache = new Map<string, CellDoc>();
   private dirty = new Set<string>();
   /** OT3-508: per cached cell, the pickups its `taken` rows hold on disk (ref NUL charId), so a
    *  flush writes only the rows that changed. Absent = not known (read from the table on use). */
   private savedTaken = new Map<string, Set<string>>();
+  /** OT3-3142: the text of every loaded room's copies, kept between two writes. */
+  private readonly text = new CellText();
   private sweepTimer: NodeJS.Timeout;
   private nextNetId = 1;
   private netIdCeiling = 1; // ids < ceiling are reserved on disk
@@ -577,17 +613,20 @@ export class CellStore {
   private globalFailed = false;
   private killFailed = new Set<string>();
 
+  private putGlobal(content = this.content): void {
+    const doc: GlobalDoc = {
+      nextNetIdCeiling: this.netIdCeiling,
+      quest: this.quest,
+      m7: this.m7,
+      ...(content ? { content } : {}),
+    };
+    this.db
+      .prepare('INSERT INTO world_global (id, doc) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET doc = excluded.doc')
+      .run(JSON.stringify(doc));
+  }
   private async writeGlobalNow(): Promise<void> {
     try {
-      const doc: GlobalDoc = {
-        nextNetIdCeiling: this.netIdCeiling,
-        quest: this.quest,
-        m7: this.m7,
-        ...(this.content ? { content: this.content } : {}),
-      };
-      this.db
-        .prepare('INSERT INTO world_global (id, doc) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET doc = excluded.doc')
-        .run(JSON.stringify(doc));
+      this.putGlobal();
       this.globalFailed = false;
     } catch (err) {
       this.globalFailed = true;
@@ -679,7 +718,8 @@ export class CellStore {
       const idxMap = contentIndexMap(this.content, names);
       let changed = 0, dropped = 0;
       const seen = new Set<string>();
-      tx(this.db, () => {
+      const loaded = [...this.cache].map(([key, doc]) => ({ key, doc, json: JSON.stringify(doc), dirty: this.dirty.has(key) }));
+      try { tx(this.db, () => {
         const rows = this.db.prepare('SELECT cellKey, doc FROM cells').all() as { cellKey: string; doc: string }[];
         const upd = this.db.prepare('UPDATE cells SET doc = ? WHERE cellKey = ?');
         for (const row of rows) {
@@ -688,9 +728,9 @@ export class CellStore {
           const doc = cached ?? readFullCellDoc(this.db, row.cellKey, row.doc);
           const r = remapCellDoc(doc, idxMap);
           changed += r.changed; dropped += r.dropped;
-          if (cached) this.dirty.add(row.cellKey);
+          if (cached) this.markDirty(row.cellKey);
           else if (r.changed || r.dropped) {
-            upd.run(docJson(doc), row.cellKey);
+            upd.run(plainText(doc), row.cellKey); // the doc as stored: everything but `taken`, which lives in its own rows (OT3-508)
             this.syncTaken(row.cellKey, doc); // OT3-508: the pickup rows are re-keyed with it
             this.savedTaken.delete(row.cellKey);
           }
@@ -699,9 +739,22 @@ export class CellStore {
           if (seen.has(key)) continue;
           const r = remapCellDoc(doc, idxMap);
           changed += r.changed; dropped += r.dropped;
-          this.dirty.add(key);
+          this.markDirty(key);
         }
-      });
+        // Finding 2591: the rooms in memory and the new list's stamp go with it. Left to the sweep and to a write of its own, a server killed in
+        // between had the new stamp over rooms with the old numbers, which nobody corrects any more.
+        for (const key of this.cache.keys()) this.writeKey(key, true);
+        this.putGlobal([...names]);
+      }); } catch (err) { // rolled back: the loaded rooms have the old numbers again too, in the same objects, or the next sweep wrote the new ones under the old list
+        for (const { key, doc, json, dirty } of loaded) {
+          for (const k of Object.keys(doc)) delete (doc as unknown as Record<string, unknown>)[k];
+          Object.assign(doc, JSON.parse(json));
+          this.touch(key);
+          this.savedTaken.delete(key);
+          if (dirty) this.dirty.add(key); else this.dirty.delete(key);
+        }
+        throw err;
+      }
       result = { changed, dropped };
       log('warn', 'world.content_remapped', { changed, dropped, from: this.content.join(','), to: names.join(',') });
     }
@@ -788,15 +841,17 @@ export class CellStore {
     if (before.taken) doc.taken = Object.fromEntries(Object.entries(before.taken).map(([k, who]) => [k, [...who]]));
     if (before.enabled) doc.enabled = { ...before.enabled };
     if (before.leftOn) doc.leftOn = structuredClone(before.leftOn); // finding 1721: a character's own things
+    if (before.soldLeft) doc.soldLeft = structuredClone(before.soldLeft); // finding 2622
+    if (before.fought) doc.fought = structuredClone(before.fought); // OT3-3268
     if (before.memberVars) doc.memberVars = Object.fromEntries(Object.entries(before.memberVars).map(([k, v]) => [k, { ...v }]));
     if (before.follows) doc.follows = Object.fromEntries(Object.entries(before.follows).map(([k, f]) =>
-      [k, { charId: f.charId, ...(f.escort ? { escort: { ...f.escort } } : {}) }]));
+      [k, { charId: f.charId, ...(f.escort ? { escort: { ...f.escort } } : {}), ...(f.followTo ? { followTo: { ...f.followTo } } : {}) }]));
     // OT3-1063 (finding 048): where an actor stands is not a delta of this cell's content either.
     if (before.awayActors) doc.awayActors = Object.fromEntries(Object.entries(before.awayActors).map(([k, a]) => [k, { ...a }]));
     if (before.drawnOff) doc.drawnOff = { ...before.drawnOff };
     if (before.visitors) doc.visitors = Object.fromEntries(Object.entries(before.visitors).map(([k, v]) => [k, { ...v }]));
     this.cache.set(cellKey, doc);
-    this.dirty.add(cellKey);
+    this.markDirty(cellKey);
     await this.flushKey(cellKey);
     return doc;
   }
@@ -880,6 +935,7 @@ export class CellStore {
     }
     const idleViews = row && this.charIdle ? pruneIdleViews(doc, this.charIdle) : 0;
     const orphans = row ? pruneOrphanNetRows(doc) : 0;
+    for (const list of [doc.homes, doc.homesBy]) for (const k of Object.keys(list ?? {})) if (doc.placed[k] === undefined) delete list![k]; // taken under an older build, which does not know the list
     if (idleViews + orphans > 0) {
       log('info', 'world.cell_pruned_idle', { cellKey, idleViews, orphanRows: orphans });
       this.markDirty(cellKey);
@@ -946,6 +1002,13 @@ export class CellStore {
     }
     return n;
   }
+  /** Finding 2747: does one of these things lie in this character's own copy of a container, anywhere in the world (a rented chest, a stronghold's)? */
+  keptBy(charId: string, ids: readonly string[]): boolean {
+    const has = (doc: CellDoc): boolean => Object.values(doc.containers ?? {}).some((c) => c.views?.[charId]?.items.some((i) => ids.includes(i.id.toLowerCase())) === true);
+    for (const doc of this.cache.values()) if (has(doc)) return true;
+    const rows = this.db.prepare(`SELECT cellKey, doc FROM cells WHERE instr(doc, ?) > 0 AND (${ids.map(() => 'instr(lower(doc), ?) > 0').join(' OR ')})`).all(charId, ...ids) as { cellKey: string; doc: string }[];
+    return rows.some((r) => !this.cache.has(r.cellKey) && has(JSON.parse(r.doc) as CellDoc));
+  }
   getCached(cellKey: string): CellDoc | undefined {
     return this.cache.get(cellKey);
   }
@@ -1004,8 +1067,11 @@ export class CellStore {
     return this.db.prepare('SELECT 1 FROM cells WHERE cellKey = ?').get(cellKey) !== undefined;
   }
 
-  markDirty(cellKey: string): void {
+  /** OT3-3142: `copies` names every character's copy the change touched (NO_COPIES: none; celltext.ts). Left out, any
+   *  may have been: right for every caller, and slow in a room thousands have looted. Say it only where all are known. */
+  markDirty(cellKey: string, copies?: readonly Copy[]): void {
     this.dirty.add(cellKey);
+    this.text.drop(this.cache.get(cellKey), copies);
     this.touch(cellKey);
   }
 
@@ -1032,7 +1098,7 @@ export class CellStore {
    *  of a cached doc (storeMemberVar included) runs in that queue, so none can hold the doc
    *  across the eviction. The next get() reloads the row. */
   evictClean(cellKey: string): boolean {
-    if (this.dirty.has(cellKey)) return false;
+    if (this.dirty.has(cellKey) || !this.textHolds(cellKey)) return false;
     this.savedTaken.delete(cellKey);
     this.gens.delete(cellKey); // the next get() is a new doc object
     const gone = this.cache.delete(cellKey);
@@ -1040,11 +1106,42 @@ export class CellStore {
     return gone;
   }
 
+  /** OT3-3142: is the kept text of this room what the room holds? If not, somebody changed a copy without naming it, and the
+   *  last write may have an old one: what is in memory counts, and is written at the next sweep. */
+  textHolds(cellKey: string): boolean {
+    const doc = this.cache.get(cellKey);
+    const stale = doc && this.text.stale(doc);
+    if (!stale) return true;
+    log('error', 'world.cell_text_stale', { cellKey, where: stale });
+    this.markDirty(cellKey);
+    return false;
+  }
+
+  /** OT3-3142: the copies of people long away go from a room that is never empty too (get() drops them only as it reads the
+   *  room; the same rule), and what is kept of its text is looked over. Once a day, on the cell's own lane (server.ts). */
+  tidyLoaded(cellKey: string): number {
+    const doc = this.cache.get(cellKey);
+    if (!doc) return 0;
+    this.textHolds(cellKey);
+    if (!this.charIdle || (this.gate && !this.gate.mayWrite(cellKey))) return 0;
+    const seen = new Map<string, boolean>(); // each character is asked for once, not once per chest
+    const idle = (c: string): boolean => { let i = seen.get(c); if (i === undefined) seen.set(c, i = this.charIdle!(c)); return i; };
+    const n = pruneIdleViews(doc, idle);
+    if (n > 0) {
+      log('info', 'world.cell_pruned_idle', { cellKey, idleViews: n, orphanRows: 0 });
+      this.markDirty(cellKey);
+    }
+    return n;
+  }
+  loadedCells(): string[] { return [...this.cache.keys()]; }
+
   /** OT3-98: what a cell looked like before an op, so a throwing op can be undone. Cheap for a
    *  cell that is not loaded (nothing to capture). */
   snapshotCell(cellKey: string): { json: string; dirty: boolean } | undefined {
     const doc = this.cache.get(cellKey);
-    return doc ? { json: JSON.stringify(doc), dirty: this.dirty.has(cellKey) } : undefined;
+    if (!doc) return undefined;
+    if (this.text.undoDue(doc)) this.textHolds(cellKey); // OT3-3142: (an old text marks the room dirty: `dirty` is read after it)
+    return { json: this.text.make(doc, true), dirty: this.dirty.has(cellKey) };
   }
 
   /** Undo a throwing op: the cell goes back to its snapshot, or, if it was not loaded before the
@@ -1057,12 +1154,55 @@ export class CellStore {
     if (snap.dirty) this.dirty.add(cellKey); else this.dirty.delete(cellKey);
   }
 
+  /** Finding 2528: is there something of this cell that is not on disk yet (a write that failed as well)? */
+  unwritten(cellKey: string): boolean { return this.dirty.has(cellKey); }
+
+  /** Finding 2590: the rooms somebody has walked between with a pack or an owner (a bought pack animal, a trader with his stock) since they were last
+   *  written. An item move writes its own room at once: the room the animal had left was on disk without it, the one it had come to was not, and
+   *  a server killed before the sweep had lost it with all it carried (or had it in both). So one of them is never written without the others. */
+  private readonly walked = new Map<string, Set<string>>();
+  /** In the same turn as the rows are moved, after both rooms were marked dirty. Writes nothing by itself. */
+  walkedBetween(a: string, b: string): void {
+    if (a === b) return;
+    for (const [x, y] of [[a, b], [b, a]] as const) {
+      const with_ = this.walked.get(x);
+      if (with_) with_.add(y); else this.walked.set(x, new Set([y]));
+    }
+  }
+  /** The unwritten ones of `cellKeys`, and every unwritten room that goes to disk with them. */
+  private together(cellKeys: readonly string[]): string[] {
+    const all = new Set(cellKeys.filter((k) => this.dirty.has(k)));
+    for (const k of all) for (const o of this.walked.get(k) ?? []) all.add(o); // (a Set goes on over what is added meanwhile)
+    return [...all].filter((k) => this.dirty.has(k));
+  }
+  private writtenTogether(cellKeys: readonly string[]): void {
+    if (cellKeys.some((k) => this.dirty.has(k))) return; // they were not written: they still belong together
+    for (const k of cellKeys) this.walked.delete(k);
+  }
+
+  /** OT3-3767: places whose last write failed (playerstore.ts failedWrites). */
+  private readonly failed = new Set<string>();
+  /** How many places a stop now would lose something of; the world's own numbers (globals, the count of the dead) are one more. */
+  failedWrites(): number {
+    for (const k of this.failed) if (!this.dirty.has(k)) this.failed.delete(k);
+    return this.failed.size + (this.globalFailed || this.killFailed.size > 0 ? 1 : 0);
+  }
+
   async flushKey(cellKey: string): Promise<void> {
-    await timeFlush('cells', async () => this.writeKey(cellKey));
+    const keys = this.together([cellKey]);
+    if (keys.length < 2) return timeFlush('cells', async () => this.writeKey(cellKey));
+    try {
+      await timeFlush('cells', async () => tx(this.db, () => { for (const k of keys) this.writeKey(k, true); }));
+      this.writtenTogether(keys);
+    } catch (err) { // rolled back: all of them are unwritten again
+      for (const k of keys) { this.dirty.add(k); this.failed.add(k); this.savedTaken.delete(k); }
+      log('error', 'world.cells_together_failed', { cells: keys, error: String(err) });
+    }
   }
 
   private writeKey(cellKey: string, rethrow = false, wrote?: (c: RedoCell) => void): void {
     if (!this.dirty.delete(cellKey)) return;
+    this.failed.delete(cellKey);
     this.enabledPeek.delete(cellKey); // OT3-723
     const doc = this.cache.get(cellKey);
     if (!doc) return;
@@ -1075,18 +1215,23 @@ export class CellStore {
     try {
       const hubEpoch = this.gate?.writeEpoch?.(cellKey);
       if (hubEpoch !== undefined) doc.hubEpoch = hubEpoch;
-      const json = docJson(doc);
+      const json = this.text.written(doc, (where) => log('error', 'world.cell_text_stale', { cellKey, where }));
       metrics.persistDocBytes.observe({ store: 'cells' }, json.length);
+      if (json.length > CellStore.LARGE_RECORD && !this.largeSaid.has(cellKey)) {
+        this.largeSaid.add(cellKey);
+        log('warn', 'world.cell_record_large', { cellKey, bytes: json.length, things: Object.keys(doc.placed).length });
+      }
       this.db.prepare('INSERT OR REPLACE INTO cells (cellKey, doc) VALUES (?, ?)').run(cellKey, json);
       const rows = this.syncTaken(cellKey, doc);
       wrote?.({ key: cellKey, doc: json, taken: [...takenSet(doc.taken)] });
       this.db.exec('RELEASE cell_write');
       metrics.persistRows.inc({ store: 'cells' }, 1 + rows);
-      this.gate?.wrote(cellKey, () => JSON.stringify(doc)); // OT3-503 slice 7: the origin publishes
+      this.gate?.wrote(cellKey, () => this.text.make(doc, true)); // OT3-503 slice 7: the origin publishes
     } catch (err) {
       try { this.db.exec('ROLLBACK TO cell_write'); this.db.exec('RELEASE cell_write'); } catch { /* the tx is gone already */ }
       this.savedTaken.delete(cellKey); // not known any more: re-read at the next write
       this.dirty.add(cellKey);
+      this.failed.add(cellKey);
       log('error', 'world.cell_flush_failed', { cellKey, error: String(err) });
       if (rethrow) throw err;
       metrics.persistFlushFailed.inc({ store: 'cells' }); // OT3-1714: swallowed here, so timeFlush never counts it
@@ -1121,7 +1266,7 @@ export class CellStore {
    *  world's loop ~14 s on a loaded disk. The ordering it bought is now kept by the redo record
    *  and the deferred record cleanup in atomic.ts, whose fsyncs run on the disk worker. */
   commitWithIntent(cellKeys: readonly string[], why: string, players: string | undefined, wrote?: (c: RedoCell) => void): number | undefined {
-    const keys = cellKeys.filter((k) => this.dirty.has(k));
+    const keys = this.together(cellKeys);
     let id: number | undefined;
     try {
       tx(this.db, () => {
@@ -1131,9 +1276,10 @@ export class CellStore {
         }
       });
     } catch (err) {
-      for (const k of keys) { this.dirty.add(k); this.savedTaken.delete(k); }
+      for (const k of keys) { this.dirty.add(k); this.failed.add(k); this.savedTaken.delete(k); }
       throw err;
     }
+    this.writtenTogether(keys);
     return id;
   }
 
@@ -1202,20 +1348,30 @@ export class CellStore {
     return this.db.prepare('SELECT id, why, players FROM intent ORDER BY id').all() as { id: number; why: string; players: string }[];
   }
 
-  async flushAll(): Promise<void> {
+  /** False when something it took up is not on the disk now (finding 2811: then no made record may be taken for unused). */
+  async flushAll(): Promise<boolean> {
+    let all = true;
     // OT3-92: one transaction per sweep -- one fsync instead of one per cell, and a crash
     // mid-sweep leaves the previous sweep's rows whole.
     const keys = [...this.dirty];
     try {
-      await timeFlush('cells', async () => tx(this.db, () => { for (const key of keys) this.writeKey(key); }));
+      await timeFlush('cells', async () => {
+        tx(this.db, () => { for (const key of keys) this.writeKey(key); });
+        if (keys.some((key) => this.dirty.has(key))) all = false; // a refused room is marked again (writeKey)
+        // Finding 2590: in the same turn as the commit. Also when one room was refused: every other one is on disk, so writing that one later completes
+        // the walk, and a room that is refused for good must not hold back the item moves of all it was ever tied to.
+        this.walked.clear();
+      });
     } catch (err) {
-      for (const key of keys) { this.dirty.add(key); this.savedTaken.delete(key); } // rolled back: every key is unwritten again
+      all = false;
+      for (const key of keys) { this.dirty.add(key); this.failed.add(key); this.savedTaken.delete(key); } // rolled back: every key is unwritten again
       log('error', 'cells.sweep_failed', { error: String(err) });
     }
     for (const ref of [...this.killFailed]) this.writeKill(ref); // OT3-1707
     if (this.globalFailed) this.writeGlobal(); // OT3-1707: a failed write is retried, not forgotten
     await this.globalWrite; // kills / shared quest state must be on disk too
     void checkpointSoon(this.db); // OT3-954: off the event loop (persist/sqlite.ts, the disk worker)
+    return all && !this.globalFailed && this.killFailed.size === 0;
   }
 
   async close(): Promise<void> {
@@ -1264,6 +1420,15 @@ export function pruneCharacters(doc: CellDoc, gone: (charId: string) => boolean)
   for (const [key, byChar] of Object.entries(doc.leftOn ?? {})) { // finding 1721
     for (const id of Object.keys(byChar)) if (gone(id)) { delete byChar[id]; n++; }
     if (Object.keys(byChar).length === 0) delete doc.leftOn![key];
+  }
+  for (const [key, id] of Object.entries(doc.homes ?? {})) { // finding 2363: then the account of whoever laid it down says whose it is
+    if (gone(id)) { delete doc.homes![key]; n++; }
+  }
+  for (const [key, id] of Object.entries(doc.homesBy ?? {})) if (gone(id)) { delete doc.homesBy![key]; n++; }
+  for (const [key, rows] of Object.entries(doc.fought ?? {})) { // OT3-3268
+    for (const r of rows) for (const id of Object.keys(r.by)) if (gone(id)) { delete r.by[id]; n++; }
+    doc.fought![key] = rows.filter((r) => Object.keys(r.by).length > 0);
+    if (doc.fought![key]!.length === 0) delete doc.fought![key];
   }
   if (doc.follows) {
     for (const [ref, f] of Object.entries(doc.follows)) if (gone(f.charId)) { delete doc.follows[ref]; n++; }

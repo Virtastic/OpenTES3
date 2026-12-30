@@ -3,9 +3,11 @@
 
 #include <memory>
 #include <mutex>
+#include <optional>
 
 #include "ptrholder.hpp"
 
+#include <components/detournavigator/agentbounds.hpp>
 #include <components/detournavigator/collisionshapetype.hpp>
 
 #include <osg/Quat>
@@ -52,6 +54,10 @@ namespace MWPhysics
 
         void updateScale();
         void setRotation(osg::Quat quat);
+
+        /// The size the navigator counts this body with, none if it does not (finding 2570). Main thread only;
+        /// written by World::updateNavigatorAgent and removeNavigatorAgent.
+        std::optional<DetourNavigator::AgentBounds>& navigatorAgent() { return mNavigatorAgent; }
 
         /**
          * Return true if the collision shape looks the same no matter how its Z rotated.
@@ -188,6 +194,8 @@ namespace MWPhysics
         bool mInternalCollisionMode;
         bool mExternalCollisionMode;
         bool mActive;
+
+        std::optional<DetourNavigator::AgentBounds> mNavigatorAgent;
 
         PhysicsTaskScheduler* mTaskScheduler;
 

@@ -205,6 +205,43 @@ frame; the look is for a person. About 12 minutes, about 60 MB of PNGs.
 
 **Pass 128: HU1 is a ready diff**, `~/opentes3-work/gfx-diffs-combined/rank7-hidpi-hu1.diff` (seventh patch in `APPROVE-PATCHES.md`). As specced, plus: the export dispatches only once the World exists, and a resize keeps the SSAA factor. HU2/HU4 still spec only.
 
+## What a player still sees, and what was done on 2026-12-24 (OT3-1521)
+
+Read and counted, not seen in a browser. Nothing of this ticket was in a build before: the commit in the release (575cd88d8)
+is the judgement below, a note.
+
+| screen, maximised window | drawn, share of the screen's own pixels | text and world |
+|---|---|---|
+| up to 4 megapixels, 100 % and no zoom | all | sharp |
+| up to 4 megapixels at 125 / 150 / 200 %, or with a zoom | all, **but often one pixel too many or too few** | **soft round the middle: mended, below** |
+| 2880x1800 at 200 % (4.8 MP), MacBook Air (4.55), MacBook Pro 14 (5.1), 3440x1440 (4.5) | 0.91, 0.94, 0.88, 0.94 | all of it a little soft: `?fullres=1`, below |
+| 4K at 100 / 150 / 200 / 300 % (7.8 MP) | 0.72 | all of it soft; 0.84 with `?fullres=1` |
+
+- **Low or high, Chrome or Firefox:** the same size rule, so the same text. The steps of the picture's resolution touch the
+  world only. The two browsers round `innerWidth` differently, so the pixel too many comes at other window sizes.
+- **Zoom 110 %:** the canvas keeps its pixels, the menus grow by a tenth. Changed in play, the letters stay as made at the
+  start (HU2): made for the next whole scale, so only a zoom past that (100 to 110 % on an ordinary screen) enlarges them.
+- **At 125 and 150 % the letters are made twice as large and drawn at 0.63 and 0.75 of that:** even, not pixel-sharp.
+
+**1. The pixel too many (page, on).** The canvas's size was `innerWidth` times the ratio, and `innerWidth` is a whole number.
+2560 pixels at 150 % are 1706.67 CSS pixels; the page made 2561 (or 2559) of them and the browser squeezed the whole picture
+by one: at the edges nothing, in the middle half a pixel, where a line one pixel wide becomes two grey ones. In Chromium it
+hits, in each direction, about one size in five at 125 %, one in three at 150 %, every odd one at 200 %. The page now asks the
+canvas's own box (`omwScreenBox`), which has the fraction. Same memory, same speed. `screenpixels1521.test.ts`.
+
+**2. `?fullres=1` (page, off).** A card of its own or an Apple chip, on high, draws up to 5.5 megapixels instead of 4: world and
+interface together, so the edge anti-aliasing is at home and HU1's fault does not come up. Up to 37 % more pixels to
+draw for them, about 25 MB more canvas buffers, and about 110 bytes a pixel in the scene's own targets (up to 160 MB). Built-in
+graphics, unknown cards, mid and low keep 4 megapixels whatever the address says. It can go on for them once a timing on such a
+card stays inside the budget (`perf-budget.md`: high +2 ms). Before that `omwGpuClass` has to
+be looked at: it takes MX and GT chips and some AMD graphics inside a processor for a card of its own.
+
+**Pictures needed** (each on WebGPU, once in Firefox): a book page, the inventory, a conversation, the world map, at
+2560x1305 and 150 %, before and after, and cut out of the MIDDLE of the picture at 1:1; the same four and a roof line against
+the sky at 1440x790 and 200 %, with and without `?fullres=1`.
+
+**Left:** HU1 for everybody else (needs the edge anti-aliasing at the scene's size first), HU2, HU3 and HU4 (engine).
+
 ## Judged on 2026-12-22: HU1 does not ship yet (OT3-1521)
 
 HU1's result was made with an engine that is already built (hotfix 13's): `__maxPixels = 5500000` and `?rs=0.878` give the

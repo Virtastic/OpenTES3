@@ -140,6 +140,12 @@ export function parkedStates(charId: string | undefined, recId: string, now = Da
   return c ? live(c.left, recId.toLowerCase(), now).map((e) => ({ ...e.st })) : [];
 }
 
+/** OT3-3843: the soul of parked state `i` (an index into parkedStates at the same `now`) is spent another way: only its wear and charge stay. */
+export function forgetParkedSoul(charId: string | undefined, recId: string, i: number, now = Date.now()): void {
+  const c = charId ? of(charId, false) : undefined, e = c && live(c.left, recId.toLowerCase(), now)[i];
+  if (e) { const { soul: _soul, ...st } = e.st; e.st = st; }
+}
+
 /** A declaration judged gained stacks against parked states `used` (indices into parkedStates at
  *  the same `now`) and stored `stored` for them: the parked ones are spent, the stored ones
  *  remembered for a take landing behind that declaration (takeRestored). */

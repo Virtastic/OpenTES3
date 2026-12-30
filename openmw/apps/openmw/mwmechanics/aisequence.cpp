@@ -433,7 +433,8 @@ namespace MWMechanics
                     // lookout, HentusTravel) stalled. Noted; the holder relays it (ActorAI done).
                     if (actor.isInCell())
                         MWMP::recordScriptNote(
-                            { "aidone", actor.getCellRef().getRefNum(), false, {}, 1, MWMP::cellKeyOf(*actor.getCell()) });
+                            { "aidone", actor.getCellRef().getRefNum(), false, {}, static_cast<int>(packageTypeId),
+                                MWMP::cellKeyOf(*actor.getCell()) }); // finding 1064: and which package
                 }
             }
             else
@@ -476,9 +477,15 @@ namespace MWMechanics
                 std::vector<MWWorld::Ptr> newAllies = mechanicsManager->getActorsSidingWith(package.getTarget());
                 std::vector<MWWorld::Ptr> allies = mechanicsManager->getActorsSidingWith(actor);
                 for (const auto& ally : allies)
+                {
+                    Threat::noteTruce(ally); // finding 2251
                     ally.getClass().getCreatureStats(ally).getAiSequence().stopCombat(newAllies);
+                }
                 for (const auto& ally : newAllies)
+                {
+                    Threat::noteTruce(ally);
                     ally.getClass().getCreatureStats(ally).getAiSequence().stopCombat(allies);
+                }
             }
             stopCombat();
         }

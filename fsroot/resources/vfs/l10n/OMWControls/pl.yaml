@@ -10,7 +10,7 @@ alwaysRunDescription: |
 
 toggleSneak: "Przełącz skradanie"
 toggleSneakDescription: |
-    Ta opcja sprawia, że klawisz skradania (domyślnie Ctrl) działa jako przełącznik, zamiast być przytrzymywanym.
+    Ta opcja sprawia, że klawisz skradania działa jako przełącznik, zamiast być przytrzymywanym.
     Gracze, którzy często się skradają, mogą uznać to ustawienie za wygodniejsze.
 
 smoothControllerMovement: "Płynny ruch kontrolera"

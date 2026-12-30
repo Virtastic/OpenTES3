@@ -11,5 +11,9 @@
   on the line and still not there, the same card comes again with fare 0. Eight seconds, because a page that made the trip on a dead line
   says so in its first seconds (finding 1441). Not for another character of the account, nor once they left the party.
 - **Proof:** `server/test/partyfollowbusy.test.ts`, "finding 1885" (failed before). Not played.
+- **After the second look (OT3-3807):** the ride offered again was free, but when it ended without them the fare was gone: no answer in its minute, a
+  no, the party over, a block, too long away, another trip taken instead. Now the fare goes back into the pack, once, in every one of these.
+  What cannot be written at that moment is still owed when they are next back. A ride belongs to the character that paid for it.
+  `partyfollowbusy.test.ts` and `trade.test.ts` (`OT3-3807`), red before. Not played.
 - **Left:** a restart of the server in those minutes forgets the ride. The leader's own fare: finding 1441, "Left".
 - **Needs:** the server image.

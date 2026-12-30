@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <set>
 #include <span>
 #include <string_view>
@@ -520,6 +521,9 @@ namespace MWBase
         virtual const osg::Vec4f& getSunLightPosition() const = 0;
         virtual float getSunVisibility() const = 0;
         virtual float getSunVisibilityIn(const ESM::RefId& region) const = 0; // finding 597
+        /// Finding 2657, the sim peer: where a storm over \a position in \a cell blows; nothing without one, or indoors.
+        virtual std::optional<osg::Vec3f> getStormDirectionIn(
+            const MWWorld::CellStore& cell, const osg::Vec3f& position) const = 0;
         virtual float getSunPercentage() const = 0;
 
         virtual float getPhysicsFrameRateDt() const = 0;
@@ -544,6 +548,10 @@ namespace MWBase
         virtual void prefetchBodies(
             const std::vector<ESM::RefId>& records, const std::vector<ESM::RefId>& worn, const std::string& key)
             = 0;
+
+        /// OT3-3712: are the meshes and textures of the body named with \a key made ready too (MWMP::BodyAhead)? Asked
+        /// each frame while it waits: that does a few of them. Always true but in the browser build.
+        virtual bool bodyMade(const std::string& key) = 0;
 
         /// OT3-2369: items that lie in an open window: name what each loads when it is put on to the page, in idle time
         /// (browser build only).

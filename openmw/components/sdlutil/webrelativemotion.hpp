@@ -10,6 +10,9 @@ namespace SDLUtil
     class WebRelativeMotion
     {
     public:
+        /// The mouse id (SDL_MouseMotionEvent::which) a motion gets that came in while no pointer lock was held.
+        static constexpr unsigned sFreeCursor = 0x46524545;
+
         /// Device pixels of the window per canvas pixel.
         static double scale(double canvasWidth, double cssWidth, double devicePixelRatio)
         {

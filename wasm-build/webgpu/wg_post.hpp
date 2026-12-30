@@ -62,7 +62,10 @@ namespace omw::wg::post
 
     // The plan for the enabled techniques (PingPongCanvas::drawImplementation's `filtered`), in
     // order. One PassIO per pass, techniques concatenated.
-    inline std::vector<PassIO> planPingPong(const std::vector<std::vector<PassDesc>>& techniques)
+    // `smoothed` (OT3-3672, PingPongCanvas::smoothsFirst): the pass that would draw the canvas draws the free ping-pong
+    // target instead, named here; the caller then stretches that over the canvas.
+    inline std::vector<PassIO> planPingPong(
+        const std::vector<std::vector<PassDesc>>& techniques, int* smoothed = nullptr)
     {
         // `buffers` in pingpongcanvas.cpp: for the FBO a technique ended in, the other two.
         constexpr std::array<std::array<int, 2>, 3> buffers = { { { 1, 2 }, { 0, 2 }, { 0, 1 } } };
@@ -81,6 +84,8 @@ namespace omw::wg::post
                 const bool lastPass = p + 1 == passes.size();
                 if (passes[p].hasRenderTarget)
                     io.dst = OwnRenderTarget;
+                else if (p == resolve && lastTechnique && smoothed)
+                    io.dst = *smoothed = buffer[0];
                 else if (p == resolve && lastTechnique)
                     io.dst = Canvas;
                 else if (lastPass)
@@ -101,6 +106,17 @@ namespace omw::wg::post
         }
         return out;
     }
+
+    // OT3-3639: the ping-pong textures the plan draws into, bit 0 to 2. Only these are made.
+    inline unsigned workMask(const std::vector<PassIO>& plan)
+    {
+        unsigned mask = 0;
+        for (const PassIO& io : plan)
+            if (io.dst >= PingPong0 && io.dst <= PingPong2)
+                mask |= 1u << io.dst;
+        return mask;
+    }
+    constexpr unsigned kAllWork = 7;
 
     // ---- MSAA under post -----------------------------------------------------------------------
 

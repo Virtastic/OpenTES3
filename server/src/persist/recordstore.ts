@@ -69,7 +69,17 @@ const MIGRATIONS = [
 // second maker of an equal one was sent it for one connection only.
 const OWN_KINDS = new Set(['spell', 'enchantment']);
 const contentKey = (kind: string, json: string, account?: string | null): string =>
-  createHash('sha256').update(OWN_KINDS.has(kind) ? `${kind}\0${account ?? ''}` : kind).update('\0').update(json).digest('base64');
+  createHash('sha256').update(OWN_KINDS.has(kind) ? `${kind}\0${account ?? ''}` : kind).update('\0').update(inOrder(json)).digest('base64');
+// Finding 3854: the fields in one order. A browser lists them as its Lua happens to, so the same potion from two friends was two records and
+// did not stack. Lists (the effects) keep theirs.
+function inOrder(json: string): string {
+  return JSON.stringify(JSON.parse(json), (_k, v: unknown) => (v !== null && typeof v === 'object' && !Array.isArray(v)
+    ? Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0))) : v));
+}
+
+// Finding 2767: what is kept of the cleared records, the oldest out first: one clean-up of the whole world, and in all 16 million
+// characters (a made book has up to 48 K of text; a potion or a sword some 300).
+export const CLEARED = { records: 10_000, chars: 16_000_000 };
 
 export class RecordStore {
   private readonly db: DatabaseSync;
@@ -79,6 +89,10 @@ export class RecordStore {
   // the per-account counts the quota reads are kept in step as rows arrive.
   private byContent = new Map<string, CustomRecord>();
   private perAccount = new Map<string, number>();
+  // Finding 2767: what remove() took, the newest of it (CLEARED), until the server stops; past that a number is unknown again. A page keeps the number of everything it
+  // was given or made for as long as it is open, and the same brew made again is that number again: get() brings the record back.
+  private cleared = new Map<string, { kind: RecordKind; data: string; byAccount?: string }>();
+  private clearedChars = 0;
   private lastSeq = 0;
   private loaded: Promise<void>;
   private write: Promise<void> = Promise.resolve();
@@ -140,7 +154,9 @@ export class RecordStore {
   /** The record with exactly this kind and body (`json` = JSON.stringify of the data), if any. Of the spells, only this account's. */
   findByContent(kind: string, json: string, account?: string): CustomRecord | undefined {
     this.sync();
-    return this.byContent.get(contentKey(kind, json, account));
+    const rec = this.byContent.get(contentKey(kind, json, account));
+    if (rec) this.note(rec.recordNetId);
+    return rec;
   }
 
   /** How many records this account has authored. */
@@ -155,9 +171,46 @@ export class RecordStore {
     return this.records.filter((r) => r.byAccount === account);
   }
 
+  // Finding 2811: the clean-up reads the databases for some seconds while the game goes on. What is asked for in that time, or made,
+  // may be named by nothing it has read.
+  private readonly notes = new Set<Set<string>>();
+  private note(id: string): void { for (const n of this.notes) n.add(id); }
+  /** Every id asked for or made from now until stop(). */
+  noteNamed(): { ids: ReadonlySet<string>; stop(): void } {
+    const ids = new Set<string>();
+    this.notes.add(ids);
+    return { ids, stop: () => { this.notes.delete(ids); } };
+  }
+
   get(recordNetId: string): CustomRecord | undefined {
+    this.note(recordNetId);
     if (!this.byId.has(recordNetId)) this.sync();
-    return this.byId.get(recordNetId);
+    return this.byId.get(recordNetId) ?? this.bringBack(recordNetId);
+  }
+
+  /** Finding 2767: somebody names a record that was cleared: it is stored again under its number, after what it names itself (a
+   *  sword's enchantment, which the page needs first). */
+  private bringBack(id: string): CustomRecord | undefined {
+    const rec = this.cleared.get(id);
+    if (!rec) return undefined;
+    const enchant = (JSON.parse(rec.data) as { enchant?: unknown } | null)?.enchant;
+    if (typeof enchant === 'string' && enchant !== id) this.get(enchant);
+    try {
+      this.db.prepare('INSERT OR REPLACE INTO records (recordNetId, kind, data, byAccount) VALUES (?, ?, ?, ?)')
+        .run(id, rec.kind, rec.data, rec.byAccount ?? null);
+    } catch (err) {
+      log('error', 'records.bring_back_failed', { recordNetId: id, error: String(err) }); // kept: the next one who names it tries again
+      return undefined;
+    }
+    this.forget(id);
+    this.sync();
+    log('info', 'records.brought_back', { recordNetId: id });
+    return this.byId.get(id);
+  }
+
+  private forget(id: string): void {
+    this.clearedChars -= this.cleared.get(id)?.data.length ?? 0;
+    this.cleared.delete(id);
   }
 
   // Mints the id, appends, and resolves only once the row is durably committed.
@@ -189,12 +242,13 @@ export class RecordStore {
     await this.write;
     if (record === undefined) throw new Error('records: create did not commit');
     this.sync(); // picks up our own row (and any sibling's) in seq order
+    this.note(record.recordNetId);
     return record;
   }
 
   /** OT3-377: delete these records (ids are never reused: the counter row stays). Resolves to how
    *  many rows went. Another world process keeps them in memory until it restarts; none of them
-   *  can be named by a stored document, which is why they were chosen. */
+   *  can be named by a stored document, which is why they were chosen. An open page still can: get() (finding 2767). */
   async remove(ids: readonly string[]): Promise<number> {
     let removed = 0;
     this.queue(() => {
@@ -216,12 +270,20 @@ export class RecordStore {
       const rec = this.byId.get(id);
       if (!rec) continue;
       this.byId.delete(id);
+      this.forget(id);
+      const data = JSON.stringify(rec.data);
+      this.cleared.set(id, { kind: rec.kind, data, ...(rec.byAccount ? { byAccount: rec.byAccount } : {}) });
+      this.clearedChars += data.length;
       if (rec.byAccount) {
         const n = (this.perAccount.get(rec.byAccount) ?? 1) - 1;
         if (n > 0) this.perAccount.set(rec.byAccount, n); else this.perAccount.delete(rec.byAccount);
       }
     }
     for (const [k, rec] of [...this.byContent]) if (gone.has(rec.recordNetId)) this.byContent.delete(k);
+    for (const id of this.cleared.keys()) {
+      if (this.cleared.size <= CLEARED.records && this.clearedChars <= CLEARED.chars) break;
+      this.forget(id);
+    }
     return removed;
   }
 

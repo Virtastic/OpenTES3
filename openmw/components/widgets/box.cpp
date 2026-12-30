@@ -1,5 +1,7 @@
 #include "box.hpp"
 
+#include <utility>
+
 #include <MyGUI_EditText.h>
 
 namespace Gui
@@ -152,6 +154,7 @@ namespace Gui
         : mSpacing(4)
         , mPadding(0)
         , mAutoResize(false)
+        , mWrap(false)
     {
     }
 
@@ -168,14 +171,65 @@ namespace Gui
             mPadding = MyGUI::utility::parseValue<int>(value);
         else if (key == "AutoResize")
             mAutoResize = MyGUI::utility::parseValue<bool>(value);
+        else if (key == "Wrap")
+            mWrap = MyGUI::utility::parseValue<bool>(value);
         else
             return false;
 
         return true;
     }
 
+    std::vector<MyGUI::Widget*> HBox::getShown()
+    {
+        std::vector<MyGUI::Widget*> shown;
+        for (size_t i = 0; i < getChildCount(); ++i)
+            if (getChildAt(i)->getUserString("Hidden") != "true")
+                shown.push_back(getChildAt(i));
+        return shown;
+    }
+
+    std::vector<RowPlace> HBox::placeShown(const std::vector<MyGUI::Widget*>& shown, int width)
+    {
+        constexpr int leastStretched = 40; // of a field to write in; what it has now says nothing
+        std::vector<RowItem> items;
+        for (MyGUI::Widget* w : shown)
+        {
+            const bool stretch = w->getUserString("HStretch") == "true";
+            AutoSizedWidget* aw = dynamic_cast<AutoSizedWidget*>(w);
+            const int own = aw ? aw->getRequestedSize().width : w->getWidth();
+            const int spare = !stretch && dynamic_cast<AutoSizedButton*>(w) ? 12 : 0; // half of the 24 beside its text
+            items.push_back({ stretch ? leastStretched : own, stretch, spare });
+        }
+        return placeInFewRows(std::move(items), width, mSpacing);
+    }
+
+    int HBox::getRowCount(int width)
+    {
+        const std::vector<RowPlace> places = placeShown(getShown(), width);
+        return places.empty() ? 1 : places.back().mRow + 1;
+    }
+
+    bool HBox::alignInRows()
+    {
+        const std::vector<MyGUI::Widget*> shown = getShown();
+        const std::vector<RowPlace> places = placeShown(shown, getClientCoord().width);
+        if (places.empty() || places.back().mRow == 0 || getClientCoord().height < (places.back().mRow + 1) * sRowHeight)
+            return false;
+        for (size_t i = 0; i < shown.size(); ++i)
+        {
+            AutoSizedWidget* aw = dynamic_cast<AutoSizedWidget*>(shown[i]);
+            const int height = aw ? aw->getRequestedSize().height : shown[i]->getHeight();
+            shown[i]->setCoord(MyGUI::IntCoord(
+                places[i].mLeft, places[i].mRow * sRowHeight + (sRowHeight - height) / 2, places[i].mWidth, height));
+        }
+        return true;
+    }
+
     void HBox::align()
     {
+        if (mWrap && alignInRows()) // OT3-3737
+            return;
+
         const size_t count = getChildCount();
         int hStretchedCount = 0;
         int totalWidth = 0;

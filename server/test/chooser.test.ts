@@ -10,6 +10,7 @@ import { srcMatch, srcNoMatch } from './srcassert';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
+import { pageFn } from './pagecut';
 
 const PLAY = join(import.meta.dirname, '..', '..', 'play');
 const LAUNCHER = join(PLAY, 'launcher.html');
@@ -253,4 +254,32 @@ test('OT3-1413: the game page tells a single player refused the server\'s copy t
   srcMatch(fn![0], /only for signed-in players with an invite/);
   srcMatch(fn![0], /your own Morrowind files or the free demo/);
   srcMatch(page, /noGameData\('no manifest \(HTTP '\+r\.status\+'\)', r\.status\)/);
+});
+
+// OT3-3070: the red flash of a blow can be switched off on the front page, for both games. The page's own two blocks are run here with one browser store,
+// and the game page's omwFlashLine reads what they kept.
+test('OT3-3070: the box for the red flash: on as before, kept in this browser, and what it says is what the game does', opts, () => {
+  const at = html.indexOf("const flash = $('ch-flash')"), last = 'showFlash();\n', cut = html.slice(at, html.indexOf(`\n   ${last}`, at) + 4 + last.length);
+  assert.ok(at > 0 && cut.length < 1000, 'the wiring is found');
+  srcMatch(html, /<input type="checkbox" id="ch-flash" autocomplete="off" checked> Flash the screen red when I am hit</);
+  const page = pageFn(readFileSync(join(PLAY, 'index.html'), 'utf8'), 'omwFlashLine')!, OFF = '[GUI]\nhit fader = false\n';
+  for (const reduced of [false, true]) for (const blocked of [false, true]) {
+    const store: Record<string, string> = {}, on: Record<string, () => void> = {}, box = { checked: true, addEventListener: (e: string, f: () => void) => { on[e] = f; } };
+    const matchMedia = (q: string) => ({ matches: reduced && q === '(prefers-reduced-motion: reduce)' });
+    const w = { matchMedia, get localStorage() { if (blocked) throw new Error('blocked'); return { getItem: (k: string) => store[k] ?? null }; } };
+    const game = (): string => vm.runInNewContext(`${page}\nomwFlashLine(w)`, { w }) as string;
+    vm.runInNewContext(cut, { C: loadChooser(blocked ? 'throws' : store), $: () => box, matchMedia, addEventListener: (e: string, f: () => void) => { on[e] = f; } });
+    const agrees = (want: boolean, what: string): void => {
+      assert.equal(box.checked, want, `${what} (less motion ${reduced}, storage blocked ${blocked})`);
+      assert.equal(game(), want ? '' : OFF, `the game: ${what}`);
+    };
+    agrees(!reduced, 'nobody has chosen');
+    assert.deepEqual(store, {}, 'looking at the page chooses nothing');
+    for (const want of [false, true, false]) {
+      box.checked = want; on['change']!();
+      agrees(blocked ? !reduced : want, `set to ${want}`);
+    }
+    box.checked = true; on['pageshow']!(); // the browser puts an old tick back
+    agrees(blocked ? !reduced : false, 'the page is shown again');
+  }
 });

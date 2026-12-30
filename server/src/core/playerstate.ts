@@ -11,31 +11,33 @@ import { msg, type Msg, type MsgCode } from '../l10n';
 import { CombatLinger } from './combatlinger';
 import { tbl, finite, type LValue, type LTable, type JsLike } from '../proto/lser';
 import type { Player, Roster } from './players';
-import { GOLD_PEAK_MS, INPUT_DRIVING_MS } from './players';
+import { GOLD_PEAK_MS, INPUT_DRIVING_MS, noteCame } from './players';
 import { noteUnpaidFee, packGoldFell, unpaidFee } from './feepair';
 import type { PlayerStore, PlayerAppearanceDoc, PlayerDoc, DynamicStatDoc, ItemStateDoc, WornNth, WornRoll } from '../persist/playerstore';
 import { WEREWOLF_HEALTH_MULT, settledBar, settledBars } from '../persist/playerstore';
 import { cellsVisible } from './movement';
 import { objRefToJs, parseObjRef } from '../proto/ref';
 import { log } from '../log';
-import { sanitizeChatText, serverWhisper } from './chat';
+import { creationWhisper, sanitizeChatText } from './chat';
 import { isPlaceholderCharacterName } from './accounts';
 import { fanOut } from '../proto/fanout';
 import { metrics } from '../metrics';
 import { countInventory, spendPursePaid, noteBrewFell, spendBrewFell, spendPickup } from './economy';
 import { itemSources, CREDIT_BACK_MS, isConjuredBound } from './itemsource';
-import { owedArrived, settleOwedGives } from './owedgives';
+import { ofGive, owedArrived, owedBehind, owedBeside, settleOwedGives } from './owedgives';
 import { crossing, noteRose } from './stageraises'; // finding 736
 import { settleStandings } from './standinggifts'; // finding 1385
-import { savedTakes, takeArrived, takesDeclared } from './opentakes'; // OT3-1063 finding 915
-import { takePickedSoul } from './pickedsouls';
+import { pickedUpAt, savedTakes, takeArrived, takesBehind, takesDeclared } from './opentakes'; // OT3-1063 finding 915
+import { pickedSoulBack, pickedSoulsAway, pickedSoulsTold, takePickedSoul } from './pickedsouls';
 import { parkLeftStates, parkedStates, spendParked } from './leftstates';
-import { alignToRecord, CHARGE_DRIFT, judgeStaleStates, pageHas, soulStaysInPack, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
-import { takesInFlight, noteDeclaredAhead } from './takesinflight';
-import { checkRecordStates } from './containerstates';
+import { alignToRecord, CHARGE_DRIFT, CHARGE_LAG, judgeStaleStates, pageHas, soulStaysInPack, STALE_RECHARGE_PER_S, REAL_S_PER_REST_HOUR, type StaleJudgeResult, type StaleCauses } from './stalestates';
+import { takesInFlight, noteDeclaredAhead, noteOtherGain, reportOfTake, noteReportedEarly, noteLoneReport, noteToldGain, ledgerOfTakes, notePaidAhead } from './takesinflight';
+import { gainReported, putRight, leavingBack, leavingTold } from './refusalheard';
+import { checkRecordStates, creditStates } from './containerstates';
 import { departures, type RedeclareBasis } from './departures';
 import { fortifiedBy } from './brewlimit';
 import { TokenBucket } from '../net/ratelimit';
+import { markServerInv } from '../net/outbox';
 import type { MagickaRaise } from './content-table';
 import { bookSettled, bookTaken } from './bookgone'; // finding 1383
 import { editBook, movePoints, vampireBook } from './stuckrepair';
@@ -158,6 +160,11 @@ export interface StateCtx {
   /** OT3-1063 finding 222: the pack's gold moved while talking (a trainer, a spell, a repair, a
    *  barter): the conversation is going on (quests.touchTalk on the last-talked NPC). */
   touchTalk?(refKey: string, playerId: number): void;
+  /** Finding 1960: a declaration has shown this much less gold in the pack, which held `was` (worldstate.ts packGoldFell). */
+  goldFell?(charId: string, n: number, was: number): void;
+  /** Finding 1389: a line of whoever they are talking to gave them this; or these left their pack while they talked. */
+  lineGave?(player: Player, id: string): void;
+  leftInTalk?(player: Player, ids: readonly string[]): void;
   /** Finding 884: the pack this player declared is in the record (quests.packDeclared). */
   packDeclared?(player: Player): void;
   // #359: a custom record's body (m7 RecordStore), so an active-effect add can be budgeted by
@@ -190,6 +197,8 @@ export interface StateCtx {
   constantRanges?(id: string): readonly (readonly [number, number])[] | undefined;
   /** Finding 1870: what an item or a running effect's record adds to the magicka maximum. Absent = not known here. */
   magickaRaise?(id: string): MagickaRaise | undefined;
+  /** Finding 2600: DeathWait.noteHealth: the health about to be written into the record. */
+  noteHealth?(doc: PlayerDoc, hp: number): void;
   // Finding 722: DeathWait.adoptResumed.
   adoptResumedDeath?(player: Player): boolean;
   // OT3-9: the most base attributes/skills chargen can give this pick (ContentTable). Absent or
@@ -419,7 +428,7 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
     log('info', 'state.character_name_refused', { from: player.name, name: appearance.name });
     tellSelfName(player, player.name, appearance.name); // OT3-988
     appearance.name = player.name;
-    serverWhisper(player, msg('srv.name.refused_in_world', { why: refused, name: player.name }));
+    creationWhisper(player, msg('srv.name.refused_in_world', { why: refused, name: player.name }));
   }
   // OT3-1063 (finding 590): A NEW NIGHT STARTS WITH NO KILLS, as the engine's own count does at
   // every change into the wolf (NpcStats::setWerewolf). The highest count ever kept went back with
@@ -430,6 +439,7 @@ function handleAppearance(ctx: StateCtx, player: Player, body: LTable): boolean 
   ctx.store.update(player.charId, (doc) => {
     if (doc.appearance === undefined) doc.huntsSeen = true; // a new character: nothing of theirs is from before (finding 2125)
     doc.appearance = appearance;
+    if (!appearance.isWerewolf) delete doc.wolfEnded; // finding 2501
     if (nightfall && doc.stats) delete doc.stats.werewolfKills;
   });
   ctx.onCharacterNamed?.(player, appearance.name);
@@ -621,6 +631,64 @@ function magickaRaises(ctx: StateCtx, player: Player): { int: number; mult: numb
   return out;
 }
 
+// Finding 2601: WHAT THE PAGE DID TO ITS BARS ON A LINE THAT WAS ALREADY DEAD. A claim has no answer, so nobody knew which were
+// heard: the potion was drunk and its health lost. The page numbers its changes; the record keeps the newest number together
+// with the bars (one row: after a crash both are equally old) and goes out with the welcome. What stands above it was never heard: the
+// page adds it up and says it once, through the outbox (PlayerBarsOwed): the changes only, never a bar.
+function handleBarClaim(ctx: StateCtx, player: Player, body: LTable): boolean {
+  const n = finite(body.get('n'));
+  if (n !== undefined && Number.isSafeInteger(n) && n > (ctx.store.getCached(player.charId)?.barClaims?.heard ?? 0)) {
+    ctx.store.update(player.charId, (doc) => { doc.barClaims = { heard: n, life: doc.barClaims?.life ?? 0 }; }, 'sweep');
+  }
+  return handleStatsDynamic(ctx, player, body);
+}
+
+/** Stood up, by a respawn or a friend: the count that goes with it to the page. */
+export function newLife(store: Pick<PlayerStore, 'getCached' | 'update'>, charId: string): number {
+  const life = (store.getCached(charId)?.barClaims?.life ?? 0) + 1;
+  store.update(charId, (doc) => { doc.barClaims = { heard: doc.barClaims?.heard ?? 0, life }; }, 'soon');
+  return life;
+}
+
+const BARS_OWED_MS = 60_000;
+function handleBarsOwed(ctx: StateCtx, player: Player, body: LTable): boolean {
+  const life = finite(body.get('life'));
+  if (life === undefined) return false;
+  // The hours of a refused rest healed nobody (handleStatsDynamic): its request is said again just before this.
+  const refused = player.restRefusedAt !== undefined && Date.now() - player.restRefusedAt <= REST_REFUSED_MS;
+  const gain = (k: string): number => (refused ? 0 : Math.max(0, finite(body.get(k)) ?? 0));
+  const had = player.barsOwed?.life === life ? player.barsOwed : undefined;
+  player.barsOwed = { at: Date.now(), life, hp: gain('hp') + (had?.hp ?? 0), mp: (finite(body.get('mp')) ?? 0) + (had?.mp ?? 0), ft: gain('ft') + (had?.ft ?? 0) };
+  settleBarsOwed(ctx, player);
+  return true;
+}
+
+/** Judged as any claim (maximum, budget, the grace of a respawn), on the bars the simulator last reported for this session's body:
+ *  what an enemy took meanwhile stays taken. Before that report a change would be lost on the way or be in the record only. */
+function settleBarsOwed(ctx: StateCtx, player: Player): void {
+  const o = player.barsOwed;
+  if (!o) return;
+  const doc = ctx.store.getCached(player.charId), d = doc?.stats?.dynamic;
+  if (Date.now() - o.at > BARS_OWED_MS || o.life !== (doc?.barClaims?.life ?? 0) || !d?.hp || d.hp.c <= 0 || player.avatarDead === true) {
+    player.barsOwed = undefined; // another life's, or nobody to give it to
+    log('info', 'state.bars_owed_dropped', { id: player.id });
+    return;
+  }
+  if (player.barsReseed || player.peerStatsAt === undefined || Date.now() - player.peerStatsAt > PEER_STATS_FRESH_MS) return;
+  player.barsOwed = undefined;
+  const claim: LTable = new Map();
+  for (const k of ['hp', 'mp', 'ft'] as const) {
+    const have = d[k];
+    if (!have || o[k] === 0) continue;
+    const bar: LTable = new Map();
+    bar.set('c', have.c); bar.set('b', have.b); bar.set('d', o[k]);
+    claim.set(k, bar);
+  }
+  if (claim.size === 0) return;
+  handleStatsDynamic(ctx, player, claim);
+  log('info', 'state.bars_owed', { id: player.id, hp: Math.round(o.hp), mp: Math.round(o.mp), ft: Math.round(o.ft) });
+}
+
 function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolean {
   const hp = parseDynamicStat(body.get('hp'));
   const mp = parseDynamicStat(body.get('mp'));
@@ -761,11 +829,9 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // while the character wears the jury rig (its equipped set, or the item's own global), once per
       // session; any other drop, a raise, or a second one is still the step rule's.
       if (k === 'hp' && player.wraithShockAt === undefined) {
-        const drop = have.b - v.b;
-        const worn = Object.values(player.equipRelayed ?? lycanDoc?.equipment ?? {}).some((id) => String(id).toLowerCase() === 'wraithguard_jury_rig')
-          || Object.entries(lycanDoc?.globals ?? {}).some(([g, gv]) => g.toLowerCase() === 'wraithguardequipped' && gv === 1);
-        if (worn && v.b >= 1 && drop >= WRAITH_SHOCK_MIN && drop <= WRAITH_SHOCK_MAX) {
+        if (isWraithShock(player, lycanDoc, have.b, v.b)) {
           player.wraithShockAt = nowMs;
+          if (player.charId) ctx.store.update(player.charId, markWraithShock);
           log('info', 'state.wraithguard_shock', { from: player.name, before: Math.round(have.b), after: Math.round(v.b) });
           return v.b;
         }
@@ -822,6 +888,9 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
     // peer reports that modified maximum as `m` (avatars.lua avatarStatsTick). Capped at the base,
     // a cast from a fortified pool came out as no change at all (free) and a potion under the
     // fortified maximum stopped at the base. The ceiling is the PEER's word, never the client's.
+    // Finding 2930: a change said as `d` is one the page measured, in tenths, and it says it once: half a point of a slow
+    // healing (one or two a second) is no rounding. The half point stays for a bar without `d`, which is whole numbers.
+    const leastOf = (d: number | undefined): number => (d !== undefined ? 0.04 : 0.5);
     const capOf = (k: 'hp' | 'mp' | 'ft', b: number): number => {
       const m = player.peerMax?.[k];
       return m !== undefined && m > b && Math.abs(b - (cur?.[k]?.b ?? b)) < 0.5 ? m : b;
@@ -854,7 +923,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       const d = gainOf(k);
       const top = capOf(k, b);
       const want = Math.min(d !== undefined ? have.c + Math.max(0, d) : v.c, top);
-      if (want > have.c + 0.5 || b !== have.b) return { c: Math.max(want, Math.min(have.c, top)), b };
+      if (want > have.c + leastOf(d) || b !== have.b) return { c: Math.max(want, Math.min(have.c, top)), b };
       return undefined;
     };
     // MAGICKA IS THE CLIENT'S IN BOTH DIRECTIONS. The avatar never casts (avatar.lua maps the
@@ -875,7 +944,7 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
       // (CombatCast); none pressed = a spend that cures nothing (a table that knows effects).
       if (d !== undefined && d < -0.5) noteMagickaSpend(player);
       const want = Math.max(0, Math.min(d !== undefined ? have.c + d : v.c, capOf('mp', b)));
-      return (Math.abs(want - have.c) > 0.5 || b !== have.b) ? { c: want, b } : undefined;
+      return (Math.abs(want - have.c) > leastOf(d) || b !== have.b) ? { c: want, b } : undefined;
     };
     const r = { hp: hp && raise('hp', hp), mp: mp && spend(mp), ft: ft && raise('ft', ft) };
     // A FALL THE OWNER'S ENGINE MEASURED (identity.lua fallWatch). Under the WoW model the avatar
@@ -1018,6 +1087,8 @@ function handleStatsDynamic(ctx: StateCtx, player: Player, body: LTable): boolea
   }
   const died = hp.c <= 0;
   ctx.store.update(player.charId, (doc) => {
+    if (isWraithShock(player, doc, doc.stats?.dynamic?.hp?.b, hp.b)) markWraithShock(doc); // before the bars below
+    if (!died) ctx.noteHealth?.(doc, hp.c); // finding 2600: up again; a death of the page's own it says itself
     doc.stats = { ...doc.stats, dynamic: { hp, mp, ft } };
   }, died ? 'now' : 'sweep');
   const msg = { id: player.id, hp, mp, ft, speed: baseSpeed(ctx, player) };
@@ -2305,25 +2376,28 @@ export const LEFT_GRACE_MS = 5_000;
 const MAX_LEFT_IDS = MAX_INVENTORY; // finding 1957: an arrest or a full bag set down takes off as many kinds as a pack holds
 
 function noteLeft(player: Player, before: ReadonlyMap<string, number>, out: readonly { id: string; n: number }[], nowMs: number,
-  held: ReadonlyMap<string, number> = before): void {
+  held: ReadonlyMap<string, number> = before, declared: ReadonlyMap<string, number> = new Map(), known: (id: string) => number = () => 0): void {
   const now = new Map<string, number>();
   for (const i of out) now.set(i.id, (now.get(i.id) ?? 0) + i.n);
   const left = player.invLeft;
   if (left) {
     for (const [id, e] of left) {
-      const back = (now.get(id) ?? 0) - (before.get(id) ?? 0);
+      const back = (now.get(id) ?? 0) - (before.get(id) ?? 0) - known(id); // finding 1559: a quest's ring is not the dropped one come back
       if (nowMs - e.at > LEFT_GRACE_MS) left.delete(id);
-      else if (back > 0) { if (e.n > back) e.n -= back; else left.delete(id); }
+      else if (back > 0) { leavingBack(player, id, back); if (e.n > back) e.n -= back; else left.delete(id); }
     }
   }
   // OT3-666: `held` = the doc plus the credits this declaration clears (handleInventory).
   for (const [id, had] of held) {
-    const gone = had - (now.get(id) ?? 0);
+    // Finding 1500: what the page still shows has not left, whether or not it was stored (a take on its way is stored by the
+    // take itself, OT3-736). Counted as gone, it paid for the put or drop that followed, and the record kept it as well.
+    const gone = had - Math.max(now.get(id) ?? 0, declared.get(id) ?? 0);
     if (gone <= 0) continue;
+    leavingTold(player, id, gone); // finding 2168: a drop or put not decided yet took it
     const l = (player.invLeft ??= new Map());
     if (!l.has(id) && l.size >= MAX_LEFT_IDS) continue;
     const e = l.get(id);
-    l.set(id, { n: (e?.n ?? 0) + gone, at: nowMs });
+    l.set(id, { n: (e?.n ?? 0) + gone, at: nowMs, packs: player.packsTold ?? 0 });
   }
   if (player.invLeft?.size === 0) delete player.invLeft;
 }
@@ -2351,7 +2425,10 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   // OT3-177: accepted and not persisted while a trade's apply is in flight; the doc already
   // holds the post-trade inventory and this declaration may predate it.
   if (player.tradeHoldUntil !== undefined) {
-    if (Date.now() < player.tradeHoldUntil) return true;
+    // Finding 1118: a pack that says every one of them is in it is no older than the doc: what was used up since then counts at
+    // once, not 2.5 s later, when the page may be closed. Every answer came before it on the same line (appliesSent is empty).
+    const whole = player.appliesCount !== undefined && !player.appliesSent?.length && finite(body.get('applies')) === player.appliesCount;
+    if (!whole && Date.now() < player.tradeHoldUntil) return true;
     delete player.tradeHoldUntil;
   }
   if (items.size > MAX_INVENTORY) {
@@ -2401,6 +2478,12 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     out.push(...had.map((i) => ({ ...i })));
     refusals.refuse(player, 'inventory_shape', 'count_out_of_range', { detail: { item: id } });
   }
+  // OT3-278: the newest SelfItemStates counter this client had applied when it took this
+  // snapshot. Absent from an older client: its claims are taken as before.
+  const seenRaw = finite(body.get('statesSeen'));
+  const statesSeen = seenRaw !== undefined && Number.isInteger(seenRaw) && seenRaw >= 0 ? seenRaw : undefined;
+  const right = putRight(player, statesSeen, before, out); // findings 2163, 2168: what was refused and not heard yet
+  out = right.out;
   // OT3-666: WHAT THE PACK HELD since the last declaration: the doc plus every credit
   // (PlayerItemAcquired) this declaration is about to clear. An item acquired and used up, or
   // dropped, between two declarations was never in the doc: this declaration (the client sends
@@ -2420,7 +2503,17 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   const nowN = new Map(out.map((i) => [i.id, i.n]));
   const usedUp = [...held].filter(([id, n]) => (nowN.get(id) ?? 0) < n).map(([id]) => id);
   if (usedUp.length > 0) cureCheck.noteCause(player, 'item', cureCheck.effectsOfIds(usedUp.slice(0, 16)));
+  if (usedUp.length > 0 && !player.system && player.lastTalkKey !== undefined) ctx.leftInTalk?.(player, usedUp);
+  const shown = new Map<string, number>();
+  for (const i of out) shown.set(i.id, (shown.get(i.id) ?? 0) + i.n);
   out = budgetInventory(ctx, player, before, out); // OT3-278 (false-positives F3) replaces the whole-snapshot caps
+  // Finding 1500: a take not decided yet has been told, and this pack does not show all of it: what is missing was dropped or used up
+  // already. The take brings that much less when it lands, else the thing lies on the floor and is in the pack.
+  for (const [id, credited] of player.pendingAcquired ?? []) {
+    const stored = out.reduce((k, i) => k + (i.id === id ? i.n : 0), 0);
+    const gone = Math.min(credited, ledgerOfTakes(player, id)) - ((shown.get(id) ?? 0) - stored); // the rest is deferred (OT3-736)
+    if (gone > 0) notePaidAhead(player, id, gone);
+  }
   { const at = Date.now(); noteDeclaredAhead(player, before, out, (id) => itemSources.serverCredit(player, id, at), at); } // OT3-886: a take landing after this is this gain
   // OT3-539: a server-seen fall of the pack's gold keeps what it held before (merchantGold:
   // a purchase's paid-in claim is bounded by gold the pack really had, even once the snapshot
@@ -2437,6 +2530,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     const recent = player.goldPeak && now - player.goldPeak.at <= GOLD_PEAK_MS ? player.goldPeak.n : 0;
     player.goldPeak = { n: Math.max(goldBefore, recent), at: now };
     packGoldFell(player, goldBefore - goldAfter, now); // OT3-668: pays a service fee the purse took
+    ctx.goldFell?.(player.charId, goldBefore - goldAfter, goldBefore); // finding 1960
   }
   { const late = unpaidFee(player); if (late) noteUnpaidFee((a, k) => ctx.noteAnomaly?.(a, k), player, late); } // OT3-668
   // PER-ITEM STATE, carried alongside rather than folded into the counts. `out` keeps its exact
@@ -2448,20 +2542,23 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
   countInventory(player, before, out); // OT3-189
   itemSources.observe(player, before, out); // OT3-278: observe only, reads both maps
   const ownKinds = new Map<string, string>();
-  const states = parseItemStatesL(tbl(body.get('itemStates')), ctx.itemMax, ownKinds, ctx.ownKind);
-  // OT3-278: the newest SelfItemStates counter this client had applied when it took this
-  // snapshot. Absent from an older client: its claims are taken as before.
-  const seenRaw = finite(body.get('statesSeen'));
-  const statesSeen = seenRaw !== undefined && Number.isInteger(seenRaw) && seenRaw >= 0 ? seenRaw : undefined;
-  player.statesDeclared = states; // finding 1700
+  const told = parseItemStatesL(tbl(body.get('itemStates')), ctx.itemMax, ownKinds, ctx.ownKind);
+  player.statesDeclared = told; // finding 1700
+  // Of a thing whose refusal is unheard the record's own stacks stand, wear, charge and soul: the page's are without what comes back.
+  const states = right.ids.size === 0 ? told : Object.fromEntries([
+    ...Object.entries(told).filter(([id]) => !right.ids.has(id.toLowerCase())),
+    ...Object.entries(ctx.store.getCached(player.charId)?.itemStates ?? {}).filter(([id]) => right.ids.has(id.toLowerCase())).map(([id, b]) => [id, b.map((st) => ({ ...st }))] as const)]);
   observeItemRestore(player, ctx.store.getCached(player.charId)?.itemStates, states, before, out, Date.now(), statesSeen); // OT3-322 M1, OT3-328
   takesDeclared(player, out, !player.invDeclared); // finding 915
   player.invDeclared = true; // OT3-673: this session has declared its pack (handleItemAcquired)
+  let soulKept = (_id: string, _soul: string): boolean => false;
   ctx.store.update(player.charId, (doc) => {
     const storedStates = doc.itemStates ?? {};
     doc.inventory = out;
-    if (doc.openTakes) { const open = savedTakes(player); if (open) doc.openTakes = open; else delete doc.openTakes; } // finding 915
+    if (doc.openTakes || player.openTakes?.length) { const open = savedTakes(player); if (open) doc.openTakes = open; else delete doc.openTakes; } // finding 915
+    delete doc.undoneTakes; // finding 1559: settled by this session's first declaration
     delete doc.invSrv; // OT3-278: the client has spoken since; nothing is the server's alone now
+    if (right.ids.size > 0) markServerInv(doc, right.ids); // but for what it has not heard yet
     delete doc.gives; delete doc.raises; // finding 1381: it came back, and has them
     settleStandings(doc); // finding 1385
     // Phase 4D one-writer rule for item STATE: while the peer reports the avatar's wear /
@@ -2474,7 +2571,19 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // back, a worn sword is not repaired (core/leftstates.ts). Gold leaving the pack in this
     // declaration is a barter buy's tell (the server does not see the sale): a new item then.
     const parkAt = Date.now();
-    const parkedOf = goldAfter < goldBefore ? undefined : (rid: string) => parkedStates(player.charId, rid, parkAt);
+    const parkedNow = new Map<string, ItemStateDoc[]>(), parkedBack = new Map<string, Set<number>>();
+    const parkedOf = goldAfter < goldBefore ? undefined : (rid: string) => { const list = parkedStates(player.charId, rid, parkAt); parkedNow.set(rid, list); return list; };
+    // OT3-3843: a soul on its way back is remembered twice at most, and spent once: as a note of the pickup, and with the states that left the pack.
+    const soulOf = (rid: string, soul: string): boolean => {
+      if (!takePickedSoul(player, rid, soul, parkAt, soulsOf(storedStates, rid.toLowerCase(), soul.toLowerCase()) > 0, parkedBack.get(rid))) return false;
+      const list = parkedNow.get(rid), left = list && parkedStates(player.charId, rid, parkAt);
+      list?.forEach((st, i) => { if (st.soul !== undefined && left![i]?.soul === undefined) delete st.soul; });
+      return true;
+    };
+    const soulBack = (rid: string, st: ItemStateDoc): void => {
+      pickedSoulBack(player, rid, { soul: st.soul });
+      parkedBack.set(rid, (parkedBack.get(rid) ?? new Set()).add(parkedNow.get(rid)!.indexOf(st))); // (spendParked takes it off the list)
+    };
     if (!peerStatesFresh) {
       // OT3-968: NOT WHOLESALE EITHER. With no fresh peer report (a lagging or restarting peer,
       // a cell transfer -- or a client withholding its input frames, which stops the reports)
@@ -2484,7 +2593,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
         claim: states, record: storedStates, countNow: new Map(out.map((i) => [i.id, i.n])),
         causes: staleCauses(player, storedStates, states, ownKinds, before, out, goldAfter < goldBefore, ctx.itemMax),
         max: (rid) => ctx.itemMax?.(rid),
-        pickedSoul: (rid, soul) => takePickedSoul(player, rid, soul),
+        pickedSoul: soulOf, soulBack,
         stalePeer: (rid, i) => stalePeerChange(player, rid, i, statesSeen),
         parked: parkedOf, countBefore: before,
       });
@@ -2512,7 +2621,7 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
         claim: states, record: storedStates, countNow: new Map(out.map((i) => [i.id, i.n])),
         causes: staleCauses(player, storedStates, states, ownKinds, before, out, goldAfter < goldBefore, ctx.itemMax),
         max: (rid) => ctx.itemMax?.(rid),
-        pickedSoul: (rid, soul) => takePickedSoul(player, rid, soul),
+        pickedSoul: soulOf, soulBack,
         // OT3-278: a snapshot taken before this client applied the peer's latest change to a
         // stack (wear, a drain) is not a claim about it: the record's stack stands.
         stalePeer: (rid, i) => stalePeerChange(player, rid, i, statesSeen),
@@ -2534,7 +2643,9 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // count OT3-736 deferred: the take brings it when it lands).
     // A new id the budget held back (invHeld) keeps its claimed stack the same way until it is paid.
     { const at = Date.now(); checkRecordStates(doc, 'declaration', player.name, { slack: (id) => takesInFlight(player, id, at) + (player.invHeld?.get(id) ?? 0) }); }
-    stampItemStates(player, storedStates, doc.itemStates ?? {}, 'v');
+    stampItemStates(player, storedStates, doc.itemStates ?? {}, 'v', selfRecharge(player));
+    const now = doc.itemStates ?? {};
+    soulKept = (id, soul) => soulsOf(now, id, soul) > 0 && soulsOf(now, id, soul) >= soulsOf(storedStates, id, soul); // finding 2768
     markItemStates(player);
     // Phase 4D owner->avatar sync: the peer's copy must track what the player carries --
     // a weapon picked up mid-session has to be IN the avatar's hands for 4C to compute the
@@ -2544,12 +2655,18 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
     // page's next declaration, every two seconds of a fight; the pack is the one it was last sent and nothing in it is the page's.
     if (player.sheetStatesDue !== false || packLine(out) !== player.sheetPack || Date.now() - (player.sheetSentAt ?? 0) >= SHEET_AGAIN_MS) sendAvatarRefresh(ctx, player, doc);
   });
-  noteLeft(player, before, out, Date.now(), held); // OT3-591; OT3-666: credits that never reached a declaration too
+  const known = (id: string): number => Math.min(player.knownGains?.get(id) ?? 0, player.pendingAcquired?.get(id) ?? 0);
+  noteLeft(player, before, out, Date.now(), held, shown, known); // OT3-591; OT3-666: credits that never reached a declaration too
   // The snapshot now accounts for everything credited since the last one, so the credit is
   // spent. Clearing here (rather than expiring on a timer) is what keeps the ledger from
   // double-counting: credit and snapshot are the same items seen twice.
+  pickedSoulsTold(player, soulKept); // finding 2768
   player.pendingAcquired?.clear();
+  player.knownGains?.clear(); // finding 1559
   player.serverCredited?.clear(); // OT3-278
+  player.lineCredited?.clear(); // finding 2164
+  player.takeReports?.clear(); // finding 1500
+  player.loneReports?.clear();
   { const sum = new Map<string, number>(); for (const i of out) sum.set(i.id, (sum.get(i.id) ?? 0) + i.n); settleOwedGives(player, sum); } // OT3-1063 (finding 098)
   ctx.packDeclared?.(player); // finding 884
   // OT3-278 (wire F4): a slot left out for want of the item gets its answer now.
@@ -2564,23 +2681,118 @@ function handleInventory(ctx: StateCtx, player: Player, body: LTable): boolean {
 // is guarded separately (IMPLAUSIBLE_STACK / IMPLAUSIBLE_DISTINCT above).
 function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolean {
   const id = recordId(body.get('id'));
-  const n = finite(body.get('n'));
+  let n = finite(body.get('n'));
   const cap = id === GOLD ? MAX_GOLD : MAX_COUNT;
   if (!id || n === undefined || !Number.isInteger(n) || n < 1 || n > cap) return false;
   // OT3-629: a conjured bound item is no acquisition. Credited, it was folded into the doc by a
   // logout before the next snapshot: a permanent Bound Dagger on relog.
   if (isConjuredBound(id)) return true;
-  if (body.get('script') !== true) player.itemsReported = (player.itemsReported ?? 0) + 1; // finding 1899
-  takeArrived(player, id, n); // finding 915
+  const line = body.get('script') === true; // finding 1500: what came another way than off the ground
+  const ofTake = line ? 0 : reportOfTake(player, id, n);
+  if (!line) {
+    player.itemsReported = (player.itemsReported ?? 0) + 1; // finding 1899
+    const k = id.toLowerCase(), got = player.lastBarter?.got; // finding 2517: on the ledger, not once more
+    let left = n - ofTake;
+    if (left > 0) noteCame(player, { id: k, n: left, at: Date.now(), told: true });
+    for (const g of player.goldUntold?.goods ?? []) if (g.id === k) { const m = Math.min(g.n, left); g.n -= m; left -= m; }
+    if (left > 0 && got?.has(k)) { got.set(k, got.get(k)! - left); player.lastBarter!.goods = true; } // finding 2981: something of that trade was heard
+  }
+  owedBeside(player, id, ofTake); // finding 1542
+  const given = line ? 0 : ofGive(player, id, n - ofTake, pickedUpAt(player, id));
+  // Finding 1559: of what this report puts on the ledger, what has a source the server knows: no dropped thing come back (noteLeft).
+  const known = (from: number, of: number): void => {
+    const add = Math.min(of, (player.pendingAcquired?.get(id) ?? 0) - from), m = (player.knownGains ??= new Map());
+    if (add > 0 && (m.has(id) || m.size < MAX_INVENTORY)) m.set(id, (m.get(id) ?? 0) + add);
+  };
+  if (given > 0) {
+    itemGiven(ctx, player, id, given, false);
+    const was = player.pendingAcquired?.get(id) ?? 0;
+    if (!creditReport(ctx, player, id, given, true, 0, false)) return false;
+    known(was, given);
+    if (given === n) return true;
+    n -= given;
+  }
+  let ground = 0; // off the ground, a thing of the game's files
+  const souls: string[] = [];
+  if (line) { itemGiven(ctx, player, id, n, true); ctx.lineGave?.(player, id); }
+  // Finding 1500: said again in a new session, of an id the server moved itself: the report of that move. The first declaration tells.
+  else if (n > ofTake) ground = takeArrived(player, id, n, (!player.invDeclared && ctx.store.getCached(player.charId)?.invSrv?.includes(id.toLowerCase()))
+    || takesInFlight(player, id) > 0 || (player.serverCredited?.get(id) ?? player.serverCredited?.get(id.toLowerCase()) ?? 0) + (player.lineCredited?.get(id.toLowerCase()) ?? 0) > 0, souls); // finding 915
+  const led = player.pendingAcquired?.get(id) ?? 0;
+  const ok = creditReport(ctx, player, id, n, line, ofTake);
+  known(led, line ? n : ofTake + ground);
+  if (ok) filledIn(ctx, player, id, souls, (player.pendingAcquired?.get(id) ?? 0) - led - ofTake);
+  const coins = id === GOLD && !line ? (player.pendingAcquired?.get(id) ?? 0) - led - ofTake : 0;
+  if (coins > 0) player.goldSaid = { n: (player.goldSaid?.n ?? 0) + coins, last: coins, at: Date.now(), packs: player.packsTold ?? 0 }; // finding 1899
+  return ok;
+}
+
+/** How many of `id` in these states hold `soul`. */
+function soulsOf(states: Record<string, ItemStateDoc[]>, id: string, soul: string): number {
+  let n = 0;
+  for (const [k, list] of Object.entries(states)) if (k.toLowerCase() === id) for (const s of list) if (s.soul?.toLowerCase() === soul) n += s.n ?? 1;
+  return n;
+}
+
+/** Finding 2768: a filled gem of the game's files has been picked up, and the page says so by id and count. It goes into the record at once, filled,
+ *  not onto the count that waits for the next pack: what became of it before that pack (a logout, a chest, a drop) went without its soul. */
+function filledIn(ctx: StateCtx, player: Player, id: string, souls: readonly string[], room: number): void {
+  if (souls.length === 0 || room <= 0 || !ctx.store.getCached(player.charId)?.inventory) return;
+  const lay = souls.slice(0, room).filter((soul) => takePickedSoul(player, id, soul)).map((soul) => ({ n: 1, soul }));
+  if (lay.length > 0) gainsIn(ctx.store, player, id, lay.length, lay);
+}
+
+/** Finding 2773: before a drop or put of `id` is judged by the stacks of the record: what of it waits for the next pack, and is known to be the
+ *  character's, stands there as well, as new. Else the drop of the new one was taken for the worn one of the record, or the other way round.
+ *  Not what a container's take was reported for before it was decided: the take brings that itself. */
+export function gainsBefore(store: StateCtx['store'], player: Player, id: string): void {
+  const states = store.getCached(player.charId)?.itemStates;
+  const key = states && Object.keys(states).find((k) => k.toLowerCase() === id.toLowerCase());
+  if (!key || states![key]!.length === 0) return;
+  gainsIn(store, player, id, Math.min((player.pendingAcquired?.get(id) ?? 0) - ledgerOfTakes(player, id), player.otherGains?.get(id.toLowerCase()) ?? 0), []);
+}
+
+/** `n` of `id` go from the count that waits for the next pack into the record, in the states `lay` (none: as new). */
+function gainsIn(store: StateCtx['store'], player: Player, id: string, n: number, lay: readonly ItemStateDoc[]): void {
+  if (n <= 0) return;
+  const led = player.pendingAcquired!, left = led.get(id)! - n;
+  if (left > 0) led.set(id, left); else led.delete(id);
+  noteOtherGain(player, id, -n);
+  itemSources.applied(player, id, n); // the record holds it now: it explains no later gain
+  store.update(player.charId, (doc) => {
+    const inv = (doc.inventory ??= []), have = inv.find((i) => i.id.toLowerCase() === id.toLowerCase()), before = have?.n ?? 0;
+    const map = (doc.itemStates ??= {}), key = Object.keys(map).find((k) => k.toLowerCase() === id.toLowerCase()) ?? id, had = map[key] ?? [];
+    const plain = before - had.reduce((s, st) => s + (st.n ?? 1), 0); // units the record lists nothing of
+    map[key] = lay.length > 0 ? creditStates(had, lay, before, n) : [...had.map((st) => ({ ...st })), { n: Math.max(0, plain) + n }];
+    if (have) have.n += n; else inv.push({ id, n });
+    stampItemStates(player, { [key]: had }, { [key]: map[key]! }, 'v'); // as a take out of a chest (server.ts valueMoved)
+    checkRecordStates(doc, 'credit', player.name, { id });
+    if (doc.openTakes) doc.openTakes = savedTakes(player); // its pickup is settled, in the same write
+  });
+}
+
+/** Finding 1500: `n` of `id` in the pack came another way than off the ground: a quest's line, or the server's own give. */
+function itemGiven(ctx: StateCtx, player: Player, id: string, n: number, line: boolean): void {
+  takesBehind(player, id, n);
+  owedBehind(player, id, n, line);
+  if (player.openTakes?.length && ctx.store.getCached(player.charId)) ctx.store.update(player.charId, (doc) => { doc.openTakes = savedTakes(player); }, 'sweep'); // for a killed server
+  noteOtherGain(player, id, n);
+}
+
+/** `line`: no pickup and no take; `spoken`: a quest line gave it, not the server. */
+function creditReport(ctx: StateCtx, player: Player, id: string, n: number, line: boolean, ofTake: number, spoken = line): boolean {
+  const cap = id === GOLD ? MAX_GOLD : MAX_COUNT;
   // OT3-278: what the server already credited into the doc is not credited twice.
   // (OT3-673: a trade's ids are the offer's, lowercase; a report may spell the record its own way.)
-  const sid = player.serverCredited?.has(id) ? id : id.toLowerCase();
-  const pre = player.serverCredited?.get(sid) ?? 0;
+  // Finding 2164: a quest line's report is of what a line gave. Spent on a gift the page has not reported yet, the line's gold was gone.
+  const credited = spoken || !((player.serverCredited?.get(id) ?? player.serverCredited?.get(id.toLowerCase()) ?? 0) > 0) ? player.lineCredited : player.serverCredited;
+  const sid = credited?.has(id) ? id : id.toLowerCase();
+  const pre = credited?.get(sid) ?? 0;
   if (pre > 0) {
     const use = Math.min(pre, n);
-    if (pre > use) player.serverCredited!.set(sid, pre - use); else player.serverCredited!.delete(sid);
+    if (pre > use) credited!.set(sid, pre - use); else credited!.delete(sid);
     if (n === use) return true;
-    return handleItemAcquired(ctx, player, new Map<unknown, unknown>([['id', id], ['n', n - use], ['script', body.get('script')]]) as LTable);
+    return creditReport(ctx, player, id, n - use, line, ofTake, spoken);
   }
   // OT3-673: THE SAME DOUBLE CREDIT ACROSS A SESSION BREAK. The note above lives in the session;
   // a report the dead connection swallowed is replayed from the client's outbox into the next
@@ -2591,11 +2803,21 @@ function handleItemAcquired(ctx: StateCtx, player: Player, body: LTable): boolea
   // inventory"), and the client is setting its pack to it.
   // Finding 1384: except what a quest line gave (`script`). It is no copy of what the server moved, and what the record
   // counts of it already is absorbed above (creditListed).
-  if (!player.invDeclared && body.get('script') !== true && ctx.store.getCached(player.charId)?.invSrv?.includes(id.toLowerCase())) {
+  if (!player.invDeclared && !line && ctx.store.getCached(player.charId)?.invSrv?.includes(id.toLowerCase())) {
+    noteReportedEarly(player, id, Math.min(n, ofTake), true); // finding 1500
+    noteLoneReport(player, id, n - ofTake, true);
     log('info', 'state.acquired_replay_ignored', { player: player.name, item: id, n, note: 'the server changed this id itself (invSrv); its record stands until the first declaration' });
     return true;
   }
-  owedArrived(player, id, n, undefined, body.get('script') === true); // finding 735
+  if (!line) {
+    const gain = gainReported(player, id, n); // findings 2163, 2168: no gain, a refused thing on its way out or back
+    if (gain <= 0) return true;
+    n = gain;
+    noteReportedEarly(player, id, Math.min(n, ofTake), false); // finding 1500
+    noteLoneReport(player, id, n - ofTake, false);
+    noteToldGain(player, id, n - ofTake); // finding 2980
+  }
+  if (n > ofTake) owedArrived(player, id, n - ofTake, undefined, spoken); // finding 735; what came out of a container is no gift (1542)
   const led = (player.pendingAcquired ??= new Map<string, number>());
   // Bounded by the same breadth limit the snapshot uses, so a client cannot grow this map
   // without bound between snapshots.
@@ -2620,6 +2842,19 @@ const INTELLIGENCE = 1;
 const WEREWOLF_HEALTH = WEREWOLF_HEALTH_MULT; // OT3-899: one number with repairBases
 // OT3-835: ouch_wraithguard's ModHealth is -200 - Random 25 (200..224); a little slack either side.
 const WRAITH_SHOCK_MIN = 195, WRAITH_SHOCK_MAX = 230;
+const JURY_RIG = 'wraithguard_jury_rig';
+/** Is this fall of the health maximum the one that putting the jury rig on deals? */
+function isWraithShock(player: Player, doc: PlayerDoc | undefined, from: number | undefined, to: number): boolean {
+  if (from === undefined || to < 1 || from - to < WRAITH_SHOCK_MIN || from - to > WRAITH_SHOCK_MAX) return false;
+  return Object.values(player.equipRelayed ?? doc?.equipment ?? {}).some((id) => String(id).toLowerCase() === JURY_RIG)
+    || Object.entries(doc?.globals ?? {}).some(([g, gv]) => g.toLowerCase() === 'wraithguardequipped' && gv === 1);
+}
+/** Finding 2669: the loss goes on the record with the item's own mark, in one write. The page files an item's locals every 5 s: a character
+ *  who came back from the seconds between had the loss and not the mark, and the gauntlet they wear took as much again. */
+function markWraithShock(doc: PlayerDoc): void {
+  const all = (doc.itemVars ??= {});
+  all[JURY_RIG] = { ...all[JURY_RIG], doonce: 1 };
+}
 // ...and one place the harness widens it. A headless bot's frame IS its input cadence.
 const HARNESS_DRIVING_MS = 60_000;
 const drivingWindowMs = (ctx: StateCtx): number => (ctx.harness ? HARNESS_DRIVING_MS : INPUT_DRIVING_MS);
@@ -2778,9 +3013,12 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
       else wk = undefined;
     }
     ctx.store.update(p.charId, (doc) => {
+      // Finding 2600: a fall counts only from a body seen alive since the last respawn. One the simulator builds after
+      // the respawn, from the sheet of the join, comes out dead: that is the death already waited out (722).
+      if (p.resurrectedAt === undefined) ctx.noteHealth?.(doc, hp.c);
       const keep = Math.max(wk ?? 0, doc.stats?.werewolfKills ?? 0);
       doc.stats = { ...doc.stats, dynamic: { hp, mp, ft }, ...(keep > 0 ? { werewolfKills: keep } : {}) };
-    }, transition ? 'now' : 'sweep');
+    }, transition || (died && (hpBefore ?? 0) > 0) ? 'now' : 'sweep');
     // Finding 590: only to a wolf. A man's count is last night's, and the owner's engine begins the
     // next night at 0 before this server hears of the change.
     const wolfDoc = ctx.store.getCached(p.charId);
@@ -2791,7 +3029,12 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     // by everyone near, on the blocker's copy, which raises its shield for it.
     const blkRaw = e.get('blk');
     const blk = typeof blkRaw === 'string' && /^(Light|Medium|Heavy) Armor Hit$/.test(blkRaw) ? { blk: blkRaw } : {};
-    const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p), ...(e.get('kdb') === true ? { kd: true } : {}), ...blk };
+    // Finding 2675: the line a blow made their body cry out, picked by the peer's engine: for the owner and for everyone near.
+    const cryRaw = e.get('cry');
+    const cry = typeof cryRaw === 'string' && cryRaw.length <= 128 && /^[^\x00-\x1f]+\.(mp3|wav)$/i.test(cryRaw) ? { cry: cryRaw } : {};
+    const armRaw = e.get('arm'); // finding 2781: the armour the blow met, for the same ears
+    const arm = typeof armRaw === 'string' && /^(Light|Medium|Heavy) Armor Hit$/.test(armRaw) ? { arm: armRaw } : {};
+    const msg = { id: p.id, hp, mp, ft, speed: baseSpeed(ctx, p), ...(e.get('kdb') === true ? { kd: true } : {}), ...blk, ...cry, ...arm };
     // OT3-509: per player per peer report (N reports a second): the 3x3 from the interest index.
     // Finding 1023: the drift of fatigue and magicka goes to those beside them; the others are told once a second, and
     // at once of anything that shows. Somebody who has just come has heard nothing yet and is told everything.
@@ -2809,7 +3052,8 @@ export function handleAvatarStatsBatch(ctx: StateCtx, sender: Player, value: LVa
     const rs = e.get('rs'); // finding 1373: a spell of theirs, or one cast at them, was fully resisted on the peer
     p.peer.sendEvent('SelfStats', { hp, mp, ft, kd: e.get('kd') === true,
       ...(wkOut !== undefined && wkOut > 0 ? { wk: wkOut } : {}),
-      ...blk, ...(rs === 'self' || rs === 'target' || rs === 'both' ? { rs } : {}) });
+      ...blk, ...cry, ...arm, ...(rs === 'self' || rs === 'target' || rs === 'both' ? { rs } : {}) });
+    settleBarsOwed(ctx, p); // finding 2601
   }
 }
 
@@ -2976,6 +3220,12 @@ function naturalChargeSince(player: Player, now: number): number {
   const restH = Math.max(0, (player.restHoursTotal ?? 0) - (player.itemStatesRestMark ?? 0));
   return (Math.max(0, now - base) / 1000 + restH * REAL_S_PER_REST_HOUR) * STALE_RECHARGE_PER_S;
 }
+/** Finding 2502: the most a weapon's charge has risen on its own since the last declaration, as the game does it: a twentieth of a point a second.
+ *  The body recharges as well, but not over a rest: 0 then, and the page's figure goes to it. */
+export function selfRecharge(player: Player, now = Date.now()): number {
+  if (player.itemStatesAt === undefined || (player.restHoursTotal ?? 0) > (player.itemStatesRestMark ?? 0)) return 0;
+  return Math.max(0, now - player.itemStatesAt) / 1000 * 0.05 * 1.5 + 0.1; // (half as much again, and two seconds: declarations do not arrive evenly)
+}
 /** OT3-973: what explains a raise at a drop (core/dropstate.ts): a smith's repair service seen
  *  lately (with gold gone), and the natural recharge since the last declaration. A hammer's use
  *  or a soul gem spent shows only in a declaration, so a drop cannot see one. */
@@ -2996,7 +3246,7 @@ function markItemStates(p: Player, now = Date.now()): void {
 function parkJudged(player: Player, r: StaleJudgeResult, now: number): void {
   for (const [rid, used] of Object.entries(r.fromParked)) spendParked(player.charId, rid, used, now);
   // OT3-992: tagged declared -- a drop or put this declaration overtook draws on them.
-  for (const [rid, gone] of Object.entries(r.left)) parkLeftStates(player.charId, rid, gone, now, true);
+  for (const [rid, gone] of Object.entries(r.left)) { parkLeftStates(player.charId, rid, gone, now, true); pickedSoulsAway(player, rid, gone); } // (OT3-3843)
   if (Object.keys(r.fromParked).length > 0) {
     log('debug', 'state.item_state_parked_back', { player: player.name,
       items: Object.entries(r.fromParked).map(([rid, u]) => `${rid}x${u.length}`).join(',') });
@@ -3201,9 +3451,14 @@ const MAX_STAMPS = 4096;
 // that moved AND changed in the same report is stamped as a change by this writer (one stale
 // write of that stack, bounded to it), and the peer's own positional walk (applyItemStates) is
 // the client's layout, so a body whose stacks are laid out differently writes by position.
-export function stampItemStates(p: Player, before: Record<string, ItemStateDoc[]>, after: Record<string, ItemStateDoc[]>, who: 'v' | 'pv'): void {
+// Finding 2502: `recharged`: a charge that rose by no more than this, and nothing else, is nobody's change: the item recharged by itself, on
+// the page and on the body alike. Stamped, every declaration of a weapon that is not full wrote the page's figure onto the body, and a
+// strike the body had not reported yet had cost nothing. A weapon that is full again (no figure) is stamped as before.
+export function stampItemStates(p: Player, before: Record<string, ItemStateDoc[]>, after: Record<string, ItemStateDoc[]>, who: 'v' | 'pv', recharged = 0): void {
   const same = (a: ItemStateDoc | undefined, b: ItemStateDoc | undefined): boolean =>
     a?.condition === b?.condition && a?.charge === b?.charge && a?.soul === b?.soul;
+  const byItself = (a: ItemStateDoc, b: ItemStateDoc): boolean => a.charge !== undefined && b.charge !== undefined
+    && a.charge > b.charge && a.charge - b.charge <= recharged && same({ ...a, charge: b.charge }, b);
   const statefulOf = (st: ItemStateDoc | undefined): boolean =>
     st !== undefined && (st.condition !== undefined || st.charge !== undefined || st.soul !== undefined);
   const stamps = (p.itemStateStamps ??= new Map());
@@ -3217,14 +3472,17 @@ export function stampItemStates(p: Player, before: Record<string, ItemStateDoc[]
     const used = new Set<number>(); // old indexes whose stamp has a home
     const kept = new Set<number>(); // new indexes already resolved
     const next: ({ v?: number; pv?: number } | undefined)[] = [];
-    a.forEach((st, i) => { if (i < b.length && same(st, b[i])) { next[i] = old[i]; used.add(i); kept.add(i); } });
+    a.forEach((st, i) => { if (i < b.length && (same(st, b[i]) || byItself(st, b[i]!))) { next[i] = old[i]; used.add(i); kept.add(i); } });
     a.forEach((st, i) => {
       if (kept.has(i)) return;
       if (statefulOf(st)) {
         const j = b.findIndex((bs, k) => !used.has(k) && same(st, bs) && old[k] !== undefined);
         if (j >= 0) { next[i] = old[j]; used.add(j); return; }
       }
-      if (!statefulOf(st) && old[i] === undefined) return;
+      // Finding 1697 (s2206): a state that went (the Star emptied, a blade made new) is news to the other side, also when nobody had
+      // changed that stack since the login. Without a stamp the body was never told, and its next report put the soul back.
+      const went = statefulOf(b[i]) && !a.some((x) => same(x, b[i]));
+      if (!statefulOf(st) && old[i] === undefined && !went) return;
       if (stamps.size >= MAX_STAMPS && old[i] === undefined) stamps.clear(); // bounded; a cleared stamp is "as before"
       const seq = (p.itemStateSeq = (p.itemStateSeq ?? 0) + 1);
       if (who === 'v') p.sheetStatesDue = true; // finding 2030
@@ -3245,6 +3503,16 @@ function staleClientChange(p: Player, rid: string, i: number, vSeen: number | un
   if (vSeen === undefined) return false;
   const v = p.itemStateStamps?.get(stampKey(rid, i))?.v;
   return v !== undefined && v > vSeen;
+}
+/** Finding 2502: is a charge that is `behind` the record's on the body no strike, but a body that did not recharge meanwhile (the simulator stood
+ *  still, or ran slowly)? With no word of the page's since the body's last report its figure has fallen only by a strike. Has the page had one, the
+ *  body went on from there, and the time since that report says how far it can have fallen behind; a strike costs a point. Notes the figure. */
+export function bodyWasSlow(p: Player, key: string, charge: number, behind: number, now = Date.now()): boolean {
+  const v = p.itemStateStamps?.get(key)?.v, all = (p.bodyCharges ??= new Map()), was = all.get(key);
+  if (!was && all.size >= MAX_STAMPS) all.clear();
+  all.set(key, { charge, v, at: now });
+  if (!was) return false;
+  return was.v === v ? charge >= was.charge - 0.01 : behind < Math.min(0.9, CHARGE_DRIFT + (now - was.at) / 1000 * 0.05);
 }
 /** Per record, the client stamp of each stack (0 = none), parallel to doc.itemStates. */
 function itemStatesV(p: Player | undefined, states: Record<string, ItemStateDoc[]> | undefined): Record<string, number[]> | undefined {
@@ -3338,6 +3606,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     const merged: Record<string, ItemStateDoc[]> = {};
     // OT3-1475: records where the body reported a gem empty that the record holds filled.
     const soulsKept = new Set<string>();
+    const apart: [string, number][] = []; // finding 2502: weapons whose charge on the body has moved away from the record's
     ctx.store.update(p.charId, (doc) => {
       const have = doc.itemStates ?? {};
       for (const [rid, bucket] of Object.entries(states)) {
@@ -3364,7 +3633,11 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
           if (!strikes && mine.charge !== undefined) out.charge = mine.charge;
           // Finding 1700: a body a hair behind has cast nothing. Taken, it was stamped as the body's newer word, and a
           // soul-gem recharge the page declared at that moment was thrown out as made before it.
-          else if (theirs.charge !== undefined && mine.charge !== undefined) out.charge = mine.charge - theirs.charge < CHARGE_DRIFT ? mine.charge : theirs.charge;
+          else if (theirs.charge !== undefined && mine.charge !== undefined) {
+            const behind = mine.charge - theirs.charge, slow = i >= 0 && bodyWasSlow(p, stampKey(rid, i), theirs.charge, behind), noStrike = behind < CHARGE_DRIFT || slow;
+            out.charge = noStrike ? mine.charge : theirs.charge;
+            if (i >= 0 && vSeen !== undefined && noStrike && (behind >= CHARGE_LAG || -behind >= CHARGE_DRIFT)) apart.push([rid, i]);
+          }
           // `own` (#233): the avatar never uses a lockpick or burns a torch, so its copy's
           // condition is the untouched original -- the doc's (the client's) stands.
           if (mine.own) {
@@ -3396,6 +3669,12 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
       // OT3-1475: and the body is told again: the kept soul's stacks get a client stamp, so the
       // next AvatarState writes it onto the body (avatars.lua itemStatesToApply) instead of the
       // body reporting the empty gem forever.
+      // Finding 2502: nor may a body that runs slower than the page (or on, while the page stands still) drift until it reads as a
+      // strike, or hides one: it is told the record's figure.
+      for (const [rid, i] of apart) {
+        const k = stampKey(rid, i), was = p.itemStateStamps?.get(k);
+        if (next[rid]?.[i]?.charge === have[rid]?.[i]?.charge) (p.itemStateStamps ??= new Map()).set(k, { ...was, v: (p.itemStateSeq = (p.itemStateSeq ?? 0) + 1) });
+      }
       for (const rid of soulsKept) {
         const stamps = (p.itemStateStamps ??= new Map());
         (next[rid] ?? []).forEach((st, i) => {
@@ -3411,6 +3690,7 @@ export function handleAvatarItemStatesBatch(ctx: StateCtx, sender: Player, value
     for (const [rid, bucket] of Object.entries(merged)) if (!pageHas(p.statesDeclared?.[rid], bucket)) wire[rid] = bucket as JsLike[];
     // `seq` (OT3-278): the client echoes it as PlayerInventory.statesSeen once applied.
     p.peer.sendEvent('SelfItemStates', { itemStates: wire, seq: p.itemStateSeq ?? 0 }); // bare name; the engine adds MP_
+    if (apart.length > 0 && soulsKept.size === 0) sendAvatarRefresh(ctx, p);
     if (soulsKept.size > 0) {
       metrics.avatarSoulKept.inc({}, soulsKept.size);
       log('debug', 'state.avatar_soul_kept', { player: p.name, records: [...soulsKept].slice(0, 8) });
@@ -4026,7 +4306,8 @@ const HANDLERS: Record<string, (ctx: StateCtx, player: Player, body: LTable) => 
   PlayerSelection: handleSelection, // OT3-278 (state F6)
   PlayerAppearance: handleAppearance,
   PlayerEquipment: handleEquipment,
-  PlayerStatsDynamic: handleStatsDynamic,
+  PlayerStatsDynamic: handleBarClaim,
+  PlayerBarsOwed: handleBarsOwed, // finding 2601
   PlayerAttributes: (c, p, b) => handleNumberMap(c, p, b, 'attributes'),
   PlayerSkills: (c, p, b) => handleNumberMap(c, p, b, 'skills'),
   PlayerLevel: handleLevel,
@@ -4252,7 +4533,7 @@ export function isLycanthrope(doc: PlayerDoc | undefined): boolean {
 /** Finding 595: may this character take the wolf's form at all: a lycanthrope, or whoever carries the
  *  Ring of Hircine (hircineRingScript: BecomeWereWolf for its wearer, six hours). The ring stays in the
  *  pack while it works: a wolf's inventory is shut. */
-const HIRCINE_RING = 'bm_ring_hircine';
+export const HIRCINE_RING = 'bm_ring_hircine';
 export function canTurnWolf(doc: PlayerDoc | undefined): boolean {
   return isLycanthrope(doc) || (doc?.inventory ?? []).some((i) => String(i.id).toLowerCase() === HIRCINE_RING);
 }

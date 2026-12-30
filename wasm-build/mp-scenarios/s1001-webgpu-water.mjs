@@ -15,7 +15,7 @@
 //   dock          knee-deep beside the docks (snapto onto the seabed at -9856,-73216, 32 u under
 //                 the water), facing the prison ship: its reflection, the pilings through the water;
 //   ripples       S1001_STEPS short steps there (walk: forward and back), then at once, unsettled,
-//                 down at the water round the feet: the ripples the steps left;
+//                 down at the water round the feet: the ripples, of a wake the held engine makes itself (OT3-1193);
 //   cabin, cabin-down   into Shunned Shipwreck, Cabin by PositionCell (a quest's way, _trib.mjs
 //                 jump: an interior with water at 50, flooded over its furniture, no actor in it):
 //                 across the cabin, then down into the water.
@@ -44,7 +44,8 @@
 //   decision failing rendererVerdict at the end.
 // The contact sheet (harness-out/webgpu-water/index.html, written by the pass that ends second
 // when both are on record for one engine) is the by-eye match the ticket asks for: reflections,
-// refraction, the ripples. Its ssim numbers are not a verdict; that pass FAILS a pair shot at two
+// refraction, the ripples. Its ssim numbers are not a verdict in the cabin; outdoors waves and rings are held
+// still (OT3-1193) and a pair under 0.97 FAILS that pass (stillPairVerdict), as does a pair shot at two
 // view distances, or under two skies once settled (_webgpuab.mjs acceptPairVerdict: not the same picture).
 //
 // Run it (after an OMW_WEBGPU=1 TEST_HOOKS=1 engine bake tagged morrowind:webgpu-<tag>, with
@@ -71,6 +72,8 @@ const ARRIVE_S = envNum('S1001_ARRIVE_S', SKY_ARRIVE_S);
 const SAMPLE_S = envNum('S1001_SAMPLE_S', 5);
 const STEPS = envNum('S1001_STEPS', 3);
 const UNCAPPED = process.env.S1001_UNCAPPED !== '0';
+/** S1001_TIER=high: the page on that quality step (a pair of pictures for the eye, PICTURES section 11). Without it what this card gets by itself. */
+const TIER = /^(low|mid|high)$/.test(process.env.S1001_TIER ?? '') ? `&tier=${process.env.S1001_TIER}` : '';
 
 export const windowSize = process.env.S1001_WINDOW || '1280,720';
 export const managedPeer = true;
@@ -91,7 +94,7 @@ export default async function run(ctx) {
   const chromeArgs = UNCAPPED ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [];
 
   try {
-    const a = await ctx.launchClient('water', profileQuery(), { ...BOOT, chromeArgs });
+    const a = await ctx.launchClient('water', TIER + profileQuery(), { ...BOOT, chromeArgs });
     try {
       await a.dismissTour().catch(() => {});
       pass.client(a);
@@ -142,10 +145,11 @@ export default async function run(ctx) {
             await a.cmd(`walk:0,${i % 2 ? -1 : 1},500`);
             await ctx.sleep(700);
           }
-          await reachPose(ctx, a, want, { snap: false }).catch((e) => failures.push(`${v.name}: pose after the steps: ${errMsg(e)}`));
-          await pass.shot(a, v.name, { what: v.what, dim: v.dim, settle: false });
+          // OT3-1193: held, the engine makes its own wake round the body, so it has to stand on the very spot again.
+          await reachPose(ctx, a, want, { snap: true }).catch((e) => failures.push(`${v.name}: pose after the steps: ${errMsg(e)}`));
+          await pass.shot(a, v.name, { what: v.what, dim: v.dim, still: v.still, settle: false });
         } else {
-          await pass.shot(a, v.name, { what: v.what, dim: v.dim });
+          await pass.shot(a, v.name, { what: v.what, dim: v.dim, still: v.still });
         }
         if (v.interior) {
           const z = (manifest.views.at(-1)?.pose?.z);

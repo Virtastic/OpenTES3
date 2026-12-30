@@ -16,7 +16,7 @@
 # --fast (OT3-2188): the same plans through s2073, about ten plans to a character and six browsers
 # in one world, in slices of --minutes (default 110) that go on where the last one stopped:
 #     run-quest-matrix.sh --fast [--modes "solo pair"] [--tiers "1 2"] [--slices n] [--minutes 110] \
-#       [--presets ...] [--model] [--endings] [--out <dir inside the checkout>] [--dry-run | --estimate | --merge-only]
+#       [--presets ...] [--model] [--endings | --hand] [--out <dir inside the checkout>] [--dry-run | --estimate | --merge-only]
 #   --slices n    stop after n slices (default: until nothing is left); the same command goes on
 #   pair          two strangers side by side, not a party. The order is its own: what only two can break
 #                 first (_qmfast.mjs PAIR_BLOCKS), plain talk last, so it can be cut at any minute;
@@ -27,6 +27,8 @@
 #   --tiers       1 never played and changed since 2026-12-04, 2 never played, 3 changed, 4 the rest,
 #                 5 what --endings adds
 #   --endings     also the other endings of the quests, a plan each ("hh_bankfraud+100"), after all the rest
+#   --hand        only the ways read by hand (server/tools/quest-handplans.mjs, OT3-3418), in a folder of their own;
+#                 those that need a woman or a bribe are played by --model alone
 #   --model       first play them without an engine (server/bots/questmodel.ts: CPU only, about 15 min),
 #                 so the report can tell a fault of the plan from a defect
 #   --estimate    the hours of what is left, from the pace measured in <out> once there is one
@@ -92,6 +94,7 @@ while [ $# -gt 0 ]; do
     --tiers) TIERS="$2"; shift 2 ;;
     --model) MODEL=1; shift ;;
     --endings) ENDINGS=--endings; shift ;;
+    --hand) ENDINGS=--hand; shift ;;
     -h|--help) sed -n '2,/^set -euo/{/^set -euo/!p}' "$0"; exit 0 ;;
     *) echo "run-quest-matrix.sh: unknown argument $1" >&2; exit 2 ;;
   esac
@@ -103,7 +106,7 @@ for p in $PRESETS; do
   case " $ALL_PRESETS " in *" $p "*) ;; *) echo "run-quest-matrix.sh: no preset \"$p\" (presets: $ALL_PRESETS)" >&2; exit 2 ;; esac
 done
 [ -n "$PRESETS" ] || { echo "run-quest-matrix.sh: no preset selected" >&2; exit 2; }
-if [ -z "$FAST" ] && [ -n "$TIERS$MODEL$ENDINGS" ]; then echo "run-quest-matrix.sh: --tiers, --model and --endings need --fast" >&2; exit 2; fi
+if [ -z "$FAST" ] && [ -n "$TIERS$MODEL$ENDINGS" ]; then echo "run-quest-matrix.sh: --tiers, --model, --endings and --hand need --fast" >&2; exit 2; fi
 if [ -n "$ESTIMATE" ] && [ -z "$FAST" ]; then
   PLANS_DIR="$(mktemp -d)"
   node server/tools/quest-plans.mjs --out-dir "$PLANS_DIR" --data-dir "${MWDATA_DIR:-play/mwdata}" >/dev/null
@@ -124,7 +127,7 @@ if [ -n "$FAST" ]; then
   export HARNESS_SCRIPT_CLASSES="${HARNESS_SCRIPT_CLASSES:-1}"
   case "$HARNESS_SCRIPT_CLASSES" in 1|true|on|yes) CLASSES=on ;; *) CLASSES=off ;; esac
   # A folder holds one renderer and one setting of the classes: a plan played the other way is not played here.
-  if [ -z "$OUT" ]; then OUT="quest-matrix/fast-$HEAD_SHA-$HARNESS_RENDERER"; if [ "$CLASSES" = off ]; then OUT="$OUT-classoff"; fi; fi
+  if [ -z "$OUT" ]; then OUT="quest-matrix/fast-$HEAD_SHA-$HARNESS_RENDERER"; if [ "$CLASSES" = off ]; then OUT="$OUT-classoff"; fi; if [ "$ENDINGS" = --hand ]; then OUT="$OUT-hand"; fi; fi
   case "$OUT" in "$SRC"/*) OUT="${OUT#"$SRC"/}" ;; /*) echo "run-quest-matrix.sh: --out must be inside $SRC (the harness mounts only the checkout)" >&2; exit 2 ;; esac
   mkdir -p "$OUT"
   if [ -z "$DRY$ESTIMATE$MERGE_ONLY" ]; then
@@ -134,6 +137,7 @@ if [ -n "$FAST" ]; then
   DATA="${MWDATA_DIR:-play/mwdata}"
   # The plans and who clashes with whom, once per folder: every slice and the model play the same.
   has=""; if head -c 300 "$OUT/plans.json" 2>/dev/null | grep -q '"endings":true'; then has=--endings; fi
+  if head -c 300 "$OUT/plans.json" 2>/dev/null | grep -q '"hand":true'; then has=--hand; fi
   if [ ! -s "$OUT/plans.json" ] || [ ! -s "$OUT/foot.json" ] || [ "$has" != "$ENDINGS" ]; then
     node server/tools/quest-plans.mjs $ENDINGS --out-dir "$OUT" --data-dir "$DATA" >/dev/null
     node server/tools/quest-foot.mjs --plans "$OUT/plans.json" --out "$OUT/foot.json" --data-dir "$DATA" >/dev/null

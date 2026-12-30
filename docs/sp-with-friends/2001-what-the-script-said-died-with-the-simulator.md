@@ -24,3 +24,4 @@
 - **Proof:** `server/test/simorders2001.test.ts` (two of its first three cases failed before; the fourth is two friends who wait for one walk; five of the six from the review failed on the first form), Lua runner "finding 2001". Not run with a real simulator.
 - **Left:** the server itself restarting: finding 1476.
 - **Needs:** server and simulator image (its Lua).
+- **Later (finding 2140):** a page that knew the simulator was away did not send the order. With 2140 it does.

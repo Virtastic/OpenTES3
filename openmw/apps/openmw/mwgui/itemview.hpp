@@ -33,6 +33,8 @@ namespace MWGui
 
         void resetScrollBars();
 
+        void setCoord(const MyGUI::IntCoord& value) override;
+
         void setActiveControllerWindow(bool active);
         int getControllerFocus() { return mControllerFocus; }
         int getItemCount() { return mItemCount; }
@@ -44,7 +46,6 @@ namespace MWGui
         void layoutWidgets();
 
         void setSize(const MyGUI::IntSize& value) override;
-        void setCoord(const MyGUI::IntCoord& value) override;
 
         void onSelectedItem(MyGUI::Widget* sender);
         void onSelectedBackground(MyGUI::Widget* sender);

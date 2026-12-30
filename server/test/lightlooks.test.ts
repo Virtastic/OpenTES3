@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-2060: s2005's plan and verdicts (wasm-build/light-looks.mjs) without a browser: every light look has its pair, the
-// one the maintainer has seen and the three still to decide come first, the two sides of a pair differ in that look's switch alone, each boot's settings
+// one the maintainer has seen and the five still to decide come first, the two sides of a pair differ in that look's switch alone, each boot's settings
 // are the ones the page really writes, and the counters catch a switch that did nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,12 +18,14 @@ const page = existsSync(join(ROOT, 'play', 'index.html')) ? opts : { skip: 'play
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
 const lib = async (): Promise<Any> => import(join(WB, 'light-looks.mjs'));
+/** The query with one switch on: named off there already (the looks that are on by default since 2026-12-27), or added. */
+const withOn = (q: string, sw: string): string => { const off = `&${sw.split('=')[0]}=0`; return `${q}&`.includes(`${off}&`) ? q.replace(off, `&${sw}`) : `${q}&${sw}`; };
 
 test('the pairs: what the maintainer decides first; both sides exist and differ in one switch', opts, async () => {
   const m = await lib();
-  assert.deepEqual(m.LOOKS.slice(0, 4).map((l: Any) => l.name), ['moonlight', 'indoorshadow', 'suncap', 'daycolour']);
+  assert.deepEqual(m.LOOKS.slice(0, 6).map((l: Any) => l.name), ['moonlight', 'indoorshadow', 'suncap', 'daycolour', 'meshround', 'meshflat']);
   const params = (b: string) => new URLSearchParams(m.BOOTS[b].query.slice(1));
-  const own: Record<string, string> = { 'lightquad-a': 'lightquad', 'lightquad-b': 'lightquad', lowmoonlight: 'moonlight', lowroomshape: 'roomshape', lowlavalight: 'lavalight' };
+  const own: Record<string, string> = { 'lightquad-a': 'lightquad', 'lightquad-b': 'lightquad', lowmoonlight: 'moonlight', lowroomshape: 'roomshape', lowlavalight: 'lavalight', lowsoftdark: 'softdark' };
   for (const l of m.LOOKS.filter((x: Any) => x.asked)) assert.equal(params(l.a).get('wet'), params(l.b).get('wet'), `${l.name}: the same ground`); // two computers, or two switches at once
   for (const l of m.LOOKS.filter((x: Any) => !x.cost && !x.asked)) { // a `cost` pair differs in every look: its own test below
     const a = params(l.a), b = params(l.b), name = own[l.name] ?? l.name;
@@ -32,7 +34,7 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
     assert.notEqual(a.get(name), b.get(name), `${l.name}: the switch itself`);
     // What else differs acts elsewhere: moonlight outdoors by night, contact outdoors by day, the lamp looks indoors.
     const where = (v: string) => (m.VIEWS[v].interior ? 'in' : m.VIEWS[v].night ? 'night' : 'day');
-    const acts: Record<string, string> = { moonlight: 'night', contact: 'day', suncap: 'day', lampamb: 'in', lampshadow: 'in', roomshape: 'in', lavalight: 'in', peoplecap: 'in', skin: 'in', grain: 'in', indoorshadow: 'in', lightquad: 'in' };
+    const acts: Record<string, string> = { moonlight: 'night', contact: 'day', suncap: 'day', lampamb: 'in', lampshadow: 'in', roomshape: 'in', lavalight: 'in', softdark: 'in', peoplecap: 'in', skin: 'in', grain: 'in', indoorshadow: 'in', lightquad: 'in', meshround: 'in', meshflat: 'in' };
     for (const k of new Set([...a.keys(), ...b.keys()])) {
       if (k === name || a.get(k) === b.get(k) || (k === 'skin' && !a.has('skin'))) continue; // skin is on by default on high
       for (const v of l.views) assert.notEqual(where(v), acts[k], `${l.name} at ${v}: ?${k}= differs too`);
@@ -41,18 +43,19 @@ test('the pairs: what the maintainer decides first; both sides exist and differ 
   }
 });
 
-test('the plan: nineteen boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
+test('the plan: twenty-three boots for all, only the needed ones for one look, the clock rested forward, rooms last', opts, async () => {
   const m = await lib();
   const p = m.lightPlan();
-  assert.equal(p.boots.length, 19);
+  assert.equal(p.boots.length, 23);
   assert.deepEqual(m.lightPlan(['peoplecap']).boots.map((b: Any) => [b.name, b.views]), [['after', ['arrille', 'mages-torch']], ['people', ['arrille', 'mages-torch']]]);
   assert.deepEqual(m.lightPlan(['lowmoonlight']).boots.map((b: Any) => [b.name, b.views.length]), [['lownight', 4], ['lowmoon', 4]]);
   assert.deepEqual(m.lightPlan(['lowroomshape', 'lowlavalight']).boots.map((b: Any) => [b.name, b.views.length]), [['lownight', 4], ['lowshape', 2], ['lowlava', 2]]);
+  assert.deepEqual(m.lightPlan(['softdark']).boots.map((b: Any) => [b.name, b.views]), [['after', ['tower-stair', 'tower-hall']], ['dark', ['tower-stair', 'tower-hall']]]);
   assert.deepEqual(m.lightPlan(['grain']).boots.map((b: Any) => [b.name, b.views]), [['grainoff', ['arrille', 'arrille-wall']], ['grainon', ['arrille', 'arrille-wall']]]);
   assert.deepEqual(p.boots[0].views, ['seyda-morning', 'balmora-afternoon', 'balmora-moonless', 'balmora-moon', 'docks-moon', 'canton-moon', 'arrille', 'mages', 'waistworks']);
   assert.deepEqual(m.lightPlan(['indoorshadow']).boots.map((b: Any) => b.name), ['low', 'lowflat']);
   assert.throws(() => m.lightPlan(['moon']), /unknown look moon/);
-  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 430, `${m.lightMinutes(p)} min`);
+  assert.ok(m.lightMinutes(p) > 100 && m.lightMinutes(p) < 470, `${m.lightMinutes(p)} min`);
 });
 
 test('what all looks cost together: only when asked for, high first; the release as it is against the live build\'s looks', page, async () => {
@@ -67,7 +70,7 @@ test('what all looks cost together: only when asked for, high first; the release
     vm.runInNewContext(withPageFns(html, `${html.slice(at, end)}\nthis.__out = omwFxFromSettings(settingsCfg);`), ctx);
     return Object.keys(ctx.__out).filter((k) => ctx.__out[k]);
   };
-  const free = ['ghosts', 'idlegestures', 'lampcolour', 'ownstage', 'rainlite']; // no pixels, nothing without the filmic curve, or a saving
+  const free = ['ghosts', 'idlegestures', 'lampcolour', 'ownstage', 'rainlite', 'watercull']; // no pixels, nothing without the filmic curve, or a saving
   for (const t of ['high', 'mid', 'low']) {
     assert.deepEqual(effects(m.BOOTS[`${t}live`].query).filter((k) => !free.includes(k)), [], `${t}: a look is still on beside the live build's`);
     assert.deepEqual(effects(m.BOOTS[`${t}all`].query), effects(`&tier=${t}`), `${t}: the release as it is`);
@@ -117,7 +120,7 @@ test('rooms with foes: every tomb, ruin and lava room is marked, and a view whos
   for (const v of [...rooms, 'barrow-rock']) assert.ok(m.VIEWS[v].foes, v);
   const src = readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8');
   srcMatch(src, /VIEWS\[n\]\.foes\) \? await toughen\(/);
-  srcMatch(src, /shot\.cell\.toLowerCase\(\) !== v\.interior\.cell\.toLowerCase\(\)\) throw/);
+  srcMatch(src, /shot\.cell\.toLowerCase\(\) !== roomOf\(v\)\.toLowerCase\(\)\) throw/);
 });
 
 test('medium for the release notes: haze by day and moonlight by night, two boots, only when asked for (OT3-1186, OT3-1142)', opts, async () => {
@@ -127,13 +130,113 @@ test('medium for the release notes: haze by day and moonlight by night, two boot
   assert.ok(!m.lightPlan().looks.some((l: Any) => l.asked));
   const three = m.lightPlan(['midmoon', 'midhaze', 'laptop', 'laptopmoon']);
   assert.deepEqual(three.boots.map((b: Any) => b.name), ['laptop', 'midbare', 'midnote'], 'one boot more, and first: most players have it');
+  for (const [look, a] of [['moonsoft', 'after'], ['midmoonsoft', 'midnote'], ['laptopmoonsoft', 'laptop'], ['lowmoonsoft', 'lowmoon']] as const) { // OT3-3617
+    const l = m.LOOKS.find((x: Any) => x.name === look);
+    assert.equal(l.a, a);
+    assert.equal(m.BOOTS[l.b].query, withOn(m.BOOTS[a].query, 'moonsoft=1'), `${look}: one switch`);
+    assert.deepEqual(m.BOOTS[l.b].cfg, { ...m.BOOTS[a].cfg, 'Shaders/web moon soft': 'true' }, `${look}: and the settings of its partner`);
+  }
   const near = m.lightPlan(['laptop', 'laptopshadow']);
   assert.deepEqual(near.boots.map((b: Any) => b.name), ['laptop', 'laptopnear', 'midnote']);
   assert.equal(near.boots[1].query, `${near.boots[0].query}&shadowdist=3072`, 'the shadow distance alone');
+  const snug = m.lightPlan(['laptopsnug']).boots;
+  assert.deepEqual(snug.map((b: Any) => b.query), [near.boots[0].query, withOn(near.boots[0].query, 'snugshadow=1')], 'the snug fit alone (OT3-3353)');
   const both = m.lightPlan(['laptopboth']).boots;
   assert.deepEqual(both.map((b: Any) => [b.query, [...b.views].sort()]), ['0', '1'].map((v) =>
     [near.boots[0].query.replace('&suncap=1', '') + `&suncap=${v}&daycolour=${v}`, ['balmora-noon', 'skaal-noon']]), 'the sun cap and the colours, both off and both on, on the laptop of above');
+  assert.deepEqual(m.lightPlan(['highsnow']).boots.map((b: Any) => [b.name, b.views]), [['after', ['skaal-noon']], ['colour', ['skaal-noon']]], 'snow under the film curve (OT3-1317)');
   assert.deepEqual(three.boots[0].views, ['balmora-noon', 'balmora-moon', 'hill-morning', 'tomb-hall']);
+});
+
+test('the pairs of January: `after` with one switch more or less, and a dense screen without its size is no pair', opts, async () => {
+  const m = await lib(), want: Record<string, string> = { glass: 'glass=0', bones: 'barebones=0', packmodels: 'noassets=1', highsnug: 'snugshadow=1', fullres: 'fullres=1' };
+  const p = m.lightPlan(Object.keys(want));
+  assert.equal(p.boots.length, 6, 'one common boot and one each');
+  for (const l of p.looks) {
+    const other = l.a === 'after' ? l.b : l.a;
+    assert.ok(l.asked && [l.a, l.b].includes('after'), l.name);
+    assert.equal(m.BOOTS[other].query, withOn(m.BOOTS.after.query, want[l.name]!), l.name);
+  }
+  assert.equal(m.VIEWS['balmora-long'].pose.yaw, 188.5, 'along the street and nearly along the light');
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8'), /if \(!SCREEN \|\| drawn\.full !== all \|\| !drawn\.after \|\| drawn\.after === all\) failures\.push/);
+});
+
+test('OT3-1195: small flames far off: one switch apart, a hall behind three doors, eight frames of each side', opts, async () => {
+  const m = await lib(), p = m.lightPlan(['farflame']), v = m.VIEWS['council-hall'];
+  assert.deepEqual(p.boots.map((b: Any) => [b.name, b.views]), [['after', ['mages', 'council-hall']], ['farflame', ['mages', 'council-hall']]], 'the hall last: nothing has to find its way out again');
+  assert.equal(m.BOOTS.farflame.query, withOn(m.BOOTS.after.query, 'farflame=1'));
+  assert.equal(m.BOOTS.lowflame.query, withOn(m.BOOTS.lownight.query, 'farflame=1'), 'low cuts off what is brighter than white: a picture of its own');
+  assert.deepEqual(m.lightPlan(['lowfarflame']).boots.map((b: Any) => [b.name, b.views]), [['lownight', ['mages', 'council-hall']], ['lowflame', ['mages', 'council-hall']]]);
+  assert.equal(m.roomOf(v), 'Ald-ruhn, Redoran Council Hall');
+  assert.equal(m.roomOf(m.VIEWS.mages), m.VIEWS.mages.interior.cell);
+  const src = readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8');
+  srcMatch(src, /await enterDoor\(ctx, c, v\.interior\); await goThrough\(c, v\.through\);/);
+  srcMatch(src, /for \(let i = 0; i < \(v\.frames \?\? 0\); i\+\+\)/);
+});
+
+test('OT3-1190: the repaired hair: one switch apart, every model of the list on one\'s own head, and that view the last of its boot', opts, async () => {
+  const m = await lib(), p = m.lightPlan(['cleanhair', 'farflame']);
+  assert.deepEqual(p.boots.map((b: Any) => [b.name, b.views.at(-1)]), [['after', 'hair-noon'], ['cleanhair', 'hair-noon'], ['farflame', 'council-hall']]);
+  assert.equal(m.BOOTS.cleanhair.query, withOn(m.BOOTS.after.query, 'cleanhair=1'));
+  assert.equal(m.VIEWS['hair-noon'].figures, m.HAIRS);
+  assert.deepEqual([[0, Math.PI], [3, 3 - Math.PI], [1, 1], [1, 1 + 2 * Math.PI], [0, undefined]].map(([a, b]) => m.opposite(a, b)), [true, true, false, false, false]);
+  const root = join(WB, '..'), yaml = readFileSync(join(root, 'openmw', 'files', 'data', 'meshfixes', 'meshfixes.yaml'), 'utf8');
+  const listed = yaml.split(/^  - mesh: /m).filter((e) => /switch: hair\}/.test(e.replace(/^#.*$/gm, ''))).map((e) => /^meshes\/b\/(.+)\.nif\n/.exec(e)?.[1]);
+  if (listed.length) assert.deepEqual(m.HAIRS.map((h: Any) => h.hair).sort(), listed.sort()); // none until their hashes were counted
+  const src = readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8');
+  srcMatch(src, /if \(v\.figures\) await figuresHere\(c, name, boot\.name\);/);
+  srcMatch(readFileSync(join(root, 'openmw', 'files', 'data', 'scripts', 'mp', 'player.lua'), 'utf8'), /cmd:match\('\^cam:round:\(-\?%d\+\):\(%d\+\)\$'\)/);
+});
+
+test('OT3-3500: a room first, and then the street: the same page on both sides, high and medium, and a wider near map fails the pair', opts, async () => {
+  const m = await lib(), p = m.lightPlan(['fromroom', 'midfromroom']);
+  assert.deepEqual(p.boots.map((b: Any) => [b.name, b.via ?? null]), [['after', null], ['fromroom', 'arrille'], ['midstreet', null], ['midfromroom', 'arrille']]);
+  for (const l of p.looks) assert.equal(m.BOOTS[l.a].query, m.BOOTS[l.b].query, l.name);
+  for (const b of p.boots) for (const v of b.views) assert.ok(!m.VIEWS[v].interior, `${b.name}: outdoors only, so no other room comes first`);
+  const side = (width0: number) => ({ casts: true, stats: { width0 } });
+  assert.deepEqual(p.looks.map((l: Any) => l.near), [4096, 2048]);
+  const at = (...w: (number | null)[]) => w.map((width0) => (width0 === null ? null : { width0, split: 1700 })), level = at(4096, 4096);
+  assert.equal(m.lookUpProblem(level, at(4096, 8192, 4096, 4096), 4096), null);
+  assert.equal(m.lookUpProblem(at(2048, 2048), at(2048, 2048, 4096, 2048), 2048), null);
+  assert.match(m.lookUpProblem(level, at(4096, 4096, 4096, 4096), 4096), /^not shown/, 'an end that moved out, but not far enough for the next size, shows nothing');
+  assert.match(m.lookUpProblem(at(4096, 8192), at(8192), 4096), /4096 and then 8192 units wide in the street, not 4096/);
+  assert.ok(m.lookUpProblem(at(4096, null), at(8192), 4096), 'a reading that failed is no PASS');
+  assert.match(m.lookUpProblem(level, at(null, null, null, null), 4096), /^not shown/);
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8'), /const over = UP \?\? VIEWS\['balmora-over'\]\.pose/);
+  assert.equal(m.shadowProblem('size', 'balmora-long', side(4096), side(4096), 4096), null);
+  assert.match(m.shadowProblem('size', 'balmora-long', side(16384), side(16384), 4096), /not 4096/, 'both wrong is wrong');
+  const over = m.VIEWS['balmora-over'].pose, landing = (await import(join(WB, 'drawup.mjs'))).placeNamed('balmora-landing');
+  assert.deepEqual([landing.spot.x, landing.spot.y, landing.spot.z, landing.yaw, landing.pitch, landing.optIn], [over.x, over.y, over.z, over.yaw, over.pitch, true]);
+  assert.match(m.shadowProblem('size', 'balmora-long', side(16384), side(4096), 4096), /16384 units wide on the left and 4096/);
+  assert.match(m.shadowProblem('size', 'balmora-long', side(0), side(0), 4096), /0 units/);
+  srcMatch(readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8'), /if \(boot\.via\) [^]*?await enterDoor\(ctx, c, r\.interior\)[^]*?const start = placeNamed/);
+});
+
+test('low, the savings and what they pay for: only when asked for, each side one switch or one named set apart (OT3-956, OT3-2489, OT3-2487)', opts, async () => {
+  const m = await lib(), names = ['lowfarshadow', 'lowshore', 'lowaniso', 'lowplan'], p = m.lightPlan(names);
+  assert.ok(!m.lightPlan().looks.some((l: Any) => names.includes(l.name)));
+  assert.deepEqual(p.boots.map((b: Any) => b.name), ['lownow', 'lowfar', 'lowshore', 'lowshore8', 'lowplan']);
+  const apart = (l: Any) => {
+    const [a, b] = [l.a, l.b].map((n: string) => new URLSearchParams(m.BOOTS[n].query.slice(1)));
+    assert.deepEqual([...a!.keys()], [...b!.keys()], `${l.name}: both sides name the same switches`);
+    return [...a!.keys()].filter((k) => a!.get(k) !== b!.get(k)).map((k) => `${k} ${a!.get(k)} ${b!.get(k)}`);
+  };
+  const far = ['shadowdist 512 768', 'shadowfade 0.6 0.8'], shore = ['shore 0 1', 'foam 0 1'], eight = ['aniso 16 8'];
+  assert.deepEqual(p.looks.map(apart), [far, shore, eight, ['indoorshadow 1 0', ...far, ...shore, ...eight]]);
+  for (const l of p.looks) assert.ok(l.cost && !l.on, `${l.name}: timed, and off`);
+  assert.ok(m.LOOKS.find((l: Any) => l.name === 'lowplan').views.some((v: string) => m.VIEWS[v].interior), 'the indoor saving is seen indoors');
+});
+
+test('low as the pairs have it is low as the page has it: a default that changes must change here too', page, async () => {
+  const m = await lib(), html = readFileSync(join(ROOT, 'play', 'index.html'), 'utf8');
+  const tier = /^ +low: +\{[^\n]*shadowDist: '(\d+)', +shadowFade: '([\d.]+)'/m.exec(html);
+  const now = new URLSearchParams(m.BOOTS.lownow.query.slice(1));
+  assert.deepEqual([now.get('shadowdist'), now.get('shadowfade')], [tier?.[1], tier?.[2]]);
+  const s2009 = (await import(join(WB, 'outdoor-looks.mjs')) as Any).LOOKS.shore.scenes;
+  for (const [view, scene] of [['point-noon', 'shore-point'], ['beach-dusk', 'shore-dusk']]) {
+    const { x, y, z, yaw, pitch, hour } = s2009.find((s: Any) => s.name === scene);
+    assert.deepEqual({ ...m.VIEWS[view!].pose, hour: m.VIEWS[view!].hour }, { x, y, z, yaw, pitch, hour }, view);
+  }
 });
 
 test('the spells: cast in a boot that stands there anyway, at noon and in a dark room, the room last (OT3-2749)', opts, async () => {
@@ -170,6 +273,10 @@ test('an engine without this checkout\'s mesh fix list is a failure with its rea
   assert.match(meshListProblem(['[log] [I] Mesh fix list: 327 meshes'], yaml), /327 meshes, 2 in this checkout/);
   assert.match(meshListProblem([], yaml), /never said/);
   assert.match(meshListProblem([read, '[W] Mesh fixes meshes/x/a.nif: 1 applied, 2 did not match'], yaml), /did not match/);
+  // OT3-1190: names with a space in them, alike up to it
+  const elves = 'version: 1\nmeshes:\n  - mesh: meshes/b/b_n_dark elf_f_hair_08.nif\n    hash: 01\n  - mesh: meshes/b/b_n_dark elf_m_hair_09.nif\n    hash: 02\n';
+  assert.equal(meshListProblem([read], elves), null, 'two meshes');
+  assert.match(meshListProblem([read, '[W] Mesh fixes meshes/b/b_n_dark elf_f_hair_08.nif: 0 applied, 1 did not match'], elves), /did not match/);
   srcMatch(readFileSync(join(WB, 'mp-scenarios', 's2005-light-looks-ab.mjs'), 'utf8'), /if \(list\) fail\(`the repaired meshes: /);
 });
 
@@ -288,4 +395,10 @@ test('with the asset pack an entry whose file the pack replaces is no fault of t
   assert.match(m.meshListProblem([read, other], yaml), /hash differs/);
   assert.equal(m.meshListProblem([read, other], yaml, true), null);
   assert.match(m.meshListProblem([read, other, wrong], yaml, true), /meshes\/b\.nif/);
+});
+
+test('OT3-3512: the name of a model may have a space: two of them are two, and one that does not fit is seen', opts, async () => {
+  const { meshListProblem } = await lib(), yaml = '  - mesh: meshes/i/test _a.nif\n    hash: 01\n  - mesh: meshes/i/test _b.nif\n    hash: 02\n', read = '[I] Mesh fix list: 2 meshes';
+  assert.equal(meshListProblem([read], yaml), null);
+  assert.match(meshListProblem([read, '[W] Mesh fixes meshes/i/test _b.nif: 0 applied, 1 did not match'], yaml), /test _b\.nif/);
 });

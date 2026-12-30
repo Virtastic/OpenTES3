@@ -84,7 +84,7 @@ test('deploy-compose: disk floor in the pre-flight, retention after the gates, f
   const s = readFileSync(deploy, 'utf8');
   srcMatch(s, /DISK_FLOOR_GB="\$\{DISK_FLOOR_GB:-5\}"/);
   srcMatch(s, /KEEP_BACKUPS="\$\{KEEP_BACKUPS:-8\}"/);
-  srcMatch(s, /\[ "\$pf_disk" -lt "\$\(\( need_kb \+ floor_kb \)\)" \]/);
+  srcMatch(s, /\[ "\$pf_disk" -lt "\$\(\( need_kb \+ back_kb \+ floor_kb \)\)" \]/);
   const gates = s.indexOf('mp-health.py --probe failed');
   const ret = s.indexOf('< "$REPO/deploy/lib/retention-host.sh"');
   assert.ok(gates > 0 && ret > gates, 'retention runs after the gates');

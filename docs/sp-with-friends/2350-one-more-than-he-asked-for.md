@@ -17,8 +17,10 @@
 - **In the original** one player finds one set, so it never came up.
 - **Who:** two friends who put their finds together. **Severity:** low. Nothing is lost and nothing is written. Putting the surplus down makes the line appear, but nobody says so.
 - **How to reproduce:** `server/bots/questhands.ts --more`.
-- **Mend, not made:** "exactly n" could count as "at least n" for these five things in the dialogue filter (engine, `mwdialogue/filter.cpp`). Not as a rule for all: the miner's picks (`CO_3a`) have a line for each number.
-  It is an engine change two days before the release for a small fault: after Christmas.
-- **Proof:** played on the real server with the retail tables and a model of the page, 91 plans: the first three stop with one more and go on without it. Not played in a browser.
+- **Fix (OT3-3392):** on a player's page in the online game a line counts no more of these five things than the number asked for (`mwmp/askedfor.hpp`, asked by `mwdialogue/filter.cpp`). The line takes what it always took,
+  and the surplus stays in the pack. The miner's picks (`CO_3a`) are left out: they have a line for each number. The single-player game is as it was.
+- **Proof of the fix:** `server/test/askedfor2350.test.ts` (the header compiled on its own, the table held against the retail files, the place in the filter). Not built into an engine, not played. The model page of
+  `questhands.ts --more` follows the original's rule and still stops at the first three. **Needs:** engine bake (client C++).
+- **Seen before the fix:** played on the real server with the retail tables and a model of the page, 91 plans: the first three stop with one more and go on without it. Not played in a browser.
 - **What the same tool showed otherwise:** all 207 plans in which a step asks for a thing (244 things) end when a friend brings it, by trade, by the ground, by the ground with a stranger who takes it first, or by a
   letter; also when the friend keeps one, and when the friend stands at the same step. Nothing was lost or there twice. The 135 bound things were refused and stayed where they were.

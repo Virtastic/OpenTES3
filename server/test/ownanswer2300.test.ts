@@ -41,7 +41,8 @@ test('finding 2300: the answer of one of two friends does not close the quest of
   const { REFUSED_STAGES } = await import('../tools/scan-quests.mjs' as string) as any, seen: string[] = [];
   for (const [q, at, no, yes] of [['da_mephala', 10, 30, 40], ['eb_actor', 20, 35, 30], ['eb_bone', 15, 30, 20], ['eb_deadmen', 20, 40, 30], ['eb_invisible', 20, 40, 30],
     ['eb_pest', 20, 26, 25], ['eb_unrequited', 10, 30, 20], ['ms_apologies', 1, 7, 5], ['mv_bountyhunter', 20, 40, 30], ['mv_lostring', 10, 30, 20],
-    ['mv_richpilgrim', 10, 30, 20], ['mv_traderabandoned', 10, 30, 20], ['mv_wanderingpilgrim', 20, 40, 30]] as const) {
+    ['mv_richpilgrim', 10, 30, 20], ['mv_traderabandoned', 10, 30, 20], ['mv_wanderingpilgrim', 20, 40, 30],
+    ['mv_runawayslave', 20, 36, 30], ['mv_monsterdisease', 30, 48, 40], ['ms_adulterer', 10, 100, 20], ['ms_barbarianbook', 10, 100, 20]] as const) {
     seen.push(`${q} ${no}`);
     const s = creditServer(['w', 'f'], tables);
     s.setJournal('w', q, at); s.setJournal('f', q, at);

@@ -8,7 +8,7 @@
 //                    MP_SelfItemStates. One-writer: the client's own itemStates are ignored
 //                    while peer reports are fresh -- COUNTS still land.
 
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, type RunningServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -502,7 +502,8 @@ test("s428: a stack that ARRIVES worn keeps the client's figure under a fresh pe
 // client's souls are ignored (the peer fills gems), so the record, the avatar, a later trade and
 // the relog all had an empty gem. The take now notes the placement's soul for the picker's next
 // declaration; any other client soul claim is still ignored, and each credit is used once.
-test('a filled gem picked up from the world keeps its soul in the record while the peer reports (OT3-961)', async (t) => {
+/** A character with an empty gem in the pack picks up a filled one. `known`: the server saw the first one come. */
+async function filledGem(t: TestContext, known: boolean) {
   const { server, peer, a } = await world(t);
   drive(t, a);
   // OT3-973: the hammer the repair below is made with (its uses: an `own` Repair stack).
@@ -528,11 +529,11 @@ test('a filled gem picked up from the world keeps its soul in the record while t
   });
   const placed = (await a.waitEvent('ObjectPlace', (v) => (v as { recordId?: string }).recordId === 'misc_soulgem_common')).value as { netId: number; state?: { soul?: string } };
   assert.equal(placed.state?.soul, 'scamp', 'the placement carries the soul');
+  if (known) delete server.roster.get(a.playerId)!.declaredAhead;
   a.sendEvent('ObjectTakeRequest', { opId: 1, net: placed.netId, cellKey: '0,0' });
   const took = (await a.waitEvent('ObjectTakeResult', (v) => (v as { opId?: number }).opId === 1)).value as { ok: boolean; reason?: string };
   assert.equal(took.ok, true, `the take was refused: ${took.reason}`);
 
-  // A claims a DIFFERENT soul for the gem first: not the one it was handed, so not taken.
   const avatarGem = async (claim: { n: number; soul?: string }[], extra: { id: string; n: number }[] = []) => {
     peer.inbox.events.length = 0;
     server.roster.get(a.playerId)!.sheetSentAt = 0; // finding 2030: the sheet of the minute is due, so an unchanged pack goes too
@@ -543,17 +544,38 @@ test('a filled gem picked up from the world keeps its soul in the record while t
     const st = await peer.waitEvent('AvatarState', (v) => (v as { id?: number })?.id === a.playerId);
     return (st.value as { itemStates?: Record<string, { n?: number; soul?: string }[]> }).itemStates?.misc_soulgem_common;
   };
-  assert.equal((await avatarGem([{ n: 1, soul: 'golden saint' }]))?.[0]?.soul, undefined,
-    'a soul the server never handed this player is not taken');
-  assert.equal((await avatarGem([{ n: 1, soul: 'scamp' }]))?.[0]?.soul, 'scamp',
+  return { server, peer, a, avatarGem };
+}
+const souls = (l?: { soul?: string }[]): (string | undefined)[] => (l ?? []).map((x) => x.soul).filter((x) => x !== undefined);
+
+for (const [kept, wrong] of [[1, 1], [0, 0], [0, 1]] as const) test(`a filled gem picked up from the world keeps its soul in the record while the peer reports, the empty one ${kept ? 'still in the pack' : 'gone from it since'}${wrong && !kept ? ', a wrong soul first, then the right one: the soul is there' : ''} (OT3-961)`, async (t) => {
+  const { avatarGem } = await filledGem(t, false);
+  // The pack has two gems from here on, the empty one that was in it and this one (finding 2518: it said one, and the record had one as well), or this one only.
+  const empty = kept ? [{ n: 1 }] : [];
+  // A claims a DIFFERENT soul for the gem first: not the one it was handed, so not taken. (Finding 2768: the record has the gem as it lay there from the take on.)
+  if (wrong) {
+    const got = souls(await avatarGem([{ n: 1, soul: 'golden saint' }, ...empty]));
+    assert.ok(!got.includes('golden saint'), 'a soul the server never handed this player is not taken');
+    if (kept) assert.deepEqual(got, ['scamp'], 'a soul the server never handed this player is not taken');
+  }
+  assert.deepEqual(souls(await avatarGem([{ n: 1, soul: 'scamp' }, ...empty])), ['scamp'],
     'the soul of the gem this player picked up reaches the record and the avatar');
   // ...and stays through the peer's next report (the avatar has not applied it yet: a stale report).
   await new Promise((r) => setTimeout(r, 450));
-  assert.equal((await avatarGem([{ n: 1, soul: 'scamp' }]))?.[0]?.soul, 'scamp', 'the record keeps it');
+  assert.deepEqual(souls(await avatarGem([{ n: 1, soul: 'scamp' }, ...empty])), ['scamp'], 'the record keeps it');
   // The credit is spent: a second gem claiming the same soul is a claim, not a pickup.
-  assert.deepEqual((await avatarGem([{ n: 1, soul: 'scamp' }, { n: 1, soul: 'scamp' }]))?.map((s) => s.soul), ['scamp', undefined],
+  assert.deepEqual(souls(await avatarGem([{ n: 1, soul: 'scamp' }, { n: 1, soul: 'scamp' }])), ['scamp'],
     'one picked-up soul fills one gem');
 });
+
+// OT3-3843: one picked-up soul fills one gem, whatever the packs that follow say, and it is not lost either. S: the soul it has, O: another one, _: none.
+for (const known of [true, false]) for (const [packs, last] of [['O S SS', 1], ['O SS', 1], ['SS', 1], ['SS SS', 1], ['- S SS', 1], ['- SS', 1], ['_ S SS', 1], ['_ S_', 1], ['- S_', 1], ['S_ SS', 1], ['O S_', 1], ['O _S', 1], ['_ __ SS', 0], ['S - SS', 1], ['S - S', 1], ['S_ _ SS', 1], ['O - SS SS', 1]] as const)
+  test(`OT3-3843: one picked-up soul fills one gem, the first one ${known ? 'known' : 'not known'} to the server: ${packs}`, async (t) => {
+    const { avatarGem } = await filledGem(t, known);
+    let got: (string | undefined)[] = [];
+    for (const pack of packs.split(' ')) got = souls(await avatarGem([...pack.replace('-', '')].map((c) => ({ n: 1, ...(c === 'S' ? { soul: 'scamp' } : c === 'O' ? { soul: 'golden saint' } : {}) }))));
+    assert.deepEqual(got, Array(last).fill('scamp'));
+  });
 
 // OT3-961: a peer report taken before the avatar holds a record (a trade, a pickup just landed in
 // the doc) names no such record; replacing the map wholesale erased that stack's state, and a

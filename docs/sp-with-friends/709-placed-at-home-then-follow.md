@@ -32,5 +32,15 @@
     (75, 81), and again from his script at 80, two seconds after it told him to wander, while the player stands before him: an order in
     both cases, as far as the code shows. No log has his script's order. The door and his death on the way are findings 2211 and 2212.
 - **What it costs:** 1000 gold for a slave who does not come along. No quest asks for a bought slave. He can still be set free by talking to him.
-- **Mend, for January:** the server takes a client-class script's `AiFollow` / `AiEscort` of the player for the order it is, also without the mark;
-  and whoever has paid already is given the walk again (their `doOnce` is 1), as in 1431.
+- **Mend (January):**
+  - **The line is kept.** A client-class script's `AiFollow` / `AiEscort` of the player on an actor the page has not marked yet waits for the mark and then goes out
+    as the order it is (`deferWalk`, `mwmp/deferredorders.hpp`: finding 147's store). Any other package given first takes it back, by this script, another one or a line of talk (the last from a second look at the review's point on 2520: before, a "wait here" said in that moment was lost, and he came along all the same). Walks and wanders are
+    not kept: every newcomer would send the shared actor off again. It waits a minute at most (from the review): not until its player comes by an hour later. On the page and not on the server, because the order then names the copy that stands there.
+  - **Whoever has paid** and has a slave with `slaveStatus` 2 and `doOnce` 1 who walks with nobody is given the walk once, some seconds after they come into the
+    pit (`server/src/core/handovers.ts`, as finding 1431). Wherever he stands, also when his place was never
+    written down (until 25 December only on the spot of the sale, for fear of one who had been told to wait: no line of the three files can tell a bought slave to, and his script stops only whoever is set free).
+    This part alone already helps new buyers on a page without the first one.
+  - A slave set free, dead, or gone is not given; nor one told to stay after he came along, whichever version he came along under.
+  - He is handed over once. Whoever is lost again after that is a matter of the walk itself, not of the sale.
+- **Proof of the mend:** `server/test/deferredorders.test.ts` and the last three tests of `server/test/handover1431.test.ts` (run on 27 December: green, the one for "wherever he stands" red without the mend); results on OT3-2275. **Not played since** (s2035 plays it).
+  Needs an engine bake (first part) and a peer bake (second part).

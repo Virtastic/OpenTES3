@@ -30,6 +30,7 @@
 // WebGPU: Module._omw_wgpu_last_draws() > 0, missModules = 0 in both windows, and no new
 // '[gpu] wgsl miss' console line since the view began. At the end on WebGPU: no '[gpu] wgsl miss'
 // line at all and no '[gpu] error type=' line. On WebGL2 the WebGPU checks are skipped (NOTE).
+//   S1716_VIEWS=glass-armour,hopesfire [S1716_QUERY=pbr=0]: some views, or the things of January (MORE), and more page switches.
 //   HARNESS_RENDERER=both HARNESS_LANES=1 SCENARIOS=s1716 ... bash ci/jenkins/run-harness.sh
 // RETAIL DATA REQUIRED (Morrowind, Tribunal, Bloodmoon); a TEST_HOOKS engine (snapto:, face:, rest:,
 // mwscript:, learnspell:). WRITTEN, NOT RUN (2026-12-13).
@@ -64,13 +65,32 @@ export const VIEWS = [
   { name: 'troll-glow1', place: 'BM_ice_troll', actor: true, needs: 'Bloodmoon.esm', optional: 'S1716_TROLL' },
 ];
 
+/** Things of January, only when S1716_VIEWS names them: `at` = the yaw one looks (each has a direction of its own: what was placed stays), `down` = the pitch, `range`.
+ *  The pair of a look is two runs, the second with S1716_QUERY=name=0: its pictures carry that name. */
+export const MORE = [
+  { name: 'glass-armour', place: 'glass_cuirass', at: 40, down: 38, range: 110 }, // OT3-1313, S1716_QUERY=pbr=0
+  { name: 'hopesfire', place: 'sword of almalexia', at: 90, down: 38, range: 110, needs: 'Tribunal.esm' }, // OT3-1844: the glow on the flame; the record keeps the name of its first owner
+  { name: 'aevar-mace', place: 'bm_mace_aevar_uni', at: 140, down: 38, range: 110, needs: 'Bloodmoon.esm' }, // OT3-1844: the glow on the steam
+  { name: 'grotto-bubbles', place: 'active_bubbles00', at: 190, down: 30, range: 160 }, // OT3-3309: no magenta cube; S1716_QUERY=noassets=1
+  { name: 'daedric-ruin', place: 'ex_dae_ruin_03', at: 240, down: 0, range: 900 }, // OT3-3309: no streaks
+  { name: 'daedric-buttress', place: 'ex_dae_buttress_ruin_01', at: 340, down: 0, range: 900 },
+];
+/** The views of a run and the name its pictures carry. */
+export function viewsOf(env) {
+  const names = (env.S1716_VIEWS ?? '').split(',').map((s) => s.trim()).filter(Boolean), all = [...MORE, ...VIEWS], q = (env.S1716_QUERY ?? '').replace(/^[?&]+/, '');
+  for (const n of names) if (!all.some((v) => v.name === n)) throw new Error(`S1716_VIEWS: ${n} is none of ${all.map((v) => v.name).join(', ')}`);
+  if (q && !/^[a-z0-9]+=[\w.]+(&[a-z0-9]+=[\w.]+)*$/.test(q)) throw new Error(`S1716_QUERY: ${q}`);
+  return { asked: names.length > 0, views: names.length ? all.filter((v) => names.includes(v.name)) : VIEWS, query: `&tier=high${q ? `&${q}` : ''}`, mark: q ? `-${q.replace(/[^a-z0-9]+/g, '')}` : '' };
+}
+
 export default async function run(ctx) {
   if (!existsSync(join(ROOT, 'play', 'mwdata', 'Morrowind.esm'))) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
   mkdirSync(OUT, { recursive: true });
-  const c = await ctx.launchClient('perm', '&tier=high', RETAIL);
+  const plan = viewsOf(process.env);
+  const c = await ctx.launchClient('perm', plan.query, RETAIL);
   const d = await decision(c);
   const webgpu = d?.chosen === 'webgpu';
-  const tag = webgpu ? 'webgpu' : 'webgl2';
+  const tag = (webgpu ? 'webgpu' : 'webgl2') + plan.mark;
   ctx.log(`renderer ${tag}${webgpu ? '' : ' (NOTE: the WebGPU checks are skipped; this pass is the parity half)'}`);
   const failures = [];
   await c.dismissTour?.();
@@ -79,17 +99,19 @@ export default async function run(ctx) {
   if (hour.problem) failures.push(hour.problem);
   await forceWeather(ctx, c, REGIONS.slice(0, 2), WEATHER.clear);
   await setupCamera(ctx, c);
-  let castReady = false;
+  let castReady = false, taken = 0;
+  const skipped = (why) => (plan.asked ? failures.push(`${why}, though it was asked for`) : ctx.log(`NOTE: ${why}`));
 
-  for (const v of VIEWS) {
-    if (v.needs && !existsSync(join(ROOT, 'play', 'mwdata', v.needs))) { ctx.log(`NOTE: ${v.name} skipped: ${v.needs} absent`); continue; }
-    if (v.optional && process.env[v.optional] === '0') { ctx.log(`NOTE: ${v.name} skipped (${v.optional}=0)`); continue; }
+  for (const v of plan.views) {
+    if (v.needs && !existsSync(join(ROOT, 'play', 'mwdata', v.needs))) { skipped(`${v.name} skipped: ${v.needs} absent`); continue; }
+    if (v.optional && process.env[v.optional] === '0') { skipped(`${v.name} skipped (${v.optional}=0)`); continue; }
     try {
       const n0 = lines(c).length;
       if (v.pose) await reachPose(ctx, c, poseOf(v.pose));
       else {
-        await reachPose(ctx, c, poseOf('street'));
-        if (v.place) await runLine(ctx, c, 'fargoth', `PlaceAtPC "${v.place}" 1 ${RANGE} 0`);
+        const street = poseOf('street');
+        await reachPose(ctx, c, { ...street, yaw: v.at ?? street.yaw, pitch: v.down ?? street.pitch });
+        if (v.place) await runLine(ctx, c, 'fargoth', `PlaceAtPC "${v.place}" 1 ${v.range ?? RANGE} 0`);
         if (v.actor) await c.waitFor(`Object.keys(JSON.parse(window.omw.state.actorProbe||"{}")).some((k) => k.toLowerCase() === ${JSON.stringify(v.place.toLowerCase())})`, 30_000, `${v.place} stands in the cell (no peer here: this engine places it itself)`);
         if (v.cast) {
           if (!castReady) { await prepareCast(c, ctx, v.cast, 'alteration'); castReady = true; }
@@ -104,7 +126,7 @@ export default async function run(ctx) {
       const path = join(OUT, `${tag}-${v.name}.png`);
       const f = await c.frameStats(undefined, path);
       const why = notScene(f);
-      if (why) failures.push(`${v.name}: ${why}`);
+      if (why) failures.push(`${v.name}: ${why}`); else taken++;
       let note = `${f?.colours ?? '?'} colours -> ${path}`;
       if (webgpu) {
         const h = await healthWindows(ctx, c, 2);
@@ -131,6 +153,7 @@ export default async function run(ctx) {
     if (errs.length) failures.push(`${errs.length} distinct '[gpu] error type=' line(s) in the run`);
   }
   c.close();
+  if (!taken) failures.push('no picture was taken');
   if (failures.length) assert.fail(failures.join('\n'));
-  ctx.log(`PASS: permutation views on ${tag} (${VIEWS.length} views${webgpu ? ', missModules=0, no wgsl miss' : ''})`);
+  ctx.log(`PASS: permutation views on ${tag} (${taken} of ${plan.views.length} views taken${webgpu ? ', missModules=0, no wgsl miss' : ''})`);
 }

@@ -25,7 +25,19 @@ export const mark = (c, kind, what = '') => c.eval(markExpr(kind, what));
 export async function take(c) {
   const seg = JSON.parse(String(await c.eval(TAKE)));
   const holes = JSON.parse(String(await c.eval('(function(){ var h = window.__omwHoles || []; var s = JSON.stringify(h); h.length = 0; return s; })()')));
-  return { a: analyse(seg), h: holesOf(holes) };
+  return { a: analyse(seg), h: holesOf(holes), when: holeTimes(holes) };
+}
+
+/** When the picture had holes: ['from-to' in ms since the stretch began]. */
+export function holeTimes(list) {
+  const out = [], t0 = list[0] ?? 0;
+  let from = null, last = 0;
+  for (let i = 0; i + 1 < list.length; i += 2) {
+    const t = Math.round(list[i] - t0);
+    if (list[i + 1]) { from ??= t; last = t; } else if (from !== null) { out.push(`${from}-${last}`); from = null; }
+  }
+  if (from !== null) out.push(`${from}-${last}`);
+  return out;
 }
 
 /** Frames with a hole, the longest stretch of them (ms), and how long the picture has been whole at the end (ms). */

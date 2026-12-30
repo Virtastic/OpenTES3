@@ -124,14 +124,13 @@ namespace omw::wg::shadows
         return l > 0.0 ? Vec3{ v.x / l, v.y / l, v.z / l } : v;
     }
 
-    // lightSide from a FIXED world up (+Z), so the shadow raster axes do not turn with the camera.
+    // lightSide from a FIXED axis of the world (square to the light's path: north for the sun; finding 2167), so the shadow raster axes do not turn with the camera.
     // Independent of the view by construction: there is no camera argument.
-    inline Vec3 stableLightSide(Vec3 lightDir)
+    inline Vec3 stableLightSide(Vec3 lightDir, Vec3 beside = Vec3{ 0.0, 1.0, 0.0 })
     {
-        Vec3 worldUp{ 0.0, 0.0, 1.0 };
-        if (std::abs(dot(lightDir, worldUp)) > 0.99) // light ~parallel to up (noon sun)
-            worldUp = Vec3{ 0.0, 1.0, 0.0 };
-        return normalize(cross(lightDir, worldUp));
+        if (std::abs(dot(lightDir, beside)) > 0.99) // light along it: level, from north or south
+            beside = Vec3{ 0.0, 0.0, 1.0 };
+        return normalize(cross(lightDir, beside));
     }
 
     // ---- fixed-size ortho + texel snap (:2762 cascade crop) -----------------------------------
@@ -189,8 +188,9 @@ namespace omw::wg::shadows
         double texel;
     };
 
-    // The whole stabilisation step as both sites run it: square the box, pow2 its half extent,
-    // latch it per key, snap the centre to whole texels.
+    // The whole stabilisation step for a square base map that keeps its size: square the box, pow2 its half extent, latch it per
+    // key, snap the centre to whole texels. The engine latches in units, for its base map does not keep its size (OT3-3500,
+    // webshadowfit.hpp cropShare).
     inline Square stabilise(
         double xMin, double xMax, double yMin, double yMax, double mapRes, HalfLatch& latch, const void* key)
     {

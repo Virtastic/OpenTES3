@@ -368,8 +368,7 @@ local function applyJournalEntry(questId, index, stamp, regress)
     local ok = pcall(function()
         local named = stamp and type(stamp.n) == 'string' and stamp.n ~= '' and stamp.n or nil
         if stamp and stamp.d then
-            if named then mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm, named)
-            else mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm) end
+            mp.addJournalEntryAt(questId, index, stamp.d, stamp.m, stamp.dm, named or '', stamp.quiet == true)
         elseif named and mp.addJournalEntryAt then
             mp.addJournalEntryAt(questId, index, -1, 0, 0, named)
         else
@@ -634,7 +633,7 @@ end
 -- server reads no change). The server shouts once per raise and only with one behind it.
 local THIEF_TAG_S = 2
 local thiefHeardAt = nil -- a witnessed theft not yet matched with a raise
-local thiefKind = 'theft' -- ...and its kind: 'theft' | 'pickpocket'
+local thiefKind = 'theft' -- ...and its kind: 'theft' | 'pickpocket' | 'trespass' (finding 2661)
 local lastRaise = nil -- { at, level, tagged }: the newest raise we sent
 
 local function diffCrime()
@@ -660,7 +659,7 @@ local function diffCrime()
 end
 
 function quests.noteThiefShout(now, kind)
-    kind = kind == 'pickpocket' and 'pickpocket' or 'theft'
+    kind = (kind == 'pickpocket' or kind == 'trespass') and kind or 'theft'
     local r = lastRaise
     if r and not r.tagged and now - r.at <= THIEF_TAG_S and bounty == r.level then
         r.tagged = true
@@ -723,7 +722,8 @@ local testLearned = {}
 local topicReadFailed = false -- topicSet's failure is printed once, not every diff
 -- Finding 2024: `had`: the set of the last look; `asked`: how many topics the journal has. Topics are never unlearned: as many as
 -- then in the engine's list and in the journal, and nothing is read or made (nil, as where nothing can be read).
-quests.topicCount = {} -- { of = the set, known =, asked = }
+-- OT3-3591: `stamp`: mp.topicStamp at a look that got through whole: the same number, and neither the journal nor the list is asked.
+quests.topicCount = {} -- { of = the set, known =, asked =, stamp = }
 local function topicSet(had, asked)
     local player = playerObj()
     if not player then return nil end
@@ -784,7 +784,8 @@ local MAX_TOPIC_ENTRIES_PER_EVENT = 64
 -- as many as at the last look is not read. ClearInfoActor takes one out, and with a new one in the same second the number is
 -- the same: every tenth look asks for the newest as well. Emptied where the journal is another's.
 quests.topicRead, quests.topicLast, quests.topicLooks = {}, {}, 0 -- topic -> how many were read, the id of the newest
-local function freshTopicEntries()
+-- OT3-3591: `changed`: the engine's stamp says there is something new (diffTopics): then the newest is asked for at once.
+local function freshTopicEntries(changed)
     local player = playerObj()
     if not player then return nil end
     local out, read, last, topics = nil, quests.topicRead, quests.topicLast, 0
@@ -794,7 +795,7 @@ local function freshTopicEntries()
             local entries = topic.entries
             local n = #entries
             topics = topics + 1
-            local same = read[tid] == n and (quests.topicLooks ~= 0 or n == 0 or entries[n].id == last[tid])
+            local same = read[tid] == n and (quests.topicLooks ~= 0 and not changed or n == 0 or entries[n].id == last[tid])
             for _, e in ipairs(same and {} or entries) do
                 local key = string.lower(tostring(tid)) .. '\0' .. tostring(e.id)
                 if not seenTopicEntries[key] then
@@ -818,10 +819,30 @@ local function topicLogTick()
     if not topicLogDue then return end
     restoreGone = (deps.restoreOwedFn and deps.restoreOwedFn()) and 0 or restoreGone + 1
     if deps.restoreOwedFn and restoreGone < 2 then return end -- the player script applies it a frame later
-    local list = topicLogDue
-    topicLogDue = nil
+    -- Finding 2674: the sync brings the newest 2,000. The older ones are asked for and go in first: a topic shows its answers in the
+    -- order they went in. So many a frame: each looks its speaker up among all people.
+    local older, now = quests.topicsOlder, core.getRealTime()
+    if older then
+        if not older.at then
+            older.at = now
+            mp.sendEvent('TopicLogGet', {})
+        end
+        if not older.done and now - older.at < 15 then return end -- nothing for so long: what is here goes in
+        for _, e in ipairs(topicLogDue) do older[#older + 1] = e end
+        topicLogDue, quests.topicsOlder = older, nil
+        quests.topicsWhole = older.done
+    end
+    local list, last = {}, #topicLogDue
+    quests.topicsIn = quests.topicsIn or 0
+    for i = quests.topicsIn + 1, math.min(quests.topicsIn + quests.TOPICS_PER_FRAME, last) do list[#list + 1] = topicLogDue[i] end
+    quests.topicsIn = quests.topicsIn + quests.TOPICS_PER_FRAME
+    if quests.topicsIn >= last then
+        topicLogDue, quests.topicsIn = nil, nil
+        quests.topicsHad = quests.topicsWhole -- a rejoin on this page needs only the newest
+    end
     quests.applyTopicEntries(list)
 end
+quests.TOPICS_PER_FRAME = 40
 function quests.applyTopicEntries(list)
     if type(list) ~= 'table' then return 0 end
     local n = 0
@@ -895,10 +916,15 @@ function quests.applyReactions(list, since)
 end
 
 local function diffTopics()
+    local okS, stamp = pcall(mp.topicStamp)
+    stamp = okS and stamp or nil -- nil: an engine without it
+    local was = quests.topicCount
+    if stamp and journalSynced and knownTopics and was.of == knownTopics and was.stamp == stamp and next(testLearned) == nil then return end
     local entries, asked
-    if journalSynced then entries, asked = freshTopicEntries() end
+    if journalSynced then entries, asked = freshTopicEntries(stamp ~= nil) end
     if entries then outbox.send('TopicsLearned', { topics = {}, entries = entries }) end -- finding 608: said once, so kept until it is acknowledged
     local now = topicSet(knownTopics, asked)
+    quests.topicCount.stamp = asked and stamp or nil -- `asked` is nil where answers are still to be said (64 at a time)
     if not now then return end
     -- FIRST SNAPSHOT IS A BASELINE, never a broadcast. A character logs in already knowing
     -- every topic they have ever learned; announcing all of them would hand the whole set to
@@ -994,7 +1020,20 @@ function quests.onActivate(object, actor)
     }
 end
 
+-- Finding 3851, sim peer only: `obj` has just been stood up as the content files have it (actors.lua reviveLocal), its script's locals at 0.
+-- Of a script that players' pages alone run that is no news: said, the server took the zeros for what the one who had touched it last had
+-- done, and their page's own count (a spriggan's three deaths) was gone. Kept quiet for the looks right after.
+local FRESH_QUIET_S = 2.5
+function quests.freshRise(obj)
+    if not mp.isSystem() then return end
+    local watch = obj and memberWatch[obj.id]
+    if not watch then return end
+    local ok, rid = pcall(function() return watch.script.recordId end)
+    if ok and isOwnScript(rid) then watch.freshUntil = core.getRealTime() + FRESH_QUIET_S end
+end
+
 local function flushMemberVars(watch)
+    if watch.freshUntil and core.getRealTime() > watch.freshUntil then watch.freshUntil = nil end
     if watch.cross then
         -- Finding 131 (OT3-1595): standing in the target's own cell, its own-cell watch files the
         -- change (relayed as usual); this one waits, unchanged, until we have left.
@@ -1006,10 +1045,15 @@ local function flushMemberVars(watch)
     for name, value in pairs(snap) do
         if watch.only and not watch.only[string.lower(name)] then
             -- finding 130: a cross-cell watch files only the locals the table names
+        elseif watch.freshUntil and value == 0 then
+            watch.last[name] = 0 -- finding 3851
         elseif watch.last[name] ~= value then
             watch.last[name] = value
             watch.moved = true -- finding 174
-            if watch.own then watch.own[name] = value end
+            local own = watch.own or (not watch.cross and ownKnown[watch.obj.id]) -- finding 2527: a click's watch, or a talk's, has none of its own
+            if own then own[name] = value end
+            local known = (carry or away or {}).known -- finding 2527: said while the line was down, or before the record came
+            if known and known[watch.obj.id] then known[watch.obj.id][name] = value end
             -- The OBJECT's cell (1.7.1), which the server validates against our reach: inferred
             -- from ours, an NPC's locals were filed under whatever cell the player stood in.
             local okk, key = pcall(function() return cellKeyOf(watch.obj.cell) end)
@@ -1162,6 +1206,54 @@ function quests.walkOwnScripted(cell, most, nextDoor)
     end
     return mine, keep
 end
+-- Finding 2690: A DOOR IS EVERYBODY'S, AND TWO SCRIPTS COUNT THEIR PLAYER'S CLICKS ON IT. The doors of Barenziah's anteroom tell
+-- barAssScript "open" at the first click and "shut" at the next. Alone that is the truth. Here a door also stands as another player, or
+-- somebody the simulator walks through it, has left it: the click that shut it, as the king had asked, was counted as opening it, and
+-- the assassins never came (TR_Assassins 80). So the count follows the door, whenever it stands still.
+quests.CLICK_DOORS = { bardoor1script = { 'door1open', 'doorcheck' }, bardoor2script = { 'door2open', 'door2check' } } -- all there are in the three files
+quests.CLICK_READER = 'barassscript'
+function quests.findClickDoors(mine)
+    local doors, reader = {}, nil
+    for _, m in ipairs(mine) do
+        local id = string.lower(m.rid)
+        if quests.CLICK_DOORS[id] then doors[#doors + 1] = { obj = m.obj, script = m.script, names = quests.CLICK_DOORS[id] }
+        elseif id == quests.CLICK_READER then reader = m end
+    end
+    quests.clickDoors = reader and #doors > 0 and { doors = doors, reader = reader } or nil
+    -- Finding 2760: the play in Mournhold turns its stage door once as it begins (MS_Performers 30), and thinks it opens it. Left open by
+    -- somebody before, it fell shut before the player's cue. Until the play begins, "the door is open" follows the door.
+    quests.stageDoor = nil
+    for _, m in ipairs(mine) do
+        if string.lower(m.rid) == 'playscript' then
+            for _, o in ipairs(m.obj.cell:getAll(types.Door)) do
+                if string.lower(o.recordId) == 'in_mh_door_02_play' then quests.stageDoor = { play = m, obj = o } end
+            end
+        end
+    end
+end
+function quests.countStageDoor()
+    local s = quests.stageDoor
+    if not s or (journal['ms_performers'] or 0) >= 30 or not (s.play.obj:isValid() and s.obj:isValid()) then return end
+    if types.Door.getDoorState(s.obj) ~= types.Door.STATE.Idle then return end
+    local open, vars = types.Door.isOpen(s.obj) and 1 or 0, s.play.script.variables
+    if vars.door ~= open then vars.door = open end
+end
+function quests.countClickDoors(now)
+    local found = quests.clickDoors
+    if not (found or quests.stageDoor) or now < (quests.clickDoorsAt or 0) then return end
+    quests.clickDoorsAt = now + 0.5
+    quests.countStageDoor()
+    if not (found and found.reader.obj:isValid()) then return end
+    local told = found.reader.script.variables
+    for _, d in ipairs(found.doors) do
+        if d.obj:isValid() and types.Door.getDoorState(d.obj) == types.Door.STATE.Idle then
+            local open = types.Door.isOpen(d.obj) and 1 or 0
+            local own = d.script.variables
+            if own[d.names[1]] ~= open then own[d.names[1]] = open end
+            if told[d.names[2]] ~= open then told[d.names[2]] = open end
+        end
+    end
+end
 -- Watch the first `most` of `mine`, all of one cell, for `last` seconds from now on.
 local function watchOwnScripted(mine, cellKey, now, most, poll, last)
     for i = 1, math.min(#mine, most) do
@@ -1204,7 +1296,9 @@ local function armOwnCellWatches(now)
     local okp, cell = pcall(function() return player and player.cell end)
     if not (okp and cell) then return end
     local cellKey = cellKeyOf(cell)
-    watchOwnScripted(ownScripted(cell, cellKey), cellKey, now, OWN_WATCH_MAX, HELD_WATCH_POLL, 2 * SCRIPTED_SCAN_INTERVAL)
+    local mine = ownScripted(cell, cellKey)
+    quests.findClickDoors(mine)
+    watchOwnScripted(mine, cellKey, now, OWN_WATCH_MAX, HELD_WATCH_POLL, 2 * SCRIPTED_SCAN_INTERVAL)
 end
 
 -- Finding 2650: OUTDOORS A SCRIPT GOES ON WHILE ITS PLAYER STANDS IN THE NEXT CELL, and nothing it did there was filed: the engine
@@ -1259,6 +1353,7 @@ function quests.cellStateHere(cellKey)
     if type(cellKey) == 'string' then
         local key = string.lower(cellKey)
         cellStateAt[key] = cellStateAt[key] or core.getRealTime()
+        ownScanAt = math.min(ownScanAt, core.getRealTime() + 1) -- finding 2540: a place just entered is looked through now, not up to 5 s later
     end
 end
 
@@ -1315,6 +1410,7 @@ end
 local function tickMemberVars(now)
     guard.step('quests.armHeldWatches', armHeldWatches, now)
     guard.step('quests.armOwnCellWatches', armOwnCellWatches, now)
+    guard.step('quests.countClickDoors', quests.countClickDoors, now) -- finding 2690
     guard.step('quests.armNearCellWatches', armNearCellWatches, now) -- finding 2650
     guard.step('quests.armCrossWatches', armCrossWatches, now) -- finding 130 (OT3-1594)
     -- Finding 172: NO LOCAL IS FILED WHILE A SCRIPT'S MESSAGE BOX WAITS FOR ITS ANSWER. An activator
@@ -1386,6 +1482,7 @@ local function mirrorLock(state)
 end
 
 local function requestLock(obj, forced)
+    quests.askAgain = nil
     lockPending = obj
     lockForced = forced == true
     local a = lockAddr(obj)
@@ -1452,6 +1549,19 @@ function quests.angered(obj, why)
     end
 end
 
+-- Finding 2668: WHAT A TALK CHANGES IS TOLD WHILE IT GOES ON. The gold of a bribe was told at once and what it bought at the goodbye, as were a
+-- line's kind words: a page closed, or gone, over the open window left the bribe paid and the person as before. So what a goodbye said now would
+-- leave is told whenever it is another figure than the last one. The goodbye still has the last word (releaseLock).
+function quests.tellTalkSoFar(now)
+    if not lockHeld or lockDisposition == nil or not (mp.talkDisposition and deps.talkSoFarFn) then return end
+    if now < (quests.talkLookAt or 0) and now + 1 > quests.talkLookAt then return end
+    quests.talkLookAt = now + 0.25
+    local ok, d = pcall(mp.talkDisposition, lockHeld)
+    if not ok or type(d) ~= 'number' or d == (quests.talkTold or lockDisposition) then return end
+    quests.talkTold = d
+    deps.talkSoFarFn(lockHeld, d, lockDisposition)
+end
+
 function quests.releaseLock(why)
     lockGrantedAt = nil
     local obj = lockHeld
@@ -1473,12 +1583,12 @@ function quests.releaseLock(why)
             and (ai.fight ~= lockAi.fight or ai.flee ~= lockAi.flee or ai.alarm ~= lockAi.alarm)
         local mc = lockMc and deps.mercantileFn and obj:isValid() and deps.mercantileFn(obj) or nil
         if mc == lockMc then mc = nil end
-        if okd and type(now) == 'number' and (now ~= lockDisposition or aiChanged or mc) then
+        if okd and type(now) == 'number' and (now ~= lockDisposition or quests.talkTold or aiChanged or mc) then
             deps.dispositionOutFn(obj, now, aiChanged and ai or nil, lockDisposition, mc)
         end
     end
     quests.angered(obj, why) -- finding 2653
-    lockDisposition = nil
+    lockDisposition, quests.talkTold = nil, nil
     lockAi, lockMc = nil, nil
     -- Their script locals too: the last diff, then the watch runs out like any other.
     local watch = memberWatch[obj.id]
@@ -1675,7 +1785,7 @@ handlers.MP_JournalSync = function(data)
     local epoch = type(data.epoch) == 'string' and data.epoch or nil
     local rejoin = carry ~= nil and epoch ~= nil and carry.epoch == epoch
     local floor = {}
-    away = rejoin and not mp.isSystem() and { globals = carry.globals, unsent = carry.unsent, scripts = carry.scripts } or nil -- finding 1158
+    away = rejoin and not mp.isSystem() and { globals = carry.globals, unsent = carry.unsent, scripts = carry.scripts, known = carry.known } or nil -- finding 1158
     if rejoin then
         for q, i in pairs(carry.journal or {}) do floor[q] = i end
         for q, i in pairs(pendingJournal) do floor[q] = math.max(floor[q] or i, i) end
@@ -1690,7 +1800,8 @@ handlers.MP_JournalSync = function(data)
         if type(e.q) == 'string' and idx and type(e.d) == 'number' then
             -- OT3-278: each isolated: one that throws must not lose the rest or journalSynced.
             guard.entry('JournalSync.log', applyJournalEntry, e.q, idx, { d = asInt(e.d), m = asInt(e.m) or 1, dm = asInt(e.dm) or 1,
-                n = type(e.n) == 'string' and e.n or nil }) -- OT3-1063 finding 011: the speaker
+                n = type(e.n) == 'string' and e.n or nil, -- OT3-1063 finding 011: the speaker
+                quiet = not rejoin }) -- finding 2809: a login brings the journal back, it is no news; a step credited while the line was gone is
         end
     end
     -- OT3-278: a stage this client wrote that the sync does not include yet -- still in the
@@ -1756,7 +1867,9 @@ handlers.MP_JournalSync = function(data)
     if type(data.topics) == 'table' then guard.entry('JournalSync.topics', quests.applyTopics, data.topics) end
     for _, b in ipairs(outbox.stored('TopicsLearned', data.oseq)) do guard.entry('JournalSync.storedTopics', quests.applyTopics, b.topics) end -- finding 1157
     if type(data.topicLog) == 'table' then -- OT3-278 (state F4)
-        topicLogDue, restoreGone = data.topicLog, 0
+        topicLogDue, restoreGone, quests.topicsIn = data.topicLog, 0, nil
+        quests.topicsWhole = quests.topicsHad
+        quests.topicsOlder = (tonumber(data.topicLogOlder) or 0) > 0 and not quests.topicsHad and {} or nil
         if not deps.restoreOwedFn then guard.entry('JournalSync.topicLog', topicLogTick) end
     end
     if type(data.factionReactions) == 'table' then guard.entry('JournalSync.factionReactions', quests.applyReactions, data.factionReactions, tonumber(data.oseq) or 0) end -- OT3-278 (state F7)
@@ -1874,7 +1987,10 @@ handlers.MP_GlobalVarSync = function(data)
     if away and away.globals then
         for engineName, value in pairs(globalStore()) do
             local key = string.lower(engineName)
-            if not notShared(engineName) and mine[key] == nil and (away.unsent[key] or (away.globals[key] ~= nil and away.globals[key] ~= value)) then
+            -- OT3-3547: ...also from a write of ours the server has not confirmed: what is sent again is the older value.
+            local p, was = mine[key], away.globals[key]
+            if p then was = p.value end
+            if not notShared(engineName) and (away.unsent[key] or (was ~= nil and was ~= value)) then
                 moved[key] = true
                 globals[key] = value
                 globalName[key] = globalName[key] or engineName
@@ -2066,17 +2182,24 @@ do
     local eager = nil -- until when a waiting restore looks at the pack every tick (then every 5 s)
 
     -- record id -> { obj, script }, or false where two objects share the id: whose locals would it be?
+    -- OT3-3590: the same stacks as at the last look (mp.packWatch) are the same handles: only their locals are read again.
+    local pack = nil -- { stamp =, items = }
     local function carried()
         local player = playerObj()
         if not player then return nil end
-        local out = {}
+        local okW, stamp = pcall(mp.packWatch, player, false)
+        stamp = okW and stamp or nil
+        if stamp and pack and pack.stamp == stamp then return pack.items end
+        local out, whole = {}, true
         for _, obj in ipairs(types.Actor.inventory(player):getAll()) do
             local ok, script = pcall(world.mwscript.getLocalScript, obj)
+            if not ok then whole = false end
             if ok and script then
                 local id = string.lower(obj.recordId)
                 if out[id] == nil then out[id] = { obj = obj, script = script } else out[id] = false end
             end
         end
+        pack = stamp and whole and { stamp = stamp, items = out } or nil
         return out
     end
 
@@ -2409,6 +2532,44 @@ handlers.MP_MemberWrites = function(data)
     print('[mp] member writes: ' .. tostring(#rows) .. ' cross-cell targets')
 end
 
+-- Finding 2527: AFTER A DROPPED LINE THE SAME PAGE IS TOLD ITS OWN OLD NUMBERS. Its engine and scripts ran on meanwhile, and what a script
+-- did in the last seconds, or in a cell around us beyond the watches of finding 2650, was not filed: the server's record is behind. One object's record (`data.all`, once, before
+-- its first local) is held against what the server had when the line dropped (carry.known). The same: nobody else wrote it, the engine keeps
+-- its own, and the watch says what is new. Anything else is somebody's word (a friend's step, a repair at the login): all of it is taken, as at any login.
+function quests.judgeRecord(obj, data)
+    quests.judged = data.all
+    local known = away and away.known
+    local was = known and known[obj.id]
+    if not was then return end
+    local cross, news = crossSent[obj.id] or {}, false
+    for name, value in pairs(data.all) do
+        if was[name] ~= value and cross[name] == nil then news = true end
+    end
+    if news or data.whole then known[obj.id] = nil end -- a view may hold a part of the record: the cell's state decides
+    if news then ownReplayed[obj.id] = nil return end
+    local seen, own, watch = ownReplayed[obj.id] or {}, ownKnown[obj.id] or {}, memberWatch[obj.id]
+    ownReplayed[obj.id], ownKnown[obj.id] = seen, own
+    for name, value in pairs(data.all) do
+        seen[name] = true
+        if own[name] == nil then
+            own[name] = value
+            if watch then watch.last[name] = value end
+        end
+    end
+end
+
+-- OT3-3511: A RECORD IN WHICH EVERY NUMBER IS THE ONE WE KNOW THE SERVER TO HOLD (a friend's step credited it live, or we filed it) is no
+-- news: where the engine has another by now, the script has moved on where nothing is filed. One that differs is somebody's word, and then all
+-- of the record is taken, as above. Asked once for a record, before its first number changes what we know.
+function quests.oldNews(all, own)
+    if type(all) ~= 'table' then return false end
+    if quests.newsAsked ~= all then
+        quests.newsAsked, quests.noNews = all, true
+        for name, value in pairs(all) do if own[name] ~= value then quests.noNews = false end end
+    end
+    return quests.noNews
+end
+
 handlers.MP_MemberVarUpdate = function(data)
     if type(data.name) ~= 'string' or type(data.value) ~= 'number' then return end
     local obj = data.ref
@@ -2433,6 +2594,7 @@ handlers.MP_MemberVarUpdate = function(data)
     -- of a session (after a relog) still restores.
     -- Finding 130 (OT3-1594): this session wrote that local from another cell; the engine's value is
     -- newer than any replay (the cell state filed before, the login restore still queued).
+    if data.replay and data.all and quests.judged ~= data.all then quests.judgeRecord(obj, data) end -- finding 2527
     if data.replay and crossSent[obj.id] and crossSent[obj.id][data.name] ~= nil then return end
     local own = ownKnown[obj.id]
     if data.replay then
@@ -2450,6 +2612,7 @@ handlers.MP_MemberVarUpdate = function(data)
                 own = {}
                 ownKnown[obj.id] = own
             end
+            if quests.oldNews(data.all, own) then return end
         end
     end
     local watch = memberWatch[obj.id]
@@ -2462,6 +2625,8 @@ handlers.MP_MemberVarUpdate = function(data)
         return
     end
     if own then own[data.name] = data.value end
+    -- Finding 2527: a live word before this object's record has come is the server's too, and no news when the record brings it.
+    if not data.replay and away and away.known and away.known[obj.id] then away.known[obj.id][data.name] = data.value end
     memberApplied[obj.recordId .. '.' .. data.name] = data.value
     if data.replay and not mp.isSystem() then -- finding 1450: what the script had played by then
         guard.entry('stageanims.localRestored', require('scripts.mp.stageanims').localRestored, obj, script.recordId, data.name, data.value)
@@ -2526,10 +2691,22 @@ end
 -- A topic list from the server (no live sender: the server relays nobody's topics, OT3-51;
 -- kept for an older server). quests.applyTopics records them in the local baseline BEFORE
 -- adding them, so the next diff does not send them straight back.
+-- Finding 2674: the answers older than the sync's, oldest first, in parts.
+handlers.MP_TopicLog = function(data)
+    local older = quests.topicsOlder
+    if not older or not older.at then return end
+    older.at = core.getRealTime()
+    for _, e in ipairs(type(data.list) == 'table' and data.list or {}) do older[#older + 1] = e end
+    if data.last == true then older.done = true end
+end
+
 handlers.MP_TopicsLearned = function(data)
     if data.byId ~= nil and data.byId == deps.ownIdFn() then return end -- own echo
     quests.applyTopics(data.topics)
 end
+
+-- Finding 2745: a credited friend's own copy of what the line changed between two factions (Vivec's, and the Temple). An older page has it from the next login.
+handlers.MP_FactionViews = function(data) quests.applyReactions(data.list) end
 
 handlers.MP_CrimeUpdate = function(data)
     local level = asInt(data.bounty)
@@ -2581,6 +2758,8 @@ handlers.MP_CrimeUpdate = function(data)
     local player = playerObj()
     if not player then return end
     if data.byId ~= nil and data.byId == deps.ownIdFn() then return end -- own echo
+    -- Finding 2374: pardoned while a guard waits for the fine: his window goes, or it would still take the gold.
+    if level == 0 and types.Player.getCrimeLevel(player) > 0 then pcall(function() player:sendEvent('MP_CloseDialogue', { guard = true }) end) end
     bounty = level -- echo guard
     serverBounty = level
     types.Player.setCrimeLevel(player, level) -- global-only setter; we ARE global
@@ -2701,7 +2880,7 @@ handlers.MP_DialogueLockResult = function(data)
         lockAllowOnce = not forced and obj.id or nil
         local player = playerObj()
         local okd, d = pcall(function() return player and types.NPC.getBaseDisposition(obj, player) or nil end)
-        lockDisposition = (okd and type(d) == 'number') and d or nil
+        lockDisposition, quests.talkTold = (okd and type(d) == 'number') and d or nil, nil
         lockAi = deps.aiSettingsFn and deps.aiSettingsFn(obj) or nil
         lockMc = deps.mercantileFn and deps.mercantileFn(obj) or nil
         armLockWatch(obj)
@@ -2905,9 +3084,44 @@ function quests.onLockWindowOpened(obj)
     if lockHeld and obj and lockHeld.id == obj.id then lockGrantedAt = nil end
 end
 
+-- Is `obj` still by us? The same room, or outdoors a few steps off (a cell's edge lies between).
+function quests.stillBy(obj)
+    local player, STILL_BY = playerObj(), 1024
+    local ok, by = pcall(function()
+        local a, b = obj.cell, player.cell
+        if a.isExterior ~= b.isExterior then return false end
+        if not a.isExterior then return a.name == b.name end
+        local d = obj.position - player.position
+        return d.x * d.x + d.y * d.y + d.z * d.z <= STILL_BY * STILL_BY
+    end)
+    return ok and by == true
+end
+
 function quests.onCellChanged()
     -- Walking away ends the conversation (the server releases on cell change too).
     if lockHeld then quests.releaseLock('cellchange') end
+    -- Finding 2522: and one still asked for. A script or a door took us away between the click and the answer, and the window opened with
+    -- somebody in another place. Over a cell's edge they stand by us yet: asked again. (A window a script has opened is there already:
+    -- its answer is still wanted.)
+    if lockPending and not lockForced then
+        quests.askAgain = { obj = lockPending, till = core.getRealTime() + 5 }
+        lockPending = nil
+    end
+    quests.askAfterStep()
+end
+-- Not before the server has heard of the step: it lets go of every conversation then, the one asked for in the new cell too, and we
+-- would believe that we have it. player.lua says the cell, a frame after we have seen it here, and then calls cellTold.
+function quests.cellTold(cellKey)
+    quests.toldCell = cellKey
+    quests.askAfterStep()
+end
+function quests.askAfterStep()
+    local a = quests.askAgain
+    if not a or quests.toldCell ~= deps.ownCellKeyFn() then return end
+    quests.askAgain = nil
+    if lockPending or lockHeld or core.getRealTime() > a.till then return end
+    local ok, valid = pcall(function() return a.obj:isValid() end)
+    if ok and valid and quests.stillBy(a.obj) then requestLock(a.obj) end
 end
 
 -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
@@ -3025,6 +3239,26 @@ local function exitRepairTick(now)
     if not ok then print('[mp] chargen repair failed: ' .. tostring(err)) end
 end
 
+-- Finding 2667: WHAT A LINE TAKES AND WHAT IT GIVES FOR IT GO OUT TOGETHER, WITH A STAGE OR WITHOUT ONE. A payment is declared within a
+-- quarter of a second (finding 090). What was bought (Bols Indalen's order, a slave, the pardon of a guild) is a local, a global or a
+-- faction's word, and waited for its own beat, up to 1 s, a script up to 5 s: a page closed in between had paid for nothing. So a script
+-- that moves something into or out of the player's pack is looked after as one that writes a stage is, at most twice a second.
+-- WHOSE LOSS COUNTS DECIDES THE ORDER. Taken from the player: what it bought goes first. Given to the player: the pack goes first and the
+-- script's "I have given it" three frames later, or a page closed in between never gets the thing (finding 1618). THREE, NOT TWO: MP_BodyNow
+-- arrives in the next frame, the player script looks after that one, and its word reaches the outbox at the head of the third.
+quests.packAsked = {} -- 'gave' / 'took' -> the player script was told since the last look
+function quests.packByScript(container, added)
+    if mp.isSystem() then return end
+    local ok, mine = pcall(function() return types.Player.objectIsInstance(container) end)
+    if not (ok and mine) then return end
+    local kind = added and 'gave' or 'took'
+    if not quests.packAsked[kind] then
+        quests.packAsked[kind] = true
+        pcall(function() container:sendEvent('MP_BodyNow', { took = not added or nil }) end) -- the pack is looked at now
+    end
+    quests.paid = added and (quests.paid or 3) or 0
+end
+
 function quests.tick(now)
     guard.step('quests.exitRepairTick', exitRepairTick, now)
     guard.step('quests.restoreScriptVars', restoreScriptVars, core.getRealTime())
@@ -3036,12 +3270,15 @@ function quests.tick(now)
         -- OT3-278: each isolated: one that throws must not lose the entries after it.
         for _, e in ipairs(retry) do guard.entry('quests.pendingApply', applyJournalEntry, e.q, e.i, e.stamp, e.regress) end
     end
-    local withStage = stageWritten and journalSynced
+    if quests.paid and quests.paid > 0 then quests.paid = quests.paid - 1 end -- finding 2667
+    local withStage = journalSynced and (stageWritten or (quests.paid == 0 and math.abs(now - (quests.paidAt or -1)) >= 0.5))
     if withStage then
+        quests.paid, quests.paidAt, quests.packAsked = nil, now, {}
         stageWritten, nextDiffAt, nextScriptsAt = false, 0, 0 -- finding 1156
         local player = playerObj()
         if player then pcall(function() player:sendEvent('MP_BodyNow', {}) end) end -- finding 987
         for _, watch in pairs(memberWatch) do watch.nextPoll = 0 end -- finding 1162
+        ownScanAt = 0 -- finding 2540: and what it told somebody here whom we have not looked at yet (wildhuntStartScript: BM_WildHunt 20, then Hircine's `speech`)
     end
     -- Finding 1440: ten times a second. The gold of a fine goes out at once; a page closed before the bounty did stayed wanted.
     if now >= nextCrimeAt or nextCrimeAt - now > 1 then
@@ -3069,6 +3306,7 @@ function quests.tick(now)
         end
     end
     guard.step('quests.tickMemberVars', tickMemberVars, now)
+    guard.step('quests.tellTalkSoFar', quests.tellTalkSoFar, now) -- finding 2668
     guard.step('quests.releaseClicks', releaseClicks)
     -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
     if now - lastMirror >= MIRROR_INTERVAL then
@@ -3088,8 +3326,13 @@ function quests.reset()
     if journalSynced then
         -- Finding 1158: a global seen but not sent yet is not known to the server either.
         for _, name in ipairs(globalQueue) do globals[name] = nil end
+        for id, vars in pairs(away and away.known or {}) do -- finding 2527: no record has come for these since the drop before
+            local own = ownKnown[id] or {}
+            for name, value in pairs(vars) do if own[name] == nil then own[name] = value end end
+            ownKnown[id] = own
+        end
         carry = { journal = journal, topics = knownTopics, epoch = syncEpoch, globals = globalsSeeded and globals or nil,
-            unsent = globalQueued, scripts = reportedScripts, own = ownStage }
+            unsent = globalQueued, scripts = reportedScripts, own = ownStage, known = ownKnown }
         globalQueue, globalQueued = {}, {}
     elseif carry then
         -- Finding 1505: a redial goes through several states and each of them resets. A stage written after the line had
@@ -3099,7 +3342,7 @@ function quests.reset()
     end
     syncEpoch = nil
     knownTopics = nil -- re-baseline on the next world; never replay a set across a switch
-    topicLogDue = nil -- finding 599: the next sync brings it again
+    topicLogDue, quests.topicsOlder, quests.topicsIn = nil, nil, nil -- finding 599: the next sync brings it again
     quests.topicRead = {} -- finding 2024
     journal = {}
     applied = {}
@@ -3125,9 +3368,10 @@ function quests.reset()
     cellStateAt = {}
     ownStage = {}
     ownReplayed = {}
-    namedOwnScripts, ownWalk, quests.near = {}, {}, nil
+    namedOwnScripts, ownWalk, quests.near, quests.clickDoors, quests.stageDoor = {}, {}, nil, nil, nil
     ownScanAt = 0
     lockPending = nil
+    quests.askAgain, quests.toldCell = nil, nil
     lockHeld = nil
     lockAllowOnce = nil
     lockForced = false

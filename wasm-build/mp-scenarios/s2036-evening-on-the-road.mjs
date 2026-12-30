@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2036: AN EVENING ON THE ROAD, WITH A LOST LINK, A DEATH AND A COMPANION (OT3-2375). Two players who are strangers to
-// each other, one verdict line for each finding (_verdicts.mjs). About 9 minutes, both boots included.
+// each other, one verdict line for each finding (_verdicts.mjs). About 10 minutes, both boots included.
 //
 //   Seyda Neen, together.
 //     767  Fargoth walks with A. A's connection drops for a second while B's quest shows and hides Vodunius in the same
@@ -20,6 +20,12 @@
 //     1159 Bivale Teneran takes Rasha's five shirts and pays the Belt of Iron Will over a dead link; B reloads the page.
 //          Stage 100, the belt there, the shirts gone, on the page and in the server's record.
 //          Old build: stage 100, no belt, five shirts, and nobody pays twice.
+//          RED on the Christmas build (OT3-2292, the engine's Lua): the page is right and does not tell its pack, so the record keeps five shirts and has no belt.
+//          Seen twice on 65b8c54f, 24 December. A page that is wrong itself is another fault: it was right there.
+//     11592 The other half of OT3-2292, no new page: B drinks two of three potions over a dead link, and the same page comes back. The record says one within 40 s,
+//          while B touches nothing. RED on the Christmas build: the record stays at three, and the two drunk ones are back at the next login. Found by reading, never seen.
+//          NOT JUDGED when the server had heard of the potions before the link was back.
+//          The mend of both (40f8b255f, the engine's Lua) is in the join, not on ot3-january: a build of this branch alone is red here like the Christmas one.
 //     986  B, a werewolf, has Hircine's first quest dream (BM_Ceremony2 10) while the link is dead, and is back on the same
 //          page. After the ritual (stage 50) the next night brings the dream's end, stage 100.
 //          Old build: the server's dreamcount 0 is written over the script's 1 and no later night brings it.
@@ -60,6 +66,7 @@ export const MAZE = { cell: 'Solstheim, Mortrag Glacier: Entry', at: { x: -11, y
 export const WILD = { cell: '-1,-9', at: { x: -6735, y: -67063, z: 377 }, via: 'ex_cave_door_01' }; // outside Addamasartus
 export const SHOP = { cell: 'Ald-ruhn, Bivale Teneran: Clothier', at: { x: -12, y: -104, z: -40 }, who: 'bivale teneran' };
 export const ERRAND = { quest: 'mv_traderlate', open: 30, done: 100, topic: "rasha's shirts", info: '4398001642310675', shirt: 'exquisite_shirt_01_rasha', n: 5, belt: 'belt of iron will' }; // s1990's
+export const SIP = { id: 'p_restore_fatigue_b', had: 3, left: 1 };
 export const HOUSE = { cell: "Skaal Village, The Blodskaal's House", at: { x: 0, y: 200, z: 40 }, via: 'furn_com_cauldron_02' }; // s724's, nobody lives there
 export const DREAM = { script: 'WereChangeScript', quest: 'bm_ceremony2', dreamt: 10, ritual: 50, end: 100, siege: ['bm_skaalattack', 30] };
 const MARK_B = 2036, DROPS = 6;
@@ -71,6 +78,7 @@ export const CLAIMS = {
   801: 'who dies after a Recall into a town building stands up in that town',
   695: 'who dies while a script holds the controls can walk after standing up',
   1159: "a page reloaded on a dead link keeps the reward of the line just heard",
+  11592: 'what was used up over a dead link is gone from the record as well, and does not come back',
   986: "a link lost on the night of a dream does not end Bloodmoon's werewolf quests",
 };
 
@@ -289,10 +297,38 @@ async function quester(ctx, v, b) {
     const d = await recordUntil(ctx, MARK_B, kept);
     assert.ok(kept(d), `the server's record: stage ${storedStage(d, ERRAND.quest)}, ${invCount(d, ERRAND.belt)} belt(s), ${invCount(d, ERRAND.shirt)} shirt(s)`);
   });
-  if (await b.eval('window.__s2036mute === true')) { // the hand-in stopped before the reload: the link comes back
+  const linkBack = async () => { // a setup that stopped with the link still dead
+    if (!await b.eval('window.__s2036mute === true')) return;
     await unmute(b);
     await v.need("B's link is back", () => dropAndResume(b));
-  }
+  };
+  await linkBack();
+
+  // --- used up over a dead link, and the same page comes back.
+  const inRecord = async (want, ms) => invCount(await recordUntil(ctx, MARK_B, (d) => invCount(d, SIP.id) === want, ms), SIP.id);
+  await judge(v, 11592, 'two potions on a dead link', async () => {
+    await closeWindows(ctx, b);
+    await mayMove(ctx, b);
+    assert.equal(await countOf(b, SIP.id), 0, `B has ${SIP.id} already`);
+    seam(ctx, b, `${SIP.had} ${SIP.id} by give:`);
+    await give(ctx, b, SIP.id, SIP.had);
+    assert.equal(await inRecord(SIP.had, 40_000), SIP.had, 'the server never had the potions');
+    const id0 = await playerId(b);
+    await mute(b);
+    for (let i = SIP.left; i < SIP.had; i++) { await b.cmd(`use:${SIP.id}`); await ctx.sleep(1_500); }
+    assert.equal(await countOf(b, SIP.id), SIP.left, 'B did not drink them');
+    await ctx.sleep(4_000); // a use is told at once, into the dead link; one that got through is in the record 1.5 s later
+    assert.equal(await inRecord(SIP.had, 0), SIP.had, 'the server heard of it: the link was not dead');
+    return id0;
+  }, async (id0) => {
+    await unmute(b);
+    const r = await dropAndResume(b, id0);
+    const [page, record] = [await countOf(b, SIP.id), await inRecord(SIP.left, 40_000)];
+    ctx.log(`B is back (${r.road}); ${SIP.id}: ${page} in the pack, ${record} in the record`);
+    assert.equal(page, SIP.left, `the page got back what B drank: ${page} in the pack`);
+    assert.equal(record, SIP.left, `the record still has ${record}: what B drank is back at the next login`);
+  });
+  await linkBack();
 
   // --- the wolf's night.
   await v.need("B into the Blodskaal's House", async () => {

@@ -22,10 +22,15 @@ const opts = !haveTree ? srcOpts : !haveCxx ? { skip: `no host C++ compiler (${C
 const read = (...p: string[]) => readFileSync(join(APP, ...p), 'utf8');
 
 const BULLET = `#pragma once
+using btScalar = double;
 struct btVector3 {};
 struct btCollisionObject { void* user = nullptr; void* getUserPointer() const { return user; } int getUserIndex3() const { return 0; } };
 struct btBroadphaseProxy { void* m_clientObject = nullptr; };
-struct btCollisionWorld { struct ClosestRayResultCallback { ClosestRayResultCallback(const btVector3&, const btVector3&) {}
+struct btCollisionWorld {
+  struct LocalRayResult { const btCollisionObject* m_collisionObject = nullptr; };
+  struct RayResultCallback { btScalar m_closestHitFraction = 1; const btCollisionObject* m_collisionObject = nullptr; virtual ~RayResultCallback() = default;
+    virtual bool needsCollision(btBroadphaseProxy*) const { return true; } virtual btScalar addSingleResult(LocalRayResult&, bool) = 0; };
+  struct ClosestRayResultCallback { ClosestRayResultCallback(const btVector3&, const btVector3&) {}
   virtual ~ClosestRayResultCallback() = default; virtual bool needsCollision(btBroadphaseProxy*) const { return true; } }; };
 `;
 const HOLDER = `#pragma once
@@ -108,9 +113,9 @@ test('finding 1146: a page is told whose a summon is, and asks that first', srcO
   srcMatch(util, /if \(const int player = MWMP::servedPlayer\(ref\); player > 0\)\s*return player == MWMP::localPlayer\(\) \? MWMP::kOwnMaster : player;/);
   srcMatch(read('mwmechanics', 'summoning.cpp'), /stack\(package, placed\);\s*if \(MWMP::isSimPeer\(\)\)[^\n]*\n\s*MWMP::setServedPlayer\(creature, playerSide\(placed\)\);/);
   // Every other actor (a pack animal, a hireling, a commanded creature) once a second, by the same question.
-  srcMatch(read('mwphysics', 'physicssystem.cpp'), /const int master = MWMechanics::bodyMaster\(ptr\);[\s\S]{0,200}?if \(MWMP::isSimPeer\(\) && !isPlayersBody\(ptr\)\)[^\n]*\n\s*MWMP::setServedPlayer\(ptr\.getCellRef\(\)\.getRefNum\(\), master\);/);
+  srcMatch(read('mwphysics', 'physicssystem.cpp'), /const int master = MWMechanics::bodyMaster\(ptr\);[\s\S]{0,200}?if \(MWMP::isSimPeer\(\) && !isPlayersBody\(ptr\)\)[^\n]*\n\s*MWMP::setServedPlayer\(ptr\.getCellRef\(\)\.getRefNum\(\), master, MWMechanics::servesByCommand\(ptr\)\);/);
   // Before the early return for a body that is no NPC: most summons are creatures.
-  srcMatch(read('mwmp', 'luabindings.cpp'), /gear\.add\(static_cast<std::uint64_t>\(servedPlayer\([^\n]*\n\s*if \(!cls\.isNpc\(\)\)/);
+  srcMatch(read('mwmp', 'luabindings.cpp'), /gear\.add\(static_cast<std::uint64_t>\(servedPlayer\([^\n]*\n\s*gear\.add\(servedByCommand\([^\n]*\n\s*if \(!cls\.isNpc\(\)\)/);
 });
 
 test('finding 1146: neither our own summon nor a party friend\'s puts the sneak sign out', srcOpts, () => {

@@ -171,8 +171,18 @@ test('OT3-811 the composite-map checks: skipped, rendered, read back behind the 
   const compile = body(src, 'void CompositeMapRenderer::compile(', 'void CompositeMapRenderer::setMinimumTimeAvailableForCompile');
   // A map marked done unused says so if a chunk ever draws it.
   srcMatch(compile, /referenceCount\(\) <= 1\)\s*\{\s*compositeMap\.mCompiled = compositeMap\.mDrawables\.size\(\);\s*#ifdef __EMSCRIPTEN__\s*compositeMap\.mSkipped = true;/);
-  // A WebGPU-recorded map is out of the GL checks.
-  srcMatch(compile, /if \(WebGpu::compileCompositeMap\(compositeMap, renderInfo\)\)\s*\{\s*compositeMap\.mReported = true;/);
+  // A WebGPU-recorded map is out of the GL checks: marked as reported in any case, then away, before the first GL call. What else stands
+  // there (OT3-1526: whether the map still waits, localmaponce.test.ts) does not matter here.
+  const hook = /#ifdef OMW_WEBGPU\s*if \(WebGpu::compileCompositeMap\(compositeMap, renderInfo\)\)\s*\{([^{}]*)\}\s*#endif/.exec(compile);
+  assert.ok(hook, 'WebGPU takes the map in a block of its own');
+  const block = hook[1]!.replace(/\/\/.*$/gm, '');
+  const steps = block.split(';').map((x) => x.trim()).filter(Boolean);
+  assert.ok(steps.includes('compositeMap.mReported = true'), 'a map WebGPU took is out of the GL checks');
+  assert.equal(steps.at(-1), 'return', 'and nothing below is done with it');
+  assert.equal(block.split(/\breturn\b/).length - 1, 1, 'one way out');
+  assert.ok(!block.includes('#'), 'in every build');
+  const firstGl = compile.search(/\bmFBO\b|\bext->|\bgl[A-Z]\w*\(/);
+  assert.ok(firstGl > hook.index + hook[0].length, 'before the first GL call');
   // The texture object drawn into is recorded once the map is complete.
   srcMatch(compile, /compositeMap\.mRenderedTextureObject = to;\s*compositeMap\.mRenderedTextureId = to->id\(\);/);
   // The readback only with the setting, while the map's own framebuffer is the read target, and

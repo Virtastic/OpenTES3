@@ -27,8 +27,13 @@ namespace Settings
         SettingValue<bool> mEdgeAntialiasing{ mIndex, "Post Processing", "edge antialiasing" };
         // OT3-2069 (web build): shaders/smaa.omwfx in edgeaa's place (the switch above turns off either).
         SettingValue<bool> mWebSmaa{ mIndex, "Post Processing", "web smaa" };
+        SettingValue<bool> mWebCalmLeaves{ mIndex, "Post Processing", "web calm leaves" }; // OT3-3219: edgeaa only
+        // OT3-3672 (web build): either of the two at the world's own size where the canvas has another.
+        SettingValue<bool> mWebWorldEdges{ mIndex, "Post Processing", "web world edges" };
         // OT3-1133 (web build): contact shadows of the sun (shaders/contact.omwfx). Read when the chain loads.
         SettingValue<bool> mWebContactShadows{ mIndex, "Post Processing", "web contact shadows" };
+        // OT3-1205 (web build): the clouds of a Cloudy day shade the land (shaders/cloudshade.omwfx). Read at the start.
+        SettingValue<bool> mWebCloudShade{ mIndex, "Post Processing", "web cloud shade" };
         // OT3-1110 (web build): an RGBA16F scene target, and the white point of adjustments' shoulder.
         SettingValue<bool> mWebFloatScene{ mIndex, "Post Processing", "web float scene" };
         SettingValue<float> mWebWhitePoint{ mIndex, "Post Processing", "web white point",
@@ -39,6 +44,7 @@ namespace Settings
         SettingValue<bool> mWebLampColour{ mIndex, "Post Processing", "web lamp colour" }; // OT3-2898, default true
         SettingValue<bool> mWebDayColour{ mIndex, "Post Processing", "web day colour" }; // OT3-2529, default false
         SettingValue<bool> mWebEyeAdaptation{ mIndex, "Post Processing", "web eye adaptation" };
+        SettingValue<bool> mWebSnowEye{ mIndex, "Post Processing", "web snow eye" }; // OT3-3770, default false
         SettingValue<float> mWebAdaptationBrighten{ mIndex, "Post Processing", "web adaptation brighten",
             makeClampSanitizerFloat(0, 2) };
         SettingValue<float> mWebAdaptationDarken{ mIndex, "Post Processing", "web adaptation darken",

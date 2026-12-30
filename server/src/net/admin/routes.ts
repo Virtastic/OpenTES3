@@ -39,7 +39,7 @@
 //   GET  /admin/api/saves/file         [owner]     -> { url } for a presigned download
 //   POST /admin/api/saves/upload-url   [owner]     -> a presigned PUT for an import
 //   POST /admin/api/saves/uploaded     [owner]     confirm one landed
-//   GET  /admin/api/logs               [moderator] ring buffer + on-disk history
+//   GET  /admin/api/logs               [owner] ring buffer + on-disk history; the front door's own: [moderator], without addresses
 //   GET  /admin/api/metrics            [moderator] the existing registry, as JSON
 //   GET  /admin/api/worldmap           [moderator] the live map's background image (land records)
 //   GET  /admin/api/economy            [moderator] gold sources/sinks, top item movers (OT3-192)
@@ -67,7 +67,7 @@ import { DASHBOARD_ROLES, accountNameProblem, looksLikeEmail, roleAtLeast } from
 import type { AdminSessionStore } from '../../auth/identities';
 import type { IpRateLimiter } from '../ratelimit';
 import { clientIp, isPrivateAddress, redirect, type HttpRoute } from '../http';
-import { log, logWindow } from '../../log';
+import { log, logWindow, withoutAddresses } from '../../log';
 import { metrics } from '../../metrics';
 import { json, readJson } from './util';
 import { gate, passwordLogin, passwordProblem, resolveAuth, totpFailureWindows, type LoginDeps } from './auth';
@@ -165,6 +165,8 @@ export interface AdminDeps {
   clientDir?: string;
   maintenance: { get(): { on: boolean; message: string }; set(on: boolean, message: string): void };
   restart(reason: string): void;
+  /** OT3-3767: what cannot be saved now and a stop would lose, in words. */
+  unsaved?(): string | undefined;
   /** OT3-700: a rotated invite code, for processes holding their own copy of the config (the
    *  gateway's front door). This process's config() object is updated by the route itself. */
   onInviteCode?(code: string): void;
@@ -1114,7 +1116,11 @@ export function adminRoutes(deps: AdminDeps) {
 
     // --- logs and metrics ----------------------------------------------------------------------
     if (method === 'GET' && path === '/admin/api/logs') {
-      if (!await gate(req, res, auth, 'moderator')) return true;
+      // A world's log is an owner's: its lines carry players' addresses. The page offers a moderator the front door's only,
+      // and that one goes out to them without its addresses.
+      const ctx = await gate(req, res, auth, deps.platform ? 'moderator' : 'owner');
+      if (!ctx) return true;
+      const shown = (rows: LogEntry[], text = ''): LogEntry[] => (roleAtLeast(ctx.role, 'owner') ? rows : withoutAddresses(rows, text));
       const limit = Math.min(Math.max(1, Number(url.searchParams.get('limit') ?? 200)), 2000);
       // OT3-159: ?since=&until= (ISO or epoch ms) and/or ?text= (a character key, a name, a cell)
       // read the whole on-disk history for a bug report; without them, the live view as before.
@@ -1126,11 +1132,12 @@ export function adminRoutes(deps: AdminDeps) {
       }
       if (since !== undefined || until !== undefined || q('text') !== '') {
         const max = Math.min(Math.max(1, Number(q('limit') || 5000)), 20_000);
-        json(res, 200, { entries: await logWindow({ ...(since !== undefined ? { since } : {}), ...(until !== undefined ? { until } : {}),
-          filter: q('filter'), text: q('text').slice(0, 200), limit: max }) });
+        const text = q('text').slice(0, 200);
+        json(res, 200, { entries: shown(await logWindow({ ...(since !== undefined ? { since } : {}), ...(until !== undefined ? { until } : {}),
+          filter: q('filter'), text, limit: max }), text) });
         return true;
       }
-      json(res, 200, { entries: deps.recentLogs(limit, url.searchParams.get('filter') ?? '') });
+      json(res, 200, { entries: shown(deps.recentLogs(limit, url.searchParams.get('filter') ?? '')) });
       return true;
     }
     if (method === 'GET' && path === '/admin/api/metrics') {
@@ -1457,7 +1464,12 @@ export function adminRoutes(deps: AdminDeps) {
     if (method === 'POST' && path === '/admin/api/restart') {
       const ctx = await gate(req, res, auth, 'owner');
       if (!ctx) return true;
-      log('warn', 'admin.restart', { by: ctx.accountKey });
+      const lost = deps.unsaved?.();
+      if (lost && url.searchParams.get('force') !== '1') {
+        json(res, 409, { unsaved: lost, error: `No restart: ${lost} cannot be saved now, and it would lose what is new of them.` });
+        return true;
+      }
+      log('warn', 'admin.restart', { by: ctx.accountKey, ...(lost ? { lost } : {}) });
       // Answer BEFORE going down, or the page sees a dropped socket and reports a failure
       // for something that actually worked.
       json(res, 200, { ok: true });

@@ -4,6 +4,7 @@
 
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <vector>
 
 #ifdef __EMSCRIPTEN__
@@ -100,6 +101,8 @@
 #include "../mwmp/navrooms.hpp"
 #include "../mwmp/placespot.hpp"
 #include "../mwmp/onewayroom.hpp"
+#include "../mwmp/lagrewind.hpp"
+#include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/torchlight.hpp"
 #include "waterplane.hpp"
@@ -1079,6 +1082,10 @@ namespace MWWorld
                 mLocalScripts.remove(ptr);
                 removeContainerScripts(ptr);
             }
+            // Finding 3849: a player's body keeps its spells where no cell is loaded (Actors::dropActors). Gone for good there,
+            // it ends them, and what it had summoned goes too.
+            else if (MWMP::isSimPeer() && ptr.getClass().isActor() && ptr.getRefData().getCustomData() != nullptr)
+                ptr.getClass().getCreatureStats(ptr).getActiveSpells().unloadActor(ptr);
         }
     }
 
@@ -1183,6 +1190,7 @@ namespace MWWorld
                     mRendering->updatePtr(ptr, newPtr);
                     MWBase::Environment::get().getSoundManager()->updatePtr(ptr, newPtr);
                     mPhysics->updatePtr(ptr, newPtr);
+                    updateNavigatorAgent(newPtr); // finding 2570: another size is asked for outdoors than in a room
 
                     MWBase::MechanicsManager* mechMgr = MWBase::Environment::get().getMechanicsManager();
                     mechMgr->updateCell(ptr, newPtr);
@@ -1261,9 +1269,6 @@ namespace MWWorld
             return;
         if (!usableFor(ptr, osg::Vec3f(scale, scale, scale), "size")) // finding 1513
             return;
-        if (mPhysics->getActor(ptr))
-            mNavigator->removeAgent(getPathfindingAgentBounds(ptr));
-
         ptr.getCellRef().setScale(scale);
         mRendering->pagingBlacklistObject(mStore.find(ptr.getCellRef().getRefId()), ptr);
         mWorldScene->removeFromPagedRefs(ptr);
@@ -1272,11 +1277,7 @@ namespace MWWorld
             mWorldScene->updateObjectScale(ptr);
 
         if (mPhysics->getActor(ptr))
-        {
-            const DetourNavigator::AgentBounds agentBounds = getPathfindingAgentBounds(ptr);
-            if (!mNavigator->addAgent(agentBounds))
-                Log(Debug::Warning) << "Scaled agent bounds are not supported by navigator: " << agentBounds;
-        }
+            updateNavigatorAgent(ptr);
         else if (const auto object = mPhysics->getObject(ptr))
             updateNavigatorObject(*object);
     }
@@ -2407,7 +2408,7 @@ namespace MWWorld
         {
             // Remove the old CharacterController
             MWBase::Environment::get().getMechanicsManager()->remove(getPlayerPtr(), true);
-            mNavigator->removeAgent(getPathfindingAgentBounds(getPlayerConstPtr()));
+            removeNavigatorAgent(getPlayerPtr());
             mPhysics->remove(getPlayerPtr());
             mRendering->removePlayer(getPlayerPtr());
             MWBase::Environment::get().getLuaManager()->objectRemovedFromScene(getPlayerPtr());
@@ -2437,14 +2438,13 @@ namespace MWWorld
         MWBase::Environment::get().getMechanicsManager()->add(getPlayerPtr());
         MWBase::Environment::get().getWindowManager()->watchActor(getPlayerPtr());
 
+        removeNavigatorAgent(getPlayerPtr());
         mPhysics->remove(getPlayerPtr());
         mPhysics->addActor(getPlayerPtr(), getPlayerPtr().getClass().getCorrectedModel(getPlayerPtr()));
 
         applyLoopingParticles(player);
 
-        const DetourNavigator::AgentBounds agentBounds = getPathfindingAgentBounds(getPlayerConstPtr());
-        if (!mNavigator->addAgent(agentBounds))
-            Log(Debug::Warning) << "Player agent bounds are not supported by navigator: " << agentBounds;
+        updateNavigatorAgent(getPlayerPtr());
     }
 
     int World::canRest() const
@@ -3270,7 +3270,68 @@ namespace MWWorld
             return;
         }
 
-        mProjectileManager->launchProjectile(actor, projectile, worldPos, orient, bow, speed, attackStrength);
+        // Finding 1926 (OT3-3110, mwmp/lagrewind.hpp): over a slow line the enemy was elsewhere in the shooter's picture.
+        osg::Vec3f from = worldPos;
+        osg::Quat way = orient;
+        const float line = MWMP::keepsTrails() && !actor.isEmpty() && Misc::usable3(worldPos) && std::isfinite(speed)
+            ? MWMP::lineOfAvatar(actor.getCellRef().getRefNum())
+            : 0.f;
+        if (line > 0.f)
+        {
+            std::vector<MWWorld::Ptr> around;
+            MWBase::Environment::get().getMechanicsManager()->getActorsInRange(
+                worldPos, speed * (line + MWMP::LagRewind::kPicture) + 512.f, around);
+            std::vector<MWWorld::Ptr> targets;
+            std::vector<MWMP::ShotBody> bodies;
+            bool duel = false;
+            for (const MWWorld::Ptr& target : around)
+            {
+                const ESM::RefNum body = target.getCellRef().getRefNum();
+                if (target == actor || target == MWMechanics::getPlayer() // the simulator's own is nobody
+                    || target.getClass().getCreatureStats(target).isDead()
+                    || !MWMP::phasesMeet(actor.getCellRef().getRefNum(), body) || !MWMP::roomsMeet(actor, target)
+                    || MWMechanics::strikePassesBy(actor, target))
+                    continue;
+                duel = duel || MWMP::isAvatar(body);
+                const osg::Vec3f feet = target.getRefData().getPosition().asVec3();
+                const osg::Vec3f half = getHalfExtents(target);
+                targets.push_back(target);
+                bodies.push_back({ MWMP::trailOf(body), { 0, feet.x(), feet.y(), feet.z() }, (half.x() + half.y()) / 2.f,
+                    half.z() * 2.f });
+            }
+            // Never against another player: with one near whom this one may hurt, every shot is as before.
+            if (!duel)
+            {
+                const osg::Vec3f velocity = orient * osg::Vec3f(0, 1, 0) * speed;
+                MWMP::Shot shot{ from.x(), from.y(), from.z(), velocity.x(), velocity.y(), velocity.z() };
+                const auto wall = [&](const MWMP::Shot& a, const MWMP::Shot& b) {
+                    const osg::Vec3f p(a.x, a.y, a.z);
+                    const osg::Vec3f q(b.x, b.y, b.z);
+                    if (isUnderwater(actor.getCell(), q))
+                        return 0.f;
+                    const MWPhysics::RayCastingResult hit = mPhysics->castRay(p, q, { actor }, {},
+                        MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door,
+                        MWPhysics::CollisionType_Projectile);
+                    return hit.mHit ? (hit.mHitPos - p).length() / std::max(1.f, (q - p).length()) : 2.f;
+                };
+                const int struck = MWMP::flyThroughPicture(shot, Misc::steadySeconds(), line,
+                    Constants::GravityConst * Constants::UnitsPerMeter * 0.1f, bodies, wall); // moveProjectiles' gravity
+                from = osg::Vec3f(shot.x, shot.y, shot.z);
+                if (struck >= 0)
+                {
+                    MWMechanics::projectileHit(actor, targets[struck], bow, projectile, from, attackStrength);
+                    return;
+                }
+                const osg::Vec3f flies(shot.vx, shot.vy, shot.vz);
+                if (flies.length2() > 0.f)
+                {
+                    speed = flies.length();
+                    way.makeRotate(osg::Vec3f(0, 1, 0), flies);
+                }
+            }
+        }
+
+        mProjectileManager->launchProjectile(actor, projectile, from, way, bow, speed, attackStrength);
     }
 
     void World::launchMagicBolt(
@@ -3370,6 +3431,14 @@ namespace MWWorld
     float World::getSunVisibilityIn(const ESM::RefId& region) const
     {
         return mWeatherManager->getSunVisibilityIn(region);
+    }
+
+    std::optional<osg::Vec3f> World::getStormDirectionIn(
+        const MWWorld::CellStore& cell, const osg::Vec3f& position) const
+    {
+        if (!cell.isExterior() && !cell.getCell()->isQuasiExterior())
+            return std::nullopt;
+        return mWeatherManager->getStormDirectionIn(cell.getCell()->getRegion(), position);
     }
 
     float World::getSunPercentage() const
@@ -3585,6 +3654,15 @@ namespace MWWorld
     {
 #ifdef __EMSCRIPTEN__
         mWorldScene->prefetchBodies(records, worn, key);
+#endif
+    }
+
+    bool World::bodyMade([[maybe_unused]] const std::string& key)
+    {
+#ifdef __EMSCRIPTEN__
+        return mWorldScene->bodyMade(key);
+#else
+        return true;
 #endif
     }
 
@@ -4037,6 +4115,26 @@ namespace MWWorld
         else
             return DetourNavigator::AgentBounds{ physicsActor->getCollisionShapeType(),
                 physicsActor->getHalfExtents() };
+    }
+
+    void World::updateNavigatorAgent(const Ptr& ptr)
+    {
+        MWPhysics::Actor* const actor = mPhysics->getActor(ptr);
+        if (actor == nullptr)
+            return;
+        std::optional<DetourNavigator::AgentBounds> wanted;
+        if (!ptr.isInCell()
+            || MWMP::inNavmesh(MWMP::isSimPeer(), ptr.getCell()->getCell()->isExterior(), ptr.getCell()))
+            wanted = getPathfindingAgentBounds(ptr);
+        if (!MWMP::countAgent(*mNavigator, actor->navigatorAgent(), wanted))
+            Log(Debug::Warning) << "Agent bounds are not supported by navigator for " << ptr.toString() << ": "
+                                << *wanted;
+    }
+
+    void World::removeNavigatorAgent(const Ptr& ptr)
+    {
+        if (MWPhysics::Actor* const actor = mPhysics->getActor(ptr))
+            MWMP::countAgent(*mNavigator, actor->navigatorAgent(), std::optional<DetourNavigator::AgentBounds>());
     }
 
     bool World::hasCollisionWithDoor(

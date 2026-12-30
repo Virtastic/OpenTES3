@@ -399,20 +399,26 @@
                     <Widget type="TabItem">
                         <Property key="Caption" value=" #{OMWEngine:DetailLevel} "/>
 
-                        <Widget type="AutoSizedTextBox" skin="NormalText" align="Left Top">
+                        <!-- OT3-1258: the page's quality tier; settingswindow.cpp fills it, and takes it out where there is no page. -->
+                        <Widget type="AutoSizedTextBox" skin="NormalText" position="0 0 200 18" align="Left Top" name="QualityLabel">
+                            <Property key="Caption" value="#{OMWEngine:Quality}"/>
+                        </Widget>
+                        <Widget type="ComboBox" align="Left Top" skin="MW_ComboBox" position="0 28 200 24" name="QualityList"/>
+
+                        <Widget type="AutoSizedTextBox" skin="NormalText" position="0 58 200 18" align="Left Top" name="TextureFilteringLabel">
                             <Property key="Caption" value="#{OMWEngine:TextureFiltering}"/>
                             <UserString key="VStretch" value="false"/>
                             <UserString key="HStretch" value="false"/>
                         </Widget>
-                        <Widget type="ComboBox" align="Left Top" skin="MW_ComboBox" position="0 28 200 24" name="TextureFilteringButton">
+                        <Widget type="ComboBox" align="Left Top" skin="MW_ComboBox" position="0 86 200 24" name="TextureFilteringButton">
                             <Property key="AddItem" value="#{OMWEngine:TextureFilteringBilinear}"/>
                             <Property key="AddItem" value="#{OMWEngine:TextureFilteringTrilinear}"/>
                         </Widget>
 
-                        <Widget type="AutoSizedTextBox" skin="NormalText" position="0 58 200 18" name="AnisotropyLabel">
+                        <Widget type="AutoSizedTextBox" skin="NormalText" position="0 116 200 18" name="AnisotropyLabel">
                             <Property key="Caption" value="#{OMWEngine:Anisotropy}"/>
                         </Widget>
-                        <Widget type="ScrollBar" skin="MW_HScroll" position="0 80 352 18" align="HStretch Top">
+                        <Widget type="ScrollBar" skin="MW_HScroll" position="0 138 352 18" align="HStretch Top">
                             <Property key="Range" value="17"/>
                             <Property key="Page" value="1"/>
                             <Property key="WheelPage" value="1"/>
@@ -423,10 +429,10 @@
                             <UserString key="SettingLabelCaption" value="AnisotropyValue"/>
                         </Widget>
 
-                        <Widget type="AutoSizedTextBox" skin="NormalText" position="0 104 0 18" align="Left Top" name="RenderDistanceLabel">
+                        <Widget type="AutoSizedTextBox" skin="NormalText" position="0 162 0 18" align="Left Top" name="RenderDistanceLabel">
                             <Property key="Caption" value="#{OMWEngine:ViewDistance}"/>
                         </Widget>
-                        <Widget type="ScrollBar" skin="MW_HScroll" position="0 126 352 18" align="HStretch Top" name="RenderingDistanceSlider">
+                        <Widget type="ScrollBar" skin="MW_HScroll" position="0 184 352 18" align="HStretch Top" name="RenderingDistanceSlider">
                             <Property key="Range" value="4669"/>
                             <Property key="Page" value="128"/>
                             <Property key="WheelPage" value="128"/>
@@ -439,7 +445,7 @@
                             <UserString key="SettingLabelWidget" value="RenderDistanceLabel"/>
                             <UserString key="SettingLabelCaption" value="ViewDistanceValue"/>
                         </Widget>
-                        <Widget type="ScrollBar" skin="MW_HScroll" position="0 126 352 18" align="HStretch Top" name="LargeRenderingDistanceSlider">
+                        <Widget type="ScrollBar" skin="MW_HScroll" position="0 184 352 18" align="HStretch Top" name="LargeRenderingDistanceSlider">
                             <Property key="Range" value="22077"/>
                             <Property key="Page" value="2048"/>
                             <Property key="WheelPage" value="2048"/>
@@ -452,33 +458,33 @@
                             <UserString key="SettingLabelWidget" value="RenderDistanceLabel"/>
                             <UserString key="SettingLabelCaption" value="ViewDistanceValueCells"/>
                         </Widget>
-                        <Widget type="TextBox" skin="SandText" position="0 148 352 18" align="Left Top">
+                        <Widget type="TextBox" skin="SandText" position="0 206 352 18" align="Left Top">
                             <Property key="Caption" value="#{OMWEngine:DistanceLow}"/>
                             <Property key="TextAlign" value="Left"/>
                         </Widget>
-                        <Widget type="TextBox" skin="SandText" position="0 148 352 18" align="Right Top">
+                        <Widget type="TextBox" skin="SandText" position="0 206 352 18" align="Right Top">
                             <Property key="Caption" value="#{OMWEngine:DistanceHigh}"/>
                             <Property key="TextAlign" value="Right"/>
                         </Widget>
 
-                        <Widget type="AutoSizedTextBox" skin="NormalText" position="0 176 200 18" align="Left Top" name="AntialiasingLabel">
-                            <Property key="Caption" value="Anti-aliasing (SSAA)"/>
+                        <Widget type="AutoSizedTextBox" skin="NormalText" position="0 234 200 18" align="Left Top" name="AntialiasingLabel">
+                            <Property key="Caption" value="#{OMWEngine:AntialiasingSSAA}"/>
                         </Widget>
-                        <Widget type="ComboBox" align="Left Top" skin="MW_ComboBox" position="0 198 200 24" name="AntialiasingButton">
-                            <Property key="AddItem" value="Off"/>
+                        <Widget type="ComboBox" align="Left Top" skin="MW_ComboBox" position="0 256 200 24" name="AntialiasingButton">
+                            <Property key="AddItem" value="#{Interface:Off}"/>
                             <Property key="AddItem" value="1.5x"/>
                             <Property key="AddItem" value="2x"/>
                         </Widget>
                         <!-- OT3-1068: the edge anti-aliasing pass ([Post Processing] edge antialiasing), on by
                              default; it smooths the scene's edges after post-processing, never the GUI. -->
-                        <Widget type="HBox" position="0 230 352 28" align="Left Top">
+                        <Widget type="HBox" position="0 288 352 28" align="Left Top">
                             <Widget type="AutoSizedButton" skin="MW_Button" position="0 0 24 24" align="Left Top" name="EdgeAntialiasingButton">
                                 <UserString key="SettingCategory" value="Post Processing"/>
                                 <UserString key="SettingName" value="edge antialiasing"/>
                                 <UserString key="SettingType" value="CheckButton"/>
                             </Widget>
                             <Widget type="AutoSizedTextBox" skin="SandText" position="28 4 160 16" align="Left Top">
-                                <Property key="Caption" value="Edge anti-aliasing"/>
+                                <Property key="Caption" value="#{OMWEngine:EdgeAntialiasing}"/>
                             </Widget>
                         </Widget>
 

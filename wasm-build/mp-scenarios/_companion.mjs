@@ -59,7 +59,7 @@ export async function aiProbeUntil(ctx, c, rec, pred, timeoutMs = 60_000) {
 
 /** THE SHARE WINDOW, by hooks (s1337's steps, which passed; a bot cannot click the window). The page keeps the row of
  *  an actor under the object's own id, never its content ref: "o:<id>", or "n:<net>" for one a script placed. */
-async function shareCount(c, rec, item) {
+export async function shareCount(c, rec, item) {
   const at = (await probeOf(c))[rec];
   if (!at) return -1;
   const row = JSON.parse(await c.eval('window.omw.state.containerItems||"{}"'))[at.net ? `n:${at.net}` : `o:${at.id}`];

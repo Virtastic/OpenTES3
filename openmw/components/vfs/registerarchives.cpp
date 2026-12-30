@@ -6,6 +6,8 @@
 
 #include <components/debug/debuglog.hpp>
 
+#include <components/misc/strings/algorithm.hpp>
+#include <components/vfs/assetpack.hpp>
 #include <components/vfs/bsaarchive.hpp>
 #include <components/vfs/filesystemarchive.hpp>
 #include <components/vfs/manager.hpp>
@@ -25,7 +27,10 @@ namespace VFS
                 // Last BSA has the highest priority
                 const auto archivePath = collections.getPath(*archive);
                 Log(Debug::Info) << "Adding BSA archive " << archivePath;
-                vfs->addArchive(makeBsaArchive(archivePath, encoder));
+                std::unique_ptr<Archive> bsa = makeBsaArchive(archivePath, encoder);
+                if (Misc::StringUtils::ciEqual(*archive, sAssetPackName)) // OT3-3309
+                    bsa = std::make_unique<AssetPackArchive>(std::move(bsa));
+                vfs->addArchive(std::move(bsa));
             }
             else
             {

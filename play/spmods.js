@@ -41,7 +41,7 @@
     if (parts.some(function(s){ return s === '..'; })) return null;
     return parts.join('/');
   }
-  // -> { ok: true, entries: [{ path, isDir, size, csize, method, offset }] } or { ok: false, why }
+  // -> { ok: true, entries: [{ path, isDir, size, csize, method, offset, crc, time }] } or { ok: false, why }
   async function zipEntries(blob){
     var size = blob.size;
     if (size < 22) return { ok: false, why: 'not a zip file' };
@@ -58,6 +58,7 @@
       var flags = u16(cd, o + 8), method = u16(cd, o + 10), csize = u32(cd, o + 20), usize = u32(cd, o + 24);
       var nl = u16(cd, o + 28), xl = u16(cd, o + 30), cl = u16(cd, o + 32), off = u32(cd, o + 42);
       var raw = cd.subarray(o + 46, o + 46 + nl), name = flags & 0x800 ? dec.decode(raw) : latin1(raw);
+      var at = o;
       o += 46 + nl + xl + cl;
       if (flags & 1) return { ok: false, why: 'encrypted zip files are not supported' };
       if (csize === 0xffffffff || usize === 0xffffffff || off === 0xffffffff) return { ok: false, why: 'ZIP64 archives are not supported' };
@@ -66,7 +67,9 @@
       if (rel === null) return { ok: false, why: 'the zip names a file outside its own folder (' + name + ')' };
       if (rel === '') continue;
       if (!isDir && method !== 0 && method !== 8) return { ok: false, why: rel + ' uses a compression this page cannot read (only stored and deflate)' };
-      out.push({ path: rel, isDir: isDir, size: usize, csize: csize, method: method, offset: off });
+      var tm = u16(cd, at + 12), dt = u16(cd, at + 14); // DOS time: local, to two seconds
+      out.push({ path: rel, isDir: isDir, size: usize, csize: csize, method: method, offset: off, crc: u32(cd, at + 16),
+                 time: dt ? new Date(1980 + (dt >> 9), ((dt >> 5) & 15) - 1, dt & 31, tm >> 11, (tm >> 5) & 63, (tm & 31) * 2).getTime() : 0 });
     }
     return { ok: true, entries: out };
   }
@@ -612,7 +615,7 @@
             var r = rel ? rel + '/' + ent[0] : ent[0];
             if (ent[1].kind === 'directory') { mkdir(base + '/' + r); await walk(ent[1], r); continue; }
             var sz = sizes.has(r) ? sizes.get(r) : (await ent[1].getFile()).size;
-            mount(base + '/' + r, ent[1], sz);
+            mount(base + '/' + r, ent[1], sz, m.installedAt);
             if (++n % 500 === 0) await new Promise(function(res){ setTimeout(res, 0); });
           }
         };

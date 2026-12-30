@@ -36,4 +36,24 @@
 - **Seen in that run, left for January (OT3-3444):** when `trackerScript` turns the third walk into "follow the player", he starts from the end of his second walk, about 2,400 units back, and is with the
   friends again after about 10 seconds. The server gives a copy that a quest had put somewhere no present place to start from, only the last one it filed. No quest stops: from stage 60 on
   nothing asks for Rolf, and in the first run, where he did not follow at all, both friends reached 100. By the code Urvel Dulni (Tribunal, the Shrine of the Dead) does the same inside one room.
+- **Mend of that (January, OT3-3444):** the server keeps where the simulator last streamed a copy that a quest has set down (`Variant.restAt`), and a walk with a player starts from there. Used for
+  nothing else: where such a copy is stood up again after a restart is as it was. A new placing by a quest, or a crossing, forgets it. It holds for a walk broken off half way too, and for Urvel Dulni.
+  Test: the last two of `server/test/stopshere1463.test.ts`; results on the ticket. **Not played since** (s2066). Peer image (server).
+- **Three leftovers (January, OT3-3435), mended, none ever seen to stop a quest:**
+  - Two strangers whose scripts send an NPC out of the cell within ten seconds: the second one's order was dropped as the first one said again, though it puts the NPC there for one character only.
+  - With everybody gone, the copy was taken away and stood up again every two seconds for as long as the simulator still had their world in the cell. It goes once now, and is asked for when they are back.
+  - Two strangers with one copy before the edge and two worlds behind it: the one the body does not go with hears at once that he is there, since their own copy stands at the end of the way.
+  - From the review: a walk out of the cell that the server will not write down for the character (the stage tables refuse the claim, in enforce mode only) was handed on, and sent the
+    one everybody shares out of the cell. It is dropped (`relocate_refused`); this replaces the fallback of OT3-357. The script that waits for the end of
+    such a walk hears at once that it is over: nobody walks, so nobody would ever say so, and it waited for good. Tests: `scriptorders.test.ts`, the last but four of `walkback2461.test.ts`.
+    A walk dropped for the rate limit (30 orders a minute for one NPC, 60 for one player) had the same end. Its script hears "over" after ten seconds, unless it gives another order before: said at once,
+    a script that goes to and fro would never come under the limit again. And a friend's same order is no longer taken for a repeat of one that was never sent: it goes out, and the first one's script then
+    waits for that walk. The word is for the character: after a reconnect the new login hears it, and whoever is away hears it when they are back. An order that is kept because no simulator holds the cell, or because no
+    body is free for the walk, is a newer order as well and ends the ten seconds. The dropped walk is the one the
+    script is noted to wait for: by the one before it, long done, a page that had reconnected heard "done" and then "over" as well. When the server restarts meanwhile the walk is given again. And a newer walk
+    that finds no copy of the NPC is said to be over too, after the same ten seconds, unless it waits in the line for a free body (finding 1400), which says that itself, or goes out meanwhile. Tests: ten in `scriptorders.test.ts`, the last four of `walkback2461.test.ts`.
+  - Left: the word "over" names the NPC, not the order. A script that is refused one walk and gives the next before the answer is there takes the answer for the second one. To tell them apart the page would
+    have to number its orders. The retail scripts give the next one only after "done".
+  - Tests of the first three: the three before that one in `walkback2461.test.ts`; results on the ticket. **Not played.** Peer image (server).
+- **Two more leftovers, for friends who stand two cells apart from the edge:** finding [2525](2525-the-friend-two-cells-away-was-not-told.md).
 - **Live:** 8093645c has the same gap in the code (read only), but script classes are off there, so nobody meets it.

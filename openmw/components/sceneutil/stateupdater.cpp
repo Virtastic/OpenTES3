@@ -9,8 +9,10 @@
 #include "depth.hpp"
 #include "rtt.hpp"
 #include "statesetupdater.hpp"
+#include "teststill.hpp"
 
 #include <components/resource/scenemanager.hpp>
+#include <components/settings/values.hpp>
 #include <components/stereo/multiview.hpp>
 #include <components/stereo/stereomanager.hpp>
 
@@ -34,6 +36,14 @@ namespace SceneUtil
             if (!u->get(cur) || cur != v)
                 u->set(v);
         }
+    }
+
+    float pbrHighlightState()
+    {
+        const bool ambient = Settings::shaders().mPbrAmbientSpecular;
+        if (Settings::shaders().mWebDullEdge)
+            return ambient ? 2.f : -1.f;
+        return ambient ? 1.f : 0.f;
     }
 
     PerViewUniformStateUpdater::PerViewUniformStateUpdater(Resource::SceneManager* sceneManager, int opaqueTextureUnit)
@@ -133,6 +143,14 @@ namespace SceneUtil
         setIfChanged(stateset->getUniform("pbrEnvSky"), mPbrSky);
         setIfChanged(stateset->getUniform("pbrEnvHorizon"), mPbrHorizon);
         setIfChanged(stateset->getUniform("pbrEnvGround"), mPbrGround);
+#ifdef OMW_TEST_HOOKS
+        // OT3-1193: while held, the shaders' clock is this one and not the viewer's: the root is nearer to every draw.
+        if (TestStill::clock().held())
+            stateset->getOrCreateUniform("osg_SimulationTime", osg::Uniform::FLOAT)
+                ->set(static_cast<float>(TestStill::clock().shaderTime()));
+        else if (stateset->getUniform("osg_SimulationTime"))
+            stateset->removeUniform("osg_SimulationTime");
+#endif
     }
 
     void SharedUniformStateUpdater::setPbr(
@@ -214,6 +232,7 @@ namespace SceneUtil
         stateset->getUniform("osg_Fog_start")->set(mFogStart);
         stateset->getUniform("osg_Fog_end")->set(mFogEnd);
         stateset->getUniform("osg_Fog_scale")->set(range > 1e-4f ? 1.f / range : 0.f);
+        setIfChanged(stateset->getUniform("osg_Fog_density"), mSkyCurve);
 #endif
     }
 
@@ -235,6 +254,11 @@ namespace SceneUtil
     void StateUpdater::setFogEnd(float end)
     {
         mFogEnd = end;
+    }
+
+    void StateUpdater::setSkyCurve(float number)
+    {
+        mSkyCurve = number;
     }
 
     void StateUpdater::setWireframe(bool wireframe)

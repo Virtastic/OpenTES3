@@ -15,9 +15,15 @@ namespace Settings
         SettingValue<bool> mTextureAtlas{ mIndex, "Models", "texture atlas" };
         SettingValue<bool> mMeshFixAlpha{ mIndex, "Models", "mesh fix alpha" };
         SettingValue<bool> mMeshFixCollision{ mIndex, "Models", "mesh fix collision" };
+        SettingValue<bool> mMeshFixHair{ mIndex, "Models", "mesh fix hair" };
+        SettingValue<bool> mMeshFallSpeed{ mIndex, "Models", "mesh fall speed" };
         SettingValue<bool> mMeshMergeNodes{ mIndex, "Models", "mesh merge nodes" };
         SettingValue<bool> mMeshRepair{ mIndex, "Models", "mesh repair" };
         SettingValue<bool> mMeshFoliageNormals{ mIndex, "Models", "mesh foliage normals" };
+        SettingValue<bool> mMeshSmoothNormals{ mIndex, "Models", "mesh smooth normals" };
+        SettingValue<bool> mMeshFaceNormals{ mIndex, "Models", "mesh face normals" };
+        SettingValue<bool> mMeshRoundOutlines{ mIndex, "Models", "mesh round outlines" };
+        SettingValue<bool> mWeaponCloseUp{ mIndex, "Models", "weapon close up" };
         SettingValue<VFS::Path::Normalized> mXbaseanim{ mIndex, "Models", "xbaseanim" };
         SettingValue<VFS::Path::Normalized> mBaseanim{ mIndex, "Models", "baseanim" };
         SettingValue<VFS::Path::Normalized> mXbaseanim1st{ mIndex, "Models", "xbaseanim1st" };

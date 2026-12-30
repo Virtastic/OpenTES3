@@ -13,7 +13,7 @@ const NAME = 's2228-a-fight-seen-by-two.mjs', FILE = join(SCEN_DIR, NAME);
 type Page = { told: object[]; shown: object[]; blocks: object[]; gear: Record<string, object>; given: object[] };
 type Verdict = [string, string];
 interface Plan {
-  CLAIMS: Record<string, string>; GUARD: string; BANDIT: string; SHIELD: string; CAVE: string; AT: { a: P; b: P }; FIGHT_MS: Record<string, number>; ORDERS: Record<string, string[]>; LINES: RegExp; timeoutMs: number;
+  CLAIMS: Record<string, string>; GUARD: string; BANDIT: string; SHIELD: string; CAVE: string; AT: { a: P; b: P }; AT_SHIELD: { a: P; b: P }; FIGHT_MS: Record<string, number>; ORDERS: Record<string, string[]>; LINES: RegExp; timeoutMs: number;
   parse(lines: string[]): Page; judge(n: number, pages: Record<string, Page>): Verdict; nearlyAll(n: number, of: number): boolean; pictureOf(line: string): number | null;
 }
 const plan = async () => await import(FILE) as Plan;
@@ -113,6 +113,11 @@ test('s2228: the three carry what it says, and the cave is where it says', { ski
   assert.ok(shield(p.SHIELD), 'the shield bearer has a shield');
   for (const id of [p.BANDIT, p.SHIELD]) assert.ok(fightOf(npc(id)) >= 80, `${id} is everybody's enemy: no private copy`);
   const at = (id: string): P => rooms.get(p.CAVE)!.find((r) => r.id === id)!.at!;
-  for (const id of [p.BANDIT, p.SHIELD]) assert.ok(off(at(id), p.AT.a) > 100 && off(at(id), p.AT.a) < 350, `${id} is ${Math.round(off(at(id), p.AT.a))} u from A`);
-  assert.ok(off(p.AT.a, p.AT.b) > 150 && off(p.AT.a, p.AT.b) < 500, 'B stands beside');
+  // r-s2228b, 28 December 2026: 36 swings at one who had drawn a two-handed sword, and no block: nobody blocks with those.
+  assert.deepEqual(lists(p.SHIELD).filter((x) => /wpn|weapon/.test(x)), [], 'the shield bearer never draws a two-handed weapon');
+  for (const [id, spot] of [[p.BANDIT, p.AT], [p.SHIELD, p.AT_SHIELD]] as const) {
+    const far = Math.round(off(at(id), spot.a));
+    assert.ok(far > 100 && far < 350, `${id} is ${far} u from A`);
+    assert.ok(off(spot.a, spot.b) > 150 && off(spot.a, spot.b) < 500, 'B stands beside');
+  }
 });

@@ -75,8 +75,9 @@ void main(void)
 #if !PER_PIXEL_LIGHTING
     float shininess = max(1e-4, gl_FrontMaterial.shininess);
     vec3 viewDir = passViewPos / euclideanDepth;
-    vec3 diffuseColor = getDiffuseColor().rgb;
-    vec3 ambientColor = getAmbientColor().rgb;
+    float skyShare = getDiffuseColor().a; // OT3-1275: lit by the vertex, the paint stays as the game has it
+    vec3 diffuseColor = getDiffuseColor().rgb * skyShare;
+    vec3 ambientColor = getAmbientColor().rgb * skyShare;
     vec3 emissionColor = getEmissionColor().rgb;
     vec3 specularColor = getSpecularColor().rgb;
 

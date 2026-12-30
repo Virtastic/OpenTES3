@@ -6,6 +6,10 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <vector>
+
+#include <osg/Vec2i>
+#include <osg/Vec3i>
 
 #include <components/esm/refid.hpp>
 
@@ -13,6 +17,7 @@ namespace osg
 {
     class NodeVisitor;
     class Group;
+    class Plane;
     class Stats;
 }
 
@@ -91,6 +96,8 @@ namespace Terrain
 
     private:
         void ensureQuadTreeBuilt();
+        /// OT3-3577: whether water at this height shows in a cell that has no land of its own.
+        bool waterWithoutLandInView(const std::vector<osg::Plane>& planes, const osg::Vec3f& eye, float height);
         void loadRenderingNode(
             ViewDataEntry& entry, ViewData* vd, float cellWorldSize, const osg::Vec4i& gridbounds, bool compile);
 
@@ -108,6 +115,10 @@ namespace Terrain
         float mMinSize;
         bool mDebugTerrainChunks;
         std::unique_ptr<DebugChunkManager> mDebugChunkManager;
+
+        std::vector<osg::Vec2i> mCellsWithoutLand; // round the eye's cell (x, y) as far as z cells
+        osg::Vec3i mCellsWithoutLandAround;
+        bool mCellsWithoutLandKnown = false;
     };
 
 }

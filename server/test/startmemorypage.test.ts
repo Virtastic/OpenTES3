@@ -20,7 +20,7 @@ function helpers() {
   const m = /\/\*STARTMEM\*\/([\s\S]*?)\/\*END STARTMEM\*\//.exec(page);
   assert.ok(m, 'the STARTMEM block is in play/index.html');
   return new Function(m![1] + '; return { sizes: omwStartMemorySizes, make: omwStartMemory, max: OMW_MEM_MAX_PAGES };')() as {
-    sizes(devMem: number, cores: number, search: string): number[];
+    sizes(devMem: number, cores: number, search: string, step?: number): number[];
     make(sizes: number[], Memory: unknown): Made; max: number;
   };
 }
@@ -36,6 +36,10 @@ test('page: a small machine starts small, the others keep 1.5 GiB with smaller s
   assert.deepEqual(sizes(0, 0, ''), [1536, 1024, 512], 'nothing known: as before');
   assert.deepEqual(sizes(8, 8, '?startmem=768'), [768, 512], 'QA');
   assert.deepEqual(sizes(8, 8, '?startmem=64'), [512], 'never below what the engine is linked for');
+  // OT3-3641: after a run the browser killed.
+  assert.deepEqual([-1, 0, 1, 2].map((step) => sizes(8, 8, '', step)[0]), [1536, 1536, 1024, 512]);
+  assert.deepEqual(sizes(4, 8, '', 1), [512], 'a small machine has the smallest already');
+  assert.deepEqual(sizes(8, 8, '?startmem=768', 2), [768, 512], 'by hand');
 });
 
 test('page: a refused size falls to the next in place; the engine gets the memory it made', opts, () => {

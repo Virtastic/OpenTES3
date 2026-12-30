@@ -36,10 +36,14 @@ Not for us: !5887 (other worldspaces), !5855, !5840, !5774 (ESM4). !5532, !5554,
 
 **`up-5506-lua.diff`** (`~/opentes3-work/gfx-diffs-combined/`, base `d433dc5d4`): upstream's change with our two loops (the sim peer's skipped scripts, OT3-288) kept.
 Checked: the cache keys a cell by its address, and ours frees cells only when the world is cleared, which also clears the cache; no script of ours
-compares objects by identity. Compile check only (syn-hooks, g++ and clang, with and without test hooks, and as Emscripten): 11 files, 66 of 66 ok on the base; it applies on
+compares objects by identity. **Wrong on the last point, and the draft is out of date** (2026-12-22): two scripts keyed tables by handles (OT3-2543), and upstream's reuse rule had to be tightened. Take
+`4d71deafe` on `ot3-fan-b6-uplua`, not the draft; see [`scripts-and-physics-cost.md`](scripts-and-physics-cost.md). Compile check only (syn-hooks, g++ and clang, with and without test hooks, and as Emscripten): 11 files, 66 of 66 ok on the base; it applies on
 `2e333f582` but was not compiled there. Not baked, not run, and upstream's own test is left out. Proof: `lua` in the new `phases=` telemetry (OT3-1825) in a town, before and after.
 
 ## Upstream's Bullet change, !5790: the plan (OT3-2212, pass 324)
+
+**Built on 2026-12-22** as planned, A to G, one commit each, on `ot3-fan-b6-lightsim`; the same result to the last bit, 8 to 37% less time per step on the host. Not run in a browser or on the sim peer. Numbers:
+[`scripts-and-physics-cost.md`](scripts-and-physics-cost.md). The plan stays below as the record of what each step must keep.
 
 Merged 2026-12-13 as `4fd7f014`, eight commits, 15 files. Read whole and tried on our tree with `git apply --check`: 3 files apply (`actorconvexcallback.cpp`, `physicssystem.hpp`,
 the new test), 12 do not. Those 12 are mostly a matter of place: we put rooms, phases and friends into the same functions. **Take the ideas one by one, not the patch.** Not compiled, not measured by us. Paths under

@@ -3,13 +3,16 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 
+#include <osg/Vec3f>
 #include <osg/Vec4f>
 
 #include <components/esm/refid.hpp>
 #include <components/fallback/fallback.hpp>
+#include <components/sceneutil/webclamps.hpp>
 
 #include "../mwbase/soundmanager.hpp"
 
@@ -221,7 +224,8 @@ namespace MWWorld
         float transitionDelta() const;
         float cloudBlendFactor(const float transitionRatio) const;
 
-        float calculateThunder(const float transitionRatio, const float elapsedSeconds, const bool isPaused);
+        float calculateThunder(
+            const float transitionRatio, const float elapsedSeconds, const bool isPaused, const ESM::RefId& region);
 
     private:
         float mTransitionDelta;
@@ -234,10 +238,11 @@ namespace MWWorld
         float mFlashDecrement;
 
         float mFlashBrightness;
+        std::int64_t mLastStrikeStep = -1; // OT3-1693, mwmp/sharedlightning.hpp
 
         void flashDecrement(const float elapsedSeconds);
         float thunderChance(const float transitionRatio, const float elapsedSeconds) const;
-        void lightningAndThunder(void);
+        void lightningAndThunder(unsigned int distance);
     };
 
     /// A class for storing a region's weather.
@@ -269,29 +274,61 @@ namespace MWWorld
     public:
         MoonModel(const std::string& name);
         MoonModel(float fadeInStart, float fadeInFinish, float fadeOutStart, float fadeOutFinish, float axisOffset,
-            float speed, float dailyIncrement, float fadeStartAngle, float fadeEndAngle,
-            float moonShadowEarlyFadeAngle);
+            float speed, float dailyIncrement, float fadeStartAngle, float fadeEndAngle, float moonShadowEarlyFadeAngle,
+            float sunriseHour, float sunsetHour);
 
         MWRender::MoonState calculateState(const TimeStamp& gameTime) const;
 
     private:
+        struct CycleDay
+        {
+            float mRiseHour;
+            float mHandoverHour;
+        };
+
+        // Time constant for Morrowind parity.
+        static constexpr float sOneMinute = 0.0167f;
+
+        static constexpr float sRiseHourEpsilon = 1e-4f;
+
+        // The moon repeats itself over this cycle.
+        static constexpr int sDaysPerPhase = 3;
+        static constexpr int sPhasesPerCycle = 8;
+        static constexpr int sDaysPerCycle = sDaysPerPhase * sPhasesPerCycle;
+
+        // This arises from the start date of 16 Last Seed, 427 (with 17 increments).
+        // TODO: Find an alternate formula that doesn't rely on this day being fixed.
+        static constexpr int sStartIncrements = 17;
+
         float mFadeInStart;
         float mFadeInFinish;
         float mFadeOutStart;
         float mFadeOutFinish;
         float mAxisOffset;
         float mSpeed;
+        float mDegreesPerHour;
         float mDailyIncrement;
         float mFadeStartAngle;
         float mFadeEndAngle;
         float mMoonShadowEarlyFadeAngle;
+        float mSunriseHour;
+        float mSunsetHour;
 
-        float angle(int gameDay, float gameHour) const;
-        float moonPhaseHour(int gameDay) const;
-        float moonRiseHour(int gameDay) const;
+        CycleDay mCycle[sDaysPerCycle];
+
+        static float hourOfDay(float hours);
+        static int dayOfCycle(int gameDay);
+        static MWRender::MoonState::Phase phase(int gameDay, bool postHandover);
+
+        void calculateSettings();
+        void buildCycle();
+
+        float hoursUntilVisible() const;
+        float hoursUntilInvisible() const;
+        float riseHour(int gameDay) const;
+        float handoverHour(float prevRiseHour, float nextRiseHour) const;
         float rotation(float hours) const;
-        MWRender::MoonState::Phase phase(const TimeStamp& gameTime) const;
-        bool isVisible(int gameDay, float gameHour) const;
+        float angle(float gameHour, float riseHour) const;
         float shadowBlend(float angle) const;
         float hourlyAlpha(float gameHour) const;
         float earlyMoonShadowAlpha(float angle) const;
@@ -367,6 +404,9 @@ namespace MWWorld
         /// Finding 597: the sun over a body in \a region, by the last weather that region was given;
         /// the current sky's when it was given none. The sim peer burns vampires in many regions.
         float getSunVisibilityIn(const ESM::RefId& region) const;
+        /// Finding 2657: where the storm over \a position in \a region blows, by the last weather that region was given;
+        /// nothing without a storm.
+        std::optional<osg::Vec3f> getStormDirectionIn(const ESM::RefId& region, const osg::Vec3f& position) const;
 
         void write(ESM::ESMWriter& writer, Loading::Listener& progress);
 
@@ -417,6 +457,7 @@ namespace MWWorld
         std::map<ESM::RefId, RegionWeather> mRegions;
         std::map<ESM::RefId, int> mToldWeather; // finding 597: ChangeWeather's, kept when mRegions expires
         MWRender::WeatherResult mResult;
+        SceneUtil::WebClamps::CalmFlash mCalmFlash; // OT3-1263
 
         MWBase::Sound* mAmbientSound{ nullptr };
         ESM::RefId mPlayingAmbientSoundID;

@@ -34,6 +34,10 @@ namespace Debug
 
     Misc::Locked<std::ostream&> getLockedRawStderr();
 
+    /// Waits until the lines logged so far are written, at most timeoutMs for each target (OT3-3461). A signal handler may
+    /// call it.
+    void waitForLogs(int timeoutMs) noexcept;
+
     Level getDebugLevel();
 
     Level getRecastMaxLogLevel();

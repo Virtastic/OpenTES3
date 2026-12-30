@@ -29,5 +29,16 @@ asks it; three of four cases failed first. The second fault was shown with the r
 program: friend at 100, enemy at 130, one step of 200. Enemy hit 0 before when the friend was tested first, 1 after.
 Syntax gate ok. No scenario has run.
 
+**Its neighbour, OT3-3675 (in the 1 January release, not played).** Of two things within one step of a shot (about 50 units at 3,000
+units a second), the one struck was the first Bullet told of, not the nearest: somebody close behind a wall, a door,
+the surface of water or another person could be struck through it, and the shooter's page, a friend's page and the peer
+could each choose another. The shot is settled once now, after the step, with the nearest
+(`ProjectileConvexCallback::settle`), and a shot that has struck already, which stays on the skin of what it struck until
+the end of the frame, no longer shields it from a friend's. Left over: when a shot starts touching two bodies at once,
+point blank, the first one told is struck, so there the pages may still differ. To be noticed: somebody just under the
+surface could be struck from above by luck of the order; now the water always takes the shot. OpenMW still has the old way. `server/test/nearesthit3675.test.ts`: every case in
+every order, green. And with the real Bullet library in a throwaway program on 27 December, 46,917 random steps past one to six bodies (walls of triangles, doors, people, water) for arrows
+and for spells: before, 7,587 struck something that was not the nearest and 828 were wrong about the water; now none. Needs an engine image and a peer image.
+
 **Needs** a peer rebuild. On your own screen an arrow still stops at a party member's body, though it goes on for the
 peer.

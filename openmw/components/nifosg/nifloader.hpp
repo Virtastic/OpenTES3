@@ -2,6 +2,7 @@
 #define OPENMW_COMPONENTS_NIFOSG_LOADER
 
 #include <components/nif/niffile.hpp>
+#include <components/nif/roundfile.hpp>
 
 #include <osg/ref_ptr>
 
@@ -31,8 +32,9 @@ namespace NifOsg
     public:
         /// Create a scene graph for the given NIF. Auto-detects when skinning is used and wraps the graph in a Skeleton
         /// if so.
-        static osg::ref_ptr<osg::Node> load(
-            Nif::FileView file, Resource::ImageManager* imageManager, Resource::BgsmFileManager* materialManager);
+        /// @param rounded OT3-2501: finer forms of some of the file's shapes, drawn in their place.
+        static osg::ref_ptr<osg::Node> load(Nif::FileView file, Resource::ImageManager* imageManager,
+            Resource::BgsmFileManager* materialManager, const Nif::RoundedFile* rounded = nullptr);
 
         /// Load keyframe controllers from the given kf file.
         static void loadKf(Nif::FileView kf, SceneUtil::KeyframeHolder& target);

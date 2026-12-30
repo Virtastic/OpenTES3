@@ -12,7 +12,7 @@
 - **Fix (OT3-3121):** the standing and the player's own numbers (reputation, skills) are judged by the lines a friend on the quest can hear, as items are.
   Over the retail files this changes MG_KillTelvanni 100 and MT_DB_Darys 110 (5 with the Morag Tong). The second reaches nobody today: that ending
   hinges on a death and stays each character's own (505).
-- **Known, left:** HR_OldFlame 110. Hlaren Ramoran gives 10 with Redoran to who comes from 50, and nothing to who already had it at 100. A friend at 50 is
+- **Known, left (mended with [2684](2684-only-one-of-two-was-raised-by-sarethi.md)):** HR_OldFlame 110. Hlaren Ramoran gives 10 with Redoran to who comes from 50, and nothing to who already had it at 100. A friend at 50 is
   credited 110 without the 10. The tables hold one gift per stage, not one per road to it.
 - **Proof:** `questscan.test.ts` "finding 504" (failed before), `slips1851.test.ts` on the retail files through the server's credit code. Not played.
 - **Not repaired:** who already finished without the standing does not get it.

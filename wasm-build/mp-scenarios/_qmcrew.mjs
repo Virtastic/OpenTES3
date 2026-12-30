@@ -292,7 +292,7 @@ export async function runCrew(ctx, { plans, cells, foot, mode = 'solo', seats = 
         // The page's own last lines; the renderer's reports, some kilobytes every five seconds, pushed them out.
         const said = c.logMatches(/^/).filter((l) => !/\[gpu\]/.test(l)).slice(-40).map((l) => String(l).slice(0, 300)), stuck = !(e instanceof Blocked) && STUCK.test(e.message);
         if (said.length || w.tail) st.tail = said.length ? said.join('\n') : w.tail;
-        if (c.stuck) st.tail = `${c.stuck.split('\n').slice(0, 3).join('\n')}\n${st.tail ?? ''}`; // what the page was doing (stall-evidence.mjs)
+        if (c.stuck) st.tail = `${c.stuckWhy ?? c.stuck.split('\n').slice(0, 3).join('\n')}\n${st.tail ?? ''}`; // what the page was doing (stall-evidence.mjs)
         if (!(e instanceof Blocked) && !/\bwindow \w+, conversation/.test(w.why)) w.why += `; the page: ${await pageSays(c)}`;
         // The world stood still for seconds while this step waited for an answer (tt_rilmsshoes 100: 13 s): the plan is played again.
         const still = stalledMs(logFrom(logAt));

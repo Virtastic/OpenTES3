@@ -43,7 +43,7 @@ function page() {
   SF.init();
   const block = /\/\*WAITS\*\/([\s\S]*?)\/\*END WAITS\*\//.exec(read('play/index.html'));
   assert.ok(block, 'the WAITS block is gone');
-  const W = vm.runInContext(`(function(){ var StreamFS = window.StreamFS; ${block[1]!}\n return { omwStops: omwStops, omwWaits: omwWaits }; })()`, ctx);
+  const W = vm.runInContext(`(function(){ var StreamFS = window.StreamFS; ${block[1]!}\n return { omwStops: omwStops, omwWaits: omwWaits, omwWaited: typeof omwWaited === 'function' ? omwWaited : null }; })()`, ctx);
   const nodes = new Map<string, Any>();
   const mount = (path: string, bytes: Uint8Array) => { files.set(path.slice(1), bytes); nodes.set(path, SF.mount(path, path.slice(1), bytes.length)); };
   return { SF, W, window, line, shipped, mount, nodes, hide: () => hides.forEach((f) => f()), later: (s: number) => { now += s * 1000; }, now: () => now,
@@ -134,7 +134,7 @@ test('1769: the waits of the start are summed by kind, told when the loading scr
 
 test('1769: the page puts them where they are read: the telemetry line, the end of the loading screen, a cell load', { skip }, () => {
   const html = read('play/index.html'), sfs = read('play/streamfs.js');
-  srcMatch(html, /sfsLru=[^\n]*\n\s*\+ omwStops\(\)\n/);
+  srcMatch(html, /\+ held\.take\(\)[^\n]*\n\s*\+ omwStops\(\)\n/); // OT3-3534: behind what explains a long frame, before the looks
   srcMatch(html, /'\[boot\] ' \+ Object\.keys\(B\)[^\n]*\n\s*omwWaits\(''\);/);
   srcMatch(html, /if \(mode === 1 \|\| mode === 4\) window\.__omwCellAt = performance\.now\(\);/);
   // Every script of the page still parses (a merge once left its marks in the telemetry line).
@@ -143,6 +143,45 @@ test('1769: the page puts them where they are read: the telemetry line, the end 
   for (const [i, m] of scripts.entries()) assert.doesNotThrow(() => new vm.Script(m[1]!), `inline script ${i}`);
   // Wherever a finished read is counted, it is noted.
   assert.equal(sfs.match(/ST\.misses\+\+/g)?.length, sfs.match(/^ +noteWait\(waited, /gm)?.length);
+});
+
+// OT3-2210: the slow-read log ends after 30 lines a page and names none under 300 ms, so a ranking made from it was of the first minutes.
+test('OT3-2210: every wait of a window is summed by kind of file, the short ones and those after the thirtieth too', { skip }, () => {
+  const g = game();
+  g.window.__omwBoot = { firstFrame: 1, released: 1 };
+  const MB = 1024 * 1024, files: Record<string, Uint8Array> = { 'textures/tx_a.dds': big(), 'meshes/r/rat.nif': big(), 'meshes/r/rat.kf': big(), 'icons/k.dds': big() };
+  g.mount('/mwdata/Morrowind.bsa', bsa(files));
+  assert.equal(g.SF.waited(), '', 'what was before the first question is the start, which has its own line');
+  // Its directory not read by a prefetch yet: the archive itself.
+  g.line.ms = 100; g.read('/mwdata/Morrowind.bsa');
+  assert.match(g.SF.waited(), /^ sfsWaited=archive:1\/10\d,net:1\/10\d$/);
+  g.SF.packed(/^sound/); g.SF.waited();
+  for (const at of [3, 5, 7]) { g.SF.frame(); g.read('/mwdata/Morrowind.bsa', at * MB); }
+  assert.match(g.SF.waited(), /^ sfsWaited=tex:1\/10\d,mesh:2\/20\d,net:3\/30\d$/, 'what lies in an archive counts as what it is');
+  assert.equal(g.SF.waited(), '', 'told once');
+  assert.equal(g.SF.stops(), '', 'none of them was long enough to be named');
+  // Forty voices, and one of each other kind: no limit.
+  for (let i = 0; i < 40; i++) { g.mount(`/mwdata/Sound/Vo/a/${i}.mp3`, new Uint8Array(20)); g.SF.frame(); g.read(`/mwdata/Sound/Vo/a/${i}.mp3`); }
+  for (const p of ['Sound/Fx/a.wav', 'Music/Explore/a.mp3', 'Video/a.bik', 'Tribunal.esm', 'Fonts/a.fnt']) { g.mount(`/mwdata/${p}`, new Uint8Array(20)); g.SF.frame(); g.read(`/mwdata/${p}`); }
+  const all: string = g.W.omwWaited();
+  assert.match(all, /^ sfsWaited=voice:40\/40\d\d,music:1\/10\d,sound:1\/10\d,video:1\/10\d,content:1\/10\d,other:1\/10\d,net:45\/45\d\d$/);
+  assert.ok(all.length < 160, 'short: the server cuts a line at 2,000');
+  // The window the page is left in.
+  g.shipped.length = 0; g.mount('/mwdata/Textures/z.dds', new Uint8Array(20)); g.SF.frame(); g.read('/mwdata/Textures/z.dds'); g.hide();
+  assert.match(g.shipped.at(-1)!, /^\[sfs\] last sfsWaited=tex:1\/10\d,net:1\/10\d$/);
+});
+
+test('OT3-2210: nobody asks in single player, so nothing is kept; a long window is folded up, not cut', { skip }, () => {
+  const src = read('play/streamfs.js'), html = read('play/index.html');
+  srcMatch(src, /each: null, sums: \{\}/);
+  srcMatch(src, /if \(S\.each && S\.each\.push\(\[path, pos, ms, net\]\) > 4096\) sumWaits\(\);/);
+  assert.equal(html.match(/omwWaited\(\)/g)?.length, 3, 'defined, on the telemetry line, and for the last window');
+  srcMatch(html, /\+ omwStops\(\)\n\s*\+ omwWaited\(\)/);
+  const g = game();
+  g.window.__omwBoot = { firstFrame: 1, released: 1 };
+  g.SF.waited(); g.line.ms = 1;
+  for (let i = 0; i < 4200; i++) { g.mount(`/mwdata/Meshes/${i}.nif`, new Uint8Array(4)); g.read(`/mwdata/Meshes/${i}.nif`, 0, 4); }
+  assert.match(g.SF.waited(), /^ sfsWaited=mesh:4200\/\d+,net:4200\/\d+$/);
 });
 
 test('1769: the server counts them by closed names and clamps what a stranger may post', () => {

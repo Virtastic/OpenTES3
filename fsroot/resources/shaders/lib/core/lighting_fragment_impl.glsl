@@ -16,9 +16,23 @@
 #include "lib/light/skylight.glsl"
 // OT3-1175: the weather's share of the sun that is a direct beam (1 outdoors on a sunny day and in
 // interiors), and the view matrix to find the sky overhead in view space.
+// Guard: lib/material/treeshade.glsl reads it too, and on the web both end in one merged shader.
+#ifndef OMW_SUN_DIRECTNESS
+#define OMW_SUN_DIRECTNESS
 uniform float sunDirectness;
+#endif
 uniform mat4 osg_ViewMatrix;
 #endif
+
+// OT3-3579: the world's up, also in what the water mirrors, from the one the main camera's matrix gives.
+vec3 worldUp(vec3 viewUp)
+{
+#if @weatherLight
+    return skyOverhead(sun.ambient.w, viewUp);
+#else
+    return viewUp;
+#endif
+}
 
 uniform float near;
 uniform vec2 screenRes;
@@ -36,15 +50,17 @@ void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess
 
 #if @weatherLight
     // The shadow map only shades the direct share; the sky share is unshadowed (specular already follows sunVis).
-    vec3 viewUp = (osg_ViewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz;
+    vec3 viewUp = worldUp((osg_ViewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
     diffuseLight = sunSkySplit(diffuseLight, sun.diffuse.xyz, shadowing, sunDirectness, viewNormal, viewUp);
+    ambientLight *= shadeShape(sun.ambient.w, sunDirectness, viewNormal, viewUp, normalize(sun.position.xyz)); // OT3-2884: the lamps come later
 #else
     diffuseLight *= shadowing;
 #endif
     specularLight *= shadowing;
     // OT3-1269: the shadowed sun plus ambient, before the point lights add to diffuseLight.
     vec3 sunDiffuse = diffuseLight;
-    vec3 sunBase = diffuseLight + ambientLight;
+    vec3 sunAmbient = ambientLight;
+    float roomShare = 1.0; // OT3-1249: what the lights that darken leave of the ambient light
 
 #if @lightingMethodClustered
     LightGrid grid = lightGrid[getClusterTileIndex(screenRes, gridSize, near, screenCoord, viewPos.z)];
@@ -64,9 +80,10 @@ void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess
         );
 #endif
 
-        calcPointLighting(light, viewDir, viewPos, viewNormal, shininess, diffuseLight, ambientLight, specularLight);
+        calcPointLighting(light, viewDir, viewPos, viewNormal, shininess, diffuseLight, ambientLight, specularLight, roomShare);
     }
-    diffuseLight = sunDiffuse + dayCapPoint(diffuseLight - sunDiffuse, sunBase);
+    ambientLight *= roomShare;
+    diffuseLight = sunDiffuse + dayCapPoint(diffuseLight - sunDiffuse, sunDiffuse + sunAmbient * roomShare);
 }
 
 #if @pbrLite
@@ -76,6 +93,8 @@ void doLighting(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, float shininess
 // and `glassLight` gathers the light coming through glass toward the eye (G2, OT3-1243; only when
 // `glass` > 0, a per-draw uniform branch).
 #include "lib/light/pbrlite_brdf.glsl"
+#include "lib/material/whitewater.glsl"
+uniform float whiteWater; // OT3-1264, 0 at the scene root
 
 void doLightingPbr(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, vec3 f0, float alpha, float painted, float glass, float shadowing, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight, out vec3 glassLight) {
     vec3 viewDir = normalize(viewPos);
@@ -90,12 +109,22 @@ void doLightingPbr(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, vec3 f0, flo
     vec3 sunDiffuse = sun.diffuse.xyz * lambert(viewNormal, sunDir, viewDir);
 #if @weatherLight
     // OT3-1175 as in doLighting: only the direct share is shadowed (OT3-1065 integration).
-    vec3 viewUp = (osg_ViewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz;
+    vec3 viewUp = worldUp((osg_ViewMatrix * vec4(0.0, 0.0, 1.0, 0.0)).xyz);
     diffuseLight += sunSkySplit(sunDiffuse, sun.diffuse.xyz, shadowing, sunDirectness, viewNormal, viewUp);
+    ambientLight *= shadeShape(sun.ambient.w, sunDirectness, viewNormal, viewUp, sunDir); // OT3-2884, as in doLighting
 #else
     diffuseLight += sunDiffuse * shadowing;
 #endif
+    if (whiteWater > 0.0)
+    {
+        float scatter = whiteWater * whiteWaterScatter(dot(viewNormal, sunDir), shadowing);
+#if @weatherLight
+        scatter *= sunDirectness; // the sky's share is already without an edge
+#endif
+        diffuseLight += sun.diffuse.xyz * scatter;
+    }
     specularLight += sun.specular.xyz * pbrSpecular(f0, alpha, viewNormal, viewDir, sunDir) * shadowing;
+    float roomShare = 1.0; // OT3-1249, as in doLighting
 
 #if @lightingMethodClustered
     LightGrid grid = lightGrid[getClusterTileIndex(screenRes, gridSize, near, screenCoord, viewPos.z)];
@@ -120,6 +149,11 @@ void doLightingPbr(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, vec3 f0, flo
         if (lightDistance > light.radius)
             continue;
 #endif
+        if (light.ambient.x < 0.0)
+        {
+            roomShare *= darkShare(-light.ambient.x, lightDistance, light.radius);
+            continue;
+        }
         vec3 lightDir = lightPos / lightDistance;
         float attenuation = calcAttenuation(light, lightDistance) * clusterFade(viewPos, light.radius);
         diffuseLight += light.diffuse.xyz * lambert(viewNormal, lightDir, viewDir) * attenuation;
@@ -132,6 +166,7 @@ void doLightingPbr(vec2 screenCoord, vec3 viewPos, vec3 viewNormal, vec3 f0, flo
             glassLight += light.diffuse.xyz * (through * through) * attenuation;
         }
     }
+    ambientLight *= roomShare;
     specularLight *= painted;
 }
 // ---- OT3-1199 PBR-lite (end) ------------------------------------------------------------------

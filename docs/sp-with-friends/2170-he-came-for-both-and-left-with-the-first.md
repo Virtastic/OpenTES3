@@ -34,4 +34,4 @@ in the game until the connection is given up (55 seconds in the one run that mea
 | had opened a lock | locks are each player's own; a door that stands open stays open, as in the original | nothing |
 | had pulled a lever | it hears the next one | where it stands |
 
-Seen, left as it is: whoever plays alone and reloads after the thief's ambush has begun, but before the thief has spoken, does not meet that thief again (MV_ThiefTrader; the goods can still be delivered).
+Whoever plays alone and reloads after the thief's ambush has begun, but before the thief has spoken, did not meet that thief again (MV_ThiefTrader): mended in January, finding [2546](2546-the-thief-who-had-not-spoken.md).

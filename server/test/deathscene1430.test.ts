@@ -13,7 +13,7 @@ import { WorldState } from '../src/core/worldstate';
 import { MW, factsOf } from './esmfacts';
 import { frame, newWorld, parse } from './scriptplay';
 
-const FAR = '6,6', X = 'c:50:1', SCRIPT = 'bill_mt_writ';
+const FAR = '6,6', NEXT = `${Number(CELL.split(',')[0]) + 1},${CELL.split(',')[1]}`, X = 'c:50:1', SCRIPT = 'bill_mt_writ';
 const REFS = { [CELL]: { 'c:50:0': { id: 'townsman', stages: ['mt_writ:90', 'mt_writ:100'] }, 'c:51:0': { id: 'passerby' } } };
 const TABLES = {
   'story-kills.json': { townsman: [{ quest: 'mt_writ', index: 90, source: `script:${SCRIPT}` }, { quest: 'mt_writ', index: 100, source: `script:${SCRIPT}` }] },
@@ -21,9 +21,9 @@ const TABLES = {
 };
 type T = Parameters<typeof groupWorld>[0];
 const quick = (t: T, show = 1500): void => {
-  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] as const;
-  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] = [show, 200, 100, 0];
-  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] = was; });
+  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] as const;
+  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] = [show, 200, 200, 100, 0];
+  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS, WorldState.UNSENT_MS] = was; });
 };
 const doc = (w: GroupWorld, f: Friend) => w.server.playerStore.getCached(f.charId)!;
 const fact = (w: GroupWorld, f: Friend) => doc(w, f)?.facts?.[CELL]?.[X]?.t;
@@ -105,6 +105,83 @@ for (const [where, cell, x, y] of [['in a house', 'some house', 0, 0], ['in a fa
     assert.equal(doc(w, a).kills?.['townsman'], 1, 'one kill');
   });
 }
+
+// OT3-3443: the neighbouring outdoor cell still sees the victim's, but nothing falls in front of somebody more than 7168 units off.
+test('OT3-3443: the killer is in the next outdoor cell already when the death is counted: it stays owed, and comes when they are back', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS, { ...TABLES, 'actor-homes.json': { [CELL]: { 'c:50:0': [4096, 4096] } } }), a = await w.join('Avis');
+  await stage(w, a, 10);
+  w.blow(a);
+  const live = () => w.server.world.variants.inCell(CELL).find((v) => v.refKey === X && v.state === 'live');
+  await until(() => live() !== undefined, 'the fight');
+  await settle(200);
+  const { phase } = live()!;
+  await w.walk(a, NEXT);
+  await until(() => (a.me.pose?.x ?? 0) > 12_000, 'over there');
+  w.copyDies(phase, 50, a);
+  await until(() => fact(w, a) === 'dead' && row(w, a) !== undefined, 'counted');
+  await settle(1800);
+  assert.deepEqual([row(w, a)!.at, row(w, a)!.done], [undefined, undefined], 'no place of it, and not read');
+  await w.walk(a, FAR); await settle(300); clear(a);
+  await w.walk(a, CELL);
+  await replayed(a, 'it dies again');
+  await stage(w, a, 90);
+  assert.equal(row(w, a)?.done, true);
+});
+
+test('OT3-3443: a death without a place is not spent on somebody at the other end of the cell', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS, { ...TABLES, 'actor-homes.json': { [CELL]: { 'c:50:0': [100, 100] } } }), a = await w.join('Avis');
+  await stage(w, a, 10);
+  await w.walk(a, FAR);
+  w.server.playerStore.update(a.charId, (d) => { ((d.facts ??= {})[CELL] ??= {})[X] = { t: 'dead' }; d.deathScenes = [{ cell: CELL, ref: X, rec: 'townsman' }]; });
+  clear(a);
+  a.c.sendCellChange(CELL, 8100, 8100, 0);
+  await until(() => a.me.cellKey === CELL && (a.me.pose?.x ?? 0) > 8000 && (a.me.pose?.x ?? 0) < 8192, 'in the far corner');
+  await settle(2500);
+  assert.deepEqual([deaths(a), row(w, a)!.done], [0, undefined]);
+  a.me.pose = { ...a.me.pose!, x: 3000, y: 3000 };
+  await replayed(a, 'near enough');
+});
+
+test('OT3-3443: it fell far from its own place in the same cell: the page that saw it has the body there, a new page at its own place', async (t) => {
+  quick(t);
+  const w = await groupWorld(t, {}, REFS, { ...TABLES, 'actor-homes.json': { [CELL]: { 'c:50:0': [100, 100] } } });
+  let a = await w.join('Avis');
+  await stage(w, a, 10);
+  const corner = async () => { a.c.sendCellChange(CELL, 7000, 7000, 0); await until(() => a.me.cellKey === CELL && a.me.pose?.x === 7000, 'in the corner'); };
+  await corner();
+  await kill(w, a);
+  assert.deepEqual(row(w, a)!.at, { x: 7000, y: 7000 });
+  await w.walk(a, FAR); await settle(300); clear(a);
+  await corner();
+  await replayed(a, 'where it fell');
+  a.c.ws.terminate();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'gone');
+  await settle(300);
+  assert.notEqual(row(w, a)?.done, true, 'left again before it was read'); // their record may be out of memory by now
+  a = await w.join('Avis', true);
+  await corner(); clear(a);
+  await settle(1500);
+  assert.equal(deaths(a), 0, 'too far from its own place');
+  a.me.pose = { ...a.me.pose!, x: 3000, y: 3000 };
+  await replayed(a, 'beside its own place');
+});
+
+for (const s of [{}, { stages: true }]) test(`OT3-3443: back by the door the page reads the death it kept by itself and says so a moment later: nothing is played${s.stages ? ' (a stage)' : ' (a count)'}`, async (t) => {
+  quick(t);
+  DeathScenes.OWN_READ_MS = 2000;
+  const w = await groupWorld(t, {}, s.stages ? REFS : REFS2, s.stages ? TABLES : COUNTS), a = await w.join('Avis');
+  if (s.stages) await stage(w, a, 10);
+  await kill(w, a);
+  await w.walk(a, FAR); await settle(300); clear(a);
+  await w.walk(a, CELL);
+  await settle(900);
+  if (s.stages) await stage(w, a, 90); else a.c.sendEvent('GlobalVarUpdate', { name: 'TrollsDead', value: 1 });
+  await until(() => row(w, a)?.done === true, 'read');
+  await settle(2500);
+  assert.equal(deaths(a), 0);
+});
 
 test('finding 1430: a death watched to its end, or whose stage has arrived, is not played again', async (t) => {
   quick(t, 600);
@@ -350,10 +427,12 @@ test('finding 1554: a death whose script writes no stage but a count: left too s
 function ledger(does: (rec: string, what: string) => boolean, debts: { cell: string; ref: string; rec: string }[] = []) {
   const doc: { deathScenes?: { ref: string; done?: true }[] } = {}, owed: string[] = [], late: (() => void)[] = [];
   let here = true;
-  const d = new DeathScenes<{ id: number; charId: string }>({ doc: () => doc as never, update: (_c, fn) => fn(doc as never), sees: () => here, near: () => true, at: () => undefined,
+  const line = { quiet: 0, up: true, menu: false }, played: string[] = [];
+  const d = new DeathScenes<{ id: number; charId: string }>({ doc: () => doc as never, update: (_c, fn) => fn(doc as never), sees: () => here, silentFor: () => line.quiet, inMenu: () => line.menu, near: () => true, at: () => undefined,
     debts: () => debts, stagesOf: () => undefined, doesMore: () => true, does: (rec, _k, what) => does(rec, what.toLowerCase()), owe: (_c, ref, on) => { owed.push(`${on ? '+' : '-'}${ref}`); }, deadIn: () => [], finished: () => false,
-    dead: () => true, play: () => true, schedule: (fn) => { late.push(fn); }, showMs: () => 8000 });
-  return { d, p: { id: 1, charId: 'x' }, owed, open: () => (doc.deathScenes ?? []).filter((s) => !s.done).map((s) => s.ref), leave: () => { here = false; for (const f of late.splice(0)) f(); } };
+    dead: () => true, play: (_p, _c, ref) => { played.push(ref); return true; }, schedule: (fn) => { late.push(fn); }, showMs: () => 8000 });
+  return { d, p: { id: 1, charId: 'x' }, owed, open: () => (doc.deathScenes ?? []).filter((s) => !s.done).map((s) => s.ref), leave: () => { here = false; for (const f of late.splice(0)) f(); },
+    line, played, wait: (s: number) => { for (let i = 0; i < s * 1000 / DeathScenes.TICK_MS; i++) { line.quiet = line.up ? 0 : line.quiet + DeathScenes.TICK_MS; for (const f of late.splice(0)) f(); } } };
 }
 const TROLL = (_r: string, w: string): boolean => w === 'trollsdead' || w === 'krishcount';
 test('finding 1554: two deaths in one report, and two counts for one death', () => {
@@ -386,6 +465,56 @@ test('finding 1555: two hunters in one report; one left uncounted is owed; the l
   assert.deepEqual(l.owed, ['+h3', '+h4']);
   l.d.onEffect('x', 'global', 'huntersdead', 1);
   assert.deepEqual([l.owed, l.d.spawnUncounted('h4')], [['+h3', '+h4', '-h3'], true]);
+});
+
+for (const [after, ends] of [[0, 'played again'], [2, 'played again'], [6, 'seen']] as const) test(`finding 2595: the line falls silent ${after} s after a death: ${ends}`, () => {
+  const l = ledger(TROLL);
+  l.d.onDeath(l.p, 'c', 't1', 'troll');
+  l.wait(after);
+  l.line.up = false;
+  l.wait(30);
+  assert.deepEqual([l.open(), l.played], ends === 'seen' ? [[], []] : [['t1'], []], 'nothing is played on a line that is silent');
+  if (ends === 'seen') return;
+  l.line.up = true;
+  l.wait(2);
+  assert.deepEqual([l.open(), l.played], [['t1'], ['t1']], 'it speaks again');
+  l.wait(9);
+  assert.deepEqual([l.open(), l.played], [[], ['t1']], 'once, and seen this time');
+});
+for (const how of ['ends', 'comes back', 'is heard all the time'] as const) test(`finding 2595: a hunter falls, and the line ${how}`, () => {
+  const l = ledger((_r, w) => w === 'huntersdead');
+  l.d.onSpawnDeath(l.p, 'c', 'h1', 'skaal_hunter');
+  l.line.up = how === 'is heard all the time';
+  l.wait(20);
+  if (how === 'comes back') {
+    l.line.up = true;
+    l.wait(4);
+    assert.equal(l.d.spawnUncounted('h1'), true, 'the page has only just been told');
+    l.wait(5);
+  }
+  l.leave();
+  assert.deepEqual([l.owed, l.d.spawnUncounted('h1')], how === 'ends' ? [['+h1'], true] : [[], false]);
+});
+for (const how of ['silent', 'heard'] as const) test(`finding 2595: it falls while the killer's page is ${how}, and the page is closed`, async (t) => {
+  quick(t, 600);
+  const was = [DeathScenes.SPEAKS_MS, DeathScenes.SILENT_MS] as const;
+  t.after(() => { [DeathScenes.SPEAKS_MS, DeathScenes.SILENT_MS] = was; });
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  let a = await w.join('Avis');
+  await stage(w, a, 10);
+  if (how === 'heard') { const f = a, ping = setInterval(() => { if (!f.c.isClosed) f.c.sendJson({ t: 'SessionPing', clientTime: 1 }); }, 50); t.after(() => clearInterval(ping)); }
+  [DeathScenes.SPEAKS_MS, DeathScenes.SILENT_MS] = [300, 600];
+  await kill(w, a);
+  if (how === 'heard') await until(() => row(w, a)?.done === true, 'seen'); else await settle(2000);
+  assert.equal(row(w, a)!.done, how === 'heard' ? true : undefined);
+  a.c.ws.terminate();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'gone');
+  [DeathScenes.SPEAKS_MS, DeathScenes.SILENT_MS] = was;
+  a = await w.join('Avis', true);
+  if (how === 'heard') { await settle(1500); assert.equal(deaths(a), 0, 'it was on their screen to its end'); return; }
+  await replayed(a, 'it dies for them on their return');
+  await stage(w, a, 90);
+  assert.equal(row(w, a)!.done, true);
 });
 
 test('finding 1555: the server restarted with a hunter owed: the late report still takes the debt back', () => {
@@ -485,4 +614,73 @@ test('finding 1430: the retail writ judges by itself: seen, unseen, no writ; rea
   };
   assert.deepEqual([run(70, 0, 1000, false), run(70, 0, 0, false), run(60, 0, 1000, false)], [1, 5, undefined]);
   assert.deepEqual([run(70, 0, 1000, true), run(70, 0, 0, true), run(60, 0, 1000, true)], [5, 5, undefined], 'CellChanged takes the crime level anew: the original reads "unseen" on the return as well');
+});
+
+// Finding 2663: 61 scripts do nothing while a menu is open; the page keeps the death for them until it closes.
+for (const how of ['the page closes with the window still open', 'the window closes and the page stays', 'the page goes a moment after the window'] as const) test(`finding 2663: a death behind an open window: ${how}`, () => {
+  const l = ledger(TROLL);
+  l.line.menu = true;
+  l.d.onDeath(l.p, 'c', 't1', 'troll');
+  l.wait(120);
+  assert.deepEqual(l.open(), ['t1'], 'nothing has read it yet');
+  if (how !== 'the page closes with the window still open') { l.line.menu = false; l.wait(how === 'the window closes and the page stays' ? 9 : 2); }
+  l.leave();
+  assert.deepEqual([l.open(), l.played], how === 'the window closes and the page stays' ? [[], []] : [['t1'], []]);
+});
+test('finding 2663: what the script writes behind the window strikes the death off at once', () => {
+  const l = ledger(TROLL);
+  l.line.menu = true;
+  l.d.onDeath(l.p, 'c', 't1', 'troll');
+  l.wait(20);
+  l.d.onEffect('x', 'global', 'trollsdead', 1);
+  assert.deepEqual(l.open(), []);
+});
+test('finding 2663: a window that stays open for three hours holds the death, and once the count has come nothing is owed or played', () => {
+  const l = ledger(TROLL);
+  l.line.menu = true;
+  l.d.onDeath(l.p, 'c', 't1', 'troll');
+  l.wait(3 * 3600);
+  assert.deepEqual(l.open(), ['t1']);
+  l.line.menu = false;
+  l.d.onEffect('x', 'global', 'trollsdead', 1);
+  l.d.onArrive(l.p, 'c');
+  l.wait(60);
+  assert.deepEqual([l.open(), l.played], [[], []]);
+});
+test('finding 2663: a counted hunter falls behind an open window', (t) => {
+  const was = DeathScenes.KEEP_MS;
+  t.after(() => { DeathScenes.KEEP_MS = was; });
+  DeathScenes.KEEP_MS = -1; // each is long past by the clock when the next one falls
+  const l = ledger((_r, w) => w === 'huntersdead');
+  l.line.menu = true;
+  for (const r of ['h1', 'h2']) { l.d.onSpawnDeath(l.p, 'c', r, 'skaal_hunter'); l.wait(60); }
+  l.d.onEffect('x', 'global', 'huntersdead', 1);
+  assert.deepEqual(['h1', 'h2'].map((r) => l.d.spawnUncounted(r)), [false, true], 'the report finds the first, who is not forgotten');
+  l.leave();
+  assert.deepEqual(l.owed, ['+h2']);
+});
+for (const [open, writes] of [[true, true], [true, false], [false, true]]) test(`finding 2663: the target falls ${open ? 'behind an open pack' : 'after the pack was closed'}, and the page is closed${writes ? '' : '; its script has nothing to write'}`, async (t) => {
+  quick(t, 600);
+  const w = await groupWorld(t, {}, REFS, TABLES);
+  let a = await w.join('Avis');
+  await stage(w, a, 10);
+  a.c.sendEvent('UiBusy', { busy: true });
+  if (!open) a.c.sendEvent('UiBusy', { busy: false });
+  await kill(w, a);
+  if (open) await settle(1500); else await until(() => row(w, a)?.done === true, 'seen');
+  assert.equal(row(w, a)!.done, open ? undefined : true);
+  a.c.ws.terminate();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'gone');
+  a = await w.join('Avis', true);
+  if (!open) { await settle(1500); assert.equal(deaths(a), 0, 'it was on their screen'); return; }
+  await replayed(a, 'it dies for them on their return');
+  if (writes) await stage(w, a, 90);
+  await until(() => row(w, a)?.done === true, 'read, or seen to its end without a window');
+  for (let n = 0; n < 2; n++) {
+    a.c.ws.terminate();
+    await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'gone again');
+    a = await w.join('Avis', true);
+    await settle(1500);
+    assert.equal(deaths(a), 0, `login ${n + 2}: not once more`);
+  }
 });

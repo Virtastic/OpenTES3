@@ -54,3 +54,19 @@ test('finding 1764: a trader who walks with a player has his restocking goods ag
   w.server.api.world.advanceTime(25);
   assert.deepEqual(await shelf(a), { torch: 1, pick_journeyman_01: 2 }, 'a full shelf gets no more');
 });
+
+test('finding 1960: bought from a trader who walks with a player: his restocking goods stay, the one-off does not', async (t) => {
+  const w = await groupWorld(t, { economy: { restockingStays: true } }, REFS);
+  answering(w);
+  const a = await w.join('Cirwen'), b = await w.join('Dondos');
+  w.party(a, b);
+  assert.equal(w.server.world.onEscortOrder?.(a.me, CELL, CELL, X), 'forked');
+  await settle(300);
+  await shelf(a);
+  a.c.sendEvent('BarterDone', { cellKey: CELL, ref, got: [{ id: 'pick_journeyman_01', n: 2 }, { id: 'silver dagger', n: 1 }], gave: [], gold: -90 });
+  assert.equal(await op(a, 'take', 'pick_journeyman_01', 2), true);
+  assert.equal(await op(a, 'take', 'silver dagger', 1), true);
+  assert.deepEqual(await shelf(b), { pick_journeyman_01: 2 });
+  assert.equal(await op(b, 'take', 'pick_journeyman_01', 1), true, 'taken out of his pack, not bought');
+  assert.deepEqual(await shelf(a), { pick_journeyman_01: 1 });
+});

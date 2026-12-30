@@ -15,7 +15,7 @@ Every world-class script in the retail ESMs that reads the state of a phase ref 
 | script | reads | verdict |
 |---|---|---|
 | IgnatiusScript2 | GetDeadCount of the 8 bots | **this finding** |
-| SothaImperfectDoor | GetDeadCount "Imperfect" | no defect: the Imperfect is a shared world actor (not a phase ref; its own script only sets fight), so the world tally is right |
+| SothaImperfectDoor | GetDeadCount "Imperfect" | no defect: the Imperfect is a shared world actor (not a phase ref; its own script only sets fight), so the world tally is right. **Wrong for whoever strikes him before he is awake: [2625](2625-struck-before-he-woke.md)** |
 | drowned (Mournhold sewer drain) | Black Dart gang GetHealth | cosmetic only: moves the peer's corpses into the drain; no quest state |
 | ResurrectHaunt (Ken's ring) | gateway_haunt GetHealth | no defect seen: an item script, resurrects the haunt on cell change |
 | DruleneScript | Corky's (guar_llovyn_unique) GetCurrentAIPackage | open lead: Drulene's `corkyFollow` (gate of the "Corky" sale) needs Corky following within 1000 units; whether the peer's Corky copy carries the character's AiFollow needs a harness run before any change |

@@ -422,6 +422,7 @@ namespace Nif
 
         uint16_t mFlags;
         uint8_t mThreshold;
+        bool mWasBlended = false; // OT3-3651: not in the file: a mesh fix (`alpha: test`) took its blending away
 
         void read(NIFStream* nif) override;
 

@@ -21,12 +21,6 @@ window.__build = (function(){
   var B = {};
   var el = function(tag, cls, h){ var d = document.createElement(tag); if (cls) d.className = cls; if (h != null) d.innerHTML = h; return d; };
   B.prompt = function(text){ var p = document.createElement('div'); p.id = 'omwPrompt'; p.setAttribute('role','status'); p.textContent = text; document.body.appendChild(p); p.classList.add('show'); };
-  B.lockHint = function(){ var hint = document.createElement('div'); hint.id = 'omw-lock-hint'; hint.className = 'omw-note';
-    hint.style.cssText = 'position:fixed;left:50%;top:40px;transform:translateX(-50%);z-index:44;box-sizing:border-box;'
-       + 'max-width:calc(100vw - 32px);padding:7px 16px;text-align:center;'
-       + 'pointer-events:none;display:none';
-    hint.textContent = 'Mouse released. Click the game to continue, or press Esc for the menu.';
-    document.body.appendChild(hint); hint.style.display = ''; hint.style.top = '96px'; };
   B.uname = function(){ var wrap = el('div', null, '<div class="panel mw-window mw-msgbox">'
       + '<div class="kick">One more thing</div>' + '<h2>Choose your handle</h2>'
       + '<p>This is the name other players see: in chat, on your friends list and in your party. '
@@ -201,7 +195,6 @@ window.__build = (function(){
     B.prompt('Dravos is travelling to Balmora. Press Y to follow.');
     $('omw-pw-toast').textContent = 'You are now in Ilvari\'s story'; $('omw-pw-toast').classList.add('on');
     $('omw-pw-hint').querySelector('.tx').textContent = 'This door leads into a different story for you.'; $('omw-pw-hint').classList.add('on');
-    B.lockHint();
   }
   if (S === 'chat') chatLines(true);
   if (S === 'social'){ chatLines(false); social(); }

@@ -38,7 +38,7 @@ test('import-save.html loads the alias first, then spsaves.js, and imports throu
 
 test('import-save.html: pick or drop several files; result per file; Play now; game files; single player only', { skip }, () => {
   const html = page();
-  srcMatch(html, /<input id="im-file" type="file" accept="\.omwsave" multiple/);
+  srcMatch(html, /<input id="im-file" type="file" accept="\.omwsave,\.zip" multiple/);
   srcMatch(html, /addEventListener\('drop'/);
   srcMatch(html, /addEventListener\('dragover'/);
   srcMatch(html, /Imported as ' \+/, 'says which character');

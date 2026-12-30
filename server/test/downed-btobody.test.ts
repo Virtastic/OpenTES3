@@ -82,6 +82,8 @@ function slowClient(clk: ReturnType<typeof clock>, frameMs: number, start: { x: 
   return {
     name: 'downb',
     state, exprs, evalErrors,
+    tour: false, // the page's first-join card
+    async dismissTour() { this.tour = false; },
     async cmd(c: string) { queue.push(c); },
     async eval(expr: string) { return evalIn(expr); },
     // Like the harness's waitFor: an expression that throws reads as "not yet" until the timeout.
@@ -295,4 +297,22 @@ test('serverEvents reads one event, with its ts on the clock, and skips lines th
   assert.equal(starts[0].t, Date.parse('2026-11-16T08:27:19.639Z'));
   assert.equal(serverEvents(ctx, 'downed.revive_start').length, 2);
   assert.equal(serverEvents(ctx, 'downed.revived', 2)[0].method, 'hold');
+});
+
+// OT3-3455 (s873 on 65b8c54f, 24 December): B stood at the body, prompted, and held Space for 15 s; no hold began. The
+// first-join card was still open on B's page, its x had the focus, and the page keeps the Space that presses its button.
+const PAGE = join(ROOT, 'play', 'index.html');
+test('a Space held at the body reaches the game: the first-join card is closed first', existsSync(LIB) && existsSync(PAGE) ? {} : { skip: 'play/ or wasm-build/ is not part of the server image' }, async () => {
+  const html = readFileSync(PAGE, 'utf8');
+  const block = html.slice(html.indexOf('/*OWNBUTTON*/'), html.indexOf('/*END OWNBUTTON*/'));
+  const own = new Function(`${block}; return omwOwnButton;`)() as (e: unknown) => boolean;
+  const x = { id: 'omw-tour-x', closest: (s: string) => (s === 'button' ? x : s.includes('#omw-tour') ? {} : null) } as Any;
+  const space = (b: { tour: boolean }) => (own({ key: ' ', target: b.tour ? x : { closest: () => null } }) ? 'the page' : 'the game');
+  const { bToBody } = await import(pathToFileURL(LIB).href);
+  const { ctx, p, b } = setup(16, WEST);
+  b.tour = true;
+  assert.equal(space(b), 'the page', 'while the card is up its button has the key');
+  await bToBody(ctx, p);
+  assert.equal(space(b), 'the game');
+  assert.match(await (await import(pathToFileURL(LIB).href)).reviverState(b), /focus=/, 'and a hold that fails says what had the keyboard');
 });

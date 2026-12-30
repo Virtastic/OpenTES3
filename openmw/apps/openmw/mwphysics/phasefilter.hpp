@@ -60,8 +60,8 @@ namespace MWPhysics
     }
 
     // OT3-874: a ray that only meets the geometry of `me`'s own room (traceDown's ground ray).
-    // OT3-875: and the line of sight between two actors (mtphysics.cpp hasLineOfSight), so a wall
-    // of another held room neither hides an NPC's foe in its own room nor lets it see through.
+    // OT3-875: the line of sight between two actors keeps to the room too (RoomRayBlockedCallback), so a
+    // wall of another held room neither hides an NPC's foe in its own room nor lets it see through.
     class RoomRayResultCallback : public btCollisionWorld::ClosestRayResultCallback
     {
     public:
@@ -75,6 +75,34 @@ namespace MWPhysics
         {
             return btCollisionWorld::ClosestRayResultCallback::needsCollision(proxy)
                 && sameRoom(mMe, static_cast<const btCollisionObject*>(proxy->m_clientObject));
+        }
+
+    private:
+        const btCollisionObject* mMe;
+    };
+
+    // OT3-2212 (upstream !5790, Ember2528): IS ANYTHING IN THE WAY, in `me`'s own room. The first blocker is
+    // answer enough, and a fraction of zero makes Bullet drop the rest. It does not say what was hit first or
+    // where: a ray that needs the nearest hit (traceDown's ground) takes RoomRayResultCallback above.
+    class RoomRayBlockedCallback final : public btCollisionWorld::RayResultCallback
+    {
+    public:
+        explicit RoomRayBlockedCallback(const btCollisionObject* me)
+            : mMe(me)
+        {
+        }
+
+        bool needsCollision(btBroadphaseProxy* proxy) const override
+        {
+            return btCollisionWorld::RayResultCallback::needsCollision(proxy)
+                && sameRoom(mMe, static_cast<const btCollisionObject*>(proxy->m_clientObject));
+        }
+
+        btScalar addSingleResult(btCollisionWorld::LocalRayResult& result, bool /*normalInWorldSpace*/) override
+        {
+            m_collisionObject = result.m_collisionObject;
+            m_closestHitFraction = 0;
+            return 0;
         }
 
     private:

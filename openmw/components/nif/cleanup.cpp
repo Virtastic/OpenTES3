@@ -15,9 +15,11 @@
 #include "controller.hpp"
 #include "data.hpp"
 #include "effect.hpp"
+#include "facenormals.hpp"
 #include "niffile.hpp"
 #include "node.hpp"
 #include "property.hpp"
+#include "smoothnormals.hpp"
 
 namespace Nif
 {
@@ -586,6 +588,47 @@ namespace Nif
             return fixed;
         }
 
+        /// OT3-2480: a normal that is no number makes every pixel it reaches black, through any fog. It gets the mean
+        /// of its faces instead, or straight up when it has none. Two meshes of the asset pack have some: the tip of the
+        /// Dwemer steam stack's rod, and the bonemold bolt.
+        std::size_t fillNormals(NiTriShapeData& data)
+        {
+            const std::size_t nv = data.mVertices.size();
+            if (data.mNormals.size() != nv)
+                return 0;
+            const auto broken = [&](std::size_t i) {
+                const osg::Vec3f& n = data.mNormals[i];
+                return !std::isfinite(n.x()) || !std::isfinite(n.y()) || !std::isfinite(n.z());
+            };
+            std::vector<std::size_t> todo;
+            for (std::size_t i = 0; i < nv; ++i)
+                if (broken(i))
+                    todo.push_back(i);
+            if (todo.empty())
+                return 0;
+            const std::vector<Tri> tris = validTriangles(data);
+            for (const std::size_t i : todo)
+            {
+                D3 sum{ 0, 0, 0 };
+                for (const Tri& t : tris)
+                {
+                    if (t.a != i && t.b != i && t.c != i)
+                        continue;
+                    const D3 a = d3(data.mVertices[t.a]);
+                    const D3 n = crossD(minus(d3(data.mVertices[t.b]), a), minus(d3(data.mVertices[t.c]), a));
+                    const double l = std::sqrt(len2(n));
+                    if (!(l > 0) || !std::isfinite(l))
+                        continue;
+                    sum = { sum.x + n.x / l, sum.y + n.y / l, sum.z + n.z / l };
+                }
+                const double l = std::sqrt(len2(sum));
+                data.mNormals[i] = l > 1e-6 ? osg::Vec3f(static_cast<float>(sum.x / l), static_cast<float>(sum.y / l),
+                                                  static_cast<float>(sum.z / l))
+                                            : osg::Vec3f(0, 0, 1);
+            }
+            return todo.size();
+        }
+
         std::size_t weldSeams(NiTriShapeData& data, const std::vector<Tri>& tris)
         {
             const auto& V = data.mVertices;
@@ -873,7 +916,11 @@ namespace Nif
 
         for (const auto& rec : file.mRecords)
             if (rec && rec->mRecordType == RC_NiTriShapeData)
-                cleanTriangles(static_cast<NiTriShapeData&>(*rec), stats);
+            {
+                auto& data = static_cast<NiTriShapeData&>(*rec);
+                cleanTriangles(data, stats);
+                stats.mRepairedNormals += fillNormals(data);
+            }
 
         dropRepeatedInShapes(file, stats);
 
@@ -884,6 +931,10 @@ namespace Nif
 
         if (options.mRepairGeometry)
             repairGeometry(file, stats);
+        if (options.mSmoothNormals)
+            stats.mSmoothedShapes = smoothFileNormals(file);
+        if (options.mFaceNormals)
+            stats.mWeighedShapes = weighFileNormals(file);
         if (options.mFoliageNormals)
             stats.mFoliageShapes = foliageNormals(file);
         if (options.mCollapseNodes)

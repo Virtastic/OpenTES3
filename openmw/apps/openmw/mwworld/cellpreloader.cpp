@@ -97,8 +97,72 @@ namespace MWWorld
         /// Preload work to be called from the worker thread.
         void doWork() override
         {
-            if (mIsExterior)
+            for (std::size_t i = 0; i <= mMeshes.size() && !mAbort; ++i)
+                loadPiece(i);
+        }
+
+#ifdef __EMSCRIPTEN__
+        /// doWork() for `ms` milliseconds, at least one piece of it; done when nothing is left.
+        void step(double ms)
+        {
+            if (!isDone() && mSteps.run(mMeshes.size() + 1, ms, [this](std::size_t i) { loadPiece(i); }))
+                signalDone();
+        }
+
+        /// Whether the files of this cell are on the device, their textures too: else a step would stop the game for one.
+        /// The first call asks the page for them (StreamFS.readAhead), whoever named them before.
+        bool filesHere()
+        {
+            if (!mAsked)
             {
+                std::set<std::string> names;
+                VFS::Path::Normalized kfname;
+                for (std::size_t i = 0; i < mMeshes.size(); ++i)
+                {
+                    const VFS::Path::Normalized mesh = meshOf(i);
+                    names.insert(mesh.value());
+                    if (animationOf(mesh, kfname))
+                        names.insert(kfname.value());
+                }
+                std::string list;
+                for (const std::string& name : names)
+                    list += name + '\n';
+                mAsked = true;
+                mTicket = EM_ASM_INT({
+                    const S = globalThis.StreamFS;
+                    return S && S.readAhead ? S.readAhead(UTF8ToString($0).split(String.fromCharCode(10)).filter(Boolean)) : 0;
+                }, list.c_str());
+            }
+            return mTicket != 0 && EM_ASM_INT({ return globalThis.StreamFS.aheadHere($0) ? 1 : 0; }, mTicket) != 0;
+        }
+#endif
+
+    private:
+        VFS::Path::Normalized meshOf(std::size_t i) const
+        {
+            return Misc::ResourceHelpers::correctActorModelPath(
+                Misc::ResourceHelpers::correctMeshPath(VFS::Path::Normalized(mMeshes[i])), mSceneManager->getVFS());
+        }
+
+        /// The animation file that goes with a model, if it has one.
+        bool animationOf(const VFS::Path::Normalized& mesh, VFS::Path::Normalized& kfname) const
+        {
+            constexpr VFS::Path::ExtensionView nif("nif");
+            if (!Misc::getFileName(mesh).starts_with('x') || !(mesh.extension() == nif))
+                return false;
+            kfname = mesh;
+            constexpr VFS::Path::ExtensionView kf("kf");
+            kfname.changeExtension(kf);
+            return mSceneManager->getVFS()->exists(kfname);
+        }
+
+        /// 0: the ground; then a model each.
+        void loadPiece(std::size_t piece)
+        {
+            if (piece == 0)
+            {
+                if (!mIsExterior)
+                    return;
                 try
                 {
                     mTerrain->cacheCell(mTerrainView.get(), mCellLocation.mX, mCellLocation.mY);
@@ -109,49 +173,32 @@ namespace MWWorld
                     Log(Debug::Warning) << "Failed to cache terrain for exterior cell " << mCellLocation << ": "
                                         << e.what();
                 }
+                return;
             }
 
-            VFS::Path::Normalized mesh;
-            VFS::Path::Normalized kfname;
-            for (std::string_view path : mMeshes)
+            try
             {
-                if (mAbort)
-                    break;
+                const VFS::Path::Normalized mesh = meshOf(piece - 1);
+                if (!mSceneManager->getVFS()->exists(mesh))
+                    return;
 
-                try
-                {
-                    const VFS::Manager& vfs = *mSceneManager->getVFS();
-                    mesh = Misc::ResourceHelpers::correctMeshPath(VFS::Path::Normalized(path));
-                    mesh = Misc::ResourceHelpers::correctActorModelPath(mesh, &vfs);
+                VFS::Path::Normalized kfname;
+                if (animationOf(mesh, kfname))
+                    mPreloadedObjects.insert(mKeyframeManager->get(kfname));
 
-                    if (!vfs.exists(mesh))
-                        continue;
-
-                    constexpr VFS::Path::ExtensionView nif("nif");
-                    if (Misc::getFileName(mesh).starts_with('x') && mesh.extension() == nif)
-                    {
-                        kfname = mesh;
-                        constexpr VFS::Path::ExtensionView kf("kf");
-                        kfname.changeExtension(kf);
-                        if (vfs.exists(kfname))
-                            mPreloadedObjects.insert(mKeyframeManager->get(kfname));
-                    }
-
-                    mPreloadedObjects.insert(mSceneManager->getTemplate(mesh));
-                    if (mPreloadInstances)
-                        mPreloadedObjects.insert(mBulletShapeManager->cacheInstance(mesh));
-                    else
-                        mPreloadedObjects.insert(mBulletShapeManager->getShape(mesh));
-                }
-                catch (const std::exception& e)
-                {
-                    Log(Debug::Warning) << "Failed to preload mesh \"" << path << "\" from cell " << mCellId << ": "
-                                        << e.what();
-                }
+                mPreloadedObjects.insert(mSceneManager->getTemplate(mesh));
+                if (mPreloadInstances)
+                    mPreloadedObjects.insert(mBulletShapeManager->cacheInstance(mesh));
+                else
+                    mPreloadedObjects.insert(mBulletShapeManager->getShape(mesh));
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Warning) << "Failed to preload mesh \"" << mMeshes[piece - 1] << "\" from cell " << mCellId << ": "
+                                    << e.what();
             }
         }
 
-    private:
         bool mIsExterior;
         ESM::ExteriorCellLocation mCellLocation;
         ESM::RefId mCellId;
@@ -164,6 +211,11 @@ namespace MWWorld
         bool mPreloadInstances;
 
         std::atomic<bool> mAbort;
+#ifdef __EMSCRIPTEN__
+        Terrain::PreloadSteps mSteps;
+        bool mAsked = false;
+        int mTicket = 0;
+#endif
 
         osg::ref_ptr<Terrain::View> mTerrainView;
 
@@ -251,6 +303,37 @@ namespace MWWorld
             }) != 0;
             return on;
         }
+
+        // A frame's share of the next cells' models, in ms; a model begun is finished.
+        constexpr double sModelStepMs = 4.0;
+    }
+
+    // OT3-1679: THE MODELS OF THE NEXT CELLS, A FEW A FRAME, in the second or two before the border. Models and collision
+    // shapes are read in the frame that changes the grid (63 and 56 ms of 579 in the one crossing with parts), and
+    // "preload exterior grid" would read a whole cell in the frame that asks for it. Off until it is measured (memory: up
+    // to five cells more; 4 ms on frames that had none): ?preparse=1.
+    bool CellPreloader::modelsInSteps()
+    {
+        static const bool on
+            = EM_ASM_INT({ return new RegExp('[?&]preparse=1(?:&|#|$)').test(location.search) ? 1 : 0; }) != 0;
+        return on;
+    }
+
+    void CellPreloader::stepModels(double timestamp)
+    {
+        if (!modelsInSteps() || (mTerrainPreloadItem && !mTerrainPreloadItem->isDone())) // the ground had this frame's share
+            return;
+        for (const auto& [cell, entry] : mPreloadCells)
+        {
+            // Asked for in this frame: the player has not turned away.
+            if (entry.mTimeStamp < timestamp || !entry.mWorkItem || entry.mWorkItem->isDone())
+                continue;
+            PreloadItem& item = static_cast<PreloadItem&>(*entry.mWorkItem);
+            if (!item.filesHere())
+                continue;
+            item.step(sModelStepMs);
+            return;
+        }
     }
 #endif
 
@@ -337,7 +420,10 @@ namespace MWWorld
 
         osg::ref_ptr<PreloadItem> item(new PreloadItem(&cell, mResourceSystem->getSceneManager(), mBulletShapeManager,
             mResourceSystem->getKeyframeManager(), mTerrain, mLandManager, mPreloadInstances));
-        mWorkQueue->addWorkItem(item);
+#ifdef __EMSCRIPTEN__
+        if (!modelsInSteps()) // stepModels works it off
+#endif
+            mWorkQueue->addWorkItem(item);
 
         mPreloadCells.emplace(&cell, PreloadEntry(timestamp, item));
         ++mAdded;
@@ -534,8 +620,11 @@ namespace MWWorld
         for (PreloadMap::iterator it = mPreloadCells.begin(); it != mPreloadCells.end(); ++it)
             it->second.mWorkItem->abort();
 
-        for (PreloadMap::iterator it = mPreloadCells.begin(); it != mPreloadCells.end(); ++it)
-            it->second.mWorkItem->waitTillDone();
+#ifdef __EMSCRIPTEN__
+        if (!modelsInSteps()) // in steps nobody else works on them
+#endif
+            for (PreloadMap::iterator it = mPreloadCells.begin(); it != mPreloadCells.end(); ++it)
+                it->second.mWorkItem->waitTillDone();
 
         mPreloadCells.clear();
     }

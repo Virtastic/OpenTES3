@@ -217,6 +217,7 @@ namespace SceneUtil
                 "NifOsg::ParticleBomb",
                 "NifOsg::GrowFadeAffector",
                 "NifOsg::InverseWorldMatrix",
+                "NifOsg::RestUnseenParticles",
                 "NifOsg::StaticBoundingBoxCallback",
                 "NifOsg::GeomMorpherController",
                 "NifOsg::UpdateMorphGeometry",

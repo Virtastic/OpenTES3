@@ -91,3 +91,22 @@ test('finding 2361: past a hundred drops of one\'s own the cheapest goes, not th
   assert.ok(loaf in doc.placed);
   assert.deepEqual(bottles.map((k) => k in doc.placed).indexOf(true), 2, 'the two oldest bottles went');
 });
+
+test('finding 2769: a gem with a soul in it is no empty gem when room is made', async (t) => {
+  const { join: enter, cells } = await rig(t, { itemValues: { misc_soulgem_grand: 200, 'iron dagger': 250, misc_com_bottle_01: 1 } });
+  const a = await enter('Ann');
+  const doc = await cells.get('0,0');
+  let temp = 0;
+  const drop = async (recordId: string) => {
+    const tempId = ++temp;
+    a.sendEvent('ObjectSpawnRequest', { tempId, recordId, cellKey: '0,0', x: 1, y: 1, z: 0, rotZ: 0, count: 1 });
+    return `n:${((await a.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === tempId)).value as { netId: number }).netId}`;
+  };
+  const filled = await drop('misc_soulgem_grand'), empty = await drop('misc_soulgem_grand');
+  doc.placed[filled]!.state = { soul: 'golden saint' };
+  while (temp < MAX_LITTER_PER_ACCOUNT) await drop('iron dagger');
+  await drop('iron dagger');
+  await drop('iron dagger');
+  assert.ok(!(empty in doc.placed), 'the empty gem was the cheapest');
+  assert.ok(filled in doc.placed, 'the filled one is worth more than any dagger');
+});

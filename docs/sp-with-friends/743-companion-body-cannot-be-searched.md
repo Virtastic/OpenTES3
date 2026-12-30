@@ -13,7 +13,8 @@
 - **Fix:** what the NPC carried stays with the character it followed (`followerPacks`, finding 740), marked with where it
   fell. It opens on the body there and, after the next load, on the body at the NPC's own place. If nobody had looked
   into it before, the sim peer is asked for the body, as for a fork. A friend who walked along finds the NPC's own gear on
-  it, one copy each as on any body, less what its owner had taken out. What the owner gave it is the owner's. A friend
+  it, one copy each as on any body, less what its owner had taken out. What the owner gave it is the owner's (what the friend gave it: finding
+  [2558](2558-a-friends-thing-on-the-dead-companion.md)). A friend
   who only came along, without the quest (496), gets nothing. If the NPC is alive again in that character's world, the
   old body counts no more.
 - **One rule with 645 and 646:** finding 645 mended the same body at the same time, with a row in the cell as a private

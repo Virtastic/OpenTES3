@@ -1,7 +1,8 @@
-# Loading: the game archives in the order a player meets them (pass 323)
+# Loading: the game archives in the order a player meets them (pass 323; built 2026-12-22)
 
-OT3-1065, notes only. **Priority P1.** No engine or page code for the reader itself. Needs one word from the maintainer
-([`DECISIONS-PENDING.md`](DECISIONS-PENDING.md) row 66). Draft tool: `~/opentes3-work/gfx-diffs-combined/reorder/reorder-bsa.mjs`.
+OT3-1065, OT3-2208. **Priority P1. Built and tested, not run in the game, off until its files are put on the server.** The three retail
+archives need one word from the maintainer ([`DECISIONS-PENDING.md`](DECISIONS-PENDING.md) row 66, the question at the end); our own pack does not.
+How to make them, swap them in and go back: [`../PLAY-ORDER.md`](../PLAY-ORDER.md).
 
 ## What we have now
 
@@ -21,65 +22,87 @@ Live, 216 hours to 2026-12-22, hotfix 13, telemetry of 45 sessions, 9.7 visible 
 
 ## The improvement
 
-Write the same files, byte for byte, in another order: the prison ship; then each of 17 towns with its rooms and what is seen from it (Seyda
-Neen, Balmora, Vivec, Ald-ruhn, ...); then the land between; last what no place uses. Only the offsets in the directory change. The engine
-reads offsets, not order (`components/bsa/bsafile.cpp`), so nothing else changes.
+`server/tools/play-order.mjs` writes the same files, byte for byte, in another order: what every start reads; the ship; Seyda Neen, its rooms and
+what is seen from it; the menus of character creation, bad weather, spells, item pictures; Balmora; 15 other towns; the land between, outwards from
+Seyda Neen; last what no place uses. Only the offsets in the directory change. The engine reads offsets, not order
+(`components/bsa/bsafile.cpp`), so nothing else changes.
 
-**Computed** from the retail data, pieces of 2 MB for the nine cells round the player and the view to 4 cells:
+**Computed** from the retail data, pieces of 2 MB, all four archives, view of 4 cells:
 
-| place | files | their size | pieces now | pieces after |
-|---|---|---|---|---|
-| prison ship | 261 | 7.8 MB | 58 | **7** |
-| ship, then Seyda Neen | 1,283 | 33 MB | 127 | **27** |
-| Balmora alone | 1,505 | 39 MB | 134 | 40 |
-| Vivec alone | 1,309 | 40 MB | 129 | 52 |
-| Sadrith Mora alone | 1,280 | 30 MB | 118 | 73 |
-| all 17 towns and their rooms, in one tour | | | 195 (390 MB) | 84 (168 MB) |
+| what | pieces now | pieces after |
+|---|---|---|
+| a new character's start and the ship | 79 | **14** |
+| a returning character's start | 43 | **12** |
+| start, ship, Seyda Neen, character creation | 150 | **42** |
+| all that and Balmora | 169 | **55** |
+| Seyda Neen alone | 125 | 29 |
+| Balmora alone | 138 | 48 |
+| Vivec alone | 134 | 62 |
+| Sadrith Mora alone | 122 | 85 |
+| only our own pack in play order: start, ship | 79 | 63 |
+| only our own pack: all up to Balmora (without character creation) | 167 | 133 |
 
-**Measured** on the laptop: headless Chromium, the real `streamfs.js` of this branch with its prefetch, a shaped local server, 100 ms round trip,
-2 ms of engine work a file, an empty store. Seconds until the last file is in:
+**Proven:** all 17,111 files of the four archives are the originals', compared by the tool, by its separate `check`, and by a second reader in
+`playorder.test.ts`. Every one of the 77 pieces the last recorded start read (OT3-1683) is explained by the new order's first files.
 
-| line | ship | Seyda Neen | Balmora | all three |
-|---|---|---|---|---|
-| 10 Mbit/s | 97 -> **5.5** | 116 -> **33** | 33 -> 23 | 246 -> 61 |
-| 50 Mbit/s | 19.4 -> **1.5** | 24.9 -> **6.8** | 7.3 -> 5.0 | 51.6 -> 13.2 |
-| 100 Mbit/s | 9.8 -> **1.0** | 12.1 -> **4.1** | 4.9 -> 3.0 | 26.8 -> 8.1 |
-| 200 Mbit/s | 5.5 -> **0.9** | 7.0 -> **2.6** | 2.7 -> 1.9 | 15.3 -> 5.4 |
+**Measured** 2026-12-22 on the laptop, busy with other work: headless Chromium, the real `streamfs.js` with OT3-2209 in it, the gateway's own file route behind a
+shaped line, an empty store. 160 visits; the middle of 2 visits (10 Mbit/s) or 3. Seconds until the last file of the place is in, today -> play order:
 
-Not in the bench: TCP slow start (it favours fewer pieces), HTTP/2, other downloads of the boot, the engine's own work.
+| line, round trip | on the ship | Seyda Neen loaded | then straight to Vivec | sent, whole visit | a returning player, up to Seyda Neen |
+|---|---|---|---|---|---|
+| 10 Mbit/s, 20 ms | 133 -> **26** | 250 -> **61** | 10 -> 21 | 351 -> 173 MB | 12.5 -> 5.9 |
+| 10 Mbit/s, 80 ms | 138 -> **26** | 250 -> **60** | 11 -> 19 | 348 -> 170 MB | 6.3 -> 5.2 |
+| 50 Mbit/s, 20 ms | 30 -> **7.4** | 54 -> **15** | 2.5 -> 3.8 | 352 -> 173 MB | 6.2 -> 5.1 |
+| 50 Mbit/s, 80 ms | 30 -> **7.3** | 53 -> **15** | 2.6 -> 3.3 | 353 -> 171 MB | 7.2 -> 5.6 |
+| 200 Mbit/s, 20 ms | 13 -> **5.6** | 24 -> **9.9** | 1.5 -> 1.9 | 374 -> 178 MB | 7.5 -> 5.3 |
+| 200 Mbit/s, 80 ms | 12 -> **4.1** | 21 -> **8.0** | 1.6 -> 2.3 | 361 -> 173 MB | 5.8 -> 5.0 |
+
+- About a quarter of the time on 10 and 50 Mbit/s, two fifths on 200, where the laptop's own work counts more.
+- **The first visit after the swap** loads like a new one: 62, 16 and 8 to 9 s. A returning player pays that once.
+- **With the old reader (`?bites=0`)** the loads take the same time: 60 to 62, 15 and 8 to 9 s. The gain is the order's; small bites are for single reads.
+- **Running on to Balmora on 10 Mbit/s:** at 20 s a cell (a new character needs about 30) the game waits 0.1 s in all in either order (3 visits each).
+  At 5 s a cell, faster than anybody runs, it is 3 to 4 s today and 25 to 29 s in play order (30 to 33 with the old reader): the next pieces are not here yet.
+- A checksum over every 997th byte of each file read was the same in all 160 visits. (That no file changed is proven in full above.)
+
+The bench counts 2 ms of engine work a file. The 12.5 s in the first row is one run of 6 s and one of 19 s.
+Not in it: TCP slow start (it favours fewer pieces), HTTP/2, the engine, its download, the `.esm` files, sounds and films, which stay as they are. So the
+whole wait of a new player shrinks by less than these figures.
 
 **What gets worse.** Today the first load happens to bring in most of the archive, so later towns find their pieces already there. Afterwards each
-town brings its own. Straight from Seyda Neen to Vivec at 50 Mbit/s that load takes 7.7 s, not 4.3 s (measured); the whole trip is still 16 s, not
-48 s. On foot from Seyda Neen to Ald-ruhn: 148 pieces now, 124 of them at the start; after, 65, at most 16 new in one cell step (computed). The
-cell prefetch has the time to fetch those; it must stay on.
+town brings its own: straight to Vivec takes 19 to 21 s, not 10 to 11, on 10 Mbit/s, and under a second and a half more on 50. The whole trip is still far shorter. The cell prefetch must stay on.
 
-## The new character's download
+## The list of first pieces
 
-`play/index.html` fetches a fixed list before a new character's start (OT3-1683): 77 archive pieces, 154 MB. In the new order the ship needs 7: pieces 0-2
-of Morrowind, 0 of Tribunal and Bloodmoon, 0-1 of our pack. **At 50 Mbit/s 154 MB is 25 s, 14 MB is 2.3 s (computed).** The boot reads some files that no cell
-names (menus, the base skeletons, sky). Record them with s1683 on the re-ordered archives and put them first in the tool's order. **The old list
-must not ship with the new archives**: it would download 154 MB of mostly wrong pieces. `server/test/bootsetstale.test.ts` checks the stamp.
+`play/index.html` fetches a fixed list before the start (OT3-1683): 77 archive pieces, 154 MB for a new character. That list is right for one order only.
+So each re-ordered archive brings its own (14 pieces for a new character, 12 for one who returns), and the page's list stays for the originals.
+The start's files come from a rule in the tool until s1683 has recorded them by name (it now prints them); the recording goes into
+`server/tools/play-order-boot.txt`.
 
-## How to ship it, and three traps
+## Old and new bytes never mix
 
-1. Run the tool on the server's Data Files into a new folder (3 s of work; it reads every file back and compares). Our own pack: call the same order
-   from `wasm-build/build-assetpack.py`'s step, so every new pack is in order.
-2. **Only together with an engine release.** A page that is open during the swap has the old directory in memory and would read the new file at old
-   offsets: wrong meshes, no error. The engine pin makes such a page reload. Better, and useful for every later data change: the gateway answers 412
-   when a request's `?v=` is not the file's own (`server/src/net/mwdata-routes.ts` ignores it today).
-3. **Keep the upload check on the genuine files.** `vanilla-manifest.json` is the list of hashes a player's upload is compared with, built from the
-   server's own copy when it is missing. Built from re-ordered archives it would refuse every genuine `.bsa`. Keep the originals, and build it from them.
-4. Replace by rename, so the folder's time changes; `?v=` then changes by itself (size and time of the file).
+- **Each new file has a name of its own**, with ten letters of its hash: `Morrowind.72o7s366da.bsa`. The manifest names it beside the original. A page that is
+  open during the swap goes on with the original; a page opened later uses the new one. No page has to be thrown out, and the engine pin is not needed for it.
+- **The trap the first version of this note missed: our own pack is served without any version**, and the re-ordered one has the same length.
+  Put in the old one's place, stored old pieces would be read as new ones: wrong meshes, no error. So the pack too gets a name of its own, told to
+  the page by a small file beside it.
+- **The originals stay.** The sim peer and the upload check (`vanilla-manifest.json`) go on reading them.
+- A file that is cut off, or made from another original, is not handed out; players get the original.
+- **Going back:** take the two small list files away. The next page that opens reads the originals.
+- **What a returning player downloads again** (computed): what the places they visit need, once: Seyda Neen 68 MB, Balmora 106, Vivec 134, Ald-ruhn 136, Sadrith Mora
+  180. A new device needs 274 to 306 MB for the same today. The stored pieces of the old order are deleted at that start.
+- Single player from the player's own folder is not affected. With `[content] dataOrigin` (a bucket) the play order is off.
 
-Players' stored pieces of the old archives become useless once: one more download, a smaller one. The sim peer may keep the original files.
-Single player from the player's own folder is not affected.
+**Cost:** 0 ms, 0 MB in the browser; 0.6 GB of disk on the server. **Needs:** page and server, no engine build; the re-ordered files are copied to the server
+apart from the images. **Not run:** the game itself on the new files (the harness can: `PLAY-ORDER.md` section 3), Firefox.
 
-**Licence.** `docs/LEGAL.md` keeps "upscaled or repacked textures" as bring-your-own, permanently. Here no file is changed, only its place in the
-container, and it goes to the same signed-in owners as today. Whether "repacked" covers that is the maintainer's to say: row 66 asks.
-Our own pack needs no such question and can go first: 18 pieces of the list become 2.
+## The question for the maintainer (row 66)
 
-**Cost:** 0 ms, 0 MB. **Effort:** half a day, a recording run, a release. **Risk:** medium at the swap (the traps), low after. **Rollback:** the old files back, with their
-times changed.
+May the server keep a second copy of `Morrowind.bsa`, `Tribunal.bsa` and `Bloodmoon.bsa` with the same files in another order, and send that copy to
+players instead? **Recommended: yes.** For: no file is changed, it goes only to accounts that passed the ownership check, exactly as today, and it is
+never in git or in an image. Against: `docs/LEGAL.md` section 7 keeps "upscaled or repacked textures" as bring-your-own for good, and "repacked" can be
+read to mean this; and section 2 says that serving the server's own copy at all still waits for a lawyer's review. If yes, section 2 gets one sentence:
+"The hosted copy of the three archives may be stored with its files in another order; every file inside is byte for byte the original, the originals are
+kept for the ownership check, and it is sent only to accounts that passed that check." If no, only our own pack ships in play order.
 
 ## What to do about the waiting, in order
 
@@ -87,7 +110,7 @@ times changed.
 |---|---|---|---|
 | 1 | what the branch already has: textures of every model named, people's clothes, no piece fetched twice, cut-off pieces kept (OT3-1921, 1922, 1677, 2020, 2021) | about a third of slow archive reads were people's parts, which nothing named (62 of the loading ones, 21 in play) | landed, not live |
 | 2 | voices and music never block (OT3-1124, 1657) | 70 s of the named waits | landed on `ot3-fan-b2-gfxlight`, not live |
-| 3 | **this note** (OT3-2208) | both halves of the table above: fewer pieces to wait for, and a neighbour's file is already here | tool written, row 66 |
+| 3 | **this note** (OT3-2208) | both halves of the table above: fewer pieces to wait for, and a neighbour's file is already here | **built, not run in the game**; row 66 |
 | 4 | **ask for the needed bytes first** (below; OT3-2209) | the 47%: single reads; slow lines most | **done, not run in the game** (`?bites=0` = off; `docs/sp-with-friends/1215-waits-for-two-megabytes.md`) |
 | 5 | parse people's clothes ahead on the preload thread (upstream !5772, [`upstream-rendering-since-fork.md`](upstream-rendering-since-fork.md)) | the engine's own work at a cell change | port |
 | 6 | count every wait (OT3-2210) | the next ranking | below |
@@ -120,6 +143,9 @@ archive piece 0.45-1.7 s (measured), so 0.1-0.5 s of a typical wait, and over 1 
 - Risk: the shared buffer is reused by the next read, so a piece still arriving needs its own. Gate: `streamfs` tests, and the bench above with single reads.
 
 ### Step 6: count every wait (P2, one line)
+
+**Built (OT3-2210, page only, not run in a game):** `sfsWaited=` on the telemetry line, each 5 s, by kind of file, no limit; how to rank from it is in
+`docs/PLAYTEST-OPS.md`. What follows is the plan.
 
 The page names at most 30 slow reads a page and none under 300 ms (`play/index.html`, `__omwSlowRead`). 11 sessions ran into the 30, mostly while loading, so
 every ranking made from those lines is cut short, ours of pass 322 too. Instead: one summary a minute, wait time by kind (voice, music, texture, mesh, ...), no limit.

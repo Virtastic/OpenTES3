@@ -170,3 +170,70 @@ test('finding 2001, from the review: who has died since he was told to attack is
   await h.pass(); await h.pass();
   assert.deepEqual(h.heard(peer, 'combat'), []);
 });
+
+for (const how of ['talk', 'crime'] as const) test(`finding 2140: a fight begun while no simulator is up (${how}) is begun by the next one, once`, async (t) => {
+  const h = await town(t); const a = await h.join('Watcher');
+  const { WorldState } = await import('../src/core/worldstate');
+  const was = WorldState.FIGHT_AWAIT_MS; WorldState.FIGHT_AWAIT_MS = 50; t.after(() => { WorldState.FIGHT_AWAIT_MS = was; });
+  h.server.world.talkingTo = () => true;
+  await h.dies();
+  const claim = { cellKey: CELL, epoch: 0, ref: R(FARGOTH), combat: a.id, ...(how === 'crime' ? { crime: true } : {}) };
+  a.c.sendEvent('ActorAI', claim as never);
+  a.c.sendEvent('ActorAI', claim as never);
+  await settle(300);
+  const { peer } = await h.next();
+  const told = () => evs(peer, 'ActorAI').filter((e) => e['combat'] === a.id).length;
+  await peer.waitUntil(() => told() > 0, 'the next simulator hears of the fight', 6000);
+  await settle(300);
+  assert.equal(told(), 1);
+});
+
+test('finding 2140: a witness whose crime was paid for before the next simulator came does not attack', async (t) => {
+  const h = await town(t); const a = await h.join('Watcher');
+  const { WorldState } = await import('../src/core/worldstate');
+  const was = WorldState.FIGHT_AWAIT_MS; WorldState.FIGHT_AWAIT_MS = 50; t.after(() => { WorldState.FIGHT_AWAIT_MS = was; });
+  const me = h.server.roster.get(a.id)!;
+  await h.dies();
+  me.bounty = 40;
+  a.c.sendEvent('ActorAI', { cellKey: CELL, epoch: 0, ref: R(FARGOTH), combat: a.id, crime: true } as never);
+  await settle(300);
+  me.bounty = 0;
+  const { peer } = await h.next();
+  await settle(1500);
+  assert.equal(evs(peer, 'ActorAI').filter((e) => e['combat'] === a.id).length, 0);
+});
+
+for (const again of [false, true]) test(`finding 2140: a fight begun in talk and stopped before the next simulator came is ${again ? 'on when it was begun once more' : 'not begun by it'}`, async (t) => {
+  const h = await town(t); const a = await h.join('Watcher');
+  const { WorldState } = await import('../src/core/worldstate');
+  const was = WorldState.FIGHT_AWAIT_MS; WorldState.FIGHT_AWAIT_MS = 50; t.after(() => { WorldState.FIGHT_AWAIT_MS = was; });
+  h.server.world.talkingTo = () => true;
+  await h.dies();
+  const attack = (): void => { a.c.sendEvent('ActorAI', { cellKey: CELL, epoch: 0, ref: R(FARGOTH), combat: a.id } as never); };
+  attack();
+  await settle(150);
+  a.c.sendEvent('ScriptEffect', { ref: R(FARGOTH), cellKey: CELL, kind: 'combat', args: { on: false, order: true }, script: '@dialogue:fargoth' } as never);
+  await settle(150);
+  if (again) { attack(); await settle(150); }
+  const { peer } = await h.next();
+  const told = (): number => evs(peer, 'ActorAI').filter((e) => e['combat'] === a.id).length;
+  if (again) await peer.waitUntil(() => told() > 0, 'the next simulator hears of the fight', 6000);
+  await settle(1500);
+  assert.equal(told(), again ? 1 : 0);
+  await h.pass();
+  if (again) assert.equal(h.heard(peer, 'combat').length, 0, 'the "stop" of before is out of date');
+});
+
+test('finding 2001, from the review: with more said than is kept, a walk and a fight are not what is forgotten', async () => {
+  const { Unheard } = await import('../src/core/unheard');
+  const u = new Unheard(), say = (kind: string, args: Body, n: number) => u.add('char-a', { kind, cellKey: CELL, ref: { kind: 'ref', key: `c:${n}:0`, index: n, contentFile: 0 }, args, script: 's' } as never);
+  say('ai', LEG, 1);
+  say('combat', { on: true, target: 'player' }, 2);
+  for (let i = 0; i < Unheard.MAX_PER_CHAR; i++) say('spell', { op: 'add', spell: `spell_${i}` }, 100 + i);
+  const got = u.take('char-a', () => true);
+  assert.equal(got.length, Unheard.MAX_PER_CHAR);
+  assert.deepEqual(got.slice(0, 2).map((o) => o.kind), ['ai', 'combat']);
+  for (let i = 0; i <= Unheard.MAX_PER_CHAR; i++) say('ai', { ...LEG, x: i }, 100 + i);
+  const walks = u.take('char-a', () => true);
+  assert.deepEqual([walks.length, walks[0]!.ref.key], [Unheard.MAX_PER_CHAR, 'c:101:0'], 'of walks alone, the oldest');
+});

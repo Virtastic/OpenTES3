@@ -86,6 +86,13 @@ namespace MWMechanics
 
     bool isInMeleeReach(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, const float reach);
 
+    /// Finding 1919 (OT3-3089, mwmp/lagrewind.hpp): on the sim peer, did `target` stand within `reach` of a player's
+    /// AVATAR a moment ago, when that player saw it there over a slow line? With `facing` (a unit vector) also inside
+    /// the arc `sinHalf`. `dist`: how far off it was then. False for any other attacker, against a player, and while
+    /// [rules] forgivenLineMs is 0.
+    bool avatarSawInReach(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target, float reach,
+        const osg::Vec3f* facing = nullptr, float sinHalf = 1.f, float* dist = nullptr);
+
     // Similarly cursed hit target selection
     std::pair<MWWorld::Ptr, osg::Vec3f> getHitContact(const MWWorld::Ptr& actor, float reach);
 

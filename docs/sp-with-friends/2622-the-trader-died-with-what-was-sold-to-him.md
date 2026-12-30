@@ -1,0 +1,12 @@
+# 2622: what players had sold to a trader was gone when he had been killed
+
+- **Where:** `server/src/core/worldstate.ts` (`liveDeaths`, `containerOpen`; new `keepSold`), `server/src/persist/cellstore.ts` (`soldLeft`).
+- **Seen:** not in a run; found by reading how a trader's goods are kept (OT3-3540).
+- **What:** a trader keeps a quest item that comes only once until it is bought back (finding [1163](1163-sold-quest-item-thrown-away.md)). When he dies for everybody and stands up again up to 72 hours of the game later, his row was deleted with everything players had sold him. While he lay there he was still run as a shop: his goods came back every 24 hours, and ordinary sold things were cleared out. What somebody had laid on his body went the same way; [1721](1721-what-was-put-on-a-body-went-with-it.md) does not reach a trader who holds sold goods ([788](788-body-of-a-trader-looted-once.md)).
+- **How to reproduce:** sell a writ, let a creature kill the trader, come back when he stands again.
+- **Who:** whoever sold something by mistake to a trader who is killed before they are back. A blow at a peaceful trader opens a private fight and leaves the shared one alive, so it takes a creature, a guard, or a trader who attacked first. **Severity:** low, very rare; with a quest item it ends the quest.
+- **Live and Christmas:** both delete the row in the same way (read).
+- **Fix:** what is on him beyond his own goods waits for him and is for sale again when he next trades, with its wear, charge and soul. From then on the ordinary rules hold: quest items stay, other things are cleared out after one to two game days. A dead trader neither restocks nor clears anything out.
+- **Once, not twice:** a trader whose record says Respawn is stood up by the simulator's engine, and only when his place loads again. In a place that stays loaded for the whole 72 hours the old body still lies there with the sold things on it, and whoever opened him was shown them, each character their own copy (so before this fix, too). What waits for him is now taken off whatever is read from him, down to the number he had himself, so it is in one place. If he was opened as such a body he has no shop until he has died and come back once more; the sold things wait that long.
+- **As before:** his body is first come, first served, so somebody else can take the thing off it, as they could have bought it.
+- **Proof:** `server/test/leftonbody1721.test.ts`, the three cases "finding 2622". Not run, not played. Server image only.

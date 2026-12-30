@@ -73,7 +73,8 @@ for (const who of ['the leader', 'the friend']) for (const jail of [false, true]
       await w.walk(out, CELL);
       await until(() => copies(w).some((v) => v.refKey === LED && v.follow !== undefined), 'the one they led walks with them again', 20_000);
     }
-    assert.deepEqual(changed(before, doc(w, stays)), [], 'nothing in the record of the friend');
+    // (finding 2530: whom they talk to is on the record, and the friend has begun a talk with the clerk since)
+    assert.deepEqual(changed(before, doc(w, stays)), ['lastTalk'], 'nothing else in the record of the friend');
     assert.deepEqual(changed(stranger, doc(w, s)), [], 'nor of the stranger');
     for (const f of [stays, s]) assert.equal(eventsOf(f.c, 'PlayerArrest').length, 0, `${f.name} is not arrested`);
   });

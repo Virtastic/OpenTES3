@@ -22,8 +22,11 @@
   The quest model with the retail tables: bm_retribution blocked at 100 without the new table, played to its end with it. Not played
   in a browser.
 - **Left:**
-  - a body that lies there for everybody is filled by the simulator, whose copy of the person never gave the item away, so a player who
-    searches it may still find one. Read, not tried. The story fights are the player's own, where the body has none;
   - Trebonius killed after he gave the potion (MS_Apologies): his line does not take it off him, so the second one is right.
     Killed before, his potion is paid at the death, and the quest ends at 100, not 110: the original leaves that to who searches him.
+- **Second part (OT3-2622), for those four:** when a line of whoever they are talking to gives the item, that is noted with the character, and struck
+  off when it leaves their pack in a talk with the same person. So one that was sold or used up is not paid again either, and Sottilde has hers
+  back. The note is made while the talk is open; a report that comes again after a dropped line leaves it to the pack, as before.
+- **A body that lies there for everybody:** the simulator's copy of the person never gave the item away. It is off the copy of the body
+  of whoever had it in talk, from the death on; the others find it as before. Four new cases in `handedover1389.test.ts`. Written, not run; server image only.
 - **Needs:** a server and tables (peer image) rebuild. Without the new table nothing changes.

@@ -37,11 +37,12 @@ import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SERVER_RULES } from '../look-ab.mjs';
+import { inBrowserDir } from '../firefox-cdp.mjs';
 import { CLEAR, HOUR, PAIR, SEYDA_REGIONS, SOFT_PLAN, glDepthProblems, opaqueDepthProblems, postTargets, shotFile, softView } from '../webgpu-accept.mjs';
 import { RENDERERS, acceptSkip, apart, atPose, bootClient, errMsg, faultLines, pairRow, poseHolds, sameWorld, shoot, writeReport } from './_abrun.mjs';
 
 const ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))));
-const OUT = join(ROOT, 'wasm-build', 'harness-out', 's1013');
+const OUT = join(ROOT, 'wasm-build', 'harness-out', inBrowserDir('s1013'));
 const PICK = (process.env.S1013_BOOTS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const BOOTS = SOFT_PLAN.filter((b) => !PICK.length || PICK.includes(b.name));
 

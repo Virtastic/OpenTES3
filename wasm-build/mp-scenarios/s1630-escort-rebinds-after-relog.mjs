@@ -188,8 +188,10 @@ export default async function run(ctx) {
     const him = PICK.find((r) => r !== rec), [quest, stage] = QUEST_OF[him];
     let walk = null, again = null;
     try {
-      const home = (await probeOf(b))[him];
-      assert.ok(home && !home.dead && dist2(home, DEST) > 1_100, `"${him}" is not on B's screen, or too near the end of the road`);
+      let home = null; // he wanders about: asked once (r-s1630, 28 December) he happened to be too near
+      const fits = (p) => p && !p.dead && dist2(p, DEST) > 1_100;
+      for (const until = Date.now() + 90_000; !fits(home = (await probeOf(b))[him] ?? null) && Date.now() < until;) await ctx.sleep(1_000);
+      assert.ok(fits(home), `"${him}" is ${home ? `${Math.round(dist2(home, DEST))} u from the end of the road${home.dead ? ', dead' : ''}` : "not on B's screen"}`);
       const d = dist2(home, DEST), wx = (home.x - DEST.x) / d, wy = (home.y - DEST.y) / d;
       await a.cmd(`snapto:${Math.round(home.x + 90 * wx)},${Math.round(home.y + 90 * wy)},${Math.round(home.z + 8)}`);
       await b.cmd(`snapto:${Math.round(home.x + 90 * wx - 80 * wy)},${Math.round(home.y + 90 * wy + 80 * wx)},${Math.round(home.z + 8)}`);

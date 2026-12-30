@@ -125,6 +125,8 @@ interface SimPeerDeps {
   password: string; // server password, if one is set
   /** OT3-1077: [aggro], the peer's threat table (OPENMW_MP_AGGRO); absent = the defaults. */
   aggro?: AggroSettings;
+  /** Finding 2430: [rules] deathEndsAggro (OPENMW_MP_DEATH_ENDS_AGGRO); absent = on. */
+  deathEndsAggro?: boolean;
   spawner?: Spawner; // tests
   /** OT3-278: an unexpected exit (core/peerquarantine.ts); OT3-862: with how it died. */
   onCrash?(key: string, exit: { code?: number; signal?: string; error?: string }): void;
@@ -443,6 +445,8 @@ export class SimPeerSupervisor {
       // OT3-1077: the MMO threat table's tunables ([aggro]), every key, always set: enabled=0 falls
       // back to the threat-lite rule above.
       OPENMW_MP_AGGRO: aggroSpec(this.deps.aggro),
+      // Finding 2430: '0' = an enemy attacks a player it has killed again once the respawn grace is over. Always set.
+      OPENMW_MP_DEATH_ENDS_AGGRO: this.deps.deathEndsAggro === false ? '0' : '1',
       // OT3-656: the distance-tiered actor simulation (actorutil simFarActorTick): an idle actor
       // outside every player's processing range ticks every Nth frame; '0' = every frame, as
       // before. Always set, so the peer never guesses.

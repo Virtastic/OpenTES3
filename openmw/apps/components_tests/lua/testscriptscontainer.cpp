@@ -1,3 +1,4 @@
+#include <limits>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -42,6 +43,22 @@ return {
         Event2 = function(eventData) print(' event2 ' .. tostring(eventData.x)) end,
         Print = function() print('print') end
     }
+}
+)X");
+
+    constexpr VFS::Path::NormalizedView duePath("due.lua");
+
+    VFSTestFile dueScript(R"X(
+local waits = { 2, 'soon', math.huge }
+local n = 0
+return {
+    engineHandlers = {
+        _onDue = function(dt)
+            n = n + 1
+            print(n, dt)
+            return waits[n]
+        end,
+    },
 }
 )X");
 
@@ -195,6 +212,7 @@ return {
             { test1Path, &testScript },
             { test2Path, &testScript },
             { stopEventPath, &stopEventScript },
+            { duePath, &dueScript },
             { loadSave1Path, &loadSaveScript },
             { loadSave2Path, &loadSaveScript },
             { testInterfacePath, &interfaceScript },
@@ -216,6 +234,7 @@ CUSTOM: incorrect.lua
 CUSTOM: empty.lua
 CUSTOM: test1.lua
 CUSTOM: stopEvent.lua
+CUSTOM: due.lua
 CUSTOM: test2.lua
 NPC: loadSave1.lua
 CUSTOM, NPC: loadSave2.lua
@@ -270,10 +289,29 @@ CUSTOM: customdata.lua
         EXPECT_TRUE(scripts.addCustomScript(getId(test1Path)));
         EXPECT_TRUE(scripts.addCustomScript(getId(stopEventPath)));
         EXPECT_TRUE(scripts.addCustomScript(getId(test2Path)));
-        scripts.update(1.5f);
+        scripts.update(1.5f, 0.0);
         EXPECT_EQ(internal::GetCapturedStdout(),
             "Test[test1.lua]:\t update 1.5\n"
             "Test[test2.lua]:\t update 1.5\n");
+    }
+
+    // OT3-3485: called when it is due by its own word, not in every frame.
+    TEST_F(LuaScriptsContainerTest, DueHandlerIsCalledWhenItAskedToBe)
+    {
+        LuaUtil::ScriptsContainer scripts(&mLua, "Test");
+        EXPECT_TRUE(scripts.addCustomScript(getId(duePath)));
+        const auto called = [&](double now) {
+            testing::internal::CaptureStdout();
+            scripts.update(0.5f, now);
+            return !internal::GetCapturedStdout().empty();
+        };
+        EXPECT_TRUE(called(100.0)); // answers 2 seconds
+        EXPECT_FALSE(called(100.1));
+        EXPECT_FALSE(called(101.9));
+        EXPECT_TRUE(called(102.0)); // no number: every frame
+        EXPECT_TRUE(called(102.1)); // never again
+        EXPECT_FALSE(called(1e9));
+        EXPECT_TRUE(called(std::numeric_limits<double>::infinity())); // ?luadue=0
     }
 
     TEST_F(LuaScriptsContainerTest, CallEvent)
@@ -337,7 +375,7 @@ CUSTOM: customdata.lua
 
         {
             testing::internal::CaptureStdout();
-            scripts.update(1.5f);
+            scripts.update(1.5f, 0.0);
             scripts.receiveEvent("Event1", x);
             EXPECT_EQ(internal::GetCapturedStdout(),
                 "Test[test1.lua]:\t update 1.5\n"
@@ -351,7 +389,7 @@ CUSTOM: customdata.lua
             EXPECT_TRUE(scripts.hasScript(stopEventScriptId));
             scripts.removeScript(stopEventScriptId);
             EXPECT_FALSE(scripts.hasScript(stopEventScriptId));
-            scripts.update(1.5f);
+            scripts.update(1.5f, 0.0);
             scripts.receiveEvent("Event1", x);
             EXPECT_EQ(internal::GetCapturedStdout(),
                 "Test[test1.lua]:\t update 1.5\n"
@@ -362,7 +400,7 @@ CUSTOM: customdata.lua
         {
             testing::internal::CaptureStdout();
             scripts.removeScript(getId(test1Path));
-            scripts.update(1.5f);
+            scripts.update(1.5f, 0.0);
             scripts.receiveEvent("Event1", x);
             EXPECT_EQ(internal::GetCapturedStdout(),
                 "Test[test2.lua]:\t update 1.5\n"
@@ -376,7 +414,7 @@ CUSTOM: customdata.lua
         scripts.setAutoStartConf(mCfg.getPlayerConf());
         testing::internal::CaptureStdout();
         scripts.addAutoStartedScripts();
-        scripts.update(1.5f);
+        scripts.update(1.5f, 0.0);
         EXPECT_EQ(internal::GetCapturedStdout(),
             "Test[overrideinterface.lua]:\toverride\n"
             "Test[overrideinterface.lua]:\tinit\n"
@@ -394,16 +432,16 @@ CUSTOM: customdata.lua
 
         testing::internal::CaptureStdout();
         scripts.addAutoStartedScripts();
-        scripts.update(1.5f);
+        scripts.update(1.5f, 0.0);
         EXPECT_EQ(internal::GetCapturedStdout(), "");
 
         testing::internal::CaptureStdout();
         EXPECT_TRUE(scripts.addCustomScript(addIfaceId));
         EXPECT_TRUE(scripts.addCustomScript(overrideIfaceId));
         EXPECT_TRUE(scripts.addCustomScript(useIfaceId));
-        scripts.update(1.5f);
+        scripts.update(1.5f, 0.0);
         scripts.removeScript(overrideIfaceId);
-        scripts.update(1.5f);
+        scripts.update(1.5f, 0.0);
         EXPECT_EQ(internal::GetCapturedStdout(),
             "Test[overrideinterface.lua]:\toverride\n"
             "Test[overrideinterface.lua]:\tinit\n"

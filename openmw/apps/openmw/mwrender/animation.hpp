@@ -154,6 +154,9 @@ namespace MWRender
             float mLoopStartTime = 0;
             float mLoopStopTime = 0;
             float mStopTime = 0;
+            // OT3-3165: one turn of the loop, known from the start (the two above are when the keys go by).
+            float mTurnStart = 0;
+            float mTurnStop = 0;
 
             std::shared_ptr<float> mTime = std::make_shared<float>(0.0f);
             float mSpeedMult = 1;
@@ -169,6 +172,7 @@ namespace MWRender
             std::string mGroupname;
             std::string mStartKey;
             std::string mStopKey;
+            bool mPutThere = false; // begun at its end: a pose, no movement (somebody who lies dead already)
 
             float getCompletion() const;
             float getTime() const { return *mTime; }
@@ -230,10 +234,14 @@ namespace MWRender
         float mUpperBodyYawRadians;
         float mLegsYawRadians;
         float mBodyPitchRadians;
+        float mPictureLegsYaw = 0.f; // OT3-3787
+        float mPictureChestYaw = 0.f;
 
         osg::ref_ptr<RotateController> addRotateController(std::string_view bone);
 
         bool mHasMagicEffects;
+
+        osg::ref_ptr<osg::MatrixTransform> mGroundTilt; // OT3-3786: between mInsert and mObjectRoot, once it was needed
 
         osg::ref_ptr<SceneUtil::LightSource> mGlowLight;
         osg::ref_ptr<SceneUtil::GlowUpdater> mGlowUpdater;
@@ -452,6 +460,10 @@ namespace MWRender
         /// the given group.
         float getCurrentTime(std::string_view groupname) const;
 
+        /// OT3-3165: how much of one turn of its loop this group has played (0 to 1), and how long a turn takes at speed 1.
+        /// \return false when it is not playing or does not loop.
+        bool getLoopPhase(std::string_view groupname, float& phase, float& length) const;
+
         /** Disables the specified animation group;
          * \param groupname Animation group to disable.
          */
@@ -510,6 +522,16 @@ namespace MWRender
         virtual float getLegsYawRadians() const { return mLegsYawRadians; }
         virtual void setBodyPitchRadians(float v) { mBodyPitchRadians = v; }
         virtual float getBodyPitchRadians() const { return mBodyPitchRadians; }
+
+        /// OT3-3787: hips and chest turned in the picture alone: the way the body goes (runAnimation) does not know of it.
+        void setPictureYaw(float legs, float chest)
+        {
+            mPictureLegsYaw = legs;
+            mPictureChestYaw = chest;
+        }
+
+        /// OT3-3786: the drawn body turned about its feet, in its own space. Nothing else knows of it.
+        void setGroundTilt(const osg::Quat& tilt);
 
         virtual void setAccurateAiming(bool enabled) {}
         virtual bool canBeHarvested() const { return false; }

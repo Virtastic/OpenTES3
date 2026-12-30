@@ -128,3 +128,29 @@ test('finding 746: a pack rat that is killed: what it carried is on its body, al
   await back(t, w, a);
   assert.deepEqual(await opens(a, net), { potion_heal: 5 });
 });
+
+test('finding 2677: a pack rat that waits is there after two months, with what it carries; when its owner is deleted it goes', async (t) => {
+  const w = await groupWorld(t);
+  const a = await w.join('Avis');
+  const net = await buys(w, a);
+  says(a, net, false);
+  await until(() => follows(w, net) === undefined, 'it stays', 3000);
+  const old = () => { w.server.world['privateSpawns'].get(key(net))!.at -= 61 * 86_400_000; };
+  old();
+  w.server.world.sweepPrivateSpawns();
+  await settle(300);
+  assert.equal(stands(w, net), true, 'it waits while its owner plays');
+  assert.deepEqual(await opens(a, net), { potion_heal: 5 });
+  await w.server.playerStore.flushAll();
+  a.c.close();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === a.charId), 'Avis is gone');
+  await settle(600);
+  old();
+  w.server.world.sweepPrivateSpawns();
+  await settle(300);
+  assert.equal(stands(w, net), true, 'it waits while its owner is away');
+  await w.server.playerStore.erase(a.charId);
+  old();
+  w.server.world.sweepPrivateSpawns();
+  await until(() => !stands(w, net), 'nobody is left to wait for', 3000);
+});

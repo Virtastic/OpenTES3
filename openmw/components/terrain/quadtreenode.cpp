@@ -1,8 +1,7 @@
 #include "quadtreenode.hpp"
 
 #include <cassert>
-
-#include <osgUtil/CullVisitor>
+#include <limits>
 
 #include "defs.hpp"
 #include "viewdata.hpp"
@@ -78,16 +77,78 @@ namespace Terrain
 
     QuadTreeNode::QuadTreeNode(QuadTreeNode* parent, ChildDirection direction, float size, const osg::Vec2f& center)
         : mParent(parent)
-        , mDirection(direction)
-        , mValidBounds(false)
-        , mSize(size)
         , mCenter(center)
+        , mSize(size)
+        , mDirection(direction)
     {
-        for (unsigned int i = 0; i < 4; ++i)
-            mNeighbours[i] = nullptr;
     }
 
-    QuadTreeNode::~QuadTreeNode() {}
+    QuadTree::QuadTree(float size, const osg::Vec2f& center, const Land& land)
+        : mRoot(nullptr, Root, size, center)
+    {
+        addChildren(mRoot, land);
+        mRoot.initNeighbours();
+    }
+
+    void QuadTree::addChildren(QuadTreeNode& parent, const Land& land)
+    {
+        const float size = parent.getSize() / 2.f;
+        const float half = size / 2.f;
+        const osg::Vec2f& c = parent.getCenter();
+        std::array<QuadTreeNode, 4>& four = mFours.emplace_back();
+        four[NW] = QuadTreeNode(&parent, NW, size, c + osg::Vec2f(-half, half));
+        four[NE] = QuadTreeNode(&parent, NE, size, c + osg::Vec2f(half, half));
+        four[SW] = QuadTreeNode(&parent, SW, size, c + osg::Vec2f(-half, -half));
+        four[SE] = QuadTreeNode(&parent, SE, size, c + osg::Vec2f(half, -half));
+
+        osg::BoundingBox boundingBox;
+        for (QuadTreeNode& child : four)
+        {
+            fill(child, land);
+            boundingBox.expandBy(child.getBoundingBox());
+        }
+
+        if (boundingBox.valid())
+        {
+            parent.setChildren(four.data());
+            parent.setBoundingBox(boundingBox);
+        }
+        else // no land in any of the four, so none of them has kept children, and they are the last ones here
+            mFours.pop_back();
+    }
+
+    void QuadTree::fill(QuadTreeNode& node, const Land& land)
+    {
+        const float size = node.getSize();
+        const float half = size / 2.f;
+        const osg::Vec2f& center = node.getCenter();
+
+        // Out of bounds of the actual terrain - this will happen because
+        // we rounded the size up to the next power of two
+        if (center.x() - half > land.mMaxX || center.x() + half < land.mMinX || center.y() - half > land.mMaxY
+            || center.y() + half < land.mMinY)
+            return;
+
+        // Do not add child nodes for default cells without data.
+        // size = 1 means that the single shape covers the whole cell.
+        if (size == 1 && !land.mHasData(static_cast<int>(center.x() - 0.5f), static_cast<int>(center.y() - 0.5f)))
+            return;
+
+        if (size > land.mMinSize)
+        {
+            addChildren(node, land);
+            return;
+        }
+
+        // We arrived at a leaf.
+        // Since the tree is used for LOD level selection instead of culling, we do not need to load the actual
+        // height data here.
+        constexpr float maxZ = std::numeric_limits<float>::max();
+        const float cell = land.mCellWorldSize;
+        node.setBoundingBox(
+            osg::BoundingBox(osg::Vec3f((center.x() - half) * cell, (center.y() - half) * cell, -maxZ),
+                osg::Vec3f((center.x() + half) * cell, (center.y() + half) * cell, maxZ)));
+    }
 
     QuadTreeNode* QuadTreeNode::getNeighbour(Direction dir)
     {
@@ -128,7 +189,6 @@ namespace Terrain
     void QuadTreeNode::setBoundingBox(const osg::BoundingBox& boundingBox)
     {
         mBoundingBox = boundingBox;
-        mValidBounds = boundingBox.valid();
     }
 
     const osg::BoundingBox& QuadTreeNode::getBoundingBox() const

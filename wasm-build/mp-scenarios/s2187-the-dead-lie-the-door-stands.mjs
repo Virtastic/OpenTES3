@@ -172,8 +172,10 @@ export default async function run(ctx) {
       let noThrow = null;
       await v.beat([2733], 'A throws, B looks on', async () => {
         ctx.log('SEAM: five stars by equip: and give:');
-        await a.cmd(`equip:${STAR}:16`);
+        // The pack first, then the hand: what comes into the pack does not join the pile in the hand (containerstore.cpp addImp), and with one star in it no next one ever comes.
         for (let i = 0; i < 4; i++) await a.cmd(`give:${STAR}`);
+        for (const end = Date.now() + 20_000; await countOf(a, STAR) < 4 && Date.now() < end;) await ctx.sleep(500);
+        await a.cmd(`equip:${STAR}:16`);
         await a.waitFor(`(window.omw.state.equippedIds||"").includes(${JSON.stringify(STAR)})`, 20_000, "the star in A's hand");
         await a.cmd('stance:weapon');
         await a.cmd(`face:${AT_DOOR.x + 200},${AT_DOOR.y},${AT_DOOR.z + 300}`); // the ceiling, away from B

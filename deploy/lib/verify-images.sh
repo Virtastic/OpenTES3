@@ -24,7 +24,7 @@
 #                             (tools/tables-schema.json) and whose content list names the masters.
 #                             MODE host: skipped (the tables are mounted on the host).
 
-OMW_PHASE_TABLE_FILES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json stash-chests.json weather-regions.json actor-homes.json victim-refs.json organic-loot.json menu-locals.json client-local-refs.json stat-raise-refs.json dialogue-sales.json kept-clicks.json tables-stamp.json"
+OMW_PHASE_TABLE_FILES="phase-cells.json phase-quests.json phase-stages.json phase-refs.json phase-ref-effects.json phase-locks.json script-classes.json story-kills.json phase-load-order.json content-table.json door-links.json cell-water.json evidence-chests.json stash-chests.json weather-regions.json actor-homes.json victim-refs.json organic-loot.json menu-locals.json client-local-refs.json stat-raise-refs.json dialogue-sales.json kept-clicks.json dear-refs.json story-talk.json story-parts.json story-mouths.json tables-stamp.json"
 
 verify_engine_image() {
   local tag="$1"
@@ -34,9 +34,11 @@ verify_engine_image() {
     set -e
     d=/srv/e/$(cat /srv/engine-version.txt)
     [ -s "$d/openmw.js" ] && [ -s "$d/openmw.data" ] || { echo "FAIL no engine in $d"; exit 1; }
+    # OT3-3656: the players load the engine the page names, not the one this file names.
+    grep -q "var __ENGINE_VER = \"${d##*/}\"" /srv/index.html || { echo "FAIL index.html does not name the engine ${d##*/}: the page and the engine are of two builds"; exit 1; }
     if grep -q omw_debug_ "$d/openmw.js"; then echo "FAIL openmw.js exports omw_debug_* (TEST_HOOKS=1 build)"; exit 1; fi
     # OT3-1105: the draw-up counters (lightmanager.cpp, mwshadowtechnique.cpp EM_ASM) are TEST builds only.
-    if grep -q "__omwLightStats\|__omwShadowStats" "$d/openmw.js"; then echo "FAIL openmw.js publishes __omwLightStats/__omwShadowStats (TEST_HOOKS=1 build)"; exit 1; fi
+    if grep -q "__omwLightStats\|__omwShadowStats\|__omwLocalMap" "$d/openmw.js"; then echo "FAIL openmw.js publishes __omwLightStats/__omwShadowStats/__omwLocalMap (TEST_HOOKS=1 build)"; exit 1; fi
     grep -q "scripts.mp.buildflags" "$d/openmw.data" || { echo "FAIL player.lua not found in openmw.data; the check cannot see the baked Lua"; exit 1; }
     if grep -q "testHooks = true" "$d/openmw.data"; then echo "FAIL openmw.data has buildflags.lua testHooks = true"; exit 1; fi
     # OT3-439: the @testhook regions were blanked too (strip-testhooks.awk): mpSetItemState lives only inside them.
@@ -50,12 +52,17 @@ verify_engine_image() {
     if grep -q "\"/icudt68l.dat\"" "$d/openmw.js"; then echo "FAIL openmw.data carries the ICU data twice (/icudt68l.dat)"; exit 1; fi
     # OT3-1500: FXC (Windows D3D12) rejects these modules (implicit sample in a loop, OT3-1498).
     # Their presence means the WGSL was not rebaked after a349d66a8; the fixed shaders would miss.
+    # OT3-1865: the shaders are one file, wgsl/modules.pack; its list of names stands in openmw.data as plain lines.
+    shaders=""
+    if grep -q "/resources/shaders/wgsl/modules\.pack\"" "$d/openmw.js"; then
+      shaders=$(tr -c "0-9a-z.\n" "\n" < "$d/openmw.data" | grep -x "[0-9a-f]\{16\}\.[a-z]*\.wgsl" | sort -u || true)
+    fi
     for h in a9de44123e3cb1ff 6054c91f3902cb9e 2100c3a104479851; do
-      if grep -q "/resources/shaders/wgsl/$h\." "$d/openmw.js"; then echo "FAIL openmw.data carries FXC-rejected WGSL $h (stale wgsl/out: rerun wgsl-bake.mjs)"; exit 1; fi
+      if echo "$shaders" | grep -q "^$h\."; then echo "FAIL openmw.data carries FXC-rejected WGSL $h (stale wgsl/out: rerun wgsl-bake.mjs)"; exit 1; fi
     done
     # OT3-2124: WebGPU is every browser'"'"'s default. Without its shaders (built with OMW_WEBGPU=0, or an
-    # empty wgsl/out, which link-openmw.sh only prints a line about) every player gets WebGL2 or a black scene.
-    n=$(grep -o "/resources/shaders/wgsl/[0-9a-f]\{16\}\.[a-z]*\.wgsl\"" "$d/openmw.js" | sort -u | wc -l)
+    # empty wgsl/pack, which link-openmw.sh only prints a line about) every player gets WebGL2 or a black scene.
+    n=$(echo "$shaders" | grep -c wgsl || true)
     if [ "$OMW_WEBGPU" = 0 ]; then echo "ok   WebGL2-only engine, as asked (OMW_WEBGPU=0)"
     elif [ "$n" -lt 400 ]; then echo "FAIL openmw.data carries $n WebGPU shader files, expected 400 or more (built without OMW_WEBGPU=1, or the shader bake did not run)"; exit 1
     else echo "ok   WebGPU: $n baked shader files"; fi
@@ -63,6 +70,16 @@ verify_engine_image() {
     l=$(grep -c "\.wgsl" /srv/gpu-pipelines.txt 2>/dev/null || true)
     if [ "${l:-0}" -gt 0 ]; then echo "ok   $l recorded WebGPU pipelines for first visits (/srv/gpu-pipelines.txt)"
     else echo "WARN no recorded WebGPU pipelines (/srv/gpu-pipelines.txt): a first visit prepares nothing"; fi
+    # OT3-2589: the shader copies of the new WebGPU path (?wgen=1, off by default). The engine takes only those of its own
+    # shader bake (gen_glue.cpp compares the stamps); with others, or none, ?wgen=1 draws nothing in the new way.
+    if [ "$OMW_WEBGPU" != 0 ]; then
+      at=$(tr "{" "\n" < "$d/openmw.js" | sed -n "s|^filename:\"/resources/shaders/wgsl/content.hash\",start:\([0-9]*\),end:\([0-9]*\)}.*|\1 \2|p" | head -n 1)
+      own=""
+      if [ -n "$at" ]; then own=$(tail -c +$((${at% *} + 1)) "$d/openmw.data" | head -c $((${at#* } - ${at% *})) | tr -d "\n"); fi
+      copies=$(head -n 1 /srv/gen-wgsl.txt 2>/dev/null | cut -d " " -f 3 || true)
+      if [ -n "$own" ] && [ "$own" = "$copies" ]; then echo "ok   shader copies for ?wgen=1 of the same bake (/srv/gen-wgsl.txt)"
+      else echo "WARN no shader copies of this bake for ?wgen=1 (image: ${own:-no stamp}, /srv/gen-wgsl.txt: ${copies:-missing}): the switch draws nothing new"; fi
+    fi
     echo "ok   no omw_debug_* exports, no testHooks flag in the baked Lua, the demo in its own package ($d)"'
 }
 

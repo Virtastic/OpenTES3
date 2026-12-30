@@ -23,6 +23,8 @@
 //   SCENARIOS="s2069 s2070" bash ci/jenkins/run-harness.sh                       the short form, 10 min each
 //   MEASURE_TOUR_MIN=60 HARNESS_LANES=1 HARNESS_RETRY=0 SCENARIOS="s2069 s2070" ...       the gate's form, idle machine
 //   node wasm-build/memory-growth.mjs <the run's log, or harness-out/grand-tour-*.json>   what grew, per five minutes, and what of it never falls
+//   S2069_QUERY='&lru=96' S2069_PLACES='Balmora|Vivec'   (both scenarios) more of the page's address, and only these places in turn: OT3-3641's
+//       comparison of two file caches. Read the last line, FILES; the verdict is made for the whole round.
 //   MEASURE_TIER=low|mid|high, MEASURE_THROTTLE=4 (CPU slower; 1 = as it is, the default)
 //
 // LIMITS: this machine's GPU and RAM, not an 8 GB laptop's: it shows growth, not the moment such a laptop
@@ -40,6 +42,8 @@ import { HOME, PLACES, homeLine, judgeTour, tourLine, tourRow } from '../tour-ju
 export const TOUR_MIN = num('MEASURE_TOUR_MIN', 10);
 const TIER = /^(low|mid|high)$/.test(process.env.MEASURE_TIER ?? '') ? process.env.MEASURE_TIER : 'low';
 const THROTTLE = num('MEASURE_THROTTLE', 1);
+const QUERY = (process.env.S2069_QUERY ?? '').trim(), ONLY = (process.env.S2069_PLACES ?? '').split('|').filter(Boolean);
+const STOPS = ONLY.length ? PLACES.filter((p) => ONLY.includes(p.name)) : PLACES;
 const HOME_EVERY = 4;
 const WALK_S = 12;
 const RUNS = [[0, 1], [1, 0], [0, -1], [-1, 0]];
@@ -69,15 +73,16 @@ export const HOLDS = `(function(){ var h = {}, one = function(k, f){ try { var x
 const LOOK = `(function(){ var f = globalThis.__omwLong || null; globalThis.__omwLong = null;
   return JSON.stringify({ cell: String(window.omw.state.cell || ''), long: f }); })()`;
 
-const WAITS = `(function(){ var s = window.StreamFS && StreamFS.stats ? StreamFS.stats() : null; return JSON.stringify(s ? { n: s.misses, ms: s.stallMs } : null); })()`;
+const WAITS = `(function(){ var s = window.StreamFS && StreamFS.stats ? StreamFS.stats() : null; return JSON.stringify(s ? { n: s.misses, ms: s.stallMs, out: s.evictions, lru: s.lruMax } : null); })()`;
 
 /** The homes as they are judged: the JS heap behind the collection. The rows, which give the peak, stay as read. */
 export const keptAtHome = (homes) => homes.map((h) => (h.jsKept === undefined ? h : { ...h, js: h.jsKept }));
 
 export async function grandTour(ctx, renderer) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
+  assert.equal(STOPS.length, ONLY.length || PLACES.length, `S2069_PLACES names a place that is not in tour-judge.mjs: ${ONLY.join(', ')}`);
   if (!ctx.startSimPeer(HOME.cell)) { ctx.log('SKIP: no simulating sim peer available (OMW_SIM_PEER_BIN unset).'); return; }
-  const c = await ctx.launchClient('tour', `&tier=${TIER}`, { ...BOOT, renderer });
+  const c = await ctx.launchClient('tour', `&tier=${TIER}${QUERY}`, { ...BOOT, renderer });
   await c.waitFor('window.omw.state.state === "Joined"', 300_000, 'joined');
   await c.waitFor('String(window.omw.state.baselineReady||"") === "1"', 180_000, 'the character is settled');
   await toughen(ctx, c, 2);
@@ -92,7 +97,7 @@ export async function grandTour(ctx, renderer) {
     await goTo(ctx, c, {}, at.cell, at.pos);
     let long = null, waits = null;
     if (at !== HOME) {
-      const [dx, dy] = RUNS[(places + Math.floor(places / PLACES.length)) % RUNS.length]; // another way out each time round
+      const [dx, dy] = RUNS[(places + Math.floor(places / STOPS.length)) % RUNS.length]; // another way out each time round
       const w0 = JSON.parse(await c.eval(WAITS));
       await c.eval(LOOK); // the arrival's own long frame is not the walk's
       await c.cmd(`walk:${dx},${dy},${WALK_S * 1000}:run`);
@@ -140,12 +145,17 @@ export async function grandTour(ctx, renderer) {
     return row;
   };
   while (!done) { // three times home at least, and TOUR_MIN
-    for (let i = 0; i < HOME_EVERY; i++) { await stop(PLACES[places % PLACES.length]); places++; }
+    for (let i = 0; i < HOME_EVERY; i++) { await stop(STOPS[places % STOPS.length]); places++; }
     homes.push(await stop(HOME));
     ctx.log(homeLine(homes));
     // All of the engine's counters as they are (navmesh cache, preloader and more; the stop's own line has only some): read behind the samples, reported only.
     await c.eval('JSON.stringify(globalThis.__omwCensus || null)').then((s) => ctx.log(`CENSUS home ${homes.length}, minute ${minutes().toFixed(1)}: ${s}`)).catch(() => {});
   }
+
+  // OT3-3641: what the file cache cost. All walks together; and the whole game with its journeys.
+  const all = JSON.parse(await c.eval(WAITS).catch(() => 'null')), walks = rows.filter((x) => x.waits), sum = (k) => walks.reduce((n, x) => n + x.waits[k], 0);
+  if (all) ctx.log(`FILES: room for ${all.lru} pieces; ${walks.length} walks of ${WALK_S} s: ${sum('n')} pieces waited for, ${Math.round(sum('ms'))} ms, longest frame ${Math.round(Math.max(0, ...walks.map((x) => x.long?.t ?? 0)))} ms; `
+    + `since the start ${all.n} waited for, ${all.out} thrown out, ${Math.round(all.ms)} ms`);
 
   const verdict = judgeTour(keptAtHome(homes), rows, { budgetMb });
   if (growFailed) verdict.failures.push(`${growFailed} memory growths were refused`);

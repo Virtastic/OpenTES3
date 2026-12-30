@@ -42,4 +42,6 @@
   companion, or logging out while nobody else is in or beside the room, once the simulator has let the room go. With another player still
   there a relog does not. s2232's looks after going back and after a relog show nothing: he was not moved in between.
 - **Live:** 8093645c has the same line. **Needs:** the peer image. **Ticket:** OT3-3441.
-- **Left for January:** `removeBody` in the same file skips a body in the middle of a teleport as well (OT3-3442).
+- **The same in `removeBody` (January, OT3-3442, by reading only, never seen):** a copy the server took back in the frame of a teleport lost its row and stayed as a body, a second one whom nobody
+  moves. Only "the place is not held any more" had thought of that (finding 2104). Now every reason does: he is out of sight at once and removed when he has landed. Lua runner, "3442"; result on
+  the ticket. **Not played.** Peer image.

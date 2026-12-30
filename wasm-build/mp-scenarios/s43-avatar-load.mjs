@@ -68,7 +68,7 @@ export const serverRules =
   + `\n[limits]\nmaxConnsPerIp = ${Math.max(...STEPS) * 2 + 16}\nloginPerMinPerIp = 100000\n`
   + `renderLod = "${RENDER_LOD}"\n`
   + `lodNearRadius = ${LOD_RADIUS}\nlodMidRadius = ${LOD_RADIUS}\n`
-  + `lodNearMaxAvatars = ${NEAR_MAX}\n`
+  + `lodNearMaxAvatars = ${NEAR_MAX}\nlodNearRoomAvatars = 0\n` // finding 1912: the cap itself is measured here
   // Culling off. A load test wants every avatar actually delivered — with culling on, the
   // server would quietly drop distant peers and the client would render a smaller crowd
   // than the one named in the results. (It is also required config-wise: interestRadius

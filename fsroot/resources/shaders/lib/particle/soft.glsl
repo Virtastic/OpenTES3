@@ -37,8 +37,14 @@ float calcSoftParticleFade(
 
     if (fade)
     {
-        float VdotN = dot(viewDir, viewNormal);
-        viewBias = abs(VdotN) * quickstep(euclidianDepth / softFalloffDepth) * (1.0 - pow(1.0 - abs(VdotN), 1.3));
+        // OT3-2838: a negative depth fades by the distance alone. The angle is no use for a particle: its normal is one fixed
+        // direction (nifosg/particle.cpp), not the way its quad faces, so it thinned the dust of storms by where one looks.
+        viewBias = quickstep(euclidianDepth / abs(softFalloffDepth));
+        if (softFalloffDepth >= 0.0)
+        {
+            float VdotN = dot(viewDir, viewNormal);
+            viewBias *= abs(VdotN) * (1.0 - pow(1.0 - abs(VdotN), 1.3));
+        }
     }
 
     const float shift = 0.845;

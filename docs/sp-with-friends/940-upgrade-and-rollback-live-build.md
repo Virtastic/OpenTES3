@@ -36,3 +36,21 @@
   their share of the bar when the login works out the maximum again (1121; the live build kept the number), and the friend
   list also says the player's own visibility and open party invites (1100, 1101). New in the record: `mapShown` (558), which
   the live build ignores and keeps. A private fight that was running at the restart is over, on either build.
+
+**January (OT3-3648; written, not run yet; the results go here).** The live server no longer runs 8093645c but the Christmas release
+40fbfa0f6, perhaps with an update on it (676cd906e, 09f3095ef). The rehearsal still used 8093645c, was skipped wherever the git
+history is missing (the image build, every pass on a copy) without saying so, and did not know four stored fields January adds.
+- It now runs for each build of `LIVE_COMMITS` (`OT3_LIVE_COMMIT=<hash>,<hash>` names others): both ways, and forward again.
+- A skip names the commits that are missing. **It has to be run once in a checkout with the history before a release.**
+- The list of what January adds is `NEW_PARTS` (`upgradefixture.ts`), by type and place, with what a rollback does to each. The test
+  reads the types of both builds, also the ones that stand in other files (a companion's pack, a waiting escort, a fact).
+- By reading, 40fbfa0f6 refuses none of it, tells no page of it and carries it along, **with one exception: `was`** (2559), a companion's
+  pack kept under the body a friend saw fall. The older build throws the row away, and `was` with it, as soon as it writes any companion's
+  pack for that character: what they had given that companion is gone for good. A visit alone does not get there, so the test shows
+  only that a visit leaves it, not that it is safe. OPS-RECOVERY.md section 9 has it; `tools/before-rollback.mjs` is being written for it.
+- `wolfEnded`: a later night as a wolf may end early once. `fought`: a bystander may be greeted for a fight they only watched. `homes`,
+  `homesBy`: everybody sees what was laid down in a home, as before. `spawnAsks`: a hunter not named yet comes when January is back.
+  A cell that is reset meanwhile loses `fought`, `homes` and `homesBy`; no thing, death or quest hangs on them.
+- A dropped pile somebody was just picking up (`openTakes` with no cell, 1500) has the old form with a new meaning. The test writes down
+  what the older build makes of it, and that nobody gets it twice.
+- The two updates write one part more than 40fbfa0f6: `owner.reading` of a hunter that fell just before a stop (1555).

@@ -43,6 +43,9 @@ export interface SessionHello {
   // un-acknowledged ones after a reconnect (PROTOCOL.md "One-shot outbox"). Absent = an older
   // client: no stamps, no Ack, nothing else changes.
   outbox?: 1;
+  // Finding 2501: this page turns a dead werewolf back without witnesses when its clock goes to the morning (TimeOffset `now`).
+  // Absent = an older page, for whom [rules] wolfDeathEndsNight does nothing.
+  quietTurn?: boolean;
 }
 export interface SessionRegister {
   t: 'SessionRegister';
@@ -202,6 +205,7 @@ export function parseSessionMessage(text: string): ClientSessionMsg | null {
         ...(o['system'] === true ? { system: true } : {}),
         ...(o['testHooks'] === true ? { testHooks: true } : {}),
         ...(o['outbox'] === 1 ? { outbox: 1 as const } : {}),
+        ...(o['quietTurn'] === true ? { quietTurn: true } : {}),
       };
     case 'SessionRegister':
       return {
@@ -279,10 +283,12 @@ interface SessionFlags {
   renderLod: 'full' | 'tiered'; // 'full' = pre-G2 behaviour (every puppet fully driven)
   lodNearRadius: number;
   lodMidRadius: number;
+  lodPartyMid?: boolean; // OT3-3660: the party's poses come at the mid rate past lodMidRadius too: walk them. Absent = they do not
   // Backlog 317: where the client puts a character whose stored cell no longer exists in
   // this load order (a removed mod's interior). The world's [rules].respawn* point.
   respawn?: { cellKey: string; x: number; y: number; z: number };
   lodNearMaxAvatars: number; // hard ceiling on fully-simulated avatars; 0 = radius only
+  lodNearRoomAvatars?: number; // finding 1912: the ceiling while the page holds its frame rate; absent = lodNearMaxAvatars
   // The WoW model ([limits] clientAuthority): the client owns its own position; the peer
   // places avatars on the relayed poses instead of replaying inputs.
   clientAuthority?: boolean;
@@ -294,6 +300,13 @@ interface SessionFlags {
   // OT3-289: cosmetic hit feel at swing time on NPC puppets ([rules] hitPrediction); absent = off
   // (OT3-1093: the local roll is not the one that lands).
   hitPrediction?: boolean;
+  // Finding 1796: [rules] strayMonstersGoHome, told to a sim peer only; absent = off.
+  strayHome?: boolean;
+  // Finding 2430: [rules] respawnGraceSeconds, told to a sim peer only; absent = its own 5.
+  respawnGrace?: number;
+  // OT3-3667: this server says what a spell or a blade shows on the body it lands on (ActorFlash, PlayerFlash). The page then
+  // draws a blade's flash by that word and no longer by its own dice; absent = an older server, by its own dice.
+  flashes?: boolean;
   // OT3-278: [rules] playerCollision; false = other players' bodies do not block (absent = solid, as before).
   playerCollision?: boolean;
   // OT3-450: [social] inspect and summonFriend, so the page offers only what the server allows.

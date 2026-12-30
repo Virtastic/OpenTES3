@@ -9,7 +9,15 @@
   At a walk: alit 28, guar 23, kagouti 21.
 - **Why it is so:** the simulator's creature surges at its own moment of the stride and the copy's legs are at another. With the copy's own surges on, a kwama
   forager's body was a leap away from the real one (95 units at p90, s171).
-- **Not mended.** Showing the surges in the picture alone (as finding 1970 does for the dancers) would be cheap, but the copy also follows the simulator's surges, which
-  come through its stream, so the two would add up as often as they cancel. It needs the page's stride in step with the simulator's, which means its moment in the pose.
-  Not for the Christmas release.
+- **Mended (OT3-3165), not yet run:** the simulator says in each creature's pose which gait it is in and how much of the stride is over. The pose is no
+  longer than before: the byte of the speed, which no page reads for an actor, and free bits of the counter (server/PROTOCOL.md). The copy plays the same gait,
+  its legs a little faster or slower (half to twice the creature's pace) until they are at the same moment (`mwmp/stride.hpp`), and it goes along with the surge
+  whole, up to three times the pace of its gait instead of 1.25. In the moments in which the body stands between two surges it stays in its gait. People,
+  whoever swims or flies, and creatures so far off that their poses come seldom are as they were. An older page or an older simulator: as before.
+- **After review:** poses more than 0.12 s apart say nothing of the stride, and the copy then went by the run flag, which is a guess: where the two differ, each hole
+  in the line changed the animation and began the stride anew. The gait last told now goes on for 0.3 s.
+- **To be seen:** creatures of a neighbouring cell, whose poses come thinned to every third, get no stride and move as before this mend.
+- **Tests:** `server/test/stride3165.test.ts` (the pose packed and read, the rule of the speed), Lua runner `otherplayers.lua` "OT3-3165" (a creature in waves and one
+  in leaps: how far the foot goes to and fro). Needs the engine image and the peer image; s171 must run with it.
+- **Unproven:** nobody has looked at it. What is left of the sliding is an estimate until it is filmed.
 - **Ticket:** OT3-3165.

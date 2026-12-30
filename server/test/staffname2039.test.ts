@@ -20,6 +20,7 @@ const RUN: Record<string, string[][]> = {
   unstick: [['P5', 'wall']], downed: [[], ['revive', 'P1'], ['unprotect', 'P1']], respawn: [['P1']], refstate: [['-2,-9', 'c:1:Morrowind.esm'], ['-2,-9', 'c:1:Morrowind.esm', 'clear', '--', 'why']],
   forks: [[], ['end', 'abc', '--', 'why']], rename: [['P6', 'Other Name', '--', 'why']], handle: [['P7', 'NewHandle', '--', 'why'], ['P8', '@reset', '--', 'why']],
   restoreitem: [['P1', 'iron_dagger', '1', 'live', 'lost'], ['P9', 'iron_dagger', '1', 'lost']], takeitem: [['P9', 'iron_dagger', '1', 'twice']],
+  deathcount: [['P9', 'mudcrab', '0', 'not theirs']],
   tp: [['P1']], tpto: [['P1']], send: [['P1', '@respawn'], ['P1', 'P15']], give: [['P1', 'gold_001', '5', 'lost']], restore: [['P10', '1', 'why']],
   ban: [['P11', '1h', 'spam'], ['P12', 'spam']], unban: [['P11']], ipban: [['10.9.9.9', 'spam']], live: [[], ['maxPlayers', '99'], ['rules.downed', 'off'], ['rules.downed', 'on']],
   layer: [[]], setrank: [['P1', '0']], console: [['P1', 'print(1)']], restart: [['30', '--', 'update'], ['status'], ['cancel']],

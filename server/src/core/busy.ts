@@ -28,6 +28,7 @@
 // NPCs); viewers get the marks (`marks`: '…' busy, away, afk) for nameplates.
 
 import type { Player } from './players';
+import type { ArrivalShield } from './arrivalshield';
 import type { LValue } from '../proto/lser';
 import { log } from '../log';
 
@@ -74,6 +75,8 @@ export interface BusyDeps {
   /** The marks viewers draw (full set; sent on change and every 10 s while not empty). */
   marks?(marks: { id: number; mark: BusyMark }[]): void;
   config?: Partial<PresenceConfig>;
+  /** Finding 1906: nothing hurts who cannot see yet ([rules] arrivalShield); absent = as decided in OT3-535. */
+  arrival?: ArrivalShield;
 }
 
 interface State {
@@ -115,7 +118,7 @@ export class BusyFlags {
     const busy = value instanceof Map ? value.get('busy') : undefined;
     const kind = value instanceof Map ? value.get('kind') : undefined;
     if (typeof busy !== 'boolean') return true;
-    if (kind === 'loading') { if (busy) this.loading(p); }
+    if (kind === 'loading') { if (busy) this.loading(p); else this.d.arrival?.picture(p); }
     else this.set(p, busy);
     return true;
   }
@@ -151,6 +154,7 @@ export class BusyFlags {
       log('info', 'busy.loading_in_combat', { player: p.name });
       return;
     }
+    if (!this.inCombat_(s, now)) this.d.arrival?.door(p); // finding 1906
     s.loadStart = now;
     s.arriveUntil = now + this.cfg.arrivalCapMs;
     s.lastActivity = now;
@@ -161,6 +165,7 @@ export class BusyFlags {
    *  follows a load the client announced (the door: global.lua signalCellLoad); walking across
    *  an exterior border, a teleport by script or an older client gets none. */
   arrived(p: Player, changedCell: boolean): void {
+    if (changedCell) this.d.arrival?.arrived(p);
     const s = this.st.get(p.id);
     if (s && changedCell) s.doorAt = undefined;
     if (!s || s.loadStart === undefined || !changedCell) return;
@@ -173,10 +178,13 @@ export class BusyFlags {
 
   /** Finding 2200: when they went through a door whose far side their page is still loading. */
   atDoorSince(id: number): number | undefined { return this.st.get(id)?.doorAt; }
+  /** In the world: the loading screen of a login is still up (finding 1906). */
+  joined(p: Player): void { this.d.arrival?.login(p); }
 
   /** A PlayerInput frame: `active` = movement, strafe, jump or attack held. */
   input(p: Player, active: boolean): void {
     if (!active) return;
+    this.d.arrival?.acted(p);
     const s = this.s(p.id);
     const now = this.d.now();
     if (s.hiddenSince !== undefined && !this.cfg.hiddenMoveCounts) {
@@ -202,6 +210,7 @@ export class BusyFlags {
    *  no displacement (stuck keys only show up as PlayerInput, counted by input()). */
   moved(p: Player, dist: number): void {
     if (!(dist > MOVED_UNITS)) return;
+    this.d.arrival?.moved(p, dist);
     const s = this.s(p.id);
     const now = this.d.now();
     const shielded = this.computeBusy(s, now) && !this.arriving(s, now);
@@ -216,6 +225,7 @@ export class BusyFlags {
 
   /** The player attacked or cast (harm): ends arrival grace, cancels busy for recentCombatMs. */
   acted(p: Player): void {
+    this.d.arrival?.acted(p);
     const s = this.s(p.id);
     const now = this.d.now();
     s.lastAct = now;
@@ -227,6 +237,7 @@ export class BusyFlags {
 
   /** Any other keyboard-only event (dialogue line, chat, container). */
   touch(p: Player): void {
+    this.d.arrival?.acted(p);
     const s = this.st.get(p.id);
     if (s) s.lastActivity = this.d.now();
   }
@@ -372,5 +383,5 @@ export class BusyFlags {
     }
   }
 
-  forget(p: Player): void { this.st.delete(p.id); }
+  forget(p: Player): void { this.d.arrival?.left(p, this.inCombat(p.id)); this.st.delete(p.id); }
 }

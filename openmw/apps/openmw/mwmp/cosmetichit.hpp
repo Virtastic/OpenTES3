@@ -14,8 +14,10 @@
 // damage, no OnPCHitMe.
 //
 //   hitOnTarget  the effect's hit static and hit sound on the actor it struck (playEffects)
-//   spawnArea    the effect's area static at the contact point, at `areaScale`: 1 for a bolt
-//                with no area, area x 2 for one with an area (vanilla's own scale)
+//   spawnArea    the effect's area static at the contact point, at `areaScale`: area x 2 for a
+//                bolt with an area, 1 for one with none that met no actor (a wall, the ground, the
+//                water). One with none that struck an actor has no area static: explodeSpell skips
+//                it there, so the caster sees only the hit static (OT3-3669)
 //   areaSound    the area sound, only for a bolt with an area (vanilla plays none otherwise)
 //
 // Pure: compiled with the host c++ by server/test/cosmetichit.test.ts.
@@ -39,13 +41,16 @@ namespace MWMP
         if (range != kRangeTarget)
             return plan; // a bolt carries only its Target effects; anything else shows nothing here
         plan.hitOnTarget = targetIsActor;
-        plan.spawnArea = true;
-        if (area <= 0)
-            plan.areaScale = 1.f;
-        else
+        if (area > 0)
         {
+            plan.spawnArea = true;
             plan.areaScale = static_cast<float>(area * 2);
             plan.areaSound = true;
+        }
+        else if (!targetIsActor)
+        {
+            plan.spawnArea = true;
+            plan.areaScale = 1.f;
         }
         return plan;
     }

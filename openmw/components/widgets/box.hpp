@@ -1,6 +1,8 @@
 #ifndef OPENMW_WIDGETS_BOX_H
 #define OPENMW_WIDGETS_BOX_H
 
+#include <vector>
+
 #include <MyGUI_Button.h>
 #include <MyGUI_ComboBox.h>
 #include <MyGUI_EditBox.h>
@@ -8,6 +10,7 @@
 #include <MyGUI_Widget.h>
 
 #include "fontwrapper.hpp"
+#include "rows.hpp"
 
 namespace Gui
 {
@@ -112,6 +115,8 @@ namespace Gui
         int mPadding; // outer padding
 
         bool mAutoResize; // auto resize the box so that it exactly fits all elements
+
+        bool mWrap; // what does not fit side by side goes into a row below, if the box is high enough for it
     };
 
     class Spacer : public AutoSizedWidget, public MyGUI::Widget
@@ -128,6 +133,11 @@ namespace Gui
         MYGUI_RTTI_DERIVED(HBox)
 
     public:
+        static constexpr int sRowHeight = 28; ///< of a box that wraps
+
+        /// How many rows a box that wraps needs in this width
+        int getRowCount(int width);
+
         void setSize(const MyGUI::IntSize& value) override;
         void setCoord(const MyGUI::IntCoord& value) override;
 
@@ -140,6 +150,11 @@ namespace Gui
         void setPropertyOverride(std::string_view key, std::string_view value) override;
 
         void onWidgetCreated(MyGUI::Widget* widget) override;
+
+    private:
+        std::vector<MyGUI::Widget*> getShown();
+        std::vector<RowPlace> placeShown(const std::vector<MyGUI::Widget*>& shown, int width);
+        bool alignInRows();
     };
 
     class VBox : public Box, public MyGUI::Widget

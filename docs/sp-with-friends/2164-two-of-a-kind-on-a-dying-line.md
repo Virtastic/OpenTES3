@@ -14,6 +14,13 @@
   `ot3-fan-sp1063-p211y` (b112f46e9, on top of finding 1500's second step), **not for merging**.
 - **Not before Christmas** (coordinator, 23 December). It is one piece of work with 1500's second step, 1542, the sale of 1899, 2163 and 2168: all of them change what the server counts as owed.
 
+- **Mend (OT3-3284), on ot3-january on top of finding 1500; its tests have not run yet:** a quest line's report settles only what a line gave, never a gift; the gift counts on top of it and
+  stays owed; and after a new sign-in what the record holds from a line and what it holds from a gift are kept apart (`owedgives.ts` `owedArrived`, `creditListed`; `playerstate.ts` `creditReport`).
+  Point 2 of the root cause is mended by the same counting on top. From the trial b112f46e9; the part of finding 1500 that raised a gift for every report (c9568d9da) now leaves a line's to this.
+- **Left:** a pack told five seconds or more after the gift settles it, heard or not (finding 098). If rows stay wrong, the next step is a number the page sends back once it has the gift: the refusals
+  of finding 2168 have one already (`refusalheard.ts`).
+- **Proof:** `giftbeside2164.test.ts`, four random stories in `everyplace1500.test.ts`, and the table below. Not played. **Needs:** the server image.
+
 ## The table a change has to pass
 
 `server/test/oweall2164.test.ts` holds the stories; it is skipped unless asked for:

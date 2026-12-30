@@ -4,6 +4,7 @@
 - **What the player sees:** the picture stands still for 1 to 5 s in the middle of play, in the same place, and goes on.
 - **Who:** at least 11 of 68 live sessions, on Intel, AMD, NVIDIA and Apple, WebGPU and WebGL2. **Severity:** medium.
 - **Status:** cause open. This finding makes the next one tell. It mends no stop.
+- **Careful with `timer`** in lines of builds before OT3-3713: a small one says nothing ([2770](2770-the-engines-start-was-told-as-a-stop.md)).
 
 ## Every live stop of 1 s or more (build 8093645c, 10 to 22 December, 12.8 h of play in sight, 5 s windows)
 

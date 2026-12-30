@@ -20,5 +20,5 @@
   walking off (finding 145); below the world: finding 519. Into water: people drown as in the game, and nobody struck them, so everybody who saw it has the kill.
   An enemy does not follow through a door into or out of a house, only a companion does.
 - **Proof:** `server/test/drawnoff1472.test.ts`, five cases on the real server with two simulators; the two that find it at home fail before. Lua runner, "finding 1472".
-  Not run on a real simulator, not played. Server and peer rebuild. With the server alone a simulator that still has it far away keeps it there, though the server says home.
+  On a real simulator (s2177, 28 December, the two plays with a debug log) the bull of the netch pair walked home by himself within seconds, before the server had to act: not judged. Server and peer rebuild. With the server alone a simulator that still has it far away keeps it there, though the server says home.
 - **Ticket:** OT3-2948.

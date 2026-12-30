@@ -16,7 +16,7 @@ import { tmpDataDir } from './helpers';
 
 const pl = (id: number, name: string): Player => ({ id, name, charId: name, accountKey: name } as unknown as Player);
 
-function rig(levels: Record<string, number>, revoked = new Set<string>()) {
+function rig(levels: Record<string, number>, revoked = new Set<string>(), more: Partial<ConstructorParameters<typeof HelperRewards>[0]> = {}) {
   let now = 1_000_000;
   const gave: { to: string; gold: number; note: string }[] = [];
   const ledger: LedgerEntry[] = [];
@@ -26,6 +26,7 @@ function rig(levels: Record<string, number>, revoked = new Set<string>()) {
     mentorOk: (p) => !revoked.has(p.name),
     give: (p, gold, note) => void gave.push({ to: p.name, gold, note: note.text }),
     ledger: (e) => void ledger.push(e),
+    ...more,
   });
   return { hr, gave, ledger, advance: (ms: number) => { now += ms; } };
 }
@@ -41,6 +42,20 @@ test('a helper is paid the flat amount, once per helped stage, and it is in the 
   assert.equal(r.ledger[0]!.b.char, 'helper');
   assert.deepEqual(r.ledger[0]!.a.gave, [{ id: 'gold_001', n: HELPER_GOLD }]);
   srcMatch(r.ledger[0]!.reason!, /helper reward: a1_1@10/);
+});
+
+test('finding 1797: helperGold = "step": a step is paid once in ten minutes, after a restart too', () => {
+  const h = pl(9, 'h'), [a, b, c] = ['a', 'b', 'c'].map((n, i) => pl(i + 1, n)) as [Player, Player, Player];
+  const r = rig({}, new Set(), { oncePerStep: () => true });
+  assert.deepEqual([r.hr.reward(a, h, 'q', 10), r.hr.reward(b, h, 'Q', 10), r.hr.reward(c, h, 'q', 10)], [HELPER_GOLD, 0, 0], 'one step');
+  assert.deepEqual([r.hr.reward(a, h, 'q', 20), r.hr.reward(b, a, 'q', 10)], [HELPER_GOLD, HELPER_GOLD], 'another step, another helper');
+  assert.equal(r.ledger.length, 3);
+  const again = rig({}, new Set(), { oncePerStep: () => true, history: () => r.ledger });
+  assert.equal(again.hr.reward(b, h, 'q', 10), 0, 'the ledger remembers');
+  again.advance(10 * 60_000);
+  assert.equal(again.hr.reward(b, h, 'q', 10), HELPER_GOLD, 'later it is help given to somebody else');
+  const today = rig({});
+  assert.deepEqual([today.hr.reward(a, h, 'q', 10), today.hr.reward(b, h, 'q', 10)], [HELPER_GOLD, HELPER_GOLD], 'unset: for each friend');
 });
 
 test('a mentor (L10+, not revoked) helping a sprout (below L5) gets the bonus; peers and revoked mentors do not', () => {

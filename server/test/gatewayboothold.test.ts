@@ -117,3 +117,58 @@ test('an unknown world is still refused at once', async () => {
     await h.cleanup();
   }
 });
+
+// OT3-3844: a page hangs up a dial nobody answers and makes a new one. What it hung up must not be spliced to the
+// world when that is up at last: every one of them would be a socket of this address there, with nobody behind it.
+test('a held dial the page has hung up is forgotten; only the one still waiting reaches the world', async () => {
+  let handshakes = 0;
+  const upstream = createServer((s) => { s.on('error', () => {}); s.once('data', () => { handshakes++; s.end('HTTP/1.1 101 Switching Protocols\r\n\r\n'); }); });
+  await new Promise<void>((r, reject) => { upstream.once('error', reject); upstream.listen(0, '127.0.0.1', r); });
+  const h = await harness(20_000, (upstream.address() as AddressInfo).port).catch((e: unknown) => { upstream.close(); throw e; });
+  try {
+    for (let i = 0; i < 5; i++) {
+      await new Promise<void>((resolve, reject) => {
+        const s = connect({ host: '127.0.0.1', port: h.dir.port }, () => {
+          s.write(`GET /w/${h.id} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n`
+            + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n');
+          setTimeout(() => s.destroy(), 100);
+        });
+        s.on('error', reject); s.on('close', () => resolve());
+      });
+    }
+    const last = dial(h.dir.port, `/w/${h.id}`);
+    setTimeout(h.goUp, 300);
+    srcMatch((await last).got, /101 Switching Protocols/);
+    await new Promise((r) => setTimeout(r, 700)); // more than one round of the hold's poll
+    assert.equal(handshakes, 1, 'the five that were hung up never reached the world');
+  } finally {
+    upstream.close();
+    await h.cleanup();
+  }
+});
+
+test('what a held dial sent early reaches the world behind the handshake', async () => {
+  let seen = '';
+  const upstream = createServer((s) => { s.on('error', () => {}); s.on('data', (b) => { seen += b.toString('latin1'); if (seen.includes('EARLY') && seen.includes('LATE')) s.end('HTTP/1.1 101 Switching Protocols\r\n\r\n'); }); });
+  await new Promise<void>((r, reject) => { upstream.once('error', reject); upstream.listen(0, '127.0.0.1', r); });
+  const h = await harness(20_000, (upstream.address() as AddressInfo).port).catch((e: unknown) => { upstream.close(); throw e; });
+  try {
+    const got = await new Promise<string>((resolve, reject) => {
+      const s = connect({ host: '127.0.0.1', port: h.dir.port }, () => {
+        s.write(`GET /w/${h.id} HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n`
+          + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n');
+        setTimeout(() => s.write('EARLY'), 100);
+        setTimeout(h.goUp, 300);
+        setTimeout(() => s.write('LATE'), 1500);
+      });
+      let answer = '';
+      s.on('data', (b) => { answer += b.toString(); });
+      s.on('error', reject); s.on('close', () => resolve(answer));
+    });
+    srcMatch(got, /101 Switching Protocols/);
+    assert.ok(seen.indexOf('\r\n\r\nEARLY') > 0 && seen.endsWith('EARLYLATE'), JSON.stringify(seen.slice(-40)));
+  } finally {
+    upstream.close();
+    await h.cleanup();
+  }
+});

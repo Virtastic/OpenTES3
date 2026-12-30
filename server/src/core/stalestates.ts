@@ -97,6 +97,8 @@ export interface StaleJudgeArgs {
    *  parkedStates): what a stack the count grew by is judged against instead of a pristine item.
    *  Absent or empty: a new item (a barter buy, the caller decides). */
   parked?: (recId: string) => readonly ItemStateDoc[] | undefined;
+  /** OT3-3843: this parked state (the very object `parked` gave) is back in the pack with its soul (pickedsouls.ts: the note of it is spent). */
+  soulBack?: (recId: string, st: ItemStateDoc) => void;
   /** OT3-991: how many of each record the pack held before this declaration (the doc's counts).
    *  A bucket lists stateful stacks, not every unit, so the growth the parked states may explain
    *  is measured against this: a stack the server credited first (a take) is no growth. Absent:
@@ -141,6 +143,8 @@ function worse(x: ItemStateDoc, y: ItemStateDoc): number {
 /** Finding 1700: the page and the body recharge an item each on its own, a twentieth of a point a second, and are a little
  *  apart. A cast costs at least a point: less than this between them is no cast. */
 export const CHARGE_DRIFT = 0.5;
+/** Finding 2502: from here on a body is told the record's figure: four seconds behind, and still well short of a cast. */
+export const CHARGE_LAG = 0.2;
 /** Finding 1700: THE PAGE'S LAST DECLARATION ALREADY SAYS WHAT THIS BUCKET SAYS (every unit with a state; a charge to
  *  within CHARGE_DRIFT). Told again it writes nothing, or it undoes what the page did since and
  *  has not declared yet: a sword a smith was just paid for was worn again, a ring filled with a soul gem was empty, Azura's
@@ -405,6 +409,7 @@ export function judgeStaleStates(a: StaleJudgeArgs): StaleJudgeResult {
         const { n: _n, ...base } = parked[k]!;
         const stored = judge(recId, mine, base, false);
         explained.parked++;
+        if (stored.soul !== undefined && soulEq(stored.soul, base.soul)) a.soulBack?.(recId, parked[k]!);
         (fromParked[recId] ??= []).push({ parked: k, stored });
         return stored;
       }

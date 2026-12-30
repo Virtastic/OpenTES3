@@ -42,6 +42,10 @@ namespace MWMechanics
      *  a range check would cull exactly the NPCs the server asked to simulate. */
     bool inSimProcessingRange(const MWWorld::Ptr& actor);
 
+    /** That range for this actor: `actors processing range`, but farther for a creature on a page with `web far
+     *  creatures` (OT3-3717, mwmp/farbeasts.hpp). Never farther on the sim peer or offline. */
+    float actorProcessingRange(const MWWorld::Ptr& actor);
+
     /** SIM PEER ONLY (OPENMW_MP_SYSTEM, with anchors set), OT3-288: should this object's local
      *  scripts (mwscript and Lua onUpdate) skip this frame? True when it is outside
      *  inSimProcessingRange: its cell is loaded only as the ring around a player (or held idle)
@@ -92,6 +96,15 @@ namespace MWMechanics
      *  companion's crime is its leader's, and on the peer the leader is an avatar. */
     MWWorld::Ptr getPlayerLeader(const MWWorld::Ptr& actor);
 
+    /** SIM PEER ONLY, finding 2430 (mwmp/donewith.hpp). noteFallen: `actor` was in a fight with the player's body `body`, or with
+     *  what fights for them, and that player died. doneWithSide: does `actor` leave `other` alone for it, a player or whoever
+     *  goes with them? tickFallen: whom they have left behind, every second. */
+    void noteFallen(const MWWorld::Ptr& actor, const MWWorld::Ptr& body);
+    bool doneWithSide(const MWWorld::Ptr& actor, const MWWorld::Ptr& other);
+    void tickFallen(float duration);
+    /** ...and the first blow of a creature that a living player summoned is that player's: `victim` is not done with them any more. */
+    void noteSummonBlow(const MWWorld::Ptr& victim, const MWWorld::Ptr& attacker);
+
     /** OT3-1063 (finding 525), SIM PEER ONLY: the player whose side this body is on, 0 = nobody's (and
      *  everywhere else). An avatar is its player's; a summon is its summoner's; a follower, an escort
      *  and a commanded creature are their leader's, up the chain. When Command runs out the
@@ -101,6 +114,9 @@ namespace MWMechanics
      *  peer playerSide; on a client the player this copy is or serves, MWMP::kOwnMaster for our own body, and 0 for
      *  whoever serves us (solid, as in the original). Always 0 in single player. */
     int bodyMaster(const MWWorld::Ptr& actor);
+    /** OT3-3383, SIM PEER: is it on a player's side only because of a Command (playerSide)? Not a summon, nor a companion
+     *  who was commanded on top of it. */
+    bool servesByCommand(const MWWorld::Ptr& actor);
     // Finding 1233, SIM PEER: an NPC that is following or escorting a player right now (not while it fights).
     // Creatures are left out: the clients are not told whom one follows, and both engines must agree.
     bool walksWithPlayer(const MWWorld::Ptr& actor);

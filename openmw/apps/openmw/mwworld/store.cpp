@@ -13,6 +13,7 @@
 #include <components/loadinglistener/loadinglistener.hpp>
 #include <components/misc/rng.hpp>
 
+#include "../mwmp/mendedlines.hpp"
 #include "../mwworld/cell.hpp"
 
 namespace
@@ -1010,6 +1011,15 @@ namespace MWWorld
         // structure is kept intact for inserting further INFOs. Delete them now that loading is done.
         for (auto& [_, dial] : mStatic)
             dial.setUp();
+
+        // OT3-3483 (finding 2581): one line of the game's own is put right in memory.
+        if (const auto topic = mStatic.find(ESM::RefId::stringRefId(MWMP::sMendedTopic)); topic != mStatic.end())
+        {
+            for (ESM::DialInfo& info : topic->second.mInfo)
+                if (const std::string_view mended = MWMP::mendedResult(info.mId.serializeText(), info.mResultScript);
+                    !mended.empty())
+                    info.mResultScript = mended;
+        }
 
         mShared.clear();
         mShared.reserve(mStatic.size());

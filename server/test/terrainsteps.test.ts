@@ -93,5 +93,8 @@ test('OT3-3248: in the browser nobody waits for work that nobody does', here, ()
   // One list of pieces with the whole load of preload(): the same view, the same rule for what belongs to it.
   const q = readFileSync(join(OMW, 'components', 'terrain', 'quadtreeworld.cpp'), 'utf8');
   const some = between(q, 'bool QuadTreeWorld::preloadSome(', '\n    }\n'), whole = between(q, 'void QuadTreeWorld::preload(', '\n    }\n');
-  for (const line of [/DefaultLodCallback lodCallback\([^;]*;/, /mRootNode->traverseNodes\([^;]*;/]) assert.equal(line.exec(some)?.[0], line.exec(whole)?.[0]);
+  for (const line of [/DefaultLodCallback lodCallback\([^;]*;/, /mRootNode->getTree\(\)\.getRoot\(\)\.traverseNodes\([^;]*;/]) {
+    srcMatch(whole, line);
+    assert.equal(line.exec(some)?.[0], line.exec(whole)?.[0]);
+  }
 });

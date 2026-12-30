@@ -20,7 +20,7 @@ One code path draws every see-through actor:
 - `Animation::setAlpha` (`animation.cpp:1940-1964`) adds a `TransparencyUpdater` (`animation.cpp:439-477`) cull
   callback on the whole actor root: a default `BlendFunc` OVERRIDE, `TRANSPARENT_BIN` OVERRIDE, and an OVERRIDE
   `osg::Material` with `ColorMode OFF`, diffuse `(1,1,1,a)`, ambient `(1,1,1,1)`, and uniform `colorMode = 0`
-  (the "FIXME: overriding diffuse/ambient/emissive colors" in the source). Depth write stays on.
+  (the "FIXME: overriding diffuse/ambient/emissive colors" in the source). Depth write stays on from half solid up (OT3-2752, below).
 - Shadows (`components/sceneutil/shadowsbin.cpp:36-40, 96, 135, 164-168`): a blended state set casts only if the
   material's diffuse alpha is above 0.5, and goes through the alpha-test caster (`shadowcasting.frag:30`, discard at
   0.5).
@@ -111,3 +111,17 @@ TR1 and TR2 are built for **people at another stage of a quest**. Chameleon, Inv
   On the graphics card the depth draws stop before lighting, and hidden layers are no longer lit.
 - **Switch:** `?ghosts=0|1`, `[fx] off = ["ghosts"]`. **Pictures:** s2140 (unrun). **Tests:** `cleanghosts.test.ts`.
 - **Needs** an engine rebake and the WGSL bake (`permutations.mjs`, `wgsl-bake.mjs`): the source of every objects shader changed.
+
+## The depth of the screen effects (OT3-2752, 2026-12-25, not yet seen on a screen)
+
+See-through bodies stay out of the depth of the screen effects when they are less than half solid, as in desktop OpenMW.
+
+- **Why the web had lost it:** desktop draws the see-through things a second time, into a depth of the effects' own, and leaves out what is under half. The web skips that second drawing (OT3-962) and gives the effects the
+  scene's one depth. WebGPU has no second one either.
+- **Now:** the body writes no depth from the start (`TransparencyUpdater::keepOutOfDepth`). No pass, no draw, no shader. On WebGPU one more pipeline for each material of such a body, in place of the one it had;
+  Invisibility needs no more of them than before, only a slow fade past one half needs a second set, once, and parts may be missing for some frames then.
+- **What changes in the body itself:** its parts were drawn the farthest first already. Inside one part, a far triangle can now show through a near one under half solid,
+  and so can the skin under a sleeve or a pauldron: desktop keeps the body in the scene's own depth and leaves it out only for the effects. Not one's own arms in first person: their bin is not sorted by distance,
+  so they keep their depth, and desktop leaves them in the effects' depth too.
+- **Not touched:** ghosts of another stage (`cullGhost`), and the see-through things of the world, which still count as solid.
+- **Test:** `seethroughdepth2752.test.ts`.

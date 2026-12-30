@@ -14,7 +14,7 @@ import { parseRefKey } from '../proto/ref';
 import type { JsLike } from '../proto/lser';
 import type { PlayerDoc } from '../persist/playerstore';
 import type { Player } from './players';
-import type { OrderInput } from './scriptorders';
+import { argSig, type OrderInput } from './scriptorders';
 
 export interface WalkPlace { x: number; y: number; z: number; rotZ: number }
 /** `at`: where the copy was last seen, while it stands; `done`: he is there. */
@@ -34,7 +34,7 @@ export interface WalkOrdersDeps {
   /** He goes with the character by now, or is dead for them: nobody is on that walk. */
   gone(p: Player, cellKey: string, refKey: string): boolean;
   /** This process learns of a walk that was over before it began. */
-  over(charId: string, ref: ObjRef, cellKey: string): void;
+  over(charId: string, ref: ObjRef, cellKey: string, sig: string): void;
   /** The order once more, to the simulator that comes to have the place. */
   again(p: Player, o: OrderInput): void;
 }
@@ -98,7 +98,7 @@ export class WalkOrders {
   restored(charId: string): void {
     for (const [refKey, o] of Object.entries(this.deps.doc(charId)?.walkOrders ?? {})) {
       const ref = o.done === true && this.deps.wait(charId, refKey) === undefined ? parseRefKey(refKey) : undefined;
-      if (ref) this.deps.over(charId, ref, o.cell);
+      if (ref) this.deps.over(charId, ref, o.cell, argSig(o.args));
     }
   }
 
@@ -138,6 +138,9 @@ export class WalkOrders {
       if (done) mine.done = true;
     }, done && o.done !== true ? 'soon' : 'sweep');
   }
+
+  /** Finding 2270: their script was told that the walk is over, and nobody has walked. */
+  unwalked(charId: string, refKey: string): void { this.known.delete(`${charId}|${refKey}`); this.drop(charId, refKey); }
 
   private drop(charId: string, refKey: string): void {
     this.deps.update(charId, (doc) => {

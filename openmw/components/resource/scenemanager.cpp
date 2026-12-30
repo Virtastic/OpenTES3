@@ -37,6 +37,7 @@
 #include <components/nifosg/nifloader.hpp>
 
 #include <components/nif/niffile.hpp>
+#include <components/nif/roundfile.hpp>
 
 #include <components/misc/algorithm.hpp>
 #include <components/misc/crosstiming.hpp>
@@ -484,6 +485,11 @@ namespace Resource
         node->accept(*reinstateRemovedStateVisitor);
     }
 
+    void SceneManager::setAtlasKeeps(std::function<bool(std::string_view, std::string_view)> keeps)
+    {
+        mAtlasKeeps = std::move(keeps);
+    }
+
     void SceneManager::setTextureAtlas(bool enabled)
     {
         mTextureAtlas = enabled;
@@ -926,14 +932,21 @@ namespace Resource
 
     osg::ref_ptr<osg::Node> load(VFS::Path::NormalizedView normalizedFilename, const VFS::Manager* vfs,
         Resource::ImageManager* imageManager, Resource::NifFileManager* nifFileManager,
-        Resource::BgsmFileManager* materialMgr)
+        Resource::BgsmFileManager* materialMgr, std::size_t* roundVertices)
     {
         const std::string_view ext = Misc::getFileExtension(normalizedFilename.value());
         if (ext == "nif")
         {
             OPENMW_NIF_STAT_BEGIN(nifStatBegin);
+            const Nif::NIFFilePtr file = nifFileManager->get(normalizedFilename);
+            Nif::RoundedFile rounded;
+            if (roundVertices != nullptr)
+            {
+                rounded = Nif::roundFile(*file);
+                *roundVertices = Nif::addedVertices(rounded);
+            }
             osg::ref_ptr<osg::Node> loaded
-                = NifOsg::Loader::load(*nifFileManager->get(normalizedFilename), imageManager, materialMgr);
+                = NifOsg::Loader::load(*file, imageManager, materialMgr, rounded.empty() ? nullptr : &rounded);
             OPENMW_NIF_STAT_END(Resource::NifStage::Build, nifStatBegin);
             return loaded;
         }
@@ -1068,7 +1081,7 @@ namespace Resource
             {
                 path.changeExtension(meshType);
                 if (mVFS->exists(path))
-                    return load(path, mVFS, mImageManager, mNifFileManager, mBgsmFileManager);
+                    return load(path, mVFS, mImageManager, mNifFileManager, mBgsmFileManager, nullptr);
             }
         }
         catch (const std::exception& e)
@@ -1098,7 +1111,29 @@ namespace Resource
 
     osg::ref_ptr<const osg::Node> SceneManager::getTemplate(VFS::Path::NormalizedView path, bool compile)
     {
-        osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(path);
+        return getTemplate(path, compile, false);
+    }
+
+    osg::ref_ptr<const osg::Node> SceneManager::getDistantTemplate(VFS::Path::NormalizedView path, bool compile)
+    {
+        return getTemplate(path, compile, mRoundOutlines && Nif::mayRound(path.value()));
+    }
+
+    unsigned SceneManager::getRoundVertices(VFS::Path::NormalizedView path) const
+    {
+        if (!mRoundOutlines)
+            return 0;
+        const std::lock_guard<std::mutex> lock(mRoundVerticesMutex);
+        const auto it = mRoundVertices.find(path.value());
+        return it == mRoundVertices.end() ? 0 : it->second;
+    }
+
+    osg::ref_ptr<const osg::Node> SceneManager::getTemplate(
+        VFS::Path::NormalizedView path, bool compile, bool distant)
+    {
+        // OT3-2501: no file name holds a '?', so the plain form of a rounded mesh has a key of its own.
+        const std::string key = distant ? std::string(path.value()) + "?distant" : std::string(path.value());
+        osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(key);
         if (obj)
             return osg::ref_ptr<const osg::Node>(static_cast<osg::Node*>(obj.get()));
         else
@@ -1111,7 +1146,15 @@ namespace Resource
             osg::ref_ptr<osg::Node> loaded;
             try
             {
-                loaded = load(path, mVFS, mImageManager, mNifFileManager, mBgsmFileManager);
+                std::size_t roundVertices = 0;
+                const bool round = mRoundOutlines && !distant;
+                loaded = load(path, mVFS, mImageManager, mNifFileManager, mBgsmFileManager,
+                    round ? &roundVertices : nullptr);
+                if (roundVertices != 0)
+                {
+                    const std::lock_guard<std::mutex> lock(mRoundVerticesMutex);
+                    mRoundVertices[key] = static_cast<unsigned>(roundVertices);
+                }
             }
             catch (const std::exception& e)
             {
@@ -1130,9 +1173,10 @@ namespace Resource
                 // OT3-1069: a texture the shader visitor will pair with a namesake normal or specular
                 // map (found by its file name, which an atlas does not have) stays as it is.
                 std::function<bool(const osg::Image&)> keep;
-                if (mAutoUseNormalMaps || mAutoUseSpecularMaps || mPbrLite)
-                    keep = [this](const osg::Image& image) {
-                        return hasNamesakeMaps(image.getFileName())
+                if (mAutoUseNormalMaps || mAutoUseSpecularMaps || mPbrLite || mAtlasKeeps)
+                    keep = [this, &path](const osg::Image& image) {
+                        return (mAtlasKeeps && mAtlasKeeps(image.getFileName(), path.value()))
+                            || hasNamesakeMaps(image.getFileName())
                             || (mPbrLite && hasPbrHighlight(image.getFileName()));
                     };
                 const unsigned atlased = SceneUtil::atlasTextures(*loaded, 2048, keep);
@@ -1175,7 +1219,7 @@ namespace Resource
                 loaded->getBound();
 
             if (transientLoadFailures() == failures)
-                mCache->addEntryToObjectCache(path.value(), loaded);
+                mCache->addEntryToObjectCache(key, loaded);
             return loaded;
         }
     }
@@ -1250,6 +1294,17 @@ namespace Resource
     osgUtil::IncrementalCompileOperation* SceneManager::getIncrementalCompileOperation()
     {
         return mIncrementalCompileOperation.get();
+    }
+
+    bool SceneManager::isCompiling(const osg::Object* loaded) const
+    {
+        if (loaded == nullptr || !mIncrementalCompileOperation)
+            return false;
+        std::lock_guard<OpenThreads::Mutex> lock(*mIncrementalCompileOperation->getToCompiledMutex());
+        for (const auto& set : mIncrementalCompileOperation->getToCompile())
+            if (static_cast<const osg::Object*>(set->_subgraphToCompile.get()) == loaded)
+                return true;
+        return false;
     }
 
     Resource::ImageManager* SceneManager::getImageManager()
@@ -1384,7 +1439,8 @@ namespace Resource
         shaderVisitor->setAutoUseSpecularMaps(mAutoUseSpecularMaps);
         shaderVisitor->setSpecularMapPattern(mSpecularMapPattern);
         shaderVisitor->setPbrLite(mPbrLite, mPbrPainted);
-        shaderVisitor->setSelfGrain(mSelfGrain);
+        shaderVisitor->setSelfGrain(mSelfGrain, mGrainAmount);
+        shaderVisitor->setWhiteWater(mWhiteWater);
         shaderVisitor->setConvertAlphaTestToAlphaToCoverage(mConvertAlphaTestToAlphaToCoverage);
         shaderVisitor->setAdjustCoverageForAlphaTest(mAdjustCoverageForAlphaTest);
         shaderVisitor->setSupportsNormalsRT(mSupportsNormalsRT);

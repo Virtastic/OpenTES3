@@ -57,8 +57,8 @@
 //
 // A GIFT ON A REF WITH NO ROW. The cell state then carries the viewer's delta itself
 // (`invDeltas[ref]`, facts.ts applyViewerFacts), and the client adds it to its content-file copy
-// once per session per ref (objects.lua applyInvDeltas; a fresh engine starts from the content
-// files, so once per session is exactly right). Taking it from there is planTake's "no row"
+// once per page per ref, and later only what differs (objects.lua applyInvDeltas; a fresh engine
+// starts from the content files). Taking it from there is planTake's "no row"
 // path. When a row appears later, the row (base) + delta replaces the local copy and
 // `invDeltas` no longer names the ref, so the gift is never shown twice.
 //

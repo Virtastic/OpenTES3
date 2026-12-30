@@ -268,11 +268,13 @@ test('wired: request -> the peer stands it up; hits, claims, reports, stream and
   server.world.onVariantDeath = (d) => deaths.push(d);
   server.world.onKill = (k) => kills.push(k.witnesses);
   a.c.inbox.events.length = 0; b.c.inbox.events.length = 0; peer.inbox.events.length = 0;
-  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'smuggler' });
+  // Finding 2905: the blow a copy died of goes with its death, bounded as a bar report's is.
+  peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'smuggler', hit: { x: 1.4, y: 2, z: 3, extra: 'x' }, arm: 'Thunderclap' });
   peer.sendEvent('ActorDeath', { ref: R(50), cellKey: CELL, epoch, vphase: K, deathNo: 1, killedRecordId: 'smuggler' }); // duplicate
   await a.c.waitUntil(() => evs(a.c, 'ActorDeath').length > 0, 'the K viewer sees the death');
   await settle();
   assert.equal(evs(a.c, 'ActorDeath').length, 1);
+  assert.deepEqual([evs(a.c, 'ActorDeath')[0]!['hit'], evs(a.c, 'ActorDeath')[0]!['arm']], [{ x: 1, y: 2, z: 3 }, undefined], 'finding 2905');
   assert.equal(evs(b.c, 'ActorDeath').length, 0, 'the original still stands in B\'s world');
   assert.equal(evs(b.c, 'WorldKillCount').length, 0);
   // OT3-549: the holder's engine counted the copy's death; the world's tally (the peer's) did not move.

@@ -20,7 +20,7 @@
 //        "/path/Data Files/Morrowind.esm" ".../Tribunal.esm" ".../Bloodmoon.esm" [mods...]
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { readRecords, zstr, sub } from './esm-reader.mjs';
+import { readRecords, zstr, sub, recordValue } from './esm-reader.mjs';
 import { newState, collect, finish } from './quest-items.mjs';
 import { dialogueCastsOf, dialogueFightsOf, questAttacksOf, scriptsStartedBy, calmLinesOf, rankRaisesOf, handOversOf } from './dialogue-fights.mjs';
 // OT3-278: also `questItems` (derived from the data: quest-items.mjs), `questCarriers` and
@@ -136,11 +136,9 @@ const birthsigns = {}; // OT3-1090
 const classes = {};
 const factions = {};
 
-// OT3-585: where each item record keeps its base value: [subrecord, byte offset, u16?]. The
-// server prices a sale to a merchant with it (core/content-table.ts itemValue, worldstate.ts
-// merchantGold): the gold a barter pays out is bounded by what was sold.
-const VALUE_AT = { WEAP: ['WPDT', 4], ARMO: ['AODT', 8], CLOT: ['CTDT', 8, true], MISC: ['MCDT', 4], BOOK: ['BKDT', 4],
-  ALCH: ['ALDT', 4], INGR: ['IRDT', 4], APPA: ['AADT', 12], LOCK: ['LKDT', 4], PROB: ['PBDT', 4], REPA: ['RIDT', 4], LIGH: ['LHDT', 4] };
+// OT3-585: each item record's base value (esm-reader.mjs recordValue). The server prices a sale to a
+// merchant with it (core/content-table.ts itemValue, worldstate.ts merchantGold): the gold a barter
+// pays out is bounded by what was sold.
 const itemValues = {};
 // OT3-973: the item records whose wear happens only on the client (#233: lockpick and probe uses,
 // a repair tool's uses, a light's burn time) -> the kind the client tags them with (identity.lua
@@ -169,9 +167,8 @@ function itemFacts(type, id, rec) {
     if (ed && ed.length >= eo + (e16 ? 2 : 4) && model) enchantable[id] = [kind, model, Math.max(0, e16 ? ed.readUInt16LE(eo) : ed.readInt32LE(eo))];
   }
   if (OWN_KIND[type]) ownKinds[id] = OWN_KIND[type];
-  const [vs, vo, v16] = VALUE_AT[type] ?? [];
-  const vd = vs ? sub(rec, vs) : undefined;
-  if (vd && vd.length >= vo + (v16 ? 2 : 4)) itemValues[id] = Math.max(0, v16 ? vd.readUInt16LE(vo) : vd.readInt32LE(vo));
+  const value = recordValue(type, rec);
+  if (value !== undefined) itemValues[id] = value;
   if (type === 'ALCH') { effects[id] = enamEffects(rec); noteRaise(raises, id, rec); }
   if (type === 'INGR') {
     // IRDT: weight f32, value i32, effect i32[4], skill i32[4], attribute i32[4]; -1 = no effect.
@@ -406,7 +403,7 @@ const handsOver = {};
 Object.assign(doc, { items: [...items].sort(), spells, races, birthsigns, classes, factions, factionSteps, effects, objectEffects, dialogueEffects,
   dialogueFights: [...dialogueFights].sort().map((k) => k.split('\0')), dialogueCasts: [...dialogueCasts].sort().map((k) => k.split('\0')), questAttacks: [...questAttacks].sort().map((k) => k.split('\0')), dialogueCalms, constantCures, magickaRaises: raises, itemMax, itemValues, ownKinds,
   questItems: quest.questItems, questCarriers: quest.questCarriers, questContainers: quest.questContainers, itemAsks: quest.itemAsks, handsOver, npcNames,
-  rewardArtifacts: quest.rewardArtifacts, respawnQuestActors: quest.respawnQuestActors, killedOnce: quest.killedOnce, keyItems: quest.keyItems, loneItems: quest.loneItems, soldKept: quest.soldKept, magic });
+  rewardArtifacts: quest.rewardArtifacts, respawnQuestActors: quest.respawnQuestActors, killedOnce: quest.killedOnce, keyItems: quest.keyItems, loneItems: quest.loneItems, soldKept: quest.soldKept, boundQuests: quest.boundQuests, handedOut: quest.handedOutQuests, magic });
 writeFileSync(out, JSON.stringify(doc, null, 1) + '\n');
 console.log(`${out}: ${quest.questItems.length} quest items (${quest.derived} from the data), ${Object.keys(quest.questCarriers).length} carriers, ${Object.keys(quest.questContainers).length} containers, ${quest.rewardArtifacts.length} reward artifacts`);
 console.log(`${out}: ${doc.items.length} items, ${Object.keys(spells).length} spells, ${Object.keys(factions).length} factions, ${Object.keys(races).length} races, ${Object.keys(classes).length} classes, ` +

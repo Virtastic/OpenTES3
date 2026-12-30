@@ -15,7 +15,7 @@ const SHIM = `#include <cmath>
 #include <algorithm>
 #define V2 float x=0,y=0
 struct vec2 { float x=0,y=0; vec2(){} explicit vec2(float s):x(s),y(s){} vec2(float a,float b):x(a),y(b){} vec2 xy()const{return *this;} };
-struct vec3 { float x=0,y=0,z=0; vec3(){} explicit vec3(float s):x(s),y(s),z(s){} vec3(float a,float b,float c):x(a),y(b),z(c){} vec3(vec2 a,float c):x(a.x),y(a.y),z(c){} vec3(float a,vec2 b):x(a),y(b.x),z(b.y){}
+struct vec3 { union { struct { float x,y,z; }; struct { float r,g,b; }; }; vec3():x(0),y(0),z(0){} explicit vec3(float s):x(s),y(s),z(s){} vec3(float a,float b,float c):x(a),y(b),z(c){} vec3(vec2 a,float c):x(a.x),y(a.y),z(c){} vec3(float a,vec2 b):x(a),y(b.x),z(b.y){}
   vec2 xy()const{return {x,y};} vec2 xz()const{return {x,z};} vec2 yz()const{return {y,z};} vec3 zyx()const{return {z,y,x};} vec3 xyz()const{return *this;} };
 struct vec4 { float x=0,y=0,z=0,w=0; vec4(){} explicit vec4(float s):x(s),y(s),z(s),w(s){} vec4(float a,float b,float c,float d):x(a),y(b),z(c),w(d){} vec4(vec3 a,float d):x(a.x),y(a.y),z(a.z),w(d){} vec2 xy()const{return {x,y};} vec2 zw()const{return {z,w};} vec3 xyz()const{return {x,y,z};} };
 #define OP(o) inline vec2 operator o(vec2 a,vec2 b){return {a.x o b.x,a.y o b.y};} inline vec3 operator o(vec3 a,vec3 b){return {a.x o b.x,a.y o b.y,a.z o b.z};} inline vec4 operator o(vec4 a,vec4 b){return {a.x o b.x,a.y o b.y,a.z o b.z,a.w o b.w};} \\

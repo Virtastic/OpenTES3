@@ -32,14 +32,14 @@ const value = (shot: number[][], i: number): number => shot[i]![0]!;
 /** How far each picture is from the true one on the pixels an edge goes through, in percent of the step. */
 async function errors(inside: string, dark = 0.3, bright = 0.75): Promise<{ none: number; edgeaa: number; smaa: number } | null> {
   const s = scene(inside, dark, bright);
-  const fine = await renderEffect('edgeaa.omwfx', { main: {} }, camera(FINE), s, {}, all(FINE));
+  const fine = await renderEffect('edgeaa.omwfx', { main: {} }, camera(FINE), s, { uSubpix: 0.5 }, all(FINE));
   if (!fine) return null;
   const truth = Array.from({ length: W * H }, (_, i) => {
     let t = 0;
     for (let a = 0; a < FINE * FINE; a++) t += value(fine.before, ((Math.floor(i / W) * FINE + (a >> 2)) * W + (i % W)) * FINE + (a & 3));
     return t / (FINE * FINE);
   });
-  const old = (await renderEffect('edgeaa.omwfx', { main: {} }, camera(1), s, {}, all(1)))!;
+  const old = (await renderEffect('edgeaa.omwfx', { main: {} }, camera(1), s, { uSubpix: 0.5 }, all(1)))!;
   const now = (await renderEffect('smaa.omwfx', SMAA, camera(1), s, {}, all(1)))!;
   const on = truth.flatMap((v, i) => (i % W > 5 && i % W < W - 6 && i > 6 * W && i < (H - 6) * W && Math.abs(v - value(old.before, i)) > 0.02 * (bright - dark) ? [i] : []));
   const far = (shot: number[][]): number => (100 * Math.sqrt(on.reduce((t, i) => t + (value(shot, i) - truth[i]!) ** 2, 0) / on.length)) / (bright - dark);

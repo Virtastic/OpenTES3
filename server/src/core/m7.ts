@@ -15,7 +15,10 @@ import { lToJs, str } from '../proto/lser';
 import { fanOut } from '../proto/fanout';
 import type { Player, Roster } from './players';
 import { itemSources, MINT_CREDIT_N } from './itemsource';
-import { WorldClock } from './worldtime';
+import { DAY_ONE_H, ownHours, WorldClock } from './worldtime';
+import { corprusDue } from './corpruswait';
+import { hoursToMorning, hoursToRingsEnd } from './wolfnight';
+import { absGameHours } from './worldstate';
 import { WeatherRegions } from './weather';
 import type { RegionTable } from './regiontable';
 import { serverWhisper, sanitizeChatText } from './chat';
@@ -28,7 +31,7 @@ import { metrics } from '../metrics';
 import { validateRecord, enchantPoints, MAX_NAME, type MagicCosts } from './recordschema';
 import { brewLimits } from './brewlimit';
 import { noteTimeSkip } from './stalestates';
-import { mapTilesOf, parseTiles, putMapTiles, TILES_PER_REPLY } from './maptiles';
+import { mapTilesOf, parseRooms, parseTiles, putMapTiles, putRooms, roomsOf, TILES_PER_REPLY } from './maptiles';
 import { addShown, parseShown } from './mapshown';
 import { beat, guardedInterval, guardedTimeout } from './beat';
 
@@ -86,6 +89,11 @@ const MAX_RECORDS_PER_ACCOUNT = 1_000;
 // next login. An account at its quota now frees its own records nothing references, oldest first,
 // down to ACCOUNT_EVICT_TO, its newest ACCOUNT_PROTECT_NEWEST kept (an item still on its way to a
 // document), at most once per ACCOUNT_EVICT_COOLDOWN_MS (the scan reads every stored document).
+// Finding 2811: the scan has a thread of its own, takes seconds in a large world, and is asked for from ACCOUNT_EVICT_AT on, so that nobody
+// waits for it. Whoever has the full number all the same waits at most ROOM_WAIT_MS, alone: the page holds an item back until its enchantment
+// has a number, and gives up after 15 s (world.lua, DEP_WAIT_SECONDS). Too late is "record quota reached", as before.
+const ACCOUNT_EVICT_AT = Math.floor(MAX_RECORDS_PER_ACCOUNT * 0.9);
+const ROOM_WAIT_MS = 8_000;
 const ACCOUNT_EVICT_TO = Math.floor(MAX_RECORDS_PER_ACCOUNT * 0.8);
 const ACCOUNT_PROTECT_NEWEST = 50;
 const ACCOUNT_EVICT_COOLDOWN_MS = 10 * 60_000;
@@ -169,6 +177,7 @@ export function wholeRestHours<T>(hours: T): T | number {
   const whole = Math.round(hours);
   return whole >= 1 && Math.abs(hours - whole) <= REST_SNAP_HOURS ? whole : hours;
 }
+type OffsetBody = { hours: number; sky: number; clock: number; split?: true };
 const M7_EVENTS = new Set([
   'WorldTimeRequest',
   'WorldRegionChange',
@@ -179,6 +188,8 @@ const M7_EVENTS = new Set([
   'WorldMapExplored',
   'WorldMapTiles',
   'WorldMapTilesGet',
+  'RoomsWalked',
+  'RoomsWalkedGet',
   'MapShown',
 ]);
 
@@ -205,6 +216,11 @@ interface M7Ctx {
   /** OT3-1096: [rules] restClock: 'character' (absent: the rester's clock takes the whole offset,
    *  its sky only restSky's part) or 'sky' (the clock is the sky, OT3-278). */
   restClock?(): 'character' | 'sky';
+  /** OT3-1063 finding 748: [rules] offlineDays: 'world' (absent: the calendar runs on for a character who is
+   *  logged out) or 'own'. */
+  offlineDays?(): 'own' | 'world';
+  /** OT3-1063 finding 2501: [rules] wolfDeathEndsNight (absent: off). */
+  wolfDeathEndsNight?(): boolean;
   /** OT3-278: [sharing] weatherOverrides (absent = 'shared'). */
   weatherMode?(): 'character' | 'shared';
   /** OT3-582: the content's weather regions (weather-regions.json); absent = judged by the bounds only. */
@@ -216,7 +232,7 @@ interface M7Ctx {
   /** OT3-377: free records nothing references (recordevict.ts) down to `target` records.
    *  OT3-1063 finding 041: `account` = only that account's records, down to `target` of them,
    *  its newest `protectNewest` kept. */
-  evictRecords?(target: number, account?: { key: string; protectNewest: number }): Promise<{ evicted: number; ok: boolean }>;
+  evictRecords?(target: number, account?: { key: string; protectNewest: number }, keep?: () => string[], stop?: AbortSignal): Promise<{ evicted: number; ok: boolean }>;
   /** OT3-581: what magic costs in this content (content-table.json `magic`); absent = unchecked. */
   magicCosts?(): MagicCosts | undefined;
   /** OT3-719: the public-channel chat filter (chat.ts makeChatFilter); absent = names unfiltered. */
@@ -271,7 +287,11 @@ export class WorldM7 {
     this.clock = new WorldClock({
       state: m7.time,
       save: () => ctx.cells.saveShared(),
-      broadcast: (body) => this.broadcast('WorldTime', body),
+      broadcast: (body) => {
+        this.broadcast('WorldTime', body);
+        for (const p of this.ctx.roster.inWorld()) this.noteCorprusSeen(p, true); // finding 2678
+        for (const p of this.ctx.roster.inWorld()) this.noteClockSeen(p, true); // finding 748
+      },
     });
     this.weather = new WeatherRegions({
       roster: ctx.roster,
@@ -298,6 +318,10 @@ export class WorldM7 {
     this.clock.stop();
     clearInterval(this.resetTimer);
     this.resetTimer = undefined;
+    // Finding 2811: a clean-up still reading would hold the databases while the stores close. It ends here, and none begins after this.
+    this.stopping.abort();
+    await this.evictQueue;
+    await new Promise((r) => setImmediate(r)); // who waited for it is in the queue now
     await this.drain();
   }
 
@@ -359,6 +383,8 @@ export class WorldM7 {
       case 'WorldMapExplored': this.mapExplored(player, body); break;
       case 'WorldMapTiles': this.mapTiles(player, body); break;
       case 'WorldMapTilesGet': this.mapTilesGet(player); break;
+      case 'RoomsWalked': this.roomsWalked(player, body); break;
+      case 'RoomsWalkedGet': this.roomsWalkedGet(player); break;
       case 'MapShown': this.mapShown(player, body); break;
     }
     return true;
@@ -368,8 +394,13 @@ export class WorldM7 {
   // player can be handed any object referencing a custom record.
   onJoinWorld(player: Player): void {
     // Offset first, so the arrival adoption of the clock already includes it (OT3-108).
-    const offset = this.ctx.players?.getCached(player.charId)?.timeOffsetHours;
-    if (offset) player.peer.sendEvent('TimeOffset', this.offsetBody(offset));
+    this.settleAway(player);
+    // Finding 2501: away for longer than those seconds, and it is night for them again before their page had turned them back.
+    if (this.ctx.players?.getCached(player.charId)?.wolfEnded === true) this.wolfMoved(player);
+    const own = this.ctx.players?.getCached(player.charId);
+    const offset = ownHours(own);
+    const ended = own?.wolfEnded === true && own.appearance?.isWerewolf === true; // finding 2501
+    if (offset || own?.awayHours) player.peer.sendEvent('TimeOffset', { ...this.offsetBody(offset), ...(ended ? { now: true } : {}) });
     this.clock.sendTo((name, body) => player.peer.sendEvent(name, body));
     this.weather.sendSyncTo(player);
     // OT3-81: NOT the whole set. A joiner gets the records it authored; every other one arrives the
@@ -377,7 +408,15 @@ export class WorldM7 {
     // join payload no longer grows with the records the world has ever made. An empty batch still
     // goes out: a client waiting on RecordsSync to know the set has arrived must not wait forever.
     player.knownRecords ??= new Set(); // (chat history may already have named some)
-    this.sendRecordsSync(player, this.ctx.records.authoredBy(player.accountKey).filter((r) => !r.quarantined));
+    // Finding 2766: an item they made can carry an enchantment somebody else made (the engine takes an equal one it has). The page
+    // drops one it has not got, and the item counts as given from here on: so those go first.
+    const mine = this.ctx.records.authoredBy(player.accountKey).filter((r) => !r.quarantined), others = new Map<string, CustomRecord>();
+    for (const r of mine) {
+      const dep = (r.data as { enchant?: unknown } | null)?.enchant;
+      const rec = typeof dep === 'string' && dep.startsWith('mp_enchantment_') ? this.ctx.records.get(dep) : undefined;
+      if (rec && !rec.quarantined && rec.byAccount !== player.accountKey) others.set(rec.recordNetId, rec);
+    }
+    this.sendRecordsSync(player, [...others.values(), ...mine]);
     // Finding 609: and those the join record names, whoever made them. The Welcome is no event, so
     // nothing shipped them: a friend's potion or sword in the pack was an unknown id to the page that
     // restored it, was not created, and the next declaration of the pack dropped it.
@@ -409,6 +448,31 @@ export class WorldM7 {
     if (missing) this.sendRecordsSync(player, missing);
   }
 
+  /** Finding 2678: this character's own clock as their engine counts it, DaysPassed * 24 + GameHour. */
+  private ownClockH(hours: number): number {
+    return absGameHours(this.ctx.cells.worldM7().time) - DAY_ONE_H + this.offsetBody(hours).clock;
+  }
+
+  /** Finding 2678: where the clock of a character with Corprus stands while they play and when they leave. A killed server hears of no
+   *  leave, and the beat (a minute) waits for the sweep (45 s): `goesOn` files up to two minutes on, so nothing they lived comes back. */
+  noteCorprusSeen(player: Player, goesOn = false): void {
+    const doc = player.system === true || !player.charId ? undefined : this.ctx.players?.getCached(player.charId);
+    if (doc?.corprus?.next === undefined) return;
+    const h = this.ownClockH(ownHours(doc)) + (goesOn ? Math.max(1, this.ctx.cells.worldM7().time.timeScale / 30) : 0);
+    this.ctx.players!.update(player.charId, (d) => { d.corprusSeenH = h; }, goesOn ? 'sweep' : 'debounced');
+  }
+
+  /** Finding 2678: at the login, before the record goes to the page: the next worsening as far ahead as it was when they left. */
+  corprusAtLogin(charId: string): void {
+    const doc = this.ctx.players?.getCached(charId), was = doc?.corprus?.next;
+    if (!doc || was === undefined) return;
+    const now = this.ownClockH(ownHours(doc) - this.daysAway(doc));
+    const next = corprusDue(was, now, doc.corprusSeenH);
+    // The clock with it: a login that is cut off before the world must not count the same absence twice.
+    this.ctx.players!.update(charId, (d) => { if (d.corprus) d.corprus.next = next; d.corprusSeenH = now; });
+    if (next - was >= 1) log('info', 'time.corprus_waited', { charId, hours: Math.round(next - was) });
+  }
+
   /** OT3-278: `sky` = the part of the offset the client's clock shows. Under the shared sky
    *  (default) only whole days: the sun the vampire sees is the sun the peer burns them by
    *  (spelleffects.cpp SunDamage on the peer's clock), and a rest never turns noon into night on
@@ -419,12 +483,71 @@ export class WorldM7 {
    *  player; the engine draws its sky clock - sky hours behind (DateTimeManager::getSkyTimeStamp),
    *  on the shared sun. `split` = the two differ by rule (the client holds its sky back from its
    *  own next rest on, before this answer). Under 'sky' the clock is the sky (OT3-278). */
-  private offsetBody(hours: number): { hours: number; sky: number; clock: number; split?: true } {
+  private offsetBody(hours: number): OffsetBody {
     const personalSky = this.ctx.restSky?.() === 'personal';
     const sky = personalSky ? hours : Math.floor(hours / 24) * 24;
     const split = !personalSky && (this.ctx.restClock?.() ?? 'character') === 'character';
     // clockOffsetHours (worldtime.ts) is the same rule: the journal's stamps follow it (finding 100).
     return split ? { hours, sky, clock: hours, split: true } : { hours, sky, clock: sky };
+  }
+
+  /** OT3-1063 finding 748: the world's clock as this character last lived it. */
+  noteClockSeen(player: Player, goesOn = false): void {
+    if (this.ctx.offlineDays?.() !== 'own' || player.system === true || !player.charId || !this.ctx.players?.getCached(player.charId)) return;
+    // They play on, and a killed server hears of no leave: as late as they can have been here before the next beat (a minute) is
+    // written with the ordinary sweep (45 s), so two minutes on, or a day they had begun would come back.
+    const t = this.ctx.cells.worldM7().time, h = absGameHours(t) + (goesOn ? Math.max(1, t.timeScale / 30) : 0);
+    this.ctx.players.update(player.charId, (doc) => { doc.clockSeenH = h; }, goesOn ? 'sweep' : 'debounced');
+  }
+
+  /** Finding 748: the whole days they were away that settleAway below will take off their calendar. */
+  private daysAway(doc: { clockSeenH?: number }): number {
+    if (this.ctx.offlineDays?.() !== 'own' || doc.clockSeenH === undefined) return 0;
+    return Math.max(0, Math.floor((absGameHours(this.ctx.cells.worldM7().time) - doc.clockSeenH) / 24) * 24);
+  }
+
+  /** OT3-1063 finding 748: THE DAYS A CHARACTER WAS LOGGED OUT DO NOT PASS FOR THEM. The world's
+   *  calendar runs on, about 30 days for one real one, and a mercenary's 30-day contract, a rented
+   *  room and Corprus ran down with it while the player slept. Whole days only: the hour stays the
+   *  world's, under the one sun everybody sees. Their calendar never goes back: at most the whole days
+   *  since they were last here come off. A character from before this has no stamp and loses nothing.
+   *  Switched off again (or started without its config), the days that did not pass stay unlived: let in, months of them would pass at one
+   *  login, for good. From then on the calendar runs on for them as for everybody. */
+  private settleAway(player: Player): void {
+    const doc = this.ctx.players?.getCached(player.charId);
+    if (player.system === true || !doc) return;
+    if (this.ctx.offlineDays?.() !== 'own') { // only the stamp goes: switched on again, the days played meanwhile are no days away
+      if (doc.clockSeenH !== undefined) this.ctx.players!.update(player.charId, (d) => { delete d.clockSeenH; });
+    } else if (doc.clockSeenH !== undefined) {
+      const away = this.daysAway(doc);
+      if (away > 0) {
+        this.ctx.players!.update(player.charId, (d) => { d.awayHours = (d.awayHours ?? 0) + away; });
+        log('info', 'time.away', { player: player.name, days: away / 24 });
+      }
+    }
+    this.noteClockSeen(player, true);
+  }
+
+  /** Finding 2501 (wolfnight.ts): this character's own clock goes on to the morning that ends their night as a werewolf,
+   *  or to the hour at which the Ring of Hircine lets them go. */
+  endWolfNight(player: Player): void {
+    const body = this.wolfMoved(player);
+    if (body) player.peer.sendEvent('TimeOffset', { ...body, now: true }); // in one step: they stand among people
+  }
+
+  /** The offset they have now; undefined: not moved. A second call finds them past that hour, and moves nothing. */
+  private wolfMoved(player: Player): OffsetBody | undefined {
+    const doc = this.ctx.players?.getCached(player.charId);
+    if (!this.ctx.wolfDeathEndsNight?.() || !doc || player.system === true) return;
+    if (player.quietTurn !== true) return; // an older page turns them back before the whole town: a known werewolf for good, and a bounty
+    const was = ownHours(doc), before = this.offsetBody(was).clock;
+    const t = this.ctx.cells.worldM7().time, ring = hoursToRingsEnd(doc, t, before), hours = ring ?? hoursToMorning(doc, t, before);
+    if (hours === undefined) return;
+    const body = this.offsetBody(was + hours);
+    if (Math.abs(body.clock - before - hours) > 0.01) return; // their clock is the shared sky ([rules] restClock = "sky"): no morning of their own
+    this.ctx.players!.update(player.charId, (d) => { d.timeOffsetHours = (d.timeOffsetHours ?? 0) + hours; d.wolfEnded = true; }, 'now');
+    log('info', 'time.wolf_morning', { player: player.name, hours: Math.round(hours * 100) / 100, ...(ring === undefined ? {} : { ring: true }) });
+    return body;
   }
 
   /** OT3-108: a rest/wait moves this character's clock offset, never the world's. */
@@ -443,6 +566,7 @@ export class WorldM7 {
       // and a double holds whole hours exactly far past any character's lifetime.
       total = (doc.timeOffsetHours ?? 0) + hours;
       doc.timeOffsetHours = total;
+      total = ownHours(doc); // finding 748
     });
     noteTimeSkip(player, hours); // OT3-968: items recharge over the skipped hours
     log('info', 'time.personal', { from: player.name, hours, total });
@@ -542,7 +666,9 @@ export class WorldM7 {
         : msg('srv.records.masked', { what, kind: kindMsg }));
     }
     const json = JSON.stringify(jsData);
-    this.recordQueue = this.recordQueue
+    const names = recordRefsIn(jsData); // finding 2765: judged above; its enchantment stays until this record is stored and names it
+    this.namedInQueue.add(names);
+    const store = (): void => { this.recordQueue = this.recordQueue
       .then(async () => {
         // #60/#323: an identical body (same kind, same data) is the SAME record -- two players
         // brewing the same potion share one id instead of bloating the doc (a spell or an enchantment is its maker's: findings 1691, 1696). Looked up inside
@@ -560,14 +686,12 @@ export class WorldM7 {
           if (masked.length > 0) this.ctx.noteRecordTexts?.(player, kind, existing.recordNetId, texts);
           return;
         }
-        if (this.ctx.records.countBy(accountKey) >= MAX_RECORDS_PER_ACCOUNT) await this.evictAccountIfDue(accountKey); // finding 041
         if (this.ctx.records.countBy(accountKey) >= MAX_RECORDS_PER_ACCOUNT) {
           metrics.recordsRefused.inc();
           log('warn', 'records.dropped', { from: player.name, account: accountKey, why: 'per-player quota', cap: MAX_RECORDS_PER_ACCOUNT });
           this.ctx.roster.get(playerId)?.peer.sendEvent('RecordCreateRefused', { tempId, reason: 'record quota reached' });
           return;
         }
-        if (this.ctx.records.count() >= EVICT_AT) await this.evictIfDue();
         if (this.ctx.records.count() >= MAX_CUSTOM_RECORDS) {
           // Refused after the dedupe: a duplicate mints nothing, so it is never the record
           // that hits the ceiling. #323: the client is told, so it can fail loudly instead of
@@ -596,7 +720,22 @@ export class WorldM7 {
         // OT3-81: no push to the rest of the world. Whoever is shown an item bearing this id is sent
         // the record first (deliverRecords), which is when it can matter to them.
       })
-      .catch((err) => log('error', 'records.create_failed', { error: String(err) }));
+      .catch((err) => log('error', 'records.create_failed', { error: String(err) }))
+      .finally(() => this.namedInQueue.delete(names)); };
+    const room = this.ctx.records.findByContent(kind, json, accountKey) ? undefined : this.roomFor(accountKey);
+    if (room) void room.then(store); else store();
+  }
+
+  /** Findings 041 and 2811: asks for a clean-up in good time, waiting for nobody. A promise only where nothing more can be stored now: the
+   *  one who asks waits for it, outside the queue, so that everybody else's things are stored meanwhile. */
+  private roomFor(accountKey: string): Promise<void> | undefined {
+    const mine = this.ctx.records.countBy(accountKey), all = this.ctx.records.count();
+    const asked = [mine >= ACCOUNT_EVICT_AT ? this.evictAccountIfDue(accountKey) : undefined, all >= EVICT_AT ? this.evictIfDue() : undefined];
+    if (mine < MAX_RECORDS_PER_ACCOUNT && all < MAX_CUSTOM_RECORDS) return undefined;
+    return new Promise((resolve) => {
+      const late = setTimeout(resolve, ROOM_WAIT_MS);
+      void Promise.all(asked).then(() => { clearTimeout(late); resolve(); });
+    });
   }
 
   /** OT3-581: a book whose text would take its author past BOOK_TEXT_BUDGET. */
@@ -612,29 +751,45 @@ export class WorldM7 {
   }
 
   private lastEvictAt = 0;
+  // Finding 2765: read when the rows are picked, not when the clean-up is asked for: another record can be sent in while the stores flush.
+  private readonly namedInQueue = new Set<string[]>();
   private readonly accountEvictAt = new Map<string, number>(); // OT3-1063 finding 041
+  // Finding 2811: who asks while a clean-up runs waits for that one ('' = the whole store's); two never read at the same time.
+  private readonly evicting = new Map<string, Promise<void>>();
+  private evictQueue: Promise<void> = Promise.resolve();
+  private readonly stopping = new AbortController();
+  private evict(who: string, run: () => Promise<void>): Promise<void> {
+    const p = this.evictQueue.then(() => (this.stopping.signal.aborted ? undefined : run())).finally(() => this.evicting.delete(who));
+    this.evicting.set(who, p);
+    return this.evictQueue = p;
+  }
 
-  /** OT3-1063 finding 041: free this account's unreferenced records, at most once per cooldown. */
-  async evictAccountIfDue(accountKey: string, now = Date.now()): Promise<void> {
-    if (!this.ctx.evictRecords) return;
+  /** OT3-1063 finding 041: free this account's unreferenced records, at most once per cooldown. Never rejects. */
+  evictAccountIfDue(accountKey: string, now = Date.now()): Promise<void> {
+    const running = this.evicting.get(accountKey);
+    if (running) return running;
     const at = this.accountEvictAt.get(accountKey);
-    if (at !== undefined && now - at < ACCOUNT_EVICT_COOLDOWN_MS) return;
+    if (!this.ctx.evictRecords || (at !== undefined && now - at < ACCOUNT_EVICT_COOLDOWN_MS)) return Promise.resolve();
     if (this.accountEvictAt.size >= 1_000) {
       for (const [k, t] of this.accountEvictAt) if (now - t >= ACCOUNT_EVICT_COOLDOWN_MS) this.accountEvictAt.delete(k);
     }
     this.accountEvictAt.set(accountKey, now);
-    try {
-      const r = await this.ctx.evictRecords(ACCOUNT_EVICT_TO, { key: accountKey, protectNewest: ACCOUNT_PROTECT_NEWEST });
+    return this.evict(accountKey, async () => { try {
+      const r = await this.ctx.evictRecords!(ACCOUNT_EVICT_TO, { key: accountKey, protectNewest: ACCOUNT_PROTECT_NEWEST }, () => [...this.namedInQueue].flat(), this.stopping.signal);
       log('info', 'records.account_evicted', { account: accountKey, evicted: r.evicted, ok: r.ok, left: this.ctx.records.countBy(accountKey) });
-    } catch (err) { log('error', 'records.evict_failed', { account: accountKey, error: String(err) }); }
+    } catch (err) { log('error', 'records.evict_failed', { account: accountKey, error: String(err) }); } });
   }
-  /** OT3-377: make room by evicting unreferenced records, when the cooldown allows. */
-  async evictIfDue(now = Date.now()): Promise<void> {
-    if (!this.ctx.evictRecords) return;
+  /** OT3-377: make room by evicting unreferenced records, when the cooldown allows. Never rejects. */
+  evictIfDue(now = Date.now()): Promise<void> {
+    const running = this.evicting.get('');
+    if (running) return running;
+    if (!this.ctx.evictRecords) return Promise.resolve();
     const full = this.ctx.records.count() >= MAX_CUSTOM_RECORDS;
-    if (now - this.lastEvictAt < (full ? EVICT_CEILING_COOLDOWN_MS : EVICT_COOLDOWN_MS)) return;
+    if (now - this.lastEvictAt < (full ? EVICT_CEILING_COOLDOWN_MS : EVICT_COOLDOWN_MS)) return Promise.resolve();
     this.lastEvictAt = now;
-    try { await this.ctx.evictRecords(EVICT_TO); } catch (err) { log('error', 'records.evict_failed', { error: String(err) }); }
+    return this.evict('', async () => {
+      try { await this.ctx.evictRecords!(EVICT_TO, undefined, () => [...this.namedInQueue].flat(), this.stopping.signal); } catch (err) { log('error', 'records.evict_failed', { error: String(err) }); }
+    });
   }
 
   // ---------------------------------------------------------- cell resets
@@ -759,24 +914,47 @@ export class WorldM7 {
     if (player.system || !this.ctx.players) return;
     if (++this.mapTileWindow(player).asks > MAX_TILE_ASKS_PER_MIN) return;
     const all = mapTilesOf(this.ctx.players.database, player.charId);
-    // Finding 707: a much-travelled map is over 1 MB, and a client with 1 MB unread is dropped (and asks
-    // again): one part at a time, the next when the line has taken the last ones.
-    clearTimeout(this.mapPumps.get(player));
+    const parts = Array.from({ length: Math.max(1, Math.ceil(all.length / TILES_PER_REPLY)) },
+      (_, i) => ({ tiles: all.slice(i * TILES_PER_REPLY, (i + 1) * TILES_PER_REPLY) }));
+    this.pump(this.mapPumps, player, 'WorldMapTiles', parts);
+  }
+  private readonly mapPumps = new WeakMap<Player, ReturnType<typeof setTimeout>>();
+
+  // Finding 707: a much-travelled map is over 1 MB, and a client with 1 MB unread is dropped (and asks
+  // again): one part at a time, the next when the line has taken the last ones.
+  private pump(pumps: WeakMap<Player, ReturnType<typeof setTimeout>>, player: Player, event: string, parts: readonly object[]): void {
+    clearTimeout(pumps.get(player));
     const part = (i: number): void => {
       if (i > 0 && this.ctx.roster.get(player.id) !== player) return;
       const behind = i > 0 && (player.peer.bufferedBytes ?? 0) > TILE_LINE_BYTES;
       if (!behind) {
-        const last = i + TILES_PER_REPLY >= all.length;
-        player.peer.sendEvent('WorldMapTiles', { tiles: all.slice(i, i + TILES_PER_REPLY) as never, ...(last ? { last: true } : {}) });
-        if (last) { this.mapPumps.delete(player); return; }
+        const last = i + 1 >= parts.length;
+        player.peer.sendEvent(event, { ...parts[i], ...(last ? { last: true } : {}) } as never);
+        if (last) { pumps.delete(player); return; }
       }
-      const t = guardedTimeout('map_tiles', () => part(behind ? i : i + TILES_PER_REPLY), behind ? 100 : 15);
+      const t = guardedTimeout('map_tiles', () => part(behind ? i : i + 1), behind ? 100 : 15);
       t.unref?.();
-      this.mapPumps.set(player, t);
+      pumps.set(player, t);
     };
     part(0);
   }
-  private readonly mapPumps = new WeakMap<Player, ReturnType<typeof setTimeout>>();
+
+  // Finding 2820: C->S RoomsWalked {rooms={{cellKey, walked}}}: how far the character has walked a room's own map.
+  private roomsWalked(player: Player, body: LTable): void {
+    if (player.system || !this.ctx.players) return;
+    const rooms = ++this.mapTileWindow(player).n > MAX_TILE_MSGS_PER_MIN ? 'rate' : parseRooms(body.get('rooms'), MAX_CELL_KEY);
+    if (typeof rooms === 'string') { log('warn', 'map.rooms_dropped', { from: player.name, why: rooms }); return; }
+    try { putRooms(this.ctx.players.database, player.charId, rooms); }
+    catch (err) { log('warn', 'map.rooms_failed', { from: player.name, error: String(err) }); } // a map, never the session
+  }
+
+  // C->S RoomsWalkedGet {}: once a page; answered in parts, the last one marked, also when there is nothing.
+  private roomsWalkedGet(player: Player): void {
+    if (player.system || !this.ctx.players) return;
+    if (++this.mapTileWindow(player).asks > MAX_TILE_ASKS_PER_MIN) return;
+    this.pump(this.roomPumps, player, 'RoomsWalked', roomsOf(this.ctx.players.database, player.charId).map((rooms) => ({ rooms })));
+  }
+  private readonly roomPumps = new WeakMap<Player, ReturnType<typeof setTimeout>>();
 
   // Finding 558: C->S MapShown {names}: the places ShowMap marked on this character's world map.
   private mapShown(player: Player, body: LTable): void {

@@ -2,12 +2,14 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "globalmap.hpp"
 
+#include <cmath>
 #include <cstdlib>
 
 #include <osg/Geometry>
 #include <osg/Group>
 #include <osg/Image>
 #include <osg/Texture2D>
+#include <osg/Timer>
 
 #include <osgDB/WriteFile>
 
@@ -22,6 +24,7 @@
 
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/nodecallback.hpp>
+#include <components/sceneutil/rendertargets.hpp>
 #include <components/sceneutil/workqueue.hpp>
 
 #include <components/vfs/pathutil.hpp>
@@ -34,6 +37,7 @@
 
 #include "../mwworld/esmstore.hpp"
 
+#include "smoothmap.hpp"
 #include "vismask.hpp"
 
 #ifdef OMW_WEBGPU
@@ -161,7 +165,7 @@ namespace MWRender
     {
     public:
         CreateMapWorkItem(int width, int height, int minX, int minY, int maxX, int maxY, int cellSize,
-            const MWWorld::Store<ESM::Land>& landStore, osg::ref_ptr<osg::Image> colorLut)
+            const MWWorld::Store<ESM::Land>& landStore, osg::ref_ptr<osg::Image> colorLut, bool smooth)
             : mWidth(width)
             , mHeight(height)
             , mMinX(minX)
@@ -171,11 +175,53 @@ namespace MWRender
             , mCellSize(cellSize)
             , mLandStore(landStore)
             , mColorLut(colorLut)
+            , mSmooth(smooth)
         {
+        }
+
+        // OT3-1520: the heights between the samples, over the borders of the cells too, and at the coast each texel by
+        // how much of it is land. The mask gets the same share, and with it the pictures of the explored cells.
+        void drawSmooth(osg::Image& image, osg::Image& alphaImage, int x, int y) const
+        {
+            const ESM::Land* lands[2][2];
+            for (int north = 0; north < 2; ++north)
+                for (int east = 0; east < 2; ++east)
+                    lands[north][east] = mLandStore.search(x + east, y + north);
+            const SmoothMap::Cell cell([&](bool east, bool north, int sampleX, int sampleY) {
+                const ESM::Land* land = lands[north][east];
+                if (land == nullptr || !(land->mDataTypes & ESM::Land::DATA_WNAM))
+                    return SmoothMap::sNoLand;
+                return static_cast<int>(land->mWnam[sampleY * SmoothMap::sSamples + sampleX]);
+            });
+            const auto color = [&](float place) {
+                const float below = std::floor(place);
+                const osg::Vec4 a = mColorLut->getColor(static_cast<unsigned>(below), 0);
+                if (place == below)
+                    return a;
+                return a + (mColorLut->getColor(static_cast<unsigned>(below) + 1, 0) - a) * (place - below);
+            };
+            const bool flat = cell.isFlat(); // most of the open sea
+            SmoothMap::Texel texel = SmoothMap::texel(cell, 0, 0, mCellSize);
+            for (int cellY = 0; cellY < mCellSize; ++cellY)
+                for (int cellX = 0; cellX < mCellSize; ++cellX)
+                {
+                    if (!flat)
+                        texel = SmoothMap::texel(cell, cellX, cellY, mCellSize);
+                    const int texelX = (x - mMinX) * mCellSize + cellX;
+                    const int texelY = (y - mMinY) * mCellSize + cellY;
+                    osg::Vec4 mixed;
+                    if (texel.mLand > 0.f)
+                        mixed += color(texel.mLandPalette) * texel.mLand;
+                    if (texel.mLand < 1.f)
+                        mixed += color(texel.mSeaPalette) * (1.f - texel.mLand);
+                    image.setColor(mixed, texelX, texelY);
+                    alphaImage.setColor(osg::Vec4(0.f, 0.f, 0.f, texel.mLand), texelX, texelY);
+                }
         }
 
         void doWork() override
         {
+            const osg::Timer_t start = osg::Timer::instance()->tick();
             osg::ref_ptr<osg::Image> image = new osg::Image;
             image->allocateImage(mWidth, mHeight, 1, GL_RGB, GL_UNSIGNED_BYTE);
 
@@ -186,6 +232,12 @@ namespace MWRender
             {
                 for (int y = mMinY; y <= mMaxY; ++y)
                 {
+                    if (mSmooth)
+                    {
+                        drawSmooth(*image, *alphaImage, x, y);
+                        continue;
+                    }
+
                     const ESM::Land* land = mLandStore.search(x, y);
 
                     for (int cellY = 0; cellY < mCellSize; ++cellY)
@@ -216,6 +268,10 @@ namespace MWRender
                     }
                 }
             }
+
+            Log(Debug::Info) << "World map drawn in "
+                             << std::lround(osg::Timer::instance()->delta_m(start, osg::Timer::instance()->tick()))
+                             << " ms" << (mSmooth ? ", smooth" : "");
 
             mBaseTexture = new osg::Texture2D;
             mBaseTexture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
@@ -254,6 +310,7 @@ namespace MWRender
         int mCellSize;
         const MWWorld::Store<ESM::Land>& mLandStore;
         osg::ref_ptr<osg::Image> mColorLut;
+        bool mSmooth;
 
         osg::ref_ptr<osg::Texture2D> mBaseTexture;
         osg::ref_ptr<osg::Texture2D> mAlphaTexture;
@@ -344,7 +401,8 @@ namespace MWRender
         }
 
         mWorkItem = new CreateMapWorkItem(
-            mWidth, mHeight, mMinX, mMinY, mMaxX, mMaxY, cellSize, esmStore.get<ESM::Land>(), colorLut);
+            mWidth, mHeight, mMinX, mMinY, mMaxX, mMaxY, cellSize, esmStore.get<ESM::Land>(), colorLut,
+            Settings::map().mWebSmoothWorldMap);
         mWorkQueue->addWorkItem(mWorkItem);
     }
 
@@ -394,6 +452,7 @@ namespace MWRender
         // worth doing on its own merits.
         camera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
         camera->attach(osg::Camera::COLOR_BUFFER, mOverlayTexture);
+        SceneUtil::makeTargetsBeforeDraw(*camera); // OT3-3289
 
         // no need for a depth buffer
         camera->setImplicitBufferAttachmentMask(osg::DisplaySettings::IMPLICIT_COLOR_BUFFER_ATTACHMENT);

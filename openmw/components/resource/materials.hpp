@@ -4,6 +4,7 @@
 #define OPENMW_COMPONENTS_RESOURCE_MATERIALS_H
 
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
@@ -58,8 +59,8 @@ namespace Resource
     {
     public:
         /// Throws std::runtime_error on malformed input (the message names the entry). "" parses to
-        /// a table whose every lookup is the built-in default.
-        static MaterialTable parse(std::string_view yaml);
+        /// a table whose every lookup is the built-in default. `agedIron`: the rule `aged-iron` counts, before the others.
+        static MaterialTable parse(std::string_view yaml, bool agedIron = false);
 
         /// The material of a texture by its VFS path (any case, either slash; "textures/" and the
         /// extension are dropped, so "Textures\\Tx_Dwrv_Wall60.dds" and "tx_dwrv_wall60" agree).
@@ -71,6 +72,8 @@ namespace Resource
         const Material& defaultMaterial() const { return mDefault; }
         std::size_t classCount() const { return mClasses.size(); }
         std::size_t ruleCount() const { return mRules.size(); }
+        /// A number of the text it was parsed from: another table, another number.
+        std::uint32_t hash() const { return mHash; }
 
         /// OT3-2213: may this texture repeat itself as grain up close? (`grain`: whole names, no globs)
         bool hasGrain(std::string_view path) const { return mGrain.contains(baseName(path)); }
@@ -88,6 +91,7 @@ namespace Resource
             std::string mClass;
             std::vector<std::string> mGlobs;
         };
+        std::uint32_t mHash = 0;
         Material mDefault;
         std::map<std::string, Material, std::less<>> mClasses;
         std::vector<Rule> mRules;
@@ -100,8 +104,9 @@ namespace Resource
 
     /// The table the engine loaded once from the VFS (materials/materials.yaml); an absent or
     /// malformed file logs and gives the built-in default (everything shades as today).
-    /// `file` counts on the first call only (engine.cpp, before any other thread runs).
-    const MaterialTable& sharedMaterials(const VFS::Manager* vfs, const char* file = "materials/materials.yaml");
+    /// `file` and `agedIron` count on the first call only (engine.cpp, before any other thread runs).
+    const MaterialTable& sharedMaterials(
+        const VFS::Manager* vfs, const char* file = "materials/materials.yaml", bool agedIron = false);
 }
 
 #endif

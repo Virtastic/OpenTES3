@@ -522,6 +522,7 @@ export class AccountStore {
       const disk = JSON.parse(row.doc) as Account;
       for (const k of Object.keys(account)) if (!(k in disk)) delete (account as unknown as Record<string, unknown>)[k];
       Object.assign(account, disk);
+      this.withOwed(account); // finding 2836: whatever is written of the account next takes it along
     } catch { /* keep ours */ }
     const out = fn(account);
     if (out === undefined) return undefined; // the mutation declined; nothing to write
@@ -543,7 +544,7 @@ export class AccountStore {
     // hid a ban made elsewhere from a player who rejoined within the 30 s flush window.
     const row = this.db.prepare('SELECT doc FROM accounts WHERE key = ?').get(key) as
       { doc: string } | undefined;
-    const loaded = row ? { ...(JSON.parse(row.doc) as Account), ...this.dirty.get(key) } : undefined;
+    const loaded = row ? this.withOwed({ ...(JSON.parse(row.doc) as Account), ...this.dirty.get(key) }) : undefined;
     if (loaded) this.cache.set(key, loaded);
     // Row gone but cached: deletion raced us; the delete path owns cache eviction.
     return loaded ?? cached;
@@ -639,17 +640,36 @@ export class AccountStore {
 
   /** Write a provisional character into the account, now that creation has finished. Same cap
    *  as createCharacter — the check has to happen HERE, since nothing was reserved up front. */
-  adoptCharacter(account: Account, charId: string, name: string): CharacterSummary | 'full' | 'exists' {
-    return this.mutate(account, (doc) => {
-      const chars = (doc.characters ??= []);
-      if (chars.some((c) => c.id === charId)) return 'exists' as const;
-      if (chars.length >= MAX_CHARACTERS) return 'full' as const;
-      const now = new Date().toISOString();
-      const char: CharacterSummary = { id: charId, name, createdAt: now, lastPlayedAt: now, completed: true };
-      chars.push(char);
-      return char;
-    }) ?? 'full';
+  adoptCharacter(account: Account, charId: string, name: string): CharacterSummary | 'full' | 'exists' | 'later' {
+    const now = new Date().toISOString();
+    const char: CharacterSummary = { id: charId, name, createdAt: now, lastPlayedAt: now, completed: true };
+    try {
+      return this.mutate(account, (doc) => {
+        const chars = (doc.characters ??= []);
+        if (chars.some((c) => c.id === charId)) return 'exists' as const;
+        if (chars.length >= MAX_CHARACTERS) return 'full' as const;
+        chars.push(char);
+        return char;
+      }) ?? 'full';
+    } catch (err) { // finding 2836: a full disk; said once by the page, so it is kept here until it is written
+      this.owedSlots.set(charId, { account, char });
+      log('error', 'accounts.slot_flush_failed', { account: account.name, charId, error: String(err) });
+      return 'later';
+    }
   }
+  /** Finding 2836: finished characters whose slot could not be written yet; every flush() tries again. */
+  private readonly owedSlots = new Map<string, { account: Account; char: CharacterSummary }>();
+  /** ...and meanwhile they are on the account all the same: a login by an id without a slot is a new game, which begins the record anew. */
+  private withOwed(doc: Account): Account {
+    for (const { account, char } of this.owedSlots.values()) {
+      if (account.name.toLowerCase() !== doc.name.toLowerCase() || doc.deletedCharacters?.includes(char.id)) continue;
+      const chars = (doc.characters ??= []);
+      if (chars.length < MAX_CHARACTERS && !chars.some((c) => c.id === char.id)) chars.push({ ...char });
+    }
+    return doc;
+  }
+  /** OT3-3767. */
+  owedSlotIds(): string[] { return [...this.owedSlots.keys()]; }
 
   createCharacter(account: Account, name: string): CharacterSummary | 'full' {
     return this.mutate(account, (doc) => {
@@ -677,12 +697,16 @@ export class AccountStore {
   // disk — the slot then looked like an unfinished creation on the next login. It fires once
   // per character, so the cost is nothing.
   completeCharacter(account: Account, charId: string): void {
-    this.mutate(account, (doc) => {
-      const char = doc.characters?.find((c) => c.id === charId);
-      if (!char || char.completed) return undefined;
-      char.completed = true;
-      return true as const;
-    });
+    try {
+      this.mutate(account, (doc) => {
+        const char = doc.characters?.find((c) => c.id === charId);
+        if (!char || char.completed) return undefined;
+        char.completed = true;
+        return true as const;
+      });
+    } catch (err) { // finding 2835: a join asks this too, for a character without the mark; the next login tries again
+      log('warn', 'accounts.completed_flush_failed', { account: account.name, charId, error: String(err) });
+    }
   }
 
   // Delete a character slot. The slot record goes; the character's PlayerDoc is erased by the
@@ -691,7 +715,7 @@ export class AccountStore {
   deleteCharacter(account: Account, charId: string): boolean {
     // No precheck against the caller's copy: mutate() re-reads the doc by key, so a check out
     // here can only disagree with the one inside. The closure below is the whole decision.
-    return this.mutate(account, (doc) => {
+    const gone = this.mutate(account, (doc) => {
       const list = doc.characters;
       if (!list) return undefined;
       const at = list.findIndex((c) => c.id === charId);
@@ -702,6 +726,8 @@ export class AccountStore {
       doc.deletedCharacters = tomb.slice(0, 64);
       return true as const;
     }) === true;
+    if (gone) this.owedSlots.delete(charId); // finding 2836: or the next flush() gave the deleted character its place back
+    return gone;
   }
 
   // Chargen is where a character is really named; the name reaches the server in the
@@ -798,13 +824,43 @@ export class AccountStore {
     return rows.length === 1 ? { charId: rows[0]!.id!, key: rows[0]!.key, name: rows[0]!.name! } : undefined;
   }
 
+  /** Finding 2866: whom a letter is for. A name on a letter is what people can read, over heads, in chat and in every
+   *  list: the PUBLIC name, as a friend request or a whisper takes it (`online`: whoever is called that in the world). A
+   *  public name stands for the character that player is in the world with (`playing`), else the one they played last.
+   *  OT3-3805: a character's own name is shown to nobody but its player (`sender`), who may write to another of theirs by
+   *  it; anybody else's is a name nobody has. */
+  letterTo(name: string, sender: string, online: (name: string) => string | undefined, playing: (accountKey: string) => string | undefined):
+  { charId: string; key: string; name: string } | undefined {
+    const asked = name.trim();
+    // Last, an account without a public name, which goes by its own; one that has a public name, or an address for its own, does not.
+    const key = this.keyForUsername(asked) ?? online(asked)
+      ?? (!asked.includes('@') && this.usernameOf(asked) === undefined && this.existsNow(asked) ? asked.toLowerCase() : undefined);
+    const rows = (this.db.prepare(
+      `SELECT json_extract(c.value, '$.id') AS id, json_extract(c.value, '$.name') AS name, json_extract(c.value, '$.lastPlayedAt') AS at
+        FROM accounts, json_each(accounts.doc, '$.characters') c WHERE accounts.key = ?`,
+    ).all(key ?? sender) as { id: string | null; name: string | null; at: string | null }[]).filter((r) => r.id);
+    if (key === undefined) {
+      const own = rows.find((r) => r.name && characterNameKey(r.name) === characterNameKey(asked));
+      return own ? { charId: own.id!, key: sender, name: own.name! } : undefined;
+    }
+    const now = playing(key);
+    const to = rows.find((r) => r.id === now) ?? rows.sort((a, b) => ((a.at ?? '') < (b.at ?? '') ? 1 : -1))[0];
+    return to ? { charId: to.id!, key, name: to.name || name } : undefined;
+  }
+
   touchCharacter(account: Account, charId: string): void {
-    this.mutate(account, (doc) => {
-      const char = doc.characters?.find((c) => c.id === charId);
-      if (!char) return undefined;
-      char.lastPlayedAt = new Date().toISOString();
-      return true as const;
-    });
+    // Finding 2835: a date that could not be written (full disk, locked database) threw out of the join, after the way back in
+    // had been spent: whoever lost the line then was out until saving worked again. A stamp keeps nobody out.
+    try {
+      this.mutate(account, (doc) => {
+        const char = doc.characters?.find((c) => c.id === charId);
+        if (!char) return undefined;
+        char.lastPlayedAt = new Date().toISOString();
+        return true as const;
+      });
+    } catch (err) {
+      log('warn', 'accounts.last_played_flush_failed', { account: account.name, charId, error: String(err) });
+    }
   }
 
   /** Finding 1791: somebody else has a handle that looks the same ("KaIdor" beside "Kaldor"). The index row holds small
@@ -1044,6 +1100,7 @@ export class AccountStore {
     const key = name.toLowerCase();
     this.cache.delete(key);
     this.dirty.delete(key);
+    for (const [id, o] of [...this.owedSlots]) if (o.account.name.toLowerCase() === key) this.owedSlots.delete(id);
     // keysOnDisk too, or existsNow keeps answering true for an account whose row is about to
     // be unlinked — which made a deleted account still resolve for friend-request name lookup
     // until the next restart.
@@ -1065,6 +1122,11 @@ export class AccountStore {
   // reverted ranks, bans, dashboard roles and passwords set elsewhere since. A row that is gone
   // was erased; writing it back would resurrect the account.
   async flush(): Promise<void> {
+    const owed = [...this.owedSlots];
+    this.owedSlots.clear();
+    for (const [charId, o] of owed) {
+      if (this.adoptCharacter(o.account, charId, o.char.name) === 'full') log('warn', 'character.adopt_full', { account: o.account.name, charId });
+    }
     const pending = [...this.dirty];
     this.dirty.clear();
     for (const [key, patch] of pending) {

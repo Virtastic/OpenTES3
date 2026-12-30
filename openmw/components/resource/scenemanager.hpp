@@ -4,9 +4,12 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 
 #include <osg/Texture>
 #include <osg/ref_ptr>
@@ -129,9 +132,19 @@ namespace Resource
         void setPbrLite(bool on, bool painted);
 
         /// OT3-2213: even materials show their own grain up close (lib/material/grain.glsl).
-        void setSelfGrain(bool on) { mSelfGrain = on; }
+        /// `flatAngle`: by the finer direction of a texture seen at a flat angle (OT3-3650).
+        void setSelfGrain(bool on, bool flatAngle)
+        {
+            mSelfGrain = on;
+            mGrainAmount = flatAngle ? 2.f : 1.f;
+        }
+        /// What a listed texture hands the shader: 1, or 2 for the far reach (lib/material/grain.glsl).
+        float getGrainAmount() const { return mGrainAmount; }
         /// May this texture? False for an atlas, which has no name: four times its coordinates is another tile.
         bool hasSelfGrain(const osg::Texture2D* diffuse) const;
+
+        /// OT3-1264: waterfalls are lit as water (sceneutil/whitewater.hpp). Needs PBR-lite.
+        void setWhiteWater(bool on) { mWhiteWater = on; }
 
         /// OT3-1253: plants loaded from now on bend in the wind (sceneutil/windsway.hpp).
         void setWindSway(bool on) { mWindSway = on; }
@@ -167,6 +180,18 @@ namespace Resource
         ///  If even the error marker mesh can not be found, an exception is thrown.
         /// @note Thread safe.
         osg::ref_ptr<const osg::Node> getTemplate(VFS::Path::NormalizedView path, bool compile = true);
+
+        /// OT3-2501: the template with the file's own triangles, for what is drawn far away or by the
+        /// thousand (distant paging, groundcover). The same as getTemplate unless round outlines are on and
+        /// the mesh is of a kind that gets them; then it is cached on its own.
+        osg::ref_ptr<const osg::Node> getDistantTemplate(VFS::Path::NormalizedView path, bool compile = true);
+
+        /// OT3-2501: how many vertices round outlines added to getTemplate(path). Paging leaves them out when
+        /// it decides what to merge, so the draws stay the same.
+        unsigned getRoundVertices(VFS::Path::NormalizedView path) const;
+
+        /// OT3-2501: rounder outlines for round things (Nif::roundFile). Set before the first load.
+        void setRoundOutlines(bool enabled) { mRoundOutlines = enabled; }
 
         /// Clone osg::Node safely.
         /// @note Thread safe.
@@ -204,6 +229,9 @@ namespace Resource
 
         osgUtil::IncrementalCompileOperation* getIncrementalCompileOperation();
 
+        /// OT3-3712: does \a loaded (from getTemplate) still wait to be handed to the graphics card in the background?
+        bool isCompiling(const osg::Object* loaded) const;
+
         Resource::ImageManager* getImageManager();
 
         /// @param mask The node mask to apply to loaded particle system nodes.
@@ -213,6 +241,10 @@ namespace Resource
         /// optimizer can merge them (SceneUtil::atlasTextures). Set before the first load.
         /// OT3-1069: also published to the page (globalThis.__omwAtlas.on) for the telemetry line.
         void setTextureAtlas(bool enabled);
+
+        /// OT3-1245: textures that stay out of the atlases, by their file's name and the model's: an atlas has no name to
+        /// find them by afterwards. Set before the first load; asked on any thread.
+        void setAtlasKeeps(std::function<bool(std::string_view texture, std::string_view model)> keeps);
 
         /// @warning It is unsafe to call this method while the draw thread is using textures! call
         /// Viewer::stopThreading first.
@@ -278,6 +310,12 @@ namespace Resource
 
         unsigned int mParticleSystemMask;
         bool mTextureAtlas = false;
+        std::function<bool(std::string_view, std::string_view)> mAtlasKeeps;
+        bool mRoundOutlines = false;
+        mutable std::mutex mRoundVerticesMutex;
+        std::map<std::string, unsigned, std::less<>> mRoundVertices;
+
+        osg::ref_ptr<const osg::Node> getTemplate(VFS::Path::NormalizedView path, bool compile, bool distant);
         std::atomic<std::int64_t> mAtlasPublishedMs{ -1 };
         std::atomic<std::int64_t> mAtlasLoggedPeakStep{ 0 };
         std::atomic<std::uint64_t> mAtlasLoggedBudget{ 0 };
@@ -286,6 +324,8 @@ namespace Resource
         bool mAutoUseSpecularMaps = false;
         bool mPbrLite = false;
         bool mSelfGrain = false;
+        bool mWhiteWater = false;
+        float mGrainAmount = 1.f;
         bool mWindSway = false;
         bool mPbrPainted = true;
         bool mConvertAlphaTestToAlphaToCoverage = false;

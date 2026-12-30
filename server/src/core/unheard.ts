@@ -8,7 +8,8 @@ import { argSig, stateSlot, type OrderInput } from './scriptorders';
 
 export class Unheard {
   static MAX_WAIT_MS = 5 * 60_000;
-  static MAX_PER_CHAR = 64;
+  /** As ScriptOrders.MAX_CELL_WAIT: seven spells for each of a lair's ten vampires are one frame. */
+  static MAX_PER_CHAR = 80;
   private readonly byChar = new Map<string, Map<string, { o: OrderInput; at: number }>>();
 
   private static key(o: OrderInput): string { return `${o.ref.key}|${o.kind}|${stateSlot(o.kind, o.args) ?? argSig(o.args)}`; }
@@ -19,7 +20,10 @@ export class Unheard {
     if (!m) this.byChar.set(charId, (m = new Map()));
     const k = Unheard.key(o);
     m.delete(k); // said again: its place is the newest
-    if (m.size >= Unheard.MAX_PER_CHAR) m.delete(m.keys().next().value!);
+    if (m.size >= Unheard.MAX_PER_CHAR) { // a walk or a fight goes last: a script waits for its end
+      const least = [...m].find(([, w]) => w.o.kind !== 'ai' && w.o.kind !== 'combat')?.[0] ?? m.keys().next().value!;
+      m.delete(least);
+    }
     m.set(k, { o, at: now });
   }
 
@@ -31,6 +35,9 @@ export class Unheard {
 
   /** Is there a later word for what `o` sets? */
   newer(charId: string, o: OrderInput): boolean { return this.byChar.get(charId)?.has(Unheard.key(o)) === true; }
+
+  /** What waits for this actor, oldest first; it stays kept. */
+  about(charId: string, refKey: string): OrderInput[] { return [...(this.byChar.get(charId)?.values() ?? [])].map((w) => w.o).filter((o) => o.ref.key === refKey); }
 
   /** What can be told now, in the order it was said. It is not kept any longer. */
   take(charId: string, can: (o: OrderInput) => boolean): OrderInput[] {

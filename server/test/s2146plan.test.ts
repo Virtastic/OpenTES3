@@ -1,6 +1,6 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
-// s2146 judges findings 1081, 1087, 1088, 1089 and 1211 from what it saw. Good facts pass; each fault put back, and each
+// s2146 judges findings 1081, 1087, 1088, 1089 and 1211, and OT3-2514, from what it saw. Good facts pass; each fault put back, and each
 // "it never struck", fails under its own finding. And the names it takes hold of are still the page's and the engine's.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { SCEN_DIR } from './esmfacts';
 const FILE = join(SCEN_DIR, 's2146-saves-in-a-bad-storage.mjs'), PAGE = join(process.cwd(), '..', 'play', 'index.html');
 const opts = { skip: !existsSync(FILE) || !existsSync(PAGE) };
 interface Save { key: string; size: number; sum: string }
-interface Plan { JUDGE: Record<string, (seen: any) => void>; CLAIMS: Record<string, string>; OLD: string[]; UNREADABLE: string; DELETED: string[]; REFUSE_AT: number; PIECES: number; PIECE: number; FAULTS: string }
+interface Plan { JUDGE: Record<string, (seen: any) => void>; CLAIMS: Record<string, string>; OLD: string[]; UNREADABLE: string; DELETED: string[]; REFUSE_AT: number; PIECES: number; PIECE: number; RELIEF: string; RELIEF_BYTES: number; FAULTS: string }
 
 const plan = async () => await import(FILE) as Plan;
 const quick: Save = { key: '/omwsp/demo/saves/player/Quicksave.omwsave', size: 91_000, sum: 'a1' };
@@ -26,6 +26,8 @@ test('s2146: each finding passes on a good run and fails on its own fault', opts
     1211: [{ lines: ['[boot] last run: end=player at 40 s'], end: 'player' }, { lines: ['[boot] last run: end=killed at 40 s'], end: 'killed' }],
     1087: [{ refused: true, before: later, game: newest, stored: [old[0], old[3], newest] }],
     1088: [{ before: later, game: newest, stored: [old[0], newest], had: p.PIECES * p.PIECE, left: 40 * p.PIECE }],
+    251401: [{ packed: 2e6, taken: 1 }],
+    251402: [{ before: later, game: newest, stored: [old[0], newest], had: p.RELIEF_BYTES, left: 0, files: p.PIECES * p.PIECE, filesLeft: p.PIECES * p.PIECE }],
   };
   assert.deepEqual(Object.keys(good).sort(), Object.keys(p.CLAIMS).sort(), 'every claim is judged');
   for (const [n, seen] of Object.entries(good)) for (const s of seen) p.JUDGE[n]!(s);
@@ -41,7 +43,13 @@ test('s2146: each finding passes on a good run and fails on its own fault', opts
   bad(1087, 0, { stored: [...old, later] }, /deleted by the player, is still stored/);
   bad(1087, 0, { stored: [old[0], old[3], later] }, /not stored/);
   bad(1088, 0, { stored: [old[0], later], left: p.PIECES * p.PIECE }, /not stored/);
+  bad(251401, 0, { taken: 0 }, /the next start took none of them/);
+  bad(251402, 0, { stored: [old[0], later], left: p.RELIEF_BYTES }, /not stored/);
+  bad(251402, 0, { left: p.RELIEF_BYTES }, /did not give way first/);
+  bad(251402, 0, { filesLeft: 40 * p.PIECE }, /the game files gave way/);
   // nothing was tested
+  bad(251402, 0, { files: 0, filesLeft: 0 }, /nothing was tested/);
+  bad(251402, 0, { had: 0 }, /nothing was tested/);
   bad(1089, 0, { struck: 0 }, /nothing was tested/);
   bad(1081, 0, { struck: 0 }, /nothing was tested/);
   bad(1081, 0, { was: [quick] }, /nothing to lose/);
@@ -57,5 +65,9 @@ test('s2146: the faults parse, and strike at names the page still has', opts, as
   assert.ok(p.OLD.includes(p.UNREADABLE) && p.DELETED.every((k) => p.OLD.includes(k) && k !== p.UNREADABLE), 'the unreadable save is not one of the deleted');
   for (const name of ['__omwSyncfs', '__omwSyncIdle', '/omwsp', 'could not be read', 'omw-note', 'last run', '__omwRunning'])
     assert.ok(page.includes(name), `play/index.html has no "${name}" any more`);
-  assert.ok(readFileSync(join(PAGE, '..', 'streamfs.js'), 'utf8').includes('sfs-chunks-v1'), 'the game files are kept under another name');
+  const store = readFileSync(join(PAGE, '..', 'streamfs.js'), 'utf8');
+  assert.ok(store.includes('sfs-chunks-v1'), 'the game files are kept under another name');
+  assert.ok(store.includes(`'${p.RELIEF}'`), 'the relief is kept under another name');
+  const engine = join(PAGE, '..', '..', 'openmw', 'components', 'resource', 'generatedmaps.cpp');
+  if (existsSync(engine)) assert.ok(readFileSync(engine, 'utf8').includes('" kept from an earlier visit"'), 'the engine says it in other words');
 });

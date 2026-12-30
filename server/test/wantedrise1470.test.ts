@@ -172,9 +172,9 @@ test('finding 1470: twenty holders one after another leave one body to search an
 });
 
 test('finding 1470 and 1430: a killer who left before the script read the death sees it once more, and the holder\'s stands on', async (t) => {
-  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] as const;
-  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = [1500, 200, 100];
-  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.TICK_MS] = was; });
+  const was = [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] as const;
+  [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] = [1500, 200, 200, 100];
+  t.after(() => { [WorldState.DEATH_SHOW_MS, DeathScenes.ARRIVE_MS, DeathScenes.OWN_READ_MS, DeathScenes.TICK_MS] = was; });
   const s = await scene(t, { 'story-kills.json': { outlaw: [{ quest: 'bounty', index: 50, source: 'script:outlawscript' }] }, 'client-local-refs.json': { [CELL]: { 'c:50:0': 'outlawscript' } } }), { w } = s;
   const killer = await w.join('Killer');
   await s.quest(killer);

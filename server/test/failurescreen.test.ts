@@ -91,6 +91,16 @@ test('585: every failure says what happened and what to do, in plain words', opt
   }
 });
 
+test('2831: too many games from one address is named, and a box that says Reload has the button', opts, () => {
+  const p = page('a', new Map());
+  p.fail('IP_CAP', 'too many connections from your address');
+  assert.match(p.says(), /Too many games are open from your internet address.*Close one of them, then reload\.$/);
+  for (const c of ['IP_CAP', 'REDIRECT', 'A_NEW_CODE']) {
+    const q = page('a', new Map()); q.fail(c, 'x');
+    assert.match(q.says(), /reload/i, c); assert.equal(q.buttons()[0]!.textContent, 'Reload', c);
+  }
+});
+
 test('585: a reason meant for the player is kept, as text', opts, () => {
   const p = page('a', new Map());
   p.join();

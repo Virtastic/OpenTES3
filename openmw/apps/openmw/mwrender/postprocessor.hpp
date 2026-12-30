@@ -21,6 +21,7 @@
 #include <components/fx/stateupdater.hpp>
 #include <components/fx/technique.hpp>
 #include <components/misc/strings/algorithm.hpp>
+#include <components/sceneutil/postcloudshade.hpp>
 #include <components/sceneutil/postsunshadow.hpp>
 
 #include "pingpongcanvas.hpp"
@@ -92,7 +93,8 @@ namespace MWRender
             Unit_Normals,
             Unit_Distortion,
             Unit_SunShadow, // OT3-2420: SceneUtil::PostSunShadow's two maps
-            Unit_NextFree = Unit_SunShadow + SceneUtil::PostSunShadow::sMaps
+            Unit_CloudShade = Unit_SunShadow + SceneUtil::PostSunShadow::sMaps, // OT3-1205: SceneUtil::PostCloudShade's two layers
+            Unit_NextFree = Unit_CloudShade + SceneUtil::PostCloudShade::sLayers
         };
 
         enum Status
@@ -111,17 +113,18 @@ namespace MWRender
 
         osg::ref_ptr<osg::FrameBufferObject> getFbo(FBOIndex index, unsigned int frameId)
         {
-            return mFbos[frameId][index];
+            return mFbos[slot(frameId)][index];
         }
 
         osg::ref_ptr<osg::Texture> getTexture(TextureIndex index, unsigned int frameId)
         {
-            return mTextures[frameId][index];
+            return mTextures[slot(frameId)][index];
         }
 
         osg::ref_ptr<osg::FrameBufferObject> getPrimaryFbo(unsigned int frameId)
         {
-            return mFbos[frameId][FBO_Multisample] ? mFbos[frameId][FBO_Multisample] : mFbos[frameId][FBO_Primary];
+            const FBOArray& fbos = mFbos[slot(frameId)];
+            return fbos[FBO_Multisample] ? fbos[FBO_Multisample] : fbos[FBO_Primary];
         }
 
         osg::ref_ptr<osg::Camera> getHUDCamera() { return mHUDCamera; }
@@ -129,6 +132,9 @@ namespace MWRender
         osg::ref_ptr<Fx::StateUpdater> getStateUpdater() { return mStateUpdater; }
 
         SceneUtil::PostSunShadow* getSunShadow() { return mSunShadow.get(); }
+
+        /// Null while [Post Processing] web cloud shade is off.
+        SceneUtil::PostCloudShade* getCloudShade() { return mCloudShade.get(); }
 
         const TechniqueList& getTechniques() { return mTechniques; }
 
@@ -239,6 +245,8 @@ namespace MWRender
         static constexpr std::string_view sEyeAdaptationTechnique = "eyeadapt";
         // OT3-1133: shaders/contact.omwfx, put before the chain by loadChain.
         static constexpr std::string_view sContactTechnique = "contact";
+        // OT3-1205: shaders/cloudshade.omwfx, after it; drawn only while cloudShadeDue.
+        static constexpr std::string_view sCloudShadeTechnique = "cloudshade";
         void setEdgeAntialiasing(bool enabled);
 
     private:
@@ -247,6 +255,9 @@ namespace MWRender
         void populateTechniqueFiles();
 
         size_t frame() const { return mViewer->getFrameStamp()->getFrameNumber(); }
+
+        // OT3-3639: which set of targets, framebuffers and canvas a frame uses: always the first when there is one set.
+        size_t slot(size_t frameId) const { return mOneSet ? 0 : frameId; }
 
         void createObjectsForFrame(size_t frameId);
 
@@ -260,10 +271,16 @@ namespace MWRender
 
         void cull(unsigned frameId, osgUtil::CullVisitor* cv);
 
+        /// OT3-1205: on a Cloudy day, and in the first frames outdoors, so that its shader is ready before the first cloud.
+        bool cloudShadeDue();
+
         osg::ref_ptr<osg::Group> mRootNode;
         osg::ref_ptr<osg::Camera> mHUDCamera;
         osg::ref_ptr<SceneUtil::PostSunShadow> mSunShadow;
+        osg::ref_ptr<SceneUtil::PostCloudShade> mCloudShade;
+        int mCloudShadeFrames = 0; // drawn since the chain was made
 
+        const bool mOneSet;
         std::array<TextureArray, 2> mTextures;
         std::array<FBOArray, 2> mFbos;
 

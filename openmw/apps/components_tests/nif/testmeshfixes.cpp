@@ -481,7 +481,9 @@ meshes:
             NiAlphaProperty property;
             property.mFlags = 0xED; // blending on, SRC_ALPHA / ONE_MINUS_SRC_ALPHA, sorted: the flora leaves
             property.mThreshold = 0;
+            EXPECT_FALSE(property.mWasBlended);
             makeAlphaTested(property, 128);
+            EXPECT_TRUE(property.mWasBlended); // OT3-3651: its soft rim can be drawn again
             EXPECT_FALSE(property.useAlphaBlending());
             EXPECT_TRUE(property.useAlphaTesting());
             EXPECT_EQ(property.alphaTestMode(), 4); // GL_GREATER
@@ -713,6 +715,41 @@ meshes:
             // The same list with the switch on (the default) tests them.
             EXPECT_EQ(applyMeshFixes(mFile, *list.find("meshes/f/flora_test.nif")).mApplied, 2u);
             EXPECT_TRUE(mShared->useAlphaTesting());
+        }
+
+        // OT3-1190: the hair entries. The blending stays and only the test comes on; without the switch nothing happens, and an
+        // entry's other alpha fixes do not wait for it.
+        TEST_F(NifMeshFixAlphaTest, aHairFixKeepsTheBlendingAndWaitsForItsSwitch)
+        {
+            const MeshFixList list = MeshFixList::parse(
+                "version: 1\nmeshes:\n  - mesh: meshes/f/flora_test.nif\n    fixes:\n"
+                "      - {alpha: test, blend: keep, threshold: 96, switch: hair, shape: Leaf A1}\n"
+                "      - {alpha: test, shape: Leaf C, threshold: 96}\n");
+            const std::vector<MeshFixEntry>& entries = *list.find("meshes/f/flora_test.nif");
+            const MeshFixStats off = applyMeshFixes(mFile, entries);
+            EXPECT_EQ(off.mApplied, 1u); // Leaf C
+            EXPECT_EQ(off.mSkipped, 0u);
+            EXPECT_EQ(effective("Leaf A1"), mShared);
+            EXPECT_EQ(mShared->mFlags, 0xED);
+            EXPECT_FALSE(effective("Leaf C")->useAlphaBlending());
+            EXPECT_EQ(applyMeshFixes(mFile, entries, false, false, true).mApplied, 0u); // ?meshalpha=0 wins
+            EXPECT_EQ(applyMeshFixes(mFile, entries, true, false, true).mApplied, 1u); // Leaf C is no longer blended: skipped
+            const NiAlphaProperty* const hair = effective("Leaf A1");
+            EXPECT_NE(hair, mShared);
+            EXPECT_EQ(hair->mFlags, 0xED | NiAlphaProperty::Flag_Testing | (4 << 10)); // 0x12ED, as the original's own tested hair
+            EXPECT_EQ(hair->mThreshold, 96);
+            EXPECT_EQ(mShared->mFlags, 0xED); // Leaf A2 and Leaf B
+        }
+
+        TEST(NifMeshFixList, blendAndSwitchKnowOneWordEach)
+        {
+            const auto one = [](const std::string& fix) {
+                return MeshFixList::parse("version: 1\nmeshes:\n  - mesh: a.nif\n    fixes:\n      - {" + fix + "}\n");
+            };
+            EXPECT_NO_THROW(one("alpha: test, blend: keep, switch: hair"));
+            EXPECT_THROW(one("alpha: test, blend: off"), std::runtime_error);
+            EXPECT_THROW(one("alpha: test, switch: beard"), std::runtime_error);
+            EXPECT_THROW(one("shape: s, drop_triangle: 1, switch: hair"), std::runtime_error);
         }
 
         TEST(NifMeshFixList, hashToHexIsLowercase)

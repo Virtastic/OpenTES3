@@ -62,6 +62,25 @@ Models Settings
    multiplayer the server decides it. Has no effect unless mesh cleanup is on.
 
 .. omw-setting::
+   :title: mesh fix hair
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Applies the hair entries of the mesh fix list: 16 hair models that are drawn blended, without an
+   alpha test, get one and keep the blending. Their clear parts then no longer hide the hair behind
+   them. Visual only. Has no effect unless mesh cleanup and mesh fix alpha are on.
+
+.. omw-setting::
+   :title: mesh fall speed
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Lays the texture of the five waterfall meshes of the original out by the time a fall takes, so the
+   water leaves the lip slowly and gathers speed on its way down. Visual only.
+
+.. omw-setting::
    :title: mesh merge nodes
    :type: boolean
    :range: true, false
@@ -89,6 +108,42 @@ Models Settings
 
    Gives the leaf clumps of flora models foliage normals pointing out from each clump's centre, so
    the alpha cards shade as one rounded canopy. Visual only. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
+   :title: mesh smooth normals
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Smooths the shading of round things that were modelled with one normal per side. Hard edges and UV
+   seams stay as they are. Visual only. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
+   :title: mesh face normals
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Weighs the vertex normals of buildings by the size of the faces around them, so that walls shade
+   flat and bevelled edges stand out. Collision is the same. Has no effect unless mesh cleanup is on.
+
+.. omw-setting::
+   :title: mesh round outlines
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Gives round things in the cells around the player twice the sides, worked out as the mesh loads.
+   Collision and distant objects keep the triangles of the file.
+
+.. omw-setting::
+   :title: weapon close up
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Gives the player's own weapon in first person real edges in the light and rounder hafts and grips.
+   Weapons in third person, in other hands and on the ground keep the triangles of the file.
 
 .. omw-setting::
    :title: xbaseanim

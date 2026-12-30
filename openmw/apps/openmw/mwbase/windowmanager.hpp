@@ -258,6 +258,10 @@ namespace MWBase
         // (GlobalMap::getTile / setTiles). An empty string: nothing is painted in that cell yet.
         virtual std::string getWorldMapTile(int x, int y) const = 0;
         virtual void setWorldMapTiles(const std::vector<WorldMapTile>& tiles) = 0;
+        // MP (finding 2820): how far a room's map was walked, which only a save game carried
+        // (LocalMap::takeWalked / setWalked). By the room's key, in LocalMap's own packing.
+        virtual std::map<std::string, std::string> takeWalkedRooms() = 0;
+        virtual void setWalkedRoom(const std::string& cellKey, const std::string& data) = 0;
         // MP (OT3-469): the quick keys and the custom map notes, which only a save game carried.
         virtual ESM::QuickKeys getQuickKeys() = 0;
         virtual void setQuickKeys(const ESM::QuickKeys& keys) = 0;

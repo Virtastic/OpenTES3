@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 2168: a quest thing may not be put down; when the page never hears that and is loaded anew, the thing is gone.
-// The mend waits; until then docs/OPERATOR-GUIDE.md says what staff type. Those lines are run here as they stand there.
+// (refusalheard2168.test.ts has every way there; docs/OPERATOR-GUIDE.md says how staff give a thing back, and those lines are run here.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
@@ -10,7 +10,7 @@ import { GOLD, everywhere, play, start, sum } from './everyplace';
 
 const CUBE = 'misc_dwrv_ark_cube00';
 
-test('finding 2168: a quest thing whose refused drop nobody heard is still theirs on a new page', { todo: 'after Christmas (OT3-3293)' }, async (t) => {
+test('finding 2168: a quest thing whose refused drop nobody heard is still theirs on a new page', async (t) => {
   const m = await start(t, 'Mover', { warmMoves: true, opFirst: true }, { pack: [{ id: GOLD, n: 100 }, { id: CUBE, n: 1 }], chest: [] });
   await play(t, m, `left 9; drop ${CUBE} 1; lose; back new; declare`);
   const at = (await everywhere(m, [CUBE]))[CUBE]!;

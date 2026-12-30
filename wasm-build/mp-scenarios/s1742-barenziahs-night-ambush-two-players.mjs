@@ -62,7 +62,7 @@ export default async function run(ctx) {
   await night(ctx, a);
   for (const r of THREE) await a.waitFor(standingExpr(r), LONG, `A does not see ${r} at 85`);
   await ctx.sleep(10_000);
-  for (const r of THREE) if (!(await b.eval(goneExpr(r)))) f.add(`B (TR_Assassins 10) sees A's ${r}`);
+  for (const r of THREE) if (!(await b.waitFor(goneExpr(r), 10_000, r).then(() => true, () => false))) f.add(`B (TR_Assassins 10) sees A's ${r}`);
 
   // --- 2. A's fight and the King's thanks.
   await fight(ctx, a);

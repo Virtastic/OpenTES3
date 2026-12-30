@@ -37,11 +37,14 @@
 #include <components/sceneutil/positionattitudetransform.hpp>
 
 #include "../mwmp/copyaim.hpp"
+#include "../mwmp/legturn.hpp" // OT3-3787
 #include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 #include "../mwmp/puppetgait.hpp" // OT3-1082
+#include "../mwmp/stride.hpp" // OT3-3165
 #include "../mwmp/puppetgesture.hpp"
 #include "../mwmp/samefall.hpp" // finding 1975
+#include "../mwphysics/raycasting.hpp"
 #include "../mwrender/animation.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -1586,7 +1589,8 @@ namespace MWMechanics
             if (isRunning() && !world->isSwimming(mPtr) && mWeaponType == ESM::Weapon::None)
             {
                 if (!sndMgr->getSoundPlaying(mPtr, wolfRun))
-                    sndMgr->playSound3D(mPtr, wolfRun, 1.0f, 1.0f, MWSound::Type::Sfx, MWSound::PlayMode::Loop);
+                    sndMgr->playSound3D(
+                        mPtr, wolfRun, 1.0f, 1.0f, MWSound::Type::Sfx, MWSound::PlayMode::LoopMayComeLate);
             }
             else
                 sndMgr->stopSound3D(mPtr, wolfRun);
@@ -2150,6 +2154,9 @@ namespace MWMechanics
             // (puppet.lua PUPPET_MAX_SPEED; s172 #161): at 1x a running target was never caught.
             movementSettings.mSpeedFactor
                 = std::min(vec.length(), MWMP::isPuppet(mPtr.getCellRef().getRefNum()) ? 1.25f : 1.f);
+            // OT3-3165: ...and a creature's copy that keeps step with it goes along with the surge of its stride.
+            if (MWMP::puppetStride(mPtr.getCellRef().getRefNum()) != nullptr)
+                movementSettings.mSpeedFactor = std::min(vec.length(), MWMP::sStrideMaxSpeed);
             vec.normalize();
 
             const bool smoothMovement = Settings::game().mSmoothMovement;
@@ -2249,6 +2256,18 @@ namespace MWMechanics
 
             if (isKnockedOut() || isKnockedDown() || isRecovery() || isScriptedAnimPlaying())
                 vec = osg::Vec3f();
+
+            if (Settings::game().mWebLegTurn && cls.isNpc())
+            {
+                // Not with a bow, a crossbow or a throwing weapon in hand: the shot leaves from the drawn hand.
+                const bool aims = stats.getDrawState() == MWMechanics::DrawState::Weapon
+                    && getWeaponType(mWeaponType)->mWeaponClass != ESM::WeaponType::Melee;
+                const bool turns = !turnToMovementDirection && !isFirstPersonPlayer && !inwater && !flying && solid && !aims
+                    && !mSkipAnim && mHitState == CharState_None && mJumpState == JumpState_None
+                    && !cls.getNpcStats(mPtr).isWerewolf();
+                turnLegs(turns ? MWMP::legTurn(vec.x(), vec.y(), movementSettings.mIsStrafing) : 0.f, duration,
+                    isFirstPersonPlayer);
+            }
 
             CharacterState movestate = CharState_None;
             CharacterState idlestate = CharState_None;
@@ -2564,6 +2583,21 @@ namespace MWMechanics
                 const float maxSpeedMult = 10.f;
                 const float speedMult = speed / mMovementAnimSpeed;
                 mAnimation->adjustSpeedMult(mCurrentMovement, std::min(maxSpeedMult, speedMult));
+                // OT3-3165: a creature's copy keeps step with the creature (mwmp/stride.hpp).
+                if (const MWMP::PuppetStride* stride = cls.isNpc() ? nullptr
+                                                                  : MWMP::puppetStride(mPtr.getCellRef().getRefNum()))
+                {
+                    float phase = 0.f;
+                    float length = 0.f;
+                    if (MWMP::strideKind(mCurrentMovement) == static_cast<int>(stride->mStride)
+                        && mAnimation->getLoopPhase(mCurrentMovement, phase, length))
+                    {
+                        const float want = stride->mStride - std::floor(stride->mStride);
+                        const float inStep = MWMP::strideSpeed(phase, want, stride->mRate, length, duration);
+                        if (inStep > 0.f)
+                            mAnimation->adjustSpeedMult(mCurrentMovement, inStep);
+                    }
+                }
                 // Make sure the actual speed is the "expected" speed even though the animation is slower
                 if (isMovementAnimationControlled())
                 {
@@ -2610,6 +2644,8 @@ namespace MWMechanics
                 if (cls.isPersistent(mPtr) || cls.getCreatureStats(mPtr).isDeathAnimationFinished())
                     playDeath(1.f, mDeathState);
             }
+            if (Settings::game().mWebLegTurn && cls.isNpc())
+                turnLegs(0.f, duration);
         }
 
         osg::Vec3f movementFromAnimation
@@ -2720,6 +2756,9 @@ namespace MWMechanics
             movement.y() *= scale;
             world->queueMovement(mPtr, movement);
         }
+
+        if (Settings::game().mWebBodySlope && cls.isActor())
+            lieAlongGround(duration);
 
         mSkipAnim = false;
 
@@ -3368,6 +3407,87 @@ namespace MWMechanics
             default:
                 return 0.0f;
         }
+    }
+
+    void CharacterController::turnLegs(float target, float duration, bool atOnce)
+    {
+        const float share = mPtr.getClass().getCreatureStats(mPtr).getDrawState() == DrawState::Nothing ? 0.5f : 0.25f;
+        mLegTurn = atOnce ? target : MWMP::easeTurn(mLegTurn, target, duration);
+        mChestTurn = atOnce ? target * share : MWMP::easeTurn(mChestTurn, mLegTurn * share, duration);
+        mAnimation->setPictureYaw(mLegTurn, mChestTurn);
+    }
+
+    bool CharacterController::lookForGround()
+    {
+        const MWBase::World* world = MWBase::Environment::get().getWorld();
+        const osg::Vec3f feet = mPtr.getRefData().getPosition().asVec3();
+        const osg::Vec3f half = world->getHalfExtents(mPtr);
+        const float reach = MWMP::slopeReach(half.x(), half.y(), half.z());
+        const auto look = [&](float east, float north) {
+            const osg::Vec3f at = feet + osg::Vec3f(east, north, 0.f);
+            const MWPhysics::RayCastingResult hit = world->getRayCasting()->castRay(at + osg::Vec3f(0, 0, reach + MWMP::sLookUp),
+                at - osg::Vec3f(0, 0, reach + MWMP::sLookDown), MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap);
+            return MWMP::Ground{ hit.mHit, hit.mHitPos.z() };
+        };
+        const MWMP::Ground middle = look(0.f, 0.f), east = look(reach, 0.f), west = look(-reach, 0.f),
+                           north = look(0.f, reach), south = look(0.f, -reach);
+        mGround = MWMP::slopeUnder(middle, east, west, north, south, reach);
+        return middle.mHit && east.mHit && west.mHit && north.mHit && south.mHit;
+    }
+
+    void CharacterController::lieAlongGround(float duration)
+    {
+        const MWBase::World* world = MWBase::Environment::get().getWorld();
+        const MWWorld::Class& cls = mPtr.getClass();
+        const CreatureStats& stats = cls.getCreatureStats(mPtr);
+        const bool dead = stats.isDead(), fallen = dead && stats.isDeathAnimationFinished();
+        if (!dead && cls.isNpc() && mLies.level())
+        {
+            mGround = {};
+            mLooked = false;
+            mWasSeen = true;
+            return;
+        }
+        const bool swims = world->isSwimming(mPtr);
+        const bool lies = !swims
+            && (fallen || (!dead && !cls.isNpc() && !world->isFlying(mPtr) && MWMP::walksOnAllFours(cls.getModel(mPtr))));
+        mSinceLook += duration;
+        if (lies)
+        {
+            const osg::Vec3f feet = mPtr.getRefData().getPosition().asVec3();
+            const bool moved = !mLooked || (feet - mLookedAt).length2() > MWMP::sLookAgain * MWMP::sLookAgain;
+            const bool inReach = dead
+                || (feet - getPlayer().getRefData().getPosition().asVec3()).length2() < MWMP::sLookRange * MWMP::sLookRange;
+            if (moved ? inReach && (!mLooked || mSinceLook >= MWMP::sLooksEvery) : mLooksLeft > 0 && mSinceLook >= 1.f)
+            {
+                if (moved)
+                    mLooksLeft = 8;
+                mLooksLeft = lookForGround() ? 0 : mLooksLeft - 1;
+                mLooked = true;
+                mLookedAt = feet;
+                mSinceLook = 0.f;
+            }
+        }
+        else if (!dead || swims) // who is falling stays as they stood
+        {
+            mGround = {};
+            mLooked = false;
+        }
+        // Who lay there already when they came into sight lies that way at once.
+        mLies = mWasSeen ? MWMP::easeSlope(mLies, mGround, duration) : mGround;
+        mWasSeen = true;
+
+        osg::Quat tilt;
+        if (!mLies.level() && mPtr.getRefData().getBaseNode() != nullptr)
+        {
+            // Inside the body's scale, which is not even for people: an Orc is wider than high.
+            const SceneUtil::PositionAttitudeTransform* base = mPtr.getRefData().getBaseNode();
+            osg::Vec3f up = base->getAttitude().inverse() * osg::Vec3f(-mLies.mEast, -mLies.mNorth, 1.f);
+            up = osg::componentMultiply(up, osg::Vec3f(base->getScale()));
+            up.normalize();
+            tilt.makeRotate(osg::Vec3f(0, 0, 1), up);
+        }
+        mAnimation->setGroundTilt(tilt);
     }
 
     void CharacterController::updateHeadTracking(float duration)

@@ -56,6 +56,11 @@ namespace MWRender
         Mask_Lighting = (1 << 19),
 
         Mask_Groundcover = (1 << 20),
+
+        // OT3-2587 (components/sceneutil/wgen.hpp): the only bit of a node below Object or Static that the new WebGPU path
+        // draws in the main view. Every other node has it among all its bits, so a mask that names the kinds it wants
+        // must name this one too, or it loses what is claimed.
+        Mask_Claimed = (1 << 21),
     };
 
     // Defines masks to remove when using ToggleWorld command

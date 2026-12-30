@@ -259,6 +259,7 @@ export class WeatherRegions {
       log('warn', 'weather.dropped', { from: player.name, why: 'invalid shape' });
       return;
     }
+    const heardAt = this.now();
     this.enqueue(() => {
       if (this.authority.holderOf(name) !== player.id) {
         log('warn', 'weather.dropped', { from: player.name, region: name, why: 'not the region authority' });
@@ -277,6 +278,8 @@ export class WeatherRegions {
         ...(next !== undefined ? { next } : {}),
         ...(transition !== undefined ? { transition } : {}),
       };
+      this.keepMoved(name, state);
+      this.ownSkyOver(player, name, heardAt);
       this.ctx.weather[name] = state;
       this.lastSaidAt.set(name, this.now());
       this.authority.setSnapshot(name, state as unknown as JsLike);
@@ -284,6 +287,23 @@ export class WeatherRegions {
       const out = { region: name, ...stateBody(state) };
       for (const p of this.ctx.roster.inWorld()) if (p.id !== player.id) p.peer.sendEvent('WorldWeather', out);
     });
+  }
+
+  /** Finding 2952: when this region last began to turn to another weather, kept with it. */
+  private keepMoved(name: string, state: WeatherState): void {
+    const was = this.ctx.weather[name];
+    if (was && (was.next ?? was.current) !== (state.next ?? state.current)) state.movedAt = this.now();
+    else if (was?.movedAt !== undefined) state.movedAt = was.movedAt;
+  }
+
+  /** Finding 2951: a page with a sky of its own over a region says none for it. One that says it has seen its own end (the region
+   *  rolled), so the character's ends here too, or the next join would bring it back. */
+  private ownSkyOver(player: Player, name: string, heardAt: number): void {
+    if (!this.personal() || player.system === true || !player.charId) return;
+    const own = this.ctx.docs?.getCached(player.charId)?.weatherOverrides?.weather;
+    const key = own && sameKey(own, name);
+    if (!own || !key || !own[key] || own[key]!.at >= heardAt) return;
+    this.ctx.docs!.update(player.charId, (doc) => { delete doc.weatherOverrides?.weather?.[key]; });
   }
 
   // #53: a holder silent for HOLDER_SILENCE_MS with someone else in the region hands the
@@ -501,7 +521,12 @@ export class WeatherRegions {
     const o = this.ctx.docs?.getCached(charId)?.weatherOverrides ?? {};
     const now = this.now();
     const weather: Record<string, { current: number; at: number }> = {};
-    for (const [k, w] of Object.entries(o.weather ?? {})) if (now - w.at < WEATHER_OVERRIDE_MS) weather[k] = w;
+    // Finding 2952: the page lets a ChangeWeather go when the shared weather moves on (world.lua MP_WorldWeather). Said again at a
+    // later join, or as a party began or ended, it came back over that weather: rain for one, sun for the friend. A region whose
+    // chances the character's quest changed keeps it: there the page follows no shared weather.
+    const over = (k: string, at: number): boolean =>
+      !(o.modRegions && sameKey(o.modRegions, k) in o.modRegions) && (this.ctx.weather[sameKey(this.ctx.weather, k)]?.movedAt ?? 0) > at;
+    for (const [k, w] of Object.entries(o.weather ?? {})) if (now - w.at < WEATHER_OVERRIDE_MS && !over(k, w.at)) weather[k] = w;
     return { ...(o.modRegions ? { modRegions: o.modRegions } : {}), weather };
   }
 
@@ -535,6 +560,7 @@ export class WeatherRegions {
     if (!this.admit(name, 'event')) return;
     this.enqueue(() => {
       const state: WeatherState = { current };
+      this.keepMoved(name, state);
       this.ctx.weather[name] = state;
       this.lastSaidAt.set(name, this.now());
       this.authority.setSnapshot(name, state as unknown as JsLike);

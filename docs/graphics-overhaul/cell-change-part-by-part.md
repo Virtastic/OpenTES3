@@ -64,11 +64,16 @@ the map (`mapMs`), and the engine's loading screen switched on and off (in none 
 2. **One new cell a frame** (OT3-3253) instead of three (five): parts 4 to 6 and 8, about 150 ms in the jump, would fall into three frames.
    The new cells begin 7,168 units from the player. The simulator does it already for its players (OT3-123, `mSimAnchorQueue`).
    Risk: whatever expects all nine cells at once: Lua, the map, fast movers, a jump. A jump must stay in one piece.
-3. **Models and shapes parsed ahead**, one a frame (X4, OT3-1679): the same two parts, in the seconds before. More memory.
+   Built in the January session, off, unmeasured: `?gridsteps=1` (`Scene::arriveInParts`). The new cells come in while the old
+   grid stands, nearest first, each whole; the grid itself (unloading, map, far land) changes in the frame after the last. All at
+   once as before: doors, jumps, and whenever a missing cell is less than half a cell away. For those few frames three to five
+   cells more are held.
+3. **Models and shapes parsed ahead**, a few a frame (X4, OT3-1679): the same two parts, in the seconds before. More memory.
+   Built in the January session, off, unmeasured: `?preparse=1`.
 4. One reading of a cell's references for all its chunks: about 1 ms on the host. Only together with something else there.
 
 ## Proof still owed
 
 **s2227** (at most 10 minutes, command in `docs/MEASUREMENTS.md`): the same border on foot, low tier, processor slowed 4 times, as
-shipped and with `?terrainsteps=0`: the longest frame in the six seconds before the border and at it, and the log line's thirteen
+shipped and with `?terrainsteps=0` (`?gridsteps=1` for the cells one by one: `S2227_PASSES='|gridsteps=1'`): the longest frame in the six seconds before the border and at it, and the log line's thirteen
 parts. s1549 cannot show it: it takes the line on the map for the border and starts its clock after it.

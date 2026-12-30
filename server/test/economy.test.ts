@@ -290,10 +290,10 @@ test("a merchant restocks on the 24-hour rule, including across a month boundary
   t.after(() => server.close());
   const REF = { __refnum: { index: 92, contentFile: 0 } };
 
-  // Sun's Height has 31 days. Park the clock on the last one, so one more day crosses over.
+  // Last Seed has 31 days. Park the clock on the last one, so one more day crosses over.
   server.api.world.advanceTime(351);
   const before = server.api.world.time();
-  assert.deepEqual({ day: before.day, month: before.month }, { day: 31, month: 7 },
+  assert.deepEqual({ day: before.day, month: before.month }, { day: 31, month: 8 },
     'the fixture depends on landing on the last day of a 31-day month');
 
   const a = await TestClient.connect(server.port);
@@ -323,7 +323,7 @@ test("a merchant restocks on the 24-hour rule, including across a month boundary
 
   server.api.world.advanceTime(24);
   const after = server.api.world.time();
-  assert.deepEqual({ day: after.day, month: after.month }, { day: 1, month: 8 },
+  assert.deepEqual({ day: after.day, month: after.month }, { day: 1, month: 9 },
     'one day past the 31st must be the first of the next month');
 
   // A fresh observer: an existing client would replay its own buffered ContainerState.

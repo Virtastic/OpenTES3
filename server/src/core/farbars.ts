@@ -15,8 +15,8 @@ interface Bar { c: number; b: number }
 export interface ShownBars { at: number; hp: number; hpMost: number; mpMost: number; ftMost: number; ftSign: number; speed: unknown }
 
 /** What the far ones know after this report, or undefined when it can wait. */
-export function barsNews(last: ShownBars | undefined, now: number, m: { hp: Bar; mp: Bar; ft: Bar; speed?: unknown; kd?: unknown; blk?: unknown }): ShownBars | undefined {
-  if (last && m.kd === undefined && m.blk === undefined && now - last.at < BARS_FAR_MS && last.hp === m.hp.c && last.hpMost === m.hp.b
+export function barsNews(last: ShownBars | undefined, now: number, m: { hp: Bar; mp: Bar; ft: Bar; speed?: unknown; kd?: unknown; blk?: unknown; cry?: unknown; arm?: unknown }): ShownBars | undefined {
+  if (last && m.kd === undefined && m.blk === undefined && m.cry === undefined && m.arm === undefined && now - last.at < BARS_FAR_MS && last.hp === m.hp.c && last.hpMost === m.hp.b
     && last.mpMost === m.mp.b && last.ftMost === m.ft.b && last.ftSign === Math.sign(m.ft.c) && last.speed === m.speed) return undefined;
   return { at: now, hp: m.hp.c, hpMost: m.hp.b, mpMost: m.mp.b, ftMost: m.ft.b, ftSign: Math.sign(m.ft.c), speed: m.speed };
 }

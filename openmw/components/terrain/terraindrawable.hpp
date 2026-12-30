@@ -3,6 +3,8 @@
 
 #include <osg/Geometry>
 
+#include "compositemaprenderer.hpp" // ref_ptr needs both types whole: this header has to stand alone (gen_ground_osg.cpp)
+
 namespace osg
 {
     class ClusterCullingCallback;
@@ -20,9 +22,6 @@ namespace SceneUtil
 
 namespace Terrain
 {
-
-    class CompositeMap;
-    class CompositeMapRenderer;
 
     /**
      * Subclass of Geometry that supports built in multi-pass rendering and built in LightListCallback.
@@ -50,6 +49,15 @@ namespace Terrain
         void setPasses(const PassVector& passes);
         const PassVector& getPasses() const { return mPasses; }
 
+        /// Does it follow the lamps near it (LightListCallback)? Chunks larger than a cell do not.
+        bool hasLightList() const { return mLightListCallback != nullptr; }
+
+        /// The WebGPU engine rebuild (sceneutil/wgen.hpp): the new path draws all passes of this chunk, so the scene camera's
+        /// walk of the main scene leaves it out. Its node mask stays what it is: every other camera finds and draws it as before.
+        /// Set between two frames only.
+        void setClaimed(bool claimed) { mClaimed = claimed; }
+        bool isClaimed() const { return mClaimed; }
+
         void setLightListCallback(SceneUtil::LightListCallback* lightListCallback);
 
         void createClusterCullingCallback();
@@ -65,6 +73,7 @@ namespace Terrain
 
     private:
         osg::BoundingBox mWaterBoundingBox;
+        bool mClaimed = false;
         PassVector mPasses;
 
         osg::ref_ptr<osg::ClusterCullingCallback> mClusterCullingCallback;

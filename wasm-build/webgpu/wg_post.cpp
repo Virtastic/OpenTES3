@@ -137,11 +137,17 @@ override NEAREST_IS_MAX: bool = false;
                     = makeTexture(rtguard::Target::PostMsaa, "omw-pp-normals-ms", w, h, WGPUTextureFormat_RGBA8Unorm, ms,
                         WGPUTextureUsage_RenderAttachment);
         }
-        for (int i = 0; i < 3; ++i)
-            t.pingPong[i] = makeTexture(rtguard::Target::PostPingPong, "omw-pp-pingpong", w, h, colourFormat, 1, sampledRT);
+        // The three ping-pong textures: createPingPong, when the chain first draws into one (OT3-3639).
         std::printf("[gpu] post targets %dx%d samples=%u normals=%d depthResolve=%d\n", w, h, ms,
             plan.normalsTarget ? 1 : 0, static_cast<int>(plan.depth));
         return true;
+    }
+
+    void createPingPong(PostTargets& t, int i)
+    {
+        t.pingPong[i] = makeTexture(rtguard::Target::PostPingPong, "omw-pp-pingpong", t.width, t.height, t.colourFormat, 1,
+            WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding);
+        std::printf("[gpu] post work picture %d made, %dx%d\n", i, t.width, t.height);
     }
 
     // Attachments of the scene pass (scenePassOps decides load/store). With MSAA the pass draws

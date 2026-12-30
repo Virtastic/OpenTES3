@@ -109,7 +109,7 @@ test('OT3-1089: collectCellFiles names a levelled creature ref\'s creatures and 
   srcMatch(fn, /kf \+= "\.kf"/);
   srcMatch(fn, /vfs->exists\(/);
   // The levelled expansion is after the paged-only return: a ring cell names no actors.
-  srcMatch(scene.slice(scene.indexOf('void Scene::collectCellFiles(')), /if \(pagedOnly[\s\S]{0,400}return true;\s*collectRefModels\(store, ptr, models\);[\s\S]{0,140}nameModels\(models, seen, out\);/);
+  srcMatch(scene.slice(scene.indexOf('void Scene::collectCellFiles(')), /if \(pagedOnly[\s\S]{0,400}return true;\s*collectRefModels\(store, ptr, models\);[\s\S]{0,140}nameModels\(models, seen, out, pagedOnly\);/);
 });
 
 test('finding 1766: the gear a levelled list may give is named too, after the cell itself', existsSync(SCENE) ? {} : { skip: 'openmw/ is not part of the server image' }, () => {

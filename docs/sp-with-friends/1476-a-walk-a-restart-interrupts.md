@@ -41,7 +41,7 @@ way; a line of dialogue may still have one.
 | `CO_12a` 30 | a guard back to his post, after which 100 is written | `ColonyAssassin` | the player's own arrow leads to 40 |
 | `MG_Sabotage` 10 | Galbedir away from her desk and back | `galbedirScript` | leave the place and come back |
 
-**Only a scene:** Velyna Seran (`velnyaWalkScript`), Hentus Yansurnummu, Mehra Milo, Mitanne Limax, Arnsa Thendas.
+**Only a scene:** Velyna Seran (`velnyaWalkScript`), Hentus Yansurnummu, Mehra Milo (she walks as herself since 2465, and her walk is kept since 2509), Mitanne Limax, Arnsa Thendas.
 
 **Escorts, kept already (finding 414):** Hroldar (`CO_9a` 20) and the horker (`BM_Water` 50) have an `AiEscort` with a destination. The other scripts of the 35 ask it
 of somebody who follows the player. `CharGenWalkNPC` (the guard on the prison ship) was not looked at.

@@ -358,11 +358,13 @@ namespace MWClass
     {
         MWMechanics::CreatureStats& stats = getCreatureStats(ptr);
 
-        // Self defense
-        bool setOnPcHitMe = true;
+        // Self defense (OT3-3227: as in Npc::onHit)
+        const bool counted = !attacker.isEmpty()
+            && MWMP::takeBlowCounted(ptr.getCellRef().getRefNum(), attacker.getCellRef().getRefNum());
+        bool setOnPcHitMe = !counted;
 
         // NOTE: 'object' and/or 'attacker' may be empty.
-        if (!attacker.isEmpty() && attacker.getClass().isActor() && !stats.getAiSequence().isInCombat(attacker))
+        if (!counted && !attacker.isEmpty() && attacker.getClass().isActor() && !stats.getAiSequence().isInCombat(attacker))
         {
             stats.setAttacked(true);
 
@@ -372,6 +374,7 @@ namespace MWClass
                 setOnPcHitMe = false;
             else
                 setOnPcHitMe = MWBase::Environment::get().getMechanicsManager()->actorAttacked(ptr, attacker);
+            MWMechanics::noteSummonBlow(ptr, attacker);
         }
 
         // Attacker and target store each other as hitattemptactor if they have no one stored yet.

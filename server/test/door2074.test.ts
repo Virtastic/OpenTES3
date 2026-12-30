@@ -142,7 +142,7 @@ test('2074: no more is held than the page allows; what has no room is read the o
 
 // s2221 on 65b8c54f5: a returning player's home with the distant cells of the high tier (24576) is 28 to 39 MB, and 24 were allowed: never all here,
 // so they waited the whole 12 s for it (bootroom.lua HOME_WAIT_S), and what had found no room then came in pieces.
-test('2074: the page allows 48 MB where the high tier draws 80 cells, 24 elsewhere; a home of 28 MB comes whole', { skip: noPage, timeout: 60_000 }, async () => {
+test('2074: the page allows 48 MB where the high tier draws 80 cells, 36 on the middle one (OT3-2405), 24 below; a home of 28 MB comes whole', { skip: noPage, timeout: 60_000 }, async () => {
   const a = archive(), caps: number[] = [];
   for (const lru of [192, 96, 48]) {
     const g = game(a.files, lru);
@@ -150,7 +150,7 @@ test('2074: the page allows 48 MB where the high tier draws 80 cells, 24 elsewhe
     g.SF.prefetchPaths(['meshes/x/dock.nif'], undefined, true, 'arrival');
     caps.push(g.told.find((m) => m.near)!.cap);
   }
-  assert.deepEqual(caps, [48 << 20, 24 << 20, 24 << 20]);
+  assert.deepEqual(caps, [48 << 20, 36 << 20, 24 << 20]);
   // On top of nothing: what the worker holds is room the pieces do not have. 192 pieces are full, then 40 MB of exact bytes come.
   const full = game({ 'big.bin': new Uint8Array(200 * CHUNK) }, 192);
   let ctrl: Int32Array | null = null;
@@ -163,7 +163,7 @@ test('2074: the page allows 48 MB where the high tier draws 80 cells, 24 elsewhe
   assert.ok(room > 180 && room <= 192, `${room} pieces before`);
   assert.equal(full.SF.stats().cached, 172, '20 pieces less');
   const home = Array.from({ length: 280 }, (_, i) => [0, i * CHUNK + 700_000, 105_000]);
-  for (const [cap, all] of [[caps[0]!, true], [caps[1]!, false]] as const) {
+  for (const [cap, all] of [[caps[0]!, true], [caps[2]!, false]] as const) {
     const l = line(25, []);
     await l.read(399 * CHUNK); // the line's speed is known
     const t = l.now();
@@ -231,6 +231,21 @@ for (const search of ['', '?exact=0']) test(`2074: the whole reader, blocked in 
   } finally { await g.close(); }
 });
 
+// OT3-2405, its second reading: bytes the start left behind inside a run the worker holds hid all of the run behind them.
+test('2074: exact bytes that lie round some the start brought are read all the same, not their whole piece', { skip, timeout: 60_000 }, async () => {
+  const h = house(), g = await whole('', undefined, h.all);
+  try {
+    g.read(0, 100); // the archive's directory
+    await g.SF.preload([{ path: '/mwdata/m.bsa', spans: h.order.filter((f) => f[1] > 9000).map(([at]) => [at + 5000, at + 6000]) }], () => {}, 30_000);
+    g.SF.started();
+    g.speed(8);
+    g.SF.prefetchPaths(h.models, undefined, true);
+    let ms = 0;
+    for (const [at, n] of h.order) for (let o = 0; o < n; o += 4096) { const len = Math.min(4096, n - o), r = g.read(at + o, len); assert.equal(g.is(r.b, at + o, len), 0); ms += r.ms; }
+    assert.ok(ms < 1500 && g.SF.stats().exact >= 6, `${ms.toFixed(0)} ms, ${g.SF.stats().exact} exact`);
+  } finally { await g.close(); }
+});
+
 // What gave way to a list came back at once, for its wait looked at the game's own reads only, and was cut again 20 ms later: 755 times.
 test('2074: a sound and the rest of a bite wait for the list, they do not ask again and again', { skip, timeout: 60_000 }, async () => {
   const list = { near: 60, urgent: 0, meshes: [], others: Array.from({ length: 90 }, (_, i) => [0, i * CHUNK + 900_000, 100_000]), chunk: CHUNK, cap: 24 << 20 };
@@ -272,4 +287,46 @@ test('2074: the file exact-off turns it off without a restart, and back on', () 
   assert.deepEqual(fxPolicy(['exact'], '/shared', () => true)().off, ['exact'], 'once');
   there = false;
   assert.deepEqual(fx().off, ['ssao']);
+});
+
+// OT3-2405, s2495 at 10 Mbit/s: a flower's file, here since the ship, stood 1.5 s at the hatch, for a banner's file out of the same piece had
+// just been read, and the rest of that piece was on its way.
+for (const stopped of [false, true]) test(`OT3-2405: what is here already is read at once, also while the rest of its piece is on its way for another file${stopped ? '; a worker that stops there is waited for once, 4 s' : ''}`, { skip: noPage, timeout: 60_000 }, async () => {
+  const PAD = 300_000, SMALL = 29_000, body = (n: number, x: number) => new Uint8Array(n).map((_, i) => (i * x) >> 3);
+  const packed = bsa({ 'meshes/first.nif': body(3 * CHUNK + PAD, 1), 'meshes/f/banner.nif': body(4_000, 11), 'meshes/x/between.nif': body(2 * PAD, 3), 'meshes/o/flower.nif': body(SMALL, 7), 'meshes/x/after.nif': body(CHUNK, 5) });
+  const source = readFileSync(process.env.SFSRC ?? join(process.cwd(), '..', 'play', 'streamfs.js'), 'utf8'), pick = 'let r = nearFind(m.pkey, m.pos);';
+  assert.equal(source.split(pick).length, 2);
+  const g = await whole('', stopped ? source.replace(pick, pick + ' if (m.have) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000);') : source, packed);
+  try {
+    const dir = 12 + new DataView(packed.buffer).getUint32(4, true) + 5 * 8, banner = dir + 3 * CHUNK + PAD, flower = banner + 4_000 + 2 * PAD;
+    assert.equal(Math.floor(banner / CHUNK), Math.floor((flower + SMALL) / CHUNK), 'one piece');
+    const right = (at: number, len: number) => { const r = g.read(at, len); assert.equal(g.is(r.b, at, len), 0); return r.ms; };
+    right(0, 4096); // the archive's directory, and the piece it lies in
+    g.speed(8); // a piece: 2 s
+    const was = Atomics.load(g.st, 6);
+    g.SF.prefetchPaths(['meshes/o/flower.nif'], undefined, false, 'area');
+    for (let i = 0; i < 300 && Atomics.load(g.st, 6) - was < SMALL; i++) await g.rest(5);
+    await g.rest(20); // it is here, the piece round it is not
+    if (stopped) {
+      right(banner, 4_000);
+      const all = Buffer.alloc(9 * CHUNK), asked: string[] = []; // the page's own request, which works: without one it tries for 5.6 s more
+      all.set(packed);
+      (globalThis as any).XMLHttpRequest = class {
+        status = 206; responseText = ''; range = '';
+        open() {} overrideMimeType() {}
+        setRequestHeader(_: string, v: string) { this.range = v; }
+        send() { const [from, to] = /(\d+)-(\d+)/.exec(this.range)!.slice(1).map(Number) as [number, number]; asked.push(this.range); this.responseText = all.toString('latin1', from, to + 1); }
+      };
+      try {
+        const ms = right(flower, SMALL);
+        assert.equal(asked.length, 1);
+        return assert.ok(ms > 3500 && ms < 6500, `${ms.toFixed(0)} ms`);
+      } finally { delete (globalThis as any).XMLHttpRequest; }
+    }
+    const before = right(banner, 4_000), sent = Atomics.load(g.st, 6), ms = right(flower, SMALL), more = Atomics.load(g.st, 6) - sent;
+    if (process.env.SFSRC) console.log('TIMES', Math.round(before), Math.round(ms), more);
+    assert.ok(more < PAD, `the game stood still while ${more} bytes more came (${Math.round(ms)} ms)`);
+    right(flower - 5_000, SMALL + 10_000); // and what lies around it, once the piece is here
+    right(3 * CHUNK, CHUNK);
+  } finally { await g.close(); }
 });

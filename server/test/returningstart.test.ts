@@ -110,7 +110,7 @@ test('finding 924: every piece the room is read from is in the list, with the ar
     'meshes\\xbase_anim.nif', 'meshes\\xbase_anim.kf', 'meshes\\xbase_anim.1st.nif', 'meshes\\xbase_anim.1st.kf', 'meshes\\xbase_anim_female.kf']) { assert.ok(where.has(n), n); need(n); }
   assert.deepEqual(missing.slice(0, 5), [], `${missing.length} pieces the start would read cold`);
   const total = [...list.values()].reduce((n, c) => n + c.length, 0);
-  assert.ok(total <= 50, `${total} pieces: the default start read 81, the list must stay well under it`);
+  assert.ok(total <= 55, `${total} pieces: the default start read 81, the list must stay well under it`); // 53 since OT3-1683
 });
 
 test('finding 924: the three spellings of the room agree, and a data set without it starts as before', { skip }, () => {

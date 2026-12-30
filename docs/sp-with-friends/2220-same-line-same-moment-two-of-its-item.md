@@ -24,5 +24,8 @@
   and a line that broke in that moment lost the second for good. What is sent and not reported counts now (red before, green after).
 - **The walk of `bloodmoondrops.test.ts`** went to the next person 95 ms after a credit, before the thing was there (the white helm, `BM_MoonSugar`
   100); it waits now, as anybody's way there does. 66 quests, 591 runs, no complaint.
+- **Second part: reputation, skills and attributes** (`SelfRaise`) follow the same rule now. For somebody who is talking the raise is on the
+  record at once, as before, and the page is told 1.5 s later; not at all when a line on their own page has written the stage by then. A
+  stage their own script wrote does not count: it raises nothing. Four cases in `stageraises736.test.ts`.
 - **Not covered:** see the ticket.
 - **Needs:** a server rebuild. Plane OT3-3328.

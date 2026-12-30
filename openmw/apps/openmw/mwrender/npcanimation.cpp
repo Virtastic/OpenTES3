@@ -19,6 +19,8 @@
 #include <components/esm3/loadbody.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadrace.hpp>
+#include <components/nif/finershape.hpp>
+#include <components/nifosg/finergeometry.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -37,10 +39,14 @@
 #include "../mwmechanics/npcstats.hpp"
 #include "../mwmechanics/weapontype.hpp"
 
+#include "../mwmp/puppets.hpp"
+
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/world.hpp"
+
+#include "../mwmp/bodyahead.hpp"
 
 #include "actorutil.hpp"
 #include "postprocessor.hpp"
@@ -453,12 +459,14 @@ namespace MWRender
             // set here, and the WebGPU bridge reads depth state per drawable.
             mObjectRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("viewmodelDepth",
                 viewmodelDepthOf(Settings::camera().mWebViewmodelDepth, SceneUtil::AutoDepth::isReversed())));
+            mObjectRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("viewmodelShade", viewmodelShadeOf()));
 #endif
         }
         else if (osg::StateSet* stateset = mObjectRoot->getStateSet())
         {
             stateset->setRenderBinToInherit();
             stateset->removeUniform("viewmodelDepth");
+            stateset->removeUniform("viewmodelShade");
         }
     }
 
@@ -470,13 +478,22 @@ namespace MWRender
         return osg::Vec2f(0.99f, reverseZ ? 0.99f : -0.99f);
     }
 
+    float viewmodelShadeOf()
+    {
+        // The player's own body casts a shadow then (OwnShadow), and the arms hang where its head and chest are. They look
+        // their shade up this much nearer to the light, past that body; a roof, a wall or a hill still shades them.
+        constexpr float pastTheBody = 80.f;
+        return Settings::shadows().mWebOwnShadow ? pastTheBody : 0.f;
+    }
+
     void NpcAnimation::rebuild()
     {
         mScabbard.reset();
         mHolsteredShield.reset();
         updateNpcBase();
 
-        MWBase::Environment::get().getMechanicsManager()->forceStateUpdate(mPtr);
+        if (mViewMode != VM_ShadowOnly) // OT3-1211: the player's movements are not the shadow's to start again
+            MWBase::Environment::get().getMechanicsManager()->forceStateUpdate(mPtr);
     }
 
     int NpcAnimation::getSlot(const osg::NodePath& path) const
@@ -591,6 +608,7 @@ namespace MWRender
             // (setRenderBin sets it on a view change).
             mObjectRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("viewmodelDepth",
                 viewmodelDepthOf(Settings::camera().mWebViewmodelDepth, SceneUtil::AutoDepth::isReversed())));
+            mObjectRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("viewmodelShade", viewmodelShadeOf()));
 #endif
         }
 
@@ -646,8 +664,16 @@ namespace MWRender
         };
         static const size_t slotlistsize = sizeof(slotlist) / sizeof(slotlist[0]);
 
+        ++mGearWorn;
+
         bool wasArrowAttached = isArrowAttached();
         mAmmunition.reset();
+
+        // OT3-3712: all of it off before any of it is put on. Else a new thing is refused where an old one of a later slot
+        // still covers the same part (new gloves by the wrists of the old shirt), and once that is off the part is bare.
+        // The round for the next slot used to put it right; a dressing is one round now.
+        for (size_t i = 0; i < slotlistsize && mViewMode != VM_HeadOnly && MWMP::bodySteps(); i++)
+            removePartGroup(slotlist[i].mSlot);
 
         const MWWorld::InventoryStore& inv = mPtr.getClass().getInventoryStore(mPtr);
         for (size_t i = 0; i < slotlistsize && mViewMode != VM_HeadOnly; i++)
@@ -698,7 +724,8 @@ namespace MWRender
         if (mViewMode != VM_FirstPerson)
         {
             if (mPartPriorities[ESM::PRT_Head] < 1 && !mHeadModel.empty()
-                && addOrReplaceIndividualPart(ESM::PRT_Head, -1, 1, mHeadModel) && mObjectParts[ESM::PRT_Head])
+                && addOrReplaceIndividualPart(ESM::PRT_Head, -1, 1, mHeadModel) && mObjectParts[ESM::PRT_Head]
+                && mNpcType != Type_Werewolf) // OT3-3681: a wolf's body is a robe, which gets no light for skin
                 setSkinAmount(mObjectParts[ESM::PRT_Head]->getNode(), 1.f); // OT3-1065 C1: the face
             if (mPartPriorities[ESM::PRT_Hair] < 1 && mPartPriorities[ESM::PRT_Head] <= 1 && !mHairModel.empty())
                 addOrReplaceIndividualPart(ESM::PRT_Hair, -1, 1, mHairModel);
@@ -715,7 +742,7 @@ namespace MWRender
                 const ESM::Light* light = part.get<ESM::Light>()->mBase;
                 addOrReplaceIndividualPart(ESM::PRT_Shield, MWWorld::InventoryStore::Slot_CarriedLeft, 1,
                     Misc::ResourceHelpers::correctMeshPath(light->mModel.getNormalized()), false, nullptr, true);
-                if (mObjectParts[ESM::PRT_Shield])
+                if (mObjectParts[ESM::PRT_Shield] && mViewMode != VM_ShadowOnly) // one torch, one light
                     addExtraLight(mObjectParts[ESM::PRT_Shield]->getNode()->asGroup(), SceneUtil::LightCommon(*light));
             }
         }
@@ -763,6 +790,11 @@ namespace MWRender
         std::string_view bonefilter, bool enchantedGlow, osg::Vec4f* glowColor, bool isLight)
     {
         osg::ref_ptr<osg::Node> attached = attach(model, bonename, bonefilter, isLight);
+        // OT3-2612: the player's own weapon, an arm's length from the eye. Drawn in first person only, and nothing
+        // else asks this node for its shape.
+        if (mViewMode == VM_FirstPerson && Settings::models().mWeaponCloseUp)
+            if (const auto options = Nif::finerWeaponInHand(model.value()))
+                attached = NifOsg::showFiner(attached, *options);
         if (enchantedGlow)
             mGlowUpdater = SceneUtil::addEnchantedGlow(attached, mResourceSystem, *glowColor);
 
@@ -789,7 +821,9 @@ namespace MWRender
             mFirstPersonNeckController->setOffset(mFirstPersonOffset);
         }
 
-        WeaponAnimation::configureControllers(mPtr.getRefData().getPosition().rot[0] + getBodyPitchRadians());
+        // (OT3-3331: a copy that flies is held at the pitch it moves along, not at the one its owner aims by.)
+        const float lean = MWMP::leanPitch(mPtr.getCellRef().getRefNum(), mPtr.getRefData().getPosition().rot[0]);
+        WeaponAnimation::configureControllers(lean + getBodyPitchRadians());
 
         return ret;
     }
@@ -1010,7 +1044,7 @@ namespace MWRender
                 }
             }
         }
-        else if (mViewMode == VM_Normal)
+        else if (mViewMode == VM_Normal || mViewMode == VM_ShadowOnly)
         {
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
         }
@@ -1049,7 +1083,7 @@ namespace MWRender
         {
             removeIndividualPart(ESM::PRT_Weapon);
             // If we remove/hide weapon from player, we should reset attack animation as well
-            if (mPtr == MWMechanics::getPlayer())
+            if (mPtr == MWMechanics::getPlayer() && mViewMode != VM_ShadowOnly)
                 mPtr.getClass().getCreatureStats(mPtr).setAttackingOrSpell(false);
         }
 
@@ -1106,7 +1140,8 @@ namespace MWRender
             {
                 if (mesh.empty())
                     reserveIndividualPart(ESM::PRT_Shield, MWWorld::InventoryStore::Slot_CarriedLeft, 1);
-                if (iter->getType() == ESM::Light::sRecordId && mObjectParts[ESM::PRT_Shield])
+                if (iter->getType() == ESM::Light::sRecordId && mObjectParts[ESM::PRT_Shield]
+                    && mViewMode != VM_ShadowOnly)
                     addExtraLight(mObjectParts[ESM::PRT_Shield]->getNode()->asGroup(),
                         SceneUtil::LightCommon(*iter->get<ESM::Light>()->mBase));
             }
@@ -1193,6 +1228,8 @@ namespace MWRender
 
     void NpcAnimation::setWeaponGroup(const std::string& group, bool relativeDuration)
     {
+        mWeaponGroup = group;
+        mWeaponGroupRelative = relativeDuration;
         mWeaponAnimationTime->setGroup(group, relativeDuration);
     }
 

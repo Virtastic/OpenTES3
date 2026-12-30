@@ -59,6 +59,8 @@ test('OT3-1833: the checker sees a missing key, set, switch and tier field, a st
   const sparse = ids(['', ' realistic'], 512, ' sparse rain');
   assert.deepEqual(sorted(water((d) => d.rippleMapSize === '512.0')), sorted([['water.vert 512 refraction blur', false], ...sparse]));
   assert.deepEqual(sorted(water((d) => d.rainRippleDetail === '1')), sorted(sparse));
+  // OT3-3601: and for medium and high, whose sets the low tier's shaders are not baked for.
+  assert.deepEqual(sorted(water((d) => d.rainRippleDetail === '1' && d.rippleMapSize === '1024.0')), sorted(ids(['', ' realistic'], 1024, ' sparse rain')));
   // The realistic half without refraction (an Option) is one fragment shader for both ripple maps.
   assert.deepEqual(sorted(water((d) => d.webWaterRealism === '1' && d.waterRefraction === '0' && d.rainRippleDetail === '2')), sorted(ids([' realistic'], 512, '').slice(2)));
   // Terrain: a middle layer once shared the last layer's entry, and Seyda Neen drew holes (OT3-248).
@@ -73,6 +75,37 @@ test('OT3-1833: the checker sees a missing key, set, switch and tier field, a st
   assert.deepEqual(s.stale, ['objects.frag diffuseMap0']);
   assert.deepEqual(s.problems, ['allow entry without a ticket: objects.frag diffuseMap0']);
   assert.deepEqual(k.impossiblePermutations([['objects.vert', m.materialDefines({ maps: { diffuseMap: 0, normalMap: 0 } }), 'two on one unit', [0]]]), ['two on one unit']);
+});
+
+// OT3-1844: what the nearest-key fallback took from the picture, read from the retail files: the glow of the flame on
+// Hopesfire and Trueflame and of the steam on the Mace of Aevar Stone-Singer (the weapons themselves kept it), the glow and the
+// relief of the Mortrag Glacier's gates under a spell, the relief of the ice wall. The entries that stay on the allow list
+// say why nobody sees them; those reasons hold as long as a glow goes on no body and only where a lock can.
+test('OT3-1844: the flame, the steam, the gates and the ice wall have shaders of their own, and what is still left out says why', opts, async () => {
+  const k = await load(), m = await perms();
+  const all = m.permutations(), html = read('play', 'index.html'), rg = 'reconstructNormalZ', n = 'normalMapFollowsDiffuse', s = 'specularMapFollowsDiffuse';
+  const without = k.check({ html, perms: all.filter((p: Any) => !p[2].endsWith(' (OT3-1844)')) });
+  assert.deepEqual(without.missing.map((x: Any) => x.id).sort(), [
+    'objects.frag diffuseMap0+emissiveMap1+glowMap2 particle',
+    'objects.frag diffuseMap0+glowMap1 additiveBlending particle',
+    `objects.frag diffuseMap0+normalMap1 additiveBlending ${rg} ${n} texmat 0`,
+    `objects.frag diffuseMap0+normalMap1+specularMap2 additiveBlending ${rg} ${n} ${s} texmat 0`,
+    'objects.vert diffuseMap0+glowMap1 texmat 0',
+    `objects.vert diffuseMap0+glowMap2+normalMap1 ${rg} ${n} texmat 0`,
+    `objects.vert diffuseMap0+glowMap2+specularMap1 ${rg} ${s} texmat 0`,
+    `objects.vert diffuseMap0+glowMap3+normalMap1+specularMap2 ${rg} ${n} ${s} texmat 0`,
+  ]);
+  // What they add to the bake, counted as the bake counts: one module for each source that differs.
+  const sources = (list: Any[]) => new Set(m.GLOBAL_DEFINE_SETS.flatMap((g: Any) => list.filter((p) => !p[5] || p[5](g)).map(([t, d, , , osg]: Any) => {
+    const reads = k.templateDefines(t);
+    return `${k.effectiveKey(t, d, osg, g)}|${['pbrLite', 'sceneDither', 'shadow_texture_unit_list'].filter((x) => reads.has(x)).map((x) => g[x]).join('|')}`;
+  })));
+  assert.equal(sources(all).size - sources(all.filter((p: Any) => !p[2].endsWith(' (OT3-1844)'))).size, 34);
+  for (const a of JSON.parse(read('wasm-build', 'webgpu', 'keycheck.json')).allow) if (a.ticket === 'OT3-1844') srcMatch(a.why, /: /, `${a.id}: who would see it, and why not`);
+  srcMatch(read('openmw', 'apps', 'openmw', 'mwmechanics', 'spellcasting.cpp'), /if \(animation && !mCaster\.getClass\(\)\.isActor\(\)\)\s*animation->addSpellCastGlow/, 'a body never glows');
+  const effects = read('openmw', 'apps', 'openmw', 'mwmechanics', 'spelleffects.cpp');
+  assert.equal(effects.match(/addSpellCastGlow/g)?.length, 2);
+  assert.equal(effects.match(/if \(target\.getClass\(\)\.canLock\(target\)\)\s*\{(?:(?!canLock)[\s\S]){0,700}?addSpellCastGlow/g)?.length, 2, 'Open and Lock: only what can be locked');
 });
 
 test('OT3-1833: effective keys: only what a template (with its includes) reads tells two keys apart', opts, async () => {
@@ -118,7 +151,7 @@ test('OT3-1833: a new global or material define in the engine must be in the per
   const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), sv = read('openmw', 'components', 'shader', 'shadervisitor.cpp');
   const names = (s: string, re: RegExp) => [...new Set([...s.matchAll(re)].map((x) => x[1] ?? ''))];
   assert.deepEqual(names(rm, /globalDefines\["(\w+)"\]/g).filter((n) => !(n in m.GLOBAL_DEFINES)), [], 'permutations.mjs GLOBAL_DEFINES');
-  const mat = m.materialDefines({ alphaFunc: 516, simpleLighting: true });
+  const mat = m.materialDefines({ alphaFunc: 516, simpleLighting: true, rainLamps: true });
   // textureMatrixUniforms: only with a TexMat; disableNormals: never on the web (webSupportsNormalsRT)
   assert.deepEqual(names(sv, /defineMap\["(\w+)"\]/g).filter((n) => !(n in mat) && !['textureMatrixUniforms', 'disableNormals'].includes(n)), [], 'permutations.mjs materialDefines');
 });

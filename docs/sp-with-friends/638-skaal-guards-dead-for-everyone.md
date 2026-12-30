@@ -20,3 +20,6 @@
 - **Proof:** `server/test/bloodmoon-setupon.test.ts`: a wired fight between strangers and a check of every
   such fight in the retail files, read from the script texts. Both failed before. Needs a peer rebuild,
   which regenerates the tables. Not played. Plane OT3-2121.
+- **The plaza guards (January, OT3-3436):** the fix did not reach them. They carry the Respawn flag, and a death was taken for a story's only without it, so they lay there for everybody for up to 72 game hours.
+  Now they are treated as the clan war's vampires of [985](985-clan-war-vampires-stay-dead.md) are: back after 2 game hours for everybody else, after 72 for whose fight it was. The same holds for the two plague rats
+  Nerile is set on and the first riekling at the Good Beast. Third case of `bloodmoon-setupon.test.ts`, and `strangershrines.test.ts` no longer excuses them; results on the ticket. Not played. Server rebuild.

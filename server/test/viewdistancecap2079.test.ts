@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pageFn } from './pagecut';
+import { srcMatch } from './srcassert';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const file = join(ROOT, 'play', 'index.html');
@@ -65,5 +66,6 @@ test('finding 2079: the cut stands in the start, for both games, with the last r
   const at = html.indexOf('function __mountUserStore(){'), mount = html.slice(at, at + 9000);
   assert.match(mount, /omwSavedView\(FS\.readFile\(ucfgV[^;]*Number\(TIER\.vd\), window\.__omwRunKilled === \(window\.__omwMPEnabled \? 1 : 0\)\)/);
   const last = html.slice(html.indexOf('/*LASTRUN*/'), html.indexOf('/*END LASTRUN*/'));
-  assert.match(last, /if \(!m\.end && !m\.h && m\.w !== 'menu' && m\.w !== 'stopped'\) window\.__omwRunKilled = m\.o \? 1 : 0;/);
+  // The same condition holds the tier back at the next start (OT3-1258), so both stand in one block.
+  srcMatch(last, /if \(!m\.end && !m\.h && m\.w !== 'menu' && m\.w !== 'stopped'\) \{\s*window\.__omwRunKilled = m\.o \? 1 : 0;/);
 });

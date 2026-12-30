@@ -146,6 +146,27 @@ test('OT3-641: named actors, quest-item carriers, spawned actors and unnamed rec
   assert.deepEqual((await off.enter('Visitor')).deaths, ['c:61:0'], 'busyHours = 72: the vanilla delay however busy the cell');
 });
 
+// Finding 2538: a caravaner a creature's spell or a fall had killed was an open-world mob: away for everybody for up to 72 h.
+test('finding 2538: somebody peaceful whom no player fought is back after two game hours, also before those who wait there', async (t) => {
+  const { peer, epoch, enter, kill, revives, advance } = await cave(t);
+  const mind = (index: number, fight: number) => peer.sendEvent('ActorDisposition', { ref: R(index), cellKey: CELL, epoch, disposition: 50, ai: { fight, flee: 0, alarm: 0 } });
+  mind(61, 30); // a caravaner
+  mind(62, 90); // attacks everybody on sight
+  mind(64, 30); // fought by a player
+  const a = await enter('Traveller');
+  await kill(61, 'caravaner');
+  await kill(62, 'cave_bandit');
+  await kill(63, 'pack_guar'); // a creature: its Fight is never told
+  await kill(64, 'smith', { hitters: [a.id] });
+  advance(1.9);
+  await settle(2500); // the pass that stands up who is due
+  assert.deepEqual(revives(), [], 'not at once: what killed them may be there still');
+  advance(0.2);
+  await a.c.waitUntil(() => revives().includes(61), 'the caravaner stands up although nobody comes in');
+  assert.deepEqual((await enter('Later')).deaths.sort(), ['c:62:0', 'c:63:0', 'c:64:0'], 'the others keep the open world\'s delay');
+  assert.deepEqual(revives(), [61]);
+});
+
 // OT3-664: most outdoor creatures are levelled-list spawns (n:), which the peer's engine re-rolls
 // only when it loads the cell, 72 h after the death: a busy cell it never unloads stayed empty.
 // The holder flags a list spawn's death (`lev`); its row is paced like an open-world mob's, and

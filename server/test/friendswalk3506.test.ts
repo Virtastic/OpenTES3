@@ -32,8 +32,8 @@ async function woods(t: test.TestContext): Promise<GroupWorld> {
 }
 
 /** Stage 60, alone, beside him at his first place: the last walk, his arrival, and he comes along against the werewolves. */
-async function lastWalk(w: GroupWorld, b: Friend): Promise<void> {
-  assert.equal(own(w, b), undefined, `nothing on B's record puts him anywhere: ${said(w, [b])}`);
+async function lastWalk(w: GroupWorld, b: Friend, from?: typeof FIRST): Promise<void> {
+  assert.deepEqual(own(w, b)?.pos, from && [from.x, from.y, from.z], `where B's record puts him: ${said(w, [b])}`);
   w.peer.inbox.events = w.peer.inbox.events.filter((e) => e.name !== 'ScriptOrder');
   const before = told(b);
   walk(b, HOME, THIRD);
@@ -80,5 +80,5 @@ test('s2242: the whole of it: hunted in the friend\'s world, the friend goes hom
   await settle(10_500); // longer than two same orders count as one
   b = await w.join('Brannoc', true);
   await settle(600);
-  await lastWalk(w, b);
+  await lastWalk(w, b, SECOND); // both scripts sent him there, so it is on both records
 });

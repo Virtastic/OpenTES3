@@ -15,7 +15,8 @@ import { eraseCharMail } from './mailstore';
 import { metrics } from '../metrics';
 import { contentIndexMap, remapRefKey, sameContentList } from '../proto/ref';
 import { eraseMapTiles } from '../core/maptiles';
-import { takeKey } from '../core/opentakes';
+import { behindTheRecord, layState, takeKey } from '../core/opentakes';
+import type { Spot } from '../core/comeback';
 import type { StandingGift } from '../core/standinggifts';
 import type { LawTalk } from '../core/lawtalk';
 
@@ -265,6 +266,8 @@ import { beat, guardedInterval, guardedTimeout } from '../core/beat';
 export type OpenMenu = { topic: string; info: string; quest?: string; stage?: number; item?: string; left?: number };
 
 /** Finding 481: where a script placed a kill target (PlayerDoc.owedSpawns). */
+/** Finding 2528: `rec` the script placed at that spot, `n` of them; `k` is on the row of the body too. */
+export interface SpawnAsk { k: string; rec: string; cellKey: string; x: number; y: number; z: number; n: number }
 export interface OwedSpawn { cellKey: string; x: number; y: number; z: number }
 
 /** Finding 916: the size the owner's engine rolled for effect `e` of the item worn in slot `s`. */
@@ -273,13 +276,16 @@ export type WornRoll = { s: number; e: number; m: number };
 /** Finding 1523: the item worn in slot `s` is the `k`-th best of its record in the pack. */
 export type WornNth = { s: number; k: number };
 
-/** Finding 915: a pickup of `n` x `id` (ref `r` of cell `c`) the client had not shown yet; the pack held `b` before it. */
-export type SavedTake = { c: string; r: string; id: string; n: number; b: number };
+/** Finding 915: a pickup of `n` x `id` (ref `r` of cell `c`) the client had not shown yet; the pack held `b` before it. Without a place: a dropped item.
+ *  `st` (finding 2768): the state it lay there in. */
+export type SavedTake = { c: string; r: string; id: string; n: number; b: number; st?: { condition?: number; charge?: number; soul?: string } };
 
 export interface PlayerDoc {
   appearance?: PlayerAppearanceDoc;
   equipment?: Record<number, string>; // slot -> recordId (keys stringify in JSON; normalized on load)
   openTakes?: SavedTake[]; // finding 915: gone again within seconds; left over only by a killed server
+  handing?: { at: number; items: { id: string; n: number }[] }[]; // finding 2514: what a trade, a letter or a fare took off this pack and the page has not said yet (trade.ts)
+  undoneTakes?: SavedTake[]; // finding 1559: pickups the last session's end took back; until the next declaration
   wornRolls?: WornRoll[]; // finding 916: a login is not another wearing
   wornNth?: WornNth[]; // finding 1523: which of two of one kind; absent = one kind of state, or an older record
   inventory?: { id: string; n: number }[];
@@ -351,6 +357,12 @@ export interface PlayerDoc {
   /** OT3-108: hours this character has rested/waited past the shared clock. Its own sky runs
    *  this far ahead of the world's; the world's clock never moves for a rest. */
   timeOffsetHours?: number;
+  /** OT3-1063 finding 748: the world's clock (absolute game hours) when this character was last in the
+   *  world, and the whole days, in hours, that passed there while they were not: those did not pass
+   *  for them ([rules] offlineDays). Taken off timeOffsetHours for the calendar only (ownHours); what
+   *  grows back or refills (plants, purses) still counts them. */
+  clockSeenH?: number;
+  awayHours?: number;
   // Economy fix 9 (binding.ts): open notable-item loot windows (record id -> until, party).
   lootWindows?: Record<string, { until: number; party: string[] }>;
   /** OT3-278: this character's own sky. A quest script's ModRegion (endgame blight, Mournhold
@@ -377,10 +389,13 @@ export interface PlayerDoc {
   /** Finding 1431 (core/handovers.ts): the actors another's line gave this character who did follow them (four in the retail data). */
   given?: string[];
   /** Finding 1430 (core/deathscene.ts): quest kills whose own script may not have read the death yet, and (`done`) those it has, bounded. */
-  deathScenes?: { cell: string; ref: string; rec: string; at?: { x: number; y: number }; had?: Record<string, number>; to?: [string, number]; fx?: true; done?: true }[];
+  deathScenes?: { cell: string; ref: string; rec: string; at?: { x: number; y: number }; had?: Record<string, number>; to?: [string, number]; fx?: true; done?: true; again?: true }[];
   /** OT3-1982 (finding 594): the locals of the scripts on carried items (record id -> var -> value),
    *  bounded (quests.ts MAX_ITEM_VAR_ITEMS / MAX_SCRIPT_VARS); restored with GlobalScriptsSync. */
   itemVars?: Record<string, Record<string, number>>;
+  /** Finding 2501 (m7.ts endWolfNight): a death has ended their time as the wolf and the page has not said yet that they are a man again: that
+   *  one change back is announced at each login as well, or a reload in those seconds makes them a known werewolf for good. */
+  wolfEnded?: true;
   /** OT3-278: quest items this character already has from a body: "cellKey|refKey|itemId" (capped). */
   questLoot?: string[];
   /** OT3-337: quest items from a body this character is owed (core/questloot.ts), paid when due. */
@@ -415,11 +430,16 @@ export interface PlayerDoc {
   // hours). A save game kept them; without this a relog reset them. Restored with mp.setCorprusState.
   // Finding 1782: k = worsenings of a disease that ended; what they gave stays.
   corprus?: { w?: number; next?: number; k?: number };
+  // Finding 2678: their own clock when a character with Corprus was last in the world, counted as `next` is (core/corpruswait.ts).
+  corprusSeenH?: number;
   // OT3-1063 (finding 096): the stage items party credit already gave this character, as
   // "<writer>|<item>" (writer: the stage's `info:`/`script:` source): one line's item is credited once,
   // whichever of the stages it writes credits it, and never again after a journal moved back. Capped.
   // Finding 465: and the counted globals, as "<writer>|global:<name>" (a Skaal stone's `stones + 1`).
   creditedItems?: string[];
+  // Finding 2685 (core/carriedgold.ts): quest -> the money of an errand this character carries, fetched or by credit.
+  // `back`: a friend has handed it in beside them, and it is still to be taken.
+  carried?: Record<string, { n: number; back?: true }>;
   // OT3-505: the engine's stolen-items registry (item id -> owner -> count), reported by the
   // client (PlayerStolen), handed back in the join record, moved by a trade. Capped (stolen.ts).
   stolen?: { item: string; owner: string; faction?: boolean; count: number }[];
@@ -446,7 +466,9 @@ export interface PlayerDoc {
   // The last temple town this character walked into a building of, and where to put
   // them back: on the doorstep outside when they came in from outdoors, else where they
   // arrived inside. Respawn prefers it over the nearest shrine.
-  settlement?: { name: string; cellKey: string; x: number; y: number; z: number };
+  // `inside` (finding 2804): where that door put them down. `before` (finding 2805): the point is a
+  // room; the last one of the same town before it (core/comeback.ts).
+  settlement?: { name: string; cellKey: string; x: number; y: number; z: number; inside?: Spot; before?: Spot };
   // OT3-647: the outdoor side of the last door this character used (core/stuck.ts): where
   // /stuck puts them when the session has no nearer landing of its own.
   lastDoor?: { cellKey: string; x: number; y: number; z: number };
@@ -472,6 +494,9 @@ export interface PlayerDoc {
   // OT3-1063 finding 2212: who stood up again for them because their quest needs him, by content-ref key. He gave them his body
   // once: the next one has on it only what they had laid on the last (these items), and what they gave him since.
   stoodUp?: Record<string, FollowerPack['items']>;
+  // OT3-1063 findings 2695, 2696: the last death of one of comeback.ts's people for this character, by record id: by their `own` hand (then nobody rises) or not.
+  // Dead and not in here: from before this was kept. It goes when they stand again.
+  fell?: Record<string, 'own' | 'other'>;
   // OT3-1063 finding 496: escorts this character only walked along with (phase/escort.ts THE GUEST),
   // by content-ref key: the NPC goes home in their world once they have left it.
   escortGuests?: Record<string, EscortGuest>;
@@ -479,6 +504,8 @@ export interface PlayerDoc {
   // and that they have not killed yet, by record id: where to stand each one up again when its
   // private spawn went (logout, TTL, a released cell, a restart). Capped (MAX_OWED_SPAWNS).
   owedSpawns?: Record<string, OwedSpawn>;
+  /** Finding 2528: whom a script asked for and its quest has counted, until a simulator has named the body and the place is written. */
+  spawnAsks?: SpawnAsk[];
   // OT3-1063 finding 620: the Fight value a dialogue-started script gave an actor of a cell this
   // character was not in, by the actor's record id: that actor is this calm toward them.
   calms?: Record<string, number>;
@@ -499,9 +526,10 @@ export interface PlayerDoc {
   // declaration has counted yet. The live session holds them in memory (Player.pendingAcquired);
   // every write puts them beside the pack, so a process that dies has them. ON DISK ONLY: folded
   // into `inventory` when the row is read.
-  gains?: { id: string; n: number }[];
+  // `srv` (OT3-2586): coins of a trade the server booked itself: its count until the page's next pack (invSrv).
+  gains?: { id: string; n: number; srv?: true }[];
   // Finding 1161: what the server gave and neither a report nor a declaration has shown yet (core/owedgives.ts). ON DISK ONLY, as `gains`.
-  owed?: { k?: string; id: string; n: number; line?: true }[];
+  owed?: { k?: string; id: string; n: number; line?: true; behind?: number }[];
   // Finding 1381: what the server gave and raised that no declaration has shown yet; counted in `inventory` and `stats`
   // already. A page that comes back with its own pack and sheet adds what it has not had (core/owedgives.ts, stageraises.ts).
   gives?: { k?: string; id: string; n: number; line?: true }[];
@@ -512,12 +540,19 @@ export interface PlayerDoc {
   standings?: StandingGift[];
   // Finding 1440: the last conversation of a wanted character, for a fine paid on a line that died (core/lawtalk.ts).
   lawTalk?: LawTalk;
+  /** Finding 2530: whom they began to talk to last, and when: a server that is killed writes no dropped-talks.json. */
+  lastTalk?: { ref: string; at: number };
+  /** Finding 2780: they signed out on purpose, or were removed, and have not been back: a server that is killed lets nobody keep a place for them. */
+  exited?: true;
   // Finding 2125: this build has had the character in the world, so the hunters its counts speak of are on record (core/stuckrepair.ts WAVES).
   huntsSeen?: true;
   // OT3-1076: a death this character is waiting out (core/deathwait.ts): when it died and when
   // the respawn is due, epoch ms. Written 'now' at the death, cleared at the respawn; a relog or a
-  // restart resumes the time left from it.
-  deathWait?: { at: number; until: number };
+  // restart resumes the time left from it. `untold` (finding 2600): the simulator saw the death and nobody has told it yet.
+  deathWait?: { at: number; until: number; untold?: true };
+  /** Finding 2601: the newest numbered change of a bar the page said that counted here (`heard`, PlayerStatsDynamic.n), and how
+   *  often this character was stood up (`life`). In the record: the page says again what it numbered above `heard`, if the life is the same. */
+  barClaims?: { heard: number; life: number };
   // OT3-1063 finding 1306: the story movies this character was protected in (core/storymovie.ts): movie ->
   // the night (0 for a story movie) and how often there.
   movies?: Record<string, { at: number; n: number }>;
@@ -556,6 +591,10 @@ export function remapPlayerDocKeys(doc: PlayerDoc, idxMap: Map<number, number>):
   if (doc.followerPacks) doc.followerPacks = rekey(doc.followerPacks);
   if (doc.respawnDue) doc.respawnDue = rekey(doc.respawnDue);
   if (doc.stoodUp) doc.stoodUp = rekey(doc.stoodUp);
+  if (doc.undoneTakes) {
+    doc.undoneTakes = doc.undoneTakes.flatMap((t) => { const r = remapRefKey(t.r, idxMap); if (r === null) dropped++; else if (r !== t.r) changed++; return r === null ? [] : [{ ...t, r }]; });
+    if (!doc.undoneTakes.length) delete doc.undoneTakes;
+  }
   if (doc.talkedTo) {
     const out: string[] = [];
     for (const k of doc.talkedTo) {
@@ -845,6 +884,7 @@ export class PlayerStore {
   private livePosition: (key: string) => LivePosition | undefined = () => undefined;
   // Finding 557: the gains a live session holds that its record does not count yet.
   private liveGains: (key: string) => ReadonlyMap<string, number> | undefined = () => undefined;
+  private liveCoins: (key: string) => number = () => 0; // OT3-2586
   private liveOwed: (key: string) => PlayerDoc['owed'] = () => undefined;
   private liveRaises: (key: string) => PlayerDoc['raises'] = () => undefined;
 
@@ -908,11 +948,11 @@ export class PlayerStore {
   }
   /** Finding 1564: who was playing when this world last wrote anything: the characters whose place was stamped within `span` before the
    *  newest stamp of all, if that one is no older than `maxAge`. A server that crashed or was killed leaves no other list of them. */
-  lastHere(span: number, maxAge: number, now = Date.now()): { charId: string; cellKey: string; at: number }[] {
+  lastHere(span: number, maxAge: number, now = Date.now()): { charId: string; cellKey: string; at: number; left?: true }[] {
     try {
-      const rows = (this.db.prepare(`SELECT p.key AS charId, json_extract(j.value, '$.cellKey') AS cellKey, json_extract(j.value, '$.at') AS at
-        FROM players p, json_each(p.doc, '$.positions') j WHERE json_extract(j.value, '$.at') >= ?`).all(new Date(now - maxAge - span).toISOString()) as { charId: string; cellKey: unknown; at: unknown }[])
-        .flatMap((r) => (typeof r.cellKey === 'string' && typeof r.at === 'string' && Date.parse(r.at) <= now + 60_000 ? [{ charId: r.charId, cellKey: r.cellKey, at: Date.parse(r.at) }] : []));
+      const rows = (this.db.prepare(`SELECT p.key AS charId, json_extract(j.value, '$.cellKey') AS cellKey, json_extract(j.value, '$.at') AS at, json_extract(p.doc, '$.exited') AS gone
+        FROM players p, json_each(p.doc, '$.positions') j WHERE json_extract(j.value, '$.at') >= ?`).all(new Date(now - maxAge - span).toISOString()) as { charId: string; cellKey: unknown; at: unknown; gone: unknown }[])
+        .flatMap((r) => (typeof r.cellKey === 'string' && typeof r.at === 'string' && Date.parse(r.at) <= now + 60_000 ? [{ charId: r.charId, cellKey: r.cellKey, at: Date.parse(r.at), ...(r.gone ? { left: true as const } : {}) }] : []));
       const last = Math.max(...rows.map((r) => r.at));
       return now - last <= maxAge ? rows.filter((r) => r.at >= last - span).sort((a, b) => a.at - b.at) : []; // of two characters of one account the last one played wins
     } catch (err) {
@@ -1070,6 +1110,10 @@ export class PlayerStore {
   setLiveGainsProvider(fn: (key: string) => ReadonlyMap<string, number> | undefined): void {
     this.liveGains = fn;
   }
+  /** OT3-2586: the coins a trade has moved and no pack has shown (fewer than none: something was bought). */
+  setLiveCoinsProvider(fn: (key: string) => number): void {
+    this.liveCoins = fn;
+  }
   setLiveOwedProvider(fn: (key: string) => PlayerDoc['owed']): void {
     this.liveOwed = fn;
   }
@@ -1141,7 +1185,10 @@ export class PlayerStore {
       for (const g of loaded.gains) {
         const have = inv.find((i) => i.id === g.id);
         if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });
+        // The page that comes back says "gained" for them once more if nobody had heard it.
+        if (g.srv) loaded.invSrv = [...new Set([...(loaded.invSrv ?? []), g.id.toLowerCase()])];
       }
+      loaded.inventory = inv.filter((i) => i.n > 0); // OT3-2586: the price of something bought is a gain of less than nothing
       log('info', 'players.gains_folded', { player: key, items: loaded.gains });
       delete loaded.gains;
       this.dirty.add(key);
@@ -1153,11 +1200,35 @@ export class PlayerStore {
       for (const g of loaded.owed) {
         const have = inv.find((i) => i.id.toLowerCase() === g.id.toLowerCase());
         if (have) have.n += g.n; else inv.push({ id: g.id, n: g.n });
-        for (const t of loaded.openTakes ?? []) if (takeKey(t.id) === takeKey(g.id)) t.b += g.n; // not the picked-up one (finding 915)
+        for (const t of loaded.openTakes ?? []) if (takeKey(t.id) === takeKey(g.id)) t.b += g.n - (g.behind ?? 0); // not the picked-up one (finding 915)
       }
-      loaded.gives = [...(loaded.gives ?? []), ...loaded.owed]; // finding 1381
+      loaded.gives = [...(loaded.gives ?? []), ...loaded.owed.map(({ behind: _b, ...g }) => g)]; // finding 1381
       log('info', 'players.owed_folded', { player: key, items: loaded.owed });
       delete loaded.owed;
+      this.dirty.add(key);
+    }
+    // Finding 1500: a dropped pile picked up, the answer never heard, the pack told since without it, and then this process was
+    // killed (a session's end would have put it back: opentakes.ts closeTakes).
+    let cameBack = false;
+    for (const t of loaded.openTakes ?? []) if (!t.c) {
+      const inv = (loaded.inventory ??= []), lc = t.id.toLowerCase();
+      const missing = Math.min(t.n, t.b + t.n - inv.reduce((n, i) => n + (takeKey(i.id) === takeKey(t.id) ? i.n : 0), 0));
+      if (missing <= 0) continue;
+      const have = inv.find((i) => i.id.toLowerCase() === lc);
+      layState(loaded, t.id, t.st, have?.n ?? 0, missing);
+      if (have) have.n += missing; else inv.push({ id: t.id, n: missing });
+      loaded.invSrv = [...new Set([...(loaded.invSrv ?? []), lc])];
+      cameBack = true;
+      log('info', 'players.open_pickup_folded', { player: key, item: t.id, n: missing });
+      this.dirty.add(key);
+    }
+    if (loaded.openTakes?.some((t) => !t.c)) {
+      loaded.openTakes = loaded.openTakes.filter((t) => t.c);
+      if (cameBack) { // no sign of an equal thing with a place
+        const rows = loaded.openTakes.map((t) => ({ id: t.id, n: t.n, base: t.b }));
+        behindTheRecord(rows, loaded.inventory ?? []);
+        loaded.openTakes.forEach((t, i) => { t.b = rows[i]!.base; });
+      }
       this.dirty.add(key);
     }
     // OT3-265: a row written under another list (an older snapshot restored, another process
@@ -1356,6 +1427,7 @@ export class PlayerStore {
       metrics.persistRows.inc({ store: 'players' }, n);
     } catch (err) {
       this.unstage(staged);
+      for (const st of staged) this.failed.add(st.key);
       metrics.persistFlushFailed.inc({ store: 'players' }); // OT3-1714
       log('error', 'players.batch_with_failed', { players: keys, error: String(err) });
       throw err;
@@ -1417,11 +1489,19 @@ export class PlayerStore {
   private stageOr(key: string): StagedDoc | undefined {
     try { return this.stage(key); } catch (err) {
       this.unstage([{ key }]);
+      this.failed.add(key);
       metrics.persistFlushFailed.inc({ store: 'players' });
       if (!this.unsavable.has(key)) log('error', 'players.doc_unsavable', { player: key, error: String(err), stack: (err as Error)?.stack });
       this.unsavable.add(key);
       return undefined;
     }
+  }
+  /** OT3-3767: characters whose last write failed. Not merely `dirty`: that is whoever moved since the last sweep, and a stop writes them. */
+  private readonly failed = new Set<string>();
+  /** The characters a stop now would lose something of (as far as writing goes on failing). */
+  failedWrites(): string[] {
+    for (const k of this.failed) if (!this.unsaved(k)) this.failed.delete(k); // erased, restored; or still being made, which is never written
+    return [...this.failed];
   }
   /** Said once per character (stageOr). */
   private readonly unsavable = new Set<string>();
@@ -1436,6 +1516,7 @@ export class PlayerStore {
       return true;
     } catch (err) {
       this.unstage(staged);
+      for (const st of staged) this.failed.add(st.key);
       metrics.persistFlushFailed.inc({ store: 'players' }); // OT3-1714: the save-failure alert must see it
       log('error', 'players.flush_failed', { players: staged.map((s) => s.key), error: String(err) });
       return false;
@@ -1455,6 +1536,7 @@ export class PlayerStore {
 
   private committed(staged: readonly StagedDoc[]): void {
     for (const st of staged) {
+      this.failed.delete(st.key);
       const doc = this.cache.get(st.key);
       let rows = st.wipe ? new Map<string, string>() : this.factRows.get(st.key);
       if (!rows) { this.factRows.delete(st.key); continue; }
@@ -1535,8 +1617,10 @@ export class PlayerStore {
     const { facts: _facts, ...rest } = doc;
     const gains = this.liveGains(key);
     if (gains?.size) rest.gains = [...gains].map(([id, n]) => ({ id, n })); // finding 557
+    const coins = this.liveCoins(key);
+    if (coins !== 0) (rest.gains ??= []).push({ id: 'gold_001', n: coins, srv: true }); // OT3-2586
     const owed = this.liveOwed(key);
-    if (owed?.length) rest.owed = owed.map(({ k, id, n, line }) => ({ ...(k ? { k } : {}), id, n, ...(line ? { line } : {}) })); // finding 1161
+    if (owed?.length) rest.owed = owed.map(({ k, id, n, line, behind }) => ({ ...(k ? { k } : {}), id, n, ...(line ? { line } : {}), ...(behind ? { behind } : {}) })); // finding 1161
     const raised = this.liveRaises(key);
     if (raised?.length) rest.raises = [...(rest.raises ?? []), ...raised]; // finding 1381
     const json = JSON.stringify(rest);
@@ -1605,6 +1689,13 @@ export class PlayerStore {
     return this.erased(key);
   }
 
+  /** Finding 2677: is there a record of this character? Not read into memory; a file that cannot be read says yes. */
+  exists(key: string): boolean {
+    if (this.cache.has(key)) return true;
+    try { return this.db.prepare('SELECT 1 FROM players WHERE key = ?').get(key) !== undefined; }
+    catch { return true; }
+  }
+
   // OT3-87: a sweep reads the tombstones once instead of one SELECT per doc.
   private erasedSet?: Set<string>;
   private erased(key: string): boolean {
@@ -1613,7 +1704,9 @@ export class PlayerStore {
     catch { return false; }
   }
 
-  async flushAll(): Promise<void> {
+  /** False when something it took up is not on the disk now (finding 2811: then no made record may be taken for unused). */
+  async flushAll(): Promise<boolean> {
+    let all = true;
     // OT3-92: few transactions per sweep. OT3-278: SLICED -- a transaction takes docs until
     // FLUSH_SLICE_MS of encoding has passed, commits, and the loop gets a turn before the next.
     const keys = [...this.dirty];
@@ -1625,10 +1718,11 @@ export class PlayerStore {
         const s0 = performance.now();
         const staged: StagedDoc[] = [];
         while (i < keys.length && (staged.length === 0 || performance.now() - s0 < FLUSH_SLICE_MS)) {
-          const st = this.stageOr(keys[i++]!);
+          const key = keys[i++]!, st = this.stageOr(key);
           if (st) staged.push(st);
+          else if (this.dirty.has(key) && !this.creating.has(key)) all = false; // cannot be encoded, or nobody could say whose it is
         }
-        if (staged.length) this.applyStaged(staged);
+        if (staged.length && !this.applyStaged(staged)) all = false;
         if (i < keys.length) {
           this.erasedSet = undefined;
           await new Promise<void>((r) => setImmediate(r));
@@ -1636,7 +1730,8 @@ export class PlayerStore {
         }
       }
     } catch (err) {
-      for (const key of keys) if (this.cache.has(key)) { this.dirty.add(key); this.pressing.add(key); }
+      all = false;
+      for (const key of keys) if (this.cache.has(key)) { this.dirty.add(key); this.pressing.add(key); this.failed.add(key); }
       metrics.persistFlushFailed.inc({ store: 'players' });
       log('error', 'players.sweep_failed', { error: String(err) });
     } finally {
@@ -1644,6 +1739,7 @@ export class PlayerStore {
       metrics.persistFlush.observe({ store: 'players' }, (performance.now() - t0) / 1000);
     }
     void checkpointSoon(this.db); // OT3-954: off the event loop (persist/sqlite.ts, the disk worker); backups use VACUUM INTO
+    return all;
   }
 
   // Docs stay cached after logout: they are tiny, getCached() must stay valid across a

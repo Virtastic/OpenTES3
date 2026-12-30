@@ -7,7 +7,7 @@
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { srcMatch } from './srcassert';
+import { srcMatch, srcNoMatch } from './srcassert';
 import { execFile, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,9 +17,10 @@ import { chooserRoute, clientRoutes } from '../src/net/client-routes';
 
 const repo = join(import.meta.dirname, '..', '..');
 const SP_GATE = join(repo, 'ci', 'jenkins', 'sp-gate.sh');
+const PAGE = process.env.SP_GATE_PAGE || join(repo, 'play', 'index.html');   // SP_GATE_PAGE: the page of another release
 const HEALTH = join(repo, 'deploy', 'mp-health.py');
 const have = (bin: string) => spawnSync('sh', ['-c', `command -v ${bin}`]).status === 0;
-const skip = !existsSync(SP_GATE) ? 'ci/ is not in this image' : !have('bash') || !have('curl') ? 'needs bash and curl' : false;
+const skip = !existsSync(SP_GATE) ? 'ci/ is not in this image' : !have('bash') || !have('curl') || !have('python3') || !existsSync(HEALTH) ? 'needs bash, curl, python3 and deploy/' : false;
 
 const HASH = 'abc123def456';
 const DEMO = '0fedcba98765';
@@ -27,12 +28,15 @@ const CHOOSER = '<!doctype html><main id="chooser"><li id="li-sp"><button id="ca
   + '<button id="card-online">Morrowind Online</button></main>';
 const SIGNIN = '<!doctype html><div id="options">Sign in</div>';
 
-interface Opts { noDemo?: boolean; noDemoVer?: boolean; immutableScripts?: boolean; gateway?: 'up' | 'down' | 'sp-off'; wasmType?: string; mwdata?: boolean; noBr?: boolean; root?: string; nomwRedirect?: boolean }
+interface Opts { realPage?: boolean; worlds?: { id: string; up: boolean }[]; noDemo?: boolean; noDemoVer?: boolean; immutableScripts?: boolean; gateway?: 'up' | 'down' | 'sp-off'; wasmType?: string; mwdata?: boolean; noBr?: boolean; root?: string; nomwRedirect?: boolean }
 
 function site(o: Opts): string {
   const dir = join(tmpDir('sp-gate-'), 'play');
   mkdirSync(join(dir, 'e', HASH), { recursive: true });
-  writeFileSync(join(dir, 'index.html'), `<!doctype html><script>var __ENGINE_VER = "${HASH}";${o.noDemoVer ? '' : ` var __DEMO_VER = "${DEMO}";`}</script>game`);
+  // The page's own script looks for the stamped line with a pattern that holds the same words, in January above the line itself.
+  const reader = String.raw`<!doctype html><script>var m = /var __ENGINE_VER = "([0-9a-f]{12})"/.exec(t);</script>` + '\n';
+  if (o.realPage) writeFileSync(join(dir, 'index.html'), reader + readFileSync(PAGE, 'utf8').replaceAll('__ENGINE_VERSION__', HASH).replaceAll('__DEMO_VERSION__', DEMO));
+  else writeFileSync(join(dir, 'index.html'), `${reader}<script>var __ENGINE_VER = "${HASH}";${o.noDemoVer ? '' : ` var __DEMO_VER = "${DEMO}";`}</script>game`);
   writeFileSync(join(dir, 'launcher.html'), o.root ?? CHOOSER);
   for (const f of ['streamfs.js', 'storagealias.js', 'l10n.js', 'waitoverlay.js', 'spsaves.js', 'spmods.js', 'modlib.mjs']) writeFileSync(join(dir, f), `// ${f}`);
   writeFileSync(join(dir, 'mods.html'), '<!doctype html>mods');
@@ -61,7 +65,7 @@ async function serve(o: Opts): Promise<{ base: string; stop(): Promise<void> }> 
       if (url.pathname === '/worlds') {
         if (o.gateway === 'down') { res.writeHead(502); res.end(); return; }
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ worlds: [], maintenance: false, singlePlayer: o.gateway !== 'sp-off' }));
+        res.end(JSON.stringify({ worlds: o.worlds ?? [{ id: 'vvardenfell', up: true }], maintenance: false, singlePlayer: o.gateway !== 'sp-off' }));
         return;
       }
       if (url.pathname.startsWith('/mwdata')) {
@@ -126,6 +130,21 @@ for (const [label, o, env, want, re] of cases) {
 }
 
 const pySkip = !existsSync(HEALTH) ? 'deploy/ is not in this image' : !have('python3') ? 'needs python3' : false;
+test('OT3-3671: the real page, stamped as the build does: both gates find the build in it, not the pattern of its own script', { skip: skip || (!existsSync(PAGE) && 'play/ is not in this image') }, async () => {
+  const s = await serve({ gateway: 'up', realPage: true });
+  try {
+    const g = await run('bash', [SP_GATE, s.base]); srcMatch(g.out, /ok {3}engine version abc123def456 \(e\/abc123def456\/\)/, g.out); srcMatch(g.out, /ok {3}e\/abc123def456\/openmw\.js 200/, g.out);
+    const h = await run('python3', ['-I', HEALTH, '--probe', s.base, '--data', tmpDir('nologs-')]); srcMatch(h.out, /engine abc123def456/, h.out); srcNoMatch(h.out, /openmw\.js answered/, h.out);
+  } finally { await s.stop(); }
+});
+test('OT3-3671: the engine a page names: the pattern may stand above or below; none, an empty one and two different ones are refused out loud', { skip: pySkip }, () => {
+  const real = (v: string) => ` var __ENGINE_VER = "${v}";\n`, pattern = String.raw`       var m = /var __ENGINE_VER = "([0-9a-f]{12})"/.exec(t);` + '\n';
+  const ask = (input: string) => { const r = spawnSync('python3', ['-I', HEALTH, '--page-engine'], { input, encoding: 'utf8' }); return [r.status, (r.stdout + r.stderr).trim()]; };
+  for (const html of [pattern + real(HASH) + pattern, real(HASH) + pattern, real(HASH) + real(HASH)]) assert.deepEqual(ask(html), [0, HASH]);
+  assert.deepEqual(ask(pattern + real('__ENGINE_VERSION__')), [0, '__ENGINE_VERSION__'], 'a page that was never stamped');
+  for (const html of ['', pattern, real('')]) assert.deepEqual(ask(html), [1, 'index.html names no engine (__ENGINE_VER)']);
+  assert.deepEqual(ask(real(HASH) + real('000000000000')), [1, 'index.html names 2 engines (000000000000, abc123def456): nobody can say which one players get']);
+});
 test('mp-health.py --probe reports single player and multiplayer separately', { skip: pySkip }, async () => {
   const down = await serve({ gateway: 'down' });
   try {
@@ -147,6 +166,16 @@ test('mp-health.py --probe reports single player and multiplayer separately', { 
     srcMatch(r.out, /openmw\.wasm content-type/);
     srcMatch(r.out, /served to an anonymous visitor/);
   } finally { await broken.stop(); }
+});
+test('OT3-3654: mp-health.py --probe: a world that is listed but does not run is DOWN, and so is an empty list; it is given time first', { skip: pySkip }, async () => {
+  const probe = (base: string, wait: string) => run('python3', ['-I', HEALTH, '--probe', base, '--wait', wait, '--data', tmpDir('nologs-')]);
+  for (const [worlds, says] of [[[{ id: 'vvardenfell', up: false }], /multiplayer DOWN, single player UP[\s\S]*no world runs: vvardenfell/], [[], /no world runs: none is listed/]] as const) {
+    const s = await serve({ gateway: 'up', worlds: [...worlds] });
+    try { const r = await probe(s.base, '0'); assert.equal(r.code, 1, r.out); srcMatch(r.out, says, r.out); } finally { await s.stop(); }
+  }
+  const worlds = [{ id: 'vvardenfell', up: false }], s = await serve({ gateway: 'up', worlds });
+  const t = setTimeout(() => { worlds[0]!.up = true; }, 1000);
+  try { const r = await probe(s.base, '20'); assert.equal(r.code, 0, r.out); srcMatch(r.out, /multiplayer UP/); } finally { clearTimeout(t); await s.stop(); }
 });
 
 const deployTest = join(repo, 'ci', 'jenkins', 'deploy-test.sh');

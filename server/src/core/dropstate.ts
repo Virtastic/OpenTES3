@@ -73,15 +73,17 @@ function clamp(v: number | undefined, max: number | undefined): number | undefin
 }
 
 /** The stack among those `ok` accepts whose wear and charge are nearest the claim; ties go to the
- *  later stack (a drop's debit takes stacks from the tail, server.ts debitInventory). */
-function nearest(bucket: readonly ItemStateDoc[], claim: PlacedItemState, ok: (st: ItemStateDoc) => boolean): number | undefined {
+ *  later stack (a drop's debit takes stacks from the tail, server.ts debitInventory). Finding 2773: a stack without a figure is as
+ *  new, so it is as far from the claim as the full one is (`max`; not known: just behind an exact match): it was as near as the
+ *  worn one itself, and the worn sword on the floor was the new one off the record. */
+function nearest(bucket: readonly ItemStateDoc[], claim: PlacedItemState, ok: (st: ItemStateDoc) => boolean, max?: DropStateArgs['max']): number | undefined {
+  const off = (said: number | undefined, has: number | undefined, full: number | undefined): number =>
+    said === undefined ? 0 : has !== undefined ? Math.abs(said - has) : full !== undefined && full > 0 ? Math.abs(said - full) : 0.5;
   let best: number | undefined;
   let bestD = Infinity;
   bucket.forEach((st, i) => {
     if (!ok(st)) return;
-    let d = 0;
-    if (claim.condition !== undefined && st.condition !== undefined) d += Math.abs(claim.condition - st.condition);
-    if (claim.charge !== undefined && st.charge !== undefined) d += Math.abs(claim.charge - st.charge);
+    const d = off(claim.condition, st.condition, max?.h) + off(claim.charge, st.charge, max?.ch);
     if (d <= bestD) { best = i; bestD = d; }
   });
   return best;
@@ -102,14 +104,14 @@ export function dropStateOf(a: DropStateArgs): DropStateResult {
   let forgedSoul: string | undefined;
   if (claim.soul !== undefined) {
     const want = claim.soul;
-    stack = nearest(bucket, claim, (st) => sameSoul(st.soul, want));
+    stack = nearest(bucket, claim, (st) => sameSoul(st.soul, want), a.max);
     if (stack !== undefined) soul = bucket[stack]!.soul;
     else if (a.pickedSoul?.(want)) { soul = want; source = 'picked'; }
     else forgedSoul = want;
   }
   // No soul claimed, or one the record does not hold: the drop came out of a stack holding none
   // (a claim never empties a recorded soul into the world, and never fills one).
-  if (stack === undefined && source !== 'picked') stack = nearest(bucket, claim, (st) => st.soul === undefined);
+  if (stack === undefined && source !== 'picked') stack = nearest(bucket, claim, (st) => st.soul === undefined, a.max);
 
   const theirs: ItemStateDoc = stack !== undefined ? bucket[stack]! : {};
   const state: PlacedItemState = {};

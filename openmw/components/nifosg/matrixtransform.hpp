@@ -15,7 +15,29 @@ namespace NifOsg
         MatrixTransform(const Nif::NiTransform& transform);
         MatrixTransform(const MatrixTransform& copy, const osg::CopyOp& copyop);
 
-        META_Node(NifOsg, MatrixTransform)
+        // META_Node, but for accept(), which stands below.
+        META_Object(NifOsg, MatrixTransform)
+
+        /// OT3-2646: a camera does not walk a bone that carries nothing. OSG tests a node against the picture by its bound,
+        /// and a node with nothing to draw below it has none, so every finger cost a matrix product and an inverse for
+        /// every camera. Any other visitor (update, picking, searches by name, bone matrices) sees all bones as before.
+        void accept(osg::NodeVisitor& nv) override;
+
+        /// The answer of carriesNothing() is found here: OSG asks for the bound again after anything was attached or taken
+        /// off below this node, however deep, so it is never older than what hangs there.
+        osg::BoundingSphere computeBound() const override;
+
+        /// Nothing but plain bones and plain groups below, none with a cull callback. A drawable (also an empty or a hidden
+        /// one), a particle emitter or updater, a lamp, a switch: anything else at all counts as something. A cull callback set
+        /// on a node BELOW a bare bone after the bound was found is not noticed (OSG throws no bound away for it) until
+        /// something is attached, taken off or moved there; nobody does that today. Who does: call dirtyBound() on that node.
+        bool carriesNothing() const { return !getBound().valid() && mCarriesNothing; }
+
+        /// Shaders / "web skip bare bones"; ?barebones=0 walks them again, to compare.
+        static void setSkipBare(bool skip) { sSkipBare = skip; }
+
+        /// Whether a walk that only looks for things to draw may leave this node out, for visitors of another type.
+        static bool isBare(const osg::MatrixTransform& node);
 
         // Hack: account for Transform differences between OSG and NIFs.
         // OSG uses a 4x4 matrix, NIF's use a 3x3 rotationScale, float scale, and vec3 position.
@@ -32,6 +54,10 @@ namespace NifOsg
         void setRotation(const osg::Quat& rotation);
         void setRotation(const Nif::Matrix3& rotation);
         void setTranslation(const osg::Vec3f& translation);
+
+    private:
+        mutable bool mCarriesNothing = false;
+        static bool sSkipBare;
     };
 
 }

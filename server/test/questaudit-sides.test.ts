@@ -25,6 +25,7 @@ const data = (): Promise<{ t: any; table: ContentTable }> => (loaded ??= (async 
   table.effectTables = buildEffectTables(t.refEffects, t.quests);
   table.setStoryKills(t.storyKills);
   table.setStoryTalk(t.talk);
+  table.setStoryParts(t.parts);
   return { t, table };
 })());
 
@@ -150,15 +151,165 @@ test('finding 2097: with the switch, nobody is taken from a friend whose other q
 
 test('finding 1180: friends on the same quest still share its kill', { skip }, async () => {
   const { t, table } = await data();
-  const bad: string[] = [];
+  const bad: string[] = [], spared: string[] = [];
   for (const [who, kills] of Object.entries<any>(t.storyKills)) {
     if (kills.some((k: any) => k.by)) continue; // finding 1619: each by the thing in their own hand
     for (const k of kills) {
       const at = Math.max(...[1, ...(t.quests[k.quest]?.stages ?? [])].filter((s: number) => s < k.index && !t.quests[k.quest]?.branches?.includes(s)));
-      if (Number.isFinite(at) && at >= (k.from ?? 0) && table.storyGoesOnWith(who, { [k.quest]: at }, [{ [k.quest]: at }])) bad.push(`${who} ${k.quest}:${k.index} at ${at}`);
+      // Finding 2096: at a stage where nobody asks after the death, and the dead still has their own word to say, it is no kill of the quest's.
+      const kept = kills.every((x: any) => x.quest !== k.quest || x.index <= at || x.mute?.includes(at)) && (t.talk[who] ?? []).some(([q, , hi]: any) => q === k.quest && at <= hi);
+      if (kept) spared.push(`${who} ${k.quest} ${at}`);
+      if (Number.isFinite(at) && at >= (k.from ?? 0) && table.storyGoesOnWith(who, { [k.quest]: at }, [{ [k.quest]: at }]) !== kept) bad.push(`${who} ${k.quest}:${k.index} at ${at}`);
     }
   }
   assert.equal(bad.length, 0, `${bad.length}: ${bad.slice(0, 8).join('; ')}`);
+  // Im-Kilaya: whoever brings him Rabinna (95, 112) still has his thanks to come (114, the step only he can go on from), and no line asks after his death there.
+  // Not Fevyn Ralen: the last stage before Cassius hears of his death is 100, and his last word is at 90. At 90 itself he stays: "finding 2096", above.
+  assert.deepEqual([...new Set(spared)].sort(), ['im_kilaya mv_slavemule 112', 'im_kilaya mv_slavemule 95'], 'and nobody else');
+});
+
+test('finding 2332: who must live for a friend\'s quest is not taken by the blow of somebody without it', { skip }, async () => {
+  const { t, table } = await data();
+  const kept = new Set<string>();
+  for (const [who, kills] of Object.entries<any>(t.storyKills)) if (!t.talk[who]) for (const q of new Set<string>(kills.map((k: any) => k.quest))) for (const at of t.quests[q]?.stages ?? []) {
+    if (table.storyGoesOnWith(who, { [q]: at }, [{}]) && kills.some((k: any) => k.harm)) kept.add(who);
+  }
+  assert.deepEqual([...kept].sort(), ['assantushansar', 'bm_bear_be_unique', 'brethas deras', 'bulfim_gra_shugarz', 'gureryne selvilo', 'kwama queen_gnisis', 'lette']);
+  assert.equal(table.storyGoesOnWith('brethas deras', { hr_cowarddisgrace: 10 }, [{}]), false, 'his death is what the quest is for; only once that is done nothing good comes of it');
+  for (const at of [10, 50]) assert.equal(table.storyGoesOnWith('lette', { tt_curingtouch: at }, [{}]), true, `to be cured, ${at}`);
+  assert.equal(table.storyGoesOnWith('lette', { tt_curingtouch: 100 }, [{}]), false, 'cured');
+  assert.equal(table.storyGoesOnWith('lette', { tt_curingtouch: 10 }, [{ tt_curingtouch: 10 }]), false, 'both on it: shared, as every kill on one quest');
+  for (const [who, q, at] of [['lugrub gro-ogdum', 'il_widowland', 70], ['meryaran', 'ic28_urjorad', 1], ['darns tedalen', 'hh_indesp4', 10], ['bm_werewolf_ritual', 'bm_wolfgiver', 105]] as const) {
+    assert.ok(t.storyKills[who]?.length > 0, who);
+    assert.equal(table.storyGoesOnWith(who, { [q]: at }, [{}]), false, `${who}: a death the quest pays for, or lives by`);
+  }
+});
+
+// Finding 2740: an end of a quest that is a right, and a death that takes it back.
+test('finding 2740: the clan\'s cattle: a friend\'s blow does not cast out who may feed on them', { skip }, async () => {
+  const { t, table } = await data(), clans = [['va_vamphunter', 100], ['va_vampcountess', 60], ['va_vampamulet', 40]] as const;
+  const cattle = Object.keys(t.storyKills).filter((a) => a.startsWith('cattle_')), lost: string[] = [];
+  assert.equal(cattle.length, 19);
+  for (const who of cattle) for (const [q, at] of clans) for (const [killer, alone, kept] of [[{}, false, true], [{ [q]: at - 10 }, false, true], [{ [q]: at }, false, false], [{ [q]: at }, true, true]] as const) {
+    if (table.storyGoesOnWith(who, { [q]: at }, [killer], false, undefined, false, alone) !== kept) lost.push(`${who} ${q} ${JSON.stringify(killer)} ${alone}`);
+  }
+  assert.deepEqual(lost.slice(0, 8), [], `${lost.length} wrong`);
+  assert.equal(table.storyGoesOnWith(cattle[0]!, { va_vamphunter: 100 }, [{ va_vampamulet: 40 }]), true, 'a friend of another clan');
+  // Nobody else in the game: a death whose script writes a stage only from an end of the quest on.
+  const others = Object.entries<any>(t.storyKills).filter(([, ks]) => ks.some((k: any) => k.fails && k.from !== undefined && table.effectTables?.questFinishing?.get(k.quest)?.has(k.from)));
+  assert.deepEqual(others.map(([a]) => a).filter((a) => !a.startsWith('cattle_')), []);
+});
+
+// Finding 2549: people who carry a thing the killer's quest is for, and whom the friend's quest still needs. Both have some other quest in common.
+const CARRIERS: [string, string, number, string, number][] = [ // who, the killer's quest and stage, the friend's
+  ['vedam dren', 'hh_stronghold', 10, 'hh_wincamonna', 10], ['baren alen', 'hh_stronghold', 10, 'hh_bankfraud', 10], ['gavis velas', 'romance_ahnassi', 85, 'ms_summoner', 10],
+  ['sovor trandel', 'tg_manorkey', 50, 'tg_manorkey', 10], ['galtis guvron', 'hr_sixthhousebase', 50, 'hr_sixthhousebase', 10], ['alven salas', 'ht_blackjinx', 50, 'ht_blackjinx', 10], ['j\'zhirr', 'eb_express', 40, 'eb_express', 20],
+];
+test('finding 2549: a thing in the dead one\'s pocket does not take them from a friend who still has to speak with them', { skip }, async (ctx) => {
+  const { t, table } = await data();
+  ctx.mock.method(table, 'questItemsCarriedBy', () => ['a thing']);
+  const lost: string[] = [];
+  for (const [who, kq, ks, fq, fs] of CARRIERS) {
+    assert.ok(t.quests[kq] && t.quests[fq] && t.talk[who], `${who}: ${kq}, ${fq}`);
+    if (!table.storyGoesOnWith(who, { [fq]: fs, a1_1_findspymaster: 5 }, [{ [kq]: ks, a1_1_findspymaster: 5 }])) lost.push(`${who}: ${fq} ${fs}`);
+  }
+  assert.deepEqual(lost, []);
+  assert.equal(table.storyGoesOnWith('sovor trandel', { tg_manorkey: 50, a1_1_findspymaster: 5 }, [{ tg_manorkey: 50, a1_1_findspymaster: 5 }]), false, 'nothing left to say: the thing is for both');
+});
+
+// Finding 2096: a death somebody asks after at one stage of the way is no use to a friend at another, where the quest needs the person's own word.
+const ASKED_ONCE: [string, string, number[], number][] = [ // who, the quest, the stages where only they can move it, one where the death counts
+  ['gamin girith', 'co_3', [20], 10], ['hecerinde', 'tg_balmoradefenses', [10, 20], 50], ['bivale teneran', 'hh_indesp3', [10], 0], ['joncis dalomax', 'il_rescueknight', [10], 0],
+  ['ralen tilvur', 'hh_guardmerchant', [10], 0], ['dangor', 'fg_elithpalsupply', [10], 0], ['novor drethan', 'fg_dissaplamine', [10], 0],
+  ['fevyn ralen', 'eb_invisible', [20, 60, 90], 10], ['trebonius artorius', 'ms_apologies', [7], 5],
+];
+test('finding 2096: nobody asks after them at this step: they stay with the friend who still has to speak with them', { skip }, async () => {
+  const { t, table } = await data(), lost: string[] = [];
+  for (const [who, q, stages, counts] of ASKED_ONCE) {
+    for (const at of stages) {
+      assert.ok(t.quests[q]?.stages.includes(at), `${q} ${at}`);
+      for (const killer of [{ [q]: at }, { [q]: counts || at }, {}]) if (!table.storyGoesOnWith(who, { [q]: at }, [killer])) lost.push(`${who} at ${q} ${at}, the killer at ${JSON.stringify(killer)}`);
+    }
+    if (counts) assert.equal(table.storyGoesOnWith(who, { [q]: counts }, [{ [q]: counts }]), false, `${who}: shared where the death is asked after`);
+  }
+  assert.deepEqual(lost, []);
+});
+
+test('finding 2333: a step that is thanked for with more or with less of one thing is each friend\'s own: Lassnr\'s pelts, Ranis Athrys\'s potions, and no other', { skip }, async () => {
+  const { t } = await data();
+  const picks: string[] = Object.entries(t.quests as Record<string, { pick?: number[] }>).flatMap(([q, v]) => (v.pick ?? []).map((i) => `${q.toLowerCase()} ${i}`));
+  assert.deepEqual(['bm_tymvaul 100', 'mg_joinus 100'].filter((k) => !picks.includes(k)), []);
+  assert.equal(picks.length, 69, 'the 65 whose lines give different things (finding 504), these two, and the two of finding 2684');
+  const own = buildEffectTables({}, t.quests).pickStages;
+  assert.deepEqual([own?.get('bm_tymvaul')?.has(100), own?.get('mg_joinus')?.has(100), own?.get('bm_tymvaul')?.has(50)], [true, true, false]);
+});
+
+test('finding 2096: a quest\'s thing on the dead one: two friends who both still have to speak with him are both after it', { skip }, async (ctx) => {
+  const { table } = await data(), q = 'tg_ss_greedyslaver';
+  ctx.mock.method(table, 'questItemsCarriedBy', () => ['a ring']);
+  for (const at of [10, 20]) assert.equal(table.storyGoesOnWith('brallion', { [q]: at }, [{ [q]: at }]), false, `shared at ${at}`);
+  assert.equal(table.storyGoesOnWith('brallion', { [q]: 10 }, [{}]), true, 'not with somebody who is not on that quest');
+  // Trebonius carries things of other quests: at 7 a friend who also has his errand about the Dwemer keeps him.
+  assert.equal(table.storyGoesOnWith('trebonius artorius', { ms_apologies: 7, mg_dwarves: 10 }, [{ ms_apologies: 7 }]), true);
+});
+
+// Finding 2551: a murder nobody's quest asked for, by a friend who has one quest with the dead in common with me. Every pair of quests of one speaker.
+test('finding 2551: a quest of mine that the killer is not on keeps the person for me, whatever else we have together', { skip }, async () => {
+  const { t, table } = await data(), lost: string[] = [], useless: string[] = [];
+  let pairs = 0;
+  const late = (q: string, lo: number, hi: number): number | undefined => (t.quests[q]?.stages ?? []).find((s: number) => s >= Math.max(1, lo) && s <= hi && !t.quests[q].branches?.includes(s));
+  for (const [who, rows] of Object.entries<any>(t.talk)) {
+    const at = rows.map(([q, lo, hi]: any) => [q, late(q, lo, hi)]).filter(([, s]: any) => s !== undefined) as [string, number][];
+    const orders = (q: string, s: number): any[] => (t.storyKills[who] ?? []).filter((k: any) => k.quest === q && s < k.index && s >= Math.max(k.from ?? 0, k.asks ?? 0) && !k.mute?.includes(s));
+    for (const [a, sa] of at) for (const [b, sb] of at) {
+      if (a === b || (t.storyKills[who] ?? []).some((k: any) => (k.quest === a && sa < k.index && sa >= (k.from ?? 0)) || k.by)) continue; // ordered: the other findings
+      pairs++;
+      if (!table.storyGoesOnWith(who, { [a]: sa, [b]: sb }, [{ [a]: sa }])) lost.push(`${who}: ${a} ${sa} together, ${b} ${sb} alone`);
+      // Whoever is kept with an order for this death at this very step has the other road, their word, at the same step.
+      else if (orders(b, sb).some((k) => !k.fails) && !rows.some(([q, lo, hi]: any) => q === b && sb >= lo && sb <= hi)) useless.push(`${who}: ${b} ${sb}`);
+    }
+  }
+  assert.ok(pairs > 1000, String(pairs));
+  assert.equal(lost.length, 0, `${lost.length} of ${pairs}: ${lost.slice(0, 8).join('; ')}`);
+  assert.equal(useless.length, 0, useless.slice(0, 8).join('; '));
+  for (const [who, a, sa, b, sb] of [['bivale teneran', 'mv_traderlate', 10, 'hh_indesp3', 10], ['vedam dren', 'hh_winsaryoni', 10, 'hh_wincamonna', 5]] as const) {
+    assert.equal(table.storyGoesOnWith(who, { [a]: sa, [b]: sb }, [{ [a]: sa }]), true, who);
+    assert.equal(table.storyGoesOnWith(who, { [a]: sa }, [{ [a]: sa }]), false, `${who}: one quest, the same step for both: shared (OT3-2380 C)`);
+  }
+});
+
+test('finding 2551, the rest: whoever has only something to do in my quest is kept for me, unless my quest asks for the death or the killer waits for the same', { skip }, async () => {
+  const { t, table } = await data(), lost: string[] = [], useless: string[] = [], shared: string[] = [];
+  let seen = 0;
+  for (const [who, rows] of Object.entries<any>(t.parts)) for (const [q, lo, hi, alive] of rows) {
+    if (alive !== 1) continue;
+    for (const s of (t.quests[q]?.stages ?? []).filter((x: number) => x >= lo && x <= hi && table.effectTables!.questFinishing?.get(q)?.has(x) !== true)) {
+      seen++;
+      const ordered = (t.storyKills[who] ?? []).some((k: any) => k.quest === q && s < k.index && s >= Math.max(k.from ?? 0, k.asks ?? 0) && !k.fails && !k.harm && !k.mute?.includes(s) && table.effectTables!.deathEndings?.get(q)?.has(k.index) !== true);
+      const kept = table.storyGoesOnWith(who, { [q]: s }, [{}]);
+      if (!kept && !ordered) lost.push(`${who}: ${q} ${s}`);
+      if (kept && ordered && !t.talk[who]?.length) useless.push(`${who}: ${q} ${s}`);
+      if (!(t.talk[who]?.length || t.storyKills[who]?.length) && table.storyGoesOnWith(who, { [q]: s }, [{ [q]: s }])) shared.push(`${who}: ${q} ${s}`);
+    }
+  }
+  assert.ok(seen > 20, String(seen));
+  for (const [name, list] of Object.entries({ lost, useless, shared })) assert.equal(list.length, 0, `${name}, ${list.length} of ${seen}: ${list.slice(0, 8).join('; ')}`);
+  assert.equal(table.storyGoesOnWith('alfbrand', { co_13a: 20 }, [{}]), true, 'one of the Nords who take their arms');
+});
+
+test('finding 2332, partyFailure = "killer": the bad end is the killer\'s alone, an order carried out is still for both', { skip }, async () => {
+  const { t, table } = await data();
+  const both = (who: string, q: string, at: number, alone: boolean): boolean => table.storyGoesOnWith(who, { [q]: at }, [{ [q]: at }], false, undefined, false, alone);
+  for (const [who, q, at] of [['lette', 'tt_curingtouch', 10], ['din', 'mv_monsterdisease', 10], ['paur maston', 'mv_tradermissed', 10], ['dandsa', 'il_damsel', 50]] as const) {
+    assert.deepEqual([both(who, q, at, false), both(who, q, at, true)], [false, true], who);
+  }
+  const wrong: string[] = [];
+  for (const [who, kills] of Object.entries<any>(t.storyKills)) for (const k of kills) {
+    if (k.quest === undefined || k.harm || (who.startsWith('cattle_') && k.fails)) continue; // the cattle: a failure too, the killer's alone (finding 2740, above)
+    const at = Math.max(k.from ?? 0, k.asks ?? 0, ...(t.quests[k.quest]?.stages ?? []).filter((s: number) => s < k.index)); // the last step before a death that is no failure
+    if (at < k.index && both(who, k.quest, at, false) !== both(who, k.quest, at, true)) wrong.push(`${who} ${k.quest} ${at}`);
+  }
+  assert.deepEqual(wrong, []);
 });
 
 test('finding 1180: somebody both sides want dead is dead for both, once they have nothing left to say', { skip }, async () => {

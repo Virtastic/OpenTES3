@@ -26,10 +26,11 @@ import { notifyFromLog } from '../net/admin/notify';
 import { loadConfig } from '../config';
 import { ensureInviteCode } from '../auth/invite';
 import { HARNESS_PASSWORD } from '../auth/harness';
-import { log, enableFileLog } from '../log';
+import { log, enableFileLog, flushLogSync } from '../log';
 import { metrics } from '../metrics';
 import { mwDataRoutes } from '../net/mwdata-routes';
 import { mwdataCeiling, SharedLine } from '../net/sharedline';
+import { playOrderDir } from '../net/play-order';
 import { chooserRoute, clientRoutes, defaultClientDir } from '../net/client-routes';
 import { lockerPublicBase } from '../data/fsstorage';
 import { writeCaddyfile } from '../net/admin/caddy-config';
@@ -248,7 +249,7 @@ const directory = await startDirectory({
   // OT3-258: the WebGPU rollout ([renderer]) and its live kill switch (<sharedDir>/webgpu-off).
   renderer: rendererPolicy(config.renderer, sharedDir),
   // OT3-1743: [fx] off, the per-effect kill list (edit + restart; no rebake), and <sharedDir>/exact-off (finding 2074; no restart).
-  fx: fxPolicy(config.fx.off, sharedDir),
+  fx: fxPolicy(config.fx.off, sharedDir, undefined, config.fx.on),
   metricsToken: config.metrics.enabled ? config.metrics.token : '',
   frontDoor: frontDoor.route,
   // The operator's uploaded game files, from the SHARED dir — the same one the dashboard
@@ -258,6 +259,7 @@ const directory = await startDirectory({
   mwdata: mwDataRoutes({
     gameDataDir: gameDataDir(sharedDir),
     iniDirs: [sharedDir], // OT3-2657
+    playOrderDir: playOrderDir(sharedDir),
     modDoc: () => presentMods(gameDataDir(sharedDir), readModDoc(sharedDir)),
     allowStockSwap: () => config.content.allowStockSwap,
     meshCleanup: () => config.engine.meshCleanup,
@@ -369,6 +371,7 @@ process.on('SIGHUP', () => {
 // and flush their stores on the way out, instead of being abandoned mid-write.
 function crashExit(kind: string, err: unknown): void {
   log('error', 'gateway.crash', { kind, error: String(err), stack: (err as Error)?.stack });
+  flushLogSync(); // OT3-3495: into the file before anything else is tried
   // A CRASH ALWAYS ENDS IN AN EXIT. The orderly path closes the directory first and then waits on
   // the worlds; on 2026-10-14 that wait never returned, so the process lived on with no listener
   // and /healthz still answering -- "healthy", serving nothing, never restarted. The worlds' own

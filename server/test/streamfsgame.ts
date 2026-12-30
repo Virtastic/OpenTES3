@@ -15,7 +15,7 @@ export type Msg = Record<string, any>;
 
 /** `fetched`: every range the worker asked the network for, `<path>@<offset>`; `store`: the browser's; `told`: what the page said to the worker.
  *  `lru`: the pieces the page may keep, as the quality tier sets them (index.html TIERS). */
-export function game(files: Record<string, Uint8Array>, lru?: number) {
+export function game(files: Record<string, Uint8Array>, lru?: number, search = '') {
   const src = readFileSync(SFS, 'utf8');
   const tpl = /function workerSource\(\) \{\s*return `([\s\S]*?)`;\s*\}/.exec(src);
   assert.ok(tpl, 'workerSource() template not found');
@@ -44,7 +44,7 @@ export function game(files: Record<string, Uint8Array>, lru?: number) {
     postMessage(m: Msg) { told.push(m); toWorker({ data: m }); }
   }
   const node = () => ({ node_ops: { getattr: () => ({}) }, stream_ops: {} });
-  const location = { href: 'https://play.example/', origin: 'https://play.example', search: '' };
+  const location = { href: 'https://play.example/', origin: 'https://play.example', search };
   const window: Record<string, any> = { location, __omwLruDefault: lru };
   const ctx = vm.createContext({
     window, self: { crossOriginIsolated: true }, location, navigator: {}, caches,

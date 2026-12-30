@@ -453,6 +453,78 @@ test('party: an offline synced anchor is cleared after the grace; the anchor sur
   w.stop();
 });
 
+// Finding 2623: the leader stops for the night and the friend a minute later. The next evening the friend is on first by some seconds.
+for (const synced of [false, true]) test(`finding 2623: the ${synced ? 'one the party is lined up on' : 'leader'} and then the friend log off, and the friend is back first: the two minutes begin then`, () => {
+  const w = timedWorld();
+  const a = w.add('a'); const b = w.add('b');
+  assert.equal(w.social.partyInvite(a, 'b'), 'ok'); assert.equal(w.social.partyAccept(b, 'a'), 'ok');
+  if (synced) assert.equal(w.social.partySync(a, 'b'), 'ok');
+  const [first, friend] = synced ? [b, a] : [a, b];
+  const world = () => { const p = w.store.partyOf('a')!; return [p.leader, w.social.phaseAnchorOf(p)]; };
+  const before = world();
+  const pass = (ms: number) => { w.tick(ms); return w.social.sweepAwayLeads(); };
+  first.inWorld = false;
+  assert.equal(pass(2_000), 0, 'the time begins');
+  assert.equal(pass(58_000), 0);
+  friend.inWorld = false;
+  assert.equal(pass(2_000), 0, 'nobody here');
+  friend.inWorld = true;
+  assert.equal(pass(20 * 3_600_000), 0, 'the next evening');
+  assert.equal(pass(5_000), 0);
+  first.inWorld = true;
+  assert.equal(pass(2_000), 0);
+  assert.deepEqual(world(), before, 'as they left it');
+  // Who does not come back is still handed over, two minutes after the friend came.
+  first.inWorld = false; pass(2_000);
+  friend.inWorld = false; pass(2_000);
+  friend.inWorld = true;
+  assert.equal(pass(20 * 3_600_000), 0);
+  assert.equal(pass(119_000), 0);
+  assert.equal(pass(2_000), 1);
+  assert.deepEqual(world(), synced ? ['a', 'a'] : ['b', 'b']);
+  w.stop();
+});
+
+test('finding 2623: a friend whose page comes and goes gets the lead all the same, and a bot of the party is nobody', () => {
+  const w = timedWorld();
+  const a = w.add('a'); const b = w.add('b');
+  assert.equal(w.social.partyInvite(a, 'b'), 'ok'); assert.equal(w.social.partyAccept(b, 'a'), 'ok');
+  a.inWorld = false;
+  for (let s = 0; s < 150; s += 2) { // here for 20 s, away for 10 s, and so on
+    b.inWorld = s % 30 < 20;
+    w.social.sweepAwayLeads(); w.tick(2_000);
+  }
+  assert.equal(w.store.partyOf('b')?.leader, 'b');
+  w.stop();
+  const z = timedWorld();
+  const x = z.add('x'); const y = z.add('y'); const bot = z.add('bot');
+  (bot as { bot?: boolean }).bot = true;
+  for (const p of [y, bot]) { assert.equal(z.social.partyInvite(x, p.accountKey), 'ok'); assert.equal(z.social.partyAccept(p, 'x'), 'ok'); }
+  x.inWorld = false; z.social.sweepAwayLeads();
+  y.inWorld = false; z.tick(2_000); z.social.sweepAwayLeads();
+  y.inWorld = true; z.tick(20 * 3_600_000);
+  assert.equal(z.social.sweepAwayLeads(), 0);
+  assert.equal(z.store.partyOf('y')?.leader, 'x');
+  z.stop();
+});
+
+test('finding 2623: after a restart the leader keeps the time to load, however often the friend comes and goes', () => {
+  const w = timedWorld();
+  const a = w.add('a'); const b = w.add('b');
+  assert.equal(w.social.partyInvite(a, 'b'), 'ok'); assert.equal(w.social.partyAccept(b, 'a'), 'ok');
+  a.inWorld = false;
+  w.social.expectBack(['a', 'b'], 600_000);
+  const pass = (here: boolean, ms: number) => { b.inWorld = here; const n = w.social.sweepAwayLeads(); w.tick(ms); return n; };
+  assert.equal(pass(true, 60_000), 0);
+  assert.equal(pass(false, 180_000), 0); // longer than the two minutes
+  assert.equal(pass(true, 300_000), 0);
+  assert.equal(pass(true, 179_000), 0); // 540 s: ten minutes to load, and the two of everybody
+  assert.equal(pass(true, 2_000), 0); // 719 s
+  assert.equal(pass(true, 0), 1);
+  assert.equal(w.store.partyOf('b')?.leader, 'b');
+  w.stop();
+});
+
 test('party: the looking-for-group flag is persisted', () => {
   const w = timedWorld();
   const a = w.add('a');
@@ -473,7 +545,7 @@ test('party invites and friend requests: pair cooldown, sender cap, per-target c
   // Many strangers at one target: capped at 6 per window.
   const res: string[] = [];
   for (let i = 0; i < 8; i++) res.push(w.social.partyInvite(w.add(`s${i}`), 't'));
-  assert.deepEqual(res.filter((r) => r === 'ok').length, 4, 'two from a already count; four more strangers get through');
+  assert.deepEqual(res.filter((r) => r === 'ok').length, 5, 'a counts once, however often they asked (finding 2864); five more strangers get through');
   // One sender at many targets: capped at 10 per window.
   const spammer = w.add('spam'); const out: string[] = [];
   for (let i = 0; i < 12; i++) out.push(w.social.partyInvite(spammer, w.add(`v${i}`).accountKey));
@@ -628,5 +700,29 @@ test('group travel: a PartyTravel sent a frame before its cell change is honoure
   assert.equal(w.social.partyLead(a, 'b'), 'ok');
   changeCell(a, '-3,-3');
   assert.equal(prompts().length, 1, 'only the leader offers');
+  w.stop(); w.store.close();
+});
+
+test('2400: a PartyTravel that waited behind a full outbox still brings the card, after the move and after a rejoin', () => {
+  let now = 1_700_000_000_000;
+  const w = world(new SocialStore(':memory:'), { now: () => now });
+  const a = w.add('a'); const b = w.add('b');
+  join(w, a, b);
+  const prompts = () => (w.sent.get('b') ?? []).filter((e) => e.name === 'PartyFollowPrompt').length;
+  const go = (from: string, to: string) => { travelled(a, from, now); (a as { cellKey: string }).cellKey = to; w.social.onCellChange(a, from, to); };
+  (b as { cellKey: string }).cellKey = '-2,-9';
+  go('-2,-9', '-3,-3');
+  now += 28_500; // 600 events, 30 at once and then 20 a second
+  w.social.partyTravel(a, '-2,-9', 15);
+  assert.equal(prompts(), 1);
+  now += 60_000;
+  w.social.partyTravel(a, '-2,-9', 15);
+  assert.equal(prompts(), 1, 'a minute later it is no trip');
+  go('-2,-9', '-3,-3');
+  now += 10_000;
+  Object.assign(a, { cellChangedAt: undefined, prevCellKey: undefined, joinedWorldAt: now }); // the line died, a new session
+  now += 28_500;
+  w.social.partyTravel(a, '-2,-9', 15);
+  assert.equal(prompts(), 2);
   w.stop(); w.store.close();
 });

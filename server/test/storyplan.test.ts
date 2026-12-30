@@ -85,10 +85,10 @@ test('a walk that begins over the edge of a cell: the friends go after him, and 
   const gone = await play(false, { from: { x: -172008, y: 195049, z: 802 } });
   assert.match(gone.found.join(), /in the next cell and less than 1,500 units away, does not have him/, 'an engine that does not have him is a finding');
 });
-test('s2066 measures the hunters from the goals of their own script', { skip: skipWithout(scenarioFile('s2066')) || storySkip() }, async () => {
+test('s2066 measures the hunters from the goals of their own script', { skip: skipWithout(scenarioFile('s2066')) || storySkip() }, async (t) => {
   const { STOPS } = await scenarioExports(scenarioFile('s2066')!) as { STOPS: Record<string, number[]> };
   const { MW, factsOf } = await import('./esmfacts');
-  if (!MW) return;
+  if (!MW) { t.skip('no retail data: their goals were not read'); return; }
   const body = [...(await factsOf(join(MW, 'Bloodmoon.esm'))).scripts].find(([k]) => k.toLowerCase() === 'trackerscript')?.[1] ?? '';
   const goals = [...body.matchAll(/AiTravel\s+(-?[\d.]+)\s+(-?[\d.]+)/gi)].map((m) => `${Math.round(Number(m[1]))},${Math.round(Number(m[2]))}`);
   for (const [n, p] of Object.entries(STOPS)) assert.ok(goals.includes(p.join()) || goals.some((g) => { const [x, y] = g.split(',').map(Number); return Math.hypot(x! - p[0]!, y! - p[1]!) < 3; }), `${n} ${p} is no goal of trackerScript (${goals.join(' | ')})`);

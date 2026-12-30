@@ -30,6 +30,11 @@
     lives. The helmet was given with the verdict, so nobody gets a second one; do not go back below 100, for the verdict would give it again. What comes later asks for 100 or
     more. Without staff: Rigmor's death by any hand is enough for Tharsten.
   - `live` means without a disconnect. Without it the player is disconnected and has the stage at the next login. Both are read from the code and the scripts, not tried.
+  - **From January the login does it (`server/src/core/stuckrepair.ts`, `SENT_ON`).** The record proves the fault: the script's number waits for an arrival (`approach` 3 or 4,
+    `rigmorMove` 1), no walk of his is on record, and he stands where he was let go (Rigmor: `-20,26`,
+    where the Great Hall's door opens, or `-20,25`, where the pen is). That number goes one step back (to 2, and to 0) and the script gives the order again, once.
+    Nobody's stage is changed. Not for somebody who follows again, is dead for them, or stands elsewhere: there the staff's way above stays. Server image; tests not run,
+    not played. The two numbers 2 and 0 are read; a check on the retail scripts is in `stuckrepair942.test.ts`.
 - **Proof:** `server/test/followersent2464.test.ts` (the real server, a stand-in simulator): red without the fix for one player alone, away from his home and at it; two
   friends pass with and without it, in the shrine; Rigmor with two friends, out of a hut and to the pen, is there too (24 December). The fix (53911178a) is in the final build
   109ab2100.

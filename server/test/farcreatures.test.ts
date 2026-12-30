@@ -13,6 +13,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { srcMatch, srcNoMatch } from './srcassert';
 import { tmpDir } from './tmpdirs';
+import { PARTY_MAX } from '../src/core/social';
 
 const ACTORS = fileURLToPath(new URL('../../openmw/apps/openmw/mwmechanics/actors.cpp', import.meta.url));
 const CXX = process.env.CXX || 'c++';
@@ -22,7 +23,7 @@ const skip = existsSync(ACTORS) ? false : 'engine sources absent (server-only co
 test('finding 522: only a player\'s body is kept in range, not every puppet without a content RefNum', { skip }, () => {
   const s = readFileSync(ACTORS, 'utf8');
   srcNoMatch(s, /playerPuppet = MWMP::isPuppet\(/);
-  srcMatch(s, /const bool playerPuppet = MWMP::isPlayerPuppet\(actor\.getPtr\(\)\.getCellRef\(\)\.getRefNum\(\)\);\s*const bool inRange = isPlayer \|\| alwaysActive \|\| playerPuppet \|\| inSimProcessingRange\(actor\.getPtr\(\)\);/);
+  srcMatch(s, /const bool playerPuppet = MWMP::isPlayerPuppet\(actor\.getPtr\(\)\.getCellRef\(\)\.getRefNum\(\)\);(?:\s*\/\/[^\n]*)*\s*const bool unseen = !isPlayer && offStage\(actor\.getPtr\(\)\);\s*const bool inRange = isPlayer\s*\|\| \(!unseen && \(alwaysActive \|\| playerPuppet \|\| inSimProcessingRange\(actor\.getPtr\(\)\)\)\);/);
 });
 
 test('finding 522: every body of another player carries that mark, whichever way its script starts', { skip }, () => {
@@ -51,16 +52,18 @@ test('finding 1512: the engine chooses once a frame, and a chosen body fades whe
   assert.ok(s.indexOf(' chooseFarPlayers();') < s.indexOf('const bool playerPuppet = MWMP::isPlayerPuppet('), 'before the actors are updated');
   const fn = s.slice(s.indexOf('void Actors::updateVisibility('), s.indexOf('void Actors::removeActor('));
   const chosen = fn.search(/if \(mFarPlayers\.shows\(ptr\.getCellRef\(\)\.getRefNum\(\)\)\)\s*actorsProcessingRange = std::max\(actorsProcessingRange, mFarPlayersLand\);/);
-  assert.ok(chosen > 0 && chosen < fn.indexOf('setNodeMask(0)'), 'before the range is asked');
+  assert.ok(chosen > 0 && chosen < fn.indexOf('dist > actorsProcessingRange'), 'before the range is asked'); // (OT3-3383 hides some before any range)
   // An invisible or chameleon friend stays so: the distance can only take away from what the spell leaves.
   const c = readFileSync(fileURLToPath(new URL('../../openmw/apps/openmw/mwmechanics/character.cpp', import.meta.url)), 'utf8');
   srcMatch(c.slice(c.indexOf('void CharacterController::setVisibility(')), /visibility = std::min\(visibility, alpha\);/);
 });
 
-test('finding 1512: 8 places on low, 24 on mid, all on high, and an integrated GPU has what mid has', { skip }, () => {
+// OT3-3529: 5 on low (8 before) and on built-in graphics (24 before): the rest of a full party.
+test('finding 1512, OT3-3529: 5 places on low and on built-in graphics, 24 on mid, all on high', { skip }, () => {
   const html = readFileSync(fileURLToPath(new URL('../../play/index.html', import.meta.url)), 'utf8');
-  for (const [tier, n] of [['low', 8], ['mid', 24], ['high', 256]] as const)
+  for (const [tier, n] of [['low', 5], ['mid', 24], ['high', 256]] as const)
     srcMatch(html, new RegExp(`\\n +${tier}: +\\{ vd: [^\\n]* farPlayers: '${n}',`));
   srcMatch(html, /'far players = ' \+ TIER\.farPlayers \+/);
-  srcMatch(html, /if \(\+tier\.farPlayers > 24\) t\.farPlayers = '24';/);
+  srcMatch(html, /if \(\+tier\.farPlayers > 5\) t\.farPlayers = '5';/);
+  assert.ok(PARTY_MAX - 1 <= 5, `a party of ${PARTY_MAX} does not fit into 5 places`);
 });

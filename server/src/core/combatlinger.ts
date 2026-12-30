@@ -62,6 +62,7 @@ export class CombatLinger {
   begin(p: Player): boolean {
     if (this.d.lingerMs <= 0 || p.system === true || p.bot === true || !p.inWorld) return false;
     if (!this.inCombat(p) || this.d.downed(p.id)) return false;
+    if (p.resurrectedAt !== undefined) return false; // finding 2600: no living body of theirs since the respawn: what was hurt is the old corpse
     const set = this.d.setTimer ?? ((fn, ms) => { const t = guardedTimeout('combat_linger', fn, ms); t.unref?.(); return t; });
     const body: Body = { id: p.id, charId: p.charId, name: p.name, ...(p.cellKey ? { cellKey: p.cellKey } : {}),
       dead: false, timer: set(() => this.end(p.id, 'expired'), this.d.lingerMs) };

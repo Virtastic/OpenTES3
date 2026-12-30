@@ -63,6 +63,7 @@ test('after Esc the free cursor does not turn the view', { skip }, () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
   const src = readFileSync(WRAPPER, 'utf8');
   const cap = src.slice(src.indexOf('void InputWrapper::capture'), src.indexOf('case SDL_MOUSEWHEEL'));
-  srcMatch(cap, /const bool look = mWebMotion\.isLook\(EM_ASM_INT\(\{ return document\.pointerLockElement \? 1 : 0; \}\) != 0\);/);
-  srcMatch(cap, /if \(look \|\| !mWantRelative\)\s*mMouseListener->mouseMoved\(_packageMouseMotion\(evt\)\);/);
+  srcMatch(cap, /mWebMotion\.isLook\(EM_ASM_INT\(\{ return document\.pointerLockElement \? 1 : 0; \}\) != 0\);/);
+  // which motion is judged by the lock it came in under: loadedlook.test.ts (finding 2900) runs the real file
+  srcMatch(cap, /const bool look = mWebMotion\.isLook\(evt\.motion\.which != WebRelativeMotion::sFreeCursor\);\s*if \(look \|\| !mWantRelative\)/);
 });

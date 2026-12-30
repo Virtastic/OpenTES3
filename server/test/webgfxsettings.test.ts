@@ -39,7 +39,7 @@ function parseCfg(text: string): Cfg {
 }
 
 /** The page's settings block, from the render size to the settings.cfg write, run as it is. */
-function pageSettings(search: string, opts: { mp?: boolean } = {}): Cfg {
+function pageSettings(search: string, opts: { mp?: boolean; memGb?: number } = {}): Cfg {
   const html = readFileSync(indexPath, 'utf8');
   const at = html.indexOf('var rW = (typeof window!==');
   const end = html.indexOf("FS.writeFile('/settings.cfg', settingsCfg);", at);
@@ -47,7 +47,7 @@ function pageSettings(search: string, opts: { mp?: boolean } = {}): Cfg {
   const src = html.slice(at, end);
   const ctx: Record<string, unknown> = {
     window: {},
-    navigator: { deviceMemory: 8, hardwareConcurrency: 8 },
+    navigator: { deviceMemory: opts.memGb ?? 8, hardwareConcurrency: 8 },
     location: { search },
     ENV: opts.mp ? { OPENMW_MP_URL: 'wss://x/w/vvardenfell' } : {},
     append: () => {},
@@ -223,7 +223,7 @@ test('the web FogManager clips the weather\'s land fog through WebFog::distantLa
   // The weather (weather.cpp) passes the fog's view distance: RenderingManager::mViewDistance as it
   // glides (OT3-1047), which the Options slider moves (snapping).
   const rm = readFileSync(join(root, 'openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp'), 'utf8');
-  srcMatch(rm, /mFog->configure\(mFogViewDistance\.mInit \? mFogViewDistance\.mCur : mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color\);/);
+  srcMatch(rm, /mFog->configure\(mFogViewDistance\.mInit \? mFogViewDistance\.mCur : mViewDistance, fogDepth, underwaterFog, dlFactor, dlOffset, color, hazeHeight\);/);
 });
 
 test('?modernfog=0 still turns the distant fog off', page, () => {
@@ -235,7 +235,7 @@ test('?modernfog=0 still turns the distant fog off', page, () => {
 test('the composite-map A/B knobs write nothing by default and the engine key when asked', page, () => {
   for (const tier of ['low', 'mid', 'high']) {
     const t = pageSettings(`?tier=${tier}`, { mp: true }).get('Terrain')!;
-    assert.equal(t.has('composite map level'), false, `${tier}: engine default composite map level`);
+    assert.equal(t.get('composite map level'), tier === 'mid' ? '1' : undefined, `${tier}: composite map level (sharpland, OT3-3724, is on for medium)`);
     // OT3-2065: high's distant land writes 1024; the other tiers keep the engine's 512.
     assert.equal(t.get('composite map resolution'), tier === 'high' ? '1024' : undefined, `${tier}: composite map resolution`);
   }
@@ -297,14 +297,16 @@ test('every key the page writes is a real engine setting in its section', both, 
   }
 });
 
-test('finding 1040: single player keeps the navigation mesh of the places left behind in a cache the machine can afford (low 32 MB, mid 64 MB, high the engine\'s 256 MB)', both, () => {
+test('finding 1040: single player keeps the navigation mesh of the places left behind in a cache the machine can afford (low 32 MB, mid 64 MB; finding 2794: high 64 MB too, the engine\'s 256 MB with 16 GB or more)', both, () => {
   const engine = Number(parseCfg(readFileSync(defaultsPath, 'utf8')).get('Navigator')?.get('max nav mesh tiles cache size'));
   assert.equal(engine, 268435456, 'the engine default this is measured against');
   for (const mp of [true, false]) {
     const got = (tier: string) => pageSettings(`?tier=${tier}`, { mp }).get('Navigator')?.get('max nav mesh tiles cache size');
     assert.equal(got('low'), String(32 * 1048576));
     assert.equal(got('mid'), String(64 * 1048576));
-    assert.equal(got('high'), undefined, 'high writes nothing');
+    assert.equal(got('high'), String(64 * 1048576), 'Chrome says 8 for every machine from 8 GB on');
+    assert.equal(pageSettings('?tier=high', { mp, memGb: 32 }).get('Navigator')?.has('max nav mesh tiles cache size') ?? false, false, 'a machine that says 32 GB keeps the engine\'s');
+    assert.equal(pageSettings('?tier=low', { mp, memGb: 32 }).get('Navigator')?.get('max nav mesh tiles cache size'), String(32 * 1048576), 'low asked for on a big machine stays low');
     // The mesh itself stays on: single player's people walk by it, and online the two rooms of character creation.
     for (const tier of ['low', 'mid', 'high']) assert.equal(pageSettings(`?tier=${tier}`, { mp }).get('Navigator')?.has('enable') ?? false, false);
   }

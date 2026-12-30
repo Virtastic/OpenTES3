@@ -162,6 +162,12 @@ test('a nested table is a form, not also an "unsupported" row above it', () => {
   assert.ok(v.sections.find((s) => s.name === 'auth.discord'), 'and the real form is still there');
 });
 
+test('the switches of the party rules and the stuck journal have a help line', () => {
+  for (const [s, k] of [['rules', 'partyTarget'], ['rules', 'partyKill'], ['rules', 'partyAway'], ['rules', 'partyFailure'], ['rules', 'partyHoldSteps'], ['rules', 'helperGold'], ['persist', 'stuckJournal'], ['persist', 'lostWalks']] as const) {
+    assert.ok(helpFor(s, k)?.text, `${s}.${k}`);
+  }
+});
+
 test('no settings field claims the shared token grants owner rights', () => {
   // It resolves to moderator (net/admin/auth.ts). The help said owner, which overstated a
   // risk the operator cannot check, on the one field where being believed matters.

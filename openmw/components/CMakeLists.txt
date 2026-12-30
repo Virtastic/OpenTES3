@@ -126,12 +126,12 @@ add_component_dir (bullethelpers
     )
 
 add_component_dir (vfs
-    manager archive bsaarchive filesystemarchive pathutil registerarchives
+    manager archive assetpack bsaarchive filesystemarchive pathutil registerarchives
     )
 
 add_component_dir (resource
     scenemanager keyframemanager imagemanager animblendrulesmanager bulletshapemanager bulletshape niffilemanager nifstats objectcache multiobjectcache resourcesystem
-    resourcemanager stats animation foreachbulletobject errormarker selectionmarker cachestats bgsmfilemanager imagerelease s3tcdecode normalgen normalgenold generatedmaps materials materialsvfs
+    resourcemanager stats animation foreachbulletobject errormarker selectionmarker cachestats bgsmfilemanager imagerelease s3tcdecode normalgen normalgenold mapworker generatedmaps mappack materials materialsvfs
     )
 
 add_component_dir (shader
@@ -144,14 +144,15 @@ add_component_dir (sceneutil
     detourdebugdraw navmesh agentpath animblendrules shadow mwshadowtechnique recastmesh shadowsbin osgacontroller rtt
     screencapture depth color riggeometryosgaextension extradata unrefqueue lightcommon clearcolor
     cullsafeboundsvisitor keyframe nodecallback textkeymap glextensions textureatlas windsway
+    softrim whitewater
     )
 
 add_component_dir (nif
-    base cleanup controller data effect extra meshfixes niffile nifkey nifstream niftypes node parent particle physics property record recordptr texture
+    base cleanup controller data effect extra meshfixes niffile nifkey nifstream niftypes node parent particle physics property record recordptr drawnshapes facenormals finershape smoothnormals roundfile roundshape weldedmesh texture
     )
 
 add_component_dir (nifosg
-    nifloader controller particle matrixtransform fog
+    nifloader controller particle matrixtransform fog plumewind finergeometry
     )
 
 add_component_dir (nifbullet
@@ -197,6 +198,7 @@ add_component_dir (esm3
 add_component_dir (esmterrain
     gridsampling
     storage
+    treeshade
     )
 
 add_component_dir (esm4
@@ -312,7 +314,7 @@ add_component_dir (stereo
     )
 
 add_component_dir (debug
-    debugging debuglog gldebug debugdraw writeflags
+    asynclog debugging debuglog gldebug debugdraw writeflags
     )
 
 IF(NOT WIN32 AND NOT APPLE)

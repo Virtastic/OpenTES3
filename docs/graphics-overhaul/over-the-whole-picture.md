@@ -5,7 +5,7 @@
 ## In short
 
 - Everything the original lays over the picture is there, on every tier and on both renderers. No fault found.
-- **A player who cannot bear flashes has no way to turn the red flash off.** The setting exists (`[GUI] hit fader`), but there is no checkbox for it, and in a browser nobody can edit `settings.cfg`.
+- **A player who cannot bear flashes had no way to turn the red flash off** (mended on 25 December, not live: proposal 2). The setting exists (`[GUI] hit fader`), but there is no checkbox for it, and in a browser nobody can edit `settings.cfg`.
 - Online the red flash comes twice a second at most, under the three a second that WCAG 2.2 allows. In single player it can pass that.
 
 ## What we have
@@ -43,7 +43,9 @@ Without Bloodmoon's file the game would use Morrowind's own picture, which is fa
 ## Proposals
 
 1. **Done on 23 December (not yet seen on a screen): the page asks the system (P2, OT3-3070).** When the browser reports `prefers-reduced-motion`, the page writes `hit fader = false` into its defaults. A blow is still heard and still seen in the health bar. Three lines, page only, no bake, no cost; what a player has chosen in Options wins. **Risk:** somebody who only wanted calm menus loses the flash without knowing why. That is why 2 belongs to it.
-2. **A checkbox in the game's Options, beside "Subtitles" (P2, OT3-3070).** The widget exists; it needs one new text in each language and an engine bake, so after Christmas. It is in the Options window, not on the HUD.
+2. **Written on 25 December (OT3-3070; tests not run, not seen on a screen): a checkbox on the front page**, "Flash the screen red when I am hit", under the two games. It counts for both, is kept in this browser (`opentes3.hitFlash`),
+   and is on as before; with 1 the box shows no tick until the player sets one. The game page reads it at its start (`omwFlashLine`), so a change counts from the next start. Page only, no bake, nothing on the HUD.
+   Not done: the same checkbox in the game's Options, beside "Subtitles". It needs a text in each language and an engine bake, and the engine would then keep a setting of its own that wins over the front page's.
 3. **Calmer lamps and lightning for the same players (P3, idea).** One factor in `LightController` that narrows the swing, one on the strike. A bake; the original's look stays the default.
 4. **Not proposed:** a warning at the start, a weaker flash for everybody, or a flash at low health. The look is the original's, and the HUD stays as it is.
 

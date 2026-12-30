@@ -12,7 +12,8 @@
 //  - the materials of every retail mesh (nif-materials.json, tools/nif-scan.mjs, from the player's files);
 //  - what the engine does to a material after the loader (requiredMaterials below, each rule with its site);
 //  - the global defines the page's tiers and automatic caps produce (pageDefineSets);
-//  - the water and terrain each tier's row builds (requiredWorld);
+//  - the water and terrain each tier's row builds, and what rain has besides its drops (requiredWorld);
+//  - the settings the page writes at every start without a ?switch, and with each one (pagestarts.mjs, OT3-1189);
 //  - two lints on play/index.html: every ?switch classified (keycheck.json `switches`), and every TIER
 //    field classified, so a new one that changes a shader define cannot land unseen.
 //
@@ -20,6 +21,7 @@
 // the source, so two keys that differ only there are one module. Pure text work: no compiler, no bake.
 //
 //   node wasm-build/webgpu/keycheck.mjs          (exit 1 on a gap or a stale allow entry)
+// permutations.mjs runs it before it writes the corpus, so a bake ends there when players could miss a shader (stopsBake).
 //
 // server/test/webgpu-keycheck.test.ts runs it in npm test. keycheck.json's `allow` list only shrinks: an
 // entry needs a ticket, and an entry whose key is baked after all fails the test.
@@ -28,6 +30,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GLOBAL_DEFINES, GLOBAL_DEFINE_SETS, materialDefines, permutationKey, permutations, readNifMaterials, RIPPLE_LAYOUTS, shadowUnitList, terrainDefines, waterDefines } from './permutations.mjs';
+import { checkStarts } from './pagestarts.mjs';
 import { ROOT, SHADER_DIR } from './wgsl-bake.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -111,13 +114,14 @@ export function requiredMaterials(tuples = readNifMaterials()) {
   const out = [];
   const need = (rule, t, example, { osg = '', generated = false } = {}) => { if (example) out.push({ rule, example, defines: materialToDefines(t), osg, generated }); };
   // Built in code, with no mesh: the rain (sky.cpp createRain) and the rings on simple water (ripplesimulation.cpp).
-  for (const [rule, simpleLighting] of [['rain', true], ['ripple rings', false]]) {
-    const d = materialDefines({ particle: true, alphaBlend: true, simpleLighting });
+  for (const [rule, simpleLighting, particleOcclusion, rainLamps] of [['rain', true], ['rain under roofs', true, true], ['rain in lamplight', true, false, true], ['rain in lamplight under roofs', true, true, true], ['ripple rings', false]]) {
+    const d = materialDefines({ particle: true, alphaBlend: true, simpleLighting, particleOcclusion, rainLamps });
     out.push({ rule, example: rule, defines: d, osg: '', generated: false });
   }
   for (const t of tuples) {
     // sky.cpp gives every system of a weather's mesh simpleLighting (finding 1354: was in no rule)
-    if (t.weather) out.push({ rule: 'weather', example: t.weather, defines: { ...materialToDefines(t), simpleLighting: '1', forcePPL: '0' }, osg: '', generated: false });
+    // OT3-1148: and particleOcclusion with ?shelter=1
+    if (t.weather) for (const particleOcclusion of ['0', '1']) out.push({ rule: 'weather', example: t.weather, defines: { ...materialToDefines(t), simpleLighting: '1', forcePPL: '0', particleOcclusion }, osg: '', generated: false });
     const opaque = `#define FORCE_OPAQUE ${t.blend ? 0 : 1}\n`; // characterpreview.cpp: 1 on the root, 0 on GL_BLEND statesets
     const gens = [[1, false, 'generated normal'], [2, false, 'generated normal + gloss'], [2, true, 'generated maps ready after the template']]
       .map(([l, a, n]) => [n, generatedMaps(t, l, a)]);
@@ -210,14 +214,18 @@ export function requiredWorld(t) {
   const realism = t.caustics === 'true' || +t.waterColour >= 2 || t.foam === 'true';
   // Low has it off, but ?shore=1 (OT3-2489), ?uwcolor=1, ?foam=1 and ?caustics=1 turn it on there.
   for (const real of size === 512 ? [false, true] : new Set([realism, false])) for (const refraction of [true, false]) for (const blur of [true, false])
-    for (const rain of size === 512 ? ['2', '1'] : ['2']) // OT3-2503: ?rainlite=1, low only
+    for (const rain of ['2', '1']) // ?rainlite=1: on for low (OT3-2503), a switch on medium and high (OT3-3601)
       need('water', 'water', `${size}${real ? ' realistic' : ''}${refraction ? ' refraction' : ''}${blur ? ' blur' : ''}${rain === '1' ? ' sparse rain' : ''}`, waterDefines(refraction, real, RIPPLE_LAYOUTS[size], blur, rain));
   // terrain/material.cpp createPasses (a blendmap on every layer but the first, writeNormals on the last; a
-  // generated normal map is RG8) and createGroupedPasses (1 to 4 plain layers in one pass).
+  // generated normal map is RG8) and createGroupedPasses (1 to 4 layers in one pass, plain or with generated normal maps).
   for (const blendMap of [false, true]) for (const writeNormals of [false, true]) for (const generated of [false, true])
     need('terrain', 'terrain', ['', blendMap && 'blend', writeNormals && 'last', generated && 'generated normal'].filter(Boolean).join(' ') || 'base', terrainDefines({ blendMap, writeNormals, normalMap: generated, reconstructNormalZ: generated }), { generated });
-  for (const layerCount of ['1', '2', '3', '4']) for (const writeNormals of [false, true])
-    need('terrain', 'terrain_layers', `${layerCount}${writeNormals ? ' last' : ''}`, { ...terrainDefines({ blendMap: true, writeNormals }), layerCount }, { vert: 'terrain' });
+  for (const layerCount of ['1', '2', '3', '4']) for (const writeNormals of [false, true]) for (const generated of [false, true])
+    need('terrain', 'terrain_layers', `${layerCount}${writeNormals ? ' last' : ''}${generated ? ' generated normal' : ''}`,
+      { ...terrainDefines({ blendMap: true, writeNormals, normalMap: generated, reconstructNormalZ: generated }), layerCount }, { vert: 'terrain', generated });
+  // sky.cpp createRainSplashes (OT3-1256, ?splash=1) and createFarRain (OT3-1228, ?farrain=1), on every tier but low, which is the one with
+  // the small ripple map.
+  if (+t.rippleMap > 512) for (const program of ['rainsplash', 'rainfar']) need('rain', program, '', { useOVR_multiview: '0', numViews: '1' });
   return out;
 }
 
@@ -261,6 +269,16 @@ export function check({ perms = permutations(), sets = GLOBAL_DEFINE_SETS, tuple
   for (const x of list) if (!x.fallback && allow.has(x.id)) problems.push(`allowed, but nothing draws it (no nearest key): ${x.id}`);
   return { required, missing, stale, problems, impossible: impossiblePermutations(perms), switches: switchLint(html, config) };
 }
+
+/** check() and every start of the page (OT3-1189). */
+export function checkAll({ html = readFileSync(INDEX_HTML, 'utf8'), config = JSON.parse(readFileSync(KEYCHECK_JSON, 'utf8')), perms = permutations(), sets = GLOBAL_DEFINE_SETS } = {}) {
+  const r = check({ html, config, perms, sets }), s = checkStarts({ html, config, perms, sets });
+  return { ...r, starts: s.starts, problems: [...r.problems, ...s.problems], switches: [...r.switches, ...s.switches] };
+}
+
+/** What a player would meet, and so what a bake must not go on with. The rest (a switch nobody classified, an entry
+ *  that can go) is the server suite's to fail on. */
+export const stopsBake = (r) => r.missing.length > 0 || r.problems.length > 0;
 
 // A short stable name for a gap: the stage, the maps on their units and the flags that are on.
 export function gapId(stage, r) {
@@ -312,8 +330,8 @@ export function report(r, max = 12) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const r = check();
+  const r = checkAll();
   const text = report(r, process.argv.includes('--all') ? Infinity : 12);
-  console.log(text || `every one of ${r.required} engine materials is in the corpus`);
+  console.log(text || `every one of ${r.required} engine materials is in the corpus, and what the page asks for at ${r.starts} starts`);
   process.exitCode = text ? 1 : 0;
 }

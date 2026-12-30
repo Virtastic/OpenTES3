@@ -31,7 +31,7 @@ test('OT3-2654: the first thing of Solstheim brings the snow clouds along, by fo
   assert.deepEqual(asked('meshes/x/ex_hlaalu_b_01.nif\n', 0), [['meshes/x/ex_hlaalu_b_01.nif']]);
 });
 
-test('OT3-2654: with the start\'s lists every weather\'s clouds are fetched ahead: a new character pays nothing, a returning one one piece', { skip: noData }, async () => {
+test('OT3-2654: with the start\'s lists every weather\'s clouds are fetched ahead: neither start pays for the two names', { skip: noData }, async () => {
   const { bsaHead, bsaFiles } = await import(pathToFileURL(join(ROOT, 'wasm-build', 'mp-scenarios', '_bootset.mjs')).href);
   const html = readFileSync(HTML, 'utf8');
   const files = new Map<string, Map<string, { off: number; size: number }>>(['Morrowind.bsa', 'Bloodmoon.bsa'].map((a) => [a, new Map([...bsaFiles(bsaHead(join(DATA, a)))].map(([n, f]) => [n.replaceAll('\\', '/'), f]))]));
@@ -49,7 +49,7 @@ test('OT3-2654: with the start\'s lists every weather\'s clouds are fetched ahea
   const extra = (flag: string, names: string[]) => [...new Set(names.flatMap((n) => pieces('Morrowind.bsa', n)))].filter((p) => !list(flag, 'Morrowind.bsa').includes(p)).sort();
   const before = clouds.filter((n) => !/ashstorm|blight/.test(n));
   assert.deepEqual([extra('__omwNewGame', before), extra('__omwNewGame', clouds)], [[1], [1]], 'a first visit: the two names add no piece');
-  assert.deepEqual([extra('__omwBootRoom', before), extra('__omwBootRoom', clouds)], [[1], [1, 4]], 'a returning start: one piece more');
+  assert.deepEqual([extra('__omwBootRoom', before), extra('__omwBootRoom', clouds)], [[1], [1]], 'nor a returning start: piece 4 is on its list since OT3-1683');
   for (const flag of ['__omwNewGame', '__omwBootRoom']) {
     const have = new Set([...list(flag, 'Morrowind.bsa'), ...extra(flag, clouds)]);
     for (const n of files.get('Morrowind.bsa')!.keys()) if (/^textures\/tx_sky_\w+\.dds$/.test(n)) assert.ok(pieces('Morrowind.bsa', n).every((p) => have.has(p)), `${flag}: ${n}`);

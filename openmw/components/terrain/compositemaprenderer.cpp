@@ -267,6 +267,11 @@ namespace Terrain
         if (mImmediateCompileSet.empty() && mCompileSet.empty())
             return;
 
+        // OT3-1526: a map that is looked at and waits for a layer's pipeline stays among the maps this frame needs, and is
+        // finished in the frame the pipeline arrives. In the timed queue below it could miss that frame: the time ran out
+        // over the others, none of them waited any more, and a minimap tile kept its land black for good. What that frame
+        // draws is what it would have drawn at first sight with the pipeline there; until then a map costs an empty pass.
+        std::vector<osg::ref_ptr<CompositeMap>> waiting;
         while (!mImmediateCompileSet.empty())
         {
             osg::ref_ptr<CompositeMap> node = *mImmediateCompileSet.begin();
@@ -279,9 +284,12 @@ namespace Terrain
             // OT3-811: a map compile() could not finish (its framebuffer incomplete, or a black map
             // set to render again) goes back to the queue, as the timed loop below does. Upstream
             // dropped it here, and the chunk then sampled an empty texture for as long as it lived.
-            if (node->mCompiled < node->mDrawables.size())
+            if (node->mWaits)
+                waiting.push_back(node);
+            else if (node->mCompiled < node->mDrawables.size())
                 mCompileSet.insert(node);
         }
+        mImmediateCompileSet.insert(waiting.begin(), waiting.end());
 
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::duration<double>(availableTime);
         // OT3-811 review: a map that made no progress this pass (its framebuffer stays incomplete) waits
@@ -316,6 +324,7 @@ namespace Terrain
 
     void CompositeMapRenderer::compile(CompositeMap& compositeMap, osg::RenderInfo& renderInfo) const
     {
+        compositeMap.mWaits = false;
         // if there are no more external references we can assume the texture is no longer required
         if (compositeMap.mTexture->referenceCount() <= 1)
         {
@@ -331,6 +340,7 @@ namespace Terrain
 #ifdef OMW_WEBGPU
         if (WebGpu::compileCompositeMap(compositeMap, renderInfo))
         {
+            compositeMap.mWaits = compositeMap.mCompiled < compositeMap.mDrawables.size();
             compositeMap.mReported = true; // the WebGPU texture: none of the GL checks below apply
             return;
         }

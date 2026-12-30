@@ -71,7 +71,7 @@ const nonEmpty = (v: unknown): boolean => !!v && typeof v === 'object' && Object
 // questItems is BOTH: the generator derives it and the operator may add to it, so the two lists
 // are joined (loadDoc), never one shadowing the other.
 const GENERATED_KEYS = new Set(['items', 'spells', 'races', 'classes', 'effects', 'objectEffects', 'dialogueEffects', 'dialogueFights', 'dialogueCasts', 'questAttacks', 'dialogueCalms', 'constantCures', 'magickaRaises', 'itemMax', 'itemValues', 'ownKinds', 'factions', 'factionSteps',
-  'questCarriers', 'questContainers', 'itemAsks', 'handsOver', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'loneItems', 'soldKept', 'magic']);
+  'questCarriers', 'questContainers', 'itemAsks', 'handsOver', 'npcNames', 'rewardArtifacts', 'respawnQuestActors', 'killedOnce', 'keyItems', 'loneItems', 'soldKept', 'boundQuests', 'handedOut', 'magic']);
 
 interface ContentTableDoc {
   questItems?: string[];
@@ -98,6 +98,10 @@ interface ContentTableDoc {
   loneItems?: string[]; // finding 1840
   /** Finding 1163: quest items the game has one or a few of, not bound: a merchant keeps one sold to them. */
   soldKept?: string[];
+  /** Finding 3853: a bound item -> the quests it belongs to: free again when all of them are finished. */
+  boundQuests?: Record<string, string[]>;
+  /** Finding 791: quest items a line or a script hands out, of which there is no other copy -> the quests it belongs to. */
+  handedOut?: Record<string, string[]>;
   // Every carryable item record id in the deployment's content (tools/gen-content-table.mjs).
   // Absent = no whitelist: inventory ids are taken as declared, as before.
   items?: string[];
@@ -129,7 +133,7 @@ interface ContentTableDoc {
   dialogueCasts?: [string, string, string][];
   // Finding 1379 (same tool): the quest lines that set an actor on the player and cannot be said again, as
   // [speaker ('*' = any speaker), the actor, the quest whose stage bars the line] lower case.
-  questAttacks?: [string, string, string][];
+  questAttacks?: [string, string, string, string?][];
   // Finding 056 (same tool): the CALMING lines of the global scripts dialogue results start, as
   // [script, actor, 'fight' | 'stopcombat', value] lower case (PrisonSafe's "ervas aradil"->SetFight
   // 10: ["prisonsafe", "ervas aradil", "fight", 10]). With no class table these come as orders from
@@ -259,7 +263,7 @@ export const PAID_PRIZES: ReadonlySet<string> = new Set(Object.values(PAID_WITH)
 // OT3-445 (decision OT3-410): quest-reward artifacts bind to the character at once (no loot
 // window: binding.ts). The generator derives the full list from the data (quest-items.mjs
 // rewardArtifacts); these Daedric shrine and main-quest rewards are always in it.
-const DEFAULT_REWARD_ARTIFACTS = [
+export const DEFAULT_REWARD_ARTIFACTS = [
   'katana_goldbrand_unique', 'mace of molag bal_unique', 'helm_bearclaw_unique', "mehrunes'_razor_unique",
   'ebon_plate_cuirass_unique', 'spear_mercy_unique', 'ring_khajiit_unique', 'bm_ring_hircine',
   'hortatorbelt', 'hortatorring', 'hortatorrobe', 'nerevarblade_01_flame', 'moon_and_star',
@@ -369,6 +373,18 @@ export function guildStashMember(g: GuildStash | undefined,
 /** When a click on a loose thing picks it up (tools/scan-quests.mjs CLICK_RULES); neither field = never. */
 export interface KeptClick { from?: { quest: string; stage: number; took: number }; asks?: { quest: string; stage: number } }
 
+/** actor -> [quest, from, to], lower case, as story-talk.json and story-parts.json have them. */
+function storyRows(table: Record<string, unknown>): Map<string, [string, number, number][]> {
+  const out = new Map<string, [string, number, number][]>();
+  for (const [actor, rows] of Object.entries(table ?? {})) {
+    if (!Array.isArray(rows)) continue;
+    const good = rows.filter((r): r is [string, number, number] => Array.isArray(r) && typeof r[0] === 'string' && typeof r[1] === 'number' && typeof r[2] === 'number')
+      .map(([q, lo, hi]): [string, number, number] => [q.toLowerCase(), lo, hi]);
+    if (good.length > 0) out.set(actor.toLowerCase(), good);
+  }
+  return out;
+}
+
 export class ContentTable {
   readonly questItems: ReadonlySet<string>;
   readonly uniqueActors: ReadonlySet<string>;
@@ -386,8 +402,10 @@ export class ContentTable {
   /** Finding 1840: what an actor carries and there is one of in the world. */
   readonly loneItems: ReadonlySet<string>;
   readonly soldKept: ReadonlySet<string>;
+  readonly boundQuests: ReadonlyMap<string, readonly string[]>;
+  readonly handedOut: ReadonlyMap<string, readonly string[]>;
   // OT3-164: actor -> the stages reached through its death (story-kills.json, lowercased).
-  private storyKills = new Map<string, { quest: string; index: number; from?: number; asks?: number; n?: number; fails?: true; place?: string; by?: string }[]>();
+  private storyKills = new Map<string, { quest: string; index: number; from?: number; asks?: number; n?: number; fails?: true; harm?: true; mute?: number[]; place?: string; by?: string }[]>();
   // Finding 500: actors whose kill only an item of a script asks for (story-kills.json rows with `reward`).
   private rewardKills: ReadonlySet<string> = new Set();
   readonly stashes: ReadonlySet<string>;
@@ -479,6 +497,8 @@ export class ContentTable {
     this.keyItems = lower(Array.isArray(doc.keyItems) ? doc.keyItems : []);
     this.loneItems = lower(Array.isArray(doc.loneItems) ? doc.loneItems : []);
     this.soldKept = lower(Array.isArray(doc.soldKept) ? doc.soldKept : []);
+    this.boundQuests = new Map(Object.entries(nonEmpty(doc.boundQuests) ? doc.boundQuests! : {}).map(([id, q]) => [id.toLowerCase(), Array.isArray(q) ? q.map((s) => String(s).toLowerCase()) : []]));
+    this.handedOut = new Map(Object.entries(nonEmpty(doc.handedOut) ? doc.handedOut! : {}).map(([id, q]) => [id.toLowerCase(), Array.isArray(q) ? q.map((s) => String(s).toLowerCase()) : []]));
     // Finding 497: the peer forks a blow on a story actor whatever its Respawn flag says.
     this.storyActors = new Map([...[...this.respawnQuestActors].map((id): [string, string[]] => [id, []]),
       ...Object.entries(doc.storyActors ?? DEFAULT_STORY_ACTORS)
@@ -559,6 +579,7 @@ export class ContentTable {
     this.onceHidden = new Map();
     this.ways = new Map();
     this.wakers = new Map();
+    this.rawMovedAway = new Map();
     this.fromZero = new Map();
     const forgiving = new Set<string>(); // finding 1281
     this.talkGated = new Set();
@@ -571,6 +592,10 @@ export class ContentTable {
       if (once && typeof once === 'object') this.onceHidden.set(id.toLowerCase(), new Map(Object.entries(once).map(([k, v]) => [k.toLowerCase(), Number(v)])));
       const wakes = row?.run === 'client' ? (row.analysis as { wakesOnShow?: unknown } | undefined)?.wakesOnShow : undefined; // finding 1410
       if (wakes && typeof wakes === 'object') this.wakers.set(id.toLowerCase(), Object.keys(wakes).map((k) => k.toLowerCase()));
+      const away = row?.run === 'client' ? (row.analysis as { movesAway?: { local?: unknown; value?: unknown; refs?: unknown } } | undefined)?.movesAway : undefined; // finding 2761
+      if (away && typeof away.local === 'string' && typeof away.value === 'number' && away.refs && typeof away.refs === 'object') {
+        this.rawMovedAway.set(id.toLowerCase(), { local: away.local.toLowerCase(), value: away.value, refs: away.refs as Record<string, Record<string, MovedAwayAt>> });
+      }
       const way = (row?.analysis as { wayOpened?: { shown?: unknown; gone?: unknown } } | undefined)?.wayOpened; // finding 886
       if (way && Array.isArray(way.shown) && Array.isArray(way.gone) && way.gone.length > 0) this.ways.set(id.toLowerCase(), { shown: way.shown.map(String), gone: way.gone.map(String) });
       const dayCounter = row?.run === 'world' && Array.isArray(row?.why) && row.why.includes('day-counter');
@@ -584,7 +609,7 @@ export class ContentTable {
       if (Array.isArray(row?.attachedTo) && row.attachedTo.some((a) => typeof a === 'string')) {
         local.add(id.toLowerCase());
         if (row.run === 'client' && Array.isArray(row.analysis?.globalsRead) && row.analysis.globalsRead.includes('day')) dayKeepers.add(id.toLowerCase());
-        if (row.run === 'client' && (row.analysis?.hidesOnce || wakes || (row.analysis as { locksAgain?: unknown } | undefined)?.locksAgain === true || Array.isArray((row.analysis as { givesAgain?: unknown } | undefined)?.givesAgain) || FORGETFUL.has(id.toLowerCase()))) onces.add(id.toLowerCase());
+        if (row.run === 'client' && (row.analysis?.hidesOnce || wakes || away || (row.analysis as { locksAgain?: unknown } | undefined)?.locksAgain === true || Array.isArray((row.analysis as { givesAgain?: unknown } | undefined)?.givesAgain) || FORGETFUL.has(id.toLowerCase()))) onces.add(id.toLowerCase());
         carriers.set(id.toLowerCase(), new Set(row.attachedTo.filter((a): a is string => typeof a === 'string').map((a) => a.toLowerCase()))); // OT3-900
       }
       const run = dayCounter && this.personalDayCounters ? 'client' : row?.run;
@@ -592,7 +617,8 @@ export class ContentTable {
       const why0 = Array.isArray(row?.why) ? row.why[0] : undefined;
       if (run === 'world' || run === 'client') census.set(id.toLowerCase(), run);
       else if (run === 'both') census.set(id.toLowerCase(), why0 === 'unreferenced' || why0 === 'ambient' ? why0 : 'both');
-      const zero = (row?.analysis as { actsFromZero?: unknown } | undefined)?.actsFromZero ?? BEFORE_FIRST_FRAME[id.toLowerCase()];
+      const analysed = row?.analysis as { actsFromZero?: unknown; heardFromZero?: unknown } | undefined;
+      const zero = analysed?.actsFromZero ?? analysed?.heardFromZero ?? BEFORE_FIRST_FRAME[id.toLowerCase()];
       if (run === 'client' && Array.isArray(zero)) this.fromZero.set(id.toLowerCase(), new Set(zero.filter((x): x is string => typeof x === 'string').map((x) => x.toLowerCase())));
       const rw = row?.analysis?.refWrites;
       if (Array.isArray(rw) && rw.some((w) => typeof w === 'string' && MOVE_OPS.has(w.toLowerCase()))) moves.add(id.toLowerCase());
@@ -631,7 +657,9 @@ export class ContentTable {
         }
       }
       // A global a world-run script writes is the world's, whoever reads it: it stays shared.
-      if ((run === 'world' || run === 'both') && Array.isArray(row?.analysis?.globalsWritten)) {
+      // Finding 3858: BUT NOT FOR A SCRIPT THAT NOTHING RUNS. The game's files hold weretracker2Script, a leftover twin of the trackers' own:
+      // for its sake `trackercount` was the world's, so no tracker was a counted one, and a hunt cut by a closed page never ended.
+      if ((run === 'world' || run === 'both') && why0 !== 'unreferenced' && Array.isArray(row?.analysis?.globalsWritten)) {
         for (const g of row.analysis.globalsWritten) if (typeof g === 'string') worldWritten.add(g.toLowerCase());
       }
       if (run === 'world' && row?.analysis?.onActivate === true) onActivate.push(id.toLowerCase());
@@ -683,6 +711,7 @@ export class ContentTable {
     this.selfKeptScripts = selfKept;
     this.selfKeptActors = selfKeptBy;
     this.scriptClasses = out.world.length + out.client.length + out.both.length > 0 ? out : undefined;
+    this.placeMovedAway(); // finding 2761
     this.moveScripts = this.scriptClasses ? moves : undefined;
     this.combatScripts = this.scriptClasses ? combats : new Set();
     this.forgivingScripts = forgiving;
@@ -777,6 +806,9 @@ export class ContentTable {
   /** Finding 630: does some script Resurrect this phase ref (phase-refs.json ops)? Retail: nine
    *  (two of Raven Rock's spriggans, the seed grove's five, the Rite's innocent, Karrod). */
   risesByScript(cellKey: string, refKey: string): boolean { return this.phaseRiseRefs.has(`${cellKey.toLowerCase()}|${refKey}`); }
+  /** Finding 2264: who attacks on sight, so dies in the shared world, and whose own script stands him up once for his last words
+   *  (dandrasScript, when one blow took him from over 50 health to nothing: Greeting 1, TR_DBHunt 100). */
+  risesForWords(cellKey: string, refKey: string): boolean { return this.phaseRefId(cellKey, refKey)?.toLowerCase() === 'dandras vules'; }
   /** Finding 1464: those of them that are `recordId` in that cell. */
   riseRefs(cellKey: string, recordId: string): string[] {
     const at = `${cellKey.toLowerCase()}|`;
@@ -953,20 +985,25 @@ export class ContentTable {
   }
   get evidenceChestCount(): number { return this.evidenceChests?.size ?? 0; }
 
-  /** OT3-1063 (finding 048): actor-homes.json -- cellKey -> refKey -> 1 for every placed NPC or
+  /** OT3-1063 (finding 048): actor-homes.json -- cellKey -> refKey -> 1, or [x, y] outdoors, for every placed NPC or
    *  creature (tools/scan-quests.mjs actorHomes), in the world's key space. ref-positions.json
    *  (refCell) leaves actors out on purpose, so it never knew an actor's home: the away rows and a
    *  grant's `home` read this. Unset = no table: no actor is filed away from home. */
   private rawActorHomes: Record<string, Record<string, unknown>> | undefined = undefined;
   private actorHomes = new Map<string, string>();
+  private actorPlaces = new Map<string, { x: number; y: number }>();
   setActorHomes(table: Record<string, Record<string, unknown>>): void {
     this.rawActorHomes = table;
-    const out = new Map<string, string>();
+    const out = new Map<string, string>(), places = new Map<string, { x: number; y: number }>();
     for (const [cell, refs] of Object.entries(remapTableKeys(table, this.scanIdxMap) ?? {})) {
       if (!refs || typeof refs !== 'object') continue;
-      for (const r of Object.keys(refs)) out.set(r, cell.toLowerCase());
+      for (const [r, at] of Object.entries(refs)) {
+        out.set(r, cell.toLowerCase());
+        if (Array.isArray(at) && Number.isFinite(at[0]) && Number.isFinite(at[1])) places.set(r, { x: at[0] as number, y: at[1] as number });
+      }
     }
     this.actorHomes = out;
+    this.actorPlaces = places;
   }
   /** Finding 1802: victim-refs.json -- cellKey -> refKey -> record id of the placed actors whose death a quest asks for.
    *  Empty without the table: no party ever changes its world for one. */
@@ -988,6 +1025,8 @@ export class ContentTable {
   get victimCount(): number { return this.victimIds.size; }
   /** The cell (lower-cased key) the content files load a placed actor in; undefined = not one. */
   actorHome(refKey: string): string | undefined { return this.actorHomes.get(refKey); }
+  /** Finding 1430: where in that cell, for one outdoors. undefined = indoors, or a table from before it was kept. */
+  actorPlace(refKey: string): { x: number; y: number } | undefined { return this.actorPlaces.get(refKey); }
   get actorHomeCount(): number { return this.actorHomes.size; }
 
   /** OT3-780: guard-refs.json -- cellKey -> refKey -> 1 for every placed NPC of class Guard
@@ -1066,6 +1105,30 @@ export class ContentTable {
     const once = this.onceHidden.get(this.clientLocalScripts.get(refKey) ?? '');
     return once !== undefined && !this.isPhaseRef(cellKey, refKey) && Object.entries(vars).some(([k, v]) => once.get(k.toLowerCase()) === v);
   }
+  /** Finding 2761: client-run script -> the local and value that say it has moved something out of its player's way for good, and what
+   *  (script-classes.json analysis.movesAway: the wall of Nchuleftingth's Test of Pattern). */
+  private rawMovedAway = new Map<string, { local: string; value: number; refs: Record<string, Record<string, MovedAwayAt>> }>();
+  private movedAwayRows = new Map<string, { script: string; local: string; value: number; refKey: string; at: MovedAwayAt }[]>(); // by cell key
+  private placeMovedAway(): void {
+    this.movedAwayRows = new Map();
+    for (const [script, { local, value, refs }] of this.rawMovedAway) for (const [cell, row] of Object.entries(remapTableKeys(refs, this.scanIdxMap))) {
+      const key = cell.toLowerCase(), list = this.movedAwayRows.get(key) ?? [];
+      for (const [refKey, at] of Object.entries(row)) list.push({ script, local, value, refKey, at });
+      this.movedAwayRows.set(key, list);
+    }
+  }
+  /** Every such thing of this cell. */
+  movableAway(cellKey: string): string[] { return (this.movedAwayRows.get(cellKey.toLowerCase()) ?? []).map((r) => r.refKey); }
+  /** ...and those out of the way of a character whose own locals `vars` are. Standing beyond it (`pos`) it is as well: whoever
+   *  followed a friend past it, or has come out of the rooms behind it, has no crank on that side. */
+  movedAway(cellKey: string, vars: Record<string, Record<string, number>> | undefined, pos?: { x: number; y: number }): string[] {
+    return (this.movedAwayRows.get(cellKey.toLowerCase()) ?? []).filter((r) => {
+      const { at: [x, y], from: [fx, fy] } = r.at;
+      if (pos && (pos.x - x) * (x - fx) + (pos.y - y) * (y - fy) > 0) return true;
+      return Object.entries(vars ?? {}).some(([ref, own]) => this.clientLocalScripts.get(ref) === r.script
+        && Object.entries(own).some(([k, v]) => k.toLowerCase() === r.local && v === r.value));
+    }).map((r) => r.refKey);
+  }
   /** Finding 1410: script -> the locals that say it has shown its object and gone on from there (script-classes.json
    *  analysis.wakesOnShow: Azura at the end of the main quest and of Tribunal, the riekling of BM_Trees). */
   private wakers = new Map<string, string[]>();
@@ -1094,6 +1157,20 @@ export class ContentTable {
       if (script !== undefined && script.toLowerCase() !== id) continue;
       if (!way.gone.every((g) => { const refs = here(g); return refs.length > 0 && refs.every((r) => layer(facts[r], 'disabled') !== undefined); })) continue;
       for (const s of way.shown) for (const r of here(s)) out.add(r);
+    }
+    return out;
+  }
+  /** Finding 2283: every ref of a way that a character with these facts has opened in this cell: what it shows, what it took away and the
+   *  object its script hides when it is done. */
+  wholeWay(cellKey: string, facts: CellFacts | undefined): ReadonlySet<string> {
+    const out = new Set<string>();
+    if (!facts || this.ways.size === 0) return out;
+    for (const [id, way] of this.ways) {
+      const shown = this.openedWay(cellKey, facts, id);
+      if (shown.size === 0) continue;
+      for (const r of shown) out.add(r);
+      for (const g of way.gone) for (const r of this.phaseRefsOf(g)) if (r.cellKey.toLowerCase() === cellKey.toLowerCase()) out.add(r.refKey);
+      for (const r of Object.keys(facts)) if (this.clientLocalScripts.get(r) === id) out.add(r);
     }
     return out;
   }
@@ -1133,7 +1210,8 @@ export class ContentTable {
   }
   get memberWriteList(): readonly MemberWriteRow[] { return this.memberWriteRows; }
   /** Finding 1390: client-run script -> its locals, where its first frame on a new page does a lasting thing again unless
-   *  it knows them (script-classes.json analysis.actsFromZero: a chest filled twice, a greeting said twice). */
+   *  it knows them (script-classes.json analysis.actsFromZero: a chest filled twice, a greeting said twice;
+   *  heardFromZero, finding 2542: a stone that rings twice). */
   private fromZero = new Map<string, Set<string>>();
   /** The locals restored at login for `refKey`, before the player can come near it: what a script elsewhere reads (finding
    *  117) or writes (130), and the memory of a script that must not start from zero (1390). */
@@ -1258,31 +1336,52 @@ export class ContentTable {
    *  that moves the quest on (tools/scan-quests.mjs storyTalk). */
   private storyTalkRows = new Map<string, [string, number, number][]>();
   setStoryTalk(table: Record<string, unknown>): void {
-    const out = new Map<string, [string, number, number][]>();
-    for (const [actor, rows] of Object.entries(table ?? {})) {
-      if (!Array.isArray(rows)) continue;
-      const good = rows.filter((r): r is [string, number, number] => Array.isArray(r) && typeof r[0] === 'string' && typeof r[1] === 'number' && typeof r[2] === 'number')
-        .map(([q, lo, hi]): [string, number, number] => [q.toLowerCase(), lo, hi]);
-      if (good.length > 0) out.set(actor.toLowerCase(), good);
-    }
-    this.storyTalkRows = out;
+    this.storyTalkRows = storyRows(table);
     this.speakers = undefined;
   }
   get storyTalkCount(): number { return this.storyTalkRows.size; }
   hasStoryTalk(actor: string): boolean { return this.storyTalkRows.has(actor.toLowerCase()); }
+  /** Finding 2743: story-mouths.json -- actor -> who is gone for a character once that one is dead in their own count (tools/scan-quests.mjs
+   *  storyMouths: the six mouths of the Telvanni councilors). */
+  private storyMouths = new Map<string, string[]>();
+  setStoryMouths(table: Record<string, unknown>): void {
+    this.storyMouths = new Map(Object.entries(table ?? {}).flatMap(([who, mouths]): [string, string[]][] => Array.isArray(mouths)
+      ? [[who.toLowerCase(), mouths.filter((m): m is string => typeof m === 'string').map((m) => m.toLowerCase())]] : []));
+  }
+  get storyMouthCount(): number { return this.storyMouths.size; }
   /** Finding 1605: has `actor` a line that moves on a quest this character is in, at the stage it stands at now? `begins` (finding 2270):
    *  or one that begins a quest they do not have yet? Journal keyed lower case. */
   talkAhead(actor: string, journal: Readonly<Record<string, number>>, begins = false): boolean {
     return (this.storyTalkRows.get(actor.toLowerCase()) ?? []).some(([q, lo, hi]) => journal[q] === undefined ? begins && lo <= 0
       : journal[q]! >= lo && journal[q]! <= hi && this.effectTables?.questFinishing?.get(q)?.has(journal[q]!) !== true);
   }
-  /** Finding 2270: the placed people with such a line whom a quest can send away or wants dead, by cell (phase-refs.json, victim-refs.json):
+  /** Finding 2552: story-parts.json -- the same rows for who has something to do at these stages that writes none (tools/scan-quests.mjs storyParts). */
+  private storyPartRows = new Map<string, [string, number, number][]>();
+  /** Those of them that they do alive: a line that takes or gives a thing, or walks with the player. The others are deaths a script counts. */
+  private storyAliveRows = new Map<string, [string, number, number][]>();
+  private storyCountedRows = new Map<string, [string, number, number][]>();
+  setStoryParts(table: Record<string, unknown>): void {
+    const only = (alive: boolean) => storyRows(Object.fromEntries(Object.entries(table ?? {}).map(([who, rows]) => [who, Array.isArray(rows) ? rows.filter((r) => Array.isArray(r) && (r[3] === 1) === alive) : []])));
+    this.storyPartRows = storyRows(table);
+    [this.storyAliveRows, this.storyCountedRows] = [only(true), only(false)];
+    this.speakers = undefined;
+  }
+  /** Finding 2332: do these tables say which deaths only fail a quest? Older ones do not. */
+  get harmCount(): number { return [...this.storyKills.values()].flat().filter((k) => k.harm === true).length; }
+  get storyKillCount(): number { return this.storyKills.size; }
+  get storyPartCount(): number { return this.storyPartRows.size; }
+  /** Finding 2552: has a quest this character is in something for `actor` to do at the stage it stands at now? Journal keyed lower case. */
+  partAhead(actor: string, journal: Readonly<Record<string, number>>): boolean {
+    return (this.storyPartRows.get(actor.toLowerCase()) ?? []).some(([q, lo, hi]) => journal[q] !== undefined && journal[q]! >= lo && journal[q]! <= hi
+      && this.effectTables?.questFinishing?.get(q)?.has(journal[q]!) !== true);
+  }
+  /** Finding 2270: the placed people with such a line (or, finding 2552, such a part) whom a quest can send away or wants dead, by cell (phase-refs.json, victim-refs.json):
    *  nobody else can be gone from one character's world and stand in another's. */
   private speakers: Map<string, Map<string, string>> | undefined;
   speakersIn(cellKey: string): ReadonlyMap<string, string> | undefined {
     if (!this.speakers) {
       const out = this.speakers = new Map<string, Map<string, string>>();
-      const add = (cell: string, refKey: string, id: string): void => { if (this.storyTalkRows.has(id)) (out.get(cell) ?? out.set(cell, new Map()).get(cell)!).set(refKey, id); };
+      const add = (cell: string, refKey: string, id: string): void => { if (this.storyTalkRows.has(id) || this.storyPartRows.has(id)) (out.get(cell) ?? out.set(cell, new Map()).get(cell)!).set(refKey, id); };
       for (const [at, id] of this.phaseRefIds) add(at.slice(0, at.lastIndexOf('|')), at.slice(at.lastIndexOf('|') + 1), id);
       for (const [cell, refs] of this.victims) for (const [r, id] of refs) add(cell, r, id);
     }
@@ -1296,7 +1395,7 @@ export class ContentTable {
    *  death writes is as often the failure (Krish, a pilgrim, `deathEndings`) as the goal: a friend spared by mistake can still
    *  kill them, one who took the death by mistake has lost the quest. A kill no quest of the fighters asked for stays
    *  shared, as before, between friends on one quest with the actor, or on any quest when the body carries a quest item
-   *  (it may be what they came for; not of somebody without whom another quest of theirs cannot begin). Finding 1181: a friend may not be there yet. A line of a later step counts too, and a
+   *  (it may be what they came for; not of somebody without whom another quest of theirs cannot begin, 1005, or go on, 2549). Finding 1181: a friend may not be there yet. A line of a later step counts too, and a
    *  death that writes their stage only `from` a later one on (OnDeath is true once) is no use to them now; of a quest they
    *  have not begun only when the kill was asked for (1286: and no line asks after the death before that stage: Svenja sends
    *  nobody after an Udyrfrykte who is dead already, a writ counts a dead man), or (finding 1164) when no quest has a use for this
@@ -1308,37 +1407,83 @@ export class ContentTable {
    *  them anywhere else, `where` they are now: nothing brings a dead opponent into the pit.
    *  Finding 2097: `keepNeeded` ([rules] partyKill = "needed"): also on a quest that wants this death and a fighter is on too, when ANOTHER quest
    *  they have begun still needs the dead to speak. Not when nobody asked for the kill and the body carries a quest item.
+   *  Finding 2096: nor does a quest want a death nobody asks after any more, or not at this step (`mute`: Falco asks for Gamin Girith at CO_3 10, and at 20
+   *  he is needed himself).
+   *  Finding 2551: friends on one quest with the dead share a murder only when no other quest the friend has begun, nor an earlier step of that one, needs a
+   *  word the fighter has no use for (Bivale Teneran: the late shipment is for both, the Hlaalu errand for one).
+   *  Finding 2332: somebody without a word for them, whose death can only end a quest of theirs badly, is kept too, unless a fighter is on it as well.
+   *  `failsAlone` ([rules] partyFailure = "killer"): also then, and with words left; not of somebody with a quest's thing on them, whom both may be after.
+   *  Finding 2740: a death that takes back a right a quest ended with is kept from who has it, the same way.
    *  Finding 2263: no `fighters`: nobody fought the dead. Whose quest under way asks for this death has it, whatever else they need them for.
+   *  Finding 2743: with a councilor of House Telvanni goes the mouth, by the mouth's own script. An errand they have begun and that only the mouth can take on
+   *  or end keeps the councilor for them, also when a fighter is on it too: with the mouth gone for both, neither could hand it in. Not against an order of their own.
    *  Journals keyed lower case. */
-  storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[], wanted = false, where?: string, keepNeeded = false): boolean {
+  storyGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[], wanted = false, where?: string, keepNeeded = false, failsAlone = false): boolean {
+    return this.wordsGoOnWith(actor, journal, fighters, wanted, where, keepNeeded, failsAlone) || this.partGoesOnWith(actor, journal, fighters, where);
+  }
+  /** Finding 2551, the rest: the dead had no word left for the friend, but something to do (the arms the Nords of CO_13a take, somebody to walk with), now or at a
+   *  later step of a quest they have begun, and no fighter is on that quest at that step or before it. Not when a quest of the friend's asks for this very death. */
+  private partGoesOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[], where?: string): boolean {
+    const id = actor.toLowerCase(), endings = this.effectTables?.deathEndings;
+    const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
+    const mine = (this.storyAliveRows.get(id) ?? []).filter(([q, , hi]) => on(journal, q) && journal[q]! <= hi);
+    if (fighters.length === 0 || mine.every(([q, , hi]) => fighters.some((f) => on(f, q) && f[q]! <= hi))) return false;
+    if ((this.storyCountedRows.get(id) ?? []).some(([q, lo, hi]) => on(journal, q) && journal[q]! >= lo && journal[q]! <= hi)) return false; // a script counts this death for them
+    return !(this.storyKills.get(id) ?? []).some((k) => on(journal, k.quest) && journal[k.quest]! < k.index && journal[k.quest]! >= Math.max(k.from ?? 0, k.asks ?? 0)
+      && k.fails !== true && k.harm !== true && endings?.get(k.quest)?.has(k.index) !== true && k.mute?.includes(journal[k.quest]!) !== true
+      && !(k.place !== undefined && where !== undefined && !where.toLowerCase().startsWith(k.place)));
+  }
+  private wordsGoOnWith(actor: string, journal: Readonly<Record<string, number>>, fighters: readonly Readonly<Record<string, number>>[], wanted: boolean, where: string | undefined, keepNeeded: boolean, failsAlone: boolean): boolean {
     const id = actor.toLowerCase(), kills = this.storyKills.get(id) ?? [], endings = this.effectTables?.deathEndings;
     const at = (q: string): number => journal[q] ?? 0;
     const on = (j: Readonly<Record<string, number>>, q: string): boolean => j[q] !== undefined && this.effectTables?.questFinishing?.get(q)?.has(j[q]!) !== true;
     const orders = (j: Readonly<Record<string, number>>) => kills.filter((k) => on(j, k.quest) && j[k.quest]! < k.index && j[k.quest]! >= (k.from ?? 0));
     const asked = wanted || fighters.some((f) => orders(f).length > 0);
     const elsewhere = (k: { place?: string }): boolean => k.place !== undefined && where !== undefined && !where.toLowerCase().startsWith(k.place); // GetPCCell compares the beginning
-    if (fighters.length === 0 && orders(journal).some((k) => !elsewhere(k) && journal[k.quest]! >= (k.asks ?? 0) && k.fails !== true && endings?.get(k.quest)?.has(k.index) !== true)) return false;
+    const said = (this.storyTalkRows.get(id) ?? []).filter(([q, , hi]) => on(journal, q) && at(q) <= hi); // what they still have to say in the friend's quests under way
+    // Finding 2271: a fighter who is past all this one had to say there is no friend on the same quest any more: they have finished it, and strike
+    // down somebody only the friend still needs.
+    const inStep = ([q, , hi]: [string, number, number]): boolean => on(journal, q) && fighters.some((f) => on(f, q) && f[q]! <= hi);
+    // Finding 2096. Not of somebody with a quest's thing on them, for two friends who both still have to speak with them: they are both after it (Brallion's ring).
+    // And only while the friend still needs them: for a word, or for a death that counts from a later stage of a quest under way. A writ at 90, or
+    // Bivale Teneran once she has said all: shared, as every kill on one quest.
+    const needed = said.length > 0 || kills.some((k) => on(journal, k.quest) && at(k.quest) < (k.from ?? 0));
+    const mute = (k: { quest: string; mute?: number[] }): boolean => needed && k.mute?.includes(at(k.quest)) === true
+      && !(this.questItemsCarriedBy(id).length > 0 && said.some(([q]) => q === k.quest) && said.every(inStep));
+    if (fighters.length === 0 && orders(journal).some((k) => !elsewhere(k) && !mute(k) && journal[k.quest]! >= (k.asks ?? 0) && k.fails !== true && endings?.get(k.quest)?.has(k.index) !== true)) return false;
     // Finding 1619: only the thing in the fighter's hand (the Fork of Horripilation) hears of this death. Whoever strikes no blow gets
     // nothing from it, or (55: the Fork was in the pack) the failure. In step with the fighter, party credit brings them the stage.
     if (kills.some((k) => k.by !== undefined && (journal[k.quest] === undefined || on(journal, k.quest)) && at(k.quest) < k.index)) return true;
+    // Finding 2740: an end of a quest can be a right, and this death takes it back (a vampire clan's cattle: whoever may feed on them, and has one
+    // dead, is cast out for good). No quest is under way there, so nothing below asks. Theirs, if no fighter has the same right.
+    const takesBack = (j: Readonly<Record<string, number>>) => kills.filter((k) => k.fails === true && k.from !== undefined && j[k.quest] !== undefined
+      && j[k.quest]! >= k.from && j[k.quest]! < k.index && this.effectTables?.questFinishing?.get(k.quest)?.has(k.from) === true);
+    const right = takesBack(journal);
+    if (fighters.length > 0 && right.length > 0 && (failsAlone || !fighters.some((f) => takesBack(f).some((k) => right.some((r) => r.quest === k.quest))))) return true;
     const lines = (this.storyTalkRows.get(id) ?? []).filter(([q, lo, hi]) => at(q) <= hi && (at(q) >= lo || on(journal, q) || ((asked || kills.length === 0) && journal[q] === undefined)));
     const asksLater = (q: string, i: number): boolean => kills.some((r) => r.quest === q && r.from === undefined && (r.asks ?? 0) < i);
     const tooSoon = kills.some((k) => (on(journal, k.quest) || (asked && journal[k.quest] === undefined && !asksLater(k.quest, k.index)))
       && at(k.quest) < (k.from ?? 0) && endings?.get(k.quest)?.has(k.index) !== true) || orders(journal).some(elsewhere);
-    if (lines.length === 0 && !tooSoon) return false;
+    // Finding 2332: nobody with a word for them, but every death of theirs still ahead is the failure (Lette, to be cured), and no fighter is on that quest.
+    // With `failsAlone` a death asked after only further on does not count (Paur Maston: 130 is the talk about the failure at 90).
+    const ahead = orders(journal).filter((k) => !failsAlone || at(k.quest) >= (k.asks ?? 0));
+    if (fighters.length > 0 && ahead.length > 0 && ahead.every((k) => k.harm === true) && (failsAlone && this.questItemsCarriedBy(id).length === 0
+      || lines.length === 0 && (failsAlone || !ahead.some((k) => fighters.some((f) => on(f, k.quest)))))) return true;
+    const errand = (this.storyMouths.get(id) ?? []).some((m) => (this.storyTalkRows.get(m) ?? []).some(([q, , hi]) => on(journal, q) && at(q) <= hi)); // finding 2743
+    if (lines.length === 0 && !tooSoon && !errand) return false;
     const theKills = (q: string): boolean => kills.some((k) => k.quest === q) && fighters.some((f) => on(f, q));
     // A quest of the friend's that wants this death itself is no other quest, unless the person has a word for them there right now.
     const ordered = (q: string): boolean => orders(journal).some((k) => k.quest === q);
+    if (keepNeeded && errand) return true;
     if (keepNeeded && lines.some(([q, lo]) => on(journal, q) && !theKills(q) && (at(q) >= lo || !ordered(q))) && (asked || this.questItemsCarriedBy(id).length === 0)) return true;
-    if (orders(journal).some((k) => !elsewhere(k) && journal[k.quest]! >= (k.asks ?? 0) && (fighters.some((f) => on(f, k.quest))
+    if (orders(journal).some((k) => !elsewhere(k) && !mute(k) && journal[k.quest]! >= (k.asks ?? 0) && (fighters.some((f) => on(f, k.quest))
       || (k.fails !== true && endings?.get(k.quest)?.has(k.index) !== true && !lines.some(([q, lo]) => q === k.quest && at(q) >= lo))))) return false;
-    if (asked) return true;
+    if (asked || errand) return true;
     const together = (q: string): boolean => on(journal, q) && fighters.some((f) => on(f, q));
     const begins = lines.some(([q, , hi]) => hi === 0 && journal[q] === undefined); // only while they live: 1005
-    // Finding 2271: a fighter who is past all this one had to say there is no friend on the same quest any more: they have finished it, and strike
-    // down somebody only the friend still needs.
-    const inStep = ([q, , hi]: [string, number, number]): boolean => on(journal, q) && fighters.some((f) => on(f, q) && f[q]! <= hi);
-    return (tooSoon || !lines.some(inStep)) && (begins || !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together)));
+    // Finding 2551: one line in step is not enough: what the fighter's quests do not need would stand still in the friend's.
+    // Finding 2549: nor of somebody who has a word for them in a quest under way: they come back for the thing, by a second fight or by talk.
+    return (tooSoon || !lines.some(inStep) || !said.every(inStep)) && (begins || lines.some(([q]) => on(journal, q)) || !(this.questItemsCarriedBy(id).length > 0 && Object.keys(journal).some(together)));
   }
 
   /** OT3-951: speaker-refs.json -- cellKey -> refKey -> record id of every placed NPC whose own
@@ -1401,6 +1546,24 @@ export class ContentTable {
     return this.refSouls.get(refKey);
   }
   get refSoulCount(): number { return this.refSouls.size; }
+  /** Finding 2511: dear-refs.json -- cellKey -> refKey -> {id, n} of every loose thing of the content worth more than a page's word is
+   *  taken for (tools/scan-quests.mjs dearRefs). Unset = no table: a pickup of one explains no gain, as before. */
+  private rawDearRefs: Record<string, Record<string, unknown>> | undefined = undefined;
+  private dearRefs = new Map<string, { id: string; n: number }>();
+  setDearRefs(table: Record<string, Record<string, unknown>>): void {
+    this.rawDearRefs = table;
+    const out = new Map<string, { id: string; n: number }>();
+    for (const refs of Object.values(remapTableKeys(table, this.scanIdxMap) ?? {})) {
+      for (const [r, v] of Object.entries(refs ?? {})) {
+        const row = v as { id?: unknown; n?: unknown } | null;
+        if (typeof row?.id === 'string' && row.id.length > 0 && row.id.length <= 64 && Number.isInteger(row.n) && Number(row.n) >= 1) out.set(r, { id: row.id.toLowerCase(), n: Number(row.n) });
+      }
+    }
+    this.dearRefs = out;
+  }
+  /** What lies at this placed ref, when it is dear. */
+  dearRef(refKey: string): { id: string; n: number } | undefined { return this.dearRefs.get(refKey); }
+  get dearRefCount(): number { return this.dearRefs.size; }
   /** Findings 2411, 2412: kept-clicks.json -- cellKey -> refKey -> {id, from?, asks?} of the loose things that a click does not
    *  always pick up (tools/scan-quests.mjs keptClicks). Unset = no table: a click on one is a pickup, as before. */
   private rawKeptClicks: Record<string, Record<string, unknown>> | undefined = undefined;
@@ -1511,6 +1674,7 @@ export class ContentTable {
     if (this.rawMemberWrites) this.setMemberWrites(this.rawMemberWrites); // finding 130 (OT3-1594)
     if (this.rawContainerReads) this.setContainerReads(this.rawContainerReads); // finding 498 (OT3-1882)
     if (this.rawClientLocalRefs) this.setClientLocalRefs(this.rawClientLocalRefs); // finding 185
+    this.placeMovedAway(); // finding 2761
     if (this.rawActorHomes) this.setActorHomes(this.rawActorHomes); // OT3-1063 (finding 048)
     if (this.rawVictimRefs) this.setVictimRefs(this.rawVictimRefs); // finding 1802
     if (this.rawBlessingRefs) this.setBlessingRefs(this.rawBlessingRefs); // OT3-945
@@ -1518,6 +1682,7 @@ export class ContentTable {
     if (this.rawStatRaiseRefs) this.setStatRaiseRefs(this.rawStatRaiseRefs); // finding 192
     if (this.rawSpeakerRefs) this.setSpeakerRefs(this.rawSpeakerRefs); // OT3-951
     if (this.rawRefSouls) this.setRefSouls(this.rawRefSouls); // OT3-974
+    if (this.rawDearRefs) this.setDearRefs(this.rawDearRefs); // finding 2511
     if (this.rawKeptClicks) this.setKeptClicks(this.rawKeptClicks); // finding 2411
     if (this.rawFollowGifts) this.setFollowGifts(this.rawFollowGifts); // finding 1431
     if (this.rawStashChests) this.setStashChests(this.rawStashChests); // OT3-179
@@ -1592,10 +1757,14 @@ export class ContentTable {
   }
 
   /** OT3-164: the game data's kill stages (tools/scan-quests.mjs story-kills.json). */
-  setStoryKills(table: Record<string, { quest?: string; index?: number; source?: string; from?: number; asks?: number; n?: number; fails?: boolean; place?: string; by?: string; reward?: string }[]>): void {
+  setStoryKills(table: Record<string, { quest?: string; index?: number; source?: string; from?: number; asks?: number; n?: number; fails?: boolean; harm?: boolean; sure?: boolean; mute?: number[]; place?: string; by?: string; reward?: string }[]>): void {
     this.rewardKills = new Set(Object.entries(table).filter(([, ks]) => ks.some((k) => typeof k?.reward === 'string')).map(([a]) => a.toLowerCase()));
     this.deathScripts = new Map();
     this.deathScriptOf = new Map();
+    this.sureDeathOf = new Map(Object.entries(table).flatMap(([a, ks]) => {
+      const sure = ks.flatMap((k) => (k?.sure === true && k.fails !== true && k.harm !== true && typeof k.quest === 'string' && typeof k.index === 'number' ? [[k.quest.toLowerCase(), k.index] as const] : []));
+      return sure.length > 0 ? [[a.toLowerCase(), sure] as const] : [];
+    }));
     for (const [a, ks] of Object.entries(table)) for (const k of ks) { // finding 1430
       if (typeof k?.quest !== 'string' || typeof k.index !== 'number' || typeof k.source !== 'string' || !k.source.startsWith('script:')) continue;
       const id = a.toLowerCase(), s = k.source.slice(7).toLowerCase(), q = k.quest.toLowerCase();
@@ -1615,13 +1784,16 @@ export class ContentTable {
     }
     this.storyKills = new Map(Object.entries(table).map(([a, ks]) =>
       [a.toLowerCase(), ks.flatMap((k) => (typeof k?.quest === 'string' && typeof k.index === 'number' && Number.isFinite(k.index)
-        ? [{ quest: k.quest.toLowerCase(), index: k.index, ...(typeof k.from === 'number' ? { from: k.from } : {}), ...(typeof k.asks === 'number' ? { asks: k.asks } : {}), ...(typeof k.n === 'number' ? { n: k.n } : {}), ...(k.fails === true ? { fails: true as const } : {}), ...(typeof k.by === 'string' ? { by: k.by.toLowerCase() } : {}), ...(typeof k.place === 'string' ? { place: k.place.toLowerCase() } : {}) }] : []))]));
+        ? [{ quest: k.quest.toLowerCase(), index: k.index, ...(typeof k.from === 'number' ? { from: k.from } : {}), ...(typeof k.asks === 'number' ? { asks: k.asks } : {}), ...(typeof k.n === 'number' ? { n: k.n } : {}), ...(k.fails === true ? { fails: true as const } : {}), ...(k.harm === true ? { harm: true as const } : {}), ...(Array.isArray(k.mute) ? { mute: k.mute.filter((i) => typeof i === 'number') } : {}), ...(typeof k.by === 'string' ? { by: k.by.toLowerCase() } : {}), ...(typeof k.place === 'string' ? { place: k.place.toLowerCase() } : {}) }] : []))]));
   }
 
   /** Finding 1430: what a script writes to the journal when an actor dies, by script id and by actor. */
   private deathScripts = new Map<string, DeathStages>();
   private deathScriptOf = new Map<string, DeathStages>();
   deathStagesOf(actor: string): DeathStages | undefined { return this.deathScriptOf.get(actor.toLowerCase()); }
+  /** Finding 2595: the stages `actor`'s own script writes at every death, whatever else is true; not those that only end a quest badly. */
+  private sureDeathOf = new Map<string, readonly (readonly [string, number])[]>();
+  sureDeathStages(actor: string): readonly (readonly [string, number])[] { return this.sureDeathOf.get(actor.toLowerCase()) ?? []; }
   /** The same for the script on a placed ref (client-local-refs.json); not one that has to show its object itself (1410). */
   deathStagesAt(refKey: string): DeathStages | undefined {
     return this.wakesByItself(refKey) ? undefined : this.deathScripts.get(this.clientLocalScripts.get(refKey) ?? '');
@@ -1662,6 +1834,9 @@ export class ContentTable {
       || (recordId !== undefined && (this.storyActors.has(recordId) || this.hasKillStage(recordId) || this.hasDeathStory(recordId) || this.countsForCharacter(recordId)
         || this.inDialogueFight(recordId) || this.scriptFighters.has(recordId.toLowerCase()) || this.questItemsCarriedBy(recordId).length > 0));
   }
+
+  /** Finding 638: does a quest's own script set somebody on this actor, or this actor on somebody? */
+  setOnByScript(actor: string): boolean { return this.scriptFighters.has(actor.toLowerCase()); }
 
   countsForCharacter(actor: string): boolean {
     const set = this.onDeathGlobals.get(actor.toLowerCase());
@@ -1791,7 +1966,15 @@ export class ContentTable {
   questAttackQuests(speaker: string, actor: string): string[] {
     const sp = speaker.toLowerCase(), ac = actor.toLowerCase();
     const rows = Array.isArray(this.doc.questAttacks) ? this.doc.questAttacks : [];
-    return rows.filter((r) => Array.isArray(r) && (r[0] === sp || r[0] === '*') && r[1] === ac && typeof r[2] === 'string').map((r) => r[2]);
+    return [...new Set(rows.filter((r) => Array.isArray(r) && (r[0] === sp || r[0] === '*') && r[1] === ac && typeof r[2] === 'string').map((r) => r[2]))];
+  }
+  /** Finding 2546: this one's own words set them on the player and write a stage. Has the character with this journal heard them, or gone past them
+   *  another way? Undefined: nobody like that (or a table from before the stage was in it). */
+  attackWordsOver(recordId: string, journal: Record<string, number> | undefined): boolean | undefined {
+    const id = recordId.toLowerCase(), all = Array.isArray(this.doc.questAttacks) ? this.doc.questAttacks : [];
+    const rows = all.filter((r) => Array.isArray(r) && r[0] === id && r[1] === id && typeof r[2] === 'string' && Number(r[3]) > 0);
+    if (rows.length === 0) return undefined;
+    return rows.some((r) => Object.entries(journal ?? {}).some(([q, i]) => q.toLowerCase() === r[2] && i >= Number(r[3])));
   }
   /** Finding 626: does a dialogue result set this actor on another NPC, or another NPC on it (dialogueFights)?
    *  Its death there is a quest's: dead for the characters whose fight it was, back for the others soon. */
@@ -2140,6 +2323,20 @@ export class ContentTable {
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_story_talk', { error: String(err) });
       }
+      // finding 2743: who is gone with whom. Missing = nobody asks about a councilor's mouth, as before.
+      try {
+        table.setStoryMouths(JSON.parse(await readFile(join(phaseDir, 'story-mouths.json'), 'utf8')) as Record<string, unknown>);
+        log('info', 'content_table.story_mouths', { actors: table.storyMouthCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_story_mouths', { error: String(err) });
+      }
+      // finding 2552: who has something to do in whose quest. Missing = a room is lent for words and deaths only, as before.
+      try {
+        table.setStoryParts(JSON.parse(await readFile(join(phaseDir, 'story-parts.json'), 'utf8')) as Record<string, unknown>);
+        log('info', 'content_table.story_parts', { actors: table.storyPartCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_story_parts', { error: String(err) });
+      }
       // finding 1431: whose line gives somebody else away. Missing = nobody's, as before.
       try {
         table.setFollowGifts(JSON.parse(await readFile(join(phaseDir, 'follow-gifts.json'), 'utf8')) as { gives?: unknown; speakers?: unknown });
@@ -2169,6 +2366,13 @@ export class ContentTable {
         log('info', 'content_table.ref_souls', { refs: table.refSoulCount });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_ref_souls', { error: String(err) });
+      }
+      // Finding 2511: the dear loose things of the content. Missing = none.
+      try {
+        table.setDearRefs(JSON.parse(await readFile(join(phaseDir, 'dear-refs.json'), 'utf8')) as Record<string, Record<string, unknown>>);
+        log('info', 'content_table.dear_refs', { refs: table.dearRefCount });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') log('error', 'content_table.bad_dear_refs', { error: String(err) });
       }
       // Finding 2411: the loose things nobody can pick up. Missing = none.
       try {
@@ -2325,6 +2529,9 @@ export function rekeyPhaseTable<T>(table: Record<string, Record<string, T>>, sca
   world: readonly string[]): Record<string, Record<string, T>> {
   return remapTableKeys(table, scanIndexMap(scanOrder, world));
 }
+
+/** Finding 2761: where a thing stands that a script moves away, and where what moves it stands. */
+type MovedAwayAt = { at: [number, number]; from: [number, number] };
 
 /** A {cellKey: {refKey: row}} table with every "c:" key re-indexed through `map` (undefined =
  *  as is). A key whose file is not in the world's list is dropped: no ref there can be named. */

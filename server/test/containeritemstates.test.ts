@@ -12,6 +12,7 @@ import { addStates, checkRecordStates, creditStates, statesOverCount, takeStates
 import { itemSources } from '../src/core/itemsource';
 import { metrics } from '../src/metrics';
 import { depositsOver, pruneRedundantViews, emptyCellDoc, type CellDoc, type CellStore } from '../src/persist/cellstore';
+import { expireOrganicViews, ORGANIC_REFILL_HOURS } from '../src/core/worldstate';
 import { TestClient, tmpDataDir } from './helpers';
 
 const PEER_PASS = 'peer-secret-1';
@@ -66,6 +67,19 @@ test('a reset keeps a deposit\'s states, and a copy differing only by a soul is 
   assert.equal(pruneRedundantViews(doc), 1);
   assert.deepEqual(Object.keys(doc.containers[CHEST_KEY]!.views ?? {}), ['a'],
     'the copy holding the filled gem stays (the key list used to filter the nested soul out: equal, dropped, soul gone)');
+});
+
+test('finding 2771: a filled gem laid where an empty one had lain is a deposit, whatever the count says', () => {
+  const own = [{ id: GEM, n: 1 }, { id: SWORD, n: 1 }];
+  const filled = [{ id: GEM, n: 1, st: [{ n: 1, soul: 'scamp' }] }, { id: SWORD, n: 1 }];
+  assert.deepEqual(depositsOver(own, filled), [{ id: GEM, n: 1, st: [{ n: 1, soul: 'scamp' }] }], 'the sword put back is the chest\'s own');
+  assert.deepEqual(depositsOver(own, [{ id: SWORD, n: 3, st: [{ n: 1, condition: 9 }] }]), [{ id: SWORD, n: 2, st: [{ n: 1, condition: 9 }] }], 'two over, one of them worn');
+  assert.deepEqual(depositsOver(filled, filled), [], 'what the row held filled is its own');
+  assert.deepEqual(depositsOver(filled, [{ id: GEM, n: 1, st: [{ n: 1, soul: 'Scamp' }] }]), []);
+  assert.deepEqual(depositsOver([{ id: GEM, n: 3 }], [{ id: GEM, n: 1, st: [{ n: 1, soul: 'rat' }] }]), [{ id: GEM, n: 1, st: [{ n: 1, soul: 'rat' }] }]);
+  const cont = { items: own, stateSeq: 1, organic: true as const, views: { a: { items: filled, stateSeq: 2, atH: 0 }, b: { items: [], stateSeq: 2, atH: 0 } } };
+  assert.equal(expireOrganicViews(cont as never, ORGANIC_REFILL_HOURS + 1), true);
+  assert.deepEqual(Object.keys(cont.views), ['a'], 'it is filled again for who took, and keeps what somebody laid there');
 });
 
 test('OT3-1022: a record\'s states never list more units than its count; past it they are trimmed, counted and logged', () => {
@@ -370,9 +384,10 @@ async function dropOne(a: TestClient, recordId: string): Promise<number> {
   a.sendEvent('ObjectSpawnRequest', { tempId, recordId, cellKey: '0,0', x: 1, y: 2, z: 3, rotZ: 0, count: 1, fromInventory: true });
   return ((await a.waitEvent('ObjectSpawnAck', (v) => (v as { tempId?: number }).tempId === tempId)).value as { netId: number }).netId;
 }
-async function pickUp(a: TestClient, netId: number): Promise<void> {
+/** `had`: the game had it in the pack before the ask (a window was open): only then can a declaration overtake it (finding 2518). */
+async function pickUp(a: TestClient, netId: number, had?: string): Promise<void> {
   const opId = ++opSeq;
-  a.sendEvent('ObjectTakeRequest', { opId, net: netId, cellKey: '0,0' });
+  a.sendEvent('ObjectTakeRequest', { opId, net: netId, cellKey: '0,0', ...(had ? { native: true, itemId: had, n: 1 } : {}) });
   const took = (await a.waitEvent('ObjectTakeResult', (v) => (v as { opId?: number }).opId === opId)).value as { ok: boolean; reason?: string };
   assert.equal(took.ok, true, `the pickup was refused: ${took.reason}`);
 }
@@ -386,7 +401,7 @@ test('OT3-1022: drop and pick up twice, the second pickup overtaken by its decla
     await declared(peer, a, [{ id: SWORD, n: 1 }], { [SWORD]: [{ n: 1 }] });
     assert.equal(recordOf(server, charId, SWORD).n, 1, `round ${round}: one left after the drop`);
     if (round === 2) await declared(peer, a, [{ id: SWORD, n: 2 }], { [SWORD]: [{ n: 1 }, { n: 1 }] });
-    await pickUp(a, net);
+    await pickUp(a, net, round === 2 ? SWORD : undefined);
     if (round === 1) await declared(peer, a, [{ id: SWORD, n: 2 }], { [SWORD]: [{ n: 1 }, { n: 1 }] });
     assert.equal(recordOf(server, charId, SWORD).n, 2, `round ${round}: two after the pickup, not ${recordOf(server, charId, SWORD).n}`);
   }
@@ -506,6 +521,9 @@ test('OT3-1775: a filled gem sold to a merchant and bought back keeps its soul, 
   const got = await declared(peer, a, [{ id: RING, n: 1 }], { [RING]: [{ n: 1, charge: 60 }] });
   assert.equal(got?.[RING]?.[0]?.charge, 60, `the recharge from the bought gem was clipped to ${got?.[RING]?.[0]?.charge}`);
   // The control: a second rise with no gem left to explain it is still clipped.
-  const again = await declared(peer, a, [{ id: RING, n: 1 }], { [RING]: [{ n: 1, charge: 200 }] });
-  assert.ok((again?.[RING]?.[0]?.charge ?? 0) < 200, 'a rise nothing explains is kept at the record');
+  // (The body has the record's figure already, so the simulator is told nothing: finding 2030. The record says it.)
+  a.sendEvent('PlayerInventory', { items: [{ id: RING, n: 1 }], itemStates: { [RING]: [{ n: 1, charge: 200 }] } });
+  await new Promise((r) => setTimeout(r, 300));
+  const kept = record(server, charId, RING)?.[0]?.charge;
+  assert.ok(kept !== undefined && kept >= 60 && kept < 61, `a rise nothing explains is kept at the record: ${kept}`);
 });

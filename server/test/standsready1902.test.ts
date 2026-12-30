@@ -18,6 +18,6 @@ test('finding 1902: a copy that stood ready takes its weapon without the drawing
   srcMatch(c, /if \(weaptype == ESM::Weapon::None\)\s*MWMP::takeStandsReady\(mPtr\.getCellRef\(\)\.getRefNum\(\)\);[^\n]*\s*else if \(mWeaponType == ESM::Weapon::None/);
   const p = read('mwmp/puppets.cpp');
   srcMatch(p, /bool takeStandsReady\(ESM::RefNum ref\)\s*\{\s*return !standsReady\(\)\.empty\(\) && standsReady\(\)\.erase\(ref\) != 0;/);
-  srcMatch(p, /puppetAi\(\)\.erase\(ref\);\s*standsReady\(\)\.erase\(ref\);/); // no copy any more: it draws as ever
+  srcMatch(p, /puppetAi\(\)\.erase\(ref\);\s*[^\n]*\s*standsReady\(\)\.erase\(ref\);/); // no copy any more: it draws as ever
   srcMatch(read('mwmp/luabindings.cpp'), /api\["standReady"\]/);
 });

@@ -24,6 +24,7 @@
 
 #include "../mwworld/class.hpp"
 #include "../mwworld/player.hpp"
+#include "../mwworld/scene.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/creaturestats.hpp"
@@ -374,6 +375,12 @@ namespace MWScript
                 else if (ptr.getClass().isActor())
                 {
                     value = ptr.getClass().getCreatureStats(ptr).getDynamic(mIndex).getCurrent();
+                    // Finding 2682: Thirsk's people stand twice, in the hall and before it, and each asks whether the other lives.
+                    if (mIndex == 0 && MWMP::isClient() && ptr.isInCell() && ptr.getCellRef().getRefNum().hasContentFile()
+                        && !MWBase::Environment::get().getWorldScene()->isCellActive(*ptr.getCell()))
+                        value = MWMP::farHealth(value,
+                            ptr.getClass().getCreatureStats(ptr).getDynamic(mIndex).getModified(false),
+                            MWBase::Environment::get().getMechanicsManager()->countDeaths(ptr.getCellRef().getRefId()));
                     // GetMagicka shouldn't return negative values
                     if (mIndex == 1 && value < 0)
                         value = 0;

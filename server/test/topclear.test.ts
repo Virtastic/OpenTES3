@@ -38,14 +38,11 @@ function box(n: number): Box {
   const g = strip();
   return { x: -130, y: g.top, w: 260, h: g.h + (n - 1) * g.row };
 }
-// The hint's top as the page declares it, with --omw-top-clear resolved (no safe-area inset).
-function hintTop(clear: number): number {
-  const m = /hint\.style\.cssText = 'position:fixed;left:50%;top:([^;]+);/.exec(html);
-  assert.ok(m, 'hint style found');
-  const decl = m[1]!;
-  if (/^\d+px$/.test(decl)) return parseFloat(decl); // the old fixed slot
-  srcMatch(decl, /var\(--omw-top-clear, 40px\)/, 'the hint starts at --omw-top-clear');
-  return Math.max(clear, 12);
+// The controller note's top as the page declares it, with --omw-top-clear resolved (no safe-area inset).
+function noteTop(clear: number): number {
+  const m = /n\.style\.cssText = 'position:fixed;left:50%;top:max\(calc\(var\(--omw-top-clear, 40px\) \+ (\d+)px\), calc\(env\(safe-area-inset-top, 0px\) \+ 12px\)\);'/.exec(html);
+  assert.ok(m, 'the controller note starts at --omw-top-clear');
+  return Math.max(clear + Number(m[1]), 12);
 }
 
 test('top clear: every top-centre note starts below the compass strip, at every scale and row count', opts, () => {
@@ -56,7 +53,7 @@ test('top clear: every top-centre note starts below the compass strip, at every 
       const bottom = (b.y + b.h) * scale;
       const clear = f({ box: JSON.stringify(b), scale });
       assert.ok(clear >= bottom + 4, `scale ${scale}, ${rows} rows: notes at ${clear}px, strip ends at ${bottom}px`);
-      assert.ok(hintTop(clear) >= bottom + 4, `the hint itself clears the strip (scale ${scale}, ${rows} rows)`);
+      assert.ok(noteTop(clear) >= bottom + 4, `the note itself clears the strip (scale ${scale}, ${rows} rows)`);
       assert.ok(clear <= Math.max(40, bottom + 16), 'and hangs right under it, not halfway down the screen');
     }
   }
@@ -74,12 +71,10 @@ test('top clear: no strip (hidden, no party, no mirror) keeps the old 40px slot'
   assert.equal(f({ box: JSON.stringify(box(1)), scale: 'x' }), Math.max(40, Math.ceil(strip().top + strip().h + 8)), 'unknown scale: 1');
 });
 
-test('top clear: the poll sets it from the engine strip, and the hint, the pad note and the story toast use it', opts, () => {
+test('top clear: the poll sets it from the engine strip, and the pad note and the story toast use it', opts, () => {
   srcMatch(html, /rootVar\('--omw-top-clear', omwTopClear\(\{ box: compassBox\(m\.hudCompassBox \|\| null\), scale: hl\.scale \}\) \+ 'px'\)/);
-  srcMatch(html, /hint\.style\.cssText = 'position:fixed;left:50%;top:max\(var\(--omw-top-clear, 40px\), calc\(env\(safe-area-inset-top, 0px\) \+ 12px\)\);'/);
-  srcMatch(html, /n\.style\.top = 'calc\(var\(--omw-top-clear, 40px\) \+ 44px\)'/, 'the controller note, under the hint');
+  assert.equal(noteTop(40), 84, 'the controller note');
   srcMatch(html, /#omw-pw-toast\{ position:fixed; left:50%; top:var\(--omw-top-clear, 40px\);/, 'the party story toast');
-  srcNoMatch(html, /hint\.style\.cssText = 'position:fixed;left:50%;top:40px/);
   // The engine side: partyui.compassBox is the drawn strip's box, and player.lua mirrors it.
   srcMatch(pu, /function M\.compassBox\(marks\)\n\s*return \{ x = -M\.C_W \/ 2, y = M\.C_TOP, w = M\.C_W, h = M\.compassH\(marks\) \}/);
   srcMatch(pu, /local h = M\.compassH\(marks\)/, 'the drawn strip uses the same height');

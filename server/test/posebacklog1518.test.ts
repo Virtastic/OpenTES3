@@ -9,6 +9,8 @@ import { srcMatch } from './srcassert';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { nextBroadcastSeq, nextInputSeq, sayPoseCount } from '../src/proto/envelope';
+import { onLog, type LogEntry } from '../src/log';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const MWMP = join(ROOT, 'openmw', 'apps', 'openmw', 'mwmp');
@@ -43,4 +45,19 @@ test('finding 1518: the page looks before it decodes, newest first, and keeps as
   const kept = /sPosesKept = (\d+);/.exec(readFileSync(join(MWMP, 'inbounddecode.hpp'), 'utf8'));
   const interp = /MAX_SNAPSHOTS = (\d+)/.exec(readFileSync(join(ROOT, 'openmw', 'files', 'data', 'scripts', 'mp', 'interp.lua'), 'utf8'));
   assert.ok(kept && interp && Number(kept[1]) >= Number(interp[1]), 'a pose a copy would have kept is never dropped');
+});
+
+test('finding 2673: what players press takes nothing from the count that comes round', () => {
+  const at = nextBroadcastSeq();
+  for (let i = 0; i < 100; i++) nextInputSeq();
+  assert.equal(nextBroadcastSeq(), at + 1);
+});
+
+test('finding 2673: the log says how much of the count is used, and warns from the half on', () => {
+  const said: LogEntry[] = [];
+  const off = onLog((e) => { if (e.event === 'net.pose_count') said.push(e); });
+  sayPoseCount(7); sayPoseCount(8); sayPoseCount(16);
+  off();
+  assert.deepEqual(said.map((e) => [e.level, e['used']]), [['info', '7/16'], ['warn', '8/16'], ['warn', '16/16']]);
+  assert.equal(typeof said[0]?.['upDays'], 'number');
 });

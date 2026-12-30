@@ -27,7 +27,7 @@ export function parseGeometryFixes(text) {
   const out = []; let e = null;
   text.split('\n').forEach((line, i) => {
     let m;
-    if ((m = /^  - mesh: (\S+)/.exec(line))) out.push(e = { mesh: m[1].toLowerCase(), hash: '', drawnOnly: false, line: i + 1, fixes: [] });
+    if ((m = /^  - mesh: (.+?)\s*$/.exec(line))) out.push(e = { mesh: m[1].toLowerCase(), hash: '', drawnOnly: false, line: i + 1, fixes: [] });
     else if (e && (m = /^    hash: ([0-9a-f]+)/.exec(line))) e.hash = m[1];
     else if (e && /^    drawn_only: true/.test(line)) e.drawnOnly = true;
     else if (e && (m = /^      - \{shape: ("(?:[^"\\]|\\.)*"|[^,]+), (.*)\}\s*$/.exec(line))) {

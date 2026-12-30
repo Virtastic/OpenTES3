@@ -15,7 +15,7 @@
 //      fix he stood where A had left him, and whoever a quest sent to his home found nobody.
 // THE LINES: "[mp] revive applied: feruren oran" in A's CONSOLE is fault 1482. The same line in the server log (simpeer.output) is the
 // simulator's own copy and is right.
-// NOT JUDGED instead of a verdict: his death was not booked as A's alone (no phase.phase_copy_death), or, for 1482, the simulator never
+// NOT JUDGED instead of a verdict: his death was not booked as A's alone (neither phase.phase_copy_death nor phase.fork_killed), or, for 1482, the simulator never
 // stood its copy up (no world.revive_done): then the old code would pass too.
 // 1472: when he never crossed, or was home without the server's doing.
 // The same for 1468 when she did not die over the border (A's own record says where), or never stood at home for B.
@@ -32,6 +32,8 @@ import { MARKS, stageByHook, stageWithin, stored } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
 
 export const managedPeer = true;
+/** S2177_DEBUG=1: the server says who crossed a border (world.actor_away, world.actor_home). */
+export const serverEnv = () => (process.env.S2177_DEBUG === '1' || /1472/.test(process.env.S2177_ONLY ?? '') ? { LOG_LEVEL: 'debug' } : {});
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 24 * 60_000;
 
@@ -41,7 +43,7 @@ export const HALL = 'Vivec, Arena Hidden Area', CLUB = 'Vivec, Elven Nations Cor
 export const AT_ENO = { x: 540, y: 298, z: 25 }, AT_ORAN = { x: -374, y: -160, z: -506 };
 /** Finding 1468: the cow, her place, and where A waits for her over the border (y 32768) and B and A look for her at home. */
 export const COW = 'netch_betty_ilgn', BULL = 'netch_bull_ilgn', COW_REF = 'c:287783:1', BULL_REF = 'c:287784:1', COW_QUEST = 'il_giantnetch', BORDER_Y = 32768;
-export const COW_HOME = '-8,3', COW_FELL = '-8,4', AT_OVER = { x: -58703, y: 33250, z: 0 }, AT_COW = { x: -58703, y: 32250, z: 170 };
+export const COW_HOME = '-8,3', COW_FELL = '-8,4', AT_OVER = { x: -58703, y: 33250, z: 0 }, AT_COW = { x: -58703, y: 32250, z: 170 }, AT_BULL = { x: -58736, y: 33300, z: 100 };
 const RESET_H = 2.1; // worldstate.ts UNIQUE_RESET_HOURS, and a little
 export const WATCH_MS = 13_000, BLIP_MS = 1_000;
 export const CLAIMS = {
@@ -79,9 +81,12 @@ export function deadAtHomeToo({ fell, b, a }) {
 }
 
 /** Finding 1472. `left`: his y on A's screen as A went. `sent`: the server said it put him home. `ys`: his y on B's screen in the first
- *  seconds after B saw him there ([]: never seen). His home is past the border (y over BORDER_Y). */
-export function drawnOffHome({ left, sent, ys }) {
+ *  seconds after B saw him there ([]: never seen). His home is past the border (y over BORDER_Y). `walked`: the server saw him go home on
+ *  his own feet (28 December, r-s2177d: 0.8 s after A was gone, his place is some 800 units from the border). B's probe lists B's own cell
+ *  only, so from the cow's side he shows up as he comes over the border at B: no sign that he had been away. */
+export function drawnOffHome({ left, sent, ys, walked = false }) {
   if (!(left < BORDER_Y)) return { skip: `he never ran after A over the border (y ${left})` };
+  if (walked && !sent) return { skip: 'he walked home by himself before B came: the old code could pass too' };
   const home = ys.some((y) => y > BORDER_Y);
   assert.ok(home, ys.length ? `he stands where A left him, y ${Math.round(ys[0])}, and not at home` : 'nobody is there for B');
   return sent ? {} : { skip: 'he was at home, but the server did not put him there: the old code could pass too' };
@@ -144,8 +149,9 @@ export default async function run(ctx) {
         const down = all.findIndex((x, i) => i > 0 && x.s !== 'up'), first = down < 0 ? all.length - 1 : down;
         const t0 = down < 0 ? now - WATCH_MS : all[first].t; // never dead on this screen: one entry, 'up', from the blow on
         noDeath(ctx, a.name, 'beside him');
-        const booked = book();
-        const asked = booked && since('world.revive_done').find((e) => e.refKey === booked.refKey);
+        // 28 December (r-s2177): he falls in a fight of A's own (phase/fork.ts), a copy only A sees. There the simulator has no copy to stand up again.
+        const own = since('phase.fork_killed').find((e) => String(e.refId).toLowerCase() === ORAN), booked = book() ?? own;
+        const asked = own ?? (booked && since('world.revive_done').find((e) => e.refKey === booked.refKey));
         const k = { seen: all.slice(first).map((x) => ({ s: x.s, ms: Math.max(0, x.t - t0) })), until: now - t0, applied: lines() - before, booked, asked };
         ctx.log(`  on A's screen: ${JSON.stringify(k.seen)}; ${k.applied} revive lines in A's console; ${QUEST} reads ${await stageOf(a, QUEST)}`);
         ctx.log(`  the server: ${JSON.stringify(booked ?? null)}; the simulator's copy stands again: ${JSON.stringify(asked ?? null)}`);
@@ -234,9 +240,22 @@ export default async function run(ctx) {
         for (const end = Date.now() + 40_000; Date.now() < end && !atHome(seen.b.at(-1));) { await ctx.sleep(500); seen.b.push(await rowIn(b, COW)); }
       }
       ctx.log(`  B, who had no part in it, sees at her home: ${JSON.stringify(seen.b.at(-1) ?? null)}, game hour ${await hours()}`);
+      // The cow may be on the screen a second after B came, and he a few seconds later (r-s2177: 1472 was judged after four).
+      for (const end = Date.now() + 25_000; Date.now() < end && !(await b.eval('window.__bull.t > 0 && Date.now() - window.__bull.t > 6000'));) await ctx.sleep(500);
+      if (!(await b.eval('window.__bull.t > 0'))) { // 28 December (r-s2177c): on nobody's screen for 90 s, and then he fought: is he gone, dead or switched off?
+        ctx.log(`SEAM (${b.name}): to his own place by Position`);
+        await scriptMove(ctx, b, COW, ground(AT_BULL), isCell(COW_FELL), 'B at his home');
+        for (let i = 0; i < 24 && !(await b.eval('window.__bull.t > 0')); i++) {
+          if (i % 4 === 0) ctx.log(`  not standing for B, ${i * 5} s: listed ${JSON.stringify(await rowIn(b, BULL))}, switched off ${await b.eval(`JSON.stringify(JSON.parse(window.omw.state.actorProbeOff||"{}")[${JSON.stringify(BULL)}]||null)`)}`);
+          await ctx.sleep(5_000);
+        }
+        ctx.log(`  then: ${JSON.stringify(await rowIn(b, BULL))}`);
+        await ctx.sleep(6_000);
+      }
       drawn.ys = JSON.parse(await b.eval('JSON.stringify(window.__bull.ys)'));
       const put = srvEvents(ctx, 'world.drawn_off_home', 1e9).filter((e) => Date.parse(e.ts) >= leftAt && e.refKey === BULL_REF);
       drawn.sent = put.length > 0;
+      drawn.walked = srvEvents(ctx, 'world.actor_home', 1e9).some((e) => Date.parse(e.ts) >= leftAt && e.refKey === BULL_REF);
       ctx.log(`  ${BULL} on B's screen: y ${drawn.ys[0] ?? 'never seen'} at first, ${drawn.ys.at(-1) ?? ''} last; the server: ${JSON.stringify(put[0] ?? null)}`);
       if (!(drawn.left < BORDER_Y)) v.skip(1472, drawnOffHome(drawn).skip);
       else {
@@ -256,8 +275,10 @@ export default async function run(ctx) {
       if (skip) v.skip(1468, skip); else v.ok(1468, 'not at her home for A; B sees her there');
     };
     try {
-      await oran();
-      try { await cow(); } catch (e) {
+      if (process.env.S2177_ONLY === '1472') for (const n of [1482, 1483]) v.skip(n, 'not asked for (S2177_ONLY=1472)');
+      else await oran();
+      if (process.env.S2177_ONLY === '1482') for (const n of [1468, 1472]) v.skip(n, 'not asked for (S2177_ONLY=1482)');
+      else try { await cow(); } catch (e) {
         if (e?.code === 'ERR_ASSERTION' && /stands at home for A/.test(e.message)) v.fail(1468, e.message);
         else v.skip(1468, `the way there failed: ${String(e?.message ?? e).split('\n')[0].slice(0, 300)}`);
       }

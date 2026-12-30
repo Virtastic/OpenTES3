@@ -52,9 +52,15 @@ varying vec3 passPbrUp; // world up in view space (terrain.vert)
 #include "vertexcolors.glsl"
 #include "lib/material/grain.glsl"
 #include "shadows_fragment.glsl"
+#if PER_PIXEL_LIGHTING
+#include "lib/material/treeshade.glsl"
+#endif
 
 #include "lib/material/parallax.glsl"
 #include "fog.glsl"
+#if PBR_LITE && @dryRoofs
+#include "lib/material/wet.glsl"
+#endif
 #include "lib/util/dither.glsl"
 #include "compatibility/normals.glsl"
 
@@ -71,15 +77,18 @@ void main()
     adjustedUV += getParallaxOffset(transpose(normalToViewMatrix) * normalize(-passViewPos), height);
 #endif
     vec4 diffuseTex = texture2D(diffuseMap, adjustedUV);
-    gl_FragData[0] = vec4(diffuseTex.xyz * selfGrainScale(diffuseMap, adjustedUV, fwidth(adjustedUV), selfGrain), 1.0);
-
-    vec4 diffuseColor = getDiffuseColor();
-    gl_FragData[0].a *= diffuseColor.a;
-
+    float share = 1.0;
 #if @blendMap
     vec2 blendMapUV = (gl_TextureMatrix[1] * vec4(uv, 0.0, 1.0)).xy;
-    gl_FragData[0].a *= texture2D(blendMap, blendMapUV).a;
+    share = texture2D(blendMap, blendMapUV).a;
 #endif
+    // OT3-3650: as in terrain_layers.frag, where the layer does not lie nothing is read for its grain.
+    gl_FragData[0] = vec4(diffuseTex.xyz * selfGrainScale(diffuseMap, adjustedUV, dFdx(adjustedUV), dFdy(adjustedUV), share > 0.0 ? selfGrain : 0.0), 1.0);
+
+    // OT3-1275: the land's alpha is no opacity but the open share of the sky (lib/material/treeshade.glsl).
+    vec4 diffuseColor = getDiffuseColor();
+
+    gl_FragData[0].a *= share;
 
 #if @normalMap
     vec4 normalTex = texture2D(normalMap, adjustedUV);
@@ -105,7 +114,13 @@ void main()
     specular = mix(shadedSpecular, passSpecular, shadowing);
 #elif PBR_LITE
     // ---- OT3-1199 PBR-lite (begin): lib/light/pbrlite.glsl, doLightingPbr ------------------------
-    float pbrWet = pbrWetness(viewNormal, passPbrUp);
+    vec3 pbrUp = worldUp(passPbrUp); // OT3-3579: rain wets the ground in the mirrored picture too, not the undersides
+    float pbrWet = pbrWetness(viewNormal, pbrUp);
+#if @dryRoofs
+    // OT3-1238: not under a roof.
+    if (min(pbrWet, pbrState.w) > 0.0)
+        pbrWet *= wetOpenSky((osg_ViewMatrixInverse * vec4(passViewPos, 1.0)).xyz, euclideanDepth);
+#endif
     gl_FragData[0].xyz *= 1.0 - PBR_WET_DARKEN * pbrWet;
     float pbrRough = mix(matParams.x, PBR_WET_ROUGHNESS, pbrWet);
     float pbrA = pbrAlpha(pbrRough, viewNormal);
@@ -113,10 +128,12 @@ void main()
     vec3 diffuseLight, ambientLight, specularLight, glassLight;
     doLightingPbr(gl_FragCoord.xy, passViewPos, viewNormal, pbrF0v, pbrA, 1.0, 0.0, shadowing,
         diffuseLight, ambientLight, specularLight, glassLight);
-    lighting = diffuseColor.xyz * diffuseLight + getAmbientColor().xyz * ambientLight + getEmissionColor().xyz;
+    lighting = diffuseColor.xyz * diffuseLight * sunOpenShare(diffuseColor.a, euclideanDepth)
+        + getAmbientColor().xyz * ambientLight * diffuseColor.a + getEmissionColor().xyz;
     specular = specularLight;
     if (pbrState.x > 0.0)
-        specular += pbrAmbientSpecular(normalize(passViewPos), viewNormal, passPbrUp, pbrF0v, pbrRough);
+        specular += pbrAmbientSpecular(normalize(passViewPos), viewNormal, pbrUp, pbrF0v, pbrRough)
+            * pbrOpenSky(diffuseColor.a);
     clampLighting(lighting);
     // ---- OT3-1199 PBR-lite (end) ----------------------------------------------------------------
 #else
@@ -129,11 +146,15 @@ void main()
 #endif
     vec3 diffuseLight, ambientLight, specularLight;
     doLighting(gl_FragCoord.xy, passViewPos, viewNormal, shininess, shadowing, diffuseLight, ambientLight, specularLight);
-    lighting = diffuseColor.xyz * diffuseLight + getAmbientColor().xyz * ambientLight + getEmissionColor().xyz;
+    lighting = diffuseColor.xyz * diffuseLight * sunOpenShare(diffuseColor.a, euclideanDepth)
+        + getAmbientColor().xyz * ambientLight * diffuseColor.a + getEmissionColor().xyz;
     specular = specularColor * specularLight;
     clampLighting(lighting);
 #endif
 
+#if PER_PIXEL_LIGHTING
+    lighting = snowLight(gl_FragData[0].xyz, lighting); // OT3-1317
+#endif
     gl_FragData[0].xyz = gl_FragData[0].xyz * lighting + specular;
 
     gl_FragData[0] = applyFogAtDistView(gl_FragData[0], euclideanDepth, linearDepth, far, passViewPos);

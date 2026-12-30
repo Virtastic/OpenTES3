@@ -53,7 +53,7 @@ const mirror = (wl: number): Mat => mul(scale([1, 1, -1]), translate([0, 0, 2 * 
 
 test('OT3-1016: the web reflection publishes the clip node\'s plane; the old world-space plane is gone', opts, () => {
   const water = read(join(MWRENDER, 'water.cpp'));
-  const reflection = water.slice(water.indexOf('class Reflection : public SceneUtil::RTTNode'), water.indexOf('class DepthClampCallback'));
+  const reflection = water.slice(water.indexOf('class Reflection : public WaterPicture'), water.indexOf('class DepthClampCallback'));
   assert.ok(webBlocks(reflection).some((b) => /mClipCullNode->setPublishWebClip\(true\);/.test(b)), 'web-only publish');
   srcNoMatch(reflection, /mClipPlane/, 'no fixed (0,0,1,-wl) plane any more');
   srcNoMatch(reflection, /clip->set\(/, 'apply() no longer overwrites the published plane');

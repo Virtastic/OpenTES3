@@ -544,6 +544,22 @@ function R.soulsGone(before, now)
     return gone, souls
 end
 
+-- OT3-3804: `n` of one server id over this engine's own ids for it (world.lua localsOf, the newest last): what the pack
+-- holds of the older ones counts first, the newest takes the rest. One id, which is nearly always: that id, all of it.
+function R.overLocals(inventory, locals, n)
+    local out, left = {}, n
+    for i, id in ipairs(locals) do
+        local here = left
+        if i < #locals then
+            local ok, have = pcall(function() return inventory:countOf(id) end)
+            here = math.min(left, ok and tonumber(have) or 0)
+        end
+        out[#out + 1] = { id = id, n = here }
+        left = left - here
+    end
+    return out
+end
+
 -- ---------------------------------------------------------------- bringing a pack to a doc
 -- opts:
 --   inventory     the pack
@@ -918,9 +934,14 @@ end
 -- Finding 1384: `only` = the ids a page that DROPPED sets to the record's count (record.invSrv: a trade, a put, a drop moved them a
 -- moment ago); nil on a reloaded page. A line gave one of them meanwhile and the server has not heard: it is no copy of what the
 -- server moved, and counts on top. Only a script's gain is told apart so; any other may be the server's own, reported back.
+-- Finding 2514: the second answer: what this page laid down or put away of an id, unheard, and the record no longer had: [{id,n}].
 function R.withStoredPack(list, outbox, since, gives, only)
     local read = only and outbox.pending or outbox.stored
-    local delta, order, any = {}, {}, false
+    local delta, order, any, laid, short = {}, {}, false, {}, {}
+    local function away(id, n)
+        local k = string.lower(tostring(id))
+        laid[k] = (laid[k] or 0) + n
+    end
     local function add(id, n)
         if type(id) ~= 'string' or type(n) ~= 'number' then return end
         local k = string.lower(id)
@@ -948,10 +969,18 @@ function R.withStoredPack(list, outbox, since, gives, only)
         -- Finding 1502: this page's pack is ahead of the record by what it moved and nobody heard, and says it again after this.
         -- Set to the record's count, a ring laid in a chest or dropped was there AND in the pack; one taken was nowhere.
         for _, b in ipairs(read('ContainerOpRequest', since)) do
-            if type(b.n) == 'number' and b.script ~= true then add(b.itemId, b.op == 'take' and b.n or b.op == 'put' and -b.n or nil) end
+            if type(b.n) == 'number' and b.script ~= true then
+                add(b.itemId, b.op == 'take' and b.n or b.op == 'put' and -b.n or nil)
+                if b.op == 'put' then away(b.itemId, b.n) end
+            end
         end
         for _, b in ipairs(read('ObjectSpawnRequest', since)) do
-            if b.fromInventory == true and type(b.count) == 'number' then add(R.packId(b.recordId), -b.count) end
+            -- (`back`, finding 2512: so many are in the pack again.)
+            if b.fromInventory == true and type(b.count) == 'number' then
+                local n = math.max(0, b.count - (tonumber(b.back) or 0))
+                add(R.packId(b.recordId), -n)
+                away(R.packId(b.recordId), n)
+            end
         end
         for _, b in ipairs(read('ObjectTakeRequest', since)) do -- finding 2002: it is in the pack already
             if b.native == true and type(b.n) == 'number' then add(R.packId(b.itemId), b.n) end
@@ -970,8 +999,10 @@ function R.withStoredPack(list, outbox, since, gives, only)
     for _, id in ipairs(order) do
         local n = delta[string.lower(id)]
         if n > 0 then out[#out + 1] = { id = id, n = n } end
+        local lost = math.min(-n, laid[string.lower(id)] or 0)
+        if lost > 0 then short[#short + 1] = { id = id, n = lost } end
     end
-    return out
+    return out, short
 end
 
 return R

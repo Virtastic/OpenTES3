@@ -78,6 +78,27 @@ function M.deadlyInHand(weaponId, leftId, rightId)
         and M.GUARDS[string.lower(tostring(rightId or ''))] ~= true
 end
 
+-- Finding 2806: THE SAME FOR WHAT THEY WEAR. The Whitewalker burns its wearer with frost for as long as it is on, the Mantle of Woe
+-- wherever the sun is; Light of Day and the Darksun Shield take 5 to 7 health a second from a vampire (their own scripts). A respawn
+-- clears spells and poison, never what a worn thing does: they died again at every respawn until they thought of the inventory.
+M.HARM = { firedamage = true, frostdamage = true, shockdamage = true, poison = true, damagehealth = true, sundamage = true }
+M.HARM_VAMPIRE = { lightofdayscript = true, darksunscript = true }
+--- The slots of `worn` (slot -> thing) to take off. recordOf(thing) -> its record; enchantOf(id) -> the enchantment;
+--- constant: the enchantment type that works while worn.
+function M.harmfulWorn(worn, recordOf, enchantOf, constant, vampire)
+    local out = {}
+    for slot, thing in pairs(worn) do
+        local rec = recordOf(thing)
+        local ench = rec and rec.enchant and rec.enchant ~= '' and enchantOf(rec.enchant) or nil
+        local bad = vampire and rec and M.HARM_VAMPIRE[string.lower(tostring(rec.mwscript or ''))] == true
+        if ench and ench.type == constant then
+            for _, e in pairs(ench.effects or {}) do bad = bad or M.HARM[string.lower(tostring(e.id))] == true end
+        end
+        if bad then out[#out + 1] = slot end
+    end
+    return out
+end
+
 -- env = { now(), text(code, args), render(view), hide(),
 --         getSwitch(name) -> bool|nil, setSwitch(name, on), closeMode(mode), mirror(state)?,
 --         layDown()? (a resumed wait: the body, if standing, dies again) }

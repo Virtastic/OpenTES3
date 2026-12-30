@@ -15,4 +15,4 @@
   characters credited with the kill. It is no stage of any quest, so the kill credit checks do not see it.
 - **Proof:** both tests failed first (`questscan.test.ts` "a GetDeadCount that gates an item", `phasefork.test.ts`
   "finding 500 wired"). On the retail data `dreugh_koal` is the only row that changes and story-kills.json the only
-  table. Not yet seen on a real peer. Needs the tables and the server rebuilt (peer image), no engine rebake. OT3-1937.
+  table. Since January `guildhouseplans.test.ts` guards it for every kill a guild, House or Temple script counts (it had an exception for the warlord, OT3-1928; not run yet since). Not yet seen on a real peer (s1764 plays it). Needs the tables and the server rebuilt (peer image), no engine rebake. OT3-1937.

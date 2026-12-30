@@ -10,5 +10,5 @@
   Refusals of kinds an honest page collects while it says old things again (follow claim, reach, a thing not in the pack) are no mark
   in the first minute after a player comes back; they are refused and logged as before.
 - **Proof:** `droppedtalks-restart.test.ts`, `deadfollow1442.test.ts` ("1445"). Not played.
-- **Left:** after a crash of the server the talk is not remembered.
+- **Left:** after a crash of the server the talk was not remembered: [2530](2530-agreed-to-follow-as-the-server-crashed.md).
 - **Needs:** a server rebuild.

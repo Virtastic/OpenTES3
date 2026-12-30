@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: AGPL-3.0-or-later | part of opentes3
 // OT3-1063 finding 2656 (OT3-3603): the simulator took every arrow and bolt out of the air that was 72,000 units from its own idle body, though nobody plays there, and measured rooms by the same
-// numbers as the land. The rule (mwmp/shotlife.hpp) is compiled with the host c++; the wiring in projectilemanager is read. The flight itself needs the game (s2420).
+// numbers as the land. The rule (mwmp/shotlife.hpp) is compiled with the host c++; the wiring in projectilemanager is read. The flight itself needs the game (s2422).
 import { tmpDir } from './tmpdirs';
 import test from 'node:test';
 import assert from 'node:assert/strict';

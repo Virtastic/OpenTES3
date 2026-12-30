@@ -9,8 +9,8 @@ import { SCEN_DIR } from './esmfacts';
 
 const NAME = 's2208-windows-on-real-screens.mjs', FILE = join(SCEN_DIR, NAME);
 
-test('s2208: a small laptop and a dense 4K screen, two windows each', { skip: !existsSync(FILE) }, async () => {
+test('s2208: a small laptop, a dense 4K screen and one drawn pixel by pixel, two windows each', { skip: !existsSync(FILE) }, async () => {
   const { SCREENS } = await import(FILE);
-  assert.deepEqual(Object.values(SCREENS).map((s: any) => [s.width, s.height, s.dpr, s.shots.length]), [[911, 422, 1.5, 2], [2560, 1305, 1.5, 2]]);
+  assert.deepEqual(Object.values(SCREENS).map((s: any) => [s.width, s.height, s.dpr, s.shots.length]), [[911, 422, 1.5, 2], [2560, 1305, 1.5, 2], [1707, 870, 1.5, 2]]);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2208 | ${NAME} |`));
 });

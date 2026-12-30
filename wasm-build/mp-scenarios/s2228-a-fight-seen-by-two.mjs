@@ -3,7 +3,7 @@
 // s2228: ONE FIGHTS, THE OTHER WATCHES: BOTH SEE AND HEAR WHAT THE SIMULATOR DECIDED (findings 1977 to 1979, 2100 to 2102).
 // Two strangers. A fights, B stands beside and never strikes. About six minutes.
 //   1. Seyda Neen: what the three Imperial guards and everybody else wear (the guards' helmet, shield and weapon come out of random lists).
-//   2. The cave Sanabi: Dredyni Salvani (a random blade, light armour) with a sword, then with bare hands; Golar Omoran, who has a shield.
+//   2. The cave Sanabi: Dredyni Salvani (a random blade, light armour) with a sword, then with bare hands; Sulen Sarandus, who always has a longsword and a steel shield.
 //   3. Seyda Neen again: an Imperial guard. Last, because it makes a criminal of A.
 // A VERDICT LINE FOR EACH, out of the lines both pages write in a test build ("blow told", "blow shown", "block told", "gear on"):
 //   1977  a fall in the simulator's report: the enemy lies on both screens 0.4 s later
@@ -15,7 +15,7 @@
 //   2102  everybody wears on both screens what the simulator named, and somebody had to be given it
 // FAIL only when the report is there and a page does not show it, or one page never got what the other got. Dice that did not fall: NOT
 // JUDGED, with the number of blows. So is a page on which not even a wound is heard (no sound there at all).
-// SEAMS (logged): toughen (sethpbase:), setskill:, PositionCell for the ways, bounty: before the guard (over 5000: no arrest window opens),
+// SEAMS (logged): toughen (sethpbase:), setskill:, PositionCell for the ways, bounty: before the guard (over 5000: the guard speaks, then attacks),
 // and orders to the enemies by a client-class script (mwscriptas:): Agility 0 (a landed blow throws them down every second time), Block 100
 // for the shield bearer (his best chance is one in two), much Health, and their weapon skills to 0, so that A and B live.
 // PICTURES, FOR SOMEBODY TO LOOK AT (harness-out/s2228, one for each finding, from B's page as the line comes; the fight does not wait
@@ -26,6 +26,8 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { scriptMove } from './_contract.mjs';
+import { keepFull, maxHp } from './_bm2.mjs';
+import { closeAll } from './_dialogue.mjs';
 import { toughen } from './_journey.mjs';
 import { BOOT, RETAIL, ROOT, SCRIPT_CLASSES_RULES, rowOf, scriptClassesEnv, srvEvents, waitClasses } from './_phase.mjs';
 import { armMelee, focus, swingUntil } from './_realfight.mjs';
@@ -46,18 +48,21 @@ export const CLAIMS = {
   2101: 'a landed blow is told at once',
   2102: 'everybody wears the same on both screens and on the simulator',
 };
-export const GUARD = 'imperial guard', BANDIT = 'dredyni salvani', SHIELD = 'golar omoran', ORDER_SCRIPT = 'matchmakefons';
+export const GUARD = 'imperial guard', BANDIT = 'dredyni salvani', SHIELD = 'sulen sarandus', ORDER_SCRIPT = 'matchmakefons';
 export const CAVE = 'Sanabi';
-/** Points of the cave's own path grid: A about 160 u from the bandit and 240 from the shield bearer, B 270 from A. */
+/** Points of the cave's own path grid: A about 160 u from the bandit, B 270 from A. */
 export const AT = { a: { x: 1584, y: -1956, z: 312 }, b: { x: 1849, y: -2048, z: 357 } };
+/** Beside the shield bearer. Not Golar Omoran near the bandit (r-s2228b): his sword comes out of a list with two-handed ones, and nobody blocks with those. */
+export const AT_SHIELD = { a: { x: 591, y: 1133, z: 138 }, b: { x: 911, y: 1041, z: 144 } };
 export const TOWN = { x: -11290, y: -70635, z: 300 }; // between two of the guards' posts (s2133)
 export const FIGHT_MS = { bandit: 55_000, hands: 35_000, shield: 50_000, guard: 35_000 };
 const OUT = process.env.S2228_OUT || join(ROOT, 'wasm-build', 'harness-out', 's2228');
 const WEAK = ['SetLongBlade 0', 'SetShortBlade 0', 'SetAxe 0', 'SetBluntWeapon 0', 'SetSpear 0', 'SetHandToHand 0'];
 // A thousand short of full, the fatigue climbs all through the fight, so reports keep coming between the blows (2101 needs one just before).
+// The shield bearer keeps a little of his blade: at 0 he puts the sword away and boxes, and nobody blocks with bare hands (r-s2228c: 29 blows, no block).
 export const ORDERS = {
   [BANDIT]: ['SetHealth 3000', 'SetFatigue 3000', 'ModCurrentFatigue -1000', 'SetAgility 0', ...WEAK],
-  [SHIELD]: ['SetHealth 3000', 'SetFatigue 3000', 'ModCurrentFatigue -1000', 'SetBlock 100', ...WEAK],
+  [SHIELD]: ['SetHealth 3000', 'SetFatigue 3000', 'ModCurrentFatigue -1000', 'SetBlock 100', 'SetLongBlade 5', ...WEAK.slice(1)],
   [GUARD]: ['SetHealth 3000', 'SetFatigue 3000', 'ModCurrentFatigue -1000', 'SetAgility 0', ...WEAK],
 };
 
@@ -176,7 +181,7 @@ export default async function run(ctx) {
       await two[0].cmd(`snapto:${TOWN.x},${TOWN.y},${TOWN.z}`);
       await two[1].cmd(`snapto:${TOWN.x + 200},${TOWN.y + 100},${TOWN.z}`);
       seam(ctx, two[0], 'toughen, both');
-      await Promise.all(two.map((c) => toughen(ctx, c)));
+      await Promise.all(two.map(async (c) => { maxHp[c.name] = await toughen(ctx, c); }));
       for (const c of two) await focus(c);
       return two;
     });
@@ -241,6 +246,9 @@ export default async function run(ctx) {
     };
     const inside = (p) => `Player->PositionCell ${p.x} ${p.y} ${p.z} 0 "${CAVE}"`;
     const town = (p) => `Player->Position ${p.x} ${p.y} ${p.z} 0`;
+    // r-s2228, 28 December 2026: the bandits killed A after five swings, and nothing after that was played.
+    seam(ctx, a, 'both are kept at full health by sethp:');
+    const full = [a, b].map((c) => keepFull(ctx, c));
     try {
       await armMelee(a);
       seam(ctx, a, `PositionCell into ${CAVE}, both`);
@@ -254,12 +262,19 @@ export default async function run(ctx) {
       await ctx.sleep(1_500);
       await fight('hands', BANDIT, FIGHT_MS.hands, () => count((p) => p.told.filter((t) => t.pn && !t.drop).length) >= 5);
       await armMelee(a);
+      seam(ctx, a, 'snapto: the shield bearer, both');
+      for (const [c, p] of [[a, AT_SHIELD.a], [b, AT_SHIELD.b]]) await c.cmd(`snapto:${p.x},${p.y},${p.z}`);
+      await ctx.sleep(3_000);
       await fight('shield', SHIELD, FIGHT_MS.shield, () => count((p) => p.blocks.length) >= 4);
-      seam(ctx, a, 'back to Seyda Neen; bounty:6000, so that the guards fight and no arrest window opens');
+      seam(ctx, a, 'back to Seyda Neen; bounty:6000, so that the guards fight');
       await go(town, '/^-2,-9$/', { a: TOWN, b: { x: TOWN.x + 200, y: TOWN.y + 100, z: TOWN.z } });
       await a.cmd('bounty:6000');
+      // The guard comes and says his line first, then he attacks (the greeting's own script, from 5000 on): the window is no arrest.
+      await a.waitFor('window.omw.state.uiMode === "Dialogue"', 45_000, 'a guard has come and speaks').then(() => ctx.sleep(1_500)).then(() => closeAll(a))
+        .catch((e) => ctx.log(`no guard spoke: ${String(e?.message ?? e).split('\n')[0].slice(0, 160)}`));
       await fight('guard', GUARD, FIGHT_MS.guard, () => false);
     } catch (e) { ctx.log(`the way was cut short: ${String(e?.message ?? e).split('\n')[0].slice(0, 300)}`); }
+    for (const stop of full) await stop();
     await ctx.sleep(2_000); // the last fall is looked at 0.4 s after its report
 
     const seen = pages();

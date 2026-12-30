@@ -20,6 +20,8 @@ namespace Settings
         using WithIndex::WithIndex;
 
         SettingValue<int> mGlobalMapCellSize{ mIndex, "Map", "global map cell size", makeClampSanitizerInt(1, 50) };
+        // OT3-1520: the world map's heights between their samples, and a soft coast (smoothmap.hpp).
+        SettingValue<bool> mWebSmoothWorldMap{ mIndex, "Map", "web smooth world map" };
         SettingValue<bool> mLocalMapHudFogOfWar{ mIndex, "Map", "local map hud fog of war" };
         SettingValue<int> mLocalMapResolution{ mIndex, "Map", "local map resolution", makeMaxSanitizerInt(1) };
         SettingValue<int> mLocalMapWidgetSize{ mIndex, "Map", "local map widget size", makeMaxSanitizerInt(1) };

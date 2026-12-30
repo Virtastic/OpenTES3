@@ -8,7 +8,8 @@
 - **Alone it cannot happen:** the line that writes 40 (INFO 22813145269358705) asks for BM_SadSeer 40 or more.
 - **Who:** a friend who lets the other do the talking on Solstheim. **What they lose:** one small quest and Geilir's prophecy. The captain's
   quest itself goes on and ends well for both.
-- **Severity:** low. **State:** open, not mended; the choice below is the maintainer's. Ticket OT3-3282.
+- **Severity:** low. **State:** choice 2 below is built behind `[rules] partyHoldSteps`, off by default (0c2d51149, finding
+  [1604](1604-lost-by-credit-alone.md)); switching it on is the maintainer's. Not played. Ticket OT3-3282.
 - **How it was found:** two friends on the road with the retail tables against the real server (seed 29): "my only friend" was not offered
   to the credited one. The credit itself is in that run's log; the driver, not a player, had set BM_SadSeer for the other friend.
 - **How many such steps there are** (counted over every dialogue line of the three files: a step whose line asks for another quest, and which

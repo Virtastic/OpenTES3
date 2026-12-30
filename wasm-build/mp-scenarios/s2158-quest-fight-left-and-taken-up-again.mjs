@@ -6,7 +6,8 @@
 // One client, about 9 minutes, script classes on. One verdict line for each way of leaving, and each way begins its own
 // fight if the one before it left none, so a failure hides nothing:
 //   VERDICT 13781  RECALL, cast with the use key (Mark was cast in the Reception Area).
-//   VERDICT 13782  DEATH: A falls to him, comes back in Seyda Neen, casts Recall.
+//   VERDICT 13782  DEATH: A falls to him, stands up in the throne room itself (Mournhold has no outdoors) and walks up to him.
+//   VERDICT 25440  ... and until then he leaves A alone: 15 s where A stood up, no health lost (finding 2544, OT3-3454).
 //   VERDICT 13783  RELOAD (F5) in the throne room.
 //      Back in the throne room: he attacks A, who has not struck him since; the server says it gave the order again
 //      (quest.fight_again, forwarded); then A strikes him, and there is no bounty.
@@ -18,21 +19,24 @@
 // WEAK ON PURPOSE, said here: during the duel his script calms the five guards for A (finding 188), so nobody might
 // report a blow at a calm Karrod either. "No bounty" is a check that must hold, not the proof; the proof is that he fights.
 // SEAMS (logged): quest: TR_Bamz 100, TR_Champion 20 and 70; gvar: KarrodFightStart 2 and 3 (the day's wait and the King's
-// two answers, s714 plays them); StartScript on the King; PositionCell for the door between the two rooms; sethp:, hitn:.
+// two answers, s714 plays them); StartScript on the King; PositionCell for the door between the two rooms; sethp: (upwards), a script's loss (_orders.mjs), hitn:.
 // IF THE COURT'S SIX WALKS DO NOT END in 90 s (never seen in a run: s1748), the script's own line is run as that script
 // (mwscriptas:) and the log says so: finding 1378 is about what comes after the order, whoever waited for it.
 // ASSUMPTIONS ONLY A RUN CAN CONFIRM: the Reception Area is a valid ?start= cell; Karrod reaches A within 45 s; a
-// character with about 340 health, refilled before each press, stands long enough for a Recall.
+// character with about 340 health, refilled before each press, stands long enough for a Recall. On 65b8c54f the Recall never took
+// in 8 presses under his blows: A now casts it from the far end of the room, before he is there.
 // ONE RULE IS NOT PRODUCTION'S: combatLogLingerSec 0 (15 there), so that a reload in the fight is a reload and not a death.
 // RETAIL DATA (Morrowind + Tribunal) + real tables + managed peer + TEST_HOOKS + a peer image with OT3-2588. Unrun.
 import assert from 'node:assert/strict';
 import { BOOT, SCRIPT_CLASSES_RULES, hitUntil, realTables, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
-import { LONG, STEP, barsOf, cellOf, globalOf, hasExpr, inCellExpr, reloadPage, toughen } from './_journey.mjs';
+import { LONG, STEP, barsOf, cellOf, globalOf, hasExpr, inCellExpr, poseOf, reloadPage, toughen } from './_journey.mjs';
 import { goodbye } from './_dialogue.mjs';
 import { snapTo } from './_dayone.mjs';
 import { prepareCast } from './_spell.mjs';
 import { MARK, MARKS, globalByHook, inDialogue, jump, runLine, seam, skipped, stageByHook, stored } from './_trib.mjs';
 import { verdicts } from './_verdicts.mjs';
+import { loseHealth } from './_orders.mjs';
+import { settledAfterRespawn } from './_probe.mjs';
 
 export const managedPeer = true;
 export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
@@ -42,7 +46,8 @@ export const bootTimeoutMs = 420_000;
 export const timeoutMs = 16 * 60_000;
 export const HALL = 'Mournhold, Royal Palace: Reception Area', THRONE = 'Mournhold, Royal Palace Throne Room';
 /** Where the hall's door to the throne room puts a player (Tribunal.esm), and that door's record. */
-export const THRONE_AT = { x: 1, y: 995, z: -44 }, HALL_DOOR = 'in_mh_door_02';
+/** FAR_END: the other end of the room, by the door behind the King (its path grid, 3,-1070). */
+export const THRONE_AT = { x: 1, y: 995, z: -44 }, FAR_END = { x: 3, y: -1000, z: -110 }, HALL_DOOR = 'in_mh_door_02';
 const KING = 'king hlaalu helseth', KARROD = 'karrod', KARROD_AT = { x: -188, y: -49, z: -93 }, QUEST = 'tr_champion';
 const FIGHTS_MS = 45_000, WALKS_MS = 90_000, CALM_MS = 25_000;
 
@@ -80,12 +85,13 @@ export default async function run(ctx) {
   const v = verdicts(ctx, {
     13781: "a quest's opponent fights on after a Recall (finding 1378)",
     13782: "a quest's opponent fights on after a death (finding 1378)",
+    25440: 'whoever fell to him is left alone until they walk up to him (finding 2544)',
     13783: "a quest's opponent fights on after a page reload (finding 1378)",
     13784: 'once he is beaten he leaves the player alone (finding 1378)',
   });
   await v.play(async () => {
     const a = await ctx.launchClient('duellist', '', { ...BOOT, startCell: HALL });
-    let full = 0;
+    let full = 0, fallen = 0;
     const fill = async () => { await a.cmd(`sethp:${full}`); await a.waitFor(`Number(String(window.omw.state.selfStats||"").split("/")[0]) >= ${full - 15}`, 15_000, 'health filled').catch(() => {}); };
     /** Recall by the use key, from wherever A stands, to the mark in the hall. */
     const ready = async () => { await a.cmd('learnspell:recall'); await a.cmd('stance:spell'); }; // learnspell: selects it
@@ -95,13 +101,18 @@ export default async function run(ctx) {
         await a.cmd(`sethp:${full}`); // he hits for 24 to 90 (bladepiece_01, Strength 150)
         await a.cmd(`setmp:${a.mpPool}`);
         await ctx.sleep(700); // the top-up is its own claim (s452)
+        // Then away from him, to the other end of the room, and at once: where A came in is where he stands already (26 December: eight presses there, a blow every two seconds, and the magicka of one paid for nothing).
+        if (await a.eval(inCellExpr(THRONE))) await snapTo(ctx, a, (await poseOf(a)).y > 0 ? FAR_END : THRONE_AT, { cell: THRONE, within: 300, what: 'the far end of the room' });
         await a.cmd('press:500');
         if (await a.waitFor(inCellExpr(HALL), 4_000, 'the Recall').then(() => true, () => false)) return;
+        // magicka lower than the pool: the spell was paid for, so a blow, a fizzle or a Mark that never held; still full: the press was not heard
+        ctx.log(`  Recall ${i + 1}: still here, magicka ${await a.eval('window.omw.state.selfMagicka||""')}, health ${await a.eval('window.omw.state.selfStats||""')}`);
       }
       throw new Error(`A's Recall never took: still in "${await cellOf(a)}" (magicka ${await a.eval('window.omw.state.selfMagicka||""')})`);
     };
     const enter = async () => {
       await a.waitFor(ALIVE, LONG, 'A is on their feet');
+      if (deaths(ctx, a) > fallen) { fallen = deaths(ctx, a); await settledAfterRespawn(ctx, a); }
       if (await a.eval(inCellExpr(THRONE))) return;
       if (!(await a.eval(inCellExpr(HALL)))) await recall();
       await fill();
@@ -174,11 +185,19 @@ export default async function run(ctx) {
     await way(13781, 'after a Recall', async (forks) => { await recall(); await copyGone(forks); });
     await way(13782, 'after a death', async (forks) => {
       const fell = deaths(ctx, a);
-      await a.cmd('sethp:15'); // A stands still
+      if (!await loseHealth(ctx, a, KING, 15)) ctx.log(`  the simulator never said 15; it has ${(await barsOf(a))?.c}`); // A stands still
       for (const until = Date.now() + 90_000; deaths(ctx, a) === fell; await ctx.sleep(500)) assert.ok(Date.now() < until, 'A did not fall in 90 s');
-      await a.waitFor(`!(${inCellExpr(THRONE)}) && ${ALIVE}`, LONG, 'A is up again, outside the throne room');
-      ctx.log(`  A fell and came back in "${await cellOf(a)}"`);
-      await copyGone(forks);
+      await a.waitFor(ALIVE, LONG, 'A is up again');
+      ctx.log(`  A fell and came back in "${await cellOf(a)}" at ${JSON.stringify(await poseOf(a))}`);
+      if (!(await a.eval(inCellExpr(THRONE)))) { v.skip(25440, 'A stood up outside the throne room'); await copyGone(forks); return; }
+      await ctx.sleep(7_000); // two reports of the peer, and the 5 s in which no foe begins a fight
+      const told = again(ctx);
+      await v.beat([25440], 'left alone where they stand up', async () => {
+        await fill();
+        assert.ok(!(await isAttacked(ctx, a, 15_000)), 'he came for A, who stood where they had stood up');
+        assert.equal(again(ctx) - told, 0, 'the server gave the order before A went to him');
+      });
+      await snapTo(ctx, a, { x: KARROD_AT.x, y: KARROD_AT.y + 350, z: KARROD_AT.z }, { cell: THRONE, within: 700, what: 'a few steps from Karrod' });
     });
     await way(13783, 'after a reload', async (forks) => {
       await reloadPage(a);
@@ -194,7 +213,7 @@ export default async function run(ctx) {
       await fill();
       const yielded = `(function(){var g=JSON.parse(window.omw.state.globalVars||"{}");for(var k in g)if(k.toLowerCase()==="karrodbeaten"&&Number(g[k])>=1)return true;return window.omw.state.uiMode==="Dialogue";})()`;
       let blows = -1;
-      for (let i = 0; i < 12 && blows < 0; i++) { await a.cmd(`sethp:${full}`); blows = await hitUntil(ctx, a, KARROD, yielded, { dmg: 60, every: 1_000, budgetMs: 5_000 }); }
+      for (let i = 0; i < 40 && blows < 0; i++) { await a.cmd(`sethp:${full}`); blows = await hitUntil(ctx, a, KARROD, yielded, { dmg: 60, every: 1_000, budgetMs: 2_000 }); }
       assert.ok(blows >= 0, `he never yielded (KarrodBeaten ${await globalOf(a, 'karrodbeaten')})`);
       await a.waitFor('window.omw.state.uiMode==="Dialogue"', 20_000, 'his greeting').catch(() => ctx.log('  (his yield greeting did not open)'));
       if (await inDialogue(a)) await goodbye(a).catch(() => {});

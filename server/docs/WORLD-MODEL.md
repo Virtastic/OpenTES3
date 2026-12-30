@@ -155,7 +155,8 @@ from the content files, so once per session is right. A repeated cell state does
 again, and an object the player's own engine already changed by script that session is skipped.
 When a human first-opens such a ref, their declared contents include their delta, so the seed has
 it taken back out and the row stays the base. The row then carries base + delta, and
-`invDeltas` stops naming the ref, so the gift is never shown twice. Taking the gift is the
+`invDeltas` stops naming the ref, so the gift is never shown twice; `gifts` names which records of
+the row were given, for the clothes an NPC wears (finding 2293). Taking the gift is the
 "no row" path of the take arithmetic. If the peer seeds a row from its own run of the script
 before the causer's attributed report arrives, the seed is corrected when the report arrives
 (`InvEcho.lateSeed`, within the echo window, once).

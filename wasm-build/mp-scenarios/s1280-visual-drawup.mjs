@@ -116,7 +116,10 @@ export const windowSize = process.env.DRAWUP_WINDOW || '1280,720';
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = (PLAN ? drawupMinutes(PLAN) : 20) * 60_000;
-export const serverRules = SERVER_RULES; // [time] scale = 0, [rules] restSky = "personal" (OT3-979)
+// DRAWUP_CLOCK=30: the clock runs as in the game, for what moves with the sun or a moon (OT3-3283, shadow edges). It starts at the hour asked for and is
+// half an hour to an hour and a half on when the first place is shot (the weather is waited for): noon is then about 13:00. One place a run.
+const CLOCK = Math.max(0, envNum('DRAWUP_CLOCK', 0));
+export const serverRules = SERVER_RULES.replace('scale = 0', `scale = ${CLOCK}`); // [time] scale = 0, [rules] restSky = "personal" (OT3-979)
 
 const errMsg = (e) => String(e?.message ?? e).split('\n')[0].slice(0, 400);
 const pad = (k) => String(k).padStart(3, '0');

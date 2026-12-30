@@ -28,6 +28,7 @@
 #   painted-except: [globs]   P2: gear whose shine is NOT painted in: painted scale 1
 #   grit: [globs]             P3: speck-dense metal: roughness at least 0.55, so it does not sparkle
 #   grain: [names]            OT3-2213: even materials that may repeat themselves small as grain up close
+#   aged-iron: {class, match}  one rule more, before the others, with [Shaders] web aged iron alone
 #   fallback:                 the name heuristic's class (NormalGen::classify) -> a class here
 #
 # The values: the glass-metal note's measured class table supersedes the pbr-lite note's first
@@ -66,6 +67,13 @@ classes:
   dwemer-trim: {f0: 0.55, roughness: 0.7, metal: 0.5, wet: false, normal: dwemer}    # verdigris
   arch-metal:  {f0: 0.55, roughness: 0.5, metal: 0.5, wet: false, normal: metal}     # matte patina, no painted shine
   lantern-iron: {f0: 0.55, roughness: 0.65, metal: 0.5, wet: false, normal: metal}
+  old-iron:    {f0: 0.25, roughness: 0.75, metal: 0.2, wet: false, normal: metal}     # dull black iron, see aged-iron below
+
+# OT3-3645 ([Shaders] web aged iron, ?agediron=1): door bands, window bars, locks and lanterns whose texture is painted dark (the
+# bands 39, 42, 34 of 255, none above 72). As arch-metal (tx_metal_* below; the Skaal's tx_s_metal_* as steel) they mirror a fifth of the bright horizon, more light than their own paint gives, and gleam white, in the shade too.
+# With the switch this rule comes before all others. Pewter, silver, brass, Dwemer and Daedric metal are not in it.
+aged-iron: {class: old-iron, match: ["tx_metal_strip_*", "tx_metal_iron_rusty*", "tx_rustedmetal*", "tx_metal_rust*", "tx_metal_square_01", "tx_metal_hlaalulock",
+    "tx_metal_lid", "tx_metal_de_knob", "tx_s_metal_strip", "tx_s_metal_lock"]}
 
 rules:
   # Exclusions first (the name rules' false positives).
@@ -211,6 +219,11 @@ grain:
   - tx_land_darkstone_grass
   - tx_m_sewer_wall_01
   - tx_ma_dirtash
+  - tx_ma_lava03
+  - tx_ma_lava05
+  - tx_ma_lava05a
+  - tx_ma_lava06a
+  - tx_ma_lavaflow
   - tx_ma_rock04
   - tx_ma_rock04a
   - tx_ma_sulphur_rock01

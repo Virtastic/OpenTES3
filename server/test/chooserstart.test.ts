@@ -47,9 +47,9 @@ function chooser(answer: () => Answer, abortSignal: unknown, search = '', sessio
   const timers: { f: () => void; ms: number }[] = [], on: Record<string, () => void> = {}, doc = { visibilityState: 'visible' };
   let asked = 0;
   try {
-    new Function('window', 'document', 'location', 'history', 'fetch', 'sessionStorage', 'localStorage', 'AbortSignal', 'setInterval', 'bootSingle', `${ask}\n${logic}\n${wiring}`)(
+    new Function('window', 'document', 'location', 'history', 'fetch', 'sessionStorage', 'localStorage', 'AbortSignal', 'setInterval', 'bootSingle', 'addEventListener', `${ask}\n${logic}\n${wiring}`)(
       win, Object.assign(doc, { getElementById: el, addEventListener(t: string, f: () => void) { on[t] = f; }, querySelector: () => null, querySelectorAll: () => [], createElement: () => el('new' + els.size) }),
-      location, { replaceState() {} }, fetch, store, store, abortSignal, (f: () => void, ms: number) => timers.push({ f, ms }), (_s: string, o: unknown) => { boots.push(o); return true; });
+      location, { replaceState() {} }, fetch, store, store, abortSignal, (f: () => void, ms: number) => timers.push({ f, ms }), (_s: string, o: unknown) => { boots.push(o); return true; }, () => {});
   } catch (e) { threw = e; }
   return { el, went, threw, boots, doc, on, asked: () => asked, tick: () => { for (const t of timers) t.f(); }, every: () => timers.map((t) => t.ms) };
 }

@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { observeClientUnderwater } from '../src/net/http';
 import { metrics, renderMetrics } from '../src/metrics';
+import { bootPage } from './outdoorpage';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const MW = join(ROOT, 'openmw', 'apps', 'openmw', 'mwrender');
@@ -45,6 +46,44 @@ int main() {
   const out = execFileSync(exe, { encoding: 'utf8' }).trim().split('\n');
   assert.equal(out[0], '2713.6 0 1656 0 2713.6 16384');
   assert.equal(out[1], '5', 'never below near + 1');
+});
+
+test('OT3-3384: in thick weather the picture ends just past the fog, in light weather nothing changes, and a change of weather never cuts', { ...eng, skip: (eng as { skip?: string }).skip ?? (hasGpp() ? false : 'no g++') }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'stormfar-'));
+  const src = join(dir, 't.cpp');
+  writeFileSync(src, `#include "${hpp}"
+#include <cstdio>
+int main() { float e, b, v; while (std::scanf("%f %f %f", &e, &b, &v) == 3) std::printf("%g\\n", MWRender::stormFarCap(e, b, v)); }`);
+  const exe = join(dir, 't');
+  execFileSync('g++', ['-std=c++17', src, '-o', exe]);
+  const cap = (rows: number[][]) => execFileSync(exe, { input: rows.map((r) => r.join(' ')).join('\n'), encoding: 'utf8' }).trim().split('\n').map(Number);
+  // weather.cpp addWeather: where each weather's fog ends (the page's reference 24576 x factor x (1 - offset)).
+  const end = (f: number, o: number, view: number) => Math.min(view, 24576 * f * (1 - o));
+  const thick = { foggy: [0.2, 0.3], ash: [0.2, 0.5], blight: [0.2, 0.6], blizzard: [0.16, 0.7] }, light = { clear: [1, 0], cloudy: [0.9, 0], overcast: [0.7, 0], rain: [0.5, 0.1] };
+  for (const view of [8192, 12288, 24576]) {
+    for (const [name, [f, o]] of Object.entries(thick)) {
+      const e = end(f!, o!, view), c = cap([[e, 0.9, view]])[0]!;
+      assert.ok(c * 0.9 >= e - 0.01, `${name}: the melting into the sky begins where the fog has closed (${e}, ${c})`);
+      assert.ok(c <= Math.max(2112.1, e / 0.9 * 1.031), `${name} at ${view}: ends soon after (${c})`);
+    }
+    for (const [name, [f, o]] of Object.entries(light)) assert.deepEqual(cap([[end(f!, o!, view), 0.9, view]]), [0], `${name} at ${view}`);
+    // Clear to blizzard, a unit of fog at a time: the cap comes in from the view distance by one step at most, and is never inside the fog.
+    const ends = Array.from({ length: 2000 }, (_, i) => view - (view - 1180) * (i / 1999)), caps = cap(ends.map((e) => [e, 0.9, view])).map((c) => c || view);
+    for (let i = 1; i < caps.length; i++) {
+      assert.ok(caps[i]! <= caps[i - 1]! && caps[i - 1]! - caps[i]! <= caps[i]! * 0.1, `${view}: from ${caps[i - 1]} to ${caps[i]} at once, wider than the melting`);
+      if (i === caps.length - 1) assert.ok(new Set(caps).size <= 90, `${view}: ${new Set(caps).size} projections, each one makes the kept draws anew`);
+      assert.ok(caps[i]! >= 2100, 'the sky dome and the stars (2000) stay whole');
+      assert.ok(caps[i]! >= Math.min(view, ends[i]!), `${view}: ${caps[i]} inside the fog (${ends[i]})`);
+    }
+  }
+  assert.deepEqual(cap([[3.4e38, 0.9, 12288], [0, 0.9, 12288], [2000, 0, 12288]]), [0, 0, 0], 'no fog, nothing to melt into: no cap');
+  const cpp = readFileSync(join(MW, 'renderingmanager.cpp'), 'utf8');
+  srcMatch(cpp, /isUnderwater \? underwaterFarCap\([^)]*\)\s*: mSkyBlending && Settings::fog\(\)\.mWebStormFar && mFog->isExterior\(\)\s*\? stormFarCap\(fogEnd, Settings::fog\(\)\.mSkyBlendingStart, mViewDistance, mFog->getOriginalFog\(\)\)/);
+});
+
+test('OT3-3384: the page turns it on, ?stormfar=0 leaves it out', page, () => {
+  const v = (q: string) => bootPage(`?stream&${q}`).cfg.get('Fog/web storm far');
+  for (const tier of ['low', 'mid', 'high']) assert.deepEqual([v(`tier=${tier}`), v(`tier=${tier}&stormfar=0`)], ['true', 'false']);
 });
 
 test('OT3-1340: the engine wiring -- the cap is read from the fog manager, feeds the projection, the uniform and the post-processor', eng, () => {

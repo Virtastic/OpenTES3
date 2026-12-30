@@ -315,7 +315,8 @@ test('OT3-983 (b7c67860): OSG\'s per-draw state calls stop before WebGL while th
 test('OT3-983 (b7c67860): the bridge casts state attributes by dynamic type and builds the draw matrices on first ask', opts, () => {
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   // glStateOf: nine dynamic_casts per draw before (osg::Object's virtual base: the runtime's slow path).
-  const gs = body(bridge, 'GlDrawState glStateOf(const osg::State& state)');
+  srcMatch(body(bridge, 'GlDrawState glStateOf(const osg::State& state)'), /return glStateFrom\(StateReads::of\(state\)\);/); // OT3-2587
+  const gs = body(bridge, 'GlDrawState glStateFrom(Reads& r)');
   srcNoMatch(gs, /dynamic_cast/);
   for (const c of ['blendFunc', 'blendEquation', 'depth', 'autoDepth', 'cullFace', 'frontFace', 'colorMask', 'polygonOffset'])
     srcMatch(gs, new RegExp(`gCasts\\.${c}\\.cast\\(`), c);
@@ -342,7 +343,9 @@ test('OT3-983 (b7c67860): the bridge casts state attributes by dynamic type and 
   srcMatch(b, /mNormal = gNormalMemo\.get\(key, \[&\] \{/);
   srcMatch(body(bridge, 'const RemappedProjection& projection() const'), /remapped\(gProjectionMemo, mProjectionGl\.ptr\(\), mProjection\);/);
   // OpenMW's projectionMatrix uniform goes through its own memo (the same per camera).
-  srcMatch(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out, const ProgramAsks* asks = nullptr,'), /remapped\(gProjectionUniformMemo, gl, mProjectionUniform\)/);
+  // (OT3-3491: in a function of its own, which a kept draw's shared block asks too.)
+  srcMatch(body(bridge, 'bool lookup(const UniformName& n, UniformValue& out, const ProgramAsks* asks = nullptr,'), /return projectionOf\(\*u, out\);/);
+  srcMatch(body(bridge, 'bool projectionOf(const osg::Uniform& u, UniformValue& out) const'), /remapped\(gProjectionUniformMemo, gl, mProjectionUniform\)/);
 });
 
 test('OT3-983 (b7c67860): a draw binds the per-draw and per-vertex slots only when its pipeline reads them', opts, () => {
@@ -391,7 +394,8 @@ test('OT3-983 (5e0d6f72 follow-up): a uniform ask finds its program location and
 test('OT3-983 (5e0d6f72 follow-up): glStateOf, the clip control, the texture units and the divisors read osg::State through kept stack nodes', opts, () => {
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   // ~20 State::getLastApplied* calls a draw, each out of line with a std::map find.
-  const gs = body(bridge, 'GlDrawState glStateOf(const osg::State& state)');
+  srcMatch(body(bridge, 'GlDrawState glStateOf(const osg::State& state)'), /return glStateFrom\(StateReads::of\(state\)\);/); // OT3-2587
+  const gs = body(bridge, 'GlDrawState glStateFrom(Reads& r)');
   srcNoMatch(gs, /state\.getLastApplied/);
   assert.equal((gs.match(/r\.mode\(r\./g) ?? []).length, 5);
   assert.equal((gs.match(/r\.attribute\(r\./g) ?? []).length, 7);
@@ -827,7 +831,7 @@ test('OT3-1025: the bridge answers a batch with value tokens, holds each token\'
   srcMatch(su, /token = u \? slot\.token\.of\(u, u->getModifiedCount\(\)\) : 0;/);
   const lookup = body(bridge, 'bool lookup(const UniformName& n, UniformValue& out, const ProgramAsks* asks = nullptr,');
   srcMatch(lookup, /token = 0;\s*u = leafUniform\(mState, n\.name, fromLeaf\);/, 'a leaf\'s answer has no token');
-  srcMatch(lookup, /out\.token = front\.remapped\.token;/, 'projectionMatrix: the remap memo\'s token (values and convention; round 8: through its front memo)');
+  srcMatch(body(bridge, 'bool projectionOf(const osg::Uniform& u, UniformValue& out) const'), /out\.token = front\.remapped\.token;/, 'projectionMatrix: the remap memo\'s token (values and convention; round 8: through its front memo)');
   const perf = read('wg_perf.hpp');
   srcMatch(body(perf, 'std::uint64_t of(T* source, unsigned sourceVersion)'), /if \(token == 0 \|\| held\.get\(\) != source \|\| version != sourceVersion\)\s*\{\s*held = source;\s*version = sourceVersion;\s*token = newValueToken\(\);/);
   // The batch: the program's slots once; no special() unless a subclass has values of its own.
@@ -1351,17 +1355,31 @@ test('OT3-1029 (round 13): a kept draw\'s frame and light-list blocks are shared
   // the bridge: joined in completeKeep before the sources are sorted, synced through KeepOps, swept
   const bridge = read(join('osg', 'osg_wgpu_bridge.cpp'));
   const complete = body(bridge, 'void completeKeep(KeepSlot& slot, const osgUtil::StateGraph* graph, osg::State& state, const osg::Geometry& g,');
-  assert.ok(complete.indexOf('shareKeptBlocks(slot, chain);') > 0 && complete.indexOf('shareKeptBlocks(slot, chain);') < complete.indexOf('r.sortSources()'));
+  assert.ok(complete.indexOf('shareKeptBlocks(slot, chain, inputs);') > 0 && complete.indexOf('shareKeptBlocks(slot, chain, inputs);') < complete.indexOf('r.sortSources()'));
   srcMatch(complete, /r\.shared\.clear\(\);[^\n]*\n\s*slot\.shared\.clear\(\);/);
   srcMatch(bridge, /bool syncShared\(omw::wg::keep::Shared& sh, const omw::wg::keep::Chain& c\) const/);
   srcMatch(bridge, /e\.scene\.moved\(src\.scene, value\);/);
   // a block two light lists pull apart in one pass: the second record moves to the block of its own sets
   srcMatch(bridge, /if \(sh\.seen == gKeepSerial\)/);
   srcMatch(bridge, /conflict = &sh;\s*return false;/);
-  srcMatch(bridge, /if \(rejoinShared\(\*slot, \*conflict, chain\)\)\s*v = omw::wg::keep::check\(/);
+  srcMatch(bridge, /if \(rejoinShared\(\*slot, \*conflict, chain, matrices\)\)\s*v = omw::wg::keep::check\(/);
   srcMatch(read('wg_keep.hpp'), /s->seen = ops\.pass\(\);/);
   srcMatch(bridge, /sweepSharedBlocks\(\); \/\/ OT3-1029 \(round 13\)/);
   srcMatch(bridge, /gens\.issued\(s\.location, r\.current\(s\)\.uniform,/);
+  // OT3-3491: a moved projection does not give the block up: remapped once, by the draw's own pass convention
+  // (another convention's block is refused before anything in it moves), and copied, as the bridge's buffer is
+  // the next camera's by the time the block is written. A record's own projection still refuses.
+  const syncShared = body(bridge, 'bool syncShared(omw::wg::keep::Shared& sh, const omw::wg::keep::Chain& c) const');
+  srcMatch(syncShared, /if \(e\.projects && e\.convention != inputs\.conventionKey\(\)\)\s*return false;/);
+  assert.ok(syncShared.indexOf('e.convention !=') < syncShared.indexOf('omw::wg::keep::sync('), 'before the sync');
+  srcMatch(syncShared, /src\.projection \? inputs\.projectionOf\(\*u, value\) : StateInputs::valuesOf\(\*u, value\)/);
+  srcMatch(body(bridge.slice(bridge.lastIndexOf('bool rejoinShared(')), 'bool rejoinShared('), /\(old\.projects && e->convention != old\.convention\)\)[^\n]*\s*continue;/);
+  srcMatch(bridge, /e->projects = old\.projects;\s*e->convention = old\.convention;/);
+  assert.ok(!body(keep, 'bool sync(Shared& s, const Chain& c, Ops& ops, std::uint64_t& refound)').includes('projection'));
+  srcMatch(body(keep, 'Verdict check(Record& r, const Chain& c, std::uint64_t geometry, std::uint64_t epoch, Ops& ops,'),
+    /if \(s\.projection\)\s*return Verdict::Uniform;/);
+  srcMatch(hpp, /s\.held = !v\.source && v\.floats && v\.count <= 16;/);
+  srcMatch(kept, /writeAnswer\(src\.uniform, src\.layout, token, src\.floats\(\),/);
   // the host test and the bench's counters
   assert.ok(read(join('test', 'wg_keep_test.cpp')).includes('sharedFrameBlock();'));
   srcMatch(read(join('tools', 'osg-bench', 'osg_bench.cpp')), /osg-bench: shared blocks: %llu joins, %llu made, %\.2f syncs a frame/);

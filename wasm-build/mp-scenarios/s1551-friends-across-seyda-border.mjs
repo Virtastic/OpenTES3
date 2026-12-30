@@ -33,7 +33,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readRecords, zstr, sub } from '../../server/tools/esm-reader.mjs';
 import { RETAIL, ROOT, acctName, partyUp } from './_phase.mjs';
-import { DOWNED_RULES, BOOT, STEP, SPACE, duel, downA, downedOf, reviverState, serverEvents } from './_downed.mjs';
+import { DOWNED_RULES, BOOT, STEP, SPACE, duel, downA, downedOf, keysToGame, reviverState, serverEvents } from './_downed.mjs';
 import { countOf, countUntil, srv, storedDocs, trade } from './_journey.mjs';
 
 export const managedPeer = true;
@@ -128,6 +128,7 @@ export default async function run(ctx) {
     if (i === 1) assert.fail(`finding 104: B is not prompted to revive A across the border\n${await reviverState(b)}`);
   }
   const revived0 = serverEvents(ctx, 'downed.revived', idA).length;
+  await keysToGame(b); // OT3-3455
   await b.keyHold(SPACE, 30_000, { until: () => serverEvents(ctx, 'downed.revived', idA).length > revived0 });
   assert.ok(serverEvents(ctx, 'downed.revived', idA).length > revived0,
     `finding 104: the hold across the border revived A (cancels: ${JSON.stringify(serverEvents(ctx, 'downed.revive_cancel', idA).slice(-2))}; ${await reviverState(b)})`);

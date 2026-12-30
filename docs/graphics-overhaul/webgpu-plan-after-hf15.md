@@ -16,7 +16,7 @@
 > | W12 free texture copies | OT3-1653 `e2ed3cc1e`, off by default (`?wgunref=1`) |
 > | W13 low tier to WebGL2 | answered: the live OOM lines were the 1.5 GiB request at boot, not WebGPU. No routing |
 > | W15 start memory | OT3-1820 `a4473377b` (it was ranked P3 on wrong numbers) |
-> | W16 split the WGSL | **drop**: the corpus costs 531 KB to download, not 2.9-4.9 MB (OT3-1865 `0680157ab`). It still holds 48.7 MB in the page's memory |
+> | W16 split the WGSL | **drop**: the corpus costs 531 KB to download, not 2.9-4.9 MB (OT3-1865 `0680157ab`). It still holds 48.7 MB in the page's memory: packed since (OT3-1865, `wgsl-pack.mjs`), unproven |
 > | open | W8 (s1715 GUI probe), W10, W11 (per-cell prewarm, shipped baseline), W14 (Firefox, maintainer); W2a is not needed once W2 is in |
 
 OT3-1065, notes only. One ordered plan that replaces the open-item lists of passes 304-315. Read at head

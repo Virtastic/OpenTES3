@@ -73,8 +73,11 @@
 #include "../wg_post.hpp"
 #include "../wg_shadows.hpp"
 #include "../wgpu_scene.hpp"
+#include "gen_bridge.hpp"
+#include "../gen/wg_count.hpp"
 #include "fast_uniforms.hpp"
 
+#include <osg/AlphaFunc>
 #include <osg/BlendEquation>
 #include <osg/BlendFunc>
 #include <osg/Camera>
@@ -112,17 +115,20 @@
 #include <apps/openmw/mwrender/pingpongcanvas.hpp>
 #include <apps/openmw/mwrender/postprocessor.hpp>
 #include <apps/openmw/mwrender/ripples.hpp>
+#include <apps/openmw/mwrender/vismask.hpp>
 #include <components/fx/technique.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/settings/settings.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/myguiplatform/myguiwebgpu.hpp>
+#include <components/nifosg/leastsize.hpp>
 #include <components/nifosg/particle.hpp>
 #include <components/terrain/compositemaprenderer.hpp>
 #include <components/terrain/terraindrawable.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -472,11 +478,9 @@ namespace
     // insertion with the define string of the current state (withShaderDefines, OT3-248).
     // Verified against a ?shaderlog=1 capture (2026-11-24): every recorded hash equals the
     // sha256 of a captured source.
-    const ShaderInfo& shaderInfo(const osg::Shader* sh, const osg::State& state)
+    // `state`: the one the scene is drawn with (its aliasing rewrites the source).
+    const ShaderInfo& shaderInfoFor(const osg::Shader* sh, const osg::State& state, const std::string& defineStr)
     {
-        const std::string defineStr = sh->getShaderDefines().empty()
-            ? std::string()
-            : DefineAccess::defineString(const_cast<osg::State&>(state), sh->getShaderDefines());
         auto& variants = gShaders[sh];
         auto it = variants.find(defineStr);
         if (it != variants.end())
@@ -505,6 +509,14 @@ namespace
         info.id = defineStr.empty() ? static_cast<const void*>(sh) : static_cast<const void*>(&info);
         observer().watch(sh);
         return info;
+    }
+
+    const ShaderInfo& shaderInfo(const osg::Shader* sh, const osg::State& state)
+    {
+        return shaderInfoFor(sh, state,
+            sh->getShaderDefines().empty()
+                ? std::string()
+                : DefineAccess::defineString(const_cast<osg::State&>(state), sh->getShaderDefines()));
     }
 
     ShaderSource shaderSource(const ShaderInfo& info, const osg::Shader*)
@@ -946,6 +958,19 @@ namespace
     {
         using Modes = osg::State::ModeMap;
         using Attributes = osg::State::AttributeMap;
+        // OT3-2587: what would be applied next, not what was.
+        static bool topMode(const osg::State& s, osg::StateAttribute::GLMode mode)
+        {
+            const auto it = modes(s).find(mode);
+            return it != modes(s).end() && !it->second.valueVec.empty()
+                && (it->second.valueVec.back() & osg::StateAttribute::ON);
+        }
+        static const osg::StateAttribute* top(
+            const Attributes& all, osg::StateAttribute::Type type, unsigned member = 0)
+        {
+            const auto it = all.find(osg::StateAttribute::TypeMemberPair(type, member));
+            return it != all.end() && !it->second.attributeVec.empty() ? it->second.attributeVec.back().first : nullptr;
+        }
         static const Modes& modes(const osg::State& s) { return static_cast<const StateAccess&>(s)._modeMap; }
         static const Attributes& attributes(const osg::State& s)
         {
@@ -1130,6 +1155,11 @@ namespace
         {
         }
         bool zeroToOne() const { return mZeroToOne; }
+        // The convention bits of the projection memo's key (its 17th double).
+        double conventionKey() const
+        {
+            return double((mConv.reversedZ ? 1 : 0) | (mConv.flipY ? 2 : 0) | (mZeroToOne ? 4 : 0));
+        }
 
         static void remap(osg::Matrixd& p, const PassConvention& conv, bool zeroToOne)
         {
@@ -1358,12 +1388,6 @@ namespace
         bool mSpecial = false;
 
     private:
-        // The convention bits of the projection memo's key (its 17th double).
-        double conventionKey() const
-        {
-            return double((mConv.reversedZ ? 1 : 0) | (mConv.flipY ? 2 : 0) | (mZeroToOne ? 4 : 0));
-        }
-
         // A GL projection (16 doubles) in this pass's WebGPU clip space, through `memo`.
         const RemappedProjection& remapped(omw::wg::perf::ValueMemo<17, RemappedProjection>& memo,
             const double* gl, RemappedProjection& into) const
@@ -1487,30 +1511,7 @@ namespace
             if (!u)
                 return false;
             if (n.projectionUniform)
-            {
-                // OpenMW's GL projection (vertex.glsl's clip transform) -> this pass's WebGPU clip
-                // space, as for osg_ProjectionMatrix. Without it an RTT camera that sets its own
-                // (the local map, localmap.cpp) draws upside down with GL depth.
-                const osg::FloatArray* f = u->getFloatArray();
-                if (!f || f->size() < 16)
-                    return false;
-                ProjectionUniformFront& front = gProjectionUniformFront;
-                const float* values = &(*f)[0];
-                const double convention = conventionKey();
-                if (!(front.valid && front.convention == convention
-                        && std::memcmp(front.gl, values, sizeof front.gl) == 0))
-                {
-                    double gl[16];
-                    for (int i = 0; i < 16; ++i)
-                        gl[i] = values[i];
-                    front.remapped = remapped(gProjectionUniformMemo, gl, mProjectionUniform);
-                    std::memcpy(front.gl, values, sizeof front.gl);
-                    front.convention = convention;
-                    front.valid = true;
-                }
-                out.token = front.remapped.token; // the memo's (keyed by the values and the convention)
-                return set(out, front.remapped.f, 16);
-            }
+                return projectionOf(*u, out);
             out.token = token;
             // OT3-1029 (round 9): the uniform and its modified count name these values (the scene's
             // frame slices: wg_perf.hpp ValueIdent), wherever they are answered from (a program
@@ -1547,6 +1548,32 @@ namespace
         }
 
     public:
+        // OpenMW's GL projection (vertex.glsl's clip transform) -> this pass's WebGPU clip space, as for
+        // osg_ProjectionMatrix. Without it an RTT camera that sets its own (the local map, localmap.cpp)
+        // draws upside down with GL depth. `out` points at the front's buffer: the next camera's ask
+        // overwrites it (a kept block copies it: KeptShared::moved).
+        bool projectionOf(const osg::Uniform& u, UniformValue& out) const
+        {
+            const osg::FloatArray* f = u.getFloatArray();
+            if (!f || f->size() < 16)
+                return false;
+            ProjectionUniformFront& front = gProjectionUniformFront;
+            const float* values = &(*f)[0];
+            const double convention = conventionKey();
+            if (!(front.valid && front.convention == convention && std::memcmp(front.gl, values, sizeof front.gl) == 0))
+            {
+                double gl[16];
+                for (int i = 0; i < 16; ++i)
+                    gl[i] = values[i];
+                front.remapped = remapped(gProjectionUniformMemo, gl, mProjectionUniform);
+                std::memcpy(front.gl, values, sizeof front.gl);
+                front.convention = convention;
+                front.valid = true;
+            }
+            out.source = nullptr;
+            out.token = front.remapped.token; // the memo's (keyed by the values and the convention)
+            return set(out, front.remapped.f, 16);
+        }
         // OT3-1029 (round 8): a program value's floats or ints as lookup() hands them out (no remap: a
         // projection uniform is answered every draw, never from a location); false for a double array
         // (its scratch buffer is lookup()'s) or no values. (OT3-1029 round 11: a kept draw's moved members.)
@@ -1639,11 +1666,9 @@ namespace
     };
 
     // ---- fixed-function state --------------------------------------------------------------------
-    GlDrawState glStateOf(const osg::State& state)
+    template <class Reads>
+    GlDrawState glStateFrom(Reads& r)
     {
-        // OT3-983: each attribute cast through its cache by dynamic type (gCasts), and read through
-        // its stack node (StateReads: no State call, no std::map find).
-        StateReads& r = StateReads::of(state);
         using SA = osg::StateAttribute;
         GlDrawState g;
         g.blend = r.mode(r.blend, GL_BLEND);
@@ -1687,6 +1712,26 @@ namespace
         g.alphaToCoverage = r.mode(r.alphaToCoverage, GL_SAMPLE_ALPHA_TO_COVERAGE);
         return g;
     }
+    GlDrawState glStateOf(const osg::State& state)
+    {
+        // OT3-983: each attribute cast through its cache by dynamic type (gCasts), and read through
+        // its stack node (StateReads: no State call, no std::map find).
+        return glStateFrom(StateReads::of(state));
+    }
+    // OT3-2587: the same questions, answered from the top of the stacks of a State that is never applied.
+    struct TopReads
+    {
+        const osg::State& state;
+        struct Unused
+        {
+        } blend, depthTest, cull, polygonOffset, alphaToCoverage, blendFunc, blendEquation, depth, cullFace, frontFace,
+            colorMask, polygonOffsetAttr;
+        bool mode(Unused&, osg::StateAttribute::GLMode mode) const { return StateAccess::topMode(state, mode); }
+        const osg::StateAttribute* attribute(Unused&, osg::StateAttribute::Type type) const
+        {
+            return StateAccess::top(StateAccess::attributes(state), type);
+        }
+    };
 
     // ---- geometry --------------------------------------------------------------------------------
     void addStream(DrawSource& d, std::uint64_t& version, const osg::Array* a, VertexSlot slot, std::uint32_t index)
@@ -1939,6 +1984,8 @@ namespace
     };
 
     Recorder gRecorder;
+    const osg::State* gDrawnState = nullptr; // OT3-2587: of the newest frame
+    OmwWgpu::GenBridge::DrawCheck gDrawCheck = nullptr; // OT3-2587: ?wgen=check, else null
     std::uint64_t gKeepFrame = 0; // OT3-1029 (round 11): moved at each scene frame start (Recorder::ensureFrame)
     // and the serial of the kept draws' StateSet memos: moved at each frame start and each camera's pass (a
     // camera culled after another drew may have changed a StateSet in its cull: OpenMW's cull callbacks)
@@ -2028,12 +2075,94 @@ namespace
         }
     }
 
+    // ---- OT3-2583: what a frame's draws are, by pass and kind (gen/wg_count.hpp). ?wgcount=1 only -----------
+    omw::wg::count::Table gCount;
+    bool gCounting = false; // set once from the address (EndFrameSwap), and by setCounting on a running page
+
+    bool counting()
+    {
+        return gCounting;
+    }
+
+    const omw::wg::count::Masks& countMasks()
+    {
+        using namespace MWRender;
+        static const omw::wg::count::Masks masks{ Mask_Actor | Mask_Player | Mask_FirstPerson, Mask_Object, Mask_Static,
+            Mask_Terrain, Mask_Groundcover, Mask_ParticleSystem | Mask_WeatherParticles, Mask_Effect,
+            Mask_Sky | Mask_Sun, Mask_Water | Mask_SimpleWater, Mask_GUI };
+        return masks;
+    }
+
+    // The kind of the drawable at the end of `path`, as it is culled.
+    omw::wg::count::Kind countKind(const osg::NodePath& path)
+    {
+        omw::wg::count::KindWalk walk(countMasks());
+        for (const osg::Node* node : path) // ObjectPaging gives a chunk of the active grid a light list callback
+            walk.step(node->getNodeMask(), [node] { return node->getCullCallback() != nullptr; });
+        return walk.kind();
+    }
+
+    omw::wg::count::Pass countPass(const osg::Camera* camera)
+    {
+        using namespace omw::wg::count;
+        const Pass pass = camera ? passOf(camera->getName()) : Pass::Other;
+        return pass == Pass::Shadow0 ? gCount.shadowPass(camera, 2.0 / std::abs(camera->getProjectionMatrix()(0, 0))) : pass;
+    }
+
+    // A leaf about to be drawn.
+    omw::wg::count::Cell& countLeaf(
+        osg::RenderInfo& info, const osgUtil::RenderLeaf& leaf, omw::wg::count::Kind kind)
+    {
+        using namespace omw::wg::count;
+        // The innermost StateSet that says so. An OVERRIDE from outside is not looked at: only the shadow pass has one.
+        int blend = -1, cutout = -1;
+        for (const osgUtil::StateGraph* g = leaf._parent; g && (blend < 0 || cutout < 0); g = g->_parent)
+        {
+            const osg::StateSet* set = g->getStateSet();
+            if (!set)
+                continue;
+            if (blend < 0)
+                if (const auto mode = set->getMode(GL_BLEND); mode != osg::StateAttribute::INHERIT)
+                    blend = (mode & osg::StateAttribute::ON) ? 1 : 0;
+            if (cutout < 0)
+                if (const auto* test
+                    = dynamic_cast<const osg::AlphaFunc*>(set->getAttribute(osg::StateAttribute::ALPHAFUNC)))
+                    cutout = test->getFunction() != osg::AlphaFunc::ALWAYS ? 1 : 0;
+        }
+        Cell& cell = gCount.at(countPass(info.getCurrentCamera()), kind,
+            blend == 1 ? Surface::Blended : cutout == 1 ? Surface::Cutout : Surface::Solid);
+        ++cell.leaves;
+        if (const osg::Geometry* geometry = leaf._drawable ? leaf._drawable->asGeometry() : nullptr)
+        {
+            for (const auto& set : geometry->getPrimitiveSetList())
+                cell.triangles += trianglesOf(set->getMode(), set->getNumIndices())
+                    * static_cast<std::uint64_t>(std::max(1, set->getNumInstances()));
+        }
+        else
+            ++cell.untold;
+        return cell;
+    }
+
+    void countFrame()
+    {
+        const double now = emscripten_get_now();
+        if (!gCount.frame(now))
+            return;
+        const std::string json = gCount.json();
+        EM_ASM({ globalThis.__omwWgCount = JSON.parse(UTF8ToString($0)); }, json.c_str());
+        gCount.restart(now);
+    }
+
     class EndFrameSwap : public osg::GraphicsContext::SwapCallback
     {
     public:
         explicit EndFrameSwap(osg::GraphicsContext::SwapCallback* previous)
             : mPrevious(previous)
         {
+            if (EM_ASM_INT({
+                    return typeof location !== "undefined" && /[?&]wgcount=1(&|#|$)/.test(location.search) ? 1 : 0;
+                }) != 0)
+                gCounting = true;
         }
 
         void swapBuffersImplementation(osg::GraphicsContext* gc) override
@@ -2079,6 +2208,9 @@ namespace
             sweepKeptDraws(); // OT3-1875 (before the blocks they share)
             sweepSharedBlocks(); // OT3-1029 (round 13)
             startGraphChurn(); // OT3-2413
+            gDrawnState = &state; // OT3-2587
+            if (counting())
+                countFrame(); // OT3-2583
             ++gKeepSerial;
             applyOcclusionResults(); // WG7: finished readbacks, for the next cull's getVisibleRatio
             frameFailed = !scene.beginFrame(f); // no surface this frame: skip its draws, retry next
@@ -2355,6 +2487,9 @@ namespace
         omw::wg::keep::Shared keep;
         OmwWgpu::KeptShared scene;
         std::uint64_t key = 0;
+        // OT3-3491: whether it holds the remapped projection, and the pass convention that was remapped for.
+        bool projects = false;
+        double convention = 0;
         std::array<std::vector<osg::ref_ptr<const osg::Referenced>>, omw::wg::keep::kMaxDepth> pins;
     };
     std::unordered_map<std::uint64_t, std::vector<std::shared_ptr<SharedEntry>>> gSharedBlocks;
@@ -2681,9 +2816,20 @@ namespace
     // value an earlier draw left in the program, which GL reads, depends on the draw order: not kept); its
     // level, object and modified count are kept, and the program's last-applied node for it (the replay).
     // Each texture unit read: the texture at its top. Then the geometry's stamp, the link epoch.
-    void shareKeptBlocks(KeepSlot& slot, const omw::wg::keep::Chain& chain); // (round 13, below KeepOps)
-    bool rejoinShared(KeepSlot& slot, omw::wg::keep::Shared& from, const omw::wg::keep::Chain& chain);
+    void shareKeptBlocks(KeepSlot& slot, const omw::wg::keep::Chain& chain, const StateInputs& inputs); // (round 13, below KeepOps)
+    bool rejoinShared(
+        KeepSlot& slot, omw::wg::keep::Shared& from, const omw::wg::keep::Chain& chain, const StateInputs& inputs);
     std::uint64_t sharedKey(std::uint32_t layoutId, std::uint64_t levels, const omw::wg::keep::Chain& chain);
+    // OT3-3486: the names no level of a refused draw's state gives, each said once: "value=" in the line of
+    // the draws not kept counts such draws, and the name is what leads to the state that leaves it out.
+    void noteUnanswered(const std::string& name)
+    {
+        static std::vector<std::string> said;
+        if (said.size() >= 32 || std::find(said.begin(), said.end(), name) != said.end())
+            return;
+        said.push_back(name);
+        std::printf("[gpu] draws not kept: no value for %s in the draw's own state (an earlier draw's is read)\n", name.c_str());
+    }
     void completeKeep(KeepSlot& slot, const osgUtil::StateGraph* graph, osg::State& state, const osg::Geometry& g,
         const StateInputs& inputs)
     {
@@ -2719,7 +2865,10 @@ namespace
             const osg::Uniform* top = static_cast<const osg::Uniform*>(omw::wg::keep::uniformTop(
                 sets, chain.depth, s.name, osg::StateAttribute::OVERRIDE, osg::StateAttribute::PROTECTED, level));
             if (!top || level < 0)
+            {
+                noteUnanswered(s.name); // OT3-3486
                 return refused(Unkept::Value);
+            }
             const GLint location = pcp->getUniformLocation(top->getNameID());
             const auto entry = location >= 0 ? applied.find(static_cast<unsigned>(location)) : applied.end();
             if (ks.value.source)
@@ -2756,7 +2905,7 @@ namespace
                 return refused(Unkept::Texture); // (the opaque depth copy, or a unit the state answers otherwise)
             r.textures.push_back(omw::wg::keep::TextureUse{ static_cast<std::uint8_t>(t.unit), top, t.src });
         }
-        shareKeptBlocks(slot, chain); // OT3-1029 (round 13): its frame and light blocks, shared with the records reading the same
+        shareKeptBlocks(slot, chain, inputs); // OT3-1029 (round 13): its frame and light blocks, shared with the records reading the same
         if (!r.sortSources())
             return refused(Unkept::State);
         r.geometry = geometryStamp(g);
@@ -2777,6 +2926,11 @@ namespace
     // wg_keep.hpp check()'s view of OSG.
     struct KeepOps
     {
+        const StateInputs& inputs; // OT3-3491: the draw's (its pass convention: a moved projection is remapped by it)
+        explicit KeepOps(const StateInputs& in)
+            : inputs(in)
+        {
+        }
         const void* uniformAt(const void* set, const std::string& name) const
         {
             const auto* ss = static_cast<const osg::StateSet*>(set);
@@ -2809,6 +2963,9 @@ namespace
                         return false;
                     }
                 }
+            // Another convention's (its projection is remapped otherwise): not this draw's, and left as it is.
+            if (e.projects && e.convention != inputs.conventionKey())
+                return false;
             std::uint64_t refound = 0;
             if (!omw::wg::keep::sync(sh, c, *this, refound))
             {
@@ -2824,15 +2981,18 @@ namespace
                 const omw::wg::keep::Source& src = sh.sources[i];
                 const auto* u = static_cast<const osg::Uniform*>(src.uniform);
                 OmwWgpu::UniformValue value;
-                if (!StateInputs::valuesOf(*u, value))
+                if (!(src.projection ? inputs.projectionOf(*u, value) : StateInputs::valuesOf(*u, value)))
                 {
                     sh.valid = false;
                     e.scene.valid = false;
                     return false;
                 }
-                value.source = u;
-                value.version = src.version;
-                value.token = 0;
+                if (!src.projection) // (the remapped one: no source, the memo's token)
+                {
+                    value.source = u;
+                    value.version = src.version;
+                    value.token = 0;
+                }
                 e.scene.moved(src.scene, value);
             }
             return true;
@@ -2843,7 +3003,7 @@ namespace
     // of its frame and light-list blocks that can be shared: one of the same layout whose sources resolve at the same levels
     // of the same StateSets and whose members hold the same idents, else a new one made from it. Its sources
     // of that block then leave its own level loop (Source::sharedAt) and the scene binds the shared block.
-    void shareKeptBlocks(KeepSlot& slot, const omw::wg::keep::Chain& chain)
+    void shareKeptBlocks(KeepSlot& slot, const omw::wg::keep::Chain& chain, const StateInputs& inputs)
     {
         omw::wg::keep::Record& r = slot.record;
         OmwWgpu::KeptDraw& k = slot.scene;
@@ -2867,7 +3027,7 @@ namespace
             if (idx.empty())
                 continue;
             const std::uint64_t key = sharedKey(kb.layoutId, levels, chain);
-            KeepOps ops;
+            KeepOps ops(inputs);
             std::vector<std::shared_ptr<SharedEntry>>& bucket = gSharedBlocks[key];
             std::shared_ptr<SharedEntry> entry;
             for (const std::shared_ptr<SharedEntry>& e : bucket)
@@ -2898,10 +3058,12 @@ namespace
                     s.entry = nullptr;
                     s.location = -1;
                     s.sharedAt = -1;
+                    e->projects = e->projects || s.projection;
                     e->keep.sources.push_back(std::move(s));
                 }
                 if (!e->keep.sortSources())
                     continue;
+                e->convention = inputs.conventionKey();
                 e->keep.setLevels(chain);
                 e->keep.owner = e.get();
                 e->keep.valid = true;
@@ -2967,7 +3129,8 @@ namespace
     // in this pass: it moves to a block of its own sets, found by key (in sync, the same sources in the same
     // order) or made as a copy of `from` brought to them (sync reads every source that differs: exact). False
     // when none can be made (the record then refuses).
-    bool rejoinShared(KeepSlot& slot, omw::wg::keep::Shared& from, const omw::wg::keep::Chain& chain)
+    bool rejoinShared(
+        KeepSlot& slot, omw::wg::keep::Shared& from, const omw::wg::keep::Chain& chain, const StateInputs& inputs)
     {
         omw::wg::keep::Record& r = slot.record;
         std::size_t ref = 0;
@@ -2981,12 +3144,13 @@ namespace
                 return false;
         const std::uint64_t key = sharedKey(old.scene.layoutId, from.levels, chain);
         std::vector<std::shared_ptr<SharedEntry>>& bucket = gSharedBlocks[key];
-        KeepOps ops;
+        KeepOps ops(inputs);
         std::shared_ptr<SharedEntry> entry;
         for (const std::shared_ptr<SharedEntry>& e : bucket)
         {
             if (e.get() == &old || !e->keep.valid || !e->scene.valid || e->keep.levels != from.levels
-                || e->scene.layoutId != old.scene.layoutId || e->keep.sources.size() != from.sources.size())
+                || e->scene.layoutId != old.scene.layoutId || e->keep.sources.size() != from.sources.size()
+                || (old.projects && e->convention != old.convention)) // OT3-3491: another pass's (the water's picture)
                 continue;
             bool same = true;
             for (std::size_t i = 0; i < from.sources.size() && same; ++i)
@@ -3009,6 +3173,8 @@ namespace
             e->scene = old.scene;
             e->scene.sliceSerial = ~0ull;
             e->key = key;
+            e->projects = old.projects;
+            e->convention = old.convention;
             if (!ops.syncShared(e->keep, chain))
                 return false;
             for (std::uint64_t m = from.levels; m; m &= m - 1)
@@ -3072,6 +3238,8 @@ namespace
         d.gl = glStateOf(state);
         StateInputs inputs(state, conv);
         d.inputs = &inputs;
+        if (gDrawCheck && camera)
+            gDrawCheck(*camera, g, inputs, d.gl, std::string(d.vertex.hash16), std::string(d.fragment.hash16));
         // OT3-1029 (round 11): the record the WebGPU leaf asked for (its drawable's, this draw), made with it.
         KeepSlot* const keep = gKeepAsk.drawable == &g && !dynamic ? gKeepAsk.slot : nullptr;
         const osgUtil::StateGraph* const keepGraph = gKeepAsk.graph;
@@ -3123,6 +3291,10 @@ namespace
         const float detailScale = std::sqrt(static_cast<float>(detail));
         const bool sorted = ps.getSortMode() != osgParticle::ParticleSystem::NO_SORT;
         const double visibility = ps.getVisibilityDistance();
+        // OT3-1195: a flame far off is drawn wider and dimmer, as in NifOsg::ParticleSystem::drawImplementation.
+        const auto* const nifSystem = dynamic_cast<const NifOsg::ParticleSystem*>(&ps);
+        const float wider = nifSystem ? nifSystem->getWiden(state) : 1.f;
+        const float dim = NifOsg::LeastSize::dim(wider);
         scratch.in.clear();
         for (int i = 0; i < ps.numParticles(); i += detail)
         {
@@ -3139,12 +3311,12 @@ namespace
             ParticleIn q;
             for (int k = 0; k < 3; ++k)
                 q.center[k] = p->getPosition()[k];
-            q.halfExtent = p->getCurrentSize() * detailScale;
+            q.halfExtent = p->getCurrentSize() * detailScale * wider;
             const osg::Vec4& c = p->getCurrentColor();
             q.rgba[0] = c.r();
             q.rgba[1] = c.g();
             q.rgba[2] = c.b();
-            q.rgba[3] = c.a() * p->getCurrentAlpha();
+            q.rgba[3] = c.a() * p->getCurrentAlpha() * dim;
             for (int k = 0; k < 3; ++k)
                 q.rotation[k] = p->getAngle()[k];
             q.s = p->getSTexCoord();
@@ -3194,8 +3366,9 @@ namespace
         stream(VertexSlot::TexCoord, scratch.uvs.data(), scratch.uvs.size() / 2, 2, false);
         // NifOsg::ParticleSystem::drawImplementation binds a constant normal before osgParticle's
         // draw (particle.cpp); objects.vert lights with normalize(gl_NormalMatrix * gl_Normal).
-        if (const auto* nif = dynamic_cast<const NifOsg::ParticleSystem*>(&ps))
+        if (const auto* nif = nifSystem)
         {
+            nif->turnNormal(state); // OT3-1320
             const osg::ref_ptr<osg::Vec3Array>& n = nif->*get(NifParticleNormalTag{});
             if (n.valid() && !n->empty())
                 stream(VertexSlot::Normal, &(*n)[0][0], 1, 3, true);
@@ -3534,6 +3707,12 @@ namespace
         }
     }
 
+    // OT3-2587 (gen_bridge.hpp setDrawable)
+    const osg::Drawable* gOurs = nullptr;
+    void (*gOursDraw)(osg::RenderInfo&) = nullptr;
+    bool (*gStageWants)(const osg::Camera&) = nullptr; // OT3-2576 (gen_bridge.hpp setStage)
+    void (*gStageDraw)(osg::RenderInfo&) = nullptr;
+
     bool nameHas(const osg::Drawable* d, const char* part)
     {
         return std::strstr(typeid(*d).name(), part) != nullptr;
@@ -3541,6 +3720,13 @@ namespace
 
     void Recorder::record(osg::RenderInfo& info, const osg::Drawable* drawable)
     {
+        // OT3-2587: the new path's one drawable (gen_bridge.hpp); null without ?wgen=1.
+        if (gOurs && drawable == gOurs)
+        {
+            if (ensureFrameAndPass(info))
+                gOursDraw(info);
+            return;
+        }
         // OT3-983: the drawables of nearly every draw (objects, terrain chunks) are exactly these
         // two classes, none of the special cases below (whose classes all differ): straight to the
         // generic recording, without five dynamic_casts and two type-name searches per draw.
@@ -3720,6 +3906,7 @@ namespace
                     // is not finished); drawn on without it, the far land lacked the layer for good.
                     if (stateset)
                         state.popStateSet();
+                    oneShots.frameWaits(); // OT3-1526: nor is a minimap tile that shows this land
                     break;
                 }
             }
@@ -4204,24 +4391,36 @@ namespace
             return;
         }
 
-        const std::vector<post::PassIO> plan = post::planPingPong(techniques);
         // OT3-963: omw_SamplerDistortion is this frame's Tex_Distortion (what PingPongCanvas binds on
         // GL) when recordDistortionBin drew into it this frame; otherwise the neutral texture.
         const osg::Texture* distortionTex = pp->getTexture(MWRender::PostProcessor::Tex_Distortion, frame % 2).get();
         const TextureSource* distortion
             = distortionMark.holds(distortionTex, frame) ? textureSource(distortionTex) : nullptr;
-        const std::uint64_t skipped = scene.deferredDraws();
-        std::size_t k = 0;
-        for (std::size_t index : filtered)
-        {
-            const Fx::DispatchNode& node = nodes[index];
-            state.pushStateSet(node.mRootStateSet);
-            state.apply();
-            for (const Fx::DispatchNode::SubPass& p : node.mPasses)
-                recordPostPass(state, p, plan[k++], distortion);
-            state.popStateSet();
-        }
-        if (scene.deferredDraws() != skipped)
+        // The chain, once; false when a pass drew nothing. OT3-3672: with smoothFirst its last pass draws a ping-pong
+        // target of the world's size, which is then stretched over the canvas.
+        const auto chain = [&](bool smoothFirst) {
+            int smoothed = post::Scene;
+            const std::vector<post::PassIO> plan = post::planPingPong(techniques, smoothFirst ? &smoothed : nullptr);
+            scene.ensurePostWork(post::workMask(plan)); // OT3-3639: also the target smoothFirst ends in
+            const std::uint64_t skipped = scene.deferredDraws();
+            std::size_t k = 0;
+            for (std::size_t index : filtered)
+            {
+                const Fx::DispatchNode& node = nodes[index];
+                state.pushStateSet(node.mRootStateSet);
+                state.apply();
+                for (const Fx::DispatchNode::SubPass& p : node.mPasses)
+                    recordPostPass(state, p, plan[k++], distortion);
+                state.popStateSet();
+            }
+            if (scene.deferredDraws() != skipped)
+                return false;
+            return !smoothFirst || scene.presentPostScene(smoothed);
+        };
+        // The last pass into a texture is another pipeline than the same pass onto the canvas. While that one compiles
+        // (the player moved the render scale), the chain is drawn as without the option rather than not at all.
+        const bool smooth = canvas.smoothsFirst(filtered, scene.postSceneScaled()) && chain(true);
+        if (!smooth && !chain(false))
         {
             // OT3-2100: a pass has no pipeline yet (it compiles off the main thread, OT3-1789) and drew
             // nothing. The last one had cleared the canvas to black, a middle one left the next pass an old
@@ -4230,6 +4429,8 @@ namespace
             scene.presentPostScene();
             return;
         }
+        if (smooth)
+            logOnce("post:smooth", "[gpu] post: edges smoothed at the world's size, then enlarged");
         logOnce("post:chain", "[gpu] post: omwfx chain recorded (" + std::to_string(filtered.size()) + " techniques)");
     }
 
@@ -4297,6 +4498,8 @@ namespace
         }
 
         bool readback() const { return mReadback; }
+
+        omw::wg::count::Kind countAs = omw::wg::count::Kind::Other; // OT3-2583: from the latest cull, ?wgcount=1 only
 
         // Finding 1422 (wg_keep.hpp ownCallback): the drawable it was made for, an address to compare and no more.
         const osg::Drawable* owner() const { return mOwner; }
@@ -4607,7 +4810,8 @@ namespace
         };
         if (!slot->record.valid || !slot->scene.valid)
             return miss(omw::wg::keep::Verdict::None);
-        KeepOps ops;
+        const StateInputs matrices(state, gRecorder.conv, slot->zeroToOne);
+        KeepOps ops(matrices);
         std::uint64_t refound = 0;
         const std::uint64_t stamp = cb->keepStamp(static_cast<const osg::Geometry&>(*drawable));
         omw::wg::keep::Verdict v = omw::wg::keep::check(slot->record, chain, stamp, gLinkCounter.links(), ops, gKeepChanged, refound);
@@ -4616,7 +4820,7 @@ namespace
         {
             omw::wg::keep::Shared* conflict = ops.conflict;
             ops.conflict = nullptr;
-            if (rejoinShared(*slot, *conflict, chain))
+            if (rejoinShared(*slot, *conflict, chain, matrices))
                 v = omw::wg::keep::check(slot->record, chain, stamp, gLinkCounter.links(), ops, gKeepChanged, refound);
         }
         if (v != omw::wg::keep::Verdict::Keep)
@@ -4647,7 +4851,6 @@ namespace
                 slot->scene.dirtyList.push_back(src.scene);
             ks.dirty = true;
         }
-        const StateInputs matrices(state, gRecorder.conv, slot->zeroToOne);
         if (!Scene::instance().drawKept(slot->scene, matrices))
         {
             slot->record.valid = false;
@@ -4692,6 +4895,12 @@ namespace
         void render(osg::RenderInfo& renderInfo, osgUtil::RenderLeaf* previous) override
         {
             osg::State& state = *renderInfo.getState();
+            omw::wg::count::Cell* counted = nullptr; // OT3-2583
+            if (counting() && _drawable && _drawable != gOurs && !state.getAbortRendering()) // gOurs: countFresh() has what it draws
+            {
+                const RecorderCallback* cb = recorderOf(_drawable->getDrawCallback());
+                counted = &countLeaf(renderInfo, *this, cb ? cb->countAs : omw::wg::count::Kind::Other);
+            }
             if (!fastLeafNow())
             {
                 gLastDrawnLeaf = nullptr; // OT3-1514
@@ -4739,6 +4948,8 @@ namespace
             {
                 gOwedApply = needApply;
                 gLastDrawnLeaf = nullptr; // OT3-1514: the scene bound the record's groups
+                if (counted)
+                    ++counted->kept;
                 if (_dynamic)
                     state.decrementDynamicObjectCount();
                 return;
@@ -4786,6 +4997,10 @@ namespace
             osgUtil::RenderBin* bin, osg::RenderInfo& info, osgUtil::RenderLeaf*& previous) override
         {
             const std::uint64_t opened = gRecorder.passesOpened;
+            // OT3-2576: the new path's casters; null without ?wgenshadow=1. First, so that nothing the old path has bound goes stale.
+            if (gStageWants && Scene::instance().ready() && info.getCurrentCamera() && gStageWants(*info.getCurrentCamera())
+                && gRecorder.ensureFrameAndPass(info))
+                gStageDraw(info);
             bin->drawImplementation(info, previous);
             if (Scene::instance().ready()
                 && clearsUndrawnStage(
@@ -4866,6 +5081,8 @@ namespace
                 if (!leaf && getCurrentStateGraph())
                     leaf = getCurrentStateGraph()->getStateSet();
                 cb->setLeaf(leaf);
+                if (counting())
+                    cb->countAs = countKind(getNodePath()); // OT3-2583
             }
         }
 
@@ -4903,6 +5120,103 @@ namespace omw::wg
             gQueryGeometries.erase(object);
         };
         std::printf("[gpu] scene bridge installed\n");
+        omw::gen::installGlue(); // OT3-2587: does nothing without ?wgen=1
+    }
+}
+
+// OT3-2587: what the new path asks of the bridge (gen_bridge.hpp).
+namespace OmwWgpu::GenBridge
+{
+    const TextureSource* textureSource(const osg::Texture* texture)
+    {
+        return ::textureSource(texture);
+    }
+
+    GlDrawState pushedGlState(const osg::State& state)
+    {
+        TopReads reads{ state };
+        return glStateFrom(reads);
+    }
+
+    const osg::Texture* pushedTexture(const osg::State& state, unsigned unit)
+    {
+        const auto* all = StateAccess::textureAttributes(state, unit);
+        const osg::StateAttribute* top = all ? StateAccess::top(*all, osg::StateAttribute::TEXTURE) : nullptr;
+        return top ? top->asTexture() : nullptr;
+    }
+
+    std::string shaderHash16(const osg::Shader* shader, osg::State& defines)
+    {
+        if (!shader || !gDrawnState)
+            return {};
+        return shaderInfoFor(shader, *gDrawnState,
+            shader->getShaderDefines().empty() ? std::string() : defines.getDefineString(shader->getShaderDefines()))
+            .hash16;
+    }
+
+    void setDrawable(const osg::Drawable* drawable, void (*draw)(osg::RenderInfo&))
+    {
+        gOurs = drawable;
+        gOursDraw = draw;
+    }
+
+    void setStage(bool (*wants)(const osg::Camera&), void (*draw)(osg::RenderInfo&))
+    {
+        gStageWants = wants;
+        gStageDraw = draw;
+    }
+
+    void setDrawCheck(DrawCheck check)
+    {
+        gDrawCheck = check;
+    }
+
+    bool counting()
+    {
+        return ::counting();
+    }
+
+    void countFresh(const osg::Camera& camera, const std::vector<omw::wg::count::Fresh>& shapes)
+    {
+        const omw::wg::count::Pass pass = countPass(&camera);
+        for (const omw::wg::count::Fresh& shape : shapes)
+            gCount.add(pass, countMasks(), shape);
+    }
+
+    bool passSettings(const osg::Camera* sceneCamera, unsigned frameNumber, PostSceneConfig& out)
+    {
+        MWRender::PostProcessor* pp = postProcessorOf(sceneCamera);
+        if (!pp)
+            return false;
+        out = postSceneConfig(*pp, frameNumber);
+        return true;
+    }
+
+    // As StateInputs::lookup answers it, but never from a program: ours was not applied, and the last one applied keeps
+    // what ITS objects set.
+    bool stateValue(osg::State& state, std::string_view name, UniformValue& out)
+    {
+        const auto& map = state.getUniformMap();
+        const auto it = map.find(std::string(name));
+        if (it == map.end() || it->second.uniformVec.empty() || !it->second.uniformVec.back().first)
+            return false;
+        return StateInputs::valuesOf(*it->second.uniformVec.back().first, out);
+    }
+
+    void remapProjection(osg::State& state, const PassConvention& convention, const float (&gl)[16], float (&out)[16])
+    {
+        osg::Matrixd p(gl);
+        StateInputs::remap(p, convention, StateInputs(state, convention).zeroToOne());
+        for (int i = 0; i < 16; ++i)
+            out[i] = static_cast<float>(p.ptr()[i]);
+    }
+
+    const TextureSource* stateTexture(osg::State& state, std::string_view sampler)
+    {
+        UniformValue unit;
+        if (!stateValue(state, sampler, unit) || !unit.ints || unit.count < 1 || unit.ints[0] < 0)
+            return nullptr;
+        return StateInputs(state, PassConvention()).texture(static_cast<std::uint32_t>(unit.ints[0]));
     }
 }
 
@@ -4914,6 +5228,9 @@ namespace Terrain::WebGpu
     {
         if (Scene::instance().ready())
             ownRecorder(drawable);
+        if (counting()) // OT3-2583
+            if (auto* cb = recorderOf(drawable.getDrawCallback()))
+                cb->countAs = omw::wg::count::Kind::Ground;
     }
 }
 
@@ -5029,5 +5346,15 @@ namespace MyGUIPlatform::WebGpu
     void drawBatch(osg::RenderInfo& renderInfo, const void* vertices, std::size_t vertexCount, std::size_t arrayBytes)
     {
         gRecorder.recordGuiBatch(renderInfo, vertices, vertexCount, arrayBytes);
+    }
+}
+
+// OT3-2583: the bridge half of omw_debug_wgcount (apps/openmw/engine.cpp, test builds: OMW_TEST_HOOKS is not set for
+// this file, link-openmw.sh). Counts from now on, or no longer, without a new page.
+namespace MWRender::WebGpu
+{
+    void setCounting(bool on)
+    {
+        gCounting = on;
     }
 }

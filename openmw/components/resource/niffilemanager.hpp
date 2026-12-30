@@ -58,6 +58,16 @@ namespace Resource
         static void setMeshFixCollision(bool enabled) { sMeshFixCollision = enabled; }
         static bool getMeshFixCollision() { return sMeshFixCollision; }
 
+        /// OT3-1190: whether the list's hair entries apply (`switch: hair`), from [Models] mesh fix hair (the page's
+        /// ?cleanhair=). Visual only, needs mesh fix alpha too. Default off; set once at startup like the cleanup switch.
+        static void setMeshFixHair(bool enabled) { sMeshFixHair = enabled; }
+        static bool getMeshFixHair() { return sMeshFixHair; }
+
+        /// OT3-1274: whether the water of the original's five waterfall meshes gathers speed as it falls (Nif::FallFlow),
+        /// from [Models] mesh fall speed (the page's ?fallspeed=). Visual only, needs no other switch. Default off.
+        static void setMeshFallSpeed(bool enabled) { sMeshFallSpeed = enabled; }
+        static bool getMeshFallSpeed() { return sMeshFallSpeed; }
+
         /// OT3-1131: whether the cleanup pass collapses static nodes so shapes under separate
         /// parents merge (Nif::collapseStaticNodes), from [Models] mesh merge nodes (the page's
         /// ?meshmerge=). The collision it feeds is bit-identical either way, so the browsers and the
@@ -76,13 +86,28 @@ namespace Resource
         static void setMeshFoliageNormals(bool enabled) { sMeshFoliageNormals = enabled; }
         static bool getMeshFoliageNormals() { return sMeshFoliageNormals; }
 
+        /// OT3-1123: one normal per vertex round the sides of a round thing modelled with a normal per side
+        /// (Nif::smoothFileNormals), from [Models] mesh smooth normals (the page's ?meshsmooth=). Visual only.
+        /// Default off.
+        static void setMeshSmoothNormals(bool enabled) { sMeshSmoothNormals = enabled; }
+        static bool getMeshSmoothNormals() { return sMeshSmoothNormals; }
+
+        /// OT3-2609: weigh the normals of buildings by the size of their faces (Nif::weighFileNormals).
+        /// Set before the first load.
+        static void setMeshFaceNormals(bool enabled) { sMeshFaceNormals = enabled; }
+        static bool getMeshFaceNormals() { return sMeshFaceNormals; }
+
     private:
         static std::atomic_bool sMeshCleanup;
         static std::atomic_bool sMeshFixAlpha;
         static std::atomic_bool sMeshFixCollision;
+        static std::atomic_bool sMeshFixHair;
+        static std::atomic_bool sMeshFallSpeed;
         static std::atomic_bool sMeshMergeNodes;
         static std::atomic_bool sMeshRepair;
         static std::atomic_bool sMeshFoliageNormals;
+        static std::atomic_bool sMeshSmoothNormals;
+        static std::atomic_bool sMeshFaceNormals;
         std::once_flag mMeshFixesOnce;
         Nif::MeshFixList mMeshFixes;
     };

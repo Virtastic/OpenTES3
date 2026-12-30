@@ -30,6 +30,9 @@ build-wasm64/
 *.bak
 play/openmw.js
 play/openmw.js.symbols
+play/gen-wgsl.txt
+play/gen-wgsl.txt.ground
+play/gen-wgsl.txt.cutout
 # OT3-1072: the free demo's package loader (built by wasm-build/package-demo.sh)
 play/openmw-demo.js
 *.br
@@ -86,6 +89,8 @@ deps/native/
 # Optional performance asset pack (built by wasm-build/build-assetpack.py from
 # third-party mod archives; never committed — see THIRD-PARTY-LICENSES.md).
 play/moddata/
+# The same archives in play order (server/tools/play-order.mjs, OT3-2208).
+play/playorder/
 
 # Extracted third-party mod archives (MOP / Project Atlas sources for
 # wasm-build/build-assetpack.py). Bethesda-derived meshes and textures — must
@@ -188,6 +193,7 @@ play/modlib.mjs
 # OT3-247 (WG5): pinned shader tools (fetch-shader-tools.sh) and the WGSL bake output (wgsl-bake.mjs)
 wasm-build/webgpu/.tools
 wasm-build/webgpu/wgsl/out/
+wasm-build/webgpu/wgsl/pack/
 wasm-build/webgpu/wgsl/corpus.host.json
 
 # OT3-645: the quest matrix runs (s710) write their JSON here; generated from retail data.

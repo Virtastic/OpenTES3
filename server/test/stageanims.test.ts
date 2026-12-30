@@ -79,3 +79,33 @@ test('finding 1450: every retail script with a terminal group is judged, and M.K
     assert.equal(Math.max(...writes), Number(value), `${script}.${v}: ${value} is the last value`);
   }
 });
+
+// Finding 1377: whom a line of dialogue frees of a spell that shows (M.FREED), and the stages that stand for it.
+test('finding 1377: M.FREED is every spell a line takes off somebody else by name, with the stages behind it', { skip: SKIP }, async () => {
+  const { readRecords, sub, zstr } = await import('../tools/esm-reader.mjs' as string) as { readRecords(f: string): Iterable<{ type: string; subs: [string, Buffer][] }>; sub(r: unknown, n: string): Buffer | undefined; zstr(b?: Buffer): string };
+  type Line = { text: string; asks: string[] };
+  const lines: Line[] = [];
+  for (const f of ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']) for (const r of readRecords(join(MW!, f))) {
+    if (r.type !== 'INFO') continue;
+    const asks: string[] = [];
+    r.subs.forEach(([n, b], i) => { const v = r.subs[i + 1]; if (n === 'SCVR' && v?.[0] === 'INTV') asks.push(`${zstr(b).slice(2)}${v[1].readInt32LE(0)}`.toLowerCase()); });
+    lines.push({ text: zstr(sub(r, 'BNAM')).toLowerCase().replace(/;.*$/gm, ''), asks });
+  }
+  const freed = new Map<string, Set<number>>();
+  for (const { text } of lines) for (const m of text.matchAll(/^\s*"?([^"\r\n>]+?)"?\s*->\s*removespell[\s,]+"?([^"\r\n]+?)"?\s*$/gm)) {
+    if (m[1] === 'player') continue;
+    const said = /^\s*journal[\s,]+"?([^"\r\n]+?)"?[\s,]+(\d+)/m.exec(text), key = `${m[1]}|${m[2]}|${said?.[1]}`;
+    freed.set(key, (freed.get(key) ?? new Set()).add(Number(said?.[2])));
+  }
+  const rows = [...readFileSync(LUA, 'utf8').matchAll(/\['([^']+)'\] = \{ quest = '([^']+)', at = \{([^}]*)\}, spell = '([^']+)' \}/g)];
+  assert.deepEqual(rows.map((r) => `${r[1]}|${r[4]}|${r[2]}`), [...freed.keys()]);
+  for (const [, who, quest, at, spell] of rows) {
+    const own = freed.get(`${who}|${spell}|${quest}`)!, all = [...at!.matchAll(/\[(\d+)\] = true/g)].map((m) => Number(m[1]));
+    assert.deepEqual([...own].filter((i) => !all.includes(i)), [], 'each stage of such a line');
+    const writes = (i: number) => lines.filter((l) => new RegExp(`^\\s*journal[\\s,]+"?${quest}"?[\\s,]+${i}\\s*$`, 'm').test(l.text));
+    for (const i of all.filter((x) => !own.has(x))) {
+      const by = writes(i);
+      assert.ok(by.length > 0 && by.every((l) => l.asks.some((a) => [...own].some((o) => a === `jx0${quest}${o}`))), `${quest} ${i} comes from one of those alone`);
+    }
+  }
+});

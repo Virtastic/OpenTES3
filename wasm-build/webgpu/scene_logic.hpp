@@ -1174,6 +1174,8 @@ namespace OmwWgpu
         {
             end(waiting);
             Entry& e = entryOf(camera);
+            if (mWaitsAt == mFrame)
+                e.incomplete = true;
             mOpen = &e;
             mTarget = target;
             mAtBegin = waiting;
@@ -1193,6 +1195,9 @@ namespace OmwWgpu
         // The newest frame drawn into the texture lacks nothing (false: never drawn into).
         bool whole(const void* target) const { return mWhole.count(target) != 0; }
         void lost(const void* camera) { entryOf(camera).incomplete = true; }
+        // OT3-1526: something every picture of this frame may show is not finished (a composite map of the far land that
+        // waits for a layer's pipeline): none that begins from here on is whole.
+        void frameWaits() { mWaitsAt = mFrame; }
         bool incomplete(const void* camera) const
         {
             const auto it = mCameras.find(camera);
@@ -1233,6 +1238,7 @@ namespace OmwWgpu
         const void* mTarget = nullptr;
         std::uint64_t mAtBegin = 0;
         std::uint64_t mFrame = 1;
+        std::uint64_t mWaitsAt = 0;
     };
 
     // ---- particles (WG7) ----------------------------------------------------------------------

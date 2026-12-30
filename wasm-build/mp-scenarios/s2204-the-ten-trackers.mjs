@@ -75,6 +75,11 @@ export default async function run(ctx) {
       await a.waitFor('window.omw.state.journalSynced === "true"', STEP, 'journal synced');
       await a.cmd(`gvar:${MARK}:${MARKS.a}`);
       maxHp[a.name] = await toughen(ctx, a, 7);
+      // A login gives a level-1 record its own health back (repairBases, 455 -> 30): z-s2204 died of the trackers 5 s after the first reload. From level 2 on it stays (s2201).
+      await a.cmd('setlevel:2');
+      const level = async () => (await ctx.serverStatus()).players.find((p) => p.name === a.name)?.level;
+      for (const until = Date.now() + STEP; await level() !== 2 && Date.now() < until;) await ctx.sleep(500);
+      assert.equal(await level(), 2, 'the server has the level');
     });
     let stop = keepFull(ctx, a);
     try {

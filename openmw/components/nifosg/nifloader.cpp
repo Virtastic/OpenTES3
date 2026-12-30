@@ -4,6 +4,7 @@
 
 #include "particlesort.hpp"
 
+#include <algorithm>
 #include <mutex>
 #include <string_view>
 
@@ -34,6 +35,7 @@
 #include <osgParticle/BoxPlacer>
 #include <osgParticle/ConstantRateCounter>
 #include <osgParticle/ModularProgram>
+#include <osgParticle/Operator>
 #include <osgParticle/ParticleSystem>
 #include <osgParticle/ParticleSystemUpdater>
 
@@ -58,6 +60,7 @@
 #include <components/nif/texture.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/extradata.hpp>
+#include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/skeleton.hpp>
@@ -66,6 +69,7 @@
 #include <components/settings/values.hpp>
 
 #include "fog.hpp"
+#include "leastsize.hpp"
 #include "matrixtransform.hpp"
 #include "particle.hpp"
 #include <components/resource/nifstats.hpp>
@@ -86,6 +90,70 @@ namespace
         }
 
         void apply(osg::Drawable& node) override { traverse(node); }
+    };
+
+    struct RemoveLodOverlapVisitor : public osg::NodeVisitor
+    {
+        RemoveLodOverlapVisitor()
+            : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+        {
+        }
+
+        void apply(osg::LOD& lod) override
+        {
+            traverse(lod);
+
+            // NiLODNode only uses the last child with a compatible range, osg::LOD uses all of them
+            // We must remove overlaps
+            std::vector<std::vector<Nif::NiLODNode::LODRange>> ranges;
+            for (unsigned int i = 0; i < lod.getNumRanges(); ++i)
+            {
+                Nif::NiLODNode::LODRange newRange{ lod.getMinRange(i), lod.getMaxRange(i) };
+                for (std::vector<Nif::NiLODNode::LODRange>& rangeVec : ranges)
+                {
+                    std::vector<Nif::NiLODNode::LODRange> newRangeVec;
+                    newRangeVec.reserve(rangeVec.size());
+
+                    for (const Nif::NiLODNode::LODRange& existing : rangeVec)
+                    {
+                        if (existing.mMinRange >= newRange.mMinRange && existing.mMaxRange <= newRange.mMaxRange)
+                            continue;
+
+                        if (existing.mMinRange >= newRange.mMinRange && existing.mMinRange < newRange.mMaxRange)
+                            newRangeVec.push_back({ newRange.mMaxRange, existing.mMaxRange });
+                        else if (existing.mMaxRange > newRange.mMinRange && existing.mMaxRange <= newRange.mMaxRange)
+                            newRangeVec.push_back({ existing.mMinRange, newRange.mMinRange });
+                        else if (existing.mMinRange < newRange.mMinRange && existing.mMaxRange > newRange.mMaxRange)
+                        {
+                            newRangeVec.push_back({ existing.mMinRange, newRange.mMinRange });
+                            newRangeVec.push_back({ newRange.mMaxRange, existing.mMaxRange });
+                        }
+                        else
+                            newRangeVec.push_back(existing);
+                    }
+                    rangeVec = std::move(newRangeVec);
+                }
+                ranges.push_back({ newRange });
+            }
+
+            std::vector<osg::ref_ptr<osg::Node>> originalChildren;
+            originalChildren.reserve(lod.getNumChildren());
+            for (unsigned int i = 0; i < lod.getNumChildren(); ++i)
+                originalChildren.push_back(lod.getChild(i));
+
+            lod.removeChildren(0, lod.getNumChildren());
+
+            unsigned int originalChildIndex = 0;
+            for (const auto& rangeVec : ranges)
+            {
+                for (const auto& range : rangeVec)
+                {
+                    if (range.mMinRange < range.mMaxRange && originalChildIndex < originalChildren.size())
+                        lod.addChild(originalChildren[originalChildIndex], range.mMinRange, range.mMaxRange);
+                }
+                originalChildIndex++;
+            }
+        }
     };
 
     void getAllNiNodes(const Nif::NiAVObject* node, std::vector<int>& outIndices)
@@ -151,6 +219,21 @@ namespace
             }
         }
     }
+
+#ifdef __EMSCRIPTEN__
+    // OT3-1213: the texture a shape is drawn with: its own, else that of the nearest node above it. Kept out of
+    // collectDrawableProperties, whose list is applied to the shape again.
+    const Nif::NiTexturingProperty* nearestTexture(const Nif::NiAVObject* nifNode, const Nif::Parent* parent)
+    {
+        const Nif::NiTexturingProperty* found = nullptr;
+        for (const auto& property : nifNode->mProperties)
+            if (!property.empty() && property->mRecordType == Nif::RC_NiTexturingProperty)
+                found = static_cast<const Nif::NiTexturingProperty*>(property.getPtr());
+        if (found != nullptr || parent == nullptr)
+            return found;
+        return nearestTexture(&parent->mNiNode, parent->mParent);
+    }
+#endif
 
     // NodeCallback used to have a node always oriented towards the camera. The node can have translation and scale
     // set just like a regular MatrixTransform, but the rotation set will be overridden in order to face the camera.
@@ -232,6 +315,15 @@ namespace
             }
         }
     }
+
+    // A program skips its first cull traversal, having no previous time to take a dt from. Age-only affectors need no
+    // dt, so run them here. Their beginOperate must not need a node path, as there is no traversal yet.
+    void applyToSavedParticles(osgParticle::ModularProgram& program, osgParticle::Operator& affector)
+    {
+        affector.beginOperate(&program);
+        affector.operateParticles(program.getParticleSystem(), 0.0);
+        affector.endOperate();
+    }
 }
 
 namespace NifOsg
@@ -310,6 +402,7 @@ namespace NifOsg
         unsigned int mVersion, mUserVersion, mBethVersion;
         Resource::BgsmFileManager* mMaterialManager{ nullptr };
         Resource::ImageManager* mImageManager{ nullptr };
+        const Nif::RoundedFile* mRounded{ nullptr }; // OT3-2501
 
         size_t mFirstRootTextureIndex{ ~0u };
         bool mFoundFirstRootTexturingProperty = false;
@@ -449,6 +542,9 @@ namespace NifOsg
 
             // Attach particle emitters to their nodes which should all be loaded by now.
             handleQueuedParticleEmitters(created, nif);
+
+            RemoveLodOverlapVisitor removeLodOverlaps;
+            created->accept(removeLodOverlaps);
 
             if (nif.getUseSkinning())
             {
@@ -1229,7 +1325,9 @@ namespace NifOsg
                 if (modifier->mRecordType == Nif::RC_NiParticleGrowFade)
                 {
                     const Nif::NiParticleGrowFade* gf = static_cast<const Nif::NiParticleGrowFade*>(modifier.getPtr());
-                    program->addOperator(new GrowFadeAffector(gf->mGrowTime, gf->mFadeTime));
+                    osg::ref_ptr<GrowFadeAffector> affector = new GrowFadeAffector(gf->mGrowTime, gf->mFadeTime);
+                    program->addOperator(affector);
+                    applyToSavedParticles(*program, *affector);
                 }
                 else if (modifier->mRecordType == Nif::RC_NiGravity)
                 {
@@ -1255,7 +1353,9 @@ namespace NifOsg
                     if (cl->mData.empty())
                         continue;
                     const Nif::NiColorData* clrdata = cl->mData.getPtr();
-                    program->addOperator(new ParticleColorAffector(clrdata));
+                    osg::ref_ptr<ParticleColorAffector> affector = new ParticleColorAffector(clrdata);
+                    program->addOperator(affector);
+                    applyToSavedParticles(*program, *affector);
                 }
                 else if (modifier->mRecordType == Nif::RC_NiParticleRotation)
                 {
@@ -1368,6 +1468,7 @@ namespace NifOsg
                 partctrl->mLifetime, partctrl->mLifetimeVariation);
             emitter->setShooter(shooter);
             emitter->setFlags(partctrl->mFlags);
+            emitter->setEvenTrail(Settings::shaders().mWebEvenTrails);
 
             if (partctrl->mRecordType == Nif::RC_NiBSPArrayController && partctrl->emitAtVertex())
             {
@@ -1440,6 +1541,28 @@ namespace NifOsg
         }
 #endif
 
+#ifdef __EMSCRIPTEN__
+        bool restsUnseen() const
+        {
+            return Settings::shaders().mWebRestUnseenParticles && ParticleRest::mayRest(mFilename.value());
+        }
+#endif
+
+        // OT3-1266: from which distance on steam, mist and smoke thin out before the eye; 0: they do not. A puff is as tall as
+        // the picture at 1.7 times its size. What shines (flames, most spells) is added to the picture and stays, and so does
+        // everything of a spell, whose caster stands in it.
+        float steamEyeFade(const osg::StateSet* stateset, float size) const
+        {
+            constexpr float leastSize = 30.f, mostDepth = 300.f;
+            if (!Settings::shaders().mWebSteamFade || size < leastSize || !stateset
+                || mFilename.value().starts_with("meshes/e/"))
+                return 0.f;
+            const auto* blend = static_cast<const osg::BlendFunc*>(stateset->getAttribute(osg::StateAttribute::BLENDFUNC));
+            if (!blend || blend->getDestination() != osg::BlendFunc::ONE_MINUS_SRC_ALPHA)
+                return 0.f;
+            return std::min(1.5f * size, mostDepth);
+        }
+
         void handleParticleSystem(const Nif::NiAVObject* nifNode, const Nif::Parent* parent, osg::Group* parentNode,
             SceneUtil::CompositeStateSetUpdater* composite, int animflags)
         {
@@ -1495,16 +1618,15 @@ namespace NifOsg
                 osg::ref_ptr<ParticleSystemController> callback(new ParticleSystemController(partctrl));
                 setupController(partctrl, callback, animflags);
                 emitter->setUpdateCallback(callback);
+#ifdef __EMSCRIPTEN__
+                if (restsUnseen())
+                    emitter->addCullCallback(new RestUnseenParticles);
+#endif
 
                 if (!(animflags & Nif::NiNode::ParticleFlag_AutoPlay))
                 {
                     partsys->setFrozen(true);
                 }
-
-                // Due to odd code in the ParticleSystemUpdater, particle systems will not be updated in the first frame
-                // So do that update manually
-                osg::NodeVisitor nv;
-                partsys->update(0.0, nv);
             }
 
             // modifiers should be attached *after* the emitter in the scene graph for correct update order
@@ -1512,12 +1634,64 @@ namespace NifOsg
             // localToWorldMatrix for transforming to particle space
             handleParticlePrograms(partctrl->mModifier, partctrl->mCollider, parentNode, partsys.get(), rf);
 
+            // ParticleSystemUpdater skips its first cull traversal too, leaving saved particles at size and alpha 0.
+            // Runs after the programs, since it computes them from the ranges the affectors set.
+            osg::NodeVisitor nv;
+            partsys->update(0.0, nv);
+
             std::vector<const Nif::NiProperty*> drawableProps;
             collectDrawableProperties(nifNode, parent, drawableProps);
             applyDrawableProperties(parentNode, drawableProps, composite, true, animflags);
 #ifdef __EMSCRIPTEN__
             if (Settings::shaders().mWebSelfLitParticles)
                 applySelfLitParticle(parentNode);
+#endif
+
+#ifdef __EMSCRIPTEN__
+            // OT3-1213: a flame is drawn brighter than white, under the display curve alone.
+            if (const Nif::NiTexturingProperty* const texturing = nearestTexture(nifNode, parent);
+                texturing != nullptr && !texturing->mTextures.empty() && texturing->mTextures[0].mEnabled
+                && !texturing->mTextures[0].mSourceTexture.empty()
+                && SceneUtil::WebClamps::isFlame(texturing->mTextures[0].mSourceTexture->mFile))
+            {
+                partsys->getOrCreateUserDataContainer()->addDescription("flame"); // OT3-1240, for SceneUtil::addLight
+                osg::StateSet* const stateset = parentNode->getOrCreateStateSet();
+                const auto* blend = static_cast<const osg::BlendFunc*>(stateset->getAttribute(osg::StateAttribute::BLENDFUNC));
+                SceneUtil::glowFlame(
+                    stateset, blend && blend->getDestination() == osg::BlendFunc::ONE, partctrl->mInitialSize);
+            }
+#endif
+
+#ifdef __EMSCRIPTEN__
+            // OT3-1195: a flame too small to be seen steadily is drawn wider and dimmer.
+            if (const float least = Settings::shaders().mWebParticleMinPixels; least > 0.f)
+                if (const osg::StateSet* ss = parentNode->getStateSet())
+                {
+                    const auto* blend = static_cast<const osg::BlendFunc*>(ss->getAttribute(osg::StateAttribute::BLENDFUNC));
+                    const auto* mat = static_cast<const osg::Material*>(ss->getAttribute(osg::StateAttribute::MATERIAL));
+                    const auto mode = mat ? mat->getColorMode() : osg::Material::OFF;
+                    const osg::Vec4f glow = mat ? mat->getEmission(osg::Material::FRONT_AND_BACK) : osg::Vec4f();
+                    if (LeastSize::fits(blend && blend->getSource() == osg::BlendFunc::SRC_ALPHA,
+                            blend && blend->getDestination() == osg::BlendFunc::ONE,
+                            blend && blend->getDestination() == osg::BlendFunc::ONE_MINUS_SRC_ALPHA,
+                            ss->getAttribute(osg::StateAttribute::ALPHAFUNC) != nullptr,
+                            mode == osg::Material::DIFFUSE || mode == osg::Material::AMBIENT_AND_DIFFUSE,
+                            std::max({ glow.x(), glow.y(), glow.z() })))
+                        partsys->setLeastPixels(least);
+                }
+#endif
+
+#ifdef __EMSCRIPTEN__
+            // OT3-1320: lit from above, not by how the object was turned.
+            if (Settings::shaders().mWebEvenLight)
+            {
+                const osg::StateSet* ss = parentNode->getStateSet();
+                const auto* blend = ss
+                    ? static_cast<const osg::BlendFunc*>(ss->getAttribute(osg::StateAttribute::BLENDFUNC))
+                    : nullptr;
+                const bool additive = blend && blend->getDestination() != osg::BlendFunc::ONE_MINUS_SRC_ALPHA;
+                partsys->setFacesUp(SceneUtil::WebClamps::isEvenlyLit(mFilename.value(), additive));
+            }
 #endif
 
             // OT3-1271: an additive system that writes no depth is order independent: skip the per-frame
@@ -1546,6 +1720,18 @@ namespace NifOsg
             updater->addParticleSystem(partsys);
             parentNode->addChild(updater);
 
+#ifdef __EMSCRIPTEN__
+            // OT3-1720: a system no camera sees is stepped five times a second. The emitter got its callback above.
+            if (restsUnseen())
+                for (unsigned int i = 0; i < parentNode->getNumChildren(); ++i)
+                {
+                    osg::Node* const child = parentNode->getChild(i);
+                    const auto* program = dynamic_cast<const osgParticle::Program*>(child);
+                    if (child == updater.get() || (program && program->getParticleSystem() == partsys.get()))
+                        child->addCullCallback(new RestUnseenParticles);
+                }
+#endif
+
             osg::Node* toAttach = partsys.get();
 
             if (rf == osgParticle::ParticleProcessor::RELATIVE_RF)
@@ -1559,10 +1745,37 @@ namespace NifOsg
             }
 
             if (Loader::getSoftEffectEnabled())
+            {
+                const float size = partsys->getDefaultParticleTemplate().getSizeRange().maximum;
+                const float eyeFade = steamEyeFade(parentNode->getStateSet(), size);
                 SceneUtil::setupSoftEffect(*partsys,
                     {
-                        .mSize = partsys->getDefaultParticleTemplate().getSizeRange().maximum,
+                        .mSize = size,
+                        .mFalloffDepth = eyeFade > 0.f ? eyeFade : 300.f,
+                        .mFalloff = eyeFade > 0.f,
+                        .mByAngle = eyeFade <= 0.f,
                     });
+            }
+        }
+
+        /// OT3-2501: the arrays go on past the file's own vertices, and the finer triangles take the place of the old.
+        static void applyRounded(osg::Geometry& geometry, const Nif::RoundedShape& rounded)
+        {
+            auto& vertices = static_cast<osg::Vec3Array&>(*geometry.getVertexArray());
+            const std::size_t own = vertices.size();
+            vertices.reserve(own + rounded.mAdded.size());
+            for (const Nif::RoundVertex& v : rounded.mAdded)
+                vertices.push_back(v.mPosition);
+            if (auto* normals = dynamic_cast<osg::Vec3Array*>(geometry.getNormalArray()))
+                Nif::appendNormals(*normals, rounded.mAdded);
+            if (auto* colors = dynamic_cast<osg::Vec4Array*>(geometry.getColorArray()))
+                Nif::appendMeans(*colors, rounded.mAdded);
+            for (unsigned i = 0; i < geometry.getNumTexCoordArrays(); ++i)
+                if (auto* uv = dynamic_cast<osg::Vec2Array*>(geometry.getTexCoordArray(i)); uv && uv->size() == own)
+                    Nif::appendMeans(*uv, rounded.mAdded);
+            geometry.removePrimitiveSet(0, geometry.getNumPrimitiveSets());
+            geometry.addPrimitiveSet(new osg::DrawElementsUShort(osg::PrimitiveSet::TRIANGLES,
+                static_cast<unsigned>(rounded.mTriangles.size()), rounded.mTriangles.data()));
         }
 
         void handleNiGeometryData(const Nif::NiAVObject* nifNode, const Nif::Parent* parent, osg::Geometry* geometry,
@@ -1672,6 +1885,10 @@ namespace NifOsg
                     new osg::Vec2Array(static_cast<unsigned>(uvlist[uvSet].size()), uvlist[uvSet].data()),
                     osg::Array::BIND_PER_VERTEX);
             }
+
+            if (mRounded != nullptr)
+                if (const auto it = mRounded->find(niGeometry); it != mRounded->end())
+                    applyRounded(*geometry, it->second);
 
             // osg::Material properties are handled here for two reasons:
             // - if there are no vertex colors, we need to disable colorMode.
@@ -2863,6 +3080,8 @@ namespace NifOsg
                             alphaprop->destinationBlendMode(), !alphaprop->noSorter(), hasSortAlpha, *node);
                         handleAlphaTesting(alphaprop->useAlphaTesting(), getTestMode(alphaprop->alphaTestMode()),
                             alphaprop->mThreshold, *node);
+                        if (alphaprop->mWasBlended)
+                            node->getOrCreateStateSet()->setUserValue(Misc::OsgUserValues::sWasBlended, true);
                         break;
                     }
                     case Nif::RC_BSShaderPPLightingProperty:
@@ -3029,12 +3248,13 @@ namespace NifOsg
         }
     };
 
-    osg::ref_ptr<osg::Node> Loader::load(
-        Nif::FileView file, Resource::ImageManager* imageManager, Resource::BgsmFileManager* materialManager)
+    osg::ref_ptr<osg::Node> Loader::load(Nif::FileView file, Resource::ImageManager* imageManager,
+        Resource::BgsmFileManager* materialManager, const Nif::RoundedFile* rounded)
     {
         LoaderImpl impl(file.getFilename(), file.getVersion(), file.getUserVersion(), file.getBethVersion());
         impl.mMaterialManager = materialManager;
         impl.mImageManager = imageManager;
+        impl.mRounded = rounded;
         return impl.load(file);
     }
 

@@ -5,7 +5,7 @@
 // (its peers are disconnected before the world is saved), dropped the rows of the cells it held (445).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { cpSync, writeFileSync } from 'node:fs';
 import { join as pathJoin } from 'node:path';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -93,4 +93,73 @@ test('finding 705: and after a clean restart of the server', async (t) => {
   await r.close();
   const again = await boot(t, dir);
   assert.deepEqual(await again.standing(), ['skaal_hunter']);
+});
+
+// Finding 2528: the ask itself. The script has counted its hunter when it asks; the server may stop, or be killed, before anybody stands there.
+const asks = (peer: TestClient) => peer.inbox.events.filter((e) => e.name === 'QuestSpawn' && (e.value as { recordId: string }).recordId === 'skaal_hunter').map((e) => e.value as { forId: number; x: number });
+const back = async (t: test.TestContext, r: Awaited<ReturnType<typeof boot>>) => {
+  const a = await TestClient.connect(r.server.port);
+  t.after(() => a.close());
+  await a.joinExisting('Avis');
+  return { a, me: await r.enter(a) };
+};
+
+test('finding 2528: a hunter asked for and not named when the server stops is asked for again after it, once', async (t) => {
+  const dir = tmpDataDir();
+  const r = await boot(t, dir);
+  const peer = await r.peerIn('simpeer-one');
+  const a = await TestClient.connect(r.server.port);
+  await a.joinAsNew('Avis');
+  const before = (await r.enter(a)).id;
+  a.sendEvent('ObjectSpawnRequest', { tempId: 1, recordId: 'skaal_hunter', cellKey: CELL, x: 4096, y: 4096, z: 0, rotZ: 0, count: 1, actor: true });
+  await peer.waitUntil(() => asks(peer).length === 1, 'the ask');
+  assert.equal(asks(peer)[0]!.forId, before);
+  await r.close(); // the simulator had not named it
+  const again = await boot(t, dir);
+  const next = await again.peerIn('simpeer-two');
+  const { me } = await back(t, again);
+  await next.waitUntil(() => asks(next).length > 0, 'asked for again', 15_000);
+  assert.deepEqual([asks(next)[0]!.forId, asks(next)[0]!.x], [me.id, 4096]);
+  next.sendEvent('ObjectSpawnRequest', { tempId: 9, recordId: 'skaal_hunter', cellKey: CELL, x: 4096, y: 4096, z: 0, rotZ: 0, count: 1, actor: true, forId: me.id });
+  await next.waitEvent('ObjectSpawnAck', (v) => (v as { tempId: number }).tempId === 9);
+  await settle(4500); // two passes
+  assert.equal(asks(next).length, 1, 'once');
+  assert.deepEqual(await again.standing(), ['skaal_hunter']);
+  assert.equal(again.server.playerStore.getCached(me.charId)?.spawnAsks, undefined, 'and nothing is left of it');
+});
+
+test('finding 2528: and one that stands is on disk at once: a server that is killed does not take it', async (t) => {
+  const dir = tmpDataDir(), killed = tmpDataDir();
+  const r = await boot(t, dir);
+  const peer = await r.peerIn('simpeer-one');
+  const a = await TestClient.connect(r.server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Avis');
+  const me = await r.enter(a);
+  await r.place(a, peer, me.id, 'skaal_hunter');
+  await settle(300);
+  cpSync(dir, killed, { recursive: true }); // what a killed server leaves: no sweep, no close()
+  const again = await boot(t, killed);
+  assert.deepEqual(await again.standing(), ['skaal_hunter']);
+});
+
+test('finding 2528: his cell cannot be written: the ask stays on the record until it can', async (t) => {
+  const r = await boot(t, tmpDataDir());
+  const peer = await r.peerIn('simpeer-one');
+  const a = await TestClient.connect(r.server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Avis');
+  const me = await r.enter(a);
+  const cells = (r.server.world as unknown as { cells: { flushKey(k: string): Promise<void> } }).cells, write = cells.flushKey.bind(cells);
+  let tried = 0;
+  cells.flushKey = async (k) => { if (k !== CELL) return write(k); tried++; }; // a failed write leaves the cell unwritten, and says so in the log only
+  const kept = () => r.server.playerStore.getCached(me.charId)?.spawnAsks?.map((x) => x.rec);
+  await r.place(a, peer, me.id, 'skaal_hunter');
+  await settle(4500); // two passes
+  assert.deepEqual(kept(), ['skaal_hunter'], 'a server that is killed now still knows of him');
+  assert.ok(tried >= 2, `tried again: ${tried}`);
+  cells.flushKey = write;
+  await a.waitUntil(() => kept() === undefined, 'written, and over', 10_000);
+  assert.deepEqual(await r.standing(), ['skaal_hunter']);
+  assert.equal(asks(peer).length, 1, 'and nobody was asked for twice');
 });

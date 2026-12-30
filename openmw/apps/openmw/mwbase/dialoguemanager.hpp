@@ -3,6 +3,7 @@
 
 #include <list>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,6 +65,8 @@ namespace MWBase
 
         // MP: every topic the player knows (mKnownTopics, what NPCs offer), serialized ids.
         virtual std::vector<std::string> getKnownTopicIds() const = 0;
+        // MP (OT3-3591): how many those are, without writing them out.
+        virtual std::size_t getKnownTopicCount() const = 0;
 
         virtual void addChoice(std::string_view text, int choice) = 0;
         virtual const std::vector<std::pair<std::string, int>>& getChoices() const = 0;
@@ -76,6 +79,9 @@ namespace MWBase
 
         virtual void keywordSelected(std::string_view keyword, ResponseCallback* callback) = 0;
         virtual void goodbyeSelected() = 0;
+        /// Finding 2668: the base disposition a goodbye said now would leave with `actor`, whom the player is talking to.
+        /// Nothing where the open talk is with somebody else.
+        virtual std::optional<int> settledDisposition(const MWWorld::Ptr& actor) = 0;
         virtual void questionAnswered(int answer, ResponseCallback* callback) = 0;
 
         enum TopicType

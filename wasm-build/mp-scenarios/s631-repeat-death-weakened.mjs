@@ -43,10 +43,12 @@ const chatSays = async (c, re) => JSON.parse(await c.eval('window.omw.state.chat
 const KEPT = ['gold_001', 'iron dagger'];
 
 async function dieOnce(ctx, c, n) {
+  // Counted from here, not from the start: a first death answered twice (finding 2807) stood for the second one.
+  const before = srv(ctx, 'respawn.sent').length;
   await drown(c, ctx);
   const by = Date.now() + 300_000;
   let lastSaid = 0;
-  while (Date.now() < by && srv(ctx, 'respawn.sent').length < n) {
+  while (Date.now() < by && srv(ctx, 'respawn.sent').length <= before) {
     if (Date.now() - lastSaid > 20_000) {
       lastSaid = Date.now();
       ctx.log(`  death ${n}: waiting to drown (peer ${await c.eval('window.omw.state.selfStats')}, client hp ${await c.eval('window.omw.state.hp')})`);
@@ -54,12 +56,12 @@ async function dieOnce(ctx, c, n) {
     await ctx.sleep(1_000);
   }
   const sent = srv(ctx, 'respawn.sent');
-  assert.ok(sent.length >= n, `death ${n}: the server logged no respawn.sent (never drowned, or the death never reached the server)`);
+  assert.ok(sent.length > before, `death ${n}: the server logged no respawn.sent (never drowned, or the death never reached the server)`);
   await c.cmd('walk:0,0,1'); // let go of the sneak-hold drown() left running
   await c.waitFor('(function(){var m=/^(\\d+)\\//.exec(window.omw.state.selfStats||""); return !!m && Number(m[1]) > 0;})()',
     STEP, `death ${n}: the peer reports a living avatar after the respawn`);
   await ctx.sleep(6_000); // the respawn teleport, the avatar rebuild and the first bar reports settle
-  return sent[n - 1];
+  return sent[before];
 }
 
 export default async function run(ctx) {

@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from '../src/server';
 import { CellStore, emptyCellDoc, pruneCharacters } from '../src/persist/cellstore';
-import { TestClient, tmpDataDir } from './helpers';
+import { TestClient, tmpDataDir, readPlayerDoc } from './helpers';
 
 test('two players take the same item: one wins, the other is told gone', async (t) => {
   const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
@@ -53,6 +53,60 @@ test('two players take the same item: one wins, the other is told gone', async (
   const again = (await a.waitEvent('ObjectTakeResult', (v) => (v as { opId: number }).opId === 33)).value as { ok: boolean; reason?: string };
   assert.equal(again.ok, false);
   assert.equal(again.reason, 'gone');
+});
+
+// Finding 2351: the sealed scroll one laid down oneself: its script hides it (reported, it is one's own), then the page asks for it.
+test('2351: an own drop hidden by its script and then taken is gone, and leaves no row behind', async (t) => {
+  const server = await startServer({ requireGameData: false, dataDir: tmpDataDir(), port: 0, host: '127.0.0.1' });
+  t.after(() => server.close());
+  const a = await TestClient.connect(server.port);
+  t.after(() => a.close());
+  await a.joinAsNew('Alice');
+  await a.waitEvent('PlayerList');
+  a.sendCellChange('0,0', 0, 0, 0);
+  await a.waitEvent('WorldCellState');
+  a.sendEvent('ObjectSpawnRequest', { tempId: 1, recordId: 'gold_001', cellKey: '0,0', x: 0, y: 0, z: 0, rotZ: 0, count: 1 });
+  const net = ((await a.waitEvent('ObjectSpawnAck')).value as { netId: number }).netId;
+  const rows = () => Object.keys((server.world as unknown as { cells: { getCached(k: string): { enabled?: object } | undefined } }).cells.getCached('0,0')?.enabled ?? {}).filter((k) => k.startsWith('n:'));
+  a.sendEvent('ObjectEnabled', { net, cellKey: '0,0', enabled: false });
+  for (const end = Date.now() + 5000; rows().length === 0 && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(rows().length, 1, 'hidden');
+  a.sendEvent('ObjectTakeRequest', { opId: 7, net, cellKey: '0,0', native: true, itemId: 'gold_001', n: 1 });
+  assert.equal(((await a.waitEvent('ObjectTakeResult')).value as { ok: boolean }).ok, true);
+  assert.deepEqual(rows(), []);
+  a.sendEvent('ObjectEnabled', { net, cellKey: '0,0', enabled: false }); // the hiding comes after the take
+  a.sendEvent('ObjectTakeRequest', { opId: 8, net, cellKey: '0,0' });
+  assert.equal(((await a.waitEvent('ObjectTakeResult', (v) => (v as { opId: number }).opId === 8)).value as { reason?: string }).reason, 'gone');
+  assert.deepEqual(rows(), []);
+});
+
+// Finding 2351: the page says it like any book: the take, and one more in the pack (objects.lua noScriptGift). Gone before its next look at the pack.
+for (const first of ['the take', 'the report'] as const) test(`2351: picked up off the ground and gone at once, ${first} heard first: once on the record`, async (t) => {
+  const dataDir = tmpDataDir(t), server = await startServer({ requireGameData: false, dataDir, port: 0, host: '127.0.0.1' });
+  t.after(() => server.close());
+  const join = async (name: string) => {
+    const c = await TestClient.connect(server.port);
+    t.after(() => c.close());
+    const { welcome } = await c.joinAsNew(name);
+    await c.waitEvent('PlayerList');
+    c.sendCellChange('0,0', 0, 0, 0);
+    await c.waitEvent('WorldCellState');
+    return { c, char: String(welcome['characterId']) };
+  };
+  const { c: a } = await join('Alice'), { c: b, char } = await join('Bob');
+  b.sendEvent('PlayerInventory', { items: [{ id: 'gold_001', n: 5 }], isrc: 1 });
+  a.sendEvent('ObjectSpawnRequest', { tempId: 1, recordId: 'bk_treasuryreport', cellKey: '0,0', x: 0, y: 0, z: 0, rotZ: 0, count: 1 });
+  const net = ((await a.waitEvent('ObjectSpawnAck')).value as { netId: number }).netId;
+  const says = [() => b.sendEvent('ObjectTakeRequest', { opId: 7, net, cellKey: '0,0', native: true, itemId: 'bk_treasuryreport', n: 1 }),
+    () => b.sendEvent('PlayerItemAcquired', { id: 'bk_treasuryreport', n: 1 })];
+  for (const say of first === 'the take' ? says : says.reverse()) say();
+  assert.equal(((await b.waitEvent('ObjectTakeResult')).value as { ok: boolean }).ok, true);
+  await new Promise((r) => setTimeout(r, 150));
+  b.ws.terminate(); await b.closed;
+  await new Promise((r) => setTimeout(r, 150));
+  await server.world.drain(); await server.flush();
+  const inv = (readPlayerDoc(dataDir, char) as { inventory?: { id: string; n: number }[] }).inventory ?? [];
+  assert.deepEqual(inv.filter((i) => i.id === 'bk_treasuryreport').map((i) => i.n), [1]);
 });
 
 test('a take from out of reach is refused, not dropped on the floor', async (t) => {

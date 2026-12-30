@@ -28,7 +28,8 @@ namespace MWDialogue
     private:
         Topic& getTopic(const ESM::RefId& id);
 
-        void addEntryStamped(const ESM::RefId& id, int index, const std::function<StampedJournalEntry()>& make);
+        void addEntryStamped(const ESM::RefId& id, int index, const std::function<StampedJournalEntry()>& make,
+            bool quiet = false);
 
         bool isThere(const ESM::RefId& topicId, const ESM::RefId& infoId = ESM::RefId()) const;
 
@@ -55,7 +56,7 @@ namespace MWDialogue
             int dayOfMonth) override;
 
         void addEntryNamed(const ESM::RefId& id, int index, std::string_view actorName, int day, int month,
-            int dayOfMonth) override;
+            int dayOfMonth, bool quiet = false) override;
 
         void setJournalIndex(const ESM::RefId& id, int index) override;
         ///< Set the journal index without adding an entry.

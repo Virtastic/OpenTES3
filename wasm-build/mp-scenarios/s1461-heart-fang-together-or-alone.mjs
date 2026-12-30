@@ -30,7 +30,7 @@
 //   4. B kills B's Heart-Fang: 69 and B's ring; on A's screen he still stands; A's journal is
 //      unmoved; the server holds a `dead` fact of B's on his ref and none for A.
 //   5. A, in turn, kills A's Heart-Fang: 69 and A's own ring; B holds exactly one ring.
-//   6. The stored records agree (both 69, one ring each); both relog and keep them.
+//   6. The stored records agree (both 70, one ring each); both relog and keep them.
 // [sharing] scriptClasses is on, as production will have it: his BecomeWerewolf and StartCombat are orders of
 // a client class script, which the server drops with the switch off (finding 184).
 // THE HOOKS, plainly: quest: for the SEAM; mwscript: PositionCell into the ring (as s1222: ?start= has no
@@ -42,7 +42,7 @@
 //   - the peer runs Heart-Fang once per phase, so A's AiFollow and B's StartCombat are each their own;
 //   - hitn: on a following companion is not a crime for A.
 // SKIPS without Bloodmoon.esm or the phase tables. RETAIL DATA + managed peer + TEST_HOOKS.
-// Unrun at commit time.
+// First run 28 December: right up to B's kill, where 70 (his key) had followed 69 within the second.
 import assert from 'node:assert/strict';
 import { BOOT, SCRIPT_CLASSES_RULES, killUntil, ownerToken, probeAll, realTables, srvEvents, standingExpr, waitClasses } from './_phase.mjs';
 import { countOf, relogFresh, toughen } from './_journey.mjs';
@@ -64,6 +64,9 @@ export const HUT = "Skaal Village, Shaman's Hut", HUT_VIA = 'furn_com_cauldron_0
 /** Where the Outer Ring's gate puts a player. */
 export const ARRIVE = { x: 382, y: -1712, z: -208 };
 export const FANG = 'tharsten heart-fang2', HOUND = 'bm_werewolf_maze1', RING = 'bm_ring_hircine';
+/** His body holds key_hircine2, whose script writes 70 as soon as it is in a pack; the server hands it to the killer at once
+ *  (quest.corpse_loot), so 69 stands for a moment only. */
+const KEY = 'key_hircine2', DONE = 70;
 const HUNT = 'bm_wildhunt';
 export const FANG_AT = { x: 854, y: -1485, z: -244 };
 const BY_FANG = { x: 1020, y: -1330, z: -250 }, FAR = { x: 1800, y: -265, z: -280 };
@@ -126,6 +129,9 @@ export default async function run(ctx) {
     ctx.log('ok 1: A heard Heart-Fang (60) and went together (62); B still at 30');
 
     // --- 2. He follows A; B's stands.
+    // He starts to follow once he has seen A near him (AiFollow: followDistance + 384 u and in sight, looked at twice a second).
+    // A's own copy of him stands up half a second after the talk: a jump at once left him where he was (28 December).
+    await ctx.sleep(4_000);
     await snapTo(ctx, a, { x: FANG_AT.x + 700, y: FANG_AT.y + 500, z: FANG_AT.z }, { cell: INNER, within: 300, what: 'away from his place' });
     await a.waitFor(`(function(){var r=JSON.parse(window.omw.state.actorProbe||"{}")[${JSON.stringify(FANG)}];var p=JSON.parse(window.omw.state.pose||"null");return !!r&&!!p&&Math.hypot(r.x-p.x,r.y-p.y)<400;})()`,
       90_000, `Heart-Fang never followed A (Heart-Fang on A's screen ${JSON.stringify(await fang(a))})`);
@@ -154,11 +160,13 @@ export default async function run(ctx) {
     const kb = await killUntil(ctx, b, FANG, { dmg: 900, every: 1_000, budgetMs: 120_000 });
     assert.ok(kb.n >= 0, `B never killed Heart-Fang (${kb.why ?? kb.how})`);
     noDeath(ctx, b.name, 'fighting Heart-Fang');
-    await stageIs(b, HUNT, 69, "Heart-Fang's death (heartfanghuntScript OnDeath)");
+    await stageIs(b, HUNT, DONE, "Heart-Fang's death (heartfanghuntScript OnDeath 69) and his key (hircinekey2Script 70)");
+    assert.equal(await countOf(b, KEY), 1, 'B did not get his key from the body');
     assert.equal(await countOf(b, RING), 1, "B did not get the Ring of Hircine from B's kill");
     await ctx.sleep(4_000);
     assert.ok(await a.eval(standingExpr(FANG)), `Heart-Fang died on A's screen too: ${JSON.stringify(await fang(a))}`);
-    assert.notEqual(await stage0(a, HUNT), 69, "B's kill wrote A's journal");
+    assert.ok(Number(await stage0(a, HUNT)) < 69, "B's kill wrote A's journal");
+    assert.equal(await countOf(a, KEY), 0, "B's kill gave A the key");
     assert.equal(await countOf(a, RING), 0, "B's kill gave A the ring");
     let da = new Set(), db = new Set();
     for (const until = Date.now() + 60_000; Date.now() < until; await ctx.sleep(2_000)) {
@@ -167,28 +175,28 @@ export default async function run(ctx) {
     }
     assert.ok(db.has(keys[0]), `the server holds no dead fact of B's on Heart-Fang ${keys[0]} (B's: ${JSON.stringify([...db])})`);
     assert.ok(!da.has(keys[0]), "B's kill of Heart-Fang was filed on A too");
-    ctx.log("ok 4: B killed B's Heart-Fang (69, B's ring, B's dead fact); A's still stands");
+    ctx.log("ok 4: B killed B's Heart-Fang (69 and 70, B's ring and key, B's dead fact); A's still stands");
 
     // --- 5. A kills A's.
     await snapTo(ctx, a, BY_FANG, { cell: INNER, within: 400, what: 'beside Heart-Fang' });
     const ka = await killUntil(ctx, a, FANG, { dmg: 900, every: 1_000, budgetMs: 120_000 });
     assert.ok(ka.n >= 0, `A never killed Heart-Fang (${ka.why ?? ka.how})`);
     noDeath(ctx, a.name, 'fighting Heart-Fang');
-    await stageIs(a, HUNT, 69, "A's Heart-Fang's death");
+    await stageIs(a, HUNT, DONE, "A's Heart-Fang's death and his key");
     assert.equal(await countOf(a, RING), 1, "A did not get the Ring of Hircine");
     assert.equal(await countOf(b, RING), 1, "A's kill changed B's ring count");
-    ctx.log('ok 5: A killed A\'s Heart-Fang (69, A\'s ring); B holds one ring');
+    ctx.log('ok 5: A killed A\'s Heart-Fang (69 and 70, A\'s ring); B holds one ring');
   } finally { for (const s of stops) await s(); }
 
   // --- 6. Records and relogs.
   for (const m of MARKS) {
-    const d = await storedUntil(ctx, m, (x) => storedStage(x, HUNT) === 69);
-    assert.equal(storedStage(d, HUNT), 69, `the stored record marked ${m} does not hold BM_WildHunt 69`);
+    const d = await storedUntil(ctx, m, (x) => storedStage(x, HUNT) === DONE);
+    assert.equal(storedStage(d, HUNT), DONE, `the stored record marked ${m} does not hold BM_WildHunt ${DONE}`);
   }
   a = await relogFresh(ctx, a, 'hf-a', { ...BOOT, startCell: HUT });
   b = await relogFresh(ctx, b, 'hf-b', { ...BOOT, startCell: HUT });
-  await stageIs(a, HUNT, 69, 'after the relog');
-  await stageIs(b, HUNT, 69, 'after the relog');
+  await stageIs(a, HUNT, DONE, 'after the relog');
+  await stageIs(b, HUNT, DONE, 'after the relog');
   assert.deepEqual([await countOf(a, RING), await countOf(b, RING)], [1, 1], 'a ring was lost or doubled across the relogs');
   noLuaErrors(a, b);
   ctx.log("PASS: one Heart-Fang, two hunts: A's companion and B's rival, each dead by its own hand, each with its own ring");

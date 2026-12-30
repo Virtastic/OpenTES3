@@ -139,6 +139,10 @@ the square root: a 2.0 fall runs 1.41x too fast, a 0.5 fall 0.71x too slow.
 
 ### 6. Paged falls beyond the active grid (a check, not yet seen)
 
+**Corrected 2026-12-24 (OT3-1402): they should move.** The Vivec falls are auto-play (`NiBSAnimationNode`, flags 0x2a), so
+their scroll is a cull callback, which the far copy keeps; see `effects-forcefields-ghostfence-akulakhan-crater.md`. Not
+seen in a picture. The text below is as first written.
+
 Outside the active grid the falls are paged (`typeFilter` takes `REC_ACTI` far too, `objectpaging.cpp:60-80`): the
 copy drops particle systems (`:208-211`, so no mist far off, which is fine) and is merged as static geometry, so the
 `NiUVController`'s update callback and the web's per-frame `osg_TextureMatrix0` do not come with it. **The far falls
@@ -191,12 +195,36 @@ A static ripple emitter at the foot of each fall that ends within 40 units of it
 - **Cap:** the nearest 4 in the map's 2,560-unit square (low: 2), because the blobber loops over every emitter for
   every texel (`ripples_blobber.frag:20`).
 
+**January, off, `?fallripple=1` (OT3-1248, branch `ot3-jan-falls`, not run, not seen).** What differs from the text above:
+- The list of the falls is the water's own, shared with WF3 (`mwrender/fallfoot.hpp`), not in `RipplesSurface` and not in the class
+  file. The stamps go in with the swimmers', so WebGPU's compute pass has them without a change, and no shader changed.
+- **Within 1,100 units of the player, not in the whole square:** the water fades the map out at 1,024 units, so a fall farther off
+  would keep it awake for rings nobody sees. A fall fades in between 1,100 and 850.
+- The radius is 0.6 of half the width, 43 units for a fall of the usual size, 29 for the small ones inside (not raised to 40).
+- **Cost.** Four stamps are little; the map that stays awake is not. By WR1's estimate its two passes take 0.05 to 0.1 ms on a
+  graphics card of its own and 0.3 to 0.8 ms on an integrated one at 1024 texels (mid), an eighth of that on low: as beside a
+  swimmer, and only within 1,100 units of a fall. On mid with an integrated GPU that is over the 0.1 ms wished for: measure
+  Vivec's canals before it goes on there.
+- Pictures: s2009, look `fallripple`. The ticket's `canal` view for s1001 is not written: s2009 compares off and on already.
+
 ### WF3 (P2, mid and high): foam where it lands
 
 WR6's foam channel, fed also by the static emitters (a foam source of radius 1.5x the ring), and drawn by OT3-1147's
 shore-foam colour in `water.frag`. Mid: a cheaper stand-in with no new target: whiten the water by
 `smoothstep(0.15, 0.6, |ripple height|)` within the plunge radius (the height is already fetched for the normal),
 times 0.5. A white churn 1-2 m across at the foot of every canal outfall, moving with the rings.
+
+**January, off, `?fallfoam=1` (OT3-1257, branch `ot3-jan-falls`, not run, not seen).** What differs from the text above:
+- **It does not hang on the rings.** Those come only with WF2 and swimmers; the foam has a place of its own, and a ring that
+  stands high (`rippleMap.r`, still one read) thickens it. So the two looks can be judged apart.
+- **WR6's foam target does not exist**, so high gets what mid gets. The froth is two reads of the water's normal map that grow
+  outward from the foot and take turns, whole in the middle, flecks at the rim, 180 units across.
+- **Where:** `mwrender/fallfoot.hpp`. In the game's files 70 outdoor falls (Vivec, Molag Mar) reach the sea, 34 more a cell's water
+  inside (Laterus and Kakuna Burial, Bamz-Amschend, the Temple Gardens under Mournhold ...). The canals of the Canalworks are a mesh
+  and not water, so nothing there. `in_om_waterfall` never reaches water. The six nearest within 3,500 units, faded in and out.
+- Low has no realistic water and gets nothing. Cost on mid and high: six distance tests a water pixel while a fall is near, two
+  reads inside the foam: 0.01 to 0.03 ms by estimate, not measured.
+- Pictures: s2009, look `fallfoam`. Inside, by hand: Urshilaku, Laterus Burial, before (5308, 7612, -4).
 
 ### WF4 (P2, mid and high): a white-water class
 
@@ -214,6 +242,22 @@ the scatter at half):
   glint on the curtains beside them.
 - Morrowind stays: no colour change, the same texture and the same coverage; the class only shapes the light.
 
+**January, off, `?whitewater=1` (OT3-1264, branch `ot3-jan-falls`, not run, not seen).** What differs from the text above:
+- The names stand in `components/sceneutil/whitewater.hpp`, not in `materials.yaml`: a change there makes every browser
+  paint its generated normal maps again. `whiteWater` is a uniform with a root value of 0, so there is no define and no new
+  shader key; with the look off, one false branch a pixel of objects and ground.
+- **The falls have no generated normal map** (their class is `none`, and a map would be one more texture for 2 names). The
+  streaks' slope is worked out in the shader from three reads of the diffuse texture, along the sheet's own two directions
+  (`lib/material/whitewater.glsl`), so it runs down with the scroll. Where the water lies flat it has no slope.
+- **The shadow.** The dark side of a fall mostly lies in the shadow of the canton it falls from, where the plain wrap would be
+  multiplied by nothing. 0.6 of the scattered light stays in a shadow; that number is a guess for the pictures.
+- The spray and the Mournhold fountain are particles, lit per vertex: not in it. The palace pools are, at a half: scatter and
+  highlight, no streaks.
+- Mid and high only (it lives in the PBR branch; `?pbr=0` turns it off with the rest). Low: nothing. Cost: three reads and
+  about 60 instructions on the pixels of a fall in the picture, 0.02 to 0.05 ms by estimate, not measured.
+- Pictures: s2009, look `whitewater` (`white-sun`, `white-shade`, `white-north`, `white-night`, `white-rain`), new places from
+  the game files. In a room with lamps (Vivec, Arena Canalworks) it is to be looked at by hand.
+
 ### WF5 (P3, free): faster at the foot
 
 In `objects.vert`, under a `@flowSheet` define (set for the `whitewater` class only), replace the scrolled V by a
@@ -224,7 +268,22 @@ coordinate becomes `vTop - K * tau(s) - rate * t`, `tau(s) = (sqrt(v0^2 + 2 g s)
 rate. The streaks stretch as they fall and the lip turns over slowly; the average speed stays Bethesda's. The scale
 correction (`/ sqrt(scale)`) falls out of the same mapping.
 
+**January, off, `?fallspeed=1` (OT3-1274, branch `ot3-jan-falls`, not run, not seen).** What differs from the text above:
+- **No shader and no define.** How fast a scrolled texture runs over a stretch of the sheet follows from how much of the texture lies
+  on it, so the same law is written once into V when the mesh loads (`components/nif/fallflow.hpp`). It costs nothing in a frame, and
+  the paged copies in the distance have it by themselves.
+- **"The same at the lip as at the foot" is not right.** Counted on the meshes, the foam of `_01` runs at about 570 units a second over
+  the lip, 330 below it and 540 at the foot. Laid out anew: 170, 280, 430, 580, 770. The time from lip to foot stays Bethesda's.
+- The lip is the row before the sheet goes down by more than two parts in five of its way; what flows toward it keeps its pace.
+- Five files by their hash; a mod's own waterfall stays as it is. **The placement scale is not corrected** (a fall drawn at twice the
+  size runs 1.4 times too fast): one mesh serves all sizes.
+- Only a film shows it: s2009, look `fallspeed`, scenes `speed-tall` and `speed-east`, both clips of each.
+
 ### WF6 (P3, check first): paged falls
+
+**Answered by reading (OT3-1402, commit 982825973):** the paged copy keeps the callbacks that move a texture, so the far falls run.
+No film of it yet.
+
 
 Take one frame pair (below). If the far falls are frozen: animate them without the controller. The scroll is linear
 in time (V = -rate x t, loop), so a `@flowSheet` drawable can read `osg_SimulationTime` and a per-drawable `rate`

@@ -6,7 +6,8 @@
 //
 // One client on MEASURE_TIER (low) runs to and fro over the line between -6,-3 and -6,-2 (Bitter Coast, dry, nothing in the way): a first round with the processor as it is, which
 // fetches the files, then S2227_ROUNDS (2) rounds with it slowed MEASURE_THROTTLE (4) times. The same in a second, empty browser with
-// ?terrainsteps=0 (S2227_PASSES='|terrainsteps=0': the page query of each pass, divided by |). Clear sky, noon, the clock stands still.
+// ?terrainsteps=0 (S2227_PASSES='|terrainsteps=0': the page query of each pass, divided by |; '|gridsteps=1': a new cell a frame,
+// OT3-3253, off). Clear sky, noon, the clock stands still.
 // Per crossing: the longest frame in the AHEAD_S seconds before the grid changes, the frame of the change itself, the longest in the two
 // seconds after, the milliseconds that waited for files, and the engine's own line ([cell] load to=, thirteen parts).
 // RESULT, one line a pass: medians and the worst. NOT JUDGED: a border not reached, or another hour. Nothing about speed is asserted.
@@ -31,27 +32,31 @@ export const serverRules = SERVER_RULES;
 const TIER = /^(low|mid|high)$/.test(process.env.MEASURE_TIER ?? '') ? process.env.MEASURE_TIER : 'low';
 const THROTTLE = num('MEASURE_THROTTLE', 4), ROUNDS = num('S2227_ROUNDS', 2);
 export const PASSES = (process.env.S2227_PASSES ?? '|terrainsteps=0').split('|').map((q) => q.trim().replace(/^[?&]+/, ''));
-export const PAST = 1024, AHEAD_S = 6, STALL_MS = 20;
+export const PAST = 1024, AHEAD_S = 6, STALL_MS = 20, PARTS_MS = 2_000;
 /** The lane: it runs along `axis` over the line at `line`; `at` is its other coordinate, `z` the ground on the line (server/test/s2227plan.test.ts checks both). */
 export const LANE = { axis: 'y', line: -16384, at: -47872, z: 384, region: 'Bitter Coast Region' };
 const HOUR = 12, LEG_CAP_S = 40;
 export const CELL_LINE = /\[cell\] load to=(\S+) ms=(\d+) (.*)/;
 
-/** On the page, every frame: [now, ms since the last, grid loads so far, ms waited for files so far]. */
+/** On the page, every frame: [now, ms since the last, grid loads so far and the parts before them (?gridsteps=1), ms waited for files so far]. */
 const REC = `(function(){ if (window.__s2227) return 1; var f = window.__s2227 = [], last = 0;
-  (function tick(t){ var S = window.StreamFS && StreamFS.stats ? StreamFS.stats() : {};
-    if (last) f.push([Math.round(t), Math.round((t - last) * 10) / 10, (globalThis.__omwCross || {}).n || 0, Math.round(S.stallMs || 0)]);
+  (function tick(t){ var S = window.StreamFS && StreamFS.stats ? StreamFS.stats() : {}, C = globalThis.__omwCross || {};
+    if (last) f.push([Math.round(t), Math.round((t - last) * 10) / 10, (C.n || 0) + (C.parts || 0), Math.round(S.stallMs || 0)]);
     last = t; if (f.length > 20000) f.splice(0, 5000); requestAnimationFrame(tick); })(performance.now()); return 1; })()`;
 
 /** One leg's rows -> its crossing, or null when the grid never changed. A frame's length is in the row after it: the engine's frame may
- *  run before or after this recorder's, so the change is in the row where the number rises or in the next. Pure. */
+ *  run before or after this recorder's, so the change is in the row where the number rises or in the next. With ?gridsteps=1 (OT3-3253)
+ *  the number rises once a part, `parts` times in PARTS_MS at most: the change is then the longest of those frames. Pure. */
 export function crossingOf(rows) {
   const i = rows.findIndex((r, k) => k > 0 && r[2] > rows[k - 1][2]);
   if (i < 0) return null;
-  const j = rows[i + 1] && rows[i + 1][1] > rows[i][1] ? i + 1 : i;
-  const before = rows.slice(0, j).filter((r) => r[0] >= rows[i][0] - AHEAD_S * 1000), after = rows.slice(j + 1).filter((r) => r[0] <= rows[j][0] + 2000);
+  let last = i, parts = 1;
+  for (let k = i + 1; k < rows.length && rows[k][0] <= rows[i][0] + PARTS_MS; k++) if (rows[k][2] > rows[k - 1][2]) { last = k; parts++; }
+  const longer = (k) => (rows[k + 1] && rows[k + 1][1] > rows[k][1] ? k + 1 : k);
+  const j = parts > 1 ? i : longer(i), end = longer(last);
+  const before = rows.slice(0, j).filter((r) => r[0] >= rows[i][0] - AHEAD_S * 1000), after = rows.slice(end + 1).filter((r) => r[0] <= rows[end][0] + 2000);
   const max = (l) => l.reduce((m, r) => Math.max(m, r[1]), 0);
-  return { ahead: max(before), change: rows[j][1], after: max(after), usual: before.length ? quantile(before.map((r) => r[1]), 0.5) : null,
+  return { ahead: max(before), change: max(rows.slice(j, end + 1)), parts, after: max(after), usual: before.length ? quantile(before.map((r) => r[1]), 0.5) : null,
     stallMs: rows[rows.length - 1][3] - rows[0][3], frames: before.length };
 }
 
@@ -93,9 +98,9 @@ async function onePass(ctx, query, k) {
       await c.cmd('walk:0,0,1');
       const rows = JSON.parse(await c.eval(`JSON.stringify(window.__s2227.filter(function(r){ return r[0] >= ${t0}; }))`));
       const got = crossed ? crossingOf(rows) : null, at = await poseOf(c);
-      const line = c.logMatches(CELL_LINE).slice(lines0).pop() ?? '';
-      ctx.log(`  ${query || 'as shipped'} ${dir < 0 ? '->' : '<-'} ${got ? JSON.stringify(got) : `NOT CROSSED, ${Math.round(along(at ?? p))} from the line`} ${CELL_LINE.exec(line)?.[0] ?? ''}`);
-      return got && { ...got, line: CELL_LINE.exec(line)?.[0] ?? null };
+      const line = c.logMatches(CELL_LINE).slice(lines0).map((l) => CELL_LINE.exec(l)?.[0]).filter(Boolean).join(' | '); // a line a part
+      ctx.log(`  ${query || 'as shipped'} ${dir < 0 ? '->' : '<-'} ${got ? JSON.stringify(got) : `NOT CROSSED, ${Math.round(along(at ?? p))} from the line`} ${line}`);
+      return got && { ...got, line: line || null };
     };
     for (const dir of [-1, 1]) await leg(dir); // fetches the files; not counted
     await c.cdp('Emulation.setCPUThrottlingRate', { rate: THROTTLE });

@@ -26,6 +26,7 @@ The cuts: (1) the line dies before the message leaves, (2) after it left and bef
 | `ObjectTakeRequest`, a click | may I take this | the thing is not in the pack yet; a take heard and not answered is undone (915, 1559) (T) | nothing, click again |
 | `ObjectTakeRequest`, `native` | I have taken this already (a window was open, an open book, a shelf) | **was nothing**; finding 2002, now in the outbox (T) | nothing; the thing was there twice |
 | `RecordCreate` | something made: potion, enchanted item, spell | the pack waits for its number and asks again (913); a spell is in the difference of the books (556) (R) | nothing |
+| `ClientVisibility` | this tab is hidden, or shows again | kept by the page and said again each second until the engine has it, and at each join (028, 2940) (T) | nothing; before, everybody near stood still until the next time the tab was hidden and shown |
 | `PlayerDeath` | I am dead | said every 5 s while the body lies there (R) | nothing |
 | `ScriptActivate`, `ScriptDefaultActivate`, `ObjectActivated`, `DoorState`, `DialogueLock`, `ServiceOpen`, `ContainerOpen` | a click, a door leaf, a talk | nothing; it ends with the session (R) | one click |
 | `ScriptStart` | a script for the whole world | nothing. In the three masters only the scripts of the start-up are of that kind (counted over all scripts and lines) | nothing |

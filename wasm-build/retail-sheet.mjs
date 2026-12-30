@@ -36,8 +36,9 @@ export const RETAIL_SETTINGS = [
 ];
 
 const RETAIL = '&tier=high&renderer=webgl2&vd=7168&dt=0&modernfog=0&volfog=0&noshadow=1&gamma=1'
-  + '&ppchain=adjustments&hdr=0&postaa=0&contact=0&maxlights=8&clamplight=1&gennormals=0&nomaps=1&pbr=0&nosoft=1'
-  + '&skin=0&lampamb=0&lampshadow=0&roomshape=0&lavalight=0&peoplecap=0&moonlight=0&suncap=0&lampcolour=0&daycolour=0&wxlight=0&stars=0&seastate=0&shore=0&caustics=0&foam=0&uwcolor=0&wind=0&grasstint=0&plume=0&distland=0&dither=0&meshalpha=0&smaa=0&grain=0&relief=0&ghosts=0';
+  + '&ppchain=adjustments&hdr=0&postaa=0&contact=0&cloudshade=0&maxlights=8&clamplight=1&gennormals=0&nomaps=1&pbr=0&nosoft=1'
+  + '&skin=0&lampamb=0&lampshadow=0&roomshape=0&shadeshape=0&skycurve=0&dullrock=0&agediron=0&farflame=0&lavalight=0&softdark=0&cleanhair=0&peoplecap=0&moonlight=0&moonsoft=0&suncap=0&snowsoft=0&lampcolour=0&flameglow=0&flamebreath=0&daycolour=0&wxlight=0&stars=0&starlite=0&seastate=0&ripplebody=0&whitewater=0&fallfoam=0&fallripple=0&fallspeed=0&shore=0&bodysplash=0&wakefoam=0&caustics=0&foam=0&uwcolor=0&wind=0&grasstint=0&plume=0&plumewind=0&snugshadow=0&ownshadow=0&shelter=0&dryroof=0&farpose=0&swapease=0&calmleaves=0&calmflash=0&ashnight=0&fulldust=0&steamfade=0&eventrail=0&ashstream=0&evenlight=0&grit=0&splash=0&rainlamps=0&farrain=0&windowlight=0&distland=0&dither=0&meshalpha=0&smaa=0&grain=0&softrim=0&relief=0&meshsmooth=0&meshflat=0&meshround=0&weaponclose=0&ghosts=0&watercull=0'
+  + '&waterhue=0&treeshade=0&wetshade=0&grainfar=0&todease=0&blizzard=0&farlamps=0&smallfar=0&farleave=0&farhills=0&watercut=0&refrdist=0&smoothmap=0&legturn=0&bodyslope=0&onename=0';
 
 /** One client each, left to right. `cfg`: settings lines it must have written ("Section/key" -> value). */
 export const BOOTS = [

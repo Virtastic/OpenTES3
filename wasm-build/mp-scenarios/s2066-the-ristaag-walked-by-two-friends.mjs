@@ -9,6 +9,8 @@
 //
 // [sharing] scriptClasses is on: with it off the hunters walk too, but Rolf does not follow at 70, and two strangers pull at
 // one Rolf (docs/quest-audit/script-orders.md).
+// At the end the server's log is asked whether an order was lost because the copy it waited for got another name (VERDICT 2521, OT3-3440, _waitingorders.mjs): on 24 December Grerid and Sattir were
+// not told to walk with Rolf, twice, and the story went on all the same. A lost one is a finding where the mend is in the tree (those two logs are the control, red); NOT JUDGED is none.
 // SEAMS: BM_Ceremony1 100, half past nine in the evening on both clocks (he talks at night only, and rolfScript ends the hunt in the daylight after it), the ways between cells
 // and to the two bodies. The place behind Rolf is snapped to, on ground he has walked himself.
 import { LONG, mirror } from './_journey.mjs';
@@ -16,6 +18,7 @@ import { closeAll } from './_dialogue.mjs';
 import { SCRIPT_CLASSES_RULES } from './_phase.mjs';
 import { solSkip } from './_solsplay.mjs';
 import { STORY_RULES, playStory, storyEnv } from './_story.mjs';
+import { ordersKept } from './_waitingorders.mjs';
 
 export const managedPeer = true;
 export const serverRules = STORY_RULES + SCRIPT_CLASSES_RULES;
@@ -93,6 +96,7 @@ export const SPEC = {
   short: SHORT, tag: 'str', start: HUT, peer: WOODS, anchors: ANCHORS, steps: SHORT ? STEPS.slice(0, STEPS.findIndex((s) => s.stage === 50) + 1) : STEPS, tough: 8, skip: solSkip(WOODS), quests: [Q], globals: ['wereBdead', 'trackerpause'],
   spells: { both: ['bm_summonbear'] },
   stranger: { cell: WOODS, hidden: [ROLF, 'sattir the bold', 'grerid axe-wife', WOLF] },
+  finale: (S) => { const lost = ordersKept(S.ctx); if (lost) S.find(`finding 2521: ${lost}`); },
   what: 's2066 the Ristaag walked by two friends',
   pass: "both friends went the whole way behind Rolf, found Sattir and Grerid, one felled the werewolves and the other the Spirit Bear, and Korst thanked both; both keep it after a relog, and a stranger in the woods sees no hunt",
 };

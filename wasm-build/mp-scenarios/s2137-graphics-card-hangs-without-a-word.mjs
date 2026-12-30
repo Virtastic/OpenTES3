@@ -47,6 +47,7 @@ export default async function run(ctx) {
       assert.deepEqual([d.chosen, !!d.fellBack], ['webgpu', false], JSON.stringify(d));
       const lines = JSON.parse(await c.eval('sessionStorage.getItem("s2137") || "[]"')); // the page before
       assert.ok(lines.some((l) => SAID.test(l)), `the reload had another reason: ${lines.slice(-8).join(' | ')}`);
+      assert.ok(lines.some((l) => /^\[gpu\] at the hang: frame \d+ was sent \d+ ms before and did not finish \(\d+ draws/.test(l)), `OT3-2107: the engine did not say what the frame held: ${lines.slice(-8).join(' | ')}`);
       const m = await frames();
       await c.waitFor(`Module._omw_webgpu_frames() > ${m + 60}`, 60_000, 'frames are presented after the reload');
     });

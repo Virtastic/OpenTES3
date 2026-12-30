@@ -1108,6 +1108,46 @@ for (const how of ['shared', 'copy'] as const) {
   });
 }
 
+// OT3-3557 (finding 2596): the other way to a count of 2. A friend credited with a stage that rests on a kill gets the count with it (1800,
+// quests.ts creditFell; fell1800.test.ts), not the death: the creature still stands in their own world.
+for (const how of ['shared', 'copy'] as const) {
+  test(`finding 2596 wired: a creature that dies once, on my count already with a friend's step, does not count twice when I kill it myself (${how} death)`, async (t) => {
+    const { server, peer, epoch, join, lastPeerState, forkHit } = await world(t, tmpDataDir(), 'simpeer-world',
+      { [CELL]: { 'c:63:0': { id: 'quest_stalker' }, 'c:64:0': { id: 'quest_rat' } } }, undefined, false, { killedOnce: ['Quest_Stalker'] });
+    const a = await join('Avis');
+    server.playerStore.update(a.charId, (d) => { d.kills = { quest_stalker: 1, quest_rat: 1 }; }); // what creditFell leaves: no fact
+    assert.equal(server.world.refPresentFor(server.roster.get(a.id)!, CELL, 'c:63:1'), true, 'it stands in their world');
+    const kill = async (index: number, id: string) => {
+      let vphase: string | undefined;
+      if (how === 'copy') {
+        await lastPeerState(() => { forkHit(a.id, index, id); });
+        vphase = server.phases.keyOf(a.charId, CELL);
+        assert.ok(vphase, 'A fights their own copy');
+      }
+      const told = () => evs(a.c, 'WorldKillCount').filter((v) => v['refId'] === id);
+      const before = told().length;
+      peer.sendEvent('ActorDeath', { ref: R(index), cellKey: CELL, epoch, deathNo: 1, killedRecordId: id, killerPlayerId: a.id, hitters: [a.id], ...(vphase ? { vphase } : {}) });
+      await a.c.waitUntil(() => told().length > before, `A is told the count of ${id}`);
+      await settle(300);
+      return told().at(-1)?.['count'];
+    };
+    assert.equal(await kill(63, 'quest_stalker'), 1, "their engine, whose own counter moved with the death it saw, is told that it is one");
+    assert.equal(server.playerStore.getCached(a.charId)?.kills?.quest_stalker, 1, 'the line that asks for exactly one still fits');
+    if (how === 'shared') { // whoever may die more than once is counted as before
+      assert.equal(await kill(64, 'quest_rat'), 2);
+      assert.equal(server.playerStore.getCached(a.charId)?.kills?.quest_rat, 2);
+    }
+  });
+}
+
+test('finding 2596 wired: the first death of a creature that dies once is counted', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_stalker' } } }, undefined, false, { killedOnce: ['quest_stalker'] });
+  const a = await join('Avis');
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_stalker', killerPlayerId: a.id, hitters: [a.id] });
+  await a.c.waitUntil(() => evs(a.c, 'WorldKillCount').some((v) => v['refId'] === 'quest_stalker' && v['count'] === 1), 'A is credited');
+  assert.equal(server.playerStore.getCached(a.charId)?.kills?.quest_stalker, 1);
+});
+
 // Finding 1645: the two halves of 642 and 163. The test for "this very death" kept one name per ref, the last who took it:
 // of two who take the same copies' deaths the other counted the first and none after it ("kill four of each").
 for (const how of ['a friend in the party', 'nobody human killed them'] as const) {
@@ -1555,6 +1595,35 @@ test('OT3-803 wired: the death of a copy only A\'s phase holds is A\'s dead fact
   assert.equal((await deathDoc(server))[QB], undefined, 'no shared death row');
   const fb = (server.world as unknown as { viewerFacts?: (c: string, k: string) => Record<string, { t: string }> | undefined }).viewerFacts?.(b.charId, CELL);
   assert.equal(fb?.[QB], undefined, 'B (not in A\'s phase) holds nothing');
+});
+
+// Finding 1063 (co_10 in a party, 24 December): B's second blow at the leader's spriggan landed as B was shown their own world again,
+// where she was dead already: nobody's world held the copy when it died, and it was filed as the shared world's death.
+test('finding 1063 wired: a copy that dies when nobody\'s world holds it any more leaves no death to the shared world, and stands for the next one', async (t) => {
+  const { server, peer, epoch, join } = await world(t, tmpDataDir(), 'simpeer-world', { [CELL]: { 'c:63:0': { id: 'quest_bandit' } } });
+  const a = await join('Avis');
+  const b = await join('Brannoc');
+  const QB = 'c:63:1';
+  const vf = (id: string) => (server.world as unknown as { viewerFacts?: (c: string, k: string) => Record<string, { t: string }> | undefined }).viewerFacts?.(id, CELL);
+  assert.equal(server.phaseFacts.set(a.charId, CELL, QB, { t: 'enabled' }), true);
+  await settle(300);
+  const ka = server.phases.keyOf(a.charId, CELL)!;
+  server.world.phaseStream.peerState(CELL, { [QB]: [ka] });
+  assert.equal(server.phaseFacts.set(a.charId, CELL, QB, { t: 'dead' }), true); // between the blow and the peer's report
+  server.world.phaseStream.peerState(CELL, { [QB]: [ka] });
+  assert.equal(server.world.refInBase(CELL, QB), false);
+  peer.inbox.events.length = 0;
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 1, killedRecordId: 'quest_bandit', killerPlayerId: a.id, hitters: [a.id] });
+  await settle(500);
+  assert.equal((await deathDoc(server))[QB], undefined, 'no shared death row: the shared world never had her');
+  assert.equal(peer.inbox.events.filter((e) => e.name === 'ActorRevive').length, 1, 'the simulator stands its one body up again');
+  assert.equal(server.phaseFacts.set(b.charId, CELL, QB, { t: 'enabled' }), true);
+  await settle(300);
+  assert.equal(server.world.refPresentFor(server.roster.get(b.id)!, CELL, QB), true);
+  server.world.phaseStream.peerState(CELL, { [QB]: [server.phases.keyOf(b.charId, CELL)!] });
+  peer.sendEvent('ActorDeath', { ref: R(63), cellKey: CELL, epoch, deathNo: 2, killedRecordId: 'quest_bandit', killerPlayerId: b.id, hitters: [b.id] });
+  await settle(500);
+  assert.equal(vf(b.charId)?.[QB]?.t, 'dead', 'B\'s own kill is B\'s');
 });
 
 // OT3-1637 (finding 163): TR_MHAttack's fabricants are each character's `enabled` copies; two friends

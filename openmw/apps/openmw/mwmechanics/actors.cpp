@@ -3,6 +3,7 @@
 
 #include "actors.hpp"
 
+#include "../mwmp/arrestprompt.hpp"
 #include "../mwmp/phases.hpp"
 #include "../mwmp/playersides.hpp"
 #include "../mwmp/puppetgesture.hpp"
@@ -253,6 +254,9 @@ namespace
 
                 MWBase::Environment::get().getSoundManager()->playSound3D(
                     creature.getRefData().getPosition().asVec3(), ESM::RefId::stringRefId("conjuration hit"), 1.f, 1.f);
+                // OT3-3668: online a creature dies on the simulator, where nobody sees or hears this.
+                MWMP::noteBodyFlash(creature.getCellRef().getRefNum(), caster.getCellRef().getRefNum(),
+                    MWMP::FlashKind::Catch, false, {});
                 return; // remove to get vanilla behaviour
             }
         }
@@ -1452,8 +1456,19 @@ namespace MWMechanics
                 // or so?
                 if (!world->getLOS(ptr, criminal) || !mechanicsManager->awarenessCheck(criminal, ptr))
                     return false;
-                if (bounty >= cutoff * iCrimeThresholdMultiplier)
+                // Finding 3863: a player in a fight with a guard cannot answer the window of a second one.
+                const auto guardFights = [&] {
+                    const std::vector<MWWorld::Ptr> fighting = getActorsFighting(criminal);
+                    return std::any_of(fighting.begin(), fighting.end(),
+                        [](const MWWorld::Ptr& other) { return other.getClass().isClass(other, "Guard"); });
+                };
+                const bool joins = bounty >= MWMP::kDeathWarrant && MWMP::isAvatar(criminal.getCellRef().getRefNum())
+                    && !doneWithSide(ptr, criminal) && MWMP::joinsTheFight(bounty, guardFights());
+                if (joins || bounty >= cutoff * iCrimeThresholdMultiplier)
                 {
+                    // Finding 2430: he has killed them for it. Below that bounty he still comes to arrest them.
+                    if (doneWithSide(ptr, criminal))
+                        return false;
                     ESM::RefNum criminalNum = criminal.getCellRef().getRefNum();
                     mechanicsManager->startCombat(ptr, criminal, &cachedAllies.getActorsSidingWith(criminal));
                     // Stops the guard from quitting combat if the criminal is unreachable
@@ -1631,11 +1646,28 @@ namespace MWMechanics
         mFarPlayers.choose(Settings::game().mFarPlayers);
     }
 
-    void Actors::updateVisibility(const MWWorld::Ptr& ptr, CharacterController& ctrl) const
+    namespace
+    {
+        // OT3-3383: whoever serves a player that is too many to be shown here is not shown either. A body on the ground is.
+        // Never on the simulator or in single player: nobody is left out there (MWMP::setUnshownMasters).
+        bool offStage(const MWWorld::Ptr& ptr)
+        {
+            return MWMP::masterUnshown(ptr.getCellRef().getRefNum())
+                && !ptr.getClass().getCreatureStats(ptr).isDead();
+        }
+    }
+
+    void Actors::updateVisibility(const MWWorld::Ptr& ptr, CharacterController& ctrl)
     {
         MWWorld::Ptr player = MWMechanics::getPlayer();
         if (ptr == player)
             return;
+
+        if (offStage(ptr))
+        {
+            ptr.getRefData().getBaseNode()->setNodeMask(0);
+            return;
+        }
 
         // An actor in an interior the server is holding ALWAYS processes. Distance is
         // meaningless across a door — the room may be a mile from the peer's avatar in world
@@ -1649,9 +1681,18 @@ namespace MWMechanics
         // under a healthy holder.
         const osg::Vec3f actorPos = ptr.getRefData().getPosition().asVec3();
         const float dist = std::sqrt(nearestSimDistanceSqr(actorPos));
-        float actorsProcessingRange = static_cast<float>(Settings::game().mActorsProcessingRange);
+        float actorsProcessingRange = actorProcessingRange(ptr); // OT3-3717
+        const float bodiesEnd = actorsProcessingRange;
         // Finding 1512: another player who has one of the far places is drawn as far as the land is.
         if (mFarPlayers.shows(ptr.getCellRef().getRefNum()))
+            actorsProcessingRange = std::max(actorsProcessingRange, mFarPlayersLand);
+        // OT3-3725: ...and who has lost it, until they have faded out.
+        const int friendId = MWMP::playerOfPuppet(ptr.getCellRef().getRefNum());
+        const bool leaves = friendId != 0 && Settings::game().mWebFarPlayersLeave;
+        const float place = leaves
+            ? mFarFade.place(friendId, mFarPlayers.shows(ptr.getCellRef().getRefNum()), dist > bodiesEnd)
+            : 0.f;
+        if (place > 0.f)
             actorsProcessingRange = std::max(actorsProcessingRange, mFarPlayersLand);
         if (!heldInterior && dist > actorsProcessingRange)
         {
@@ -1673,6 +1714,13 @@ namespace MWMechanics
             visibilityRatio -= std::max(0.f, fadeRatio);
 
         visibilityRatio = std::min(1.f, visibilityRatio);
+
+        if (leaves && !heldInterior) // the fade at the bodies' own end, or as much of the land's as the place counts
+            visibilityRatio = std::max(
+                std::clamp((bodiesEnd - dist) / (bodiesEnd * 0.1f), 0.f, 1.f), visibilityRatio * place);
+        // OT3-3299: another player who comes into view out there does so in half a second, not in one picture.
+        else if (!leaves && friendId != 0)
+            visibilityRatio *= mFarFade.drawn(friendId, dist > bodiesEnd);
 
         ctrl.setVisibility(visibilityRatio);
     }
@@ -1744,7 +1792,12 @@ namespace MWMechanics
             if (!actor.isInvalid() && actor.getPtr().isInCell() && actor.getPtr().getCell() == cellStore
                 && actor.getPtr() != ignore)
             {
-                removeTemporaryEffects(actor.getPtr());
+                // Finding 3849: on the simulator a room goes the moment its last player is out, and their body may still be
+                // listed in it, its move by script (count 0) not carried out yet. It is not gone: it keeps its spells, and so
+                // does whoever goes along. One deleted meanwhile ends them there (World::deleteObject).
+                const MWWorld::CellRef& left = actor.getPtr().getCellRef();
+                if (!MWMP::isSimPeer() || (left.getCount() != 0 && !MWMP::isAvatar(left.getRefNum())))
+                    removeTemporaryEffects(actor.getPtr());
                 mIndex.erase(actor.getPtr().mRef);
                 actor.invalidate();
             }
@@ -2121,6 +2174,7 @@ namespace MWMechanics
             SidingCache cachedAllies{ *this, true }; // will be filled as engageCombat iterates
 
             const bool aiActive = MWBase::Environment::get().getMechanicsManager()->isAIActive();
+            tickFallen(duration); // finding 2430
 
             // OT3-656, SIM PEER ONLY: 0 on clients and in single player, where everything below
             // that reads it is the vanilla path.
@@ -2167,7 +2221,8 @@ namespace MWMechanics
                 // the "player" is its own parked avatar, so measuring only from that meant
                 // every NPC near a REAL player got no AI. A held interior always processes:
                 // distance across a door is meaningless, and the server asked for that room.
-                const bool inProcessingRange = inSimProcessingRange(actor.getPtr());
+                // OT3-3714: whoever serves a player who is not shown here is out of range, wherever it stands (offStage).
+                const bool inProcessingRange = !offStage(actor.getPtr()) && inSimProcessingRange(actor.getPtr());
 
                 // OT3-656, SIM PEER ONLY: AN ACTOR NOBODY IS NEAR TICKS EVERY Nth FRAME. Out of
                 // every player's processing range its AI, animation and physics are already
@@ -2330,6 +2385,8 @@ namespace MWMechanics
                                 adjustCommandedActor(actor.getPtr());
                             // OT3-1063 (finding 525): after the Command check above.
                             const bool actorOnSide = playerSide(actor.getPtr()) > 0;
+                            // Finding 2430: is it done with a player who died fighting it?
+                            const bool done = MWMP::anyDoneWith(actor.getPtr().getCellRef().getRefNum());
                             // Finding 1433: a page's copy fights whom the simulator says (mwmp/pagefight.hpp).
                             const bool judges = MWMP::judgesItsFights(actor.getPtr());
 
@@ -2362,6 +2419,8 @@ namespace MWMechanics
                                 // target (a fight already running carries on). A player in a menu
                                 // is (OT3-535 decision 4: busy is social only).
                                 if (MWMP::isAvatarBusy(other.getCellRef().getRefNum()))
+                                    continue;
+                                if (done && doneWithSide(actor.getPtr(), other))
                                     continue;
                                 // OT3-208: an actor only sees, and so only picks, actors in its
                                 // own phase (mwmp/phases.hpp); untagged actors see everyone.
@@ -2468,6 +2527,7 @@ namespace MWMechanics
             mTimerDisposeSummonsCorpses += duration;
 
             chooseFarPlayers();
+            mFarFade.advance(duration);
 
             // Animation/movement update
             CharacterController* playerCharacter = nullptr;
@@ -2498,7 +2558,19 @@ namespace MWMechanics
                 // animation tick, not a brain. Only a player's (finding 522): a levelled creature
                 // is a runtime puppet too, and out there its holder's copy sleeps at the marker.
                 const bool playerPuppet = MWMP::isPlayerPuppet(actor.getPtr().getCellRef().getRefNum());
-                const bool inRange = isPlayer || alwaysActive || playerPuppet || inSimProcessingRange(actor.getPtr());
+                // OT3-3714: ...and a servant that is not drawn does not move its legs either: no animation, no movement, no
+                // physics, as out of range. Its place is set by its next pose when it is seen again (actors.lua seenAgain).
+                const bool unseen = !isPlayer && offStage(actor.getPtr());
+                const bool inRange = isPlayer
+                    || (!unseen && (alwaysActive || playerPuppet || inSimProcessingRange(actor.getPtr())));
+                // It stands where its last pose left it, not where it is: solid, it would be a wall nobody sees. Given back by
+                // hand, for setActorCollisionMode below does nothing while the other half of the mode stays as it is.
+                if (unseen)
+                    world->setActorCollisionBody(actor.getPtr(), false); // every frame: the body may have been made anew
+                else if (actor.isBodiless())
+                    world->setActorCollisionBody(actor.getPtr(),
+                        !actor.getPtr().getClass().getCreatureStats(actor.getPtr()).isDeathAnimationFinished());
+                actor.setBodiless(unseen);
                 const int activeFlag = isPlayer ? 2 : 1; // Can be changed back to '2' to keep updating bounding boxes
                                                          // off screen (more accurate, but slower)
                 const int active = inRange ? activeFlag : 0;
@@ -2561,6 +2633,7 @@ namespace MWMechanics
                     luaControls->mJump = false;
             }
 
+            const bool keepsTrails = MWMP::keepsTrails();
             for (auto it = mActors.begin(); it != mActors.end();)
             {
                 if (it->isInvalid())
@@ -2571,6 +2644,11 @@ namespace MWMechanics
                 }
                 const Actor& actor = *it;
                 it++;
+                if (keepsTrails && actor.getPtr().isInCell()) // finding 1919 (mwmp/lagrewind.hpp)
+                {
+                    const ESM::Position& at = actor.getPtr().getRefData().getPosition();
+                    MWMP::noteTrail(actor.getPtr().getCellRef().getRefNum(), at.pos[0], at.pos[1], at.pos[2]);
+                }
                 const MWWorld::Class& cls = actor.getPtr().getClass();
                 CreatureStats& stats = cls.getCreatureStats(actor.getPtr());
 

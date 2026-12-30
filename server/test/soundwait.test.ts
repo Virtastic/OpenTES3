@@ -57,6 +57,20 @@ test('OT3-1657: a music track waits the same way, over the one that plays; the f
   assert.equal(run(readFileSync(IMP, 'utf8'), music, ['-DMUSIC']), 'ok\n');
 });
 
+test('OT3-3685: an effect sound waits the same way: heard when its file is here, not a second later; a held loop is opened at once', opts, () => {
+  const sfx = ['::deferSound(', '::updatePendingSounds(', '::playSound(\n        const ESM::RefId& soundId', '::playSound3D(const MWWorld::ConstPtr& ptr, const ESM::RefId& soundId',
+    '::stopSound(SoundBuffer* sfx', '::stopSound3D(const MWWorld::ConstPtr& ptr, const ESM::RefId& soundId)', '::fadeOutSound3D(', '::getSoundPlaying(const MWWorld::ConstPtr& ptr, const ESM::RefId& soundId)'];
+  const imp = readFileSync(IMP, 'utf8');
+  assert.equal(run(imp, sfx, ['-DSFX']), 'ok\n');
+  assert.ok(cut(imp, 'SoundManager::playSound3D(const osg::Vec3f& initialPos').includes('if (deferSound('), 'a burst at a place asks too');
+  assert.ok(cut(imp, 'SoundManager::clear()\n').includes('mPendingSounds.clear();'), 'a loaded save forgets them');
+  assert.ok(cut(imp, 'SoundManager::stopSound3D(const MWWorld::ConstPtr& ptr)\n').includes('mPendingSounds.erase(ptr.mRef);'));
+  // The loops that may come late are those whose caller keeps no Sound.
+  const src = (f: string) => readFileSync(join(DIR, '..', f), 'utf8');
+  assert.ok(src('mwclass/light.cpp').includes('PlayMode::LoopMayComeLate'), 'a fire');
+  for (const f of ['mwworld/weather.cpp', 'mwworld/projectilemanager.cpp', 'mwrender/npcanimation.cpp']) assert.ok(!src(f).includes('MayComeLate'), f);
+});
+
 test('OT3-1124: a new game or a loaded save forgets the waiting lines', opts, () => {
   assert.ok(cut(readFileSync(IMP, 'utf8'), 'SoundManager::clear()\n').includes('mPendingSays.clear();'));
 });

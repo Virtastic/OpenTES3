@@ -226,6 +226,16 @@ function M.partyLabel(name, title, status, member)
     return base .. '\n' .. table.concat(extra, ' ')
 end
 
+-- OT3-3644: what stays of a plate while the game's own label names that player: how they are (a party member's health bar and
+-- "(busy)", the status line), or nil. Name, level, "(friend)" and title go: they are the plate the label stands in for.
+function M.besideLabel(status, member)
+    local s = (status and status ~= '') and tostring(status) or nil
+    if not member then return s end
+    local more = M.partyLabel('', nil, nil, member):sub(2) -- without the empty name's line
+    if more == '' then return s end
+    return s and (s .. '\n' .. more) or more
+end
+
 -- OT3-976: PLATES OF PLAYERS STANDING TOGETHER. Each plate is drawn at its own head, so two or
 -- three players within a few metres put their plates on one screen spot and the texts pile into
 -- one unreadable jumble. After projection, the plates are laid out in the selection's order (one's
@@ -247,6 +257,13 @@ M.STACK_MAX = 3
 M.NEAR_DIST = 120
 M.NEAR_MIN = 50
 M.NEAR_ALPHA = 0.35
+
+-- OT3-3644: ONE NAME, NOT TWO. While the game's own boxed label names a player (the crosshair is on them, within reach), the
+-- plate under it says the same name again, so it fades out. Nobody else's plate moves: a hidden one keeps its place in the
+-- stack. How they are and what they say stays, without the name: the countdown over a downed player, a party member's health,
+-- the status line, a chat line. Level, title and "(friend)" go with the name. LABEL_HOLD: the plate stays away
+-- this long after the label went, so it does not flicker while the crosshair runs along somebody's edge.
+M.LABEL_HOLD = 0.4
 
 local function ulen(s) return select(2, tostring(s):gsub('[^\128-\191]', '')) end
 
@@ -337,6 +354,7 @@ end
 --         optional: liveOf(obj) -> bool (OT3-1066: an enabled body in the viewer's own space),
 --         onScreen(x,y,z) -> bool (finding 1705: in the picture, or just beside it),
 --         cellKey() -> the viewer's server cell key (OT3-1066: downed markers in our space only),
+--         optional: labelled() -> the id of whom the game's own label names now | nil, idOf(obj) -> id (OT3-3644),
 --         optional: stealthOf(obj) -> {invis, cham} | nil, occluded(cam, pos) -> bool | nil, now() }
 -- Plates in the list may carry `sneak = true` (global.lua, from the pose flag).
 function M.new(env)
@@ -450,13 +468,20 @@ function M.new(env)
             local member = self.party[p.id]
             local s = prev[p.id] or { id = p.id, alpha = nil }
             s.obj, s.dz, s.fixed = p.obj, p.dz, (p.obj == nil) and p.pos or nil
+            s.oid = p.obj and env.idOf and env.idOf(p.obj) or nil
+            s.nameless = nil -- what stays of the plate beside the game's label
             if p.marker then
                 local txt, style = M.markerText(p.marker, t)
                 s.text, s.style, s.want = tostring(p.name or p.marker.name or 'Someone') .. '\n' .. txt, style, 1
+                s.nameless = txt
             else
                 s.text = M.partyLabel(M.nameLine(p.name, p.level, p.friend), p.title, p.status, member)
+                s.nameless = M.besideLabel(p.status, member)
                 local b = self.bubbles[p.id]
-                if b and t - b.at >= 0 and t - b.at < M.BUBBLE_S then s.text = b.text .. '\n' .. s.text end
+                if b and t - b.at >= 0 and t - b.at < M.BUBBLE_S then
+                    s.text = b.text .. '\n' .. s.text
+                    s.nameless = s.nameless and (b.text .. '\n' .. s.nameless) or b.text
+                end
                 s.style = member and M.STYLE.party or (p.friend and M.STYLE.friend) or M.STYLE.plate
                 local dx, dy, dz = p.pos.x - cam.x, p.pos.y - cam.y, p.pos.z - cam.z
                 local st = env.stealthOf and p.obj and env.stealthOf(p.obj) or nil
@@ -514,6 +539,7 @@ function M.new(env)
         local step = M.FADE_PER_S * math.max(dt, 0)
         local X, Y, W, H, OSY = S.X, S.Y, S.W, S.H, S.OSY
         local down, held, help = M.STYLE.down, M.STYLE.held, M.STYLE.help
+        local label = env.labelled and env.labelled() or nil
         -- Pass 1: project and fade every plate; the boxes of those that will be drawn.
         for i = 1, n do
             local s = sel[i]
@@ -538,13 +564,23 @@ function M.new(env)
                 target = (s.want or 1) * distAlpha(d) * (marker and 1 or M.nearAlpha(d)) -- OT3-976
                 if s.occluded and not marker then target = 0 end
             end
+            -- OT3-3644: `named` = the game's label names them, or did a moment ago.
+            if label and s.oid == label then s.labelAt = t end
+            local named = s.labelAt ~= nil and t >= s.labelAt and t - s.labelAt < M.LABEL_HOLD
+            local keep = named and target > 0.01 -- its place in the stack
+            s.out = s.text
+            if named and s.nameless then s.out, s.bare = s.nameless, true
+            elseif named then
+                target = 0
+                if s.bare then s.alpha = 0 end -- the chat line is over: the name does not come back to fade out
+            else s.bare = false end
             -- A new plate starts at its target (no fade-in from nothing on first sight); a
             -- change of target fades.
             if s.alpha == nil then s.alpha = target
             elseif s.alpha < target then s.alpha = math.min(target, s.alpha + step)
             elseif s.alpha > target then s.alpha = math.max(target, s.alpha - step) end
             s.sx = sx
-            if sx and s.alpha > 0.01 then
+            if sx and (keep or s.alpha > 0.01) then
                 if s.boxText ~= s.text then -- OT3-1040: measured once per text, not per frame
                     s.bw, s.bh = M.plateBox(s.text)
                     s.boxText = s.text
@@ -570,15 +606,15 @@ function M.new(env)
             local c = self.drawn[i]
             if sx and sy and s.alpha > 0.01 then
                 if not c or math.abs(sx - c.sx) >= 0.5 or math.abs(sy - c.sy) >= 0.5
-                    or c.text ~= s.text or c.style ~= s.style or math.abs(c.alpha - s.alpha) >= 0.02 then
-                    e.show(s.text, sx, sy, s.style, s.alpha)
+                    or c.text ~= s.out or c.style ~= s.style or math.abs(c.alpha - s.alpha) >= 0.02 then
+                    e.show(s.out, sx, sy, s.style, s.alpha)
                     work.shows = work.shows + 1
                     if not c then
                         c = spare[i] or {}
                         spare[i] = false -- false, not nil: the key stays, no rehash next time
                         self.drawn[i] = c
                     end
-                    c.sx, c.sy, c.alpha, c.text, c.style = sx, sy, s.alpha, s.text, s.style
+                    c.sx, c.sy, c.alpha, c.text, c.style = sx, sy, s.alpha, s.out, s.style
                 end
                 shown = shown + 1
             elseif c ~= false then
@@ -744,6 +780,7 @@ function M.engineEnv()
         local c = me.cell
         return c ~= nil and c:isInSameSpace(obj) == true
     end
+    local function idOf(obj) return obj.id end
     local COLORS = {
         plate = util.color.rgb(0.95, 0.88, 0.7), down = util.color.rgb(0.96, 0.93, 0.85),
         held = util.color.rgb(0.91, 0.78, 0.42), help = util.color.rgb(0.91, 0.78, 0.42),
@@ -788,6 +825,15 @@ function M.engineEnv()
         posOf = function(obj)
             local ok, p = pcall(positionOf, obj)
             return ok and p or nil
+        end,
+        -- OT3-3644: an engine without mp.labelled, or with the switch off ([Game] web one name): every plate as before.
+        labelled = okMp and mpapi and mpapi.labelled and function()
+            local ok, id = pcall(mpapi.labelled)
+            return ok and id or nil
+        end or nil,
+        idOf = function(obj)
+            local ok, id = pcall(idOf, obj)
+            return ok and id or nil
         end,
         -- OT3-1066: the viewer's cell as a server cell key (shared.cellKeyOf), for the downed markers.
         cellKey = okSelf and me and function()

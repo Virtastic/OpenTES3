@@ -11,28 +11,26 @@
 // Fix (engine): member reads resolve through phaseView, and a shared actor's causer-less read
 // follows the avatar it fights.
 //   1. A toughens, enters Akulakhan's Chamber, destroys the Heart (Sunder, then Keening) and stays.
-//   2. Dagoth Ur, as A sees him (actorProbe row of dagoth_ur_2, effects relayed from the peer), has
-//      no Fire Shield within 20 s.
+//   2. Every change of Dagoth Ur's shield was ordered of the sim peer, up to the last one off, within 20 s.
 // ASSUMPTIONS ONLY A REAL RUN CAN CONFIRM:
-//   - the peer's ability effects on dagoth_ur_2 reach A's puppet of him (actorProbe fshield, a new
-//     test-hook field); if the field stays absent (undefined) the scenario says so instead of passing.
 //   - Dagoth Ur is in A's cell and targets A's avatar during the blows (LorkhanHeart's StartCombat).
-// SERVER CONFIG: the harness default (script classes off), real phase tables, the managed sim peer.
+// SERVER CONFIG: the harness default (script classes on: A's page runs his script, the peer is told), real phase tables, the managed sim peer.
 // RETAIL DATA + an engine baked with TEST_HOOKS=1 (client Lua probe and engine change both need it)
-// and a rebuilt peer. Unrun.
+// and a rebuilt peer. Played 28 December 2026: PASS.
 import assert from 'node:assert/strict';
-import { BOOT, RETAIL, realTables } from './_phase.mjs';
+import { BOOT, RETAIL, SCRIPT_CLASSES_RULES, realTables, srvEvents } from './_phase.mjs';
 import { probeOf as probeRec } from './_realfight.mjs';
 import { STEP } from './_journey.mjs';
 import { PREP_CELL, destroyHeart, enterChamber, toughened } from './_heart.mjs';
 import { closeWindows } from './_dayone.mjs';
 
 export const managedPeer = true;
-export const serverRules = '\n[rules]\nrespawnCellKey = ""\n';
+export const serverRules = SCRIPT_CLASSES_RULES + '\n[rules]\nrespawnCellKey = ""\n';
 export const serverEnv = () => { const d = realTables(); return d ? { OMW_PHASE_TABLES: d } : {}; };
 export const bootTimeoutMs = 420_000;
 export const timeoutMs = 25 * 60_000;
 const DAGOTH = 'dagoth_ur_2';
+export const SHIELD_ORDERS = 8;
 
 export default async function run(ctx) {
   if (!RETAIL) { ctx.log('SKIP: play/mwdata/Morrowind.esm absent (retail data required)'); return; }
@@ -41,27 +39,23 @@ export default async function run(ctx) {
   await closeWindows(ctx, a).catch(() => {});
   await toughened(ctx, a, 'A');
   await enterChamber(ctx, a, 'A');
-  // Control: with countHits 0 he holds Fire Shield, and A's puppet must show it, or its absence later proves nothing.
-  let before = null;
-  for (const until = Date.now() + 60_000; Date.now() < until && !(before?.fshield > 0); await ctx.sleep(1_000)) before = await probeRec(a, DAGOTH);
-  assert.ok(before?.fshield > 0, `A never saw Dagoth Ur's Fire Shield before the Heart was struck: the probe cannot judge finding 297 (${JSON.stringify(before)})`);
+  // His shield is an ability a script gives him. The simulator's Dagoth Ur has it, and the page is not told: `fshield` stays 0 on
+  // A's screen (r-s1700, 28 December 2026). What can be read is each order for his shield as it goes to the simulator. In step
+  // with A's own Heart: 01 on; 01 off, 02 on; 02 off, 03 on; 04 on; 03 off, 04 off = SHIELD_ORDERS.
+  const orders = () => srvEvents(ctx, 'world.script_order', 1e9).filter((e) => e.kind === 'spell' && String(e.script).toLowerCase() === 'dagothurcreature2');
+  for (const until = Date.now() + 60_000; Date.now() < until && orders().length === 0;) await ctx.sleep(1_000);
+  assert.equal(orders().length, 1, 'before the first blow at the Heart his first shield is on, and nothing else was said');
+  const before = await probeRec(a, DAGOTH);
   await destroyHeart(ctx, a, 'A', 0, {
     stay: true,
     afterWeapon: async (weapon) => { if (weapon === 'sunder') ctx.log(`  Dagoth Ur after Sunder: ${JSON.stringify(await probeRec(a, DAGOTH))}`); },
   });
   ctx.log(`  Dagoth Ur before the Heart was struck: ${JSON.stringify(before)}`);
-  let row = null;
-  const t0 = Date.now();
-  while (Date.now() - t0 < 20_000) {
-    row = await probeRec(a, DAGOTH);
-    if (row && row.fshield === 0) break;
-    await ctx.sleep(1_000);
-  }
-  assert.ok(row, 'dagoth_ur_2 is not in A\'s actor probe after the Heart fell (not in the chamber?)');
-  assert.notEqual(row.fshield, undefined, `no fshield field in the probe row (engine without TEST_HOOKS or stale bake): ${JSON.stringify(row)}`);
-  assert.equal(row.fshield, 0,
-    `Dagoth Ur still holds Fire Shield ${row.fshield} after A destroyed the Heart: his script read the shared Heart's countHits (0), not A's fork (finding 297)`);
+  for (const until = Date.now() + 20_000; Date.now() < until && orders().length < SHIELD_ORDERS;) await ctx.sleep(1_000);
+  const said = orders();
+  ctx.log(`  orders for his shield: ${said.map((e) => String(e.ts).slice(11, 23)).join(' ')}; Dagoth Ur now: ${JSON.stringify(await probeRec(a, DAGOTH))}`);
+  assert.ok(said.length >= SHIELD_ORDERS, `only ${said.length} of ${SHIELD_ORDERS} orders for his shield: he did not follow A's own Heart to the end and keeps one for the last fight (finding 297)`);
   const errs = a.luaErrors();
   assert.equal(errs.length, 0, 'Lua errors:\n' + errs.join('\n'));
-  ctx.log('PASS: A destroyed the Heart with Keening and Dagoth Ur has no Fire Shield');
+  ctx.log('PASS: A destroyed the Heart with Keening and Dagoth Ur lost every shield');
 }

@@ -89,6 +89,8 @@ export interface CaptureEvent {
    *  journal just reached lists the enable), not a client's claim. Never effect-checked, and no
    *  session is skipped by the fact delta: the client may not show it (see stageenable.ts). */
   derived?: boolean;
+  /** Finding 2543: said by the page after the one it happened on: this session's engine does not show it yet. */
+  stored?: boolean;
   /** Finding 812: the reporter's engine did NOT show it: the ref stands as the server said (ObjectEnabled
    *  `own`), and this is only what the character's own script makes of it. */
   held?: boolean;
@@ -156,7 +158,8 @@ const NONPHASE_CENSUS: ReadonlySet<CaptureKind> = new Set<CaptureKind>(['enable'
  *  does not show is theirs as `enabled`. `baseOn`: the shared row (undefined: the content's default). */
 function shown(cur: Fact | undefined, baseOn: boolean | undefined): Fact | undefined | 'noop' {
   // Their own copy of it stands here. Finding 762: one lent for a friend's walk is theirs from now on.
-  if (cur?.t === 'forked') return layer(cur, 'enabled')?.lent ? put(cur, { t: 'enabled' }) : 'noop';
+  // Finding 3857: a fight a script began while the ref was still hidden: the world has it off, so its copy stands only with an `enabled` under it.
+  if (cur?.t === 'forked') { const on = layer(cur, 'enabled'); return on?.lent || (!on && baseOn === false) ? put(cur, { t: 'enabled' }) : 'noop'; }
   if (cur?.t === 'disabled') {
     const f = without(cur, 'disabled');
     return baseOn === false && !layer(f, 'enabled') ? put(f, { t: 'enabled' }) : f;
@@ -351,12 +354,16 @@ export class PhaseCapture {
     for (const [k, v] of this.invSeen) if (v.at < cut) this.invSeen.delete(k);
   }
 
+  /** Finding 2543: a late report from a dead line is nobody's but its character's: a friend beside them has gone on since, and it would undo what
+   *  they did. What the friend was owed of it comes with the stages (1560). */
+  private sharersOf(ev: CaptureEvent, charId: string): string[] { return (ev.stored ? undefined : this.deps.sharers?.(charId, ev)) ?? [charId]; }
+
   /** The fact this event leaves `charId` with, and each who shares it with theirs. */
   private write(ev: CaptureEvent, charId: string): 'written' | 'noop' | 'conflict' {
     const cur = this.deps.facts(charId, ev.cellKey)?.[ev.refKey];
     const next = this.nextFact(ev, charId, cur);
     if (cur?.t === 'dead' && (ev.kind === 'disable' || (ev.kind === 'setdelete' && ev.args.deleted !== false))) {
-      this.deps.clearBody?.(this.deps.sharers?.(charId, ev) ?? [charId], ev.cellKey, ev.refKey);
+      this.deps.clearBody?.(this.sharersOf(ev, charId), ev.cellKey, ev.refKey);
     }
     if (next === 'conflict') return next;
     if (next === 'noop' || (next === undefined && cur === undefined)) {
@@ -367,7 +374,7 @@ export class PhaseCapture {
     // OT3-273, finding 760: a sharer keeps what their own quests left on the ref; the effect is laid
     // over (or taken off) theirs.
     const groups = new Map<string, { fact: Fact | undefined; chars: string[] }>();
-    for (const c of this.deps.sharers?.(charId, ev) ?? [charId]) {
+    for (const c of this.sharersOf(ev, charId)) {
       if (c === charId) continue;
       const theirs = this.deps.facts(c, ev.cellKey)?.[ev.refKey];
       if (rises && theirs?.t !== 'dead') continue;
@@ -382,7 +389,7 @@ export class PhaseCapture {
     const with_ = [charId, ...(groups.get(mine)?.chars ?? [])];
     groups.delete(mine);
     // A Resurrect is withheld on the reporter's client (it is an order): their screen needs the delta.
-    const skip = ev.system || ev.derived || rises ? undefined : ev.fromId;
+    const skip = ev.system || ev.derived || ev.stored || rises ? undefined : ev.fromId;
     for (const g of groups.values()) this.deps.writeFacts(g.chars, ev.cellKey, ev.refKey, g.fact, skip);
     const slot = SLOT[ev.kind];
     if (slot && !rises) this.note(`${ev.cellKey.toLowerCase()}|${ev.refKey}|${slot}`, [...groups.values()].flatMap((g) => g.chars).concat(with_.slice(1)));

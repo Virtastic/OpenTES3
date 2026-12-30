@@ -8,13 +8,15 @@
 // (docs/PLAYTEST-OPS.md, "Characters stuck since before the Christmas release").
 //
 // A repaired record no longer matches its rule, so each runs once. [persist] stuckRepair: "apply" (the default),
-// "report" (log only) or "off". One log line per repaired login, players.stuck_repair, by character id.
+// "report" (log only) or "off". One log line per repaired login, players.stuck_repair, by character id. What is certainly lost and
+// cannot be known from the record is not guessed: players.stuck_unproved names it at each login (finding 2547).
 import { DeathScenes } from './deathscene';
 import { bookSettled, bookTaken } from './bookgone';
 import { repairBases, type PlayerDoc } from '../persist/playerstore';
 import { RESPAWN_DEAD_HOURS } from '../phase/respawndead';
 import { putDocGlobal } from './quests';
 import { layer, put, without } from '../phase/layers';
+import { giveName, listMore } from './owedgives';
 
 export type StuckRepairMode = 'off' | 'report' | 'apply';
 export interface StuckRepair { finding: number; what: string }
@@ -23,13 +25,65 @@ export interface StuckRepairTables {
   stageAsked(questId: string, idx: number): readonly string[] | undefined;
   stageTopics(questId: string, idx: number): readonly string[] | undefined;
   phaseRefId(cellKey: string, refKey: string): string | undefined;
-  phaseRefsOf(id: string): readonly { cellKey: string; refKey: string }[];
+  phaseRefsOf(id: string): readonly { cellKey: string; refKey: string; home?: string }[];
   killedOnce: ReadonlySet<string>;
   respawnQuestActors: ReadonlySet<string>;
   /** Where the one object with this page script stands (ContentTable.clientLocalPlace). */
   scriptPlace?(script: string): { cellKey: string; refKey: string } | undefined;
   /** Finding 2125: how many of these records that a script placed for them live in the world (CellStore.standingFor). */
   standing?(records: readonly string[]): number;
+  /** Finding 2747, [rules] oldStepThings: the lines that write a step (ContentTable stageWriters), and whether one of these things lies in a
+   *  container's copy of this character (CellStore.keptBy). Absent = off. */
+  stepThings?: { writers(questId: string, idx: number): readonly string[] | undefined; keptBy(ids: readonly string[]): boolean };
+}
+
+/** Finding 2747: BEFORE 4 DECEMBER A FRIEND WAS CREDITED A STEP WITHOUT THE THING ITS LINE HANDS OVER (finding 095). At these steps of the three
+ *  main quests the giver does not say the line again and what comes next asks for the thing. `steps`: any of them hands it over. `below`: the next
+ *  step (none: the quest has no such step, `later` says it). `or`: what stands for it: another form of the thing, or what it was made into.
+ *  `taken`: the lines that take it, by their number: whoever heard one has handed it in. `later`: where the story has gone on without it. */
+export interface StepThing { quest: string; steps: readonly number[]; below?: number; item: string; or?: readonly string[]; taken?: readonly string[]; later?: Readonly<Record<string, number>> }
+const [PLAIN_BLADE, FLAMING_BLADE] = ['nerevarblade_01', 'nerevarblade_01_flame'];
+const FORGED = '223891965526824559'; // the smith takes the three pieces of the blade
+export const STEP_THINGS: readonly StepThing[] = [
+  { quest: 'a1_2_antabolisinformant', steps: [15], below: 20, item: 'bk_a1_2_antabolistocosades', taken: ['2012622432489029727'], later: { a1_4_muzgobinformant: 1, a1_v_vivecinformants: 1 } },
+  { quest: 'a1_4_muzgobinformant', steps: [20], below: 25, item: 'bk_a1_4_sharnsnotes', taken: ['2581185871472231536', '297749082693230546'], later: { a1_v_vivecinformants: 1 } },
+  { quest: 'a1_7huleeyainformant', steps: [50], below: 51, item: 'bk_a1_7_huleeyainformant', later: { a1_v_vivecinformants: 50 } },
+  { quest: 'a2_3_corpruscure', steps: [40], below: 46, item: 'dwemer_boots of flying', taken: ['15308224362369325059'], later: { a2_4_milogone: 1 } }, // Fyr's potion
+  { quest: 'a2_4_milogone', steps: [15], below: 20, item: 'key_ministry_ext', later: { a2_6_incarnate: 1 } },
+  { quest: 'b3_zainabbride', steps: [40], below: 45, item: 'key_savilecagekey' },
+  { quest: 'b8_meetvivec', steps: [30], below: 34, item: 'key_vivec_secret', later: { c3_destroydagoth: 20 } },
+  { quest: 'b8_meetvivec', steps: [50], below: 56, item: 'wraithguard', or: ['wraithguard_jury_rig', 'misc_wraithguard_no_equip'], later: { c3_destroydagoth: 20, cx_backpath: 0 } },
+  // One blade in five steps, each made of the one before: a later form stands for every earlier one. Not Karrod's piece (35): he says his line until he has
+  // given it. Not the pieces at 60, nor the flame for whoever still carries the plain blade at 80: there something would have to be taken away as well (staff).
+  { quest: 'tr_blade', steps: [20], below: 60, item: 'bladepiece_02', or: [PLAIN_BLADE, FLAMING_BLADE], taken: [FORGED] },
+  { quest: 'tr_blade', steps: [45], below: 50, item: 'dwemer_shield_battle_unique', or: ['bladepiece_03', PLAIN_BLADE, FLAMING_BLADE], taken: ['1860927287954315624', FORGED] },
+  { quest: 'tr_blade', steps: [50], below: 60, item: 'bladepiece_03', or: [PLAIN_BLADE, FLAMING_BLADE], taken: [FORGED] },
+  { quest: 'tr_blade', steps: [65], below: 80, item: PLAIN_BLADE, or: [FLAMING_BLADE], taken: ['20800164032569316370'] },
+  { quest: 'tr_blade', steps: [80], below: 100, item: FLAMING_BLADE, or: [PLAIN_BLADE] },
+  { quest: 'tr_showpower', steps: [80], below: 90, item: 'misc_dwrv_weather' }, // the weather machine's script takes it and writes 90 in one
+  { quest: 'bm_cariusgone', steps: [20, 25], item: 'misc_skull_skaal', taken: ['2053125750103547972'], later: { bm_stones: 1 } }, // 30 and 100 are before Tharsten takes it
+];
+const PAST_ACT_1 = ['a1_11_zainsubaniinformant', 'a2_1_meetsulmatuul', 'a2_2_6thhouse', 'a2_3_corpruscure', 'a2_4_milogone'];
+/** What this character is owed. The proof: the step is in their journal's log, and none of the lines that write it is among the lines they have heard
+ *  (`topicLog`, by the line's own number, since the first build). A log that is empty, full or of another kind proves nothing. */
+function owedByStep(t: StuckRepairTables, doc: PlayerDoc): { item: string; quest: string; step: number; keys: string[] }[] {
+  const heard = doc.topicLog ?? [], out: { item: string; quest: string; step: number; keys: string[] }[] = [];
+  if (!t.stepThings || heard.length >= 2000 || !heard.some((e) => /^\d{6,}$/.test(e.i))) return out;
+  let all: string | undefined;
+  for (const s of STEP_THINGS) {
+    const at = ci(doc.journal, s.quest) ?? -1, below = s.below ?? Infinity;
+    const log = doc.journalLog?.filter((e) => e.q.toLowerCase() === s.quest) ?? [], step = s.steps.find((n) => log.some((e) => e.i === n));
+    if (step === undefined || at < step || at >= below || log.some((e) => e.i >= below)) continue; // also: past it once, and the journal went back
+    if (Object.entries(s.later ?? {}).some(([q, i]) => (ci(doc.journal, q) ?? -1) >= i) || (s.quest.startsWith('a1_') && PAST_ACT_1.some((q) => (ci(doc.journal, q) ?? 0) > 0))) continue;
+    const by = s.steps.map((n) => t.stepThings!.writers(s.quest, n) ?? []), lines = by.flat(), keys = lines.map((w) => `${w}|${s.item}`);
+    if (by.some((l) => l.length === 0) || !lines.every((w) => w.startsWith('info:'))) continue;
+    if (heard.some((e) => s.taken?.includes(e.i) || lines.some((w) => w.endsWith(`:${e.i}`))) || keys.some((k) => doc.creditedItems?.includes(k))) continue;
+    const ids = [s.item, ...(s.or ?? [])];
+    all ??= JSON.stringify(doc).toLowerCase(); // pack, worn, on the way to them, a companion's pack
+    if (ids.some((id) => all!.includes(`"${id}"`)) || t.stepThings.keptBy(ids)) continue;
+    out.push({ item: s.item, quest: s.quest, step, keys });
+  }
+  return out;
 }
 
 /** Finding 1458: stage of BM_WildHunt -> the answer it stands for (hircine2Script's `aspect`) and who comes then. */
@@ -70,6 +124,14 @@ export const SCRIPT_SPEAKER: Readonly<Record<string, string>> = {
 /** Finding 1477: whom KarrodMovement sends to the walls before the duel. */
 export const COURT = ['tienius delitian', 'king hlaalu helseth', 'ivulen irano', 'evo othreloth', 'drusus gratus', 'diradeni farano'] as const;
 
+/** Finding 2464: who followed the player, was sent on by his own script, and whose walk was thrown away: the local his script waits for the arrival
+ *  with (`waits`), and the value at which it gives the order (`again`). `cells`: where he can have been let go, and where the walk is. The Great Hall's door
+ *  opens into -20,26, 46 units from the cell of the pen: Rigmor stands in either. */
+export const SENT_ON = [
+  { npc: 'urvel dulni', quest: 'tr_shrinedead', stage: 50, cells: ['old mournhold: temple shrine'], local: 'approach', waits: [3, 4], again: 2 },
+  { npc: 'rigmor halfhand', quest: 'bm_trial', stage: 105, cells: ['-20,26', '-20,25'], local: 'rigmormove', waits: [1], again: 0 },
+] as const;
+
 /** Finding 1478: the script of each of Ignatius's two robots, and the robot. */
 export const BOTS = [['battlebot1script', 'centurion_sphere_bbot1'], ['battlebot2script', 'centurion_steam_bbot2']] as const;
 
@@ -83,7 +145,14 @@ export const UNDERGROUND = 'tel aruhn, underground';
 /** Finding 2292: the quest, the stage Maurrie Aurmine writes for a woman, and the one she writes for a man. */
 export const WOMANS_ERRAND = ['mv_victimromance', 100, 105] as const;
 
-/** Finding 465: the six Skaal rituals. Only its own stone writes a ritual's 100, and it adds one to `stones` beside it. */
+/** Finding 2545: who a line set on the player, once and for all (finding 1379: the line is barred by the stage it writes), and that stage. A
+ *  character from before 1379 has no record of the fight and finds him calm. Only where no other line writes the stage, and whom
+ *  the game files place: Tinti writes Hairan's 75 with no fight at all, and Lucan Ostorius is a script's. */
+export const LINE_FIGHTS = [['carnius magius', 'co_13', 40], ['toralf', 'co_13a', 30], ['mastrius', 'va_vampcurse', 90]] as const;
+
+/** Finding 465: the six Skaal rituals. Only its own stone writes a ritual's 100, and it adds one to `stones` beside it.
+ *  Finding 2694: BM_Beasts also ends at 105 (the Good Beast is dead), where no stone answers. That counts as done here, on purpose: there is
+ *  no saved game to load, and at five of six Bloodmoon's main quest would stand still. */
 export const RITUALS = ['bm_water', 'bm_earth', 'bm_trees', 'bm_beasts', 'bm_sun', 'bm_wind'] as const;
 
 /** Finding 2124: a stone writes its ritual's 10 with `doOnce` 1, and takes the finished errand from who has it. */
@@ -136,6 +205,28 @@ export const RUNS_WHILE: readonly { finding: number; script: string; quest: stri
   { finding: 1550, script: 'movemehra', quest: 'a2_4_milogone', at: (i, a) => i === 20 && a.takenTo('mehra milo') === 'ministry of truth, holding cells' },
 ];
 
+/** Finding 2547: the number that the line of the stage writes beside its script (or beside the next one's cue), and that is waited for
+ *  from then on. `is`: what the record proves it to be, undefined = it does not tell. `lost`: the values it has if the line's own never came. */
+export interface LineNumber { quest: string; global: string; at(idx: number, ask: Asked): boolean; is(idx: number, ask: Asked): number | undefined; lost(had: number): boolean }
+const nought = (n: number): boolean => n === 0;
+const guardsWait = (i: number, a: Asked): boolean => (i === 60 || i === 70) && a.global('colonystate') < 20;
+export const LINE_NUMBERS: readonly LineNumber[] = [
+  // Who has the service, the smith or the trader. For Falco's side his own line said it (30, 40), before Carnius's that starts the timer (50).
+  { quest: 'co_4', global: 'colonyservice', at: (i) => i === 50 || i === 60 || i === 70, lost: nought,
+    is: (i, a) => (i === 60 ? 1 : i === 70 ? 2 : a.heard(30) === a.heard(40) ? undefined : a.heard(30) ? 1 : 2) },
+  // The colony goes on to 20 from 13 alone, and CO_12 with it. Every line of 60 and 70 sets it, whatever it was. From Colony_update 50 on it has been
+  // past 13 and was lost later: not to be known.
+  { quest: 'co_11', global: 'colonystate', at: guardsWait, is: (_i, a) => (a.stage('colony_update') < 50 ? 13 : undefined), lost: (n) => n < 13 },
+  // Each guard's own line. One who was not asked is no loss.
+  ...([['aferguard', 30], ['gratianguard', 40], ['garnasguard', 50]] as const).map(([global, said]): LineNumber => (
+    { quest: 'co_11', global, at: (i, a) => guardsWait(i, a) && a.heard(said), is: () => 1, lost: nought })),
+  // The suitor's: 3 when he was chosen, 4 with the evening's stage (5 or 6 by an answer that no journal keeps).
+  ...([['matchmakefons', 90], ['matchmakesunel', 100], ['matchmakegoval', 110]] as const).map(([global, asked]): LineNumber => (
+    { quest: 'ms_matchmaker', global, at: (i) => i === asked, is: () => 4, lost: (n) => n < 4 })),
+];
+/** ColonyServTimer looks at the number once, on its way to `enabled` 2, and at what it made of it (3, 4) once more, on its way to 3. */
+const servicePassed = (service: number, enabled: number): boolean => enabled >= 3 || (enabled === 2 && service < 3);
+
 /** Finding 1551: a quest of Hircine's dreams, the stage of the dream -> WereChangeScript's `dreamcount` once it is written. */
 export const DREAMS = [['bm_ceremony2', 10, 1], ['bm_bearhunt2', 10, 2], ['bm_frostgiant2', 10, 3]] as const;
 /** Finding 1494: the last dream carries the character to the Wild Hunt. At a count of 3 the next night carries them there again. */
@@ -158,6 +249,10 @@ export const SHARED_OUT: readonly CountedDead[] = [
   { global: 'deaddaedra', need: 10, quest: 'bm_draugr', from: 70, below: 80, each: 10, dead: ['atronach_frost_bm'], stage: 80,
     at: { cellKey: "solstheim, aesliip's lair, caverns", first: 33133, last: 33142 } },
 ];
+/** Finding 2742: the same trolls on the werewolf's way. They add one to both counts, and `krishCount` waits for a ninth, Krish himself. Both are put to
+ *  eight: then his death counts as missing (respawndead.ts `krishNeeded`), he stands again, and the ninth is his. */
+export const WOLFS_SIEGE: readonly CountedDead[] = ['trollsdead', 'krishcount'].map((global) =>
+  ({ global, need: 8, quest: 'bm_frostgiant2', from: 10, below: 70, each: 8, dead: ['bm_icetroll_fg_uni'] }));
 
 /** Finding 987: what Vampire_<Clan>_PC gives (each beside `set PCVampire to 1`) and Vampire_Cure_PC takes (beside -1). */
 export const VAMPIRE_COMMON = ['vampire attributes', 'vampire skills', 'vampire immunities', 'vampire sun damage', 'vampire touch'] as const;
@@ -215,20 +310,16 @@ export function movePoints(stats: { attributes?: Record<string, number>; skills?
 }
 
 /** A map's value under a key of any case (names come as the engine spells them). */
-function ci<T>(map: Record<string, T> | undefined, name: string): T | undefined {
+export function ci<T>(map: Record<string, T> | undefined, name: string): T | undefined {
   if (!map) return undefined;
   if (name in map) return map[name];
   for (const k of Object.keys(map)) if (k.toLowerCase() === name) return map[k];
   return undefined;
 }
 
-/** Repairs `doc` in place and says what it did ([] = nothing to repair). `nowH` = the world's absolute game hours. */
-export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number): StuckRepair[] {
-  const out: StuckRepair[] = [];
+const asker = (t: StuckRepairTables, doc: PlayerDoc) => (quest: string): Asked => {
   const stage = (q: string): number => ci(doc.journal, q) ?? -1;
-  const killed = (id: string): number => ci(doc.kills, id) ?? 0;
-
-  const ask = (quest: string): Asked => ({
+  return {
     global: (g) => ci(doc.globals, g) ?? 0,
     heard: (idx) => stage(quest) === idx || doc.journalLog?.some((e) => e.i === idx && e.q.toLowerCase() === quest) === true,
     stage,
@@ -237,13 +328,63 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
       const facts = Object.values(doc.facts ?? {}).flatMap((f) => Object.entries(f).filter(([r]) => refs.has(r)).map(([, x]) => x));
       return facts.length === 1 && facts[0]!.t === 'moved' ? facts[0]!.cell.toLowerCase() : undefined;
     },
-  });
+  };
+};
+
+/** Finding 2547: scripts that wait for a number this record has lost and does not tell. Nothing is written for these: staff ask the player. */
+export function unproved(t: StuckRepairTables, doc: PlayerDoc): string[] {
+  const ask = asker(t, doc), out: string[] = [];
+  for (const n of LINE_NUMBERS) {
+    const a = ask(n.quest), at = a.stage(n.quest);
+    if (n.at(at, a) && n.lost(a.global(n.global)) && n.is(at, a) === undefined) out.push(`${n.quest} ${at}: ${n.global}`);
+  }
+  // Where Aldam Berendus was told to stay is a number of his own; the timer makes 31 to 36 of it.
+  // Nobody else has a number of that name, and it is kept under the cell he stood in when it was said (at the site, outdoors).
+  const a = ask('co_estate');
+  if (a.stage('co_estate') === 40 && a.global('colonystate') < 31
+    && !Object.values(doc.memberVars ?? {}).some((refs) => Object.values(refs).some((v) => [1, 2, 3].includes(ci(v, 'factorestate') ?? 0)))) out.push('co_estate 40: factorestate');
+  return out;
+}
+
+/** Repairs `doc` in place and says what it did ([] = nothing to repair). `nowH` = the world's absolute game hours. */
+export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number): StuckRepair[] {
+  const out: StuckRepair[] = [];
+  const stage = (q: string): number => ci(doc.journal, q) ?? -1;
+  const killed = (id: string): number => ci(doc.kills, id) ?? 0;
+
+  const ask = asker(t, doc);
+  // Finding 2545. He is alive for them: his own death writes the next stage or is on their count.
+  for (const [who, quest, at] of LINE_FIGHTS) {
+    if (stage(quest) !== at || killed(who) > 0) continue;
+    const ref = t.phaseRefsOf(who).find((r) => r.home === undefined);
+    if (!ref || doc.calledOut?.[ref.refKey] !== undefined || Object.values(doc.facts ?? {}).some((f) => layer(f[ref.refKey], 'dead'))) continue;
+    (doc.calledOut ??= {})[ref.refKey] = { cell: ref.cellKey, script: `@dialogue:${who}`, stages: { [quest]: at } };
+    out.push({ finding: 2545, what: `${who} fights on at ${quest} ${at}` });
+  }
   for (const r of RUNS_WHILE) {
     if (doc.scripts?.some((s) => s.toLowerCase() === r.script) || !r.at(stage(r.quest), ask(r.quest))) continue;
     (doc.scripts ??= []).push(r.script);
     const npc = SCRIPT_SPEAKER[r.script];
     if (npc) (doc.scriptTargets ??= {})[r.script] = npc;
     out.push({ finding: r.finding, what: `started ${r.script}` });
+  }
+  for (const n of LINE_NUMBERS) {
+    const a = ask(n.quest), at = stage(n.quest), had = a.global(n.global);
+    const is = n.at(at, a) && n.lost(had) ? n.is(at, a) : undefined;
+    if (is === undefined) continue;
+    putDocGlobal((doc.globals ??= {}), n.global, is);
+    out.push({ finding: 2547, what: `${n.global} ${had} -> ${is} at ${n.quest} ${at}` });
+  }
+  for (const o of owedByStep(t, doc)) {
+    (doc.inventory ??= []).push({ id: o.item, n: 1 });
+    doc.gives = listMore(doc.gives, [{ k: giveName(), id: o.item, n: 1 }]); // a page that comes back with its own pack adds it (finding 1381)
+    doc.creditedItems = [...(doc.creditedItems ?? []), ...o.keys]; // party credit's own note (096): never a second one, from here or from a friend
+    out.push({ finding: 2747, what: `${o.item} of ${o.quest} ${o.step}` });
+  }
+  const service = ask('co_4').global('colonyservice');
+  if ([50, 60, 70].includes(stage('co_4')) && service >= 1 && service <= 4 && servicePassed(service, ci(ci(doc.scriptVars, 'colonyservtimer'), 'enabled') ?? 0)) {
+    for (const s of Object.keys(doc.scriptVars!)) if (s.toLowerCase() === 'colonyservtimer') delete doc.scriptVars![s];
+    out.push({ finding: 2547, what: 'colonyservtimer begins anew' });
   }
 
   // Finding 1551: WereChangeScript plays Hircine's dreams. It is started in the frame that makes a werewolf and never stops;
@@ -281,6 +422,20 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     out.push({ finding: 1477, what: 'the court takes its places again' });
   }
 
+  // Finding 2464: his script waits for the end of a walk that is on no record (1476), and he stands where he was let go: it was lost with the
+  // following it ended. One step back the script gives the order again. Whoever follows once more, or is dead for them, is left alone.
+  for (const w of SENT_ON) {
+    if (stage(w.quest) !== w.stage) continue;
+    for (const { cellKey, refKey } of t.phaseRefsOf(w.npc)) {
+      const fact = doc.facts?.[cellKey]?.[refKey], cell = layer(fact, 'moved')?.cell;
+      const vars = cell === undefined ? undefined : doc.memberVars?.[cell]?.[refKey], at = ci(vars, w.local); // they go where he goes (quests.ts moveCharMemberVars)
+      if (!vars || at === undefined || !(w.waits as readonly number[]).includes(at) || !(w.cells as readonly string[]).includes(cell!.toLowerCase()) || layer(fact, 'dead')
+        || doc.walkOrders?.[refKey] || doc.escortWaits?.[refKey]) continue;
+      vars[Object.keys(vars).find((k) => k.toLowerCase() === w.local)!] = w.again;
+      out.push({ finding: 2464, what: `${w.npc} is sent on again` });
+    }
+  }
+
   // At 6 a stone writes BM_Stones 80 and sets -1: a count below the rituals done never gets there.
   const done = RITUALS.filter((q) => stage(q) >= 100).length, stones = ci(doc.globals, 'stones') ?? 0;
   if (stage('bm_stones') < 80 && stones >= 0 && stones < done) {
@@ -290,7 +445,7 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
 
   // All are dead by this character's own record, and the count is short (1552). Where the dead one's script writes the stage nobody is left
   // to read the full count: it is put one short, and the last death is played to them once more where it was (1430). The script decides.
-  for (const c of SHARED_OUT) {
+  for (const c of [...SHARED_OUT, ...WOLFS_SIEGE]) {
     const had = ci(doc.globals, c.global) ?? 0, dead = c.dead.reduce((n, id) => n + Math.min(c.each, killed(id)), 0);
     if (stage(c.quest) < c.from || stage(c.quest) >= c.below || dead < c.need) continue;
     if (doc.deathScenes?.some((s) => s.fx && !s.done && c.dead.includes(s.rec))) continue; // finding 1554: that death is still to be read, and adds its own
@@ -307,6 +462,16 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     putDocGlobal((doc.globals ??= {}), c.global, c.need - 1);
     doc.deathScenes = [...(doc.deathScenes ?? []).filter((s) => s.cell !== last.cellKey || s.ref !== last.refKey), { cell: last.cellKey, ref: last.refKey, rec: last.id, to: [c.quest, c.stage] }];
     out.push({ finding: 1553, what: `${c.global} ${had} -> ${c.need - 1}, and the death of ${last.id} is played again` });
+  }
+
+  // Finding 2742: all nine are counted, and nothing says so. A troll's script writes the 70, in a frame that finds the count at nine exactly: a page
+  // that closed in that moment has only the hidden bodies' scripts for it, and a count past nine (a troll counted twice) nobody at all.
+  const counted = ci(doc.globals, 'krishcount') ?? 0, siege = 'bm_frostgiant2';
+  if (counted >= 9 && stage(siege) > 10 && stage(siege) < 70) {
+    const at = stage(siege), heard = doc.journalLog?.filter((e) => e.i === at && e.q.toLowerCase() === siege).at(-1);
+    for (const q of Object.keys(doc.journal!)) if (q.toLowerCase() === siege) doc.journal![q] = 70;
+    if (heard) doc.journalLog!.push({ ...heard, i: 70 });
+    out.push({ finding: 2742, what: `${siege} ${at} -> 70: ${counted} dead are counted` });
   }
 
   const savile = t.phaseRefsOf('savile imayn')[0];
@@ -398,6 +563,13 @@ export function repairStuck(t: StuckRepairTables, doc: PlayerDoc, nowH: number):
     const come = answer && t.phaseRefsOf(answer[1])[0], fact = come && doc.facts?.[come.cellKey]?.[come.refKey];
     if (!answer) { hircine.set({ speech: 10 }); out.push({ finding: 1458, what: 'hircine asks again' }); }
     else if (fact?.t !== 'dead' && !layer(fact, 'enabled')) { hircine.set({ speech: 15, aspect: answer[0] }); out.push({ finding: 1458, what: `${answer[1]} comes` }); }
+  }
+  // Finding 2540: the maze's first scene. wildhuntStartScript tells Hircine to speak and remembers it (`waking` 8, until 85) in one run; his own memory
+  // was filed some seconds later, or by nobody (1391). With the one and without the other he stands there silent for good: his 30 comes from nowhere else.
+  const sentIn = [20, 25].includes(hunt) && ci(ci(doc.scriptVars, 'wildhuntstartscript'), 'waking') === 8 ? memory('hircine1script') : undefined;
+  if (sentIn && sentIn.get('speech') === 0 && !['dead', 'disabled'].includes(doc.facts?.[sentIn.cell]?.[sentIn.ref]?.t ?? '')) {
+    sentIn.set({ speech: 1 });
+    out.push({ finding: 2540, what: 'hircine speaks' });
   }
   // Finding 1618: Malacath's statue writes 10 as it sets its own `state`, and pays the Helm to nobody without it.
   const malacath = stage('da_malacath') >= 10 && stage('da_malacath') < 70 ? memory('daedramalacath') : undefined;
@@ -511,11 +683,13 @@ export function stuckRepairAtLogin(mode: StuckRepairMode, t: StuckRepairTables, 
   let repairs: StuckRepair[];
   const seen = new Map<readonly string[], number>(); // the world is read once, for the copy and for the write
   if (t.standing) t = { ...t, standing: ((read) => (records) => seen.get(records) ?? (seen.set(records, read(records)), seen.get(records)!))(t.standing.bind(t)) };
-  try { repairs = repairStuck(t, structuredClone(doc), nowH); } catch (err) {
+  let open: string[];
+  try { repairs = repairStuck(t, structuredClone(doc), nowH); open = unproved(t, doc); } catch (err) {
     logFn('players.stuck_repair_failed', { charId, error: (err as Error).message }); // a repair must never cost the login
     return [];
   }
   const first = doc.huntsSeen === undefined && huntsJudged(t, doc);
+  if (open.length > 0) logFn('players.stuck_unproved', { charId, open });
   if (mode === 'apply' && (first || repairs.length > 0)) write((d) => { repairStuck(t, d, nowH); if (first) d.huntsSeen = true; }, repairs.length === 0);
   if (repairs.length === 0) return repairs;
   logFn('players.stuck_repair', { charId, applied: mode === 'apply', repairs: repairs.slice(0, 32), n: repairs.length });

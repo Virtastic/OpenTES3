@@ -100,7 +100,15 @@ test('the engine: Tex_Scene RGBA16F + HALF_FLOAT under the float scene, uWhite f
   const rm = read('openmw', 'apps', 'openmw', 'mwrender', 'renderingmanager.cpp');
   srcMatch(rm, /globalDefines\["sceneDither"\]\s*= WebScene::sceneDither\(Settings::shaders\(\)\.mWebSceneDither, WebScene::floatSceneActive\(\)\) \? "1" : "0";/);
   const h = read('openmw', 'apps', 'openmw', 'mwrender', 'webscene.hpp');
-  srcMatch(h, /GLctx\.getExtension\('EXT_color_buffer_float'\)/);
+  // OT3-2730: the probe as the browser runs it. The first question comes with no context current (GLctx undefined).
+  const body = h.slice(h.indexOf('EM_ASM_INT({') + 'EM_ASM_INT({'.length, h.indexOf('});', h.indexOf('EM_ASM_INT({')));
+  const probe = (contexts: unknown[], chosen: string) => new Function('GL', 'GLctx', 'window', body)({ contexts }, undefined, { __omwRenderer: { chosen } }) as number;
+  const ctx = (has: boolean) => ({ GLctx: { getExtension: (n: string) => (has && n === 'EXT_color_buffer_float' ? {} : null) } });
+  assert.equal(probe([null, ctx(true)], 'webgl2'), 1, 'WebGL2 with the extension, nothing current: yes');
+  assert.equal(probe([null, ctx(false)], 'webgl2'), 0, 'WebGL2 without it: no');
+  assert.equal(probe([null, undefined, ctx(true)], 'webgl2'), 1, 'a deleted context is passed over');
+  assert.equal(probe([], 'webgpu'), 2, 'WebGPU needs none');
+  assert.equal(probe([null, {}], 'webgpu'), 2, '...and a context it cannot ask takes nothing away');
   srcMatch(h, /w\.chosen === 'webgpu'/);
   srcMatch(h, /"\[pp\] scene target " << \(on \? "rgba16f" : "rgba8"\)/);
   srcMatch(read('openmw', 'components', 'settings', 'categories', 'postprocessing.hpp'),

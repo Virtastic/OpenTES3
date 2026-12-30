@@ -2990,9 +2990,10 @@ namespace OmwWgpu
             return -1;
         if (value(h, "specularMap") == "1" && differs("specularMapFollowsDiffuse"))
             return -1;
-        // The four a shader may leave out but not add: they read an alpha, a depth or a map the draw has not set.
+        // The five a shader may leave out but not add: they read an alpha, a depth, a map or lamps the draw has not set.
         static const std::pair<std::string_view, int> oneWay[]
-            = { { "parallax", 2 }, { "diffuseParallax", 2 }, { "softParticles", 4 }, { "particleOcclusion", 3 } };
+            = { { "parallax", 2 }, { "diffuseParallax", 2 }, { "softParticles", 4 }, { "particleOcclusion", 3 },
+                  { "rainPointLighting", 2 } }; // less than the roofs: rain in the house is the worse loss
         for (const auto& [name, price] : oneWay)
             if (differs(name))
             {
@@ -3045,8 +3046,8 @@ namespace OmwWgpu
         // Everything else must be the same (the terrain's layers, the water's halves, a stereo view, a StateSet
         // define), but for what follows from the above.
         static const std::set<std::string_view> judged = { "reconstructNormalZ", "normalMapFollowsDiffuse",
-            "specularMapFollowsDiffuse", "parallax", "diffuseParallax", "softParticles", "particleOcclusion", "alphaFunc",
-            "adjustCoverage", "alphaToCoverage", "useGPUShader4", "additiveBlending", "particle", "simpleLighting",
+            "specularMapFollowsDiffuse", "parallax", "diffuseParallax", "softParticles", "particleOcclusion",
+            "rainPointLighting", "alphaFunc", "adjustCoverage", "alphaToCoverage", "useGPUShader4", "additiveBlending", "particle", "simpleLighting",
             "forcePPL", "disableNormals", "textureMatrixUniforms" };
         auto strict = [&](std::string_view name) {
             if (judged.count(name) || maps.count(name))

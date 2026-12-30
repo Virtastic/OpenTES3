@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { DIR, code, journeyRow, journeyText, MW, placesOf, retail, scenarioExports, scenarioFile, scriptOn, skipWithout } from './sideplan';
 
 type Step = { q?: string; stage?: number; npc?: string; kill?: string; use?: string; near?: boolean; movedHere?: boolean; cell?: string; at?: number[]; talk?: [string | number, string | string[]][];
-  sets?: Record<string, number>; pre?: { quest?: [string, number]; gvar?: [string, number]; item?: [string, number]; disp?: [string, number]; bring?: [string, string, number, number, number]; via?: string }[]; gets?: string[]; clear?: boolean; after?: string };
+  sets?: Record<string, number>; pre?: { quest?: [string, number]; gvar?: [string, number]; item?: [string, number]; own?: boolean; disp?: [string, number]; bring?: [string, string, number, number, number]; via?: string }[]; gets?: string[]; clear?: boolean; after?: string };
 const IDS: Record<string, string[][]> = { // each inner list: the tables one character plays, in order
   s1741: [['BAMZ_A', 'PLOT_A'], ['BAMZ_B', 'PLOT_B']],
   s1743: [['SMUG_A'], ['SMUG_B']],

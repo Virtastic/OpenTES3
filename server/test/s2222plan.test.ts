@@ -19,7 +19,7 @@ interface Plan {
   AT: Record<'hallDoor' | 'hallMid' | 'hallFar' | 'platesDoor' | 'streetPlates' | 'streetHall' | 'calderaDoor' | 'calderaFar' | 'depotFar' | 'courtHall' | 'templeGate', P> & { walk: P[] };
   VIA: Record<string, string>; NEAR: number; BESIDE: number; APART: number; STAYED: number; SOLO_MS: number; LAST_MS: number; timeoutMs: number;
   cameAlong(s: { to: string; crossed: boolean; row: Row | null; me: P }): void; leftBehind(s: { to: string; crossed: boolean; row: Row | null }): void;
-  foundAgain(s: { before: P; row: Row | null; me: P }): void; endOf(seen: { t: number; row: { hp: number; dead?: boolean } | null }[]): string; fought(s: { who: string; end: string; hits: string[]; others: string[] }): [string, string]; hitsOn(lines: string[], foe: string): string[];
+  bothFirst(came: number[], crossed: number[]): boolean; foundAgain(s: { before: P; row: Row | null; me: P }): void; endOf(seen: { t: number; row: { hp: number; dead?: boolean } | null }[]): string; fought(s: { who: string; end: string; hits: string[]; others: string[] }): [string, string]; hitsOn(lines: string[], foe: string): string[];
 }
 const plan = async () => await import(FILE) as Plan;
 const noScen = !existsSync(FILE) ? 'wasm-build/ is not part of the server image' : false;
@@ -57,6 +57,9 @@ test('s2222: what counts as coming along, as left behind and as a fight', { skip
   assert.equal(p.endOf([at(0, 45), at(1, 45), at(2, null), at(9, null)]), 'vanished', 'never hurt');
   assert.equal(p.endOf([at(0, 45), at(1, null), at(2, 45)]), 'stands');
   assert.ok(p.LAST_MS <= 15 * 60_000 && p.SOLO_MS < p.LAST_MS && p.timeoutMs >= p.LAST_MS + 5 * 60_000);
+  assert.equal(p.bothFirst([100, 162], [225, 267]), true, 'finding 3865: both players gone before the first companion');
+  assert.equal(p.bothFirst([100, 292], [218, 411]), false);
+  assert.equal(p.bothFirst([100], [225, 267]), false);
   const src = readFileSync(FILE, 'utf8');
   for (const n of Object.keys(p.CLAIMS)) assert.ok(src.split(n).length > 2, `point ${n} is judged somewhere`);
   assert.ok(readFileSync(join(SCEN_DIR, 'JOURNEY.md'), 'utf8').includes(`\n| s2222 | ${NAME} |`));
@@ -131,7 +134,9 @@ test('s2222: the enemies attack on sight, and a companion\'s sword can hurt them
     const foe = recs.get(`CREA:${id}`)!, stats = field(foe, 'NPDT');
     assert.ok(fightOf(foe) >= 80 && !sub(foe, 'SCRI'), `the ${id} attacks on sight, and no script of its own steers it`);
     assert.ok(!shrugsOff(id), `the combat AI rates every normal weapon 0 against the ${id}: he would use his fists, which only tire it`);
-    assert.ok(stats.readInt32LE(40) >= 20 && [0, 1, 2, 3, 4, 5].every((i) => stats.readInt32LE(68 + i * 4) <= 5), `the ${id} lasts a few blows and is no danger to a companion`);
+    // The second is the last thing of the play: it has to outlive Itermerel's scroll of Elemental Burst, which kills 23 health before the hired sword is there (r-s2222c).
+    const [least, most] = id === p.FOES[0] ? [20, 5] : [45, 12];
+    assert.ok(stats.readInt32LE(40) >= least! && [0, 1, 2, 3, 4, 5].every((i) => stats.readInt32LE(68 + i * 4) <= most!), `the ${id} lasts a few blows and is no great danger to a companion`);
     assert.deepEqual(spells(id), [], `the ${id} casts nothing`);
   }
 });

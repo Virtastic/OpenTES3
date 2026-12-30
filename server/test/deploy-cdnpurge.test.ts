@@ -20,13 +20,13 @@ const hasPython = spawnSync('python3', ['--version']).status === 0;
 // Run cdn_purge with a scratch HOME (no token file) and a fake docker; env adds to a minimal env.
 // Under `set -euo pipefail`, as deploy-compose.sh runs it. `python3`: a fake one to put first on
 // PATH (the purge's API call); the real one otherwise.
-function purge(env: Record<string, string>, python3?: string): { code: number; out: string; err: string } {
+function purge(env: Record<string, string>, python3?: string, image = 'printf "index.html\\nlauncher.html\\nui/menu.css\\n"'): { code: number; out: string; err: string } {
   const dir = mkdtempSync(join(tmpdir(), 'cdnpurge-'));
   try {
     const bin = join(dir, 'bin');
     spawnSync('mkdir', ['-p', bin, join(dir, 'home')]);
     // What the image-side listing prints for an engine image's /srv (the .br filter runs in it).
-    writeFileSync(join(bin, 'docker'), '#!/bin/sh\nprintf "index.html\\nlauncher.html\\nui/menu.css\\n"\n');
+    writeFileSync(join(bin, 'docker'), `#!/bin/sh\n${image}\n`);
     chmodSync(join(bin, 'docker'), 0o755);
     if (python3 !== undefined) { writeFileSync(join(bin, 'python3'), python3); chmodSync(join(bin, 'python3'), 0o755); }
     const r = spawnSync('bash', ['-c', `set -euo pipefail; say() { echo "==> $*"; }; . "${lib}"; cdn_purge || echo "CALLER-WARN"; echo "AFTER-PURGE"`], {
@@ -116,4 +116,9 @@ test('a failing purge (API unreachable, refused, no python3) is a WARN and the d
   }
   // The API errors are caught in the purge's own code: one line, never a traceback.
   srcMatch(readFileSync(lib, 'utf8'), /except Exception as e:.*\n\s+sys\.exit\(/);
+});
+
+test('OT3-3656: an image that does not name its pages is said, instead of a purge that looks complete without index.html', { skip }, () => {
+  const bad = purge({}, undefined, 'exit 1'); assert.equal(bad.code, 0); srcMatch(bad.err, /WARN: the engine image did not name its page files: index\.html is NOT in this list/); srcMatch(bad.out, /AFTER-PURGE/);
+  srcNoMatch(purge({}).err, /did not name its page files/);
 });

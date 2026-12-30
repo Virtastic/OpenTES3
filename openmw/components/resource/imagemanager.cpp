@@ -463,6 +463,7 @@ namespace Resource
                 }
             }
 #endif
+            mReadBytes += image->getTotalSizeInBytesIncludingMipmaps();
             mCache->addEntryToObjectCache(path.value(), image);
             return image;
         }

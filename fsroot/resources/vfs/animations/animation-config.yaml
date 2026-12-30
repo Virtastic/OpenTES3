@@ -67,3 +67,9 @@ blending_rules:
     to: "*"
     easing: "linear"
     duration: 0
+  # OT3-2571: the release of a bow, a crossbow or a thrown weapon: the shot leaves from where the hand is drawn. Eased, a knife
+  # thrown at once left 13 to 62 units from its place.
+  - from: "*"
+    to: "*:shoot max attack"
+    easing: "linear"
+    duration: 0

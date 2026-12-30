@@ -21,10 +21,11 @@ local function now() return require('openmw.core').getRealTime() end
 
 local M = {}
 
-M.MAX_COUNT = 400                 -- events held at most
+M.MAX_COUNT = 600                 -- events held at most: "Take All" of a full chest is 512 (finding 2400), and 600 are out in 28.5 s (world.lua HOLD_BEHIND_S waits longer)
 M.MAX_BYTES = 192 * 1024          -- estimated body bytes held at most (bytesBurst is 256 KB)
 M.REPLAY_PER_SECOND = 20          -- the server's msgsPerSec is 60 for EVERYTHING this client sends
 M.REPLAY_BURST = 30
+M.DRAIN_MAX = 400                 -- at an exit, all at once
 
 -- Events whose replay changes what a cell shows: after their ack, the cell is asked for again so
 -- the state the resume sync put back (older) is replaced by the one the replay wrote.
@@ -40,6 +41,8 @@ local cursor = 1      -- queue index of the first entry not yet sent on THIS con
 local tokens, tokensAt = M.REPLAY_BURST, nil
 local charId = nil
 local dropped = 0
+local acked = 0        -- the newest seq the server has said it applied
+local thrown = {}      -- finding 2500: tempId of a drop a full outbox threw away -> its seq, or true when it was never on the wire
 local resync = {}     -- cellKey -> the seq whose ack makes the cell worth asking for again
 local plain = nil     -- an older server: what to send once, unstamped, at Ready
 
@@ -81,7 +84,7 @@ local function plainValue(v, depth)
 end
 
 -- What may outlive the page: character facts named by record or quest ids. Object-addressed
--- events (a container take, a lock, a spawn, a script local by net id, a record net id) name
+-- events (a container take, a lock picked by hand, a script local by net id, a record net id) name
 -- things a later session (or a restarted server) may number differently: those are not stored.
 local DURABLE = { JournalEntry = true, JournalWritten = true, GlobalVarUpdate = true, FactionUpdate = true, CrimeUpdate = true,
     FactionReactions = true, -- finding 1507
@@ -118,7 +121,26 @@ local function followKeyOf(body)
     return body.ref ~= nil and refKeyOf(body.ref) or nil
 end
 
+-- Finding 2543: WHAT A SCRIPT OF THE PLACE DID TO SOMEBODY OR SOMETHING: showed, hid, locked, moved, killed them, or ordered them to walk,
+-- to fight, to be calm. Its own number, which says "done", was kept (1162) and the act was not, so the next page had a script that did
+-- nothing more and a place where nothing had happened. By their place in the game files, as above. Not what a line of dialogue does: the server
+-- does that itself with the stage (1556). Not a spell being thrown: it is over by then.
+local ACTS = { lock = true, unlock = true, kill = true, move = true, setdelete = true, additem = true, removeitem = true }
+local function ownId(id) return type(id) == 'string' and (id:sub(1, 1) == '$' or id:sub(1, 10) == 'Generated:') end -- as in finding 987
+local function actKeyOf(name, body)
+    if type(body) ~= 'table' or type(body.cellKey) ~= 'string' or body.net ~= nil then return nil end
+    if type(body.script) ~= 'string' or body.script == '' or body.script:sub(1, 1) == '@' then return nil end
+    if name == 'ScriptEffect' then
+        local a = body.args
+        if type(a) ~= 'table' or body.kind == 'cast' or not (a.order == true or ACTS[body.kind]) or ownId(a.item) or ownId(a.spell) then return nil end
+    end
+    if type(body.key) == 'string' then return body.key end
+    return body.ref ~= nil and refKeyOf(body.ref) or nil
+end
+
 local function outlives(name, body)
+    if name == 'ObjectEnabled' or name == 'ScriptEffect' then return actKeyOf(name, body) ~= nil end
+    if name == 'ObjectSpawnRequest' then return type(body) == 'table' and body.actor == true and not ownId(body.recordId) end -- a script's PlaceAtPC
     if name == 'ActorAI' then return followKeyOf(body) ~= nil end
     if name == 'MemberVarUpdate' then return memberKeyOf(body) ~= nil end
     return DURABLE[name] == true or (name == 'PlayerItemAcquired' and type(body) == 'table' and body.script == true)
@@ -130,6 +152,8 @@ local function storedBody(name, body)
     if not outlives(name, body) then return nil end
     if name == 'MemberVarUpdate' then body = { key = memberKeyOf(body), name = body.name, value = body.value, cellKey = body.cellKey, cross = body.cross } end
     if name == 'ActorAI' then body = { key = followKeyOf(body), cellKey = body.cellKey, epoch = 0, mine = true, follow = body.follow, escort = body.escort } end
+    if name == 'ObjectEnabled' then body = { key = actKeyOf(name, body), cellKey = body.cellKey, enabled = body.enabled, script = body.script, held = body.held } end
+    if name == 'ScriptEffect' then body = { key = actKeyOf(name, body), cellKey = body.cellKey, kind = body.kind, args = body.args, script = body.script } end
     if not plainValue(body, 0) then return nil end
     if name ~= 'PlayerSpellbook' then return body end
     local out, n = {}, 0
@@ -214,7 +238,8 @@ local function restore(character, ackSeq)
         if type(e) == 'table' and type(e.seq) == 'number' and e.seq > ackSeq and outlives(e.name, e.body)
             and type(e.body) == 'table' and (#queue == 0 or e.seq > queue[#queue].seq) then
             e.body.oseq = e.seq
-            if e.name == 'JournalEntry' or e.name == 'PartyTravel' then e.body.stored = true end -- findings 736, 2000: this page did not run the line, or make the trip
+            -- findings 736, 2000, 2543: this page did not run the line, make the trip, or stand in the room yet
+            if e.name == 'JournalEntry' or e.name == 'PartyTravel' or e.name == 'ObjectSpawnRequest' then e.body.stored = true end
             queue[#queue + 1] = { seq = e.seq, name = e.name, body = e.body, bytes = estimate(e.body, 0) + #e.name, stored = true }
             bytes = bytes + queue[#queue].bytes
             if nextSeq <= e.seq then nextSeq = e.seq + 1 end
@@ -233,13 +258,30 @@ end
 -- FactionUpdate never reached players.db). The oldest EXPENDABLE entry goes first.
 local EXPENDABLE = { MemberVarUpdate = true }
 
+-- Finding 2400: before anything else, the report that a thing is in the pack: a quarter of a second after a "Take All" there is one
+-- for every take, and 512 of them pushed the takes themselves out. The take credits its thing, and the pack is declared behind the
+-- queue. Not a reward's (`script`): nothing else says that one.
+local function dropReport()
+    for i, q in ipairs(queue) do
+        if q.name == 'PlayerItemAcquired' and not (type(q.body) == 'table' and q.body.script == true) then
+            table.remove(queue, i)
+            bytes = bytes - q.bytes
+            if cursor > i then cursor = cursor - 1 end
+            return true
+        end
+    end
+    return false
+end
+
 local function dropOldest()
+    if dropReport() then return end -- nothing is lost: not a word about it
     local at = 1
     for i, q in ipairs(queue) do
         -- Finding 130 (OT3-1594): a cross-cell write is said once (no cell entry refiles it).
         if EXPENDABLE[q.name] and not (type(q.body) == 'table' and q.body.cross == true) then at = i; break end
     end
     local e = table.remove(queue, at)
+    if e.name == 'ObjectSpawnRequest' and type(e.body) == 'table' and e.body.tempId ~= nil then thrown[e.body.tempId] = at < cursor and e.seq or true end
     bytes = bytes - e.bytes
     if cursor > at then cursor = cursor - 1 end
     dropped = dropped + 1
@@ -251,6 +293,12 @@ local function dropOldest()
 end
 
 function M.enabled() return enabled end
+-- Finding 2500: the drop `tempId` was thrown out of a full outbox, and the server has not heard of it (asked right after a Welcome). Once.
+function M.neverHeard(tempId)
+    local seq = thrown[tempId]
+    thrown[tempId] = nil
+    return seq == true or (seq ~= nil and seq > acked)
+end
 function M.depth() return #queue end
 function M.nextSeq() return nextSeq end
 -- Finding 1417: something is queued that has not gone out on this connection yet (the replay is paced).
@@ -280,10 +328,12 @@ end
 -- overtook that tail, the server ended the session on it, and the page that held the tail
 -- navigated away: those one-shots were lost for good. Everything not yet on this connection goes
 -- now, unpaced (the server handles a message over its burst; only a 3 s sustained overrun kicks).
+-- Finding 2400: not more than DRAIN_MAX, though. At some 480 at once the server cuts the line, and the exit is a broken connection to it. What is
+-- left over: a stage and the like is in the browser's storage and is said at the next login; a take was never made, its thing is in the chest.
 function M.drain()
     if not live then return 0 end
     local sent = 0
-    while cursor <= #queue do
+    while cursor <= #queue and sent < M.DRAIN_MAX do
         local e = queue[cursor]
         local ok, r = pcall(mpApi().sendEvent, e.name, e.body)
         if ok and r == false then live = false; break end
@@ -296,6 +346,7 @@ end
 -- The server applied every seq up to `seq` (cumulative).
 function M.ack(seq)
     if type(seq) ~= 'number' then return end
+    acked = seq
     local n = 0
     while queue[1] and queue[1].seq <= seq do
         bytes = bytes - queue[1].bytes
@@ -533,7 +584,7 @@ end
 function M._reset()
     queue, bytes, nextSeq, enabled, live, cursor = {}, 0, 1, false, false, 1
     tokens, tokensAt, charId, dropped, resync, plain = M.REPLAY_BURST, nil, nil, 0, {}, nil
-    tabId, slotLost = nil, false
+    tabId, slotLost, acked, thrown = nil, false, 0, {}
 end
 
 return M

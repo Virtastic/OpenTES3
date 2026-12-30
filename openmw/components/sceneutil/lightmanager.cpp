@@ -151,13 +151,26 @@ namespace SceneUtil
         stateset->getOrCreateUniform(OMW_SUN_UNIFORM("ambient"), osg::Uniform::FLOAT_VEC4)->set(ambient);
     }
 
+    static bool sFlameGlow = false;
+
     void capEffectLight([[maybe_unused]] osg::StateSet* stateset)
     {
 #ifdef __EMSCRIPTEN__
         // OT3-2749: 2 = the whole light sum stops at 1 (lib/light/clamp.glsl), whatever the cell's own value is.
         if (Settings::shaders().mWebParticleClamp)
-            stateset->getOrCreateUniform("webDayCap", osg::Uniform::FLOAT)->set(2.f);
+            stateset->getOrCreateUniform("webDayCap", osg::Uniform::FLOAT)->set(sFlameGlow ? WebClamps::sSpellGlow : 2.f);
 #endif
+    }
+
+    void setFlameGlow(bool on)
+    {
+        sFlameGlow = on;
+    }
+
+    void glowFlame(osg::StateSet* stateset, bool added, float size)
+    {
+        if (sFlameGlow)
+            stateset->getOrCreateUniform("webDayCap", osg::Uniform::FLOAT)->set(WebClamps::flameGlow(added, size));
     }
 
 #ifdef __EMSCRIPTEN__
@@ -251,6 +264,16 @@ namespace SceneUtil
             traverse(node, nv);
         }
     };
+
+    namespace
+    {
+        /// Whether left and right are swapped, as in a reflection.
+        bool isMirrored(const osg::Matrix& m)
+        {
+            const osg::Vec3d x(m(0, 0), m(0, 1), m(0, 2)), y(m(1, 0), m(1, 1), m(1, 2)), z(m(2, 0), m(2, 1), m(2, 2));
+            return (x ^ y) * z < 0.0;
+        }
+    }
 
     LightManagerCullCallback::LightManagerCullCallback(const LightSettings& settings)
         : mGridSizeX(settings.mClusteredGridSize.x())
@@ -406,7 +429,12 @@ namespace SceneUtil
 
             stateset->getUniform(OMW_SUN_UNIFORM("position"))->set(sun->getPosition() * (*viewMatrix));
             stateset->getUniform(OMW_SUN_UNIFORM("diffuse"))->set(sun->getDiffuse());
-            stateset->getUniform(OMW_SUN_UNIFORM("ambient"))->set(sun->getAmbient());
+            // OT3-2884: the shaders find the sky by the main camera's matrix, which is upside down in the water's mirror
+            // (lib/light/skylight.glsl skyOverhead). 1 = the ambient light has no shape, and nobody asks.
+            osg::Vec4f ambient = sun->getAmbient();
+            if (ambient.w() != 1.f && isMirrored(*viewMatrix))
+                ambient.w() = -ambient.w();
+            stateset->getUniform(OMW_SUN_UNIFORM("ambient"))->set(ambient);
             stateset->getUniform(OMW_SUN_UNIFORM("specular"))->set(sun->getSpecular());
 
             if (node->getClusteredLighting())
@@ -568,6 +596,7 @@ namespace SceneUtil
     void LightManager::updateMaxLights(int maxLights)
     {
         setMaxLights(maxLights);
+        mLightListStateSetCache.clear(); // OT3-3558: the kept sets have room for the old number only
 
         getStateSet()->removeUniform("LightBuffer");
         getStateSet()->addUniform(generateLightBufferUniform());
@@ -828,7 +857,9 @@ namespace SceneUtil
 
                     bound.mCulled = cullingSet.isCulled(frustumBound);
 
-                    if (bound.mCulled || bound.mLightSource->getEmpty() || light->getDiffuse().x() < 0.f)
+                    // (a light that darkens has a diffuse or, OT3-1249, an ambient below zero)
+                    if (bound.mCulled || bound.mLightSource->getEmpty() || light->getDiffuse().x() < 0.f
+                        || light->getAmbient().x() < 0.f)
                         continue;
 
                     if (fillPPBuffer)

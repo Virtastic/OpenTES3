@@ -92,6 +92,24 @@ test('finding 620: a far calm reaches the sim peer as the character\'s own, a st
     [{ id: w['playerId'], fight: { 'brerama selas': 40, 'remasa othril': 40 } }]);
 });
 
+test('finding 3860: whoever comes back is known as calmed at once, not at the next two-second pass', async (t) => {
+  const { server, peer, join } = await rig(t);
+  const a = await join('Redoran');
+  await talk(a.c);
+  far(a.c, 'Brerama Selas', 40);
+  await waitCalms(peer, (r) => r.length === 1, 'calmed');
+  let last = a.c;
+  for (let n = 1; n <= 3; n++) { // a pass comes by now and then: three times in a row it does not
+    last.close();
+    await waitCalms(peer, (r) => r.length === 0, 'gone with the player');
+    last = await TestClient.connect(server.port);
+    t.after(() => last.close());
+    const id = (await last.joinExisting('Redoran'))['playerId'];
+    await settle(200);
+    assert.deepEqual(calms(peer), [{ id, fight: { 'brerama selas': 40 } }], `return ${n}: the simulator knows it within 0.2 s`);
+  }
+});
+
 test('finding 1434: the player\'s own page is told whom they (and their party) have calmed; a stranger\'s page nothing', async (t) => {
   const { peer, join } = await rig(t);
   const a = await join('Redoran');
@@ -176,6 +194,8 @@ test('finding 620: the engine notes a far calm with the actor\'s record, and the
     assert.match(ai, /const bool far = MWMP::scriptCalmsFarActor\(ptr\);/);
     assert.match(ai, /if \(far\) note\.mTarget = /);
     assert.match(src('mwmp/puppets.cpp'), /if \(script\.rfind\("@dialogue:", 0\) == 0\) return true;/);
+    // Finding 3860: kept for a body that is not registered yet, or the people there attack it in the frame it registers.
+    assert.match(src('mwmp/puppets.cpp'), /if \(calms\.empty\(\)\) calmsOfAvatars\(\)\.erase\(avatar\); else calmsOfAvatars\(\)\[avatar\] = std::move\(calms\);/);
     const fight = src('mwmechanics/combat.cpp');
     assert.match(fight, /MWMP::avatarCalm\(calmer\.getCellRef\(\)\.getRefNum\(\), actor\.getCellRef\(\)\.getRefId\(\)\)/);
   });

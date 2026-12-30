@@ -1,7 +1,7 @@
 {
  "format": "omw-capture-hashes/1",
  "origin": "?nomw&skipintro=1&start=Village&renderer=webgpu&shaderlog=1 on morrowind:webgpu (06d58973), Chrome on the Arc A750, 2026-11-24",
- "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources; OT3-923 added textureMatrixUniforms to the terrain, terrain_composite and sky keys: the entries marked recomputed are host expansions, not captured (their sources now read osg_TextureMatrixN); OT3-1042 changed the objects and terrain fragment shaders' shadow fade (radial distance): those entries are recomputed host expansions too; OT3-1045 raised the web's max lights from 16 to 32 (the maxLights global define every lit source expands): those entries are recomputed host expansions; OT3-1048 blends the shadow cascades in shadows_fragment.glsl (every shadowed source): those entries are recomputed host expansions (one shadow map, as captured); OT3-1104 dithers the scene shaders' final colour (objects, terrain, sky, ...) and the adjustments pass's output: those entries are recomputed host expansions too; OT3-1110 adds the highlight shoulder to the adjustments pass: its entries are recomputed host expansions; OT3-1175 adds the sky-light split to the lighting shader (every lit source, objects and terrain): those entries are recomputed host expansions; OT3-1242 adds the normalMapFollowsDiffuse / specularMapFollowsDiffuse defaults (objects, groundcover and the sources ShaderManager expands with them): those entries are recomputed host expansions; hotfix 15 (SW2 shadow PCF uniforms in shadows_fragment, C1 skin in objects.frag, rank6 day cap / particle clamp in the lighting and clamp includes) changes every lit objects/terrain source: those entries are recomputed host expansions",
+ "note": "sha256[0:16] of sources the browser compiled (WebGL2 shaderSource), each reproduced by permutations.mjs from its ShaderManager key; the OSG gl3 default shaders the capture also holds are not ShaderManager sources; OT3-923 added textureMatrixUniforms to the terrain, terrain_composite and sky keys: the entries marked recomputed are host expansions, not captured (their sources now read osg_TextureMatrixN); OT3-1042 changed the objects and terrain fragment shaders' shadow fade (radial distance): those entries are recomputed host expansions too; OT3-1045 raised the web's max lights from 16 to 32 (the maxLights global define every lit source expands): those entries are recomputed host expansions; OT3-1048 blends the shadow cascades in shadows_fragment.glsl (every shadowed source): those entries are recomputed host expansions (one shadow map, as captured); OT3-1104 dithers the scene shaders' final colour (objects, terrain, sky, ...) and the adjustments pass's output: those entries are recomputed host expansions too; OT3-1110 adds the highlight shoulder to the adjustments pass: its entries are recomputed host expansions; OT3-1175 adds the sky-light split to the lighting shader (every lit source, objects and terrain): those entries are recomputed host expansions; OT3-1242 adds the normalMapFollowsDiffuse / specularMapFollowsDiffuse defaults (objects, groundcover and the sources ShaderManager expands with them): those entries are recomputed host expansions; hotfix 15 (SW2 shadow PCF uniforms in shadows_fragment, C1 skin in objects.frag, rank6 day cap / particle clamp in the lighting and clamp includes) changes every lit objects/terrain source: those entries are recomputed host expansions; OT3-1249 (lights that darken, ?softdark=1) changes the light include that every lit source and every vertex shader with lib/core/vertex.h.glsl links: those entries are recomputed host expansions (the first global define set, which gives all 24 hashes of the release 40fbfa0f6 exactly); the January looks (OT3-1232, OT3-1264, OT3-1245, OT3-2884, OT3-3650 and others, all off by default) add text to the lighting includes and to objects and terrain: 16 entries are recomputed host expansions, each at the place among its key's define sets where the candidate d861161b8 has the recorded one",
  "entries": [
   {
    "key": "compatibility/gui.vert",
@@ -17,11 +17,11 @@
   },
   {
    "key": "compatibility/shadowcasting.frag|adjustCoverage=1|alphaFunc=519|alphaToCoverage=0|useGPUShader4=1",
-   "hash": "8f98abf3e4e5bc66"
+   "hash": "b519a56f665efd94"
   },
   {
    "key": "compatibility/debug.vert",
-   "hash": "709fc917c12df25e",
+   "hash": "5421c988cbca06f0",
    "recomputed": "OT3-1045: max lights 32 (was 958acd794d9ca7ef); hash from permutations.mjs"
   },
   {
@@ -30,39 +30,39 @@
   },
   {
    "key": "compatibility/fullscreen_tri.vert",
-   "hash": "f3ff6a832943a3f4",
+   "hash": "1058071d295db205",
    "recomputed": "OT3-1045: max lights 32 (was b2618defcd2e0657); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "d3b13c205051210b",
+   "hash": "8b2fdf93df6e0f99",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 762334e40c0bf727); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was b86fd2227645147d); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was 0a4c7fabe00671cb); hash from permutations.mjs; OT3-2456: the light sum's cap (was 8a4679a844c0ff36); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|forcePPL=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=1|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "fe060daf7e74a1b9",
+   "hash": "13b29752dcb7c8c3",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 8a7c529f97202498); hash from permutations.mjs; OT3-2456: the light sum's cap (was 86e0eccb7bcd1a05); hash from permutations.mjs; OT3-2213: grain up close (was d32e9759b417ab4d); hash from permutations.mjs; OT3-2475: objects.frag gains ghostLook (was c24ca3431fe7ade7); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "0568ec398de66579",
+   "hash": "fd67242f880a7048",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was dd40342b7573f401); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 563d3c5600c97f65); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was 72b1f8d8eee0b9d4); hash from permutations.mjs; OT3-2456: the light sum's cap (was 12c98b440941a37f); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "e5e7a8f2614c04d3",
+   "hash": "fc2d4c73afd23724",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 80b2319bc52a01f5); hash from permutations.mjs; OT3-2456: the light sum's cap (was c9bf97efb5aabf71); hash from permutations.mjs; OT3-2213: grain up close (was 6b78de5601a80cbd); hash from permutations.mjs; OT3-2475: objects.frag gains ghostLook (was 2aefe6091156cfb5); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
    "osgDefines": "#define FORCE_OPAQUE 1\n",
-   "hash": "a5d94abe6b6b7953",
+   "hash": "6580c9aa07f9f803",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 80b2319bc52a01f5); hash from permutations.mjs; OT3-2456: the light sum's cap (was bad677371b029e55); hash from permutations.mjs; OT3-2213: grain up close (was eba145ab21b43694); hash from permutations.mjs; OT3-2475: objects.frag gains ghostLook (was bb85a7bdfd665874); hash from permutations.mjs"
   },
   {
    "key": "compatibility/ripples_blobber.frag|rippleMapSize=1024.0",
-   "hash": "0ff2da12f3cd4589",
-   "recomputed": "OT3-1174: rippleReset in ripples_blobber.frag (the sleep's clear) (was d3b791b881fac10e); hash from permutations.mjs"
+   "hash": "9f9695a252c68493",
+   "recomputed": "OT3-1174: rippleReset in ripples_blobber.frag (the sleep's clear) (was d3b791b881fac10e); hash from permutations.mjs; OT3-1196: a ring's strength, positions are vec4 (was 0ff2da12f3cd4589); hash worked out by the same steps in a script that gives the old source its old hash"
   },
   {
    "key": "compatibility/ripples_simulate.frag|rippleMapSize=1024.0",
@@ -70,12 +70,12 @@
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "f5f4d45809fb020a",
+   "hash": "b464215a506fcbf4",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7b2768f5b16794d8); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 2fe78be9e8dfab78); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was f2001279af2a9e95); hash from permutations.mjs; OT3-2456: the light sum's cap (was 16aff7701a0da918); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=0|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=0|normalMapUV=0|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "c31edf1be6603fad",
+   "hash": "d164f05a5169740e",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was ddd427ccdaae293b); hash from permutations.mjs; OT3-2456: the light sum's cap (was e978b56d606acdbc); hash from permutations.mjs; OT3-2213: grain up close (was 589e009610c4824d); hash from permutations.mjs; OT3-2475: objects.frag gains ghostLook (was c6a95a2213407672); hash from permutations.mjs"
   },
   {
@@ -89,32 +89,32 @@
   },
   {
    "key": "compatibility/terrain.vert|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|textureMatrixUniforms=0,1|useOVR_multiview=0|writeNormals=1",
-   "hash": "d377bb917e94aca1",
+   "hash": "b6b9efd1c8566f40",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 2cf74bfcbe9cf047); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was 1e856e795b12cdf9); hash from permutations.mjs; OT3-2456: the light sum's cap (was 52735f706b9d3767); hash from permutations.mjs"
   },
   {
    "key": "compatibility/terrain.frag|blendMap=0|normalMap=0|numViews=1|parallax=0|reconstructNormalZ=0|specularMap=0|textureMatrixUniforms=0,1|useOVR_multiview=0|writeNormals=1",
-   "hash": "2a89cf1834f223ce",
+   "hash": "d326dc91c548252c",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 11fbf34d651c7b62); hash from permutations.mjs; OT3-2456: the light sum's cap (was 681add33d2dd358a); hash from permutations.mjs; OT3-2213: grain up close (was a3235c92a68b1439); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.vert|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "86a218fb3abd97ee",
+   "hash": "30077aa86c853279",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was 7dd6a63a7bf39213); hash from permutations.mjs; OT3-1253: plants bend in the wind (objects.vert) (was 2f34970dfb98f4d4); hash from permutations.mjs; OT3-1178: the lamp shadows' look-up (was c0a12a273d12a5d3); hash from permutations.mjs; OT3-2456: the light sum's cap (was 68a05b8c508137b7); hash from permutations.mjs"
   },
   {
    "key": "compatibility/objects.frag|additiveBlending=0|adjustCoverage=0|alphaFunc=519|alphaToCoverage=0|bumpMap=0|bumpMapUV=0|darkMap=0|darkMapUV=0|decalMap=0|decalMapUV=0|detailMap=0|detailMapUV=0|diffuseMap=1|diffuseMapUV=0|diffuseParallax=0|emissiveMap=0|emissiveMapUV=0|envMap=0|envMapUV=0|glossMap=0|glossMapUV=0|normalMap=1|normalMapUV=1|numViews=1|parallax=0|particle=0|particleOcclusion=0|reconstructNormalZ=0|softParticles=0|specularMap=0|specularMapUV=0|useOVR_multiview=0",
-   "hash": "fce04b7f76f382ea",
+   "hash": "f54824702f33591b",
    "recomputed": "hotfix 15 (OT3-1065 SW2 shadowPcfTaps, OT3-1736 skinAmount, rank6 OT3-1269/1188 lighting clamps): (was c1996d9c5e7a7dab); hash from permutations.mjs; OT3-2456: the light sum's cap (was 52e30250d029ec4d); hash from permutations.mjs; OT3-2213: grain up close (was 92bb4e80e87621e5); hash from permutations.mjs; OT3-2475: objects.frag gains ghostLook (was f206507f61429dcc); hash from permutations.mjs"
   },
   {
    "key": "compatibility/sky.vert|numViews=1|textureMatrixUniforms=0|useOVR_multiview=0",
-   "hash": "2fd4d85bd1c259b4",
+   "hash": "d2f2856823f7f1b3",
    "recomputed": "OT3-923: the capture (13a62c76775b55d9) predates textureMatrixUniforms; hash from permutations.mjs; OT3-1045: max lights 32 (was 8c87f9ccddf6f281); hash from permutations.mjs; OT3-2068: the star field in sky.vert and sky.frag (was e77d3287172e81f2); hash from permutations.mjs"
   },
   {
    "key": "compatibility/sky.frag|numViews=1|textureMatrixUniforms=0|useOVR_multiview=0",
-   "hash": "cc9cfda6c3c0032e",
+   "hash": "ac5a9d6f468e8d10",
    "recomputed": "OT3-1104: the scene shaders dither under @sceneDither and adjustments its output (was 603976653ca058c8); hash from permutations.mjs; OT3-2068: the star field in sky.vert and sky.frag (was b078a300ab90f26f); hash from permutations.mjs"
   },
   {

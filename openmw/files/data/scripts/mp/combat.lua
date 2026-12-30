@@ -74,27 +74,29 @@ end
 -- Harmful flag, so nothing asked whom they were cast on: a stranger's Invisibility took a merchant or a quest
 -- person off everybody's screen for as long as the spell ran, and one who stood by could heal and shield the
 -- enemy somebody was fighting. On an actor everybody shares: nobody hides or lifts it, nobody but the party of the
--- one who fights it helps it, and nobody makes a hostile one stronger before the others come. Cures always land
--- (quests ask for them), and so does all of it on a private copy and on a companion of one's own or the
--- party's. Returns the reason, or nil.
+-- one who fights it helps it, and nobody makes a hostile one stronger before the others come. Cures land (quests
+-- ask for them), and so does all of it on a private copy and on a companion of one's own or the party's.
+-- Finding 2534: but nobody else's Dispel or cure ends the Paralyze, Soultrap or poison of the player it fights; and
+-- somebody a quest brought in, whom all at its stage see, is asked that one question too, for every spell of these.
+-- Returns the reason, or nil.
 local HIDES = idSet({ 'invisibility', 'chameleon', 'levitate' })
 local SHIELDS = idSet({ 'shield', 'fireshield', 'frostshield', 'lightningshield', 'reflect', 'spellabsorption', 'sanctuary' })
+local FREES = idSet({ 'dispel', 'cureparalyzation', 'curepoison' })
 -- The one person whose own script waits for such a spell (finding 2147).
 local WAITS_TO_BE_HIDDEN = require('scripts.mp.effectfx').WAITS_TO_BE_HIDDEN
 function combat.kindRefusal(victim, attackerId, effectId)
     local id = string.lower(tostring(effectId))
     local heals = id:sub(1, 7) == 'restore'
     local strengthens = SHIELDS[id] or id:sub(1, 7) == 'fortify' or id:sub(1, 6) == 'resist'
-    if attackerId == nil or not (HIDES[id] or heals or strengthens) then return nil end
+    if attackerId == nil or not (HIDES[id] or FREES[id] or heals or strengthens) then return nil end
     -- Finding 1549: a summon and a commanded creature are in no list of followers: the engine says whose they are.
     local okS, side = pcall(function() return mp.playerSideOf and mp.playerSideOf(victim) end)
     if okS and type(side) == 'number' and side > 0 and (side == tonumber(attackerId) or sameParty(side, attackerId)) then return nil end
     if combat.friendlyLeaders(victim, attackerId) ~= nil then return nil end
     if HIDES[id] and combat.anothers(victim, attackerId) then return 'another player\'s companion' end
     if variants.isVariant(victim) then return nil end
-    local info = forkrule.actorInfo(victim, types)
-    if info.phaseOnly then return nil end
-    if HIDES[id] then
+    local quests = forkrule.actorInfo(victim, types).phaseOnly
+    if HIDES[id] and not quests then
         if WAITS_TO_BE_HIDDEN[string.lower(tostring(victim.recordId))] then return nil end
         return 'everybody shares them'
     end
@@ -102,7 +104,7 @@ function combat.kindRefusal(victim, attackerId, effectId)
     local foe = okA and actorsMod.combatFoeOf and actorsMod.combatFoeOf(victim) or nil
     if foe ~= nil and tostring(foe) ~= tostring(attackerId) and not sameParty(foe, attackerId) then return 'fights another player' end
     local okF, own = pcall(function() return types.Actor.stats.ai.fight(victim).base end)
-    if strengthens and (okF and tonumber(own) or 0) >= forkrule.HOSTILE_FIGHT then return 'an enemy of everybody' end
+    if strengthens and not quests and (okF and tonumber(own) or 0) >= forkrule.HOSTILE_FIGHT then return 'an enemy of everybody' end
     return nil
 end
 function combat.mindRefusal(victim, attackerId, effectId)
@@ -180,6 +182,8 @@ local contact = { obj = nil, at = 0, misses = 0 }
 function combat.noteContact(data, now)
     if type(data) ~= 'table' or data.byMe ~= true or data.mpTest or not data.victim then return end
     contact.obj, contact.at = data.victim, now or core.getRealTime()
+    contact.met = (contact.met or 0) + 1 -- what our own picture says we struck; s2367 holds the peer's word against it
+    pcall(function() mp.set('selfMet', tostring(contact.met)) end)
 end
 function combat.onSelfBlow(data, now)
     if type(data) ~= 'table' then return end
@@ -654,15 +658,46 @@ local function landHeld(k, on)
         end
     end
 end
+-- OT3-3227: ONE BLOW KILLS. The copy of a private fight stood up with the withheld blow taken off its health, but
+-- never below 1: whoever was strong enough to kill a peaceful person with one blow needed a second. A blow that
+-- leaves less than 1 is held like the spell above: the copy stands up with 1, is given back the health the person had
+-- and takes the blow at once, through the engine's own pipeline: armour, blood, the kill and its murder. Should the
+-- blow be lost (no copy in time, a simulator that started again), 1 is what the person has left.
+-- That it struck first (the assault, OnPCHitMe) the copy has been told by then (variants.lua forkFirstBlow).
+-- Finding 3864: THE FIGHT HAS BEGUN ALREADY. Whoever's script says "struck by the player: fight" (Feruren Oran, King Helseth, Almalexia)
+-- has their copy ordered a few milliseconds before the blow itself is asked about: the health it was to stand up with
+-- came too late, and the blow was gone, one that kills too. So every blow that hurts is held until the answer: `forked`, and
+-- it is in the copy's health (`wait` drops it); `already`, and it lands on the copy, on the health the copy has.
+local heldBlow = {} -- heldKey -> { actor, playerId, attack, at, token, had, punch, wait }
+local function landBlow(k, copy)
+    local h = heldBlow[k]
+    heldBlow[k] = nil
+    local okD, dead = pcall(types.Actor.isDead, copy)
+    if okD and dead then return end
+    print(string.format('[mp] %s: the blow that opened the fight lands on the copy', tostring(copy.recordId)))
+    h.attack.counted = true -- the engine counts it as no second assault (types/actor.cpp _onHit)
+    pcall(function()
+        if h.had and not h.punch then copy:sendEvent('mpSetStats', { hp = { c = h.had } }) end -- a punch took none (finding 2786)
+        copy:sendEvent('Hit', h.attack)
+    end)
+end
 -- Every frame on the peer (global.lua, after actors.tick stood the copies up).
 function combat.tickHeldSpells(now)
-    if next(heldSpells) == nil then return end
+    if next(heldSpells) == nil and next(heldBlow) == nil then return end
     for k, h in pairs(heldSpells) do
         local copy = variants.struckCopy and variants.struckCopy(h.actor, h.playerId, now)
         if copy then
             landHeld(k, copy)
         elseif not h[1] or core.getRealTime() - h[#h].at > HELD_SPELL_S then
             heldSpells[k] = nil
+        end
+    end
+    for k, h in pairs(heldBlow) do -- after the spells: what the blade carries is on them as they fall (Soul Trap)
+        local copy = not h.wait and variants.struckCopy and variants.struckCopy(h.actor, h.playerId, now)
+        if copy then
+            landBlow(k, copy)
+        elseif core.getRealTime() - h.at > HELD_SPELL_S then
+            heldBlow[k] = nil
         end
     end
 end
@@ -931,6 +966,62 @@ combat.handlers.MP_CombatProjectile = function(data)
     flyShot(data, deps and deps.puppetObjOf(fromId), string.format('%.0f', fromId))
 end
 
+-- OT3-3667: WHAT SHOWED ON A BODY HERE (mwmp/bodyflash.hpp), said to the pages of whoever sees it: ActorFlash for an NPC's or
+-- a creature's body (a private copy's to its phase alone), AvatarFlash for a player's. `by`: the player who cast or struck;
+-- `own`: their page drew it as they cast, the server leaves them out; `k`: 'strike' of a blade, 'catch' of a soul, 'absorb', 'reflect'
+-- and 'back' (thrown back, it lands on its caster), nothing of a spell.
+-- The engine's notes are emptied every frame, and only the simulator has any.
+function combat.pollFlashes()
+    if not mp.isSystem() then return end
+    if not mp.takeBodyFlashes then return end -- an older engine
+    for _, f in ipairs(mp.takeBodyFlashes()) do
+        pcall(function()
+            if not (f.body and f.body:isValid()) then return end
+            local by = f.by and f.by:isValid() and deps.avatarIdOf(f.by) or nil
+            local msg = { fx = #f.fx > 0 and f.fx or nil, k = f.k, by = by, own = by and f.drawn or nil }
+            local at = f.body.position -- the server's, for who stands near; it goes no further
+            msg.x, msg.y, msg.z = math.floor(at.x), math.floor(at.y), math.floor(at.z)
+            local pid = deps.avatarIdOf(f.body)
+            if pid == nil then
+                require('scripts.mp.actors').noteShot(f.body, msg, 'ActorFlash')
+            else
+                msg.pid = pid
+                mp.sendEvent('AvatarFlash', msg)
+            end
+        end)
+    end
+end
+
+-- ...and on a page: the body it names shows it (puppet.lua MP_BodyFlash). One that comes late (this page was hidden, the line
+-- stood still) is not shown at all.
+combat.FLASH_LATE_MS = 1000
+local function showFlash(data, bodyOf)
+    if mp.isSystem() or type(data) ~= 'table' then return end
+    local now = mp.serverClock and mp.serverClock() or -1
+    if type(data.t) == 'number' and now > 0 and now - data.t > combat.FLASH_LATE_MS then return end
+    local obj = bodyOf()
+    if obj and obj:isValid() and data.k == 'catch' then
+        -- OT3-3668: a soul goes into the gem: the light and the sound stand where the creature fell, as actors.cpp soulTrap has them.
+        -- @testhook begin (blanked out of release bakes: wasm-build/strip-testhooks.awk)
+        print('[mp] OT3-3667 light catch on ' .. tostring(obj.recordId)) -- s2449
+        -- @testhook end
+        pcall(function() core.sound.playSound3d('conjuration hit', obj) end)
+        pcall(function()
+            local static = types.Static.record('VFX_Soul_Trap')
+            if static then require('openmw.world').vfx.spawn(static.model, obj.position) end
+        end)
+    elseif obj and obj:isValid() then pcall(function() obj:sendEvent('MP_BodyFlash', { fx = data.fx, k = data.k }) end) end
+end
+combat.handlers.MP_ActorFlash = function(data)
+    showFlash(data, function() return require('scripts.mp.actors').actorOf(data) end)
+end
+combat.handlers.MP_PlayerFlash = function(data)
+    showFlash(data, function()
+        if data.pid ~= deps.ownIdFn() then return deps.puppetObjOf(data.pid) end
+        return deps.playerFn() -- OT3-3607: our own body takes a spell in or throws it back, or gets its own one back
+    end)
+end
+
 -- OT3-1063 (finding 537): AN ENEMY'S SHOT. NPCs and creatures shoot and cast on the sim peer, whose
 -- engine alone flew the arrow or the fireball: on every player's screen the bow was drawn, nothing
 -- flew, and the hit came from nowhere. The hit stays the peer's; this is what it looks like.
@@ -1069,6 +1160,11 @@ combat.handlers.MP_ActorForkResult = function(data)
     forkTokens[tonumber(data.token)] = nil
     forkTokenCount = math.max(0, forkTokenCount - 1)
     local k = heldKey(t.actor, t.playerId)
+    local b = heldBlow[k]
+    if b and b.token == tonumber(data.token) then -- OT3-3227: by the request it came with
+        if data.why == 'already' then b.had, b.punch, b.wait = nil, nil, nil -- finding 3864
+        elseif data.why ~= 'forked' or b.wait then heldBlow[k] = nil end
+    end
     if data.land ~= true then
         -- Finding 530: granted (`forked`, or `already` standing): the held spell waits for the
         -- copy. Anything else (capped, unlicensed, refused) drops it, as it drops the blow.
@@ -1145,8 +1241,8 @@ function combat.onForkSider(data)
     return combat.requestFork(a, pid, hp, data.victim)
 end
 
--- A melee blow companion.lua withheld (mpForkHit). hp = the original's health minus the blow,
--- never below 1: the variant starts wounded, not dead.
+-- A melee blow companion.lua withheld (mpForkHit). hp = the original's health minus the blow: the
+-- variant starts wounded. A blow that would kill lands on the variant (OT3-3227, above).
 function combat.onForkHit(data)
     if not mp.isSystem() or type(data) ~= 'table' or not data.actor or not data.attacker then return end
     local okp, pid = pcall(function() return avatarBodies[data.attacker.id] end)
@@ -1155,14 +1251,31 @@ function combat.onForkHit(data)
         pid, body = data.player, deps and deps.puppetObjOf and deps.puppetObjOf(data.player) or nil
     end
     if not (okp and type(pid) == 'number' and body) then return end
-    local hp = nil
+    local hp, had, punch = nil, nil, nil -- had: a blow that lands on the copy itself (it kills, or is a punch), and the health it struck
     pcall(function()
         local h = types.Actor.stats.dynamic.health(data.actor)
         local c = h.current
-        if data.successful and type(data.damage) == 'number' and data.damage > 0 then c = c - data.damage end
+        if data.successful and type(data.damage) == 'number' and data.damage > 0 then
+            if c - data.damage < 1 and type(data.attack) == 'table' then had = c end -- below 1 is dead (CreatureStats::setHealth)
+            c = c - data.damage
+        elseif data.successful and type(data.attack) == 'table' and type(data.attack.damage) == 'table'
+            and (tonumber(data.attack.damage.fatigue) or 0) > 0 then
+            had, punch = c, true -- finding 2786: a punch takes breath, not health: it lands on the copy too, or it was struck for nothing
+        end
         hp = { c = math.max(1, math.floor(c + 0.5)), b = math.max(1, math.floor(h.base + 0.5)) }
     end)
-    if combat.requestFork(data.actor, pid, hp, nil, body, data.fought) then combat.askSiders(data.actor, pid, data.leaders) end -- OT3-553, OT3-808
+    if not combat.requestFork(data.actor, pid, hp, nil, body, data.fought) then return end
+    local k, now = heldKey(data.actor, pid), core.getRealTime()
+    -- Finding 2905: WHERE THE BLOW THAT OPENED THE FIGHT STRUCK. The copy stands up with it taken off its health, so its
+    -- first report says "wounded", and nobody knew where: it was heard and did not bleed. One that kills lands on the copy itself.
+    if variants.openedAt and data.successful and not had and type(data.at) == 'table' and (tonumber(data.damage) or 0) > 0 then
+        variants.openedAt(data.actor, pid, data.at, now)
+    end
+    local wait = not had and data.successful and type(data.attack) == 'table' and (tonumber(data.damage) or 0) > 0 or nil -- finding 3864
+    if (had or wait) and not (heldBlow[k] and now - heldBlow[k].at <= HELD_SPELL_S) then -- the first one opens the fight
+        heldBlow[k] = { actor = data.actor, playerId = pid, attack = data.attack, at = now, token = forkTokenN, had = had, punch = punch, wait = wait }
+    end
+    combat.askSiders(data.actor, pid, data.leaders) -- OT3-553, OT3-808
 end
 
 function combat.effectHarms(e) -- an effect nobody can read counts as harm

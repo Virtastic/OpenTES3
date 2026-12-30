@@ -40,7 +40,8 @@ namespace MWRender
 
         osg::Texture* getColorTexture() const;
 
-        void emit(const osg::Vec3f pos, float sizeInCellUnits);
+        /// strength: how deep the ring is pressed, 1 as ever (OT3-1196)
+        void emit(const osg::Vec3f pos, float sizeInCellUnits, float strength);
 
         void drawImplementation(osg::RenderInfo& renderInfo) const override;
 
@@ -82,7 +83,7 @@ namespace MWRender
         Resource::ResourceSystem* mResourceSystem;
 
         size_t mPositionCount = 0;
-        std::array<osg::Vec3f, 100> mPositions;
+        std::array<osg::Vec4f, 100> mPositions; // x, y, radius, strength
 
         std::array<State, 2> mState;
 
@@ -117,7 +118,7 @@ namespace MWRender
 
         osg::Texture* getColorTexture() const;
 
-        void emit(const osg::Vec3f pos, float sizeInCellUnits);
+        void emit(const osg::Vec3f pos, float sizeInCellUnits, float strength);
 
         void setPaused(bool paused);
 

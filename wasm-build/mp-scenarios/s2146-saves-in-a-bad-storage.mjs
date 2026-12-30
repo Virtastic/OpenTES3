@@ -1,7 +1,7 @@
 // Copyright (C) 2025-2026 Virtastic - https://virtastic.app
 // SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3
 // s2146 (OT3-2375): SINGLE PLAYER, AND A BROWSER THAT LETS THE SAVES DOWN. One player, the free demo, real F5 and F9.
-// Findings 1081, 1087, 1088, 1089 and 1211, one VERDICT line each (_verdicts.mjs). What the build before each fix shows:
+// Findings 1081, 1087, 1088, 1089 and 1211, and OT3-2514, one VERDICT line each (_verdicts.mjs). What the build before each fix shows:
 //   1089  The browser refuses the memory in the middle of a second quicksave, and the engine stops there. The first
 //         quicksave is still stored, byte for byte, and loads. Before: 28 KB of 90 are stored in its place.
 //   1081  The store does not open once at the next start; at the start after that one save cannot be read. Nothing is
@@ -11,27 +11,35 @@
 //         and the new save are stored. Before: nothing of the session is, for ever.
 //   1088  The storage is full with the game's own files: the next quicksave takes its room from them and is stored.
 //         Before: it never is.
+//   251401, 251402  (OT3-2514, the ticket) The relief the page makes of the textures is kept for the next visit: it is stored in the first one, and the second (the reload with the store that does
+//         not open) takes it before the first picture. It is the first to make room for a save: with the storage full, a quicksave is stored, the kept relief is gone and the game's files are all still there.
+//         Before: "kept from an earlier visit" is never said; made again every time. With ?gennormals=2, so that every graphics card makes it. NOT JUDGED when the demo made none in
+//         RELIEF_MS. Before 1087 the kept relief is taken away (SEAM), or it would give the first save the room that 1087 needs to be missing.
 // THE FAULTS are put in from outside the page's code (FAULTS below; the quota is Chrome's own, over CDP), and each one
 // counts how often it struck: a fault that never struck is a FAIL ("nothing was tested").
 // SEAMS (logged): four old saves of 5 MB are written into the store before the first start; deleting a save in the menu
 // is its FS.unlink (what the engine's remove() ends in); the game files of 1088 are 100 MB written by a worker.
 // NOT HERE: a save cut short by a browser that dies (1089's leftover half: spsavewhole.test.ts); Firefox and Safari.
-// NEEDS an engine with OT3-2330 (1089) and the page of the same build. No retail data, no peer. About 6 minutes.
+// NEEDS an engine with OT3-2330 (1089) and the page of the same build. No retail data, no peer. About 9 minutes.
 import assert from 'node:assert/strict';
 import { verdicts } from './_verdicts.mjs';
 
 export const bootTimeoutMs = 300_000;
-export const timeoutMs = 15 * 60_000;
+export const timeoutMs = 18 * 60_000;
 export const CLAIMS = {
   1081: 'a store that does not open at once, or one save that cannot be read, costs no save',
   1087: 'with the storage full, deleting old saves makes room for the next one',
   1088: 'a save takes its room from the game files kept for the next visit',
   1089: 'a save that stops half way leaves the one it was to replace',
   1211: 'the next start says whether the last page was closed or killed',
+  251401: 'the relief of the last visit is there at the next one',
+  251402: 'the kept relief gives its room to a save',
 };
 const STEP = 60_000;
 export const SAVES = '/omwsp/demo/saves', OLD = [1, 2, 3, 4].map((n) => `${SAVES}/hero/old${n}.omwsave`);
 export const UNREADABLE = OLD[0], DELETED = [OLD[1], OLD[2]];
+// RELIEF_BYTES: more than the 64 MB (2^26) the page wants free before it leaves the game's files alone (streamfs.js, giveRoom); with 40 MB they had to give as well (26 December).
+export const RELIEF_MS = 90_000, RELIEF = 'genmaps-v1', RELIEF_BYTES = 70_000_000;
 export const REFUSE_AT = 30_000, OLD_BYTES = 5_000_000, PIECES = 50, PIECE = 2_097_152;
 /** "Full" is this much under what is used: Chrome frees the last versions of a save late, and a room of 20 KB was filled by that. */
 const OVER = 2_000_000, REMEMBERED = 32_000; // for 30 s Chrome's IndexedDB goes by the room it last asked for
@@ -74,6 +82,16 @@ export const JUDGE = {
     const quick = stored.find((x) => x.key === game.key);
     assert.ok(quick && quick.sum === game.sum, `the save is not stored; the game files still hold ${left} of ${had} bytes`);
     assert.ok(left < had, 'nothing was tested: the save fitted without room from the game files');
+  },
+  251401({ packed, taken }) { assert.ok(taken > 0, `${packed} bytes were kept and the next start took none of them`); },
+  251402({ before, game, stored, had, left, files, filesLeft }) {
+    assert.ok(had >= RELIEF_BYTES, `nothing was tested: ${had} bytes of relief were stored`);
+    assert.notEqual(game.sum, before.sum, 'nothing was tested: the game wrote the same save again');
+    const quick = stored.find((x) => x.key === game.key);
+    assert.ok(quick && quick.sum === game.sum, `the save is not stored; the kept relief still holds ${left} of ${had} bytes`);
+    assert.equal(left, 0, 'the save was stored and the relief did not give way first');
+    assert.ok(files > 0, 'nothing was tested: no game files were stored beside the relief');
+    assert.equal(filesLeft, files, 'the game files gave way although the relief was there to go first');
   },
 };
 
@@ -119,6 +137,11 @@ const KEPT = (write) => `(async () => { const w = new Worker(URL.createObjectURL
   let n = 0; for await (const [k, f] of d.entries()) if (k.endsWith('.dat')) try { n += (await f.getFile()).size; } catch (e) {}
   postMessage(n); };`)}]))); w.postMessage(1); const n = await new Promise((r, j) => { w.onmessage = (e) => r(e.data); w.onerror = (e) => j(new Error(e.message)); }); w.terminate(); return n; })()`;
 
+/** Bytes of relief kept for the next visit (streamfs.js maps), after one more pack of `add` bytes when that is more than 0. */
+const KEPT_RELIEF = (add) => `(async () => { const d = await (await navigator.storage.getDirectory()).getDirectoryHandle('${RELIEF}', { create: true });
+  if (${add}) { const w = await (await d.getFileHandle('s2146-seed', { create: true })).createWritable(); await w.write(new Uint8Array(${add}).fill(7)); await w.close(); }
+  let n = 0; for await (const [, f] of d.entries()) try { n += (await f.getFile()).size; } catch (e) {} return n; })()`;
+
 export default async function run(ctx) {
   const v = verdicts(ctx, CLAIMS);
   const seam = (what) => ctx.log(`SEAM: ${what}`);
@@ -126,7 +149,7 @@ export default async function run(ctx) {
     const c = await v.need('the first page', () => ctx.launchClient('saves', '', { rawPath: '/import-save.html', noAuto: true, noJoin: true, newDocScript: FAULTS }));
     const all = c.jsErrors, struck = [0, 0]; // what the engine says as it ends on the refused memory is no error of the page
     c.jsErrors = () => all().filter((_, i) => i < struck[0] || i >= struck[1]);
-    const origin = await c.eval('location.origin'), demo = `${origin}/index.html?nomw`;
+    const origin = await c.eval('location.origin'), demo = `${origin}/index.html?nomw&gennormals=2`;
     const stored = async () => JSON.parse(await c.evalAsync(STORED));
     const S = async (k) => JSON.parse(await c.eval(`JSON.stringify(window.__s2146.${k})`));
     const running = '!!(window.Module && Module.__omwRunning)';
@@ -185,11 +208,20 @@ export default async function run(ctx) {
     }, { ms: 90_000 });
     struck[1] = all().length;
 
+    // ---- 2514: relief is kept, and there at the next start
+    const relief = async (add = 0) => Number(await c.evalAsync(KEPT_RELIEF(add)));
+    let packed = 0;
+    for (const by = Date.now() + RELIEF_MS; Date.now() < by && !packed; await ctx.sleep(3_000)) packed = await relief();
+    const kept = () => c.logMatches(/Generated maps: [1-9]\d* kept from an earlier visit/);
+    if (packed) assert.equal(kept().length, 0, 'the first visit found relief of an earlier one: the browser is not a new one');
+    ctx.log(`relief kept for the next visit: ${packed} bytes`);
+
     // ---- 1081 and 1211: two starts with a store that fails
-    const start = async (fault, end, go) => {
+    const start = async (fault, end, go, drew = async () => {}) => {
       const was = await stored();
       await c.eval(`localStorage.setItem('s2146.fault', '${fault}'); 1`);
       await v.need(`the start with "${fault}"`, async () => { await go(); await c.waitFor('!!window.__s2146 && !window.__s2146gone', STEP, 'the next page'); await drawn(); });
+      await drew();
       await v.beat([1081], fault === 'open' ? 'the store did not open once' : 'one save could not be read', async () => {
         await ctx.sleep(3_000); // the note comes a second after the first frame
         await flush();
@@ -204,7 +236,10 @@ export default async function run(ctx) {
       } else ctx.log('the quicksave is gone: a new game instead');
       await v.need('a new game', () => press(SPACE, 'New Game'));
     };
-    await start('open', 'player', () => c.reload());
+    await start('open', 'player', () => c.reload(), async () => {
+      if (!packed) return v.skip(251401, `nothing was kept in ${RELIEF_MS / 1000} s: the demo mounts no data files, and without them the page's store of relief stays shut (streamfs.js, maps.open); this needs a page with the real files`);
+      await v.beat([251401], 'the second visit has the relief of the first at its first picture', async () => JUDGE[251401]({ packed, taken: kept().length }));
+    });
     await start('unread', 'killed', async () => {
       await c.eval('window.__s2146gone = 1');
       c.cdp('Page.crash').catch(() => {}); // never answered
@@ -220,6 +255,8 @@ export default async function run(ctx) {
       assert.ok((await until(q, 20_000)).some((x) => x.key === q.key && x.sum === q.sum), `${q.key} is not stored, with room for it`);
       return q;
     });
+    seam('the kept relief is taken away');
+    await c.evalAsync('Promise.resolve(window.StreamFS && StreamFS.maps ? StreamFS.maps.drop() : 0)');
     await v.beat([1087], 'two old saves deleted in a full storage', async () => {
       await full();
       const lost = await quicksave(one);
@@ -245,6 +282,21 @@ export default async function run(ctx) {
       await flush();
       const l = await until(game, 40_000);
       JUDGE[1088]({ before, game, stored: l, had, left: Number(await c.evalAsync(KEPT(false))) });
+    }, { ms: 200_000 });
+
+    // ---- 2514: and so does the kept relief, before them
+    await v.beat([251402], `a quicksave beside ${RELIEF_BYTES / 1e6} MB of kept relief`, async () => {
+      await quota(0);
+      await flush();
+      const before = JSON.parse(await c.eval(NEWEST));
+      await until(before, 20_000);
+      seam(`${RELIEF_BYTES / 1e6} MB of relief are stored`);
+      const had = await relief(RELIEF_BYTES), files = Number(await c.evalAsync(KEPT(true))); // 1088 took its room from the game's files: they are stored anew
+      await full();
+      const game = await quicksave(before);
+      await flush();
+      const l = await until(game, 40_000);
+      JUDGE[251402]({ before, game, stored: l, had, left: await relief(), files, filesLeft: Number(await c.evalAsync(KEPT(false))) });
     }, { ms: 200_000 });
     await quota(0);
   });

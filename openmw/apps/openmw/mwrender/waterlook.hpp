@@ -133,6 +133,20 @@ namespace MWRender::WaterLook
         start = std::min(start, 0.6f * distance);
     }
 
+    /// OT3-1529: how far in front of the eye a picture for the water draws the world: `limit` units (0 = as far as the
+    /// scene goes), and further from a height: `perHeight` units for each unit the eye is above the surface. The higher
+    /// one stands, the steeper one looks into the far water and the more of its floor shows. From below the surface
+    /// everything is drawn. perHeight 0: the limit alone (the mirror).
+    constexpr float kRefractionPerHeight = 16.f;
+    inline float waterPictureDistance(float limit, float perHeight, float heightAboveWater)
+    {
+        if (limit <= 0.f)
+            return 0.f;
+        if (perHeight <= 0.f)
+            return limit;
+        return heightAboveWater > 0.f ? std::max(limit, perHeight * heightAboveWater) : 0.f;
+    }
+
     /// The water at the camera: its class mixed toward the swamp by `swamp` (0..1).
     struct Mixed
     {
@@ -156,6 +170,30 @@ namespace MWRender::WaterLook
     inline Mixed waterAt(int classId, float swamp)
     {
         return mixClasses(waterClass(classId), waterClass(Swamp), std::clamp(swamp, 0.f, 1.f));
+    }
+
+    /// OT3-3643: how far the light over the water (sun plus ambient) is from white towards red: 0 while green and blue are
+    /// nearly as strong as red (every weather by day but the two below, and every night), 1 in an ash or blight storm from
+    /// sunrise to sunset and in a clear or cloudy sunset; a clear sunrise has 0.36 of it, a cloudy one 0.18, one in snow 0.14.
+    inline float redLight(float r, float g, float b)
+    {
+        if (!(r > 0.f))
+            return 0.f;
+        return 1.f - smoothstep(0.6f, 0.9f, std::max(g, b) / r);
+    }
+
+    /// OT3-3643: the water in such a light. Its colour is that of white light: it swallows red within two metres, and red is
+    /// nearly all a storm has, so what was left of the shallows was a teal strip in a red picture. By `red` (0..1) it takes all
+    /// three colours alike, as much as it takes of their brightness, and its own colour turns grey, as bright as before.
+    inline void inRedLight(Mixed& water, float red)
+    {
+        const auto toGrey = [red](float (&c)[3]) {
+            const float grey = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+            for (float& x : c)
+                x += (grey - x) * red;
+        };
+        toGrey(water.k);
+        toGrey(water.deep);
     }
 
     /// Exponential approach of `cur` to `target` with time constant `tau` seconds (borders blend

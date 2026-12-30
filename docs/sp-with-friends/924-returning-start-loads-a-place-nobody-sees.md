@@ -17,6 +17,9 @@
     `World::startCellName` asks whether the data has it: a translated game names its cells in its own language, and
     starts at the default start as before.
   - The page fetches the room and what every start reads (43 pieces) in its own download, several at a time.
+    OT3-1683: ten pieces were missing, so it is 53. s2221's returning start with whole pieces waited 42 times, 5 s, before its first
+    picture (24 December), all on pieces of those ten; the recorded byte places name the same ten. Since finding 1930 the list counts
+    only for `?startbytes=0`, for an archive of another size, and for what is kept on the device behind the start.
   - When the record arrives, home is named to the page at once and the move is made when its files are here, textures
     too, or after 12 s. The loading screen stays, and moves. Nothing is fetched for the room's own door.
   - A key pressed behind the loading screen does not cancel the way home. With nothing saved the player goes to the

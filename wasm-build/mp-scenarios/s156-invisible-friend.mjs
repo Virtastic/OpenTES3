@@ -5,8 +5,9 @@
 // cast Invisibility or Chameleon stayed a solid, walking figure to everyone else -- the one
 // effect whose whole point is what OTHERS see. Now every client gets the op and keeps the
 // visible part of it for the puppet. Asserted on B's puppet of A: no temporary effect before
-// the cast, the cast's record after, and gone when A dispels it.
+// the potion, the potion's record after, and gone when A dispels it.
 import assert from 'node:assert/strict';
+import { drink } from './_journey.mjs';
 
 const STEP = 30_000;
 const BOOT = { retail: true, joinTimeoutMs: 420_000 };
@@ -17,41 +18,9 @@ async function actives(c) {
   await c.waitFor("typeof window.omw.state.actives === 'string'", 10_000, 'actives answered');
   return String(await c.eval('window.omw.state.actives')).split(',').filter(Boolean);
 }
-// s148's cast path: a minted one-effect self spell, learned + selected, the spell stance and
-// the use key on THIS engine. Returns the spell's local id on the caster.
-async function castSelf(c, ctx, effect, magnitude, seconds) {
-  await c.eval("if (window.omw.state) { window.omw.state.mintedSpell = null; window.omw.state.actives = null; } 'cleared';");
-  await c.cmd(`mintspell:${effect}:${magnitude}:${seconds}`);
-  await c.waitFor("typeof window.omw.state.mintedSpell === 'string'", 10_000, 'the spell was minted and selected');
-  const id = await c.eval('window.omw.state.mintedSpell');
-  await c.waitFor(`Object.values(JSON.parse(window.omw.state.netRecords||"{}")).includes(${JSON.stringify(id)})`, 20_000, 'the minted spell is registered with the server');
-  await c.cmd('setskill:illusion:65');
-  // THE POOL MUST FUND THE CAST (#391 priced this spell at mag x dur / 100 = 60): setmp: alone
-  // is a raise claim the server caps at the BASE (~40 on a fresh character) and the peer's
-  // avatar bar overwrites the local one at 4 Hz, so every press said 'not enough magicka'
-  // (#105: three presses, nothing in actives). One legal base step (+60, playerstate
-  // MAX_BASE_STEP) first, then the pool up to it.
-  const peerMp = String(await c.eval('window.omw.state.selfMagicka||""')); // 'c/b' once the peer rules the bars
-  const mpBase = Number(peerMp.split('/')[1]) || 40;
-  await c.cmd(`setmpbase:${mpBase + 60}`);
-  await ctx.sleep(1_500); // the base claim lands before the pool claim is capped against it
-  await c.cmd('setmp:300');
-  if (peerMp.includes('/')) await c.waitFor(`Number(String(window.omw.state.selfMagicka||"0/0").split("/")[0]) >= ${mpBase + 55}`, 30_000, 'the peer reports a pool that funds the cast');
-  await c.cmd('stance:spell');
-  await ctx.sleep(700);
-  await c.cmd('press:500');
-  await ctx.sleep(1_800);
-  let now = [];
-  for (let attempt = 0; attempt < 3 && !now.includes(id); attempt++) {
-    now = await actives(c);
-    if (now.includes(id)) break;
-    ctx.log(`cast ${id} did not take yet (actives [${now}]); pressing again`);
-    await c.cmd('press:500');
-    await ctx.sleep(1_800);
-  }
-  if (!now.includes(id)) throw new Error(`the cast of ${id} did not take (actives: ${now})`);
-  return id;
-}
+// Invisibility for 60 s from a potion: the server refuses the spell this made until 2026-12-25 (finding 1690, _journey.mjs drink). The same relay carries both;
+// a real cast, by a scroll, is s2157's.
+const POTION = 'p_invisibility_e';
 
 export default async function run(ctx) {
   const simPeer = ctx.startSimPeer('-2,-9');
@@ -66,20 +35,21 @@ export default async function run(ctx) {
   await ctx.sleep(2_000);
   const ownBefore = await actives(b); // B's own list carries racial abilities (resist fire); compare, never assume empty
   const before = await seenOnB();
-  ctx.log(`B's puppet of A before the cast: [${before}]`);
+  ctx.log(`B's puppet of A before the potion: [${before}]`);
   assert.equal(before.length, 0, `B's puppet of A already carries effects [${before}]`);
 
-  // A turns invisible. B's puppet must carry the effect (its own local id for the same
-  // record: B cannot name A's Generated id, so assert on count, not the string).
-  const spell = await castSelf(a, ctx, 'invisibility', 100, 60);
+  // A turns invisible. B's puppet must carry the effect.
+  await drink(ctx, a, POTION);
+  const drunk = Date.now();
   let seen = [];
   const by = Date.now() + 15_000;
   while (Date.now() < by && seen.length === 0) { await ctx.sleep(500); seen = await seenOnB(); }
-  ctx.log(`B's puppet of A after the cast: [${seen}]`);
+  ctx.log(`B's puppet of A after the potion: [${seen}]`);
   assert.equal(seen.length, 1, 'B does not see A\'s invisibility: the effect op reached the peer only');
 
   // A dispels it: B's puppet is solid again.
-  await a.cmd(`dispel:${spell}`);
+  assert.ok(Date.now() - drunk < 40_000, 'the potion is nearly over by itself: the dispel would prove nothing');
+  await a.cmd(`dispel:${POTION}`);
   const by2 = Date.now() + 15_000;
   while (Date.now() < by2 && seen.length > 0) { await ctx.sleep(500); seen = await seenOnB(); }
   ctx.log(`B's puppet of A after the dispel: [${seen}]`);

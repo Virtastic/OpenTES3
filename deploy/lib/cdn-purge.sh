@@ -42,6 +42,8 @@ cdn_purge() {
   [ -z "$tok" ] && [ -r "$tf" ] && tok="$(tr -d ' \n' < "$tf")"
   urls="$(cdn_purge_urls)"
   say "7b/8 CDN purge of $(printf '%s\n' "$urls" | wc -l) stable-named page URLs on $PUBLIC_HOST"
+  # OT3-3656: an image that did not answer leaves four addresses, and the purge of those would look like a good one.
+  case "$urls" in */index.html*) ;; *) echo "    WARN: the engine image did not name its page files: index.html is NOT in this list. Purge it by hand." >&2 ;; esac
   if [ -z "$tok" ]; then
     echo "    WARN: no CDN purge token (CF_API_TOKEN / CLOUDFLARE_API_TOKEN, or $tf): nothing purged." >&2
     echo "    The operator must purge these by hand if the CDN caches them:" >&2

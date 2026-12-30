@@ -5,9 +5,12 @@
 // through the door (UiBusy loading) and says its new cell seconds later.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { cpSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { Quests } from '../src/core/quests';
-import { rec, stage } from './deadline';
+import { page, rec, stage } from './deadline';
 import { contentRef, eventsOf, groupWorld, settle, until, GROUP_CELL, type Friend, type GroupWorld } from './partygroup';
+import { TestClient, tmpDataDir } from './helpers';
 
 const FG = 'fighters guild', HALL = 'balmora, guild', CELLAR = 'balmora, guild cellar';
 const tables = {
@@ -19,7 +22,7 @@ type T = Parameters<typeof groupWorld>[0];
 const at = (w: GroupWorld, f: Friend) => rec(w, f).journal?.['fg_x'];
 const told = (f: Friend) => eventsOf(f.c, 'JournalEntry').filter((e) => e['questId'] === 'fg_x').map((e) => e['index']);
 const rings = (f: Friend) => eventsOf(f.c, 'AdminGive').filter((e) => e['recordId'] === 'ring_test_a').length;
-const behind = (f: Friend) => eventsOf(f.c, 'ChatMessage').filter((m) => m['code'] === 'srv.party.quest_behind').length;
+const behind = (f: Friend) => eventsOf(f.c, 'ChatMessage').filter((m) => String(m['code']).startsWith('srv.party.quest_behind')).length;
 const door = (f: Friend) => f.c.sendEvent('UiBusy', { busy: true, kind: 'loading' });
 const two = async (t: T) => {
   const w = await groupWorld(t, {}, undefined, tables);
@@ -141,3 +144,106 @@ for (const [what, had, wants] of [['before her speech', 50, 50], ['when she had 
     assert.equal(at(b), wants, had === 50 ? 'she comes only to a journal below 70, and her body has the way out of the city' : 'she stands there for them');
   });
 }
+
+// Finding 2592: the server ends in that minute. A stop ends every session as if the page had closed, and that dropped the steps; a kill had never written them.
+const again = async (t: T, w: GroupWorld, how: 'stopped' | 'killed') => {
+  let dir = w.dataDir;
+  if (how === 'stopped') await w.stop();
+  else { await settle(2500); dir = tmpDataDir(); cpSync(w.dataDir, dir, { recursive: true }); } // the two-second pass; no close()
+  return { dir, w2: await groupWorld(t, { limits: { harness: false, maxConnsPerIp: 32, loginPerMinPerIp: 600 } }, undefined, tables, dir) };
+};
+const inTheDoor = async (t: T) => {
+  const all = await two(t);
+  door(all.b); await all.w.walk(all.a, HALL); await settle();
+  await stage(all.w, all.a, 'fg_x', 20);
+  return all;
+};
+
+for (const how of ['stopped', 'killed'] as const) {
+  test(`2592: a step that waits for a friend in the door outlives a server that is ${how}, and comes before the next one`, async (t) => {
+    const { w, a, b } = await inTheDoor(t);
+    const { dir, w2 } = await again(t, w, how);
+    const a2 = await w2.join(a.name, true, HALL);
+    await stage(w2, a2, 'fg_x', 30); // the leader goes on, the friend is not back yet
+    const half = await TestClient.connect(w2.server.port); // their page closes once more before it has said its cell
+    await half.joinExisting(b.name);
+    half.close();
+    await until(() => !w2.server.roster.inWorld().some((p) => p.charId === b.charId), 'gone again');
+    const b2 = await w2.join(b.name, true);
+    assert.ok(w2.server.social.partyMembers(a2.me.accountKey).includes(b2.me.accountKey), 'one party still');
+    await settle(300);
+    assert.equal(at(w2, b2), 10, 'in front of the door: not yet');
+    await w2.walk(b2, HALL);
+    await until(() => at(w2, b2) === 30, 'both steps');
+    await until(() => told(b2).length === 2 && rings(b2) === 1, 'the page is told, and has the ring');
+    await until(() => !existsSync(join(dir, 'waiting-steps.json')), 'nobody waits any more, and the file is gone');
+    await settle(500);
+    assert.deepEqual([told(b2), rings(b2)], [[20, 30], 1], 'in order, and once');
+  });
+}
+
+test('2592: their minute begins again when they are back, and whoever stays in the street has nothing', async (t) => {
+  const kept = Quests.DOOR_KEPT_MS; t.after(() => { Quests.DOOR_KEPT_MS = kept; });
+  const { w, a, b } = await two(t);
+  const c = await w.join('Cael'); w.party(a, c); await stage(w, c, 'fg_x', 10);
+  door(b); door(c); await w.walk(a, HALL); await settle();
+  await stage(w, a, 'fg_x', 20);
+  const { w2 } = await again(t, w, 'stopped');
+  Quests.DOOR_KEPT_MS = 2_500; // not before: a stop takes seconds, and the step would run out in it
+  await settle(2_600); // longer than the step would have waited
+  const b2 = await w2.join(b.name, true), c2 = await w2.join(c.name, true);
+  await w2.walk(b2, HALL);
+  await until(() => at(w2, b2) === 20, 'who comes through has it');
+  await settle(2_600);
+  await w2.walk(c2, HALL);
+  await settle(1_000);
+  assert.equal(at(w2, c2), 10, 'who stayed outside has not');
+});
+
+test('2592: two steps in two rooms, and the friend is through both before their page is up: in order', async (t) => {
+  const { w, a, b } = await inTheDoor(t);
+  await w.walk(a, CELLAR);
+  await stage(w, a, 'fg_x', 30);
+  const { w2 } = await again(t, w, 'stopped');
+  const b2 = await w2.join(b.name, true);
+  await w2.walk(b2, HALL); await settle();
+  await w2.walk(b2, CELLAR);
+  assert.equal(at(w2, b2), 10, 'both rooms before the first is given');
+  await until(() => at(w2, b2) === 30, 'both steps');
+  await until(() => told(b2).length === 2 && rings(b2) === 1, 'the page is told, and has the ring of the first');
+  assert.deepEqual(told(b2), [20, 30]);
+});
+
+test('2592: a page that resumes in the street and stays there: its minute runs out as well', async (t) => {
+  const { DOOR_KEPT_MS, MISSED_AFTER_MS } = Quests;
+  Quests.MISSED_AFTER_MS = 300; t.after(() => { Object.assign(Quests, { DOOR_KEPT_MS, MISSED_AFTER_MS }); });
+  const { w, a, b } = await two(t);
+  b.c.close();
+  await until(() => !w.server.roster.inWorld().some((p) => p.charId === b.charId), 'the first page is gone');
+  const token = (await page(w, b))['sessionToken'] as string; // a page that can resume
+  t.after(() => b.c.close());
+  await settle(500);
+  door(b); await w.walk(a, HALL); await settle();
+  await stage(w, a, 'fg_x', 20);
+  const { w2 } = await again(t, w, 'stopped');
+  Quests.DOOR_KEPT_MS = 2_500; // as above
+  const { atDoor } = w2.server.quests as unknown as { atDoor: Map<string, unknown> };
+  assert.equal(atDoor.size, 1, 'the step has come over');
+  await page(w2, b, token);
+  await settle(4_000);
+  assert.equal(atDoor.size, 0, 'nothing waits any more');
+  await w2.walk(b, HALL);
+  await settle(1_000);
+  assert.equal(at(w2, b), 10);
+});
+
+test('2592: a friend who has left the party since has nothing of it', async (t) => {
+  const { w, b } = await inTheDoor(t);
+  const { w2 } = await again(t, w, 'stopped');
+  const b2 = await w2.join(b.name, true);
+  assert.equal(w2.server.social.partyLeave(b2.me.accountKey), 'ok');
+  await w2.walk(b2, HALL);
+  await settle(Quests.MISSED_AFTER_MS + 1_000);
+  assert.equal(at(w2, b2), 10);
+  assert.equal((w2.server.quests as unknown as { atDoor: Map<string, unknown> }).atDoor.size, 0, 'and it waits no longer');
+});

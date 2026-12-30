@@ -164,10 +164,27 @@ scriptClasses = true
 # [rules]  thiefShout = true              a reported theft's witness shouts "Thief!" (OT3-510)
 # [rules]  restSky = "shared"             one sun for everyone
 # [rules]  restClock = "character"        a rest moves the rester's own script clock in full (OT3-1096)
+# [rules]  offlineDays = "world"         "own": the days that pass while a player is logged out do not count for their contracts, rooms and diseases (finding 748)
+# [rules]  wolfDeathEndsNight = false     true: a werewolf who dies wakes in the morning, a man again; under the Ring of Hircine: the hour the ring ends (finding 2501)
+# [rules]  secondTry = true               false: Falco Galenus, Unel Lloran, Aldam Berendus, Falura Llervu, Nartise Arobar and Frelene Acques stay dead for whoever lost them (findings 2695, 2696)
+# [rules]  oldStepThings = true           false: friends credited a main-quest step before 4 December without the thing it hands over no longer get it at a login (finding 2747)
+# [rules]  strayMonstersGoHome = false    true = an enemy led far away and left there goes home (finding 1796)
+# [rules]  fightsOverBorders = false      true = a private fight outdoors goes on when its player steps into the next cell (finding 2533)
+# [rules]  homeThingsApart = false        true = what lies in a stronghold or the factor's estate is seen by its owner, their guests and whoever laid it down (finding 2363)
+# [rules]  forgivenLineMs = 0             600 = blows over a slow line land where the enemy stood when it was seen (finding 1919)
+# [rules]  respawnGraceSeconds = 5        30 = enemies leave a respawned player alone that long, or until they strike or take something (finding 2430)
+# [rules]  deathEndsAggro = true           false = an enemy attacks the player it has killed again after respawnGraceSeconds; true: not until they strike it, or go away and come back (finding 2430)
 # [rules]  playerCollision = "off"        strangers do not block doorways
 # [rules]  partyCredit = "adjacent"       party quest credit only one stage behind (OT3-409)
 # [rules]  partyTarget = "leader"         "needed": a friend whose quest wants somebody dead whom the leader killed before gets them alive, leader helping (finding 1802); "story": also when a quest of theirs still needs somebody there to speak whom the leader's world no longer has (finding 2270)
 # [rules]  partyKill = "shared"           "needed": two friends have the same order to kill; the one who struck no blow keeps the person while another quest of theirs needs them to speak (finding 2097)
+# [economy] restockingStays = false        true: what a trader always has in stock stays on the shelf when somebody buys it (finding 1960)
+# [economy] bindHandedOut = false          true: letters, writs and other quest items the game only hands out cannot be dropped, sold or given away (finding 791)
+# [rules]  helperGold = "friend"          "step": the 40 gold for helping with a quest step is paid once, however many of the party reach it within ten minutes; six who take one quest together get 40 each, not 200 (finding 1797)
+# [rules]  partyHoldSteps = false         true: two steps of Bloodmoon (BM_Draugr 100, BM_CursedCaptain 40) and Adusamsi's goodbye (IC27_Oracle_A 40, 45, 50) are not credited to a friend who has yet to do the other quest they shut (findings 1604, 1622)
+# [rules]  partyFailure = "shared"        "killer": two friends are on a quest that somebody must survive (Lette) and one kills them: the quest has failed for the killer alone (finding 2332)
+# [rules]  partyAway = "own"              "together": friends who are together but not with the leader share one of their worlds, except whoever would lose somebody their own quest needs (finding 684)
+# [rules]  respawnInside = false          true: the dead come back behind the town door when the outside kills them again: vampire by day, bounty 5000, a death close to it (finding 2804)
 # [economy] merchantPurse = "character"   each character its own merchant purse
 # [economy] fixedStockRestockHours = 72   a merchant's sold one-of stock returns after 3 game days;
 #                                         quest and bound items never do (OT3-640)
@@ -183,9 +200,15 @@ scriptClasses = true
 # [phases] storyUnlicensedFork = true     an unlicensed blow on a story actor forks into the attacker's world (OT3-644)
 # Capacity and hygiene:
 # [limits] maxVisiblePlayers = 50         0 = no cap (WARN)
+# [limits] lodNearRoomAvatars = 0         40 = a computer that holds its frame rate walks up to 40 other players, not only the 12 of lodNearMaxAvatars; stays 0 until the cost of one is measured (OT3-2996)
+# [aggro] hirelings = []                 record ids of companions no quest needs: their enemy fights on while their player lies dead, and they can fall for good (OT3-3409)
+# [limits] lodPartyMid = true             false = a friend of the party far off stands still and hops 29 m at a time, as before (OT3-3660)
 # [limits] peerCrashQuarantine = true     a crash-the-peer input is cut off after two crashes
 # [phases] requireMatchingTables = true   refuse players while the tables do not fit the content list
 # [persist] stuckRepair = "apply"          at the login, gives a character stuck by an old fault back what it lost; "off" does nothing; never "report" first and "apply" later (finding 942)
+# [persist] stuckJournal = "report"        two stories that can only go on from a step back (CO_Estate 40 -> 20, the lost evening of MS_MatchMaker): "report" names the characters in the log (players.stuck_journal) and writes nothing; "apply" changes their stored journal at the login (finding 2547)
+# [persist] unreadDeaths = "report"        quest kills made on a silent line before finding 2595's mend, whose step never came: "report" counts them in the log (players.unread_deaths) and writes nothing; "apply" shows the character that death once more, and its script writes the step
+# [persist] lostWalks = "report"           somebody a quest sent off on a dead line stands still (Uryn Maren, Aldam Berendus, Hroldar): "report" names the characters in the log (players.lost_walks, old and new number) and writes nothing; "apply" puts the script's number one step back at the login (finding 2266)
 # [persist] viewIdleDays = 60             idle characters' per-cell copies pruned after 60 days
 # Scale-out, OFF for the release (unproven; the checker WARNs when on):
 # [gateway.layers] enabled = false, hubCells = []   (hubCells without layers is an ERROR)

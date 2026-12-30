@@ -296,7 +296,7 @@ looked at after each quest, and whoever is behind plays the quest again alone. A
   Legion 18 / 16 (12) of 20, Temple 30 / 30 (14) of 31, Hlaalu 31 / 30 (23) of 31, Redoran 37 / 35 (26) of 37, Telvanni 31 / 31 (20) of 31,
   Morag Tong 48 / 46 (17) of 48, Imperial Cult 67 / 54 (24) of 69.
 - **IC27_Oracle:** who was away when Lalatia sent the leader, and stood beside them again at Adusamsi, is sent straight on to the next errand and misses
-  her thanks (OT3-3430). The original does the same to whoever serves Adusamsi before being sent.
+  her thanks (OT3-3430). The original does the same to whoever serves Adusamsi before being sent. With `[rules] partyHoldSteps` (off by default) they play it in full.
 - **State:** `c6bf5f14c` and once more on `29bb23b7b` (Telvanni after dropping out: 30, not 31); the Cult and the Tong with the friend seen on `4fbdadb01`; "inside a quest" on `9fc409d54`. Alone (but for the Cult) on the state
   of the same afternoon, before findings 2300 and 2301.
 - **The Tong's writs:** all four ways with the friend seen; with the leader seen and with nobody seen together and dropping out. Before those two findings

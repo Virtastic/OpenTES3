@@ -122,13 +122,15 @@ test('soon: what this page does not stream, or cannot keep, is ready at once', {
   assert.equal(p.sent.length, 0);
 });
 
-test('Module.__omwSoon: ?voicewait=0 and a page without StreamFS answer yes', { skip }, () => {
-  const fn = /__omwSoon: (function\(path\)\{[\s\S]*?\n   \}),/.exec(readFileSync(HTML, 'utf8'))?.[1];
+test('Module.__omwSoon: ?voicewait=0, ?sfxwait=0 for the effects (OT3-3685), and a page without StreamFS answer yes', { skip }, () => {
+  const fn = /__omwSoon: (function\(path, effect\)\{[\s\S]*?\n   \}),/.exec(readFileSync(HTML, 'utf8'))?.[1];
   assert.ok(fn, '__omwSoon in play/index.html');
-  const ask = (search: string, sf: unknown) => vm.runInNewContext(`(${fn})('a.mp3')`, { location: { search }, window: { StreamFS: sf }, StreamFS: sf });
+  const ask = (search: string, sf: unknown, effect = 0) => vm.runInNewContext(`(${fn})('a.mp3', ${effect})`, { location: { search }, window: { StreamFS: sf }, StreamFS: sf });
   assert.equal(ask('?mp=x', { soon: () => 0 }), 0);
   assert.equal(ask('?mp=x&voicewait=0', { soon: () => 0 }), 1);
   assert.equal(ask('?mp=x', undefined), 1);
+  assert.deepEqual(['?mp=x', '?mp=x&voicewait=0', '?mp=x&sfxwait=0'].map((s) => ask(s, { soon: () => 0 }, 1)), [0, 0, 1], 'an effect sound');
+  assert.equal(ask('?mp=x&sfxwait=0', { soon: () => 0 }), 0, 'voices are not switched by it');
 });
 
 /** The worker by itself, on a network and a browser store of the test's. */

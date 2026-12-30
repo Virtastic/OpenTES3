@@ -23,7 +23,7 @@ const settle = (ms = 250) => new Promise((r) => setTimeout(r, ms));
 const evs = (c: TestClient, name: string) => c.inbox.events.filter((e) => e.name === name).map((e) => e.value as Body);
 
 async function rig(t: test.TestContext, dataDir = tmpDataDir(), source?: string, from?: number) {
-  writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: {} }));
+  writeFileSync(pathJoin(dataDir, 'content-table.json'), JSON.stringify({ storyActors: {}, questAttacks: [['sent_to_say', 'sent_to_say', 'q_thief', '90'], ['warden', 'target_spawned', 'q_thief', '90']] }));
   writeFileSync(pathJoin(dataDir, 'phase-refs.json'), '{}');
   writeFileSync(pathJoin(dataDir, 'story-kills.json'), JSON.stringify({ target_spawned: [{ quest: 'q_writ', index: 100, ...(source ? { source } : {}), ...(from ? { from } : {}) }] }));
   const saved = process.env.OMW_PHASE_TABLES;
@@ -247,4 +247,69 @@ test('finding 1432: a stage that has come, the body seen to the end, or a script
     assert.equal(asksFor(peer).length, 0, how);
     await r.close();
   }
+});
+
+// Finding 2546 (OT3-3367): Lucan Ostorius's second self is placed once behind who did not deliver the weapons; within 300 units he says his
+// words, which write MV_ThiefTrader 90 and set him on them. No quest needs him dead, so a page loaded anew before the words lost him.
+const sent = { ...target, recordId: 'sent_to_say' };
+test('finding 2546: somebody sent to say his words stands again after a reload, until they are said', async (t) => {
+  const r = await rig(t);
+  const { peer } = await r.peerIn();
+  const a = await r.join('Ann');
+  await place(a, peer, sent);
+  const charId = r.server.roster.get(a.id)!.charId;
+  peer.inbox.events.length = 0;
+  a.c.close();
+  await peer.waitEvent('ObjectDelete');
+  peer.inbox.events.length = 0;
+  const back = await r.join('Ann', true);
+  await peer.waitUntil(() => asksFor(peer, 'sent_to_say').length > 0, 'he is asked for again', 15_000);
+  assert.deepEqual([asksFor(peer, 'sent_to_say')[0]!['forId'], asksFor(peer, 'sent_to_say')[0]!['private']], [back.id, true]);
+  await name(back.id, peer, sent);
+  r.server.playerStore.update(charId, (d) => { (d.journal ??= {})['Q_Thief'] = 90; }); // his words
+  await settle(4500);
+  assert.equal(r.server.playerStore.getCached(charId)?.owedSpawns, undefined, 'said: nothing is owed any more');
+  back.c.close();
+  await peer.waitEvent('ObjectDelete');
+  peer.inbox.events.length = 0;
+  await r.join('Ann', true);
+  await settle(6000);
+  assert.equal(asksFor(peer, 'sent_to_say').length, 0);
+});
+
+test('finding 2546: the goods were delivered before he spoke, or he fell first: he does not come again', async (t) => {
+  const r = await rig(t);
+  const { peer, epoch } = await r.peerIn();
+  for (const [who, over] of [['Ann', 'delivered'], ['Ben', 'killed']] as const) {
+    const a = await r.join(who);
+    peer.inbox.events.length = 0;
+    const net = await place(a, peer, sent), charId = r.server.roster.get(a.id)!.charId;
+    if (over === 'delivered') r.server.playerStore.update(charId, (d) => { (d.journal ??= {})['q_thief'] = 100; });
+    else {
+      peer.sendEvent('ActorDeath', { net, cellKey: CELL, epoch, deathNo: 1, killerPlayerId: a.id, killedRecordId: 'sent_to_say' } as never);
+      await a.c.waitEvent('WorldKillCount', (v) => (v as { refId: string }).refId === 'sent_to_say');
+    }
+    peer.inbox.events.length = 0;
+    a.c.close();
+    await peer.waitEvent('ObjectDelete');
+    peer.inbox.events.length = 0;
+    const back = await r.join(who, true);
+    await settle(6000);
+    assert.equal(asksFor(peer, 'sent_to_say').length, 0, over);
+    back.c.close();
+    await settle(500);
+  }
+});
+
+test('finding 2528: a kill target asked for and not placed yet when the server stops is asked for after it', async (t) => {
+  const r = await rig(t);
+  const { peer } = await r.peerIn();
+  const a = await r.join('Ann');
+  a.c.sendEvent('ObjectSpawnRequest', target as never);
+  await again(peer, 'the script\'s ask');
+  await r.close();
+  const r2 = await rig(t, r.dataDir);
+  const { peer: next } = await r2.peerIn('simpeer-after');
+  const back = await r2.join('Ann', true);
+  assert.equal((await again(next, 'asked for again'))['forId'], back.id);
 });

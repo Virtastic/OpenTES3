@@ -8,12 +8,17 @@
 //   - A client reports a follow once. A character whose report was refused by an older server, or lost with the line, holds the
 //     stage only that line writes and has nobody: when they are where the actor stands, the order is given again. Once per
 //     character and actor (PlayerDoc.given): who was left behind later is the escort's business (phase/escort.ts THE WAIT).
+//   - Finding 709: so has whoever paid Savile Imayn for a slave. slaveScript says "follow" once, in the pit, on the first frame there, and
+//     that was no order. The slave is theirs (slaveStatus 2) and the word is spent (doOnce 1): given again as well, once.
 import { log } from '../log';
+import { SLAVE_SALES } from './stuckrepair';
 import type { Fact } from '../phase/facts';
 import { layer } from '../phase/layers';
 
 export interface FollowGift { speaker: string; actor: string; stage?: string; held?: readonly string[] }
-interface Doc { journal?: Record<string, number>; journalLog?: readonly { q: string; i: number }[]; given?: string[]; escortWaits?: Record<string, unknown> }
+interface Doc { journal?: Record<string, number>; journalLog?: readonly { q: string; i: number }[]; given?: string[]; escortWaits?: Record<string, unknown>;
+  memberVars?: Record<string, Record<string, Record<string, number>>> }
+const local = (vars: Record<string, number> | undefined, name: string): number | undefined => Object.entries(vars ?? {}).find(([k]) => k.toLowerCase() === name)?.[1];
 interface Who { id: number; charId: string; system?: boolean }
 
 export interface HandOverDeps<P extends Who> {
@@ -51,7 +56,7 @@ export class HandOvers<P extends Who> {
   /** They follow this player: nothing is owed any more. */
   taken(p: P, home: string, refKey: string): void {
     const actor = this.deps.recordOf(home, refKey)?.toLowerCase();
-    if (actor === undefined || !this.deps.gifts().some((g) => g.actor === actor) || this.deps.doc(p.charId)?.given?.includes(actor)) return;
+    if (actor === undefined || !(this.deps.gifts().some((g) => g.actor === actor) || actor in SLAVE_SALES) || this.deps.doc(p.charId)?.given?.includes(actor)) return;
     this.deps.update(p.charId, (d) => { (d.given ??= []).push(actor); });
   }
 
@@ -81,14 +86,26 @@ export class HandOvers<P extends Who> {
       const now = Object.entries(doc.journal ?? {}).find(([q]) => q.toLowerCase() === quest)?.[1];
       if (now === undefined || !(now === index || (g.held?.includes(`${quest}:${now}`) === true
         && (doc.journalLog ?? []).some((e) => e.i === index && e.q.toLowerCase() === quest)))) continue;
-      for (const { cellKey: home, refKey } of this.deps.placed(g.actor)) {
-        const f = doc.facts?.[home]?.[refKey];
-        if (doc.escortWaits?.[refKey] !== undefined || f?.t === 'forked' || layer(f, 'dead') || layer(f, 'disabled')) continue;
-        const moved = layer(f, 'moved');
-        if (moved?.id !== undefined || (moved?.cell ?? home).toLowerCase() !== cellKey.toLowerCase()) continue;
-        out.push({ home, refKey, actor: g.actor, stage: g.stage });
+      for (const at of this.idle(doc, g.actor, cellKey)) out.push({ ...at, actor: g.actor, stage: g.stage });
+    }
+    for (const actor of Object.keys(SLAVE_SALES)) {
+      if (doc.given?.includes(actor)) continue;
+      for (const at of this.idle(doc, actor, cellKey)) {
+        // Wherever they stand, and with no place on record too: nothing in the game can tell a bought slave to wait (no line gives one an order, and
+        // slaveScript stops only whoever is set free), so one who walks with nobody never came or was lost on the way.
+        if (Object.values(doc.memberVars ?? {}).some((c) => local(c[at.refKey], 'slavestatus') === 2 && local(c[at.refKey], 'doonce') === 1)) out.push({ ...at, actor, stage: 'bought' });
       }
     }
     return out;
+  }
+
+  /** Where `actor` stands in this cell for them, alive and walking with nobody. */
+  private idle(doc: NonNullable<ReturnType<HandOverDeps<P>['doc']>>, actor: string, cellKey: string): { home: string; refKey: string }[] {
+    return this.deps.placed(actor).filter(({ cellKey: home, refKey }) => {
+      const f = doc.facts?.[home]?.[refKey];
+      if (doc.escortWaits?.[refKey] !== undefined || f?.t === 'forked' || layer(f, 'dead') || layer(f, 'disabled')) return false;
+      const moved = layer(f, 'moved');
+      return moved?.id === undefined && (moved?.cell ?? home).toLowerCase() === cellKey.toLowerCase();
+    }).map(({ cellKey: home, refKey }) => ({ home, refKey }));
   }
 }

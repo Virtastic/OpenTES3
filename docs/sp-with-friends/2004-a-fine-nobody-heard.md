@@ -10,7 +10,7 @@
   quest's script ordered against the player stays (finding 1378). A guard still on the way to an arrest was right already: that chase is not told again once nothing is owed.
 - **Not covered:** a simulator that has died without the server having noticed yet hears the payment for the last time, and the fight is told again.
 - **When finding 2140 (OT3-3267) is merged:** it lets a word about a new fight wait at the server for the next simulator, and drops it when the fine was paid
-  meanwhile. Check the two together.
+  meanwhile. Checked together in January, by reading: they do not touch each other.
 - **A choice:** a fight that began for another reason, a blow of the player's own for one, ends with the payment too. The server does not know why a fight began; a payment
   after the return of the simulator does the same.
 - **Proof:** `server/test/peerfights.test.ts`, "a fine paid while no simulator is up" (real server, model of the page and the simulator): without the fix two witnesses

@@ -61,7 +61,9 @@ test('s2097: the low tier at 1080p, the view distance as played, and the names i
 
 test('s2097: one switch or rain for a pair of runs, and an unknown weather stops it', opts, async () => {
   const s = await load();
-  assert.deepEqual(s.lowRun({}), { query: '&tier=low', weather: 'clear' });
-  assert.deepEqual(s.lowRun({ MEASURE_AB_QUERY: '?rainlite=1&shore=1', MEASURE_LOW_WEATHER: 'rain' }), { query: '&tier=low&rainlite=1&shore=1', weather: 'rain' });
+  assert.deepEqual(s.lowRun({}), { query: '&tier=low', weather: 'clear', pitch: null });
+  assert.deepEqual(s.lowRun({ MEASURE_AB_QUERY: '?rainlite=1&shore=1', MEASURE_LOW_WEATHER: 'rain' }), { query: '&tier=low&rainlite=1&shore=1', weather: 'rain', pitch: null });
+  assert.equal(s.lowRun({ MEASURE_LOW_PITCH: '60' }).pitch, 60);
+  assert.throws(() => s.lowRun({ MEASURE_LOW_PITCH: 'down' }), /MEASURE_LOW_PITCH=down/);
   assert.throws(() => s.lowRun({ MEASURE_LOW_WEATHER: 'drizzle' }), /MEASURE_LOW_WEATHER=drizzle/);
 });

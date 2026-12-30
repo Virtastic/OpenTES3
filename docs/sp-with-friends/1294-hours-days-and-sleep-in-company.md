@@ -74,4 +74,6 @@ stands at another hour.
 - **Counted again on 2026-12-23** (finding 2460): 93 scripts of the three files read the hour or the calendar: 78 run for one character on their own clock; 7 run in the world (the day counters
   among them, which count for each character all the same, and the two that ask for the world's night on purpose); 8 are never started by anything. The scripts that only count
   seconds (`GetSecondsPassed`) do not know the hour. In dialogue the days are always a counter of the person who is spoken to, kept for each character, and the hour is asked in greetings only.
+- **Looked at on 2026-12-27** (OT3-3838): every row by the day moves on with one's own wait or rest. The calendar could still show two days for one after a rest on a dead line
+  (2603) or a late word from the server at midnight (2954); both are mended in January.
 - **Ticket:** OT3-1063.

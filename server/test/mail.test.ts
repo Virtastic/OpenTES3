@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PlayerStore } from '../src/persist/playerstore';
-import { MailStore } from '../src/persist/mailstore';
+import { eraseCharMail, MailStore } from '../src/persist/mailstore';
 import { Mail, parseDraft, type MailConfig } from '../src/core/mail';
 import { Trades, type Item, type LedgerEntry } from '../src/core/trade';
 import { departures } from '../src/core/departures';
@@ -21,7 +21,7 @@ function player(n: number): Player {
 }
 
 /** One server process over `dir`: the store, trades and mail wired as server.ts wires them. */
-function boot(dir: string, opts: { cfg?: Partial<MailConfig>; online?: Player[]; bound?: Set<string>; clock?: { t: number }; friends?: (a: string, b: string) => boolean; charsOf?: (a: string) => string[] } = {}) {
+function boot(dir: string, opts: { cfg?: Partial<MailConfig>; online?: Player[]; bound?: Set<string>; clock?: { t: number }; friends?: (a: string, b: string) => boolean; charsOf?: (a: string) => string[]; engine?: 'silent'; own?: string; blocked?: Set<string> } = {}) {
   const store = new PlayerStore(dir, 'w1');
   const online = opts.online ?? [];
   const sent: Sent[] = [];
@@ -37,7 +37,11 @@ function boot(dir: string, opts: { cfg?: Partial<MailConfig>; online?: Player[];
     stolenOf: (c) => store.getCached(c)?.stolen,
     setStolen: (c, l) => store.update(c, (d) => { if (l.length) d.stolen = l; else delete d.stolen; }, 'now'),
     commitWith: (fn, rows) => store.batchWith(fn, () => rows()),
-    send: (p, event, body) => sent.push({ to: p.charId, event, body }),
+    send: (p, event, body) => {
+      sent.push({ to: p.charId, event, body });
+      // OT3-3804: an engine answers what it was told to take out of the pack; here at once, with nothing short.
+      if (event === 'TradeApply' && opts.engine !== 'silent') trades.handleEvent(p, 'TradeApplied', new Map<string, unknown>([['id', body['id']], ['short', new Map()]]) as never);
+    },
     ledger: (e) => ledger.push(e),
     now: () => clock.t,
     binding: { mayTrade: (_f, _t, id) => !(opts.bound ?? new Set()).has(id), handedOver: () => {} },
@@ -45,12 +49,13 @@ function boot(dir: string, opts: { cfg?: Partial<MailConfig>; online?: Player[];
   const mailStore = new MailStore(store.database);
   const mail = new Mail({ ...CFG, ...opts.cfg }, {
     store: mailStore, trades, db: store.database,
-    characterByName: (name) => {
+    letterTo: (name) => {
       const m = /^p(\d+)$/i.exec(name);
-      return m ? { charId: `c${m[1]}`, key: `a${m[1]}`, name: `P${m[1]}` } : undefined;
+      return m ? { charId: `c${m[1]}`, key: `a${m[1]}`, name: opts.own ?? `P${m[1]}` } : undefined;
     },
+    publicName: (c) => (/^c\d+$/.test(c) ? `P${c.slice(1)}` : undefined),
     onlineChar: (c) => online.find((p) => p.charId === c),
-    refuses: (from, to) => from === 'a9' || to === 'a9',
+    refuses: (from, to) => from === 'a9' || to === 'a9' || opts.blocked?.has(from) === true || opts.blocked?.has(to) === true,
     send: (p, event, body) => sent.push({ to: p.charId, event, body }),
     now: () => clock.t,
     ...(opts.friends ? { friends: opts.friends } : {}), ...(opts.charsOf ? { charsOf: opts.charsOf } : {}),
@@ -263,6 +268,8 @@ test('item states and stolen marks travel inside the letter', (t) => {
   assert.equal(m.escrow?.stolen?.[0]?.owner, 'fargoth');
   assert.deepEqual(w.store.getCached('c1')!.itemStates, { iron_longsword: [{ n: 1 }] });
   assert.equal(w.store.getCached('c1')!.stolen, undefined);
+  const box = w.sent.filter((s) => s.to === 'c2' && s.event === 'MailBox').at(-1)!.body as { mails: { items: unknown[] }[] };
+  assert.deepEqual(box.mails[0]!.items, [{ id: 'iron_longsword', n: 1, st: [{ n: 1, condition: 37 }] }], 'finding 2860: the letter says how worn it is');
   w.ev(b, 'MailCollect', { id: String(m.id) });
   assert.equal(w.store.getCached('c2')!.itemStates?.['iron_longsword']?.[0]?.condition, 37, 'not a repair');
   assert.equal(w.store.getCached('c2')!.stolen?.[0]?.owner, 'fargoth', 'not a laundry');
@@ -282,6 +289,189 @@ test('393: a letter carries the spare copy with its own wear, not that of the on
     ['payload', payload({ items: [{ id: 'iron_longsword', n: 1 }] })]]) as never);
   assert.deepEqual(w.mailStore.inbox('c2')[0]!.escrow?.states, { iron_longsword: [{ n: 1, condition: 800 }] });
   assert.deepEqual(w.store.getCached('c1')!.itemStates, { iron_longsword: [{ n: 1, condition: 37 }] });
+});
+
+test('OT3-3805: a letter that came back names its reader as everybody reads them, one from before too', (t) => {
+  const dir = tmpDataDir(t), a = player(1), b = player(2), clock = { t: 1_000 };
+  const w = boot(dir, { online: [a, b], clock, own: 'Velandru' }); // P2's character is called Velandru, which only P2 sees
+  seed(w.store, 'c1', [{ id: 'gold_001', n: 9 }]);
+  const from = () => (w.ev(a, 'MailList'), w.sent.filter((s) => s.to === 'c1' && s.event === 'MailBox').at(-1)!.body as { mails: { from: string }[] }).mails.map((m) => m.from);
+  w.ev(a, 'MailSend', { name: 'P2', payload: payload({ gold: 1 }) });
+  assert.equal(w.mailStore.get(1)!.toName, 'P2', 'nor is it kept');
+  w.ev(b, 'MailReturn', { id: '1' });
+  assert.deepEqual(from(), ['P2']);
+  w.ev(a, 'MailSend', { name: 'P2', payload: payload({ gold: 1 }) });
+  w.store.database.prepare("UPDATE mail SET to_name = 'Velandru' WHERE id = 2").run(); // as a letter was kept before
+  clock.t += CFG.expiryMs + 1;
+  w.mail.sweep();
+  assert.deepEqual(from(), ['P2', 'P2'], 'sent back by the clock');
+  w.store.database.prepare("UPDATE mail SET from_char = 'gone' WHERE id = 2").run();
+  assert.deepEqual(from(), ['?', 'P2'], 'nobody to ask: no name, rather than that one');
+  w.store.database.prepare("UPDATE mail SET from_name = '(deleted)' WHERE id = 2").run();
+  assert.deepEqual(from(), ['(deleted)', 'P2']);
+  w.ev(a, 'MailCollect', { id: '2' });
+  assert.equal(w.inv('c1').get('gold_001'), 8, 'and it opens as ever');
+});
+
+/** OT3-3804: what a sender's engine says of the last apply it got. */
+const answer = (w: ReturnType<typeof boot>, p: Player, short: Item[] = []): void => {
+  const id = w.sent.filter((s) => s.to === p.charId && s.event === 'TradeApply').at(-1)!.body['id'];
+  w.trades.handleEvent(p, 'TradeApplied', new Map<string, unknown>([['id', id],
+    ['short', new Map(short.map((i, k) => [k + 1, new Map<string, unknown>(Object.entries(i))]))]]) as never);
+};
+const RING = 'mp_clothing_1';
+
+test('OT3-3804: a letter waits for the sender\'s engine and goes out when the pack has given the goods up', (t) => {
+  const dir = tmpDataDir(t), a = player(1), b = player(2);
+  const w = boot(dir, { online: [a, b], engine: 'silent' });
+  seed(w.store, 'c1', [{ id: RING, n: 2 }]);
+  w.ev(a, 'MailSend', { name: 'P2', payload: payload({ items: [{ id: RING, n: 1 }] }) });
+  assert.equal(w.mailStore.inbox('c2').length, 0, 'not in the box yet');
+  assert.equal(w.sent.some((s) => s.to === 'c2'), false, 'and nobody is told of it');
+  assert.equal(w.result(), undefined, 'the sender has no yes yet');
+  for (const op of ['MailCollect', 'MailReturn', 'MailDelete']) {
+    w.ev(b, op, { id: '1' });
+    assert.equal(w.result()?.detail, 'no_such_mail', op);
+  }
+  assert.equal(w.inv('c2').get(RING), undefined);
+  answer(w, a);
+  assert.deepEqual(w.result(), { op: 'Send', ok: true, detail: '1' });
+  assert.deepEqual(w.mailStore.inbox('c2').map((m) => m.escrow), [{ items: [{ id: RING, n: 1 }] }]);
+  assert.ok(w.sent.some((s) => s.to === 'c2' && s.event === 'MailBox'));
+  w.ev(b, 'MailCollect', { id: '1' });
+  assert.equal(w.inv('c2').get(RING), 1);
+  assert.equal(w.inv('c1').get(RING), 1);
+});
+
+const BLADE = 'mp_weapon_9';
+test('OT3-3804: what the pack did not give up is in no letter: the send is refused and everything is the sender\'s again', (t) => {
+  const dir = tmpDataDir(t), a = player(1), b = player(2);
+  const w = boot(dir, { online: [a, b], engine: 'silent' });
+  w.store.batch(() => w.store.update('c1', (d) => {
+    d.inventory = [{ id: BLADE, n: 1 }, { id: 'iron_dagger', n: 1 }, { id: 'gold_001', n: 9 }];
+    d.itemStates = { iron_dagger: [{ n: 1, condition: 7 }] };
+  }, 'now'));
+  w.ev(a, 'MailSend', { name: 'P2', payload: payload({ items: [{ id: BLADE, n: 1 }, { id: 'iron_dagger', n: 1 }], gold: 4 }) });
+  answer(w, a, [{ id: BLADE, n: 1 }]);
+  assert.equal(w.mailStore.inbox('c2').length, 0, 'no letter');
+  assert.equal(w.mailStore.get(1), undefined);
+  assert.deepEqual(w.result(), { op: 'Send', ok: false, detail: `not_held:${BLADE}` });
+  assert.deepEqual([...onDisk(dir, 'c1')].sort(), [['gold_001', 9], ['iron_dagger', 1], [BLADE, 1]]);
+  const apply = w.sent.filter((s) => s.to === 'c1' && s.event === 'TradeApply').at(-1)!.body;
+  assert.deepEqual(apply['add'], [{ id: 'iron_dagger', n: 1 }, { id: 'gold_001', n: 4 }], 'the engine gets back what it gave, not a second ring');
+  assert.deepEqual(apply['states'], { iron_dagger: [{ n: 1, condition: 7 }] });
+  assert.equal(departures.outstanding(a, BLADE, Date.now()), 0);
+  answer(w, a, [{ id: BLADE, n: 1 }]); // said twice: nothing more comes of it
+  assert.equal(w.inv('c1').get(BLADE), 1);
+});
+
+test('OT3-3804: the line ends before the engine has said it: the letter comes back to its sender, and not to anybody else', (t) => {
+  const dir = tmpDataDir(t), a = player(1), b = player(2), clock = { t: 1_000 };
+  const w = boot(dir, { online: [a, b], engine: 'silent', clock });
+  seed(w.store, 'c1', [{ id: RING, n: 3 }]);
+  const held = (x: typeof w) => x.mailStore.inbox('c1').filter((m) => m.escrow).length;
+  const send = () => w.ev(a, 'MailSend', { name: 'P2', payload: payload({ items: [{ id: RING, n: 1 }] }) });
+  send();
+  w.trades.suspend(a, 'connection_lost');
+  assert.equal(w.mailStore.inbox('c2').length, 0);
+  assert.deepEqual(w.mailStore.inbox('c1').map((m) => [m.returned, m.escrow?.items]), [[true, [{ id: RING, n: 1 }]]]);
+  w.ev(a, 'MailCollect', { id: '1' });
+  assert.equal(w.inv('c1').get(RING), 3);
+  // Its server went down in between: nobody will answer any more. It is not sent then either.
+  send();
+  const w2 = boot(dir, { online: [a, b], clock });
+  w2.mail.sweep();
+  assert.equal(held(w2), 0, 'not at once: another server of these letters may be asking still');
+  clock.t += 600_001;
+  w2.mail.sweep();
+  assert.equal(held(w2), 1);
+  assert.equal(w2.mailStore.inbox('c2').length, 0);
+  answer(w, a, [{ id: RING, n: 1 }]); // and the late "I have it still" makes one of the two
+  assert.equal(held(w2), 0);
+  assert.equal(w.inv('c1').get(RING), 3);
+});
+
+/** All of `id` there is: both packs on record and every letter. */
+const world = (w: ReturnType<typeof boot>, id: string): number => (w.inv('c1').get(id) ?? 0) + (w.inv('c2').get(id) ?? 0)
+  + ['c1', 'c2'].flatMap((c) => w.mailStore.inbox(c)).reduce((n, m) => n + (m.escrow?.items ?? []).reduce((k, i) => k + (i.id === id ? i.n : 0), 0), 0);
+const boxes = (w: ReturnType<typeof boot>, c: string) => w.sent.filter((s) => s.to === c && s.event === 'MailBox');
+
+test('OT3-3804: a letter that waited while its reader looked into the box still comes as new', (t) => {
+  const a = player(1), b = player(2), w = boot(tmpDataDir(t), { online: [a, b], engine: 'silent' });
+  seed(w.store, 'c1', [{ id: RING, n: 1 }]);
+  w.ev(b, 'MailSend', { name: 'P1', payload: payload({ body: 'hello' }) });
+  w.ev(a, 'MailSend', { name: 'P2', payload: payload({ items: [{ id: RING, n: 1 }] }) });
+  w.ev(player(3), 'MailSend', { name: 'P2', payload: payload({ body: 'plain' }) });
+  w.ev(b, 'MailList');
+  answer(w, a);
+  const box = boxes(w, 'c2').at(-1)!.body as { unseen: number; mails: { id: number; seen: boolean }[] };
+  assert.equal(box.unseen, 1);
+  assert.deepEqual(box.mails.map((m) => [m.id, m.seen]), [[3, true], [2, false]]);
+});
+
+test('OT3-3804: an engine that says nothing on a line that is up: the letter comes back, and a late answer doubles nothing', (t) => {
+  for (const short of [[], [{ id: RING, n: 1 }]] as Item[][]) {
+    const a = player(1), b = player(2), clock = { t: 1_000 };
+    const w = boot(tmpDataDir(t), { online: [a, b], engine: 'silent', clock });
+    seed(w.store, 'c1', [{ id: RING, n: 3 }]);
+    w.ev(a, 'MailSend', { name: 'P2', payload: payload({ items: [{ id: RING, n: 2 }] }) });
+    clock.t += 60_000; w.mail.sweep();
+    assert.equal(w.mailStore.inbox('c1').length, 0, 'it has its time');
+    clock.t += 60_000; w.mail.sweep();
+    assert.deepEqual(w.mailStore.inbox('c1').map((m) => [m.returned, m.seen]), [[true, false]]);
+    assert.equal(boxes(w, 'c1').length, 1, 'and its sender is told');
+    assert.equal(w.mailStore.inbox('c2').length, 0);
+    w.ev(a, 'MailCollect', { id: '1' });
+    assert.equal(w.result()?.detail, 'not_ready', 'not before the engine has said what it holds');
+    assert.equal(world(w, RING), 3);
+    const said = w.sent.filter((s) => s.event === 'MailResult').length;
+    answer(w, a, short);
+    assert.equal(w.sent.filter((s) => s.event === 'MailResult').length, said);
+    if (short.length) {
+      assert.equal(w.mailStore.inbox('c1').length, 0);
+      assert.deepEqual(w.sent.filter((s) => s.event === 'TradeApply').at(-1)!.body['add'], [{ id: RING, n: 1 }], 'one it had kept');
+    } else w.ev(a, 'MailCollect', { id: '1' });
+    assert.equal(w.inv('c1').get(RING), 3);
+    assert.equal(world(w, RING), 3);
+    clock.t += 1_000_000; w.mail.sweep();
+    assert.equal(world(w, RING), 3);
+  }
+});
+
+test('OT3-3804: letters that wait fill nobody\'s box, but count for who wrote them, and a full box is full at the door', (t) => {
+  const a = player(1), b = player(2), c = player(3);
+  const w = boot(tmpDataDir(t), { online: [a, b, c], engine: 'silent', cfg: { mailboxCap: 2 } });
+  seed(w.store, 'c1', [{ id: 'gold_001', n: 9 }]);
+  const gold = () => w.ev(a, 'MailSend', { name: 'P2', payload: payload({ gold: 1 }) });
+  gold(); gold(); gold();
+  assert.equal(w.result()?.detail, 'mailbox_full', 'their own third');
+  for (let i = 0; i < 2; i++) {
+    w.ev(c, 'MailSend', { name: 'P2', payload: payload({ body: 'hello' }) });
+    assert.equal(w.result()?.ok, true, 'the box looks empty, and is');
+  }
+  w.ev(c, 'MailSend', { name: 'P2', payload: payload({ body: 'hello' }) });
+  assert.equal(w.result()?.detail, 'mailbox_full');
+  for (const id of [-1, -2]) w.trades.handleEvent(a, 'TradeApplied', new Map<string, unknown>([['id', id], ['short', new Map()]]) as never);
+  assert.deepEqual(w.result(), { op: 'Send', ok: false, detail: 'mailbox_full' });
+  assert.deepEqual([w.mailStore.inbox('c2').length, w.mailStore.inbox('c1').length, w.inv('c1').get('gold_001')], [2, 0, 9]);
+});
+
+test('OT3-3804: the reader is no more, or there is a block, by the time the letter could go: refused as ever, the goods are back, and the two look alike', (t) => {
+  const seen = (['erased', 'blocked'] as const).map((why) => {
+    const a = player(1), blocked = new Set<string>();
+    const w = boot(tmpDataDir(t), { online: [a, player(2)], engine: 'silent', blocked });
+    seed(w.store, 'c1', [{ id: 'gold_001', n: 9 }]);
+    w.ev(a, 'MailSend', { name: 'P2', payload: payload({ gold: 4 }) });
+    if (why === 'erased') eraseCharMail(w.store.database, 'c2'); else blocked.add('a2');
+    answer(w, a);
+    assert.deepEqual(w.result(), { op: 'Send', ok: false, detail: 'no_such_player' }, why);
+    assert.equal(w.inv('c1').get('gold_001'), 9, why);
+    assert.deepEqual([w.mailStore.get(1), w.sent.some((s) => s.to === 'c2')], [undefined, false], why);
+    answer(w, a); // the goods are in
+    return w.sent;
+  });
+  assert.ok(seen[0]!.some((s) => s.event === 'MailBox'), 'the box as it is now');
+  assert.deepEqual(seen[0], seen[1]);
 });
 
 test('off by default: every op answers disabled and nothing moves', (t) => {

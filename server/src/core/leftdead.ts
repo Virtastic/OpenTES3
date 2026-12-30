@@ -10,6 +10,8 @@
 // there: the order is given again, as their own script gives it. Its next death is counted by the script as always. Once for
 // each actor and visit, since their page is there for the next one. A rise is shared with the friends beside them who share
 // the death, so never while it was the last one for one of those: theirs would stand up again as well.
+// Finding 2666: and never while a window is open on their page. Those scripts do nothing then, so the 15 s ran out before the
+// script had read the death, and the rise took it away: one death more was asked for.
 import { log } from '../log';
 import type { PlayerDoc } from '../persist/playerstore';
 import type { Player } from './players';
@@ -37,6 +39,8 @@ export interface LeftDeadDeps {
   /** The refs of that record the game files place in the cell. */
   refs(cellKey: string, recordId: string): string[];
   dead(charId: string, cellKey: string, refKey: string): boolean;
+  /** Is a window open on their page (their scripts stand still)? */
+  inMenu?(p: Player): boolean;
   /** The friends beside them for whom the actor would rise too. */
   sharers(charId: string, cellKey: string, refKey: string): Iterable<string>;
   /** Their script's order, by the same road as from their page. */
@@ -69,7 +73,7 @@ export class LeftDead {
           if (last(doc) || [...this.deps.sharers(p.charId, r.cell, refKey)].some((c) => last(this.deps.doc(c)))) continue;
           here.add(k);
           const at = this.since.get(k);
-          if (at === undefined) { this.since.set(k, now); continue; }
+          if (at === undefined || this.deps.inMenu?.(p) === true) { this.since.set(k, now); continue; }
           if (now - at < LeftDead.WAIT_MS) continue;
           this.given.add(k);
           const script = r.script === 'colonyspriggan' ? `colonyspriggan${rec.at(-1)}` : r.script;

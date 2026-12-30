@@ -21,7 +21,7 @@ type Body = Record<string, unknown>;
 type Item = { id: string; n: number };
 const BODY: Item[] = [{ id: BAND, n: 1 }, { id: SWORD, n: 1 }];
 
-async function world(t: test.TestContext, over: { shown?: 'fact' | 'script'; table?: Body } = {}) {
+async function world(t: test.TestContext, over: { shown?: 'fact' | 'script'; table?: Body; economy?: Body } = {}) {
   const dir = tmpDataDir();
   writeFileSync(pathJoin(dir, 'content-table.json'), JSON.stringify(over.table ?? {}));
   // 'script': the retail case, a ref some script Enables (enableTargets); 'fact': only a character's fact shows it
@@ -31,7 +31,7 @@ async function world(t: test.TestContext, over: { shown?: 'fact' | 'script'; tab
   const saved = process.env.OMW_PHASE_TABLES;
   process.env.OMW_PHASE_TABLES = dir;
   const server = await startServer({ requireGameData: false, dataDir: dir, port: 0, host: '127.0.0.1',
-    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, sharing: { scriptClasses: true } } });
+    configOverride: { server: { password: PEER_PASS }, limits: { harness: true }, time: { scale: 0 }, sharing: { scriptClasses: true }, economy: over.economy ?? {} } });
   if (saved === undefined) delete process.env.OMW_PHASE_TABLES; else process.env.OMW_PHASE_TABLES = saved;
   t.after(async () => { await server.flush(); await server.close(); });
   const peer = await TestClient.simPeer(server.port, PEER_PASS, 'simpeer-world');
@@ -208,4 +208,21 @@ test('finding 1844: fifteen days later the body of somebody a quest brought in l
   assert.equal((await w.take(a, SWORD))['ok'], false, 'a second sword');
   assert.deepEqual((await w.open(b))?.map((i) => i.id), [SWORD]);
   assert.equal((await w.take(b, SWORD))['ok'], true);
+});
+
+// Finding 791: the Rite of the Wolf Giver: the innocent a script enables is killed, and her heart, which the witch has turned
+// into the Heart of the Wolf, goes back into the body: her script waits for it there (BM_WolfGiver 105). With [economy]
+// bindHandedOut it is bound, and the body is each killer's own.
+test('a bound quest item can be laid into the body its story asks it for', async (t) => {
+  const HEART = 'ingred_wolf_heart';
+  const w = await world(t, { table: { handedOut: { [HEART]: ['bm_wolfgiver'] } }, economy: { bindHandedOut: true } });
+  const a = await w.join('Avis');
+  await w.kill(a, 1);
+  await w.answer(BODY);
+  await w.open(a);
+  a.c.sendEvent('PlayerInventory', { items: [{ id: HEART, n: 1 }] });
+  a.c.sendEvent('ContainerOpRequest', { ref: R(63), cellKey: CELL, opId: 7, op: 'put', itemId: HEART, n: 1 });
+  await a.c.waitUntil(() => w.evs(a.c, 'ContainerOpResult').some((v) => v['opId'] === 7), 'answered');
+  assert.equal(w.evs(a.c, 'ContainerOpResult').find((v) => v['opId'] === 7)!['ok'], true);
+  assert.ok((await w.open(a))?.some((i) => i.id === HEART), 'it lies there');
 });

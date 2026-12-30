@@ -9,6 +9,8 @@
 // every <everyS> seconds, which is what a TCP retransmit or a Wi-Fi roam looks like to the
 // game (loss on TCP is a stall, never a gap). Unset: `netDelay` is undefined and the hot
 // path is one `if`.
+// OMWMP_NET_DELAY_PEER=0 beside it: the players' lines alone. In production the sim peer stands beside the server; with the
+// delay on its line too a player's picture is twice as old as the line the server measures for them (s2367).
 import { guardedTimeout } from '../core/beat';
 
 interface StallSpec { ms: number; everyMs: number }
@@ -18,7 +20,7 @@ export class NetDelay {
   private timer: NodeJS.Timeout | undefined;
   private lastDue = 0;
 
-  constructor(readonly halfMs: number, readonly stall?: StallSpec, private readonly clock = Date.now) {}
+  constructor(public halfMs: number, readonly stall?: StallSpec, private readonly clock = Date.now) {}
 
   /** Earliest moment a frame handed over at `now` may go: after the one-way delay, and past
    *  the end of the stall window it fell into. Monotonic per FIFO, so order holds. */
@@ -56,6 +58,9 @@ export class NetDelay {
 
   pending(): number { return this.q.length; }
 }
+
+/** Is the sim peer's own line as slow as the players'? */
+export const peerDelayedToo = (env: NodeJS.ProcessEnv = process.env): boolean => env.OMWMP_NET_DELAY_PEER !== '0';
 
 export function netDelayFromEnv(env: NodeJS.ProcessEnv = process.env): (() => NetDelay) | undefined {
   const rtt = Number(env.OMWMP_NET_DELAY_MS ?? 0);

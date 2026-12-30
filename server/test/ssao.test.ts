@@ -85,7 +85,7 @@ test('OT3-2420: the engine gives both effects every name they ask, on units of i
   const asked = [...readFileSync(A, 'utf8').matchAll(/uniform (?:sampler2DShadow|mat4|vec4) (omwSun\w+?)([01]?);/g)].map((m) => m[1]!);
   assert.deepEqual([...new Set(asked)].sort(), ['omwSunMap', 'omwSunReach', 'omwSunSpace']);
   for (const name of new Set(asked)) assert.ok(given.includes(`"${name}"`), name);
-  srcMatch(cpp('apps', 'openmw', 'mwrender', 'postprocessor.hpp'), /Unit_Distortion,\s*Unit_SunShadow,[^\n]*\s*Unit_NextFree = Unit_SunShadow \+ SceneUtil::PostSunShadow::sMaps/);
+  srcMatch(cpp('apps', 'openmw', 'mwrender', 'postprocessor.hpp'), /Unit_Distortion,\s*Unit_SunShadow,[^\n]*\s*Unit_CloudShade = Unit_SunShadow \+ SceneUtil::PostSunShadow::sMaps,[^\n]*\s*Unit_NextFree = Unit_CloudShade \+ SceneUtil::PostCloudShade::sLayers/);
   const technique = cpp('components', 'sceneutil', 'mwshadowtechnique.cpp');
   srcMatch(technique, /getName\(\) == Constants::SceneCamera\s*\? mPostSunShadow\.get\(\)/);
   srcMatch(technique, /if \(!_enableShadows\)\s*\{\s*if \(post\)\s*post->setReach\(0, 0\.f, 0\.f\);/); // indoors, a hidden sun

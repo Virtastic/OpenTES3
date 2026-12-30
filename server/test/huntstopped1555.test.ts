@@ -90,6 +90,22 @@ test('finding 1555: ... the page counted it while there was no server, and its n
   assert.deepEqual(await comeAgain(next), []);
 });
 
+// s2202, 26 December: alone in the tomb, gone half a second after the kill. The cell left memory before anybody noted what was owed.
+test('finding 1555: ... the last one there leaves before the page has counted it: it stands again when they are back', async (t) => {
+  const { w, b } = await hunt(t, 1), inside = w.server.world as unknown as { cells: { getCached(k: string): unknown }; roster: { interest: { occupied?: (k: string) => boolean } } };
+  await b.c.close();
+  await settle(400);
+  // the simulator lets the cell go some seconds after the last player; here at once, before the death's time on the screen is over
+  inside.roster.interest.occupied = () => false;
+  w.server.world.onCellVacated(CELL);
+  await until(() => inside.cells.getCached(CELL) === undefined, 'the cell is out of memory');
+  await settle(WorldState.DEATH_SHOW_MS + 500);
+  delete inside.roster.interest.occupied;
+  WorldState.UNSENT_MS = 0;
+  await w.join('Brannoc', true);
+  assert.deepEqual((await comeAgain(w)).slice(1), [REC]);
+});
+
 test('finding 1555: ... a hunter whose count never came is not waited for with the next one: that one\'s count is the next number', (t) => {
   const was = DeathScenes.KEEP_MS;
   t.after(() => { DeathScenes.KEEP_MS = was; });

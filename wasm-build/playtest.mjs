@@ -43,7 +43,7 @@ export const QUESTS = Object.freeze({
 });
 
 /** The fields of a phase-quests.json row the credit rule reads (creditRule, creditGives). */
-export const CREDIT_FIELDS = Object.freeze(['stages', 'branches', 'choices', 'chains', 'alternatives', 'unwritten', 'endings', 'byDeath', 'dreams', 'body', 'journey', 'slips', 'roads', 'pick', 'clock', 'globals', 'items', 'found', 'standing']);
+export const CREDIT_FIELDS = Object.freeze(['stages', 'branches', 'choices', 'chains', 'alternatives', 'unwritten', 'endings', 'byDeath', 'dreams', 'body', 'journey', 'slips', 'roads', 'pick', 'clock', 'globals', 'items', 'found', 'standing', 'carried']);
 
 /** `defs` (QUESTS, MQ_QUESTS) with the credit fields of the run's own tables, and what to say about it. */
 export function questRows(defs, table, from = 'the tables') {
@@ -225,14 +225,16 @@ export function creditRule(row, have, idx, writerWas, globals = {}, quest = '') 
   return { kind: skipped.length ? 'gap' : 'credit', skipped };
 }
 
-/** What a credited stage brings besides the journal: the line's items (never gold, 095), the faction it
+/** What a credited stage brings besides the journal: the line's items (never gold, 095; but the money of an errand that is only carried, 2685, to
+ *  whoever has not had it), the faction it
  *  joins (088) and its reputation, for a member or not (086, 1801). `factions`: the member's own. An item whose carrier
  *  the line takes away (finding 1601) comes too, unless the member has it: for one who has it, take it out of `items`. */
 export function creditGives(row, idx, factions = []) {
   const st = row.standing?.[idx] ?? {};
   return {
     items: { ...Object.fromEntries((row.found?.[idx] ?? []).map((id) => [id, 1])),
-      ...Object.fromEntries(Object.entries(row.items?.[idx] ?? {}).filter(([id, n]) => id !== 'gold_001' && n <= 100)) }, // the server's bounds (effectcheck.ts)
+      ...Object.fromEntries(Object.entries(row.items?.[idx] ?? {}).filter(([id, n]) => id !== 'gold_001' && n <= 100)), // the server's bounds (effectcheck.ts)
+      ...(row.carried?.give?.[idx] ? { gold_001: row.carried.give[idx] } : {}) },
     join: (st.join ?? []).filter((f) => !factions.includes(f)),
     rep: { ...(st.rep ?? {}) },
   };

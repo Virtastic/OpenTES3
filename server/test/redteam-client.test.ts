@@ -1120,6 +1120,13 @@ test('OT3-510 a tagged theft raise asks the peer for one witness shout; nothing 
   assert.equal(shouts().length, 2, 'a re-tag of the same raise shouted twice');
   assert.equal(b.inbox.events.filter((e) => e.name === 'CrimeUpdate').length, echoes, 'the re-send changed the record');
 
+  // Finding 2661: a lock picked before its owner's eyes ("Intruder!").
+  const { c: d } = await join(t, server, 'Picker');
+  d.sendEvent('CrimeUpdate', { bounty: 5, kind: 'trespass' });
+  await fence(d, w);
+  await settle();
+  assert.deepEqual(shouts()[2], { byId: d.playerId, cellKey: '0,0', kind: 'trespass' });
+
   // The peer's line reaches viewers with the thief named, as an integer only.
   w.inbox.events.length = 0;
   peer.sendEvent('ActorSay', { ref: NPC_REF, cellKey: '0,0', epoch, file: 'vo/thief.mp3', text: 'Thief!', voice: true, about: a.playerId });

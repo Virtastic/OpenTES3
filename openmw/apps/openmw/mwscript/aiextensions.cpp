@@ -1,6 +1,7 @@
 #include "aiextensions.hpp"
 
 #include <stdexcept>
+#include <vector>
 
 #include <components/debug/debuglog.hpp>
 
@@ -12,8 +13,11 @@
 #include <components/interpreter/runtime.hpp>
 #include <components/misc/strings/lower.hpp>
 
+#include "../mwworld/cell.hpp"
+#include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
+#include "../mwworld/worldmodel.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/aiactivate.hpp"
@@ -30,6 +34,8 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwmp/clanlair.hpp"
+#include "../mwmp/namedbody.hpp"
+#include "../mwmp/phases.hpp"
 #include "../mwmp/puppets.hpp"
 
 #include "interpretercontext.hpp"
@@ -58,6 +64,8 @@ namespace MWScript
             // Finding 2062: ForceSneak is said with the walk it is for; on the puppet alone nobody else saw it.
             note.mOn = ptr.getClass().isActor()
                 && ptr.getClass().getCreatureStats(ptr).getMovementFlag(MWMechanics::CreatureStats::Flag_ForceSneak);
+            note.mRun = ptr.getClass().isActor() // finding 2680: ForceRun as well
+                && ptr.getClass().getCreatureStats(ptr).getMovementFlag(MWMechanics::CreatureStats::Flag_ForceRun);
             note.mValue = duration;
             note.mLevel = range;
             note.mRecordId = package;
@@ -67,6 +75,7 @@ namespace MWScript
             note.mPos[0] = x;
             note.mPos[1] = y;
             note.mPos[2] = z;
+            MWMP::deferWalk(ptr, note); // finding 709
             MWMP::recordScriptNote(std::move(note));
             // OT3-307: an ordered package is a NEW package, so it is not done -- what stack() does
             // (aisequence.cpp, backlog 221). The order skips stack(), so the puppet kept the holder's
@@ -131,6 +140,45 @@ namespace MWScript
                 MWMP::deferOrder(std::move(note), true);
         }
 
+        static MWMP::BodyPlace placeOf(const MWWorld::Ptr& body, const MWWorld::Ptr& asker)
+        {
+            MWMP::BodyPlace out;
+            if (body.isEmpty() || !body.isInCell())
+                return out;
+            const MWWorld::Cell& cell = *body.getCell()->getCell();
+            out.mShown = body.getRefData().isEnabled() && !body.mRef->isDeleted()
+                && !(body.getClass().isActor() && body.getClass().getCreatureStats(body).isDead())
+                && MWMP::phasesMeet(body.getCellRef().getRefNum(), asker.getCellRef().getRefNum());
+            out.mExterior = cell.isExterior();
+            out.mCell = body.getCell();
+            out.mGridX = cell.getGridX();
+            out.mGridY = cell.getGridY();
+            out.mDistance2 = (body.getRefData().getPosition().asVec3() - asker.getRefData().getPosition().asVec3()).length2();
+            return out;
+        }
+
+        // Finding 1449 (mwmp/namedbody.hpp): the body `found` by name is hidden or elsewhere, and a player's copy of it is here.
+        static MWWorld::Ptr bodyHere(const MWWorld::Ptr& found, const MWWorld::Ptr& near)
+        {
+            if (found.isEmpty() || near.isEmpty() || !near.isInCell())
+                return found;
+            ESM::RefNum original = MWMP::variantOriginal(found.getCellRef().getRefNum());
+            if (!original.isSet())
+                original = found.getCellRef().getRefNum();
+            std::vector<MWWorld::Ptr> bodies;
+            std::vector<MWMP::BodyPlace> places;
+            for (const ESM::RefNum copy : MWMP::variantsOf(original))
+            {
+                const MWWorld::Ptr body = MWBase::Environment::get().getWorldModel()->getPtr(copy);
+                if (body.isEmpty())
+                    continue;
+                bodies.push_back(body);
+                places.push_back(placeOf(body, near));
+            }
+            const auto instead = MWMP::bodyInstead(placeOf(found, near), places, placeOf(near, near));
+            return instead ? bodies[*instead] : found;
+        }
+
         // "Player" ON THE SIM PEER is its idle dummy, parked wherever: a guard's GetLOS/GetDetected
         // asked about nobody. There it means the avatar nearest the asking actor
         // (MWMechanics::nearestAvatarTo, empty off the peer); everywhere else, the vanilla lookup.
@@ -142,7 +190,9 @@ namespace MWScript
                 if (!avatar.isEmpty())
                     return avatar;
             }
-            return MWBase::Environment::get().getWorld()->searchPtr(id, true, false);
+            if (!MWMP::isSimPeer() || !MWMP::hasVariants())
+                return MWBase::Environment::get().getWorld()->searchPtr(id, true, false);
+            return bodyHere(MWBase::Environment::get().getWorld()->searchPtr(id, true, false), near);
         }
 
         // OT3-341: AiFollow / AiEscort "Player" ON THE SIM PEER followed its idle dummy: the NPC
@@ -325,7 +375,11 @@ namespace MWScript
 
                 bool done = false;
                 if (ptr.getClass().isActor())
+                {
                     done = ptr.getClass().getCreatureStats(ptr).getAiSequence().isPackageDone();
+                    if (MWMP::isPuppet(ptr.getCellRef().getRefNum()))
+                        done = MWMP::puppetDoneAsRead(ptr.getCellRef().getRefNum(), done); // OT3-3620
+                }
 
                 runtime.push(done);
             }
@@ -569,6 +623,10 @@ namespace MWScript
                         if (MWMP::isPuppet(ptr.getCellRef().getRefNum())
                             && MWMP::puppetAiState(ptr.getCellRef().getRefNum(), package, target))
                             value = static_cast<Interpreter::Type_Integer>(package);
+                        // Finding 1064: it has arrived, and the script has not been told what it did until then.
+                        if (MWMP::isPuppet(ptr.getCellRef().getRefNum()))
+                            value = MWMP::puppetPackageAsRead(ptr.getCellRef().getRefNum(), static_cast<int>(value),
+                                stats.getAiSequence().isPackageDone());
                     }
                 }
 
@@ -712,6 +770,7 @@ namespace MWScript
                         MWMP::ScriptNote note = MWMP::effectNote("combat", actor);
                         note.mOn = true;
                         note.mTarget = targetID.getRefIdString();
+                        MWMP::deferFight(actor, note); // finding 2520
                         MWMP::recordScriptNote(std::move(note));
                     }
                 }
@@ -729,7 +788,8 @@ namespace MWScript
                     return;
                 // OT3-291: ordered (stop fighting THIS player, on the holder), not applied here.
                 const bool order = MWMP::notesEffectOn(actor) && MWMP::ordersPuppet(actor);
-                if (!order)
+                // Finding 2140: and with the simulator away here as well: this page moves the actor itself just then.
+                if (!order || !MWMP::isPuppet(actor.getCellRef().getRefNum()))
                     MWBase::Environment::get().getMechanicsManager()->stopCombat(actor);
                 if (MWMP::notesEffectOn(actor)) // OT3-286
                 {
@@ -737,6 +797,7 @@ namespace MWScript
                     note.mOn = false;
                     // Finding 056: still stopped here (no class table), and ordered to the holder.
                     note.mOrder = order || MWMP::globalScriptOrdersPuppet(actor);
+                    MWMP::deferFight(actor, note); // finding 2520
                     MWMP::recordScriptNote(std::move(note));
                 }
             }
@@ -769,6 +830,18 @@ namespace MWScript
 
                 if (!actor.getClass().isActor() || actor == MWMechanics::getPlayer())
                     return;
+
+                // Finding 2681: on an actor of the simulator's a client-class script's Face is an order of its own. No walk:
+                // it leaves GetAiPackageDone as it is, which KarrodMovement asks right after it.
+                if (MWMP::notesEffectOn(actor) && MWMP::ordersPuppet(actor))
+                {
+                    MWMP::ScriptNote note = MWMP::effectNote("face", actor);
+                    note.mOrder = true;
+                    note.mPos[0] = x;
+                    note.mPos[1] = y;
+                    MWMP::recordScriptNote(std::move(note));
+                    return;
+                }
 
                 MWMechanics::AiFace facePackage(x, y);
                 actor.getClass().getCreatureStats(actor).getAiSequence().stack(facePackage, actor);

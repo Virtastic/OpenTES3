@@ -126,6 +126,14 @@ units. Strength from the speed through the water: `0.35 + 0.65 * clamp(speed / 2
 breathes small rings and a running wader pushes a bigger bow wave. Needs the stamp to carry a strength:
 `positions` becomes `vec4` (xy, radius, strength) and the blobber mixes towards `-strength` instead of `-1`.
 
+**January, off, `?ripplebody=1` (OT3-1196, branch `ot3-jan-next`, not run):** as above, and no ring thinner than two
+texels of the map, so on low nothing under 10 units (a rat and an arrow differ there in strength only). A person's ring
+grows from 12 to about 18 units. The speed is read from where a body is from frame to frame, so friends, people and
+creatures need no message. The original (and OpenMW's own simple water) has one ring for all, which is why it is off
+until pictures were judged: s2009, look `ripplebody` (`ring-stand`, `ring-run`). They show the player alone; a guar
+beside a rat, and an arrow, are to be looked at by hand in single player (console: `placeatpc guar 1 200 0`, `placeatpc
+rat 1 200 0` in shallow water). No more work for the graphics card on any tier: the same passes over the same rings.
+
 ### WR4 (P2, free): your own rings at your feet
 
 Shrink `blendClose` to `smoothstep(0.001, 0.005, d)` (13 units). Check first that this does not show a fixed dimple
@@ -152,7 +160,26 @@ and out at 150-300 units/s with gravity, 40% falling back fast; life 0.5-0.9 s; 
 through `EffectManager::addEffect` as blood is. Soft particles (SP1) keep the drops from cutting into the water plane.
 Under water (`isUnderwater` of the camera) a splash spawns bubbles instead or nothing (the diving note).
 
+**Written (OT3-1207, `?bodysplash=1`, off; not compiled, not seen):** bodies, arrows, thrown weapons and bolts, a friend's
+the same. Otherwise than above: no NIF and no texture of our own, but the original's raindrop thrown up and its last wading
+ring (`ripple03`) left flat on the water as foam; state as the rain's, so no new shader; no extra ring, for each of them
+presses one already. One drop system and one foam system for all, 240 and 160 at most, nothing beyond 3,000 units, nothing
+where no water plane is drawn. A splash needs 40 units of fall (a stair's step is 34), 160 units a second downwards, and a fall that gathers
+speed: who runs down a bank comes down as fast, but evenly. So a creature that dives in at an even speed makes none.
+Known limit, for others than the player: a bank that is gentle first and then steep down to the water looks like a fall. By
+the reader's sums 9 to 81 of 100 such banks of 30 to 45 degrees splash at a pace of 400 (0 to 37 at 290). His cure (a fall must
+go on gathering speed) lost 7 of 175 true falls and is left out; take it up again if a film shows false splashes.
+Left out: footsteps and swim strokes (they would splash at every step; the rings show them), and anything under water.
+By reading: 0 to 2 draws, at most 800 triangles, no pass, well under 0.05 ms on mid and high; meant for those two.
+
 ### WR6 (P3, high only): a foam wake
+
+**Written otherwise (OT3-1215, `?wakefoam=1`, off; not compiled, not seen):** no third channel and no new shader. Every body
+that wades or swims faster than 60 units a second leaves patches of the original's own wading ring flat on the water, up to
+12 a second, each for 1.4 s, growing to 2.2 times its size, 160 in all with those of the splashes. By reading one draw of at
+most 320 triangles on any tier instead of a fetch and a write for every texel of the map (0.05 ms); it reaches 3,000 units,
+the ripple map 1,024, so a friend's wake shows where today there is none. Meant for mid and high. The rest of this section
+is the older plan.
 
 A third channel: the simulate pass keeps a decaying foam value fed by `|u - u_prev|` above a threshold (a breaking
 crest) and by WR5's stamps; `water.frag` whitens towards the shore-foam colour (OT3-1147) where it is set. The map is

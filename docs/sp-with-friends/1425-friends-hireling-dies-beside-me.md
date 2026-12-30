@@ -14,6 +14,12 @@
 - **As before:** an NPC a quest names gives a friend without that quest no answer (496, and 743's own test). By reading, their
   page opens the window at once with its own copy of the gear, and each thing they take goes back with
   "That is not here in the story you are in."
+- **Mended in January (OT3-2641):** the server now says that the body is not theirs to search (`ContainerNotYours`), and the window shows nothing on
+  it. That is a mark on the body, which ends with this death. No empty list is sent: it would undress the body, and the NPC once it lives for them again.
+  The first time, the gear can still be seen for about a third of a second, until the answer is there. By reading; not run yet, not played. Engine bake and peer image.
+  - The right to a body can be written a moment after it was opened (a kill credited late, a quest that gets that far). Its things then come unasked, if they were refused it in the last minute, are
+    still near and have opened nothing else since; before, the window stayed empty until the next opening. Test: the last of `hirelingbody1425.test.ts`; not run yet.
+  - A page from before this change does nothing with the new word (the engine hands `MP_ContainerNotYours` to a script that has no handler for it): it shows the gear as before.
 - **Left:** friends who hire it one after the other, and lose it each time, all find its gear each time: 33 gold at most (KNOWN-LIMITS-V2).
   Read, not seen: whoever took its clothes may see it without them at its place until the page is loaded again.
 - **Proof:** `hirelingbody1425.test.ts`, five tests on a real server: either of the two leads, nobody had looked into it before, the simulator's answer

@@ -2,6 +2,7 @@
 #define OPENMW_COMPONENTS_ESMTERRAIN_STORAGE_H
 
 #include <cassert>
+#include <memory>
 #include <mutex>
 
 #include <components/terrain/defs.hpp>
@@ -10,6 +11,8 @@
 #include <components/esm/esmterrain.hpp>
 #include <components/esm/exteriorcelllocation.hpp>
 #include <components/esm3/loadltex.hpp>
+
+#include "treeshade.hpp"
 
 namespace ESM4
 {
@@ -99,6 +102,12 @@ namespace ESMTerrain
         virtual const ESM4::LandTexture* getEsm4LandTexture(ESM::RefId ltexId) const { return nullptr; }
         virtual const ESM4::TextureSet* getEsm4TextureSet(ESM::RefId txstId) const { return nullptr; }
 
+        /// OT3-1275: the shade painted under the trees of this cell, or null: the colours stay as in the file.
+        virtual std::shared_ptr<const TreeShade::Shade> getTreeShade(const ESM::ExteriorCellLocation& cellLocation)
+        {
+            return nullptr;
+        }
+
         /// Get bounds of the whole terrain in cell units
         void getBounds(float& minX, float& maxX, float& minY, float& maxY, ESM::RefId worldspace) override = 0;
 
@@ -122,7 +131,7 @@ namespace ESMTerrain
         /// @param center center of the chunk in cell units
         /// @param positions buffer to write vertices
         /// @param normals buffer to write vertex normals
-        /// @param colours buffer to write vertex colours
+        /// @param colours buffer to write vertex colours; the alpha is no opacity but the open share of the sky (treeshade.hpp)
         void fillVertexBuffers(int lodLevel, float size, const osg::Vec2f& center, ESM::RefId worldspace,
             osg::Vec3Array& positions, osg::Vec3Array& normals, osg::Vec4ubArray& colours) override;
 

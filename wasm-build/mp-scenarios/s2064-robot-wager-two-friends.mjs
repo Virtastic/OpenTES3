@@ -4,9 +4,9 @@
 //
 // Both help him with his robots (MS_BattleBots1 to 20: his script brings them in once the player has been out of the
 // house). A turns the wager down (90, an ending): B, beside A, stays at 20 (473). That answer starts A's fight, and
-// the robot that falls in it is not counted for B (472): it stands again for B (2 game hours later at most), who
-// bets, sees their own fight and is told they won or lost (70 or 80), while A keeps 90. The minutes of the fight are
-// logged (472's rule remembered who ordered it for two minutes; since 1478 for as long as they stand by).
+// the robot that falls in it is not counted for B (472): it stands again for B once B has left the
+// party (a member beside the leader stands in the leader's world). B bets, sees their own fight and is told they won or
+// lost (70 or 80), while A keeps 90. The minutes of the fight are logged (472's rule remembered who ordered it for two minutes; since 1478 for as long as they stand by).
 //
 // THE WALK OUT (finding 1478), a line of its own: "s2064 1478: PASS | FAIL | NOT JUDGED". B pays 50, sees both robots on their feet, leaves the house
 // for OUT_S seconds with A still in it, and comes back. PASS: one of them falls, B reads 70 with the 50 gone or 80 with 50 more than before, and ten
@@ -36,8 +36,11 @@ export const ANCHORS = { "mournhold, ignatius flaccus' house": 'in_mh_int_stairs
 
 /** Until one of the robots lies dead for `c`; the seconds it took. */
 async function settled(S, c, t0) {
+  let said = 0;
   for (const until = Date.now() + 300_000; Date.now() < until; await S.ctx.sleep(1_000)) {
     const p = await mirror(c, 'actorProbe');
+    // Where they are: r-s2064 (28 December) had them walk for five minutes without a blow, and nothing said where.
+    if (Date.now() - said > 15_000) { said = Date.now(); S.log(`   ${c.name}: ${BOTS.map((r) => `${r} ${p[r] ? `(${Math.round(p[r].x)},${Math.round(p[r].y)},${Math.round(p[r].z)}) hp ${p[r].hp ?? p[r].health ?? '?'}` : 'not seen'}`).join('; ')}`); }
     if (BOTS.some((r) => p[r]?.dead === true)) { const s = Math.round((Date.now() - t0) / 1000); S.log(`   ${c.name}'s robots fought ${s} s`); return; }
   }
   throw new Error(`${c.name}: no robot fell within 5 minutes (${JSON.stringify(BOTS)})`);
@@ -71,9 +74,12 @@ async function walkOut(S, c) {
 }
 
 async function bet(S, c, m) {
-  // The world has one of each robot: the fallen one lies there for 2 game hours, 4 minutes at the game's clock, for whoever did not lose it.
+  // The robot that fell for the other stands again for whoever did not lose it.
+  // Beside the leader a member stands in the leader's world, and there the robot has fallen for good (z-s2064, 29 December: six minutes). B goes on alone, as a player has to.
+  await c.cmd('social:PartyLeave:');
+  await c.waitFor(`(JSON.parse(window.omw.state.party||'{}').members||[]).length < 2`, 20_000, `${c.name} has left the party`);
   const t0 = Date.now();
-  for (const r of BOTS) await S.sees(c, r, 360_000).catch((e) => S.find(`${c.name}, who has not bet, has no ${r} after 6 minutes: ${m.name}'s fight was counted for them (finding 472): ${String(e.message).split('\n')[0]}`));
+  for (const r of BOTS) await S.sees(c, r, 120_000).catch((e) => S.find(`${c.name}, who has not bet and is alone again, has no ${r} after 2 minutes: ${m.name}'s fight was counted for them (finding 472): ${String(e.message).split('\n')[0]}`));
   S.log(`   both robots stood for ${c.name} after ${Math.round((Date.now() - t0) / 1000)} s`);
   const had = await countOf(c, 'gold_001');
   await converse(S.ctx, c, HOST, [{ topic: 'friendly wager', expectInfo: '182162439343607829' }, { choice: 1, expectInfo: '818122406966925399' }, { choice: 3, expectInfo: '1924130161803530107' }, { choice: 5, expectInfo: '2067022270107619326' }], { side: Math.PI });

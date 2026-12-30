@@ -20,6 +20,8 @@ namespace omw::wg
     WGPUQueue queue();
     // OT3-982: true while the page has started WebGPU (omw_webgpu_start) and the device is not up
     // yet (state Requesting); false before any start (a WebGL2 page), once it runs, failed or is lost.
+    // OT3-3339: also while main() loads the first area with a device that is up already (omw_webgpu_prepare);
+    // device() and queue() are null then.
     bool deviceStarting();
     // The canvas surface format chosen at bring-up (the preferred format; bgra8unorm on most
     // desktop browsers, rgba8unorm on some Android). Readback swizzles from it (WG12).
@@ -29,6 +31,9 @@ namespace omw::wg
 
     // OT3-1821: the device's maxBufferSize in bytes; 0 before it is up or when it did not say.
     std::uint64_t maxBufferSize();
+
+    // Finding 824: a frame goes to this card in pieces (wg_split.hpp).
+    bool splitFrames();
 
     // OT3-1822: an uncaptured error for the page's count, from a scope that caught it by accident; and
     // no canvas texture until the canvas changes size or a moment has passed (it could not be made).

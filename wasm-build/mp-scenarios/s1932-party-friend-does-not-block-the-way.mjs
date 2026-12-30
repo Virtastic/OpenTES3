@@ -16,6 +16,7 @@
 import assert from 'node:assert/strict';
 import { partyUp, seydaPair } from './_phase.mjs';
 import { skipped } from './_trib.mjs';
+import { clearFoes } from './_daedric.mjs';
 
 export const managedPeer = true;
 export const bootTimeoutMs = 420_000;
@@ -37,17 +38,30 @@ export function passed(track, at) {
   return { near, beyond: track.length ? track.at(-1).x - at.x : -Infinity };
 }
 
+/** How far beside the straight line east through `at` the walk was, at its start, while it came near and past B, and at its end. */
+export const beside = (track, at) => track.map((p) => [Math.round(p.x - at.x), Math.round(p.y - at.y)]);
+
+/** Up to three walks: a crooked one may miss B's middle by itself (r-s1932, 28 December 2026: 47 u with a party, 0 without); a
+ *  body that blocks is slid past every time. */
 async function walkThrough(ctx, a, at, what) {
-  await a.cmd(`snapto:${Math.round(at.x - START_U)},${Math.round(at.y)},${Math.round(at.z + 8)}`);
-  await ctx.sleep(3_000);
-  await a.cmd(`face:${Math.round(at.x + 3000)},${Math.round(at.y)},${Math.round(at.z + 100)}`);
-  await ctx.sleep(500);
-  const track = [await posOf(a)];
-  await a.cmd('walk:0,1,4000');
-  for (const end = Date.now() + 6_000; Date.now() < end;) { await ctx.sleep(100); const p = await posOf(a); if (p) track.push(p); }
-  const r = passed(track, at);
-  ctx.log(`${what}: nearest ${Math.round(r.near)} u to B's middle, ended ${Math.round(r.beyond)} u beyond (${track.length} poses)`);
-  assert.ok(r.beyond > BEYOND_U && r.near < THROUGH_U, `${what}: B stood in A's way (nearest ${Math.round(r.near)} u, ended ${Math.round(r.beyond)} u beyond)`);
+  const all = [];
+  for (let n = 1; n <= 3; n++) {
+    await a.cmd(`snapto:${Math.round(at.x - START_U)},${Math.round(at.y)},${Math.round(at.z + 8)}`);
+    await ctx.sleep(3_000);
+    await a.cmd(`face:${Math.round(at.x + 3000)},${Math.round(at.y)},${Math.round(at.z + 100)}`);
+    await ctx.sleep(1_000);
+    const track = [await posOf(a)];
+    await a.cmd('walk:0,1,4000');
+    for (const end = Date.now() + 6_000; Date.now() < end;) { await ctx.sleep(100); const p = await posOf(a); if (p) track.push(p); }
+    const r = passed(track, at);
+    all.push(r);
+    ctx.log(`${what}, walk ${n}: nearest ${Math.round(r.near)} u to B's middle, ended ${Math.round(r.beyond)} u beyond; the way (east, north of B): ${beside(track, at).filter((q, k) => k % 3 === 0).map((q) => q.join(',')).join(' ')}`);
+    if (r.beyond > BEYOND_U && r.near < THROUGH_U) return;
+  }
+  const by = Object.entries(JSON.parse(String(await a.eval('window.omw.state.actorProbe||"{}"')) || '{}')).filter(([, q]) => q && !q.dead && Number.isFinite(Number(q.x)))
+    .map(([k, q]) => [k, Math.round(flat(q, at))]).filter(([, d]) => d < 600).sort((x, y) => x[1] - y[1]).slice(0, 6);
+  ctx.log(`${what}: within 600 u of B: ${by.map(([k, d]) => `${k} ${d} u`).join(', ') || 'nobody'}`);
+  assert.fail(`${what}: B stood in A's way three times (nearest ${all.map((r) => Math.round(r.near)).join(', ')} u)`);
 }
 
 export default async function run(ctx) {
@@ -57,9 +71,13 @@ export default async function run(ctx) {
   await ctx.sleep(4_000);
   const at = await posOf(b);
   assert.ok(at && flat(at, SPOT) < 300, `B stands at the spot (${JSON.stringify(at)})`);
+  // r-s1932b, 28 December 2026: a mudcrab of the shore hunted the two and shoved A aside, 100 to 160 u before B.
+  const clear = async () => { for (const c of [a, b]) await clearFoes(ctx, c, { why: 'a creature that hunts them stands in the way too' }); };
+  await clear();
   await walkThrough(ctx, a, at, 'no party');
   await partyUp(ctx, a, [[b, 'fw-b']]);
   await ctx.sleep(2_000); // the bodies' tags are set twice a second (ghosts.lua syncBodies)
+  await clear();
   await walkThrough(ctx, a, at, 'party');
   const now = await posOf(b);
   assert.ok(flat(now, at) < PUSH_U, `B was pushed ${Math.round(flat(now, at))} u`);

@@ -2,6 +2,8 @@
 // See WASM_ADAPTATIONS.md at the repository root for details of the changes.
 #include "mtphysics.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <functional>
 #include <mutex>
@@ -681,6 +683,8 @@ namespace MWPhysics
     {
         MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
         mCollisionObjects.insert(collisionObject);
+        if (collisionFilterGroup == CollisionType_Projectile)
+            mShots.insert(collisionObject);
         mCollisionWorld->addCollisionObject(collisionObject, collisionFilterGroup, collisionFilterMask);
     }
 
@@ -688,7 +692,25 @@ namespace MWPhysics
     {
         MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
         mCollisionObjects.erase(collisionObject);
+        mShots.erase(collisionObject);
         mCollisionWorld->removeCollisionObject(collisionObject);
+
+        // OT3-3496: every body goes through here on its way out, on whichever thread lets go of it last. The lock
+        // above keeps every sweep out, so no shot can still be flying by this body, nor hit it, once this is done.
+        std::shared_ptr<const PtrHolder> kept;
+        for (const btCollisionObject* shot : mShots)
+            static_cast<Projectile*>(shot->getUserPointer())->forgetBody(collisionObject, kept);
+    }
+
+    void PhysicsTaskScheduler::changeRoom(PtrHolder& body, std::uint32_t room)
+    {
+        if (body.getRoom() == room)
+            return;
+        MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy); // as above: no shot is being moved
+        std::shared_ptr<const PtrHolder> kept;
+        for (const btCollisionObject* shot : mShots)
+            static_cast<Projectile*>(shot->getUserPointer())->leaveCaster(body.getCollisionObject(), kept);
+        body.setRoom(room);
     }
 
     void PhysicsTaskScheduler::updateSingleAabb(const std::shared_ptr<PtrHolder>& ptr, bool immediate)
@@ -709,13 +731,18 @@ namespace MWPhysics
     {
         MaybeExclusiveLock lock(mLOSCacheMutex, mLockingPolicy);
 
-        auto req = LOSRequest(actor1, actor2);
-        auto result = std::find(mLOSCache.begin(), mLOSCache.end(), req);
+        assert(actor1 != actor2);
+        // A question and its reverse share an entry: the pair is kept in address order. The entry, with its two
+        // weak pointers, is only built when it is new (OT3-2212, upstream !5790, Ember2528).
+        const auto& [first, second] = std::minmax(actor1, actor2);
+        const std::array<const Actor*, 2> actors{ first.get(), second.get() };
+        auto result = std::find_if(mLOSCache.begin(), mLOSCache.end(),
+            [&](const LOSRequest& request) { return request.mRawActors == actors; });
         if (result == mLOSCache.end())
         {
-            req.mResult = hasLineOfSight(actor1.get(), actor2.get());
-            mLOSCache.push_back(req);
-            return req.mResult;
+            const bool visible = hasLineOfSight(actor1.get(), actor2.get());
+            mLOSCache.push_back(LOSRequest{ .mActors = { first, second }, .mRawActors = actors, .mResult = visible });
+            return visible;
         }
         result->mAge = 0;
         return result->mResult;
@@ -800,7 +827,7 @@ namespace MWPhysics
             actor2->getCollisionObjectPosition() + osg::Vec3f(0, 0, actor2->getHalfExtents().z() * 0.9f));
 
         // OT3-875: and the ray meets only that room's walls, floors and doors.
-        RoomRayResultCallback resultCallback(actor1->getCollisionObject(), pos1, pos2);
+        RoomRayBlockedCallback resultCallback(actor1->getCollisionObject());
         resultCallback.m_collisionFilterGroup = CollisionType_AnyPhysical;
         resultCallback.m_collisionFilterMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Door;
 

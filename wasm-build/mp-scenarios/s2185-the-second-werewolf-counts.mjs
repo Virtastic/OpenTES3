@@ -51,8 +51,11 @@ export default async function run(ctx) {
     const stop = keepFull(ctx, a);
     try {
       await v.need('the two werewolves', async () => {
-        await seamGlobal(ctx, a, 'SkaalAttack', 3, 'the siege outside is over');
+        // The stage first, as in the game (Journal 20, then Set SkaalAttack to 3): the other way round they fight while still hidden (finding 3857).
         await seamStage(ctx, a, QUEST, 25, "the villager's word");
+        await a.waitFor(standingExpr(WOLF), 90_000, `${a.name} sees ${WOLF} (its script shows it from 20)`);
+        await ctx.sleep(2_000); // the server has it shown for A
+        await seamGlobal(ctx, a, 'SkaalAttack', 3, 'the siege outside is over');
         await a.waitFor(standingExpr(WOLF), 90_000, `${a.name} sees ${WOLF} (its script shows it from 20)`);
         await ctx.sleep(5_000); // both have turned and the fight has begun
       });

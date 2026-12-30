@@ -117,16 +117,16 @@ static void cascadeBlend()
 
 static void basis()
 {
-    // Perpendicular to the light and to world up, unit length, and it has no camera input.
+    // Perpendicular to the light and to north, unit length, and it has no camera input.
     Vec3 l = normalize(Vec3{ 0.3, -0.4, -0.866 });
     Vec3 s = stableLightSide(l);
     CHECK_NEAR(dot(s, l), 0.0, 1e-12);
-    CHECK_NEAR(s.z, 0.0, 1e-12);
+    CHECK_NEAR(s.y, 0.0, 1e-12);
     CHECK_NEAR(dot(s, s), 1.0, 1e-12);
-    // Noon sun (light along -Z): falls back to +Y up instead of a zero vector.
-    Vec3 noon = stableLightSide(Vec3{ 0.0, 0.0, -1.0 });
-    CHECK_NEAR(dot(noon, noon), 1.0, 1e-12);
-    CHECK_NEAR(noon.y, 0.0, 1e-12);
+    // A light along north (none in the game): falls back to up instead of a zero vector.
+    Vec3 level = stableLightSide(Vec3{ 0.0, -1.0, 0.0 });
+    CHECK_NEAR(dot(level, level), 1.0, 1e-12);
+    CHECK_NEAR(level.z, 0.0, 1e-12);
 }
 
 // The property that matters: a player standing still and turning the camera all the way round.

@@ -765,9 +765,13 @@ async function reachScript(ctx, c, cells, step, done) {
       await c.cmd(`activate:${r.npc}`);
       said.push('activated it');
       await ctx.sleep(PACE.global);
+    } else if (r.cast && !(await done())) { // their script looks for the spell on them (edras_oril: invisible)
+      await c.waitFor(standing(r.npc), 60_000, `${c.name}: ${r.npc} standing for ${step.script}`);
+      await c.cmd(`castspellat:${r.cast}:${r.npc}`);
+      said.push(`${r.cast} put on them by castspellat:`);
     }
     for (const until = Date.now() + 8_000; Date.now() < until && !(await done());) await ctx.sleep(PACE.poll);
-    if (r.touch || r.strike) await clearWindows(ctx, c, `after ${r.npc}`);
+    if (r.touch || r.strike || r.cast) await clearWindows(ctx, c, `after ${r.npc}`);
     if (r.takes) said.push(await haveOne(ctx, c, r.npc) ? 'it did not come into the pack: given' : 'it is in the pack');
   } catch (e) {
     said.push(`stopped: ${String(e.message).slice(0, 160)}`);
@@ -784,6 +788,7 @@ async function theirsAndHostile(c, step) {
 async function playStepHere(ctx, c, cells, plan, step, side) {
   const seams = [];
   const fail = (why) => { throw new Blocked(why); };
+  if (plan.needs && !c.can?.includes(plan.needs)) fail(`not played here: the plan needs a ${plan.needs}, for which the browser has no command (the model plays it: questmodel.ts)`);
   if (severalKinds(step)) await c.eval(COUNT_ALL).catch(() => {}); // a kill step, or a script that waits for them (bm_skaalattack 20)
   // A window the last step left up (a ForceGreeting on arrival, a conversation open across the
   // dead seam's trip: 80f43aa0's "window-open:Dialogue") goes before anything moves (OT3-872).
@@ -1064,6 +1069,10 @@ async function playTalk(ctx, c, cells, plan, step0, side, seams) {
   if (step.noBounty) { // the line is for somebody with no price on their head
     await c.cmd('bounty:0');
     seams.push('BOUNTY of these deaths taken off by bounty: as if paid');
+  }
+  if (step.bounty) { // ... or for somebody who has one (town_balmora 30)
+    await c.cmd(`bounty:${step.bounty}`);
+    seams.push(`BOUNTY ${step.bounty} set by bounty:`);
   }
   // What can decide who stands where comes before anybody is looked for (_qmrun.mjs seamWhen).
   const after = ordered.slice(trips.length);
@@ -1412,7 +1421,7 @@ export default async function run(ctx) {
   ctx.log(`${plans.length} plans to play (${MODE}${process.env.QUEST_PRESET ? `, preset ${process.env.QUEST_PRESET}` : ''}), of ${all.length}; budget ${BUDGET_MIN} min`);
   // A fresh character per plan by default (OT3-865, _qmrun.mjs): a new account, a new browser.
   const join1 = async (label) => {
-    const c = await ctx.launchClient(label, '', BOOT);
+    const c = await ctx.launchClient(label, '', { ...BOOT, stallLookMs: 12_000 });
     await c.waitFor('window.omw.state.journalSynced === "true"', 60_000, `${c.name}: journal synced`);
     await c.waitFor('Number(window.omw.state.puppetedActors||0) > 0', 300_000, `${c.name}: the peer holds the start cell`);
     return c;

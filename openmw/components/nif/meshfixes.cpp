@@ -7,6 +7,7 @@
 #include <format>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 #include <yaml-cpp/yaml.h>
 
@@ -131,7 +132,7 @@ namespace Nif
         /// its own properties when inherited, so it wins as the loader applies them). Returns, per
         /// name, whether it selected a shape (the "all" case is index 0).
         std::vector<bool> applyAlphaTest(
-            NIFFile& file, const std::vector<std::string_view>& names, std::uint8_t threshold)
+            NIFFile& file, const std::vector<std::string_view>& names, std::uint8_t threshold, bool keepBlend)
         {
             std::vector<AlphaUse> uses;
             for (Record* root : file.mRoots)
@@ -172,12 +173,12 @@ namespace Nif
                     shared = shared || (!selected[j] && uses[j].mProperty == property);
                 if (!shared)
                 {
-                    makeAlphaTested(*property, threshold);
+                    makeAlphaTested(*property, threshold, keepBlend);
                     continue;
                 }
                 auto copy = std::make_unique<NiAlphaProperty>(*property);
                 copy->mRecordIndex = static_cast<unsigned>(file.mRecords.size());
-                makeAlphaTested(*copy, threshold);
+                makeAlphaTested(*copy, threshold, keepBlend);
                 NiAlphaProperty* const tested = copy.get();
                 file.mRecords.push_back(std::move(copy));
                 done.push_back(tested);
@@ -424,14 +425,15 @@ namespace Nif
         }
     }
 
-    void makeAlphaTested(NiAlphaProperty& property, std::uint8_t threshold)
+    void makeAlphaTested(NiAlphaProperty& property, std::uint8_t threshold, bool keepBlend)
     {
         constexpr std::uint16_t testModeMask = 0x7 << 10;
+        constexpr std::uint16_t blending = NiAlphaProperty::Flag_Blending;
         constexpr std::uint16_t greater = 4 << 10; // NiAlphaProperty test mode 100: GL_GREATER
         property.mFlags = static_cast<std::uint16_t>(
-            (property.mFlags & ~(NiAlphaProperty::Flag_Blending | testModeMask)) | NiAlphaProperty::Flag_Testing
-            | greater);
+            (property.mFlags & ~(keepBlend ? testModeMask : blending | testModeMask)) | NiAlphaProperty::Flag_Testing | greater);
         property.mThreshold = threshold;
+        property.mWasBlended = true;
     }
 
     std::string hashToHex(std::string_view hash)
@@ -532,13 +534,19 @@ namespace Nif
                     if (threshold > 255)
                         throw std::runtime_error(fwhere + ": threshold is 0-255");
                     fix.mAlphaTest = static_cast<std::uint8_t>(threshold);
+                    if (f["blend"] && f["blend"].as<std::string>() != "keep") // OT3-1190
+                        throw std::runtime_error(fwhere + ": blend: the only word is keep");
+                    fix.mKeepBlend = static_cast<bool>(f["blend"]);
+                    if (f["switch"] && f["switch"].as<std::string>() != "hair")
+                        throw std::runtime_error(fwhere + ": switch: the only one is hair");
+                    fix.mHairSwitch = static_cast<bool>(f["switch"]);
                     if (f["shape"])
                         fix.mShape = f["shape"].as<std::string>();
                     entry.mFixes.push_back(std::move(fix));
                     continue;
                 }
-                if (f["threshold"])
-                    throw std::runtime_error(fwhere + ": threshold belongs to an alpha fix");
+                if (f["threshold"] || f["blend"] || f["switch"])
+                    throw std::runtime_error(fwhere + ": threshold, blend and switch belong to an alpha fix");
                 if (!f["shape"])
                     throw std::runtime_error(fwhere + ": missing shape");
                 fix.mShape = f["shape"].as<std::string>();
@@ -586,7 +594,8 @@ namespace Nif
     }
 
     MeshFixStats applyMeshFixes(
-        NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes, bool collisionFixes)
+        NIFFile& file, const std::vector<MeshFixEntry>& entries, bool alphaFixes, bool collisionFixes,
+        bool hairFixes)
     {
         MeshFixStats stats;
         std::string hex;
@@ -604,16 +613,18 @@ namespace Nif
             }
             // OT3-964: the alpha fixes of one entry apply together, per threshold, so shapes named
             // by separate fixes that share one property keep sharing it.
-            std::vector<std::uint8_t> thresholds;
+            const auto applies = [&](const MeshFix& fix) { return fix.mAlphaTest && (!fix.mHairSwitch || hairFixes); };
+            std::vector<std::pair<std::uint8_t, bool>> kinds; // threshold, blending kept (OT3-1190)
             for (const MeshFix& fix : entry.mFixes)
-                if (alphaFixes && fix.mAlphaTest && std::find(thresholds.begin(), thresholds.end(), *fix.mAlphaTest) == thresholds.end())
-                    thresholds.push_back(*fix.mAlphaTest);
-            for (const std::uint8_t threshold : thresholds)
+                if (alphaFixes && applies(fix)
+                    && std::find(kinds.begin(), kinds.end(), std::pair(*fix.mAlphaTest, fix.mKeepBlend)) == kinds.end())
+                    kinds.emplace_back(*fix.mAlphaTest, fix.mKeepBlend);
+            for (const auto& [threshold, keepBlend] : kinds)
             {
                 std::vector<const MeshFix*> group;
                 bool all = false;
                 for (const MeshFix& fix : entry.mFixes)
-                    if (fix.mAlphaTest == threshold)
+                    if (applies(fix) && *fix.mAlphaTest == threshold && fix.mKeepBlend == keepBlend)
                     {
                         group.push_back(&fix);
                         all = all || fix.mShape.empty();
@@ -622,7 +633,7 @@ namespace Nif
                 if (!all)
                     for (const MeshFix* fix : group)
                         names.push_back(fix->mShape);
-                const std::vector<bool> matched = applyAlphaTest(file, names, threshold);
+                const std::vector<bool> matched = applyAlphaTest(file, names, threshold, keepBlend);
                 for (std::size_t i = 0; i < group.size(); ++i)
                     ++((all ? matched[0] : matched[i]) ? stats.mApplied : stats.mSkipped);
             }

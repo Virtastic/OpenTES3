@@ -15,6 +15,11 @@ namespace osg
     class Group;
 }
 
+namespace Gui
+{
+    class HBox;
+}
+
 namespace Resource
 {
     class ResourceSystem;
@@ -110,6 +115,7 @@ namespace MWGui
 
         MyGUI::Widget* mLeftPane;
         MyGUI::Widget* mRightPane;
+        Gui::HBox* mCategories;
 
         MyGUI::Button* mFilterAll;
         MyGUI::Button* mFilterWeapon;

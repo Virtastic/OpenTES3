@@ -163,6 +163,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/bootroom.lua
     scripts/mp/chargenseal.lua
     scripts/mp/socialchan.lua
+    scripts/mp/itemwords.lua
     scripts/mp/l10n.lua
     scripts/mp/strings.lua
     scripts/mp/sleephook.lua
@@ -173,6 +174,7 @@ set(BUILTIN_DATA_FILES
     scripts/mp/walkreport.lua
     scripts/mp/pptoggle.lua
     scripts/mp/placeheal.lua
+    scripts/mp/strayhome.lua
     scripts/mp/voidheal.lua
     scripts/mp/pagevis.lua
     scripts/mp/cutmenu.lua
@@ -239,6 +241,7 @@ set(BUILTIN_DATA_FILES
     shaders/edgeaa.omwfx
     shaders/smaa.omwfx
     shaders/contact.omwfx
+    shaders/cloudshade.omwfx
     shaders/ssao.omwfx
     shaders/godrays.omwfx
     shaders/eyeadapt.omwfx
@@ -336,6 +339,7 @@ set(BUILTIN_DATA_FILES
     meshfixes/meshfixes.yaml
     materials/materials.yaml
     materials/materials-old.yaml
+    windows/windowglow.yaml
 )
 
 foreach (f ${BUILTIN_DATA_FILES})

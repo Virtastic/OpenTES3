@@ -607,11 +607,11 @@ function handAlphaEntries(yaml: string): { mesh: string; hash: string; fixes: st
   const out: { mesh: string; hash: string; fixes: string[] }[] = [];
   for (const line of yaml.slice(from, to < 0 ? undefined : to).split('\n')) {
     let m;
-    if ((m = /^  - mesh: (\S+)$/.exec(line))) out.push({ mesh: m[1]!, hash: '', fixes: [] });
+    if ((m = /^  - mesh: (.+)$/.exec(line))) out.push({ mesh: m[1]!, hash: '', fixes: [] });
     else if ((m = /^    hash: ([0-9a-f]+)$/.exec(line))) out[out.length - 1]!.hash = m[1]!;
     else if ((m = /^      - (.+)$/.exec(line))) out[out.length - 1]!.fixes.push(m[1]!);
   }
-  return out;
+  return out.filter((e) => !e.fixes.some((f) => f.includes('switch: hair'))); // OT3-1190: hair has a test of its own (cleanhair.test.ts)
 }
 
 /** What a card covers on mip `l` (w and h: that mip's size): blended, and tested at `threshold` with objects.frag's

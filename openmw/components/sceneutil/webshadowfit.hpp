@@ -74,6 +74,36 @@ namespace SceneUtil::WebShadowFit
         return std::pow(2.0, std::ceil(std::log2(v)));
     }
 
+    // OT3-3673: the kept sizes below only grow, and how wide the view is comes from the shape of the window: after a wide and low
+    // one (half the screen high) every shadow stayed two to four times as coarse until the page was loaded again. So a resize
+    // empties them. kept: the shape (width over height) this view had, 0 before its first frame. Only a change of more than one
+    // in a hundred counts: less moves no size, and a picture drawn smaller and rounded to whole pixels is no other window.
+    inline bool shapeChanged(double& kept, double shape)
+    {
+        if (!(shape > 0.0 && shape < 1e9)) // not a number, or a view without a shape
+            return false;
+        const bool first = !(kept > 0.0);
+        if (!first && std::abs(shape / kept - 1.0) <= 0.01)
+            return false;
+        kept = shape;
+        return !first;
+    }
+
+    // A kept size, in units, and how many times a view had changed its shape by then.
+    struct Kept
+    {
+        double half = 0.0;
+        unsigned int shapes = 0;
+
+        double& at(unsigned int now)
+        {
+            if (shapes != now)
+                half = 0.0;
+            shapes = now;
+            return half;
+        }
+    };
+
     // originSide/originUp: frustum.center's coordinate on the Grid along the light's side and up axes.
     // boxCx/boxCy: the centre of the fit box relative to frustum.center.
     // radius: the frustum's bounding-sphere radius. latch: the caller's grow-only half (per view).
@@ -102,6 +132,25 @@ namespace SceneUtil::WebShadowFit
         return o;
     }
 
+    // OT3-3500, finding 2173: the size of a cascade cropped to its part of the view (without "web snug fit"): a power of two, grow-only,
+    // so that turning does not move the texels. The latch is in units. It was a share of the base map, and that map has another size in
+    // every place (a room's is cut to its people): one visit to a room stored "all of it", and outdoors all of it is four times too wide.
+    // box: half the slice's box, scale: units to clip space, share: half the crop, the first and the last in the base map's clip space.
+    // raised: the split was moved out to the nearest thing in view (webCascadeSplit); such a frame gets its size and stores nothing.
+    inline void cropShare(const double (&box)[2], const double (&scale)[2], bool raised, double& latch, double (&share)[2])
+    {
+        share[0] = share[1] = 1.0;
+        const double need = std::max(box[0] / scale[0], box[1] / scale[1]);
+        if (!(need > 0.0 && need < 1e9)) // nothing to crop to, or not a number: the whole base map, and nothing is stored
+            return;
+        // A box as wide as the base map comes out a rounding error above its power of two.
+        const double half = std::max(pow2Ceil(need * (1.0 - 1e-9)), latch);
+        if (!raised)
+            latch = half;
+        for (int axis = 0; axis < 2; ++axis) // beyond the base map there are no casters: a room's map stays as fine as it was
+            share[axis] = std::min(1.0, half * scale[axis]);
+    }
+
     // OT3-2128: the near plane of a cascade cropped to the view slice, as NDC of the base ortho (-1: the
     // scene's bound towards the sun). sliceNear: the slice's corner nearest the sun. Desktop GL draws what
     // stands in front of that plane with GL_DEPTH_CLAMP, so a house behind the player still shades the
@@ -112,6 +161,92 @@ namespace SceneUtil::WebShadowFit
     {
         constexpr double reach = 16384.0;
         return std::max(-1.0, sliceNear - reach / unitsPerNdc);
+    }
+
+    // OT3-3353, [Shadows] "web snug fit": A CASCADE'S MAP NO LARGER THAN ITS SLICE OF THE VIEW NEEDS. Rounded up to a power of
+    // two, the map of a slice that needs 1,206 units to each side was 2,048 wide: built-in graphics on high had 2 and 8 units a
+    // texel where 1.25 and 5 fit, with the same reach. Here the size is the smallest ball round the slice, in steps of an
+    // eighth of an octave: it depends on the lens and the distances only, so turning and walking never change it.
+    //
+    // A smaller map meets the shader's border: shadows_fragment.glsl takes the near map alone in its inner 70%, mixes it with the
+    // next one from there to 90%, and takes what lies past the slice from the near map as well. So here each map gets
+    // the casters of everything that is read from it (the old crop keeps those of the slice only: finding 2172).
+    // So the near map is left sooner: past about 20 m ahead and 13 m to the side (high), as far as the old one was read (28 to
+    // 34 m), a shadow now comes from the far map: 5 units a texel instead of 2 on built-in graphics, 2.5 instead of 1 on high.
+    struct ViewRays
+    {
+        double eye[2]; // light side/up, relative to frustum.center
+        double ray[4][2]; // the view's four edges, per unit of depth
+        double spread; // the farthest edge from the middle line, per unit of depth
+    };
+
+    struct Crop
+    {
+        double centre[2]; // relative to frustum.center
+        double half, texel;
+        double lo[2], hi[2]; // the casters it needs, relative to frustum.center
+        double nextFrom; // the depth from which the next cascade needs its casters
+    };
+
+    // As in shadows_fragment.glsl: 0.05 from the border the map ends, CASCADE_BLEND (0.1) further in it stands alone.
+    constexpr double sMapEnds = 1.0 - 2.0 * 0.05;
+    constexpr double sMapAlone = 1.0 - 2.0 * (0.05 + 0.1);
+
+    // The smallest ball round the part of a cone between two depths.
+    inline double sliceRadius(double spread, double from, double to)
+    {
+        const double k2 = spread * spread;
+        const double middle = std::min(to, 0.5 * (from + to) * (1.0 + k2));
+        return std::sqrt((to - middle) * (to - middle) + k2 * to * to);
+    }
+
+    // from: 0 for the first cascade (the eye), the nextFrom of the one before for the others. grid: frustum.center on
+    // the Grid. latch: grow-only, one per cascade, in units. own: where this cascade ends by the settings alone. With nothing near
+    // in view (levitating, or looking up at a far hill) the split moves out to the nearest thing: such a frame gets the size it
+    // needs and leaves the latch alone, or the near map would stay that coarse (1.25 units a texel became 3.5) for the session.
+    // NOT PROVEN: a third map (only ?shadowmaps=3 asks for one). nextFrom is worked out for a slice that begins at the eye, so it
+    // says where the second map's casters begin; where the third's do has neither been worked out nor tested.
+    inline Crop snugCrop(const ViewRays& view, double from, double to, bool last, const double (&grid)[2], double mapRes,
+        double& latch, double own)
+    {
+        if (!(mapRes >= 64.0))
+            mapRes = 1024.0;
+        Crop c;
+        double need = sliceRadius(view.spread, from, to) / (1.0 - 4.0 / mapRes); // two texels to spare on each side
+        if (!last) // the eye itself is in the part that stands alone
+            need = std::max(need, 0.5 * to * std::sqrt(1.0 + view.spread * view.spread) / (sMapAlone - 2.0 / mapRes));
+        double half = 1.0;
+        if (need > 0.0 && need < 1e9) // finding 1398, as in fit()
+        {
+            const double step = pow2Ceil(need) / 16.0;
+            half = std::ceil(need / step - 1e-9) * step;
+        }
+        half = std::max(half, latch);
+        if (!(to > own + 1.0))
+            latch = half;
+        c.half = half;
+        c.texel = 2.0 * half / mapRes;
+        for (int axis = 0; axis < 2; ++axis)
+        {
+            double lo = 1e30, hi = -1e30;
+            for (const auto& ray : view.ray)
+                for (const double depth : { from, to })
+                {
+                    lo = std::min(lo, view.eye[axis] + ray[axis] * depth);
+                    hi = std::max(hi, view.eye[axis] + ray[axis] * depth);
+                }
+            const double middle = 0.5 * (lo + hi);
+            c.centre[axis] = std::floor((grid[axis] + middle) / c.texel) * c.texel - grid[axis];
+            const double used = last ? 0.0 : sMapEnds * half + c.texel;
+            c.lo[axis] = std::min(lo, c.centre[axis] - used);
+            c.hi[axis] = std::max(hi, c.centre[axis] + used);
+        }
+        // Up to this depth all of the slice lies in the part of the map that stands alone, however the light falls: a point
+        // at q of the slice's depth is at most to * sqrt(q^2 spread^2 + (1 - q)^2) from the middle of its box.
+        const double k = 1.0 + view.spread * view.spread, alone = (sMapAlone * half - c.texel) / to;
+        const double root = 1.0 - k * (1.0 - alone * alone);
+        c.nextFrom = root > 0.0 ? to * std::min(1.0, (1.0 + std::sqrt(root)) / k) : 0.0;
+        return c;
     }
 }
 

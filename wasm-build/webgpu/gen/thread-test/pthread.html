@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- Copyright (C) 2025-2026 Virtastic - https://virtastic.app
+     SPDX-License-Identifier: GPL-3.0-or-later | part of opentes3 -->
+<title>pthread test</title>
+<style>body { margin: 0; background: #000 } canvas { display: block; width: 320px; height: 240px }
+@keyframes go { from { transform: none } to { transform: translateX(300px) } }
+/* ?control=1: moved by the compositor alone, so the screen gets new pictures whatever the canvas does */
+#m { position: absolute; top: 300px; width: 20px; height: 20px; background: #fff; will-change: transform; animation: go 1s linear infinite; display: none }</style>
+<div id="m"></div>
+<canvas id="c" width="320" height="240"></canvas>
+<script>
+'use strict';
+const now = () => performance.timeOrigin + performance.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const block = (ms) => { const t = performance.now(); while (performance.now() - t < ms); };
+const say = (k, v) => fetch('/say', { method: 'POST', body: JSON.stringify({ k, v }) });
+if (/[?&]control=1/.test(location.search)) document.getElementById('m').style.display = 'block';
+if (/[?&]loop=1/.test(location.search)) (function f() { requestAnimationFrame(f); })(); // the page's own frame loop, as the engine has one
+addEventListener('error', (e) => say('pageError', String(e.message)));
+var Module = { print: (s) => say('print', s), printErr: (s) => say('printErr', String(s).slice(0, 300)), onRuntimeInitialized: async () => {
+  const get = (i) => Module._t_get(i), soft = /[?&]soft=1/.test(location.search);
+  await say('pthread_create', Module._t_start(soft ? 1 : 0));
+  while (!Module._t_handOver()) await sleep(5);
+  for (let i = 0; i < 100 && !get(0); ++i) await sleep(100);
+  await say('state', get(0)); // 1: device and surface are up
+  if (get(0) !== 1) return say('end', 'no device on the pthread');
+  await sleep(1500); await say('beforeTheBlock', { frames: get(1), answered: get(2), readbacks: get(3) });
+  await say('blockStarts', now());
+  const a = [1, 2, 3].map(get); block(4000); const b = [1, 2, 3].map(get);
+  await say('pthreadWhileBlocked', { frames: b[0] - a[0], answered: b[1] - a[1], readbacks: b[2] - a[2], callbacksOnTheThreadThatAsked: get(4) === 1 });
+  await say('deviceKnownOnThePageThread', Module._t_foreign() === 1);
+  // Does the page's own copy of the canvas change?
+  const c2 = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true }), seen = new Set();
+  for (let i = 0; i < 20; ++i) { await new Promise(requestAnimationFrame); c2.drawImage(document.getElementById('c'), 0, 0, 1, 1); seen.add([...c2.getImageData(0, 0, 1, 1).data].join()); }
+  await say('picturesThePageRead', seen.size);
+  try { document.getElementById('c').width = 640; await say('pageSetsTheWidth', 'taken'); } catch (e) { await say('pageSetsTheWidth', e.name); }
+  Module._t_input(7); const t = now(); while (get(5) !== 7 && now() - t < 1000) await sleep(0);
+  await say('inputSeenAfterMs', +(now() - t).toFixed(1));
+  await say('end', 'done');
+} };
+</script>
+<script src="pthread.js"></script>

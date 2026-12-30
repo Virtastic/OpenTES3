@@ -40,8 +40,8 @@ namespace MWScript
                 // Finding 729: on the sim peer the answer is the script's own room's.
                 const MWWorld::Ptr ref
                     = static_cast<MWScript::InterpreterContext&>(runtime.getContext()).getReference(false);
-                const MWWorld::CellStore* cell = !ref.isEmpty() && ref.isInCell() ? ref.getCell() : nullptr;
-                runtime.push(MWBase::Environment::get().getWorldScene()->hasCellChangedFor(cell) ? 1 : 0);
+                const bool menuOpen = MWBase::Environment::get().getWindowManager()->isGuiMode(); // finding 2664
+                runtime.push(MWBase::Environment::get().getWorldScene()->scriptAskedCellChanged(ref, menuOpen) ? 1 : 0);
             }
         };
 

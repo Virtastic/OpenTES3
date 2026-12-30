@@ -121,3 +121,34 @@ written (s1651/s1652 stay reserved for the two-player run).
   shows the original until B's own stage 50 (relocate.ts: only a character with the fact sees the
   arrival in Tel Fyr). Nothing needs a scenario beyond the existing OT3-271 relocation coverage.
 
+## Two at one desk (pass of 2026-12-25, by reading)
+
+The question of s2423 to s2425 (Fighters, Mages and Thieves Guild), asked of the rest: Temple, Imperial Cult, Legion, Morag Tong, the
+three Houses, East Empire Company, and Caius's first orders. For the first two or three contracts of each: two players at the desk at
+once, one after the other, of different rank, and one who has finished. Read: every line that writes a stage of these quests with what
+it gives and takes, the scripts behind them, and the live release's own tables (40fbfa0f6). Nothing was played for it.
+
+| Desk | Contracts read | Verdict |
+|---|---|---|
+| Temple (Tuls Valen, Uvoo Llaren, Endryn Llethan) | Compassion, False Incarnate; Supply Monk; Shoes of St. Rilms, Disease Carrier | sound. Tuls Valen's 99 leaves a question open: the friend gets it too and answers for themselves |
+| Imperial Cult (Synnolian Tunifus) | Marshmerrow, Muck, Willow Anther | sound. Giving up (`_not`) is a quest of its own and moves nobody else; Ogrul's spell stays each one's own (504) |
+| Legion (General Darius, Radd Hard-Heart) | Widowland, Gnisis Eggmine, Madura Seran; Scrap Metal, Dandsa, Netch | sound. What Madura's script gives at 70 (points, `MaduraRescued`) goes with the credit |
+| Morag Tong (Eno Hlaalu) | Feruren Oran, Saren, Sadus | sound. The friend credited with 100 gets the Sanguine topics' script as well |
+| Hlaalu (Nileno Dorvayn) | Disguise, formulas, Inanius egg mine, guar hides | sound; see below for the egg mine |
+| Redoran (Neminda) | Mudcrabs, Courier, Dalobar, Founder's Helm, guar herds | sound. Drulene's leaf (40, 50) is each one's own, so a friend who has not spoken to her does so |
+| Telvanni (Raven Omayn, Arara Uvulas) | Muck, Black Jinx; Sload Soap, Silver Dawn | sound |
+| East Empire Company (Carnius Magius) | CO_1 to CO_3 | sound; read and played before (s987, s1220, s2035) |
+| Caius Cosades | the package, the first orders, Hasphat | sound; see below for the 200 drakes |
+
+- **Rank** plays no part in these lines: they ask for the stage, a thing or a death. It decides only which priest or patron talks at all.
+- **One has finished:** they hear their own last line, and the other's contract is untouched. When the one who has finished LEADS, people
+  the other must meet can be gone: finding 2270, known.
+- **The one thing found, at every desk:** finding 2686, the giver's liking.
+- **Seen and left:**
+  - Inanius egg mine: whoever betrays Nileno to Avon Oran (200) takes a friend at 10 along. The friend loses nothing: Nileno pays for the
+    queen from there too (210), and the next contract is open.
+  - Caius gives a beginner 200 drakes with his first word (18). A friend credited with it has the helper's 40 instead, as with every
+    payment in gold. They can have their own by reporting before the other asks for orders.
+  - Tuls Valen at 99: a friend who asks him anew instead of answering the open question hears the line again and is paid twice (a book, 5
+    points). The original does the same to whoever walks away from the question.
+- **No new scenario:** no doubt was left that a play would settle. The desks' mechanism itself is what s2423 to s2425 play.

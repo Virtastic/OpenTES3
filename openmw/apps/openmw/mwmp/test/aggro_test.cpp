@@ -317,6 +317,14 @@ static void testParse()
     NEAR(back.melee, d.melee);
     NEAR(back.forget, d.forget);
     CHECK(back.enabled && back.resetHeal);
+    // OT3-3409: the companions no quest needs. Nobody unless named, and then the string is what it was.
+    CHECK(d.hired.empty() && back.hired.empty());
+    CHECK(formatTunables(d).find("hired") == std::string::npos);
+    CHECK(parseTunables("hired= calvus horatius , rat_pack_rerlas,;heal=0.25", d) == 2);
+    CHECK(d.hired.size() == 2 && d.hired[0] == "calvus horatius" && d.hired[1] == "rat_pack_rerlas");
+    CHECK(parseTunables(formatTunables(d), back) == 16);
+    CHECK(back.hired == d.hired);
+    CHECK(parseTunables("hired=", back) == 1 && back.hired.empty());
 }
 
 // Finding 1144: six in a corridor. The most hated is no target while it cannot be got at.
@@ -462,6 +470,20 @@ static void testSpellEndedFight()
     CHECK(idle(false, true) == End::Spell);
     CHECK(idle(false, true) == End::None);
     CHECK(idle(false, false) == End::Left);
+    // Its friend was commanded: nothing holds it, and it follows nobody; the fight is over for it, too, and the wounds stay.
+    here = { A };
+    fight();
+    reg.get(NPC).noteTruce();
+    CHECK(idle(false, false) == End::Spell);
+    CHECK(idle(false, false) == End::None);
+    here.clear();
+    CHECK(idle(false, false) == End::Left);
+    // It fought on with somebody else: that fight ends as any other.
+    here = { A };
+    fight();
+    reg.get(NPC).noteTruce();
+    reg.get(NPC).noteFight();
+    CHECK(idle(false, false) == End::Left);
     // Struck and never fighting back (finding 531): a Calm changes nothing.
     reg.get(NPC).hit(A, 100.f, t);
     CHECK(idle(true, false) == End::None);
@@ -508,6 +530,16 @@ static void testPetGoesOn()
         CHECK(run(p, true, 0.05f).first);
         CHECK(run(p, false, 0.05f).first);
     }
+    // With summons alone beside them the fight goes on for the dead and for who is through a door, as for the unseen; not for who is out of the game.
+    for (const Presence& p : { dead, gone })
+    {
+        const auto on = run(onlySummons(p, true), true, 30.f);
+        CHECK(!on.first && on.second > 29.f);
+        CHECK(run(onlySummons(p, true), true, 30.f, 0.f).first); // no blow falls: forgotten after ten seconds
+        CHECK(run(onlySummons(p, false), true, 0.05f).first); // somebody a quest may need is in it
+    }
+    CHECK(run(onlySummons(off, true), true, 0.05f).first);
+    CHECK(onlySummons(near0(), true).visible); // here and well: nothing changes
     // Stuck behind a wall, nobody strikes: the actor forgets and resets, it is not held for ever.
     const auto stuck = run(hidden, true, 30.f, 0.f);
     CHECK(stuck.first);

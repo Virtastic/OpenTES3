@@ -5,7 +5,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NetDelay, netDelayFromEnv } from '../src/net/netdelay';
+import { NetDelay, netDelayFromEnv, peerDelayedToo } from '../src/net/netdelay';
 import { Connection } from '../src/net/connection';
 import { startServer } from '../src/server';
 import { TestClient, tmpDataDir } from './helpers';
@@ -15,6 +15,16 @@ test('netdelay: unset env means no FIFO at all', () => {
   assert.equal(netDelayFromEnv({ OMWMP_NET_DELAY_MS: '0' }), undefined);
   assert.equal(netDelayFromEnv({ OMWMP_NET_DELAY_MS: '150' })!().halfMs, 75);
   assert.deepEqual(netDelayFromEnv({ OMWMP_NET_STALL: '300/2' })!().stall, { ms: 300, everyMs: 2000 });
+});
+
+test("netdelay: the peer's line is as slow as the players', unless it is asked to stand beside the server", () => {
+  assert.equal(peerDelayedToo({}), true);
+  assert.equal(peerDelayedToo({ OMWMP_NET_DELAY_PEER: '0' }), false);
+  const d = new NetDelay(200, undefined, () => 1000);
+  assert.equal(d.dueAt(1000), 1200);
+  d.halfMs = 0;
+  assert.equal(d.dueAt(1100), 1200, 'what was handed over before still goes first');
+  assert.equal(d.dueAt(1300), 1300);
 });
 
 test('netdelay: due times are rtt/2 out, monotonic, and pushed past a stall window', () => {

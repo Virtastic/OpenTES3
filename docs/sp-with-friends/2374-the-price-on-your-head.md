@@ -11,8 +11,9 @@
 - **The whole bounty goes,** whatever it came from, as in the original: the command sets the one number to 0. A stranger beside them gets nothing. It is the same the other way round, when a
   friend hands in and the leader stands by. Where the friend's own answer decides (Big Helende's staff, Aengoth's darts), they hear the line themselves and are cleared by it.
 - **Once for each quest,** kept on the character: the step said again, a new party or a new login takes nothing off a bounty earned later.
-- **Before a guard at that moment:** nothing is owed any more, and the guards do not come again. The window that is open stays open until January, when the page will close it (client Lua, on
-  the branch). Until then whoever still pays in it gives the gold away on their own page, once; whoever still chooses jail serves one day and is let out at the prison, not put back.
+- **Before a guard at that moment:** nothing is owed any more, and the guards do not come again. His window, open or only just opening, closes by itself; a talk or a trade with
+  anybody else goes on (the page, client Lua, from January; Lua runner "finding 2374", green on its own branch on 23 December, not run on the joined one). In the live release it stays
+  open: whoever still pays in it gives the gold away on their own page, once; whoever still chooses jail serves one day and is let out at the prison, not put back.
 - **Proof:** `server/test/pardon2374.test.ts`: the retail tables, and the real server: leader or friend hands in, a stranger beside them, an arrest
   window open for three minutes, paid in or left for jail. Not played in a browser.
-- **Ships with:** a server build with its tables. No engine rebake. **Live:** 8093645c has it, by its source.
+- **Ships with:** a server build with its tables. No engine rebake. **Live:** 8093645c has it, by its source. The guard's window: an engine rebake.

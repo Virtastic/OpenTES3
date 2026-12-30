@@ -30,6 +30,7 @@
 
             <!-- Categories -->
             <Widget type="HBox" position="0 6 350 28" align="Left Top HStretch" name="Categories">
+                <Property key="Wrap" value="true"/>
                 <Widget type="ImageBox" skin="ImageBox" position="0 0 24 24" name="BtnL1Image">
                     <Property key="ImageTexture" value="textures\omw_steam_button_l1.dds"/>
                     <Property key="Colour" value="#ccb589"/>

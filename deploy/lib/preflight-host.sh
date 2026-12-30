@@ -4,7 +4,7 @@
 #
 # OT3-544: the host side of deploy/deploy-compose.sh's pre-flight. Run ON THE HOST
 # (ssh HOST bash -s -- ARGS < this file), also by --dry-run: it only READS (sudo -n true, test -r,
-# stat, docker compose config, docker image inspect, df). It writes nothing, prints no file
+# stat, find, docker compose config, docker image inspect, df). It writes nothing, prints no file
 # contents, and prints one "KEY value" line per finding; deploy-compose.sh judges them.
 #
 #   preflight-host.sh SUDO ENGINE_DIR PEER_DIR CONFIG DATA_DIR BACKUP_DIR ENGINE_PREV PEER_PREV
@@ -22,6 +22,7 @@
 #   file_engine <name>|default file_peer <name>|default
 #   config ok|FAIL|none        data ok|FAIL             data_owner <uid:gid>|?
 #   backup_dir exists <mode> <owner>|create             disk_kb <available KiB>|?
+#   data_kb <KiB>|?            finding 2813: what the backup of step 5 will copy (tools/backup-sqlite.mjs, walk)
 #   backup_cron present|none   OT3-1486: /etc/cron.d/opentes3-backup runs the off-box backup
 #   prev <tag> <image id>|none
 #   engine_pin_env <12 hex>|none|other   OT3-942: the engine pin the peer project's compose env
@@ -96,6 +97,12 @@ fi
 root="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null)"
 kb="$(df -Pk "${root:-/}" 2>/dev/null | awk 'NR == 2 { print $4 }')"
 echo "disk_kb ${kb:-?}"
+
+# Finding 2813: the same files as walk() in server/tools/backup-sqlite.mjs; their sizes only, never what is in them. A file that goes
+# away meanwhile is no matter; a data dir that cannot be listed at all is "?".
+dkb="$(sud find "$DD" \( -name gamedata -o -path "$BD" -o -path "$DD/pre-restore-*" -o -path "$DD/.restore-*" \) -prune -o -type f ! -name navmesh.db ! -name openmw.log ! -name openmw.log.1 \
+  ! -name '*-wal' ! -name '*-shm' ! -name '*-journal' -printf '%s\n' 2>/dev/null | awk '{ s += $1 } END { if (NR) printf "%.0f", s / 1024 }')"
+echo "data_kb ${dkb:-?}"
 
 # OT3-1486: is the hourly off-box backup installed (deploy/ops/offbox-backup-host.sh, cron.d)?
 # Only the cron.d entry's NAME and whether it calls the script are read, never its REMOTE.

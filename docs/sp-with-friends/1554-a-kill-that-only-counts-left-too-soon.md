@@ -17,6 +17,8 @@
   scripts write too (`huntercount`, `trackercount`) is not taken as a death's word where the script has one of its own. A report the server
   refuses (a stranger's kill) closes nothing.
 - **A report the last session could not send** comes with the next one. Nothing is played again in the first 20 s of a session (a full outbox takes 18.5 s to go out).
+- **Back by the door in the same session (OT3-3443):** the page may read the death it kept by itself, and reports it a moment later. The server
+  waits 10 s for that before it plays the death; after 3 s, as before, such a kill could count twice. See [1430](1430-the-kill-its-script-never-read.md).
 - **With finding [1553](1553-characters-short-of-a-count.md):** while such a death is still owed, the login repair leaves the count alone (Krish wants eight exactly, not nine).
 - **Not covered:** actors a script placed (a werewolf's hunters): nothing is left to stand up; see [1555](1555-the-hunter-nobody-counted.md). Characters from before the release: only 1553's eight counts; for Volar
   staff give `daedric_crescent_unique` (`/give`).

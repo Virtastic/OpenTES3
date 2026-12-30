@@ -57,7 +57,7 @@ export function dialogueCastsOf(result, speaker) {
 const JOURNAL_RE = new RegExp(String.raw`^\s*journal\s*,?\s*` + ARG + String.raw`\s*,?\s*(\d+)\s*$`, 'i');
 const CMP = [(a, b) => a === b, (a, b) => a !== b, (a, b) => a > b, (a, b) => a >= b, (a, b) => a < b, (a, b) => a <= b];
 
-/** [speaker ('*' when the INFO names none), actor, quest] for each such line, lower case; `subs` are the INFO's
+/** [speaker ('*' when the INFO names none), actor, quest, stage it writes] for each such line, lower case; `subs` are the INFO's
  *  subrecords. The quest is the one whose stage bars it. */
 export function questAttacksOf(result, speaker, subs, zstr) {
   const sp = String(speaker ?? '').toLowerCase(), stages = new Map(), actors = new Set();
@@ -73,7 +73,7 @@ export function questAttacksOf(result, speaker, subs, zstr) {
     const cond = zstr(v), quest = cond.slice(5).toLowerCase(), next = subs[i + 1];
     if (cond[1] !== '4' || !stages.has(quest) || next?.[0] !== 'INTV') return;
     if (CMP[Number(cond[4])]?.(stages.get(quest), next[1].readInt32LE(0)) !== false) return;
-    for (const a of actors) if (a) out.push([sp || '*', a, quest]);
+    for (const a of actors) if (a) out.push([sp || '*', a, quest, String(stages.get(quest))]);
   });
   return out;
 }

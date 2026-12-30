@@ -21,6 +21,19 @@
 // glsl_version (the web compiles 300 es and dirtyTechniques skips a technique asking for more),
 // and it goes through the WG5 WGSL bake for WebGPU (wgsl-bake.mjs reads every technique here).
 
+// How much of the sub-pixel blend is applied (0: edges only, 1: the full blend). At half, Morrowind's 256 px textures stay as
+// sharp as they are. OT3-3219: at 0.75 leaves and ropes thinner than a pixel flicker less as one walks (13 and 20 %, computed),
+// and thin lines are a little paler. PostProcessor sets it from [Post Processing] web calm leaves. No read more either way.
+uniform_float uSubpix {
+    default = 0.5;
+    static = false;
+    step = 0.05;
+    min = 0.0;
+    max = 1.0;
+    display_name = "Thin things";
+    description = "How far things thinner than a pixel are softened.";
+}
+
 fragment main {
 
     omw_In vec2 omw_TexCoord;
@@ -29,9 +42,6 @@ fragment main {
     // max(EA_ABS, EA_REL x the brightest of them): dark noise and soft gradients stay untouched.
     const float EA_ABS = 0.0312;
     const float EA_REL = 0.125;
-    // How much of the sub-pixel blend is applied (0: edges only, 1: the full blend). Kept at half
-    // so Morrowind's 256 px textures stay as sharp as they are; only geometry edges get the blend.
-    const float EA_SUBPIX = 0.5;
     // Steps of the search along an edge, each way (eaStride: texels per step).
     const int EA_STEPS = 10;
 
@@ -155,11 +165,11 @@ fragment main {
             shift = 0.0;
 
         // Sub-pixel aliasing (a post or a twig thinner than a pixel): how far this pixel is from
-        // its neighbourhood's mean, eased, and scaled by EA_SUBPIX.
+        // its neighbourhood's mean, eased, and scaled by uSubpix.
         float mean = (2.0 * (lN + lS + lE + lW) + lNE + lNW + lSE + lSW) / 12.0;
         float sub = clamp(abs(mean - lM) / range, 0.0, 1.0);
         sub = (3.0 - 2.0 * sub) * sub * sub;
-        shift = max(shift, sub * sub * EA_SUBPIX);
+        shift = max(shift, sub * sub * uSubpix);
 
         vec2 uv = omw_TexCoord + (horizontal ? vec2(0.0, shift * across) : vec2(shift * across, 0.0));
         omw_FragColor = vec4(eaRead(uv).rgb, centre.a);

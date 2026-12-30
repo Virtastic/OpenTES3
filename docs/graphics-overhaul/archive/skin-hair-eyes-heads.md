@@ -170,6 +170,33 @@ What it changes:
 
 ### K5 (P3): alpha test for the 24 blended hair shapes
 
+**January, off, `?cleanhair=1` (OT3-1190, branch `ot3-jan-next`, no picture yet).** Each of the
+16 models has one entry in the mesh fix list, `{alpha: test, blend: keep, threshold: N, switch: hair}`. A clear strip of one frill or lock writes depth and so cuts a
+piece out of the hair drawn after it; the test leaves the strip out. The fix list could only swap blending for a test, so `blend: keep` is new: the hair ends up as the original's own tested hair (Helseth's) is, flags
+0x12ED, and both renderers have shaders for that. `switch: hair` is `[Models] mesh fix hair`, off, because the original
+draws the holes too. Not cured: hair behind a half-clear texel above the threshold is still hidden by it. Pictures:
+s2005, `S2005_LOOKS=cleanhair`, all 16 on one's own head from before and from behind (test hook `cam:round:`).
+
+Counted over the retail files (25 December; 158 hair files, 24 blended shapes in the 16): how much of what is seen of a
+shape the test takes away, by its area. Threshold 128, but 96 for the feathers of Dark Elf f 08 and 64 for the tassels of
+Khajiit f 01, whose soft edges grow fast in the smaller textures (a blended shape gets no help there: the engine lifts the
+alpha of smaller textures only for a test without blending).
+
+| shape | clear part | lost close by | lost in the third smaller texture (16 texels wide) |
+|---|---|---|---|
+| Khajiit f 01, tassels (64) | 50 % | 1.3 % (2.5 at 128) | 6.0 % (29 at 128) |
+| Dark Elf f 08, feathers (96) | 36 % | 2.7 % (3.7 at 128) | 6.2 % (12.5 at 128) |
+| Argonian f 04 | 24 % | 1.9 % | 7.4 % |
+| Argonian f 02, m 01, m 04, the three cards of f 03 | 21 to 40 % | 1.0 % or less | 7.0 % or less |
+| Argonian f 05, m 03, the shell of f 03, Khajiit f 03, m 01, Dark Elf m 09 | 2.5 to 5 % | 1.1 % or less | 3.5 % or less |
+| Khajiit m 03 | 0.2 % | 0.1 % | 0.1 % |
+| Dark Elf m 16, Khajiit f 04, f 05 | none | nothing | nothing |
+
+So the switch cannot change Dark Elf m 16 and Khajiit f 04 and f 05 (figures 9, 12 and 13 of the pictures): they must be
+alike on both sides. They are in the list because they are of the same kind.
+
+The proposal of 1 December, as it was:
+
 Mesh fix list entries `alpha: test` (threshold 128) for the 16 meshes above (blend kept, so the cut edge stays
 soft once the AA pass is in). Stops the frills and manes showing their own back faces through themselves.
 **Cost:** none. **Risk:** thin feathers (`dark elf_f_hair10`, 4% cut) may lose wisps: threshold 96 for that one.

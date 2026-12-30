@@ -22,7 +22,7 @@ A leaf pixel is either there or not (`alphaTest`), and the scene has one sample 
 | soft rim | 8.7 | 8.6 | 5.6 | leaves drawn twice |
 | soft rim and leaf factor 0.1 | 8.2 | 8.2 | not run | the same |
 
-- **OT3-3153 alone makes the flicker a little worse** (3 to 7%), because thinner crowns have more holes. It is still right for the tone. Together with the softening the sum is better than today in the Isles.
+- **OT3-3153 alone makes the flicker a little worse** (3 to 7%), because thinner crowns have more holes. It is still right for the tone, but it ships only with the softening (decided 25 December; both on `ot3-jan-next`). Together with the softening the sum is better than today in the Isles.
 - **A coarser mip level for leaves** (one level) gives 9% together with the factor 0.1, but blurs leaves close by. Not proposed.
 - **In a still picture** I can hardly tell 0.5 from 0.75. This can only be judged in a film.
 

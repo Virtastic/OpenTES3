@@ -81,6 +81,18 @@ test('the creation toast: in the world before the character exists; its line nam
   srcMatch(html, /if \(act === 'locked'\)\{ showCgNote\(\); return; \}/, 'Enter or O before the unlock says why');
 });
 
+test('2837: a server line in creation is shown, and Enter does not open a chat with nobody to answer', opts, () => {
+  const body = /function whisperIn\(answer\)\{([\s\S]*?)\n  \}/.exec(html);
+  assert.ok(body);
+  const ask = (line: object, answer?: boolean): boolean =>
+    new Function('chatReady', 'chatLines', 'answer', body[1]!)(false, () => [line], answer) as boolean;
+  const server = { channel: 'whisper', text: 'refused' }, friend = { channel: 'whisper', from: 'Ann', text: 'hi' };
+  assert.deepEqual([ask(server), ask(server, true)], [true, false]);
+  assert.deepEqual([ask(friend), ask(friend, true)], [true, true]);
+  assert.equal(ask({ channel: 'whisper', to: 'Ann', text: 'hi' }, true), false, 'our own');
+  srcMatch(html, /whisperIn: !ready && whisperIn\(true\),/);
+});
+
 test('nothing of the page in the top-right corner (maintainer, OT3-763; the indicator there is gone, OT3-1036)', opts, () => {
   srcNoMatch(html, /cgBtn/, 'the Friends button is gone');
   srcNoMatch(html, /'Friends and whispers'/);

@@ -88,10 +88,23 @@ ms per crossing, then the pick below:
    logs suggested about half). Page/worker only, no rebake.
 3. **X4 (+X5) / OT3-1679 first** if the CPU part, `nif + tex - sfs`, is >= 40% (warm data still parses inline).
    Needs a rebake; check memory with C1. X5 alone only if the slow bucket is fast movers.
+   **Both built in the January session, unmeasured.** X5 is on: from 600 units a second (faster than a run) the next grid's
+   files are named six seconds ahead instead of one second and 3,000 units, 6,000 units further at most; on foot nothing
+   changes. X4 is off, `?preparse=1`: models and shapes of the next cells, 4 ms a frame, only for a cell whose own files
+   and textures are here, not in a frame the ground ahead has used, and let go some seconds after the player turns away. To switch it
+   on: s2227 with `S2227_PASSES='|preparse=1'` on low and high (the frame at the border shorter, none before it over
+   25 ms) and the memory of s1549's walk no higher after ten borders.
 4. Neither reaches 40%: the larger of `sfs` and `nif + tex - sfs` decides, as above. `phys` >= 30% is a new
    finding (navmesh/physics insert) and gets its own ticket instead.
-5. **X3 / OT3-1678 in parallel** whenever `crossState` p90 >= 500 ms per crossing (server only; no frame gain, it
-   fixes the post-crossing door/loot pop), whatever 2-4 picked.
+5. **X3 / OT3-1678: not built, and only if `crossState` p90 >= 2 s** (it said 500 ms; read again in the January session).
+   On foot there is nothing to hurry for:
+   - The page tells the server of the new cell at the line on the map. The engine loads the three new cells 1,024 units
+     further on, two seconds at a run. A state that takes less than that is applied before its cells are to be seen.
+   - It is not lost by coming early: `prefetchNearbyFiles` has read the new cells' lists of things some 2,000 units before
+     the line, so doors, locks and chests are found and changed. Whoever shortens its reach (3,000) breaks this.
+   - What can still be seen changing is behind a door or after a jump, and there the server cannot guess the place.
+   - Sending early is not free of effects: `sendCellStateNow` counts as an arrival (traffic, greetings, calmed fights,
+     debts paid back), so a guess that was wrong would do these for a cell nobody came to.
 
 Read it per adapter class and tier too: if one bucket (say `webgl2 intel low`) flips the pick, build for the bucket
 holding most crossings. `crossState` on the telemetry line is a plain integer, the window's ms delta (the page

@@ -1,7 +1,11 @@
 #include "lightutil.hpp"
 
+#include <algorithm>
+#include <vector>
+
 #include <osg/Group>
 #include <osg/Light>
+#include <osg/UserDataContainer>
 
 #include <osgParticle/ParticleSystem>
 
@@ -40,6 +44,56 @@ namespace
 
         bool mEmpty = true;
     };
+
+    /// OT3-1240: the particles the loader marked as a flame (nifloader.cpp).
+    class FlameVisitor : public osg::NodeVisitor
+    {
+    public:
+        FlameVisitor()
+            : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+        {
+            setNodeMaskOverride(~0u);
+        }
+
+        void apply(osg::Drawable& drawable) override
+        {
+            if (dynamic_cast<const osgParticle::ParticleSystem*>(&drawable) == nullptr)
+                return;
+            const osg::UserDataContainer* const data = drawable.getUserDataContainer();
+            if (data == nullptr)
+                return;
+            const auto& marks = data->getDescriptions();
+            if (std::find(marks.begin(), marks.end(), "flame") != marks.end())
+                mFound.push_back(&drawable);
+        }
+
+        std::vector<osg::Drawable*> mFound;
+    };
+
+    /// OT3-1240 ([Shaders] web flame breath): the flames of a lamp that flickers or pulses do so with it, a little (flameBreath in
+    /// objects.frag). One uniform for each lamp, in a state set of its flames' own: the model's is shared by all copies. Nothing may be
+    /// put between a flame and the node it hangs in: InitWorldSpaceParticlesCallback and RestUnseenParticles count on that one.
+    void breatheWithLamp(osg::Group& model, SceneUtil::LightSource& lamp)
+    {
+        auto* const controller = dynamic_cast<SceneUtil::LightController*>(lamp.getUpdateCallback());
+        if (controller == nullptr || !controller->moves())
+            return;
+        FlameVisitor flames;
+        model.accept(flames);
+        if (flames.mFound.empty())
+            return;
+        osg::ref_ptr<osg::Uniform> breath = new osg::Uniform("flameBreath", 0.f);
+        breath->setDataVariance(osg::Object::DYNAMIC);
+        for (osg::Drawable* const flame : flames.mFound)
+        {
+            const osg::StateSet* const shared = flame->getStateSet();
+            osg::ref_ptr<osg::StateSet> own
+                = shared != nullptr ? new osg::StateSet(*shared, osg::CopyOp::SHALLOW_COPY) : new osg::StateSet;
+            own->addUniform(breath);
+            flame->setStateSet(own);
+        }
+        controller->setBreath(breath);
+    }
 }
 
 namespace SceneUtil
@@ -139,6 +193,9 @@ namespace SceneUtil
 
         lightSource->setEmpty(emptyVisitor.mEmpty);
 
+        if (Settings::shaders().mWebFlameBreath)
+            breatheWithLamp(*node, *lightSource);
+
         return lightSource;
     }
 
@@ -157,7 +214,7 @@ namespace SceneUtil
 #ifdef __EMSCRIPTEN__
         // OT3-1171 SG1+SG2+MD4: a model-less glow light is never brighter than its colour and reaches
         // its record radius (the light manager multiplies radii by "light radius multiplier").
-        // Negative lights are MD1's, left alone. configureLight keeps the attenuation on the record radius.
+        // Lights that darken: below (OT3-1249). configureLight keeps the attenuation on the record radius.
         if (isLavaLamp(esmLight, isExterior))
             light->setConstantAttenuation(WebClamps::sLavaConstantAttenuation);
         else if (esmLight.mModelless && !esmLight.mNegative && Settings::shaders().mWebModellessLightClamp)
@@ -177,8 +234,21 @@ namespace SceneUtil
             // Using specular lighting for negative lights is unreasonable
             specular = osg::Vec4f();
         }
+#ifdef __EMSCRIPTEN__
+        // OT3-1249: it takes a share of the room's own light instead (lib/light/util.glsl darkShare). The shaders know it by
+        // an ambient below zero, which fades with the distance as every light's does (LightSource::getOwnAmbient).
+        if (esmLight.mNegative && Settings::shaders().mWebSoftDarkness)
+        {
+            const float strength
+                = WebClamps::darkLightStrength(esmLight.mColor.r(), esmLight.mColor.g(), esmLight.mColor.b());
+            diffuse = osg::Vec4f(0, 0, 0, 1);
+            light->setAmbient(osg::Vec4f(-strength, -strength, -strength, 1));
+            lightSource->setRadius(WebClamps::modellessReach(radius, Settings::shaders().mLightRadiusMultiplier));
+        }
+        else
+#endif
+            light->setAmbient(ambient);
         light->setDiffuse(diffuse);
-        light->setAmbient(ambient);
         light->setSpecular(specular);
 
         lightSource->setLight(light);

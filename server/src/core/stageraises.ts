@@ -14,6 +14,10 @@
 //
 // Finding 1381: a raise told into a line that was dead. The page keeps its own, newer sheet over the record's when it comes
 // back (finding 556), so the record names what no declaration has shown (`raises`), and the page adds what it has not had.
+//
+// Finding 2220: friends who choose the same line in the same moment each have its raise from their own page, and whoever the server heard
+// second was told to add it as well. For somebody who is talking it is on the record at once and told a moment later (owedgives.ts
+// LINE_HOLD_MS), and not told when a line on their own page has written the stage by then.
 import type { Player } from './players';
 import { giveName } from './owedgives';
 
@@ -24,7 +28,9 @@ type Stats = { reputation?: number; attributes?: Record<string, number>; skills?
 export const RAISE_SETTLE_MS = 10_000;
 const cap = (key: string): number => (key === 'reputation' ? 255 : 100); // NpcStats; mwscript's Mod<stat> stops at 100
 
-interface State { rose: Map<string, { n: number; at: number }>; owed: { k: string; key: string; want: number; n: number; at: number }[] }
+interface State { rose: Map<string, { n: number; at: number }>; owed: Owed[] }
+/** `held`: credited with this stage, and the page is not told yet (finding 2220). */
+interface Owed { k: string; key: string; want: number; n: number; at: number; held?: string }
 /** An entry of PlayerDoc.raises. */
 export type ListedRaise = { k: string; add: Record<string, number> };
 const states = new WeakMap<Player, State>();
@@ -53,7 +59,7 @@ export function noteRose(p: Player, key: string, n: number, now = Date.now()): v
 }
 
 /** Adds a stage's raises to the record's numbers. `told`: the page does not have them, and is told what to add. */
-export function applyRaises(p: Player, stats: Stats, raises: Raises, told: boolean, now = Date.now(), k = giveName()): Record<string, number> {
+export function applyRaises(p: Player, stats: Stats, raises: Raises, told: boolean, now = Date.now(), k = giveName(), held?: string): Record<string, number> {
   const s = stateOf(p), out: Record<string, number> = {};
   for (const [key, n0] of Object.entries(raises)) {
     const have = valueOf(stats, key);
@@ -69,9 +75,32 @@ export function applyRaises(p: Player, stats: Stats, raises: Raises, told: boole
     if (next <= have) continue;
     put(stats, key, next);
     out[key] = next - have;
-    if (told) s.owed.push({ k, key, want: next, n: next - have, at: now });
+    if (told) s.owed.push({ k, key, want: next, n: next - have, at: now, ...(held !== undefined ? { held } : {}) });
   }
   return out;
+}
+
+/** Finding 2220: a line on their own page wrote `stage`: what was held for it is theirs already. What came of it before is on the record twice and
+ *  comes off. True when something was held. */
+export function raiseSaid(p: Player, stats: Stats, stage: string, now = Date.now()): boolean {
+  const s = states.get(p), own = s?.owed.filter((o) => o.held === stage) ?? [];
+  if (!s || own.length === 0) return false;
+  s.owed = s.owed.filter((o) => o.held !== stage);
+  for (const o of own) {
+    const r = s.rose.get(o.key), have = valueOf(stats, o.key);
+    const came = r && now - r.at < RAISE_SETTLE_MS ? Math.min(r.n, o.n) : 0;
+    if (!r || came <= 0 || have === undefined) continue;
+    r.n -= came;
+    put(stats, o.key, have - came);
+  }
+  return true;
+}
+export const raiseHeld = (p: Player, stage: string): boolean => states.get(p)?.owed.some((o) => o.held === stage) === true;
+/** The moment is over: what the page is to be told of `k` now, or nothing (its own line had it, or the session ended). */
+export function releaseRaise(p: Player, k: string, now = Date.now()): Record<string, number> | undefined {
+  const add: Record<string, number> = {};
+  for (const o of states.get(p)?.owed ?? []) if (o.k === k && o.held !== undefined) { delete o.held; o.at = now; add[o.key] = o.n; }
+  return Object.keys(add).length > 0 ? add : undefined;
 }
 
 /** The total a page declares, with the raises on top that it was told to add and has not shown yet. */
@@ -80,8 +109,9 @@ export function crossing(p: Player, key: string, declared: number, now = Date.no
   if (!s || s.owed.length === 0) return declared;
   let v = declared;
   s.owed = s.owed.filter((o) => {
-    if (now - o.at >= RAISE_SETTLE_MS) return false;
+    if (o.held === undefined && now - o.at >= RAISE_SETTLE_MS) return false;
     if (o.key !== key) return true;
+    if (o.held !== undefined) { v = Math.min(cap(key), v + o.n); o.want = Math.max(o.want, v); return true; } // not told yet: it cannot be in there
     if (declared >= o.want) return false;
     v = Math.min(cap(key), v + o.n);
     return true;
@@ -94,7 +124,7 @@ export function crossing(p: Player, key: string, declared: number, now = Date.no
 export function pendingRaises(p: Player, heardAt = p.peer.heardAt ?? 0): ListedRaise[] {
   const out = new Map<string, Record<string, number>>();
   for (const o of states.get(p)?.owed ?? []) {
-    if (heardAt - o.at >= RAISE_SETTLE_MS) continue;
+    if (o.held === undefined && heardAt - o.at >= RAISE_SETTLE_MS) continue;
     const add = out.get(o.k) ?? {};
     add[o.key] = o.n;
     out.set(o.k, add);

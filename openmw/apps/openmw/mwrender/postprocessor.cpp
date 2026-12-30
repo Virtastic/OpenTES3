@@ -43,6 +43,7 @@
 #include "transparentpass.hpp"
 #include "vismask.hpp"
 #include "webrtcaps.hpp"
+#include "workpictures.hpp"
 
 #ifdef OMW_WEBGPU
 // Finding 1772: true from the moment the page has asked for WebGPU, and for good once its device has run
@@ -149,6 +150,7 @@ namespace MWRender
         : osg::Group()
         , mRootNode(rootNode)
         , mHUDCamera(new osg::Camera)
+        , mOneSet(WorkPictures::oneSet())
         , mRendering(rendering)
         , mViewer(viewer)
         , mVFS(vfs)
@@ -164,8 +166,9 @@ namespace MWRender
 
         std::shared_ptr<LuminanceCalculator> luminanceCalculator = std::make_shared<LuminanceCalculator>(shaderManager);
 
-        for (auto& canvas : mCanvases)
-            canvas = new PingPongCanvas(shaderManager, luminanceCalculator);
+        mCanvases[0] = new PingPongCanvas(shaderManager, luminanceCalculator);
+        if (!mOneSet)
+            mCanvases[1] = new PingPongCanvas(shaderManager, luminanceCalculator);
 
         mHUDCamera->setReferenceFrame(osg::Camera::ABSOLUTE_RF);
         mHUDCamera->setRenderOrder(osg::Camera::POST_RENDER);
@@ -177,8 +180,11 @@ namespace MWRender
         mHUDCamera->setNodeMask(Mask_RenderToTexture);
         mHUDCamera->getOrCreateStateSet()->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
         mSunShadow = new SceneUtil::PostSunShadow(*mHUDCamera->getStateSet(), Unit_SunShadow);
+        if (Settings::postProcessing().mWebCloudShade)
+            mCloudShade = new SceneUtil::PostCloudShade(*mHUDCamera->getStateSet(), Unit_CloudShade);
         mHUDCamera->addChild(mCanvases[0]);
-        mHUDCamera->addChild(mCanvases[1]);
+        if (!mOneSet)
+            mHUDCamera->addChild(mCanvases[1]);
         mHUDCamera->setCullCallback(new HUDCullCallback);
         mViewer->getCamera()->addCullCallback(mPingPongCull);
 
@@ -280,7 +286,8 @@ namespace MWRender
         mStateUpdater = new Fx::StateUpdater(mUBO);
 
         createObjectsForFrame(0);
-        createObjectsForFrame(1);
+        if (!mOneSet)
+            createObjectsForFrame(1);
 
         populateTechniqueFiles();
 
@@ -335,7 +342,7 @@ namespace MWRender
 
         dirtyTechniques(true);
 
-        mDirty = true;
+        mDirty = !mOneSet; // the other set, in the next frame
         mDirtyFrameId = !frameId;
     }
 
@@ -385,6 +392,21 @@ namespace MWRender
         osg::Group::traverse(nv);
     }
 
+    bool PostProcessor::cloudShadeDue()
+    {
+        if (!mCloudShade)
+            return false;
+        // WebGPU makes a pass ready off the main thread and shows the scene without any effect until it is: better on the way out
+        // of a door than when the clouds come.
+        constexpr int early = 4;
+        if (mCloudShadeFrames < early && mExteriorFlag && !mUnderwater)
+        {
+            ++mCloudShadeFrames;
+            return true;
+        }
+        return mCloudShade->active();
+    }
+
     void PostProcessor::cull(unsigned frameId, osgUtil::CullVisitor* cv)
     {
         if (const auto& fbo = getFbo(FBO_Intercept, frameId))
@@ -394,12 +416,15 @@ namespace MWRender
                 rs->setMultisampleResolveFramebufferObject(fbo);
         }
 
-        mCanvases[frameId]->setPostProcessing(mUsePostProcessing);
-        mCanvases[frameId]->setTextureNormals(mNormals ? getTexture(Tex_Normal, frameId) : nullptr);
-        mCanvases[frameId]->setMask(mUnderwater, mExteriorFlag);
-        mCanvases[frameId]->setCalculateAvgLum(mHDR);
+        PingPongCanvas& canvas = *mCanvases[slot(frameId)];
+        const FBOArray& fbos = mFbos[slot(frameId)];
 
-        mCanvases[frameId]->setTextureScene(getTexture(Tex_Scene, frameId));
+        canvas.setPostProcessing(mUsePostProcessing);
+        canvas.setTextureNormals(mNormals ? getTexture(Tex_Normal, frameId) : nullptr);
+        canvas.setMask(mUnderwater, mExteriorFlag, cloudShadeDue());
+        canvas.setCalculateAvgLum(mHDR);
+
+        canvas.setTextureScene(getTexture(Tex_Scene, frameId));
 #ifdef __EMSCRIPTEN__
         // OT3-962: on the web omwfx depth (omw_SamplerDepth) is the scene's whole depth, Tex_Depth,
         // read after the scene stage: what the WebGPU bridge binds (wg_post sourceForUnit
@@ -407,18 +432,18 @@ namespace MWRender
         // alpha-clipped ones into Tex_OpaqueDepth. The web skips that post-pass (transparentpass.cpp);
         // Tex_OpaqueDepth (copied before the transparent bin) stays the soft particles' and the
         // distortion bin's input, which draw while Tex_Depth is attached.
-        mCanvases[frameId]->setTextureDepth(getTexture(Tex_Depth, frameId));
+        canvas.setTextureDepth(getTexture(Tex_Depth, frameId));
 #else
-        mCanvases[frameId]->setTextureDepth(getTexture(Tex_OpaqueDepth, frameId));
+        canvas.setTextureDepth(getTexture(Tex_OpaqueDepth, frameId));
 #endif
-        mCanvases[frameId]->setTextureDistortion(getTexture(Tex_Distortion, frameId));
+        canvas.setTextureDistortion(getTexture(Tex_Distortion, frameId));
 
-        mTransparentDepthPostPass->mFbo[frameId] = mFbos[frameId][FBO_Primary];
-        mTransparentDepthPostPass->mMsaaFbo[frameId] = mFbos[frameId][FBO_Multisample];
-        mTransparentDepthPostPass->mOpaqueFbo[frameId] = mFbos[frameId][FBO_OpaqueDepth];
+        mTransparentDepthPostPass->mFbo[frameId] = fbos[FBO_Primary];
+        mTransparentDepthPostPass->mMsaaFbo[frameId] = fbos[FBO_Multisample];
+        mTransparentDepthPostPass->mOpaqueFbo[frameId] = fbos[FBO_OpaqueDepth];
 
-        mDistortionCallback->setFBO(mFbos[frameId][FBO_Distortion], frameId);
-        mDistortionCallback->setOriginalFBO(mFbos[frameId][FBO_Primary], frameId);
+        mDistortionCallback->setFBO(fbos[FBO_Distortion], frameId);
+        mDistortionCallback->setOriginalFBO(fbos[FBO_Primary], frameId);
 
         size_t frame = cv->getTraversalNumber();
 
@@ -445,7 +470,7 @@ namespace MWRender
             mStateUpdater->setFrameNumber(static_cast<int>(stamp->getFrameNumber()));
             mLastSimulationTime = stamp->getSimulationTime();
 
-            for (const auto& dispatchNode : mCanvases[frameId]->getPasses())
+            for (const auto& dispatchNode : canvas.getPasses())
             {
                 for (auto& uniform : dispatchNode.mHandle->getUniformMap())
                 {
@@ -526,7 +551,8 @@ namespace MWRender
             // the current frame and dirties the other; do both so MSAA changes take on the next
             // frame regardless of which buffer draws first.
             createObjectsForFrame(0);
-            createObjectsForFrame(1);
+            if (!mOneSet)
+                createObjectsForFrame(1);
             resize();
         }
 
@@ -586,13 +612,22 @@ namespace MWRender
                     // OT3-1110 step 3: eye adaptation's clamps, in stops.
                     setUniform(technique, "uBrighten", Settings::postProcessing().mWebAdaptationBrighten.get());
                     setUniform(technique, "uDarken", Settings::postProcessing().mWebAdaptationDarken.get());
+                    setUniform(technique, "uHigh", WebScene::eyeHigh(Settings::postProcessing().mWebSnowEye.get()));
+                }
+                else if (technique && technique->getName() == sEdgeAntialiasingTechnique)
+                {
+                    // OT3-3219: distant leaves and ropes flicker less while one walks.
+                    setUniform(technique, "uSubpix", Settings::postProcessing().mWebCalmLeaves.get() ? 0.75f : 0.5f);
                 }
             }
         }
 #endif
 
-        mCanvases[frameId]->setNodeMask(~0u);
-        mCanvases[!frameId]->setNodeMask(0);
+        if (!mOneSet)
+        {
+            mCanvases[frameId]->setNodeMask(~0u);
+            mCanvases[!frameId]->setNodeMask(0);
+        }
 
         if (mDirty && mDirtyFrameId == frameId)
         {
@@ -626,13 +661,14 @@ namespace MWRender
 
             createObjectsForFrame(frameId);
 
-            mDirty = true;
+            mDirty = !mOneSet;
             mDirtyFrameId = !frameId;
         }
     }
 
     void PostProcessor::createObjectsForFrame(size_t frameId)
     {
+        frameId = slot(frameId);
         auto& textures = mTextures[frameId];
 
         int width = renderWidth();
@@ -818,12 +854,19 @@ namespace MWRender
         if (WebGpu::ownsPicture())
             return;
 #endif
-        const auto& textures = mTextures[state.getFrameStamp()->getFrameNumber() % 2];
-        for (const TextureIndex index : { Tex_Scene, Tex_Depth, Tex_OpaqueDepth, Tex_Distortion })
+        const auto& textures = mTextures[slot(state.getFrameStamp()->getFrameNumber() % 2)];
+        for (const TextureIndex index : { Tex_Scene, Tex_Depth, Tex_OpaqueDepth, Tex_Distortion, Tex_Normal })
         {
             const osg::Texture* texture = textures[index];
+            // (OT3-3289: the normals only when an effect asks for them: nothing draws into them otherwise)
+            if (index == Tex_Normal && !(mNormals && mNormalsSupported))
+                continue;
             if (texture && !texture->getTextureObject(state.getContextID()))
+            {
+                // (OT3-3289: State would skip a target at the address of a deleted one, as in sceneutil/rendertargets.hpp)
+                state.haveAppliedTextureAttribute(0, osg::StateAttribute::TEXTURE);
                 state.applyTextureAttribute(0, texture);
+            }
         }
     }
 #endif
@@ -832,10 +875,11 @@ namespace MWRender
     {
         size_t frameId = frame() % 2;
 
-        mDirty = true;
+        mDirty = !mOneSet;
         mDirtyFrameId = !frameId;
 
         mTemplateData = {};
+        mCloudShadeFrames = 0;
 
         bool sunglare = true;
         mHDR = false;
@@ -859,6 +903,10 @@ namespace MWRender
             Fx::DispatchNode node;
 
             node.mFlags = technique->getFlags();
+            if (technique->getName() == sCloudShadeTechnique)
+                node.mFlags |= Fx::Technique::Flag_Cloud_Shade;
+            // Not smaa: smoothed before it is enlarged it comes no closer to the true picture (worldedge3672.test.ts).
+            node.mAtWorldSize = Settings::postProcessing().mWebWorldEdges && technique->getName() == sEdgeAntialiasingTechnique;
 
             if (technique->getHDR())
                 mHDR = true;
@@ -984,7 +1032,7 @@ namespace MWRender
             mTemplateData.emplace_back(std::move(node));
         }
 
-        mCanvases[frameId]->setPasses(Fx::DispatchArray(mTemplateData));
+        mCanvases[slot(frameId)]->setPasses(Fx::DispatchArray(mTemplateData));
 
         if (auto hud = MWBase::Environment::get().getWindowManager()->getPostProcessorHud())
             hud->updateTechniques();
@@ -993,7 +1041,7 @@ namespace MWRender
             mRendering.getSkyManager()->setSunglare(sunglare);
 
         if (dirtyAttachments)
-            mCanvases[frameId]->setDirtyAttachments(attachmentsToDirty);
+            mCanvases[slot(frameId)]->setDirtyAttachments(attachmentsToDirty);
     }
 
     PostProcessor::Status PostProcessor::enableTechnique(
@@ -1143,6 +1191,14 @@ namespace MWRender
             mTechniques.push_back(std::move(technique));
             Log(Debug::Info) << "[pp] contact shadows on";
         }
+        // OT3-1205: the clouds shade the land; the same place in the chain for the same reason.
+        if (mCloudShade)
+        {
+            auto technique = loadTechnique(sCloudShadeTechnique);
+            technique->setInternal(true);
+            mTechniques.push_back(std::move(technique));
+            Log(Debug::Info) << "[pp] cloud shade on";
+        }
 #endif
 
         for (const std::string& techniqueName : Settings::postProcessing().mChain.get())
@@ -1167,7 +1223,8 @@ namespace MWRender
 #ifdef __EMSCRIPTEN__
         Log(Debug::Info) << "[pp] edge antialiasing "
                          << (Settings::postProcessing().mEdgeAntialiasing ? "on" : "off") << " ("
-                         << mTechniques.size() << " techniques)";
+                         << mTechniques.size() << " techniques)"
+                         << (Settings::postProcessing().mWebWorldEdges ? ", at the world's size" : "");
 #endif
 
         dirtyTechniques();

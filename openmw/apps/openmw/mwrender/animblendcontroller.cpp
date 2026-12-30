@@ -171,7 +171,7 @@ namespace MWRender
             mBlendDuration = 0;
             mEasingFn = &Easings::sineOut;
 
-            if (blendRules)
+            if (blendRules && !newState.mPutThere)
             {
                 // Finds a matching blend rule either in this or previous ruleset
                 auto blendRule = blendRules->findBlendingRule(
@@ -345,6 +345,10 @@ namespace MWRender
 
                     mBlendStartTrans -= worldOrientInverse * offset;
                 }
+                // OT3-2571: the same for the root: it is read as the picture has it and eased as the keyframes have it, and the
+                // first place of the gesture is taken off (again) after this. Without: a jump by that much and back.
+                else if (const auto* root = dynamic_cast<const RootOutOfPicture*>(updateCb))
+                    mBlendStartTrans += root->getTakenOff();
 
                 updateCb = updateCb->getNestedCallback();
             }

@@ -9,6 +9,7 @@
 
 #include <osg/BlendEquation>
 #include <osg/BlendFunc>
+#include <osg/Program>
 #include <osg/Shader>
 #include <osg/Vec4f>
 #include <osg/ref_ptr>
@@ -55,6 +56,8 @@ namespace Fx
         void dirty();
 
     private:
+        void applyProgram(osg::StateSet* stateSet) const;
+
         std::string getPassHeader(Technique& technique, std::string_view preamble, bool fragOut = false);
 
         bool mCompiled;
@@ -62,6 +65,7 @@ namespace Fx
         osg::ref_ptr<osg::Shader> mVertex;
         osg::ref_ptr<osg::Shader> mFragment;
         osg::ref_ptr<osg::Shader> mCompute;
+        mutable osg::ref_ptr<osg::Program> mProgram; // of the shaders above, until dirty()
 
         Type mType;
         Order mOrder;
